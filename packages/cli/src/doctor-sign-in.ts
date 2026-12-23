@@ -1,0 +1,47 @@
+// `x doctor`'s sign-in check: an app with pages a visitor must sign in for, and no `auth.signInPath`.
+// A browser that is refused one then gets a 401 page whose "Sign in" link is `/`, and the page it
+// wanted is forgotten. A warning: such an app works, it only leaves its visitors at a wall.
+
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
+import { describePages } from '@ultimat3/render';
+import { loadSignInPath } from './app-auth';
+import { loadApp } from './app-load';
+import type { Finding } from './output';
+
+export interface SignInFact {
+  /** `auth.signInPath` as the boot reads it, or `null` when the app declares none. */
+  readonly signInPath: string | null;
+  /** Pages behind a policy, or `undefined` when the app did not load: a short table judges nothing. */
+  readonly gated: readonly string[] | undefined;
+}
+
+/** The rule, pure. */
+export function signInFindings(fact: SignInFact): readonly Finding[] {
+  const [first, ...rest] = fact.gated ?? [];
+  if (fact.signInPath !== null || first === undefined) return [];
+  const wanted = rest.length === 0 ? `${first} needs` : `${first} and ${rest.length} more need`;
+  return [
+    {
+      code: 'X_CONFIG_INVALID',
+      cause: `${wanted} a signed-in visitor and no auth.signInPath is declared, so a browser that is refused one is shown a 401 whose "Sign in" link goes to /, and is never sent back to the page it wanted`,
+      fix: `auth: { signInPath: '/sign-in' }   // in ${APP_CONFIG_FILE}, naming your sign-in page — or run x g sign-in --password, which writes the page and this line`,
+      docs: errorDocsUrl('X_CONFIG_INVALID'),
+      at: APP_CONFIG_FILE,
+    },
+  ];
+}
+
+/** Read off a real app root: the same config the boot reads, and the one route table. */
+export async function signInProbe(root: string): Promise<SignInFact> {
+  const signInPath = await loadSignInPath(root);
+  const app = await loadApp(root);
+  return {
+    signInPath,
+    gated:
+      app.findings.length > 0
+        ? undefined
+        : describePages()
+            .filter((page) => page.hasPolicy)
+            .map((page) => page.path),
+  };
+}

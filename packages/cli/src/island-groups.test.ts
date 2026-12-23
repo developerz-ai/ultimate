@@ -1,5 +1,5 @@
 // Which islands one build bundles together: those every route renders together, and no other. The
-// partition is pure (`groupIslands`); the reading of route files (`routeIslandReferences`) is
+// partition is pure (`groupIslands`); the reading of route files (`islandReferences`) is
 // against real files, because what it must ignore — comments, a path no island is at — is on disk.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a directory to a file.
 import { join } from 'node:path';
-import { groupIslands, islandGroups, routeIslandReferences, SHARED_MODULES } from './island-groups';
+import { groupIslands, groupingKeys, islandReferences, SHARED_MODULES } from './island-groups';
 import { processRoot } from './process-root-fixture';
 
 const LIKE = 'apps/web/app/posts/[id]/like.island.tsx';
@@ -71,6 +71,12 @@ const write = (path: string, source: string): Promise<number> =>
   Bun.write(join(ROOT, path), source);
 const MOUNT = 'export function mount(): void {}\n';
 
+/** What the build keys its groups by, for the app at `root`. */
+const keysOf = async (root: string, islands: ReadonlySet<string>) =>
+  groupingKeys(await islandReferences(root, islands));
+const groupsOf = async (root: string, islands: readonly string[]) =>
+  groupIslands(islands, await keysOf(root, new Set(islands)));
+
 beforeEach(async () => {
   await rm(ROOT, { recursive: true, force: true });
   for (const file of [LIKE, BADGE, SUMMARY, BANNER, FEED]) await write(file, MOUNT);
@@ -80,7 +86,7 @@ afterEach(async () => {
   await rm(ROOT, { recursive: true, force: true });
 });
 
-describe('routeIslandReferences', () => {
+describe('islandReferences', () => {
   test('reads every island a page declares, resolved from the page, comments and ghosts ignored', async () => {
     await write(
       POST,
@@ -99,7 +105,7 @@ export default function Page() { return <main><Like /><Badge n={1} /><Summary />
     await write('apps/web/app/plain/page.tsx', 'export const nothing = 1;\n');
     const islands = new Set([LIKE, BADGE, SUMMARY, BANNER, FEED]);
 
-    const references = await routeIslandReferences(ROOT, islands);
+    const references = await keysOf(ROOT, islands);
     expect(references.get(POST)).toEqual(new Set([LIKE, BADGE, SUMMARY, BANNER]));
     expect(references.get(FEED_PAGE)).toEqual(new Set([FEED]));
     expect(references.has('apps/web/app/plain/page.tsx')).toBe(false);
@@ -107,7 +113,7 @@ export default function Page() { return <main><Like /><Badge n={1} /><Summary />
 
   test('a page that does not parse is read as written rather than failing the build', async () => {
     await write(POST, `const Like = island({ src: './like.island.tsx' }); <<<\n`);
-    const references = await routeIslandReferences(ROOT, new Set([LIKE]));
+    const references = await keysOf(ROOT, new Set([LIKE]));
     expect(references.get(POST)).toEqual(new Set([LIKE]));
   });
 
@@ -126,18 +132,18 @@ export default function Page() { return <main><Like /><Badge n={1} /><Summary />
       `island({ src: '~/apps/web/shared/ghost.island.tsx' });\n`,
     );
     await write(FEED_PAGE, `island({ src: './feed.island.tsx' });\n`);
-    const references = await routeIslandReferences(ROOT, new Set([PALETTE, TOASTS, FEED]));
+    const references = await keysOf(ROOT, new Set([PALETTE, TOASTS, FEED]));
     expect(references.get(SHARED_MODULES)).toEqual(new Set([PALETTE, TOASTS]));
-    expect(await islandGroups(ROOT, [FEED, PALETTE, TOASTS])).toEqual([[PALETTE, TOASTS], [FEED]]);
+    expect(await groupsOf(ROOT, [FEED, PALETTE, TOASTS])).toEqual([[PALETTE, TOASTS], [FEED]]);
   });
 
-  test('islandGroups reads the app and partitions it in one call', async () => {
+  test('one call reads the app and partitions it', async () => {
     await write(
       POST,
       `island({ src: './like.island.tsx' }); island({ src: './likes-badge.island.tsx' });\n`,
     );
     await write(FEED_PAGE, `island({ src: './feed.island.tsx' });\n`);
-    expect(await islandGroups(ROOT, [BADGE, FEED, LIKE])).toEqual([[LIKE, BADGE].sort(), [FEED]]);
+    expect(await groupsOf(ROOT, [BADGE, FEED, LIKE])).toEqual([[LIKE, BADGE].sort(), [FEED]]);
   });
 });
 
@@ -151,7 +157,7 @@ describe('an app checked out under a node_modules directory', () => {
     try {
       await Bun.write(join(NESTED, LIKE), MOUNT);
       await Bun.write(join(NESTED, POST), `island({ src: './like.island.tsx' });\n`);
-      const references = await routeIslandReferences(NESTED, new Set([LIKE]));
+      const references = await keysOf(NESTED, new Set([LIKE]));
       expect(references.get(POST)).toEqual(new Set([LIKE]));
     } finally {
       await rm(NESTED, { recursive: true, force: true });
@@ -167,7 +173,7 @@ describe('an app checked out under a node_modules directory', () => {
         join(NESTED, vendored),
         `island({ src: '../../posts/[id]/like.island.tsx' });\n`,
       );
-      expect((await routeIslandReferences(NESTED, new Set([LIKE]))).size).toBe(0);
+      expect((await keysOf(NESTED, new Set([LIKE]))).size).toBe(0);
     } finally {
       await rm(NESTED, { recursive: true, force: true });
     }

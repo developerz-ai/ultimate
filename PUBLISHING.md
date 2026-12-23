@@ -353,6 +353,10 @@ appears in the real list by existing on disk, whether or not anyone updates this
 
 ## Ongoing releases (automated)
 
+**Before the bump, rehearse the tree on real apps**: `heavy bun run release:rehearse --app <dir> --json`.
+Each is cloned at its HEAD, upgraded by this tree's own `x upgrade` from loopback, and checked before
+and after; only a new red is a finding. The adopter canary asks the same of npm after the release.
+
 **`## [Unreleased]` in `CHANGELOG.md` IS the release notes.** Each change writes its note as one
 file, `.changes/<issue>-<slug>.md`: a `### Added`, `### Changed`, `### Deprecated`, `### Removed`,
 `### Fixed`, `### Security` or `### Highlights` line, a blank line, then its bullets — the block it

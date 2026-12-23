@@ -34,7 +34,7 @@ describe('unit · shipped guard · undeclared-env', () => {
       'packages/domain/src/c.tsx': 'export const c = import.meta.env.PUBLIC_KEY;\n',
       'packages/domain/src/d.ts': 'export const d = process.env["LEGACY_TOKEN"];\n',
       // A template's `${…}` is code: the read inside it is a read.
-      'packages/domain/src/e.ts': 'export const e = `key=${process.env.TEMPLATED}`;\n',
+      'packages/domain/src/e.ts': `export const e = \`key=\${process.env.TEMPLATED}\`;\n`,
     });
     expect(at(findings).sort()).toEqual([
       'apps/web/app/billing/b.ts',
@@ -78,7 +78,7 @@ describe('unit · shipped guard · undeclared-env', () => {
       'packages/domain/src/kb.generated.ts': [
         'export const doc = "set process.env.API_TOKEN, then call";',
         "export const two = 'or Bun.env[\\'API_TOKEN\\'] in a script';",
-        'export const tpl = `export TOKEN=${1} and read process.env.API_TOKEN`;',
+        `export const tpl = \`export TOKEN=\${1} and read process.env.API_TOKEN\`;`,
         "export const env = { PATH: Bun.env.PATH ?? '' };",
         '',
       ].join('\n'),

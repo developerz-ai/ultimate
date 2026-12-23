@@ -40,7 +40,13 @@ const BUDGET: Record<Surface, { readonly js: string }> = {
   site: { js: '0kb' },
   app: { js: '60kb' },
 };
-const budgetLiteral = (surface: Surface): string => `{ js: '${BUDGET[surface].js}' }`;
+/**
+ * The line every generated page test holds a budget by. Declared, never the number: the `budgets`
+ * step compares that with the built bytes, and the raise its finding asks for is an edit to the page
+ * — a test that repeated the literal turned following the `fix:` into a second red gate.
+ */
+export const BUDGET_DECLARED = `  // Declared, not repeated: \`x verify\` weighs the build against the number in page.tsx.
+  expect(page.config.budget.js).toBeDefined();`;
 /** `isr` without a trigger is `static` wearing a costume — @ultimat3/render rejects it at boot. */
 const REVALIDATE: Record<Surface, string> = { site: "\n  revalidate: { ttl: '1h' },", app: '' };
 
@@ -113,7 +119,7 @@ export const config = defineRoute({
   render: '${RENDER[surface]}',${REVALIDATE[surface]}
   hydrate: '${HYDRATE[surface]}',
   offline: '${OFFLINE[surface]}',
-  budget: ${budgetLiteral(surface)},
+  budget: ${budgetLiteral(surface, path)},
   meta: ({ t }) => ({
     title: t('${titleKey(path)}'),
     description: t('${titleKey(path).replace('.title', '.description')}'),
@@ -175,6 +181,15 @@ const paramsLiteral = (path: string): string => {
   return `{ ${params.map((name) => `${objectKey(name)}: ${singleQuoted(sampleValue(name))}`).join(', ')} }`;
 };
 
+/**
+ * A page with a `[param]` names the value the build weighs it at: a budget with none is compared
+ * with nothing on `app/`, and refused (`X_BUDGET_PARAMS_UNDECLARED`) on `site/`.
+ */
+const budgetLiteral = (surface: Surface, path: string): string =>
+  routeParams(path).length === 0
+    ? `{ js: '${BUDGET[surface].js}' }`
+    : `{ js: '${BUDGET[surface].js}', params: ${paramsLiteral(path)} }`;
+
 const routeTest = (
   surface: Surface,
   path: string,
@@ -214,7 +229,7 @@ unitTest('it declares its render mode, offline strategy and byte budget', async 
   const view = await renderRoute(page, request);
   expect(page.config.render).toBe('${RENDER[surface]}');
   expect(page.config.offline).toBe('${OFFLINE[surface]}');
-  expect(page.config.budget.js).toBe('${BUDGET[surface].js}');
+${BUDGET_DECLARED}
   // No island yet: what the page ships is what the config says, until the first \`island()\`.
   expect(view.islands).toEqual([]);
 });

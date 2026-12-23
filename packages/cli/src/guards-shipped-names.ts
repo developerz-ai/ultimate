@@ -36,6 +36,7 @@ export const SHIPPED_GUARD_NAMES = [
   'runtime-pin',
   'semantic-interactive',
   'state-colour',
+  'unawaited-enqueue',
   'unbounded-fanout',
   'undeclared-custom-property',
   'undeclared-env',

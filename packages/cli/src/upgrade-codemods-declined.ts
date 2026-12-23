@@ -63,15 +63,18 @@ export const declinedIn = async (app: CodemodApp): Promise<readonly DeclinedRow[
 /** Writes to `held` paths kept aside while the codemod runs; every other call reaches `app`. */
 function holding(app: CodemodApp, held: (path: string) => boolean) {
   const kept = new Map<string, string | null>();
+  /** The file each new path was moved from, whose line ending `release` hands on. */
+  const origin = new Map<string, string>();
   const read = async (path: string): Promise<string | undefined> =>
     kept.has(path) ? (kept.get(path) ?? undefined) : app.read(path);
   const view: CodemodApp = {
     root: app.root,
     read,
     exists: async (path) => (await read(path)) !== undefined,
-    write: async (path, source) => {
+    write: async (path, source, like) => {
+      if (like !== undefined) origin.set(path, like);
       if (held(path)) kept.set(path, source);
-      else await app.write(path, source);
+      else await app.write(path, source, like);
     },
     remove: async (path) => {
       if (held(path)) kept.set(path, null);
@@ -87,13 +90,13 @@ function holding(app: CodemodApp, held: (path: string) => boolean) {
       }
       return [...paths].sort();
     },
+    ...(app.stored === undefined ? {} : { stored: app.stored }),
   };
-  return { view, kept };
+  /** Puts one held path's final state through to `app`. */
+  const release = (path: string, text: string | null): Promise<void> =>
+    text === null ? app.remove(path) : app.write(path, text, origin.get(path));
+  return { view, kept, release };
 }
-
-/** Puts one held path's final state through to `app`. */
-const release = (app: CodemodApp, path: string, text: string | null): Promise<void> =>
-  text === null ? app.remove(path) : app.write(path, text);
 
 /**
  * `codemod`, held back whole when a row declines every file it would change, at the offer it would
@@ -106,7 +109,7 @@ function declinedBy(codemod: Codemod, rows: readonly DeclinedRow[]): Codemod {
   return {
     ...codemod,
     async run(app) {
-      const { view, kept } = holding(app, () => true);
+      const { view, kept, release } = holding(app, () => true);
       const result = await codemod.run(view);
       const changes: { path: string; text: string | null; row: DeclinedRow | undefined }[] = [];
       for (const [path, text] of kept) {
@@ -120,7 +123,7 @@ function declinedBy(codemod: Codemod, rows: readonly DeclinedRow[]): Codemod {
         });
       }
       if (changes.length === 0 || changes.some((change) => change.row === undefined)) {
-        for (const { path, text } of changes) await release(app, path, text);
+        for (const { path, text } of changes) await release(path, text);
         return result;
       }
       const skipped: CodemodSkip[] = changes.map(({ path, row }) => ({
@@ -158,13 +161,13 @@ export async function offersOf(
     return {
       ...codemod,
       async run(staged) {
-        const { view, kept } = holding(staged, () => true);
+        const { view, kept, release } = holding(staged, () => true);
         const result = await codemod.run(view);
         for (const [path, text] of kept) {
           const before = await staged.read(path);
           if ((text ?? undefined) !== before)
             offers.push({ path, offer: offerOf(before, text ?? undefined) });
-          await release(staged, path, text);
+          await release(path, text);
         }
         return result;
       },

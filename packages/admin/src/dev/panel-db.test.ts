@@ -227,11 +227,11 @@ describe('blankOpaqueSpans', () => {
     // A generous bound: far above linear work on one runner, far below a backtracking blow-up.
     const BOUND_MS = 750;
     const shapes = [
-      (size: number) => "'" + "'".repeat(size * 2) + 'a',
-      (size: number) => "'" + 'x'.repeat(size),
-      (size: number) => '$tag$' + 'x$'.repeat(size),
-      (size: number) => '/*' + 'x'.repeat(size),
-      (size: number) => '"' + '""'.repeat(size) + 'a',
+      (size: number) => `'${"'".repeat(size * 2)}a`,
+      (size: number) => `'${'x'.repeat(size)}`,
+      (size: number) => `$tag$${'x$'.repeat(size)}`,
+      (size: number) => `/*${'x'.repeat(size)}`,
+      (size: number) => `"${'""'.repeat(size)}a`,
     ];
     for (const shape of shapes) {
       for (const size of [1_000, 10_000, 50_000]) {

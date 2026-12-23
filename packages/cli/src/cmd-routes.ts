@@ -14,7 +14,7 @@ import { BadFlagError, UnknownCommandError } from './errors';
 import { msg } from './messages';
 import type { CommandResult } from './output';
 import { flagString } from './parse';
-import { plainAppRoutes, renderRouteRows, routeRows } from './route-table';
+import { appRouteRows, renderRouteRows } from './route-table';
 
 /**
  * A closed set, because the filter was a bare `===`: `x routes --surface App` and `--surface pages`
@@ -54,7 +54,7 @@ export const routesCommand: CliCommand = {
     // `--transport` already follows.
     const surface = readSurfaceFilter(flagString(ctx.args, 'surface'));
     const { findings } = await loadApp(root);
-    const routes = routeRows(await plainAppRoutes(root)).filter(
+    const routes = (await appRouteRows(root)).filter(
       (route) => surface === undefined || route.surface === surface,
     );
     return {

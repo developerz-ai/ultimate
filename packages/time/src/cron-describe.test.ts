@@ -28,6 +28,12 @@ describe('describeCron', () => {
     expect(describeCron('0 0 1 1 *', 'de', EN)).toContain('Januar');
   });
 
+  test('a stepped day field names its days, and a range over every day names none', () => {
+    expect(describeCron('0 9 */10 * *', 'en', EN)).toContain('1, 11, 21, and 31');
+    expect(describeCron('0 9 * * */3', 'en', EN)).toContain('Wednesday, Saturday, and Sunday');
+    expect(describeCron('0 9 1-31 * 1-7', 'en', EN)).toBe('at 09:00 every day');
+  });
+
   test('every phrase comes from the caller, so no English leaks into another locale', () => {
     const de: CronPhrases = { ...EN, at: 'um {time}', everyDay: 'täglich' };
     expect(describeCron('0 3 * * *', 'de', de)).toBe('um 03:00 täglich');

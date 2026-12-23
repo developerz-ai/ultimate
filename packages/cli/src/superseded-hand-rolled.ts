@@ -8,6 +8,9 @@ import type { SupersededWorkaround } from './superseded';
 const NOT_A_TEST = /^(?!.*\.test\.[cm]?[jt]sx?$)/;
 
 const DISCOVERY = String.raw`\.well-known\/openid-configuration`;
+const PATH = new RegExp(DISCOVERY);
+/** The two legs `oidcLogin` returns, wired by hand over a discovered provider. */
+const LOGIN = /\boauthLogin\s*\(/;
 
 /** `{ jwks_uri: jwksUrl } =` and `({ jwks_uri: jwksUrl }) =>`: a client READING the field. */
 const DESTRUCTURED = /\{[^{}]*\}\s*(?:=(?![=>])|\)\s*=>)/g;
@@ -86,12 +89,45 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
         /\b(?:budgets?|X_BUDGET_UNMEASURED|verify|gate)\b/i,
         /\b(?:first|before)\b/i,
       ],
-      near: /\bx build\b/,
+      // `x('build', …)`: `x new`'s own bin/check.ts, until 30.0.0 made it needless.
+      near: /\bx build\b|\bx\(\s*['"]build['"]/,
     },
     shippedIn: '30.0.0',
     replacement:
       'x verify, whose budgets step runs x build --target static when the stats are missing or stale',
     fix: 'x verify --json   # the budgets step builds first whenever .x/build-stats.json is missing or older than the source; delete the build step from the wrapper, and the wrapper if that was its job',
+  },
+  {
+    // A stop script finding `x dev` by name, port or pid file and signalling it. `x stop` signals
+    // the one pid this checkout's lock names; a `pkill -f` also ends every other checkout's.
+    id: 'stop-by-hand',
+    pattern: {
+      code: /(?:^|[\s;|&({!])(?:p?kill|killall|fuser)\s+[-"'$\w]|\bprocess\.kill\s*\(/,
+      files: /^(?:bin|scripts)\/stop(?:\.(?:sh|bash|[cm]?[jt]s))?$/,
+      unless: (code) => /\bx stop\b|\bx\(\s*['"]stop['"]/.test(code),
+    },
+    shippedIn: '30.0.0',
+    replacement: 'x stop, which signals only the pid in .x/dev.lock and returns once it has exited',
+    fix: 'x stop --json   # exit 0 with nothing running too: make bunx x stop the whole body of the script, after its cd to the app root, and delete the pid lookup',
+  },
+  {
+    // A local gate runner cutting the test steps into parts it runs in turn, so that no part met the
+    // 8 minutes every suite once had. Only that reason, and only in `bin/` or `scripts/`: shards on
+    // parallel CI runners buy wall time, which is what `--shard` is for.
+    id: 'suite-sharding-wrapper',
+    pattern: {
+      comment: [
+        /\b(?:shards?|parts?|chunks?|slices|batches)\b/i,
+        /\b(?:one at a time|one by one|one after (?:another|the other)|sequential(?:ly)?|serially|in turn|in sequence)\b/i,
+        /\b(?:deadline|time(?:s|d)?[- ]?out|X_VERIFY_STEP_TIMEOUT)\b/i,
+        /\b(?:verify|gate|suites?)\b/i,
+      ],
+      files: /^(?:bin|scripts)\/(?!.*\.(?:md|test\.[cm]?[jt]sx?)$)/,
+    },
+    shippedIn: '32.1.0',
+    replacement:
+      'x verify, whose test steps each get a deadline sized by their files and last timings',
+    fix: 'x verify --json   # one run of every suite: a test step over more files, or slower at its last run, gets a longer deadline, to 45 min; delete the runner and its parts (x.verify.json stepTimeoutMs still sets a deadline by hand, and x verify plan splits the gate across CI runners)',
   },
   {
     // A blocking, exclusive, transaction-scoped advisory lock by hand is the workaround whatever its
@@ -116,13 +152,14 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     fix: "retryFor(error.code) — or read error.retry, 'retryable' | 'retry-after' | 'terminal' (import { retryFor } from '@ultimat3/core'); delete the match on the error's text",
   },
   {
-    // A copied sign-in slice fetching an issuer's discovery document itself. Never a test, and
-    // never a test identity provider (#1805): `servesDiscovery` plays the issuer's side.
+    // A copied sign-in slice reaching an issuer's discovery document itself: by its path, or by
+    // `discoverOAuthProvider` feeding an `oauthLogin` of its own. Never a test, and never a test
+    // identity provider (#1805): `servesDiscovery` plays the issuer's side.
     id: 'oidc-by-hand',
     pattern: {
-      code: /\.well-known\/openid-configuration/,
+      code: /\.well-known\/openid-configuration|\bdiscoverOAuthProvider\s*\(/,
       files: NOT_A_TEST,
-      unless: servesDiscovery,
+      unless: (code) => servesDiscovery(code) || !(PATH.test(code) || LOGIN.test(code)),
     },
     shippedIn: '32.1.0',
     replacement: "oidcLogin(auth, { issuer, clientId, toActor }) from '@ultimat3/auth'",

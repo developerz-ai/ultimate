@@ -261,8 +261,12 @@ means writing the ~40-line adapter below yourself. All three implement Standard 
 any of them works identically once wired.
 
 ```ts
-import { configureSchemaProvider } from '@ultimat3/schema';
-import { arkNamespace, arkToNode } from './ark';   // your ~40-line adapter
+import { configureSchemaProvider, type SchemaNode, type TNamespace } from '@ultimat3/schema';
+
+// your ~40-line adapter: the `t` this app writes, built from the library's own types
+declare const arkNamespace: TNamespace;
+// and its schema as the IR; `undefined` for a value the library did not build
+declare function arkToNode(schema: unknown): SchemaNode | undefined;
 
 configureSchemaProvider({ vendor: 'arktype', t: arkNamespace, introspect: arkToNode });
 ```

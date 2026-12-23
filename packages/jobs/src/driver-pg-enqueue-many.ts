@@ -7,6 +7,7 @@ import { uuidV7 } from '@ultimat3/core';
 import { nowMs } from './clock';
 import type { EnqueueRequest, EnqueueResult } from './driver';
 import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
+import { stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
 
 /**
@@ -60,16 +61,17 @@ select r.id, r.run_id,
  * Who answers a request the insert skipped, one row per request: the job under its own id — a
  * publish repeated, `pick` 0 — or the LIVE holder of its key in its name and tenant, `pick` 1,
  * which `SQL_FIND_LIVE_BY_KEY` reads one at a time. A request neither finds is a holder that
- * settled between the two statements, and goes back through `enqueue`, which retries it.
+ * settled between the two statements, and goes back through `enqueue`, which retries it. So does one
+ * whose holder a cancel is undoing (`stopping`): it is no duplicate of that run, and runs after it.
  */
 export const SQL_ENQUEUE_MANY_RESOLVE = `
-select (t.r->>'ord')::int as ord, x.id, x.run_id
+select (t.r->>'ord')::int as ord, x.id, x.run_id, x.stopping
   from jsonb_array_elements($1::jsonb) as t(r)
   cross join lateral (
-    select c.id, c.run_id, c.pick from (
-      select j.id, j.run_id, 0 as pick from x_jobs j where j.id = (t.r->>'id')::uuid
+    select c.id, c.run_id, c.pick, c.stopping from (
+      select j.id, j.run_id, 0 as pick, false as stopping from x_jobs j where j.id = (t.r->>'id')::uuid
       union all
-      select j.id, j.run_id, 1 as pick from x_jobs j
+      select j.id, j.run_id, 1 as pick, ${stopping('j')} as stopping from x_jobs j
        where j.name = t.r->>'name'
          and j.idempotency_key = t.r->>'idempotencyKey'
          and coalesce(j.tenant_id, '') = coalesce(t.r->>'tenantId', '')
@@ -87,6 +89,7 @@ interface Inserted {
 
 interface Resolved extends Inserted {
   readonly ord: number | string;
+  readonly stopping?: boolean;
 }
 
 /** A request with its ids settled: the batch is read back by id, so every row needs one. */
@@ -140,7 +143,7 @@ export async function pgEnqueueMany(
   const found = await exec().query<Resolved>(SQL_ENQUEUE_MANY_RESOLVE, [JSON.stringify(skipped)]);
   for (const row of found) {
     const ord = Number(row.ord);
-    if (stated[ord] === undefined) continue;
+    if (stated[ord] === undefined || row.stopping === true) continue;
     results[ord] = { id: row.id, runId: row.run_id, deduped: true };
   }
   const answered: EnqueueResult[] = [];

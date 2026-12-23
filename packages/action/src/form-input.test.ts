@@ -96,4 +96,41 @@ describe('a page POST binding coerces its form the same way', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ t: 'from-url', ok: true, count: 4 });
   });
+
+  // RFC 8058: the URL carries the whole input and the body is the one fixed field, so a numeric id
+  // that stayed text was a 400 the mail client never shows anybody.
+  const oneClick = action({
+    input: t.object({
+      list: t.number.int(),
+      all: t.boolean,
+      topics: t.array(t.string),
+      'List-Unsubscribe': t.string,
+    }),
+    output: t.object({ list: t.number.int(), all: t.boolean, topics: t.array(t.string) }),
+    policy: allow(),
+    handle: ({ input }) => ({ list: input.list, all: input.all, topics: input.topics }),
+  }).named('leaveList');
+
+  const click = (search: string, body: string, type = URLENCODED['content-type']) =>
+    httpServer({ routes: [toPostBinding(oneClick, '/baja')], config: oneProcess() }).fetch(
+      new Request(`http://dev.test/baja${search}`, {
+        method: 'POST',
+        headers: { origin: 'http://dev.test', 'content-type': type },
+        body,
+      }),
+    );
+
+  test('a number, a boolean and a one-item list in the URL reach the schema typed', async () => {
+    const response = await click('?list=3&all=true&topics=x', 'List-Unsubscribe=One-Click');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ list: 3, all: true, topics: ['x'] });
+  });
+
+  test('a URL value that is not one is refused, and a JSON body beside it is never coerced', async () => {
+    expect((await click('?list=x&all=true&topics=x', 'List-Unsubscribe=One-Click')).status).toBe(
+      400,
+    );
+    const json = JSON.stringify({ all: 'true', topics: [], 'List-Unsubscribe': 'One-Click' });
+    expect((await click('?list=3', json, 'application/json')).status).toBe(400);
+  });
 });

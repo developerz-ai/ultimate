@@ -80,6 +80,8 @@ export interface FeedLabels {
   readonly like: string;
   /** While a like waits in the outbox with the network gone: information, not an error. */
   readonly queued: string;
+  /** The server refused a like — a session that ended in another tab — and took it back. */
+  readonly refused?: string;
   /**
    * The sync node's "a new build is live", read off the socket this island already holds. The
    * layout's banner hears the service worker; this is the socket's half, where no extra byte buys it.
@@ -110,6 +112,7 @@ function Feed(props: FeedIslandProps): JSX.Element {
   const connection = useConnection();
   const like = useMutation(LIKE_POST);
   const outbox = useOutbox();
+  const [refused, setRefused] = createSignal(false);
   /**
    * The pull's and the button's one re-read: `refetch` settles when the read has, so the busy state
    * lasts exactly as long. The feed is LIVE, so that is at once: its socket is its refresh.
@@ -140,6 +143,13 @@ function Feed(props: FeedIslandProps): JSX.Element {
       </Show>
       <Show when={outbox.size > 0}>
         <p data-role="queued">{props.labels.queued}</p>
+      </Show>
+      <Show when={refused() && props.labels.refused}>
+        {(refusal) => (
+          <p role="alert" data-role="refused">
+            {refusal()}
+          </p>
+        )}
       </Show>
       <Show when={props.commands}>
         {(commands) => (
@@ -192,8 +202,11 @@ function Feed(props: FeedIslandProps): JSX.Element {
                         type="button"
                         data-like-button={post.id}
                         onClick={() => {
-                          // A refusal has already taken its overlay back; the count IS the answer.
-                          void like({ postId: post.id, orgId: props.orgId }).catch(() => undefined);
+                          // A refusal has already taken its overlay back; the line above says so.
+                          void like({ postId: post.id, orgId: props.orgId }).then(
+                            () => setRefused(false),
+                            () => setRefused(true),
+                          );
                         }}
                       >
                         {props.labels.like}

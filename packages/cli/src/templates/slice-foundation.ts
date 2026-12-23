@@ -10,6 +10,8 @@ import { entityFiles } from './entity';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
 import { ORG_WRITE_RULE, policyFiles } from './policy';
+import type { RowShape } from './row-shape';
+import { DEFAULT_COLUMNS, isDefaultColumns, readRowShape } from './row-shape';
 
 /**
  * Which slice modules a generator's own source imports. Named per generator rather than emitted as
@@ -241,33 +243,44 @@ function nestedPattern(code: string): boolean {
   return false;
 }
 
-/** `    title: text({ max: 200 }),` — one column of an entity, as its name and its builder. */
-const COLUMN_LINE = /^ {4}([A-Za-z_$][\w$]*): ([A-Za-z_$][\w$]*)\(/gm;
-
-const columnsOf = (entitySource: string): string =>
-  [...stripComments(entitySource).matchAll(COLUMN_LINE)]
-    .map((match) => `${match[1] ?? ''}: ${match[2] ?? ''}`)
-    .join(', ');
+/** A module's code, comments and layout aside: what two spellings of one declaration share. */
+const codeOf = (source: string): string =>
+  stripComments(source)
+    .replace(/\s+/g, '')
+    .replace(/,(?=[)\]}])/g, '');
 
 /**
- * Whether a generated TEST may store a row in this slice: its entity declares exactly the columns
- * `x g entity` scaffolds for this feature — read off the entity this generator would write, never
- * a second list — and its `repo.ts`, when one is on disk, still exports `insert`. A slice an author
- * reshaped has a row this generator cannot spell (one more required column is enough), so its
- * tests assert the branches that need none and leave the stored-row case to the author.
+ * The row a generated TEST may store in this slice, or `undefined`: its entity declares columns this
+ * generator writes, and its `repo.ts`, when one is on disk, still exports `insert`. Named columns
+ * (`x g entity invoice number:text`) must also stand under the rules written with them, since a
+ * rule an author added can refuse a sample value. A slice an author reshaped has a row this
+ * generator cannot spell, so its tests assert the branches that need none and leave the stored-row
+ * case to the author.
  */
+export function sliceRowShape(
+  target: FeatureTarget,
+  sliceEntity: string | undefined,
+  sliceRepo: string | undefined,
+): RowShape | undefined {
+  if (sliceEntity === undefined) return undefined;
+  if (sliceRepo !== undefined && !sliceExports(sliceRepo, 'insert')) return undefined;
+  const shape = readRowShape(sliceEntity);
+  if (shape === undefined) return undefined;
+  if (isDefaultColumns(shape.columns)) return { ...shape, columns: DEFAULT_COLUMNS };
+  const written = entityFiles(target.feature, { ...target, ...shape }).find((file) =>
+    file.path.endsWith('/entity.ts'),
+  );
+  return codeOf(sliceEntity) === codeOf(String(written?.contents)) ? shape : undefined;
+}
+
+/** Whether that row is the default one: what `backfill`, `export-rows` and `import-rows` move. */
 export function sliceTakesScaffoldRow(
   target: FeatureTarget,
   sliceEntity: string | undefined,
   sliceRepo: string | undefined,
 ): boolean {
-  if (sliceEntity === undefined) return false;
-  const scaffold = entityFiles(target.feature, target).find((file) =>
-    file.path.endsWith('/entity.ts'),
-  );
-  const wanted = columnsOf(String(scaffold?.contents ?? ''));
-  if (wanted === '' || columnsOf(sliceEntity) !== wanted) return false;
-  return sliceRepo === undefined || sliceExports(sliceRepo, 'insert');
+  const shape = sliceRowShape(target, sliceEntity, sliceRepo);
+  return shape !== undefined && isDefaultColumns(shape.columns);
 }
 
 /**

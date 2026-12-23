@@ -4,7 +4,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { type AnyColumn, clearRegistry, entity, text, uuid } from '@ultimat3/entity';
-import { entityTenantFindings } from './exercise-static';
+import { entityTenantFindings, viewTenantWarnings } from './exercise-static';
 
 afterAll(() => clearRegistry());
 
@@ -126,5 +126,74 @@ describe('unit · entityTenantFindings', () => {
       ['X_ENTITY_TENANT_UNDECLARED', 'xs_loop_a'],
       ['X_ENTITY_TENANT_UNDECLARED', 'xs_loop_b'],
     ]);
+  });
+});
+
+// A view declares no foreign key, so the walk above never reached one: `select id, org_id as
+// organisation from docs` was read for every tenant with nothing said (sweep 1223, D6).
+describe('unit · viewTenantWarnings', () => {
+  const view = (name: string, sql: string, options: { shared?: string; org?: boolean } = {}) =>
+    entity(name, {
+      view: { sql },
+      ...(options.shared === undefined ? {} : { shared: options.shared }),
+      columns: {
+        id: uuid().primaryKey(),
+        ...(options.org === true ? { orgId: uuid().tenant() } : { organisation: uuid() }),
+      },
+    });
+  const warned = (entities: readonly { $describe(): ReturnType<typeof docs.$describe> }[]) =>
+    viewTenantWarnings(entities.map((e) => e.$describe()));
+
+  test('a view that renames the tenant column is named, with the table it reads and the fix', () => {
+    const renamed = view('xs_v_renamed', 'select id, org_id as organisation from xs_docs');
+    const [warning, ...rest] = warned([orgs, docs, renamed]);
+    expect(rest).toEqual([]);
+    expect(warning).toStartWith('X_ENTITY_TENANT_UNDECLARED view xs_v_renamed ');
+    expect(warning).toContain('xs_v_renamed -> xs_docs');
+    expect(warning).toContain("orgId: uuid().tenant()   # in entity('xs_v_renamed'");
+    expect(warning).toContain("shared: '<why");
+    // A warning in 33.x, never a finding: an app's green gate stays green (wiki/Stability.md).
+    expect(codesAt([orgs, docs, renamed])).toEqual([]);
+  });
+
+  test('a join, a quoted schema-qualified name, a CTE and a view over a view are all read', () => {
+    const joined = view(
+      'xs_v_join',
+      'select o.id from xs_orgs o left join "public"."xs_docs" d on true',
+    );
+    const cte = view('xs_v_cte', 'with recent as (select * from xs_docs) select id from recent');
+    const nested = view('xs_v_nested', 'select id from xs_v_cte');
+    expect(warned([orgs, docs, joined, cte, nested]).map((line) => line.split(' ')[2])).toEqual([
+      'xs_v_cte',
+      'xs_v_join',
+      'xs_v_nested',
+    ]);
+  });
+
+  test('a view over an untenanted child reaches the tenant through that child', () => {
+    const urls = view('xs_v_urls', 'select id from xs_attachments');
+    expect(warned([docs, attachments, urls])[0]).toContain(
+      'xs_v_urls -> xs_attachments -> xs_docs',
+    );
+  });
+
+  test('a view with the tenant column, a reason, or no tenant table says nothing', () => {
+    const scoped = view('xs_v_scoped', 'select id, org_id from xs_docs', { org: true });
+    const reasoned = view('xs_v_shared', 'select id from xs_docs', { shared: 'platform totals' });
+    const loose = view('xs_v_loose', 'select id from xs_shared_links');
+    expect(warned([orgs, docs, sharedLinks, scoped, reasoned, loose])).toEqual([]);
+  });
+
+  test('a view whose own column references the tenant table stays the finding it was', () => {
+    const keyed = entity('xs_v_keyed', {
+      view: { sql: 'select id, id as doc_id from xs_docs', materialized: true },
+      columns: { id: uuid().primaryKey(), docId: uuid().references(() => docs.id) },
+    });
+    expect(codesAt([docs, keyed])).toEqual([['X_ENTITY_TENANT_UNDECLARED', 'xs_v_keyed']]);
+    expect(warned([docs, keyed])).toEqual([]);
+  });
+
+  test('a table is never warned about here: its foreign key is the finding', () => {
+    expect(warned([docs, attachments])).toEqual([]);
   });
 });

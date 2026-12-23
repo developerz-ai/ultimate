@@ -11,6 +11,7 @@ import type { PgConnection } from './pg-connection';
 import { assertIdentifier } from './pg-identifier';
 import { dialReplication, type SlotGap } from './pg-replication-dial';
 import { drainGoodbye } from './pg-replication-goodbye';
+import type { ReplicationStreamHandlers } from './pg-replication-handlers';
 import {
   type ConfirmAttempt,
   StreamLiveness,
@@ -26,6 +27,7 @@ import type { Scheduler } from './thundering-herd';
 import { unrefScheduler } from './unref-scheduler';
 
 // Moved next door; their importers (`server.ts`, `changefeed.ts`, the tests) keep this path.
+export type { ReplicationStreamHandlers } from './pg-replication-handlers';
 export { changeLsn, commitPositionOf } from './pg-replication-position';
 export type { ReplicationStreamStats } from './pg-replication-stats';
 
@@ -49,17 +51,6 @@ interface Transaction {
   sequence: number;
   /** The keyed write this transaction is (`ChangeEvent.write`), from its opening WAL message. */
   write?: string | undefined;
-}
-
-export interface ReplicationStreamHandlers {
-  readonly from?: string | undefined;
-  onChange(event: ChangeEvent): void | Promise<void>;
-  /** Called once when the pump dies on its own; never for a `stop()`. */
-  readonly onEnd?: ((reason: string) => void) | undefined;
-  /** The stream is continuous no more — its slot was recreated under `from` — so re-read all. */
-  readonly onResync?: ((reason: string) => void) | undefined;
-  /** Where the stream resumed — every change above it is delivered (`DialedStream.resumed`). */
-  readonly onResume?: ((at: string) => void) | undefined;
 }
 
 /**
@@ -94,6 +85,7 @@ export class PgReplicationStream {
   readonly #slotGap: SlotGap = { createdUnder: null };
   #intervalMs = DEFAULT_STATUS_INTERVAL_MS;
   #onEnd: ((reason: string) => void) | undefined;
+  #onConfirm: (() => void) | undefined;
   /** The goodbye's deadline timer (`drainGoodbye`); a test fires it. */
   readonly #schedule: Scheduler;
 
@@ -150,6 +142,7 @@ export class PgReplicationStream {
     this.#failure = null;
     this.#confirmFailures = 0;
     this.#onEnd = handlers.onEnd;
+    this.#onConfirm = handlers.onConfirm;
     this.#liveness.reset();
     // A confirm the last run parked on a dead socket never settles: queued behind it, every
     // confirm of this run would park too, and the slot would never be confirmed again.
@@ -427,6 +420,7 @@ export class PgReplicationStream {
       return;
     }
     void this.#confirmOnTimer();
+    this.#onConfirm?.();
   }
 
   /**

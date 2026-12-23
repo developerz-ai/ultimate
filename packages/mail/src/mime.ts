@@ -20,15 +20,21 @@ export interface MimeOptions {
 const CRLF = '\r\n';
 /** RFC 5322's soft line-fold target for headers. */
 const MAX_FOLD_LINE = 78;
+/** RFC 5322's hard one: a server refuses a longer line, or cuts it. */
+const MAX_LINE = 998;
+/** RFC 2047: a header line holding an encoded-word may not exceed this. */
+const MAX_ENCODED_LINE = 76;
 /** RFC 2045's hard line-length cap for quoted-printable, the trailing `=` included. */
 const MAX_QP_LINE = 76;
 /** RFC 2047: an encoded-word (prefix + payload + suffix) may not exceed this. */
 const MAX_ENCODED_WORD = 75;
 const ENCODED_WORD_PREFIX = '=?UTF-8?B?';
 const ENCODED_WORD_SUFFIX = '?=';
-// The largest byte chunk whose base64 form still fits the encoded-word budget above.
-const MAX_CHUNK_BYTES =
-  Math.floor((MAX_ENCODED_WORD - ENCODED_WORD_PREFIX.length - ENCODED_WORD_SUFFIX.length) / 4) * 3;
+/** The largest byte chunk whose base64 form still fits an encoded-word of `width` characters. */
+const chunkBytes = (width: number): number =>
+  Math.floor((width - ENCODED_WORD_PREFIX.length - ENCODED_WORD_SUFFIX.length) / 4) * 3;
+/** What stands before a value on a continuation line: the one space folding leaves there. */
+const CONTINUATION_LEAD = 1;
 
 const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const MONTH_NAMES = [
@@ -69,7 +75,11 @@ export function buildMimeMessage(message: MailMessage, options: MimeOptions): st
       if (mode === 'address' && hasNonAsciiAddrSpec(part))
         throw headerInvalid(name, message.mailId, 'non-ascii');
     }
-    headerLines.push(foldHeaderLine(name, parts.map((part) => encodeAs(mode, part)).join(', ')));
+    // The first part shares its line with the field name; every later one can open its own.
+    const wired = parts.map((part, index) =>
+      encodeAs(mode, part, index === 0 ? name.length + 2 : CONTINUATION_LEAD),
+    );
+    headerLines.push(foldHeaderLine(name, wired.join(', ')));
   };
 
   header('From', options.from, 'address');
@@ -121,10 +131,10 @@ const ADDRESS_HEADERS: ReadonlySet<string> = new Set(['Reply-To']);
  */
 type HeaderMode = 'verbatim' | 'value' | 'address';
 
-function encodeAs(mode: HeaderMode, value: string): string {
+function encodeAs(mode: HeaderMode, value: string, lead: number): string {
   if (mode === 'verbatim') return value;
-  if (mode === 'value') return encodeHeaderValue(value);
-  return encodeAddressPhrase(value);
+  if (mode === 'value') return encodeHeaderValue(value, lead);
+  return encodeAddressPhrase(value, lead);
 }
 
 /**
@@ -138,12 +148,12 @@ function encodeAs(mode: HeaderMode, value: string): string {
  * encoded words are legal in a phrase and nowhere else, so there is no encoding this function
  * could apply to it. `buildMimeMessage` refuses one before it reaches this line.
  */
-export function encodeAddressPhrase(address: string): string {
+export function encodeAddressPhrase(address: string, lead = CONTINUATION_LEAD): string {
   const match = ADDRESS_SPEC.exec(address);
   if (match === null) return address;
   const phrase = address.slice(0, match.index).trim();
   if (phrase === '') return address;
-  if (!isPureAscii(phrase)) return `${encodeHeaderValue(phrase)} <${match[1] ?? ''}>`;
+  if (!isPureAscii(phrase)) return `${encodeHeaderValue(phrase, lead)} <${match[1] ?? ''}>`;
   if (!needsQuoting(phrase)) return address;
   return `"${phrase.replace(/["\\]/g, (char) => `\\${char}`)}" <${match[1] ?? ''}>`;
 }
@@ -192,32 +202,44 @@ export function addressDomain(address: string): string {
   return at === -1 ? spec : spec.slice(at + 1);
 }
 
-/** RFC 2047 `=?UTF-8?B?…?=` when the value is not pure ASCII, otherwise the value unchanged. */
-export function encodeHeaderValue(value: string): string {
-  if (isPureAscii(value)) return value;
+/**
+ * RFC 2047 `=?UTF-8?B?…?=` when the value is not pure ASCII — or is ASCII with a run no fold could
+ * break, which would leave as one line past the 998 a server accepts — otherwise the value
+ * unchanged. `lead` is how much of its first line is taken, so the first word is cut to fit beside
+ * the field name: a full-width one did not, and there is no fold point in front of it.
+ */
+export function encodeHeaderValue(value: string, lead = CONTINUATION_LEAD): string {
+  if (isPureAscii(value) && !hasUnfoldableRun(value, lead)) return value;
   // Encoded-words are joined by a plain space, not a hard fold: RFC 2047 says any linear
   // whitespace between adjacent encoded-words is discarded on decode, so `foldHeaderLine`
   // is free to turn that space into a CRLF continuation later without changing the meaning.
-  return utf8Chunks(value)
+  return utf8Chunks(value, chunkBytes(Math.min(MAX_ENCODED_WORD, MAX_ENCODED_LINE - lead)))
     .map((chunk) => `${ENCODED_WORD_PREFIX}${base64Utf8(chunk)}${ENCODED_WORD_SUFFIX}`)
     .join(' ');
 }
 
-/** Splits `text` on whole code points so no chunk's UTF-8 form exceeds `MAX_CHUNK_BYTES`. */
-function utf8Chunks(text: string): string[] {
+const hasUnfoldableRun = (value: string, lead: number): boolean =>
+  value.split(' ').some((run) => run.length > MAX_LINE - lead);
+
+/**
+ * Splits `text` on whole code points so no chunk's UTF-8 form exceeds an encoded-word — the first
+ * one no more than `firstBytes`, what is left of the line it shares with the field name.
+ */
+function utf8Chunks(text: string, firstBytes: number): string[] {
   const encoder = new TextEncoder();
   const chunks: string[] = [];
+  const full = chunkBytes(MAX_ENCODED_WORD);
   let chunk = '';
-  let chunkBytes = 0;
+  let bytes = 0;
   for (const char of text) {
     const charBytes = encoder.encode(char).length;
-    if (chunk !== '' && chunkBytes + charBytes > MAX_CHUNK_BYTES) {
+    if (chunk !== '' && bytes + charBytes > (chunks.length === 0 ? firstBytes : full)) {
       chunks.push(chunk);
       chunk = '';
-      chunkBytes = 0;
+      bytes = 0;
     }
     chunk += char;
-    chunkBytes += charBytes;
+    bytes += charBytes;
   }
   if (chunk !== '') chunks.push(chunk);
   return chunks;
@@ -234,8 +256,9 @@ function isPureAscii(value: string): boolean {
 /**
  * `Name: value` folded to <= 78 chars per line with CRLF + single space continuations. The value
  * is copied through, never re-spaced: unfolding restores exactly one space per fold point, so a
- * subject that legitimately holds a run of spaces survives the round trip. A value with no fold
- * point (one very long URL) stays over-long rather than being broken mid-token.
+ * subject that legitimately holds a run of spaces survives the round trip. A token longer than a
+ * line (one very long URL) stays over-long rather than being broken, and the fold comes after it:
+ * stopping there sent the whole rest of the header as one line.
  */
 export function foldHeaderLine(name: string, value: string): string {
   const lines: string[] = [];
@@ -243,9 +266,11 @@ export function foldHeaderLine(name: string, value: string): string {
   // The space after the colon is not a fold point, and neither is a continuation's own leading
   // space: folding there would emit a line holding nothing but the field name.
   let earliest = name.length + 1;
-  while (remainder.length > MAX_FOLD_LINE) {
-    const at = remainder.lastIndexOf(' ', MAX_FOLD_LINE);
-    if (at <= earliest) break;
+  const limit = value.includes(ENCODED_WORD_PREFIX) ? MAX_ENCODED_LINE : MAX_FOLD_LINE;
+  while (remainder.length > limit) {
+    const before = remainder.lastIndexOf(' ', limit);
+    const at = before > earliest ? before : remainder.indexOf(' ', limit + 1);
+    if (at === -1) break;
     lines.push(remainder.slice(0, at));
     remainder = ` ${remainder.slice(at + 1)}`;
     earliest = 0;

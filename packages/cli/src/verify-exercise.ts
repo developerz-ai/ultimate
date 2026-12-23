@@ -25,11 +25,17 @@ const FINDING = t.object({
   docs: t.optional(t.string),
   at: t.optional(t.string),
 });
-const DOCUMENT = t.object({ ok: t.boolean, findings: t.optional(t.array(FINDING)) });
+const DOCUMENT = t.object({
+  ok: t.boolean,
+  findings: t.optional(t.array(FINDING)),
+  /** `x exercise`'s own `!` lines: a page whose load threw, a read that found no row. */
+  data: t.optional(t.object({ warnings: t.optional(t.array(t.string)) })),
+});
 
 interface ExerciseDocument {
   readonly ok: boolean;
   readonly findings?: readonly Finding[];
+  readonly data?: { readonly warnings?: readonly string[] };
 }
 
 export const exerciseStep: VerifyStep = {
@@ -42,11 +48,13 @@ export const exerciseStep: VerifyStep = {
     const parsed = DOCUMENT.safeParse(documentIn(result.stdout));
     const document = parsed.issues === undefined ? (parsed.value as ExerciseDocument) : undefined;
     const reported = document?.findings ?? [];
+    const said = document?.data?.warnings ?? [];
+    const warnings = said.length === 0 ? {} : { warnings: said };
     // The exit code is the verdict, as `fromExec` reads every child's; the document adds the
     // findings, and a document that says red is red whatever the exit. A red with nothing to say
     // is still red, under the code for a CLI that failed without saying why.
     if (result.ok && document?.ok !== false && reported.length === 0) {
-      return { ok: true, findings: [], output: execOutput(result) };
+      return { ok: true, findings: [], ...warnings, output: execOutput(result) };
     }
     const findings: readonly Finding[] =
       reported.length > 0
@@ -59,6 +67,6 @@ export const exerciseStep: VerifyStep = {
               docs: errorDocsUrl('X_CLI_UNEXPECTED'),
             },
           ];
-    return { ok: false, findings, output: execOutput(result) };
+    return { ok: false, findings, ...warnings, output: execOutput(result) };
   },
 };

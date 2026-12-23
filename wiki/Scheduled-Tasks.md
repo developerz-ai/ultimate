@@ -105,7 +105,7 @@ Manual `enqueue()` and a scheduled tick differ in exactly one place: the key. A 
 
 | Field | Required | Rule |
 |---|---|---|
-| `cron` | yes | standard 5-field expression. No seconds field, no `@hourly` aliases — one way to write it |
+| `cron` | yes | standard 5-field expression. No seconds field, no `@hourly` aliases — one way to write it. Two day fields: with neither beginning with `*`, either matches (`0 9 1 * mon`: the 1st and every Monday); beside one that does, a step included, both must (`0 9 */2 * 1-5`: every other day, weekdays only) — `As of 2026-12` |
 | `tz` | yes | explicit IANA zone (`'UTC'`, `'Europe/Berlin'`, `'America/New_York'`). Omitting it is a compile error |
 | `enqueue` | yes | `(occurrenceMs) => [[jobRef, input], …]`. Zero or more pairs; an empty list is a valid no-op tick. Read back through the handle as `entries()`, never as `.enqueue` — that name on the handle is the *fire* method |
 | `catchUp` | no — default `'skip'` | what to do when the scheduler was down across one or more occurrences. `'skip'` collapses them into one dispatch for the **latest** missed occurrence and drops the older ones, `'run-once'` fires a single catch-up for the **earliest** missed one, `'run-all'` fires one per missed occurrence |
@@ -120,7 +120,7 @@ Nothing else. There is no `timeout`, no `retry`, no `concurrency` on a task — 
 |---|---|
 | Server-local time | the schedule silently moves when the container's `TZ` changes or a region differs |
 | Fixed offset (`+02:00`) | drifts by an hour twice a year against "3am local" |
-| DST spring-forward gap | a `2:30` local tick has no instant — the framework fires it at the zone's next valid instant |
+| DST spring-forward gap | a `2:30` local tick has no instant — it fires moved forward by the jump, at `3:30`, once |
 | DST fall-back overlap | a `1:30` local tick occurs twice — a fixed time (`30 1 * * *`) fires **once**, on the first occurrence; an interval (`*/5 * * * *`, `0 * * * *` — minute or hour field `*` or `*/n`) runs through both passes, because the repeated hour is real elapsed time |
 
 **`tz` is checked against the runtime's own IANA database, not merely for non-emptiness** `As of 2026-08`. The declaration asks `Intl.DateTimeFormat` to resolve the zone, and `Intl` carries the runtime's copy of the tz database — the only check that can tell `America/Bogota` from `Bogota`. So a non-empty string is not a timezone:

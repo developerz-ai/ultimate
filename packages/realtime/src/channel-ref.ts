@@ -11,6 +11,9 @@ export type Topic = string & { readonly __ultimateTopic: unique symbol };
 
 export const SEGMENT = /^[A-Za-z0-9_-]+$/;
 
+/** A visitor picks a param, and a topic is part of a subject and of a key: past this, neither fits. */
+export const MAX_TOPIC_LENGTH = 2_048;
+
 /** `topic('org', orgId, 'cursors')` -> `org.<orgId>.cursors`. Segments are validated, never escaped. */
 export function topic(...parts: readonly (string | number)[]): Topic {
   const segments = parts.map((part) => String(part));
@@ -23,7 +26,15 @@ export function topic(...parts: readonly (string | number)[]): Topic {
       });
     }
   }
-  return segments.join('.') as Topic;
+  const spelled = segments.join('.');
+  if (spelled.length > MAX_TOPIC_LENGTH) {
+    throw new TopicForbiddenError({
+      topic: `${spelled.slice(0, 80)}…`,
+      actorId: null,
+      reason: `it is ${spelled.length} characters, over the ${MAX_TOPIC_LENGTH} a topic may be`,
+    });
+  }
+  return spelled as Topic;
 }
 
 export type ChannelParams<K extends string> = Readonly<Record<K, string>>;

@@ -18,14 +18,15 @@ import { describeValue } from './error-render';
  * it on only where cross-page caching of shared code is worth it, and weigh the routes with
  * `x verify`.
  *
- * `vendorSolid: true` builds Solid once, as `/islands/vendor-solid.<hash>.js`, and every island
- * imports it instead of inlining its own copy. OFF BY DEFAULT, measured As of 2026-11-12 (Bun
- * 1.4.4, solid-js 1.9.17): the vendor is 48,083 B (17,388 B gzip) where an island inlines a
- * tree-shaken ~14 kB, so it pays only on a route rendering four or more Solid islands built apart.
+ * `vendorSolid` left out, a route rendering two or more Solid islands built apart downloads Solid
+ * once and every other route is byte for byte what it was (`island-route-share.ts`). `false` is a
+ * copy per island on every route. `true` is one `/islands/vendor-solid.<hash>.js` for the whole
+ * app: cheaper from the second page on, dearer on a page with one island.
  */
 export interface IslandsConfig {
   readonly sharedChunks: boolean;
-  readonly vendorSolid: boolean;
+  /** `undefined` when no layer said: a default here would read as the app's own `false`. */
+  readonly vendorSolid: boolean | undefined;
 }
 
 export interface IslandsSection {
@@ -44,7 +45,7 @@ export interface IslandsSectionInput {
 /** The last layer that said it wins, as every scalar does. */
 export function mergeIslands(layers: readonly IslandsSectionInput[]): IslandsSection {
   let sharedChunks = false;
-  let vendorSolid = false;
+  let vendorSolid: boolean | undefined;
   for (const layer of layers) {
     const said = layer.islands?.sharedChunks;
     if (said !== undefined) sharedChunks = said;
@@ -59,6 +60,7 @@ export function islandsIssues(config: IslandsSection, issues: string[]): void {
   // `unknown`: an untyped config file reaches this validator with whatever it wrote.
   for (const key of ['sharedChunks', 'vendorSolid'] as const) {
     const said: unknown = config.islands[key];
+    if (key === 'vendorSolid' && said === undefined) continue;
     if (typeof said !== 'boolean') {
       issues.push(`islands.${key} must be true or false, not ${describeValue(said)}`);
     }

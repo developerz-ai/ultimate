@@ -228,7 +228,7 @@ export class FakeElement extends EventTarget {
     }
     return false;
   }
-  private descendants(): FakeElement[] {
+  protected descendants(): FakeElement[] {
     return this.children.flatMap((child) => [child, ...child.descendants()]);
   }
   querySelectorAll(selector: string): FakeElement[] {
@@ -246,6 +246,10 @@ export class FakeElement extends EventTarget {
   focus(): void {
     this.ownerDocument.activeElement = this;
   }
+  scrolledTo = 0;
+  scrollIntoView(): void {
+    this.scrolledTo += 1;
+  }
   click(): void {
     this.clicks += 1;
   }
@@ -254,6 +258,10 @@ export class FakeElement extends EventTarget {
 /** A form the router's `instanceof HTMLFormElement` accepts once installed as that global. */
 export class FakeForm extends FakeElement {
   fields: [string, string | File][] = [];
+  /** Its controls, in document order; what they submit is `fields`. */
+  get elements(): FakeElement[] {
+    return this.descendants().filter((el) => /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName));
+  }
 }
 
 export class FakeDocument extends EventTarget {

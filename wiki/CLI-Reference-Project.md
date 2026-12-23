@@ -48,7 +48,7 @@ Deployment artifacts are part of the scaffold — an app is deployable the momen
 | `docker/Dockerfile.dockerignore` | **this exact name** — not a root `.dockerignore`. Drops `*.test.ts`, `*.test.tsx` and the root `docs/`; an app serving a file from `docs/` re-includes it with `!docs/<path>` |
 | `docker/docker-compose.prod.yml` | one service per role: migrate, web, sync, worker, scheduler |
 | `docker/docker-compose.dev.yml` | parity checks only; `x dev` needs none of it |
-| `docker/helm/` | the chart, 12 files — `Chart.yaml`, `values.yaml` and 10 templates (`_helpers.tpl`, `_volumes.tpl`, `deployments`, `service`, `migrate-job`, `ingress`, `hpa`, `networkpolicy`, `servicemonitor`, `alert-rules`). Written `As of 2026-08-19`, which is what makes `x deploy --method helm` work in a scaffold; the last two render only where the cluster serves the Prometheus operator's kinds (`auto`) |
+| `docker/helm/` | the chart, 15 files `As of 2026-12` — `Chart.yaml`, `values.yaml`, `dashboards/ultimate-app.json` and 12 templates (`_helpers.tpl`, `_volumes.tpl`, `deployments`, `service`, `migrate-job`, `ingress`, `hpa`, `networkpolicy`, `migrate-networkpolicy`, `servicemonitor`, `alert-rules`, `dashboard-configmap`). It is what makes `x deploy --method helm` work in a scaffold; `servicemonitor` and `alert-rules` render only where the cluster serves the Prometheus operator's kinds (`auto`) |
 | `docker/README.md` | how the two compose files differ |
 | `.github/workflows/ci.yml` | the generated app's own CI: `bun run setup` then `bun run verify`, on push and pull request — the same two commands its `README.md` opens with |
 | `bin/setup.ts` | TypeScript Bun runs, never shell — `package.json`'s `setup` script (`bun bin/setup.ts`), so `bun run setup` is the same command in PowerShell, cmd and bash; `bun run dev` is `x dev` and `bun run verify` is `x verify`, and neither needs a file. There is no `bin/check.ts` `As of 30.0`: `x verify`'s `budgets` step builds when the stats are missing or stale, so a wrapper that built first would be a second name for the gate |
@@ -337,9 +337,25 @@ is a word (`a-z`, `0-9`, `-`, `_`) or `[param]` / `[...rest]`; `..`, `.` and emp
 
 **A generated read answers the slice's `<Feature>View`, not the whole row** (`As of 2026-11-19`): `x g query` and `x g resource` project each row through `viewOf` in the query's `sql:` provider (`from<XView>(…)`), so no tenant column reaches the wire and a column added to the entity is published only by an edit to the view, live patches included. That holds when the run writes the scaffold entity or the slice's `entity.ts` declares `XView = x.$view([...])` over `id`, `title` and `createdAt` (the columns the read orders by); otherwise the read answers the row as before. Files generated earlier are untouched.
 
+**`x g resource` and `x g entity` take the row's columns after the name**, `As of 2026-12`:
+`x g resource invoice number:text amount:money due:date:nullable`. Each is `<name>:<type>` with an
+optional `:nullable`; the entity, create input, form control, table cell, views and tests come from
+that one list.
+
+| Rule | Detail |
+|---|---|
+| types | `text`, `integer`, `boolean`, `money`, `date`, `uuid`. A `timestamp` is declared by hand: a browser's date and time field has no zone |
+| at least one required `text` | the list sorts by it and a person reads a row by it |
+| never named | `id`, `orgId`, `createdAt` and `archivedAt`, which the generator declares; `submit`, `saved` and `retry`, which the form's labels use |
+| no nullable `boolean` | a checkbox answers yes or no |
+| none named | `title:text price:money` |
+
+A word that breaks a rule is `X_CLI_BAD_FLAG`, its `fix:` the whole command corrected (`number:decimal`
+→ `x g resource invoice number:money`).
+
 **A name the templates would mangle is `X_CLI_BAD_FLAG` before anything is planned**, each with a `fix:` that runs: a reserved word or a leading digit; a letter outside ASCII (`Über` → `x g entity uber` — it was dropped to `ber`); an already-plural `resource`/`entity` name (`posts` → `x g resource post` — it became `entity('postses')`); and a name whose type spelling an emitted file also uses as a global or local type (`promise`, `omit`, `partial`, `row` → `x g resource promise-resource`).
 
-**`entity` and `resource` write a repo over the typed handle, and register the entity in it**, `As of 2026-10`. The generated `repo.ts` holds no `sql` literal, no row decoding and no tenant predicate of any kind — `byId(id)`, `list(limit)` and `insert(row)` read `db.<table>`, and the handle scopes each to the actor's org ([Entities and migrations](Entities-And-Migrations#the-repo)) — and a table is on the handle only when its entity is in the set `packages/db/src/client.ts` passes to `database()`. The generator makes that edit, and four more:
+**`entity` and `resource` write a repo over the typed handle, and register the entity in it**, `As of 2026-10`. The generated `repo.ts` holds no `sql` literal, no row decoding and no tenant predicate of any kind — `byId(id)`, `list(limit)` and `insert(row)` read `db.<table>`, and the handle scopes each to the actor's org ([Entities and migrations](Entities-And-Migrations#the-repo)) — and a table is on the handle only when its entity is in the set `packages/db/src/client.ts` passes to `database()`. The generator makes that edit, and four more: A slice that already holds a `repo.ts` of its own keeps it: the entity's repo is written beside it, never over it (`As of 2026-12`).
 
 | Edited | What lands | When it cannot |
 |---|---|---|

@@ -190,12 +190,12 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
     }
     const next = await freeName(app, name);
     const nextPath = `guards/${next}${path.endsWith('.tsx') ? '.tsx' : '.ts'}`;
-    await app.write(nextPath, copy);
+    await app.write(nextPath, copy, path);
     await app.remove(path);
     changed.push(path, nextPath);
     if (test !== undefined) {
       const nextTest = `guards/${next}.test.ts`;
-      await app.write(nextTest, test);
+      await app.write(nextTest, test, testPath);
       await app.remove(testPath);
       changed.push(testPath, nextTest);
     }

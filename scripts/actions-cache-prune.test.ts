@@ -1,42 +1,22 @@
-// `actions-cache-prune.ts`: which cache entries a newer one supersedes, which stale buildkit
-// blobs it reclaims when the cache is over budget, and which live entries it never touches.
+// `actions-cache-prune.ts`: which cache entries a closed pull request left behind, which a newer one
+// supersedes, which live entries it never touches, and what it says of a cache still over budget.
 
 import { describe, expect, test } from 'bun:test';
-import { join } from 'node:path'; // why: Bun ships no path API.
-import { tempTree } from '@ultimat3/testing';
-import type { BlobCacheEntry, CacheEntry } from './actions-cache-prune';
 import {
   alreadyGone,
   BUDGET_BYTES,
-  blobAgeMs,
-  blobEntries,
   budgetFindings,
   classifiedFamilies,
+  closedPullEntries,
   entryOf,
   familyOf,
   pruneDecision,
-  STALE_BLOB_AGE_MS,
-  staleBlobEntries,
+  pullOf,
+  pullStateOf,
   supersededEntries,
   unclassifiedFamilies,
 } from './actions-cache-prune';
-
-let next = 0;
-const entry = (key: string, createdAt: string, ref = 'refs/heads/main'): CacheEntry => {
-  next += 1;
-  return { id: next, ref, key, sizeInBytes: 1, createdAt };
-};
-const blob = (
-  digest: string,
-  accessedAt: string,
-  sizeInBytes: number,
-  createdAt = accessedAt,
-): BlobCacheEntry => ({
-  ...entry(`buildkit-blob-1-sha256:${digest}`, createdAt),
-  sizeInBytes,
-  lastAccessedAt: accessedAt,
-});
-const keys = (entries: readonly CacheEntry[]): string[] => entries.map((e) => e.key).sort();
+import { blob, entry, keys } from './actions-cache-prune-fixture';
 
 describe('unit · a superseded cache entry is pruned, a live one never', () => {
   test('only the newest CodeQL overlay base per ref and language stays', () => {
@@ -148,6 +128,76 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
   });
 });
 
+describe('unit · a closed pull request`s entries are pruned, an open one`s never', () => {
+  const ON = '2026-12-14T19:00:58Z';
+  const bun = `bun-Windows-${'b'.repeat(64)}`;
+
+  // GitHub scopes an entry saved on `refs/pull/N/merge` to that ref: no other branch, and no later
+  // pull request, can restore it. Every other ref is a branch somebody still builds.
+  test('only refs/pull/N/merge names a pull request', () => {
+    expect(pullOf('refs/pull/1748/merge')).toBe(1748);
+    for (const ref of [
+      'refs/heads/main',
+      'refs/heads/next',
+      'refs/heads/release/32.x',
+      'refs/pull/1748/head',
+      'refs/pull/1748/merge/x',
+      'refs/heads/refs/pull/1748/merge',
+      'refs/pull/0/merge',
+      'refs/pull//merge',
+      'refs/pull/12a/merge',
+      '',
+    ]) {
+      expect({ [ref]: pullOf(ref) }).toEqual({ [ref]: undefined });
+    }
+  });
+
+  test('every entry of a closed one goes, whatever its key; an open one keeps all of its own', () => {
+    const closed = [
+      entry(bun, ON, 'refs/pull/1748/merge'),
+      entry('a-key-no-family-knows', ON, 'refs/pull/1748/merge'),
+    ];
+    const kept = [
+      entry(bun, ON, 'refs/pull/1901/merge'),
+      entry(bun, ON, 'refs/heads/main'),
+      entry(bun, ON, 'refs/pull/1748/head'),
+    ];
+    expect(closedPullEntries([...kept, ...closed], new Set([1748]))).toEqual(closed);
+    // Nobody said closed, so nothing qualifies: an unread state is never a licence to delete.
+    expect(closedPullEntries([...kept, ...closed], new Set())).toEqual([]);
+    const decision = pruneDecision([...kept, ...closed], Date.parse(ON), new Set([1748]));
+    expect(decision.closed).toEqual(closed);
+    expect(decision.dead).toEqual([]);
+    expect(decision.retained).toEqual(kept);
+  });
+
+  test('an entry both closed and superseded is counted once', () => {
+    const older = entry('test-timings-1-1', '2026-12-01T00:00:00Z', 'refs/pull/1748/merge');
+    const newer = entry('test-timings-2-1', '2026-12-02T00:00:00Z', 'refs/pull/1748/merge');
+    const decision = pruneDecision([older, newer], Date.parse(ON), new Set([1748]));
+    expect(decision.closed).toEqual([older, newer]);
+    expect(decision.dead).toEqual([]);
+    expect(decision.retained).toEqual([]);
+  });
+
+  test('stale blobs are spared when the closed entries alone bring the cache under budget', () => {
+    const stale = blob('a'.repeat(64), '2026-01-01T00:00:00Z', 100);
+    const big = { ...entry(bun, ON, 'refs/pull/1748/merge'), sizeInBytes: BUDGET_BYTES };
+    expect(pruneDecision([stale, big], Date.parse(ON)).blobDead).toEqual([stale]);
+    expect(pruneDecision([stale, big], Date.parse(ON), new Set([1748])).blobDead).toEqual([]);
+  });
+
+  // gh writes a hint to stderr after a pull request read, and `run()` hands both streams back.
+  test('a state is read for the pull request asked about, or not at all', () => {
+    const hint = 'hint: if you need to wait for this pull request to be closed, use this instead';
+    expect(pullStateOf(1748, 'pull 1748 is closed')).toBe('closed');
+    expect(pullStateOf(1748, `pull 1748 is open\n${hint}`)).toBe('open');
+    for (const output of ['', hint, 'closed', 'pull 17480 is closed', 'pull 1748 is merged']) {
+      expect({ [output]: pullStateOf(1748, output) }).toEqual({ [output]: undefined });
+    }
+  });
+});
+
 describe('unit · an over-budget run names what it could not prune', () => {
   test('a 0-delete residue is attributed to the families still present', () => {
     const entries = [
@@ -190,215 +240,6 @@ describe('unit · an over-budget run names what it could not prune', () => {
     expect(families.join(' ')).toContain('200');
     expect(budgetFindings(BUDGET_BYTES + 1, [], families)[0]?.cause).toContain('bun-Linux-');
     expect(budgetFindings(BUDGET_BYTES + 1, [], families)[0]?.fix).not.toContain('unclassified');
-  });
-});
-
-describe('unit · stale buildkit blobs are reclaimed only when the cache is over budget', () => {
-  const NOW = '2026-12-10T12:00:00.000Z';
-  const ago = (days: number): string => new Date(Date.parse(NOW) - days * 86_400_000).toISOString();
-
-  test('a blob entry keeps its last access time, absent from the old five fields', () => {
-    const raw = {
-      id: 1,
-      ref: 'refs/heads/main',
-      key: `buildkit-blob-1-sha256:${'a'.repeat(64)}`,
-      size_in_bytes: 5,
-      created_at: NOW,
-      last_accessed_at: ago(3),
-    };
-    expect(entryOf(raw)).toEqual({
-      id: 1,
-      ref: 'refs/heads/main',
-      key: raw.key,
-      sizeInBytes: 5,
-      createdAt: NOW,
-      lastAccessedAt: ago(3),
-    });
-    const withoutAccess = entryOf({
-      id: 1,
-      ref: 'refs/heads/main',
-      key: `buildkit-blob-1-sha256:${'a'.repeat(64)}`,
-      size_in_bytes: 5,
-      created_at: NOW,
-    });
-    expect(withoutAccess).toEqual({
-      id: 1,
-      ref: 'refs/heads/main',
-      key: `buildkit-blob-1-sha256:${'a'.repeat(64)}`,
-      sizeInBytes: 5,
-      createdAt: NOW,
-    });
-    expect('lastAccessedAt' in (withoutAccess ?? {})).toBe(false);
-  });
-
-  test('familyOf and the superseded sweep leave content-addressed blobs alone', () => {
-    const old = blob('b'.repeat(64), ago(90), 7);
-    const newer = blob('c'.repeat(64), NOW, 7);
-    expect(familyOf(old.key)).toBeUndefined();
-    expect(blobEntries([old, newer])).toEqual([old, newer]);
-    expect(supersededEntries([old, newer])).toEqual([]);
-  });
-
-  test('age is measured from last access, not creation', () => {
-    const touched = blob('d'.repeat(64), NOW, 5, ago(400));
-    const untouched = blob('e'.repeat(64), ago(400), 5, ago(400));
-    expect(blobAgeMs(touched, Date.parse(NOW))).toBe(0);
-    expect(staleBlobEntries([touched, untouched], Date.parse(NOW))).toEqual([untouched]);
-  });
-
-  test('access in the last seven days keeps a blob, however old its creation', () => {
-    const fresh = blob('f'.repeat(64), ago(6), 7, ago(400));
-    expect(staleBlobEntries([fresh], Date.parse(NOW))).toEqual([]);
-  });
-
-  test('a stale blob is old enough to reclaim without touching a fresh one', () => {
-    const stale = blob('1'.repeat(64), ago(8), 6);
-    const fresh = blob('2'.repeat(64), ago(1), 6);
-    expect(STALE_BLOB_AGE_MS).toBe(7 * 86_400_000);
-    expect(staleBlobEntries([stale, fresh], Date.parse(NOW))).toEqual([stale]);
-  });
-
-  test('reclaim selects the oldest blobs until the overage is covered', () => {
-    const oldFirst = blob('3'.repeat(64), ago(100), 6);
-    const mid = blob('4'.repeat(64), ago(50), 6);
-    const newest = blob('5'.repeat(64), ago(8), 6);
-    expect(staleBlobEntries([newest, mid, oldFirst], Date.parse(NOW)).length).toBe(3);
-    const over = [newest, mid, oldFirst];
-    const bounded = staleBlobEntries(over, Date.parse(NOW), BUDGET_BYTES + 1);
-    expect(bounded).toEqual([oldFirst]);
-    const forty = blob('9'.repeat(64), ago(100), 40);
-    expect(staleBlobEntries([newest, mid, forty], Date.parse(NOW), BUDGET_BYTES + 40)).toEqual([
-      forty,
-    ]);
-  });
-
-  test('a just-over-budget residue of stale blobs is reclaimed and goes green', () => {
-    const stale = Array.from({ length: 599 }, (_, i) =>
-      blob(String(i).padStart(64, '0'), ago(8 + (i % 20)), 3_423_124),
-    );
-    const fixed: CacheEntry = {
-      id: 1000,
-      ref: 'refs/heads/main',
-      key: 'v0-1-a',
-      sizeInBytes: BUDGET_BYTES - 599 * 3_423_124 + 40_000_000,
-      createdAt: ago(30),
-    };
-    const over = [fixed, ...stale];
-    expect(over.reduce((n, e) => n + e.sizeInBytes, 0)).toBe(BUDGET_BYTES + 40_000_000);
-    expect(supersededEntries(over)).toEqual([]);
-    expect(staleBlobEntries(over, Date.parse(NOW)).length).toBe(599);
-
-    const total = over.reduce((n, e) => n + e.sizeInBytes, 0);
-    const reclaim = staleBlobEntries(over, Date.parse(NOW), total);
-    expect(reclaim.length).toBeGreaterThan(0);
-    expect(reclaim.every((b) => (b.lastAccessedAt ?? '') < ago(7))).toBe(true);
-    expect(reclaim.reduce((n, e) => n + e.sizeInBytes, 0)).toBeGreaterThanOrEqual(40_000_000);
-    const decision = pruneDecision(over, Date.parse(NOW));
-    expect(decision.dead).toEqual([]);
-    expect(decision.blobDead.length).toBeGreaterThan(0);
-    expect(decision.retained).toContain(fixed);
-    const keptAfter = decision.retained.reduce((n, e) => n + e.sizeInBytes, 0);
-    expect(budgetFindings(keptAfter, [])).toEqual([]);
-    expect(
-      budgetFindings(
-        over.reduce((n, e) => n + e.sizeInBytes, 0),
-        [],
-      ),
-    ).toHaveLength(1);
-  });
-
-  test('apply deletes selected stale blobs and reports success', async () => {
-    await using tree = tempTree('cache-prune-');
-    const bin = join(tree.path, 'bin');
-    const log = join(tree.path, 'deletes');
-    const entries = [
-      {
-        id: 1,
-        ref: 'refs/heads/main',
-        key: 'fixed',
-        size_in_bytes: BUDGET_BYTES,
-        created_at: '2020-01-01',
-      },
-      {
-        id: 2,
-        ref: 'refs/heads/main',
-        key: 'buildkit-blob-1-sha256:old',
-        size_in_bytes: 100,
-        created_at: '2020-01-01',
-        last_accessed_at: '2020-01-01',
-      },
-      {
-        id: 3,
-        ref: 'refs/heads/main',
-        key: 'buildkit-blob-1-sha256:new',
-        size_in_bytes: 40,
-        created_at: '2021-01-01',
-        last_accessed_at: '2021-01-01',
-      },
-    ];
-    await Bun.write(join(tree.path, 'entries'), entries.map((e) => JSON.stringify(e)).join('\n'));
-    await Bun.write(
-      join(bin, 'gh'),
-      '#!/bin/sh\nif [ "$2" = "-X" ]; then echo "$4" >> "$GH_LOG"; else /bin/cat "$GH_ENTRIES"; fi\n',
-    );
-    await tree.spawn(['chmod', '+x', join(bin, 'gh')]).exited;
-    const child = tree.spawn(
-      [process.execPath, join(import.meta.dir, 'actions-cache-prune.ts'), '--apply', '--json'],
-      {
-        env: {
-          ...Bun.env,
-          PATH: `${bin}:${Bun.env['PATH'] ?? ''}`,
-          GH_LOG: log,
-          GH_ENTRIES: join(tree.path, 'entries'),
-        },
-      },
-    );
-    const [code, output, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    expect([code, stderr]).toEqual([0, '']);
-    expect(JSON.parse(output).ok).toBe(true);
-    expect((await Bun.file(log).text()).trim().split('\n')).toEqual([
-      'repos/{owner}/{repo}/actions/caches/2',
-      'repos/{owner}/{repo}/actions/caches/3',
-    ]);
-  });
-
-  test('a just-under-budget cache keeps even its stale blobs', () => {
-    const stale = blob('6'.repeat(64), ago(90), BUDGET_BYTES - 1);
-    expect(staleBlobEntries([stale], Date.parse(NOW), BUDGET_BYTES - 1)).toEqual([]);
-    expect(pruneDecision([stale], Date.parse(NOW)).blobDead).toEqual([]);
-    expect(budgetFindings(BUDGET_BYTES - 1, [])).toEqual([]);
-  });
-
-  test('a genuinely over-cap total of fresh entries stays red with one runnable finding', () => {
-    const fresh = blob('8'.repeat(64), ago(1), BUDGET_BYTES + 1);
-    const decision = pruneDecision([fresh], Date.parse(NOW));
-    expect(decision.blobDead).toEqual([]);
-    expect(decision.dead).toEqual([]);
-    const retained = decision.retained;
-    const findings = budgetFindings(
-      retained.reduce((n, e) => n + e.sizeInBytes, 0),
-      unclassifiedFamilies(retained),
-      classifiedFamilies(retained),
-    );
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.code).toBe('X_ACTIONS_CACHE_OVER_BUDGET');
-    expect(findings[0]?.cause).toContain('buildkit-blob-1-sha256:*');
-    expect(findings[0]?.fix).toContain('scripts/actions-cache-prune.ts --json');
-  });
-
-  test('a fresh superseded family is deleted without reclaiming a live blob', () => {
-    const prefix = 'codeql-overlay-base-database-1-c801913f1ee29663-javascript-2.27.4-';
-    const older = entry(`${prefix}${'a'.repeat(40)}-1-1`, ago(10));
-    const newest = entry(`${prefix}${'b'.repeat(40)}-1-1`, ago(1));
-    const live = blob('7'.repeat(64), ago(1), 500);
-    const decision = pruneDecision([older, newest, live], Date.parse(NOW));
-    expect(keys(decision.dead)).toEqual([older.key]);
-    expect(decision.blobDead).toEqual([]);
-    expect(decision.retained).toEqual([newest, live]);
   });
 });
 

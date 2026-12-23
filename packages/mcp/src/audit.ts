@@ -9,6 +9,8 @@
 
 import type { LogFields, Logger } from '@ultimat3/core';
 import { logger } from '@ultimat3/core';
+import type { Thrown } from './failure-report';
+import { causeFields } from './failure-report';
 import type { McpCaller } from './registry';
 
 /** What happened to one `tools/call`. The three security outcomes, plus the two that are not. */
@@ -165,12 +167,20 @@ const levelOf = (outcome: McpOutcome): 'info' | 'warn' | 'error' => LEVEL.get(ou
  *
  * Deliberately NOT logged: the call's arguments and anything the tool loaded. A denial reason
  * that names `post p_42 in org o_9` is a row leak wearing an audit line's clothes.
+ *
+ * `thrown` is the one exception, and only on a `failed` outcome: the caller was answered with a
+ * fixed sentence that says the details are in this log, so this line is where they are.
  */
-export function auditToolCall(entry: McpAuditEntry, log: Logger = logger): void {
+export function auditToolCall(
+  entry: McpAuditEntry,
+  log: Logger = logger,
+  thrown?: Thrown | undefined,
+): void {
   // `<subsystem>.<event>.<outcome>`, matching every other structured line in the framework,
   // so `x logs --json | grep mcp.tool-call.hidden` is the whole enumeration alert.
   log[levelOf(entry.outcome)](`mcp.tool-call.${entry.outcome}`, {
     tool: entry.tool,
+    ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),
   });
 }
@@ -191,9 +201,14 @@ export function auditToolCall(entry: McpAuditEntry, log: Logger = logger): void 
  * `resources/list` is deliberately NOT audited, exactly as `tools/list` is not — it is answered
  * pre-filtered, so it reveals only what the caller could already see.
  */
-export function auditResourceRead(entry: McpResourceAuditEntry, log: Logger = logger): void {
+export function auditResourceRead(
+  entry: McpResourceAuditEntry,
+  log: Logger = logger,
+  thrown?: Thrown | undefined,
+): void {
   log[levelOf(entry.outcome)](`mcp.resource-read.${entry.outcome}`, {
     resource: entry.uri,
+    ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),
   });
 }

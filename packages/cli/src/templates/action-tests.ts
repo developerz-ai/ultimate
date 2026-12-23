@@ -4,6 +4,8 @@
 
 import { sortedImports } from './imports';
 import type { NameSet } from './naming';
+import type { RowShape } from './row-shape';
+import { draftOf, rowTypeImport } from './row-shape';
 
 /** The code the slice's `errors.ts` declares for a missing row. */
 const notFoundCode = (feature: NameSet): string =>
@@ -12,6 +14,7 @@ const notFoundCode = (feature: NameSet): string =>
 const ID = '00000000-0000-4000-8000-000000000001';
 const ORG = '00000000-0000-4000-8000-000000000002';
 const OTHER_ORG = '00000000-0000-4000-8000-000000000009';
+const ZERO = "{ minor: 0, currency: 'USD' }";
 
 /** The declaration-shape assertions that differ between the two primitives. */
 const shapeTest = (name: NameSet, feature: NameSet, isMutator: boolean): string =>
@@ -48,6 +51,7 @@ const preamble = (
   importsActor = outsider,
   /** A contract suite's import of `apps/web/exercise.ts`, the one home of its exercise. */
   exerciseImport?: string,
+  label = 'title',
 ): string => `${importsActor ? "import { testActor } from '@ultimat3/policy';\n" : ''}import { ${wrappers} } from '@ultimat3/testing';
 ${exerciseImport === undefined ? '' : `${exerciseImport}\n`}import { ${name.camel} } from './${name.kebab}';
 ${
@@ -55,7 +59,7 @@ ${
     ? `
 const id = '${ID}';
 const orgId = '${ORG}';
-const input = { id, orgId${isMutator ? ", title: 'a title'" : ''} };
+const input = { id, orgId${isMutator ? `, ${label}: 'a title'` : ''} };
 `
     : ''
 }
@@ -81,8 +85,10 @@ export interface HandlerShape {
   readonly isMutator: boolean;
   /** The handler reads a row by id and throws `<Feature>NotFoundError` when there is none. */
   readonly lookup: boolean;
-  /** The slice still takes the row `x g entity` scaffolds, so the test may store one. */
-  readonly storesRow: boolean;
+  /** The row the test may store in this slice (`sliceRowShape`), absent when it can spell none. */
+  readonly row: RowShape | undefined;
+  /** The text column the answer carries, and a mutator sets. */
+  readonly label: string;
   readonly dbModule: string;
   /**
    * The permission the writer is granted — `<feature>:write` for the policy this generator wrote,
@@ -99,12 +105,12 @@ export interface HandlerShape {
  * on every rebase, so the two facts worth failing on are the row one application leaves and that a
  * second leaves the same one — and that a row the store never held is not invented.
  */
-const localTwinTests = (): string => `
+const localTwinTests = (label: string): string => `
 unitTest('the local twin marks the row pending, and a replay lands in the same place', () => {
-  const store = memoryLocalTx({ [TABLE]: { [id]: { id, title: 'before', pending: false } } });
+  const store = memoryLocalTx({ [TABLE]: { [id]: { id, ${label}: 'before', pending: false } } });
   target.local(store.tx, input);
   const once = store.rows(TABLE);
-  expect(once).toEqual({ [id]: { id, title: 'a title', pending: true } });
+  expect(once).toEqual({ [id]: { id, ${label}: 'a title', pending: true } });
   // A rebase replays the queued write: twice through must equal once through.
   target.local(store.tx, input);
   expect(store.rows(TABLE)).toEqual(once);
@@ -117,6 +123,10 @@ unitTest('the local twin invents no row the store never held', () => {
 });
 `;
 
+/** Over the one case a written body turns red. */
+const REPLACE_ME = `// Loud until it is written: a 501 naming the file to edit. With the work, replace this test and
+// delete the \`off\` line of its entry in apps/web/exercise.ts.`;
+
 /** The authoritative half's cases, refusal first, in the shape the slice earns. */
 const handlerTests = (feature: NameSet, shape: HandlerShape): string => {
   if (shape.grant === undefined) {
@@ -125,7 +135,6 @@ const handlerTests = (feature: NameSet, shape: HandlerShape): string => {
 // so which actor reaches the handler is the author's to state — add that test here.
 `;
   }
-  const answer = shape.isMutator ? "{ id, title: 'a title' }" : '{ id }';
   if (!shape.lookup) {
     return `
 unitTest('an actor without the grant is refused before the handler runs', async () => {
@@ -134,16 +143,15 @@ unitTest('an actor without the grant is refused before the handler runs', async 
   expect(refused).toBeUltimateError('X_FORBIDDEN');
 });
 
-unitTest('the handler answers a writer${shape.org ? ' in the org' : ''}', async () => {
-  expect(await target.as(writer, input)).toEqual(${answer});
+${REPLACE_ME}
+unitTest('the handler refuses a writer${shape.org ? ' in the org' : ''} until its work is written', async () => {
+  const refused = await target.as(writer, input).catch((error: unknown) => error);
+  expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');
 });
 `;
   }
-  const found = shape.isMutator
-    ? "{ id: row.id, title: 'a title' }"
-    : "{ id: row.id, title: 'kept' }";
   const call = shape.isMutator
-    ? "{ id: row.id, orgId, title: 'a title' }"
+    ? `{ id: row.id, orgId, ${shape.label}: 'a title' }`
     : '{ id: row.id, orgId }';
   return `
 unitTest('the handler refuses an id nothing holds', async () => {
@@ -151,20 +159,16 @@ unitTest('the handler refuses an id nothing holds', async () => {
   expect(refused).toBeUltimateError('${notFoundCode(feature)}');
 });
 ${
-  shape.storesRow
+  shape.row !== undefined
     ? `
-unitTest('the handler answers the row it found', async () => {
-  const draft = { orgId, title: 'kept', price: { minor: 0, currency: 'USD' } };
+${REPLACE_ME}
+unitTest('its row is read once, and the work nobody wrote is refused', async ({ statements }) => {
+  const draft = ${draftOf(shape.row, feature, 'orgId', "'kept'", ZERO)};
   const row = await runWithContext(ctxOf({ actor: writer }), () => repo.insert(draft));
-  const answer = await target.as(writer, ${call});
-  expect(answer).toEqual(${found});
-});
-
-unitTest('the handler reads its row in one statement', async ({ statements }) => {
-  const draft = { orgId, title: 'kept', price: { minor: 0, currency: 'USD' } };
-  const row = await runWithContext(ctxOf({ actor: writer }), () => repo.insert(draft));
+  const call = ${call};
   const before = statements.count();
-  await target.as(writer, ${call});
+  const refused = await target.as(writer, call).catch((error: unknown) => error);
+  expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');
   // Its own lookup and nothing else, on this driver as on Postgres: a read added per row is red.
   expect(statements.count() - before).toBe(1);
 });
@@ -178,31 +182,31 @@ unitTest('the handler reads its row in one statement', async ({ statements }) =>
  * `.as()`, the one execution path, against the in-memory driver. A mutator's local twin runs
  * against `memoryLocalTx`. The contract projections are next door, in their own suite.
  *
- * A row is stored only in a slice whose row this generator can spell (`sliceTakesScaffoldRow`): a
+ * A row is stored only in a slice whose row this generator can spell (`sliceRowShape`): a
  * slice an author reshaped has its own columns, and a test that inserted `{ title, price }` into
  * it would be a guess about someone else's table.
  */
 export const actionUnitTest = (name: NameSet, feature: NameSet, shape: HandlerShape): string => {
   const known = shape.grant !== undefined;
-  const stores = known && shape.lookup && shape.storesRow;
+  const stores = known && shape.lookup && shape.row !== undefined;
   const testing = [
     ...(stores ? ['afterEach'] : []),
     'expect',
     ...(shape.isMutator ? ['memoryLocalTx'] : []),
     'unitTest',
   ].join(', ');
-  return `// ${name.camel}: its declared shape, the input it refuses, and what its handler answers — in
+  return `// ${name.camel}: its declared shape, the input it refuses, and what its handler refuses — in
 // process, so all three belong to the \`unit\` step. The contract projections are next door.
 ${sortedImports([
   ...(stores ? ["import { ctxOf, runWithContext } from '@ultimat3/core';"] : []),
   ...(known ? ["import { testActor } from '@ultimat3/policy';"] : []),
   `import { ${testing} } from '@ultimat3/testing';`,
   ...(stores ? [`import { driver } from '${shape.dbModule}';`] : []),
-])}${shape.isMutator ? '' : `\nimport { ${feature.camel}Tag } from '../policy';`}${stores ? "\nimport * as repo from '../repo';" : ''}
+])}${shape.isMutator ? '' : `\nimport { ${feature.camel}Tag } from '../policy';`}${stores && shape.row !== undefined ? `${rowTypeImport(shape.row, feature, '../entity')}\nimport * as repo from '../repo';` : ''}
 import { ${name.camel} } from './${name.kebab}';
 
 const id = '${ID}';
-${shape.org ? `const orgId = '${ORG}';\n` : ''}const input = { id${shape.org ? ', orgId' : ''}${shape.isMutator ? ", title: 'a title'" : ''} };
+${shape.org ? `const orgId = '${ORG}';\n` : ''}const input = { id${shape.org ? ', orgId' : ''}${shape.isMutator ? `, ${shape.label}: 'a title'` : ''} };
 ${shape.isMutator ? `\n// The client store's table: the entity's own, so the twin and the server row share one key.\nconst TABLE = '${feature.table}';\n` : ''}
 // Named here because every projection needs a stable name and this file does not boot the app.
 // At boot \`defineApi\` stamps the same name onto the same object, so each projection of it
@@ -232,7 +236,7 @@ unitTest('${name.camel} rejects input that is not a uuid', async () => {
   await expect(target.input).toRejectInput({ ...input, id: 'not-a-uuid' });
   await expect(target.input).toAcceptInput(input);
 });
-${shape.isMutator ? localTwinTests() : ''}${handlerTests(feature, shape)}`;
+${shape.isMutator ? localTwinTests(shape.label) : ''}${handlerTests(feature, shape)}`;
 };
 
 export const actionContractTest = (
@@ -245,9 +249,11 @@ export const actionContractTest = (
   orgRule = scaffoldPolicy,
   /** The line importing `apps/web/exercise.ts`'s export, relative to this test (`action-exercise.ts`). */
   exerciseImport = "import { exercise } from '../../../exercise';",
+  /** A mutator's input names the text column it sets. */
+  label = 'title',
 ): string => `// ${name.camel}: the contract every action owes, and the foreign-org actor it denies before the
 // handler runs. One declaration, every surface.
-${preamble(name, feature, isMutator, 'contractTest, expect', orgRule, orgRule, exerciseImport)}
+${preamble(name, feature, isMutator, 'contractTest, expect', orgRule, orgRule, exerciseImport, label)}
 contractTest('${name.camel} passes the action contract', async () => {
   // Four assertions the framework makes for any action, without knowing what this one does:
   // garbage input is rejected, an anonymous actor is denied, the operation reaches the OpenAPI

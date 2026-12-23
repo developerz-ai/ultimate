@@ -49,6 +49,9 @@ export const BARREL_INSTALLERS = Object.freeze<Record<string, string>>({
     'why: the entity driver is deliberately not a port: database(entities, { driver }) is the app call',
   '@ultimat3/db#setLocal': 'why: SET LOCAL on one transaction, a per-call helper',
   '@ultimat3/db#setTransactionSettings': 'why: the row-security settings provider for each BEGIN',
+  // why: the switch is new in 33.x, so the row is new, not a raise; it picks no driver.
+  '@ultimat3/entity#setMemoryParity':
+    'why: a test seam: whether the memory driver refuses what Postgres refuses or only warns; never a backend, which is database(entities, { driver })',
   '@ultimat3/flags#configureFlags': 'why: the overdue-report interval, configuration',
   '@ultimat3/http#configureHttp': 'why: the app half of HttpConfig, configuration',
   '@ultimat3/http#configureAuthenticator':

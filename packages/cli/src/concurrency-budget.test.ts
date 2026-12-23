@@ -49,8 +49,21 @@ describe('one usable memory envelope', () => {
     ).toBe(GIB);
   });
 
+  // The `manifest` step's test-source `tsc` measures 3.6-3.9 GB (CI, five runs, 2026-12-21) and was
+  // booked at 1.5: a 6 GB cap ran two at once.
+  test('two compilers run at once only where two measured peaks fit', () => {
+    const heaviest = 3_860 * 2 ** 20;
+    for (const env of [NO_ENV, { GITLAB_CI: 'true' }]) {
+      expect(sized(env, 8, cgroup(6)).compiler).toBe(1);
+      for (let gib = 2; gib <= 32; gib += 1) {
+        const { compiler } = sized(env, 32, cgroup(gib));
+        if (compiler > 1) expect(compiler * heaviest).toBeLessThanOrEqual(gib * GIB);
+      }
+    }
+  });
+
   test('the compiler and suite share actually admitted bytes, including in-process callers', () => {
-    const memory = cgroup(12);
+    const memory = cgroup(16);
     const bytes = memoryBudget({}, 16, memory, 64 * GIB).availableBytes;
     const [compiler, suite] = laneAllowances(bytes, [POOL_UNIT_BYTES.compiler, WORKER_BYTES]);
     const compilers = withinLane(compiler ?? 0, () => sized({}, 16, memory).compiler);

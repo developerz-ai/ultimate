@@ -1,5 +1,5 @@
 // A read is projected to `GET /_x/query/<kebab>`, so its input has to survive a query STRING —
-// characters, no nesting, no null. `client.ts` encoded a nested object as `JSON.stringify(item)`
+// characters, no nesting. `client.ts` encoded a nested object as `JSON.stringify(item)`
 // and skipped a `null`, while `coerceQuery` has no inverse for either, so the typed client
 // type-checked calls the server's own route then rejected. The declaration is where that stops.
 
@@ -56,11 +56,11 @@ describe('an input a query string cannot carry is refused where it is declared',
     }
   });
 
-  test('a REQUIRED nullable key is refused — a query string has no null to send', () => {
+  test('a REQUIRED nullable key is refused — a client older than `_null` sends nothing for it', () => {
     expect(refusal(t.object({ since: t.nullable(t.date) })).code).toBe('X_QUERY_INPUT_UNENCODABLE');
   });
 
-  test('optional or defaulted, a nullable key is fine — absence is what the client sends', () => {
+  test('optional or defaulted, a nullable key is fine', () => {
     expect(refusal(t.object({ since: t.nullable(t.date).optional() })).code).toBe('resolved');
     expect(refusal(t.object({ since: t.nullable(t.date).default(null) })).code).toBe('resolved');
   });
@@ -135,6 +135,20 @@ describe('every input the declaration allows round-trips through the wire', () =
   test('a one-element array is still an array on the far side', async () => {
     // `URLSearchParams` cannot tell one repeat from a scalar; `coerceQuery` reads the node.
     expect(coerceQuery(input, await wireFor({ tags: ['only'] }))['tags']).toEqual(['only']);
+  });
+});
+
+describe('the names `searchOf` lists empty and null members under cannot be declared as input', () => {
+  test('`_empty` and `_null` are refused at query(), naming what the route reads them as', () => {
+    for (const [key, sent] of [
+      ['_empty', '[]'],
+      ['_null', 'null'],
+    ] as const) {
+      const denied = refusal(t.object({ orgId: t.uuid, [key]: t.string.optional() }));
+      expect(denied.code).toBe('X_QUERY_INPUT_UNENCODABLE');
+      expect(denied.cause).toContain(`${key} is reserved`);
+      expect(denied.cause).toContain(`sent as ${sent}`);
+    }
   });
 });
 

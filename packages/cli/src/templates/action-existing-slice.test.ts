@@ -111,7 +111,7 @@ describe('unit · x g action writes only what an action needs', () => {
     );
     expect(source).not.toContain("'../repo'");
     expect(source).not.toContain('repo.byId');
-    expect(source).toContain('return { id: input.id };');
+    expect(source).toContain('throw new NotImplementedError({');
   });
 
   test('a slice with nothing yet still gets the policy the action imports, with its test', () => {

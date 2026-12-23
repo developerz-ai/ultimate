@@ -6,15 +6,17 @@
 import { join } from 'node:path';
 import { ISOLATED_ENV } from '@ultimat3/testing';
 import type { Runner } from './exec';
-import type { Finding } from './output';
 import { runBatches, testBatches } from './test-batches';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
+import { failureOf } from './test-failure';
+import { judgeFinished } from './test-finished';
 import { tidyBeforeTestRun } from './test-housekeeping';
 import type { TestFile } from './test-select';
-import { failureOf, TEST_TIMINGS_FILE, testArgs } from './test-shards';
+import { TEST_TIMINGS_FILE, testArgs } from './test-shards';
 import type { MachineLease } from './test-slots';
 import { loadTimings, slowestOf } from './test-timings';
+import { failingFiles } from './test-verdict';
 import {
   BATCH_FILES_PER_WORKER,
   reachedWidth,
@@ -23,6 +25,7 @@ import {
 import type { MachinePace } from './verify-pace';
 import { defaultTimeoutArgs, paceEnv } from './verify-pace';
 import type { StepOutcome } from './verify-step';
+import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 // Type-only, so nothing here evaluates verify-tests.ts and the two files cannot form a cycle.
 import type { TestType } from './verify-tests';
 
@@ -63,8 +66,10 @@ export interface ParallelRunOptions {
 export async function runParallel(options: ParallelRunOptions): Promise<StepOutcome> {
   const files = options.files.map((file) => file.path);
   const workers = Math.max(1, Math.min(Math.trunc(options.workers), files.length || 1));
+  const env = options.env ?? Bun.env;
   const envOverrides = {
-    ...testEnvOverrides(options.root, options.env ?? Bun.env),
+    ...testEnvOverrides(options.root, env),
+    ...everyFileEnv(env),
     ...(options.isolate === true ? { [ISOLATED_ENV]: '1' } : {}),
     ...paceEnv(options.pace),
   };
@@ -74,7 +79,7 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
     options.isolate === true ? BATCH_FILES_PER_WORKER : SHARED_BATCH_FILES_PER_WORKER;
   const batches = testBatches(files, workers, filesPerWorker);
   // What earlier runs left behind, swept before this one adds to it (#738).
-  await tidyBeforeTestRun(options.root, options.env ?? Bun.env);
+  await tidyBeforeTestRun(options.root, env);
   const result = await runBatches({
     runner: options.runner,
     batches,
@@ -97,15 +102,22 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
   // `failureOf` is `x test`'s own, imported rather than restated: the two paths report the SAME
   // failed `bun test`, so a second literal here is two `cause:` strings and two `fix:` lines free
   // to drift — and the one that drifts is the gate's, which is the one an agent reads first.
-  const findings: readonly Finding[] = result.ok
-    ? []
-    : [
-        failureOf(result.code, files.length, {
-          workers,
-          type: options.type,
-          ...(options.isolate === true ? { isolate: true } : {}),
-        }),
-      ];
+  const plan = {
+    workers,
+    type: options.type,
+    ...(options.isolate === true ? { isolate: true } : {}),
+  };
+  const finished = await judgeFinished({
+    root: options.root,
+    processes: result.results.map((one, at) => ({ result: one, files: result.files[at] ?? [] })),
+    plan,
+  });
+  const findings = [
+    ...(result.ok
+      ? []
+      : [failureOf(result.code, files.length, plan, failingFiles(result.output, files))]),
+    ...finished.findings,
+  ];
   // Where the time went: Bun rewrote the timings cache (`--update-timings`) as the batches ended.
   const slowest = slowestOf(await loadTimings(join(options.root, TEST_TIMINGS_FILE)), files);
   // The width the run REACHED: a batch the machine pool narrowed ran narrower than planned, and a
@@ -114,6 +126,7 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
   return {
     ok: findings.length === 0,
     findings,
+    ...(finished.warnings.length === 0 ? {} : { warnings: finished.warnings }),
     workers: reached,
     ...(options.widthReason === undefined
       ? {}
@@ -124,6 +137,6 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
     ...(slowest.length === 0 ? {} : { slowest }),
     // Only on failure: a green run's summary is already the step table's, and the reader of a red
     // gate needs the assertion diff.
-    ...(result.ok ? {} : { output: result.output }),
+    ...(findings.length === 0 ? {} : { output: readableTestOutput(forReader(result.output, env)) }),
   };
 }

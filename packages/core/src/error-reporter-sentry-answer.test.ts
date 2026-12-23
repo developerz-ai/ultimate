@@ -32,7 +32,10 @@ function monitor(answer: () => Response) {
   return { fetch, sent: () => sent };
 }
 
-async function warnings(run: () => Promise<void>): Promise<Record<string, unknown>[]> {
+const warnings = async (run: () => Promise<void>): Promise<Record<string, unknown>[]> =>
+  (await linesOf(run)).filter((line) => line['level'] === 'warn');
+
+async function linesOf(run: () => Promise<void>): Promise<Record<string, unknown>[]> {
   const lines: Record<string, unknown>[] = [];
   const release = installLogSink((line) => lines.push(JSON.parse(line) as Record<string, unknown>));
   try {
@@ -40,7 +43,7 @@ async function warnings(run: () => Promise<void>): Promise<Record<string, unknow
   } finally {
     release();
   }
-  return lines.filter((line) => line['level'] === 'warn');
+  return lines;
 }
 
 describe('sentryErrorReporter · the answer', () => {
@@ -58,6 +61,26 @@ describe('sentryErrorReporter · the answer', () => {
     expect(sent()).toBe(55);
     expect(lines.map((line) => line['status'])).toEqual([403, 401]);
     expect(JSON.stringify(lines)).not.toContain('abc123');
+  });
+
+  test('a monitor that is away is one outage, said rarely and once more when it ends', async () => {
+    let away = true;
+    const fetch = (() =>
+      away
+        ? Promise.reject(new TypeError('Unable to connect'))
+        : Promise.resolve(new Response('', { status: 200 }))) as unknown as typeof globalThis.fetch;
+    const reporter = sentryErrorReporter({ dsn, fetch });
+    const lines = await linesOf(async () => {
+      for (let i = 0; i < 50; i += 1) reporter.report(failure());
+      await settled();
+      away = false;
+      for (let i = 0; i < 3; i += 1) reporter.report(failure());
+      await settled();
+    });
+    const ended = lines.at(-1);
+    expect(lines.slice(0, -1).map((line) => line['failures'])).toEqual([1, 2, 4, 8, 16, 32]);
+    expect(ended).toMatchObject({ level: 'info', after: 50 });
+    expect(JSON.stringify(ended)).toContain('error reporter delivery failed recovered');
   });
 
   test('a 429 pauses sends for its Retry-After, then they resume', async () => {

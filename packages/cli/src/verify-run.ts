@@ -37,6 +37,7 @@ import type { StepDeadline } from './verify-step-deadline';
 import { stepDeadline, stepIdleMs } from './verify-step-deadline';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 import { suiteStepDeadline } from './verify-suite-deadline';
+import { verifySummary } from './verify-summary';
 import { resetTestDiscovery } from './verify-tests';
 
 /**
@@ -234,35 +235,6 @@ export async function runVerify(
 /** One name or several, as one list — the context accepts both, every reader here wants a list. */
 const onlyList = (only: VerifyContext['only']): readonly string[] | undefined =>
   only === undefined ? undefined : typeof only === 'string' ? [only] : only;
-
-/**
- * What the counts are allowed to claim. A step that does not apply is recorded green so the run
- * continues, and the summary counted it among the "all 17 steps passed" — so a repo whose `job`
- * and `eval` suites do not exist reported the same line as a repo where both ran. `--json` carried
- * the per-step flag all along; the one line every reader actually sees did not, which is how a
- * vacuous gate stayed invisible. It names the skipped steps, not just how many: "17/17" is worth
- * something only when the gap is visible in the same glance.
- */
-export function verifySummary(input: {
-  readonly results: readonly StepResult[];
-  readonly failed: readonly string[];
-  readonly skipped: readonly string[];
-  readonly totalMs: number;
-}): string {
-  const params = {
-    count: input.results.length,
-    passed: input.results.filter((step) => step.ok && step.skipped !== true).length,
-    failed: input.failed.length,
-    skipped: input.skipped.length,
-    names: input.skipped.join(', '),
-    ms: input.totalMs,
-  };
-  const clean = input.skipped.length === 0;
-  if (input.failed.length === 0) {
-    return msg(clean ? 'cli.verify.pass' : 'cli.verify.passSkipped', params);
-  }
-  return msg(clean ? 'cli.verify.fail' : 'cli.verify.failSkipped', params);
-}
 
 /**
  * `x verify`'s wall time was the SUM of 20 serial steps (#14, the DX ledger): measured locally, 395s,

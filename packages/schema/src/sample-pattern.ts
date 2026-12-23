@@ -1,7 +1,7 @@
-// Strings a `pattern` accepts, built by walking the pattern rather than guessing shapes — the ONE
-// generator, read by the input walker (`sample-draw.ts`, `sample-seeded.ts`) and by
-// `@ultimat3/testing`'s seed values. The common subset only — literals, classes, `.`, groups,
-// alternation, quantifiers, anchors — and an honest `[]` past it (lookaround, `\b`, `\p{…}`).
+// Strings a `pattern` accepts, built by walking the pattern — the ONE generator, read by the input
+// walker (`sample-draw.ts`, `sample-seeded.ts`) and `@ultimat3/testing`'s seed values. The common
+// subset only (literals, classes, `.`, groups, alternation, quantifiers, anchors) and an honest `[]`
+// past it (lookaround, `\b`, `\p{…}`). One shape is known by meaning too: a date is a day that exists.
 
 import { mulberry32 } from './sample-random';
 
@@ -193,6 +193,32 @@ const draw = (node: Node, random: () => number): string => {
     .join('');
 };
 
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** The day after its month's last is no day; year 0 is none to Postgres. Gregorian, 400-year cycle. */
+const exists = (year: number, month: number, day: number): boolean =>
+  year > 0 &&
+  month >= 1 &&
+  month <= 12 &&
+  day >= 1 &&
+  day <= new Date(Date.UTC(2000 + (year % 400), month, 0)).getUTCDate();
+
+const two = (value: number): string => String(value).padStart(2, '0');
+
+/**
+ * A date-shaped draw, on the calendar no pattern holds: `^\d{4}-\d{2}-\d{2}$` takes `7717-51-06`,
+ * and every reader of a date refuses it. Moved only where the pattern accepts the day it moves to.
+ */
+function onCalendar(sample: string, judge: RegExp): string {
+  const [year, month, day] = DAY.exec(sample)?.slice(1).map(Number) ?? [];
+  if (year === undefined || month === undefined || day === undefined) return sample;
+  if (exists(year, month, day)) return sample;
+  // Every month has 28 days, so the year never decides whether the moved day is one.
+  const rest = `${two(((month + 11) % 12) + 1)}-${two(((day + 27) % 28) + 1)}`;
+  const moved = `${year === 0 ? '2000' : sample.slice(0, 4)}-${rest}`;
+  return judge.test(moved) ? moved : sample;
+}
+
 /** Tries per sample: a draw that crosses an anchor (`a^b`) or a flag is retried, never returned. */
 const ATTEMPTS = 8;
 
@@ -209,7 +235,7 @@ export function patternSamples(pattern: RegExp, seed: number, count = 4): readon
   const judge = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''));
   const out: string[] = [];
   for (let attempt = 0; attempt < count * ATTEMPTS && out.length < count; attempt += 1) {
-    const sample = draw(tree, random);
+    const sample = onCalendar(draw(tree, random), judge);
     if (judge.test(sample) && !out.includes(sample)) out.push(sample);
   }
   return out;

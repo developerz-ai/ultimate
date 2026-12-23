@@ -199,6 +199,48 @@ unitTest('sign-up refuses an address an account already uses', async () => {
   ).rejects.toThrow(/X_AUTH_EMAIL_TAKEN/);
 });
 
+const pressed = (over: { readonly handle?: string; readonly password?: string } = {}) =>
+  signUp({
+    handle: 'twice',
+    displayName: 'Twice',
+    email: `${over.handle ?? 'twice'}@demo.example`,
+    password: 'a-long-enough-password',
+    captchaToken: null,
+    ...over,
+  });
+
+// No script on this page, so a double click is two requests: the account was made, and the browser
+// showed the second one's answer — a 500, or "that handle is taken" about the person's own.
+unitTest('a double-clicked sign-up is one account, and both answers are its session', async () => {
+  const [first, second] = await Promise.all([pressed(), pressed()]);
+  expect(second.actor.id).toBe(first.actor.id);
+  const late = await pressed();
+  expect(late.actor.id).toBe(first.actor.id);
+  expect((await viewerFor(late.token))?.id).toBe(first.actor.id);
+});
+
+unitTest('the same handle and address with another password is still somebody else', async () => {
+  await pressed({ handle: 'mine' });
+  await expect(pressed({ handle: 'mine', password: 'another-long-password' })).rejects.toThrow(
+    /X_AUTH_HANDLE_TAKEN/,
+  );
+});
+
+unitTest('two people racing for one address: one account, one coded refusal', async () => {
+  const claim = (handle: string) =>
+    signUp({
+      handle,
+      displayName: handle,
+      email: 'contested@demo.example',
+      password: `${handle}-long-enough-password`,
+      captchaToken: null,
+    });
+  const settled = await Promise.allSettled([claim('racer_a'), claim('racer_b')]);
+  const refused = settled.filter((one) => one.status === 'rejected');
+  expect(refused).toHaveLength(1);
+  expect(refused[0]?.reason).toMatchObject({ code: 'X_AUTH_EMAIL_TAKEN' });
+});
+
 unitTest('a new account is an auth user under its users row id, signed in by handle', async () => {
   await signUp({
     handle: 'linked',

@@ -93,6 +93,8 @@ export interface StartDevOptions {
    * `X_DEV_RESTART_REQUIRED` on `/_x`.
    */
   readonly onRestart?: (pins: readonly StalePin[], line: string) => void;
+  /** A save that does not build (`DevRebuildOptions.onFailed`): on `/_x` and in the terminal. */
+  readonly onFailed?: (finding: Finding) => void;
 }
 
 /**
@@ -279,6 +281,7 @@ async function bootDev(
       buildId,
       storage: runtime.storage,
       dashboard,
+      loadFindings: app.findings,
       islands: () => state.islands,
       realtime: runtime.realtime,
       rateLimitStore: appRuntime?.rateLimitStore ?? runtime.rateLimitStore,

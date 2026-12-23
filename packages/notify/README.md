@@ -373,14 +373,21 @@ disagree. Every write is scoped by recipient: an id somebody else named is simpl
 ## Delivery order
 
 `deliver` entries are sorted by `wait` ascending and the fan-out sleeps the **delta**, so a channel
-with no wait fires immediately even when a later one waits an hour. `if` and `unless` are evaluated
-**after** the wait, on the attempt that delivers — a condition that goes false during a ten-minute
-delay sends nothing.
+with no wait fires immediately even when a later one waits an hour. `if`, `unless` and the
+recipients' preferences are asked **after** the wait, inside the step that delivers — a condition
+that goes false during a ten-minute delay sends nothing. A step that finished keeps its answer, so a
+channel skipped at noon does not fire when the run wakes at one for a later entry; a step that
+FAILED asks again on its retry, and somebody who opted out in between gets nothing. `As of 2026-12`.
+
+A digest asks twice: preferences and gates when the event joins the window, checkpointed
+(`digest-allowed:<channel>:chunk-<n>`), and both again when the window closes, the gates once per
+event held in it. The window of somebody who opted out meanwhile is emptied and never sent.
 
 ## At-least-once
 
 A job body runs before its checkpoint lands. Two layers stop a double send: the step checkpoint
-(`deliver:<channel>:<recipient>`), and the delivery ledger's atomic claim on
+(`deliver:<channel>:chunk-<n>`, one step per 500 recipients; a bulk channel's is
+`deliver:<channel>`), and the delivery ledger's atomic claim on
 `(notifier, key, channel, coalesce(recipient, ''))` — taken before the send, settled after. A claim
 that already reads `sent` answers `false`. `memoryDeliveryLedger` keys and settles exactly as the
 Postgres ledger does — a null and an empty recipient are one row, and a `settle` with no claim

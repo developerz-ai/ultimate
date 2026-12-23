@@ -67,13 +67,16 @@ export const canRequestFriendship = (
  * `declined` is answerable and `accepted` is not, deliberately. The pair gets ONE row — the mirror
  * is refused at the write — so if a declined row could never be answered again, a pair whose only
  * row is a no could never become friends by any sequence of calls. Changing a no to a yes keeps the
- * requester, the direction and the invariant (`respondedAt` stays non-null); re-accepting an
- * accepted row would be a write with nothing to change.
+ * requester, the direction and the invariant (`respondedAt` stays non-null). Saying yes AGAIN to an
+ * accepted row is allowed and writes nothing (`respondToFriendship`): it is the second half of a
+ * double click, and refusing it told a person who had just accepted that they may not.
  */
 export const canRespondToRequest = (
   actor: Parameters<typeof isSelf>[0],
   row: FriendshipRow,
-): boolean => isSelf(actor, row.addresseeId) && row.status !== 'accepted';
+  decision?: 'accept' | 'decline',
+): boolean =>
+  isSelf(actor, row.addresseeId) && (row.status !== 'accepted' || decision === 'accept');
 
 /** Only the person who placed a block may lift it. Being the blocked party is not a grant. */
 export const canRemoveBlock = (actor: Parameters<typeof isSelf>[0], row: BlockRow): boolean =>
@@ -95,9 +98,9 @@ export const friendRequest = can<Record<string, never>, PersonRow>(
   ({ actor, row }) => row !== null && canRequestFriendship(actor, row.id),
 );
 
-export const friendRespond = can<Record<string, never>, FriendshipRow>(
+export const friendRespond = can<{ readonly decision?: 'accept' | 'decline' }, FriendshipRow>(
   'friend:respond',
-  ({ actor, row }) => row !== null && canRespondToRequest(actor, row),
+  ({ actor, row, input }) => row !== null && canRespondToRequest(actor, row, input.decision),
 );
 
 /** Blocking needs no friendship and no relationship — only a real person who is not yourself. */

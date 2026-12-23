@@ -424,8 +424,12 @@
  * raised 1043 → 1044, measured 1044 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts`, the
  * declaration ceilings split out so `limiter.ts` and `limiter-errors.ts` (whose fix doubles a refused
  * limit up to them) no longer import each other.
+ * raised 1044 → 1046, measured 1046 (2026-12-23, production sweep, this change alone):
+ * `cli/src/framework-schema-plan.ts`, the catalog read that decides which framework DDL a deploy
+ * still needs — `ROLE=migrate` is the role that deadlocked live jobs without it — and
+ * `cli/src/boot-failed.ts`, the one `fatal` line a failed boot leaves, migrate's first of all.
  */
-export const MIGRATE_CEILING = 1044;
+export const MIGRATE_CEILING = 1046;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

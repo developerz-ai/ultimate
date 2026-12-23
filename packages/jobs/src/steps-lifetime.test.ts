@@ -94,6 +94,23 @@ describe('a cancelled run writes nothing', () => {
     expect((await store.get('run-10', 'shared'))?.output).toBe('from the live attempt');
   });
 
+  test('a compensated run already cancelled starts no step at all: nothing would undo it', async () => {
+    let started = 0;
+    const runner = stepRunner({
+      runId: 'run-10b',
+      jobName: 'j',
+      store,
+      signal: cancelled(),
+      compensates: true,
+    });
+    await expect(
+      runner.step.run('late', () => {
+        started += 1;
+      }),
+    ).rejects.toBeUltimateError('X_ABORTED');
+    expect(started).toBe(0);
+  });
+
   test('sleep and waitForEvent are fenced by the same signal', async () => {
     const clock = fakeClock(T0);
     const runner = stepRunner({

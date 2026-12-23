@@ -48,8 +48,10 @@ const live = (entity: EntityCore, row: unknown): boolean =>
 export function memoryLifecycle(
   entity: EntityCore,
   tables: MemoryTables,
-): (before: unknown, after: unknown, tx: Tx | undefined) => void {
-  return (before, after, tx) => {
+): (before: unknown, after: unknown, tx: Tx | undefined, inTransaction?: boolean) => void {
+  // `tx` is also the scope of one statement that undoes itself: `inTransaction` says whether a
+  // transaction is open, which is what records an actor.
+  return (before, after, tx, inTransaction = tx !== undefined) => {
     const undo = (fn: () => void): void => tx?.onRollback(fn);
     for (const counter of countersTargeting(entity.$name)) {
       const parent = tables.get(counter.parent.$name);
@@ -74,7 +76,7 @@ export function memoryLifecycle(
     const counted = new Set([...countingColumns(entity), ...historyIgnored(history)]);
     if (prior !== null && next !== null && sameIgnoring(prior, next, counted)) return;
     const source = after ?? before;
-    const ctx = tx === undefined ? undefined : tryUseContext();
+    const ctx = inTransaction ? tryUseContext() : undefined;
     const tenant = entity.$tenantColumn;
     target.raw.store(
       {

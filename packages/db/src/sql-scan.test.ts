@@ -46,6 +46,43 @@ describe('dollarTagAt — the tag grammar Postgres lexes', () => {
   test('a tag never starts with a digit', () => {
     expect(dollarTagAt('$1$', 0)).toBeNull();
   });
+
+  // Each answer may begin where the last long name's did, so it must not depend on what was asked
+  // before: in order, backwards, and with another script in between.
+  test('what was asked before changes no answer', () => {
+    const long = 'a'.repeat(80);
+    const scripts = [
+      `${long}$t$ b $t$ ${long}$`,
+      `1${long}$t$ $1$t$ x $t$`,
+      `$${long}$t$ é${long}$$`,
+      `${'$'.repeat(90)}t$ ${long}$u$ $u$`,
+    ];
+    // A script of its own per question, so nothing is remembered between two of them.
+    const alone = scripts.map((script, nth) =>
+      Array.from(script, (_, at) =>
+        dollarTagAt(`${' '.repeat(nth + at + 1)}${script}`, nth + 2 * at + 1),
+      ),
+    );
+    const asked = scripts.map((script) => Array.from(script, () => null as string | null));
+    for (let at = 0; at < 260; at += 1) {
+      scripts.forEach((script, nth) => {
+        const row = asked[nth];
+        if (row !== undefined && at < script.length) row[at] = dollarTagAt(script, at);
+      });
+    }
+    expect(asked).toEqual(alone);
+    scripts.forEach((script, nth) => {
+      const back = Array.from(script, (_, at) => dollarTagAt(script, script.length - 1 - at));
+      expect(back.reverse()).toEqual(alone[nth] ?? []);
+    });
+  });
+
+  test('a name of a hundred thousand `$` is read once, not once per `$`', () => {
+    const script = `a${'$'.repeat(100_000)}`;
+    let bodies = 0;
+    for (let at = 1; at < script.length; at += 1) if (dollarTagAt(script, at) !== null) bodies += 1;
+    expect(bodies).toBe(0);
+  }, 5_000);
 });
 
 // `E'…'` is an escape string only when the `E` is a token of its own. After ANY identifier

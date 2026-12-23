@@ -32,7 +32,12 @@ import {
 } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
 import { migrationIrreversible } from './migration-errors';
-import { beforeContract, contractNotNull, type NotNullContracts } from './not-null-contract';
+import {
+  beforeContract,
+  type ContractedColumn,
+  contractNotNull,
+  type NotNullContracts,
+} from './not-null-contract';
 import { addChangedKey, dropChangedKey, migrationNameArg } from './primary-key';
 import type { ReplicaIdentityInput } from './replica-identity';
 import { replicaIdentityFullAfter, replicaIdentityPlan } from './replica-identity';
@@ -272,6 +277,12 @@ export interface GeneratedMigration {
    */
   readonly transactional: boolean;
   /**
+   * The columns this diff makes required on a table that already exists: a row holding NULL in one
+   * stops the contract step, and every migration after it, until it is filled. Absent when there is
+   * none. For `x db gen` to say while the entity is still open, not for `x db migrate` to discover.
+   */
+  readonly required?: readonly ContractedColumn[] | undefined;
+  /**
    * The non-transactional step this diff ALSO needs, when it needs both: `<id>_concurrently`,
    * sorting right after this one, written as a file of its own. Absent when the diff holds only
    * one kind — a diff that only builds or drops indexes IS the non-transactional step.
@@ -447,6 +458,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   });
   // A contract always lands in the non-transactional step, so with a transactional file ahead of
   // it that file's snapshot is what the database holds until the step runs: the columns nullable.
-  if (steps.followUp === undefined) return steps;
-  return { ...steps, snapshot: beforeContract(steps.snapshot, contracts.columns) };
+  const required = contracts.columns.length === 0 ? {} : { required: contracts.columns };
+  if (steps.followUp === undefined) return { ...steps, ...required };
+  return { ...steps, ...required, snapshot: beforeContract(steps.snapshot, contracts.columns) };
 }

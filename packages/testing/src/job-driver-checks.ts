@@ -5,10 +5,13 @@
 
 import { expect } from 'bun:test';
 import type { ClaimOptions, JobDriver, JobRecord, QueueStats } from '@ultimat3/jobs';
+import { CANCELLED_CHECKS } from './job-driver-checks-cancelled';
 import { CLAIM_ANSWER_CHECKS } from './job-driver-checks-claim';
+import { COMPENSATED_CHECKS } from './job-driver-checks-compensated';
 import { DEBOUNCE_CHECKS } from './job-driver-checks-debounce';
 import { ENQUEUE_CHECKS } from './job-driver-checks-enqueue';
 import { SETTLE_DEBT_CHECKS } from './job-driver-checks-settle';
+import { STARTED_CHECKS } from './job-driver-checks-started';
 
 export interface JobDriverCheck {
   readonly name: string;
@@ -182,4 +185,7 @@ export const JOB_DRIVER_CHECKS: readonly JobDriverCheck[] = [
   ...ENQUEUE_CHECKS,
   ...DEBOUNCE_CHECKS,
   ...SETTLE_DEBT_CHECKS,
+  ...STARTED_CHECKS,
+  ...COMPENSATED_CHECKS,
+  ...CANCELLED_CHECKS,
 ];

@@ -59,6 +59,18 @@ unitTest('a hover inside a motion @media block is still the class it sits in', (
   expect(unstatedStateColours(sheet(scss))).toHaveLength(1);
 });
 
+unitTest('a colour stated around an at-rule holds inside it, never the other way round', () => {
+  const base = ".chip { color: tokens.role('accent'); &:hover { ";
+  const around =
+    base +
+    "color: tokens.role('fg'); @media (hover: hover) { background: tokens.role('bg-soft'); } } }";
+  expect(unstatedStateColours(sheet(around))).toEqual([]);
+  const inside =
+    base +
+    "background: tokens.role('bg-soft'); @media (hover: hover) { color: tokens.role('fg'); } } }";
+  expect(unstatedStateColours(sheet(inside))).toHaveLength(1);
+});
+
 unitTest('a base that never set a colour has nothing to lose', () => {
   const scss = ".row { padding: 0; &:hover { background: tokens.role('bg-soft'); } }";
   expect(unstatedStateColours(sheet(scss))).toEqual([]);

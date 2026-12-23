@@ -1,5 +1,6 @@
 // Row b: `X_GENERATE_CONFLICT`'s fix dropped `--feature`/`--surface`/`--at`, so RUNNING it wrote a
-// new slice beside the one that conflicted. The fix is run here, not read.
+// new slice beside the one that conflicted. The fix is run here, not read, and what conflicted is
+// left as its author wrote it (`generate-conflict-fix.test.ts` holds that for every kind).
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory API and no recursive delete.
@@ -36,7 +37,7 @@ const argvOf = (fix: string): readonly string[] =>
     .map((word) => word.replace(/^'(.*)'$/, '$1'));
 
 describe('unit · x g conflict fix reproduces the invocation, every flag included', () => {
-  test('x g action publish --feature post, twice, then its printed fix, overwrites the same path', async () => {
+  test('x g action publish --feature post, twice, then its printed fix, writes beside the first', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-generate-fix-'));
     try {
       await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
@@ -52,13 +53,16 @@ describe('unit · x g conflict fix reproduces the invocation, every flag include
       expect(fix).toContain('--feature post');
 
       const conflicted = second.findings?.find((one) => one.code === 'X_GENERATE_CONFLICT')?.at;
-      const forced = await generateCommand.run(contextFor(argvOf(fix), root));
-      expect(forced.ok).toBe(true);
-      // The file that conflicted is the one overwritten; the slice's own foundation files are
-      // the author's after the first run, and `--force` leaves them alone.
-      const rewritten = (forced.data as { files: readonly string[] }).files;
-      expect(rewritten).toContain(conflicted ?? '');
-      expect(rewritten.every((path) => written.includes(path))).toBe(true);
+      const held = await Bun.file(join(root, conflicted ?? '')).text();
+      const beside = await generateCommand.run(contextFor(argvOf(fix), root));
+      expect(beside.ok).toBe(true);
+      // A second action under its own name; the file that conflicted keeps its bytes.
+      const added = (beside.data as { files: readonly string[] }).files;
+      expect(added).toContain('apps/web/app/post/actions/post-publish.ts');
+      // `apps/web/exercise.ts` is on both lists: each run adds its own entry to it.
+      const inSlice = (path: string) => path.startsWith('apps/web/app/post/');
+      expect(added.filter((path) => inSlice(path) && written.includes(path))).toEqual([]);
+      expect(await Bun.file(join(root, conflicted ?? '')).text()).toBe(held);
       // One slice, the one that conflicted — the fix wrote nowhere new.
       expect(await readdir(join(root, 'apps/web/app'))).toEqual(['post']);
     } finally {

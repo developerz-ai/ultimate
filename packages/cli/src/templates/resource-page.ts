@@ -10,8 +10,11 @@
 import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
 import { titleKey } from './naming';
-import { formIslandSpecifier } from './resource-form-island';
+import { formIslandSpecifier, formProps } from './resource-form-island';
 import { pageDbTest } from './resource-page-db';
+import { BUDGET_DECLARED } from './route';
+import type { RowShape, ScaffoldColumn } from './row-shape';
+import { draftOf, hasType, isDefaultColumns, labelOf, rowTypeImport, shapeOf } from './row-shape';
 import { LINE_WIDTH, wrapImport } from './wrap';
 
 /**
@@ -51,6 +54,26 @@ export const RESOURCE_PAGE_BUDGET_BLOCK = `  // measured: ${RESOURCE_PAGE_MEASUR
   // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
   budget: { js: '${RESOURCE_PAGE_BUDGET}' },`;
 
+/**
+ * The block for named columns, whose form is another weight. Measured 2026-12-23 by `x build
+ * --target static` over seven column sets on 33.1.3: 76,057 B for one text column, +15,140 B when
+ * an amount brings `@ultimat3/money`, +1,455 B when a yes/no brings `Checkbox`, about 130 B per
+ * further column. The budget is that sum plus the ~3 kB of headroom the default pair's has, so a
+ * resource is not born over its own budget, and one with no amount is not handed 15 kB it never uses.
+ */
+export const resourceBudgetBlock = (shape: RowShape): string => {
+  if (isDefaultColumns(shape.columns)) return RESOURCE_PAGE_BUDGET_BLOCK;
+  const bytes =
+    76_057 +
+    (hasType(shape, 'money') ? 15_140 : 0) +
+    (hasType(shape, 'boolean') ? 1_455 : 0) +
+    130 * (shape.columns.length - 1);
+  return `  // about ${bytes.toLocaleString('en-US')} B, summed from what each kind of field was measured at — the form island and
+  // the \`visible\` runtime. why: the form is Solid, @ultimat3/ui's fields and the transport.
+  // \`x build --target static\` weighs yours: put its bytes here, and a raise's why beside them.
+  budget: { js: '${Math.ceil((bytes + 3_000) / 1024)}kb' },`;
+};
+
 /** How the page reaches a string — the same rule `route.ts` states, for the same issue (#249). */
 const catalogImport = (module: string | undefined): string =>
   module === undefined
@@ -71,6 +94,36 @@ const stateLine = (read: string): string => {
     : `  const state = await rowsState(() =>\n    ${read}.page(inputOf(list), windowOf(list)),\n  );`;
 };
 
+/** The row the page lists; the default columns when a caller names none. */
+const rowOf = (options: ResourcePageOptions): RowShape => options.row ?? shapeOf({});
+
+/** One cell of the table, as an expression over `row`. */
+const cellOf = ({ name, type, nullable }: ScaffoldColumn, feature: NameSet): string => {
+  if (type === 'boolean') {
+    return `row.${name} ? t('app.${feature.kebab}.yes') : t('app.${feature.kebab}.no')`;
+  }
+  if (type !== 'money') return `row.${name}`;
+  const money = `<Money value={row.${name}} />`;
+  return nullable ? `row.${name} === null ? null : ${money}` : money;
+};
+
+/** The table's columns: the one the list sorts by carries the sort link, a figure aligns right. */
+const tableColumns = (shape: RowShape, feature: NameSet): string =>
+  shape.columns
+    .map((column) => {
+      const lines = [
+        '{',
+        `  key: '${column.name}',`,
+        `  header: t('app.${feature.kebab}.${column.name}Label'),`,
+        ...(column.name === labelOf(shape) ? ['  sortable: true,'] : []),
+        ...(column.type === 'money' || column.type === 'integer' ? ['  numeric: true,'] : []),
+        `  cell: (row) => ${cellOf(column, feature)},`,
+        '},',
+      ];
+      return lines.map((line) => `        ${line}`).join('\n');
+    })
+    .join('\n');
+
 export interface ResourcePageOptions {
   readonly feature: NameSet;
   /** The slice: `apps/web/app/<feature>`. */
@@ -81,11 +134,20 @@ export interface ResourcePageOptions {
   /** The app has `apps/web/shared/shell.tsx` — every `x new` app does — so the page sits in it. */
   readonly shell: boolean;
   readonly dbModule: string;
+  /** The columns the page lists and its form asks for. Absent: the default ones. */
+  readonly row?: RowShape;
 }
+
+const CURRENCY_CONST = `/** The currency an amount is typed in; the form sends integer minor units of it. */
+const CURRENCY = 'USD';
+
+`;
 
 const pageSource = (options: ResourcePageOptions): string => {
   const { feature } = options;
   const path = feature.pluralKebab;
+  const shape = rowOf(options);
+  const money = hasType(shape, 'money');
   const list = `${feature.camel}List`;
   const translator = options.catalogModule === undefined ? '' : '\n  const t = useT();\n';
   const open = options.shell
@@ -110,7 +172,7 @@ ${sortedImports([
   "import type { AsyncState, Page as RowPage } from '@ultimat3/core';",
   "import type { KnownPermission } from '@ultimat3/policy';",
   "import { defineRoute, Hole, island } from '@ultimat3/render';",
-  "import {\n  DataTable,\n  type ListUrl,\n  listUrl,\n  Money,\n  PageHeader,\n  Section,\n  Skeleton,\n} from '@ultimat3/ui';",
+  `import {\n  DataTable,\n  type ListUrl,\n  listUrl,\n${money ? '  Money,\n' : ''}  PageHeader,\n  Section,\n  Skeleton,\n} from '@ultimat3/ui';`,
 ])}
 ${options.shell ? "import { Shell } from '../../shared/shell';\n" : ''}import type { ${feature.pascal}View } from '../${feature.kebab}/entity';
 ${wrapImport([list, `${list}Sorts`], `../${feature.kebab}/live/${feature.kebab}-list`)}
@@ -119,10 +181,7 @@ import styles from './page.module.scss';
 /** The most rows one page shows; \`?limit=\` may ask for fewer, never more. */
 const PAGE_ROWS = 50;
 
-/** The currency a price is typed in; the form sends integer minor units of it. */
-const CURRENCY = 'USD';
-
-/** What the slice's list query answers: its view, never the whole row (no tenant column). */
+${money ? CURRENCY_CONST : ''}/** What the slice's list query answers: its view, never the whole row (no tenant column). */
 type Row = ${feature.pascal}View;
 
 /** The read's outcome as DATA, so the table renders each of its states. */
@@ -175,18 +234,7 @@ ${stateLine(list)}
       error={state.status === 'failed' ? state.error : undefined}
       emptyTitle={t('app.${feature.kebab}.empty')}
       columns={[
-        {
-          key: 'title',
-          header: t('app.${feature.kebab}.titleLabel'),
-          sortable: true,
-          cell: (row) => row.title,
-        },
-        {
-          key: 'price',
-          header: t('app.${feature.kebab}.priceLabel'),
-          numeric: true,
-          cell: (row) => <Money value={row.price} />,
-        },
+${tableColumns(shape, feature)}
       ]}
       sort={list.sort}
       sortHrefFor={list.sortHrefFor}
@@ -202,7 +250,7 @@ ${stateLine(list)}
 // page's (axiom 6). \`props\` are exactly the form's \`${feature.pascal}FormProps\` keys.
 const ${feature.pascal}Form = island({
   src: '${formIslandSpecifier(feature, options.dir, options.pageDir)}',
-  props: ['endpoint', 'locale', 'currency', 'labels'],
+  props: ${formProps(shape)},
 });
 
 export const config = defineRoute({
@@ -212,7 +260,7 @@ export const config = defineRoute({
   // An org's rows are not public: a route with no policy registers \`auth: 'public'\` and its
   // response carries no \`vary: cookie\`. Which ORG is the query's decision, on every read.
   policy: { permission: '${feature.kebab}:read' satisfies KnownPermission },
-${RESOURCE_PAGE_BUDGET_BLOCK}
+${resourceBudgetBlock(shape)}
   meta: ({ t }) => ({
     title: t('${titleKey(path)}'),
     description: t('${titleKey(path).replace('.title', '.description')}'),
@@ -228,10 +276,8 @@ ${inner(`<PageHeader title={t('${titleKey(path)}')} />
   <${feature.pascal}Form
     endpoint={derivePath('create${feature.pascal}').path}
     locale={currentLocale()}
-    currency={CURRENCY}
-    labels={{
-      title: t('app.${feature.kebab}.titleLabel'),
-      price: t('app.${feature.kebab}.priceLabel'),
+${money ? '    currency={CURRENCY}\n' : ''}    labels={{
+${shape.columns.map(({ name }) => `      ${name}: t('app.${feature.kebab}.${name}Label'),`).join('\n')}
       submit: t('app.${feature.kebab}.submit'),
       saved: t('app.${feature.kebab}.saved'),
       retry: t('app.${feature.kebab}.retry'),
@@ -253,6 +299,7 @@ const OTHER_ORG = '00000000-0000-4000-8000-000000000009';
 const pageTest = (options: ResourcePageOptions): string => {
   const { feature } = options;
   const t = options.catalogModule === undefined ? '' : '\n  const t = useT();';
+  const label = labelOf(rowOf(options));
   return `// /${feature.pluralKebab}, rendered as a request renders it, with the \`<Hole>\` awaited in line: the
 // read names the actor's org through the slice's query — the in-memory driver under test — and the
 // page shows the rows, the empty state or the refusal, with the form island beside them in each.
@@ -265,7 +312,7 @@ ${sortedImports([
 ])}
 // The app's API, as boot loads it: \`defineApi\` is what names the query the page reads, and a
 // query with no name is refused (X_QUERY_UNREGISTERED) before it reads a row.
-import '../../api';
+import '../../api';${rowTypeImport(rowOf(options), feature, `../${feature.kebab}/entity`)}
 import * as repo from '../${feature.kebab}/repo';
 import * as page from './page';
 
@@ -281,7 +328,7 @@ const member = testActor('member', { orgId, permissions: [read] }).actor;
 const clock = frozenClock('2026-01-01T00:00:00.000Z');
 
 const store = (title: string) => {
-  const draft = { orgId, title, price: { minor: 1200, currency: 'USD' } };
+  const draft = ${draftOf(rowOf(options), feature, 'orgId', 'title')};
   return runWithContext(ctxOf({ actor: member, clock }), () => repo.insert(draft));
 };
 
@@ -360,15 +407,15 @@ unitTest('the list sorts by link, and a sorted list pages in that order', async 
     await store(title);
     clock.advance(1000);
   }
-  const sorted = \`\${url}?sort=title&dir=asc&limit=2\`;
+  const sorted = \`\${url}?sort=${label}&dir=asc&limit=2\`;
   const first = await renderRoute(page, { url: sorted, actor: member });
   expect(first.text.indexOf('alpha')).toBeLessThan(first.text.indexOf('beta'));
   expect(first.text).not.toContain('gamma');
   // The header links on to the next state of its cycle, the cursor dropped with the old order.
-  const descending = 'href="/${feature.pluralKebab}?sort=title&amp;dir=desc&amp;limit=2"';
+  const descending = 'href="/${feature.pluralKebab}?sort=${label}&amp;dir=desc&amp;limit=2"';
   expect(first.html).toContain(descending);
   const next = linkTo(first.html, 'next');
-  expect(next).toContain('sort=title');
+  expect(next).toContain('sort=${label}');
   const second = await renderRoute(page, { url: new URL(next ?? '', url).href, actor: member });
   expect(second.text).toContain('gamma');
   expect(second.text).not.toContain('alpha');
@@ -378,7 +425,7 @@ unitTest('it is gated, rendered per request, and budgeted', () => {
   expect(page.config.render).toBe('stream');
   expect(page.config.policy?.permission).toBe(read);
   expect(page.config.offline).toBe('runtime');
-  expect(page.config.budget.js).toBe('${RESOURCE_PAGE_BUDGET}');
+${BUDGET_DECLARED}
 });
 `;
 };

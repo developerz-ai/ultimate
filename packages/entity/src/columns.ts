@@ -19,7 +19,7 @@ import {
   makeColumn,
   makeTimestamp,
 } from './column';
-import { got, oneOf, refuseNul } from './column-values';
+import { got, oneOf, refuseUnstorable } from './column-values';
 import { assertInstantsCross } from './instant-range';
 import { refuseColumn } from './refuse';
 import type {
@@ -124,7 +124,7 @@ export const url = (): Column<string> =>
       if (typeof value === 'string') {
         // Before the parse, outside its `catch`: WHATWG percent-encodes a NUL in a path, so
         // `new URL` accepts it, and the value stored is the caller's — NUL included.
-        refuseNul(value);
+        refuseUnstorable(value);
         try {
           const parsed = new URL(value);
           // The scheme is stored in its canonical LOWER case: the CHECK is `~ '^https?://'`, so

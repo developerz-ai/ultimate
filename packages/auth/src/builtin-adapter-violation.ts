@@ -1,4 +1,4 @@
-// Single responsibility: an `x_users` (or `x_passkeys`) unique violation as the code `MemoryAuthAdapter` answers. One
+// Single responsibility: an `x_users` (or `x_passkeys`, `x_accounts`) unique violation as the code `MemoryAuthAdapter` answers. One
 // duplicate signup must not be `X_AUTH_WRITE_FAILED` under `x dev` and `X_DB_UNIQUE_VIOLATION` in
 // production: an app that branches on the code passes its tests and misses on Postgres.
 
@@ -7,7 +7,7 @@ import { SQLSTATE, sqlState } from '@ultimat3/db';
 import { type AuthError, authUniqueViolation } from './errors';
 
 /**
- * The constraints `tables.ts` declares on `x_users` and `x_passkeys`, by the names Postgres gives them. Closed: a
+ * The constraints `tables.ts` declares on those tables, by the names Postgres gives them. Closed: a
  * unique index an app added to the table is the app's, and its violation travels on as the
  * database error it is rather than being reported as a column it does not cover.
  */
@@ -15,6 +15,8 @@ const UNIQUE_COLUMNS: ReadonlyMap<string, readonly [table: string, column: strin
   ['x_users_email_key', ['x_users', 'email']],
   ['x_users_external_id_key', ['x_users', 'external_id']],
   ['x_users_pkey', ['x_users', 'id']],
+  // Two first sign-ins of one provider identity, each creating a user for it.
+  ['x_accounts_provider_provider_account_id_key', ['x_accounts', 'provider_account_id']],
   // A credential id is globally unique (WebAuthn §7.1 step 22): a second registration of one.
   ['x_passkeys_pkey', ['x_passkeys', 'id']],
   ['x_passkey_evidence_pkey', ['x_passkey_evidence', 'id']],

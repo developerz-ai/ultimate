@@ -1,6 +1,6 @@
 // A program and the mount that draws it, fetched together and lazily: only an entry that can draw
-// a shader names this module, so a CSS or Canvas2D entry never carries the WebGL2 mount — not even
-// in a one-island build, where a bundler inlines every dynamic `import()` it can reach.
+// a shader names this module, so a CSS or Canvas2D entry never names the WebGL2 mount, and one that
+// can fetches it when it draws.
 
 import type { mountShader, ShaderProgram } from './shader-mount';
 

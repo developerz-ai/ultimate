@@ -129,8 +129,81 @@ describe('unit · build-before-verify', () => {
     expect(ids('bin/check', text)).toEqual(['build-before-verify']);
   });
 
+  test("the bin/check.ts x new wrote before 30.0.0, which spells it x('build', …)", () => {
+    const text = [
+      '// The build FIRST: `x verify`’s budgets step compares limits with measured bytes, so with no',
+      '// build it reports X_BUDGET_UNMEASURED on a brand-new app.',
+      "const built = await x('build', '--target', 'static', '--no-preflight', ...json);",
+      'if (built !== 0) process.exit(built);',
+      "process.exit(await x('verify', ...args));",
+    ].join('\n');
+    expect(ids('bin/check.ts', text)).toEqual(['build-before-verify']);
+  });
+
   test('a deploy script that builds is not one: no note ties the build to the gate', () => {
     expect(ids('bin/deploy', '# ship it\nbunx x build\nbunx x deploy\n')).toEqual([]);
+  });
+});
+
+describe('unit · stop-by-hand', () => {
+  test('a stop script finding the dev server by name, port or pid file and signalling it', () => {
+    for (const [path, line] of [
+      ['bin/stop', "pkill -f 'x dev' || true"],
+      ['bin/stop', 'kill "$(sed -n \'s/.*"pid": *//p\' .x/dev.lock)" 2>/dev/null || true'],
+      ['bin/stop.sh', 'if ok; then kill -TERM "$pid"; fi'],
+      ['scripts/stop.sh', 'fuser -k 3000/tcp'],
+      ['bin/stop.ts', "process.kill(pid, 'SIGTERM');"],
+    ] as const) {
+      expect([line, ids(path, `${line}\n`)]).toEqual([line, ['stop-by-hand']]);
+    }
+  });
+
+  test('one that calls x stop, signals nothing, or stops something else is not one', () => {
+    for (const [path, text] of [
+      ['bin/stop', 'exec bunx x stop\n'],
+      ['bin/stop', 'bunx x stop || true\nkill "$tunnel_pid"\n'],
+      ['bin/stop', '# nothing to kill here\ntrue\n'],
+      ['bin/stop', 'docker compose down --timeout 5 # no skill needed\n'],
+      ['bin/stop.test.ts', 'process.kill(pid, 0);\n'],
+      ['bin/dev', 'kill "$pid"\n'],
+    ] as const) {
+      expect([text, ids(path, text)]).toEqual([text, []]);
+    }
+  });
+});
+
+describe('unit · suite-sharding-wrapper', () => {
+  const NOTE = [
+    '// The full gate as shards, one at a time: x verify over the whole suite met the step deadline',
+    '// with every test green, and a shard is a fifth of it.',
+  ];
+
+  test('a gate runner cutting the suite into parts because one run met the step deadline', () => {
+    expect(ids('scripts/gate-parts.ts', [...NOTE, "run('--shard', '1/5');"].join('\n'))).toEqual([
+      'suite-sharding-wrapper',
+    ]);
+    const shell = [
+      '#!/bin/sh',
+      '# The gate in parts, run sequentially: the unit step timed out (X_VERIFY_STEP_TIMEOUT).',
+      'for i in 1 2 3; do bunx x verify --only unit --shard "$i/3"; done',
+    ].join('\n');
+    expect(ids('bin/check', shell)).toEqual(['suite-sharding-wrapper']);
+  });
+
+  // Shards on parallel runners buy wall time: that is what the flag is for, and stays.
+  test('CI shards, a shard script with another reason, a test and prose are not one', () => {
+    const matrix =
+      '  # One shard of the suite per runner, so no CI job meets its timeout.\n  run: x verify';
+    expect(ids('.github/workflows/ci.yml', matrix)).toEqual([]);
+    expect(ids('scripts/shard.ts', `// ${matrix.split('\n')[0]?.trim().slice(2) ?? ''}\n`)).toEqual(
+      [],
+    );
+    expect(
+      ids('scripts/pay.ts', '// Pays the batches one at a time, each with a timeout.\n'),
+    ).toEqual([]);
+    for (const path of ['scripts/gate-parts.test.ts', 'docs/gate.md', 'scripts/README.md']) {
+      expect([path, ids(path, NOTE.join('\n'))]).toEqual([path, []]);
+    }
   });
 });
 
@@ -207,6 +280,18 @@ describe('unit · oidc-by-hand', () => {
   test('app code fetching an issuer’s discovery document itself', () => {
     const text = "const doc = await fetch(issuer + '/.well-known/openid-configuration');";
     expect(ids('apps/web/api/sso.ts', text)).toEqual(['oidc-by-hand']);
+  });
+
+  test('a sign-in wired by hand over discoverOAuthProvider and oauthLogin', () => {
+    const slice = [
+      "import { discoverOAuthProvider, oauthLogin, registerOAuthProvider } from '@ultimat3/auth';",
+      'registerOAuthProvider(await discoverOAuthProvider({ id, issuer }));',
+      'return oauthLogin(auth(), { toActor });',
+    ];
+    expect(ids('apps/web/app/auth/oidc.ts', slice.join('\n'))).toEqual(['oidc-by-hand']);
+    // Discovery alone feeds something oidcLogin does not: an API's own token check, an admin page.
+    expect(ids('apps/web/app/auth/keys.ts', slice.slice(0, 2).join('\n'))).toEqual([]);
+    expect(ids('apps/web/app/auth/github.ts', slice[2] ?? '')).toEqual([]);
   });
 
   test('a link in prose or a comment is not a sign-in slice', () => {

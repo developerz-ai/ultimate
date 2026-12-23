@@ -117,7 +117,50 @@ Still one MCP tool per action — a batch action's takes `ids`. No script on any
 
 A create, or an update of the fields it touches, whose resulting row falls outside the actor's `rows(actor)` is refused before the repo is called — audited as a denial, reason `admin.error.row-out-of-scope`, on the screens and over MCP alike. Both are then decided again on the validated values they write, as the subject's `input` (an update: beside its `row`).
 
-An edit form carries the row's version (`_version`); a row someone changed after the form was drawn is a 409 (`admin.error.row-changed`) with the form redrawn over the row as it is now — never overwritten. A `datetime-local` box holds minutes, so an instant posted back exactly as it was drawn is left out of the write.
+An edit form carries the row's version (`_version`); a row someone changed after the form was drawn is a 409 (`admin.error.row-changed`) with the form redrawn over the row as it is now — never overwritten. A control posted back as it was drawn is left out of the write (a `datetime-local` box holds minutes, a form post spells a line break CRLF): `null`, `''`, a multi-line text, an amount with a `scale` and an instant's seconds survive a save of another field, and an edit that changed nothing writes nothing. An optional boolean is a choice of three (unset, yes, no); a required select nobody answered stops the submit — `As of 2026-12`.
+
+## Sensitive and hidden columns
+
+`As of 2026-12`. `resources: { <entity>: { fields: { <name>: { sensitive: true } } } }` says the column exists and never what it holds: `[redacted]`, a `null` included. `hidden: true` says nothing at all: the column is not there. Both are the admin's words, declared or absent; a value nobody may read back, the server included, is `.sealed()` on the entity.
+
+| Way out | `sensitive` | `hidden` · sealed |
+|---|---|---|
+| A list | left out; `[redacted]` when `listFields` names it | absent, and refused in `listFields` |
+| The detail page, the create and edit forms | absent | absent; a sealed column is a password box with no value, unless `hidden` too. On an edit an empty box keeps the stored value, and a nullable one has a box of its own that clears it, never ticked for the operator |
+| MCP `list` · `read` · `create` · `update` | `[redacted]` | absent. The row is an allow-list, so a property no column declares is absent too |
+| An action's answer over MCP | `[redacted]` in every row, at any depth, by the entity that row belongs to ([below](#rows-inside-an-actions-answer)) | absent from the same rows |
+| A label: reference cell, picker, lookup, search hit | the row's id; a derived `labelField` never picks one | refused as `labelField` |
+| Filter, sort, search box | none; `filterable`, `sortable` or `searchable: true` opts in | none |
+| Full-text search over a vector built from one | the vector is not asked and the box falls back to `contains`; `searchable: true` lets it back in | the vector is not asked |
+| `nextCursor` · `prevCursor` under a `defaultSort` by one | names the row, never the value. If that row is deleted, the next page is page one | the same |
+| A stored value its schema now refuses | the column's name and a fixed message, never the schema's own text | the same |
+| The audit diff, stored and drawn | `[redacted]`: that it changed, never to what | the same |
+
+**The key is always kept.** It is the row's address, so `hidden` on the primary key column has no effect on what MCP answers.
+
+| Not cut | Because |
+|---|---|
+| the row a `columns:` renderer or an action's `when` reads | app code; hiding a column to show one derived from it is a normal use. A sealed column is dropped there too |
+| a value an action returns under its own name, in an object that is no row: `{ ssn }` | the handler's deliberate answer |
+| part of ANOTHER entity's row inside an action's answer, with no `output` to name it | nothing says which entity it is of ([below](#rows-inside-an-actions-answer)) |
+| the app's own tools under `adminMcp({ include: 'exposed' })` | projected as on `/mcp`, where these two words are not read |
+| what a `pages:` component queries | its own read through the app's handle |
+
+A `sensitive` field is in no form and no MCP argument list. It is still writable by a direct `adminUpdate`: unreadable is not read-only.
+
+### Rows inside an action's answer
+
+An action answers with whatever its handler returns, rows of several entities included. Each object is cut as a row of the first of these that names one:
+
+| An object is a row of | When |
+|---|---|
+| the entity `output` names at that place | the action declares `output: t.object({ customer: customers.$schema })`. In a union, the arm whose every column the object carries |
+| the entity whose columns it carries, all of them | always, `entity` or none on the action. Exactly those columns, else the largest entity among them, so `{ ...customer, url }` is still a customer |
+| the action's own entity | the object holds its key and is not exactly another entity's row, so a row with columns left out is covered |
+
+Two that fit are both applied, and the stricter answer stands: an object that may be the action's own row loses what that entity hides, even where another entity shows the name. `output` settles it.
+
+**What you must do.** Declare `output` on an action that answers with PART of another entity's row (a `select()`, a rest spread, a hand-picked `{ id, ssn }`), or that has no `entity` and answers with part of any row. Without it those columns leave as the handler returned them. An action built from a framework `action()` passes that action's own: `output: action.output`. It is read for the entities it names and never validated against; an entity that is no resource of the admin has no `sensitive` or `hidden`, and loses its sealed columns only.
 
 ## The audit log
 
@@ -132,7 +175,7 @@ An edit form carries the row's version (`_version`); a row someone changed after
 | Rule | Detail |
 |---|---|
 | What is recorded | every write and every refusal. An allowed read (`list`, `detail`, `search`, a page) is stored by `postgresAuditLog({ reads: true })` only |
-| Redaction | a `sensitive` or sealed value is only ever `[redacted]`, in the diff and on screen |
+| Redaction | a `sensitive`, `hidden` or sealed value is only ever `[redacted]`, in the diff and on screen — [every way out](#sensitive-and-hidden-columns). `hidden` since 2026-12: an older entry may hold one in clear, masked on screen and not in the table |
 | Where it shows | the detail page's history card — `audit.entries({ entity, entityId, changes: true })`, keyset by `?history=`; `/admin/audit` (`audit:read`) for the whole trail, 100 per page, older pages by keyset. Both read only the actor's tenant's entries (`orgId`) when the actor has an org |
 | Searching the trail | `As of 2026-11`. `/admin/audit` is one native GET form: `?entity=` `?actor=` `?outcome=allowed\|denied\|failed` `?since=` `?until=` (ISO-8601 with an offset or `Z`, `YYYY-MM-DD` as that day's first UTC instant, or the form's `YYYY-MM-DDTHH:mm`, read as the UTC its label says; `until` exclusive). A store (`AuditQuery`) takes only the first two: a zoneless time is refused `?changes=1` `?before=<at>~<id>`. The older link carries the filters. Any other parameter — `?org=` included, the tenant is the actor's — or an unreadable value is a 400, `X_ADMIN_FILTER_INVALID`, never the unfiltered trail. `auditHref(path, request)` builds a link to a filtered trail. An entry links to its row when the resource is mounted and the actor may open it. No CSV: an `AdminCustomPage` with `exportRows()` composes one |
 | A copy elsewhere | `memoryAuditLog({ sinks })` / `postgresAuditLog({ sinks })` — each `AuditSink` (`@ultimat3/core/adapter`'s, the one audit port since 31.0.0) gets a copy of every entry; a sink is write-only and never read back |
@@ -224,7 +267,7 @@ One authz seam for the whole admin: the rendered button, the HTTP call behind it
 | Denial | `{ allowed, permission, reason, trace }`; `reason` is an i18n key or a rule name, never a sentence |
 | UI invariant | the UI cannot show what the call would refuse — one decision per request, consulted by every surface |
 | Destructive ops | `delete` requires an echoed confirmation token and is always audited. Both are data in a table, not a code path in a view |
-| Audit | every write and refusal is an `AuditLog` entry with a redacted field diff — [The audit log](#the-audit-log). `sensitive` columns are never rendered and never diffed |
+| Audit | every write and refusal is an `AuditLog` entry with a redacted field diff — [The audit log](#the-audit-log). `sensitive` and `hidden` values are never rendered and never in a diff |
 
 ### What it never does
 
@@ -460,7 +503,7 @@ See [Deployment](Deployment).
 - Keyset pagination only.
 - A list's state is its URL; a parameter the resource does not derive is refused, never ignored.
 - A sealed column is never a filter, a scope predicate, a label or a computed column's input.
-- Every write emits an audit diff with `sensitive` fields redacted.
+- Every write emits an audit diff with `sensitive`, `hidden` and sealed values redacted.
 - MCP runs with the human's own permissions. Projecting an `action` into an app MCP surface is opt-in — `mcp: { expose: true }`, the one rule every other surface reads too; inside the admin's own catalog, and nowhere else, a registered action opts *out* with `mcp: { expose: false }`.
 - Extend with `pages:`, `resources:` and `actions:`, never by forking `@ultimat3/admin`.
 - No island: every control is a link or a native form, and the admin ships zero JavaScript.

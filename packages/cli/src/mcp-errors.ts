@@ -8,10 +8,12 @@ import type { CliErrorCode } from './error-codes';
 import { CLI_ERROR_CODES } from './error-codes';
 import { codeFixes, codeFixScan } from './error-fixes';
 import { AGENTS_FIXES } from './mcp-errors-agents';
+import { DEPLOY_FIXES } from './mcp-errors-deploy';
 import { DOCTOR_FIXES } from './mcp-errors-doctor';
 import { GUARDS_FIXES } from './mcp-errors-guards';
 import { PROCESSES_FIXES } from './mcp-errors-processes';
 import { SHOT_FIXES } from './mcp-errors-shot';
+import { UPGRADE_FIXES } from './mcp-errors-upgrade';
 import { VERIFY_FIXES } from './mcp-errors-verify';
 
 /**
@@ -67,6 +69,9 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   // `x shot` and the `ui.*` tools: their own family, in `mcp-errors-shot.ts`.
   ...AGENTS_FIXES,
   ...SHOT_FIXES,
+  // `x deploy` and `x upgrade`: a family each, in `mcp-errors-{deploy,upgrade}.ts`.
+  ...DEPLOY_FIXES,
+  ...UPGRADE_FIXES,
   // `x doctor`'s warnings and `x upgrade`'s: their own family, in `mcp-errors-doctor.ts`.
   ...DOCTOR_FIXES,
   // `ULTIMATE_PROCESSES`: their own family, in `mcp-errors-processes.ts`.
@@ -131,14 +136,13 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_BUILD_FAILED: 'x build --json   # the finding names the failing step',
   X_BUILD_ENTRY_MISSING:
     'x new scratch-app --dry-run --json   # the file list names every entry a build needs',
-  X_DEPLOY_FAILED: 'x deploy --json   # the finding carries the command to re-run directly',
   // The container's own environment, so the answer is the run that sets it — never an `x` command,
   // which is not what is running when a `ROLE=wroker` pod refuses to boot.
   X_ROLE_UNKNOWN: 'docker run -e ROLE=web my-app:latest',
   X_PORT_INVALID: 'docker run -e PORT=3000 my-app:latest',
   X_RUNTIME_DRIVER_SPLIT:
     'x dev --json   # the boot names the driver; move it to `export const runtime = { jobs }` in apps/web/runtime.ts',
-  // `generate-write.ts`'s `conflictFix` shape, without the run's own name: list what the run would
+  // `generate-conflict-fix.ts`'s shape, without the run's own name: list what the run would
   // write, then a free name or the slice to add into — never `--force` over a file a slice shares.
   X_GENERATE_CONFLICT:
     'x g route posts --dry-run --json   # lists each file the run would write; then the same command under a name no file holds, or x g query posts --feature posts to add into that slice',
@@ -265,27 +269,6 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     'x i18n check --json   # the finding names the locale and the key still carrying the reference value',
   X_WORKER_QUEUE_UNKNOWN:
     'x jobs list --json   # set WORKER_QUEUES to queues it lists, or add the queue to jobs.queues in app.config.ts',
-  X_UPGRADE_DIRTY_TREE: 'git status --short   # then commit or stash, and re-run: x upgrade --json',
-  X_UPGRADE_MIXED_PINS: 'x upgrade --dry-run --json   # the refusal names the exact --to to paste',
-  X_UPGRADE_HOP_TOO_WIDE:
-    'x upgrade --dry-run --json   # with no --to, it answers the one hop this app may take',
-  X_UPGRADE_REGISTRY_UNREACHABLE:
-    'bun pm view @ultimat3/cli version   # once this answers, re-run: x upgrade --json',
-  X_UPGRADE_PIN_UNREADABLE:
-    'x upgrade --json   # after editing the package.json the cause names, so every @ultimat3/* carries a version',
-  X_UPGRADE_VERSION_UNPUBLISHED:
-    'bun pm view @ultimat3/cli versions --json   # then: x upgrade --to <one of them> --json',
-  X_UPGRADE_INSTALL_FAILED:
-    'git restore .   # undoes the pins, since the tree was clean; then fix what the cause names and re-run: x upgrade --json',
-  X_UPGRADE_GATE_UNREADABLE: 'bun node_modules/@ultimat3/cli/src/bin.ts verify --json',
-  X_DEPLOY_BUILD_UNSTAMPED:
-    "x build --target docker --json   # stamps BUILD_ID into the image; or set BUILD_ID in the image's environment",
-  X_DEPLOY_UNSTABLE:
-    'x deploy verify --url https://app.example.com --json   # samples.byStatus and samples.byBuild name what interrupted it',
-  X_DEPLOY_QUEUE_UNSERVED:
-    'x jobs list --json   # then WORKER_QUEUES=<queue> on a worker Deployment, or --idle-ok <queue> on x deploy verify for a scale-to-zero pool',
-  X_DEPLOY_BUILD_MISMATCH:
-    'x deploy verify --url https://app.example.com --build "$BUILD_ID" --json   # the id CI stamped; meta.byBuild names what answered',
   X_JOB_OUTLASTS_DRAIN:
     "drain: { workerRetireMs: 7200000 },   // at least the job's timeout, in app.config.ts, then x verify --only manifest --json",
   X_FEATURE_REQUIRED:
@@ -298,7 +281,6 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     'load: async () => { setCookie(name, value); return data; },   // in defineRoute, never inside a Hole',
   X_QUERY_SLICE_ENTITY:
     'x queries list --json   # then declare the read by hand over the entity the slice declares',
-  X_DEPLOY_ENV_MISSING: 'x env init --production --json',
   X_ENV_FILE_EXISTS:
     'NODE_ENV=production x env check --json   # the file is kept: edit a value in it by hand',
   X_DEV_STOP_TIMEOUT:
@@ -306,7 +288,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_DEV_STOP_DENIED: 'cat .x/dev.lock   # then, as the user who owns that pid: x stop --json',
   X_ASSET_RETAIN_FAILED: 'x doctor --json',
   X_APP_MODULE_LOAD_FAILED:
-    'x manifest --json   # names each module that does not load and why; fix it, then restart the role',
+    'x manifest --json   # names each module that does not load and why; fix it: x dev reloads on the save, a role needs a restart',
   X_CHART_MISSING: 'x g chart-alerts --print --json',
   X_ENTITY_VIEW_DRIFT:
     "x verify --only drift --json   # the cause names the view entity and both column lists: make columns name exactly the view's output, or change view.sql and x db gen",
@@ -399,11 +381,12 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     "query({ http: { path: '/orders/:id/summary' } })   // one method twice: pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } }); one template, two parameter names: spell it with one parameter name on every pin at that template, query({ http: { path: '/orders/:id' } }), or move one off the template when both answer one method",
   X_SASS_MEMBER_CLASH:
     'x build --target static --json   # after adding hide <member> to the app @forward of @ultimat3/ui/tokens the cause names, or renaming the app member; `@use` takes no hide',
-  X_UPGRADE_DEV_VOLUMES_ORPHANED:
-    'docker volume ls --filter label=com.docker.compose.project=docker; docker ps -a --filter label=com.docker.compose.project=docker   # keep the data: run the dump, down, name:, copy and restore commands the compose-dev-name skip printed (docs/changelog/32.0.1.md) — the name: <app>-dev line you add by hand is never touched again; data nobody needs: docker compose -p docker -f docker/docker-compose.dev.yml down -v, then rerun x upgrade codemods',
-  X_DEPLOY_PROBE_PATH:
-    'x deploy --method kustomize --image "$IMAGE" --json   # re-emits the probes the chart declares; a hand-written manifest: liveness /healthz, readiness /readyz, on port http (web, sync) or metrics (every other role)',
-  X_UPGRADE_GATE_QUEUED: 'x heavy status --json',
+  X_QUERY_REF_DRIFT:
+    'x queries list --json   # then edit the ref at the file:line the finding names',
+  X_ROUTE_PARAM_UNKNOWN:
+    'x verify --only boundaries --json   # each warning names the file, the line and the param its directory declares',
+  X_ROUTE_EXPOSED:
+    'x routes --json   # names the file: put back the policy or cache the finding names; only if the page is meant to be open: x manifest, then commit x.manifest.json',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

@@ -422,5 +422,8 @@
  * raised 1631 → 1632, measured 1632 (2026-12-20, plan 101 sweep 3): `cli/src/messages-retire.ts`,
  * the `x retire` and `x env --contract` strings, joined into the one catalog `messages.ts` every
  * role's `msg()` reads.
+ * raised 1632 → 1636, measured 1636 (2026-12-23, production sweep, this change alone): the two on
+ * `MIGRATE_CEILING`, `cli/src/runtime-purge-fallback.ts` (any role sweeps the framework tables where
+ * no worker and scheduler do) and `cli/src/runtime-sessions-retention.ts` (expired `x_sessions`).
  */
-export const SERVING_ROLE_CEILING = 1632;
+export const SERVING_ROLE_CEILING = 1636;

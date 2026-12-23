@@ -263,18 +263,21 @@ export function cacheStack(
    * `fence` is what stops a fill from republishing what an invalidation just cleared: the value
    * was read by a `load()` that started before the bust, so writing it now hides that write from
    * every reader for the whole TTL — and the invalidation reported `errors: []` while doing it.
-   * Re-checked per tier rather than once, because the ladder is several awaits long.
+   * Re-checked per tier rather than once, because the ladder is several awaits long, and once more
+   * after the last: a bust that lands while the far `set` is on the wire found nothing to clear.
    */
   const fill = async <T>(
     key: string,
     value: T,
     setOptions?: CacheSetOptions,
     fence?: CacheFence,
-    shared?: TierFences,
+    shared?: TierFences | Promise<TierFences>,
   ): Promise<void> => {
     const resolved = ttlOptionsFor(value, setOptions);
     const written: CacheTier[] = [];
     for (const tier of ordered) {
+      // Waited for only by the tier that has one, so a slow Redis never holds the near tiers back.
+      const fences = tier.fence === undefined ? undefined : await shared;
       if (fence !== undefined && !fence.isValid()) {
         await rollback(written, key);
         return;
@@ -295,13 +298,14 @@ export function cacheStack(
       written.push(tier);
       // Asked AFTER the set: the other replica's bust either moved the generation by now, or
       // read its buckets late enough to find what was just written.
-      const verdict = await verdictOf(tier, key, shared);
+      const verdict = await verdictOf(tier, key, fences);
       if (verdict === 'busted') {
         await rollback(written, key);
         return;
       }
       if (verdict === 'unprovable') await bestEffort(tier.name, 'del', key, () => tier.del(key));
     }
+    if (fence !== undefined && !fence.isValid()) await rollback(written, key);
   };
 
   /** Walks down, promoting into every tier it passed. `undefined` means every tier missed. */
@@ -427,7 +431,14 @@ export function cacheStack(
       // An explicit write is newer truth than any load already in flight for this key, so it
       // fences those fills off before it starts rather than losing a race with one.
       markInvalidated({ key });
-      return fill(key, value, options);
+      // And it is fenced itself from here: a bust, a drop or a later write that lands while a far
+      // `set` is on the wire is newer still, and would be undone for the whole lease.
+      const scope: FenceScope = {
+        key,
+        ...(options?.tags === undefined ? {} : { tags: options.tags }),
+      };
+      const fence = sampleFence(scope);
+      return fill(key, value, options, fence, sampleTierFences(ordered, key, scope));
     },
 
     async drop(key: string): Promise<void> {

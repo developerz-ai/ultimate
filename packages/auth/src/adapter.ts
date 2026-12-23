@@ -3,6 +3,8 @@
 // Better Auth binds here — it is an adapter implementation, not a dependency. The blessed
 // default is `PostgresAuthAdapter` in `builtin-adapter.ts`; the DDL it expects is in `tables.ts`.
 
+import type { Page } from '@ultimat3/core';
+
 export interface AuthUser {
   readonly id: string;
   readonly email: string;
@@ -53,6 +55,13 @@ export interface CreateUserInput {
    * the account exists unverified (`X_AUTH_WRITE_FAILED`), refused by every later link.
    */
   readonly emailVerifiedAt?: Date | null | undefined;
+  /**
+   * The provider identity this user is created from, for an adapter to store in the SAME write as
+   * the row: a first provider sign-in then either happened or did not, with nothing half-written to
+   * lock its person out. A pair already linked refuses the whole write (`X_AUTH_WRITE_FAILED`). An
+   * adapter that drops it is handed the same account through `linkAccount` next.
+   */
+  readonly account?: AuthAccount | undefined;
   readonly createdAt: Date;
 }
 
@@ -243,12 +252,35 @@ export interface AuthApiKeyRecord {
   readonly expiresAt: Date | null;
   readonly revokedAt: Date | null;
   readonly createdAt: Date;
+  /**
+   * What a person calls the key ("CI deploys"), trimmed; absent when it has none. Never part of the
+   * hash or the actor. Optional so an adapter written before names still binds: one that drops it
+   * stores a key with no name.
+   */
+  readonly name?: string | undefined;
+}
+
+/** A stored key as a list reads it: everything but its hash. */
+export type ApiKeyListing = Omit<AuthApiKeyRecord, 'keyHash'>;
+
+export interface ApiKeyPage {
+  /** The previous page's `nextCursor`, or `null` for the first. One from another org is `X_CURSOR_INVALID`. */
+  readonly after: string | null;
+  /** Already screened by `listOrgApiKeys`: 1 to `MAX_API_KEY_PAGE`. */
+  readonly limit: number;
 }
 
 export interface ApiKeyStore {
   putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord>;
   findApiKeyById(id: string): Promise<AuthApiKeyRecord | null>;
+  /** Every key of one owner, a user or an org, hash included. For a screen: `listOrgApiKeys`. */
   listApiKeys(ownerId: string): Promise<readonly AuthApiKeyRecord[]>;
+  /**
+   * One page of the keys issued to an org, newest first, ties by id descending (byte order); revoked
+   * and expired ones included. Optional, so an adapter written before it still binds:
+   * `listOrgApiKeys(auth, orgId)` then refuses with `X_NOT_IMPLEMENTED`, naming this method.
+   */
+  listApiKeysByOrg?(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>>;
   touchApiKey(id: string, at: Date): Promise<void>;
   revokeApiKey(id: string, at: Date): Promise<boolean>;
 }

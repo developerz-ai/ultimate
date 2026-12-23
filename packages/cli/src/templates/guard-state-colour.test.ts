@@ -88,4 +88,47 @@ console.log(JSON.stringify([...r.findings, ...r.warnings]));`,
     expect(report.warnings.map((finding) => finding.at)).toEqual([`${SHEET}:5`]);
     expect(report.warnings[0]?.cause).toContain('unchecked');
   });
+
+  // An at-rule narrows WHEN a rule holds, never what the rule around it already states.
+  test('a colour stated around the at-rule, or by the same selector, holds inside it', async () => {
+    const base = ".p { background: t.role('a'); color: t.role('b'); ";
+    const silent = {
+      'the at-rule nested in the state':
+        "&:hover { color: t.role('c'); @media (hover: hover) { background: t.role('d'); } } }",
+      'the colour after the at-rule':
+        "&:hover { @media (hover: hover) { background: t.role('d'); } color: t.role('c'); } }",
+      'two at-rules deep':
+        "&:hover { @supports (color: red) { color: t.role('c'); @media (hover: hover) { background: t.role('d'); } } } }",
+      'a rule of its own':
+        "&:hover { color: t.role('c'); } } @media (hover: hover) { .p:hover { background: t.role('d'); } }",
+    };
+    for (const [label, scss] of Object.entries(silent)) {
+      const { findings, warnings } = await shippedGuardReport('state-colour', {
+        [SHEET]: `${base}${scss}\n`,
+      });
+      expect({ label, reported: [...findings, ...warnings].length }).toEqual({
+        label,
+        reported: 0,
+      });
+    }
+  });
+
+  test('a colour stated only under a condition does not cover the background outside it', async () => {
+    const base = ".p { background: t.role('a'); color: t.role('b'); ";
+    const reported = {
+      'a colour inside, a background outside':
+        "&:hover { background: t.role('d'); @media (hover: hover) { color: t.role('c'); } } }",
+      'two different conditions':
+        "&:hover { @media (hover: hover) { color: t.role('c'); } @media (hover: none) { background: t.role('d'); } } }",
+    };
+    for (const [label, scss] of Object.entries(reported)) {
+      const { warnings } = await shippedGuardReport('state-colour', {
+        [SHEET]: `${base}${scss}\n`,
+      });
+      expect({ label, at: warnings.map((finding) => finding.at) }).toEqual({
+        label,
+        at: [`${SHEET}:1`],
+      });
+    }
+  });
 });

@@ -62,6 +62,8 @@ interface Wide {
 interface Rule {
   readonly selectors: readonly string[];
   readonly properties: ReadonlySet<string>;
+  /** The at-rules it sits in, outermost first: what must hold for its declarations to apply. */
+  readonly conditions: readonly string[];
   readonly line: number;
 }
 
@@ -142,9 +144,14 @@ function rulesOf(scss: string): { readonly rules: Rule[]; readonly wide: Wide[] 
   const text = blank(scss);
   const rules: Rule[] = [];
   const wide: Wide[] = [];
-  // Each open block: the selectors it stands for (\`undefined\` for a skipped body) and the
-  // properties declared directly inside it.
-  const stack: { selectors: string[] | undefined; properties: Set<string>; line: number }[] = [];
+  // Each open block: the selectors it stands for (\`undefined\` for a skipped body), the at-rules
+  // around it and the properties declared directly inside it.
+  const stack: {
+    selectors: string[] | undefined;
+    properties: Set<string>;
+    conditions: readonly string[];
+    line: number;
+  }[] = [];
   let buffer = '';
   let bufferStart = 0;
   let line = 1;
@@ -194,7 +201,11 @@ function rulesOf(scss: string): { readonly rules: Rule[]; readonly wide: Wide[] 
         if (typeof resolved === 'number') wide.push({ line: bufferStart, count: resolved });
         selectors = typeof resolved === 'number' ? undefined : resolved;
       }
-      stack.push({ selectors, properties: new Set(), line: bufferStart });
+      const around = parent?.conditions ?? [];
+      const conditions = prelude.startsWith('@')
+        ? [...around, prelude.replaceAll(/\\s+/g, ' ')]
+        : around;
+      stack.push({ selectors, properties: new Set(), conditions, line: bufferStart });
     } else if (ch === ';') {
       declare(buffer);
       buffer = '';
@@ -202,9 +213,11 @@ function rulesOf(scss: string): { readonly rules: Rule[]; readonly wide: Wide[] 
       declare(buffer);
       buffer = '';
       const block = stack.pop();
-      // An at-rule block shares its parent's selectors; its declarations belong to that parent.
+      // An at-rule block is a rule of its own over its parent's selectors: \`conditions\` says
+      // under what, and \`unstatedStateColours\` what the parent already states there.
       if (block?.selectors && block.properties.size > 0) {
-        rules.push({ selectors: block.selectors, properties: block.properties, line: block.line });
+        const { selectors, properties, conditions, line: at } = block;
+        rules.push({ selectors, properties, conditions, line: at });
       }
     } else {
       buffer += ch;
@@ -212,6 +225,10 @@ function rulesOf(scss: string): { readonly rules: Rule[]; readonly wide: Wide[] 
   }
   return { rules, wide };
 }
+
+/** One selector under one list of at-rules, as a key. */
+const keyOf = (selector: string, conditions: readonly string[]): string =>
+  [selector.replaceAll(/\\s+/g, ' ').trim(), ...conditions].join('\\n');
 
 const baseOf = (selector: string): string =>
   selector.replaceAll(NOT, '').replaceAll(STATE_GLOBAL, '').replaceAll(/\\s+/g, ' ').trim();
@@ -231,17 +248,27 @@ export function unstatedStateColours(files: readonly StyleFile[]): readonly Find
       });
     }
     const coloured = new Set<string>();
+    // The same selectors, each under the at-rules it states its colour in.
+    const stated = new Set<string>();
     for (const rule of rules) {
       if (!rule.properties.has('color')) continue;
-      for (const selector of rule.selectors) coloured.add(selector.replaceAll(/\\s+/g, ' ').trim());
+      for (const selector of rule.selectors) {
+        coloured.add(keyOf(selector, []));
+        stated.add(keyOf(selector, rule.conditions));
+      }
     }
+    // A colour stated outside an at-rule holds inside it; one stated inside never holds outside.
+    const holds = (selector: string, conditions: readonly string[]): boolean =>
+      [...conditions, ''].some((_, depth) =>
+        stated.has(keyOf(selector, conditions.slice(0, depth))),
+      );
     for (const rule of rules) {
       if (rule.properties.has('color')) continue;
       if (![...rule.properties].some((property) => BACKGROUND.has(property))) continue;
       for (const selector of rule.selectors) {
         if (!STATE.test(selector)) continue;
         const base = baseOf(selector);
-        if (base === '' || !coloured.has(base)) continue;
+        if (base === '' || !coloured.has(base) || holds(selector, rule.conditions)) continue;
         findings.push({
           code: CODE,
           cause: \`\${file.path}:\${rule.line} \\\`\${selector}\\\` repaints the background but not the text, while \\\`\${base}\\\` sets a colour — the text in that state goes to whichever rule outranks \\\`\${base}\\\` (a global \\\`a:hover\\\` is (0,1,1)), which is how a hovered button painted its label in its own background colour\`,

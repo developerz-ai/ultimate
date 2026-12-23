@@ -255,6 +255,9 @@ export function supervise(input: SuperviseInput): Supervisor {
     if (message.event === 'draining') {
       slot.state = 'draining';
       slot.budgetMs = message.budgetMs;
+      // The bound is the DRAIN's, and a retire outlasts it by design: the child finishes its held
+      // jobs, and the platform's SIGTERM is what ends the wait (`stop` then arms the ceiling).
+      if (stopping === 'SIGUSR2') return;
       // The child's own bound starts at its ack: a saturated child hears the signal seconds late.
       later(slot, message.budgetMs + CHILD_DRAIN_SLACK_MS, () =>
         killHard(slot, 'ultimate child killed past its drain bound'),

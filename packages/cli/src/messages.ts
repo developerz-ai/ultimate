@@ -59,6 +59,9 @@ const CATALOG = {
     'restarting: {file} changed what x dev mounts ({changes}) — the route table is built once, at boot',
   'cli.dev.restartFindings':
     'restarting: {file} changed which modules load ({changes}) — the new process prints the verdict',
+  // A save the next child cannot boot from: the supervisor stays, and the repair boots it.
+  'cli.dev.waitingForSave':
+    'x dev is waiting: save the file above to start it again (Ctrl-C stops)',
   'cli.dev.change.added': '{what} added',
   'cli.dev.change.removed': '{what} removed',
   'cli.dev.change.failing': '{file} fails to load',
@@ -280,6 +283,12 @@ const CATALOG = {
   'cli.test.type.pass': '{type} — {files} test file(s) on {workers} worker(s) passed in {ms}ms',
   'cli.test.allSkipped':
     '{label} — 0 test(s) ran: all {skipped} skipped themselves, so nothing was checked',
+  'cli.test.focused':
+    '.only in {files}: every other test there did not run, and no count says so — fix: remove .only',
+  'cli.test.noneRegistered':
+    'no test registered by {files}: it is loaded, and checks nothing — fix: write its test, or delete the file',
+  'cli.test.bunfigIgnored':
+    'bunfig.toml [test] pathIgnorePatterns keeps bun from loading {files}, so no test in it runs — fix: delete the file, or drop the pattern',
   'cli.clean.nothing': 'nothing to clean: no test leftovers under this app',
   'cli.clean.removed': 'removed {paths} path(s) and {databases} probe database(s)',
   'cli.clean.would':

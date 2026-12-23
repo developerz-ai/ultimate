@@ -110,6 +110,34 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       },
     ],
   },
+  {
+    ids: '101-07 preStop',
+    title: 'the emitted worker `preStop` runs `x retire --wait`',
+    change:
+      "both Helm charts and `x deploy --method kustomize` replace the inline `bun -e` loop with `bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --timeout <n>s`, which exits 1 at the bound instead of ending silently; the loop needs only `bun` in the image, so an image older than 32.2.0 (a rollback's re-emit) or one without the CLI at that path loses its retire, and its held jobs are cut at the drain budget",
+    sources: [
+      {
+        path: 'docs/ops/07-deploy-contract.md',
+        anchor: 'The chart moves to `x retire` in a later major, not before',
+      },
+      {
+        path: 'packages/cli/src/templates/scaffold-kustomize-objects.ts',
+        anchor: 'export const workerPreStop = ',
+      },
+    ],
+  },
+  {
+    ids: '101-07 manifests',
+    title: '`x deploy verify --manifests` findings join the verdict',
+    change:
+      'a probe the app does not serve (X_DEPLOY_PROBE_PATH) and a worker `preStop` written by hand (X_DEPLOY_PRESTOP_INLINE) fail the command instead of riding in `data.warnings`; fix the manifests while they are warnings',
+    sources: [
+      {
+        path: 'packages/cli/src/deploy-probes.ts',
+        anchor: 'manifests already carry such a probe, which waits for the next major',
+      },
+    ],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

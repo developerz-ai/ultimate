@@ -77,6 +77,30 @@ describe('permissionUnknown()', () => {
     expect(fix).toContain('x policy list --json');
   });
 
+  // A slice asking for another slice's permission before that slice has loaded: the fix was
+  // `can('banks:read')`, a rule about somebody else's records, because the two share `:read`.
+  test.each([
+    ['runs:read', ['banks:read']],
+    ['members:read', ['numbers:read']],
+    ['post:archive', ['post:publish', 'page:archive']],
+  ])("%s is never answered with another resource's permission", (asked, known) => {
+    const { fix } = permissionUnknown(asked, known);
+    expect(fix).toStartWith(`definePermissions(['${asked}'])`);
+    for (const other of known) expect(fix).not.toContain(other);
+  });
+
+  test('a misspelt resource, and a missing colon, still find the declared name', () => {
+    expect(permissionUnknown('biling:write', KNOWN).fix).toStartWith("can('billing:write')");
+    expect(permissionUnknown('posts:publish', KNOWN).fix).toStartWith("can('post:publish')");
+    expect(permissionUnknown('billing.write', KNOWN).fix).toStartWith("can('billing:write')");
+  });
+
+  test('load order is named: the set is what has loaded so far, and an import settles it', () => {
+    const { cause, fix } = permissionUnknown('runs:read', ['banks:read']);
+    expect(cause).toContain('the modules loaded so far');
+    expect(fix).toContain('import that module here');
+  });
+
   test('an empty permission set cannot suggest anything and says so with the declare-it path', () => {
     expect(permissionUnknown('billing:write', []).fix).toStartWith(
       "definePermissions(['billing:write'])",

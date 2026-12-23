@@ -5,7 +5,7 @@
 import { logger, renderThrowable, uuidV7 } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import type { Channel } from './channel-decl';
-import { carriesTable, updatesFor } from './channel-records';
+import { carriesTable, routable, updatesFor } from './channel-records';
 import { renderRecords } from './channel-render';
 import { ChannelRing, type RecordsEntry } from './channel-ring';
 import { type Audience, admitsTenant, rowTenant } from './channel-tenant';
@@ -61,6 +61,10 @@ export class ChannelLogs {
    */
   deliverChange(channels: Iterable<Channel>, change: ChangeEvent): number {
     if (change.op === 'truncate') return this.invalidate(change.table);
+    // A param or a key may be the value that did not fit: then every topic with the table re-reads.
+    if (change.oversized === true && !routable(channels, change)) {
+      return this.invalidate(change.table);
+    }
     let frames = 0;
     let updates: ReturnType<typeof updatesFor>;
     try {

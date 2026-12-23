@@ -5,6 +5,7 @@
 
 import { type SqlFragment, sql } from '@ultimat3/db';
 import type {
+  ApiKeyListing,
   AuthAccount,
   AuthApiKeyRecord,
   AuthSession,
@@ -91,10 +92,10 @@ export const toVerification = (row: Row): AuthVerification => ({
   createdAt: date(row, 'created_at'),
 });
 
-export const toApiKey = (row: Row): AuthApiKeyRecord => ({
+/** A key without its hash: what `listApiKeysByOrg` selects, and the rest of a whole record. */
+export const toApiKeyListing = (row: Row): ApiKeyListing => ({
   id: text(row, 'id'),
   prefix: text(row, 'prefix'),
-  keyHash: text(row, 'key_hash'),
   userId: textOrNull(row, 'user_id'),
   orgId: textOrNull(row, 'org_id'),
   scopes: list(row, 'scopes'),
@@ -102,6 +103,13 @@ export const toApiKey = (row: Row): AuthApiKeyRecord => ({
   expiresAt: dateOrNull(row, 'expires_at'),
   revokedAt: dateOrNull(row, 'revoked_at'),
   createdAt: date(row, 'created_at'),
+  // Absent for none, as the memory store reads: a name is the one optional field of the row.
+  ...(textOrNull(row, 'name') === null ? {} : { name: text(row, 'name') }),
+});
+
+export const toApiKey = (row: Row): AuthApiKeyRecord => ({
+  ...toApiKeyListing(row),
+  keyHash: text(row, 'key_hash'),
 });
 
 /**

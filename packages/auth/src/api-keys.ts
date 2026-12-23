@@ -6,7 +6,8 @@
 // non-secret id so the secret never appears in a query, an index or a log.
 
 import { type Clock, randomHex, systemClock, timingSafeEqual } from '@ultimat3/core';
-import type { ApiKeyStore, AuthApiKeyRecord, AuthUser, UserStore } from './adapter';
+import type { ApiKeyListing, ApiKeyStore, AuthApiKeyRecord, AuthUser, UserStore } from './adapter';
+import { apiKeyName } from './display-name';
 import { AuthError, apiKeyEnvInvalid, apiKeyInvalid, apiKeyScopeWildcard } from './errors';
 import type { PolicyActor } from './policy-bridge';
 import { actorFromApiKey, isWildcardScope } from './policy-bridge';
@@ -57,6 +58,8 @@ export interface IssueApiKeyInput {
   readonly userId?: string | null | undefined;
   readonly orgId?: string | null | undefined;
   readonly expiresAt?: Date | null | undefined;
+  /** What a person calls it, 1 to `API_KEY_NAME_MAX` characters. A label: no part of the token. */
+  readonly name?: string | null | undefined;
   readonly clock?: Clock | undefined;
 }
 
@@ -89,6 +92,7 @@ export function issueApiKey(input: IssueApiKeyInput): IssuedApiKey {
   if (expiresAt !== null && !Number.isFinite(expiresAt.getTime())) throw expiresAtInvalid();
   const wildcard = input.scopes.find(isWildcardScope);
   if (wildcard !== undefined) throw apiKeyScopeWildcard(wildcard);
+  const name = apiKeyName(input.name);
   const clock = input.clock ?? systemClock;
   // Hex, not base64url: the id sits between two `_` delimiters and must not contain one.
   const id = randomHex(8);
@@ -107,6 +111,7 @@ export function issueApiKey(input: IssueApiKeyInput): IssuedApiKey {
       expiresAt,
       revokedAt: null,
       createdAt: clock.now(),
+      ...(name === null ? {} : { name }),
     },
   };
 }
@@ -202,6 +207,8 @@ export function apiKeyActor(
 export interface ApiKeySummary {
   readonly id: string;
   readonly prefix: string;
+  /** `null` for a key nobody named. */
+  readonly name: string | null;
   readonly scopes: readonly string[];
   readonly lastUsedAt: Date | null;
   readonly expiresAt: Date | null;
@@ -209,10 +216,11 @@ export interface ApiKeySummary {
   readonly createdAt: Date;
 }
 
-export function describeApiKey(record: AuthApiKeyRecord): ApiKeySummary {
+export function describeApiKey(record: ApiKeyListing): ApiKeySummary {
   return {
     id: record.id,
     prefix: record.prefix,
+    name: record.name ?? null,
     scopes: record.scopes,
     lastUsedAt: record.lastUsedAt,
     expiresAt: record.expiresAt,

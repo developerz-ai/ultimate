@@ -339,6 +339,57 @@ describe('unit · supervise — drain', () => {
     expect(h.children[1]?.signals.at(-1)).toBe('SIGKILL');
   });
 
+  // The ack carries the DRAIN's bound (30 s by default), and a retire waits out held jobs for an
+  // hour: armed on that ack, the kill took a job mid-run and left its row leased to run twice.
+  test('a retire is never cut at the drain bound its ack names; the SIGTERM after it is', async () => {
+    const h = harness({ count: 2, role: 'worker' });
+    const [a, b] = h.children;
+    if (a === undefined || b === undefined) return expect.unreachable('two children');
+    h.signal('SIGUSR2');
+    for (const child of [a, b]) child.say({ type: 'x-proc', event: 'draining', budgetMs: 3_000 });
+    await h.advance(3_600_000);
+    expect(h.children.map((child) => child.signals)).toEqual([['SIGUSR2'], ['SIGUSR2']]);
+    expect(h.supervisor.view.children().map((child) => child.state)).toEqual([
+      'draining',
+      'draining',
+    ]);
+    // The child that finished its job is gone; the other meets the platform's SIGTERM, and the
+    // bound it named is the one the ceiling is sized from.
+    a.exit(0);
+    await h.flush();
+    h.signal('SIGTERM');
+    await h.advance(3_000 + OUTER_SLACK_MS - 1);
+    expect(b.signals).toEqual(['SIGUSR2', 'SIGTERM']);
+    await h.advance(1);
+    expect(b.signals).toEqual(['SIGUSR2', 'SIGTERM', 'SIGKILL']);
+    b.exit(null);
+    expect(await h.supervisor.done).toBe(70);
+  });
+
+  test('a retired container whose children all finish exits 0', async () => {
+    const h = harness({ count: 2, role: 'worker' });
+    h.signal('SIGUSR2');
+    for (const child of h.children) {
+      child.say({ type: 'x-proc', event: 'draining', budgetMs: 1_000 });
+    }
+    await h.advance(600_000);
+    for (const child of h.children) child.exit(0);
+    expect(await h.supervisor.done).toBe(0);
+  });
+
+  test('a child draining for its failed health is still bounded through a retire', async () => {
+    const h = harness({ count: 1, role: 'worker', healthy: async () => false });
+    const [child] = h.children;
+    if (child === undefined) return expect.unreachable('one child');
+    h.ready(child);
+    await h.advance(HEALTH_POLL_MS * HEALTH_FAILURES);
+    expect(child.sent).toHaveLength(1);
+    h.signal('SIGUSR2');
+    child.say({ type: 'x-proc', event: 'draining', budgetMs: 1_000 });
+    await h.advance(1_000 + OUTER_SLACK_MS);
+    expect(child.signals).toEqual(['SIGUSR2', 'SIGKILL']);
+  });
+
   test('SIGUSR2 on a web container is not forwarded: Bun would end a child that has no handler', () => {
     const h = harness({ count: 1, role: 'web' });
     h.signal('SIGUSR2');

@@ -18,12 +18,11 @@ import {
 import type { RateLimitDecision, Route, RouteMeta, UltimateRequest } from '@ultimat3/http';
 import { publishRateLimit, toBucket } from '@ultimat3/http';
 import { admitsAnonymous, policyCapability } from '@ultimat3/policy';
-import { coerceQuery } from '@ultimat3/schema';
 import { toDownloadRoute } from './download-http';
 import { QueryDeprecationInvalidError, QueryInputInvalidError } from './errors';
 import { withValidator } from './http-etag';
 import { servedQueryPath } from './http-pin';
-import { absentArraysOf } from './input-shape';
+import { searchInputOf } from './input-shape';
 import { PAGE_FIRST_KEY, pageControlsOf } from './page-controls';
 import type { AnyQuery, QueryRateLimit } from './query';
 import { defOf, queryName, runQuery } from './read';
@@ -102,7 +101,7 @@ export function toQueryRoute(target: AnyQuery): Route {
         : search,
       target.maxPage,
     );
-    const input = absentArraysOf(target.input, coerceQuery(target.input, values));
+    const input = searchInputOf(name, target.input, values);
     if (target.single === true) {
       // Refused, not ignored: a caller paging a read of one object has the wrong read in mind, and
       // a silently dropped `_first` would answer a shape it did not ask for.

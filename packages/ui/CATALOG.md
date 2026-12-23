@@ -199,6 +199,8 @@ The one button. Variants and tones are token-driven, so dark mode and RTL need n
 | `aria-label` | `string` | — |  |
 | `aria-controls` | `string` | — |  |
 | `aria-expanded` | `boolean` | — |  |
+| `aria-haspopup` | `'menu' \| 'listbox' \| 'tree' \| 'grid' \| 'dialog'` | — |  |
+| `popovertarget` | `string` | — | The id of the `popover` this button opens with no script: `Menu`'s and `NativePopover`'s. |
 | `onClick` | `JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>` | — |  |
 
 ### Calendar
@@ -284,13 +286,13 @@ A block of code: `<pre><code>` of classed runs, a named scroll region that stays
 
 ### Combobox
 
-A searchable text field with suggestions: one `<input list>` plus a `<datalist>`, which is a real combobox in every engine — typing, filtering, keyboard and mobile are the platform's, and the field still works with scripting off. `onFilter` is the debounced enhancement on top.
+A text field with suggestions, whose value is whatever it says: free text, never a closed list (`SearchableSelect` is that one). Without script it is `<input list>` plus a `<datalist>`, a real combobox in every engine; mounted, the SAME input — its text, caret and focus untouched — gains a WAI-ARIA listbox. `onFilter` is the debounced query on top.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
 | `options` | `readonly ComboboxOption[]` | yes |  |
-| `value` | `string` | — | The current query. Suggestions are filtered to it before they are rendered. |
-| `onFilter` | `((query: string) => void)` | — | Fires `debounceMs` after typing stops, and immediately when a suggestion is picked. Left out, the field is a plain filtered datalist — still correct, just not live. |
+| `value` | `string` | — | The current text. Suggestions are the options that match it. |
+| `onFilter` | `((query: string) => void)` | — | Fires `debounceMs` after typing stops, and immediately when a suggestion is picked. Left out, the suggestions are still filtered to the text as it is typed. |
 | `debounceMs` | `number` | — | Debounce window in ms. Read once, when the field mounts. |
 | `limit` | `number` | — | Cap on rendered suggestions. |
 | `id` | `string` | — |  |
@@ -718,6 +720,8 @@ A button whose only content is an icon, so `label` is mandatory: it becomes the 
 | `aria-pressed` | `boolean` | — |  |
 | `aria-expanded` | `boolean` | — |  |
 | `aria-controls` | `string` | — |  |
+| `aria-haspopup` | `'menu' \| 'listbox' \| 'tree' \| 'grid' \| 'dialog'` | — |  |
+| `popovertarget` | `string` | — | The id of the `popover` this button opens with no script: `Menu`'s and `NativePopover`'s. |
 | `onClick` | `JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>` | — |  |
 
 ### Image
@@ -925,17 +929,17 @@ What a model or a person wrote, rendered: text → tree → elements, never HTML
 
 ### Menu
 
-Action menu: a trigger plus a `role="menu"` list with roving tabindex. Distinct from Select — a menu runs commands, it does not hold a form value.
+Action menu: a trigger plus a list of what can be done, arrows, Home, End and typeahead moving between items. Two modes: links and form posts (`href`, `action`) with no `open` work with no script, in a platform popover; commands (`onSelect`) are run by an island that holds `open`. Distinct from Select — a menu does things, it does not hold a form value.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
-| `items` | `readonly MenuItem[]` | yes |  |
-| `open` | `boolean` | yes |  |
-| `onOpenChange` | `(open: boolean) => void` | yes |  |
-| `trigger` | `(control: { id: string; 'aria-haspopup': 'menu'; 'aria-expanded': boolean; 'aria-controls': string \| undefined; }) => JSX.Element` | yes | The menu button. `aria-controls` is present only while the list is mounted: an IDREF to an element not in the document names nothing. |
+| `items` | `readonly MenuEntry[] \| readonly MenuItem[]` | yes | Every entry works before an island mounts, so `onSelect` is not one: that is `open`'s mode. |
+| `trigger` | `(control: { id: string; popovertarget: string; 'aria-haspopup': 'menu' \| undefined; }) => JSX.Element \| (control: { id: string; 'aria-haspopup': 'menu'; 'aria-expanded': boolean; 'aria-controls': string \| undefined; }) => JSX.Element` | yes | The menu button. Spread the control on `<Button>` or `<IconButton>`: `popovertarget` is what opens the menu, and the browser reports expanded from it. |
 | `label` | `string` | yes | Already-translated accessible name for the menu. |
 | `align` | `'start' \| 'end'` | — |  |
 | `class` | `string` | — |  |
+| `open` | `boolean` | — |  |
+| `onOpenChange` | `(open: boolean) => void` | — |  |
 
 ### Meter
 

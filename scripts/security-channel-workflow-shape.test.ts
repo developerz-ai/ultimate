@@ -89,7 +89,9 @@ function floorsGaps(workflow: Workflow): readonly string[] {
   const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@') === true);
   if (checkout?.with?.['persist-credentials'] !== false) gaps.push('floors-credentials');
   if (
-    !/set -o pipefail\s*\n\s*bun run scripts\/advisory-floors\.ts --write --json \| tee/.test(shell)
+    !/set -o pipefail\s*\n\s*bun --no-install run scripts\/advisory-floors\.ts --write --json \| tee/.test(
+      shell,
+    )
   ) {
     gaps.push('floors-pipefail');
   }
@@ -202,8 +204,8 @@ describe('a mutated copy goes red on the rule it breaks', () => {
     expect(
       shapeGaps(
         mutate(
-          '          set -o pipefail\n          bun run scripts/advisory-floors.ts',
-          '          bun run scripts/advisory-floors.ts',
+          '          set -o pipefail\n          bun --no-install run scripts/advisory-floors.ts',
+          '          bun --no-install run scripts/advisory-floors.ts',
         ),
       ),
     ).toContain('floors-pipefail');

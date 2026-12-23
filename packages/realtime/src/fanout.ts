@@ -5,6 +5,7 @@
 
 import { type Clock, systemClock } from '@ultimat3/core';
 import { TransportUnavailableError } from './errors';
+import { PortableBus } from './fanout-portable';
 
 export type TransportHandler = (payload: string, subject: string) => void;
 
@@ -36,6 +37,11 @@ export interface Transport {
   publish(subject: string, payload: string): Promise<void>;
   subscribe(subject: string, handler: TransportHandler): Promise<TransportSubscription>;
   readonly shared: TransportSet;
+  /**
+   * The most bytes one payload may be, as the server in hand advertises it; `undefined` while none
+   * is, or for a bus with no limit. A change over it goes out without its largest values.
+   */
+  readonly maxPayloadBytes?: number | undefined;
   /**
    * Told each time the connection behind this transport comes back from a drop. Fanout is
    * at-most-once, so whatever was published in between never arrived — and with no later message
@@ -132,7 +138,9 @@ export class InProcessTransport implements Transport {
   readonly name = 'in-process';
   readonly shared: TransportSet;
   readonly #set: InProcessSet;
-  readonly #handlers = new Map<string, Set<TransportHandler>>();
+  /** One entry per `subscribe()`, never per handler: two may share a function and end apart. */
+  readonly #subscriptions = new Map<string, Set<{ readonly handler: TransportHandler }>>();
+  readonly #portable = new PortableBus();
   readonly #onError: (error: unknown, subject: string) => void;
   #closed = false;
 
@@ -144,14 +152,18 @@ export class InProcessTransport implements Transport {
 
   async publish(subject: string, payload: string): Promise<void> {
     this.#assertOpen();
-    for (const [pattern, handlers] of this.#handlers) {
-      if (!subjectMatches(pattern, subject)) continue;
-      for (const handler of handlers) {
-        try {
-          handler(payload, subject);
-        } catch (error) {
-          this.#onError(error, subject);
-        }
+    this.#portable.check(subject, payload);
+    // Read off before the first handler runs: a live `Set` hands the message to whoever subscribes
+    // while it is delivered, which no server does — and never ends if each of those subscribes too.
+    const matched = [...this.#subscriptions]
+      .filter(([pattern]) => subjectMatches(pattern, subject))
+      .flatMap(([, held]) => [...held].map((subscription) => ({ held, subscription })));
+    for (const { held, subscription } of matched) {
+      if (!held.has(subscription)) continue;
+      try {
+        subscription.handler(payload, subject);
+      } catch (error) {
+        this.#onError(error, subject);
       }
     }
   }
@@ -163,25 +175,29 @@ export class InProcessTransport implements Transport {
 
   async subscribe(subject: string, handler: TransportHandler): Promise<TransportSubscription> {
     this.#assertOpen();
-    const handlers = this.#handlers.get(subject) ?? new Set<TransportHandler>();
-    handlers.add(handler);
-    this.#handlers.set(subject, handlers);
+    const held = this.#subscriptions.get(subject) ?? new Set();
+    const subscription = { handler };
+    held.add(subscription);
+    this.#subscriptions.set(subject, held);
     return {
       subject,
       unsubscribe: () => {
-        handlers.delete(handler);
-        if (handlers.size === 0) this.#handlers.delete(subject);
+        held.delete(subscription);
+        // A second call, after a later subscriber opened a new set, must not take that one's.
+        if (held.size === 0 && this.#subscriptions.get(subject) === held) {
+          this.#subscriptions.delete(subject);
+        }
       },
     };
   }
 
   async close(): Promise<void> {
     this.#closed = true;
-    this.#handlers.clear();
+    this.#subscriptions.clear();
   }
 
   get subjectCount(): number {
-    return this.#handlers.size;
+    return this.#subscriptions.size;
   }
 
   #assertOpen(): void {

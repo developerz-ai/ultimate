@@ -24,7 +24,7 @@ Never copy a row, a payload, a user's input, a hostname, a tenant or an app's na
 ## What to file
 
 One issue per distinct framework failure, unless an open issue already names its code and frame:
-`gh issue list --state open --search '<X_CODE> in:body' --json number,title,url`. Title:
+`gh issue list --state open --search '<X_CODE> in:body' --limit 100 --json number,title,url`. Title:
 `evidence: <X_CODE or symptom> in <package>`. The body is the `x repro --bundle` shape
 (`wiki/CLI-Reference.md` § x repro), filled from what was read:
 

@@ -2,6 +2,7 @@
 // that resolves it — the codes themselves, their titles and their registration are `./error-codes`,
 // so a package importing a class does not pull the table and vice versa.
 import { UltimateError } from '@ultimat3/core';
+import type { CompileFault } from './app-load-unresolved';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 
@@ -339,11 +340,12 @@ export class FixTargetUnknownError extends UltimateError {
  * exactly that one file, so the next message an author reads is the compiler's and not the CLI's.
  */
 export class IslandBuildFailedError extends UltimateError {
-  constructor(input: { file: string; logs: string }) {
+  constructor(input: { file: string; logs: string; place?: CompileFault | undefined }) {
     super({
       code: 'X_BUILD_FAILED',
       cause: `${input.file} is an island entry point and would not bundle: ${input.logs}`,
       fix: `bun build --target browser ${quoteArg(input.file)}`,
+      ...(input.place === undefined ? {} : { meta: { place: input.place } }),
     });
   }
 }

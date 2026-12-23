@@ -40,6 +40,7 @@ import { installRetentionSweep } from './runtime-purge';
 import { installAppWebPush, selectWebPush } from './runtime-push';
 import { type DevDbClient, type SchemaMode, startQueue } from './runtime-queue';
 import { realtimeConfigOf } from './runtime-realtime';
+import { sessionsPurgeTarget } from './runtime-sessions-retention';
 import { reportStatementBound } from './runtime-statement-bound';
 import { startStorage } from './runtime-storage-boot';
 
@@ -389,15 +390,19 @@ export async function startServices(
     // app's, and a loader that silently answered "never sweep" from inside the sweep would be
     // indistinguishable from an app that chose it.
     started.push(
-      installRetentionSweep({
-        // The boot's OWN stores only: one `runtime.ts` supplied is the app's to expire.
-        idempotency: queue.idempotency,
-        rateLimit: rateLimit.own,
-        totpReplay: totpReplay.own,
-        events,
-        ...jobsRetentionTargets(executor, config),
-        inboxRetention: inboxRetentionOf(config),
-      }),
+      installRetentionSweep(
+        {
+          // The boot's OWN stores only: one `runtime.ts` supplied is the app's to expire.
+          idempotency: queue.idempotency,
+          rateLimit: rateLimit.own,
+          totpReplay: totpReplay.own,
+          sessions: sessionsPurgeTarget({ executor }),
+          events,
+          ...jobsRetentionTargets(executor, config),
+          inboxRetention: inboxRetentionOf(config),
+        },
+        jobs.leases,
+      ),
     );
     // One readiness check per resource this boot OWNS, released with it. Nothing in the tree
     // registered one, so `/readyz` was `markReady()` alone — "this process bound a socket" — and

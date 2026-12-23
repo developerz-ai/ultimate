@@ -97,12 +97,37 @@ describe.skipIf(HELM === null)('unit · the migrate Job orders every rollout, re
           after: true,
         });
       }
+      // The Job's NetworkPolicy is a hook too, created before its pod: an ordinary one comes after
+      // every pre-install hook has finished.
+      const fences = docs.filter((doc) => doc.metadata.name === 'app-ultimate-migrate');
+      const fence = fences.find((doc) => doc.kind === 'NetworkPolicy');
+      expect(fence?.metadata.annotations).toMatchObject({
+        'helm.sh/hook': 'pre-install,pre-upgrade,pre-rollback',
+        'argocd.argoproj.io/hook': 'Sync',
+      });
+      const weight = (doc: Doc | undefined): number =>
+        Number(doc?.metadata.annotations?.['helm.sh/hook-weight']);
+      expect(weight(fence)).toBeLessThan(weight(job));
+      expect(fence === undefined ? Number.NaN : wave(fence)).toBeLessThan(wave(job));
       // The Job's own ServiceAccount, where the chart makes one, exists before the Job does.
       for (const account of docs.filter(
         (doc) => doc.kind === 'ServiceAccount' && doc.metadata.annotations,
       )) {
         expect(account.metadata.annotations?.['argocd.argoproj.io/hook']).toBe('Sync');
         expect(wave(account)).toBeLessThan(wave(job));
+      }
+    },
+  );
+
+  test.each(CHARTS)(
+    '%s: no migrate Job or no policies: the hook policy goes with them',
+    async (_, chart) => {
+      for (const off of ['migrate.enabled=false', 'networkPolicy.enabled=false']) {
+        const docs = await render(chart, ['--set', off]);
+        const left = docs.filter(
+          (doc) => doc.kind === 'NetworkPolicy' && doc.metadata.name.endsWith('-migrate'),
+        );
+        expect({ off, left }).toEqual({ off, left: [] });
       }
     },
   );

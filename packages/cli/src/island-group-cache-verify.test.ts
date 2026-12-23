@@ -40,6 +40,7 @@ const output = (over: Partial<GroupOutput> = {}): GroupOutput => ({
   chunks: [chunk('export const a=1;')],
   shared: [],
   inputs: [ISLAND, SHEET],
+  packages: [],
   stylesheets: [SHEET],
   ...over,
 });

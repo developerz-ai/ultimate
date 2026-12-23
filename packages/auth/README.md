@@ -308,6 +308,17 @@ to check an id token's signature against, and the token-endpoint TLS exemption b
 caller declares, not one a provider inherits by omission. It refuses a document whose `issuer` is
 not the one asked for, too (OIDC Discovery §4.3).
 
+**`emailDomains`** (`As of 2026-12`), on `oidcLogin(auth, { … })`, `discoverOAuthProvider` and
+`oidcIdentityProvider`: the exact domains this issuer may vouch for, the statement
+`samlIdentityProvider` already asks for. An address outside them is read as unverified, so it
+neither links nor creates an account; an empty list or anything but a plain domain is
+`X_CONFIG_INVALID`. State it for every issuer one customer or company runs: its admin can assert any
+address. Left out, an issuer the app registered links only to an account of the org the sign-in's
+grants name, one it already signs in, or, when the grants name no org, one with no org and no other
+provider. The last is logged (`auth.oauth.linked_without_email_domains`); any other account at that
+address is
+`X_UNAUTHENTICATED`, its `fix:` naming the option. The two built-ins need none.
+
 **Public clients** (`As of 2026-10-18`). `tokenEndpointAuth` on the provider — or on
 `discoverOAuthProvider({ tokenEndpointAuth })`, or per exchange on `credentials` — says how the
 client authenticates at the token endpoint:
@@ -1228,7 +1239,7 @@ checks and the session are `oauthLogin`'s. `As of 2026-12`
 
 | It owns (mechanism) | The app owns (convention) |
 |---|---|
-| discovery on the FIRST request, single-flight, forgotten on failure — nothing is fetched at import | `toActor(claims, context)`: who this person is here (`{ roles, orgId, scopes, externalId }`), or a thrown coded error to refuse them |
+| discovery on the FIRST request, single-flight, a failure remembered for 30 s — nothing is fetched at import | `toActor(claims, context)`: who this person is here (`{ roles, orgId, scopes, externalId }`), or a thrown coded error to refuse them |
 | the provider's registration, and enabling it (no `defineAuth({ providers })` entry needed) | the issuer and client values, and where they come from |
 | the key set: cached per TTL, refreshed ONCE on an unknown `kid`, then the token is refused | the landing page (`successPath`), the second-factor page (`mfaPath`) |
 | descriptors mountable before any of it ran: `start.path` = `/auth/sso/<id>`, `callback.path` = `redirectPath` with the id filled in | listing `<ID>_ISSUER` in its boot guard's keys (`assertConfigured()` remains for a hand-written guard) |
@@ -1257,7 +1268,7 @@ export const oidc = oidcLogin(appAuth, {
 |---|---|---|
 | `state` is not this browser's, a callback URL used twice, the id token's `nonce` is another handshake's | `X_OAUTH_STATE_INVALID` | 400 |
 | id token expired, forged, or signed by a `kid` the refreshed key set does not hold | `X_OAUTH_TOKEN_INVALID` | 400 |
-| the issuer did not answer discovery (the next request asks again) | `X_OAUTH_EXCHANGE_FAILED` | 502 |
+| the issuer did not answer discovery (asked again after 30 s) | `X_OAUTH_EXCHANGE_FAILED` | 502 |
 | `issuer` is empty — at `assertConfigured()` and on each leg, never at import | `X_CONFIG_INVALID` | 500 |
 | the id is registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` | 502 |
 
@@ -1381,6 +1392,47 @@ const { plaintext, record } = issueApiKey({ env: 'prod', scopes: ['post:publish'
 await auth.adapter.putApiKey(record);
 export const actor = apiKeyActor(await verifyApiKey(auth.adapter, plaintext));  // kind: 'agent'
 ```
+
+### A name, and an org's list
+
+`issueApiKey({ …, name: 'CI deploys' })` puts a name on the key (`As of 2026-12`): 1 to
+`API_KEY_NAME_MAX` (100) characters, trimmed, no control character, else `X_CONFIG_INVALID`. Bound a
+form's input with that constant. It is a label: never in the token, the hash or the actor.
+`record.name` is absent on a key nobody named; `describeApiKey` answers `null`.
+
+```ts
+import { type Auth, listOrgApiKeys } from '@ultimat3/auth';
+
+declare const auth: Auth;
+declare const orgId: string; // from the signed-in actor, after your policy allowed the read
+
+const page = await listOrgApiKeys(auth, orgId, { limit: 50 });
+for (const key of page.rows) console.info(key.name ?? key.prefix, key.status, key.lastUsedAt);
+export const next = page.hasMore ? await listOrgApiKeys(auth, orgId, { after: page.nextCursor }) : null;
+```
+
+| `listOrgApiKeys(auth, orgId, { after?, limit? })` | |
+|---|---|
+| answers | core's `Page`: newest first; `limit` defaults to 50, never more than `MAX_API_KEY_PAGE` (200) |
+| a row | `describeApiKey`'s fields, `userId`, and `status`: `active`, `revoked` or `expired`. Ended keys are marked, never left out. No hash: the statement does not select it |
+| `status: 'active'` | is about the key. A key whose owner is disabled is still refused at `verifyApiKey` |
+| authorization | none: it lists the org it is given, as `listOrgUsers` does. Your policy runs first |
+| a cursor from another org | `X_CURSOR_INVALID` |
+| an adapter of your own | implements `listApiKeysByOrg(orgId, { after, limit })`, optional on the seam: without it the call is `X_NOT_IMPLEMENTED`, everything else works. `authAdapterConformance` holds it |
+
+Quotas, projects and delegation are your app's: keep them in a table keyed on the key's `id`. **Moving
+off your own key table:** a side table that only named keys becomes one `update`; a table that held the
+hash moves in with one `insert`, and every token already issued keeps working:
+
+```sql
+update x_api_keys k set name = s.name from my_key_names s where s.key_id = k.id;
+
+insert into x_api_keys (id, prefix, key_hash, org_id, scopes, last_used_at, expires_at, revoked_at, created_at, name)
+select split_part(prefix, '_', 3), prefix, key_hash, org_id, scopes, last_used_at, expires_at, revoked_at, created_at, name
+  from my_keys on conflict (id) do update set name = excluded.name;
+```
+
+### Verification
 
 `verifyApiKey` answers `{ record, owner }`. A key is its owner's credential, `As of 2026-10`:
 

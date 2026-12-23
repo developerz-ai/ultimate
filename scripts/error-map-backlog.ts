@@ -125,7 +125,7 @@ export const OFF_SOCKET: Pins = {
     'X_ENTITY_ALL_TRUNCATED',
   ],
   // tier 2 — a role declared twice at registration.
-  policy: ['X_ROLE_REDEFINED'],
+  policy: ['X_ROLE_REDEFINED', 'X_POLICY_PREDICATE_NON_ANSWER'],
   // tier 3 — an action or its path registered twice, at `registerActions`.
   action: [
     'X_ACTION_DUPLICATE',

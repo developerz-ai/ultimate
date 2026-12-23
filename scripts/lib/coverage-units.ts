@@ -6,6 +6,7 @@
 // `join` — Bun ships no path joiner.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { renderFixShellArg } from '@ultimat3/core';
 import { BadFlagError } from '../../packages/cli/src/errors';
 import type { KnownFlags } from './args';
 import { refuseUnknownFlags } from './args';
@@ -221,7 +222,19 @@ export function unitsFor(
       `${SELF} --all --shard 1/2`,
     );
   }
-  if (typeof only === 'string') return scheduledNames(root, [only]);
+  if (typeof only === 'string') {
+    const unit = unitOfName(only);
+    const names = scheduledNames(root, [unit]);
+    if (only === unit) return names;
+    // One part of a cut unit, as `--shard` deals it: measured here, left in `PARTS_DIR` to fold.
+    if (names.includes(only)) return [only];
+    const cut = names.length === 1 ? `${unit} is not cut` : `its parts are ${names.join(', ')}`;
+    throw refuse(
+      'package',
+      `--package "${only}" is no part of ${unit}: ${cut}`,
+      `${SELF} --package ${renderFixShellArg(unit, '<unit>')}`,
+    );
+  }
   const units = scheduledNames(root, unitsToGate(root));
   if (shard === undefined) return units;
   return shardUnits(units, typeof shard === 'string' ? shard : '', scheduledWeight);

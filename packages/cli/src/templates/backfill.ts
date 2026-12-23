@@ -205,16 +205,10 @@ unitTest('the pass writes the projection and nothing else', async ({ runJobs }) 
   expect(swept).toEqualRow({ ...stored, title: 'padded' });
 });
 
-unitTest('the projection is idempotent: a replayed page changes nothing', () => {
+unitTest('the projection is idempotent: a replayed page changes nothing', async () => {
   // At least once is the contract: an attempt cancelled between the last row and its checkpoint
   // hands this page to the next attempt. Twice through must equal once through.
-  const row: ${feature.pascal} = {
-    id: '00000000-0000-4000-8000-000000000001',
-    orgId: orgA,
-    title: '  needs normalising  ',
-    price: { minor: 1000, currency: 'USD' },
-    createdAt: new Date(0),
-  };
+  const row = await store(orgA, '  needs normalising  ');
   const once = ${name.camel}Row(row);
   expect(once.title).toBe('needs normalising');
   expect(${name.camel}Row(once)).toEqual(once);

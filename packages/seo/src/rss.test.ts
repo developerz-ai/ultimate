@@ -261,3 +261,33 @@ describe('an item image reaches every format, not JSON Feed alone', () => {
     expect(atom).not.toContain('rel="enclosure"');
   });
 });
+
+describe('every address in a feed is absolute', () => {
+  const relative: FeedItem = {
+    id: 'post-1',
+    url: '/blog/hello world',
+    title: 'Relative',
+    published: '2026-07-01T00:00:00.000Z',
+    image: '/img/one.png',
+  };
+  const feed = buildFeed({ ...CHANNEL, icon: '/icon.png' }, [relative]);
+
+  test('a site-relative item links to the site in all three formats', () => {
+    const link = 'https://ultimate.dev/blog/hello%20world';
+    expect(feed.rss).toContain(`<link>${link}</link>`);
+    expect(feed.atom).toContain(`<link href="${link}"/>`);
+    expect(JSON.parse(feed.json)).toMatchObject({ items: [{ id: 'post-1', url: link }] });
+  });
+
+  test('JSON Feed makes its image and icon absolute, as Atom does', () => {
+    expect(JSON.parse(feed.json)).toMatchObject({
+      icon: 'https://ultimate.dev/icon.png',
+      items: [{ image: 'https://ultimate.dev/img/one.png' }],
+    });
+  });
+
+  test('an address of another scheme is the author’s own, left alone', () => {
+    const other = buildFeed(CHANNEL, [{ ...relative, url: 'urn:isbn:0451450523' }]);
+    expect(other.rss).toContain('<link>urn:isbn:0451450523</link>');
+  });
+});

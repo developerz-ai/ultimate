@@ -35,6 +35,8 @@ export interface LinkedFile {
   readonly code: string;
   /** Final basenames of the outputs this one imports, statically or by `import()`, direct only. */
   readonly imports: readonly string[];
+  /** Those of `imports` it only `import()`s: fetched when it asks, not when it loads. */
+  readonly lazy: readonly string[];
   /** The output's map, unchanged: a renamed specifier stays on its line, so the lines still hold. */
   readonly map?: string;
 }
@@ -45,13 +47,17 @@ export const sharedChunkName = (identity: string): string => `chunk-${identity}.
 /** Static imports and `import()` both: a browser fetches either before the island is whole. */
 const LOADS = new Set(['import-statement', 'dynamic-import']);
 
-/** Specifiers exactly as written, each naming another output of this build. */
-function specifiersOf(code: string, byName: ReadonlyMap<string, BuiltOutput>): readonly string[] {
-  const scanned = new Bun.Transpiler({ loader: 'js' }).scan(code);
-  const specifiers = scanned.imports
-    .filter((one) => LOADS.has(one.kind) && byName.has(posix.basename(one.path)))
-    .map((one) => one.path);
-  return [...new Set(specifiers)];
+/** Specifiers exactly as written, each naming another output of this build → imported at load. */
+function specifiersOf(
+  code: string,
+  byName: ReadonlyMap<string, BuiltOutput>,
+): ReadonlyMap<string, boolean> {
+  const specifiers = new Map<string, boolean>();
+  for (const { kind, path } of new Bun.Transpiler({ loader: 'js' }).scan(code).imports) {
+    if (!LOADS.has(kind) || !byName.has(posix.basename(path))) continue;
+    specifiers.set(path, specifiers.get(path) === true || kind === 'import-statement');
+  }
+  return specifiers;
 }
 
 /**
@@ -71,11 +77,13 @@ export function linkOutputs(outputs: readonly BuiltOutput[]): readonly LinkedFil
     visiting.add(output.path);
     let code = output.code;
     const imports: string[] = [];
-    for (const spec of specifiersOf(output.code, byName)) {
+    const atLoad = new Set<string>();
+    for (const [spec, eager] of specifiersOf(output.code, byName)) {
       const dep = byName.get(posix.basename(spec));
       if (dep === undefined) continue;
       const name = sharedChunkName(link(dep).identity);
       imports.push(name);
+      if (eager) atLoad.add(name);
       // The quoted literal, whole: Bun writes every specifier double-quoted, and a chunk name is a
       // hash no program text contains by accident. Relative, so it resolves beside the importer
       // under any base path — `/islands/` served, a temp directory in `mountIsland`.
@@ -87,6 +95,7 @@ export function linkOutputs(outputs: readonly BuiltOutput[]): readonly LinkedFil
       identity: contentHash(code),
       code,
       imports: [...new Set(imports)].sort(),
+      lazy: [...new Set(imports)].filter((name) => !atLoad.has(name)).sort(),
       ...(output.map === undefined ? {} : { map: output.map }),
     };
     visiting.delete(output.path);

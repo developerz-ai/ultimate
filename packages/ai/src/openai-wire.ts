@@ -6,6 +6,7 @@
 // order, or stops half way. An LLM response is untrusted input, so every field is parsed and
 // nothing is cast.
 
+import { inBandErrorOf } from './error-body';
 import { AiTransportError } from './errors';
 import type { StopDetails, StopReason, TokenUsage } from './provider';
 import type { MalformedToolCall } from './tool-arguments';
@@ -151,6 +152,8 @@ export function parseChatCompletion(raw: unknown, provider: string): ChatAnswer 
   throwInBandError(record, provider);
   const choice = asRecord(Array.isArray(record['choices']) ? record['choices'][0] : undefined);
   if (choice === undefined) throw malformed(provider, 'the response carried no choices');
+  // OpenRouter documents `error?` on the choice too: half an answer beside it is not an answer.
+  throwInBandError(choice, provider);
   const message = asRecord(choice['message']) ?? {};
   // Non-empty, as the stream decides it: a gateway that always serialises the field sends
   // `"refusal": ""` beside a real answer, and that body must not refuse here and answer streamed.
@@ -232,16 +235,19 @@ export function collect(
  * empty, successful answer, which is the one outcome nothing downstream can detect.
  */
 export function throwInBandError(payload: Record<string, unknown>, provider: string): void {
-  const error = asRecord(payload['error']);
+  const error = inBandErrorOf(payload);
   if (error === undefined) return;
-  const type = typeof error['type'] === 'string' ? error['type'] : 'api_error';
-  const code = typeof error['code'] === 'string' ? error['code'] : undefined;
-  const message = typeof error['message'] === 'string' ? error['message'] : type;
+  const type = typeof error.fields['type'] === 'string' ? error.fields['type'] : 'api_error';
+  const code = typeof error.fields['code'] === 'string' ? error.fields['code'] : undefined;
   throw new AiTransportError({
     provider,
+    // The status it states outranks the one its type implies: `api_error` beside 402 is a 402.
     status:
-      ERROR_STATUS.get(type) ?? (code === undefined ? undefined : ERROR_STATUS.get(code)) ?? 500,
-    detail: message,
+      error.status ??
+      ERROR_STATUS.get(type) ??
+      (code === undefined ? undefined : ERROR_STATUS.get(code)) ??
+      500,
+    detail: error.message ?? type,
   });
 }
 

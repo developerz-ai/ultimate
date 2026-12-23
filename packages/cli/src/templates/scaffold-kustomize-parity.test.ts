@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isJsonObject } from '@ultimat3/core';
 import { helmDrainOverrides } from '../cmd-deploy-drain';
+import type { JsonValue } from '../output';
 import { names } from './naming';
 import { helmFiles } from './scaffold-helm';
 import { kustomizeObjects } from './scaffold-kustomize';
@@ -27,12 +28,16 @@ const parse = (text: string): Record<string, unknown> => {
 };
 
 /** The facts for one set of `--set` pairs, exactly as the helm path would pass them. */
-const factsFor = (sets: readonly string[]) =>
-  deployFacts({
-    values: applySets(parse(chartFile('values.yaml')), sets),
+const factsFor = (sets: readonly string[], egress?: readonly JsonValue[]) => {
+  const values = parse(chartFile('values.yaml'));
+  const policy = values['networkPolicy'];
+  if (egress !== undefined && isJsonObject(policy)) policy['egress'] = egress;
+  return deployFacts({
+    values: applySets(values, sets),
     chart: parse(chartFile('Chart.yaml')),
     release: 'shop',
   });
+};
 
 const IMAGE = ['--set-string', 'image.repository=ghcr.io/o/shop', '--set-string', 'image.tag=1.2'];
 
@@ -198,31 +203,52 @@ const OVERRIDES = [
   ],
 ] as const;
 
+/** The `networkPolicy.egress` lists an app may set in place of the chart's default. */
+const EGRESS: Readonly<Record<string, readonly JsonValue[]>> = {
+  // Narrowed to a pooler, with one default rule repeated: the roles get exactly this, the migrate
+  // Job the chart's defaults and then the one rule they lack.
+  'an app`s own list': [
+    { to: [{ namespaceSelector: {} }] },
+    { to: [{ ipBlock: { cidr: '10.0.12.7/32' } }], ports: [{ port: 6432, protocol: 'TCP' }] },
+  ],
+  'filtering off': [],
+};
+
+/** Both renders, object for object: helm's own bookkeeping dropped (`keyed`). */
+async function expectSameObjects(sets: readonly string[], egress?: readonly JsonValue[]) {
+  const json =
+    egress === undefined ? [] : ['--set-json', `networkPolicy.egress=${JSON.stringify(egress)}`];
+  const helm = await helmRender([...IMAGE, ...sets, ...json]);
+  // The two charts the chart renders only where a CRD is served: never a kustomize object.
+  for (const key of [...helm.keys()]) {
+    if (/^(ServiceMonitor|PrometheusRule|ConfigMap)\//.test(key)) helm.delete(key);
+    // The one field the two differ on, by design: the chart's hook Job is collected after a
+    // day; the tree's has no TTL, since a GitOps self-heal would recreate it and migrate again.
+    const job = helm.get(key);
+    if (key.startsWith('Job/') && isJsonObject(job) && isJsonObject(job['spec'])) {
+      delete job['spec']['ttlSecondsAfterFinished'];
+    }
+  }
+  const kustomize = keyed(
+    Object.values(kustomizeObjects(factsFor([...IMAGE, ...sets], egress))).flat(),
+  );
+  // Named, so two renders that both dropped the migrate Job's fence are not "equal".
+  expect([...helm.keys()]).toContain('NetworkPolicy/shop-migrate');
+  expect([...kustomize.keys()].sort()).toEqual([...helm.keys()].sort());
+  for (const [key, object] of helm)
+    expect({ [key]: kustomize.get(key) }).toEqual({ [key]: object });
+}
+
 describe.skipIf(HELM === null)(
   'unit · helm template and the kustomize base, object for object',
   () => {
     // Each case spawns a real `helm template`: a cold runner takes past bun's 5 s default, so the
     // test gets the spawn's own bound.
     for (const [label, ...sets] of OVERRIDES) {
-      test(label, async () => {
-        const helm = await helmRender([...IMAGE, ...sets]);
-        // The two charts the chart renders only where a CRD is served: never a kustomize object.
-        for (const key of [...helm.keys()]) {
-          if (/^(ServiceMonitor|PrometheusRule|ConfigMap)\//.test(key)) helm.delete(key);
-          // The one field the two differ on, by design: the chart's hook Job is collected after a
-          // day; the tree's has no TTL, since a GitOps self-heal would recreate it and migrate again.
-          const job = helm.get(key);
-          if (key.startsWith('Job/') && isJsonObject(job) && isJsonObject(job['spec'])) {
-            delete job['spec']['ttlSecondsAfterFinished'];
-          }
-        }
-        const kustomize = keyed(
-          Object.values(kustomizeObjects(factsFor([...IMAGE, ...sets]))).flat(),
-        );
-        expect([...kustomize.keys()].sort()).toEqual([...helm.keys()].sort());
-        for (const [key, object] of helm)
-          expect({ [key]: kustomize.get(key) }).toEqual({ [key]: object });
-      }, 60_000);
+      test(label, () => expectSameObjects(sets), 60_000);
+    }
+    for (const [label, egress] of Object.entries(EGRESS)) {
+      test(`networkPolicy.egress: ${label}`, () => expectSameObjects([], egress), 60_000);
     }
   },
 );

@@ -47,6 +47,17 @@ const workload = (role: string, probes: Record<string, unknown>, env: object[] =
   },
 });
 const get = (path: string, port: string | number) => ({ httpGet: { path, port } });
+/** One Deployment with exactly these containers: what a sidecar or a third-party image is. */
+const deployment = (name: string, containers: readonly object[], kind = 'Deployment') => ({
+  kind,
+  metadata: { name },
+  spec: { template: { spec: { containers } } },
+});
+const APP_IMAGE = 'ghcr.io/o/shop';
+/** A worker on the app's image: what tells the check which image is the app's. */
+const appWorker = deployment('shop-worker', [
+  { name: 'worker', image: `${APP_IMAGE}:1.2`, env: [{ name: 'ROLE', value: 'worker' }] },
+]);
 const codesOf = (docs: readonly unknown[]) =>
   probeFindings(docs, 'k.yaml').findings.map((f) => f.meta?.['probe']);
 
@@ -80,7 +91,7 @@ describe('unit · X_DEPLOY_PROBE_PATH, per probe', () => {
       }),
       workload('replicator', { readinessProbe: get('/readyz?deep=1', 'metrics') }),
     ];
-    expect(probeFindings(docs, 'k.yaml')).toEqual({ probes: 7, findings: [] });
+    expect(probeFindings(docs, 'k.yaml')).toEqual({ probes: 7, findings: [], otherImages: 0 });
   });
 
   test('liveness on /metrics — the hand-written clusters` drift — is flagged; startup on it is not', () => {
@@ -130,34 +141,79 @@ describe('unit · X_DEPLOY_PROBE_PATH, per probe', () => {
     ).toEqual(['readinessProbe']);
   });
 
-  test('no ROLE is web, as the boot reads it, and a blank PORT is the default 3000', () => {
-    const web = (env: object[]) => ({
-      kind: 'Deployment',
-      metadata: { name: 'shop-web' },
-      spec: {
-        template: {
-          spec: {
-            containers: [
-              {
-                name: 'web',
-                env,
-                ports: [{ name: 'http', containerPort: 3000 }],
-                readinessProbe: get('/readyz', 'http'),
-              },
-            ],
-          },
+  test('no ROLE on the app`s image is web, as the boot reads it, and a blank PORT is 3000', () => {
+    const web = (env: object[], path: string) =>
+      deployment('shop-web', [
+        {
+          name: 'web',
+          // Another tag of the same repository: a base and an overlay need not agree on it.
+          image: `${APP_IMAGE}@sha256:${'0'.repeat(64)}`,
+          env,
+          ports: [{ name: 'http', containerPort: 3000 }],
+          readinessProbe: get(path, 'http'),
         },
+      ]);
+    const blank = [
+      { name: 'ROLE', value: ' ' },
+      { name: 'PORT', value: '' },
+    ];
+    for (const env of [[], blank]) {
+      expect(probeFindings([appWorker, web(env, '/readyz')], 'k.yaml').probes).toBe(1);
+      expect(codesOf([appWorker, web(env, '/readyz')])).toEqual([]);
+      expect(codesOf([appWorker, web(env, '/ready')])).toEqual(['readinessProbe']);
+    }
+  });
+
+  test('a container on another image is never judged: a database, a bus, an exporter sidecar', () => {
+    const postgres = deployment(
+      'postgres',
+      [
+        {
+          name: 'postgres',
+          image: 'postgres:18-alpine',
+          ports: [{ name: 'pg', containerPort: 5432 }],
+          readinessProbe: { tcpSocket: { port: 'pg' } },
+        },
+      ],
+      'StatefulSet',
+    );
+    const nats = deployment('nats', [
+      {
+        name: 'nats',
+        image: 'nats:2-alpine',
+        envFrom: [{ secretRef: { name: 'nats' } }],
+        livenessProbe: get('/healthz?js-enabled-only=true', 8222),
       },
+    ]);
+    const worker = workload('worker', { livenessProbe: get('/livez', 'metrics') });
+    const pod = worker.spec.template.spec as { containers: object[] };
+    pod.containers.push({
+      name: 'exporter',
+      image: 'prom/statsd-exporter:v0.28.0',
+      livenessProbe: get('/metrics', 9102),
     });
-    expect(codesOf([web([])])).toEqual([]);
-    expect(
-      codesOf([
-        web([
-          { name: 'ROLE', value: ' ' },
-          { name: 'PORT', value: '' },
-        ]),
-      ]),
-    ).toEqual([]);
+    const { probes, findings, otherImages } = probeFindings([postgres, nats, worker], 'k.yaml');
+    // The app's own bad probe is still the one finding, beside the sidecar.
+    expect(findings.map((finding) => finding.meta?.['container'])).toEqual(['worker']);
+    expect({ probes, otherImages }).toEqual({ probes: 1, otherImages: 3 });
+    // Alone, with no container that names a ROLE anywhere: still not the app.
+    expect(probeFindings([postgres], 'k.yaml')).toEqual({
+      probes: 0,
+      findings: [],
+      otherImages: 1,
+    });
+  });
+
+  test('an ULTIMATE_* variable marks the app`s container where no ROLE does', () => {
+    const web = deployment('shop-web', [
+      {
+        name: 'web',
+        image: `${APP_IMAGE}:1.2`,
+        env: [{ name: 'ULTIMATE_PROCESSES', value: '1' }],
+        livenessProbe: get('/livez', 3000),
+      },
+    ]);
+    expect(codesOf([web])).toEqual(['livenessProbe']);
   });
 
   test('a repeated env name is read as Kubernetes reads it: the last entry wins', () => {
@@ -182,12 +238,13 @@ describe('unit · X_DEPLOY_PROBE_PATH, per probe', () => {
     // ROLE absent, envFrom present: the Secret may set it.
     const borrowed = workload('worker', { readinessProbe: get('/readyz', 3000) });
     const container = borrowed.spec.template.spec.containers[0] as Record<string, unknown>;
+    container['image'] = `${APP_IMAGE}:1.2`;
     container['env'] = [];
     container['envFrom'] = [{ secretRef: { name: 's' } }];
-    expect(codesOf([borrowed])).toEqual([]);
+    expect(codesOf([appWorker, borrowed])).toEqual([]);
     // Still graded where nothing depends on it: /metrics never measures readiness on any port.
     container['readinessProbe'] = get('/metrics', 'metrics');
-    expect(codesOf([borrowed])).toEqual(['readinessProbe']);
+    expect(codesOf([appWorker, borrowed])).toEqual(['readinessProbe']);
   });
 
   test('a kind: List is walked: its Deployments are checked like any other', () => {
@@ -283,6 +340,30 @@ describe('unit · x deploy verify --manifests', () => {
         named: true,
       });
     }
+  });
+
+  test('the app`s image is learned across files, and a database beside it is left out', async () => {
+    const root = appRoot();
+    mkdirSync(join(root, 'k8s'));
+    const write = (file: string, doc: unknown) =>
+      writeFileSync(join(root, 'k8s', file), Bun.YAML.stringify(doc));
+    write('a-web.yaml', {
+      ...deployment('shop-web', [
+        { name: 'web', image: `${APP_IMAGE}:1.2`, readinessProbe: get('/ready', 3000) },
+      ]),
+    });
+    write('b-worker.yaml', appWorker);
+    write(
+      'c-pg.yaml',
+      deployment('postgres', [
+        { name: 'postgres', image: 'postgres:18', readinessProbe: { tcpSocket: { port: 5432 } } },
+      ]),
+    );
+    const report = await checkProbes(join(root, 'k8s'), root);
+    expect(report).toMatchObject({ files: 3, probes: 1, otherImages: 1 });
+    expect(report.findings.map((finding) => finding.at)).toEqual(['k8s/a-web.yaml']);
+    const result = await runDeployVerify(contextFor(['--manifests', 'k8s'], root), frozen());
+    expect(result.data).toMatchObject({ probes: 1, otherImages: 1 });
   });
 
   test('a path that is neither a file nor a directory is refused, naming the flag', async () => {

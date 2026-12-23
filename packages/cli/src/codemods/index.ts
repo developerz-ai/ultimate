@@ -2,6 +2,7 @@
 // module not listed here is refused by `index.test.ts`; `scripts/template-codemods.ts` refuses a
 // scaffold-owned template change with no codemod (or no written reason) for the next release.
 
+import { codemod as advisoryOverrides } from './advisory-overrides';
 import { codemod as agentKit } from './agent-kit';
 import { codemod as agentWorktreesGitignore } from './agent-worktrees-gitignore';
 import { codemod as agentsDevMcp } from './agents-dev-mcp';
@@ -12,8 +13,11 @@ import { codemod as authenticatorSessionRefusal } from './authenticator-session-
 import { codemod as biomeNoDefaultExport } from './biome-no-default-export';
 import { codemod as bunfigIslandCoverage } from './bunfig-island-coverage';
 import { codemod as chartDashboard } from './chart-dashboard';
+import { codemod as ciAlarmRepo } from './ci-alarm-repo';
 import { codemod as ciArtifactRetention } from './ci-artifact-retention';
+import { codemod as ciDeadPlan } from './ci-dead-plan';
 import { codemod as ciE2eBrowser } from './ci-e2e-browser';
+import { codemod as ciFrozenInstall } from './ci-frozen-install';
 import { codemod as ciPinnedActions } from './ci-pinned-actions';
 import { codemod as ciServicesEnv } from './ci-services-env';
 import { codemod as ciWeeklySchedule } from './ci-weekly-schedule';
@@ -21,6 +25,8 @@ import type { Codemod } from './codemod';
 import { codemod as composeDevName } from './compose-dev-name';
 import { codemod as defineErrorLeaf } from './define-error-leaf';
 import { codemod as dependabotGroup } from './dependabot-group';
+import { codemod as devSessionSecret } from './dev-session-secret';
+import { codemod as dockerignoreTests } from './dockerignore-tests';
 import { codemod as docsCiParts } from './docs-ci-parts';
 import { codemod as docsEnvGuard } from './docs-env-guard';
 import { codemod as docsGateProse } from './docs-gate-prose';
@@ -127,4 +133,10 @@ export const CODEMODS: readonly Codemod[] = [
   verifyFloorRoadmap,
   dependabotGroup,
   runtimePin,
+  advisoryOverrides,
+  ciAlarmRepo,
+  ciDeadPlan,
+  ciFrozenInstall,
+  devSessionSecret,
+  dockerignoreTests,
 ];

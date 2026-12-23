@@ -6,7 +6,8 @@ export const OPS_MESSAGES = {
   'cli.token.plaintext': '  {token}',
   'cli.token.once': '  shown once: only its hash is stored, and no command prints it again',
   'cli.token.listed': '{count} token(s) owned by {owner}',
-  'cli.token.row': '  {prefix}  {scopes}  {state}',
+  'cli.token.row': '  {prefix}  {name}  {scopes}  {state}',
+  'cli.token.unnamed': '(no name)',
   'cli.token.revoked': 'revoked {at}',
   'cli.token.noExpiry': 'no expiry',
   'cli.token.expires': 'expires {at}',
@@ -36,6 +37,7 @@ export const OPS_MESSAGES = {
   'cli.deploy.kustomizeApply': '  apply with: {command}',
   'cli.deploy.probesChecked':
     '{probes} probe(s) in {files} manifest file(s) read: {count} warning(s)',
-  'cli.deploy.probeWarnings': '{count} probe warning(s) — not in the verdict until the next major:',
+  'cli.deploy.probeWarnings':
+    '{count} manifest warning(s) — not in the verdict until the next major:',
   'cli.deploy.probeWarning': '  {code}: {cause} — fix: {fix}',
 } as const;

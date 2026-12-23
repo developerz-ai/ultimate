@@ -16,6 +16,7 @@ import {
 import type { Transport, TransportSubscription } from './fanout';
 import type { JsonValue } from './json';
 import { encodeToken } from './nats-kv';
+import { subjectToken } from './nats-wire';
 import type { Scheduler } from './thundering-herd';
 
 /** What the node holding sockets does with what the bus brings it. */
@@ -276,7 +277,7 @@ export class DeviceBus {
   }
 
   #nodeSubject(node: string): string {
-    return `${this.#prefix}.node.${node}`;
+    return `${this.#prefix}.node.${subjectToken(node)}`;
   }
 
   #receive(payload: string, handlers: DeviceBusHandlers | null): void {

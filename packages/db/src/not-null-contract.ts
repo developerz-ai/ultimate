@@ -54,6 +54,7 @@ export function contractNotNull(table: string, column: string, contracts: NotNul
   concurrent.keysDown.push(dropCheck);
   concurrent.validate.push(
     `-- a row holding NULL in ${attribute} fails this validate: backfill those rows, then x db migrate re-runs this step`,
+    `-- update ${relation} set ${attribute} = <value> where ${attribute} is null;`,
     validateConstraint(table, name),
   );
   concurrent.contract.push(
@@ -63,6 +64,49 @@ export function contractNotNull(table: string, column: string, contracts: NotNul
   concurrent.contractDown.push(`alter table ${relation} alter column ${attribute} drop not null;`);
   contracts.columns.push({ table, column });
 }
+
+/**
+ * The column whose contract `statement` scans, when it is one `contractNotNull` wrote into `script`:
+ * what a `23514` from it means is known, where any other CHECK's is the author's own rule.
+ */
+export function contractScanned(script: string, statement: string): ContractedColumn | undefined {
+  const scan = /^alter table (.+) validate constraint (.+?);?$/m.exec(statement.trim());
+  if (scan === null) return undefined;
+  const [, relation = '', check = ''] = scan;
+  const opening = `alter table ${relation} add constraint ${check} check (`;
+  const closing = CONTRACT_CLOSING;
+  const added = script
+    .split('\n')
+    .find((line) => line.startsWith(opening) && line.endsWith(closing));
+  if (added === undefined) return undefined;
+  return {
+    table: unquoted(relation),
+    column: unquoted(added.slice(opening.length, -closing.length)),
+  };
+}
+
+/**
+ * Whether `statement` is the backfill a contract in the same `script` asks for — the commented
+ * `update` above its scan, filled in. It is no declaration's loss: a schema built from the
+ * declarations has no row to fill, so a squash that drops the line drops nothing.
+ */
+export function isContractBackfill(script: string, statement: string): boolean {
+  const [, relation, attribute] = /^update ("[^"]+") set ("[^"]+") = /.exec(statement) ?? [];
+  if (relation === undefined || attribute === undefined) return false;
+  if (!statement.endsWith(` where ${attribute} is null`)) return false;
+  return script
+    .split('\n')
+    .some(
+      (line) =>
+        line.startsWith(`alter table ${relation} add constraint `) &&
+        line.endsWith(` check (${attribute}${CONTRACT_CLOSING}`),
+    );
+}
+
+const CONTRACT_CLOSING = ' is not null) not valid;';
+
+/** `identifier()`'s text read back as the name: it refuses a name holding a quote. */
+const unquoted = (quoted: string): string => quoted.slice(1, -1);
 
 /** The schema with every contracted column nullable — what a file ahead of the contract leaves. */
 export function beforeContract(

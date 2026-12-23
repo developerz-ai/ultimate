@@ -31,6 +31,10 @@ interface StoredChunk {
   readonly identity: string;
   /** The shared chunk URLs the entry loads, transitively (`IslandChunk.imports`). */
   readonly imports: readonly string[];
+  /** The ones it only `import()`s (`IslandChunk.lazy`); absent when it defers none. */
+  readonly lazy?: readonly string[];
+  /** The route files a shared form is for (`IslandChunk.routes`); absent on the self-contained one. */
+  readonly routes?: readonly string[];
   /** The files it was built from, hashed at write — rehashed at read (`island-sources.ts`). */
   readonly sources: readonly SourceStamp[];
 }
@@ -104,6 +108,8 @@ export async function writeIslandStore(
       url: chunk.url,
       identity: contentHash(chunk.code),
       imports: chunk.imports,
+      ...(chunk.lazy === undefined ? {} : { lazy: chunk.lazy }),
+      ...(chunk.routes === undefined ? {} : { routes: chunk.routes }),
       sources: await stampSources(chunk.sources ?? [], digestOf),
     });
   }
@@ -192,7 +198,18 @@ function parseIndex(value: unknown): StoreIndex | { readonly unchecked: string }
       return undefined;
     const sources = stampsOf(chunk['sources']);
     if (sources === undefined) return { unchecked: url };
-    parsed.push({ file, moduleId, url, identity, imports: stringsOf(imports), sources });
+    const routes = chunk['routes'] === undefined ? {} : { routes: stringsOf(chunk['routes']) };
+    const lazy = chunk['lazy'] === undefined ? {} : { lazy: stringsOf(chunk['lazy']) };
+    parsed.push({
+      file,
+      moduleId,
+      url,
+      identity,
+      imports: stringsOf(imports),
+      ...lazy,
+      ...routes,
+      sources,
+    });
   }
   const shared: StoredShared[] = [];
   for (const entry of Array.isArray(record['shared']) ? record['shared'] : []) {
@@ -254,7 +271,11 @@ export async function readIslandStore(root: string): Promise<StoreRead> {
       stale: `${ISLAND_STORE_DIR}/${INDEX} does not say which islands are realtime, so no page would carry the boot they need`,
     };
   }
-  const stored = index.chunks.map((chunk) => chunk.file).sort();
+  // The self-contained forms only: every island has exactly one, whatever routes share others.
+  const stored = index.chunks
+    .filter((chunk) => chunk.routes === undefined)
+    .map((chunk) => chunk.file)
+    .sort();
   const present = [...(await discoverIslands(root))];
   if (stored.join('\n') !== present.join('\n')) {
     return { stale: 'the stored islands are not the islands this app has' };
@@ -289,6 +310,8 @@ export async function readIslandStore(root: string): Promise<StoreRead> {
       code,
       bytes: new TextEncoder().encode(code).byteLength,
       imports: entry.imports,
+      ...(entry.lazy === undefined ? {} : { lazy: entry.lazy }),
+      ...(entry.routes === undefined ? {} : { routes: entry.routes }),
       ...(kind === undefined ? {} : { realtime: kind }),
     });
   }

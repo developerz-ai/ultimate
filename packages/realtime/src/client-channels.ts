@@ -4,10 +4,18 @@
 
 import { holdCatchUp } from './catch-up-hold';
 import type { CatchUpRecords } from './channel-catch-up';
-import { type PresenceEvent, readPresence } from './channel-presence';
-import type { JsonObject } from './json';
+import { readPresence } from './channel-presence';
+import {
+  type ChannelEntry,
+  type ChannelHandlers,
+  type ChannelMembership,
+  type ChannelRef,
+  type ChannelState,
+  echoes,
+  isTransientRefusal,
+  sidOf,
+} from './client-channel-entry';
 import { carriedBy, type RecordKey } from './record-key';
-import type { HeldLanding } from './record-landings';
 import type { RecordStore } from './record-store';
 import type {
   ChannelEventsFrame,
@@ -17,6 +25,15 @@ import type {
 } from './sync-protocol';
 import { PROTOCOL_VERSION } from './wire-version';
 
+export {
+  CHANNEL_SID_PREFIX,
+  type ChannelHandlers,
+  type ChannelMembership,
+  type ChannelRef,
+  type ChannelState,
+  isTransientRefusal,
+} from './client-channel-entry';
+
 /**
  * Frames held behind a catch-up read, and applied seqs above a hole, at most: the node's own ring
  * (`DEFAULT_CHANNEL_RING`, held equal by a test — not imported, that module is the server's). Past
@@ -24,22 +41,6 @@ import { PROTOCOL_VERSION } from './wire-version';
  * for an hour held every frame of the hour, and one lost frame grew `above` for the session.
  */
 export const CHANNEL_HELD_FRAMES = 256;
-
-/** What a browser needs of a `channel()` declaration: its name, its topic rule, its catch-up read. */
-export interface ChannelRef<K extends string = string> {
-  readonly name: string;
-  readonly catchUp: string;
-  topic(params: Readonly<Record<K, string>>): string;
-}
-
-export type ChannelState = 'joining' | 'live' | 'catching-up' | 'offline' | 'failed';
-
-export interface ChannelHandlers {
-  /** An app's own ephemeral `events` frame on this channel. Never written to the store. */
-  readonly onEvent?: (event: JsonObject) => void;
-  /** A presence roster or delta — the `events` frames `readPresence` recognises. */
-  readonly onPresence?: (event: PresenceEvent) => void;
-}
 
 /** Everything the book reaches on the client. Narrow, like `ClientFrameTarget`. */
 export interface ChannelBookDeps {
@@ -62,54 +63,9 @@ export interface ChannelBookDeps {
   readonly retry?: ((attempt: number, run: () => void) => () => void) | undefined;
 }
 
-interface Entry {
-  readonly topic: string;
-  readonly name: string;
-  readonly catchUp: string;
-  readonly params: Readonly<Record<string, string>>;
-  /**
-   * Keyed by a token minted per `hold`, never by the handlers object: two holders passing ONE
-   * object (a module-level const) are two holds, and keyed by it the first release dropped the
-   * topic under the second.
-   */
-  readonly holders: Map<object, ChannelHandlers>;
-  readonly listeners: Set<() => void>;
-  state: ChannelState;
-  error: unknown;
-  /** The epoch the cursor counts in; `null` before the first frame. */
-  epoch: string | null;
-  /** Highest seq with no hole below it — what a resubscribe resumes from. */
-  contiguous: number | null;
-  /** Applied seqs above `contiguous`: a replay that fills a hole is new, one above is a duplicate. */
-  readonly above: Set<number>;
-  /** Frames that arrived while the catch-up read was in flight, applied after it lands. */
-  buffered: ChannelRecordsFrame[] | null;
-  /**
-   * A gap announced while a read was in flight: one more read follows it, in this epoch (or the
-   * current one when the gap named none). A flag, never a count — the `coalesceReloads` shape.
-   */
-  again: { readonly epoch: string | undefined } | null;
-  /** The read is not in flight: it failed, and waits for a retry with `buffered` still held. */
-  waiting: boolean;
-  /** Consecutive failed reads — the retry curve's attempt number. */
-  failures: number;
-  /** Disarms the scheduled retry. */
-  disarm: (() => void) | null;
-  /** The read ANSWERED and waits on this page's writes in flight (`catch-up-hold.ts`). */
-  landing: HeldLanding | null;
-}
-
-export interface ChannelMembership extends Disposable {
-  readonly topic: string;
-  state(): ChannelState;
-  error(): unknown;
-  onChange(listener: () => void): () => void;
-  release(): void;
-}
-
 export class ChannelBook {
   readonly #deps: ChannelBookDeps;
-  readonly #byTopic = new Map<string, Entry>();
+  readonly #byTopic = new Map<string, ChannelEntry>();
 
   constructor(deps: ChannelBookDeps) {
     this.#deps = deps;
@@ -202,6 +158,14 @@ export class ChannelBook {
     }
   }
 
+  /** The node refuses this page's session: no membership here can be had. */
+  refuse(error: unknown): void {
+    for (const entry of this.#byTopic.values()) {
+      entry.error = error;
+      this.#set(entry, 'failed');
+    }
+  }
+
   /**
    * A refusal `ack` naming the sid a channel is subscribed under. `false` when no membership
    * here answers to it.
@@ -267,7 +231,7 @@ export class ChannelBook {
     return { epoch: entry.epoch, seq: entry.contiguous };
   }
 
-  #apply(entry: Entry, frame: ChannelRecordsFrame): void {
+  #apply(entry: ChannelEntry, frame: ChannelRecordsFrame): void {
     if (entry.epoch === null) {
       entry.epoch = frame.epoch;
       entry.contiguous = frame.seq - 1;
@@ -314,7 +278,7 @@ export class ChannelBook {
    * A gap that lands DURING the read is not dropped: it earns one more read after this one (it
    * was ignored, and the hole it announced was never repaired).
    */
-  #catchUp(entry: Entry, pending: ChannelRecordsFrame[], epoch?: string): void {
+  #catchUp(entry: ChannelEntry, pending: ChannelRecordsFrame[], epoch?: string): void {
     if (entry.buffered !== null) {
       this.#hold(entry, entry.buffered, pending);
       if (pending.length === 0) entry.again = { epoch: epoch ?? entry.again?.epoch };
@@ -331,7 +295,11 @@ export class ChannelBook {
    * Frames held behind the read, bounded by the ring: past it they are dropped and one more read
    * follows, in the newest frame's epoch — the read answers what they carried.
    */
-  #hold(entry: Entry, held: ChannelRecordsFrame[], frames: readonly ChannelRecordsFrame[]): void {
+  #hold(
+    entry: ChannelEntry,
+    held: ChannelRecordsFrame[],
+    frames: readonly ChannelRecordsFrame[],
+  ): void {
     held.push(...frames);
     if (held.length > CHANNEL_HELD_FRAMES) {
       entry.again = { epoch: held.at(-1)?.epoch };
@@ -340,13 +308,13 @@ export class ChannelBook {
   }
 
   /** The cursor, reset into `epoch`: every seq before the read is the read's to answer. */
-  #restart(entry: Entry, epoch: string | null): void {
+  #restart(entry: ChannelEntry, epoch: string | null): void {
     entry.epoch = epoch;
     entry.contiguous = null;
     entry.above.clear();
   }
 
-  #read(entry: Entry): void {
+  #read(entry: ChannelEntry): void {
     entry.waiting = false;
     entry.error = undefined;
     entry.disarm?.();
@@ -393,7 +361,7 @@ export class ChannelBook {
     );
   }
 
-  #drain(entry: Entry, answered?: CatchUpRecords): void {
+  #drain(entry: ChannelEntry, answered?: CatchUpRecords): void {
     // Released while the read was out: its rows and frames are a seat nobody holds, and a new hold
     // of the topic may already hold newer rows. Nothing lands and nothing is re-read.
     if (this.#byTopic.get(entry.topic) !== entry) return;
@@ -440,7 +408,7 @@ export class ChannelBook {
   }
 
   /** A catch-up read's rows, unless the principal it was read for has left (`CatchUpRecords`). */
-  #adopt(entry: Entry, answered: CatchUpRecords | undefined): void {
+  #adopt(entry: ChannelEntry, answered: CatchUpRecords | undefined): void {
     if (answered === undefined || answered.current?.() === false) return;
     const store = this.#deps.store;
     const owner = sidOf(entry);
@@ -451,12 +419,12 @@ export class ChannelBook {
     });
   }
 
-  #set(entry: Entry, state: ChannelState): void {
+  #set(entry: ChannelEntry, state: ChannelState): void {
     entry.state = state;
     for (const listener of entry.listeners) listener();
   }
 
-  #frame(entry: Entry, op: 'add' | 'drop', resume: boolean): SubscribeFrame {
+  #frame(entry: ChannelEntry, op: 'add' | 'drop', resume: boolean): SubscribeFrame {
     const since = resume && op === 'add' ? this.since(entry.topic) : undefined;
     return {
       type: 'subscribe',
@@ -471,30 +439,4 @@ export class ChannelBook {
       },
     };
   }
-}
-
-/**
- * The one refusal that is the NODE's condition and not its verdict: its bus is away
- * (`X_TRANSPORT_UNAVAILABLE`). Everything else an `ack` carries — a policy denial, an unknown
- * channel, a cap — is a decision and terminal. Read off `unknown`: a refusal is the node's data.
- */
-export function isTransientRefusal(error: unknown): boolean {
-  return (
-    (error as { readonly code?: unknown } | null | undefined)?.code === 'X_TRANSPORT_UNAVAILABLE'
-  );
-}
-
-/** The writes the frames held behind a read name — each lands, and settles, with the read. */
-function echoes(entry: Entry): string[] {
-  const named: string[] = [];
-  for (const frame of entry.buffered ?? []) if (frame.write !== undefined) named.push(frame.write);
-  return named;
-}
-
-/** A channel membership's sid is its topic behind this — what the socket engine routes on too. */
-export const CHANNEL_SID_PREFIX = 'channel:';
-
-/** One sid per topic: re-sending it after a reconnect is the same membership, not a second one. */
-function sidOf(entry: Entry): string {
-  return `${CHANNEL_SID_PREFIX}${entry.topic}`;
 }

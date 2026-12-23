@@ -71,8 +71,9 @@ setMailTransform(async (rendered, meta) =>
 | Every date takes an IANA zone | `options.tz`, else `ctx.tz`, else `UTC` |
 | No CR/LF in a header-bound field | checked in `renderMessage` and again in `sendMailJob`, so every driver refuses the same message (`X_MAIL_HEADER_INVALID`). `mime.ts` keeps its own gate for the headers the SMTP transport mints itself |
 | One recipient rule on both paths | `to`, `cc`, `bcc` and `replyTo` are checked in `renderMessage` by the rule the SMTP envelope applies (`addressRefusal`), and the queue schema asks the same — so a display-form `Jane Doe <jane@x.test>` is accepted everywhere, and a control character or a non-ASCII mailbox is `X_MAIL_ADDRESS_INVALID` at the `send()` call site on every driver, never `queued: true` and then a worker's parse failure. `unsubscribeUrl` is `t.url` on both paths for the same reason |
+| No header line is longer than a server takes | a header folds at 78 columns, at 76 when it holds an RFC 2047 word, a long non-ASCII subject included. ASCII with nowhere to fold for 998 characters (RFC 5322's hard limit) is sent as encoded words |
 | Address headers carry 7-bit phrases | `From`, `To`, `Cc` and `Reply-To` encode a non-ASCII display name as an RFC 2047 word and quote an ASCII one holding a special (`Doe, Jane` → `"Doe, Jane"`), so the comma cannot split the list. `List-Unsubscribe` carries the url as the WHATWG serialiser writes it — punycode host, percent-encoded path and query |
-| `unsubscribeUrl` is one-click, and one-click is the supported path | it emits `List-Unsubscribe: <url>` plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), and the footer links the SAME url. Make that url one page that answers both: `GET` renders a confirm button and never unsubscribes (scanners prefetch), and `POST` — the mail client's one-click, or the button's own form — runs the action: `defineRoute({ render: 'ssr', …, post: 'unsubscribe' })` (`@ultimat3/render`) binds it, with the url's query (`?t=<token>`) merged into the input. `unsubscribeOneClick: false` drops the `-Post` line for a url that still cannot take a POST; it is the fallback, not the path |
+| `unsubscribeUrl` is one-click, and one-click is the supported path | it emits `List-Unsubscribe: <url>` plus, for an `https:` url alone, `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), and the footer links the SAME url. Make that url one page that answers both: `GET` renders a confirm button and never unsubscribes (scanners prefetch), and `POST` — the mail client's one-click, or the button's own form — runs the action: `defineRoute({ render: 'ssr', …, post: 'unsubscribe' })` (`@ultimat3/render`) binds it, with the url's query (`?t=<token>`) merged into the input. `unsubscribeOneClick: false` drops the `-Post` line for a url that still cannot take a POST; it is the fallback, not the path |
 | Sending is a job | `retry: { attempts: 5, backoff: 'exponential' }`, idempotency key `mail:<mailId>:<hash(recipients + rendered)>` — 128 bits, ASCII, under Resend's 256-character limit at any recipient count — or `(mailId, your key)` when you pass one (digested if it is not a short ASCII token) — a caller's key is scoped to its mail so two templates cannot dedupe each other away |
 
 ## Drivers
@@ -201,7 +202,7 @@ export const resend = resendEventReceiver({ secret: env['RESEND_WEBHOOK_SECRET']
 | Receiver | Proves |
 |---|---|
 | `sesEventReceiver` | SNS: the topic is in `topicArns`, the cert URL is `https://sns.<topic region>.amazonaws.com/…pem`, `SignatureVersion` 1 (RSA-SHA1) or 2 (RSA-SHA256) over AWS's canonical string, `Timestamp` within `toleranceMs` (1 h). A `SubscriptionConfirmation` returns its `confirmUrl`; it is fetched only with `confirmSubscriptions: true` |
-| `resendEventReceiver` | Svix (= Standard Webhooks under `svix-*` headers, verified by `@ultimat3/jobs`' `standardWebhooks`): HMAC-SHA256 over `svix-id.svix-timestamp.body` under the `whsec_` secret, constant-time, any `v1,` entry, within `toleranceMs` (5 min) — the Standard Webhooks scheme, verified by `@ultimat3/jobs`' `standardWebhooks()` |
+| `resendEventReceiver` | Svix (= Standard Webhooks under `svix-*` headers, verified by `@ultimat3/jobs`' `standardWebhooks`): HMAC-SHA256 over `svix-id.svix-timestamp.body` under the `whsec_` secret, constant-time, any `v1,` entry, within `toleranceMs` (5 min) |
 
 ### Inbound mail
 
@@ -239,7 +240,7 @@ body ceiling is `maxBodyBytes` (default 1 MiB).
 |---|---|
 | `eventId` | the provider's message id: the dedupe key, and the attachment folder (hashed) |
 | `recipients` | from the provider's signed payload, never a header: SES's SMTP envelope (Bcc included); Resend's `to` (not documented as the envelope — route only on your receiving domain). `tenant(recipients)` picks the org |
-| `from` · `to` · `cc` · `replyTo` | `{ address, name }`, RFC 2047 decoded |
+| `from` · `to` · `cc` · `replyTo` | `{ address, name }`, RFC 2047 decoded; `address` is the addr-spec alone, without its comments or a source route |
 | `subject` · `date` · `messageId` · `headers` | decoded; `headers` ordered, `Received` repeats |
 | `text` · `html` | the inline bodies, charset-decoded. `html`, `filename` and `contentId` are sender-controlled and unsanitised: never render `html` on your origin |
 | `attachments` | `stored: true` + `key`/`contentType`/`checksum`, or `stored: false` + `refusal` (storage's code, `X_MAIL_INBOUND_MALFORMED` for a part whose transfer encoding did not decode, `'verdict'` for an SES virus FAIL, or `'disabled'`) |
@@ -275,6 +276,33 @@ and never production rows. A value is parsed by `input` at definition (`X_MAIL_P
 it on the command line, and `x verify`'s `i18n` step renders every declared preview in every
 locale, so a miss a `send` would refuse is red at the gate. No preview: `X_MAIL_PREVIEW_MISSING`.
 
+## Every export
+
+`src/index.ts`, `src/adapter.ts`, `src/events.ts`, `src/inbound.ts`, explicit. As of 2026-12.
+
+| `@ultimat3/mail` | Exports |
+|---|---|
+| declare and send (`mail.ts`) | `defineMail(init)` · `send(mail, data, options)` · `renderMessage(mail, data, options)` (the `MailMessage` `send` would queue, nothing sent) · `MailInit` (`id`, `subject`, `input`, `template`, `layout?`, `preview?`) · `SendOptions` (`to`, `locale`, `tz?`, `cc?`, `bcc?`, `replyTo?`, `unsubscribeUrl?`, `unsubscribeOneClick?`, `idempotencyKey?`, `sync?`) · `MailDefinition` · `AnyMailDefinition` · `MailPreview` · `t` and `Infer`, `@ultimat3/schema`'s own |
+| the registry (`mail.ts`) | `mailFor(id)` (`undefined` when undeclared) · `registeredMails()` · `registeredMailIds()` · test-only `resetMails()` · `restoreMails(mails)` |
+| template (`blocks.ts`) | `blocks.heading` · `.paragraph` · `.button(key, href)` · `.callout(key, 'info' \| 'danger')` · `.detail(key, value)` · `.divider()` · `MailBlock` · `MailTemplate` · `TemplateArgs` (`{ data, t, locale, tz }`) · `CalloutTone` |
+| render (`render.ts`, `html.ts`, `preview.ts`) | `renderMail(mail, data, options)` (`RenderedMail`: `subject`, `preheader`, `html`, `text`, `misses`) · `textOf(blocks, t)` · `safeMailHref(url)` (anything but `http:`, `https:`, `mailto:` is dropped) · `previewMail` · `previewableMailIds()` · `RenderableMail` · `RenderOptions` · `PreviewOptions` · `MailPreviewResult` |
+| layout (`layout.ts`) | `registerLayout(name, layout)`, named by `defineMail({ layout })`; absent is the framework's `base` · `layoutFor(name)` · `registeredLayouts()` · `restoreLayouts` · `MAIL_TOKENS` · `token(name, scheme?)` (the hex) · `MailLayout` · `LayoutInput` · `LayoutRegistration` · `UnsubscribeSlot` · `MailToken` · `ColorScheme` |
+| drivers | the six factories [above](#drivers) with `MemoryMailDriver` · `MemoryMailDriverOptions` · `SmtpDriverOptions` · `SmtpConnector` · `SmtpStream` · `ResendDriverOptions` · `SesDriverOptions` · `MailFetch` |
+| the installed driver (`driver.ts`) | `mailDriver()` (throws `X_MAIL_DRIVER_UNAVAILABLE`) · `tryMailDriver()` · `isMemoryDriver` · `isUnconfiguredDriver` · `messageHeaders(message)` · `MailDriver` · `MailMessage` · `SendResult` · `SentMail` |
+| selection (`driver-env.ts`) | `selectMailDriver(env, options?)` → `MailSelection` (`{ driver, detail }`; `detail` names the env key that chose) · `MailEnvironment` · `MailSelectOptions` |
+| the queue (`job.ts`, `idempotency.ts`) | `sendMailJob` · `mailMessageSchema` · `mailIdempotencyKey(message)` · `mailMessageIdToken(message)` (its digest: the `Message-ID`'s local part) |
+| gates | `assertHeaderSafe(message)` · `assertEnvelopeAddress(field, address)` · `EnvelopeAddressField` |
+| transform (`transform.ts`) | `setMailTransform` · `MailTransform` · `MailTransformMeta` · `MailRendered` |
+| MIME retention (`retain-mime.ts`) | `RetainMimeOptions` · `RetainedMime` · `RetainedMimeEntry` · `DEFAULT_RETAIN_MIME_MAX_BYTES` (262,144) · `RETAIN_MIME_CEILING_BYTES` (10,485,760) |
+| words (`catalog.ts`) | `MAIL_CATALOG`: the `mail.*` keys the package ships, English |
+| errors (`errors.ts`) | `MailError` · `MailErrorCode` · `MailErrorInit` · `SendStage` · `sendFailed` · `driverUnavailable` · `mailKeyMissing` · `DeliveryEvent`, the type alone |
+
+| Subpath | Exports |
+|---|---|
+| `@ultimat3/mail/adapter` | `MailDriver` · `MailMessage` · `SendResult` · `installMailDriver` · `resetMailDriver` · `MailError` · `sendFailed` · `SendFailure` · `SendStage` |
+| `@ultimat3/mail/events` | `sesEventReceiver` · `resendEventReceiver` · `SesEventReceiverOptions` · `ResendEventReceiverOptions` · `DeliveryReceiver` · `DeliveryOutcome` · `DeliveryEvent` · `DeliveryEventKind` · `DeliveryProvider` · `DeliveryRefusal` · `ResendRefusal` · `DeliveryShapeProblem` · `SnsCertificateFetch` · `DEFAULT_DELIVERY_BODY_LIMIT` (1 MiB) · `DEFAULT_SNS_TOLERANCE_MS` (1 h) · `DEFAULT_SVIX_TOLERANCE_MS` (5 min) · the refusal builders `deliveryEventInvalid`, `deliveryEventUnverified`, `deliveryProviderUnreachable` |
+| `@ultimat3/mail/inbound` | `inboundMail` · `sesInbound` · `resendInbound` · `SesInboundOptions` · `ResendInboundOptions` · `InboundMailDefinition` · `InboundHandleArgs` · `InboundMessage` · `InboundAttachment` · `InboundAttachmentOptions` · `InboundAddress` · `InboundProvider` · `InboundProviderName` · `InboundDoor` · `InboundRow` · `INBOUND_ATTACHMENT_TYPES` · `DEFAULT_INBOUND_BODY_BYTES` (1 MiB) · `DEFAULT_INBOUND_PREFIX` (`inbound-mail`) · the parser alone: `parseMime(bytes, limits?)` · `ParsedMime` · `MimeAttachment` · `MimeLimits` · `DEFAULT_MIME_LIMITS` · `HeaderField` · `InboundLimit` · `InboundMalformation` |
+
 ## Errors
 
 | Code | Fix |
@@ -294,6 +322,8 @@ locale, so a miss a `send` would refuse is red at the gate. No preview: `X_MAIL_
 | `X_MAIL_EVENT_PROVIDER_UNREACHABLE` | the SNS certificate or confirm URL did not answer; answer 503 so SNS redelivers |
 | `X_MAIL_INBOUND_MALFORMED` | the message is not MIME the parser reads (`meta.problem`); terminal, the dead-letter row is the record — except `raw-unavailable`, which retries |
 | `X_MAIL_INBOUND_TOO_LARGE` | the message crossed `limits.<meta.limit>`; raise it only for mail you expect |
+| `X_MAIL_PREVIEW_INVALID` | make the declared `preview` parse under the mail's own `input` |
+| `X_MAIL_PREVIEW_MISSING` | add `preview:` to that `defineMail`, then `x mail preview <id>` |
 | `X_MAIL_SEND_FAILED` | the `cause` names the stage, the provider's status and whether a retry can help — and so does `error.retry`, which is what `sendMailJob` acts on: `terminal` dead-letters a 550 or a rejected credential at attempt 1 instead of sending it four more times |
 
 ### Error classes

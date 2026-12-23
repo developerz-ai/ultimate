@@ -81,6 +81,62 @@ describe('unit · what an unauthenticated browser gets', () => {
   });
 });
 
+// The session ended while a form was half filled: the refused POST's own URL is not a page, and
+// following it after sign-in was a GET of a POST-only route, `405 "That request didn't work"`.
+describe('unit · a refused submission goes back to the page its form was on', () => {
+  const submitted = (referer: string | null, method = 'POST', path = '/api/messages/send') =>
+    signInRedirect({
+      code: 'X_UNAUTHENTICATED',
+      signInPath: '/signin',
+      request: new Request(`https://app.test${path}`, {
+        method,
+        headers: { accept: 'text/html', ...(referer === null ? {} : { referer }) },
+      }),
+      ctx: { url: new URL(`https://app.test${path}?q=1`), method },
+    })?.location;
+
+  test.each(['POST', 'PUT', 'PATCH', 'DELETE'])('%s: the page, never the action', (method) => {
+    expect(submitted('https://app.test/messages/42?tab=all#end', method)).toBe(
+      '/signin?next=%2Fmessages%2F42%3Ftab%3Dall',
+    );
+  });
+
+  test('a form posting to its own page goes back to it', () => {
+    expect(submitted('https://app.test/unsubscribe', 'POST', '/unsubscribe')).toBe(
+      '/signin?next=%2Funsubscribe',
+    );
+  });
+
+  // The edge terminates TLS, so this process may see `http:` for the page the browser calls `https:`.
+  test('the scheme a proxy rewrote is still this site', () => {
+    expect(submitted('http://app.test/inbox')).toBe('/signin?next=%2Finbox');
+  });
+
+  test.each([
+    ['none sent', null],
+    ['another origin', 'https://evil.test/messages'],
+    ['another port', 'https://app.test:8443/messages'],
+    ['not a page', 'blob:https://app.test/6b1f'],
+    ['not a URL', '/messages'],
+    ['the sign-in page itself', 'https://app.test/signin?next=%2Fx'],
+  ])('%s: the sign-in page with nowhere to go back to', (_name, referer) => {
+    expect(submitted(referer)).toBe('/signin');
+  });
+
+  test('a path that reads as a host never leaves this origin', () => {
+    const location = submitted('https://app.test//evil.test/x') ?? '';
+    const next = new URL(location, 'https://app.test').searchParams.get('next');
+    expect(new URL(next ?? '', 'https://app.test').origin).toBe('https://app.test');
+    expect(nextAfterSignIn(next, '/dashboard')).toBe('/dashboard');
+  });
+
+  test('HEAD asks for a page, as GET does', () => {
+    expect(submitted('https://app.test/other', 'HEAD', '/account')).toBe(
+      '/signin?next=%2Faccount%3Fq%3D1',
+    );
+  });
+});
+
 // The login wall speaks the language the URL asked for. `/es/account` used to land on the
 // default-locale `/login`, so a visitor reading Spanish was switched to English at the door and an
 // adopter shipped a 302 shim to put the prefix back.

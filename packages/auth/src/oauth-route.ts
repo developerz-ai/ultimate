@@ -116,6 +116,14 @@ export interface OAuthLoginOptions {
    */
   readonly idTokenKeys?: ((provider: OAuthProviderId) => IdTokenKeys | undefined) | undefined;
   /**
+   * The domains each provider may vouch for, asked per callback, over the `emailDomains` it was
+   * registered with. An address outside them is unverified: it neither links to an account nor
+   * creates one. `undefined` leaves that provider on its registration.
+   */
+  readonly emailDomains?:
+    | ((provider: OAuthProviderId) => readonly string[] | undefined)
+    | undefined;
+  /**
    * The callback leg's mount pattern, one whole `:provider` segment — and so the `redirect_uri`
    * every provider is sent and must have registered. Defaults to `OAUTH_CALLBACK_ROUTE_PATH`
    * (`/auth/sso/:provider/callback`). Set it to keep a URI already registered at an IdP you cannot
@@ -217,6 +225,7 @@ export function oauthLogin(auth: Auth, options: OAuthLoginOptions = {}): OAuthLo
         fetch: options.fetch,
         timeoutMs: options.timeoutMs,
         ...(keys === undefined ? {} : { idTokenKeys: keys }),
+        emailDomains: options.emailDomains?.(segment),
       });
     },
     unknown,

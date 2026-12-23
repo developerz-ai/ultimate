@@ -12,12 +12,14 @@ import { DEFAULT_VISIBILITY_TIMEOUT_MS, jobDriver } from './driver';
 import type { HeldLease, LeaseStore } from './leases';
 import type { JobLimiter } from './limiter';
 import type { LimiterRefusal, LimiterSpender } from './limiter-errors';
-import { LimiterRefusedError, LimiterUnenforceableError } from './limiter-errors';
+import { failedBeforeBody, LimiterRefusedError, LimiterUnenforceableError } from './limiter-errors';
 import { didWork, limiterFrame } from './limiter-frame';
+import { type Grant, grant } from './limiter-grant';
 import { onHeldAdmission, whileHolding } from './limiter-held';
 import type { Limiter } from './limits';
 import { concurrencyLimiter } from './limits';
 import { type IntervalScheduler, type RenewalTimer, startRenewalTimer } from './renewal-timer';
+import { onGivenUp } from './step-scope';
 import type { StepStore } from './steps-store';
 
 export interface LimiterGateOptions {
@@ -51,8 +53,9 @@ export interface LimiterGate {
 }
 
 /**
- * The wait stated for a full concurrency cap: a slot frees when some run ends, which no row can
- * date, so the next look is a second away (plus `rateLimitDeferralMs`' spread).
+ * The wait stated when no row can date the next slot: a full concurrency cap frees one when some
+ * run ends, and a budget with room that this run could not get into has one already. The next look
+ * is a second away (plus `rateLimitDeferralMs`' spread).
  */
 export const LIMITER_CONCURRENCY_RETRY_SECONDS = 1;
 
@@ -68,26 +71,6 @@ const stampHolder = (expiresAtMs: number, runId: string): string =>
   `${expiresAtMs}|${runId}|${crypto.randomUUID()}`;
 
 const expiryOf = (holder: string): number => Number(holder.slice(0, holder.indexOf('|')));
-
-/**
- * One grant attempt, retried ONCE when the refusal was contention rather than a full table:
- * `SQL_LEASE_ACQUIRE` can refuse a free slot when two workers reach for the same one, and a
- * deferral for a budget that was not spent is a run delayed for nothing.
- */
-async function grant(
-  store: LeaseStore,
-  key: string,
-  limit: number,
-  ttlMs: number,
-  holder: string,
-): Promise<{ readonly lease: HeldLease | undefined; readonly holders: readonly string[] }> {
-  for (let tries = 0; ; tries += 1) {
-    const lease = await store.acquire(key, limit, ttlMs, holder);
-    if (lease !== undefined) return { lease, holders: [] };
-    const holders = await store.holders(key);
-    if (holders.length >= limit || tries >= 1) return { lease: undefined, holders };
-  }
-}
 
 /** Never fails the run over bookkeeping: an unreleased slot expires on its own TTL. */
 async function releaseSlot(
@@ -181,7 +164,11 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
     start: () => Promise<boolean>,
     body: () => Promise<T>,
   ): Promise<T> => {
-    const refused = (refusal: LimiterRefusal, seconds: number): LimiterRefusedError =>
+    const refused = (
+      refusal: LimiterRefusal,
+      seconds: number,
+      contended = false,
+    ): LimiterRefusedError =>
       new LimiterRefusedError({
         limiter: limiter.name,
         job,
@@ -189,7 +176,19 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
         retryAfterSeconds: Math.max(0, seconds),
         spender,
         declared: limiter,
+        contended,
+        ...(spender === 'job' ? { unstarted: { job, runId } } : {}),
       });
+    /** The lease, or the refusal its answer earns: `spentFor` dates one that is really spent. */
+    const leaseOf = (
+      member: LimiterRefusal,
+      answer: Grant,
+      spentFor: (holders: readonly string[]) => number,
+    ): HeldLease => {
+      if (answer.outcome === 'granted') return answer.lease;
+      if (answer.outcome === 'spent') throw refused(member, spentFor(answer.holders));
+      throw refused(member, LIMITER_CONCURRENCY_RETRY_SECONDS, true);
+    };
     const { store, driver } = options.leases();
     if (store === undefined) {
       throw new LimiterUnenforceableError({ limiter: limiter.name, job, driver, spender });
@@ -203,37 +202,35 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
     let slot: HeldLease | undefined;
     try {
       if (limiter.concurrency !== undefined) {
-        const taken = await grant(
+        const answer = await grant(
           store,
           limiterLeaseKey(limiter.name, 'concurrency'),
           limiter.concurrency,
           ttlMs,
           `${runId}|${crypto.randomUUID()}`,
         );
-        if (taken.lease === undefined) {
-          throw refused('concurrency', LIMITER_CONCURRENCY_RETRY_SECONDS);
-        }
-        slot = taken.lease;
+        slot = leaseOf('concurrency', answer, () => LIMITER_CONCURRENCY_RETRY_SECONDS);
       }
       if (limiter.rate !== undefined && (await start())) {
         const at = nowMs(clock);
         // Never released: a start stays counted for its whole window, and the TTL is the window.
-        const taken = await grant(
+        const answer = await grant(
           store,
           limiterLeaseKey(limiter.name, 'rate'),
           limiter.rate.limit,
           limiter.rate.windowMs,
           stampHolder(at + limiter.rate.windowMs, runId),
         );
-        if (taken.lease === undefined) {
-          const opens = Math.min(...taken.holders.map(expiryOf).filter(Number.isFinite));
-          throw refused('rate', Number.isFinite(opens) ? (opens - at) / 1_000 : rateSpacing());
-        }
+        leaseOf('rate', answer, (holders) => {
+          const opens = Math.min(...holders.map(expiryOf).filter(Number.isFinite));
+          return Number.isFinite(opens) ? (opens - at) / 1_000 : rateSpacing();
+        });
       }
     } catch (error) {
       // Never started: this process's count and the fleet slot go back.
       fast.abandon();
       if (slot !== undefined) await releaseSlot(store, slot, limiter.name, job);
+      if (spender === 'job') failedBeforeBody(error, { job, runId });
       throw error;
     }
 
@@ -248,14 +245,23 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
             job,
             limiter: limiter.name,
           });
+    let released: Promise<void> | undefined;
+    const release = (): Promise<void> => {
+      fast.release();
+      renewal?.stop();
+      released ??=
+        slot === undefined ? Promise.resolve() : releaseSlot(store, slot, limiter.name, job);
+      return released;
+    };
+    // Past its deadline the job has cancelled the body and stopped waiting for it. One that never
+    // reads its signal may never settle, and a slot renewed under it would refuse every other run
+    // on every worker until this process ends. Until a deadline, a cancelled call keeps its slot.
+    const unhear = onGivenUp(() => void release());
     try {
       return await whileHolding(limiter, body);
     } finally {
-      fast.release();
-      if (slot !== undefined) {
-        renewal?.stop();
-        await releaseSlot(store, slot, limiter.name, job);
-      }
+      unhear();
+      await release();
     }
   };
 

@@ -82,9 +82,13 @@ $still: 0.01ms;
     &::view-transition-group(*),
     &::view-transition-old(*),
     &::view-transition-new(*) {
+      // biome-ignore lint/complexity/noImportantStyles: the pause must beat every component's own animation, inline styles included
       animation-duration: $still !important;
+      // biome-ignore lint/complexity/noImportantStyles: as above
       animation-iteration-count: 1 !important;
+      // biome-ignore lint/complexity/noImportantStyles: as above
       transition-duration: $still !important;
+      // biome-ignore lint/complexity/noImportantStyles: as above
       scroll-behavior: auto !important;
     }
   }

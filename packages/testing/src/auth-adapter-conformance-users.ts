@@ -3,9 +3,17 @@
 // external id is refused as `X_AUTH_WRITE_FAILED` — NULLS DISTINCT, as a Postgres unique index is.
 
 import { expect } from 'bun:test';
+import type { AuthAccount } from '@ultimat3/auth';
 import { findUsersByIds, MAX_USERS_BY_IDS } from '@ultimat3/auth';
 import type { AuthAdapterCheck } from './auth-adapter-conformance-support';
-import { emailOf, idOf, refusal, userId, userInput } from './auth-adapter-conformance-support';
+import {
+  CREATED_AT,
+  emailOf,
+  idOf,
+  refusal,
+  userId,
+  userInput,
+} from './auth-adapter-conformance-support';
 
 const DISABLED_AT = new Date('2026-08-09T12:00:01.000Z');
 
@@ -72,6 +80,39 @@ export const AUTH_ADAPTER_USER_CHECKS: readonly AuthAdapterCheck[] = [
       expect((await adapter.findUserById(third))?.externalId).toBeNull();
       expect((await adapter.findUserByExternalId(externalId))?.id).toBe(first);
       expect(await adapter.findUserByExternalId(idOf('nobody'))).toBeNull();
+    },
+  },
+  {
+    // Dropping `account` is allowed (`CreateUserInput.account`): the caller links it next. Storing it
+    // in a second write is not — a process that dies between the two leaves a row nobody can open.
+    name: 'createUser stores the account with its row or leaves it out, and a taken one stores neither',
+    async run({ adapter }) {
+      const [first, second] = [userId(), userId()];
+      const account = (owner: string): AuthAccount => ({
+        id: userId(),
+        userId: owner,
+        provider: 'github',
+        providerAccountId,
+        accessToken: null,
+        refreshToken: null,
+        expiresAt: null,
+        createdAt: CREATED_AT,
+      });
+      const providerAccountId = idOf('gh');
+      const linked = () => adapter.findAccount('github', providerAccountId);
+      await adapter.createUser(userInput(first, emailOf('a'), { account: account(first) }));
+      if ((await linked()) === null) {
+        await adapter.linkAccount(account(first));
+        expect((await linked())?.userId).toBe(first);
+        return;
+      }
+      expect((await linked())?.userId).toBe(first);
+      const email = emailOf('b');
+      const taken = adapter.createUser(userInput(second, email, { account: account(second) }));
+      expect(await refusal(taken)).toStartWith('X_AUTH_WRITE_FAILED createUser');
+      expect(await adapter.findUserById(second)).toBeNull();
+      expect(await adapter.findUserByEmail(email)).toBeNull();
+      expect((await linked())?.userId).toBe(first);
     },
   },
   {

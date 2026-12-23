@@ -167,6 +167,8 @@ export class AnthropicProvider implements Provider {
     });
     for await (const frame of readSse(response.body, this.name)) {
       for (const chunk of message.push(frame)) yield chunk;
+      // The answer is over when the wire says so: a proxy may hold the connection open after it.
+      if (message.stopSeen()) break;
     }
     // A connection cut mid-answer must fail, not resolve: the partial text reads as a complete
     // answer, and `end_turn` would be a lie the caller has no way to detect.
@@ -264,6 +266,7 @@ export class AnthropicProvider implements Provider {
         // headers into its 4xx body is the one path by which `x-api-key` reaches an error.
         detail: withoutKey(await detailOf(response), apiKey),
         envVar: API_KEY_ENV,
+        headers: response.headers,
       });
     }
     return response;

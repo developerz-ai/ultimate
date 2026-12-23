@@ -8,6 +8,8 @@
 // half way. Imports from provider.ts are types only — the dependency runs one way.
 
 import { renderThrowable } from '@ultimat3/core';
+import type { InBandError } from './error-body';
+import { inBandErrorOf } from './error-body';
 import { AiTransportError } from './errors';
 import type { StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
 import type { SseFrame } from './sse';
@@ -103,8 +105,10 @@ const ERROR_STATUS: ReadonlyMap<string, number> = new Map(
   Object.entries({
     invalid_request_error: 400,
     authentication_error: 401,
+    billing_error: 402,
     permission_error: 403,
     not_found_error: 404,
+    conflict_error: 409,
     request_too_large: 413,
     rate_limit_error: 429,
     api_error: 500,
@@ -121,7 +125,7 @@ const ERROR_STATUS: ReadonlyMap<string, number> = new Map(
  * same on both. The twin of `openai-wire.ts`'s.
  */
 export function throwInBandError(payload: Record<string, unknown>): void {
-  const error = asRecord(payload['error']);
+  const error = inBandErrorOf(payload);
   if (error === undefined) return;
   throw inBandFailure(error);
 }
@@ -193,6 +197,11 @@ export class MessageStream {
       default:
         return [];
     }
+  }
+
+  /** True once `message_stop` arrived: nothing follows it, whether or not the socket closes. */
+  stopSeen(): boolean {
+    return this.stopped;
   }
 
   /**
@@ -343,17 +352,18 @@ export class MessageStream {
    * the report. A body has no such signal, which is why `throwInBandError` reads the object first.
    */
   private onError(payload: Record<string, unknown>): never {
-    throw inBandFailure(asRecord(payload['error']) ?? {});
+    throw inBandFailure(inBandErrorOf(payload));
   }
 }
 
-function inBandFailure(error: Record<string, unknown>): AiTransportError {
-  const type = typeof error['type'] === 'string' ? error['type'] : 'api_error';
-  const message = typeof error['message'] === 'string' ? error['message'] : type;
+function inBandFailure(error: InBandError | undefined): AiTransportError {
+  const named = error?.fields['type'];
+  const type = typeof named === 'string' ? named : 'api_error';
   return new AiTransportError({
     provider: 'anthropic',
-    status: ERROR_STATUS.get(type),
-    detail: message,
+    // The status it states, as `openai-wire.ts` reads it, else the one its type implies.
+    status: error?.status ?? ERROR_STATUS.get(type),
+    detail: error?.message ?? type,
   });
 }
 

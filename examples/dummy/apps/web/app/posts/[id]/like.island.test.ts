@@ -18,19 +18,14 @@
 
 import { join } from 'node:path';
 import { buildIslands } from '@ultimat3/cli';
-import type { Frame } from '@ultimat3/realtime';
-import {
-  decode,
-  encode,
-  installRealtime,
-  PROTOCOL_VERSION,
-  resetPageRealtime,
-} from '@ultimat3/realtime';
+import { PROTOCOL_VERSION } from '@ultimat3/realtime';
 import {
   afterAll,
   beforeAll,
   describe,
   expect,
+  type LiveIslandPage,
+  liveIslandPage,
   type MountedIsland,
   mountIsland,
   test,
@@ -50,6 +45,7 @@ const PROPS = {
     like: 'Like',
     likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
     queued: 'Queued',
+    refused: 'Your like was not saved.',
     update: 'A new version is ready.',
     reload: 'Reload',
   },
@@ -66,7 +62,7 @@ const settleUntil = async (done: () => boolean): Promise<void> => {
   while (!done() && Date.now() < deadline) await settle();
 };
 const joined = (): boolean =>
-  opened[0]
+  page.sockets[0]
     ?.frames()
     .some((frame) => frame.type === 'subscribe' && frame.target.kind === 'channel') === true;
 
@@ -78,32 +74,8 @@ const row = (likeCount: number) => ({
   likeCount,
 });
 
-/** Every socket the chunk opened, and every frame it sent on each. */
-const opened: FakeSocket[] = [];
-class FakeSocket {
-  readonly url: string;
-  readonly sent: string[] = [];
-  readonly bufferedAmount = 0;
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: ((event: { code: number }) => void) | null = null;
-  constructor(url: string) {
-    this.url = url;
-    opened.push(this);
-  }
-  send(data: string): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.onclose?.({ code: 1000 });
-  }
-  deliver(frame: Frame): void {
-    this.onmessage?.({ data: encode(frame) });
-  }
-  frames(): readonly Frame[] {
-    return this.sent.map((data) => decode(data));
-  }
-}
+/** The page the chunk runs on: the sync target it dials, and every socket it opened. */
+let page: LiveIslandPage;
 
 /** Every request the chunk made, and what the test answers the NEXT like with. */
 interface Call {
@@ -140,37 +112,31 @@ let mounted: MountedIsland;
 const count = (): string => mounted.text('[data-role="count"]');
 
 beforeAll(async () => {
-  installRealtime({
-    signal: <T>(initial: T): [() => T, (next: T) => void] => {
-      let held = initial;
-      return [() => held, (next) => (held = next)];
-    },
-    sync: { url: SYNC_URL, buildId: 'build-1' },
-  });
+  page = liveIslandPage({ url: SYNC_URL, buildId: 'build-1' });
   mounted = await mountIsland({
     build: buildIslands,
     root: APP_ROOT,
     file: ISLAND,
     props: PROPS,
     shell: '<div data-role="shell">2 likes</div>',
-    globals: { WebSocket: FakeSocket, fetch: fakeFetch },
+    globals: { WebSocket: page.WebSocket, fetch: fakeFetch },
   });
-  await settleUntil(() => opened.length > 0 && mounted.find('[data-role="shell"]') === null);
-  opened[0]?.onopen?.();
+  await settleUntil(() => page.sockets.length > 0 && mounted.find('[data-role="shell"]') === null);
+  page.sockets[0]?.open();
   await settleUntil(joined);
   await settleUntil(() => count() === '2 likes');
 }, 60_000);
 
 afterAll(() => {
   mounted?.[Symbol.dispose]();
-  resetPageRealtime();
+  page[Symbol.dispose]();
 });
 
 describe('the like island', () => {
   test('replaces the shell and opens the page’s ONE socket, joining org-posts for this org', () => {
     expect(mounted.find('[data-role="shell"]')).toBeNull();
-    expect(opened).toHaveLength(1);
-    const join = opened[0]
+    expect(page.sockets).toHaveLength(1);
+    const join = page.sockets[0]
       ?.frames()
       .find((frame) => frame.type === 'subscribe' && frame.target.kind === 'channel');
     expect(join?.type === 'subscribe' ? join.target : undefined).toMatchObject({
@@ -205,7 +171,9 @@ describe('the like island', () => {
     expect(post?.headers['idempotency-key']).toMatch(/^likePost:/);
     expect(post?.body).toEqual({ postId: POST_ID, orgId: ORG_ID });
     // The socket carried no write.
-    expect(opened[0]?.frames().some((frame) => (frame.type as string) === 'mutate')).toBe(false);
+    expect(page.sockets[0]?.frames().some((frame) => (frame.type as string) === 'mutate')).toBe(
+      false,
+    );
 
     answer(Response.json(row(3)));
     await settle();
@@ -214,7 +182,7 @@ describe('the like island', () => {
 
   test('a records frame from the channel — another tab’s like — moves the count, no refetch', async () => {
     const before = calls.length;
-    opened[0]?.deliver({
+    page.sockets[0]?.deliver({
       type: 'records',
       v: PROTOCOL_VERSION,
       channel: `org-posts.${ORG_ID}`,
@@ -231,7 +199,7 @@ describe('the like island', () => {
   test('a refused write takes its overlay back', async () => {
     // Seeded here, not inherited: the server's record says 7, whatever the cases above answered,
     // so this case asserts against a number it set itself and runs alone (`-t 'refused'`).
-    opened[0]?.deliver({
+    page.sockets[0]?.deliver({
       type: 'records',
       v: PROTOCOL_VERSION,
       channel: `org-posts.${ORG_ID}`,
@@ -259,7 +227,11 @@ describe('the like island', () => {
     // "taken back" would both read as 7 below.
     expect(count()).toBe('8 likes');
 
+    expect(mounted.find('[data-role="refused"]')).toBeNull();
     refuse();
+    await settleUntil(() => mounted.find('[data-role="refused"]') !== null);
+    // Said, not only undone: a count that goes back looks like a press that never happened.
+    expect(mounted.text('[role="alert"]')).toBe(PROPS.labels.refused);
     await settle();
     await settle();
 

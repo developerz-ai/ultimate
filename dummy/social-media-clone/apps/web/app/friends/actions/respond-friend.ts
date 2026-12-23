@@ -33,6 +33,9 @@ export const respondFriend = action({
       : { requesterId: row.requesterId, addresseeId: row.addresseeId, status: row.status };
   },
   idempotent: true,
+  // The buttons are native forms on a page with no script: the browser lands back on the lists,
+  // where the person has moved from one to the other. A refusal lands there too, with its reason.
+  native: { success: () => '/friends' },
   mcp: { expose: true, description: 'Accept or decline a friend request addressed to the caller' },
   handle: ({ input, ctx }) =>
     respondToFriendship(ctx.actor.id, input.requesterId, input.decision === 'accept', ctx.now()),

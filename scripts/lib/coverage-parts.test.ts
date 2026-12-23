@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { parseLcov } from '../../packages/cli/src/coverage-lcov';
 import type { UnitPart } from './coverage-parts';
 import {
+  COVERAGE_COST,
   coverageFiles,
+  FILE_MS,
   foldParts,
   ownCoverage,
   PART_MS,
@@ -24,8 +26,12 @@ import {
   renderLcov,
   unitOfName,
 } from './coverage-parts';
+import { readWeights, unitPlan, unitsToGate } from './coverage-units';
+import { repoRoot } from './run';
 
 const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts', 'e.test.ts', 'f.test.ts'];
+// The per-file cost is a parameter: these cases ask how BANDS are cut, so they pass none (`0`), and
+// "every file costs its isolation too" below asks what it adds.
 const weights = {
   'a.test.ts': 10,
   'b.test.ts': 500,
@@ -37,13 +43,13 @@ const weights = {
 
 describe('planParts — how a unit is cut', () => {
   test('a unit under PART_MS is one part: the whole suite, every file', () => {
-    const plan = planParts('core', files, weights, 2000);
+    const plan = planParts('core', files, weights, 2000, 0);
     expect(plan).toEqual([{ unit: 'core', index: 1, total: 1, files }]);
   });
 
   test('over it, ceil(weight / PART_MS) parts, heaviest band first, every file exactly once', () => {
     // 1080 ms over a 600 ms part: two parts, the band of the two heavy files and the light rest.
-    const plan = planParts('cli', files, weights, 600);
+    const plan = planParts('cli', files, weights, 600, 0);
     expect(plan.map((part) => part.files)).toEqual([
       ['b.test.ts', 'd.test.ts'],
       ['a.test.ts', 'c.test.ts', 'e.test.ts', 'f.test.ts'],
@@ -53,19 +59,19 @@ describe('planParts — how a unit is cut', () => {
   });
 
   test('the part count follows the weight: a heavier suite is cut into more parts', () => {
-    expect(planParts('cli', files, weights, 400)).toHaveLength(3);
-    expect(planParts('cli', files, weights, 1080)).toHaveLength(1);
-    expect(planParts('cli', files, weights, 1079)).toHaveLength(2);
+    expect(planParts('cli', files, weights, 400, 0)).toHaveLength(3);
+    expect(planParts('cli', files, weights, 1080, 0)).toHaveLength(1);
+    expect(planParts('cli', files, weights, 1079, 0)).toHaveLength(2);
   });
 
   test('a file the weights do not know costs their median, so a new file still counts', () => {
     // Median of the six is 40: `new.test.ts` lifts 1080 to 1120, past one 1100 ms part.
-    expect(planParts('cli', files, weights, 1100)).toHaveLength(1);
-    expect(planParts('cli', [...files, 'new.test.ts'], weights, 1100)).toHaveLength(2);
+    expect(planParts('cli', files, weights, 1100, 0)).toHaveLength(1);
+    expect(planParts('cli', [...files, 'new.test.ts'], weights, 1100, 0)).toHaveLength(2);
   });
 
   test('one file heavier than several shares leaves no empty part', () => {
-    const plan = planParts('cli', ['huge.test.ts', 'x.test.ts'], { 'huge.test.ts': 9000 }, 1000);
+    const plan = planParts('cli', ['huge.test.ts', 'x.test.ts'], { 'huge.test.ts': 9000 }, 1000, 0);
     expect(plan.map((part) => part.files)).toEqual([['huge.test.ts'], ['x.test.ts']]);
     expect(plan.map((part) => part.total)).toEqual([2, 2]);
   });
@@ -77,8 +83,66 @@ describe('planParts — how a unit is cut', () => {
   });
 
   test('PART_MS keeps a part under the five-minute target on four workers', () => {
-    // ~1.26× the weights under coverage (measured on `cli`), over four workers.
-    expect((PART_MS * 1.26) / 4 / 1000).toBeLessThan(300);
+    // A full part in core-seconds, over four workers, on the slowest runner measured (1.41× the
+    // mean step), with the ~60 s of queue, setup and merge around it.
+    const wall = ((PART_MS / 1000) * COVERAGE_COST.perWeight) / 4;
+    expect(wall * 1.41 + 60).toBeLessThan(300);
+  });
+});
+
+describe('every file costs its isolation too, on top of its weight', () => {
+  // `cli`'s three parts on CI, 2026-12-21, the mean of runs 50794304962, 50805846086 and
+  // 50817945128: core-seconds is wall × workers, as `packages` prints it.
+  const measured = [
+    { files: 49, weight: 558, coreSeconds: 324 },
+    { files: 236, weight: 546, coreSeconds: 410 },
+    { files: 987, weight: 552, coreSeconds: 773 },
+  ];
+
+  test('the two coefficients answer what the three parts measured, within 1%', () => {
+    for (const { files: count, weight, coreSeconds } of measured) {
+      const said = weight * COVERAGE_COST.perWeight + count * COVERAGE_COST.perFile;
+      expect(Math.abs(said / coreSeconds - 1)).toBeLessThan(0.01);
+    }
+    // The per-file cost in the weights' own ms, which is what a band is filled in.
+    expect(FILE_MS).toBe(Math.round((COVERAGE_COST.perFile / COVERAGE_COST.perWeight) * 1000));
+  });
+
+  test('a band of many light files is cut short: they weigh little and cost their isolation', () => {
+    const heavy = Array.from({ length: 10 }, (_, i) => `h${String(i)}.test.ts`);
+    const light = Array.from({ length: 90 }, (_, i) => `l${String(i).padStart(2, '0')}.test.ts`);
+    const costs = Object.fromEntries([
+      ...heavy.map((file) => [file, 9000] as const),
+      ...light.map((file) => [file, 1000] as const),
+    ]);
+    const corpus = [...heavy, ...light];
+    // 180 s of weight: the bands split it evenly and hand part 2 every light file.
+    const byWeight = planParts('cli', corpus, costs, 90_000, 0);
+    expect(byWeight.map((part) => part.files.length)).toEqual([10, 90]);
+    // 1 s of isolation a file is 100 s more, 90 of them the light band's: it gives up 20 files.
+    const byCost = planParts('cli', corpus, costs, 140_000, 1000);
+    expect(byCost.map((part) => part.files.length)).toEqual([30, 70]);
+    expect(byCost[0]?.files).toEqual(expect.arrayContaining(heavy));
+  });
+
+  // The real suite, the committed weights: what this exists for. By weight alone the three parts
+  // cost 325, 417 and 780 core-seconds.
+  test('the parts of every cut unit in this repository cost the same, within 5%', () => {
+    const root = repoRoot();
+    const known = readWeights(root);
+    const cut = unitsToGate(root)
+      .map((name) => unitPlan(root, name, known))
+      .filter((plan) => plan.length > 1);
+    expect(cut.length).toBeGreaterThan(0);
+    for (const plan of cut) {
+      const every = plan.flatMap((part) => part.files);
+      const sorted = every.flatMap((file) => known[file] ?? []).sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+      const cost = plan.map((part) =>
+        part.files.reduce((sum, file) => sum + (known[file] ?? median) + FILE_MS, 0),
+      );
+      expect(Math.max(...cost) / Math.min(...cost)).toBeLessThan(1.05);
+    }
   });
 });
 

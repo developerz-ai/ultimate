@@ -47,7 +47,7 @@ import { noteHandlerTimings, requestTimings, serverTimingValue } from './request
 import { addVary, applySecurityHeaders, problem, redirect } from './response';
 import { canonicalPath } from './route-path';
 import { matchRoute, type Route, type RouteHandler, type RouteTable } from './router';
-import { logSlowRequest } from './slow-request-log';
+import { logSlowRequest, slowThresholdMs } from './slow-request-log';
 import { validateBody } from './validate';
 
 export type StageName =
@@ -119,8 +119,11 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
   const lag = config.shedLagMs > 0 ? (input.lag ?? processLagSampler()) : undefined;
   // The handler split is kept only for a request someone will read it for: `x dev`'s header, or one
   // already past the slow line's threshold — so a fast production request allocates nothing here.
-  const keepSplit = (ctx: RequestContext): boolean =>
-    config.dev || (config.slowRequestMs > 0 && elapsedMs(ctx) >= config.slowRequestMs);
+  const keepSplit = (ctx: RequestContext): boolean => {
+    if (config.dev) return true;
+    const thresholdMs = slowThresholdMs(config, ctx.route?.path ?? UNMATCHED_ROUTE);
+    return thresholdMs > 0 && elapsedMs(ctx) >= thresholdMs;
+  };
 
   const table: Record<StageName, StageRun> = {
     // Both ids are resolved in `correlation.ts`, before the context and the root span exist —
@@ -422,11 +425,12 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         config.dev && callerLocality({ ip: ctx.ip, headers: ctx.requestHeaders }) === 'local';
       const timings = breakdown ? requestTimings(ctx) : undefined;
       response.headers.set('server-timing', serverTimingValue(totalMs, timings, breakdown));
+      const route = ctx.route?.path ?? UNMATCHED_ROUTE;
       logSlowRequest(ctx, {
         status: response.status,
-        route: ctx.route?.path ?? UNMATCHED_ROUTE,
+        route,
         totalMs,
-        thresholdMs: config.slowRequestMs,
+        thresholdMs: slowThresholdMs(config, route),
       });
       return undefined;
     },

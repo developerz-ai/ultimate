@@ -46,13 +46,14 @@
 
 // why: Bun ships no path-join primitive; the timings cache lives under the run's root.
 import { join } from 'node:path';
-import { errorDocsUrl } from '@ultimat3/core';
+
 import { ISOLATED_ENV } from '@ultimat3/testing';
 import type { AffectedSelection } from './affected';
 import type { ExecResult, Runner } from './exec';
 import { msg } from './messages';
-import type { CommandResult, Finding, JsonValue, StepResult } from './output';
+import type { CommandResult, JsonValue, StepResult } from './output';
 import { testEnvOverrides } from './test-dotenv';
+import { failureOf } from './test-failure';
 import type { MachineLease } from './test-slots';
 
 /** Bun's per-file durations, cached under the run's root and refreshed by every parallel run. */
@@ -60,6 +61,7 @@ export const TEST_TIMINGS_FILE = '.x/test-timings.json';
 
 import { runBatches, testBatches } from './test-batches';
 import { countsOf } from './test-counts';
+import { judgeFinished } from './test-finished';
 import { tidyBeforeTestRun } from './test-housekeeping';
 import { testPasses } from './test-passes';
 import { type ReproduceOptions, reproduceFor, reproduceWords } from './test-reproduce';
@@ -69,6 +71,7 @@ import { allSkippedFinding, failingFiles } from './test-verdict';
 import { skippedNeeds } from './test-verdict-needs';
 import { BATCH_FILES_PER_WORKER, SHARED_BATCH_FILES_PER_WORKER } from './test-workers';
 import { appE2eRun, drivesBrowser, type E2eRun, isAppRoot } from './verify-e2e';
+import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 import type { TestType } from './verify-tests';
 
 /**
@@ -201,43 +204,6 @@ const planOf = (
     : { passthrough: options.passthrough }),
 });
 
-/** The failing files shown in a cause; the rest are counted. */
-const SHOWN_FAILING = 5;
-
-/** `plan` narrowed to one file, alone: the rerun of a failure that is not the whole suite again. */
-const narrowedTo = (plan: ReproduceOptions, file: string): ReproduceOptions => ({
-  workers: 1,
-  filter: file,
-  ...(plan.type === undefined ? {} : { type: plan.type }),
-  ...(plan.isolate === true ? { isolate: true } : {}),
-  ...(plan.seed === undefined ? {} : { seed: plan.seed }),
-  ...(plan.passthrough === undefined ? {} : { passthrough: plan.passthrough }),
-});
-
-/**
- * `X_TEST_FAILED`. With the failing files read out of bun's output, the cause names them and the
- * fix reruns the first one alone — rerunning the selection that just failed is the line the
- * reader already ran. Only when bun named no file is the fix the whole reproduction.
- * `X_TEST_SHARD_FAILED` was the `--worker` rerun's and went with it: registered, unthrown.
- */
-export const failureOf = (
-  code: number,
-  files: number,
-  plan: ReproduceOptions,
-  failing: readonly string[] = [],
-): Finding => {
-  const first = failing[0];
-  const more = failing.length > SHOWN_FAILING ? ` (+${failing.length - SHOWN_FAILING} more)` : '';
-  const named =
-    first === undefined ? '' : `; failing: ${failing.slice(0, SHOWN_FAILING).join(', ')}${more}`;
-  return {
-    code: 'X_TEST_FAILED',
-    cause: `${plan.type ?? 'test'} run exited ${code} across ${plan.workers} worker(s) (${files} file(s))${named}`,
-    fix: reproduceFor(first === undefined ? plan : narrowedTo(plan, first)),
-    docs: errorDocsUrl('X_TEST_FAILED'),
-  };
-};
-
 /** The environment the children saw: this process's, with the overrides applied (undefined unsets). */
 const childEnv = (
   env: Readonly<Record<string, string | undefined>>,
@@ -268,8 +234,10 @@ const childEnv = (
 export async function runShards(options: RunShardsOptions): Promise<CommandResult> {
   // Computed ONCE per invocation, never per pass: every pass spawns from the same `root` and the
   // same parent env, so the leaked-key set cannot differ pass to pass.
+  const env = options.env ?? Bun.env;
   const envOverrides: Record<string, string | undefined> = {
-    ...testEnvOverrides(options.root, options.env ?? Bun.env),
+    ...testEnvOverrides(options.root, env),
+    ...everyFileEnv(env),
     // Only an isolated run is told it is one. Bun 1.5 frees each finished file's global itself, so
     // the preload no longer clears `Bun.plugin` handlers on it (`isolated-plugins.ts`).
     ...(isolatedRun(options) ? { [ISOLATED_ENV]: '1' } : {}),
@@ -337,6 +305,19 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     // What ran, not what was asked: the machine lease may hold every batch below the plan.
     const reached = Math.max(1, ...result.widths);
     peak = Math.max(peak, reached);
+    // `--watch` never ends, so it never has a summary to miss.
+    const finished = watching
+      ? undefined
+      : await judgeFinished({
+          root: options.root,
+          processes: result.results.map((one, at) => ({
+            result: one,
+            files: result.files[at] ?? [],
+          })),
+          plan,
+        });
+    const passed = result.ok && (finished?.findings.length ?? 0) === 0;
+    const shown = forReader(result.output, env);
     const narrowed = reached < pass.workers;
     const label = narrowed
       ? msg('cli.test.narrowed', { peak: reached, planned: pass.workers })
@@ -345,15 +326,19 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       name: `${pass.type === undefined ? label : `${pass.type} · ${label}`} · ${files.length} files${
         result.processes > 1 ? msg('cli.test.batches', { batches: result.processes }) : ''
       }`,
-      ok: result.ok,
+      ok: passed,
       durationMs: result.durationMs,
       // `output.ts` documents this field as absent for a NON-test step, so omitting it here made
       // `renderJson` describe the test step as one — recoverable only by parsing `name`.
       workers: reached,
-      findings: result.ok
-        ? []
-        : [failureOf(result.code, files.length, plan, failingFiles(result.output, files))],
-      output: result.output,
+      findings: [
+        ...(result.ok
+          ? []
+          : [failureOf(result.code, files.length, plan, failingFiles(result.output, files))]),
+        ...(finished?.findings ?? []),
+      ],
+      ...((finished?.warnings.length ?? 0) === 0 ? {} : { warnings: finished?.warnings ?? [] }),
+      output: passed ? shown : readableTestOutput(shown),
     });
     spent.push({
       ...(pass.type === undefined ? {} : { type: pass.type }),
@@ -361,12 +346,12 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       workers: pass.workers,
       ...(narrowed ? { peakWorkers: reached } : {}),
       ...(result.processes > 1 ? { batches: result.processes } : {}),
-      ok: result.ok,
-      exitCode: result.code,
+      ok: passed,
+      exitCode: passed ? 0 : result.code || 1,
       reproduce: reproduceFor(plan),
     });
-    ok = ok && result.ok;
-    if (exitCode === 0) exitCode = result.code;
+    ok = ok && passed;
+    if (exitCode === 0 && !passed) exitCode = result.code || 1;
     results.push(...result.results);
   }
   const durationMs = Math.round(performance.now() - started);

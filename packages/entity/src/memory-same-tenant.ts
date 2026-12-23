@@ -1,6 +1,6 @@
 // Single responsibility: the memory driver's half of a same-tenant key. A target found under another
 // tenant is refused with the code Postgres answers the composite key with. A target not found stays
-// accepted: this driver enforces no foreign key at all, and starting would break every parent-less
+// accepted: this driver never asks whether a parent exists, and starting would break every parent-less
 // fixture. Postgres answers absent and foreign identically, so nothing here can tell them apart.
 
 import { driverError, sameTenantKeyName } from '@ultimat3/db';

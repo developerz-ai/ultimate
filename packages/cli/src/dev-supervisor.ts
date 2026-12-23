@@ -20,6 +20,7 @@ import {
 import { devPortFor } from './dev-port';
 import { type RetiringWorker, retireThenDrain } from './dev-restart-retire';
 import { PORT_RANGE } from './flag-number';
+import { msg } from './messages';
 import type { Finding } from './output';
 import { parseArgs } from './parse';
 import { posixRelative } from './posix-path';
@@ -29,6 +30,9 @@ import { writeErrorLine } from './write-line';
 export const DEV_CHILD_ENV = 'ULTIMATE_DEV_CHILD';
 /** `EX_TEMPFAIL`: "try again" — the one exit code the supervisor answers with a new child. */
 export const DEV_RESTART_EXIT_CODE = 75;
+
+/** What `dispatch` exits with for a command that threw: a boot the app's own code refused. */
+const BOOT_FAILED = 1;
 
 /** What the supervisor runs the child with: the argv, its port pinned. */
 export interface DevSupervision {
@@ -149,6 +153,11 @@ export interface SuperviseDevInput {
   readonly bin: string;
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
+  /**
+   * Resolves `true` on the next save, `false` when there is nothing left to wait for. Asked when a
+   * child a SAVE asked for could not boot; absent, that child's exit code is the answer.
+   */
+  readonly nextSave?: (stopped: AbortSignal) => Promise<boolean>;
   readonly spawn?: (
     command: readonly string[],
     env: Record<string, string | undefined>,
@@ -183,9 +192,12 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
   const spawn = input.spawn ?? spawnInherited;
   let child: DevChild | undefined;
   let running = false;
+  let restarted = false;
   let stopping = false;
+  const stopped = new AbortController();
   const forward = (signal: 'SIGINT' | 'SIGTERM') => (): void => {
     stopping = true;
+    stopped.abort();
     if (child !== undefined) stopChild(child, signal);
   };
   const onInt = forward('SIGINT');
@@ -206,7 +218,16 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
       running = true;
       const code = await child.exited;
       running = false;
-      if (code !== DEV_RESTART_EXIT_CODE || stopping) return code;
+      if (stopping) return code;
+      if (code === DEV_RESTART_EXIT_CODE) {
+        restarted = true;
+        continue;
+      }
+      // The first boot's failure is the command's answer. A later one's is a broken save, already
+      // reported by the child that read it, and the save after it is the repair.
+      if (!restarted || code !== BOOT_FAILED || input.nextSave === undefined) return code;
+      writeErrorLine(msg('cli.dev.waitingForSave'));
+      if (!(await input.nextSave(stopped.signal))) return code;
     }
   } finally {
     process.off('SIGINT', onInt);

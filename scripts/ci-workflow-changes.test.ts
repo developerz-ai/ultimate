@@ -21,7 +21,7 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
       scaffold: expr('steps.classify.outputs.scaffold'),
     });
     const classify = steps.find((step) => step.id === 'classify');
-    expect(text(classify?.run)).toContain('bun run scripts/ci-changes.ts');
+    expect(text(classify?.run)).toContain('bun --no-install run scripts/ci-changes.ts');
     expect(text(classify?.run)).toContain('--event "$EVENT"');
     expect(classify?.env?.['EVENT']).toBe(expr('github.event_name'));
     expect(text(classify?.run)).toContain('.data.heavy');

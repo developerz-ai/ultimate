@@ -59,8 +59,8 @@ export interface NatsTransportOptions {
    */
   readonly app?: string;
   /**
-   * The rolling-deploy bridge to nodes that predate the namespace, on by default for the 32.x
-   * minors: each publish ALSO goes out on the bare subject, marked with this app twice — the
+   * The rolling-deploy bridge to nodes that predate the namespace, on by default until the app
+   * turns it off (only a major can change that default): each publish ALSO goes out on the bare subject, marked with this app twice — the
    * `X-Ultimate-App` header and an `x-ultimate-app` key in its JSON payload, for a client that
    * drops headers — and each subscription ALSO hears the bare subject, keeping only UNMARKED
    * messages: an old node's, which a scoped copy never duplicates. While it is on, apps on the

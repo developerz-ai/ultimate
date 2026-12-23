@@ -682,9 +682,27 @@ made it — a key already queued collapses as always, and nothing queued is ever
   invalidates every window it holds and desyncs every subscriber, so the next change to each query
   re-reads and re-snapshots — and tells every member of every open topic that carries records
   `replay-gap` at a new epoch, so each re-runs its channel's catch-up read (`ChannelHub.invalidate`,
-  24.0.0, #681). A bus that reconnected is the same repair, with no later message needed. Both
-  fields are optional on the bus, so a publisher that does not sequence simply detects nothing.
-  A `recordPublisher`'s changes are sequenced too (`source: 'publisher'`): a hole in one is a
+  24.0.0, #681). A bus that reconnected is the same repair, with no later message needed. **The
+  producer also says its count with no change behind it** (`x.change.-tail`, `replicator-tail.ts`,
+  `As of 2026-12`): at a run's start, each time its own bus connection comes back, and each time the
+  slot is confirmed (10 s). A node short of that count repairs at once, so a change lost on a quiet
+  app is never held until the next write. A node older than the tail drops the word and learns of
+  the hole from the next change. Both fields are optional on the bus, so a publisher that does not sequence simply detects nothing.
+  **A change too big for the bus never holds back the next one** (`replicator-fit.ts`, `As of
+  2026-12`): over the server's own `max_payload` it goes out without its largest values, named in
+  `omitted`, and each node re-reads the windows of that tenant and the topics that show the row.
+  Said once per table (`realtime.change_oversized`: table, bytes, limit, columns), never a value.
+  An event or a presence value over it is refused to its caller, with the size.
+- **What a NATS connection cannot carry is refused before it is written** (`nats-wire.ts`): a subject
+  over 3,900 bytes, holding whitespace or with an empty token is `X_TRANSPORT_PROTOCOL`; a topic
+  over 2,048 characters is `X_TOPIC_FORBIDDEN`. The server hangs up on such a line, and a
+  subscription is sent again on every reconnect: one was a node with no live updates at all.
+  Data in a subject goes through `subjectToken` (ordinary ids as they are, else one base64url token).
+- **A session the node refuses reaches the page** (`client-refusal.ts`): a browser cannot read a 401
+  on an upgrade, so the page's dial (`refused=frame`) is answered on the socket. After three in a row
+  every live read and channel is `failed` with `X_SOCKET_UNAUTHENTICATED`, said once in the console,
+  and nothing redials until a `retry()`, a return to the tab or a new principal. A 503 still retries.
+- A `recordPublisher`'s changes are sequenced too (`source: 'publisher'`): a hole in one is a
   gap; a new publisher is not, because publishers run side by side. **A replicator restart
   chains — a deploy too** (envelope v2): a run's first envelope carries `from`, where its feed
   says it resumed (`ChangeFeedStartOptions.onResume`: the resume position, or the slot's
@@ -959,8 +977,9 @@ made it — a key already queued collapses as always, and nothing queued is ever
   publishes `x.app.<app>.<subject>` and hands a handler back `<subject>`; a presence key is
   `<app>.<room>.<member>`. `<app>` is `NatsTransportOptions.app` / `selectTransport(env, { app })`,
   else the installed service name, fixed at first use, each byte outside `[A-Za-z0-9_-]` escaped as
-  `=XX` so distinct names stay distinct (`busNamespace`). `legacySubjects` (default on through 32.x;
-  `NATS_LEGACY_SUBJECTS=0` turns it off, `legacySubjectsFromEnv`) bridges a rolling deploy: each
+  `=XX` so distinct names stay distinct (`busNamespace`). `legacySubjects` (default on, and
+  on until `NATS_LEGACY_SUBJECTS=0` turns it off, `legacySubjectsFromEnv`; only a major can change
+  the default) bridges a rolling deploy: each
   publish also goes out bare, marked with the app twice — the `X-Ultimate-App` header and an
   `x-ultimate-app` key in its JSON payload (`bus-subject.ts`), so a client that drops headers
   delivers no duplicate; a payload that is neither JSON object nor array is not bridged — and each

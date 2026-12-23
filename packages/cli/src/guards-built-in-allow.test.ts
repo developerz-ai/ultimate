@@ -16,6 +16,7 @@ import {
   allowInvalidFindings,
   allowStaleFindings,
   dropAllowed,
+  holdsToken,
   lineReader,
   locationOf,
 } from './guards-built-in-allow';
@@ -308,6 +309,12 @@ describe('unit · guards/shipped.json allow — what a row may not say', () => {
       expect(kept.map((one) => one.at)).toEqual(['a.ts:2', 'a.ts:3', 'a.ts:5']);
       expect(allowed).toBe(2);
     });
+  });
+
+  // `indexOf('')` never answers -1: a line of token characters alone was scanned for ever.
+  test('an empty word is no token of any line', () => {
+    for (const line of ['', '//', 'import', "from ''"]) expect(holdsToken(line, '')).toBe(false);
+    expect(holdsToken("from 'react'", 'react')).toBe(true);
   });
 
   test('match never reads the cause: a finding with no line to read is kept', async () => {

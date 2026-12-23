@@ -11,7 +11,7 @@
 // `connectInBackground()` and boots regardless — its publishes are refused, typed and at once,
 // until the dial lands.
 
-import { finiteOption, serviceResource, systemClock } from '@ultimat3/core';
+import { type Clock, finiteOption, serviceResource, systemClock } from '@ultimat3/core';
 import {
   BUS_APP_HEADER,
   busNamespace,
@@ -58,6 +58,9 @@ export class NatsTransport implements Transport {
   /** A dial whose connect landed, asserting the bucket on a client not yet in `#client`. */
   #landing: { readonly client: NatsClient; readonly asserted: Promise<void> } | undefined;
   #retries = 0;
+  readonly #clock: Pick<Clock, 'monotonic'>;
+  /** When the connection in hand came up (`#dropped`). */
+  #upSince = 0;
   #closed = false;
   /** False until the first dial lands: what a refusal says while a background dial is in flight. */
   #everUp = false;
@@ -82,6 +85,7 @@ export class NatsTransport implements Transport {
     // a container that reports itself healthy on one is a container nothing will ever page about.
     parseNatsUrl(options.url);
     this.#options = options;
+    this.#clock = options.clock ?? systemClock;
     this.legacySubjects = options.legacySubjects ?? true;
     this.#settings = natsDialSettings(options);
     this.#bucket = new NatsPresenceBucket({
@@ -158,6 +162,13 @@ export class NatsTransport implements Transport {
 
   get connected(): boolean {
     return this.#client?.connected === true;
+  }
+
+  /** The server's own limit, less what the bridge's bare copy adds: both copies fit, or neither. */
+  get maxPayloadBytes(): number | undefined {
+    const limit = this.#client?.maxPayload;
+    if (limit === undefined || !this.legacySubjects) return limit;
+    return limit - 2 * this.#namespace().length - 96;
   }
 
   async publish(subject: string, payload: string): Promise<void> {
@@ -346,7 +357,7 @@ export class NatsTransport implements Transport {
       reconnectDelay: () =>
         policyDelay(this.#settings.backoff, ++this.#retries, this.#settings.rng),
       onError: (error) => this.#reports.outage(error),
-      onDisconnect: (error) => this.#reports.dropped(error),
+      onDisconnect: (error) => this.#dropped(error),
       onReconnect: () => this.#recovered(),
       onClosed: () => {
         if (opened === undefined) closedEarly = true;
@@ -370,6 +381,7 @@ export class NatsTransport implements Transport {
     this.#client = client;
     this.#everUp = true;
     this.#retries = 0;
+    this.#upSince = this.#clock.monotonic();
     return client;
   }
 
@@ -449,9 +461,19 @@ export class NatsTransport implements Transport {
     void this.#announcer.announce(client);
   }
 
+  /**
+   * The curve starts over only behind a connection that outlived its longest wait. Restarted on
+   * every reconnect, a connection the server ends moments after it opens was re-dialled at the base
+   * delay forever: 38 dials in six seconds, measured, each one a fleet of live windows re-read.
+   */
+  #dropped(error: unknown): void {
+    if (this.#clock.monotonic() - this.#upSince >= this.#settings.backoff.max) this.#retries = 0;
+    this.#reports.dropped(error);
+  }
+
   /** The library reconnected: the subscriptions came back with the client; the bucket may not. */
   #recovered(): void {
-    this.#retries = 0;
+    this.#upSince = this.#clock.monotonic();
     const client = this.#client;
     if (client === undefined) return;
     this.#reports.recovered();

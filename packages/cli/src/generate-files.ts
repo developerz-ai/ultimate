@@ -36,6 +36,8 @@ import { webhookReceiverFiles } from './templates/generate-webhook-receiver';
 import { inviteFiles } from './templates/invite';
 import type { EffectEntry } from './templates/island';
 import { EFFECT_ENTRIES } from './templates/island';
+import type { ScaffoldColumn } from './templates/row-shape';
+import { readRowShape } from './templates/row-shape';
 import { helmMonitoringFiles } from './templates/scaffold-helm-alerts';
 import { oidcSignInFiles } from './templates/sign-in-oidc';
 import { passwordSignInFiles } from './templates/sign-in-password';
@@ -49,6 +51,11 @@ export interface GenerateOptions {
   readonly live?: boolean;
   /** `resource` only: also emit the per-entity admin override. */
   readonly admin?: boolean;
+  /**
+   * `resource` and `entity`: the columns named on the command line (`readColumns` has checked them).
+   * Absent is the default pair. Every other kind reads the slice's own off `sliceEntity`.
+   */
+  readonly columns?: readonly ScaffoldColumn[];
   /** Every locale a generated i18n catalog entry ships for. Defaults to `['en']`. */
   readonly locales?: readonly string[];
   /**
@@ -168,6 +175,10 @@ export function generate(options: GenerateOptions): readonly GeneratedFile[] {
     surfaceDir,
     feature,
     ...(options.dbModule === undefined ? {} : { dbModule: options.dbModule }),
+    // The slice's own columns where one is on disk, so a planted test or admin label is about the
+    // table that is there and never about the default one.
+    ...(options.sliceEntity === undefined ? {} : readRowShape(options.sliceEntity)),
+    ...(options.columns === undefined ? {} : { columns: options.columns }),
   };
   switch (options.kind) {
     case 'resource':

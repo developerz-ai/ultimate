@@ -75,6 +75,7 @@ const SITES: readonly (readonly [string, () => unknown])[] = [
   ['text max declaration', () => text({ max: 2.5 })],
   ['text past max', () => text({ max: 3 }).$parse('abcdef')],
   ['text NUL character', () => text().$parse('a\u0000b')],
+  ['text half a surrogate pair', () => text().$parse('a\ud83d')],
   ['integer value', () => integer().$parse(1.5)],
   ['increment step', () => increment(1.5)],
   ['boolean value', () => boolean().$parse('yes')],

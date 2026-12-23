@@ -65,7 +65,11 @@ export function prVerdict(pr: PrSnapshot, options: { readonly withoutReview: boo
       fix: unmergeableFix(n, pr),
     });
   }
-  findings.push(...checkFindings(n, pr), ...reviewFindings(n, pr, options));
+  findings.push(
+    ...checkFindings(n, pr),
+    ...reviewFindings(n, pr, options),
+    ...scannerFindings(n, pr),
+  );
   if (pr.openThreads.length > 0) {
     const unanswered = pr.openThreads.filter((thread) => thread.lastByBot);
     const first = unanswered[0] ?? pr.openThreads[0];
@@ -78,9 +82,34 @@ export function prVerdict(pr: PrSnapshot, options: { readonly withoutReview: boo
   return findings;
 }
 
+/**
+ * GitHub's code scanning posts its alerts as COMMENTED reviews and never approves, so asking it for
+ * an approval is a verdict that cannot come. Its answer is its check on the head, and the threads
+ * it opened, which count as open like any other. It is no reviewer: alone, nobody has reviewed.
+ */
+const SCANNER = { login: 'github-advanced-security', check: 'CodeQL' } as const;
+
+const reviewerBots = (pr: PrSnapshot): readonly PrReview[] =>
+  pr.reviews.filter(
+    (review) => review.bot && !(review.login === SCANNER.login && review.state === 'COMMENTED'),
+  );
+
+function scannerFindings(n: string, pr: PrSnapshot): Finding[] {
+  if (!pr.reviews.some((review) => review.bot && review.login === SCANNER.login)) return [];
+  // Red or running is `checkFindings`' to say; one that never reported is said nowhere else.
+  if (pr.checks.some((check) => check.name === SCANNER.check)) return [];
+  return [
+    {
+      code: 'X_PR_REVIEW_UNSETTLED',
+      cause: `${SCANNER.login} commented on #${n} and its ${SCANNER.check} check has not reported on the head commit ${short(pr.head)}`,
+      fix: `gh pr checks ${quoteArg(n)} --watch   # then: bun run scripts/pr-ready.ts ${n}`,
+    },
+  ];
+}
+
 /** The summary a ready verdict prints: what was proved, and a waived review named as waived. */
 export function readySummary(pr: PrSnapshot, withoutReview: boolean): string {
-  const reviewed = pr.reviews.some((review) => review.bot);
+  const reviewed = reviewerBots(pr).length > 0;
   const review =
     withoutReview && !reviewed ? 'bot review waived by --without-review' : 'review verdicts in';
   return `#${String(pr.number)} ready to merge: ${String(pr.checks.length)} check(s) green on ${pr.head.slice(0, 8)}, ${review}, 0 open threads`;
@@ -152,7 +181,7 @@ function reviewFindings(
   pr: PrSnapshot,
   options: { readonly withoutReview: boolean },
 ): Finding[] {
-  const bots = [...new Set(pr.reviews.filter((r) => r.bot).map((r) => r.login))].sort();
+  const bots = [...new Set(reviewerBots(pr).map((r) => r.login))].sort();
   if (bots.length === 0) {
     if (options.withoutReview) return [];
     return [

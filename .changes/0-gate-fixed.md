@@ -1,0 +1,5 @@
+### Fixed
+
+- `@ultimat3/cli`: `x verify` under a memory cap overlaps only the steps whose measured peaks fit it, runs one typecheck builder where two do not fit, reads the lower of `memory.high` and `memory.max`, and prints the compiler line it chose (#1798).
+- `@ultimat3/cli`: a red suite names the failing files and its fix reruns the first alone, `live` and `e2e` included. Overlong output lines are cut in `x verify` and `x test`.
+- `@ultimat3/testing`: `mountIsland`'s `style.cssText` keeps a `;` inside a string or `url(…)`.

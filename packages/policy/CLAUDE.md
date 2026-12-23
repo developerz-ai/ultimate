@@ -78,6 +78,11 @@ two differ, and it is why a surface that decides on input alone needs no edit.
 - **Only `true` or a real decision allows** (`isDecision`, `policy.ts`). A predicate or a
   `definePolicy` `check` returning anything else — `undefined`, `1`, `{ allowed: 'yes' }` — DENIES;
   it used to reach `decision.allowed` as a bare `TypeError`, and a truthy `allowed` read as ALLOWED.
+- **A non-answer is not a "no"** (`non-answer.ts`, `As of 2026-12`). Its denial is marked in a
+  `WeakSet` and `undecidable()` makes `not()` propagate it and `or()` report it, as both do
+  `X_UNAUTHENTICATED`: `not(can(p, async …))` allowed everyone the rule meant to ban. Never copy a
+  marked denial (`{ ...decision }`, `denied(d.reason, d.code)`): the copy inverts. Every child runs
+  through `decisionOf()`, so a foreign `Policy.run` is held to the shape too. `non-answer.test.ts`.
 - **A denial keeps its code everywhere.** `assertAllowed` throws `codeOf(decision)` (`denialError`:
   `X_FORBIDDEN` through `policyForbidden()`, any other code as a `PolicyDenialError`) and
   `HttpDenial.status` follows it — 401 for `X_UNAUTHENTICATED`, 403 otherwise. `X_UNAUTHENTICATED`
@@ -187,6 +192,7 @@ reappearing there is a failing test.
 | File | Job |
 |---|---|
 | `policy.ts` | `can`/`canActor`/`allow`/`deny`/`and`/`or`/`not` + decision recording, and `policyPermissions` |
+| `non-answer.ts` | the denial of a predicate that answered nothing: marked, and warned about once per rule |
 | `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy; combinators carry none |
 | `policy-anonymous.ts` | `admitsAnonymous` — the one question a SURFACE asks of a built tree, apart from the file that builds them |
 | `evaluate.ts` | the single entry point; builds the trace, emits the one decision event. `evaluateEach` is it once per row — no batch shortcut |

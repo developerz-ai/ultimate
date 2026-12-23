@@ -11,6 +11,7 @@
 // core's transport found beside the core module importing it.
 import { basename, dirname, join } from 'node:path';
 import type { BunPlugin, OnLoadArgs, OnResolveArgs } from 'bun';
+import { islandBuildFailed } from './island-identity';
 import { followsOnly, type IslandRealtime } from './island-realtime-state';
 import { RUNTIME_CHUNK_SPECIFIER, type RuntimeChunk } from './island-runtime';
 import { firstInGraph } from './live-routes';
@@ -45,10 +46,14 @@ const TRANSPORT_MODULE = 'transport:';
 export async function reachesRealtime(root: string, file: string): Promise<boolean> {
   const found = await firstInGraph(root, file, (source, path) => {
     // The transpiler, not a regex: it erases `import type` and reads a re-export as an import.
-    const scanned = new Bun.Transpiler({ loader: path.endsWith('x') ? 'tsx' : 'ts' }).scanImports(
-      source,
-    );
-    return scanned.some((entry) => entry.path === REALTIME) ? true : undefined;
+    const transpiler = new Bun.Transpiler({ loader: path.endsWith('x') ? 'tsx' : 'ts' });
+    try {
+      const scanned = transpiler.scanImports(source);
+      return scanned.some((entry) => entry.path === REALTIME) ? true : undefined;
+    } catch (error) {
+      // The first parse an island's graph gets, over text: only this frame knows whose text it was.
+      throw islandBuildFailed(file, error, { given: join(root, path) });
+    }
   });
   return found === true;
 }

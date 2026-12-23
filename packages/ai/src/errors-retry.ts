@@ -28,9 +28,9 @@ import type { AiErrorCode } from './error-codes';
 export const AI_ERROR_RETRY = {
   // The transport code. A 503, a 429, a reset socket, every candidate exhausted — the request was
   // well formed and nobody could answer it yet. `retryable` and NOT `retry-after`: that spelling
-  // means the responder NAMED a time, `statedDelayMs` reads exactly one field for it
-  // (`meta.retryAfterSeconds`), and neither wire format in this package parses the `Retry-After`
-  // header off a 429 — so the honest answer is "come back", not a delay this package invented.
+  // means the responder NAMED a time, which most of these do not. The one that did — a retryable
+  // status with a `Retry-After` header — says so per instance, with `meta.retryAfterSeconds` beside
+  // it, the one field `statedDelayMs` reads (`providerFailure`, `AiProviderUnavailableError`).
   //
   // The half of this code that is NOT transient — "no configured provider serves this model" — is
   // an `app.config.ts` edit, and it carries a per-instance `terminal` at its two throw sites

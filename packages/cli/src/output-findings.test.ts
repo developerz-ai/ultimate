@@ -145,3 +145,49 @@ describe('collapseFindings', () => {
     });
   });
 });
+
+describe("a step's warnings", () => {
+  const warning =
+    'X_STATE_COLOUR a.scss:99 uses x as a name — fix: replace it, then: x verify --only boundaries';
+  const result: CommandResult = {
+    ok: true,
+    command: 'verify',
+    summary: 'done',
+    steps: [{ name: 'boundaries', ok: true, durationMs: 1, findings: [], warnings: [warning] }],
+  };
+  const runnable =
+    'X_STATE_COLOUR a.scss:99 uses x as a name — fix: replace it, then: bunx x verify --only boundaries';
+
+  test('name the command this reader can run, in the terminal and in --json', () => {
+    expect(renderHuman(result, true, { bunxRunner: true })).toContain(`! ${runnable}`);
+    const json = JSON.parse(renderJson(result, false, { bunxRunner: true })) as {
+      steps: { warnings: string[] }[];
+    };
+    expect(json.steps[0]?.warnings).toEqual([runnable]);
+  });
+
+  test('are left alone where `x` is the command, and where they carry no fix', () => {
+    expect(renderHuman(result, true)).toContain(`! ${warning}`);
+    const bare = {
+      ...result,
+      steps: [{ name: 's', ok: true, durationMs: 1, findings: [], warnings: ['a.ts x is long'] }],
+    };
+    expect(renderHuman(bare, true, { bunxRunner: true })).toContain('! a.ts x is long');
+  });
+});
+
+describe('collapseFindings', () => {
+  test('a fault in a shared module is reported at the modules it took down', () => {
+    const at = 'apps/web/shared/price.ts:2:8';
+    const base = { code: 'X_A', cause: 'c', fix: 'f', at };
+    const [one] = collapseFindings([
+      { ...base, meta: { module: 'apps/web/site/a/page.tsx' } },
+      { ...base, meta: { module: 'apps/web/site/b/page.tsx' } },
+    ]);
+    expect(one?.meta?.['reportedAt']).toEqual([
+      'apps/web/site/a/page.tsx',
+      'apps/web/site/b/page.tsx',
+    ]);
+    expect(one?.at).toBe(at);
+  });
+});

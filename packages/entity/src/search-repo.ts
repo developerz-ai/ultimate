@@ -37,7 +37,7 @@ const tenantsOf = (entity: EntityCore<unknown>, where: readonly Predicate[]): (s
   throw new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entity.$name}.search(<term>) ran inside crossTenant('${reason}') through an external search index, which is asked one tenant at a time — and the chain names no ${column} to ask for`,
-    fix: `${entity.$name}.andWhere('${column}', 'in', [<orgId>, …]).search('<term>')   # or installSearchIndex(postgresSearchIndex()), which matches every tenant inside the statement`,
+    fix: `db.${entity.$name}.andWhere('${column}', 'in', [<orgId>, …]).search('<term>')   # or installSearchIndex(postgresSearchIndex()), which matches every tenant inside the statement`,
   });
 };
 
@@ -66,7 +66,7 @@ const tooManyHits = (entity: EntityCore<unknown>, indexName: string): EntityErro
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entity.$name}.search(<term>) matched ${MAX_PAGE_SIZE} or more rows in the '${indexName}' search index — it answers at most ${MAX_PAGE_SIZE} ids, so a count, a breakdown or a page over them would be a sample, not every match`,
-    fix: `${entity.$name}.search('<a more specific term>')   # every word must match, so each one added narrows the hits; or installSearchIndex(postgresSearchIndex()) to match inside the statement, unbounded`,
+    fix: `db.${entity.$name}.search('<a more specific term>')   # every word must match, so each one added narrows the hits; or installSearchIndex(postgresSearchIndex()) to match inside the statement, unbounded`,
   });
 
 /** `args` with every `matches` predicate replaced by the ids the installed index answers. */

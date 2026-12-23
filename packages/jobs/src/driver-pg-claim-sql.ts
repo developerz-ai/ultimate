@@ -3,6 +3,7 @@
 // it depends on takes a page to explain. `driver-pg-claim.live.test.ts` holds that plan to account.
 
 import type { Clock, PgExecutor } from '@ultimat3/core';
+import { logger, renderThrowable } from '@ultimat3/core';
 import { nowMs } from './clock';
 import type { ClaimedJob, ClaimOptions, JobRecord } from './driver';
 import {
@@ -11,6 +12,8 @@ import {
   JOB_EXPIRED,
   LEASE_LAPSED_FINAL_ATTEMPT,
 } from './driver';
+import { NEXT_RUN_STEP } from './driver-enqueue';
+import { SQL_BURY_NEXT } from './driver-pg-next-run-sql';
 import type { JobRow, StepRow } from './driver-pg-rows';
 import { toJobRecord, toStepRecord } from './driver-pg-rows';
 import { COUNTER_BUCKET_MS } from './introspection';
@@ -64,7 +67,7 @@ const HORIZON = `select (extract(epoch from (min(n.at) - now())) * 1000)::bigint
 /** The row `SQL_CLAIM_IDLE` adds when nothing was taken: every claim column null, then the horizon. */
 const HORIZON_ARM = `
 union all
-select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, (${HORIZON})
+select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, (${HORIZON})
  where not exists (select 1 from taken)`;
 
 /**
@@ -86,8 +89,12 @@ select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, (${HORIZON})
  * A waiting row past its `expires_at` (`EnqueueRequest.expiresAt`) is buried too — `exhausted`,
  * and `expired` says why: settled `failed` with `JOB_EXPIRED` and reported with the others. Lazy
  * on purpose: decided only for a row the claim already picked, so it costs no index and no sweep.
- * Only a row never claimed (`attempt = 0`): a retry waiting out its backoff is a run that STARTED,
- * and burying it would drop work its first attempt may already have half done.
+ * Only a run no body STARTED: burying one that did drops the receipt of a card already charged.
+ * `attempt = 0` does not say that — a drain, a deferral and a sleep all take it back to 0 — so the
+ * nack does, by clearing `expires_at` (`SQL_NACK`). The step probe is for the rows an older worker
+ * handed back with it still set, in the queue across an upgrade. A scalar subquery and not an
+ * `exists`, which the planner may answer by hashing all of `x_job_steps`; under the `case`, so it is
+ * one primary-key seek per row already past its expiry and nothing for any other.
  *
  * `picked` SEEKS, so a claim costs the same at any backlog. One `state in (...) or running` test
  * over `queue = any(...)` cannot be served in `run_at` order by any index, so it read and sorted
@@ -109,6 +116,11 @@ select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, (${HORIZON})
  *
  * A claimed row carries its run's steps (`STEP_FIELDS`, `ClaimedJob.steps`), so an attempt replays
  * without a second round trip to list them; a buried row carries none.
+ *
+ * A row to bury that an edit may wait on (`NO_NEXT_RUN`) is only NAMED here, `followed` and otherwise
+ * untouched: ending it must start the edit in the same write, and those CTEs cost every claim 0.7 ms
+ * of planning for a row almost none has (measured 2026-12-23). `pgClaim` sends `SQL_BURY_NEXT` for
+ * it; a crash before that leaves the row lapsed, and the next claim names it again.
  */
 const claimSql = (horizon: boolean): string =>
   `
@@ -119,14 +131,18 @@ with open as (
      select 1 from x_job_pauses p where p.kind = 'queue' and p.name = q.queue
    )
 ), picked as (
-  select id, exhausted, expired
+  select id, exhausted, expired,
+         exhausted and debounced_id is not null and debounced_id <> id as followed
     from (
-      select due.id, due.run_at, due.expired as exhausted, due.expired
+      select due.id, due.run_at, due.expired as exhausted, due.expired, due.debounced_id
         from open
        cross join lateral (
-         select id, run_at,
-                coalesce(state <> 'suspended' and attempt = 0 and expires_at <= now(), false)
-                  as expired
+         select id, run_at, debounced_id,
+                case when state <> 'suspended' and attempt = 0 and expires_at <= now()
+                     then (select 1 from x_job_steps s
+                            where s.run_id = x_jobs.run_id and s.name <> '${NEXT_RUN_STEP}'
+                            limit 1) is null
+                     else false end as expired
            from x_jobs
           where queue = open.queue
             and state in ('ready', 'delayed', 'suspended')
@@ -136,10 +152,11 @@ with open as (
             for update skip locked
        ) due
       union all
-      select lapsed.id, lapsed.run_at, lapsed.exhausted, false as expired
+      select lapsed.id, lapsed.run_at, lapsed.exhausted, false as expired,
+             lapsed.debounced_id
         from open
        cross join lateral (
-         select id, run_at, attempt >= max_attempts as exhausted
+         select id, run_at, debounced_id, attempt >= max_attempts as exhausted
            from x_jobs
           where queue = open.queue
             and state = 'running' and visible_at <= now()
@@ -168,7 +185,7 @@ with open as (
          settle_owed      = p.exhausted and j.name = any($6::text[]),
          updated_at       = now()
     from picked p
-   where j.id = p.id
+   where j.id = p.id and not p.followed
   returning ${CLAIM_ROW_COLUMNS}
 ), counted as (
   insert into x_job_counters (job, bucket_ms, bucket_start, dead, failed, duration_ms)
@@ -182,13 +199,16 @@ with open as (
      set dead   = x_job_counters.dead + excluded.dead,
          failed = x_job_counters.failed + excluded.failed
 )
-select ${CLAIM_ROW_NAMES}, st.steps${horizon ? ', null::bigint as due_in_ms' : ''}
+select ${CLAIM_ROW_NAMES}, st.steps, false as followed${horizon ? ', null::bigint as due_in_ms' : ''}
   from taken t
   left join lateral (
     select json_agg(json_build_object(${STEP_FIELDS}) order by s.started_at) as steps
       from x_job_steps s
-     where s.run_id = t.run_id and t.state = 'running'
-  ) st on true${horizon ? HORIZON_ARM : ''}
+     where s.run_id = t.run_id and t.state = 'running' and s.name <> '${NEXT_RUN_STEP}'
+  ) st on true
+union all
+select id, ${CLAIM_ROW_NAMES.replace(/^id, /, '').replace(/[a-z_]+/g, 'null')}, null, true${horizon ? ', null' : ''}
+  from picked where followed${horizon ? HORIZON_ARM : ''}
 `.trim();
 
 export const SQL_CLAIM = claimSql(false);
@@ -205,6 +225,8 @@ export const SQL_CLAIM_IDLE = claimSql(true);
 type ClaimRow = Omit<JobRow, 'id'> & {
   readonly id: string | null;
   readonly steps?: readonly StepRow[] | null;
+  /** To bury, and an edit may wait on it: only `id` is set, and nothing was written yet. */
+  readonly followed?: boolean | null;
   readonly due_in_ms?: number | string | null;
 };
 
@@ -230,8 +252,9 @@ export async function pgClaim(
     ],
   );
   const at = nowMs(clock);
-  const answered = rows.filter(taken);
-  if (answered.length === 0) {
+  const answered = rows.filter((row): row is ClaimRow & JobRow => taken(row) && !row.followed);
+  const followed = rows.filter(taken).filter((row) => row.followed);
+  if (answered.length + followed.length === 0) {
     const due = rows[0]?.due_in_ms;
     claimOptions.onEmpty?.(due === null || due === undefined ? null : Number(due));
     return [];
@@ -254,6 +277,22 @@ export async function pgClaim(
       visibleAt: record.visibleAt ?? at + claimOptions.visibilityTimeoutMs,
       steps: (row.steps ?? []).map(toStepRecord),
     });
+  }
+  for (const row of followed) {
+    try {
+      // None back: another worker's claim buried it first, and reports it.
+      const [ended] = await exec().query<JobRow>(SQL_BURY_NEXT, [
+        row.id,
+        claimOptions.dropExhausted ?? [],
+        claimOptions.settleOwed ?? [],
+      ]);
+      if (ended !== undefined) buried.push(toJobRecord(ended));
+    } catch (thrown) {
+      // The rows beside it are settled or this worker's already: thrown away, a claimed one waits
+      // out its lease and loses an attempt. This one is as it was, and the next claim names it again.
+      if (claimed.length + buried.length === 0) throw thrown;
+      logger.error('jobs.claim.burial-failed', { jobId: row.id, error: renderThrowable(thrown) });
+    }
   }
   if (buried.length > 0) claimOptions.onExhausted?.(buried);
   return claimed;

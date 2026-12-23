@@ -1,10 +1,13 @@
-// What an island group's cache entry is verified against besides its own files' bytes: the files
-// the bundler read (`inputFiles`), the directory listings that decide how an import resolves
-// (`resolutionDirs`), and the environment every group shares (`environmentDigest`: the lockfile,
-// the tsconfig chain, the package manifests). Each is a digest, read at most once per build.
+// What an island group's cache entry is verified against besides its own files' bytes, each a digest
+// read at most once per build: `inputFiles`, `resolutionDirs`, `packageLinks`, `environmentDigest`.
+//
+// In that order: the files the bundler read; the directory listings that decide how an import
+// resolves; the packages it loaded as they are INSTALLED; and the environment every group shares
+// (the lockfile, the tsconfig chain, the package manifests).
 
-// why: Bun ships no directory listing; `readdir` answers the names a resolver chooses between.
-import { readdir } from 'node:fs/promises';
+// why: Bun ships no directory listing (`readdir` answers the names a resolver chooses between), no
+// `realpath` and no `lstat`.
+import { lstat, readdir, realpath } from 'node:fs/promises';
 // why: Bun ships no path API; the bundler names its inputs relative to the building process's cwd.
 import { basename, dirname, join, resolve } from 'node:path';
 import { trimTrailingSlashes } from '@ultimat3/core';
@@ -46,7 +49,7 @@ export function listingDigester(): InputDigester {
 
 /**
  * Metafile inputs (cwd-relative, some virtual) → the files on disk, absolute. `node_modules` is
- * left to the key: it changes only with an install, and the lockfile's digest is in it.
+ * left to `packageLinks`: a package is one manifest and one place, never thousands of files.
  */
 export async function inputFiles(listed: readonly string[]): Promise<readonly string[]> {
   const cwd = process.cwd();
@@ -56,6 +59,105 @@ export async function inputFiles(listed: readonly string[]): Promise<readonly st
   const present = await Promise.all(paths.map((path) => Bun.file(path).exists()));
   return paths.filter((_, index) => present[index]).sort();
 }
+
+/** A package a build loaded by name: the directory the import was written in, and the name. */
+export interface PackageLink {
+  readonly from: string;
+  readonly name: string;
+}
+
+/** `chart/theme` → `chart`, `@scope/ui/tokens` → `@scope/ui`; nothing for a path or a scheme. */
+function packageName(specifier: string): string | undefined {
+  if (/^[./#]/.test(specifier) || specifier.includes(':')) return undefined;
+  const [first, second] = specifier.split('/');
+  return first?.startsWith('@') === true && second !== undefined ? `${first}/${second}` : first;
+}
+
+/** The root of the installed package `path` is in, and its name; nothing for the app's own file. */
+function installedIn(path: string): { readonly root: string; readonly name: string } | undefined {
+  const at = path.match(/^.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/);
+  const name = at?.[1];
+  return at === null || name === undefined
+    ? undefined
+    : { root: at[0], name: name.replaceAll('\\', '/') };
+}
+
+/** The half of a bundler metafile that says who imported what, and by which specifier. */
+type ImportGraph = Readonly<
+  Record<string, { readonly imports: readonly { readonly original?: string }[] }>
+>;
+
+/**
+ * Every package the build reached, as each importer named it. The key holds the LOCKFILE, which is
+ * what should be installed: a build between a `git pull` and its `bun install` filed the old
+ * package's bytes under the new lockfile, and every build after the install was served them. A
+ * sheet's `@use` is Sass's own, so no bundler edge names it: the packages its partials came from
+ * are asked for from the sheet.
+ */
+export function packageLinks(
+  graph: ImportGraph,
+  sheets: readonly string[],
+  partials: readonly string[],
+): readonly PackageLink[] {
+  const cwd = process.cwd();
+  const links = new Map<string, PackageLink>();
+  const add = (importer: string, name: string | undefined): void => {
+    if (name === undefined) return;
+    const from = installedIn(importer)?.root ?? dirname(importer);
+    links.set(`${from}\0${name}`, { from, name });
+  };
+  for (const [file, { imports }] of Object.entries(graph)) {
+    // A plugin's own module (`ultimate-island:…`) is on no disk to be asked from.
+    if (/^[\w-]{2,}:/.test(file)) continue;
+    for (const { original } of imports) add(resolve(cwd, file), packageName(original ?? './'));
+  }
+  const used = new Set(partials.flatMap((path) => installedIn(path)?.name ?? []));
+  for (const sheet of sheets) for (const name of used) add(sheet, name);
+  return [...links.values()];
+}
+
+/** What a link reaches, and when it was last made to reach it. */
+export interface InstalledPackage {
+  /** Its real directory and its manifest: a link that moved, and a package replaced in place. */
+  readonly digest: string;
+  readonly movedAt: number;
+}
+
+export type PackageDigester = (link: PackageLink) => Promise<InstalledPackage>;
+
+const ABSENT: InstalledPackage = { digest: 'absent', movedAt: 0 };
+
+/** The nearest `node_modules/<name>` at or above the importer, as Bun finds it; each read once. */
+export function packageDigester(): PackageDigester {
+  const seen = new Map<string, Promise<InstalledPackage>>();
+  const read = async (dir: string, name: string): Promise<InstalledPackage> => {
+    const path = join(dir, 'node_modules', name);
+    const real = await realpath(path).catch(() => undefined);
+    if (real === undefined) return dirname(dir) === dir ? ABSENT : at(dirname(dir), name);
+    const manifest = await Bun.file(join(real, 'package.json'))
+      .text()
+      .catch(() => '');
+    const { mtimeMs } = await lstat(path);
+    return { digest: contentHash(`${real}\0${manifest}`), movedAt: mtimeMs };
+  };
+  const at = (dir: string, name: string): Promise<InstalledPackage> => {
+    const key = `${dir}\0${name}`;
+    const known = seen.get(key) ?? read(dir, name);
+    seen.set(key, known);
+    return known;
+  };
+  return ({ from, name }) => at(from, name);
+}
+
+/**
+ * The digests one `buildIslands` call shares between every read and write of its cache: a file, a
+ * listing or a package read before a build is the one its entry is stamped with.
+ */
+export const groupDigests = (): readonly [InputDigester, InputDigester, PackageDigester] => [
+  inputDigester(),
+  listingDigester(),
+  packageDigester(),
+];
 
 /**
  * The directories whose listing decides what each input resolved AS: its own (a `util.ts` added

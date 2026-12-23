@@ -62,7 +62,7 @@ describe('the sync worker entry', () => {
     });
     await until(() => FakeWebSocket.opened.length > 0);
     // By url, never by count: another engine alive in this process may dial the same fake global.
-    expect(FakeWebSocket.opened[0]?.url).toBe('ws://node.test/_x/sync?build=b1');
+    expect(FakeWebSocket.opened[0]?.url).toBe('ws://node.test/_x/sync?build=b1&refused=frame');
 
     FakeWebSocket.opened[0]?.onopen?.();
     await until(() => heard.some((message) => message.t === 'open'));

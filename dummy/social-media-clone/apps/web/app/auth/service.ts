@@ -98,6 +98,34 @@ export const signIn = async (input: SignInInput): Promise<IssuedSession> => {
   }
 };
 
+/** `register()` refused by the address's unique constraint, and by nothing else. */
+const isAddressTaken = (error: unknown): boolean =>
+  isUltimateError(error) &&
+  error.code === 'X_AUTH_WRITE_FAILED' &&
+  error.meta?.['column'] === 'email';
+
+/** Waits for the `users` row the winning sign-up writes right after its auth user. */
+const SETTLE_WAITS_MS = [0, 50, 100, 200, 400, 800] as const;
+
+const settledUser = async (email: string): ReturnType<typeof userByEmail> => {
+  for (const wait of SETTLE_WAITS_MS) {
+    await Bun.sleep(wait);
+    const user = await userByEmail(email);
+    if (user !== null) return user;
+  }
+  return null;
+};
+
+/** The session of the person who already holds `handle`, or `null` when the password is not theirs. */
+const ownSession = async (handle: string, password: string): Promise<IssuedSession | null> => {
+  try {
+    return await issued(await login(appAuth(), { handle, password }));
+  } catch (error) {
+    if (isUltimateError(error) && error.code === 'X_UNAUTHENTICATED') return null;
+    throw error;
+  }
+};
+
 export interface SignUpInput {
   readonly handle: string;
   readonly displayName: string;
@@ -111,6 +139,10 @@ export interface SignUpInput {
  *
  * Every sign-up is challenged when a verifier is configured — unlike sign-in there is no prior
  * failure to count, and account creation is the endpoint a bot actually wants.
+ *
+ * One person pressing twice is one sign-up: this page runs no script, so a double click is two
+ * requests, and the second finds the account its twin just made. The same handle, address AND
+ * password is that person — signed in, as `signIn` would — and anything less is a refusal.
  *
  * The auth user is written FIRST, under the id the `users` row will carry: `register()` judges the
  * password before it writes anything, and its address is unique in `x_users` as it is in `users`.
@@ -126,11 +158,25 @@ export const signUp = async (input: SignUpInput): Promise<IssuedSession> => {
   const email = input.email.trim().toLowerCase();
   // Checked, and then enforced again by the unique indexes behind both columns — these reads are
   // the good error messages, not the guarantee.
-  if ((await userByHandle(handle)) !== null) throw new HandleTaken(handle);
+  const holder = await userByHandle(handle);
+  if (holder !== null) {
+    const own = holder.email === email ? await ownSession(handle, input.password) : null;
+    if (own === null) throw new HandleTaken(handle);
+    return own;
+  }
   if ((await userByEmail(email)) !== null) throw new EmailTaken();
 
   const id = uuidV7();
-  await register(appAuth(), { id, email, password: input.password });
+  try {
+    await register(appAuth(), { id, email, password: input.password });
+  } catch (error) {
+    if (!isAddressTaken(error)) throw error;
+    // The twin, or a stranger, registered this address since the read above.
+    const winner = await settledUser(email);
+    const own = winner?.handle === handle ? await ownSession(handle, input.password) : null;
+    if (own === null) throw new EmailTaken();
+    return own;
+  }
   await insertUser({ id, handle, email, displayName: input.displayName.trim() });
   // A brand-new account has no friends and no blocks, but the actor is still built by the one
   // resolver — a hand-written `new Set()` here would be a second definition of what an actor is.

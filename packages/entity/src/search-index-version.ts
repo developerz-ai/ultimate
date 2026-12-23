@@ -86,7 +86,7 @@ export const searchVersionOf = <Row>(entity: EntityCore<Row>, row: Row): number 
     throw new EntityError({
       code: 'X_INVARIANT_VIOLATED',
       cause: `a ${entity.$name} row reached the search index without its ${property} instant, so its document has no version`,
-      fix: `searchDocumentOf(${entity.$name}, await db.${entity.$name}.findById(id))   # the whole row: a select() that drops ${property} has no version`,
+      fix: `searchDocumentOf(${entity.$name}, await db.${entity.$name}.where({ id }).one())   # the whole row: a select() that drops ${property} has no version`,
     });
   }
   return ms;

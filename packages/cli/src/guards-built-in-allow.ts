@@ -232,6 +232,8 @@ const TOKEN_CHAR = /[\w$@/.-]/;
  * found in `from 'react'` and never in `'react-dom'`, `'react/jsx-runtime'` or `reactive`.
  */
 export function holdsToken(line: string, word: string): boolean {
+  // `indexOf('')` answers past every start, up to the line's end, so the scan below would never end.
+  if (word === '') return false;
   for (let at = line.indexOf(word); at !== -1; at = line.indexOf(word, at + 1)) {
     const before = line[at - 1];
     const after = line[at + word.length];

@@ -3,7 +3,7 @@
 // entry and the tenant cap all decided against an anonymous actor. The failure case is first.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { frozenClock, userActor } from '@ultimat3/core';
+import { frozenClock, useContext, userActor, withChildContext } from '@ultimat3/core';
 import { dbUnavailable } from '@ultimat3/db';
 import { configureAuthenticator, MAX_CREDENTIAL_TTL_MS, resetAuthenticator } from '@ultimat3/http';
 import type { SyncGrant } from '@ultimat3/realtime/server';
@@ -39,6 +39,26 @@ describe('the sync node reads the app’s own authenticator', () => {
 
     const grant = await authenticate?.(upgrade({ cookie: 'sid=abc' }));
     expect(grant?.actor.id).toBe('u1');
+  });
+
+  // The HTTP pipeline runs the same resolver inside the request's context. Outside it, a resolver
+  // that reads its session through a repo (`useContext()`, `withChildContext()`) raised
+  // `X_NO_CONTEXT`, and the node answered every signed-in socket 503 for good.
+  test('the resolver runs inside the context it is handed, on the upgrade and on a refresh', async () => {
+    const seen: string[] = [];
+    configureAuthenticator(async (_request, ctx) => {
+      expect(useContext().requestId).toBe(ctx.requestId);
+      await Promise.resolve();
+      const { role } = useContext();
+      return withChildContext({}, () => {
+        seen.push(role);
+        return userActor({ id: 'u1' });
+      });
+    });
+    const grant = await syncAuthenticator('test')?.(upgrade({ cookie: 'sid=abc' }));
+    expect(grant?.actor.id).toBe('u1');
+    expect((await grant?.refresh?.())?.actor.id).toBe('u1');
+    expect(seen).toEqual(['sync', 'sync']);
   });
 
   test('null from the app is a decision, and it is passed through as one', async () => {

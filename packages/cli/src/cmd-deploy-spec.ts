@@ -65,7 +65,7 @@ export const deploySpec: CommandSpec = {
       name: 'manifests',
       type: 'string',
       summary:
-        'a rendered manifest file or directory (kustomize emit, helm template output): warns on a probe the app does not serve',
+        'a rendered manifest file or directory (kustomize emit, helm template output): warns on a probe the app does not serve, and on a worker preStop written by hand',
       subcommands: ['verify'],
     },
     {

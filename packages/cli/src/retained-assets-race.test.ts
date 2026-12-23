@@ -39,6 +39,8 @@ const publish = (
     diskName: 'assets',
     buildId,
     builds,
+    // The count window alone: what races is the sweep, whatever made a build droppable.
+    minAgeMs: 0,
     assets,
     clock,
     log: quiet,

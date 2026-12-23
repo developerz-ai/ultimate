@@ -42,21 +42,24 @@ import { frameworkDeclarationRegistries } from './rerun-registries';
  * **Filled and CLEARED are different questions, and the paragraph above only answers the first.**
  * "Idiomatic to leave filled" says nothing about a file that calls `clear*()`/`reset*()` and takes
  * a module-scope declaration from every file after it — a module evaluates once per process, so the
- * next file's own `import` is a cache hit that declares nothing. That is what `registry-snapshot.ts`
- * repairs, and it repairs SEVEN registries out of the set that has one:
+ * next file's own `import` is a cache hit that declares nothing. `registry-snapshot.ts` repairs that
+ * for the rows marked "yes", `declaration-boundary.ts` for those that name it — in this repository's
+ * own suites; an app's worker keeps what `loadApp()` registered once. `process-registries.test.ts`
+ * holds each row to its ledger:
  *
- *   | registry | reset export | owner | in the snapshot? |
+ *   | registry | reset export | owner | restored? |
  *   |---|---|---|---|
  *   | locales / catalogs | `resetCatalogs` | `@ultimat3/i18n` | yes |
  *   | permissions / roles | `restorePermissions` / `restoreRoles` | `@ultimat3/policy` | yes |
- *   | routes | `clearRoutes` | `@ultimat3/render` | **no** |
+ *   | routes | `clearRoutes` | `@ultimat3/render` | yes — `declaration-boundary.ts` |
  *   | jobs | `resetJobs` / `restoreJobs` | `@ultimat3/jobs` | yes (2026-11) |
  *   | tasks | `restoreTasks` | `@ultimat3/jobs` | yes (22.7) |
  *   | measurement actor | `resetMeasurementActor` | `@ultimat3/core` | yes |
  *   | actions | `resetActions` | `@ultimat3/action` | **no** |
  *   | tool gates | `clearToolGates` | `@ultimat3/action` | yes — `declaration-boundary.ts` (#1787) |
  *   | queries | `resetQueries` | `@ultimat3/query` | **no** |
- *   | models / prompts / agents | `resetModels` / `resetPrompts` / `resetAgents` | `@ultimat3/ai` | **no** |
+ *   | models | `resetModels` / `restoreModels` | `@ultimat3/ai` | yes — `declaration-boundary.ts` |
+ *   | prompts / agents | `resetPrompts` / `resetAgents` | `@ultimat3/ai` | **no** |
  *   | mails | `resetMails` | `@ultimat3/mail` | **no** |
  *   | entities | `clearRegistry` | `@ultimat3/entity` | no, by decision — `registry-isolation.ts` |
  *

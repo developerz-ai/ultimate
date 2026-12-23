@@ -176,5 +176,8 @@ export async function retainBuildAssets(input: RetainBootInput): Promise<Retaine
     ...(input.log === undefined ? {} : { log: input.log }),
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
   });
-  return { reader: retainedAssets(scope), report };
+  const reader = retainedAssets(scope);
+  // Not awaited: the publish above already held readiness, and a request that comes first joins it.
+  void reader.prime();
+  return { reader, report };
 }

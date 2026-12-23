@@ -4,7 +4,7 @@
 // second table, and a second table read without its guard is a cross-tenant read.
 
 import type { EntityCore } from './entity';
-import { tenancyUnscoped } from './errors';
+import { EntityError } from './errors';
 import { isGroup, orMembers, type ViaValue, viaValue } from './predicate-node';
 import { viaTarget } from './predicate-screen';
 import { getEntity } from './registry';
@@ -27,7 +27,11 @@ const assertReachable = (source: EntityCore, target: EntityCore, operation: stri
   if (source.$tenantColumn === null || target.$tenantColumn !== null) return;
   const described = getEntity(target.$name)?.describe();
   if (described?.shared !== undefined || described?.global !== undefined) return;
-  throw tenancyUnscoped(target.$name, `${operation} via ${source.$name}`);
+  throw new EntityError({
+    code: 'X_TENANCY_UNSCOPED',
+    cause: `${source.$name}.${operation}() reaches ${target.$name} through a via hop, and ${target.$name} has no tenant column and no declared reason for having none — the hop would read every tenant's rows`,
+    fix: `entity('${target.$name}', { shared: '<why its rows hang off a tenant row>', … })   # or global: '<why every tenant reads them>'; rows a tenant owns: orgId: uuid().tenant() in its columns, then x db gen "${target.$name} tenant"`,
+  });
 };
 
 const scopeLevel = (

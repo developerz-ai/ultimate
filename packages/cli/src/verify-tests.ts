@@ -14,16 +14,25 @@ import { APP_CONFIG_FILE } from '@ultimat3/core';
 import type { TestType } from '@ultimat3/testing';
 import { TEST_TYPES } from '@ultimat3/testing';
 import { narrowToApp } from './affected-tests';
-import { checkEvalBaselines, checkEvalCoverage, checkEvalRecording } from './app-evals';
+import {
+  checkEvalBaselines,
+  checkEvalCoverage,
+  checkEvalRecording,
+  unscoredEvalWarnings,
+} from './app-evals';
 import { judgeCoverage } from './coverage-floor';
+import { execOutput } from './exec';
 import { withHeavy } from './heavy';
 import { msg } from './messages';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
+import { failureOf } from './test-failure';
+import { judgeFinished } from './test-finished';
 import type { TestFile } from './test-select';
 import { discoverTests } from './test-select';
 import { anchored, TEST_TIMINGS_FILE } from './test-shards';
 import { machineLease, suiteWeight } from './test-slots';
+import { failingFiles } from './test-verdict';
 import type { WorkerPlan } from './test-workers';
 import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
 import { runCovered } from './verify-coverage-run';
@@ -38,6 +47,7 @@ import { shardFiles } from './verify-shard';
 import type { ChangedTestSelection, StepOutcome, VerifyContext, VerifyStep } from './verify-step';
 import { fromExec, fromFindings } from './verify-step';
 import { testStepCommand } from './verify-test-command';
+import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 import { runParallel } from './verify-test-run';
 import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
@@ -135,7 +145,12 @@ const runSerial = async (
           ...whole.filter((arg, at) => at < 2 || arg.startsWith('--')),
           ...[...files].sort().map(anchored),
         ];
-  const envOverrides = { ...testEnvOverrides(ctx.root, ctx.env ?? Bun.env), ...paceEnv(ctx.pace) };
+  const hostEnv = ctx.env ?? Bun.env;
+  const envOverrides = {
+    ...testEnvOverrides(ctx.root, hostEnv),
+    ...everyFileEnv(hostEnv),
+    ...paceEnv(ctx.pace),
+  };
   // One serial suite is one reservation for its whole length, the app it boots included.
   const execWith =
     (fds: readonly number[]) => (e2e: { command: readonly string[]; env: typeof envOverrides }) =>
@@ -144,10 +159,14 @@ const runSerial = async (
         ...(Object.keys(e2e.env).length === 0 ? {} : { env: e2e.env }),
         ...(fds.length === 0 ? {} : { inheritFds: fds }),
       });
-  const hostEnv = ctx.env ?? Bun.env;
   // The e2e step drives a real browser against the app it spawns, when this machine has one.
   const result = await withHeavy(
-    { label: `verify ${type}`, cwd: ctx.root, env: hostEnv, ...suiteWeight(type) },
+    {
+      label: `verify ${type}`,
+      cwd: ctx.root,
+      env: hostEnv,
+      ...suiteWeight(type, undefined, ctx.root),
+    },
     (child) => {
       const env = { ...envOverrides, ...child.env };
       const exec = execWith(child.fds);
@@ -156,12 +175,32 @@ const runSerial = async (
         : exec({ command, env });
     },
   );
+  const ran = files ?? [];
+  const printed = execOutput(result);
+  const failing = failingFiles(printed, ran);
+  const finished = await judgeFinished({
+    root: ctx.root,
+    processes: [{ result, files: ran }],
+    plan: { workers: 1, type },
+  });
+  const exited = fromExec(
+    result,
+    failing.length > 0
+      ? failureOf(result.code, ran.length, { workers: 1, type }, failing)
+      : {
+          code: 'X_TEST_FAILED',
+          cause: `one or more ${type} tests failed`,
+          fix: command.join(' '),
+        },
+  );
+  const ok = exited.ok && finished.findings.length === 0;
+  const shown = forReader(printed, hostEnv);
   const outcome: StepOutcome = {
-    ...fromExec(result, {
-      code: 'X_TEST_FAILED',
-      cause: `one or more ${type} tests failed`,
-      fix: command.join(' '),
-    }),
+    ...exited,
+    ok,
+    findings: [...exited.findings, ...finished.findings],
+    ...(finished.warnings.length === 0 ? {} : { warnings: finished.warnings }),
+    output: ok ? shown : readableTestOutput(shown),
     workers: 1,
     tests: countsOf([result]),
   };
@@ -376,7 +415,10 @@ const evalStep: VerifyStep = {
     const declarations = isApp(ctx.root)
       ? [...(await checkEvalCoverage(ctx.root)), ...(await checkEvalBaselines(ctx.root))]
       : [];
-    if ((await filesFor(ctx.root, 'eval')).length === 0) return fromFindings(declarations);
+    if ((await filesFor(ctx.root, 'eval')).length === 0) {
+      const warnings = isApp(ctx.root) ? unscoredEvalWarnings() : [];
+      return { ...fromFindings(declarations), ...(warnings.length === 0 ? {} : { warnings }) };
+    }
     const suite = await runType(ctx, 'eval');
     return {
       ...suite,

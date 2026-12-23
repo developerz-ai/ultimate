@@ -1,0 +1,106 @@
+// The two legs share ONE jar, the browser's: what the site sets over HTTP is kept there, so a login
+// over `http` is a login, a rotated token is the one sent next, and the page reads the same session.
+// Through the real driver over the package's fake browser.
+
+import { afterEach, describe, expect, test } from 'bun:test';
+import { frozenClock, structuredLogger } from '@ultimat3/core';
+import { fakeCdpBrowser } from './cdp-fake-fixture';
+import { localBrowser } from './driver-cdp';
+import type { ScrapeCookie } from './target';
+
+const SHOP = 'https://shop.test';
+const held = (name: string, value: string): ScrapeCookie => ({
+  name,
+  value,
+  domain: 'shop.test',
+  path: '/',
+  httpOnly: true,
+  secure: false,
+});
+
+let undo: () => Promise<void> = () => Promise.resolve();
+afterEach(() => undo());
+
+/** One open session: `sent` is each request the site saw, as `path cookie-header`. */
+async function openOn(
+  routes: Readonly<Record<string, () => Response>>,
+  cookies: readonly ScrapeCookie[] = [],
+  refuseCookie: (name: string) => unknown = () => undefined,
+) {
+  const sent: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+    const { pathname } = new URL(String(url));
+    sent.push(`${pathname} ${new Headers(init?.headers).get('cookie') ?? ''}`.trim());
+    return Promise.resolve(routes[pathname]?.() ?? new Response('{}'));
+  }) as typeof globalThis.fetch;
+  const browser = fakeCdpBrowser({ url: SHOP, html: '', cookies, refuseCookie });
+  const session = await localBrowser({
+    launcher: { launch: () => Promise.resolve(browser) },
+  }).open({
+    name: 'orders',
+    logger: structuredLogger({ writer: () => undefined }),
+    rules: { allowHosts: ['shop.test'] },
+    clock: frozenClock(),
+    timeoutMs: 5_000,
+  });
+  undo = async () => {
+    globalThis.fetch = real;
+    await session.close();
+  };
+  return { http: session.http, page: session.page, sent };
+}
+
+const setting = (...lines: readonly string[]) => {
+  const headers = new Headers();
+  for (const line of lines) headers.append('set-cookie', line);
+  return headers;
+};
+
+describe('unit · the HTTP leg keeps the cookies it is sent', () => {
+  test('a login answered by a redirect is a login on the page it leads to', async () => {
+    const { http, page, sent } = await openOn({
+      '/login': () => {
+        const headers = setting('sid=abc; Path=/; HttpOnly');
+        headers.set('location', '/home');
+        return new Response(null, { status: 302, headers });
+      },
+    });
+    await http.request(`${SHOP}/login`, { method: 'POST', body: 'u=1' });
+    expect(sent).toEqual(['/login', '/home sid=abc']);
+    expect(await page.cookies()).toEqual([held('sid', 'abc')]);
+  });
+
+  test('a rotated token is the one the next request sends; a cleared one is not sent', async () => {
+    const { http, sent } = await openOn(
+      {
+        '/api/1': () => new Response('{}', { headers: setting('sid=new; Path=/') }),
+        '/api/2': () => new Response('{}', { headers: setting('sid=; Path=/; Max-Age=0') }),
+      },
+      [held('sid', 'old')],
+    );
+    for (const n of [1, 2, 3]) await http.request(`${SHOP}/api/${n}`);
+    expect(sent).toEqual(['/api/1 sid=old', '/api/2 sid=new', '/api/3']);
+  });
+
+  test('a cookie the browser refuses costs that cookie, not the answer or its neighbour', async () => {
+    const { http, sent } = await openOn(
+      { '/api/1': () => new Response('{}', { headers: setting('__Host-x=1', 'ok=1; Path=/') }) },
+      [],
+      // What a real Chrome answers `Storage.setCookies` for a `__Host-` cookie that breaks its rule.
+      (name) => (name.startsWith('__Host-') ? new TypeError('Invalid cookie fields') : undefined),
+    );
+    expect((await http.request(`${SHOP}/api/1`)).status).toBe(200);
+    await http.request(`${SHOP}/api/2`);
+    expect(sent).toEqual(['/api/1', '/api/2 ok=1']);
+  });
+});
+
+test('unit · one nameless cookie on the site does not end the session', async () => {
+  const jar = [held('', 'viaheader'), held('sid', 'abc')];
+  const { http, page, sent } = await openOn({}, jar);
+  expect(await page.cookies()).toEqual(jar);
+  expect((await page.session()).cookies).toEqual(jar);
+  await http.request(`${SHOP}/api`);
+  expect(sent).toEqual(['/api viaheader; sid=abc']);
+});

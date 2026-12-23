@@ -20,12 +20,13 @@ each thing" bind every change made here exactly as they bind any other PR.
 | Bun | `npm view bun version` against `.bun-version` | a newer patch or series. Dependabot ignores `bun` (`.github/dependabot.yml`), so nothing else ever bumps it; every pin site moves together, the floor included (`scripts/bun-pin.test.ts`), so the move is a break: `docs/ops/08-raise-bun.md`, on `next` |
 | dependency majors | `bun outdated` | a major Dependabot's grouped minor/patch PRs never cover, or a Dependabot major closed red |
 | coverage, per unit | `bun run coverage` | a package close to its bar, or a bar that could be raised with tests that fail on a real regression |
-| open bugs | `gh issue list --state open --label bug --json number,title,labels,updatedAt,url` | a reproduced bug nobody has picked up |
+| open bugs | `gh issue list --state open --label bug --limit 100 --json number,title,labels,updatedAt,url` | a reproduced bug nobody has picked up |
 | the tracked apps' ratchet | `bun run scripts/reference-app-gate.ts` | a step pinned in `expectedRed` (`scripts/lib/gated-apps.ts`) that could now pass: `--unpin <app>:<step>` |
 | docs drift | `grep -rn 'As of 20' wiki docs README.md CLAUDE.md AGENTS.md` | a dated claim older than three months that a command now contradicts; a wiki page that says it documents an older major |
 
 A signal whose command cannot be read is not "nothing to do": re-run it, and if it still cannot
-be read, that is the first improvement.
+be read, that is the first improvement. A list as long as its `--limit` is truncated, not whole: raise
+the limit before calling anything absent.
 
 ## 2. Pick at most three improvements, in this order
 
@@ -72,12 +73,11 @@ merges the next major.
 Never touch release or publish automation (`.github/workflows/release*.yml`, `scripts/release*`,
 `PUBLISHING.md`) from here; a problem there is an issue, not a drive-by.
 
-**If nothing is worth changing this month, do nothing.** No empty PRs, no churn, no reformatting,
+**If nothing is worth changing this pass, do nothing.** No empty PRs, no churn, no reformatting,
 no renames, no comment-only diffs to show activity.
 
 ## Rows
 
-- `first-monday` — Stop unless the UTC day of the month is 1-7.
 - `signals` — Run every signal command on fresh `main`; an unreadable one is the first improvement.
 - `pick` — At most three improvements, in the priority order above.
 - `ship` — One small PR each, with its evidence and a green `bun run verify`; no version bump, no breaking change but a playbook move to `next`, no churn.

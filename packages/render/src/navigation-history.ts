@@ -51,11 +51,14 @@ export function saveEntryScroll(win: Window, rendered: string): void {
 
 /**
  * The entry a swapped-in page gets: pushed for a new visit, replaced for the same URL (or when
- * asked), none on a back/forward — whose entry already names the page.
+ * asked), none on a back/forward — whose entry already names the page. A refused POST's page is
+ * shown at the address of the FORM (`doc` stays the action's): a new entry, so Back is the form, and
+ * a reload asks for the form instead of a GET of an address that answers a POST alone.
  */
 export function recordEntry(win: Window, landed: string, doc: string, mode: HistoryMode): void {
   if (mode === 'none') return;
-  const same = landed === win.location.href || mode === 'replace';
+  const same =
+    mode === 'replace' || (landed === win.location.href && doc === withoutFragment(landed));
   const state = { [STATE_KEY]: { scroll: [0, 0], doc } satisfies EntryState };
   if (same) win.history.replaceState(state, '', landed);
   else win.history.pushState(state, '', landed);

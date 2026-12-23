@@ -3,7 +3,7 @@
 // `replicator.ts`, whose importers keep `PUBLISH_RETRY_DELAYS_MS` at its old path.
 
 import { isUltimateError } from '@ultimat3/core';
-import { ReplicationFailedError } from './errors';
+import { ReplicationFailedError, TransportPayloadError } from './errors';
 
 /**
  * How long a publish refused because the bus is AWAY is waited out, in the handler, before the run
@@ -15,7 +15,9 @@ export const PUBLISH_RETRY_DELAYS_MS: readonly number[] = [100, 400, 1_500];
 
 /** The bus is unreachable — as opposed to a change it will never take (a payload over the limit). */
 export const busAway = (thrown: unknown): boolean =>
-  isUltimateError(thrown) && thrown.code === 'X_TRANSPORT_UNAVAILABLE';
+  isUltimateError(thrown) &&
+  thrown.code === 'X_TRANSPORT_UNAVAILABLE' &&
+  !(thrown instanceof TransportPayloadError);
 
 export const fencedOut = (reason: string): ReplicationFailedError =>
   new ReplicationFailedError({

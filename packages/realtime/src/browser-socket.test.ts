@@ -68,12 +68,12 @@ describe('browserSocket', () => {
 });
 
 describe('dialUrl', () => {
-  test('the build rides the dial, joined to a url that already has a query', () => {
+  test('the build and the wish to be told of a refusal ride it, joined to a url with a query', () => {
     expect(dialUrl({ url: 'ws://node.test/_x/sync', buildId: 'b 1' })).toBe(
-      'ws://node.test/_x/sync?build=b%201',
+      'ws://node.test/_x/sync?build=b%201&refused=frame',
     );
     expect(dialUrl({ url: 'ws://node.test/_x/sync?shard=2', buildId: 'b1' })).toBe(
-      'ws://node.test/_x/sync?shard=2&build=b1',
+      'ws://node.test/_x/sync?shard=2&build=b1&refused=frame',
     );
   });
 });

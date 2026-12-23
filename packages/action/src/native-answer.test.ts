@@ -405,3 +405,76 @@ describe('answersNatively', () => {
     expect(answersNatively(create())).toBe(false);
   });
 });
+
+// Without a script the browser throws the form away with the page it leaves: a refused sign-up came
+// back with every box empty. The action names what the next page may put back, and nothing else is.
+describe('what a refused form gets back', () => {
+  const account = (echo?: readonly string[]) =>
+    action({
+      input: t.object({
+        handle: t.string.min(3),
+        email: t.string,
+        bio: t.string.optional(),
+        password: t.string.optional(),
+        apiKey: t.string.optional(),
+      }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: { success: () => '/done', ...(echo === undefined ? {} : { echo }) },
+      handle: () => {
+        throw new TakenError();
+      },
+    }).named('createPost');
+  const answered = async (target: AnyAction, fields: Record<string, string>) => {
+    const response = await post(target, new URLSearchParams(fields).toString(), FORM);
+    const raw = decodeURIComponent(answerCookies(response)[0]?.split(/[=;]/)[1] ?? '');
+    const flash = flashOf(response);
+    const answer = flash?.outcome === 'refusal' ? flash : null;
+    return { response, raw, answer };
+  };
+  const typed = { handle: 'ada', email: 'ada@demo.example', password: 'hunter2', apiKey: 'k-1' };
+
+  test('the fields it names, whether a rule or the handler refused; never a credential', async () => {
+    const target = account(['handle', 'email', 'password', 'apiKey', 'absent']);
+    for (const handle of ['ada', 'x']) {
+      const { raw, answer } = await answered(target, { ...typed, handle });
+      expect(answer?.values).toEqual({
+        handle,
+        email: 'ada@demo.example',
+      });
+      expect(raw).not.toContain('hunter2');
+      expect(raw).not.toContain('k-1');
+    }
+  });
+
+  test('nothing unless it names them', async () => {
+    const { raw, answer } = await answered(account(), typed);
+    expect(answer).not.toBeNull();
+    expect(answer?.values).toBeUndefined();
+    expect(raw).not.toContain('ada@demo.example');
+  });
+
+  test('a text too long for the flash is left out whole, and the others still come back', async () => {
+    const { raw, answer } = await answered(account(['bio', 'handle']), {
+      ...typed,
+      bio: 'é'.repeat(4000),
+    });
+    expect(answer?.values).toEqual({ handle: 'ada' });
+    expect(encodeURIComponent(raw).length).toBeLessThanOrEqual(1024);
+  });
+
+  test('a cookie somebody wrote by hand gives text or nothing', () => {
+    const forged = { action: 'a', outcome: 'refusal', code: 'X_A', issues: [], truncated: false };
+    for (const values of [7, null, 'x', ['a'], { handle: 1 }]) {
+      const answer = parseActionAnswer(JSON.stringify({ ...forged, values }));
+      expect(answer?.outcome === 'refusal' && (answer.values ?? {})).toEqual({});
+    }
+  });
+
+  test('the redirect says it was refused, for the router; a success says nothing', async () => {
+    const { response } = await answered(account(), typed);
+    expect(response.headers.get('x-ultimate-refused')).toBe('1');
+    const taken = await post(create({}), 'title=hello', FORM);
+    expect([taken.status, taken.headers.get('x-ultimate-refused')]).toEqual([303, null]);
+  });
+});

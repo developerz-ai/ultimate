@@ -369,8 +369,9 @@ A `catchUp` passed as the query itself must decide with the channel's own `polic
 read is served with the channel params as input, so a wider rule answers what the subscribe
 refuses — or `channel()` throws `X_CHANNEL_CATCHUP_POLICY_MISMATCH` at load.
 The reference app's idiom is `examples/dummy/apps/web/app/posts/channel-ref.ts` beside `channels.ts`. The catch-up
-query's name is written by hand on the ref, like a `QueryRef`'s; `x build` emitting refs is
-plan-101 DX ledger #21.
+query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_DRIFT` covers a
+`useQuery` ref ([the read hook](Queries-And-Live-Queries#the-read-hook-precisely)), not a channel's
+`catchUp`.
 
 | Fact | Rule |
 |---|---|
@@ -515,7 +516,7 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
   While `NATS_LEGACY_SUBJECTS` is on, apps on **one account** share the bare subjects by design, so per-app subject permissions hold only once it is `0` on every role. An account per app is unaffected: bare subjects never cross accounts.
 - The job queue's wake is Postgres `LISTEN/NOTIFY`, never NATS: not scoped here.
 
-**A rolling deploy loses no bridged message: `legacySubjects` bridges old and new nodes of one app**, on by default through 32.x. Presence is not bridged (below).
+**A rolling deploy loses no bridged message: `legacySubjects` bridges old and new nodes of one app**. `As of 2026-12` it is on by default and stays on until you set `NATS_LEGACY_SUBJECTS=0`; only a [major](Stability) can change the default. Presence is not bridged (below).
 
 | Publisher → subscriber | Heard through |
 |---|---|
@@ -530,7 +531,7 @@ Until every node of every app on the account is upgraded, a new node still hears
 
 | `NATS_LEGACY_SUBJECTS` | Means |
 |---|---|
-| unset, blank, `1`, `true`, `on` (any case) | the bridge is on: the 32.x default |
+| unset, blank, `1`, `true`, `on` (any case) | the bridge is on: the default |
 | `0`, `false`, `off` (any case) | off: scoped subjects only |
 | anything else | `X_TRANSPORT_PROTOCOL` at boot, on every rung — the value is never guessed |
 
@@ -737,7 +738,7 @@ What it is **not**: a multi-node result — neither run crossed NATS, so this is
 
 The last row was a defect the suite found: a bus reconnect or a replicator resync marked every window and repaired it only on the next change the node heard, so a quiet query showed its pre-outage rows until a write or the idle sweep (`idleTimeoutMs / 4`, 30 s by default). Both now repair at once (`sync-bus-handlers.ts`, `sync-bus-repair.test.ts`). A gap seen on a message needed no change: that message's delivery reaches every stale window.
 
-Delivery is at most once on the bus and exactly once to the page: a lost bus message is a gap the node detects (`SeqGapDetector`, or the reconnect itself) and answers with a snapshot, and a patch at or below the cursor is refused by the window's lsn guard. The "kill" is in-process — listener stopped with its sockets, node stopped, bus closed, no drain — which is what a `SIGKILL` leaves the page and the bus to find. **Still targets, not results:** cross-node fanout throughput and per-node socket capacity; nothing here measures a rate.
+Delivery is at most once on the bus and exactly once to the page: a lost bus message is a gap the node detects (`SeqGapDetector`, the producer's own count on `x.change.-tail`, or the reconnect itself) and answers with a snapshot, and a patch at or below the cursor is refused by the window's lsn guard. The "kill" is in-process — listener stopped with its sockets, node stopped, bus closed, no drain — which is what a `SIGKILL` leaves the page and the bus to find. **Still targets, not results:** cross-node fanout throughput and per-node socket capacity; nothing here measures a rate.
 
 ## `sync` drain
 

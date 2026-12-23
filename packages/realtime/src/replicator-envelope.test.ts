@@ -202,7 +202,9 @@ describe('what a run claims to resume from', () => {
     await feed.push('posts', 'insert', { after: { id: 'p1' } });
     await feed.push('posts', 'insert', { after: { id: 'p2' } });
     await replicator.stop();
-    expect(seen.map((one) => one?.from)).toEqual([formatLsn(0), undefined]);
+    // Changes alone: the run's opening tail (`replicator-tail.ts`) decodes as no envelope.
+    const changes = seen.filter((one) => one !== null);
+    expect(changes.map((one) => one.from)).toEqual([formatLsn(0), undefined]);
   });
 
   test('nothing after a resync: a recreated slot is a new timeline, not a continuation', async () => {

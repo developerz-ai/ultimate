@@ -152,7 +152,6 @@ export class PresenceRegistry {
   async leave(name: Topic, id: string): Promise<void> {
     const current = await this.#find(name, id);
     await this.#transport.shared.drop(this.#key(name), id);
-    this.#track(name).delete(id);
     await this.#emit(
       name,
       'leave',
@@ -160,6 +159,8 @@ export class PresenceRegistry {
         ? [current]
         : [{ id, actorId: null, meta: {}, updatedAt: this.#clock.now().getTime() }],
     );
+    // After the frame, never before it: `sweep` announces whoever is tracked and no longer there.
+    this.#track(name).delete(id);
   }
 
   async list(name: Topic): Promise<readonly PresenceMember[]> {
@@ -190,12 +191,13 @@ export class PresenceRegistry {
     const gone: PresenceMember[] = [];
     for (const id of tracked) {
       if (!liveIds.has(id)) {
-        tracked.delete(id);
         gone.push({ id, actorId: null, meta: {}, updatedAt: this.#clock.now().getTime() });
       }
     }
     for (const id of liveIds) tracked.add(id);
     if (gone.length > 0) await this.#emit(name, 'leave', gone);
+    // Forgotten only once it is said: a refused leave is still owed, and the next sweep pays it.
+    for (const member of gone) tracked.delete(member.id);
     return gone;
   }
 

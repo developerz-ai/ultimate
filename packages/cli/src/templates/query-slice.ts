@@ -50,24 +50,26 @@ export function assertSliceExports(target: SliceOnDisk, feature: NameSet, live: 
   });
 }
 
-/** The columns the read orders by, so its in-memory half can apply the order to what it answers. */
-const ORDER_COLUMNS = ['id', 'title', 'createdAt'] as const;
-
 /**
  * Whether the read may answer through the slice's `<Feature>View`: this run writes the scaffolded
- * entity (absent), or the one on disk declares the view over every column the read orders by — a
- * view without `createdAt` is a sort the projected rows cannot answer (X_QUERY_COLUMN_UNSELECTED).
+ * entity (absent), or the one on disk declares the view over every column the read orders or
+ * filters by (`needed`): a view without `createdAt` is a sort the projected rows cannot answer
+ * (X_QUERY_COLUMN_UNSELECTED).
  * Otherwise the read answers the row, as it did before the view existed: never an import of a
  * name the author's `entity.ts` does not export.
  */
-export function readsThroughView(feature: NameSet, sliceEntity: string | undefined): boolean {
+export function readsThroughView(
+  feature: NameSet,
+  sliceEntity: string | undefined,
+  needed: readonly string[],
+): boolean {
   if (sliceEntity === undefined) return true;
   const code = stripComments(sliceEntity);
   const declared = new RegExp(
     `\\bexport\\s+const\\s+${feature.pascal}View\\s*=\\s*\\w+\\.\\$view\\(\\[([^\\]]*)\\]`,
   ).exec(code);
   const keys = declared?.[1];
-  return keys !== undefined && ORDER_COLUMNS.every((column) => keys.includes(`'${column}'`));
+  return keys !== undefined && needed.every((column) => keys.includes(`'${column}'`));
 }
 
 /** A foundation test asserts the scaffold's shape: never planted beside a module the author wrote. */

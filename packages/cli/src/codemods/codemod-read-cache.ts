@@ -19,8 +19,8 @@ export function readCache(app: CodemodApp): CodemodApp {
     glob: (pattern) => once(globs, pattern, () => app.glob(pattern)),
     exists: async (path) =>
       reads.has(path) ? (await reads.get(path)) !== undefined : app.exists(path),
-    write: async (path, source) => {
-      await app.write(path, source);
+    write: async (path, source, like) => {
+      await app.write(path, source, like);
       reads.set(path, Promise.resolve(source));
       // A new file may match any pattern: every glob is asked again.
       globs.clear();

@@ -73,8 +73,8 @@ Four mechanisms an app used to rebuild around the queue, each one field `As of 2
 
 | Ask | Spelling | What happens |
 |---|---|---|
-| debounce | `enqueue(input, { onConflict: 'replace', runAt })` | a row of the job still WAITING (`ready`/`delayed`) under the same idempotency key takes the new `input` and `runAt` in one statement per driver (`SQL_ENQUEUE_REPLACE`); a running or suspended holder is past replacing. Answered `deduped: true` with the holder's ids either way. The holder takes the newer request's `expiresAt` too, or loses its own when the newer names none. Fenced by request order (`x_jobs.debounced_id`, the request's uuidV7): a replace no newer than the input a row of the key holds — live or finished — moves nothing and starts no run, so an outbox row published again after a relay crash never puts old input back |
-| expiry | `enqueue(input, { expiresAt })` | epoch ms past which the work is worthless: the claim that finds the row waiting after then settles it `failed`, `lastError` `JOB_EXPIRED` (`'expired'`), and reports it beside the burials (`ClaimOptions.onExhausted`), so its `onSettled` hears `dropped` — at least once: the claim records the debt in the same write. Only a row never claimed (`attempt` 0) expires: a started run — a retry waiting out its backoff included — is never expired. `x jobs retry` clears it. Lazy: no index, no sweep |
+| debounce | `enqueue(input, { onConflict: 'replace', runAt })` | a row of the job still WAITING (`ready`/`delayed`) under the same idempotency key takes the new `input` and `runAt` in one statement per driver (`SQL_ENQUEUE_REPLACE`); a running or suspended holder is past replacing, and so is one unwinding its compensations. A waiting holder that was ever claimed (a retry in its backoff, a run a drain handed back) starts a NEW run on the same row: another `runId`, attempt 0, so no step replays the old input's result (`As of 2026-12`). Answered `deduped: true` with the holder's ids either way. The holder takes the newer request's `expiresAt` too, or loses its own when the newer names none. Fenced by request order (`x_jobs.debounced_id`, the request's uuidV7): a replace no newer than the input a row of the key holds — live or finished — moves nothing and starts no run, so an outbox row published again after a relay crash never puts old input back |
+| expiry | `enqueue(input, { expiresAt })` | epoch ms past which the work is worthless: the claim that finds the row waiting after then settles it `failed`, `lastError` `JOB_EXPIRED` (`'expired'`), and reports it beside the burials (`ClaimOptions.onExhausted`), so its `onSettled` hears `dropped` — at least once: the claim records the debt in the same write. A start-by time: a run whose body ever started never expires, however it came back to the queue — a retry in its backoff, a drain, a lost lease. `x jobs retry` clears it. Lazy: no index, no sweep |
 | back-pressure | `job({ maxPending })` | an enqueue onto a queue already holding that many `ready`/`delayed` rows is `X_JOB_BACKLOG_FULL`, a 429 (`JobBacklogFullError`); a batch that would cross it is refused whole. One capped count first (`JobDriver.backlog`), plus the rows the caller's own transaction already staged for that queue (a key staged twice counts once). An enqueue that adds no row — a dedupe, or a replace onto the key's live holder (`JobDriver.holds`, asked only once full) — is never refused. Soft across producers: concurrent ones can overshoot by their number, and committed rows the relay has not published yet are not counted. A driver without `backlog` refuses a job declaring it at enqueue (`X_INVARIANT`) |
 | a long body | `run({ lease })` | `lease.renew()` renews now and answers whether the attempt still holds the row — `false` once the lease is lost or the attempt's settle is sent; `lease.lost()`; `lease.signal` aborts on either. Call `renew()` between the chunks of a section longer than the visibility timeout — the renewal timer cannot fire inside it. A lock that outlives one job is `withLock()` |
 
@@ -280,8 +280,23 @@ can read the acting org off a caller — and `@ultimat3/entity`'s tenant guard d
 another org was refused over HTTP as `X_TENANCY_ACTOR_MISMATCH` and accepted through the queue.
 
 ```ts
-tenant: (input) => input.orgId   // the run acts under this org
-tenant: 'none'                   // this job belongs to no tenant
+import { job, t } from '@ultimat3/jobs';
+
+export const sendInvoice = job({
+  input: t.object({ orgId: t.uuid, invoiceId: t.uuid }),
+  idempotencyKey: ({ invoiceId }) => `invoice:${invoiceId}`,
+  tenant: ({ orgId }) => orgId, // the run acts under this org
+  retry: { attempts: 5, backoff: 'exponential' },
+  run: async ({ ctx }) => ctx.logger.info('invoice.sending', { orgId: ctx.actor.orgId }),
+});
+
+export const sweepUploads = job({
+  input: t.object({ day: t.string }),
+  idempotencyKey: ({ day }) => `sweep-uploads:${day}`,
+  tenant: 'none', // this job belongs to no tenant
+  retry: { attempts: 3, backoff: 'exponential' },
+  run: async ({ input, ctx }) => ctx.logger.info('uploads.sweeping', { day: input.day }),
+});
 ```
 
 `executeJob` derives the org, puts it on the run's actor and installs that context, so
@@ -398,11 +413,15 @@ export const checkout = job({
 
 | Rule | Behaviour |
 |---|---|
-| when | only once the run fails for good (`!decision.retry`); never a retry, cancel, drain or suspension |
+| when | once the run will not finish: attempts spent, a terminal code, `timeout`, `stepTimeout`, a cancel, a retry its `whenBusy: 'fail'` key refuses. Never a retry, a drain or a suspension: those go on |
+| what | every completed step declared with `compensate`, whichever attempt completed it: its record says so (`steps-owed.ts`). A body that ends before it is back at one is tried again; past the tries the row is dead with `X_JOB_COMPENSATION_FAILED` naming it, never a finished unwind |
+| cut mid-flight | a step a crash or a deadline cut has no output, so nothing is undone from it: make its effect idempotent, or declare `once` and the unwind stops to ask. One still in flight as the run fails is given 5 s (`UNWIND_SETTLE_MS`) to land, and is undone |
+| runs as | the job's tenant, on a live `ctx.signal`: the deadline that ended the body is not the undo's. Its ceiling is `stepTimeout`, else `timeout`, counted afresh |
+| a cancel | a run with something to undo answers `ready` (`running` once the undo has begun) and ends `cancelled` when the last undo has run. An edit that was waiting on it is stopped with it. An enqueue of its key sent **after** the cancel is a new run: answered `deduped: false` with its own ids, and started when the undo has ended — until then `x jobs show` finds no row under that id. The same cancel sent again changes nothing |
 | order | last-in first-out, each as step `compensate:<name>`, so a replay skips what ran |
 | durable | `unwinding` is written first; any later attempt replays to its first incomplete step (`UnwindReached`) and unwinds — `x jobs retry` too |
 | crash on the final attempt | rows are enqueued with `UNWIND_MARGIN` (2) attempts past `retry.attempts` (`enqueuedAttempts`); the claim re-offers the lapsed row and it unwinds |
-| a compensator throws | handed back while the unwind has attempts; then dead, `X_JOB_COMPENSATION_FAILED` |
+| a compensator throws | handed back while the unwind has attempts; then dead, `X_JOB_COMPENSATION_FAILED`. `X_RATE_LIMITED` is "not yet" and spends none |
 | `once` unknown | `x jobs resolve-step <id> <step> --ran --output '<json>'` or `--not-ran` (`resolveJobStep`), then `x jobs retry <id>` |
 | reserved | `unwinding`, `compensate:*` as a body's step name: `X_JOB_DECLARATION_INVALID` |
 
@@ -432,8 +451,17 @@ chain matches, with the retry policy, the queue, the cancellation and the dead-l
 already has.
 
 ```ts
+import { boolean, database, entity, text, uuid } from '@ultimat3/entity';
 import { backfill } from '@ultimat3/jobs';
-import { db } from '@postly/db';
+
+const posts = entity('posts', {
+  columns: {
+    id: uuid().primaryKey(),
+    slug: text({ max: 80 }),
+    published: boolean().default(false),
+  },
+});
+const db = database({ posts }); // in an app: `import { db } from '@<app>/db'`
 
 export const rewriteSlugs = backfill({
   name: 'rewrite-slugs',                                   // REQUIRED: a durable key
@@ -442,7 +470,8 @@ export const rewriteSlugs = backfill({
   tenant: 'none',                                          // every tenant — the pass scopes itself
   source: () => db.posts.where({ published: true }),
   async handle({ rows }) {
-    await db.posts.upsertAll(rows.map(slugged), { onConflict: ['id'] });
+    const slugged = rows.map((row) => ({ ...row, slug: row.slug.toLowerCase() }));
+    await db.posts.upsertAll(slugged, { onConflict: ['id'] });
   },
 });
 
@@ -1255,10 +1284,23 @@ follows makes the job claimable by another worker — a body still running past 
 copy of one job.
 
 ```ts
-run: async ({ input, ctx, step }) => {
-  const res = await fetch(url, { signal: ctx.signal });     // stops at the deadline
-  await step.run('save', (signal) => save(res, { signal })); // the step's own ceiling too
-},
+import { job, t } from '@ultimat3/jobs';
+
+declare function save(body: string, options: { signal: AbortSignal }): Promise<void>;
+
+export const mirrorFeed = job({
+  input: t.object({ feedId: t.uuid, url: t.url }),
+  idempotencyKey: ({ feedId }) => `mirror-feed:${feedId}`,
+  tenant: 'none',
+  retry: { attempts: 3, backoff: 'exponential' },
+  timeout: '2m',
+  stepTimeout: '30s',
+  run: async ({ input, ctx, step }) => {
+    const res = await fetch(input.url, { signal: ctx.signal }); // stops at the deadline
+    const body = await res.text();
+    await step.run('save', (signal) => save(body, { signal })); // the step's own ceiling too
+  },
+});
 ```
 
 Nothing can kill a body that ignores the signal, so the durable state is fenced: past the
@@ -1283,6 +1325,7 @@ there, as before. A manual `stop()` aborts nothing: it waits for the work it hol
 | the body throwing, none left or `terminal` | `dead-lettered` | yes | `dead` |
 | the same, on a job declaring `retry.deadLetter: false` | `dropped` — the row is `failed` | yes | `failed` |
 | the worker's drain (`X_DRAINING` on `ctx.signal`) | `interrupted` | **no** | not counted |
+| a cancel, once the run's completed steps are undone | `interrupted`, with `cancelled: true` beside it — the row is `cancelled` | — | not counted |
 | `whenBusy: 'fail'` over a busy concurrency key — the body never started | `refused` | **no** | `failed` |
 
 Three ceilings, declared on the job and nowhere else (`As of 2026-08` — `stepTimeout` and
@@ -1869,6 +1912,7 @@ const quote = await withLimiter(vendorApi, () => vendor.quote(input), { caller: 
 | the same gate `job({ limiter })` runs its body in (`limiterGateFor`), over the installed driver's `LeaseStore` | one implementation, one budget: a call and a job count against the same rows |
 | every call is a START: it spends the rate, inside a resumed job run too | re-entry belongs to a job run; a call inside one is a fresh vendor call |
 | inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) WAITS its turn on it, in call order, and runs once the one before settles. The holder settles after every borrow it accepted (a `Promise.all` that failed fast still holds the slot for its running sibling); a borrow whose wait would close a cycle across two held limiters is admitted afresh | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter, and a sibling's vendor call re-ran on every retry. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
+| **outside a job, a call that never settles keeps its slot for as long as the process lives**: give the call inside `fn` a deadline of its own (`outbound({ …, deadlineMs })`, `@ultimat3/core/outbound`). Inside a job, `timeout`/`stepTimeout` end the wait and hand the slot back, though the call itself may still be on the wire | nothing but its own end says a vendor call is over, and a client that disconnected does not end it: a slot given back under a live call lets the fleet pass `concurrency` |
 | over budget: `X_RATE_LIMITED`, `meta.retryAfterSeconds`, `fn` never ran — no wait on the fleet | the caller decides what "later" means; a job that should wait is a `job({ limiter })` |
 | no lease store (or no driver): `X_JOB_CONCURRENCY_UNENFORCEABLE` | a per-process budget is spent once per replica |
 

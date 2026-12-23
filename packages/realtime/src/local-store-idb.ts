@@ -14,6 +14,7 @@ import {
   type UltimateError,
 } from '@ultimat3/core/page';
 import type { IdbDatabaseLike, IdbFactoryLike, IdbRequestLike } from './idb-types';
+import { survivingStore } from './local-store-closed';
 import type { QueueChange, QueuedMutation, QueueState } from './offline-queue';
 import { LocalStoreUnavailableError } from './page-errors';
 
@@ -276,7 +277,23 @@ export async function openLocalStore(options: OpenLocalStoreOptions = {}): Promi
   }
   try {
     const name = options.name ?? 'ultimate-client';
-    return new IdbLocalStore(await openDatabase(factory, name, blockedMs));
+    /** A newer tab asked for this connection: its writes refuse, as they always did. */
+    let givenUp = false;
+    const db = await openDatabase(factory, name, blockedMs, () => {
+      givenUp = true;
+    });
+    return survivingStore(
+      new IdbLocalStore(db),
+      () => {
+        warn(
+          new LocalStoreUnavailableError({
+            reason: 'the browser closed it: this site’s data was cleared, here or in another tab',
+          }),
+        );
+        return new MemoryLocalStore();
+      },
+      () => !givenUp,
+    );
   } catch (error) {
     warn(
       new LocalStoreUnavailableError({
@@ -297,6 +314,7 @@ function openDatabase(
   factory: IdbFactoryLike,
   name: string,
   blockedMs: number,
+  givenUp: () => void,
 ): Promise<IdbDatabaseLike> {
   return new Promise((resolve, reject) => {
     const request = factory.open(name, 1);
@@ -322,7 +340,10 @@ function openDatabase(
         return;
       }
       // Holding on would block that tab; this tab's later writes fail and reject instead.
-      db.onversionchange = (): void => db.close();
+      db.onversionchange = (): void => {
+        givenUp();
+        db.close();
+      };
       resolve(db);
     };
     request.onerror = (): void => {

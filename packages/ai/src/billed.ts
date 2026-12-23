@@ -8,6 +8,7 @@
 
 import { isUltimateError } from '@ultimat3/core';
 import type { Money } from '@ultimat3/money';
+import { addMoney } from './cost';
 import type { TokenUsage } from './provider';
 
 /** The `meta` key every failure after a provider answered carries its bill under. */
@@ -84,4 +85,27 @@ export function billedOf(error: unknown): Billed | undefined {
 /** One answered call, as a bill. */
 export function billedCall(usage: TokenUsage, cost: Money): Billed {
   return { usage, cost, calls: 1, unsettled: 0 };
+}
+
+/**
+ * Two bills as one. A cost in another currency cannot be added and is left out of the sum — except
+ * a zero, which carries no currency worth keeping: an unsettled call's placeholder never decides it.
+ */
+export function addBilled(a: Billed, b: Billed): Billed {
+  return {
+    usage: {
+      inputTokens: a.usage.inputTokens + b.usage.inputTokens,
+      outputTokens: a.usage.outputTokens + b.usage.outputTokens,
+      cacheReadTokens: a.usage.cacheReadTokens + b.usage.cacheReadTokens,
+      cacheWriteTokens: a.usage.cacheWriteTokens + b.usage.cacheWriteTokens,
+    },
+    cost:
+      a.cost.currency === b.cost.currency
+        ? addMoney(a.cost, b.cost)
+        : a.cost.minor === 0
+          ? b.cost
+          : a.cost,
+    calls: a.calls + b.calls,
+    unsettled: a.unsettled + b.unsettled,
+  };
 }

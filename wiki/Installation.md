@@ -129,7 +129,7 @@ The fix is the line to add, in the file this environment loads: `.env.developmen
 |---|---|
 | Access | `env.STRIPE_KEY` is typed. A `process.env` read outside the schema is a lint error |
 | Per-role | a role requires only the keys it uses — `ROLE=worker` does not fail on a missing `VAPID` |
-| Repair | `x env example` regenerates `.env.example` from the schema; copy the keys it names into `.env.development.local` in dev, or into your platform's secret store in production. There is **no** `x env --fix` — `x env` declares `check` and `example` and no flags, so `x env check --fix` dies at the parser with `X_CLI_BAD_FLAG` |
+| Repair | `x env example` regenerates `.env.example` from the schema; copy the keys it names into `.env.development.local` in dev, or into your platform's secret store in production. There is **no** `x env --fix`: an unknown flag, `X_CLI_BAD_FLAG` ([what `x env` does take](CLI-Reference-Ship#x-env)) |
 | CI | `x verify`'s `manifest` step holds `.env.example` to the schema's projection (`X_ENV_EXAMPLE_DRIFT`); `x env check` is not a gate step — run it against the deploy's own environment (`ULTIMATE_ENV=production x env check`), where it also reports the framework's deploy-required secrets. With no `ULTIMATE_ENV` or `NODE_ENV` set it checks as development (as `x dev` runs), except under `CI`, where it checks as production (`As of 2026-11-19`) |
 | Provenance | `/_x` → **Env** shows every resolved key and which source it came from |
 

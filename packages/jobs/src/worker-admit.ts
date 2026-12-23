@@ -12,7 +12,7 @@ import type { JobExecution } from './execute-result';
 import type { Lease, Limiter } from './limits';
 import type { FleetSlots, SlotGrant } from './worker-fleet-slots';
 import { handBack } from './worker-hand-back';
-import { refuseKeyBusy } from './worker-key-busy';
+import { refuseKeyBusy, unwindsInstead } from './worker-key-busy';
 
 export interface AdmissionOptions {
   readonly driver: JobDriver;
@@ -51,7 +51,8 @@ export type Admit = (
 
 export function createAdmission(options: AdmissionOptions): Admit {
   const { driver, limiter, fleetSlots, workerId, pollIntervalMs, visibilityTimeoutMs } = options;
-  const back = { delayMs: pollIntervalMs, workerId };
+  // Nothing admission hands back ever ran, so its start-by time (`expiresAt`) still stands.
+  const back = { delayMs: pollIntervalMs, workerId, unstarted: true };
 
   /**
    * A claimed job handed straight back over a cap. It is NOT a suspension and NOT a failure: no
@@ -72,6 +73,7 @@ export function createAdmission(options: AdmissionOptions): Admit {
       ...claimOf(claimed),
       delayMs: pollIntervalMs,
       countsAsAttempt: false,
+      unstarted: true,
     });
   };
 
@@ -134,7 +136,7 @@ export function createAdmission(options: AdmissionOptions): Admit {
       if (late(askedAt)) {
         lease.abandon();
         try {
-          await fleetSlots.release(job.id);
+          await fleetSlots.release(job.id, job.claim);
           await shed(job, queue, 'admitted-late');
         } catch (error) {
           await handBack(driver, [job, ...behind()], back);
@@ -152,17 +154,22 @@ export function createAdmission(options: AdmissionOptions): Admit {
     // waiting behind a full `job.concurrency` pays one `ratePerTenant` start per poll interval.
     lease.abandon();
     try {
-      // The two `whenBusy` answers. `'fail'` settles the run here, its body never started.
-      if (grant.outcome === 'fail') {
-        const execution = await refuseKeyBusy({
-          driver,
-          claimed: job,
-          key: grant.key,
-          limit: grant.limit,
-          workerId,
-          context: options.context,
-          ...(options.clock === undefined ? {} : { clock: options.clock }),
-        });
+      // The two `whenBusy` answers. `'fail'` settles the run here, its body never started — unless
+      // an earlier attempt left something to undo: that one waits its turn, and is undone.
+      const refusal =
+        grant.outcome === 'fail'
+          ? {
+              driver,
+              claimed: job,
+              key: grant.key,
+              limit: grant.limit,
+              workerId,
+              context: options.context,
+              ...(options.clock === undefined ? {} : { clock: options.clock }),
+            }
+          : undefined;
+      if (refusal !== undefined && !(await unwindsInstead(refusal))) {
+        const execution = await refuseKeyBusy(refusal);
         // No execution: the nack did not land, so the row is not this worker's to have refused.
         return execution === undefined ? { kind: 'waiting' } : { kind: 'refused', execution };
       }

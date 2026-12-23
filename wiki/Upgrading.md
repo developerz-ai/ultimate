@@ -115,6 +115,95 @@ Every package (1).
 |---|---|---|
 | 1 | `engines.bun` `>=1.5.0`, `REQUIRED_BUN`, the scaffold's images | you run any Bun below 1.5.0 anywhere: `x` and `x doctor` refuse it with `X_BUN_VERSION`. Step 1 |
 
+### 33.2.0: not breaking, but you will see it
+
+`As of 2026-12`. A minor: nothing here stops your app compiling or booting, unless a page already
+lost its gate (the first row). Bump, `bun install`, `x manifest`, then `x verify`.
+
+| What | You see | Do |
+|---|---|---|
+| a route whose `policy` is present and names no permission (`undefined`, `null`, `{}`), or whose `cache` is present and `undefined` or `null` | `X_ROUTE_MODE_INVALID` naming the page, at boot and in every command that loads the app. Before, `{ ...group, policy: group.rules?.read }` with a missing rule served the page to everyone | `x routes --json` names the page. Give it the guard it was meant to have: `policy: can('invoice:read')`. A page open on purpose deletes the key |
+| each route in `x.manifest.json` states its `permissions` and `cache` | `X_MANIFEST_DRIFT` once | `x manifest`, and commit it |
+| a page that opens to someone the committed manifest refused, or that a shared cache may newly keep | `contract-diff` stays green and prints `X_ROUTE_EXPOSED`: the pages, the old rule and the new one, the files | put the guard back in the file it names. Meant to be open: `x manifest`, and commit it |
+| a page that reads a path parameter its route does not have; a hand-written `useQuery` ref that disagrees with its query | warnings on `x verify`: `X_ROUTE_PARAM_UNKNOWN`, `X_QUERY_REF_DRIFT`, each at its line. Both fail the step from the next major | rename the read to the directory's own name; correct the ref |
+| an OpenID Connect issuer you registered (`oidcLogin`, `discoverOAuthProvider`, `oidcIdentityProvider`) with no `emailDomains` | a first sign-in whose address belongs to an account of another org, or of another provider, is `X_UNAUTHENTICATED`; the `fix:` names the option. People already linked sign in as before, and Google and GitHub need nothing | name the domains that issuer may vouch for: `emailDomains: ['corp.example']`. Find each: `grep -rnE 'oidcLogin\|discoverOAuthProvider\|oidcIdentityProvider' apps packages --include=*.ts` |
+| the admin's MCP tools mask rows | list, read, create and update answer the resource's fields only, `sensitive` ones as `"[redacted]"`. An action's answer is masked row by row, by the entity each row belongs to. An integer foreign key's argument is `integer`, not `string` | a column an agent must read is not `sensitive`. An action that answers with PART of another entity's row, or that has no `entity`, declares `output: t.object({ customer: customers.$schema })` ([rule](Admin-Dashboard#rows-inside-an-actions-answer)) |
+| the admin audit log no longer stores a `hidden` value | new entries hold `[redacted]`; entries written before keep the value in the database, though both audit screens mask them | your decision: [mask the old rows](#3320-audit-rows-written-before-it), or leave them |
+| an input member named `_null` or `_empty` on a query | `X_QUERY_INPUT_UNENCODABLE` at `query()`: the two carry `null` and `[]` on the wire | rename the member |
+| a filter sent as `null` or `[]` | it reaches the query. Before, the client sent nothing, and `{ teams: [] }` answered every team's rows. During a rolling deploy a new page asking an old pod with such a filter gets **400** `X_INPUT_INVALID`, never a wider answer | nothing; it ends with the rollout |
+| an empty box in a native form | `null` for a member that takes null, absent for an optional or defaulted one. It was a 400 | check a handler that never met `null` there |
+| an island that mounts through `mountOver` | what the visitor typed, picked, ticked or opened before it mounted is kept. A field put back fires `input` and one `change`, a tick one `click`; an untouched field fires nothing. An island that saves on `change` now saves that edit once, on mount or when the visitor leaves the field | nothing, unless that handler must not run for an edit made before the mount |
+| pages are a little larger | about +2.2 kB for each island that mounts through `mountOver` and +3 kB on the router under `navigation.client`; +5.9 kB where a route's islands are built as one group; about 34 kB less where two or more Solid islands were built apart. A tight `budget.js` goes red with `X_BUDGET_EXCEEDED` | [raise it by the measurement](#3320-raise-a-budget-by-the-measurement) |
+| a gate that was green over tests that never ran | red `X_TEST_FAILED` when a run ended before its summary (a `process.exit(0)` in a test or in code it calls), naming the files that never ran. `evalTest` with no cases, a threshold that is not a number or a score that is not one is red too | remove the exit; fix whatever the files that now run report |
+| green tests that say what they did not prove | a line marked as a test warning: an e2e page threw an uncaught error, a network mock or allowed host left by another file was used | follow the line. An uncaught page error fails its test from the next major |
+| the memory driver under your unit tests | one `entity.memory.parity` line per constraint where Postgres would have refused the write or changed other rows: a partial unique index, `onDelete`, a statement after a caught failure. Printed as `x test warning:` under the test preload | `bun test 2>&1 \| grep 'x test warning'`, then `setMemoryParity('strict')` (`@ultimat3/entity`) in the test preload: the next major's default |
+| a job with `compensates: true` | undone however it ends. Cancelling a run that owes an undo answers `ready` or `running`, and the row ends `cancelled` after the last undo. A compensator runs as the job's tenant, on a live signal | nothing in code: that attempt reports `outcome: 'interrupted'` with `cancelled: true` beside it. A script that waits for `cancelled` right after `x jobs cancel <id> --json` polls `x jobs show <id> --json` |
+| a job driver you wrote yourself | `jobDriverConformance` goes red on three rules: a run that already started never expires, a debounce onto a waiting retry starts a new run, and one onto a `compensates` run waits for it to finish | follow the failing check's `fix:`. The shipped drivers need nothing |
+| a cron day field that begins with `*`, beside a restriction in the other | both must match, as in Vixie cron: `0 9 */2 * 1-5` no longer runs at weekends | `x tasks list --json` prints each next run. For the old days write the step as a range: `0 9 1-31/2 * 1-5` |
+| a provider's `Retry-After` (`@ultimat3/ai`) | waited, up to your `retry.max` (a minute by default) and the time the caller has left; a longer one asks the next provider or model at once | nothing. For a shorter wait lower `retry.max` in `providerGateway({ retry })` |
+| `not(can(p, predicate))` where the predicate answers a promise or `undefined` | denies, and logs `policy.predicate_non_answer`. It used to allow | make the predicate answer `true` or `false`, and read what it needs in the loader |
+| `text()` and `url()` columns given half an emoji | `X_INVARIANT_VIOLATED`: a server-side `title.slice(0, n)` can cut one in two. Postgres stored a replacement character | `[...title].slice(0, n).join('')` |
+| new shipped guard `unawaited-enqueue`; `internal-href` and `state-colour` changed | the new one lists, as a warning on `boundaries`, a `job.enqueue()` nobody awaits. `internal-href` no longer reads a `?` or `/` inside `${…}` as part of the path, and `state-colour` reads the at-rules a state sits in: both report less, neither reports anything new | `await` it. The two run from the installed CLI; `x upgrade` to 33.2.0 migrates a copy still in `guards/` |
+| `x doctor` has more to say | warnings for gated pages with no `auth.signInPath`, `parse5` and `semver` below their advisory floors, a hand-written test sharding wrapper or stop script, forks of shipped guards that find nothing | each carries its command |
+| the migrate Job has a NetworkPolicy in a new chart | nothing in an existing one | optional: copy `templates/migrate-networkpolicy.yaml` from a fresh `x new` |
+
+#### 33.2.0: audit rows written before it
+
+**Your decision, not the framework's**: the SQL below rewrites a log. Up to 33.1.x a create, update or delete stored
+its before and after with `sensitive` and sealed columns masked and `hidden` ones as they were. It concerns you only
+if a resource declares `fields: { <name>: { hidden: true } }`, or a hand-written `repo:` returns a property no column
+declares, **and** `audit` is `postgresAuditLog()`. Copies in a `sinks` target, a backup or an export are outside its reach.
+
+Back up first. Run it as the table's owner, once every process is on 33.2.0. Replace the `values` list with
+your own entities and columns, spelled as the entity spells them (`internalNote`, not `internal_note`):
+
+```sql
+update x_admin_audit a
+set diff = (
+  select jsonb_agg(
+    case when d.change ->> 'field' = any (c.masked) then
+      d.change
+        || case when coalesce(d.change -> 'before', 'null') = 'null' then '{}'::jsonb else '{"before":"[redacted]"}'::jsonb end
+        || case when coalesce(d.change -> 'after', 'null') = 'null' then '{}'::jsonb else '{"after":"[redacted]"}'::jsonb end
+    else d.change end
+    order by d.n)
+  from jsonb_array_elements(a.diff) with ordinality as d(change, n)
+)
+from (values
+  ('members', array['score', 'internalNote'])
+) as c(entity, masked)
+where a.entity = c.entity
+  and jsonb_typeof(a.diff) = 'array'
+  and exists (
+    select 1
+    from jsonb_array_elements(case when jsonb_typeof(a.diff) = 'array' then a.diff else '[]' end) as d(change)
+    where d.change ->> 'field' = any (c.masked)
+      and (coalesce(d.change ->> 'before', '[redacted]') <> '[redacted]'
+        or coalesce(d.change ->> 'after', '[redacted]') <> '[redacted]')
+  );
+```
+
+The entry stays: who, when, which row, which column. A side that held no value stays empty. A second run
+changes 0 rows. On a large table add `and a.at >= … and a.at < …` and run it a period at a time.
+
+#### 33.2.0: raise a budget by the measurement
+
+```sh
+x build --target static --json   # builds and weighs every route
+x verify --only budgets --json   # X_BUDGET_EXCEEDED: its fix: is the edit, with the bytes measured
+```
+
+Paste the edit the `fix:` prints: the new figure, and the bytes and the reason on the line above it.
+
+```diff
+-  budget: { js: '37.5kb' },
++  // measured: 40985 B (x build --target static) — why: the page keeps what a visitor typed (33.2.0)
++  budget: { js: '41kb' },
+```
+
+Then `x manifest`: `x.manifest.json` carries the budget. Raise by what was measured, never by a round
+guess, and never cut a feature to stay under the old figure.
+
 ## 31.x → 32.0.0, entry by entry
 
 `As of 2026-12`, the 27 breaking entries in Ultimate 32.0.0, in release-note order. `x upgrade` handles the Solid 2 pins, imports and runtime registration, applies the entity and guard codemods, and installs the agent kit.
@@ -160,7 +249,7 @@ Tier 0 — `@ultimat3/core` (25) · Tier 1 — `@ultimat3/db` (1), `@ultimat3/se
 | the shipped guards `repo-await-in-loop`, `repo-raw-sql`, `repo-unbounded`, `motion-adapter`, `raw-frame-loop` and `effect-without-fallback` | their `fix:` lines name the chain write `.where(filter).updateAll(patch)` / `.deleteAll()` instead of `updateWhere`, `repo-unbounded` names `X_ENTITY_ALL_TRUNCATED`, and the three motion and effect guards report as errors (entry 23) | installing the release updates the built-ins. `x upgrade` to 32.0.0 migrates vendored copies under `guards/`. A retained copy takes precedence over its built-in; an edited companion test keeps both local files and is reported |
 | shipped guards `animated-layout-script`, `effect-without-fallback`, `island-mount-clears`, `island-without-states`, `motion-adapter`, `raw-breakpoint`, `raw-fetch`, `raw-frame-loop`, `raw-interval`, `raw-length`, `raw-motion`, `raw-motion-script`, `raw-shadow`, `raw-z-index`, `repo-await-in-loop`, `repo-raw-sql`, `repo-unbounded`, `unbounded-fanout`, `undeclared-custom-property`, `undefined-style-class` (**32.1.0**) | the same rules; their header now says how to change one: a `guards/shipped.json` `"off"` row drops it, an `"error"` row gates a report-only one. The motion and style scanners also read quoted keyframe names, `@media` alternatives ORed, `url()` masked in style objects and escaped quotes, so a few false positives go | nothing for an app that runs them from the installed CLI. A copy held in `guards/` keeps the old text until `x upgrade` to 32.1.0 migrates it |
 | new shipped guards `dialog-light-dismiss`, `fixture-in-image`, `image-excluded-import`, `internal-href`, `motion-reduced` and `state-colour` (**32.1.0**) | each reports, as a warning on `boundaries`: a `<dialog>` with no outside-click close; a production-image import of a devDependency, a test file or an excluded path; a literal internal link to no registered route; motion outside a `prefers-reduced-motion: no-preference` block; a state that repaints the background but not the text colour | nothing: report-only on the next install, and a warning never fails the gate. Fix what it lists, or add an `allow` row with its reason in `guards/shipped.json`; `x upgrade` to 32.1.0 migrates a copy held in `guards/` |
-| NATS subjects name their app (**32.1.0**) | the framework sends `x.change.…`, `x.channel.…`, `x.device.…` and `x.cache.invalidate` as `x.app.<app>.<subject>`, and presence keys start with `<app>.`. Before, two apps on one NATS account received each other's change feed | nothing for one app: through 32.x each new node also publishes a bare copy (header `X-Ultimate-App`) and subscribes to the bare subject, so a rolling deploy loses no event; presence does not bridge (disjoint key prefixes), so a member on an old node is missing from a new node's list — and the reverse — until its socket reconnects to an upgraded node, not for a fixed TTL. Once every app on the account runs 32.1.0 or later, set `NATS_LEGACY_SUBJECTS=0` on every role. Apps that must not see each other at all: an account per app ([Realtime](Realtime#two-apps-on-one-nats-account)) |
+| NATS subjects name their app (**32.1.0**) | the framework sends `x.change.…`, `x.channel.…`, `x.device.…` and `x.cache.invalidate` as `x.app.<app>.<subject>`, and presence keys start with `<app>.`. Before, two apps on one NATS account received each other's change feed | nothing for one app: until you set `NATS_LEGACY_SUBJECTS=0` each new node also publishes a bare copy (header `X-Ultimate-App`) and subscribes to the bare subject, so a rolling deploy loses no event; presence does not bridge (disjoint key prefixes), so a member on an old node is missing from a new node's list — and the reverse — until its socket reconnects to an upgraded node, not for a fixed TTL. Once every app on the account runs 32.1.0 or later, set `NATS_LEGACY_SUBJECTS=0` on every role. Apps that must not see each other at all: an account per app ([Realtime](Realtime#two-apps-on-one-nats-account)) |
 | the shipped guards `animated-layout-property`, `bare-error`, `error-declared`, `focus-visible`, `image-dimensions`, `native-confirm`, `raw-colour`, `semantic-interactive`, `untranslated-string` and `unzoned-date` (**32.1.0**) | every finding's `at` is `path:line`, not the bare file, so a `guards/shipped.json` `allow` row's `match` can read the line. Three report less: `raw-colour` no longer flags `tan(…)` or `url(#id)`, `untranslated-string` skips `<code>`, `<pre>`, `<kbd>`, `<samp>` and character entities, and `native-confirm` skips a method named `confirm`. No rule reports anything new | installing the release updates the built-ins. `x upgrade` to 32.1.0 migrates a copy still in `guards/` (`vendored-guards`), and its `guard-fork-converge` codemod turns a fork that only adds exclusions into `allow` rows. A rename made only to quiet one of the dropped findings can be reverted |
 | the shipped guard `fixture-in-image` (**32.2.1**) | the same rule, reporting the same files; only its `fix:` changed: a shipped file already named `*.test.ts` is told to add `**/*.test.ts` to `docker/Dockerfile.dockerignore`, not to rename it | nothing for an app that runs it from the installed CLI. A copy held in `guards/` keeps the old text until `x upgrade` to 32.2.1 migrates it |
 | new shipped guard `legacy-jsx-attribute` (**33.1.0**) | a native JSX tag carrying a Solid 1 camelCase DOM attribute (`minLength`, `tabIndex`, …) is listed, as a warning on `boundaries`, with `X_LEGACY_JSX_ATTRIBUTE`; component props and lowercase spellings are silent. A new app's `guards/shipped.json` gates it with an `"error"` row | rename each to its lowercase spelling (`x upgrade` from 33.1.0 runs `solid-2-attribute-case` on a hop across 32.0.0; by hand otherwise); to gate it, add the row under `severity` in `guards/shipped.json`: `{ "severity": { "legacy-jsx-attribute": "error" } }`. An app runs it from the installed CLI; a copy vendored in `guards/` is migrated by `x upgrade` to 33.1.0 |

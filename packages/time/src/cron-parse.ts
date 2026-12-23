@@ -15,7 +15,11 @@ export interface CronExpression {
   months: readonly number[];
   /** ISO weekdays, 1 = Monday … 7 = Sunday (cron's 0 and 7 both mean Sunday). */
   daysOfWeek: readonly number[];
-  /** Vixie semantics: when both day fields are restricted, either one matching is a hit. */
+  /**
+   * The field does not begin with `*` or `?` — Vixie's star flag, inverted. It decides how the two
+   * day fields combine (`matchesDay`), and never whether one narrows: a stepped star is not
+   * restricted, and `daysOfMonth` still holds only the days it names.
+   */
   dayOfMonthRestricted: boolean;
   dayOfWeekRestricted: boolean;
   // The minute or the hour field is `*` or a stepped `*` — an INTERVAL, not a time of day. Vixie's
@@ -126,7 +130,8 @@ const MONTH_LABELS = [
  *
  * Only when day-of-month is restricted and day-of-week is NOT. Vixie's OR rule is why: with both
  * restricted, `0 0 30 2 5` means "the 30th of February OR any Friday in February", which fires
- * every Friday in February — refusing it would break a working schedule.
+ * every Friday in February — refusing it would break a working schedule. A day-of-month that begins
+ * with a star always names the 1st, so it needs no check.
  */
 function assertReachableDate(expression: string, cron: CronExpression): void {
   if (!cron.dayOfMonthRestricted || cron.dayOfWeekRestricted) return;
@@ -156,14 +161,17 @@ export function parseCronOnce(expression: string | CronExpression): CronExpressi
   return typeof expression === 'string' ? parseCron(expression) : expression;
 }
 
-/** True when both day-of-month and day-of-week fields matter and either matching is a hit. */
+/**
+ * Vixie's day rule: with BOTH fields restricted either one matching is a hit (`0 0 1 * mon`, the 1st
+ * and every Monday); with a star in either, both must match. A plain `*` matches every day, so it
+ * leaves the other field alone, and a stepped one narrows it: every other day, weekdays only.
+ */
 export function matchesDay(cron: CronExpression, day: number, weekday: number): boolean {
   const domHit = cron.daysOfMonth.includes(day);
   const dowHit = cron.daysOfWeek.includes(weekday);
-  if (cron.dayOfMonthRestricted && cron.dayOfWeekRestricted) return domHit || dowHit;
-  if (cron.dayOfMonthRestricted) return domHit;
-  if (cron.dayOfWeekRestricted) return dowHit;
-  return true;
+  return cron.dayOfMonthRestricted && cron.dayOfWeekRestricted
+    ? domHit || dowHit
+    : domHit && dowHit;
 }
 
 function parseField(
@@ -265,7 +273,7 @@ function isWildcard(field: string): boolean {
   return head === '*' || head === '?';
 }
 
-/** `*` and `?` are "any"; a step like every-2nd-day restricts, and Vixie's OR rule sees that. */
+/** Vixie reads the field's FIRST character: a stepped star, or a list opening with one, is a star. */
 function isRestricted(field: string): boolean {
-  return field !== '*' && field !== '?';
+  return !field.startsWith('*') && !field.startsWith('?');
 }

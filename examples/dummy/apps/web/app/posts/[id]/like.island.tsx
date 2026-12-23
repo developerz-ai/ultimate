@@ -33,7 +33,7 @@ import {
   useRecord,
 } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
-import { Show } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import { type PluralForms, pluralText } from '../../../shared/plural-text';
 import { ORG_POSTS, POST_RECORD_READ, type PostRecord } from '../channel-ref';
 import { LIKE_POST } from '../like-mutation';
@@ -45,6 +45,8 @@ export interface LikeLabels {
   /** Every plural form of `app.post.likes` — the count can be one no string was rendered for. */
   readonly likes: PluralForms;
   readonly queued: string;
+  /** The server refused the like — a session that ended in another tab — and took it back. */
+  readonly refused?: string;
   /**
    * The sync node's "a new build is live", read off the socket this island already holds. The
    * layout's banner hears the service worker; this is the socket's half, where no extra byte buys it.
@@ -78,6 +80,7 @@ function Like(props: LikeIslandProps): JSX.Element {
   const like = useMutation(LIKE_POST);
   const outbox = useOutbox();
   const connection = useConnection();
+  const [refused, setRefused] = createSignal(false);
 
   const count = (): number => {
     const state = post();
@@ -96,10 +99,12 @@ function Like(props: LikeIslandProps): JSX.Element {
         type="button"
         data-like-button={props.postId}
         onClick={() => {
-          // A refusal has already taken its overlay back — the count on screen IS the answer, and
-          // the page's `useMutationQueue().failed` counts it. Nothing is left to do with the error
-          // here, and left unhandled it would be a rejection nobody awaits.
-          void like({ postId: props.postId, orgId: props.orgId }).catch(() => undefined);
+          // A refusal has already taken its overlay back. A count that did not move says nothing by
+          // itself — the person pressed, and nothing happened — so the line below says it.
+          void like({ postId: props.postId, orgId: props.orgId }).then(
+            () => setRefused(false),
+            () => setRefused(true),
+          );
         }}
       >
         {props.labels.like}
@@ -123,6 +128,13 @@ function Like(props: LikeIslandProps): JSX.Element {
             {props.labels.reload}
           </button>
         </span>
+      </Show>
+      <Show when={refused() && props.labels.refused}>
+        {(refusal) => (
+          <span role="alert" data-role="refused">
+            {refusal()}
+          </span>
+        )}
       </Show>
       {/* Queued in the page's outbox while the network is gone: information, not an error. */}
       <Show when={outbox.size > 0}>

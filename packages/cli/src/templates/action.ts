@@ -8,6 +8,7 @@ import { actionContractTest, actionUnitTest } from './action-tests';
 import type { FeatureTarget } from './entity';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
+import { labelColumnOf } from './row-shape';
 import { PLACEHOLDER_DB_MODULE } from './scaffold-db-client';
 import type { DeclaredEntity, SliceModule } from './slice-foundation';
 import {
@@ -18,9 +19,10 @@ import {
   sliceExports,
   sliceFoundation,
   sliceHasNoTenant,
-  sliceTakesScaffoldRow,
+  sliceRowShape,
   writesOrgRule,
 } from './slice-foundation';
+import { UNWRITTEN_IMPORT, unwritten, unwrittenEntry } from './unwritten';
 import { wrapImport } from './wrap';
 
 /**
@@ -58,17 +60,21 @@ const errorsLine = (feature: NameSet, lookup: boolean): string =>
   errors: [],`;
 
 const actionSource = (
+  file: string,
   name: NameSet,
   feature: NameSet,
   lookup: boolean,
   entity: boolean,
   org: boolean,
   foreign: DeclaredEntity | undefined,
+  /** The text column a caller reads a row by (`labelColumnOf`): what the answer carries. */
+  label: string,
 ): string => `// ${name.camel}: one mutation, server-authoritative. Input is validated before the handler runs
 // and the policy is the same object the MCP tool and the HTTP route evaluate.
-// \`t\` comes from @ultimat3/action, not @ultimat3/schema: an action file imports one package.
+// \`t\` comes from @ultimat3/action, not @ultimat3/schema.
 
 import { action, t } from '@ultimat3/action';
+${UNWRITTEN_IMPORT}
 // One directory up: actions live in \`actions/\`, the feature's errors, policy and repo are the
 // slice's own files and are shared by every action in it.
 ${lookup ? `\nimport { ${feature.pascal}NotFoundError } from '../errors';\n` : ''}${wrapImport([`can${feature.pascal}Write`, `${feature.camel}Tag`], '../policy')}
@@ -81,47 +87,51 @@ ${
   input: t.object({ id: t.uuid, orgId: t.uuid }),`
     : '  input: t.object({ id: t.uuid }),'
 }
-  output: t.object({ id: t.uuid${lookup ? ', title: t.string' : ''} }),
+  output: t.object({ id: t.uuid${lookup ? `, ${label}: t.string` : ''} }),
   policy: can${feature.pascal}Write,
   cache: { invalidates: [${feature.camel}Tag] },
 ${errorsLine(feature, lookup)}
   // No \`mcp\`: a tool's description is what an agent reads to decide to call it, and a placeholder
   // there is worse than no tool. Write one, then \`mcp: { expose: true, description: '…' }\`.
-  async handle({ input }) {
+  async handle(${lookup ? '{ input }' : ''}) {
 ${
   lookup
     ? `    const row = await repo.byId(input.id);
     if (row === undefined) throw new ${feature.pascal}NotFoundError({ id: input.id });
-    return { id: row.id, title: row.title };`
+`
     : `${missingLookup(feature, entity, foreign)}
-    return { id: input.id };`
-}
+`
+}${unwritten('    ', name, file)}
   },
 });
 `;
 
 const mutatorSource = (
+  file: string,
   name: NameSet,
   feature: NameSet,
   lookup: boolean,
   entity: boolean,
   org: boolean,
   foreign: DeclaredEntity | undefined,
+  /** The text column this write sets: the one the slice's list is sorted by. */
+  label: string,
 ): string => `// ${name.camel}: an action with an optimistic local twin. The local half runs against the client
 // store immediately; the server half is authoritative and reconciles on conflict.
 
 import { mutator, t } from '@ultimat3/action';
+${UNWRITTEN_IMPORT}
 ${lookup ? `import { ${feature.pascal}NotFoundError } from '../errors';\n` : ''}import { can${feature.pascal}Write } from '../policy';
 ${lookup ? "import * as repo from '../repo';\n" : ''}
 interface Local${feature.pascal} {
   readonly id: string;
-  readonly title: string;
+  readonly ${label}: string;
   readonly pending: boolean;
 }
 
 export const ${name.camel} = mutator({
-  input: t.object({ id: t.uuid,${org ? ' orgId: t.uuid,' : ''} title: t.string }),
-  output: t.object({ id: t.uuid, title: t.string }),
+  input: t.object({ id: t.uuid,${org ? ' orgId: t.uuid,' : ''} ${label}: t.string }),
+  output: t.object({ id: t.uuid, ${label}: t.string }),
   policy: can${feature.pascal}Write,
   // Required on a mutator (X_MUTATOR_NOT_IDEMPOTENT): the client replays this write under one
   // Idempotency-Key after a dropped response, and the replay answers the first result.
@@ -133,19 +143,19 @@ ${errorsLine(feature, lookup)}
   // entity's snake_case table, so the local twin and the server row live under one key.
   local(tx, input) {
     tx.table<Local${feature.pascal}>('${foreign?.table ?? feature.table}').update(input.id, {
-      title: input.title,
+      ${label}: input.${label},
       pending: true,
     });
   },
-  async server(_ctx, input) {
+  async server(${lookup ? '_ctx, input' : ''}) {
 ${
   lookup
     ? `    const row = await repo.byId(input.id);
     if (row === undefined) throw new ${feature.pascal}NotFoundError({ id: input.id });
-    return { id: row.id, title: input.title };`
+`
     : `${missingLookup(feature, entity, foreign)}
-    return { id: input.id, title: input.title };`
-}
+`
+}${unwritten('    ', name, file)}
   },
   conflict: 'server-wins',
 });
@@ -180,8 +190,10 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
   const name = names(rawName);
   const feature = names(target.feature);
   const dir = `${target.surfaceDir}/${target.feature}/actions`;
+  const file = `${dir}/${name.kebab}.ts`;
   const isMutator = target.mutator === true;
   const entity = target.sliceEntity !== undefined;
+  const label = labelColumnOf(target.sliceEntity, target.sliceRepo);
   // Another table under this slice's name: nothing is planted around it, and no row is read.
   const foreign = foreignSliceEntity(target.feature, target.sliceEntity);
   // `job`'s reason: which shape fits is a fact about THIS slice's `entity.ts`, and the comment in
@@ -228,10 +240,10 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
     // `x g resource` writes, not the one that is there (`withoutOwned`).
     ...withoutOwned(sliceFoundation(target, foundation, undefined, { singleTenant }), target),
     {
-      path: `${dir}/${name.kebab}.ts`,
+      path: file,
       contents: isMutator
-        ? mutatorSource(name, feature, lookup, entity, org, foreign)
-        : actionSource(name, feature, lookup, entity, org, foreign),
+        ? mutatorSource(file, name, feature, lookup, entity, org, foreign, label)
+        : actionSource(file, name, feature, lookup, entity, org, foreign, label),
     },
     // TWO test files, because the gate types a test by its FILENAME and this declaration owes two
     // suites: the input parse is a `unit` assertion and the three projections are `contract` ones.
@@ -242,7 +254,8 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
       contents: actionUnitTest(name, feature, {
         isMutator,
         lookup,
-        storesRow: sliceTakesScaffoldRow(target, target.sliceEntity, target.sliceRepo),
+        row: sliceRowShape(target, target.sliceEntity, target.sliceRepo),
+        label,
         dbModule: target.dbModule ?? PLACEHOLDER_DB_MODULE,
         org,
         grant,
@@ -257,10 +270,12 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
         target.slicePolicy === undefined,
         orgRule,
         exerciseImportLine(dir),
+        label,
       ),
       // Who its handler runs as, declared once in apps/web/exercise.ts — the file this test reads
       // and `x exercise` reads. A hand-written policy's one literal grant: an actor holding it.
-      exercise: actionExerciseEntry(name.camel, grant, orgRule, target.feature),
+      // Off until its body is written, by a line of its own.
+      exercise: unwrittenEntry(actionExerciseEntry(name.camel, grant, orgRule, target.feature)),
     },
   ];
 }

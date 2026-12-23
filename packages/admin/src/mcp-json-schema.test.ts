@@ -10,6 +10,7 @@ import {
   clearRegistry,
   database,
   entity,
+  integer,
   json,
   memoryDriver,
   text,
@@ -29,6 +30,10 @@ const opaque: StandardSchemaV1<unknown, unknown> = {
   '~standard': { version: 1, vendor: 'elsewhere', validate: (value) => ({ value }) },
 };
 
+const plans = entity('admin_mcp_json_plans', {
+  columns: { id: integer().primaryKey(), name: text({ max: 20 }) },
+});
+
 const docs = entity('admin_mcp_json_docs', {
   columns: {
     id: uuid().primaryKey(),
@@ -39,6 +44,9 @@ const docs = entity('admin_mcp_json_docs', {
     labels: arrayOf(text({ max: 20 })),
     raw: json(opaque),
     either: json(t.nullable(shape)).nullable(),
+    planId: integer()
+      .references(() => plans.id)
+      .nullable(),
   },
 });
 
@@ -107,6 +115,16 @@ describe("a json field's tool schema is the column's schema", () => {
 
   test('a schema that cannot be described leaves the argument untyped, never `object`', () => {
     expect(propertyOf('raw')).toEqual({});
+  });
+
+  test('a foreign key says the type its column holds, and the row holds a number', async () => {
+    expect(propertyOf('planId')).toEqual({ anyOf: [{ type: 'integer' }, { type: 'null' }] });
+    const given = { tags: [], payload: null, settings: { a: 1 }, labels: [], raw: 0 };
+    const made = await create({ ...given, planId: 7 });
+    expect((made?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+    const [row] = await db.docs.where({ planId: 7 }).all();
+    expect(row?.planId).toBe(7);
+    if (row !== undefined) await db.docs.delete(row.id);
   });
 
   test('the server accepts an array and a JSON null, and the row holds them', async () => {

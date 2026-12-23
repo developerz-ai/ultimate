@@ -107,4 +107,32 @@ describe('unit · every process-wide declaration table is accounted for', () => 
     const tables = new Set(DECLARATION_TABLES.map((table) => table.owner));
     expect(restoredHere.filter((name) => !tables.has(name))).toEqual([]);
   });
+
+  // The table a reader meets first said routes and models leak, two restores after they stopped.
+  test('the table in registry-leak-guard.ts says yes exactly where the ledger restores', async () => {
+    const guard = await Bun.file(join(import.meta.dir, 'registry-leak-guard.ts')).text();
+    const ledger = await Promise.all(
+      Object.entries(LEDGER).map(async ([file, row]) => ({
+        restored: 'restored' in row,
+        text: await Bun.file(join(ROOT, file)).text(),
+      })),
+    );
+    const said: Record<string, boolean> = {};
+    const truth: Record<string, boolean> = {};
+    for (const [, exports = '', verdict = ''] of guard.matchAll(
+      /^ \* {3}\| [^|]+ \| ([^|]+) \| [^|]+ \| ([^|]+) \|$/gm,
+    )) {
+      for (const [, name = ''] of exports.matchAll(/`(\w+)`/g)) {
+        const owner = ledger.find(({ text }) =>
+          new RegExp(`^export (?:function|const) ${name}\\b`, 'm').test(text),
+        );
+        if (owner === undefined) continue;
+        said[name] = /^\**yes\b/.test(verdict);
+        truth[name] = owner.restored;
+      }
+    }
+    expect(Object.keys(truth)).toContain('clearRoutes');
+    expect(Object.keys(truth)).toContain('resetPrompts');
+    expect(said).toEqual(truth);
+  });
 });

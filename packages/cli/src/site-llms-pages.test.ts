@@ -43,7 +43,7 @@ const site = (): void => {
   route('apps/web/site/admin/page.tsx', {
     render: 'ssr',
     load,
-    policy: { can: () => true },
+    policy: { permission: 'admin:read' },
   } as unknown as Partial<RouteConfig>);
 };
 

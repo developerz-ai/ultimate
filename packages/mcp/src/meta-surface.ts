@@ -12,6 +12,7 @@
 
 import type { McpEffect } from '@ultimat3/core';
 import { McpToolDuplicateError } from './errors';
+import { narrowed } from './failure-report';
 import { assertListParams, listParamsSchema } from './list-params';
 import { oneLineParams } from './meta-catalog-render';
 import { McpGroupConflictError, McpGroupUnknownError, McpSurfaceInvalidError } from './meta-errors';
@@ -244,7 +245,8 @@ export class MetaSurface {
       const chosen = option(caller);
       if (chosen === 'meta-split') return this.#split ? 'meta-split' : 'meta';
       return chosen === 'meta' ? 'meta' : 'flat';
-    } catch {
+    } catch (error) {
+      narrowed('surface', option, error);
       return 'flat';
     }
   }

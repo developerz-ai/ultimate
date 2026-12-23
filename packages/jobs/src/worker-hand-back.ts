@@ -15,7 +15,12 @@ import { claimOf } from './driver';
 export async function handBack(
   driver: JobDriver,
   jobs: readonly ClaimedJob[],
-  options: { readonly delayMs: number; readonly workerId: string },
+  options: {
+    readonly delayMs: number;
+    readonly workerId: string;
+    /** No body was entered under these claims, so each row keeps its `expiresAt`. */
+    readonly unstarted?: boolean;
+  },
 ): Promise<void> {
   for (const claimed of jobs) {
     await driver
@@ -23,6 +28,7 @@ export async function handBack(
         ...claimOf(claimed),
         delayMs: options.delayMs,
         countsAsAttempt: false,
+        ...(options.unstarted === true ? { unstarted: true } : {}),
       })
       .catch((error: unknown) => {
         logger.debug('jobs.worker.hand_back_failed', {

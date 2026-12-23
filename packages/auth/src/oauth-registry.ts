@@ -7,6 +7,7 @@
 // app uses, so the opening does not create a second path.
 
 import { renderCauseValue, renderFixLiteral } from '@ultimat3/core';
+import { trustedEmailDomains } from './email-domain-trust';
 import { AuthError } from './errors';
 import type { OAuthProvider } from './oauth';
 import { BUILTIN_OAUTH_PROVIDERS } from './oauth-builtins';
@@ -25,6 +26,20 @@ export const oauthProviderDuplicate = (provider: string): AuthError =>
     meta: { provider },
   });
 
+/** An OpenID Connect issuer's `emailDomains`, screened and lower-cased: `X_CONFIG_INVALID`. */
+export const oauthEmailDomains = (
+  provider: string,
+  domains: readonly string[],
+): readonly string[] =>
+  Object.freeze([
+    ...trustedEmailDomains({
+      call: 'the OpenID Connect issuer',
+      provider,
+      domains,
+      fix: "oidcLogin(auth, { issuer, emailDomains: ['corp.example'] })   // the exact domains this issuer owns, or leave the option out",
+    }),
+  ]);
+
 const registry = new Map<string, OAuthProvider>();
 
 /**
@@ -37,6 +52,9 @@ const seal = (provider: OAuthProvider): OAuthProvider =>
     ...provider,
     issuers: Object.freeze([...provider.issuers]),
     scopes: Object.freeze([...provider.scopes]),
+    ...(provider.emailDomains === undefined
+      ? {}
+      : { emailDomains: oauthEmailDomains(provider.id, provider.emailDomains) }),
   });
 
 /**

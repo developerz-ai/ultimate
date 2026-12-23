@@ -173,12 +173,12 @@ describe('unit · the foundation is the slice, not the generator', () => {
     expect(queryPaths).not.toContain('apps/web/app/invoice/errors.ts');
   });
 
-  test('a task closes over the slice through the job it composes', () => {
+  test('a task writes its job and no slice module: that job reads no table yet', () => {
     const paths = pathsOf(
       generate({ kind: 'task', name: 'nightly', feature: 'invoice', sliceEntity: INVOICE_ENTITY }),
     );
-    expect(paths).toContain('apps/web/app/invoice/repo.ts');
     expect(paths).toContain('apps/web/app/invoice/jobs/nightly-job.ts');
+    expect(paths).not.toContain('apps/web/app/invoice/repo.ts');
   });
 
   test('every foundation file is if-absent — a generator never rewrites a slice it did not create', () => {

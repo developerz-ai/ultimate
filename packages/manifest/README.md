@@ -31,7 +31,7 @@ verifyContract({ before: committed, after: manifest });
 
 | Section | Facts |
 |---|---|
-| `routes` | url, render mode, offline strategy, hydrate, revalidate tags, budget |
+| `routes` | url, render mode, offline strategy, hydrate, revalidate tags, budget, and, `As of 2026-12`, the `permissions` it asks for and the `cache` it may be kept in, `defineAdmin()` pages included. `diffManifest().exposed` lists the pages that opened against an older manifest: never a breaking change, printed by `contract-diff` as `X_ROUTE_EXPOSED` |
 | `entities` | table, columns (type, nullability, PK, FK), named invariants |
 | `actions` | input + output schema, policy label, **required permissions**, cache invalidations, declared rate limit, MCP exposure, `mutator` when it is one |
 | `queries` | input schema, policy label, **required permissions**, live, cache tags, and `rows` — the declared row's wire schema, only when there is one |
@@ -132,8 +132,8 @@ unchanged at 0.1.0` instead.
 An app still at **0.x** gets its own fix line too. `majorOf` compares leading integers only, so
 `0.1.0 -> 0.2.0` does not satisfy the gate and only `1.0.0` does — which is a strange demand of an
 app `x new` scaffolded at `0.1.0` with no published clients. That branch names the two honest
-actions: re-commit the baseline with `x manifest`, or `bun pm pkg set version=1.0.0` if the app
-really does have clients to keep a promise to.
+actions: re-commit the baseline with `x manifest`, or `bun pm pkg set version=1.0.0 && x manifest`
+if the app really does have clients to keep a promise to.
 
 ## AGENTS.md: validated, never generated
 

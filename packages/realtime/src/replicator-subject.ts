@@ -4,15 +4,21 @@
 
 import { tenantColumnOfTable, tenantIn } from './change-tenant';
 import type { ChangeEvent } from './changefeed';
+import { subjectToken } from './nats-wire';
 
 export const CHANGE_SUBJECT_PREFIX = 'x.change';
 
 /** Every change subject: what a `sync` node subscribes to. A changefeed subject, never a channel. */
 export const CHANGE_SUBJECT_ALL = `${CHANGE_SUBJECT_PREFIX}.>`;
 
-/** `x.change.<table>.<orgId>` — tenant in the subject, so fanout filters without parsing a row. */
+/**
+ * `x.change.<table>.<orgId>` — tenant in the subject, for an operator's filter; a node reads it off
+ * the envelope. A tenant id is the app's text, and NATS's line protocol ends a subject at a space
+ * and a command at a line break: `Acme Corp Ltd` lost the change and dropped the node's connection
+ * with `publish` resolved, and an id holding a line break wrote commands of its own.
+ */
 export function changeSubject(change: ChangeEvent): string {
-  return `${CHANGE_SUBJECT_PREFIX}.${change.table}.${change.orgId ?? '_'}`;
+  return `${CHANGE_SUBJECT_PREFIX}.${subjectToken(change.table)}.${subjectToken(change.orgId ?? '')}`;
 }
 
 /**

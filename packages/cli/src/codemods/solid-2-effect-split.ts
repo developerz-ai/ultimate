@@ -3,6 +3,9 @@
 // call; every other one-function effect is listed at its line and left as written. The apply runs
 // untracked in Solid 2, so a sink that reads a signal of its own stops tracking it: review the diff.
 
+// Solid 2 takes what an apply answers for its cleanup, and throws on any other value: the first
+// release of this split wrote such applies. One answering a signal's setter gains a block body.
+
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
 import { mergeResults } from './engine-edits';
 import {
@@ -12,11 +15,14 @@ import {
   children,
   field,
   identifier,
+  isCall,
+  isNode,
   parseSource,
   type TextEdit,
   walk,
 } from './filtered-write-chain-ast';
 import { fileBindings } from './solid-2-bindings';
+import { type BoundAt, lateRead } from './solid-2-effect-reads';
 import { type EffectScope, type EffectSplit, effectShape } from './solid-2-effect-shapes';
 import { type AppFormat, appFormat, fitsWidth, reindent } from './solid-2-format';
 import { importWithout, plainImport } from './solid-2-import-edit';
@@ -24,7 +30,7 @@ import { importWithout, plainImport } from './solid-2-import-edit';
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 const lineOf = (source: string, index: number): number => source.slice(0, index).split('\n').length;
 
-/** The local names `solid-js` binds `createEffect` and `onCleanup` to, and that import. */
+/** The local names `solid-js` binds the calls read here to, and that import. */
 function solidImport(ast: AstNode) {
   for (const statement of children(child(ast, 'program'), 'body')) {
     if (statement.type !== 'ImportDeclaration') continue;
@@ -39,7 +45,9 @@ function solidImport(ast: AstNode) {
         ),
       );
     const effect = local('createEffect');
-    if (effect !== undefined) return { statement, effect, cleanup: local('onCleanup') };
+    if (effect === undefined) continue;
+    const signals = [local('createSignal'), local('createOptimistic')];
+    return { statement, effect, cleanup: local('onCleanup'), signals };
   }
   return undefined;
 }
@@ -55,30 +63,57 @@ function render(
   format: AppFormat,
 ): { readonly text: string } | { readonly why: string } {
   const inner = `${indent}${format.unit}`;
-  const lines = [`${inner}() => ${split.compute},`];
-  if (split.block === undefined) {
-    lines.push(`${inner}(${split.param}) => ${split.apply},`);
-  } else {
-    const body = `${inner}${format.unit}`;
-    lines.push(`${inner}(${split.param}) => {`);
-    for (const statement of split.block.statements) {
+  const body = `${inner}${format.unit}`;
+  const lines = [`${inner}() => ${split.compute},`, `${inner}(${split.param}) => {`];
+  if (split.apply.kind === 'call') lines.push(`${body}${split.apply.text};`);
+  else {
+    const { statements, cleanup } = split.apply;
+    for (const statement of statements) {
       const moved = reindent(source, statement, body);
       if (moved === undefined) return { why: MOVES_LITERAL };
       lines.push(moved);
     }
-    const { cleanup } = split.block;
     if (cleanup !== undefined) {
       const moved = reindent(source, cleanup.fn, body);
       if (moved === undefined) return { why: MOVES_LITERAL };
       lines.push(`${body}return ${moved.slice(body.length)};`);
     }
-    lines.push(`${inner}},`);
   }
+  lines.push(`${inner}},`);
   const text = `(\n${lines.join('\n')}\n${indent})`;
   return fitsWidth(`${indent}${text}`, format)
     ? { text }
     : { why: `split, it would pass the formatter's ${format.width} columns` };
 }
+
+/**
+ * The block body an apply answering a signal's setter or read needs, as `(v) => setSeen(v)` does:
+ * neither value is ever a cleanup. Any other sink may return its disposer, so it is left alone.
+ */
+function answersSignal(
+  source: string,
+  call: AstNode,
+  signals: readonly (string | undefined)[],
+  names: BoundAt,
+  format: AppFormat,
+): TextEdit | undefined {
+  const apply = children(call, 'arguments')[1];
+  const answer = apply?.type === 'ArrowFunctionExpression' ? child(apply, 'body') : undefined;
+  const callee = isCall(answer) ? child(answer, 'callee') : undefined;
+  const made = callee?.type === 'Identifier' ? names.get(callee.start)?.value : undefined;
+  const maker = isCall(made) ? identifier(child(made, 'callee')) : undefined;
+  if (apply === undefined || answer === undefined || maker === undefined) return undefined;
+  if (!signals.includes(maker) || !/=>\s*$/.test(source.slice(apply.start, answer.start))) {
+    return undefined;
+  }
+  const lineStart = source.lastIndexOf('\n', apply.start - 1) + 1;
+  const indent = /^[ \t]*/.exec(source.slice(lineStart))?.[0] ?? '';
+  const moved = reindent(source, answer, `${indent}${format.unit}`);
+  if (moved === undefined) return undefined;
+  return { start: answer.start, end: answer.end, text: `{\n${moved};\n${indent}}` };
+}
+
+const LOSES_COMMENT = 'a comment sits between the parts the split moves, and would be lost';
 
 async function migrate(app: CodemodApp, path: string, format: AppFormat): Promise<CodemodResult> {
   const source = await app.read(path);
@@ -92,13 +127,16 @@ async function migrate(app: CodemodApp, path: string, format: AppFormat): Promis
   const solid = solidImport(ast);
   if (solid === undefined) return NOTHING;
   const names = [solid.effect, solid.cleanup].filter((name) => name !== undefined);
-  const { imported, reassigned, functions } = await fileBindings(ast, names);
-  const scope: EffectScope = {
+  const { imported, reassigned, functions, bound } = await fileBindings(ast, names);
+  const list = field(ast, 'comments');
+  const comments = Array.isArray(list) ? list.filter(isNode) : [];
+  const scopeAt = (call: AstNode): EffectScope => ({
     isCleanup: (callee) =>
       callee !== undefined && identifier(callee) === solid.cleanup && imported.has(callee.start),
     reassigned: (node) => reassigned.has(node.start),
     holdsFunction: (node) => functions.has(node.start),
-  };
+    late: (read) => lateRead(read, call.start, bound),
+  });
   // A declaration a comment sits in is never reprinted: its debounces are listed instead.
   const importReprintable = plainImport(source, solid.statement);
   const edits: TextEdit[] = [];
@@ -111,8 +149,12 @@ async function migrate(app: CodemodApp, path: string, format: AppFormat): Promis
     if (identifier(effect) !== solid.effect || !imported.has(effect?.start ?? -1)) return;
     // An effect inside one already being moved travels with its text, untouched.
     if (edits.some((edit) => edit.start <= node.start && node.end <= edit.end)) return;
-    const shape = effectShape(source, node, scope);
-    if (shape.kind === 'solid-2') return;
+    const shape = effectShape(source, node, scopeAt(node));
+    if (shape.kind === 'solid-2') {
+      const repair = answersSignal(source, node, solid.signals, bound, format);
+      if (repair !== undefined) edits.push(repair);
+      return;
+    }
     const at = `createEffect(…) at line ${lineOf(source, node.start)}, not split`;
     const hint = 'write createEffect(() => read(), (value) => { … }) by hand';
     if (shape.kind === 'skip') {
@@ -122,12 +164,20 @@ async function migrate(app: CodemodApp, path: string, format: AppFormat): Promis
     const lineStart = source.lastIndexOf('\n', node.start - 1) + 1;
     const indent = source.slice(lineStart, node.start);
     const ownLine = parent?.type === 'ExpressionStatement' && /^[ \t]*$/.test(indent);
-    const cleanup = shape.split.block?.cleanup;
+    const { apply, moved } = shape.split;
+    const cleanup = apply.kind === 'statements' ? apply.cleanup : undefined;
+    const within = (one: AstNode, outer: AstNode): boolean =>
+      outer.start <= one.start && one.end <= outer.end;
+    const lost = comments.some(
+      (comment) => within(comment, node) && !moved.some((part) => within(comment, part)),
+    );
     const printed = !ownLine
       ? { why: 'it is not a statement of its own' }
-      : cleanup !== undefined && !importReprintable
-        ? { why: 'its onCleanup import holds a comment or a default, so it is not reprinted' }
-        : render(source, shape.split, indent, format);
+      : lost
+        ? { why: LOSES_COMMENT }
+        : cleanup !== undefined && !importReprintable
+          ? { why: 'its onCleanup import holds a comment or a default, so it is not reprinted' }
+          : render(source, shape.split, indent, format);
     if ('why' in printed) {
       skipped.push({ path, reason: `${at}: ${printed.why}; ${hint}` });
       return;
@@ -166,7 +216,7 @@ export const codemod: Codemod = {
   since: '32.0.0',
   shippedIn: '33.1.0',
   summary:
-    'a one-function createEffect that is one sink around one read, or a setTimeout debounce, becomes compute and apply; the rest is listed',
+    'a one-function createEffect that is one sink around one read, or a setTimeout debounce, becomes compute and apply; an apply that answers a signal setter becomes a block; the rest is listed',
   async run(app) {
     const format = await appFormat(app);
     const results: CodemodResult[] = [];

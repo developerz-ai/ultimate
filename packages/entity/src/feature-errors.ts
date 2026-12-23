@@ -84,7 +84,7 @@ export const stateTransitionIllegal = (
     return new EntityError({
       code: 'X_STATE_TRANSITION_ILLEGAL',
       cause: `"${from}" is not a state of ${subject} — it declares: ${detail.states.join(' | ')}`,
-      fix: `${entityName}.transition('${column}', id, { from: '${detail.states[0] ?? from}', to: '${to}' })   # name a state the enumerated() set declares`,
+      fix: `db.${entityName}.transition('${column}', id, { from: '${detail.states[0] ?? from}', to: '${to}' })   # name a state the enumerated() set declares`,
     });
   }
   if (detail.reason === 'terminal') {
@@ -97,7 +97,7 @@ export const stateTransitionIllegal = (
   return new EntityError({
     code: 'X_STATE_TRANSITION_ILLEGAL',
     cause: `${subject} has no move from "${from}" to "${to}" — from "${from}" it may go to: ${detail.legal.join(', ')}`,
-    fix: `${entityName}.transition('${column}', id, { from: '${from}', to: '${detail.legal[0]}' })   # or add "${to}" to the "${from}" entry of the transitions() table`,
+    fix: `db.${entityName}.transition('${column}', id, { from: '${from}', to: '${detail.legal[0]}' })   # or add "${to}" to the "${from}" entry of the transitions() table`,
   });
 };
 
@@ -113,13 +113,14 @@ export const stateConflict = (
   entityName: string,
   column: string,
   id: string,
+  key: string,
   expected: string,
   actual: string,
 ): EntityError =>
   new EntityError({
     code: 'X_STATE_CONFLICT',
     cause: `${entityName}.${column} named "${expected}" for row ${id}, which is in "${actual}" — something moved it first`,
-    fix: `${entityName}.findById(id)   # re-read the row and decide again against "${actual}" — a transition names the state it expects, so a stale read is refused rather than overwritten`,
+    fix: `db.${entityName}.where({ ${key}: id }).one()   # re-read the row and decide again against "${actual}" — a transition names the state it expects, so a stale read is refused rather than overwritten`,
   });
 
 /**
@@ -138,5 +139,5 @@ export const stateRowChanged = (
   new EntityError({
     code: 'X_STATE_CONFLICT',
     cause: `${entityName}.${column} move for row ${id} was decided on ${changed.join(', ')}, which changed before the move landed — something rewrote the row the decision read`,
-    fix: `${entityName}.where({ ${key}: id }).one()   # re-read the row and decide again: a transition carries what its decision read, so a stale decision is refused rather than applied`,
+    fix: `db.${entityName}.where({ ${key}: id }).one()   # re-read the row and decide again: a transition carries what its decision read, so a stale decision is refused rather than applied`,
   });

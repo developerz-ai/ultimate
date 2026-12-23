@@ -29,10 +29,14 @@ a plain --set image.tag=1234567 is an int64, which printf renders as %!s(int64=1
 {{- printf "%s:%s" (toString $repository) (toString (default .Chart.AppVersion .Values.image.tag)) -}}
 {{- end -}}
 
+{{/*
+Each value a string and a legal label: unquoted, a release named 2048 or on reaches the API server
+as a number or a boolean, and an image tag may be 128 characters where a label holds 63.
+*/}}
 {{- define "docs-site.labels" -}}
-app.kubernetes.io/name: {{ include "docs-site.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/version: {{ default .Chart.AppVersion .Values.image.tag | quote }}
+app.kubernetes.io/name: {{ include "docs-site.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
+app.kubernetes.io/version: {{ default .Chart.AppVersion .Values.image.tag | toString | replace "+" "_" | trunc 63 | trimAll "-_." | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 

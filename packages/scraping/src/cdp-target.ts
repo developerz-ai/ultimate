@@ -39,12 +39,13 @@ import type {
 export const CDP_DRIVER = 'puppeteer';
 
 // `.min(0)` for the same reason `cdp-snapshot.ts` needs it: a cookie's value is legitimately the
-// empty string (a cleared session cookie), and refusing one would refuse the whole jar.
+// empty string (a cleared session cookie), and so is its name (`Set-Cookie: =v`, which Chrome keeps
+// and reports). Refusing one would refuse the whole jar.
 const anyString = t.string.min(0);
 
 const cookieSchema = t.array(
   t.object({
-    name: t.string,
+    name: anyString,
     value: anyString,
     domain: anyString,
     path: anyString,

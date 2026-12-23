@@ -25,7 +25,11 @@ import { setStylesheetRoot, siteAssetTable } from '@ultimat3/render/server';
 import { asyncModules } from './app-load-async';
 import { importInOrder } from './app-load-batch';
 import { isFirstPass, registeredAny, registerModule } from './app-load-register';
-import { unresolvedImport, unresolvedImportFinding } from './app-load-unresolved';
+import {
+  syntaxErrorFinding,
+  unresolvedImport,
+  unresolvedImportFinding,
+} from './app-load-unresolved';
 import { evictChanged, trackModule, trackStylesheets } from './app-reload-graph';
 import { API_INDEX } from './app-root';
 import { collectDeclaredCodes } from './error-contract';
@@ -253,9 +257,24 @@ function importFindings(root: string): ImportFinding {
       explain ??= import('./app-load-import-chain').then((one) => one.dependencyImports(root));
       return (await explain)(error, file);
     }
-    return unresolvedImportFinding(error, root) ?? { ...findingFrom(error), at: file };
+    const unlinked = unresolvedImportFinding(error, root) ?? syntaxErrorFinding(error, root);
+    if (unlinked !== undefined) return reachedFrom(unlinked, file);
+    const { moduleScopeFinding } = await import('./app-load-thrown');
+    const thrown = await moduleScopeFinding(error, file, root);
+    // A stylesheet the module imports is told at its own line; anything else at the module.
+    return reachedFrom(thrown ?? { at: file, ...findingFrom(error, root) }, file);
   };
 }
+
+/**
+ * `finding` with the module whose import failed, when the fault is in another one it reaches. The
+ * locator is the file to EDIT; `x dev` also has to know which page of the app that took down
+ * (`dev-overlay.ts`), and a reader which ones to look at again.
+ */
+const reachedFrom = (finding: Finding, file: string): Finding =>
+  finding.at === file || finding.at?.startsWith(`${file}:`) === true
+    ? finding
+    : { ...finding, meta: { ...finding.meta, module: file } };
 
 /** Reads at most this many sources at once: a 12k-module app opened 12k descriptors otherwise. */
 const READ_BATCH = 64;

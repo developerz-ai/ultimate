@@ -3,7 +3,8 @@
 // `setTimeout(…)` statements, an optional last `onCleanup(fn)`. Anything else is the author's.
 
 // A setTimeout callback ran outside the tracking scope in Solid 1 too, so moving it into the
-// untracked apply changes nothing it tracked.
+// untracked apply changes nothing it tracked. The read moves the other way, to where the effect is
+// created: `solid-2-effect-reads.ts` says when that is the same read.
 
 import {
   type AstNode,
@@ -13,17 +14,23 @@ import {
   identifier,
   isCall,
 } from './filtered-write-chain-ast';
+import { isRead } from './solid-2-effect-reads';
 
-/** The split, as source text: `apply` is an expression, or a block's statements when `block`. */
+/** The split, as source text. The apply is always a block: Solid 2 keeps what an apply returns. */
 export interface EffectSplit {
   readonly compute: string;
   readonly param: string;
-  readonly apply: string;
-  readonly block?: {
-    readonly statements: readonly AstNode[];
-    /** The function `onCleanup` was handed, and that call's callee, which the split removes. */
-    readonly cleanup?: { readonly fn: AstNode; readonly callee: AstNode };
-  };
+  /** The one sink call, its read replaced by `param`; or the debounce's own statements. */
+  readonly apply:
+    | { readonly kind: 'call'; readonly text: string }
+    | {
+        readonly kind: 'statements';
+        readonly statements: readonly AstNode[];
+        /** The function `onCleanup` was handed, and that call's callee, which the split removes. */
+        readonly cleanup?: { readonly fn: AstNode; readonly callee: AstNode };
+      };
+  /** What moves with its text whole: a comment anywhere else in the call would be dropped. */
+  readonly moved: readonly AstNode[];
 }
 
 /** What the file's scope says, by node: the split's evaluation order depends on both. */
@@ -34,6 +41,8 @@ export interface EffectScope {
   readonly reassigned: (node: AstNode) => boolean;
   /** A name the file binds to a function it declares, or a const it never reassigns. */
   readonly holdsFunction: (node: AstNode) => boolean;
+  /** Why a read is not the same read where the effect is created; undefined when it is. */
+  readonly late: (read: AstNode) => string | undefined;
 }
 
 export type EffectShape =
@@ -44,15 +53,6 @@ export type EffectShape =
 const LITERAL = new Set(['StringLiteral', 'NumericLiteral', 'BooleanLiteral', 'NullLiteral']);
 const FUNCTION = new Set(['ArrowFunctionExpression', 'FunctionExpression']);
 const text = (source: string, node: AstNode): string => source.slice(node.start, node.end);
-
-/** A read Solid 1 tracked: `view()` with an identifier callee, or a property read `props.title`. */
-function isRead(node: AstNode | undefined): boolean {
-  if (node === undefined) return false;
-  if (node.type === 'MemberExpression') return field(node, 'computed') !== true;
-  return isCall(node) && identifier(child(node, 'callee')) !== undefined && noArgs(node);
-}
-
-const noArgs = (call: AstNode): boolean => children(call, 'arguments').length === 0;
 
 /** The one statement or expression a function body holds, or undefined. */
 function soleExpression(fn: AstNode): AstNode | undefined {
@@ -102,8 +102,21 @@ function sinkSplit(source: string, call: AstNode, scope: EffectScope): EffectSha
       why: 'it already names `value`, so the apply needs a hand-picked parameter',
     };
   }
-  const apply = `${source.slice(call.start, read.start)}value${source.slice(read.end, call.end)}`;
-  return { kind: 'split', split: { compute: text(source, read), param: 'value', apply } };
+  if (sink.includes('\n')) {
+    return { kind: 'skip', why: 'its call spans lines, which the formatter would lay out anew' };
+  }
+  const late = scope.late(read);
+  if (late !== undefined) return { kind: 'skip', why: late };
+  const applied = `${source.slice(call.start, read.start)}value${source.slice(read.end, call.end)}`;
+  return {
+    kind: 'split',
+    split: {
+      compute: text(source, read),
+      param: 'value',
+      apply: { kind: 'call', text: applied },
+      moved: [call],
+    },
+  };
 }
 
 /** `setTimeout(fn, 300)` or `const id = setTimeout(fn, delay)`: deferred, so never tracked. */
@@ -124,13 +137,14 @@ function isTimer(statement: AstNode): boolean {
 }
 
 /** The debounce block, or undefined when the block is some other shape. */
-function debounceSplit(source: string, body: AstNode, scope: EffectScope) {
+function debounceSplit(source: string, body: AstNode, scope: EffectScope): EffectShape | undefined {
   const [first, ...after] = children(body, 'body');
   const declarations = first?.type === 'VariableDeclaration' ? children(first, 'declarations') : [];
   const declared = declarations.length === 1 ? declarations[0] : undefined;
   const param = identifier(child(declared, 'id'));
   const read = child(declared, 'init');
-  if (field(first as AstNode, 'kind') !== 'const' || param === undefined || !isRead(read)) return;
+  if (first === undefined || field(first, 'kind') !== 'const' || param === undefined) return;
+  if (read === undefined || !isRead(read) || text(source, read).includes('\n')) return;
   const last = after.at(-1);
   const cleanupCall = last?.type === 'ExpressionStatement' ? child(last, 'expression') : undefined;
   const callee = isCall(cleanupCall) ? child(cleanupCall, 'callee') : undefined;
@@ -141,13 +155,17 @@ function debounceSplit(source: string, body: AstNode, scope: EffectScope) {
     single && callee !== undefined && scope.isCleanup(callee) ? { fn, callee } : undefined;
   const statements = cleanup === undefined ? after : after.slice(0, -1);
   if (statements.length === 0 || !statements.every(isTimer)) return;
-  const split: EffectSplit = {
-    compute: text(source, read as AstNode),
-    param,
-    apply: '',
-    block: { statements, ...(cleanup === undefined ? {} : { cleanup }) },
+  const late = scope.late(read);
+  if (late !== undefined) return { kind: 'skip', why: late };
+  return {
+    kind: 'split',
+    split: {
+      compute: text(source, read),
+      param,
+      apply: { kind: 'statements', statements, ...(cleanup === undefined ? {} : { cleanup }) },
+      moved: [read, ...statements, ...(cleanup === undefined ? [] : [cleanup.fn])],
+    },
   };
-  return { kind: 'split', split } as const;
 }
 
 /** A second argument that is provably Solid 2's apply: inline, or a name the file binds to one. */

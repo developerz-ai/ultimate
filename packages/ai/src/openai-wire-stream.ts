@@ -72,6 +72,7 @@ export class ChatCompletionStream {
     if (usage !== undefined) this.usage = usage;
     const choice = asRecord(Array.isArray(payload['choices']) ? payload['choices'][0] : undefined);
     if (choice === undefined) return [];
+    throwInBandError(choice, this.provider);
     const chunks = this.onDelta(asRecord(choice['delta']) ?? {});
     this.onFinish(choice['finish_reason']);
     return chunks;
@@ -101,6 +102,11 @@ export class ChatCompletionStream {
     }
     this.byIndex.clear();
     return chunks;
+  }
+
+  /** True once `[DONE]` arrived: the format sends nothing after it, whether or not the socket closes. */
+  sentinelSeen(): boolean {
+    return this.done;
   }
 
   /** True once the answer is accounted for. False means the connection died mid-answer. */

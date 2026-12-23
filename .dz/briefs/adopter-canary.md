@@ -56,12 +56,15 @@ rather than re-running it here.
 ## What to file
 
 One issue per red step, unless an open one names the same `<prev>` → `<new>` hop:
-`gh issue list --state open --search 'canary: in:title' --json number,title,url`. Title:
+`gh issue list --state open --search 'canary: in:title' --limit 100 --json number,title,url`. Title:
 `canary: <prev> → <new> — <step>`. Body: the command, its `--json` output, the `git diff --stat`
 the hop left, and the `x upgrade` section it named. Never a fix PR from this brief: the next sweep
 or the platform's red-base ask and the `audit` checkup fix it.
 
 All green: end the run summary with `canary <new>: <prev> upgraded clean, tracked apps green`.
+
+Before a release, `bun run release:rehearse --app <dir>` asks this of real apps; it needs their
+checkouts, so it is a person's command, not this brief's.
 
 ## Rows
 

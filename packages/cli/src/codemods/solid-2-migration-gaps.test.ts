@@ -18,9 +18,11 @@ describe('integration · 32.0.0 migration gaps', () => {
     const app = memoryCodemodApp({
       'biome.json': '{"formatter":{"indentStyle":"space","indentWidth":2,"lineWidth":100}}',
       [PAGE]: [
-        "import { createEffect } from 'solid-js';",
+        "import { createEffect, createSignal } from 'solid-js';",
         "import { Field } from '@ultimat3/ui';",
+        'const paint = (text: string) => text.length;',
         'export function Search() {',
+        "  const [query] = createSignal('');",
         '  createEffect(() => paint(query()));',
         '  return <><input minLength={2} /><Field minLength={2} /></>;',
         '}',
@@ -37,7 +39,7 @@ describe('integration · 32.0.0 migration gaps', () => {
     expect(app.files[PAGE]).toContain('<input minlength={2} />');
     expect(app.files[PAGE]).toContain('<Field minLength={2} />');
     expect(app.files[PAGE]).toContain(
-      '  createEffect(\n    () => query(),\n    (value) => paint(value),\n  );\n',
+      '  createEffect(\n    () => query(),\n    (value) => {\n      paint(value);\n    },\n  );\n',
     );
     expect(app.files[KIT]).toBeUndefined();
     expect(app.files[MOVED]).toContain('@ultimat3/testing');

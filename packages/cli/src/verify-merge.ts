@@ -35,12 +35,12 @@ import { floorRequires, skippedSuiteFinding } from './verify-floor';
 import { foldSkipReasons, readPartSkipReasons } from './verify-merge-skips';
 import type { PartStep } from './verify-part-step';
 import { readPartStep } from './verify-part-step';
-import { verifySummary } from './verify-run';
 import { corpusHash } from './verify-shard';
 import { judgeSkips } from './verify-skip-ceiling';
 import { ranNothingReason, skipLines } from './verify-skip-reason';
 import { GATE_COMMAND, VERIFY_STEP_NAMES } from './verify-step';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
+import { verifySummary } from './verify-summary';
 
 /**
  * A part handed to `x verify merge` that is not an `x verify --json` document. `command` is the

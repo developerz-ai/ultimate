@@ -10,8 +10,8 @@ import { ACTION_OPERATION, ACTION_PARAM, AdminActions, OPERATION_FIELD } from '.
 import type { AdminApp, AdminRoute } from './admin';
 import styles from './admin.module.scss';
 import { decideAll } from './authz';
+import { posted } from './control-text';
 import { canOperate } from './crud';
-import { posted } from './form-decode';
 import { confirmationToken } from './permissions';
 import type { AdminAction } from './registry';
 import {

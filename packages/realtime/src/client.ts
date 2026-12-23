@@ -14,10 +14,11 @@ import {
 } from './client-channels';
 import type { ClientSocket, LiveClientOptions, LiveHandle, LiveQueryRef } from './client-contract';
 import { applyFrame, type ClientFrameTarget } from './client-frames';
+import { liveHandle } from './client-handle';
 import { DEFAULT_HEARTBEAT_MS, Heartbeat } from './client-heartbeat';
-import type { LiveCursor } from './cursor';
+import { failed, RefusedDials, reportToConsole } from './client-refusal';
 import type { JsonObject, JsonValue } from './json';
-import { type LiveState, type Registration, RowWindows, unnamedType } from './live-rows';
+import { type Registration, RowWindows, unnamedType } from './live-rows';
 import { RecordStore } from './record-store';
 import { decode, encode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 import { browserBackoff, policyDelay, timeoutScheduler } from './thundering-herd';
@@ -39,11 +40,6 @@ export type { LiveState } from './live-rows';
  * sibling, for the close a `reconnect` frame makes.
  */
 const HEARTBEAT_TIMEOUT_CODE = 4000;
-
-/** The default reporter: `console.error`, never core's `logger` — that writes `process.stderr`. */
-const reportToConsole = (error: unknown): void => {
-  console.error(error);
-};
 
 export class LiveClient {
   readonly #options: LiveClientOptions;
@@ -68,6 +64,7 @@ export class LiveClient {
   /** Set by `close()`: an explicit teardown must not be undone by the close it just triggered. */
   #closed = false;
   #connected = false;
+  readonly #refused = new RefusedDials();
   #reconnectAt: number | null = null;
   #update: string | null = null;
 
@@ -132,6 +129,7 @@ export class LiveClient {
 
   connect(): void {
     this.#closed = false;
+    this.#refused.standing = undefined;
     this.#cancelReconnect();
     // The socket we are replacing goes first. Left open, its `onMessage` keeps running: every
     // patch frame applies twice, and the node holds two sockets for one client — double presence
@@ -189,6 +187,7 @@ export class LiveClient {
       if (this.#socket !== socket) return;
       this.#socket = null;
       this.#offline();
+      if (this.#refused.closed()) return this.#deny(this.#refused.standing);
       // A `reconnect` frame armed the server's own delay before closing us; rescheduling here would
       // replace the delay the node assigned with a local backoff and re-cluster the herd it spread.
       if (this.#reconnectTimer === null) this.#scheduleReconnect(null);
@@ -215,6 +214,13 @@ export class LiveClient {
     this.#channels.offline();
   }
 
+  /** The session is refused for good: a retry, a tab that comes back or a new principal re-asks. */
+  #deny(error: unknown): void {
+    if (this.#refused.news()) this.#onError(error);
+    for (const registration of this.#registrations.values()) failed(registration, error);
+    this.#channels.refuse(error);
+  }
+
   /**
    * Explicit teardown: cancels the armed reconnect and drops the socket. Without it a client whose
    * owner is gone keeps waking up and dialling forever — the timer is the only thing still holding
@@ -238,8 +244,8 @@ export class LiveClient {
    * herd is spread, so it is kept — and only while a reconnect is actually armed.
    */
   wake(): void {
-    if (this.#closed || this.#connected || this.#reconnectTimer === null || this.#armedByNode)
-      return;
+    if (this.#closed || this.#connected) return;
+    if (!this.#refused.standing && (this.#reconnectTimer === null || this.#armedByNode)) return;
     this.#cancelReconnect();
     this.#attempt = 0;
     try {
@@ -268,8 +274,8 @@ export class LiveClient {
       ids: [],
       cursor: null,
       // 'loading' is a promise that rows are on their way; with no socket, nothing is on its way.
-      state: this.#connected ? 'loading' : 'offline',
-      error: undefined,
+      state: this.#refused.standing ? 'failed' : this.#connected ? 'loading' : 'offline',
+      error: this.#refused.standing,
       notify: () => {
         for (const listener of listeners) listener();
       },
@@ -294,22 +300,12 @@ export class LiveClient {
         target: { kind: 'query', qid: query.name, input, cursor: null },
       });
     };
-    return {
-      // Rows are typed by the caller's query; on the wire every one is a JSON object.
-      rows: () => this.#windows.rows(registration) as readonly R[],
-      state: (): LiveState => registration.state,
-      cursor: (): LiveCursor | null => registration.cursor,
-      error: (): unknown => registration.error,
+    return liveHandle<R>(registration, {
+      rows: () => this.#windows.rows(registration),
       retry: () => this.#retryNow(registration),
-      onChange: (listener) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
+      listeners,
       unsubscribe,
-      [Symbol.dispose]: unsubscribe,
-    };
+    });
   }
 
   /**
@@ -358,6 +354,7 @@ export class LiveClient {
       scheduleReconnect: (afterMs) => this.#scheduleReconnect(afterMs),
       retryLater: (registration, afterMs) => this.#retryLater(registration, afterMs),
       closeSocket: (code, reason) => this.#socket?.close(code, reason),
+      refused: (error) => this.#refused.heard(error),
       report: (error) => this.#onError(error),
     };
   }
@@ -377,6 +374,7 @@ export class LiveClient {
 
   /** The re-subscribe itself, timed or asked for (`LiveHandle.retry`). Cancels a pending timer. */
   #retryNow(registration: Registration): boolean {
+    if (this.#refused.standing) this.wake();
     const held = this.#registrations.get(registration.sid) === registration;
     if (!held || !this.#connected || registration.state !== 'failed') return false;
     this.#retries.get(registration.sid)?.();

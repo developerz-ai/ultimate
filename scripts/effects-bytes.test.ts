@@ -21,6 +21,8 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { rm, rmdir } from 'node:fs/promises';
 // why: same import, same reason — `relative` keeps the generated specifier honest.
 import { dirname, join, relative, resolve } from 'node:path';
+import { measureDocumentJs } from '../packages/cli/src/budgets-measure';
+import { buildIslands, writeIslands } from '../packages/cli/src/island-bundle';
 import { solidJsxPlugin } from '../packages/cli/src/solid-loader';
 
 const SRC = resolve(import.meta.dir, '..', 'packages', 'effects', 'src');
@@ -200,15 +202,43 @@ describe('@ultimat3/effects — ShaderBackground presets are lazy chunks', () =>
     }
   }, 30_000);
 
-  test('known gap: an unsplit build (a lone island) inlines every preset into the entry', async () => {
-    // Today's behaviour, pinned so the Known-gaps row goes red the day the island bundler splits a
-    // lone island: with no splitting Bun inlines each dynamic import(), so all three presets ride.
-    const outputs = await build('shader-background-unsplit', SHADER, false);
-    expect(outputs.filter((output) => output.kind === 'chunk')).toHaveLength(0);
-    const entry = outputs.find((output) => output.kind === 'entry-point');
-    if (entry === undefined) expect.unreachable('no entry chunk');
-    // A vertex and a fragment program per preset.
-    expect(entry.text.split('#version 300 es').length - 1).toBe(2 * SHADER_PRESETS.length);
-    for (const preset of SHADER_PRESETS) expect(entry.text).toContain(`"${preset}"`);
+  /** A page whose one island is a `ShaderBackground`, through the build that ships islands. */
+  const loneIsland = async () => {
+    const root = join(FIXTURE_DIR, 'app');
+    const file = 'apps/web/site/hero/hero.island.tsx';
+    const source = relative(dirname(join(root, file)), join(SRC, SHADER.dir, SHADER.name));
+    await Bun.write(join(root, 'package.json'), JSON.stringify({ name: 'effects-bytes-fixture' }));
+    await Bun.write(
+      join(root, file),
+      `import { ${SHADER.name} } from '${source.replaceAll('\\', '/')}';\nexport const mount = ${SHADER.name};\n`,
+    );
+    const bundle = await buildIslands(root, { reuse: false });
+    const [entry] = bundle.chunks;
+    if (entry === undefined) expect.unreachable('no island was built');
+    const atLoad = bundle.resolverFor(file).importsOf?.(entry.url) ?? [];
+    const loaded = (urls: readonly string[]) => urls.map((url) => bundle.assetAt(url)?.code ?? '');
+    const out = join(root, 'out');
+    await writeIslands(bundle, out);
+    const { jsBytes } = await measureDocumentJs(`<div data-x-entry="${entry.url}"></div>`, out);
+    return { boots: [entry.code, ...loaded(atLoad)], asked: loaded(entry.lazy ?? []), jsBytes };
+  };
+
+  test('a lone island fetches the preset it draws, and boots with no shader', async () => {
+    const { boots, asked } = await loneIsland();
+    for (const code of boots) expect(code).not.toContain('#version 300 es');
+    const shaders = asked.filter((code) => code.includes('#version 300 es'));
+    expect(shaders).toHaveLength(SHADER_PRESETS.length);
+    for (const code of shaders) {
+      expect(SHADER_PRESETS.filter((preset) => code.includes(`"${preset}"`)).length).toBeLessThan(
+        2,
+      );
+    }
+  }, 30_000);
+
+  test('known gap: budget.js charges every preset, whichever one the page draws', async () => {
+    const { boots, asked, jsBytes } = await loneIsland();
+    const bytes = [...boots, ...asked].map((code) => new TextEncoder().encode(code).byteLength);
+    expect(asked.length).toBeGreaterThan(SHADER_PRESETS.length);
+    expect(jsBytes).toBe(bytes.reduce((sum, one) => sum + one, 0));
   }, 30_000);
 });

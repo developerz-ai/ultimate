@@ -36,6 +36,8 @@ export function refuseShadowedTypes(
   files: readonly GeneratedFile[],
   kind: Generator,
   name: string,
+  /** The columns and flags of the run, as typed: the fix is the same run under another name. */
+  rest: readonly string[] = [],
 ): void {
   const type = names(name).pascal;
   const file = shadowingFile(files, type);
@@ -45,7 +47,7 @@ export function refuseShadowedTypes(
     flag: 'name',
     command: `g ${kind}`,
     reason: `"${name}" becomes the type ${type}, and ${file} imports it beside its own use of ${type} — the global or local type the template means is shadowed and the file does not compile`,
-    fix: ['x g', kind, `${kebab(name)}-${noun}`].join(' '),
+    fix: ['x g', kind, `${kebab(name)}-${noun}`, ...rest].join(' '),
   });
 }
 
@@ -82,6 +84,8 @@ export function refuseShadowedValues(
   files: readonly GeneratedFile[],
   kind: Generator,
   name: string,
+  /** The columns and flags of the run, as typed: the fix is the same run under another name. */
+  rest: readonly string[] = [],
 ): void {
   const value = camel(name);
   if (value === '') return;
@@ -92,6 +96,6 @@ export function refuseShadowedValues(
     flag: 'name',
     command: `g ${kind}`,
     reason: `"${name}" becomes the binding ${value}, and ${file} imports ${value} and declares its own — a module that declares a name it imports does not compile (TS2440)`,
-    fix: ['x g', kind, `${kebab(name)}-${noun}`].join(' '),
+    fix: ['x g', kind, `${kebab(name)}-${noun}`, ...rest].join(' '),
   });
 }

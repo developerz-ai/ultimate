@@ -60,7 +60,8 @@ export async function editAgentsDocRow(
     );
   }
   const next = target.text.replace(edit.from, () => edit.to);
-  const bytes = Buffer.byteLength(target.restore(next), 'utf8');
+  const stored = target.restore(next);
+  const bytes = Buffer.byteLength((await app.stored?.(target.path, stored)) ?? stored, 'utf8');
   const budget = await budgetOf(app);
   if (bytes > budget) {
     return skip(
@@ -68,6 +69,6 @@ export async function editAgentsDocRow(
       `the row would take ${target.path} to ${String(bytes)} bytes, over its ${String(budget)}-byte budget (${VERIFY_FLOOR_FILE} agentsMdMaxBytes); make room, then add this row by hand: ${edit.row}`,
     );
   }
-  await app.write(target.path, target.restore(next));
+  await app.write(target.path, stored);
   return { changed: [target.path], skipped: [] };
 }

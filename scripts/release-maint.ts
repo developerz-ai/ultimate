@@ -6,6 +6,7 @@
 //
 //   bun run scripts/release-maint.ts --major 30 [--dry-run] [--json]
 //   NPM_CONFIG_OTP=<code> bun run scripts/release-maint.ts --major 30 --json
+//   bun run scripts/release-maint.ts --check [--json]     (read-only: is every owed lane in place)
 
 import { renderFixShellArg } from '@ultimat3/core';
 import { flagBool, flagString, parseScriptArgs } from './lib/args';
@@ -26,9 +27,10 @@ import { repoRoot, run } from './lib/run';
 import { todayUtc } from './lib/stability-findings';
 import { listWorkspaces, publishOrder } from './lib/workspaces';
 import { defaultFetch, lookup, REQUEST_TIMEOUT_MS, type RegistryFetch } from './registry-audit';
+import { maintCheckResult } from './release-maint-check';
 
 const SCRIPT = 'release-maint';
-const FLAGS = ['major', 'dry-run', 'json'] as const;
+const FLAGS = ['major', 'check', 'dry-run', 'json'] as const;
 
 export interface MaintLaneSeams {
   readonly changelog: Changelog;
@@ -192,6 +194,14 @@ if (import.meta.main) {
         flags.get('json') === true,
       ),
   });
+  const root = repoRoot();
+  const reads = {
+    changelog: await loadChangelog(root),
+    today: todayUtc(),
+    git: (gitArgs: readonly string[]) => run(['git', ...gitArgs], { cwd: root }),
+    fetch: defaultFetch,
+  };
+  if (flagBool(args, 'check')) report(await maintCheckResult(reads), args.json);
   const major = Number.parseInt(flagString(args, 'major') ?? '', 10);
   if (!Number.isInteger(major) || String(major) !== flagString(args, 'major')) {
     report(
@@ -206,18 +216,13 @@ if (import.meta.main) {
       args.json,
     );
   }
-  const root = repoRoot();
-  const exec = (argv: readonly string[]) => run([...argv], { cwd: root });
   report(
     await maintLaneResult(
       { major, dryRun: flagBool(args, 'dry-run') },
       {
-        changelog: await loadChangelog(root),
-        today: todayUtc(),
+        ...reads,
         packages: publishOrder(await listWorkspaces(root)).map((workspace) => workspace.name),
-        git: (gitArgs) => run(['git', ...gitArgs], { cwd: root }),
-        fetch: defaultFetch,
-        exec,
+        exec: (argv) => run([...argv], { cwd: root }),
       },
     ),
     args.json,

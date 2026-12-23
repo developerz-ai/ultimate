@@ -13,40 +13,82 @@ import { cgroupLines, numeric, readOrNothing, smallest, v1Chain, v2Chain } from 
  */
 const V1_UNLIMITED_FLOOR = 2 ** 62;
 
-/** v2: the smallest numeric `memory.max` from the mount root down to this process's cgroup. */
-const v2Limit = (lines: readonly string[], read: ReadFile): number | undefined =>
-  smallest((v2Chain(lines, read) ?? []).map((dir) => numeric(read(`${dir}/memory.max`))));
+/** The cgroup file a limit was read from: what a plan line names, and where an operator edits it. */
+export type LimitFile = 'memory.max' | 'memory.high' | 'memory.limit_in_bytes';
+
+/** One cgroup limit and the file that set it. */
+export interface CgroupLimit {
+  readonly bytes: number;
+  readonly file: LimitFile;
+}
+
+/** The lowest of `limits`, the first of equals. */
+const lowest = (limits: readonly (CgroupLimit | undefined)[]): CgroupLimit | undefined =>
+  limits.reduce(
+    (least, one) =>
+      one !== undefined && (least === undefined || one.bytes < least.bytes) ? one : least,
+    undefined,
+  );
+
+const limitIn = (dir: string, file: LimitFile, read: ReadFile): CgroupLimit | undefined => {
+  const bytes = numeric(read(`${dir}/${file}`));
+  return bytes === undefined ? undefined : { bytes, file };
+};
+
+/**
+ * One v2 cgroup's limit: the lower of `memory.max`, past which the kernel kills, and `memory.high`,
+ * past which it stalls every allocation to reclaim. A run planned over `high` never dies and never
+ * finishes, so `high` is as much a limit as `max`.
+ */
+const v2Cap = (dir: string, read: ReadFile): CgroupLimit | undefined =>
+  lowest([limitIn(dir, 'memory.max', read), limitIn(dir, 'memory.high', read)]);
+
+/** v2: the smallest cap from the mount root down to this process's cgroup. */
+const v2Limit = (lines: readonly string[], read: ReadFile): CgroupLimit | undefined =>
+  lowest((v2Chain(lines, read) ?? []).map((dir) => v2Cap(dir, read)));
 
 /** v1: `memory.limit_in_bytes` along the memory controller's own hierarchy, the sentinel dropped. */
-const v1Limit = (lines: readonly string[], read: ReadFile): number | undefined =>
-  smallest(
+const v1Limit = (lines: readonly string[], read: ReadFile): CgroupLimit | undefined =>
+  lowest(
     (v1Chain(lines, 'memory', read) ?? []).map((dir) => {
-      const limit = numeric(read(`${dir}/memory.limit_in_bytes`));
-      return limit !== undefined && limit < V1_UNLIMITED_FLOOR ? limit : undefined;
+      const limit = limitIn(dir, 'memory.limit_in_bytes', read);
+      return limit !== undefined && limit.bytes < V1_UNLIMITED_FLOOR ? limit : undefined;
     }),
   );
 
-/** The binding cgroup memory limit, bytes; `undefined` when no cgroup (v2 or v1) caps this process. */
-export function cgroupLimitBytes(read: ReadFile = readOrNothing): number | undefined {
+/** The binding cgroup memory limit; `undefined` when no cgroup (v2 or v1) caps this process. */
+export function cgroupLimit(read: ReadFile = readOrNothing): CgroupLimit | undefined {
   const lines = cgroupLines(read);
-  return smallest([v2Limit(lines, read), v1Limit(lines, read)]);
+  return lowest([v2Limit(lines, read), v1Limit(lines, read)]);
 }
+
+/** Its bytes alone. */
+export const cgroupLimitBytes = (read: ReadFile = readOrNothing): number | undefined =>
+  cgroupLimit(read)?.bytes;
 
 /** What a plan is sized from, and which of the two figures it was — every plan line prints both. */
 export interface MemoryLimit {
   readonly bytes: number;
   readonly source: 'cgroup' | 'machine';
+  /** Which cgroup file, when one was read. */
+  readonly file?: LimitFile;
 }
 
 /** The limit from the two readings: no default, so `undefined` always means "no cgroup cap". */
-export const memoryLimit = (host: number, limit: number | undefined): MemoryLimit =>
+export const memoryLimit = (
+  host: number,
+  limit: number | undefined,
+  file?: LimitFile,
+): MemoryLimit =>
   limit !== undefined && limit <= host
-    ? { bytes: limit, source: 'cgroup' }
+    ? { bytes: limit, source: 'cgroup', ...(file === undefined ? {} : { file }) }
     : { bytes: host, source: 'machine' };
 
 /** This process's own limit: the host's RAM and the cgroup's cap, read now. */
-export const detectMemoryLimit = (read: ReadFile = readOrNothing): MemoryLimit =>
-  memoryLimit(totalmem(), cgroupLimitBytes(read));
+export const detectMemoryLimit = (read: ReadFile = readOrNothing): MemoryLimit => {
+  const limit = cgroupLimit(read);
+  return memoryLimit(totalmem(), limit?.bytes, limit?.file);
+};
 
 /** `MemAvailable` where Linux reports it: reclaimable cache counted as available, as the kernel does. */
 const memAvailable = (read: ReadFile): number | undefined => {
@@ -77,11 +119,11 @@ const headroom = (
     ? undefined
     : Math.max(0, limit - (usage - Math.max(0, cache - shmem)));
 
-/** v2: `memory.max` less `memory.current`, `file` the cache and `shmem` its unreclaimable part. */
+/** v2: the cap less `memory.current`, `file` the cache and `shmem` its unreclaimable part. */
 const v2Headroom = (dir: string, read: ReadFile): number | undefined => {
   const text = read(`${dir}/memory.stat`) ?? '';
   return headroom(
-    numeric(read(`${dir}/memory.max`)),
+    v2Cap(dir, read)?.bytes,
     numeric(read(`${dir}/memory.current`)),
     stat(text, 'file'),
     stat(text, 'shmem'),

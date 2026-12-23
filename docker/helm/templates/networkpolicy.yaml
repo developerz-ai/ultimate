@@ -12,7 +12,8 @@ included, so a VPC database keeps working), never the metadata endpoint or link-
 hardening recipe that narrows it is beside the value; `egress: []` turns filtering off.
 
 Serving roles only. The migrate Job is a pre-install hook: it runs before any ordinary resource of
-the release exists, so a policy here could not cover its first run, and it opens no port.
+the release exists, so a policy here could not cover its first run. Its own is a hook as well, in
+migrate-networkpolicy.yaml.
 */}}
 {{- if .Values.networkPolicy.enabled }}
 {{- range $role, $cfg := .Values.roles }}
@@ -28,7 +29,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
       app.kubernetes.io/component: {{ $role }}
   policyTypes:
     - Ingress

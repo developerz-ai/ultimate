@@ -75,10 +75,10 @@
     },
     "offline": {
       "metaTitle": "Offline — Postly",
-      "metaDescription": "You are offline. Postly keeps your feed readable and queues anything you write until the connection returns.",
+      "metaDescription": "You are offline. Postly keeps your feed readable and sends your likes when the connection returns.",
       "heading": "You are offline",
-      "body": "The feed you already loaded is still readable. Anything you write is queued and sent when the connection returns.",
-      "queue": "Anything waiting to send stays on this device and goes as soon as you reconnect."
+      "body": "The feed you already loaded is still readable. A like is kept and sent when the connection returns; a post or a comment is not sent, and what you typed stays in its form.",
+      "queue": "Likes waiting to be sent stay on this device and go as soon as you reconnect."
     }
   },
   "app": {
@@ -359,6 +359,7 @@
     "policyDenied": "You do not have permission to do that.",
     "seatsExceeded": "Your plan is full. Upgrade to add another member.",
     "offlineQueued": "You are offline — this will be sent when you reconnect.",
+    "likeRefused": "Your like was not saved. Reload the page, and sign in again if it asks.",
     "updateAvailable": "A new version is ready.",
     "updateAction": "Reload",
     "ssoUnavailable": "Single sign-on is not available right now.",

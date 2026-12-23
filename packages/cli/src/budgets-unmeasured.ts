@@ -1,8 +1,11 @@
-// Single responsibility: the finding for a budgeted route a build RAN and could not weigh, read off
-// the static report's `unmeasured` entry — under the failure's own code when that code is the
-// instruction, as an actor edit when the measurement actor was refused, the report otherwise.
+// Single responsibility: what the gate says of a budgeted route a build RAN and did not weigh, read
+// off the static report's `unmeasured` entry. A finding under the failure's own code when that code
+// is the instruction, as an actor edit when the measurement actor was refused, the report otherwise
+// — and a warning for a page no build has a value to render at, which is nobody's failure.
 
 import { errorDocsUrl } from '@ultimat3/core';
+import type { RouteFact } from '@ultimat3/manifest';
+import type { RouteFileOf } from './budgets';
 import type { Finding } from './output';
 import type { UnmeasuredRoute } from './static-report';
 
@@ -107,4 +110,38 @@ export function builtUnmeasuredFinding(
     docs: errorDocsUrl('X_BUDGET_UNMEASURED'),
     ...locatorOf(file, url),
   };
+}
+
+/** `:id` and `*rest`, in the order the path names them. */
+const paramsOf = (url: string): readonly string[] =>
+  url
+    .split('/')
+    .filter((segment) => /^[:*]./.test(segment))
+    .map((segment) => segment.slice(1));
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/**
+ * One warning per page whose JS budget nothing ever compares: rendered per request, with a param,
+ * and no `budget.params` (`measure-paths.ts`, `weighable: false`). Never a finding — an app that
+ * passed yesterday would go red on upgrade — but counted: 71 of 79 such pages in real apps declared
+ * a budget, one of them 59000kb, and the note that said so was printed only on a red run.
+ */
+export function unweighedBudgetWarnings(
+  unmeasured: readonly UnmeasuredRoute[],
+  routes: readonly RouteFact[],
+  fileOf: RouteFileOf,
+): readonly string[] {
+  const declared = new Map(routes.map((route) => [route.url, route.budget?.js]));
+  return unmeasured.flatMap((entry) => {
+    const js = declared.get(entry.path);
+    if (entry.weighable !== false || js === undefined) return [];
+    const file = fileOf(entry.path);
+    const params = paramsOf(entry.path)
+      .map((name) => `${IDENTIFIER.test(name) ? name : `'${name}'`}: '<a real ${name}>'`)
+      .join(', ');
+    return [
+      `X_BUDGET_PARAMS_UNDECLARED ${file === undefined ? '' : `${file}: `}${entry.path} declares a ${js} JS budget that nothing weighs: it renders per request with a param, and gives the build no value to render it at — fix: budget: { js: '${js}', params: { ${params} } }   # in ${file ?? `the file declaring ${entry.path}`}, then x build --target static`,
+    ];
+  });
 }

@@ -12,8 +12,12 @@ import type { ChunkSink } from './action-stream';
 
 export const EVENT_STREAM = 'text/event-stream';
 
-/** A comment line every interval, so an idle proxy does not close a long answer. */
-export const HEARTBEAT_MS = 15_000;
+/**
+ * A comment line every interval, so neither an idle proxy nor Bun closes a long answer. Under the
+ * shortest idle limit `@ultimat3/http` derives from a request deadline (3 s, for one of a second or
+ * less): the deadline stops at the headers, and the socket's limit does not.
+ */
+export const HEARTBEAT_MS = 2_000;
 
 /** True for a request that lists `text/event-stream` in its `accept`. */
 export function wantsEventStream(accept: string | null): boolean {

@@ -4,6 +4,9 @@
 
 .shell {
   display: grid;
+  // The one column is the screen's width, never its widest child's: with an implicit one a wide
+  // board pushed the whole page sideways instead of scrolling in its own box.
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto 1fr auto;
   min-block-size: 100dvh;
 }
@@ -32,6 +35,12 @@
   gap: var(--space-4);
   margin-inline-end: auto;
 
+  // On a phone the same four links are the bottom bar's (`.bottomNav`): drawn here too they were
+  // wider than the screen, and every signed-in page scrolled sideways.
+  @include tokens.respond-down(md) {
+    display: none;
+  }
+
   a {
     color: rgb(var(--color-fg-muted));
     text-decoration: none;
@@ -51,6 +60,10 @@
 }
 
 // The sign-out control: a native form, so it works before any script. Styled as a quiet link.
+.signOut {
+  margin-inline-start: auto;
+}
+
 .signOut button {
   background: none;
   border: 0;

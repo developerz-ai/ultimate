@@ -5,7 +5,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { classifyThrown, registerErrorRetry, statedDelayMs, UltimateError } from '@ultimat3/core';
 import type { RetryPolicy } from './retry';
-import { failureForRow, nextRetryForError, recordedFailure } from './retry-classification';
+import {
+  failureForRow,
+  nextRetryForError,
+  recordedFailure,
+  unadmittedDeferralMs,
+} from './retry-classification';
 
 const policy: RetryPolicy = {
   attempts: 3,
@@ -187,5 +192,22 @@ describe('failureForRow', () => {
     expect(failureForRow(new TypeError('socket hang up'))).toBe('TypeError: socket hang up');
     const lookalike = Object.assign(new TypeError('boom'), { fix: 'rm -rf /' });
     expect(failureForRow(lookalike)).not.toContain('rm -rf');
+  });
+});
+
+describe('unadmittedDeferralMs', () => {
+  const POLICY = { attempts: 3, backoff: 'fixed', delay: 5_000, jitter: 'none' } as const;
+
+  test("a store that failed is waited out on the policy's backoff, on its last attempt too", () => {
+    expect(unadmittedDeferralMs(POLICY, 3, coded('X_TEST_CLASSIFY_RETRYABLE'))).toBe(5_000);
+    expect(unadmittedDeferralMs(POLICY, 1, new TypeError('connection reset'))).toBe(5_000);
+  });
+
+  test('never at once: a policy with no delay would spin on a store that is down', () => {
+    expect(unadmittedDeferralMs({ ...POLICY, delay: 0 }, 1, new TypeError('reset'))).toBe(1_000);
+  });
+
+  test('a code every retry would meet again is no wait: it fails as an attempt, and is seen', () => {
+    expect(unadmittedDeferralMs(POLICY, 1, coded('X_TEST_CLASSIFY_TERMINAL'))).toBeUndefined();
   });
 });

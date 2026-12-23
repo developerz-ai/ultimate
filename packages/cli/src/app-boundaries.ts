@@ -196,13 +196,38 @@ function graphOf(scanned: readonly ScannedFile[]): ImportGraph {
   return importGraph(record);
 }
 
+const isSiteRoute = (path: string): boolean => isRoute(path) && surfaceOf(path) === 'site';
+
+/** A module of an `app/` slice that answers rows: what a page imports to read, never to render. */
+const isSliceRead = (path: string): boolean =>
+  isRepoSpecifier(path) || isService(path) || /\/(?:queries|live)\/[^/]+\.[cm]?ts$/.test(path);
+
+/**
+ * The one way a `site/` page reads rows. It may import neither the database nor `app/`, so a query
+ * in a slice is no way out: importing it is the other rule's violation. The read sits beside the
+ * page instead — `repo.ts` asks, `service.ts` decides, the page imports the service — as
+ * `dummy/social-media-clone/apps/web/site/feed/` is laid out.
+ */
+const siteReadFix = (path: string, imported: string): string => {
+  const beside = (name: string): string => commentSafe(join(dirname(path), name));
+  return `edit ${commentSafe(path)} — import the read from './service' instead of ${commentSafe(imported)}: write it in ${beside('repo.ts')} over db from the app's packages/db, and export it from ${beside('service.ts')}; then: x verify --only boundaries`;
+};
+
 const surfaceFindings = (graph: ImportGraph): readonly Finding[] =>
   checkSurfaceBoundary(graph).map((violation) => {
     const code = boundaryCodeOf(violation.rule);
+    const read =
+      violation.rule === 'site-imports-app' &&
+      isSiteRoute(violation.importer) &&
+      isSliceRead(violation.imported);
     return {
       code,
-      cause: violation.cause,
-      fix: violation.fix,
+      // The clause also keeps this finding its own: `withCutEdits` swaps the fix of a violation it
+      // can plan a cut for, matched by cause, and "delete the import" leaves the page with no read.
+      cause: read
+        ? `${violation.cause} — a site/ page reads its rows beside itself, never through a slice`
+        : violation.cause,
+      fix: read ? siteReadFix(violation.importer, violation.imported) : violation.fix,
       docs: errorDocsUrl(code),
       at: violation.importer,
     };
@@ -263,6 +288,7 @@ const sliceOfImport = (path: string, specifier: string): string | undefined => {
  * slice to read, a new one is what the fix has to name.
  */
 const routeToDbFix = (path: string, specifier: string): string => {
+  if (surfaceOf(path) === 'site') return siteReadFix(path, specifier);
   const then = `then call it from ${commentSafe(path)}`;
   const subject = subjectOf(path);
   const named = subject === undefined ? '<name>' : quoteArg(subject);
@@ -305,7 +331,9 @@ function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
           at: file.path,
         });
       }
-      if (isRoute(file.path) && isDbSpecifier(specifier)) {
+      // A `site/` page reaching into a slice is the surface rule's: one edge is one finding.
+      const crosses = isSiteRoute(file.path) && surfaceOf(specifier) === 'app';
+      if (isRoute(file.path) && isDbSpecifier(specifier) && !crosses) {
         findings.push({
           code: 'X_BOUNDARY_ROUTE_TO_DB',
           cause: `route imports the database ("${specifier}")${isRepoSpecifier(specifier) ? ', through a repo' : ''} — routes call actions and queries`,

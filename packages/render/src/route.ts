@@ -29,6 +29,7 @@ import {
 import type { IslandSpec } from './island';
 import { drainDeclaredIslands } from './island';
 import { assertModeShape } from './modes';
+import { assertRouteAccess } from './route-guard';
 import {
   isModalReserve,
   isRouteNavigation,
@@ -343,6 +344,7 @@ export function defineRoute<TData = RouteData>(
   definition: RouteDefinition<TData> & LoadRequirement<TData>,
 ): RouteConfig<TData> {
   const def = definition as Partial<RouteDefinition<TData>>;
+  assertRouteAccess(def);
 
   if (def.offline === undefined) {
     throw new RouteOfflineMissingError(

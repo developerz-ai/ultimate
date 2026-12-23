@@ -5,7 +5,7 @@
  */
 
 import type { BunPlugin, OnLoadArgs } from 'bun';
-import { RENDER_ENTRY, RENDER_PACKAGE, transformTsx } from './module-loader';
+import { RENDER_ENTRY, RENDER_PACKAGE, serverTsxSource } from './module-loader';
 
 /**
  * The PATH the loader resolved. A `Bun.build` never runs the runtime loader's `onResolve`, so the
@@ -25,8 +25,8 @@ export const serverTsxBuildPlugin: BunPlugin = {
   name: 'ultimate-render-tsx',
   setup(build): void {
     build.onLoad({ filter: /\.tsx$/ }, async ({ path }: OnLoadArgs) => ({
-      contents: transformTsx(await Bun.file(path).text(), BUILD_FACTORY_SPECIFIER),
-      loader: 'js',
+      contents: serverTsxSource(await Bun.file(path).text(), BUILD_FACTORY_SPECIFIER),
+      loader: 'tsx',
     }));
   },
 };

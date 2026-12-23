@@ -11,12 +11,13 @@
 // Every result is filed against a prompt's content hash, so a score is always attributable
 // to an exact prompt rather than "whatever was in main that day".
 
-import { assert, finiteCount, finiteOption } from '@ultimat3/core';
+import { assert, finiteCount, finiteOption, logger, renderFixShellArg } from '@ultimat3/core';
 import type { AgentEvalInput, CaseOutcome } from './eval-agent';
 import { agentPrompt, runAgentCase } from './eval-agent';
 import type { EvalBaseline, Regression } from './eval-baseline';
 import {
   baselinePath,
+  casesMissing,
   describeRegression,
   readBaseline,
   recordingBaselines,
@@ -216,7 +217,23 @@ async function assertEval(
       regressed: result.regressions.map(describeRegression),
     });
   }
+  const recorded = await readBaseline(path);
+  if (recorded !== undefined) warnMissing(input.name, recorded, caseScores(result.cases));
   return result;
+}
+
+/** `eval.*` is one of the events the test kit prints from a green run. */
+function warnMissing(
+  name: string,
+  recorded: EvalBaseline,
+  cases: Readonly<Record<string, number>>,
+): void {
+  const missing = casesMissing(recorded, cases);
+  if (missing.length === 0) return;
+  logger.warn('eval.cases_missing', {
+    cause: `eval "${name}" passed without ${String(missing.length)} case(s) its baseline records: ${missing.join(', ')}; a case that is not run cannot regress`,
+    fix: `x test eval --filter ${renderFixShellArg(name, '<eval>')}   # with the case back in its defineEval() — or ULTIMATE_EVAL_RECORD=1 x test eval drops it in a reviewed diff; from the next major a missing case fails the eval`,
+  });
 }
 
 async function runEval(

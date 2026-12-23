@@ -28,7 +28,7 @@ permanent set is a product surface; the temporary set is forced to shrink.
 | `permanent` | a real product or ops switch — a plan capability, a kill switch, a rollout that became the product | none; it legitimately lives forever |
 | `temporary` | scaffolding around an in-progress change | `expiresAt` and `owner` are **required**; past the expiry every evaluation reports `X_FLAG_EXPIRED` |
 
-`expiresAt` is ISO-8601 — a date (`2026-12-01`, UTC) or a date-time with `Z` or an offset, naming
+`expiresAt` is ISO-8601 — a date (`2027-06-30`, UTC) or a date-time with `Z` or an offset, naming
 a day its month has. `'December 1, 2026'`, `'12/01/2026'`, `'2026-02-30'` and a clock time with no
 zone are `X_FLAG_EXPIRY_INVALID`: each parses, at an instant that depends on the host.
 
@@ -54,7 +54,7 @@ export const newTaxEngine = defineFlag({
   key: 'checkout.new-tax-engine',
   description: 'routes checkout through the rewritten tax engine',
   owner: 'payments',
-  expiresAt: '2026-12-01',
+  expiresAt: '2027-06-30',
   targeting: { default: false, rollout: 10, roles: ['staff'] },
 });
 ```
@@ -117,18 +117,28 @@ actor is one subject kind among several, not a privileged one.
 | anything else | the `subjects` argument at the call site |
 
 ```ts
+import type { Actor } from '@ultimat3/core';
+import { defineFlag, type FlagTargeting, isEnabled } from '@ultimat3/flags';
+
 // whole tenants, named — the 90% case, which is why it has a shorthand
-targeting: { default: false, orgs: ['org_acme'] }
+export const namedOrgs: FlagTargeting = { default: false, orgs: ['org_acme'] };
 
 // 10% of tenants, each one whole
-targeting: { default: false, rollout: 10, bucketBy: 'org' }
-
-// the app's own record kind
-targeting: { default: false, subjects: { bank: ['bank_integration:bbva'] } }
-isEnabled('scraper.persist-profile', actor, { bank: 'bank_integration:bbva' });
+export const tenthOfOrgs: FlagTargeting = { default: false, rollout: 10, bucketBy: 'org' };
 
 // 10% of banks, each bank whole
-targeting: { default: false, rollout: 10, bucketBy: 'bank' }
+export const tenthOfBanks: FlagTargeting = { default: false, rollout: 10, bucketBy: 'bank' };
+
+// the app's own record kind, declared and read
+defineFlag({
+  kind: 'permanent',
+  key: 'scraper.persist-profile',
+  description: 'keep the browser profile between runs, per bank',
+  targeting: { default: false, subjects: { bank: ['bank_integration:bbva'] } },
+});
+
+export const keepsProfile = (actor: Actor): boolean =>
+  isEnabled('scraper.persist-profile', actor, { bank: 'bank_integration:bbva' });
 ```
 
 `actor` and `org` are resolved from the `Actor` and **never** from the call-site map — one source

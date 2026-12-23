@@ -17,13 +17,12 @@ import {
   type RequestedRange,
 } from '@ultimat3/http';
 import { policyCapability } from '@ultimat3/policy';
-import { coerceQuery } from '@ultimat3/schema';
 import type { DownloadFile } from './download';
 import { mintDownloadUrl, serveDownloadFile } from './download';
 import { DOWNLOAD_GRANT_PARAM } from './download-token';
 import { QueryInputInvalidError } from './errors';
 import { rateLimitedByHandler } from './http';
-import { absentArraysOf } from './input-shape';
+import { searchInputOf } from './input-shape';
 import { pageControlsOf } from './page-controls';
 import type { AnyQuery } from './query';
 
@@ -45,7 +44,7 @@ export function toDownloadRoute(
     if (page !== undefined) {
       throw new QueryInputInvalidError(name, 'a download answers one file — it takes no _first');
     }
-    const input = absentArraysOf(target.input, coerceQuery(target.input, rest));
+    const input = searchInputOf(name, target.input, rest);
     if (token === undefined) {
       // The MINT is the call a caller makes; a serve is a player's fetch, often many `Range:`
       // windows, of a URL this already counted — so only the mint counts, as a rows read does.

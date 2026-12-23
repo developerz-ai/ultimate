@@ -37,6 +37,15 @@ const sum = (a: Counts, b: Counts): Counts => ({
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/**
+ * What one attempt adds to its job's `durationMs`: whole milliseconds, and nothing when its worker
+ * measured none, or measured no number. Left out and never refused: the settle it rides on has landed,
+ * and one `NaN` in the sum — `null` once it is JSON, which the counters' column refuses — costs every
+ * other attempt tallied with it.
+ */
+export const talliedMs = (durationMs: number | undefined): number =>
+  durationMs !== undefined && Number.isFinite(durationMs) ? Math.round(durationMs) : 0;
+
 export interface MemoryCounters {
   add(job: string, outcome: CounterOutcome, durationMs: number, atMs: number): void;
   list(query: { readonly job: string; readonly sinceMs: number }): readonly JobCounter[];

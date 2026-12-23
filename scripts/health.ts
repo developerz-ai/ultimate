@@ -241,26 +241,34 @@ const judgeNpmTree = (read: NpmTreeRead): Judgement => {
   return npmTreeVerdict({ audit });
 };
 
+/**
+ * Whether `kept` is all of `page`. An entry nobody could read is one nobody judged, and an error
+ * object is no page: narrowed first, both shrank to a shorter or empty list, which reads `healthy`.
+ */
+const readWhole = (page: unknown, kept: readonly unknown[]): boolean =>
+  Array.isArray(page) && kept.length === page.length;
+
 const judgeAlarms = (read: AlarmsRead, nowMs: number): Judgement => {
-  if (read.issues === undefined) {
+  const issues = narrowIssues(read.issues);
+  if (!readWhole(read.issues, issues)) {
     return unreadable(
       'automation-alarms',
       ROW_COMMANDS['automation-alarms'],
-      'gh printed no JSON document',
+      'gh printed no JSON document, or one that is not a list of readable issues',
     );
   }
-  return alarmsVerdict({ issues: narrowIssues(read.issues), nowMs });
+  return alarmsVerdict({ issues, nowMs });
 };
 
 const judgeDependabot = (read: DependabotRead, nowMs: number): Judgement => {
-  if (read.prs === undefined) {
+  const prs = narrowPrs(read.prs);
+  if (!readWhole(read.prs, prs)) {
     return unreadable(
       'dependabot-not-stuck',
       ROW_COMMANDS['dependabot-not-stuck'],
-      'gh printed no JSON document',
+      'gh printed no JSON document, or one that is not a list of readable PRs',
     );
   }
-  const prs = narrowPrs(read.prs);
   const verdict = dependabotVerdict({ prs, nowMs });
   // A stuck PR on the page is confirmed whatever the page hides: unverdicted never mutes it.
   if (verdict.verdict === 'unhealthy') return verdict;

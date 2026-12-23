@@ -10,7 +10,7 @@
  */
 
 import type { EnvSchema } from '@ultimat3/core';
-import { defineConfig, defineEnv, defineMeasurementActor } from '@ultimat3/core';
+import { defineConfig, defineEnv, defineMeasurementActor, isLocal } from '@ultimat3/core';
 
 export const envSchema = {
   // Declared for its value in `.env.example`, which `bin/setup` copies to `.env`: the typed
@@ -41,6 +41,11 @@ export const env = defineEnv(envSchema);
 
 export const config = defineConfig({
   name: 'postly',
+  // Where a browser refused a page is sent. Postly keeps no password, so its sign-in "page" is the
+  // provider's: GitHub's, or on a fresh clone the development issuer's (`dev-sign-in.ts`), which
+  // mounts in development and test alone. Without it a visitor whose session ended was shown a 401
+  // whose "Sign in" went to the marketing page.
+  auth: { signInPath: isLocal() ? '/auth/sso/dev' : '/auth/sso/github' },
   // No locales here: they are the catalogs' (`defineCatalogs` in `packages/i18n/src/index.ts`). No
   // zone or currency default either — every format call names its zone, every `Money` its currency.
 

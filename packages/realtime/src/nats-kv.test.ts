@@ -364,3 +364,58 @@ describe('a presence set past one batch', () => {
     );
   });
 });
+
+// `nats`' `requestMany` RESOLVES when its wait runs out, with whatever arrived: a connection that
+// dropped under a batch read as a room with nobody in it, and the sweep announced every live
+// member's `leave` — which nothing corrected, because the next sweep re-tracks them silently.
+describe('a batch read that never finished', () => {
+  const GET = '$JS.API.DIRECT.GET';
+
+  test('is refused, whether some of it arrived or none — never answered as the set', async () => {
+    const { set, broker } = await harness();
+    for (const member of ['a', 'b', 'c']) await set.put('presence.room', member, 'v', 30_000);
+
+    for (const arrived of [0, 1, 3]) {
+      broker.cut(GET, arrived);
+      expect(codeOf(await caught(set.entries('presence.room')))).toBe('X_TRANSPORT_UNAVAILABLE');
+    }
+    expect(await set.entries('presence.room')).toHaveLength(3);
+    // An empty set is still an answer: the server says so (`404`), and nothing is refused.
+    expect(await set.entries('presence.nobody')).toEqual([]);
+  });
+
+  test('a cut under the sweep announces no leave, and the member that really left still is', async () => {
+    const { set, broker, tick } = await harness();
+    const sent: string[] = [];
+    const transport = {
+      name: 'nats',
+      publish: async (_subject: string, payload: string) => void sent.push(payload),
+      subscribe: async () => ({ subject: '', unsubscribe: () => undefined }),
+      close: async () => undefined,
+      onReconnect: () => () => undefined,
+      shared: set,
+    };
+    const presence = new PresenceRegistry({ transport, ttlMs: 30_000 });
+    const room = topic('org', 'o1', 'cursors');
+    await presence.join(room, { id: 'stays', actorId: 'alice' });
+    tick(20_000);
+    await presence.join(room, { id: 'goes', actorId: 'bob' });
+
+    // The election's read first, then the room's own: a cut in either fails the pass whole.
+    for (const survivesElection of [false, true]) {
+      if (survivesElection) {
+        broker.cut(GET, 0);
+        expect(codeOf(await caught(presence.sweep(room)))).toBe('X_TRANSPORT_UNAVAILABLE');
+      } else {
+        broker.cut(GET, 0);
+        expect(codeOf(await caught(presence.sweepAll()))).toBe('X_TRANSPORT_UNAVAILABLE');
+      }
+    }
+    expect(await presence.sweepAll()).toEqual([]);
+
+    tick(5_000);
+    expect(await presence.heartbeat(room, 'stays')).toBe(true);
+    await set.drop(`presence.${room}`, 'goes');
+    expect((await presence.sweepAll()).map((member) => member.id)).toEqual(['goes']);
+  });
+});

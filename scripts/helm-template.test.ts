@@ -178,9 +178,10 @@ async function policies(extra: readonly string[] = []): Promise<readonly Policy[
 }
 
 describe.skipIf(HELM === null)('unit · docker/helm NetworkPolicy rendered', () => {
-  test('a default render filters egress on every role, and excepts the metadata range', async () => {
+  test('a default render filters egress on every role and the migrate Job, and excepts the metadata range', async () => {
     const rendered = await policies();
     expect(rendered.map((doc) => doc.metadata.name).sort()).toEqual([
+      'app-ultimate-migrate',
       'app-ultimate-scheduler',
       'app-ultimate-sync',
       'app-ultimate-web',
@@ -204,9 +205,21 @@ describe.skipIf(HELM === null)('unit · docker/helm NetworkPolicy rendered', () 
       '--set-json',
       'networkPolicy.egress=[{"to":[{"ipBlock":{"cidr":"10.1.0.0/16"}}]}]',
     ]);
-    expect(own[0]?.spec.egress).toEqual([{ to: [{ ipBlock: { cidr: '10.1.0.0/16' } }] }]);
+    const mine = { to: [{ ipBlock: { cidr: '10.1.0.0/16' } }] };
+    for (const doc of own) {
+      // The migrate Job keeps the default list under yours: a roles' list may leave its server out.
+      const floor = doc.metadata.name === 'app-ultimate-migrate' ? await defaultEgress() : [];
+      expect({ name: doc.metadata.name, egress: doc.spec.egress }).toEqual({
+        name: doc.metadata.name,
+        egress: [...floor, mine],
+      });
+    }
     const off = await policies(['--set-json', 'networkPolicy.egress=[]']);
-    expect(off[0]?.spec.policyTypes).toEqual(['Ingress']);
-    expect(off[0]?.spec.egress).toBeUndefined();
+    for (const doc of off) {
+      expect({ types: doc.spec.policyTypes, egress: doc.spec.egress }).toEqual({
+        types: ['Ingress'],
+        egress: undefined,
+      });
+    }
   });
 });

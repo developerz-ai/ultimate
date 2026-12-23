@@ -120,6 +120,25 @@ export function rateLimitDeferralMs(
   return jitterStatedDelay(wait, cap, random);
 }
 
+/** The least a run waits on a store that just failed it: a policy with no delay would spin on it. */
+const STORE_FAILED_WAIT_MS = 1_000;
+
+/**
+ * How long a run kept from its body by its limiter's FAILING store waits to be admitted again
+ * (`refusedBeforeBody`): the policy's backoff, its attempt uncounted — what the worker's own admission
+ * does when `job.concurrency`'s store fails (`worker-admit.ts`). Counted, a database blip spent the
+ * attempts of jobs that never ran, and dead-lettered one on its last. `undefined` for a code every
+ * retry would meet again: that one fails as an attempt, and is seen.
+ */
+export function unadmittedDeferralMs(
+  policy: RetryPolicy,
+  attempt: number,
+  error: unknown,
+): number | undefined {
+  if (classifyThrown(error) === 'terminal') return undefined;
+  return Math.max(STORE_FAILED_WAIT_MS, backoffDelayMs(policy, attempt));
+}
+
 /**
  * A thrown value as a job ROW keeps it: core's rendering, plus the error's own `fix:`, plus — after
  * `CALLER_FIX_SEPARATOR` — its declared `callerFix`, the one part `callerFailure` hands a caller.

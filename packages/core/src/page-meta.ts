@@ -100,3 +100,10 @@ export const CLIENT_NAVIGATION_SCOPE_HEADER = 'x-ultimate-navigation-scope';
  * that must be a real document load (nothing ran; the browser loads it once).
  */
 export const CLIENT_NAVIGATION_LOCATION_HEADER = 'x-ultimate-location';
+
+/**
+ * On the redirect a REFUSED form submission is answered with (`@ultimat3/action`'s `native`): the
+ * page it names is the form's own, so the router puts back what the person typed. A success carries
+ * none: its form starts empty.
+ */
+export const CLIENT_NAVIGATION_REFUSED_HEADER = 'x-ultimate-refused';

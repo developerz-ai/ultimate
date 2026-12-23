@@ -54,6 +54,12 @@ describe('unit · x g sign-in --oidc is wiring over oidcLogin', () => {
     expect(oidc).toContain('export const toActor = (');
   });
 
+  test('oidc.ts names the option a company issuer needs, in the form the dev issuer survives', () => {
+    const line = /`(emailDomains: [^`]+)`/.exec(ofName('/oidc.ts'))?.[1] ?? '';
+    // The dev issuer signs in `dev@example.test`: a bare list would refuse it on a fresh clone.
+    expect(line).toBe("emailDomains: devIdp ? undefined : ['corp.example']");
+  });
+
   test('the mechanism is no longer copied: neither wiring file discovers, registers or memoises', () => {
     const copied = [
       'discoverOAuthProvider',

@@ -65,12 +65,13 @@ export function vendorPlaceholderPlugin(nonce: string): BunPlugin {
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
+/** The quoted placeholder of `pkg`, as the source of a pattern. */
+export const vendorSpecifierSource = (pkg: string, nonce: string): string =>
+  escaped(JSON.stringify(vendorPlaceholder(pkg, nonce)));
+
 /** The quoted placeholder where a module specifier stands: after `from`, `import` or `import(`. */
 const specifierAt = (pkg: string, nonce: string): RegExp =>
-  new RegExp(
-    `(\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)${escaped(JSON.stringify(vendorPlaceholder(pkg, nonce)))}`,
-    'g',
-  );
+  new RegExp(`(\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)${vendorSpecifierSource(pkg, nonce)}`, 'g');
 
 /** Whether `code` still imports Solid through a placeholder of `nonce`. */
 export function holdsVendorSpecifier(code: string, nonce: string): boolean {
@@ -93,13 +94,18 @@ export function swapVendorSpecifiers(
   return out;
 }
 
+/** `a as b, c` → `[['a','b'], ['c','c']]`: each binding of an import or export list, both names. */
+export const clauseBindings = (clause: string): readonly (readonly [string, string])[] =>
+  clause.split(',').flatMap((binding) => {
+    const [from = '', to = from] = binding.trim().split(/\s+as\s+/);
+    return from === '' ? [] : [[from, to] as const];
+  });
+
 /** `{a as b, "c" as d}` → `a`, `c`: the name the package must export. */
 const importedNames = (clause: string): readonly string[] =>
-  clause
-    .split(',')
-    .map((binding) => binding.trim().split(/\s+as\s+/)[0] ?? '')
-    .filter((name) => name !== '')
-    .map((name) => (name.startsWith('"') ? (JSON.parse(name) as string) : name));
+  clauseBindings(clause).map(([name]) =>
+    name.startsWith('"') ? (JSON.parse(name) as string) : name,
+  );
 
 /**
  * Adds what `code` imports through each placeholder to `needs`. A named import or re-export and a
@@ -112,7 +118,7 @@ export function readVendorImports(code: string, needs: VendorNeeds, nonce: strin
     const occurrences = [...code.matchAll(specifierAt(pkg, nonce))].length;
     if (occurrences === 0) continue;
     needs[pkg].imported = true;
-    const spec = escaped(JSON.stringify(vendorPlaceholder(pkg, nonce)));
+    const spec = vendorSpecifierSource(pkg, nonce);
     let read = 0;
     for (const match of code.matchAll(
       new RegExp(`\\b(?:import|export)\\s*\\{([^}]*)\\}\\s*from\\s*${spec}`, 'g'),
@@ -135,6 +141,18 @@ export function vendorNeedsOf(
   const needs = emptyVendorNeeds();
   for (const one of outputs) readVendorImports(one.code, needs, one.nonce);
   return VENDOR_PACKAGES.some((pkg) => needs[pkg].imported) ? needs : undefined;
+}
+
+/** What several groups need between them, each needing names only: one vendor's exports. */
+export function unionNeeds(all: readonly VendorNeeds[]): VendorNeeds {
+  const needs = emptyVendorNeeds();
+  for (const one of all) {
+    for (const pkg of VENDOR_PACKAGES) {
+      for (const name of one[pkg].names) needs[pkg].names.add(name);
+      if (one[pkg].imported) needs[pkg].imported = true;
+    }
+  }
+  return needs;
 }
 
 const sorted = (names: Iterable<string>): readonly string[] =>

@@ -386,6 +386,9 @@ export type {
   SimulationState,
 } from './job-simulate';
 export { JOB_SIM_SEED_ENV, simulateJobs } from './job-simulate';
+// The page a live island's test mounts it on: a sync target and the `WebSocket` it dials.
+export type { LiveIslandPage, LiveIslandPageOptions, PageSocket } from './live-island-page';
+export { liveIslandPage } from './live-island-page';
 export type { LiveConnection, LiveNodeHandle, LiveNodeOptions } from './live-node';
 export { liveNode } from './live-node';
 // The store a mutator's `local()` half writes into under test — the Map every app hand-rolled.
@@ -568,3 +571,4 @@ export {
 } from './test-types';
 export type { TestService } from './test-types-services';
 export { TEST_SERVICE_ENV, TEST_SERVICES_START } from './test-types-services';
+export { testWarningsIn } from './test-warning';

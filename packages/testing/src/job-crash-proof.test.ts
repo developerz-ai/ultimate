@@ -1,7 +1,8 @@
 // `crashProof` on the probe's job, killed for real: three steps and a call out between the first
 // two. Killed after `charge` or before the ack, the call out is made twice — red; after `create`, the
 // dead attempt never reached it — green. Wrapped in a step it is green everywhere. A lost answer
-// reruns a step and is only reported; a kill inside `once` ends unknown, never as a divergence.
+// is read back for a step that ran, and reported when a body replays over it, never red; a kill inside
+// `once` ends unknown, never as a divergence.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ErrorReporter } from '@ultimat3/core';
@@ -100,17 +101,29 @@ describe('crashProof: every boundary of the probe job, killed', () => {
     expect((await crashProof(reads, ORDER)).divergences).toEqual([]);
   });
 
-  test('a lost answer reruns the step it lost — reported, never red', async () => {
+  // It asserted one rerun until 2026-12-23. The rule that ended it is the step writer's
+  // (`packages/jobs/src/steps-write.ts`): a completed step whose write got no answer is READ BACK, and
+  // found, so the charge is made once. A rerun now takes a store that lost the read as well.
+  test('a lost answer no longer reruns the step it lost: the record is read back', async () => {
     const charged = declare('lost', async ({ step }) => {
       await step.run('charge', async () => (await call('charge')).status);
     });
     const report = await crashProof(charged, ORDER);
     expect(report.divergences).toEqual([]);
-    expect(report.reruns).toContainEqual({
-      boundary: 'charge',
-      effect: 'network:POST pay.example/charge',
-      clean: 1,
-      rerun: 2,
+    expect(report.boundaries.map((one) => one.at)).toEqual(['charge', 'ack']);
+    expect(report.reruns).toEqual([]);
+  });
+
+  test('a lost sleep record replays the body: its call outside a step is a rerun, reported', async () => {
+    const sleeping = declare('lost-sleep', async ({ step }) => {
+      await call('ping');
+      await step.sleep('1h');
+    });
+    expect((await crashProof(sleeping, ORDER)).reruns).toContainEqual({
+      boundary: 'sleep:1h',
+      effect: 'network:POST pay.example/ping',
+      clean: 2,
+      rerun: 3,
     });
   });
 

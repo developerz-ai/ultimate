@@ -43,6 +43,12 @@ describe('finished · lanes-exist', () => {
       'X_FINISHED_LANE_ABSENT',
       'X_FINISHED_LANE_ABSENT',
     ]);
+    // A dry run alone never turns the row green: the fix names the command that cuts the lane too.
+    for (const one of row.findings.slice(1)) {
+      expect(one.fix).toContain(
+        'NPM_CONFIG_OTP=<code> bun run scripts/release-maint.ts --major 30 --json',
+      );
+    }
   });
 
   test('a branch that only shares the prefix, or a maint tag off the line, is absent', async () => {

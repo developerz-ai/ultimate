@@ -5,6 +5,7 @@
 
 import type { Clock } from '@ultimat3/core';
 import { logger, recordLeaseLost, renderThrowable } from '@ultimat3/core';
+import { cancelledUnder } from './cancel-end';
 import { nowMs } from './clock';
 import type { ClaimedJob, JobDriver, JobRecord } from './driver';
 import { LeaseLostError } from './errors';
@@ -139,7 +140,7 @@ export function startLeaseHeartbeat(options: LeaseHeartbeatOptions): LeaseHeartb
     timer.stop();
     abandon();
     const row = await boundedRead();
-    if (row?.state !== 'cancelled') {
+    if (row?.state !== 'cancelled' && !cancelledUnder(row, claimed)) {
       logLost(undefined, 'not-ours');
       return;
     }

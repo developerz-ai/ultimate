@@ -110,6 +110,12 @@ export interface HttpConfig {
    * stage timings beside it (`slow-request-log.ts`). `0` writes none. Default 1,000.
    */
   readonly slowRequestMs: number;
+  /**
+   * The same figure for ONE route, by its pattern as the line's `http.route` names it, in place of
+   * `slowRequestMs`: `{ '/v1/events': 0 }` for a long poll, which waits on purpose and was 99.8 %
+   * of one app's warnings. A pattern the server does not mount is `X_CONFIG_INVALID`.
+   */
+  readonly slowRequestMsByRoute: Readonly<Record<string, number>>;
   readonly locale: LocaleConfig;
   readonly tz: TimeZoneConfig;
   readonly cors: CorsConfig;
@@ -137,6 +143,7 @@ export interface HttpConfigInput {
   readonly maxInflight?: number;
   readonly shedLagMs?: number;
   readonly slowRequestMs?: number;
+  readonly slowRequestMsByRoute?: Readonly<Record<string, number>>;
   readonly locale?: Partial<LocaleConfig>;
   readonly tz?: Partial<TimeZoneConfig>;
   readonly cors?: Partial<CorsConfig>;
@@ -210,6 +217,22 @@ const assertFiniteCount = (
     throw httpCountInvalid(name, value, expected, example);
   }
   return value;
+};
+
+/** Each route's own `slowRequestMs`, screened as the shared one is and refused by its pattern. */
+const slowByRoute = (
+  declared: Readonly<Record<string, number>>,
+): Readonly<Record<string, number>> => {
+  for (const [route, ms] of Object.entries(declared)) {
+    assertFiniteCount(
+      `slowRequestMsByRoute['${route}']`,
+      ms,
+      MAX_TIMER_MS,
+      'a whole number of milliseconds, where 0 means no slow-request line for this route',
+      `slowRequestMsByRoute: { '${route}': 0 }`,
+    );
+  }
+  return { ...declared };
 };
 
 const MAX_PORT = 65_535;
@@ -365,6 +388,7 @@ export const defineHttpConfig = (input: HttpConfigInput = {}): HttpConfig => {
       'a whole number of milliseconds, where 0 means no slow-request line',
       'slowRequestMs: 1_000',
     ),
+    slowRequestMsByRoute: slowByRoute(input.slowRequestMsByRoute ?? {}),
     locale: { ...DEFAULT_LOCALE_CONFIG, ...input.locale },
     tz: { ...DEFAULT_TZ_CONFIG, ...input.tz },
     cors,

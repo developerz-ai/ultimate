@@ -50,23 +50,34 @@ export class StepOutcomeUnknownError extends UltimateError {
  * outcome is unknown — undoing something that may not have happened is a person's call.
  */
 export class JobCompensationFailedError extends UltimateError {
+  /** What the compensator threw: a rate limit is "not yet", and spends no attempt of the unwind. */
+  readonly raised: unknown;
+
   constructor(input: {
     job: string;
     step: string;
-    outcome: 'failed' | 'unknown';
+    /** `unreached`: the body ended before it was back at the step, so nothing registered its undo. */
+    outcome: 'failed' | 'unknown' | 'unreached';
     reason: string;
+    raised?: unknown;
   }) {
     const unknown = input.outcome === 'unknown';
+    const unreached = input.outcome === 'unreached';
     super({
       code: 'X_JOB_COMPENSATION_FAILED',
       cause: unknown
         ? `job "${input.job}" is unwinding and step "${input.step}" is once with an unknown outcome (X_STEP_OUTCOME_UNKNOWN), so its compensator cannot know whether there is anything to undo`
-        : `job "${input.job}" is unwinding and the compensator of step "${input.step}" failed: ${input.reason}`,
+        : unreached
+          ? `job "${input.job}" is unwinding and its body ended before it was back at step "${input.step}", which an earlier attempt completed, so the compensate it declares there is not known: ${input.reason}`
+          : `job "${input.job}" is unwinding and the compensator of step "${input.step}" failed: ${input.reason}`,
       fix: unknown
         ? `x jobs resolve-step <id> ${renderFixShellArg(input.step, '<step>')} --ran --output '<json>'   # or --not-ran; then x jobs retry <id>, and completed compensators replay`
-        : `x jobs retry <id>   # once the compensate of step.run('${input.step}', …) in job('${input.job}') is repaired: completed compensators replay`,
+        : unreached
+          ? `x jobs retry <id>   # once the body of job('${input.job}') gets back to step.run('${input.step}', …): it is undone first, then the steps before it`
+          : `x jobs retry <id>   # once the compensate of step.run('${input.step}', …) in job('${input.job}') is repaired: completed compensators replay`,
       meta: { job: input.job, step: input.step, outcome: input.outcome },
     });
+    this.raised = input.raised;
   }
 }
 

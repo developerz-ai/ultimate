@@ -5,8 +5,9 @@
 //
 // why: a framework range cannot floor a dependency's own dependency. `overrides` reach an app's
 // lockfile only, and a direct floor in the framework's manifest nests a patched copy beside the
-// app's hoisted vulnerable one, a false green. The app's `bun update` is the floor until upstream
-// raises its own.
+// app's hoisted vulnerable one, a false green. The app's lockfile is the floor until upstream
+// raises its own: `bun update` inside the declared range, an `overrides` entry past it. This
+// repository's own lockfile holds it too, or the row acknowledges nothing (`unflooredFinding`).
 
 /** One acknowledged exposure set: `advisories` in `via`, reached through `manifest`'s `dependency`. */
 export interface AcknowledgedAdvisory {
@@ -38,5 +39,17 @@ export const ADVISORY_ACKNOWLEDGED: readonly AcknowledgedAdvisory[] = [
       'every sass release declares immutable ^5.1.5 and source-map-js >=0.6.2 <2.0.0, which admit immutable < 5.1.8 and source-map-js < 1.2.2; the bun.lock of this repo already resolves the patched versions. Exit: sass raises both floors (issue #1221)',
     appFix: 'bun update immutable source-map-js',
     expires: '2027-02-25',
+  },
+  {
+    manifest: 'packages/cli/package.json',
+    // why: no plugin release declares a patched parse5 line and nothing loads the package: an
+    // `overrides` entry is the whole floor, here, in `x new` and in `x doctor`.
+    dependency: '@solidjs/babel-plugin',
+    advisories: ['GHSA-wp8c-jm64-5g84'],
+    via: ['parse5'],
+    reason:
+      'every @solidjs/babel-plugin release declares parse5 ^7.1.2 and only 8.1.1 is patched. The plugin bundles its own parse5 and requires none, and that copy reads a template at build with its text replaced and its attributes dropped, so the two surrogates never reach it (packages/cli/src/advisory-parse5.test.ts). Exit: the plugin declares and bundles parse5 8.1.1 or later',
+    appFix: "bun pm pkg set 'overrides[@solidjs/babel-plugin][parse5]=^8.1.1' && bun install",
+    expires: '2027-03-20',
   },
 ];

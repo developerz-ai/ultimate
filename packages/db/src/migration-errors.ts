@@ -9,6 +9,7 @@
 import { renderFixShellArg, singleLine } from '@ultimat3/core';
 import { DESTRUCTIVE_CAUSE, DESTRUCTIVE_MARKER, type DestructiveStatement } from './destructive';
 import { DbError } from './errors';
+import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
 import type { MigrationFork } from './migration-fork';
 import { statementExcerpt } from './statement-excerpt';
 
@@ -286,3 +287,37 @@ export const migrationConcurrentPartitioned = (
     meta: { id, sqlState: '0A000' },
     sourceError,
   });
+
+export interface RowsHoldNull {
+  readonly id: string;
+  readonly table: string;
+  readonly column: string;
+  readonly sourceError: unknown;
+}
+
+/**
+ * A column the entity made required while rows still hold NULL in it: the generated step's own scan
+ * refused (`not-null-contract.ts`). Bare, it read as a CHECK the author never wrote, and its fix
+ * asked for psql and a `DATABASE_URL` the embedded database has neither of. The pending step stays
+ * ahead of every later migration, so making the column optional again changes nothing by itself —
+ * which is why the embedded line rebuilds: it ends the wait whichever way the author goes.
+ */
+export const migrationRowsHoldNull = (held: RowsHoldNull): DbError => {
+  const { id, table, column, sourceError } = held;
+  const file = `packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql`;
+  const inTable = renderFixShellArg(table, '<table>');
+  const inColumn = renderFixShellArg(column, '<column>');
+  return new DbError({
+    code: 'X_DB_STATEMENT_FAILED',
+    cause:
+      `[SQLSTATE 23514] migration "${id}" makes "${table}"."${column}" required, and rows of ` +
+      `"${table}" hold NULL in it; every later migration waits behind this one`,
+    fix: embeddedDev()
+      ? embeddedResetFix(
+          `an empty table has no NULL to refuse; to keep the rows, put update "${inTable}" set "${inColumn}" = <value> where "${inColumn}" is null; above the validate line of ${file} and run x db migrate`,
+        )
+      : `psql "$DATABASE_URL" -c 'update "${inTable}" set "${inColumn}" = <value> where "${inColumn}" is null'   # with a value for those rows, then run the migration again: this step picks up where it stopped`,
+    meta: { id, table, column, sqlState: '23514' },
+    sourceError,
+  });
+};

@@ -180,6 +180,8 @@ class OpenAiProvider implements Provider {
     });
     for await (const frame of readSse(response.body, this.name)) {
       for (const chunk of completion.push(frame)) yield chunk;
+      // The answer is over when the wire says so: a proxy may hold the connection open after it.
+      if (completion.sentinelSeen()) break;
     }
     // The socket closed: the calls of a finished turn, for a server that never sends `[DONE]`.
     for (const chunk of completion.end()) yield chunk;
@@ -272,6 +274,7 @@ class OpenAiProvider implements Provider {
         // says why, and both providers call the same pair.
         detail: withoutKey(await detailOf(response), apiKey),
         envVar: API_KEY_ENV,
+        headers: response.headers,
       });
     }
     return response;

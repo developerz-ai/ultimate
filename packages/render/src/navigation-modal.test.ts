@@ -379,3 +379,81 @@ describe('from code', () => {
     expect(modal(win)).toBeNull();
   });
 });
+
+describe('a half-written form in a modal', () => {
+  /** `/note` over `/a`, its one box holding `text`; what the tab's storage keeps for it. */
+  const write = async (text = 'half a thought') => {
+    const held: Record<string, string> = {};
+    const box = () =>
+      Object.assign(h('textarea', { name: 'body', type: 'textarea' }), {
+        name: 'body',
+        value: '',
+        defaultValue: '',
+        autocomplete: '',
+      });
+    const opened = open({
+      '/note': () =>
+        htmlAnswer('modal:Note', modalPage('Note', [h('form', { action: '/n' }, [box()])])),
+    });
+    Object.assign(opened.win, {
+      sessionStorage: {
+        getItem: (key: string) => held[key] ?? null,
+        setItem: (key: string, value: string) => {
+          held[key] = value;
+        },
+        removeItem: (key: string) => {
+          delete held[key];
+        },
+      },
+    });
+    const show = async () => {
+      await currentRouter()?.openModal('/note');
+      await settle();
+      return modal(opened.win)?.querySelector('textarea') as ReturnType<typeof box> | null;
+    };
+    const field = await show();
+    if (field !== null) field.value = text;
+    return { ...opened, held: () => Object.keys(held), show };
+  };
+
+  test.each<[string, (win: FakeWindow) => void]>([
+    ['Escape', (win) => modal(win)?.dispatchEvent(new Event('cancel', { cancelable: true }))],
+    ['Back', (win) => win.history.back()],
+    ['a link to another page', (win) => click(win, 'away')],
+    ['a deeper step', (win) => click(win, 'deeper')],
+  ])('%s leaves the text for the next time it opens', async (_name, leave) => {
+    const { win, held, show } = await write();
+    leave(win);
+    await settle();
+    expect(held()).toEqual(['x-draft:/note']);
+    expect((await show())?.value).toBe('half a thought');
+    // Given back, it is the form's again: nothing stays behind it.
+    expect(held()).toEqual([]);
+  });
+
+  test('a reload keeps it too, and only while the modal is open', async () => {
+    const { win, held } = await write();
+    win.dispatchEvent(new Event('pagehide'));
+    expect(held()).toEqual(['x-draft:/note']);
+    const other = await write('');
+    other.win.dispatchEvent(new Event('pagehide'));
+    expect(other.held()).toEqual([]);
+  });
+
+  test.each<[string, (win: FakeWindow) => void]>([
+    ['its Cancel, a link to the page beneath', (win) => click(win, 'beneath')],
+    ['the app closing it', () => currentRouter()?.closeModal()],
+  ])('%s throws it away', async (_name, leave) => {
+    const { win, held, show } = await write();
+    leave(win);
+    await settle();
+    expect(modal(win)).toBeNull();
+    expect(held()).toEqual([]);
+    // Once: the next one left by Escape is kept again.
+    const field = await show();
+    if (field !== null) field.value = 'another';
+    modal(win)?.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await settle();
+    expect(held()).toEqual(['x-draft:/note']);
+  });
+});

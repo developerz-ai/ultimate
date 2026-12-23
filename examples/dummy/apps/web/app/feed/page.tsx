@@ -328,6 +328,7 @@ export function Page(): JSX.Element {
           likes: pluralFormsOf(t, 'app.post.likes'),
           like: t('app.post.like'),
           queued: t('errors.offlineQueued'),
+          refused: t('errors.likeRefused'),
           update: t('errors.updateAvailable'),
           reload: t('errors.updateAction'),
           refresh: t('app.feed.refresh'),

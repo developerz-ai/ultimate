@@ -59,11 +59,6 @@ const MotionPanel = island({
     find: "  budget: { js: '60kb' },",
     replace: "  budget: { js: '78kb' },",
   },
-  {
-    path: `${DIR}/page.test.ts`,
-    find: "expect(page.config.budget.js).toBe('60kb');",
-    replace: "expect(page.config.budget.js).toBe('78kb');",
-  },
   // The render emits the motion island beside the theme toggle: the test names both.
   {
     path: `${DIR}/page.test.ts`,

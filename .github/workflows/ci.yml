@@ -109,12 +109,12 @@ jobs:
   # Only a push asks, and never a release commit: `release.yml` reads this workflow's whole run for
   # the commit it publishes from, so that run is a run of everything. A release commit is what
   # `RELEASE_SUBJECT` says it is, the rule release-tag.yml reads (the shape test holds the two
-  # steps to one command). On a pull request both questions are skipped, the output is empty and
-  # nothing is skipped below.
-  #
-  # It also writes THE GATE'S MATRIX, on every event: `gate` already waits on this job, so the plan
-  # costs no runner and no wait of its own — a `plan` job would be both, on the critical path.
+  # steps to one command). On every other event the JOB is skipped, and a skipped `needs` resolves
+  # at once: its output is empty, nothing is skipped below and nothing waited. Until 2026-12-23 it
+  # also printed the gate's matrix on every event, so on a pull request each part queued behind this
+  # job's own queue and install, 20-46 s of a ~7 min run; the matrix is committed rows now.
   tested:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -123,37 +123,15 @@ jobs:
       pull-requests: read
     outputs:
       tested: ${{ steps.tested.outputs.tested }}
-      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      # `x verify plan` cuts the gate into parts and `gate` reads its answer by `fromJSON`, so a
-      # step added to `VERIFY_STEP_NAMES` lands in a part with nobody editing this file, and
-      # `x verify merge` refuses a run whose parts are not the whole gate. Each row is given the
-      # test services its `needs` level names: the compose names are spelled here, once.
-      # At the root, no `--cwd`: the plan reads nothing from an app, so it is the one `x verify`
-      # form that answers outside one (packages/cli/src/cmd-verify-plan.test.ts).
-      # `scripts/ci-workflow-shape.test.ts` RUNS this step and holds every part to the gate.
-      - name: x verify plan — the gate's parts, as the matrix
-        id: plan
-        env:
-          PARTS: '9'
-          DATABASE_SERVICES: postgres
-          DATABASE_URLS: TEST_DATABASE_URL
-          ALL_SERVICES: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
-          ALL_URLS: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
-        run: |
-          set -euo pipefail
-          bun run x -- verify plan --parts "$PARTS" --json > "$RUNNER_TEMP/plan.json"
-          jq -r '.data.matrix.include[] | "\(.part)  --only \(.only)\(if .shard then " --shard \(.shard)" else "" end)  (\(.needs))"' "$RUNNER_TEMP/plan.json"
-          echo "matrix=$(jq -c '.data.matrix | .include |= map(. + (if .needs == "services" then {services: env.ALL_SERVICES, urls: env.ALL_URLS} elif .needs == "database" then {services: env.DATABASE_SERVICES, urls: env.DATABASE_URLS} else {} end))' "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
       # The one release-subject rule — `RELEASE_SUBJECT`, read exactly as release-tag.yml's
       # `subject` step reads it — never a prefix: `chore(deps): release 1.2.3` is a release too.
       - name: is this push a release commit
         id: subject
-        if: github.event_name == 'push'
         env:
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
@@ -164,7 +142,7 @@ jobs:
       # and a reuse would skip that part — so with the secret empty this answers false, a full run.
       - name: x ci tested — did a green PR run already test this tree?
         id: tested
-        if: github.event_name == 'push' && steps.subject.outputs.release == 'false'
+        if: steps.subject.outputs.release == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PRIVATE_NAMES_SET: ${{ secrets.ULTIMATE_PRIVATE_NAMES != '' }}
@@ -208,6 +186,13 @@ jobs:
   # that touches no scaffold code — the CLI's templates, `x new`/`x g`, the shapes, a manifest,
   # `bun.lock`, this file — runs three rows (~19 runner-minutes less a run); anything else, and any
   # doubt, runs every row.
+  #
+  # Eight jobs wait on this one, so it fetches and installs only what the question reads: trees and
+  # the classifier's own sources (`sparse-checkout` fetches no other blob), and Bun without the
+  # dependency cache. It took 12-20 s with a whole checkout and the setup composite, ~8 s of it
+  # those two. `--no-install`: Bun resolves the workspace imports through tsconfig `paths`, and a
+  # new import from npm is red here instead of a silent download.
+  # `scripts/ci-workflow-shape-critical-path.test.ts` holds the sparse list to what the script loads.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -220,7 +205,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: ./.github/actions/setup
+          sparse-checkout: |
+            scripts
+            packages/cli/src
+            packages/core/src
+            packages/schema/src
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
       - name: the paths this diff changed
         env:
           EVENT: ${{ github.event_name }}
@@ -242,7 +235,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          bun run scripts/ci-changes.ts "$RUNNER_TEMP/changed.txt" --event "$EVENT" --json > "$RUNNER_TEMP/changes.json"
+          bun --no-install run scripts/ci-changes.ts "$RUNNER_TEMP/changed.txt" --event "$EVENT" --json > "$RUNNER_TEMP/changes.json"
           jq -r '.summary, (.data.code[:20][] | "  " + .)' "$RUNNER_TEMP/changes.json"
           echo "heavy=$(jq -r '.data.heavy' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
           echo "scaffold=$(jq -c '.data.scaffold.matrix' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
@@ -376,67 +369,40 @@ jobs:
   # `bun run verify --only <steps>` — over a slice of the one step list, and none of them is a
   # verdict: a narrowed run says NOT A GATE RUN on its own summary line. `verify`, below, is.
   #
-  # THE PARTS, sized from the per-step wall times the parts printed on main (run 37101906027,
-  # 2026-10-03, 4-core runners):
+  # THE PARTS are `x verify plan`'s groups, each cut into the shards its measured seconds need
+  # (`GROUP_SHARDS`, scripts/ci-gate-matrix.ts). Measured over eight green pull-request runs of
+  # 2026-12-21, one runner's step time; the table and the runs: docs/history/ci-split.md.
   #
-  #   unit-N   ~230 s of `unit`,         the one group worth splitting, FOUR ways since 2026-11-16.
-  #            contract and job per      Each shard is dealt on the COMMITTED per-file wall ms in
-  #            shard (4 shards)          `scripts/lib/ci/test-weights.json` (`--shard i/n --timings
-  #                                      <it>`): every file, heaviest first (ties by path), to the
-  #                                      lightest shard so far; a file the weights do not know costs
-  #                                      their median. Still a pure function of (sorted files,
-  #                                      weights, n), so 2/4 is the same files on every runner and
-  #                                      locally with the same flags, and `x verify merge` proves the
-  #                                      four slices one corpus exactly once. Round-robin over the
-  #                                      sorted list was 395/361/211 s on run 43903381662 (unit +
-  #                                      contract + job, 4 workers): the slow cli files sort together.
-  #                                      Predicted from that run's own per-file timings
-  #                                      (`bun run scripts/test-weights.ts`, which prints this table):
-  #                                        3 shards  round-robin 378 343 207 · weighted 309 309 309
-  #                                        4 shards  round-robin 227 248 236 216 · weighted 232 x4
-  #                                      Refresh: the command in that script's header, after a green
-  #                                      run on main; stale weights cost balance, never a verdict.
-  #   live-N   ~110 s per shard          every suite that needs more than one Postgres, split in
-  #                                      three (`--shard i/3`, every service in all: which shard a
-  #                                      suite lands on is the deal's, so
-  #                                      `scripts/lib/test-service-coverage.ts` holds EVERY part
-  #                                      running `live` to the whole service set). `live` writes no
-  #                                      timings, so the weights know none of its files and the deal
-  #                                      is exactly round-robin. Two shards were 190/148 s of `live`
-  #                                      on run 43903381662; `x verify plan` gives the unit group the
-  #                                      odd runner, so a fourth unit shard (`PARTS: '9'`) brings a
-  #                                      third live one. One part was 313-347 s on main 2026-11-08/09
-  #                                      (runs 42447766689, 42480668181, 42540901591: `live` 280-302 s,
-  #                                      serial by design) — the gate's critical path then.
-  #   static   ~100 s, the six static    a shard may name no other step (`X_VERIFY_SHARD_INVALID`),
-  #            steps BESIDE `eval`       so the static steps left `live` for a part of their own.
-  #                                      They run BESIDE the first serial suite listed — the
-  #                                      runner's own rule (`verify-run.ts`) — and `eval` is that
-  #                                      suite here: one concurrent group, the slowest of them
-  #                                      (`manifest` 99 s, `errors` 96 s on run 42540901591) and
-  #                                      not their 400 s sum. Drop `eval` from this row and they go
-  #                                      serial. No service: no step here reads one.
-  #   e2e      typecheck, then e2e       the compiler, then a browser: `tsc -b` writes, so it runs
-  #                                      alone and first. Measured on main 2026-11-05 (runs
-  #                                      42032367633, 41965364111): typecheck 11-14 s, contract
-  #                                      13-18 s, job 36-43 s, e2e 156-184 s — the job 245-283 s
-  #                                      with all four, at the 5-minute target. `e2e` is serial by
-  #                                      design (`SHARDABLE_STEPS`), so it cannot be split; the
-  #                                      two that can moved to the unit shards: ~50-60 s off this
-  #                                      part, ~17-20 s onto each unit shard (112-197 s today).
+  #   unit-N    `unit`, `contract`, `job`: ~1,060 s of four-core work, ~151 s on each of seven. A
+  #             shard is dealt on the COMMITTED per-file wall ms in
+  #             `scripts/lib/ci/test-weights.json` (`--shard i/n --timings <it>`): every file,
+  #             heaviest first (ties by path), to the lightest shard so far; a file the weights do
+  #             not know costs their median. A pure function of (sorted files, weights, n), so 2/7
+  #             is the same files on every runner and locally with the same flags. Runners differ
+  #             more than shards do: a unit step ran 204-361 s across those runs, so the count
+  #             is sized for the slowest runner of seven, not for the mean. Refresh the weights with
+  #             the command in `scripts/test-weights.ts`'s header; stale ones cost balance, never a
+  #             verdict.
+  #   live-N    every suite that needs more than one Postgres, ~120 s a shard. Every service in
+  #             each: which shard a suite lands on is the deal's, so
+  #             `scripts/lib/test-service-coverage.ts` holds EVERY part running `live` to the whole
+  #             service set. One process per runner; its files have no weights, so the deal is by
+  #             count.
+  #   e2e-N     the browser suites, ~240 s in one process and so two runners since 2026-12-23. The
+  #             suites stay serial INSIDE a shard — one browser, one set of ports per machine — and
+  #             a runner is a machine of its own (`SHARDABLE_STEPS`).
+  #   static    everything a shard may not name (`X_VERIFY_SHARD_INVALID`): `typecheck` alone and
+  #             first, because `tsc -b` writes (~20 s), then the six whole-tree scans BESIDE `eval`,
+  #             the first serial suite listed (`verify-run.ts`) — the slowest of them, ~45 s, and
+  #             not their sum. Drop `eval` from this row and they go serial. The app-only steps ride
+  #             here too: at this root each is skipped for a file probe, and the tracked apps run
+  #             them in `reference-app-verify`. No service: no step here reads one.
   #
-  # `exercise` rides in `static`: at this root it is skipped (no `app.config.ts`, nothing registered),
-  # so it costs the part a file probe; the tracked apps run it in `reference-app-verify`.
+  # `x verify merge` proves the shards of a split one corpus exactly once, whatever the counts are.
   #
-  # `contract` and `job` moved out of `live` on 2026-10-03, when `live` was the slowest part, and
-  # out of `e2e` on 2026-11-05, when it was. They read only TEST_DATABASE_URL, which every unit
-  # shard already starts, and both are in `SHARDABLE_STEPS`: each shard runs its dealt slice of
-  # their files after its unit slice, and `x verify merge` checks the four slices are one corpus
-  # exactly once, as it does for `unit`.
-  #
-  # Fixed cost per part, measured on main: 7-11 s for checkout and setup (the install cache is a
-  # 168 MB restore keyed on bun.lock and the install after it is under a second), plus 10-20 s for
-  # the services where a part starts any — begun BEFORE setup and waited for after it, so the two
+  # Fixed cost per part, the same runs: ~27 s — checkout 4, setup 6 (a 91 MB restore keyed on
+  # bun.lock's packages, then an install under a second), Postgres healthy 8 past it, uploads and
+  # job overhead the rest. The services start BEFORE setup and are waited for after it, so the two
   # overlap instead of adding up.
   #
   # The shape is the one wiki/CI-Parallel-Gate.md hands an app: a matrix of parts, each uploading
@@ -462,8 +428,7 @@ jobs:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    # A runaway kill-switch, not a budget: the slowest part was 415 s on main 2026-11-16 (run
-    # 43903381662, unit-1, round-robin shards), ~260 s predicted on the weighted four.
+    # A runaway kill-switch, not a budget: no part is expected past ~240 s (the table above).
     timeout-minutes: 10
     # One test worker per core. Until 2026-11-29 the default budget was a QUARTER of the machine,
     # which planned 3 workers here and left a core idle. On a runner (`GITHUB_ACTIONS`) the
@@ -478,8 +443,88 @@ jobs:
       ULTIMATE_TEST_MEMORY_BUDGET: 7g
     strategy:
       fail-fast: false
-      # The tested job's `x verify plan` step, never a list typed here.
-      matrix: ${{ fromJSON(needs.tested.outputs.matrix) }}
+      # Written by `bun run scripts/ci-gate-matrix.ts --write`, never by hand: a step added to
+      # `VERIFY_STEP_NAMES` makes these rows stale, and `scripts/ci-workflow-shape.test.ts` red with
+      # that command. Rows and not `fromJSON` of a job's output: that job is one every part waits on.
+      matrix:
+        include:
+          # gate-matrix:begin
+          - part: unit-1
+            only: unit,contract,job
+            shard: 1/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: unit-2
+            only: unit,contract,job
+            shard: 2/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: unit-3
+            only: unit,contract,job
+            shard: 3/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: unit-4
+            only: unit,contract,job
+            shard: 4/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: unit-5
+            only: unit,contract,job
+            shard: 5/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: unit-6
+            only: unit,contract,job
+            shard: 6/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: unit-7
+            only: unit,contract,job
+            shard: 7/7
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: live-1
+            only: live
+            shard: 1/3
+            needs: services
+            services: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
+            urls: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
+          - part: live-2
+            only: live
+            shard: 2/3
+            needs: services
+            services: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
+            urls: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
+          - part: live-3
+            only: live
+            shard: 3/3
+            needs: services
+            services: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
+            urls: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
+          - part: e2e-1
+            only: e2e
+            shard: 1/2
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: e2e-2
+            only: e2e
+            shard: 2/2
+            needs: database
+            services: postgres
+            urls: TEST_DATABASE_URL
+          - part: static
+            only: typecheck,lint,boundaries,filesize,package-shape,errors,exercise,eval,drift,contract-diff,budgets,seo,i18n,policy,manifest,roadmap
+            needs: none
+          # gate-matrix:end
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1436,6 +1481,8 @@ jobs:
           persist-credentials: false
       - name: test services, in RAM — started
         run: |
+          # Single-quoted on purpose: the inner shell expands $RUNNER_TEMP, not this one.
+          # shellcheck disable=SC2016
           nohup bash -c 'docker compose -f docker/docker-compose.test.yml up -d --wait postgres postgres-tls nats; echo $? > "$RUNNER_TEMP/services.exit"' \
             > "$RUNNER_TEMP/services.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/services.pid"
@@ -1496,32 +1543,24 @@ jobs:
   # name is written here, and `--all` still reports every package's findings, never only the first
   # to break.
   #
-  # A shard is only as fast as its longest unit, and `cli` alone is the run's critical path: CI
-  # `packages (2/2)` 318-451 s against `(1/2)`'s 108-118 s (runs 41965364111, 42032367633, the
-  # round-robin split, `cli` in ONE process). So a unit with more than `FILES_PER_WORKER` test
+  # A shard is only as fast as its longest unit. So a unit with more than `FILES_PER_WORKER` test
   # files runs on several `bun test --parallel` workers, every file isolated, and leases that many
   # of the runner's cores (`scripts/lib/coverage-schedule.ts`); `--jobs` defaults to the runner's
   # cores, four here. Bun folds the workers' coverage by function identity, so the number is the
   # one-process number — `scripts/coverage-gate-parallel.test.ts` holds that against the real
-  # `bun`. And `--shard` deals units by measured core-seconds (`UNIT_SECONDS`), so `cli`, which
-  # outweighs every other unit together, gets a shard to itself.
+  # `bun`. And a unit whose test files weigh over `PART_MS` (`scripts/lib/coverage-parts.ts`) is cut
+  # into weight bands, one `cli#i/n` per band, dealt to the shards by `UNIT_SECONDS` like any unit.
+  # A shard holding a part judges nothing about it: it uploads the part's lcov, scoped to the unit's
+  # own source, and `packages (merge)` below folds every part and judges the unit against the same
+  # bar. The cut follows the suite as it grows; nobody edits a number.
   #
-  # THREE shards, 2026-11-09. On CI (runs 42695992610, 42697551693) two shards ran `cli` alone in
-  # 305 s and the other 31 units in 329-350 s: the rest, not `cli`, was the slowest job of the run.
-  # A third free runner splits those 31 into two ~660 core-second halves (`UNIT_SECONDS`, now CI
-  # numbers), so the job ends when `cli` does. Same units, same bars — only who runs them moved.
+  # SIX shards since 2026-12-23: on four, three held a `cli` part beside other units and the slowest
+  # shard ran 285-405 s in eight green pull-request runs (docs/history/ci-split.md). Six give each
+  # of the three `cli` parts a runner of its own and split the other 32 units over three. Same
+  # units, same bars — only who runs them moved.
   #
-  # FOUR shards and a merge, 2026-11-17. `cli` alone grew to 330-440 s against the 450 s deadline
-  # (run 44167916553: 418.8 s; 888 → 1028 test files in four days), and about one run in three
-  # died `X_SPAWN_TIMED_OUT`. A unit whose test files weigh over `PART_MS`
-  # (`scripts/lib/coverage-parts.ts`) is cut into weight bands, one `cli#i/n` per band, dealt to
-  # the shards like any unit at its share of `UNIT_SECONDS` — two `cli` parts, two shards of the
-  # other 31 units. A shard holding a part judges nothing about it: it uploads the part's lcov,
-  # scoped to the unit's own source, and `packages (merge)` below folds every part and judges the
-  # unit against the same bar. The cut follows the suite as it grows; nobody edits a number.
-  #
-  # So `cli` was made cheaper instead, 2026-11-09: no unit's coverage runs its e2e suites
-  # (`E2E_PATH_GLOBS`, the e2e step's own definition). They run in `gate (e2e)` already, and drive
+  # No unit's coverage runs its e2e suites, 2026-11-09
+  # (`E2E_PATH_GLOBS`, the e2e step's own definition). They run in `gate (e2e-N)` already, and drive
   # a built app through a browser and child processes no in-process lcov sees. Measured on one
   # tree, four workers: `cli` 285 s → 195 s at 96.15/95.46 → 96.14/95.42, every bar kept.
   #
@@ -1540,7 +1579,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

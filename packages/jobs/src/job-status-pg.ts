@@ -3,6 +3,7 @@
 // compared, and the two take the same plans.
 
 import type { PgExecutor } from '@ultimat3/core';
+import { cancelAgain, cancelEnd, cancelHold, cancelUndo, pgCancel } from './cancel-pg';
 import type { JobStatusPgRow } from './driver-pg-rows';
 import { toJobStatusRow } from './driver-pg-rows';
 import type { TenantJobs } from './job-status-port';
@@ -31,13 +32,17 @@ select ${STATUS_COLUMNS}
  * cancel parked on a settle's row lock finds the row finished once it commits, and an arm of the
  * same statement reads the snapshot it began on, which still says `running`. `$4` the reason.
  */
-export const SQL_JOB_CANCEL_FOR = `
-update x_jobs
-   set state = 'cancelled', visible_at = null, claimed_by = null,
-       last_error = coalesce($4, last_error), updated_at = now()
- where ${FENCE} and state in ('ready', 'delayed', 'running', 'suspended')
-returning ${STATUS_COLUMNS}
-`.trim();
+export const SQL_JOB_CANCEL_FOR = cancelEnd(FENCE, STATUS_COLUMNS, '$4');
+
+/** The running row held first, and the run that owes an undo turned round: `cancel-pg.ts`. */
+export const SQL_JOB_CANCEL_HOLD_FOR = cancelHold(FENCE);
+/** `$1`–`$3` the fence, `$4` the reason, `$5` whether the row was held. */
+export const SQL_JOB_CANCEL_UNDO_FOR = cancelUndo(FENCE, STATUS_COLUMNS, {
+  reason: '$4',
+  held: '$5',
+});
+/** `$1`–`$3` the fence. */
+export const SQL_JOB_CANCEL_AGAIN_FOR = cancelAgain(FENCE);
 
 export function pgTenantJobs(exec: () => PgExecutor): TenantJobs {
   const status: TenantJobs['status'] = async (query) => {
@@ -52,13 +57,17 @@ export function pgTenantJobs(exec: () => PgExecutor): TenantJobs {
   return {
     status,
     async cancel(query, reason) {
-      const rows = await exec().query<JobStatusPgRow>(SQL_JOB_CANCEL_FOR, [
-        query.jobId,
-        query.tenantId,
-        query.name ?? null,
-        reason ?? null,
-      ]);
-      const row = rows[0];
+      const row = await pgCancel<JobStatusPgRow>(
+        exec,
+        {
+          hold: SQL_JOB_CANCEL_HOLD_FOR,
+          end: SQL_JOB_CANCEL_FOR,
+          undo: SQL_JOB_CANCEL_UNDO_FOR,
+          again: SQL_JOB_CANCEL_AGAIN_FOR,
+        },
+        [query.jobId, query.tenantId, query.name ?? null],
+        reason,
+      );
       // Its own statement, so its own snapshot: the state the settle that beat this cancel wrote.
       return row === undefined ? status(query) : toJobStatusRow(row);
     },

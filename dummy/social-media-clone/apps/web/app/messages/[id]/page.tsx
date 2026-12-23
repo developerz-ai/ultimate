@@ -12,13 +12,13 @@
 
 import type { ActionAnswer } from '@ultimat3/action';
 import { useActionAnswer } from '@ultimat3/action';
-import { actorOf, useContext } from '@ultimat3/core';
+import { actorOf, useContext, uuidV7 } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import { defineRoute, type RouteParams } from '@ultimat3/render';
 import { Button, Icon } from '@ultimat3/ui';
 import { iconArrowLeft } from '@ultimat3/ui/icons/arrow-left';
 import { iconMessageSquare } from '@ultimat3/ui/icons/message-square';
-import { ActionRefusal } from '../../../shared/ui/action-refusal';
+import { ActionRefusal, typedValues } from '../../../shared/ui/action-refusal';
 import { AppShell } from '../../../shared/ui/app-shell';
 import { EmptyState } from '../../../shared/ui/empty-state';
 import { type Thread, threadFor } from '../service';
@@ -94,6 +94,8 @@ export function Page(props: {
       <form class={styles.compose} method="post" action="/api/messages/send">
         <ActionRefusal answer={props.data.answer} />
         <input type="hidden" name="conversationId" value={conversationId} />
+        {/* One composer, one message: a double click sends this id twice (`send-message.ts`). */}
+        <input type="hidden" name="id" value={uuidV7()} />
         <label class={styles.label} for="message-body">
           {t('app.messages.compose.label')}
         </label>
@@ -103,7 +105,12 @@ export function Page(props: {
           name="body"
           rows={3}
           placeholder={t('app.messages.compose.placeholder')}
-        />
+          // A refused send: the line is here again, and the browser opens the page on it — in a
+          // long thread the reason beside it was below the fold.
+          autofocus={props.data.answer?.outcome === 'refusal'}
+        >
+          {typedValues(props.data.answer).body}
+        </textarea>
         <Button type="submit">{t('app.messages.compose.send')}</Button>
       </form>
     </AppShell>

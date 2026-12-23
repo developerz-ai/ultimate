@@ -155,5 +155,5 @@ export const measuresUnsupported = (entityName: string): EntityError =>
   new EntityError({
     code: 'X_AGGREGATE_UNSUPPORTED',
     cause: `${entityName}.aggregate({ … }) reached a repository that does not implement aggregates(measures, args): a hand-written driver, which the contract lets omit it`,
-    fix: `${entityName}.count() / .sum('<column>')   # one aggregate per call; or a driver that implements aggregates (postgresDriver(), memoryDriver())`,
+    fix: `db.${entityName}.count() / .sum('<column>')   # one aggregate per call; or a driver that implements aggregates (postgresDriver(), memoryDriver())`,
   });

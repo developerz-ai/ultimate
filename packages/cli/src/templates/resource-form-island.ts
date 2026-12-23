@@ -7,8 +7,21 @@
 // path seen from the page's directory, which `island-bundle.ts` resolves the same way at build
 // time.
 import { posix } from 'node:path';
+import { columnLabel } from './admin-catalog';
+import {
+  formBody,
+  formFields,
+  formSignals,
+  integerHelper,
+  labelLines,
+  longLabelOf,
+  postedBody,
+  typedFields,
+} from './form-fields';
 import { upToAppRoot } from './island';
 import type { GeneratedFile, NameSet } from './naming';
+import type { RowShape } from './row-shape';
+import { hasType, labelOf, shapeOf } from './row-shape';
 
 /**
  * What the PAGE has to write, which is not what the island's own directory would suggest.
@@ -24,27 +37,36 @@ export const formIslandSpecifier = (feature: NameSet, dir: string, pageDir: stri
   return relative.startsWith('.') ? relative : `./${relative}`;
 };
 
+/** The keys the island is handed. A currency travels only for a form that has an amount to type. */
+export const formProps = (shape: RowShape): string => {
+  const keys = ['endpoint', 'locale', ...(hasType(shape, 'money') ? ['currency'] : []), 'labels'];
+  return `[${keys.map((key) => `'${key}'`).join(', ')}]`;
+};
+
+/** The line a money form has and another does not. */
+const forMoney = (shape: RowShape, lines: string): string => (hasType(shape, 'money') ? lines : '');
+
 const formIslandSource = (
   feature: NameSet,
   specifier: string,
+  shape: RowShape,
 ): string => `// ${feature.pascal}Form: the only module of the ${feature.kebab} slice a browser downloads.
 //
 // The page names this file by SPECIFIER, never by import — and the specifier is resolved against
 // the PAGE, which is one directory across from this one:
 //   const ${feature.pascal}Form = island({
 //     src: '${specifier}',
-//     props: ['endpoint', 'locale', 'currency', 'labels'],
+//     props: ${formProps(shape)},
 //   });
 //   <${feature.pascal}Form endpoint={derivePath('create${feature.pascal}').path} locale={locale}
-//     currency="USD" labels={labels} />
+//     ${forMoney(shape, 'currency="USD" ')}labels={labels} />
 // A string has no import edge, so the page's bundle graph stays the page's (axiom 6).
 
 import type { JSX } from '@solidjs/web';
 import { render } from '@solidjs/web';
 import { clientTransport } from '@ultimat3/core';
-import { fromDecimal } from '@ultimat3/money';
-import { mountOver } from '@ultimat3/render/client';
-import { Button, Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
+${forMoney(shape, "import { fromDecimal } from '@ultimat3/money';\n")}import { mountOver } from '@ultimat3/render/client';
+import { Button, ${hasType(shape, 'boolean') ? 'Checkbox, ' : ''}Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
 import {
   createContext,
   createEffect,
@@ -66,11 +88,8 @@ export interface ${feature.pascal}FormProps {
   readonly endpoint: string;
   /** The request's own locale. A browser has no ambient one the server ever agreed to. */
   readonly locale: string;
-  /** The ISO code the price is entered in. The amount is typed as a decimal and sent as minor units. */
-  readonly currency: string;
-  readonly labels: {
-    readonly title: string;
-    readonly price: string;
+${forMoney(shape, CURRENCY_PROP)}  readonly labels: {
+${shape.columns.map((column) => `    readonly ${column.name}: string;`).join('\n')}
     readonly submit: string;
     readonly saved: string;
     readonly retry: string;
@@ -79,32 +98,31 @@ export interface ${feature.pascal}FormProps {
 
 type SaveState = 'idle' | 'saved' | 'failed';
 
-/**
+${integerHelper(shape)}/**
  * Presentation only: the action this submits to owns validation server-side, so the form never
- * re-implements the invariant — a blank title fails at the boundary, not in the DOM.
+ * re-implements the invariant — a blank ${labelOf(shape)} fails at the boundary, not in the DOM.
  *
  * \`clientTransport\` — the framework's one browser HTTP function — to the path the server minted.
  * Never a raw \`fetch\`: the transport is what decodes a refusal into its code, fences a sign-out,
  * and hands any entity rows the answer carries to the page's store.
  */
 function ${feature.pascal}FormBody(props: ${feature.pascal}FormProps): JSX.Element {
-  const [title, setTitle] = createSignal('');
-  const [amount, setAmount] = createSignal('');
+  // What each control holds: one signal per column, so typing in one never re-sets another.
+${formSignals(shape)}
   const [state, setState] = createSignal<SaveState>('idle');
 
   // A refusal and a request that never got a response both REJECT here — the transport turns a
   // non-2xx into its code and an offline \`fetch\` into X_CLIENT_TRANSPORT_FAILED — and both are the
   // outcome \`retry\` exists for. Without the catch the rejection escapes \`void send()\` unhandled.
-  // The body is the create action's input: the entity's own columns, the price as integer minor
-  // units. \`fromDecimal\` reads the typed digits as a string, never a float, and refuses what is not
-  // a number — the same \`retry\` state, because the server would refuse it too.
+  // The body is the create action's input: the entity's own columns${forMoney(shape, MONEY_NOTE)}.
   const send = async (): Promise<void> => {
     try {
-      const price = fromDecimal(amount(), props.currency);
       await clientTransport({
         method: 'POST',
         url: props.endpoint,
-        body: { title: title(), price },
+        body: {
+${formBody(shape)}
+        },
       });
       setState('saved');
     } catch {
@@ -125,17 +143,7 @@ function ${feature.pascal}FormBody(props: ${feature.pascal}FormProps): JSX.Eleme
         void send();
       }}
     >
-      <Input
-        aria-label={props.labels.title}
-        value={title()}
-        onInput={(event) => setTitle(event.currentTarget.value)}
-      />
-      <Input
-        aria-label={props.labels.price}
-        inputmode="decimal"
-        value={amount()}
-        onInput={(event) => setAmount(event.currentTarget.value)}
-      />
+${formFields(shape)}
       <Button type="submit">{props.labels.submit}</Button>
       <p data-role="status" role="status" aria-live="polite">
         {status()}
@@ -188,9 +196,18 @@ export function mount(el: HTMLElement, props: ${feature.pascal}FormProps): () =>
 }
 `;
 
+const CURRENCY_PROP = `  /** The ISO code an amount is entered in: typed as a decimal, sent as integer minor units. */
+  readonly currency: string;
+`;
+
+const MONEY_NOTE = `, an amount as integer minor
+  // units. \`fromDecimal\` reads the typed digits as a string, never a float, and refuses what is not
+  // a number — the same \`retry\` state, because the server would refuse it too`;
+
 const formIslandTest = (
   feature: NameSet,
   dir: string,
+  shape: RowShape,
 ): string => `// The form the browser actually runs, in every state its manifest declares: built once for this
 // file with the same \`buildIslands\` that \`x build\` and \`x dev\` use, imported the way the
 // hydration runtime imports it, and driven against a DOM small enough to read.
@@ -200,13 +217,7 @@ const formIslandTest = (
 
 import { join } from 'node:path';
 import { buildIslands } from '@ultimat3/cli';
-import {
-  describeIslandState,
-  expect,
-  type FakeElement,
-  type MountedIsland,
-  test,
-} from '@ultimat3/testing';
+import { describeIslandState, expect, type MountedIsland, test } from '@ultimat3/testing';
 import { ${feature.camel}FormStates } from './${feature.kebab}-form.island.states';
 
 const calls: { url: string; body: Record<string, unknown> }[] = [];
@@ -261,22 +272,25 @@ describeIslandState(${feature.camel}FormStates, 'idle', island, (mounted) => {
 
   test('the fields track, submit posts the create input, and the status answers', async () => {
     networkFails = false;
-    const title: FakeElement | null = mounted().find('input[aria-label="Title"]');
-    const price: FakeElement | null = mounted().find('input[aria-label="Price"]');
-    expect(title).not.toBeNull();
-    expect(price).not.toBeNull();
-    if (title !== null) title.value = 'First ${feature.camel}';
-    if (price !== null) price.value = '12.50';
+    // By label, as a person finds them. A control left alone is a blank one.
+    const typed = {
+${typedFields(shape, `First ${feature.camel}`)}
+    };
+    // Every value lands before the first event, as a browser's autofill does it.
+    const fields = Object.entries(typed).map(([label, value]) => {
+      const field = mounted().find(\`input[aria-label="\${label}"]\`);
+      expect(field).not.toBeNull();
+      if (field !== null) field.value = value;
+      return field;
+    });
     // \`false\` means no handler ran — an island whose onInput never reached the DOM looks
     // identical to a selector typo otherwise.
-    expect(mounted().fire(title, 'input')).toBe(true);
-    expect(mounted().fire(price, 'input')).toBe(true);
+    for (const field of fields) expect(mounted().fire(field, 'input')).toBe(true);
     expect(mounted().fire('form', 'submit', { preventDefault: () => {} })).toBe(true);
     await statusSettled(mounted());
 
     const body = {
-      title: 'First ${feature.camel}',
-      price: { minor: 1250, currency: 'USD' },
+${postedBody(shape, `First ${feature.camel}`)}
     };
     // The endpoint is the state's own: the form posts where the server told it to.
     expect(calls.at(-1)).toEqual({ url: '/api/${feature.pluralKebab}/create', body });
@@ -299,8 +313,8 @@ describeIslandState(${feature.camel}FormStates, 'long-labels', island, (mounted)
   test('every label is the state’s own, in the locale it names', () => {
     // Whether they FIT is a picture's question — \`x shot --island ${feature.kebab}-form\`. What a
     // test can say is that the island was handed this state's text, and none of the idle one's.
-    expect(mounted().find('input[aria-label="Bezeichnung des Beitrags"]')).not.toBeNull();
-    expect(mounted().find('input[aria-label="Title"]')).toBeNull();
+    expect(mounted().find('input[aria-label="${longLabelOf(shape)}"]')).not.toBeNull();
+    expect(mounted().find('input[aria-label="${columnLabel(labelOf(shape))}"]')).toBeNull();
     expect(mounted().text('button')).toBe('Änderungen speichern');
     expect(mounted().documentElement.getAttribute('lang')).toBe('de');
   });
@@ -316,6 +330,7 @@ describeIslandState(${feature.camel}FormStates, 'long-labels', island, (mounted)
 const formIslandStates = (
   feature: NameSet,
   dir: string,
+  shape: RowShape,
 ): string => `// The states the ${feature.kebab} form can be photographed in. \`x shot --island ${feature.kebab}-form --json\`
 // takes one picture per state per theme into \`.x/shot/island/${feature.kebab}-form/\`, and the states
 // worth declaring are the ones a running app will not produce on request.
@@ -335,10 +350,8 @@ import type { ${feature.pascal}FormProps } from './${feature.kebab}-form.island'
 const BASE = {
   endpoint: '/api/${feature.pluralKebab}/create',
   locale: 'en',
-  currency: 'USD',
-  labels: {
-    title: 'Title',
-    price: 'Price',
+${forMoney(shape, "  currency: 'USD',\n")}  labels: {
+${labelLines(shape, '    ')}
     submit: 'Save',
     saved: 'Saved',
     retry: 'That did not save. Try again.',
@@ -361,8 +374,7 @@ export const ${feature.camel}FormStates = defineIslandStates({
         ...BASE,
         locale: 'de',
         labels: {
-          title: 'Bezeichnung des Beitrags',
-          price: 'Preis',
+${labelLines(shape, '          ', true)}
           submit: 'Änderungen speichern',
           saved: 'Änderungen gespeichert',
           retry: 'Das konnte nicht gespeichert werden. Bitte erneut versuchen.',
@@ -383,19 +395,20 @@ export function formIslandFiles(
   feature: NameSet,
   dir: string,
   pageDir: string,
+  shape: RowShape = shapeOf({}),
 ): readonly GeneratedFile[] {
   return [
     {
       path: `${dir}/${feature.kebab}-form.island.tsx`,
-      contents: formIslandSource(feature, formIslandSpecifier(feature, dir, pageDir)),
+      contents: formIslandSource(feature, formIslandSpecifier(feature, dir, pageDir), shape),
     },
     {
       path: `${dir}/${feature.kebab}-form.island.states.ts`,
-      contents: formIslandStates(feature, dir),
+      contents: formIslandStates(feature, dir, shape),
     },
     {
       path: `${dir}/${feature.kebab}-form.island.test.ts`,
-      contents: formIslandTest(feature, dir),
+      contents: formIslandTest(feature, dir, shape),
     },
   ];
 }

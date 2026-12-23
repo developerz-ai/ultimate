@@ -193,6 +193,49 @@ describe('unit · health · Dependabot activity and checks', () => {
     }
   });
 
+  // Both answered `healthy`: the page was narrowed first, so an entry nobody could read made a full
+  // page look short, and an error object looked like a page with no PR on it.
+  test.each([
+    ['a full page holding one unreadable entry', [1, 2, 3, 4, 'x']],
+    ['a short page holding one', [1, 'x']],
+  ])('through healthAt, %s is refused', async (_, numbers) => {
+    const pr = (number: number | string) => ({
+      number,
+      createdAt: '2020-01-01T00:00:00Z',
+      updatedAt: new Date().toISOString(),
+      statusCheckRollup: [green],
+    });
+    const result = await healthAt('.', {
+      ...healthyReaders,
+      'dependabot-not-stuck': async () => ({ prs: numbers.map(pr) }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.data).toBeUndefined();
+    expect(result.findings?.map((finding) => finding.code)).toEqual(['X_HEALTH_ROW_UNREADABLE']);
+  });
+
+  test.each(['dependabot-not-stuck', 'automation-alarms'] as const)(
+    'through healthAt, %s refuses an error object where a list belongs',
+    async (row) => {
+      const answer = { message: 'HTTP 502' };
+      const result = await healthAt('.', {
+        ...healthyReaders,
+        [row]: async () => ({ prs: answer, issues: answer }),
+      });
+      expect(result.ok).toBe(false);
+      expect(result.findings?.map((finding) => finding.code)).toEqual(['X_HEALTH_ROW_UNREADABLE']);
+      expect(result.findings?.[0]?.cause).toContain(row);
+    },
+  );
+
+  test('through healthAt, an unreadable issue beside readable ones refuses the alarms row', async () => {
+    const result = await healthAt('.', {
+      ...healthyReaders,
+      'automation-alarms': async () => ({ issues: [{ title: 'no number' }] }),
+    });
+    expect(result.findings?.map((finding) => finding.code)).toEqual(['X_HEALTH_ROW_UNREADABLE']);
+  });
+
   test('through healthAt, a mixed page files the stuck ask and turns healthy off', async () => {
     // 14 days: over the threshold under any clock the reader hands the script.
     const result = await healthAt('.', {

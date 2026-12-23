@@ -36,7 +36,7 @@ import { EVERY_RELEASE, previewCodemods } from './upgrade-gate-codemods';
 import { acquireUpgradeLock } from './upgrade-lock';
 import { readManifests, readPins, rewritePins } from './upgrade-pins';
 import type { UpgradeHop } from './upgrade-plan';
-import { planHop, releaseOf } from './upgrade-plan';
+import { planHop, planWalk, releaseOf } from './upgrade-plan';
 import { publishedVersions, releaseBunRange } from './upgrade-registry';
 import type { PlannedWrites } from './upgrade-report';
 import { humanLines, NO_WRITES, report, thenLine } from './upgrade-report';
@@ -209,7 +209,10 @@ export const createUpgradeCommand = (
     // Reported, never written: a compiler is the app's to move, and the line names the command.
     const typescript = typescriptLags(manifests);
     const versions = await publishedVersions(ctx.runner, root);
-    const planned = planHop({ pins, versions, ...(to === undefined ? {} : { to }) });
+    const asked = { pins, versions, ...(to === undefined ? {} : { to }) };
+    // `--plan` reads ahead to a `--to` several majors on; a run is `planHop`'s one hop, which refuses it.
+    const walk = plan ? planWalk(asked) : [];
+    const planned = walk[0] ?? planHop(asked);
     // Pins at target with a hop recorded as unfinished: that hop wrote them and never reached its
     // gate. It is finished now — install, then the whole gate, every codemod (each skips a file it
     // already carried) — rather than answered done.
@@ -220,8 +223,7 @@ export const createUpgradeCommand = (
       const wikiDir = (await wikiSource())?.dir;
       return withPlan(
         result,
-        hop,
-        await readBreakingPlan({ runner: ctx.runner, root, hop, wikiDir }),
+        await readBreakingPlan({ runner: ctx.runner, root, hops: walk, wikiDir }),
       );
     };
 

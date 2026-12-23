@@ -55,7 +55,9 @@ export async function lanesRow(
   const has = (output: string, ref: string): boolean =>
     output.split('\n').some((line) => line.trim() === `refs/heads/${ref}`);
   const tag = distTags[`maint-${prev}`];
-  const prevArg = renderFixShellArg(String(prev), '<major>');
+  const lane = `bun run scripts/release-maint.ts --major ${renderFixShellArg(String(prev), '<major>')}`;
+  // The dry run is the plan and writes nothing; only the second command makes this row green.
+  const cut = `${lane} --dry-run --json   # the plan; a maintainer with npm 2FA then cuts it: NPM_CONFIG_OTP=<code> ${lane} --json`;
   const findings: Finding[] = [
     ...(has(next.output, 'next')
       ? []
@@ -67,18 +69,13 @@ export async function lanesRow(
         ]),
     ...(has(release.output, branch)
       ? []
-      : [
-          absent(
-            `origin has no ${branch} branch for the previous major's security patches`,
-            `bun run scripts/release-maint.ts --major ${prevArg} --dry-run --json`,
-          ),
-        ]),
+      : [absent(`origin has no ${branch} branch for the previous major's security patches`, cut)]),
     ...(typeof tag === 'string' && tag.startsWith(`${prev}.`)
       ? []
       : [
           absent(
             `npm's maint-${prev} dist-tag for @ultimat3/core is ${typeof tag === 'string' ? tag : 'absent'}, not a ${prev}.x version`,
-            `bun run scripts/release-maint.ts --major ${prevArg} --dry-run --json`,
+            cut,
           ),
         ]),
   ];

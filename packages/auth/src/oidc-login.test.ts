@@ -3,7 +3,7 @@
 // state mismatch, a replayed nonce, an expired token, an unknown `kid` (one refresh, then refuse).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { ConfigInvalidError, frozenClock, installLogSink } from '@ultimat3/core';
+import { ConfigInvalidError, type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, defineAuth } from './auth';
 import { installTotpReplay } from './limiter-install';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
@@ -12,6 +12,7 @@ import type { OAuthFetch } from './oauth-exchange';
 import { codeOf } from './oauth-login-fixture';
 import { registeredOAuthProviders, restoreOAuthProviders } from './oauth-registry';
 import { type OidcDevIdp, type OidcDevUser, oidcDevIdp } from './oidc-dev-idp';
+import { OIDC_DISCOVERY_COOLDOWN_MS } from './oidc-discovery';
 import { type OidcLogin, type OidcLoginOptions, oidcLogin } from './oidc-login';
 
 const NOW = '2026-12-18T12:00:00.000Z';
@@ -27,6 +28,7 @@ const ada: OidcDevUser = {
 };
 
 let before: readonly OAuthProvider[];
+let clock: FrozenClock;
 let adapter: MemoryAuthAdapter;
 let auth: Auth;
 let user: OidcDevUser;
@@ -99,7 +101,8 @@ async function attempt(login: OidcLogin, tamper?: (url: URL) => void): Promise<A
 beforeEach(() => {
   before = registeredOAuthProviders();
   adapter = memoryAuthAdapter();
-  auth = defineAuth({ adapter, clock: frozenClock(NOW) });
+  clock = frozenClock(NOW);
+  auth = defineAuth({ adapter, clock });
   user = ada;
   idp = oidcDevIdp({ origin: ORIGIN, clock: auth.clock, user: () => user, env: LOCAL });
   calls = [];
@@ -307,7 +310,7 @@ describe('unit · oidcLogin refuses what it cannot bind to this browser', () => 
 });
 
 describe('unit · oidcLogin before the issuer answered', () => {
-  test('an issuer that is down answers a coded refusal, and the next request recovers', async () => {
+  test('an issuer that is down answers a coded refusal, and recovers once the cooldown passed', async () => {
     const login = signIn();
     down = true;
     const refused = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`));
@@ -318,7 +321,30 @@ describe('unit · oidcLogin before the issuer answered', () => {
     expect(body.cause).not.toContain(idp.issuer);
     expect(refusedLine()).toContain('discovery');
     down = false;
+    expect((await login.start.handle(new Request(`${ORIGIN}${login.start.path}`))).status).toBe(
+      502,
+    );
+    expect(fetched('/.well-known/openid-configuration')).toBe(1);
+    clock.advance(OIDC_DISCOVERY_COOLDOWN_MS);
     expect((await attempt(login)).response.status).toBe(303);
+  });
+
+  test('a blank clientId is refused by the boot guard and each leg, before anything is fetched', async () => {
+    for (const clientId of ['', '  ']) {
+      const login = signIn({ clientId });
+      expect(await codeOf(Promise.resolve().then(() => login.assertConfigured()))).toBe(
+        'X_CONFIG_INVALID',
+      );
+      for (const leg of [login.start, login.callback]) {
+        const refused = await leg.handle(new Request(`${ORIGIN}${leg.path}`));
+        expect(refused.status).toBe(500);
+        expect(((await refused.json()) as { code: string }).code).toBe('X_CONFIG_INVALID');
+      }
+    }
+    expect(refusedLine()).toContain('CORP_CLIENT_ID');
+    expect(calls).toEqual([]);
+    // Left out, the environment is asked per request: the boot guard has nothing to judge.
+    signIn({ clientId: undefined, env: {} }).assertConfigured();
   });
 
   test('an unset issuer: assertConfigured throws X_CONFIG_INVALID, each leg answers it, nothing is fetched', async () => {

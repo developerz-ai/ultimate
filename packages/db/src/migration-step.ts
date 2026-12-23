@@ -17,9 +17,12 @@ import { type LockRetryPolicy, withLockRetry } from './migrate-lock-retry';
 import {
   migrationConcurrentInTransaction,
   migrationConcurrentPartitioned,
+  migrationRowsHoldNull,
 } from './migration-errors';
+import { contractScanned } from './not-null-contract';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { raw, sql } from './sql';
+import { SQLSTATE, sqlState } from './sqlstate';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
 
@@ -164,9 +167,19 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
         },
         { client: session },
       ),
-    );
+    ).catch((error: unknown) => {
+      throw rowsHoldNull(step, statement, error) ?? error;
+    });
   }
   await step.record(session);
+}
+
+/** The scan of a NOT NULL contract that met a NULL row, as the refusal that says how to get past it. */
+function rowsHoldNull(step: MigrationStep, statement: string, error: unknown): unknown {
+  if (sqlState(error) !== SQLSTATE.checkViolation) return undefined;
+  const contract = contractScanned(step.script, withoutLeadingComments(statement));
+  if (contract === undefined) return undefined;
+  return migrationRowsHoldNull({ id: step.id, ...contract, sourceError: error });
 }
 
 /** Apply one migration script and record it, on the migrator's own pinned session. */

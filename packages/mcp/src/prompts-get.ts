@@ -2,6 +2,9 @@
 // advertises the `prompts` capability, so a listed prompt that `prompts/get` cannot resolve is a
 // capability the server claims and does not have.
 
+import { failureFields, logger } from '@ultimat3/core';
+import { reportServerFault } from './failure-report';
+import { asFrameworkError } from './framework-error';
 import type { McpCaller } from './registry';
 import { visibleToCaller } from './registry';
 import type { McpPrompt } from './resources';
@@ -57,9 +60,24 @@ export async function promptsGet(
       description: prompt.description,
       messages: [{ role: 'user', content: { type: 'text', text } }],
     });
-  } catch {
+  } catch (error) {
     // No internals: a reader's own message names a path the caller has no business seeing — the
-    // rule `resources/read` follows.
+    // rule `resources/read` follows. The line keeps it, and never the arguments the caller sent.
+    logger.error('mcp.prompt-get.failed', {
+      surface: 'mcp',
+      prompt: name,
+      actor: caller.actor.id,
+      ...failureFields(error),
+    });
+    reportServerFault(
+      { error },
+      {
+        method: 'prompts/get',
+        caller,
+        code: asFrameworkError(error)?.code,
+        subject: { prompt: name },
+      },
+    );
     return errorResponse(id, INTERNAL_ERROR, `prompt "${name}" could not be read`);
   }
 }

@@ -27,12 +27,31 @@ export interface Walk<Params> {
   readonly tally: Tally;
 }
 
-/** A computed `tally[flag ? 'a' : 'b']` is a dynamic property write on a shipped object, which is
- * the shape `bun run proto-index` exists to keep out of this tree. Two named fields instead. */
-export const countSend = (tally: Tally, sent: boolean): void => {
-  if (sent) tally.delivered += 1;
-  else tally.replayed += 1;
+/**
+ * What one durable delivery step answers: everyone it covered, accounted for. `skipped` and
+ * `suppressed` are absent on a step an earlier version checkpointed, which decided both outside it.
+ */
+export interface StepCounts {
+  readonly delivered: number;
+  readonly replayed: number;
+  readonly skipped?: number;
+  readonly suppressed?: number;
+}
+
+export const NOBODY: StepCounts = { delivered: 0, replayed: 0 };
+
+export const countStep = (tally: Tally, counts: StepCounts): void => {
+  tally.delivered += counts.delivered;
+  tally.replayed += counts.replayed;
+  tally.skipped += counts.skipped ?? 0;
+  tally.suppressed += counts.suppressed ?? 0;
 };
+
+/** One send's `attemptDelivery` answer as counts: sent now, or already `sent` in the ledger. */
+export const sendCounts = (sent: boolean): StepCounts => ({
+  delivered: sent ? 1 : 0,
+  replayed: sent ? 0 : 1,
+});
 
 /**
  * Recipients per preference read and per delivery step. 10k recipients was 20k+ preference round

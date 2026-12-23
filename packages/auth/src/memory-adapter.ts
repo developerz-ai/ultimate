@@ -2,8 +2,10 @@
 // database exists and the one every test in this package runs against — the same interface
 // Postgres and Better Auth implement, so a flow that works here works there or the seam is wrong.
 
-import { type Clock, liveClock, timingSafeEqual } from '@ultimat3/core';
+import { type Clock, liveClock, type Page, timingSafeEqual } from '@ultimat3/core';
 import type {
+  ApiKeyListing,
+  ApiKeyPage,
   AuthAccount,
   AuthAdapter,
   AuthApiKeyRecord,
@@ -18,6 +20,8 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
+import { pageOrgApiKeys } from './api-key-listing';
+import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
 import { distinctUserIds } from './users-by-ids';
@@ -130,6 +134,11 @@ export class MemoryAuthAdapter implements AuthAdapter {
         throw authUniqueViolation('createUser', 'x_users', 'external_id');
       }
     }
+    const { account } = input;
+    const pair = account && `${account.provider}:${account.providerAccountId}`;
+    if (pair !== undefined && this.#accounts.has(pair)) {
+      throw authUniqueViolation('createUser', 'x_accounts', 'provider_account_id');
+    }
     const user: AuthUser = {
       id: input.id,
       // Stored as handed over, exactly as the `insert into x_users` binds it.
@@ -147,6 +156,10 @@ export class MemoryAuthAdapter implements AuthAdapter {
       createdAt: input.createdAt,
     };
     this.#users.set(user.id, user);
+    // No `await` since the checks above: the row and its account land together, as the statement's do.
+    if (pair !== undefined && account !== undefined) {
+      this.#accounts.set(pair, { ...account, userId: user.id });
+    }
     return user;
   }
 
@@ -355,7 +368,9 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   async putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
-    this.#apiKeys.set(record.id, record);
+    const { name: given, ...rest } = record;
+    const name = apiKeyName(given);
+    this.#apiKeys.set(record.id, { ...rest, ...(name === null ? {} : { name }) });
     return record;
   }
 
@@ -371,6 +386,10 @@ export class MemoryAuthAdapter implements AuthAdapter {
         (a, b) =>
           b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
       );
+  }
+
+  async listApiKeysByOrg(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>> {
+    return pageOrgApiKeys(this.#apiKeys.values(), orgId, page);
   }
 
   async touchApiKey(id: string, at: Date): Promise<void> {

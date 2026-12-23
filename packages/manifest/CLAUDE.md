@@ -25,7 +25,7 @@ by the CLI, not imported.
 | `diff-routes.ts` | a URL's surface and its delivery facts |
 | `diff-admin.ts` | the `admin` section: a filter, sort, scope, resource or mounted route removed is breaking; a default scope moving or a row scope appearing is breaking; a route's permissions are judged like an operation's |
 | `diff-registries.ts` | policies and error codes |
-| `diff-fixtures.ts` | TEST-ONLY: one fully-populated `ManifestSources`. Never in `index.ts` |
+| `diff-fixture.ts` | TEST-ONLY: one fully-populated `ManifestSources`. Never in `index.ts` |
 | `verify.ts` | `verifyContract` — the major-bump gate |
 | `emit.ts` | canonical serialisation, write, `--json`, drift check |
 | `agents-md.ts` | read-only AGENTS.md existence + size check |

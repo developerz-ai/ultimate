@@ -80,6 +80,22 @@ describe('unit · withUnprovenFloor', () => {
     expect(outcome.warnings?.[1]).toContain('X_STATEMENTS_OVER_BUDGET');
   });
 
+  test('the child’s own copy of a floor warning is said once, its other lines kept', async () => {
+    const root = await appRoot({ steps: ['exercise'] });
+    const floor = (await withUnprovenFloor(writingStep(REPORT)).run(ctxOf(root))).warnings ?? [];
+    expect(floor.length).toBeGreaterThan(0);
+    const child: VerifyStep = {
+      ...writingStep(REPORT),
+      async run(ctx) {
+        await writingStep(REPORT).run(ctx);
+        return { ok: true, findings: [], warnings: [...floor, 'a route line'] };
+      },
+    };
+    await rm(join(root, EXERCISE_REPORT_FILE));
+    const outcome = await withUnprovenFloor(child).run(ctxOf(root));
+    expect(outcome.warnings).toEqual([...floor, 'a route line']);
+  });
+
   test('the child’s copy of a floor code is said once, and alone it does not hold the step red', async () => {
     const root = await appRoot({
       steps: ['exercise'],

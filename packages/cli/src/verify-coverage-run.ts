@@ -31,7 +31,9 @@ import { execOutput } from './exec';
 import { msg } from './messages';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
-import { anchored, failureOf } from './test-shards';
+import { failureOf } from './test-failure';
+import { judgeFinished } from './test-finished';
+import { anchored } from './test-shards';
 import type { MachineLease } from './test-slots';
 import {
   costOf,
@@ -41,10 +43,12 @@ import {
   recordTimings,
   slowestOf,
 } from './test-timings';
+import { failingFiles } from './test-verdict';
 import { reachedWidth } from './test-workers';
 import type { MachinePace } from './verify-pace';
 import { defaultTimeoutArgs, paceEnv } from './verify-pace';
 import type { StepOutcome } from './verify-step';
+import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 
 /**
  * Test files per process. Small enough that a process is thrown away before its heap grows with
@@ -149,8 +153,10 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
   const width = Math.min(want, lease?.count ?? want);
   const base = join(options.root, COVERAGE_DIR, `unit-${String(process.pid)}`);
   const isolate = options.isolate === true;
+  const env = options.env ?? Bun.env;
   const overrides = {
-    ...testEnvOverrides(options.root, options.env ?? Bun.env),
+    ...testEnvOverrides(options.root, env),
+    ...everyFileEnv(env),
     ...(isolate ? { [ISOLATED_ENV]: '1' } : {}),
     ...lease?.env,
     ...paceEnv(options.pace),
@@ -209,11 +215,16 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
     lease?.release();
     await rm(base, { recursive: true, force: true });
   }
-  const failed = results.filter((result) => !result.ok);
-  const first = failed[0];
+  const plan = { workers: width, type: 'unit', ...(isolate ? { isolate: true } : {}) } as const;
+  const finished = await judgeFinished({
+    root: options.root,
+    processes: results.map((result, index) => ({ result, files: slices[index] ?? [] })),
+    plan,
+  });
+  const first = results.find((result) => !result.ok);
   const output = results
     .map((result, index) =>
-      result.ok
+      result.ok && !finished.unfinished.has(index)
         ? undefined
         : [
             msg('cli.test.batch', {
@@ -226,24 +237,22 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
     )
     .filter((text) => text !== undefined)
     .join('\n');
+  const findings = [
+    ...(first === undefined
+      ? []
+      : [failureOf(first.code, options.files.length, plan, failingFiles(output, options.files))]),
+    ...finished.findings,
+  ];
   return {
-    ok: first === undefined,
-    findings:
-      first === undefined
-        ? []
-        : [
-            failureOf(first.code, options.files.length, {
-              workers: width,
-              type: 'unit',
-              ...(isolate ? { isolate: true } : {}),
-            }),
-          ],
+    ok: findings.length === 0,
+    findings,
+    ...(finished.warnings.length === 0 ? {} : { warnings: finished.warnings }),
     workers: width,
     ...(options.widthReason === undefined
       ? {}
       : { widthReason: reachedWidth(width, want, options.widthReason) }),
     tests: countsOf(results),
-    ...(first === undefined ? {} : { output }),
+    ...(findings.length === 0 ? {} : { output: readableTestOutput(forReader(output, env)) }),
     ...(Object.keys(measured).length === 0 ? {} : { slowest: slowestOf(measured, options.files) }),
     coverage,
   };

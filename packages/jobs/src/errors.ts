@@ -302,7 +302,7 @@ export class OutboxNoTxError extends UltimateError {
     super({
       code: 'X_OUTBOX_NO_TX',
       cause: `ctx.jobs.enqueue(${input.job}) ran outside a transaction with outbox: 'required'`,
-      fix: 'ctx.tx(async (tx) => ...)   // wrap the call in it — or enqueue with { outbox: false }',
+      fix: `withTransaction(async () => { await handle.enqueue(input); })   // from @ultimat3/db, handle = ${input.job}: the writes the job depends on go inside it too — or enqueue with { outbox: false }`,
     });
   }
 }

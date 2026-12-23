@@ -10,7 +10,13 @@ import { signCursor } from './cursor-sign';
 import type { LiveRow, RowPatch } from './json';
 import type { LiveSubscription } from './live-contract';
 import { encodePatchFrame, samePatches } from './live-patch-encode';
-import { applyToWindow, bridgeChange, type Projection, projectionOf } from './matcher-bridge';
+import {
+  applyToWindow,
+  bridgeChange,
+  canAffect,
+  type Projection,
+  projectionOf,
+} from './matcher-bridge';
 import { type QueryEntry, refillWindowInLane } from './query-window';
 import {
   type Subscriber,
@@ -58,6 +64,12 @@ export async function fanoutChange(
     return { sent: 0, stale: 0 };
   }
   if (change.op === 'truncate') return await truncated(deps, entry, change);
+  // Too big for the bus: a value it lacks may be the one that changed, so the window is re-read —
+  // this one, and not a list of another tenant's.
+  if (change.oversized === true) {
+    const { columns: _columns, ...shape } = entry.shape;
+    return canAffect(shape, change) ? await truncated(deps, entry, change) : { sent: 0, stale: 0 };
+  }
   // Screened, not trusted: a frame carrying anything but a digest is refused WHOLE by the decoder,
   // so a malformed label would cost every subscriber this change rather than one page its echo.
   const write = isWriteDigest(change.write) ? change.write : null;

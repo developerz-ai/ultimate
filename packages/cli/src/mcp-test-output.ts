@@ -16,6 +16,10 @@ const lastCount = (output: string, label: string): number | undefined => {
   return last === undefined ? undefined : Number.parseInt(last[1] ?? '0', 10);
 };
 
+/** Whether bun got as far as its own counts: a process that exits early prints none. */
+export const hasBunSummary = (output: string): boolean =>
+  lastCount(output, 'pass') !== undefined || lastCount(output, 'fail') !== undefined;
+
 const tailOf = (output: string): string => {
   const lines = output.split('\n').filter((line) => line.trim().length > 0);
   return lines.length === 0 ? 'bun test produced no output' : lines.slice(-TAIL_LINES).join('\n');
@@ -29,7 +33,7 @@ const tailOf = (output: string): string => {
 export function parseBunTest(output: string, durationMs: number): TestRun {
   const passed = lastCount(output, 'pass');
   const failed = lastCount(output, 'fail');
-  if (passed === undefined && failed === undefined) {
+  if (!hasBunSummary(output)) {
     const failure = { test: 'bun test', message: tailOf(output) };
     return { passed: 0, failed: 1, skipped: 0, durationMs, failures: [failure] };
   }

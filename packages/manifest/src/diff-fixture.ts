@@ -56,6 +56,8 @@ export const FIXTURE: ManifestSources = {
       revalidateTags: ['post'],
       budget: { js: '40kb' },
       surface: 'site',
+      permissions: 'public',
+      cache: 'shared',
     },
   ],
   entities: [

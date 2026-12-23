@@ -5,6 +5,7 @@
 
 import { callerStack, instrument, subscribed, tryUseContext } from '@ultimat3/core';
 import { expectedQueryLoopReason } from '@ultimat3/db';
+import { asStatement } from './memory-abort';
 import type { MemoryRepo } from './repo';
 
 /** What one operation reports: the verb `statementKind` reads, and its row count. */
@@ -106,7 +107,7 @@ export function observedMemoryRepo<Row>(entity: string, repo: MemoryRepo<Row>): 
   const wrapped: Record<string, AnyMethod> = {};
   const firstInMicrotask = pointLookups();
   for (const op of Object.keys(OPERATIONS) as Operation[]) {
-    const method = repo[op] as AnyMethod;
+    const method = asStatement(entity, op, repo[op] as AnyMethod);
     const { verb, rows } = OPERATIONS[op];
     wrapped[op] = async (...args) => {
       if (!subscribed('db.statement')) return method(...args);

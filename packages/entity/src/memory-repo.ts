@@ -28,6 +28,7 @@ import {
 import { judgedRules } from './judged-write';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
+import { memoryDeletes } from './memory-delete';
 import { memoryJournal } from './memory-journal';
 import { memoryLatestBy } from './memory-latest-by';
 import { memoryLifecycle } from './memory-lifecycle';
@@ -92,6 +93,7 @@ export const memoryRepo = <Row>(
   /** The trigger half: history and counters, after every stored change (`memory-lifecycle.ts`). */
   const changed = memoryLifecycle(entity as EntityCore, tables);
   const judgeReferences = sameTenantJudge(entity, tables);
+  const removeAll = memoryDeletes({ entity, tables, rows, storeKey, changed });
   const locks = memoryLocks();
   /** The stamp a soft delete writes: `deletedAt`, and a searchable entity's version advanced. */
   const softDeletion = () =>
@@ -373,10 +375,7 @@ export const memoryRepo = <Row>(
           );
           return;
         }
-        const key = storeKey(current);
-        (options?.tx ?? memoryJournal())?.onRollback(() => rows.set(key, current));
-        rows.delete(key);
-        changed(current, undefined, options?.tx ?? memoryJournal());
+        removeAll([current], options?.tx);
       });
     }),
 
@@ -391,19 +390,14 @@ export const memoryRepo = <Row>(
       const stamp = softDeletion();
       const rules = judgedRules(entity, stamp);
       if (entity.$softDelete && rules.some(isAppOnly)) assertedBound(doomed.length, 'deleteWhere');
-      undoingBatch(options?.tx, (tx) => {
-        for (const row of doomed) {
-          if (entity.$softDelete) {
+      if (entity.$softDelete) {
+        undoingBatch(options?.tx, (tx) => {
+          for (const row of doomed) {
             const at = storeKey(row);
             write(mergedRow(entity, row, stamp), { tx }, 'deleteWhere', at, false, rules);
-            continue;
           }
-          const key = storeKey(row);
-          tx.onRollback(() => rows.set(key, row));
-          rows.delete(key);
-          changed(row, undefined, tx);
-        }
-      });
+        });
+      } else removeAll(doomed, options?.tx);
       // Past the judged bound the rows are not handed over, as Postgres's `counted` decides.
       if (doomed.length <= MAX_ASSERTED_ROWS) writtenRowsSink()?.(doomed);
       return doomed.length;

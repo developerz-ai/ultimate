@@ -10,7 +10,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 | `@ultimat3/core`, `@ultimat3/query`, `@ultimat3/entity` (`/record` only, server-side) | anything tier 4+ (`render`, `pwa`, `mcp`, `ui`, `cli`) |
 | `@ultimat3/policy` **only via** `@ultimat3/query`'s `guardQuery` for a decision (`policyCapability` / `policyPermissions` are display reads) | a second authz path of any kind |
 | — | `solid-js` (each island bundle installs its own signal factory: `installRealtime`) |
-| `nats` (the one external dependency, pinned exact) — from `nats-lib-client.ts` and no other file | `nats` from anywhere else. Every other file is written against the port in `nats-client.ts` |
+| `nats` (the one external dependency, pinned exact) — from `nats-lib-{client,transport}.ts` alone | `nats` anywhere else: other files use the port, `nats-client.ts` |
 
 ## Entries and bundling
 
@@ -103,7 +103,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   reconnect or a replicator resync runs `repairMarked` AT ONCE: no change follows either
   (`sync-bus-repair.test.ts`).
 - **A change the window already holds is refused** (`change.lsn <= entry.lsn`, `staleChanges`).
-  **A gap is detected** (`producer` + `seq`; `SeqGapDetector.#chain`, `replicator-handover.ts`). †
+  **A gap is detected** (`producer` + `seq`, `x.change.-tail`; `SeqGapDetector.#chain`, `replicator-{tail,handover}.ts`). †
 - **`stop()` reads the walsender's goodbye before `Terminate`** (`pg-replication-goodbye.ts`). †
 - **A bulk write stales only its entity's readers** (`onBulk`); a stale re-read re-snapshots all. †
 - **`startLiveReplicator` SUBSCRIBES to `entity.row`/`entity.bulk`**, never a slot: `stop()`
@@ -132,7 +132,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `transport`, installed with `installChannelTransport` from `./adapter` — never a setter. `use`: `'sockets'`/`'feed'` await a 15 s dial, then
   `X_TRANSPORT_UNAVAILABLE`; `'publish'` dials in background. Never `waitOnFirstConnect`
   (retries forever). A publish with no live connection is refused.
-- **`nats` is imported only by `nats-lib-client.ts`**; its reconnect re-subscribes. GIVEN UP
+- **`nats` is imported by `nats-lib-{client,transport}.ts` alone**; its reconnect re-subscribes. GIVEN UP
   (`onClosed`), `NatsTransport` re-dials on backoff and re-binds; the backoff wait is armed on
   its `scheduler` option, so a test fires it by hand (`ManualScheduler`) and never sleeps.
 - **Nothing leaves `NatsTransport` uncoded** — `#translating` wraps `publish`/`subscribe` refusals

@@ -179,8 +179,14 @@ export const config = defineRoute({
    * client's `.stream()` — `rpc`, core's transport and `clientStream`, which no other island on
    * this page carried. The other +6,760 B is the page boot, the router and the vitals beacon
    * growing since 2026-11-05 on every `app/` route, not this island.
+   *
+   * raised 209.5kb → 214.5kb, measured 219,471 B (2026-12-23, the same sum) — the three islands
+   * 96,672 + the page boot 85,134 + the router 33,981 + the vitals beacon 1,202 + the inline
+   * runtime 2,482.
+   * why: +5,928 B is an error boundary at each island's root, so an uncaught error in one island
+   * no longer freezes the other two, which share its Solid instance.
    */
-  budget: { js: '209.5kb' },
+  budget: { js: '214.5kb' },
   /**
    * `postById` is a read, so it comes off the query client — `client` posts actions, and the two
    * registries are separate keys on `Api` precisely so this cannot be confused.
@@ -313,6 +319,7 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
                 like: t('app.post.like'),
                 likes,
                 queued: t('errors.offlineQueued'),
+                refused: t('errors.likeRefused'),
                 update: t('errors.updateAvailable'),
                 reload: t('errors.updateAction'),
               }}

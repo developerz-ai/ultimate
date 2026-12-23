@@ -120,6 +120,7 @@ export {
   LEASE_LAPSED_FINAL_ATTEMPT,
   LIVE_STATES,
   nackState,
+  nackUnstarted,
 } from './driver';
 export type { MemoryJobDriver, MemoryJobDriverOptions } from './driver-memory';
 export { memoryJobDriver } from './driver-memory';

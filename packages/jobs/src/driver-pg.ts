@@ -10,31 +10,30 @@ import type { Clock, PgExecutor } from '@ultimat3/core';
 import { finiteCount, liveClock, renderCauseValue, uuidV7 } from '@ultimat3/core';
 import type { BackfillLedger } from './backfill-ledger';
 import { listedRunId } from './backfill-ledger';
+import { pgCancel } from './cancel-pg';
 import { nowMs } from './clock';
 import { counterBatch } from './counter-batch';
-import { nackOutcome } from './counters';
 import type {
-  AckOptions,
   EnqueueRequest,
   EnqueueResult,
   HeartbeatOptions,
   JobDriver,
   JobRecord,
-  NackOptions,
   QueueDemand,
   QueueStats,
 } from './driver';
-import { DEFAULT_QUEUE, nackState, REQUEUEABLE_STATES } from './driver';
+import { DEFAULT_QUEUE, REQUEUEABLE_STATES } from './driver';
 import { pgClaim } from './driver-pg-claim-sql';
 import { SQL_QUEUE_DEMAND } from './driver-pg-demand-sql';
 import { pgEnqueueMany } from './driver-pg-enqueue-many';
+import { SQL_ENQUEUE_AFTER, SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
 import { pgOperator } from './driver-pg-operator';
 import type { BackfillRow, JobRow, StepRow } from './driver-pg-rows';
 import { num, toBackfillRun, toJobRecord, toStepRecord } from './driver-pg-rows';
+import { pgSettles } from './driver-pg-settle';
 import { postgresSettleDebt } from './driver-pg-settle-debt';
 import { SQL_COUNTER_FLUSH } from './driver-pg-settle-sql';
 import {
-  SQL_ACK,
   SQL_ADVISORY_UNLOCK,
   SQL_BACKFILL_FINISH,
   SQL_BACKFILL_LIST,
@@ -42,6 +41,9 @@ import {
   SQL_BACKFILL_START,
   SQL_BACKLOG,
   SQL_CANCEL,
+  SQL_CANCEL_AGAIN,
+  SQL_CANCEL_HOLD,
+  SQL_CANCEL_UNDO,
   SQL_ENQUEUE,
   SQL_ENQUEUE_REPLACE,
   SQL_FIND_LIVE_BY_KEY,
@@ -54,7 +56,6 @@ import {
   SQL_LEASE_HOLDERS,
   SQL_LEASE_RELEASE,
   SQL_LEASE_RENEW,
-  SQL_NACK,
   SQL_OUTBOX_PUBLISHED_JOB,
   SQL_STATS,
   SQL_STEP_GET,
@@ -66,7 +67,7 @@ import { JOBS_WAKE_CHANNEL, SQL_WAKE } from './driver-pg-wake-sql';
 import { DriverUnavailableError, JobDuplicateError, LeaseLostError } from './errors';
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
 import type { JobIntrospection } from './introspection';
-import { COUNTER_BUCKET_MS, MAX_ERROR_STACK_LENGTH } from './introspection';
+import { COUNTER_BUCKET_MS } from './introspection';
 import { pgTenantJobs } from './job-status-pg';
 import type { HeldLease, LeaseStore } from './leases';
 import type { StepStore } from './steps';
@@ -158,6 +159,13 @@ function postgresBackfillLedger(exec: () => PgExecutor): BackfillLedger {
   };
 }
 
+const duplicate = (request: EnqueueRequest, existingId: string): JobDuplicateError =>
+  new JobDuplicateError({
+    job: request.name,
+    idempotencyKey: request.idempotencyKey,
+    existingId,
+  });
+
 /**
  * Fleet-wide slots over `x_job_leases`. Every decision is ONE statement — the `(lease_key, slot)`
  * primary key is what serialises two workers, so nothing here reads a count and then acts on it.
@@ -239,14 +247,12 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       if (!REQUEUEABLE_STATES.has(current.state)) {
         throw new JobNotRequeueableError({ jobId, state: current.state });
       }
-      const holders = await exec().query<{ id: string }>(SQL_JOB_LIVE_HOLDER, [
-        current.name,
-        current.tenantId ?? null,
-        current.idempotencyKey,
-        jobId,
-      ]);
-      const holder = holders[0];
-      if (holder !== undefined) throw requeueKeyTaken({ ...current, holderId: holder.id });
+      const refuseTaken = async (): Promise<void> => {
+        const params = [current.name, current.tenantId ?? null, current.idempotencyKey, jobId];
+        const [holder] = await exec().query<{ id: string }>(SQL_JOB_LIVE_HOLDER, params);
+        if (holder !== undefined) throw requeueKeyTaken({ ...current, holderId: holder.id });
+      };
+      await refuseTaken();
       // ONE statement moves the row and drops its steps: nothing is deleted for a requeue that
       // did not land.
       const rows = await exec().query<JobRow>(SQL_JOB_REQUEUE, [
@@ -254,13 +260,25 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
         requeueOptions?.fromStep ?? null,
       ]);
       const row = rows[0];
-      // Read as finished a moment ago and live now: another requeue won the race.
-      if (row === undefined) throw new JobNotRequeueableError({ jobId, state: 'live' });
+      if (row === undefined) {
+        // Read as finished and free a moment ago: an enqueue took the key, or another requeue the row.
+        await refuseTaken();
+        throw new JobNotRequeueableError({ jobId, state: 'live' });
+      }
       return toJobRecord(row);
     },
     async cancel(jobId, reason) {
-      const rows = await exec().query<JobRow>(SQL_CANCEL, [jobId, reason ?? null]);
-      const row = rows[0];
+      const row = await pgCancel<JobRow>(
+        exec,
+        {
+          hold: SQL_CANCEL_HOLD,
+          end: SQL_CANCEL,
+          undo: SQL_CANCEL_UNDO,
+          again: SQL_CANCEL_AGAIN,
+        },
+        [jobId],
+        reason,
+      );
       return row === undefined ? undefined : toJobRecord(row);
     },
   };
@@ -305,7 +323,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
         request.expiresAt ?? null,
       ];
       // Debounce is its own statement (`driver-pg-enqueue-sql.ts` says why): one either way.
-      const statement = request.onConflict === 'replace' ? SQL_ENQUEUE_REPLACE : SQL_ENQUEUE;
+      const debounce = request.compensates === true ? SQL_ENQUEUE_AFTER : SQL_ENQUEUE_REPLACE;
+      const statement = request.onConflict === 'replace' ? debounce : SQL_ENQUEUE;
       // TWICE at most. The insert and the lookup below are two statements, and the live holder
       // of the key can settle between them: the insert met it, the lookup did not. That is a key
       // that just came free, so the insert is sent once more and lands. A second miss is not a
@@ -337,21 +356,26 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
         // it returned another TENANT's row, so the caller's work silently never ran AND the caller
         // was handed an id it has no right to, on a surface (`cancel`) that takes an id with no
         // tenant predicate.
-        const existing = await exec().query<{ id: string; run_id: string }>(SQL_FIND_LIVE_BY_KEY, [
-          request.name,
-          request.idempotencyKey,
-          request.tenantId ?? null,
-        ]);
-        const found = existing[0];
-        if (found === undefined) continue;
-        if (request.onConflict === 'error') {
-          throw new JobDuplicateError({
-            job: request.name,
-            idempotencyKey: request.idempotencyKey,
-            existingId: found.id,
-          });
+        const existing = await exec().query<{ id: string; run_id: string; stopping?: boolean }>(
+          SQL_FIND_LIVE_BY_KEY,
+          [request.name, request.idempotencyKey, request.tenantId ?? null],
+        );
+        const holder = existing[0];
+        // A holder a cancel is undoing stands for the key no longer: this one runs after it.
+        if (holder?.stopping === true) {
+          const [next] = await exec().query<{ id: string; run_id: string; met: boolean }>(
+            SQL_ENQUEUE_AFTER_CANCEL,
+            [...params, request.onConflict === 'replace'],
+          );
+          if (next === undefined) continue;
+          if (next.id === params[0] || request.onConflict !== 'error') {
+            return { id: next.id, runId: next.run_id, deduped: next.met };
+          }
+          throw duplicate(request, next.id);
         }
-        return { id: found.id, runId: found.run_id, deduped: true };
+        if (holder === undefined) continue;
+        if (request.onConflict === 'error') throw duplicate(request, holder.id);
+        return { id: holder.id, runId: holder.run_id, deduped: true };
       }
       throw new DriverUnavailableError({
         driver: 'pg',
@@ -367,48 +391,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     // Which statement, and its three kinds of answer row — `driver-pg-claim-sql.ts`.
     claim: (claimOptions) => pgClaim(exec, clock, claimOptions),
 
-    // Both settles answer whether they LANDED: no row back is a settle from a worker that no
-    // longer owns the job (`SQL_ACK` says why both fences exist), and the caller logs it.
-    async ack(jobId: string, by: AckOptions): Promise<boolean> {
-      const owes = by.owesSettle === true;
-      const rows = await exec().query<{ name: string }>(SQL_ACK, [
-        jobId,
-        by.workerId,
-        by.claim,
-        owes,
-        owes ? (by.settleResult ?? null) : null,
-      ]);
-      const settled = rows[0];
-      if (settled === undefined) return false;
-      tally.add(settled.name, 'done', Math.round(by.durationMs ?? 0), nowMs(clock));
-      return true;
-    },
-
-    async nack(jobId: string, nackOptions: NackOptions): Promise<boolean> {
-      const counts = nackOptions.countsAsAttempt !== false;
-      const outcome = nackOutcome(nackOptions);
-      // The reading the memory driver takes — `nackState` is the one definition — and it reads
-      // `park` rather than `counts`: the attempt counter and the ready bucket are two facts, and a
-      // shed only ever meant the first.
-      const rows = await exec().query<{ name: string }>(SQL_NACK, [
-        jobId,
-        nackState(nackOptions),
-        counts,
-        nackOptions.delayMs,
-        nackOptions.error ?? null,
-        nackOptions.workerId,
-        nackOptions.stack?.slice(0, MAX_ERROR_STACK_LENGTH) ?? null,
-        nackOptions.claim,
-        nackOptions.owesSettle === true,
-      ]);
-      const settled = rows[0];
-      if (settled === undefined) return false;
-      // A shed, a suspension and a drained attempt are handed back uncounted: not history.
-      if (outcome !== undefined) {
-        tally.add(settled.name, outcome, Math.round(nackOptions.durationMs ?? 0), nowMs(clock));
-      }
-      return true;
-    },
+    // Whether each landed, and the edit a run it ends was followed by: `driver-pg-settle.ts`.
+    ...pgSettles(exec, clock, tally),
 
     async heartbeat(jobId: string, heartbeatOptions: HeartbeatOptions): Promise<boolean> {
       const rows = await exec().query<{ id: string }>(SQL_HEARTBEAT, [

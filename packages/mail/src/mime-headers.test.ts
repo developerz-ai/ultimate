@@ -130,3 +130,17 @@ describe('List-Unsubscribe is normalised', () => {
     expect(headers['List-Unsubscribe']).toBe('<https://x.test/u?a=%3Eb>');
   });
 });
+
+// RFC 8058 §3.1: the `-Post` line promises that a POST to an HTTPS URI in `List-Unsubscribe`
+// unsubscribes. Beside a `mailto:` or a plaintext address there is nothing to POST to.
+describe('List-Unsubscribe-Post stands beside an https address alone', () => {
+  test.each([
+    ['https://x.test/u/1', 'List-Unsubscribe=One-Click'],
+    ['mailto:unsub@x.test', undefined],
+    ['http://x.test/u/1', undefined],
+  ] as const)('%s', (unsubscribeUrl, post) => {
+    const headers = messageHeaders(baseMessage({ unsubscribeUrl }));
+    expect(headers['List-Unsubscribe']).toBe(`<${unsubscribeUrl}>`);
+    expect(headers['List-Unsubscribe-Post']).toBe(post);
+  });
+});

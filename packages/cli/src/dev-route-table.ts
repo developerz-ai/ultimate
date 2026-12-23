@@ -18,11 +18,13 @@ import { clientScriptHeads, clientVitalsSurface } from './client-vitals-route';
 import type { DevDashboardInput } from './dev-dashboard';
 import { devDashboardRoutes } from './dev-dashboard';
 import { devMigrateRoutes } from './dev-db-migrate';
+import { failedPageRoutes } from './dev-overlay';
 import { errorPageStyleBodies } from './error-page-csp';
 import type { IslandBundle } from './island-bundle';
 import { islandHarnessRoutes } from './island-harness-route';
 import { islandRoutes } from './island-routes';
 import { loadIslandStates } from './island-states-load';
+import type { Finding } from './output';
 import { loadNavigation, pageNavigation } from './page-navigation';
 import type { PageSpeculation } from './page-speculation';
 import { loadSpeculation, otherLocaleSegments, pageSpeculation } from './page-speculation';
@@ -49,6 +51,8 @@ export interface DevRouteTableInput {
   readonly buildId: string;
   readonly storage: Storage;
   readonly dashboard: DevDashboardInput;
+  /** The boot's load findings: a page among them answers its own instead of a 404. */
+  readonly loadFindings?: readonly Finding[] | undefined;
   /** A getter: the watcher tick rebuilds the islands, and a captured bundle would serve the first. */
   readonly islands: () => IslandBundle;
   /** `app.config.ts`'s `realtime`, as the boot obeyed it: off, no document names a sync node. */
@@ -199,6 +203,9 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
     ...sync.routes,
     ...navigation.routes,
     ...pagePostRoutes(),
+    // The URLs of the pages that did not load, each answering why. Before the pages that did, so a
+    // catch-all sibling (`[page]/page.tsx`) does not answer for them.
+    ...failedPageRoutes(input.loadFindings ?? []),
     // The app's generated admin, when it declared one (`defineAdmin`): every screen under its base
     // path, served through the same document builder as the pages below. Nothing for an app with
     // no admin — the registry is asked, the package is not imported.

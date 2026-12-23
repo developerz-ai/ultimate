@@ -16,7 +16,9 @@
     "boundaries": "bun run scripts/boundaries.ts",
     "browser-transport": "bun run scripts/browser-transport.ts",
     "budget-raises": "bun run scripts/budget-raises.ts",
+    "input-growth": "bun run scripts/input-growth.ts",
     "changelog-check": "bun run scripts/changelog-check.ts",
+    "release:rehearse": "bun run scripts/release-rehearsal.ts",
     "catalog-keys": "bun run scripts/catalog-keys.ts",
     "channel-literals": "bun run scripts/channel-literals.ts",
     "claude-md-size": "bun run scripts/claude-md-size.ts",
@@ -113,6 +115,11 @@
     "lefthook": "2.3.2",
     "solid-js": "2.0.5",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "@solidjs/babel-plugin": {
+      "parse5": "^8.1.1"
+    }
   },
   "engines": {
     "bun": ">=1.5.0"

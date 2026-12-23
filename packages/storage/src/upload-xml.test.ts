@@ -130,6 +130,47 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
     expect(sniffContentType(bytesOf(body))).toBe('text/plain');
   });
 
+  // Attacker input, sniffed on the event loop. The scan was two backtracking patterns: 32 KiB of
+  // the first shape took 3 s and every doubling took four times as long. A pass that is linear reads
+  // 1 MiB of each in milliseconds, so the bound is far from both and is no measure of the machine.
+  const NS = 'http://www.w3.org/2000/svg';
+  const MIB = 1024 * 1024;
+  const fill = (unit: string): string => unit.repeat(Math.ceil(MIB / unit.length));
+  test.each([
+    ['spaces inside a tag', `<a>${NS}</a><a${fill(' ')}>`],
+    ['spaces, and no namespace', `<a${fill(' ')}>`],
+    ['openings of a declaration', `<a>${NS}</a>${fill('<!')}`],
+    ['openings of a tag', `<a>${NS}</a>${fill('<a ')}`],
+    ['comments that never close', `<a>${NS}</a>${fill('<!-- ')}`],
+    ['instructions that never close', `<a>${NS}</a>${fill('<? ')}`],
+    ['sections that never close', `<a>${NS}</a>${fill('<![CDATA[')}`],
+    ['quotes that never close', `<a>${NS}</a>${fill('<a b="')}`],
+    ['alternating quotes', `<a>${NS}</a>${fill(`<a b='" c="' `)}`],
+    ['bare attribute names', `<a>${NS}</a><a ${fill('b ')}>`],
+    ['equals signs and spaces', `<a>${NS}</a><a ${fill('b = ')}>`],
+    ['character references', `<a>${NS}</a>${fill('&#0000')}`],
+  ])('%s are read in one pass', (_label, body) => {
+    const started = performance.now();
+    sniffContentType(bytesOf(body));
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  // A tag scan cannot see an attribute the DTD defaults, nor trust where a subset ends, so a document
+  // with a declaration is judged on naming the namespace at all. A browser runs both of these.
+  test.each([
+    [
+      'an attribute default',
+      `<!DOCTYPE d [<!ATTLIST script xmlns CDATA #FIXED "${NS}">]><d><script>alert(1)</script></d>`,
+    ],
+    [
+      'an instruction in the subset that opens a comment',
+      `<!DOCTYPE d [<?x > <!-- ?>]><d><script xmlns="${NS}">alert(1)</script></d>`,
+    ],
+  ])('%s cannot hide the namespace', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('image/svg+xml');
+    expect(upload(body)).not.toBe('no-error-thrown');
+  });
+
   // Zero padding is legal in an XML character reference and a browser decodes it, so a scan that
   // capped the digit count read `&#x000000003a;` as text while the parser read `:`.
   test.each([

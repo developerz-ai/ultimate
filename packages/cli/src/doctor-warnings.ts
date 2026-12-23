@@ -9,6 +9,7 @@ import { pinRangeFindings } from './doctor-pins';
 import { portWarnings } from './doctor-port';
 import type { DoctorProbe } from './doctor-probe';
 import { rowSecurityOffFindings } from './doctor-row-security';
+import { signInFindings } from './doctor-sign-in';
 import { REGISTRY_DRIVER } from './merge-driver-config';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
@@ -39,6 +40,8 @@ export async function doctorWarnings(probe: DoctorProbe): Promise<readonly Findi
     ...(await portWarnings(probe)),
     // Served by the scan, so never refused: an action or query the typed client cannot see.
     ...((await probe.unlistedPrimitives?.()) ?? []),
+    // Pages behind a wall with no door in it: the app works, its visitors are left at a 401.
+    ...signInFindings((await probe.signIn?.()) ?? { signInPath: null, gated: undefined }),
   ];
 }
 

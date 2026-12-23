@@ -98,11 +98,49 @@ Validation runs at **module evaluation**. `defineRoute` checks the shape and the
 | `offline` present and a known strategy | `defineRoute` | `X_ROUTE_OFFLINE_MISSING` |
 | `meta` is a function | `defineRoute` | `X_ROUTE_META_MISSING` |
 | mode-local: known `render` and `hydrate`; `static` with a `policy` or a `revalidate`; `isr` with a `policy` or with no trigger; `ssr` with a `prerender`; `cache` on any mode but `ssr`, or a `public`/`immutable` `cache` on a gated route | `defineRoute` | `X_ROUTE_MODE_INVALID` |
+| a `policy` that is present and names no permission (`undefined`, `null`, `{}`, `{ can }`, a string, a `permission` that is not a non-empty string), a `cache` that is present and `undefined` or `null` (`As of 2026-12`) | `defineRoute` | `X_ROUTE_MODE_INVALID` |
 | surface-dependent: mode allowed on the surface; `site/` hydration without `budget.js`; `prerender` on a non-prerenderable mode | `registerRoute` | `X_ROUTE_MODE_INVALID` |
 | the config came from `defineRoute` and not straight from the author | `registerRoute` | `X_ROUTE_UNNORMALIZED` |
 | two files claiming one URL | `registerRoute` | `X_ROUTE_DUPLICATE` |
 
 The split is about what is knowable, not about strictness: everything decidable from the config alone is decided at import; the rest needs the file's surface, which only the route table knows.
+
+### Keys a group of pages repeats
+
+**Write your own function over `defineRoute`.** `As of 2026-12`. Defaults first, the page over them, the fixed keys last. The return value is an ordinary route config, so the router, `x verify` and `x routes` read it as any other.
+
+```ts
+import {
+  defineRoute,
+  type LoadRequirement,
+  type RouteConfig,
+  type RouteData,
+  type RouteDefinition,
+} from '@ultimat3/render';
+
+export const memberRoute = <TData = RouteData>(
+  route: Omit<RouteDefinition<TData>, 'render' | 'policy' | 'offline'> &
+    Partial<Pick<RouteDefinition<TData>, 'offline'>> &
+    LoadRequirement<TData>,
+): RouteConfig<TData> =>
+  defineRoute<TData>({
+    offline: 'runtime', // a default: a page may restate it
+    ...route,
+    render: 'ssr', // fixed: a page that writes one does not compile
+    policy: { permission: 'org:read' },
+  });
+
+// apps/web/app/members/page.tsx
+export const config = memberRoute({ meta: ({ url }) => ({ title: url }) });
+```
+
+| Rule | Why |
+|---|---|
+| a guard goes AFTER the spread | before it, a page's own `policy` wins |
+| omit a key, never pass it as `undefined` | `{ ...defaults, ...route }` with `policy: undefined` would erase the guard: `X_ROUTE_MODE_INVALID` at load |
+| `meta`, `load` and `budget` stay on the page | the first two are the page; a budget is that page's own measurement |
+| call it below the page's `island()` declarations | the call registers the route, and a route drains the islands declared above it |
+| read the result with `x routes --json` | `from` names the file and line that wrote each value the page does not state ([x routes](CLI-Reference-Tools#x-routes)) |
 
 ## Four render modes
 
@@ -378,7 +416,7 @@ export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search
 
 | Rooted `src` | Rule |
 |---|---|
-| Resolves | against the app root on every route that renders it: one chunk, the same URL everywhere |
+| Resolves | against the app root on every route that renders it: one file, or a second form of it on the routes where it shares one Solid download with the page's own islands ([Client data](Client-Data#one-solid-for-every-island)) |
 | Drained | into no route — a shared module is evaluated once, so no route is billed for being the first to import it |
 | `hydrate` | the route that renders it states one; at `'never'` the render refuses with `X_ISLAND_NOT_HYDRATED`, its fix the `defineRoute({ hydrate: 'idle' })` line |
 | Budget | counted from the document, as every island is |

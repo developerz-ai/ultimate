@@ -16,6 +16,7 @@ import type { CliCommand, CommandContext } from './command';
 import { invocationOf } from './command';
 import { localiseCatalogs, namedOrAppLocales } from './generate-catalog-locales';
 import { isChartGenerator, refuseChartAlertsFlags, runChartAlerts } from './generate-chart-alerts';
+import { readColumns } from './generate-columns';
 import { appDisk, plannedDisk } from './generate-disk';
 import { writtenExercises } from './generate-exercise';
 import { assertFeatureExists } from './generate-feature';
@@ -23,6 +24,7 @@ import { assertSliceToRead } from './generate-feature-required';
 import { DEFAULT_APP, generate, readEffect, sliceDir } from './generate-files';
 import { followUpEdits } from './generate-follow-ups';
 import { formatWritten } from './generate-format-written';
+import { freeNames } from './generate-free-names';
 import { runInvite } from './generate-invite';
 import type { Generator } from './generate-kinds';
 import { readFeature, readKind, readName, readPermission, readSurface } from './generate-kinds';
@@ -30,7 +32,7 @@ import { refusePluralTable } from './generate-plural';
 import { followReexports } from './generate-reexports';
 import { manifestCanChange } from './generate-refresh';
 import { refuseShadowedTypes, refuseShadowedValues } from './generate-shadow';
-import { declaresOnlyOtherEntities } from './generate-sibling';
+import { landsBeside } from './generate-sibling';
 import { runSignIn } from './generate-sign-in';
 import { refuseSignInFlags } from './generate-sign-in-mode';
 import { isWorkspaceKind, readApp, runWorkspace } from './generate-workspace';
@@ -57,24 +59,6 @@ export { GENERATORS } from './generate-kinds';
 export type { WriteReport } from './generate-write';
 export { dedupe, writeFiles } from './generate-write';
 
-/**
- * Names to suggest when the API index already holds the requested one, in order: the feature's
- * prefix, the kind's suffix, then that suffix numbered — kebab output, so each pastes into a shell
- * as one argument. The caller re-plans each and offers the first the index does not hold either.
- */
-const freeNames = (
-  kind: Generator,
-  name: string,
-  feature: string | undefined,
-): readonly string[] => {
-  const suffixed = `${kebab(name)}-${kind.split(':').at(-1) ?? kind}`;
-  return [
-    ...(feature === undefined ? [] : [`${kebab(feature)}-${kebab(name)}`]),
-    suffixed,
-    ...Array.from({ length: 8 }, (_unused, index) => `${suffixed}-${index + 2}`),
-  ];
-};
-
 export const generateCommand: CliCommand = {
   spec: generateSpec,
   async run(ctx: CommandContext): Promise<CommandResult> {
@@ -95,6 +79,9 @@ export const generateCommand: CliCommand = {
     // A workspace, not a slice: no feature, no surface, no follow-up edit (`generate-workspace.ts`).
     if (isWorkspaceKind(kind)) return await runWorkspace(ctx, root, kind);
     const name = readName(ctx.args.positionals[1], kind);
+    // Everything after the name is a column: `number:text due:date:nullable`.
+    const columnWords = ctx.args.positionals.slice(2);
+    const columns = readColumns(columnWords, kind, name);
     const featureFlag = readFeature(flagString(ctx.args, 'feature'), kind);
     // Both flags are resolved before a single file is planned: a bad surface or a locale that is
     // really a path fails here, with nothing written and nothing to undo.
@@ -143,16 +130,16 @@ export const generateCommand: CliCommand = {
       kind === 'job' || kind === 'task'
         ? servedJobQueue((await loadAppConfig(root))?.jobs.queues)
         : undefined;
-    // A feature's SECOND entity: `entity.ts` is another table's, so this one lands beside it.
+    // A slice whose `entity.ts` is another table's, or whose `repo.ts` reads none: beside them.
     const sibling =
       kind === 'entity' &&
-      featureFlag !== undefined &&
-      (await holdsAnotherEntity(root, slice, name));
+      (await landsBeside(containedPath(root, slice), name, featureFlag !== undefined));
     const planFor = (planned: string) =>
       generate({
         kind,
         name: planned,
         ...(featureFlag === undefined ? {} : { feature: featureFlag }),
+        ...(columns === undefined ? {} : { columns }),
         ...(sliceErrors === undefined ? {} : { sliceErrors }),
         ...(slicePolicy === undefined ? {} : { slicePolicy }),
         ...(sliceEntity === undefined ? {} : { sliceEntity }),
@@ -174,19 +161,19 @@ export const generateCommand: CliCommand = {
     // A non-default locale's strings arrive marked, and a locale with no catalog yet is refused
     // with `x i18n add <locale>` — before a dry run answers, so it answers the same files.
     const files = await localiseCatalogs(root, planFor(name));
-    // On the planned files, before a dry run answers or anything lands: a name whose type spelling
-    // the emitted code also uses as a global is a slice that does not compile.
-    refuseShadowedTypes(files, kind, name);
-    // And one whose binding a planned file both imports and declares (`x g job job`).
-    refuseShadowedValues(files, kind, name);
-    // And a plural slice name that an `entity.ts` this run writes would pluralise again.
-    refusePluralTable(files, kind, name, featureFlag, (path) =>
-      existsSync(containedPath(root, path)),
-    );
     // The caller's own invocation, EVERY flag it set included: without `--feature` the fix wrote
     // a second slice beside the one that conflicted.
     const flags = reproducedFlags(generateCommand.spec, ctx.args);
-    const invocation = [invocationOf(ctx, 'g'), kind, quoteArg(name), ...flags].join(' ');
+    const rest = [...columnWords, ...flags];
+    // On the planned files, before a dry run answers or anything lands: a name whose type spelling
+    // the emitted code also uses as a global is a slice that does not compile.
+    refuseShadowedTypes(files, kind, name, rest);
+    // And one whose binding a planned file both imports and declares (`x g job job`).
+    refuseShadowedValues(files, kind, name, rest);
+    // And a plural slice name that an `entity.ts` this run writes would pluralise again.
+    const onDisk = (path: string): boolean => existsSync(containedPath(root, path));
+    refusePluralTable(files, kind, name, featureFlag, onDisk, rest);
+    const invocation = [invocationOf(ctx, 'g'), kind, quoteArg(name), ...rest].join(' ');
     // A module the API index would list under a name it already holds: refused before anything is
     // written, with the same run under a name that is free — re-planned and re-checked, so the
     // suggestion is never itself a conflict.
@@ -201,7 +188,7 @@ export const generateCommand: CliCommand = {
         free = candidate;
         break;
       }
-      const renamed = [invocationOf(ctx, 'g'), kind, quoteArg(free), ...flags].join(' ');
+      const renamed = [invocationOf(ctx, 'g'), kind, quoteArg(free), ...rest].join(' ');
       bindings = held.map((finding) => ({ ...finding, fix: renamed }));
     }
     const force = flagBool(ctx.args, 'force');
@@ -399,17 +386,6 @@ async function readSliceErrors(
   if (!reads) return undefined;
   const file = containedPath(root, `${slice}/${name}`);
   return existsSync(file) ? await Bun.file(file).text() : undefined;
-}
-
-/**
- * Whether the slice's `entity.ts` is there and readably declares only tables OTHER than `name`'s
- * (`generate-sibling.ts`). The same entity again — or one this cannot read — is the conflict it
- * always was (`--force` regenerates it); a different one is a second table for the feature, which
- * `--force` would have written OVER the first.
- */
-async function holdsAnotherEntity(root: string, slice: string, name: string): Promise<boolean> {
-  const file = containedPath(root, `${slice}/entity.ts`);
-  return existsSync(file) && declaresOnlyOtherEntities(await Bun.file(file).text(), name);
 }
 
 /** The generators whose output depends on what the slice's `entity.ts` / `repo.ts` declare. */

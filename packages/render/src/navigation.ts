@@ -17,8 +17,10 @@
  */
 
 import { navigationCache } from './navigation-cache';
+import type { NavigateOptions, NavigationRouter } from './navigation-contract';
 import { withinDeadline } from './navigation-deadline';
 import { announcer, handOver, isAttachment } from './navigation-dom';
+import { drafts } from './navigation-draft';
 import {
   type Answer,
   fetchDocument,
@@ -37,10 +39,10 @@ import { interceptNavigation } from './navigation-intercept';
 import { modalController } from './navigation-modal';
 import { addressOf, modalAddress, modalHistory } from './navigation-modal-rules';
 import { pressTracker } from './navigation-press';
-import type { RefreshRun } from './navigation-refresh';
 import {
   holdFor,
   landFocus,
+  type RefreshRun,
   refreshFailsQuietly,
   refreshYields,
   swapIn,
@@ -68,34 +70,7 @@ import {
 } from './navigation-swap';
 import { tabSync } from './navigation-tabs';
 
-export interface NavigateOptions {
-  readonly method?: 'GET' | 'POST';
-  readonly body?: BodyInit;
-  /** `push` for a new visit, `replace` for the same URL, `none` for a back/forward. */
-  readonly history?: 'push' | 'replace' | 'none';
-  /** Redirects already followed for this navigation. */
-  readonly hops?: number;
-  /** The URL's hash addressed it: a modal, or nothing — never a page (`presentation`). */
-  readonly fromHash?: boolean;
-  /** The page on screen again, for the same visitor (`navigation-refresh.ts`). */
-  readonly refresh?: RefreshRun;
-}
-
-export interface NavigationRouter {
-  navigate(url: string, options?: NavigateOptions): Promise<void>;
-  prefetch(url: string): void;
-  /**
-   * The page fetched again and swapped in where it is scrolled, unless `held()` says the visitor
-   * is busy. `true` once SETTLED (`RefreshRun`): landed, or failed quietly (`refreshFailsQuietly`).
-   * `false` when held, yielded to another navigation, or a modal was open.
-   */
-  refresh(held?: () => boolean): Promise<boolean>;
-  /** `path` as the modal over this page (`#<path>`); anything but a modal of this tab: nothing. */
-  openModal(path: string): Promise<void>;
-  /** As Escape: Back through the router's own entry, else the hash dropped in place. */
-  closeModal(): void;
-  stop(): void;
-}
+export type { NavigateOptions, NavigationRouter } from './navigation-contract';
 
 interface RouterWindow extends Window {
   __xNavigation?: NavigationRouter;
@@ -122,6 +97,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
   const press = pressTracker(doc);
   let untrusted = false;
   let backing = false; // a Back this router started is traversing: the URL is still the one left
+  let left = false; // the browser is loading a document over this one (`abandon`)
+  const [keep, answered, restore, unsent, hold] = drafts(win);
   let inflight: AbortController | undefined;
   /** The page on screen still filling its holes; aborted by the next swap and by `stop()`. */
   let filling: AbortController | undefined;
@@ -140,6 +117,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     ran,
     owned,
     () => inflight?.abort(),
+    (root, address) => hold(root, new URL(address, rendered).href),
   );
 
   const request = (url: string, purpose: 'soft' | 'prefetch', init?: RequestInit) =>
@@ -161,6 +139,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
    * browser has not committed yet.
    */
   const abandon = (): void => {
+    left = true;
     recoverOnSettle = undefined;
     filling?.abort();
   };
@@ -173,11 +152,14 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     loadForReal(win, url);
   };
 
-  /** Cancelable; its default is a GET of the page the visitor is on. Nothing is re-sent. */
-  const failed = (url: string, method: string, reason: string): void => {
+  /**
+   * Cancelable. Nothing is re-sent: unanswered, the form says so where it stands (`unsent`) — a load
+   * then is the browser's own error page — and otherwise the page the visitor is on is asked for.
+   */
+  const failed = (url: string, method: string, reason: string, answer = true): void => {
     const detail = { url, method, reason };
     const event = new CustomEvent(NAVIGATION_ERROR_EVENT, { detail, cancelable: true });
-    if (!doc.dispatchEvent(event)) return;
+    if (!doc.dispatchEvent(event) || (!answer && unsent())) return;
     abandon();
     // Under a modal the URL differs only by its hash, which `assign` merely scrolls to: reloaded,
     // the page and its modal are both asked for again (the entry is the router's own GET).
@@ -218,6 +200,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     const detail = { url, method };
     if (!doc.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail, cancelable: true }))) return;
     inflight?.abort();
+    left = false;
     const mine = new AbortController();
     inflight = mine;
     modal.release();
@@ -240,11 +223,12 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         if (mine.signal.aborted || refreshFailsQuietly(options.refresh)) return;
         // A GET that never arrived is the browser's to try; a POST that failed is never re-sent.
         if (method === 'GET') loadInstead(url);
-        else failed(url, method, 'the request failed on the network');
+        else failed(url, method, 'the request failed on the network', false);
         return;
       }
       unread = answer.rest;
       if (mine.signal.aborted) return;
+      if (method === 'POST') answered(answer);
       const next =
         answer.html === null ? null : new DOMParser().parseFromString(answer.html, 'text/html');
       const facts = responseFactsOf(doc, next, answer, { method, requested: url, hops });
@@ -319,6 +303,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             whole = new DOMParser().parseFromString(`${answer.html ?? ''}${rest}`, 'text/html');
           }
           await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
+          restore(landed);
           doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
           return;
         }
@@ -345,7 +330,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             if (hold === undefined) live.textContent = '';
             swapped.body.append(live);
             rendered = withoutFragment(landed);
-            recordEntry(win, landed, rendered, history);
+            const address = answer.status < 400 ? landed : (options.page ?? landed);
+            recordEntry(win, address, rendered, history);
             // Inside the swap, so a view transition's "after" frame is already where the page lands.
             scrollAfter(win, doc, landed, history);
             // Where the visitor is now, before any script or listener moves them.
@@ -367,6 +353,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
           inert.replaceWith(fresh),
         );
         landFocus(doc, live, hold);
+        restore(landed);
         doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
         reconcile();
         // Scripts and listeners ran since the swap: a newer navigation, or `stop()`, may have
@@ -456,6 +443,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       backing = false;
     },
     reconcile,
+    keep,
+    () => left,
   );
 
   const router: NavigationRouter = {
@@ -492,6 +481,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     },
   };
   win.__xNavigation = router;
+  restore(win.location.href);
   reconcile();
   return router;
 }

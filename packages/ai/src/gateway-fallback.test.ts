@@ -112,6 +112,61 @@ describe('a streamed fallback', () => {
   });
 });
 
+describe('a host that goes silent until fetch gives up on it', () => {
+  const silent = (calls: string[], error: () => unknown): Provider => ({
+    ...host(PRIMARY, calls),
+    generate: async () => {
+      calls.push(PRIMARY);
+      throw error();
+    },
+    async *stream(): AsyncIterable<StreamChunk> {
+      calls.push(PRIMARY);
+      yield* [];
+      throw error();
+    },
+  });
+  const idle = (): unknown => new DOMException('The operation timed out.', 'TimeoutError');
+
+  test('is asked once, whatever the retry, counts against its breaker, and falls over', async () => {
+    const calls: string[] = [];
+    const gate = breaker({ name: 'silent', failures: 1, cooldownMs: 60_000 });
+    const gateway = providerGateway({
+      providers: [silent(calls, idle), host(SECOND, calls)],
+      retry: { attempts: 3, base: 0, max: 0, jitter: 'none' },
+      breaker: (provider) =>
+        provider.models.includes(PRIMARY)
+          ? gate
+          : breaker({ name: 'up', failures: 5, cooldownMs: 60_000 }),
+    });
+    const result = await gateway.generate(ask);
+    expect(calls).toEqual([PRIMARY, SECOND]);
+    expect(result.fallbacks?.map((one) => one.reason)).toEqual(['timeout']);
+    expect(gate.admit()).toBeUndefined();
+  });
+
+  test('a stream falls over the same way', async () => {
+    const calls: string[] = [];
+    const chunks = await drain(gatewayOf(silent(calls, idle), host(SECOND, calls)).stream(ask));
+    expect(calls).toEqual([PRIMARY, SECOND]);
+    expect(chunks.at(-1)).toMatchObject({ result: { fallbacks: [{ reason: 'timeout' }] } });
+  });
+
+  test("the caller's own AbortSignal.timeout falls over to nobody", async () => {
+    const signal = AbortSignal.timeout(1);
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    const calls: string[] = [];
+    const gateway = gatewayOf(
+      silent(calls, () => signal.reason),
+      host(SECOND, calls),
+    );
+    await expect(gateway.generate({ ...ask, signal })).rejects.toMatchObject({
+      code: 'X_AI_PROVIDER_UNAVAILABLE',
+    });
+    await expect(drain(gateway.stream({ ...ask, signal }))).rejects.toBe(signal.reason);
+    expect(calls).toEqual([PRIMARY, PRIMARY]);
+  });
+});
+
 describe('one trace', () => {
   const spans = collectSpans();
 
@@ -332,6 +387,8 @@ describe('the declared classes', () => {
       [{ code: 'ETIMEDOUT' }, 'timeout'],
       [{ status: 500 }, 'unavailable'],
       [{ code: 'ConnectionRefused' }, 'unavailable'],
+      [{ code: 'ENOTFOUND' }, 'unavailable'],
+      [{ code: 'EHOSTUNREACH' }, 'unavailable'],
       [{ status: 400 }, undefined],
       [{ status: 409 }, undefined],
       [{ status: 401 }, undefined],

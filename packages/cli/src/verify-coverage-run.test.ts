@@ -237,6 +237,8 @@ describe('runCovered', () => {
       expect(run.findings.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
       expect(run.findings[0]?.fix).toContain('x test unit');
       expect(run.findings[0]?.fix).toContain('--isolate');
+      expect(run.findings[0]?.cause).toEndWith('; failing: apps/web/app/red.test.ts');
+      expect(run.findings[0]?.fix).toContain('apps/web/app/red.test.ts');
       expect(run.output).toContain('red');
       expect(run.output).not.toContain('loads.test.ts');
       expect(run.tests).toEqual({ ran: 2, skipped: 0 });

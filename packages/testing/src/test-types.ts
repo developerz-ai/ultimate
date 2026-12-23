@@ -5,7 +5,7 @@
 import { test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import type { A11yOptions } from './e2e-a11y-run';
-import { TestEvalThresholdError } from './errors';
+import { judgeEval } from './eval-verdict';
 import type { FixtureBody } from './fixtures';
 import { runWithFixtures } from './fixtures';
 import type { TestService } from './test-types-services';
@@ -215,20 +215,7 @@ export function evalTest<TInput, TOutput>(
   if (skippedFor('eval', name, options)) return;
   test(
     testName('eval', name),
-    async () => {
-      const scores: { readonly name: string; readonly score: number }[] = [];
-      for (const testCase of options.cases) {
-        const output = await options.run(testCase.input);
-        scores.push({ name: testCase.name, score: await testCase.score(output) });
-      }
-      const failures = scores.filter((entry) => entry.score < options.threshold);
-      if (failures.length > 0) {
-        const detail = failures
-          .map((entry) => `${entry.name}=${entry.score.toFixed(2)}`)
-          .join(', ');
-        throw new TestEvalThresholdError({ name, threshold: options.threshold, detail });
-      }
-    },
+    () => judgeEval(name, options),
     options.timeoutMs === undefined ? undefined : paced(options.timeoutMs),
   );
 }

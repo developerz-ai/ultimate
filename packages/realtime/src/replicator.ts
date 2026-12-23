@@ -12,28 +12,23 @@
 // to answer: `running` goes false, everything is let go, and the process asks again on a backoff.
 
 import { logger, renderThrowable, uuidV7, withSpan } from '@ultimat3/core';
-import type { AdvisoryLock } from './advisory-lock';
-import type { ChangeEvent, ChangeFeed } from './changefeed';
+import type { ChangeEvent } from './changefeed';
 import { ReplicationFailedError } from './errors';
-import type { Transport } from './fanout';
 import { encodeResync, RESYNC_SUBJECT } from './replication-resync';
+import type { Replicator, ReplicatorOptions, ReplicatorStats } from './replicator-contract';
 import { type DeadlineOutcome, withinStopDeadline } from './replicator-deadline';
-import { encodeEnvelope } from './replicator-envelope';
+import { fitEnvelope } from './replicator-fit';
 import { handOver } from './replicator-handover';
-import { heldBy, type PassHeartbeat } from './replicator-heartbeat';
+import { heldBy } from './replicator-heartbeat';
 import { busAway, fencedOut, PUBLISH_RETRY_DELAYS_MS } from './replicator-publish';
 import { connectionLost, RedialCurve } from './replicator-reconnect';
 import { ResyncDebt } from './replicator-resync';
 import { changeSubject, normalize } from './replicator-subject';
-import {
-  defaultBackoff,
-  policyDelay,
-  type ReconnectBackoff,
-  type Rng,
-  type Scheduler,
-} from './thundering-herd';
+import { sayTail } from './replicator-tail';
+import { defaultBackoff, policyDelay } from './thundering-herd';
 import { unrefScheduler } from './unref-scheduler';
 
+export type { Replicator, ReplicatorOptions, ReplicatorStats } from './replicator-contract';
 // The subjects and the normalize step live next door; their importers keep this path.
 export {
   CHANGE_SUBJECT_ALL,
@@ -41,52 +36,6 @@ export {
   changeSubject,
   normalize,
 } from './replicator-subject';
-
-export interface ReplicatorOptions {
-  readonly feed: ChangeFeed;
-  readonly transport: Transport;
-  readonly lock: AdvisoryLock;
-  /** Resume position, normally the last lsn this replicator persisted. */
-  readonly from?: string;
-  readonly subjectOf?: (change: ChangeEvent) => string;
-  readonly backoff?: ReconnectBackoff;
-  readonly rng?: Rng;
-  /** The timer a restart waits on. Injected so a test proves the takeover loop without sleeping. */
-  readonly schedule?: Scheduler;
-  /** Each change handled is a pass held open on it: the role's liveness sees a wedged publish. */
-  readonly heartbeat?: PassHeartbeat;
-}
-
-export interface ReplicatorStats {
-  readonly published: number;
-  readonly skipped: number;
-  readonly outOfOrder: number;
-  /** Streams this replicator brought back after one ended on its own. */
-  readonly restarts: number;
-  /**
-   * Why this replicator is not running although nothing stopped it — the stream's own reason, the
-   * last restart's, or the change (table, lsn, how many times) the bus keeps refusing. `null`
-   * while it runs, and after a `stop()`.
-   */
-  readonly failure: string | null;
-}
-
-export interface Replicator {
-  /** `false` = another replicator holds the lock; this process must stay `/readyz` false. */
-  start(): Promise<boolean>;
-  stop(): Promise<void>;
-  /**
-   * `true` only while this process is REPLICATING: a stream is pumping under the lock, and no
-   * change is waiting on a publish the bus keeps refusing. `false` the moment the stream ends or
-   * the lock is lost, and through every restart that has yet to publish the change it owes — the
-   * one fact a readiness check has to read.
-   */
-  readonly running: boolean;
-  lastLsn(): string | null;
-  stats(): ReplicatorStats;
-  /** Delay before the next takeover attempt, jittered so N standbys do not collide. */
-  retryDelayMs(attempt: number): number;
-}
 
 /** One `begin()`: the stream and the lock grant that belong together. */
 interface Run {
@@ -104,7 +53,12 @@ interface Refusal {
   readonly lsn: string;
   readonly error: string;
   times: number;
+  /** Times in a row the bus was up and refused it: the change itself is what it will not take. */
+  stuck: number;
 }
+
+/** Refusals of one change by a bus that is up, before it goes out with nothing left to refuse. */
+const STUCK_AFTER = 2;
 
 export { STOP_DEADLINE_MS } from './replicator-deadline';
 
@@ -140,6 +94,8 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
   let endBlipWait: (() => void) | undefined;
   /** Stops listening for the lock being lost. Held only while this replicator holds the lock. */
   let unwatchLock: (() => void) | undefined;
+  /** Stops hearing the bus come back. Held from `start()` to `stop()`, whatever run is between. */
+  let unhear: (() => void) | undefined;
   const unwatch = (): void => {
     unwatchLock?.();
     unwatchLock = undefined;
@@ -211,6 +167,33 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       publishThroughBlip(run, RESYNC_SUBJECT, encodeResync({ producer, reason })),
     );
 
+  /**
+   * The current run's count, said with no change behind it (`replicator-tail.ts`): what this
+   * process published into a connection that was already dead, no later sequence shows on a quiet
+   * app. A `beat` is the timer's; any other says something may have been lost.
+   */
+  const said = (beat: boolean): void => {
+    const run = current;
+    if (run === undefined || run.over !== null) return;
+    const through = options.feed.position?.() ?? undefined;
+    void sayTail(options.transport, {
+      producer,
+      sent: run.sent,
+      ...(through === undefined ? {} : { through }),
+      ...(run.sent > 0 || run.from === undefined ? {} : { from: run.from }),
+      beat,
+    });
+  };
+
+  /**
+   * The most this change may weigh. A bus that names no limit and refuses the same change run after
+   * run gets it with nothing left to refuse: no single row holds back the ones behind it.
+   */
+  const limitFor = (change: ChangeEvent): number | undefined =>
+    refusal !== null && refusal.lsn === change.lsn && refusal.stuck >= STUCK_AFTER
+      ? 0
+      : options.transport.maxPayloadBytes;
+
   const changeHandler =
     (run: Run) =>
     async (raw: ChangeEvent): Promise<void> => {
@@ -234,7 +217,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
         seq += 1;
         try {
           const from = seq === 1 ? run.from : undefined;
-          const envelope = encodeEnvelope(change, seq, producer, undefined, from);
+          const envelope = fitEnvelope(change, { seq, producer, from }, limitFor(change));
           await publishThroughBlip(run, subjectOf(change), envelope);
         } catch (thrown) {
           const error = renderThrowable(thrown);
@@ -244,6 +227,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
             lsn: change.lsn,
             error,
             times: same ? (refusal?.times ?? 0) + 1 : 1,
+            stuck: busAway(thrown) ? 0 : same ? (refusal?.stuck ?? 0) + 1 : 1,
           };
           throw thrown;
         }
@@ -311,7 +295,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       const onResume = (at: string): void => {
         run.from = at;
       };
-      const handlers = { onChange, onEnd: end, onResync, onResume };
+      const handlers = { onChange, onEnd: end, onResync, onResume, onConfirm: () => said(true) };
       await options.feed.start(from === undefined ? handlers : { from, ...handlers });
       fed = true;
       if (run.over !== null) {
@@ -344,6 +328,9 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
         error: renderThrowable(thrown),
       });
     });
+    // Before anything follows it: the run before this one may have died with changes nobody read.
+    // Without a place to say, its first change is the gap; a recreated slot was said just above.
+    if (run.from !== undefined) said(false);
     logger.info('replicator started', { source: options.feed.source, key: options.lock.key });
     return true;
   };
@@ -430,6 +417,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
      */
     start(): Promise<boolean> {
       stopped = false;
+      unhear ??= options.transport.onReconnect(() => said(false));
       return launch();
     },
 
@@ -438,6 +426,8 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       // early return below would leave the feed it is about to start pumping into a replicator
       // nothing intends to stop, with the advisory lock still held.
       stopped = true;
+      unhear?.();
+      unhear = undefined;
       cancelRetry?.();
       cancelRetry = undefined;
       // Bounded like every other goodbye: a dial can sit in preflight (a slot its last walsender

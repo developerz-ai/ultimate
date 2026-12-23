@@ -186,4 +186,26 @@ describe('absoluteUrl', () => {
     expect(absoluteUrl('https://example.com', '')).toBe('https://example.com');
     expect(absoluteUrl('https://example.com/', '/')).toBe('https://example.com');
   });
+
+  // sitemaps.org: a URL "must be URL-escaped"; RFC 3986 has no space, no quote and no raw UTF-8. A
+  // prerendered path is a string an app wrote, `/posts/hello world` included.
+  test('a path no URL may hold is escaped, once', () => {
+    const at = (path: string): string => absoluteUrl('https://example.com', path);
+    expect(at('/posts/hello world')).toBe('https://example.com/posts/hello%20world');
+    expect(at('/posts/café')).toBe('https://example.com/posts/caf%C3%A9');
+    expect(at('/q?x="a b"')).toBe('https://example.com/q?x=%22a%20b%22');
+    expect(at('https://other.com/a b')).toBe('https://other.com/a%20b');
+    expect(at('/posts/hello%20world')).toBe('https://example.com/posts/hello%20world');
+    expect(at('/100%')).toBe('https://example.com/100%');
+  });
+
+  test('a URL that is already one is byte for byte what it was', () => {
+    for (const url of ['https://Example.com:443/a/../b', 'https://example.com/a?b=c&d=%7e#e']) {
+      expect(absoluteUrl('https://example.com', url)).toBe(url);
+    }
+  });
+
+  test('a base that is no URL is still joined, never thrown over', () => {
+    expect(absoluteUrl('not a url', '/a b')).toBe('not a url/a b');
+  });
 });

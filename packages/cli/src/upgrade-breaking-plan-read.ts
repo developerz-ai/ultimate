@@ -1,5 +1,5 @@
-// `x upgrade --plan`'s reads: the walkthrough `planHop` named, from the wiki this CLI ships, its rows
-// marked by this CLI's codemod list, and each tied to the app's tracked files that spell its names.
+// `x upgrade --plan`'s reads: the walkthrough of each hop `planWalk` named, from the wiki this CLI
+// ships, its rows marked by this CLI's codemod list and tied to the tracked files spelling its names.
 // Nothing is written; `cmd-upgrade.ts` folds the result into the dry run's report.
 
 // why: Bun exposes no path-join primitive; the page is joined onto the wiki directory.
@@ -20,6 +20,8 @@ import { compareVersions } from './upgrade-plan';
 const FILES_LISTED = 20;
 
 export interface PlannedEntry extends BreakingEntry {
+  /** The release its hop lands on: every major numbers its entries from 1. */
+  readonly to: string;
   /** The names searched for (`searchTerms`): none, and the entry is not searched at all. */
   readonly terms: readonly string[];
   /**
@@ -30,20 +32,39 @@ export interface PlannedEntry extends BreakingEntry {
   readonly filesMore: number;
 }
 
-export interface BreakingPlan {
+type Unread = { readonly reason: string; readonly fix: string };
+
+/** One hop of the walk: its section, and how many of the plan's entries it carries. */
+export interface PlannedHop {
+  readonly from: string;
+  readonly to: string;
+  /** Null when no major is crossed: a walkthrough exists per major and nothing under one. */
   readonly section: UpgradeSection | null;
-  /** Null when this CLI holds no table for the section: `unread` says how to read it. */
+  readonly manual: number;
+  readonly codemod: number;
+  /** How to read the section when this CLI holds no table for it. */
+  readonly unread: Unread | null;
+}
+
+export interface BreakingPlan {
+  /** The first hop's: the one a run makes next. */
+  readonly section: UpgradeSection | null;
+  /** Every hop's entries, in walk order. Null when none could be read: `unread` says how to. */
   readonly entries: readonly PlannedEntry[] | null;
   readonly manual: number;
   readonly codemod: number;
-  readonly unread: { readonly reason: string; readonly fix: string } | null;
+  /** The first hop that could not be read. */
+  readonly unread: Unread | null;
+  /** One per major from the pins to the target, in order. */
+  readonly hops: readonly PlannedHop[];
 }
 
 /**
  * Each of `terms` to the tracked files under `root` spelling it as a whole word, in path order: ONE
  * `git grep` for every entry, so the tree is walked once. `-z` keeps a path verbatim (a tab or a
  * quote would come back C-quoted), and `-o` names the term: each record is `<path>\0<term>\n`, and
- * a term never holds either byte. Null when the search could not answer.
+ * a term never holds either byte. `-I`: a binary match is a prose line with no NUL, read as a path.
+ * Null when the search could not answer.
  */
 async function filesByTerm(
   runner: Runner,
@@ -53,9 +74,12 @@ async function filesByTerm(
   const found = new Map<string, string[]>();
   if (terms.length === 0) return found;
   const patterns = terms.flatMap((term) => ['-e', term]);
-  const result = await runner(['git', 'grep', '-o', '-z', '-w', '-F', ...patterns, '--', '.'], {
-    cwd: root,
-  });
+  const result = await runner(
+    ['git', 'grep', '-I', '-o', '-z', '-w', '-F', ...patterns, '--', '.'],
+    {
+      cwd: root,
+    },
+  );
   // Exit 1 is git grep's "no match"; any other failure leaves the files unknown, never "none".
   if (result.code === 1) return found;
   if (!result.ok) return null;
@@ -86,65 +110,90 @@ function filesOf(
   return sortedPosix([...paths]);
 }
 
-const unreadPlan = (section: UpgradeSection, reason: string, fix: string): BreakingPlan => ({
-  section,
-  entries: null,
-  manual: 0,
-  codemod: 0,
-  unread: { reason, fix },
-});
-
-/** The breaking entries the hop carries, each marked and tied to the app's files. */
-export async function readBreakingPlan(input: {
-  readonly runner: Runner;
-  readonly root: string;
-  readonly hop: UpgradeHop;
-  /** The wiki this CLI ships (`wikiSource()`); undefined when the install carries none. */
-  readonly wikiDir: string | undefined;
-  readonly codemods?: readonly CodemodRef[];
-}): Promise<BreakingPlan> {
-  const { runner, root, hop, wikiDir } = input;
+/** One hop's marked rows, or how to read its section when this CLI holds no table for it. */
+function readHop(
+  hop: UpgradeHop,
+  text: string | undefined,
+  codemods: readonly CodemodRef[],
+  target: string,
+): { readonly rows: readonly BreakingEntry[]; readonly unread: Unread | null } {
   const { section } = hop;
-  if (section === null) {
-    return { section: null, entries: [], manual: 0, codemod: 0, unread: null };
-  }
-  const page = wikiDir === undefined ? undefined : Bun.file(join(wikiDir, 'Upgrading.md'));
-  const text = page !== undefined && (await page.exists()) ? await page.text() : undefined;
+  if (section === null) return { rows: [], unread: null };
   const anchor = section.local.slice(section.local.indexOf('#') + 1);
   const walkthrough = text === undefined ? undefined : wikiSection(text, anchor);
   if (walkthrough === undefined) {
     // A CLI older than the target cannot hold the walkthrough written for it: the target's can.
-    return unreadPlan(
-      section,
-      msg('cli.upgrade.plan.noSection', { title: section.title }),
-      `bunx @ultimat3/cli@${quoteArg(hop.to)} upgrade --plan --json`,
-    );
+    const reason = msg('cli.upgrade.plan.noSection', { title: section.title });
+    const cli = quoteArg(target);
+    return {
+      rows: [],
+      unread: { reason, fix: `bunx @ultimat3/cli@${cli} upgrade --plan --to ${cli} --json` },
+    };
   }
   const rows = breakingRows(walkthrough);
   if (rows.length === 0) {
-    return unreadPlan(
-      section,
-      msg('cli.upgrade.plan.noTable', { title: section.title }),
-      `x docs ${quoteArg(section.local)} --json`,
-    );
+    const reason = msg('cli.upgrade.plan.noTable', { title: section.title });
+    return { rows: [], unread: { reason, fix: `x docs ${quoteArg(section.local)} --json` } };
   }
   const inSpan = (version: string): boolean =>
     compareVersions(version, hop.from) > 0 && compareVersions(version, hop.to) <= 0;
-  const marked = markEntries(rows, input.codemods ?? CODEMODS, inSpan, hop.to);
-  const termsOf = marked.map((entry) => searchTerms(entry.surface));
-  const byTerm = await filesByTerm(runner, root, [...new Set(termsOf.flat())]);
-  const entries = marked.map((entry, index): PlannedEntry => {
-    const terms = termsOf[index] ?? [];
-    const files = filesOf(terms, byTerm);
-    return {
-      ...entry,
-      terms,
-      files: files === null ? null : files.slice(0, FILES_LISTED),
-      filesMore: files === null ? 0 : Math.max(0, files.length - FILES_LISTED),
-    };
+  return { rows: markEntries(rows, codemods, inSpan, hop.to), unread: null };
+}
+
+const manualIn = (rows: readonly BreakingEntry[]): number =>
+  rows.filter((row) => row.carriedBy === 'manual').length;
+
+/** The breaking entries the walk carries, hop by hop, each marked and tied to the app's files. */
+export async function readBreakingPlan(input: {
+  readonly runner: Runner;
+  readonly root: string;
+  /** `planWalk`'s: one per major, in order. */
+  readonly hops: readonly UpgradeHop[];
+  /** The wiki this CLI ships (`wikiSource()`); undefined when the install carries none. */
+  readonly wikiDir: string | undefined;
+  readonly codemods?: readonly CodemodRef[];
+}): Promise<BreakingPlan> {
+  const { runner, root, hops, wikiDir } = input;
+  const page = wikiDir === undefined ? undefined : Bun.file(join(wikiDir, 'Upgrading.md'));
+  const text = page !== undefined && (await page.exists()) ? await page.text() : undefined;
+  const target = hops.at(-1)?.to ?? '';
+  const read = hops.map((hop) => ({
+    hop,
+    ...readHop(hop, text, input.codemods ?? CODEMODS, target),
+  }));
+  // One search for the whole walk: the tree is read once however many majors it crosses.
+  const terms = new Set(
+    read.flatMap(({ rows }) => rows.flatMap((row) => searchTerms(row.surface))),
+  );
+  const byTerm = await filesByTerm(runner, root, [...terms]);
+  const entries = read.flatMap(({ hop, rows }) =>
+    rows.map((row): PlannedEntry => {
+      const names = searchTerms(row.surface);
+      const files = filesOf(names, byTerm);
+      return {
+        ...row,
+        to: hop.to,
+        terms: names,
+        files: files === null ? null : files.slice(0, FILES_LISTED),
+        filesMore: files === null ? 0 : Math.max(0, files.length - FILES_LISTED),
+      };
+    }),
+  );
+  const planned = read.map(({ hop, rows, unread }): PlannedHop => {
+    const manual = manualIn(rows);
+    const { from, to, section } = hop;
+    return { from, to, section, manual, codemod: rows.length - manual, unread };
   });
-  const manual = entries.filter((entry) => entry.carriedBy === 'manual').length;
-  return { section, entries, manual, codemod: entries.length - manual, unread: null };
+  const manual = manualIn(entries);
+  const unread = planned.find((hop) => hop.unread !== null)?.unread ?? null;
+  return {
+    section: planned[0]?.section ?? null,
+    entries: entries.length === 0 && unread !== null ? null : entries,
+    manual,
+    codemod: entries.length - manual,
+    unread,
+    hops: planned,
+  };
 }
 
 /** Where an entry's names stand: the files, none found, nothing to search for, or no answer. */
@@ -164,25 +213,41 @@ const entryLine = (entry: PlannedEntry): string =>
     files: filesText(entry),
   });
 
+/** `31.63.2 -> 32.2.1: 27 breaking …`, or how to read a hop this CLI holds no table for. */
+const hopText = ({ from, to, manual, codemod, unread }: PlannedHop): string =>
+  unread === null
+    ? msg('cli.upgrade.plan', { from, to, count: manual + codemod, manual, codemod })
+    : msg('cli.upgrade.plan.unread', { from, to, ...unread });
+
 /** The dry run's result with the plan folded in: `data.plan`, its summary and a line per entry. */
-export function withPlan(base: CommandResult, hop: UpgradeHop, plan: BreakingPlan): CommandResult {
+export function withPlan(base: CommandResult, plan: BreakingPlan): CommandResult {
   const data = base.data;
   const fields = typeof data === 'object' && data !== null && !Array.isArray(data) ? data : {};
+  const { hops, manual, codemod } = plan;
   const entries = plan.entries ?? [];
-  const summary =
-    plan.unread === null
-      ? msg('cli.upgrade.plan', {
-          from: hop.from,
-          to: hop.to,
-          count: entries.length,
-          manual: plan.manual,
-          codemod: plan.codemod,
-        })
-      : msg('cli.upgrade.plan.unread', { from: hop.from, to: hop.to, ...plan.unread });
+  const [first] = hops;
+  // A walk of several majors heads each hop's entries with its own line; one hop is the summary.
+  const lines =
+    hops.length === 1
+      ? entries.map(entryLine)
+      : hops.flatMap((hop) => [
+          hopText(hop),
+          ...entries.filter((entry) => entry.to === hop.to).map(entryLine),
+        ]);
   return {
     ...base,
-    summary,
+    summary:
+      hops.length === 1 && first !== undefined
+        ? hopText(first)
+        : msg('cli.upgrade.plan.walk', {
+            from: first?.from ?? '',
+            to: hops.at(-1)?.to ?? '',
+            hops: hops.length,
+            count: entries.length,
+            manual,
+            codemod,
+          }),
     data: { ...fields, plan: plan as unknown as JsonValue },
-    lines: [...entries.map(entryLine), ...(base.lines ?? [])],
+    lines: [...lines, ...(base.lines ?? [])],
   };
 }

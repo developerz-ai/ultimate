@@ -3,7 +3,7 @@
 // another process reaches this one — is `device-bus.ts`; this file answers what arrives.
 
 import type { Clock, Ctx } from '@ultimat3/core';
-import { ctxOf, isUltimateError, reportError, runWithContext } from '@ultimat3/core';
+import { ctxOf, isUltimateError, runWithContext } from '@ultimat3/core';
 import { CLOSE } from './close-codes';
 import type { DeviceBus, DeviceBusHandlers } from './device-bus';
 import { DeviceFrameTooLargeError } from './device-errors';
@@ -19,8 +19,10 @@ import {
   type DeviceOutbound,
   decodeDeviceFrame,
 } from './device-wire';
+import { reportFailure } from './failure-report';
 import type { JsonValue } from './json';
 import type { PrincipalSockets } from './principal-sockets';
+import { type BusOutage, busOutage } from './sync-bus-outage';
 import { drainPlan, type Rng, reconnectFrame, type Scheduler } from './thundering-herd';
 
 /** The socket as much as this file touches it — Bun's `ServerWebSocket<DeviceWsData>` fits. */
@@ -80,6 +82,7 @@ export class DeviceHost implements DeviceBusHandlers {
   readonly #options: DeviceHostOptions;
   readonly #held = new Map<string, Held>();
   readonly #byDevice = new Map<string, string>();
+  readonly #outage: BusOutage = busOutage();
 
   constructor(options: DeviceHostOptions) {
     this.#options = options;
@@ -235,7 +238,8 @@ export class DeviceHost implements DeviceBusHandlers {
     }
     const { hooks } = this.#options;
     if (hooks !== undefined) {
-      this.#background(
+      // Not a bus write of its own: with no ledger it touches no bus, and its passing says nothing.
+      this.#outage.detach(
         hooks.sweep(
           () => [...this.#held.values()].map((entry) => entry.ws.data),
           (socketId) => this.#held.has(socketId),
@@ -302,7 +306,7 @@ export class DeviceHost implements DeviceBusHandlers {
       }
       held.ws.send(text);
     } catch (error) {
-      reportError(error, { source: 'realtime', scope: { operation: 'device.on_frame' } });
+      reportFailure(error, 'device.on_frame');
       // The code only: the device is a client, and a cause is this node's to read in its log.
       this.#send(held.ws, {
         type: 'error',
@@ -324,10 +328,11 @@ export class DeviceHost implements DeviceBusHandlers {
     return this.#options.heartbeatMs * REGISTRATION_BEATS;
   }
 
-  /** A bus write nobody awaits: its failure is reported, never left unhandled. */
+  /**
+   * A bus write nobody awaits: its failure is logged and reported, never left unhandled. A bus that
+   * is away refuses one per device per beat, so that is said as the outage it is (`busOutage`).
+   */
   #background(work: Promise<void>, operation: string): void {
-    work.catch((error: unknown) => {
-      reportError(error, { source: 'realtime', scope: { operation } });
-    });
+    this.#outage.detach(work.then(this.#outage.answered), operation);
   }
 }

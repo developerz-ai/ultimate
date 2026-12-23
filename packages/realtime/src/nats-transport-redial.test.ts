@@ -335,3 +335,29 @@ describe('NatsTransport, once the library has given up on a connection', () => {
     expect(announced).toBe(0);
   });
 });
+
+describe('the reconnect curve of one client', () => {
+  test('a flapping connection keeps climbing it; one that held longer than its cap starts over', async () => {
+    const bus = harness();
+    const clock = frozenClock(1_700_000_000_000);
+    const transport = bus.transport({
+      clock,
+      backoff: { base: 100, max: 1_000, factor: 2, jitter: 'none' },
+    });
+    await transport.connect();
+    const options = bus.dialled[0]?.options;
+    /** One drop and the library's one retry; `heldMs` is how long the connection had lasted. */
+    const flap = (heldMs: number): number | undefined => {
+      clock.advance(heldMs);
+      bus.broker.drop();
+      const wait = options?.reconnectDelay?.();
+      bus.broker.restore();
+      return wait;
+    };
+
+    expect([flap(50), flap(50), flap(50), flap(50), flap(50)]).toEqual([100, 200, 400, 800, 1_000]);
+    // Steady for longer than any wait it could have been asked to make: the next drop is a first.
+    expect(flap(1_001)).toBe(100);
+    await transport.close();
+  });
+});

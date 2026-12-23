@@ -10,7 +10,6 @@
 import { action, t } from '@ultimat3/action';
 import type { BlockRow } from '../policy';
 import { blockDelete } from '../policy';
-import { blockEdge } from '../repo';
 import { unblockPerson } from '../service';
 
 /**
@@ -24,10 +23,10 @@ export const unblockUser = action({
   input: t.object({ userId: t.uuid }),
   output: t.object({ blockerId: t.uuid, blockedId: t.uuid }),
   policy: blockDelete,
-  row: async ({ input, ctx }): Promise<BlockRow | null> => {
-    const row = await blockEdge(ctx.actor.id, input.userId);
-    return row === null ? null : { blockerId: row.blockerId, blockedId: row.blockedId };
-  },
+  // The caller's own block, there or already lifted: the second half of a double click asks for a
+  // state that is already true. `blockerId` is the caller either way, so the rule grants nothing new.
+  row: ({ input, ctx }): BlockRow => ({ blockerId: ctx.actor.id, blockedId: input.userId }),
+  native: { success: () => '/friends' },
   mcp: { expose: true, description: 'Lift a block this user placed' },
   handle: async ({ input, ctx }) => {
     await unblockPerson(ctx.actor.id, input.userId);

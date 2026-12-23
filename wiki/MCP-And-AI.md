@@ -734,7 +734,7 @@ export const summarize = llm({
 | Structured output | `output` schema drives tool-use/JSON mode; a parse failure retries once, then throws `X_LLM_OUTPUT_INVALID` |
 | Streaming | `.stream()` on the returned action; policy, budget, cache and span unchanged; the `done` chunk carries the validated value |
 | Cost + token accounting | per call, per tenant, per prompt version; exceeding `budget` throws before spending |
-| Retries | typed on provider errors; rate limits back off, content refusals do not retry |
+| Retries | typed on provider errors; a rate limit waits its `Retry-After`, or backs off when it names none; a content refusal, a 402 and any other request fault do not retry |
 | Breaker | one per provider, on by default (`{ failures: 5, cooldownMs: 30_000 }`): a provider whose retries ran out five passes running is skipped, no call and no sleep, until one probe after the cooldown answers; a 400 never opens it. `providerGateway({ breaker: (provider) => breaker({ name: provider.name, failures: 3, cooldownMs: 10_000 }) })` chooses your own, `breaker: 'off'` declines. [Outbound HTTP](Outbound-HTTP#breaker-stop-paying-for-a-dependency-that-is-down) |
 | Caching | semantic cache from [Caching and invalidation](Caching-And-Invalidation) |
 | Provider prompt caching | the provider keeps a request's stable prefix; on by default for `agent()`, off for `llm()` → [Agents](Agents#provider-prompt-caching) |
@@ -814,6 +814,7 @@ for that model ran out, and only when **every** failure had a class.
 | the chain | screened before any request: an unregistered id is `X_AI_MODEL_UNKNOWN`, a repeated one `X_AI_REQUEST_INVALID` |
 | all fail | one `X_AI_PROVIDER_UNAVAILABLE` naming every model, `a → b` |
 | `retry.timeBudgetMs` | one clock for the whole chain, checked before every call after the first — the next provider, the next model; a call that ran out of time does not fall over |
+| `Retry-After` | waited whole when it fits your `retry.max` (a minute under the default policy) and the caller's time left, `retry.timeBudgetMs` or the request's own deadline; longer, and the next provider, then the next model, is asked at once. With none left the error carries `retry: 'retry-after'` and `meta.retryAfterSeconds` |
 
 ### Provider parameters: `providerOptions`
 

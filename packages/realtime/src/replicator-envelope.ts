@@ -7,6 +7,7 @@ import { isWriteDigest } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import type { Handover } from './replicator-handover';
 import { busRow, reviveBusRow } from './replicator-row';
+import type { Tail } from './replicator-tail';
 
 /**
  * What the bus actually carries: one change, plus who published it and where in that publisher's
@@ -58,15 +59,24 @@ export function encodeEnvelope(
   source?: EnvelopeSource,
   from?: string,
 ): string {
+  const row = { ...change, before: busRow(change.before), after: busRow(change.after) };
   return JSON.stringify({
-    ...change,
-    before: busRow(change.before),
-    after: busRow(change.after),
+    // Nested, so a node that predates `oversized` finds no table and drops it whole. Flat, it would
+    // fold a row with a value missing into its windows; dropped, the next `seq` shows it the hole.
+    ...(change.oversized === true ? { oversized: 1, change: row } : row),
     seq,
     producer,
     ...(source === 'publisher' ? { source } : {}),
     ...(from === undefined ? {} : { from, v: CHAIN_VERSION }),
   });
+}
+
+/** The frame with its change flat again, whichever way it was written. */
+function flat(parsed: object): object {
+  const { oversized, change, ...stamp } = parsed as { oversized?: unknown; change?: unknown };
+  return oversized === 1 && typeof change === 'object' && change !== null
+    ? { ...change, ...stamp, oversized: true }
+    : parsed;
 }
 
 /** Sync-node side of the bus: decode a published change back into a `ChangeEvent`. */
@@ -79,7 +89,7 @@ export function parseEnvelope(payload: string): ChangeEnvelope | null {
   try {
     const parsed: unknown = JSON.parse(payload);
     if (typeof parsed !== 'object' || parsed === null) return null;
-    const shape = parsed as Partial<ChangeEvent> & {
+    const shape = flat(parsed) as Partial<ChangeEvent> & {
       seq?: unknown;
       producer?: unknown;
       source?: unknown;
@@ -114,6 +124,7 @@ export function parseEnvelope(payload: string): ChangeEnvelope | null {
         // label here would cost every member the whole frame rather than one page its echo.
         write: isWriteDigest(shape.write) ? shape.write : null,
         ...(isNames(shape.omitted) ? { omitted: shape.omitted } : {}),
+        ...(shape.oversized === true ? { oversized: true as const } : {}),
       },
       seq: typeof shape.seq === 'number' && Number.isFinite(shape.seq) ? shape.seq : null,
       producer: typeof shape.producer === 'string' ? shape.producer : null,
@@ -172,7 +183,7 @@ export class SeqGapDetector {
       !this.#chains(envelope.from, seq);
     if (replicator) {
       this.#runs.add(producer);
-      this.#raise(envelope.change.lsn);
+      this.#settle(succeeds, envelope.change.lsn);
     }
     // Never backwards: a redelivery must not lower the bar and turn the next legitimate message
     // into a gap of its own.
@@ -194,8 +205,35 @@ export class SeqGapDetector {
         : seq > expected;
     this.#runs.add(producer);
     this.#next.set(producer, Math.max(expected ?? 0, seq + 1));
-    this.#raise(handover.through);
+    this.#settle(gap, handover.through);
     return gap;
+  }
+
+  /**
+   * How much a producer has published, said with no change behind it (`replicator-tail.ts`).
+   * `true` when this node is missing some of it — or cannot tell, which is the same answer: a run
+   * it never read, that does not resume where this node got to. Only a `beat` is believed by a
+   * node that has read no run at all, as the first change it reads is.
+   */
+  heard(tail: Tail): boolean {
+    const { producer, sent, source } = tail;
+    const expected = this.#next.get(producer);
+    this.#next.set(producer, Math.max(expected ?? 0, sent + 1));
+    if (source === 'publisher') return sent >= (expected ?? 1);
+    const placed =
+      expected === undefined
+        ? this.#chains(tail.from, sent + 1) || (tail.beat === true && this.#runs.size === 0)
+        : sent < expected;
+    this.#runs.add(producer);
+    this.#settle(!placed, tail.through ?? null);
+    return !placed;
+  }
+
+  /** A new timeline, said by the run that opened it: only what `producer` sends from here counts. */
+  restart(producer: string): void {
+    this.forget();
+    this.#runs.add(producer);
+    this.#next.set(producer, 1);
   }
 
   /** A run's first word resuming at or below what this node has already seen. */
@@ -203,8 +241,13 @@ export class SeqGapDetector {
     return from !== undefined && seq === 1 && this.#chain !== null && from <= this.#chain;
   }
 
-  #raise(lsn: string): void {
-    if (this.#chain === null || lsn > this.#chain) this.#chain = lsn;
+  /**
+   * The chain after a message at `lsn`. A gap SETS it: everything committed by now is re-read, and
+   * the position may be a new timeline's, below the old one's — a chain kept above it would answer
+   * "seen" for changes nobody sent. Otherwise it only rises.
+   */
+  #settle(gap: boolean, lsn: string | null): void {
+    if (gap || (lsn !== null && (this.#chain === null || lsn > this.#chain))) this.#chain = lsn;
   }
 
   /** Producers this node has read. Bounded by replicator restarts, so it is swept on a drain. */

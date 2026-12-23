@@ -73,7 +73,6 @@ describe('unit · the weekly run of the CI workflow', () => {
   test('the image workflow still publishes a push alone, so a scheduled run ships nothing', () => {
     const image = YAML.parse(text('.github/workflows/image.yml')) as Workflow;
     expect(image.jobs?.['publish']?.if).toContain("github.event.workflow_run.event == 'push'");
-    expect(Object.keys(workflow().jobs ?? {})).toEqual(['plan', 'gate', 'verify', 'alarm']);
   });
 });
 
@@ -88,8 +87,10 @@ describe('unit · the alarm a scheduled run raises', () => {
   test('it alone holds issues: write, runs no action and no code of the repository', () => {
     expect(workflow().permissions).toEqual({ contents: 'read' });
     expect(alarm().permissions).toEqual({ issues: 'write' });
-    for (const name of ['plan', 'gate', 'verify']) {
-      expect(workflow().jobs?.[name]?.permissions).toBeUndefined();
+    const others = Object.entries(workflow().jobs ?? {}).filter(([name]) => name !== 'alarm');
+    expect(others.map(([name]) => name)).toEqual(['plan', 'gate', 'prose', 'verify']);
+    for (const [, job] of others) {
+      expect(Object.values(job.permissions ?? {}).filter((grant) => grant !== 'read')).toEqual([]);
     }
     expect(alarm().steps?.filter((step) => step.uses !== undefined)).toEqual([]);
     expect(alarm()['runs-on']).toBe(DEFAULT_RUNNER);
@@ -105,12 +106,20 @@ describe('unit · the alarm a scheduled run raises', () => {
   });
 });
 
-/** `gh` as a script: logs each call, answers from the scenario's env. */
+/**
+ * `gh` as a script: logs each call, answers from the scenario's env. `repo view` is the real one's
+ * rule (gh 2.108.0): it takes no `--repo` and reads no `GH_REPO`, so with no repository argument it
+ * asks git, and exits 1 where there is no checkout — which is every run of this job.
+ */
 const FAKE_GH = `#!/usr/bin/env bash
 all="$*"
 printf '%s\\n' "\${all//$'\\n'/ }" >> "$GH_LOG"
 case "$1 $2" in
-  'repo view') [ -z "$FAKE_REPO_FAILS" ] || exit 1; printf '%s\\n' "$FAKE_ISSUES_ON" ;;
+  'repo view')
+    case "\${3:-}" in
+      '' | -*) git rev-parse --git-dir > /dev/null || exit 1 ;;
+    esac
+    [ -z "$FAKE_REPO_FAILS" ] || exit 1; printf '%s\\n' "$FAKE_ISSUES_ON" ;;
   'issue list') [ -z "$FAKE_LIST_FAILS" ] || exit 1; printf '%s' "$FAKE_OPEN" ;;
 esac
 `;
@@ -136,9 +145,12 @@ describe.skipIf(process.platform === 'win32')('unit · the alarm script, execute
     await Bun.write(log, '');
     const script = alarm().steps?.[0]?.run ?? expect.unreachable('no alarm script');
     const child = Bun.spawn(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      // The job checks nothing out: an empty directory outside any repository, never this checkout.
+      cwd: dir,
       env: {
         PATH: `${dir}:${process.env['PATH'] ?? ''}`,
         GH_LOG: log,
+        GH_REPO: 'acme/shop',
         VERDICT: scenario.verdict,
         FAKE_OPEN: scenario.open ?? '',
         FAKE_ISSUES_ON: scenario.issuesOn ?? 'true',
@@ -156,6 +168,7 @@ describe.skipIf(process.platform === 'win32')('unit · the alarm script, execute
     return {
       code,
       stdout,
+      calls,
       lookup: calls.find((line) => line.startsWith('issue list')),
       writes: calls.filter((line) => !/^(repo view|issue list)/.test(line)),
     };
@@ -169,6 +182,13 @@ describe.skipIf(process.platform === 'win32')('unit · the alarm script, execute
     expect(writes).toHaveLength(1);
     expect(writes[0]).toStartWith(`issue create --title ${ALARM_ISSUE_TITLE} --body `);
     expect(writes[0]).toContain(RUN_URL);
+  });
+
+  // The job has no checkout, and `gh repo view` is the one call here that `GH_REPO` does not reach:
+  // unnamed, it exited 1 every week and no red default branch ever opened an issue.
+  test('the repository is named to the one call that does not read GH_REPO', async () => {
+    const { calls } = await run({ verdict: 'failure' });
+    expect(calls[0]).toStartWith('repo view acme/shop --json hasIssuesEnabled');
   });
 
   // `skipped` is the verdict job when the plan died: still no verdict, still an alarm.

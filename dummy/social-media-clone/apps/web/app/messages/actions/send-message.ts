@@ -1,6 +1,7 @@
 // Sending a message. An `action`, not a mutator: a sent message is not convergent — replaying it
 // produces a SECOND message, because two identical lines a second apart are a real thing a person
-// does. Nothing here may be replayed by a rebase, so there is no local twin to write.
+// does. Nothing here may be replayed by a rebase, so there is no local twin to write. What tells a
+// second line from a double click is the composer: it mints the message's id, once per page.
 //
 // `t` comes from @ultimat3/action, not @ultimat3/schema: an action file imports one package.
 
@@ -19,6 +20,9 @@ export const sendMessage = action({
     // and as a Postgres CHECK. A `min(1)` here would be a second, weaker copy that passes for a
     // body of three spaces.
     body: t.string.max(BODY_MAX),
+    // The id this composer minted for its message. The page runs no script, so a double click is
+    // two requests: both carry it, and the primary key keeps the first.
+    id: t.optional(t.uuid),
   }),
   output: t.object({
     id: t.uuid,
@@ -36,21 +40,35 @@ export const sendMessage = action({
   mcp: { expose: true, description: 'Send a message to a conversation the actor is already in' },
   // The thread's composer is a native form: the browser lands back on the thread with its message
   // in it. A refusal goes back to the thread too (the `Referer`), whose `load` reads the code.
-  native: { success: (message) => `/messages/${message.conversationId}` },
+  native: { success: (message) => `/messages/${message.conversationId}`, echo: ['body'] },
   async handle({ input, ctx }) {
     // `messageSend` refused a null actor before this ran (`can()` answers X_UNAUTHENTICATED for
     // one), so this is a real member of the thread and not the anonymous placeholder.
     const author = actorOf(ctx);
     const authorId = author?.id ?? '';
-    const message = await repo.insertMessage({
-      conversationId: input.conversationId,
-      authorId,
-      body: input.body,
-    });
+    const line = { conversationId: input.conversationId, authorId, body: input.body };
+    if (input.id !== undefined) {
+      const written = await repo.insertMessageOnce({ ...line, id: input.id });
+      const held = written ?? (await repo.messageById(input.id));
+      // The same line under its own id was sent already: answered as sent, and nobody told twice.
+      if (written === null && held !== null && isSame(held, line)) return held;
+      if (written !== null) {
+        await notifyOthers(input.conversationId, authorId, written.id);
+        return written;
+      }
+      // The id is somebody else's, or a composer the browser brought back with new words in it: a
+      // new message, under an id of its own.
+    }
+    const message = await repo.insertMessage(line);
     await notifyOthers(input.conversationId, authorId, message.id);
     return message;
   },
 });
+
+const isSame = (held: repo.Message, line: repo.NewMessage): boolean =>
+  held.conversationId === line.conversationId &&
+  held.authorId === line.authorId &&
+  held.body === line.body;
 
 /**
  * One notification per other participant, in ONE statement. The row is the fact and the badge

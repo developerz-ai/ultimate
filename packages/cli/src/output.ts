@@ -4,9 +4,14 @@
 
 import { errorDocsUrl, renderThrowable, singleLine, stringField } from '@ultimat3/core';
 import type { JsonValue } from '@ultimat3/schema';
-import { unresolvedImportFinding } from './app-load-unresolved';
+import { faultPlace, syntaxErrorFinding, unresolvedImportFinding } from './app-load-unresolved';
 import { msg } from './messages';
-import { causeWithCount, findingsForReader, type ReaderOptions } from './output-findings';
+import {
+  causeWithCount,
+  findingsForReader,
+  type ReaderOptions,
+  warningForReader,
+} from './output-findings';
 import type { TestCounts } from './test-counts';
 
 /** One shard's share of one step's corpus — what `x verify merge` checks the parts against. */
@@ -31,6 +36,12 @@ export interface Finding {
    * `ci-log` can recover it. Set iff the finding is about a file the author can edit.
    */
   readonly at?: string;
+  /**
+   * The source line at fault and a caret under the column, one entry per printed line. Set where
+   * the reader would otherwise open the file to learn what `cause` means: a module that does not
+   * parse. Printed after the block, never inside it — `ci-log` reads code, cause and fix adjacent.
+   */
+  readonly frame?: readonly string[];
   /**
    * Where the finding's TEXT came from, when not from this process. `'ci-log'` is `x ci` reading
    * a finding back out of a CI log that anyone who can push a branch writes: its `fix` is the
@@ -168,7 +179,8 @@ export function isUltimateErrorShape(value: unknown): value is UltimateErrorShap
   );
 }
 
-export function findingFrom(value: unknown): Finding {
+/** `root` is what `at` is relative to: the directory the reader's command ran in, or the app's. */
+export function findingFrom(value: unknown, root: string = process.cwd()): Finding {
   // Read once and carry the values, rather than narrowing and reading the same properties again:
   // a getter is a function, and nothing promises it answers the same way twice.
   const code = stringField(value, 'code');
@@ -176,11 +188,18 @@ export function findingFrom(value: unknown): Finding {
   const fix = stringField(value, 'fix');
   if (code?.startsWith('X_') === true && cause !== undefined && fix !== undefined) {
     const docs = stringField(value, 'docs');
-    return docs === undefined ? { code, cause, fix } : { code, cause, fix, docs };
+    return {
+      code,
+      cause,
+      fix,
+      ...(docs === undefined ? {} : { docs }),
+      ...faultPlace(value, root),
+    };
   }
   // An import that will not resolve, on a path outside the app scan: `bun add`, not `x doctor`.
-  const unresolved = unresolvedImportFinding(value, process.cwd());
-  if (unresolved !== undefined) return unresolved;
+  // One whose source does not parse: the file and the line, which `renderThrowable` never reads.
+  const unlinked = unresolvedImportFinding(value, root) ?? syntaxErrorFinding(value, root);
+  if (unlinked !== undefined) return unlinked;
   // This is the LAST renderer between a thrown value and the terminal: a hostile `toString`, a
   // throwing `message` getter or a trapped `instanceof` here loses the whole report, not one line
   // of it. `renderThrowable` is total on all three.
@@ -226,6 +245,7 @@ export function renderFinding(finding: Finding, indent = ''): string {
     `${indent}  fix:   ${singleLine(finding.fix)}`,
   ];
   if (finding.docs !== undefined) lines.push(`${indent}  docs:  ${singleLine(finding.docs)}`);
+  for (const line of finding.frame ?? []) lines.push(`${indent}  ${singleLine(line)}`);
   return lines.join('\n');
 }
 
@@ -323,7 +343,7 @@ export function renderHuman(
         .join(' · ');
       out.push(`      ${msg('cli.verify.slowest', { files })}`);
     }
-    const warnings = step.warnings ?? [];
+    const warnings = (step.warnings ?? []).map((warning) => warningForReader(warning, reader));
     if (verbose) for (const warning of warnings) out.push(`      ! ${singleLine(warning)}`);
     else if (warnings.length > 0) {
       out.push(`      ! ${msg('cli.verify.warnings', { count: warnings.length })}`);
@@ -363,7 +383,7 @@ export function renderJson(
     // Never gated on `ok` or `--verbose`, unlike `output` below: see `StepResult.warnings`.
     ...(step.warnings === undefined || step.warnings.length === 0
       ? {}
-      : { warnings: [...step.warnings] }),
+      : { warnings: step.warnings.map((warning) => warningForReader(warning, reader)) }),
     ...(step.workers === undefined ? {} : { workers: step.workers }),
     ...(step.widthReason === undefined ? {} : { widthReason: step.widthReason }),
     ...(step.slowest === undefined || step.slowest.length === 0

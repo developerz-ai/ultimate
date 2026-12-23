@@ -21,6 +21,7 @@
 import type { Actor, McpEffect } from '@ultimat3/core';
 import { isJsonObject } from '@ultimat3/core';
 import { McpToolDuplicateError } from './errors';
+import { narrowed } from './failure-report';
 import type { McpListParams } from './list-params';
 import type { ArgIssue } from './validate-args';
 import { validateArgs } from './validate-args';
@@ -264,7 +265,8 @@ export function visibleToCaller(
   if (typeof visibility === 'function') {
     try {
       return visibility(caller) === true;
-    } catch {
+    } catch (error) {
+      narrowed('visibility', visibility, error, subject);
       return false;
     }
   }

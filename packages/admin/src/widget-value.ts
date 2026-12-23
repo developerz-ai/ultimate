@@ -5,7 +5,7 @@
 
 import { renderFixShellArg } from '@ultimat3/core';
 import type { Money } from '@ultimat3/money';
-import { isCurrencyCode } from '@ultimat3/schema';
+import { isCurrencyCode, isMoneyScale } from '@ultimat3/schema';
 import { AdminFieldUnsupportedError } from './errors';
 import type { AdminField } from './fields';
 import type { AdminOption } from './relations';
@@ -48,7 +48,13 @@ export type WidgetProps =
   | { readonly widget: 'textarea'; readonly field: string; readonly value: string }
   | { readonly widget: 'number-input'; readonly field: string; readonly value: number | null }
   | { readonly widget: 'money'; readonly field: string; readonly value: Money | null }
-  | { readonly widget: 'checkbox'; readonly field: string; readonly value: boolean }
+  | {
+      readonly widget: 'checkbox';
+      readonly field: string;
+      readonly value: boolean;
+      /** The column holds NULL: neither yes nor no, though `value` can only say `false`. */
+      readonly unset?: true;
+    }
   | {
       readonly widget: 'select';
       readonly field: string;
@@ -124,7 +130,7 @@ export function assertMoney(field: GuardedField, value: unknown): Money | null {
       "{ minor: 1234, currency: 'EUR' }   // return this shape from the repo",
     );
   }
-  const bag = value as { minor?: unknown; currency?: unknown };
+  const bag = value as { minor?: unknown; currency?: unknown; scale?: unknown };
   const minor = minorUnits(bag.minor);
   if (minor === null) {
     return fail(
@@ -146,7 +152,16 @@ export function assertMoney(field: GuardedField, value: unknown): Money | null {
       `fields: { ${field.name}: { currency: 'EUR' } }   // declare the currency`,
     );
   }
-  return { minor, currency };
+  // Without its scale an amount is another amount: `{ minor: 2, scale: 6 }` is $0.000002, not $0.02.
+  if (bag.scale === undefined || bag.scale === null) return { minor, currency };
+  if (!isMoneyScale(bag.scale)) {
+    return fail(
+      field,
+      'money.scale is not a whole number of decimal places in range',
+      "{ minor: 1250000, currency: 'EUR', scale: 6 }   // or omit scale for the currency's own minor unit",
+    );
+  }
+  return { minor, currency, scale: bag.scale };
 }
 
 /** No zone, no render. A timestamp shown in an implicit zone is a wrong timestamp. */
@@ -198,7 +213,12 @@ export function widgetProps(field: AdminField, value: unknown, ctx: WidgetContex
     case 'money':
       return { widget: 'money', field: field.name, value: assertMoney(field, value) };
     case 'checkbox':
-      return { widget: 'checkbox', field: field.name, value: value === true };
+      return {
+        widget: 'checkbox',
+        field: field.name,
+        value: value === true,
+        ...(value === null || value === undefined ? { unset: true } : {}),
+      };
     case 'select':
       return {
         widget: 'select',

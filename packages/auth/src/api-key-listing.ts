@@ -1,0 +1,116 @@
+// Single responsibility: an org's API keys as its admin reads them — newest first, a page at a time,
+// revoked and expired ones marked rather than missing, and never a hash.
+
+import {
+  CursorInvalidError,
+  decodeCursor,
+  encodeCursor,
+  type Page,
+  pageOf,
+  renderCauseValue,
+} from '@ultimat3/core';
+import type { ApiKeyListing, ApiKeyPage, AuthApiKeyRecord } from './adapter';
+import { type ApiKeySummary, describeApiKey } from './api-keys';
+import type { Auth } from './auth';
+import { AuthError } from './errors';
+import { assertFiniteAuthCount } from './policy-numbers';
+
+export const DEFAULT_API_KEY_PAGE = 50;
+/** The most one page holds, whatever `limit` asked: `hasMore` says there is another. */
+export const MAX_API_KEY_PAGE = 200;
+
+/** Of the key itself. `verifyApiKey` also refuses one whose owner is disabled or gone. */
+export type ApiKeyStatus = 'active' | 'revoked' | 'expired';
+
+export interface OrgApiKey extends ApiKeySummary {
+  /** The user the key was issued to; `null` for the org's own. */
+  readonly userId: string | null;
+  readonly status: ApiKeyStatus;
+}
+
+export interface ListOrgApiKeysOptions {
+  /** The previous page's `nextCursor`; absent or `null` for the first page. */
+  readonly after?: string | null | undefined;
+  /** Default `DEFAULT_API_KEY_PAGE`, never more than `MAX_API_KEY_PAGE`. */
+  readonly limit?: number | undefined;
+}
+
+/** An adapter written before `listApiKeysByOrg`: the member is optional, so it is asked per call. */
+const listingUnsupported = (adapter: string): AuthError =>
+  new AuthError({
+    code: 'X_NOT_IMPLEMENTED',
+    cause: `the auth adapter ${renderCauseValue(adapter)} has no listApiKeysByOrg method, so an org's api keys cannot be listed`,
+    fix: 'defineAuth({ adapter: postgresAuthAdapter() })   // or memoryAuthAdapter(); an adapter of your own implements listApiKeysByOrg(orgId, { after, limit }), held by authAdapterConformance',
+    meta: { adapter },
+  });
+
+/** Revoked first: a key that was both is one somebody ended. Expired from the instant it names. */
+const statusOf = (key: ApiKeyListing, nowMs: number): ApiKeyStatus => {
+  if (key.revokedAt !== null) return 'revoked';
+  return key.expiresAt !== null && nowMs >= key.expiresAt.getTime() ? 'expired' : 'active';
+};
+
+/**
+ * One page of the keys issued to `orgId`, newest first. Whether the caller may read that org's keys
+ * is the app's policy: this takes the id it is given, as `listOrgUsers` does.
+ */
+export async function listOrgApiKeys(
+  auth: Auth,
+  orgId: string,
+  options: ListOrgApiKeysOptions = {},
+): Promise<Page<OrgApiKey>> {
+  const list = auth.adapter.listApiKeysByOrg;
+  if (list === undefined) throw listingUnsupported(auth.adapter.name);
+  const asked = assertFiniteAuthCount(
+    'listOrgApiKeys.limit',
+    options.limit ?? DEFAULT_API_KEY_PAGE,
+    'a page of that size is no page',
+    1,
+  );
+  const page = await list.call(auth.adapter, orgId, {
+    after: options.after ?? null,
+    limit: Math.min(asked, MAX_API_KEY_PAGE),
+  });
+  const nowMs = auth.clock.now().getTime();
+  // Field by field, never a spread: an adapter that answered whole records still leaks no hash.
+  const rows = page.rows.map((key) => ({
+    ...describeApiKey(key),
+    userId: key.userId,
+    status: statusOf(key, nowMs),
+  }));
+  return pageOf(rows, page.nextCursor);
+}
+
+const scopeOf = (orgId: string): string => `x_api_keys:${orgId}`;
+
+/** Newest first, then by id descending, by byte: `order by created_at desc, id collate "C" desc`. */
+const newestFirst = (a: AuthApiKeyRecord, b: AuthApiKeyRecord): number =>
+  b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+/** The memory adapter's page: the Postgres adapter's `keyset` over an array. */
+export function pageOrgApiKeys(
+  records: Iterable<AuthApiKeyRecord>,
+  orgId: string,
+  page: ApiKeyPage,
+): Page<ApiKeyListing> {
+  let seek: ((key: AuthApiKeyRecord) => boolean) | undefined;
+  if (page.after !== null) {
+    const { key, id } = decodeCursor(page.after, scopeOf(orgId));
+    const [at] = key;
+    if (typeof at !== 'number') throw new CursorInvalidError('it carries no position to seek');
+    // A position, not a row: the page goes on when the key it ended on is gone.
+    seek = ({ createdAt, id: other }) =>
+      createdAt.getTime() < at || (createdAt.getTime() === at && other < id);
+  }
+  const rows = [...records]
+    .filter((key) => key.orgId === orgId && (seek === undefined || seek(key)))
+    .sort(newestFirst);
+  const shown = rows.slice(0, page.limit).map(({ keyHash: _hash, ...key }) => key);
+  const last = shown.at(-1);
+  return pageOf(
+    shown,
+    last === undefined || rows.length <= shown.length
+      ? null
+      : encodeCursor({ scope: scopeOf(orgId), key: [last.createdAt.getTime()], id: last.id }),
+  );
+}

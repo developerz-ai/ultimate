@@ -3,12 +3,19 @@
 // matter which door the user came through. `completeOAuthLogin` is the blessed entry point;
 // the three steps under it are exported because a custom flow needs the seams, not a second path.
 
-import { ConfigInvalidError, logger, renderFixLiteral, uuidV7 } from '@ultimat3/core';
+import {
+  ConfigInvalidError,
+  isUltimateError,
+  logger,
+  renderFixLiteral,
+  uuidV7,
+} from '@ultimat3/core';
 import type { AuthAccount, AuthUser } from './adapter';
 import type { Auth, LoginResult } from './auth';
 import { normaliseEmail } from './email';
 import { AuthError, authWriteFailed } from './errors';
 import type { IdTokenKeys } from './jwks';
+import { UNVERIFIED_ACCOUNT_RECOVERY_FIX } from './link-login';
 import { mfaChallengeRequired } from './mfa-challenge';
 import type { OAuthCallback, OAuthHandshake } from './oauth';
 import { oauthExchangeFailed, restartAt } from './oauth-errors';
@@ -20,6 +27,7 @@ import {
   oauthCredentials,
 } from './oauth-exchange';
 import { type OAuthGrantContext, oauthGrantContext } from './oauth-grant-context';
+import { isUnscopedIssuer, oauthIssuerUnscoped, unscopedIssuerMayLink } from './oauth-link-rules';
 import { type OAuthProfile, readOAuthProfile } from './oauth-profile';
 import { resolveActor } from './policy-bridge';
 import { loginFailed } from './rate-limit';
@@ -33,11 +41,17 @@ import { createSession, sessionCookie } from './session';
  * The address itself rides in `meta`, never in `cause`: a log pipeline can redact a field by
  * key, and cannot redact an address that was already interpolated into a sentence.
  */
-export const oauthAccountNotLinked = (provider: string, email: string): AuthError =>
+export const oauthAccountNotLinked = (
+  provider: string,
+  email: string,
+  hasPassword = true,
+): AuthError =>
   new AuthError({
     code: 'X_UNAUTHENTICATED',
     cause: `an account holds this ${provider} address but never verified it, so ${provider} may not claim it`,
-    fix: `await login(auth, { email, password })   // sign in with that account's password and confirm the email-verify link, then retry ${provider}`,
+    fix: hasPassword
+      ? `await login(auth, { email, password })   // sign in with that account's password and confirm the email-verify link, then retry ${provider}`
+      : UNVERIFIED_ACCOUNT_RECOVERY_FIX,
     meta: { provider, email },
   });
 
@@ -55,10 +69,10 @@ export const oauthLinkingDisabled = (provider: string, email: string): AuthError
   });
 
 /**
- * `CreateUserInput` carries no `emailVerifiedAt`, so a provider-verified address takes a second
- * write. Falling back to the unstamped row would mint a session for a user every later login
- * reads as unverified — the exact state `resolveUser` refuses to link a provider to — so the
- * flow fails closed on an adapter that loses the stamp instead of half-succeeding.
+ * An adapter that drops `CreateUserInput.emailVerifiedAt` takes the stamp as a second write.
+ * Falling back to the unstamped row would mint a session for a user every later login reads as
+ * unverified — the exact state `resolveUser` refuses to link a provider to — so the flow fails
+ * closed on an adapter that loses the stamp instead of half-succeeding.
  */
 export const emailVerifiedNotStored = (provider: string, userId: string): AuthError =>
   new AuthError({
@@ -191,8 +205,9 @@ async function createUserFor(auth: Auth, input: OAuthSignInInput): Promise<AuthU
       seam: 'oauthLogin(auth, { resolveGrants })',
     });
   }
+  const id = uuidV7(auth.clock);
   const created = await auth.adapter.createUser({
-    id: uuidV7(auth.clock),
+    id,
     email,
     // An OAuth-only account has no password to store, and must never be given a random one:
     // a hash nobody knows the input to is still a credential a reset flow could hand over.
@@ -201,14 +216,40 @@ async function createUserFor(auth: Auth, input: OAuthSignInInput): Promise<AuthU
     roles: grants.roles ?? [],
     scopes: grants.scopes ?? [],
     externalId: grants.externalId ?? null,
+    // Both in the creating write. Written second, a process that died between the two left a row
+    // no door opens: no password to sign in with, and an address nobody may link to.
+    emailVerifiedAt: auth.clock.now(),
+    account: accountFor(auth, id, input),
     createdAt: auth.clock.now(),
   });
-  // `CreateUserInput` has no `emailVerifiedAt`, so the stamp is a required second write. Returning
-  // `created` when it does not land would sign in a user whose row says unverified — and the next
-  // login through this same provider would then refuse to link it at all.
-  const stamped = await auth.adapter.updateUser(created.id, { emailVerifiedAt: auth.clock.now() });
-  if (stamped === null) throw emailVerifiedNotStored(input.profile.provider, created.id);
+  return created.emailVerifiedAt === null
+    ? await stampVerified(auth, created, input.profile.provider)
+    : created;
+}
+
+/** The stamp as its own write, failing closed: without it the next login would refuse to link. */
+async function stampVerified(auth: Auth, user: AuthUser, provider: string): Promise<AuthUser> {
+  const stamped = await auth.adapter.updateUser(user.id, { emailVerifiedAt: auth.clock.now() });
+  if (stamped === null) throw emailVerifiedNotStored(provider, user.id);
   return stamped;
+}
+
+/**
+ * A new user, or the one a concurrent first sign-in of this SAME identity (a second tab) created
+ * between the read and this write. Only the linked account proves that: an address lost to anybody
+ * else stays the refused write it is, and the next attempt meets the link rules.
+ */
+async function createOrJoin(auth: Auth, input: OAuthSignInInput): Promise<AuthUser> {
+  try {
+    return await createUserFor(auth, input);
+  } catch (error) {
+    if (!isUltimateError(error) || error.code !== 'X_AUTH_WRITE_FAILED') throw error;
+    const { provider, providerAccountId } = input.profile;
+    // A failed read answers "no winner": the write's own error is the one worth reporting.
+    const winner = await auth.adapter.findAccount(provider, providerAccountId).catch(() => null);
+    if (winner === null) throw error;
+    return await userForAccount(auth, winner);
+  }
 }
 
 /**
@@ -218,6 +259,9 @@ async function createUserFor(auth: Auth, input: OAuthSignInInput): Promise<AuthU
  * An address alone is not proof of ownership on either side. Attaching a provider identity to a
  * local account that never verified its own email hands the login to whoever registered that
  * address first, so both halves must have proven it before they are treated as one person.
+ *
+ * An issuer the app gave no `emailDomains` proves less than that, and links to nothing another org
+ * or another provider answers for (`oauth-link-rules.ts`).
  *
  * `auth.link` is the app's one say in that. `'never'` skips the address step entirely and refuses
  * a collision; `'verified-email'` — the default — is the both-halves-proven rule below.
@@ -233,7 +277,7 @@ async function resolveUser(
 
   if (email === null) return await createUserFor(auth, input);
   const existing = await auth.adapter.findUserByEmail(email);
-  if (existing === null) return await createUserFor(auth, input);
+  if (existing === null) return await createOrJoin(auth, input);
   if (existing.disabledAt !== null) throw loginFailed();
   // The provider did not vouch for the address, so nothing here proves the two are one person.
   if (!emailVerified) throw loginFailed();
@@ -244,14 +288,27 @@ async function resolveUser(
   // above is generic and reveals nothing, which is why it can be asked first.
   if (auth.link === 'never') throw oauthLinkingDisabled(provider, email);
   // It did vouch, and the local account never did: say so, because this caller owns the address.
-  if (existing.emailVerifiedAt === null) throw oauthAccountNotLinked(provider, email);
+  // However empty the row looks. A sign-in cut before its stamp and an account whose owner signed
+  // out read the same: sessions and passkeys are deleted, and nothing stored says they existed.
+  if (existing.emailVerifiedAt === null) {
+    throw oauthAccountNotLinked(provider, email, existing.passwordHash !== null);
+  }
+  if (!isUnscopedIssuer(input.profile)) return existing;
+  if (!(await unscopedIssuerMayLink(auth, existing, provider, input.grants))) {
+    throw oauthIssuerUnscoped(provider, email);
+  }
+  logger.warn('auth.oauth.linked_without_email_domains', {
+    provider,
+    userId: existing.id,
+    seam: 'oidcLogin(auth, { emailDomains })',
+  });
   return existing;
 }
 
-function accountFor(auth: Auth, user: AuthUser, input: OAuthSignInInput): AuthAccount {
+function accountFor(auth: Auth, userId: string, input: OAuthSignInInput): AuthAccount {
   return {
     id: uuidV7(auth.clock),
-    userId: user.id,
+    userId,
     provider: input.profile.provider,
     providerAccountId: input.profile.providerAccountId,
     // `null`, deliberately — this package does not persist a provider credential.
@@ -294,7 +351,7 @@ export async function signInWithOAuth(auth: Auth, input: OAuthSignInInput): Prom
   // Linked before the MFA gate on purpose: the second factor is finished on another request,
   // and that request must find the identity already attached. A re-link refreshes the tokens
   // and keeps the row's own identity — the provider account never changes hands.
-  const account = accountFor(auth, user, input);
+  const account = accountFor(auth, user.id, input);
   await auth.adapter.linkAccount(
     linked === null ? account : { ...account, id: linked.id, createdAt: linked.createdAt },
   );

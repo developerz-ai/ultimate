@@ -21,6 +21,9 @@ export interface IconButtonProps {
   'aria-pressed'?: boolean | undefined;
   'aria-expanded'?: boolean | undefined;
   'aria-controls'?: string | undefined;
+  'aria-haspopup'?: 'menu' | 'listbox' | 'tree' | 'grid' | 'dialog' | undefined;
+  /** The id of the `popover` this button opens with no script: `Menu`'s and `NativePopover`'s. */
+  popovertarget?: string | undefined;
   onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent> | undefined;
 }
 
@@ -34,6 +37,8 @@ export function IconButton(props: IconButtonProps): JSX.Element {
       aria-pressed={ariaBool(props['aria-pressed'])}
       aria-expanded={ariaBool(props['aria-expanded'])}
       aria-controls={props['aria-controls']}
+      aria-haspopup={props['aria-haspopup']}
+      popovertarget={props.popovertarget}
       disabled={props.disabled === true}
       class={cx(
         styles['iconButton'],

@@ -16,7 +16,7 @@ policy: can<{ postId: string }>('post:publish', ({ input, actor }) => ownsPost(a
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `permission` | `string` | yes | a capability id, `resource:verb`. Must exist in the declared permission set or the build fails (`X_PERMISSION_UNKNOWN`) |
-| `predicate` | `(args: PolicyArgs) => boolean \| PolicyDecision` | no | the row-level condition. Omitted means the capability alone decides. **Synchronous** — a live query evaluates it per subscriber per change, so an `await` here costs one round trip per watcher |
+| `predicate` | `(args: PolicyArgs) => boolean \| PolicyDecision` | no | the row-level condition. Omitted means the capability alone decides. **Synchronous** — a live query evaluates it per subscriber per change, so an `await` here costs one round trip per watcher. Anything but `true`, `false` or a decision (a Promise, a missing `return`, `1`) denies, under `not()` too, and logs `policy.predicate_non_answer` naming the rule |
 
 `PolicyArgs` — the one signature, identical on every surface:
 

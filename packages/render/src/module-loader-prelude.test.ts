@@ -209,3 +209,72 @@ describe('transformTsx', () => {
     expect(out).not.toContain('import type');
   });
 });
+
+/**
+ * What a developer reads when a page breaks. Compiled to generated text with no source map, a parse
+ * error named `input.tsx` and the throw below was reported three lines above where it is.
+ */
+describe('a broken .tsx is reported where its author wrote it', () => {
+  const inTemp = async (
+    files: Readonly<Record<string, string>>,
+    run: (root: string) => unknown,
+  ) => {
+    installRenderLoader();
+    const root = mkdtempSync(join(tmpdir(), 'ultimate-lines-'));
+    try {
+      for (const [name, text] of Object.entries(files)) await Bun.write(join(root, name), text);
+      await run(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test('a throw names the line of the source, past types, comments and blank lines', () =>
+    inTemp(
+      {
+        'page.tsx': [
+          '// a comment the compiler drops',
+          'interface Row {',
+          '  readonly id: string;',
+          '}',
+          '',
+          'export const Page = (props: { row: Row }) => <><p>{props.row.id}</p></>;',
+          '',
+          'export const load = () => {',
+          "  throw new TypeError('no row');",
+          '};',
+          '',
+        ].join('\n'),
+      },
+      async (root) => {
+        const page = (await import(join(root, 'page.tsx'))) as { load: () => never };
+        const thrown = ((): unknown => {
+          try {
+            return page.load();
+          } catch (error) {
+            return error;
+          }
+        })();
+        expect((thrown as Error).stack).toContain(`${join(root, 'page.tsx')}:9:`);
+      },
+    ));
+
+  test('a parse error names the file, through whatever imported it', () =>
+    inTemp(
+      {
+        'broken.tsx': 'export const A = () => {\n  const x = ;\n  return <p>{x}</p>;\n};\n',
+        'page.tsx': "import { A } from './broken';\nexport const Page = () => <A />;\n",
+      },
+      async (root) => {
+        const failed: unknown = await import(join(root, 'page.tsx')).catch(
+          (error: unknown) => error,
+        );
+        const { file, line, column } = (failed as { position: Record<string, unknown> }).position;
+        expect({ file, line, column }).toEqual({
+          file: join(root, 'broken.tsx'),
+          line: 2,
+          column: 13,
+        });
+      },
+    ));
+});

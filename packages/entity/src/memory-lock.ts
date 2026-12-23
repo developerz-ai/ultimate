@@ -7,6 +7,7 @@ import { driverError, refuseAbandoned } from '@ultimat3/db';
 import type { EntityCore } from './entity';
 import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
+import { asSavepoint } from './memory-abort';
 import { undoingBatch } from './memory-batch';
 import { memoryJournal, memoryRoot, refuseIfMemoryTxClosed } from './memory-journal';
 import { memoryTransactor } from './memory-transactor';
@@ -98,7 +99,8 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   const pendingByTx = new WeakMap<Tx, Map<string, Promise<void>>>();
 
   const inTx = <R>(outer: Tx, work: (tx: Tx) => Promise<R> | R): Promise<R> =>
-    Promise.resolve(undoingBatch(outer, work));
+    // The journal a write in `work` joins is the enclosing transaction's, not this scope's.
+    Promise.resolve(undoingBatch(outer, (tx) => asSavepoint(memoryJournal(), () => work(tx))));
 
   const acquire = async (name: string): Promise<() => void> => {
     const previous = tails.get(name);

@@ -271,6 +271,20 @@ export async function generateAppMigration(
   };
 }
 
+/** A column this run made required on a table that already exists, and the file whose step checks it. */
+export type RequiredColumn = Readonly<Record<'table' | 'column' | 'file', string>>;
+
+/**
+ * Said when the migration is written, while the value is still the author's to choose: `x db migrate`
+ * only finds the first row without one, with every later migration waiting behind that step.
+ */
+export const requiredColumns = (migration: GeneratedMigration): readonly RequiredColumn[] =>
+  (migration.required ?? []).map(({ table, column }) => ({
+    table,
+    column,
+    file: `${MIGRATIONS_DIR}/${migration.followUp?.id ?? migration.id}.sql`,
+  }));
+
 /**
  * The loss, on the human path. `-- UNRENDERED` in the emitted SQL is a comment, and a comment in a
  * file nobody opens is not a verdict — this is what `x db gen` PRINTS, so the count is read the

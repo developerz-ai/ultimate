@@ -196,7 +196,7 @@ export function jobWorker(options: WorkerOptions): Worker {
           const releaseSlot = async (): Promise<void> => {
             if (slotReleased) return;
             slotReleased = true;
-            await fleetSlots.release(job.id);
+            await fleetSlots.release(job.id, job.claim);
           };
           const running = runClaimed(job, askedAt, admission.refusal)
             .then((execution) => {

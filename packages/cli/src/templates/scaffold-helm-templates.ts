@@ -41,10 +41,14 @@ a plain --set image.tag=1234567 is an int64, which printf renders as %!s(int64=1
 {{- printf "%s:%s" (toString $repository) (toString (default .Chart.AppVersion .Values.image.tag)) -}}
 {{- end -}}
 
+{{/*
+Each value a string and a legal label: unquoted, a release named 2048 or on reaches the API server
+as a number or a boolean, and an image tag may be 128 characters where a label holds 63.
+*/}}
 {{- define "${app.kebab}.labels" -}}
-app.kubernetes.io/name: {{ include "${app.kebab}.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/version: {{ default .Chart.AppVersion .Values.image.tag | quote }}
+app.kubernetes.io/name: {{ include "${app.kebab}.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
+app.kubernetes.io/version: {{ default .Chart.AppVersion .Values.image.tag | toString | replace "+" "_" | trunc 63 | trimAll "-_." | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
@@ -256,7 +260,7 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
       app.kubernetes.io/component: {{ $role }}
   {{/*
   The replicator is Recreate, never a rolling update: one pod per database holds the replication
@@ -320,7 +324,7 @@ spec:
   publishNotReadyAddresses: true
   {{- end }}
   selector:
-    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
     app.kubernetes.io/component: {{ $role }}
   ports:
     {{- if $cfg.port }}

@@ -1,152 +1,132 @@
-// A posted form → the typed input the entity's schema judges. A browser sends strings and omits
-// an unchecked box; the row holds a number, a boolean, a Date, a `{ minor, currency }`. This is
-// the one place that gap is closed, per WIDGET — the same table that rendered the control.
-//
-// It converts and never validates: a value that will not convert is passed through as the string
-// that was typed, so the schema refuses it in its own words against the field that carried it.
+// A posted form → the typed input the entity's schema judges, field by field through the control
+// that drew each one (`control-text.ts`). An EDIT writes what the operator changed and nothing else:
+// a control posted back as it was drawn is left out of the patch, so no save rewrites — or audits —
+// a column nobody touched.
 
-import { numeric } from '@ultimat3/schema';
+import { keyedFingerprint } from '@ultimat3/core';
+import {
+  type ControlText,
+  clearFieldOf,
+  drawnText,
+  givenText,
+  meaningOf,
+  partsOf,
+  posted,
+  sameText,
+} from './control-text';
+import { adminColumnsOf } from './entity-columns';
 import type { AdminField } from './fields';
 import type { AdminRow } from './registry';
 import type { AdminResource } from './resource';
-
-/** The posted name of a money field's currency, beside the minor-unit amount under the field's own. */
-export const currencyFieldOf = (field: string): string => `${field}.currency`;
+import { fieldsFor } from './resource-layout';
 
 type Posted = Readonly<Record<string, unknown>>;
 
-/**
- * What a date control is RENDERED with: `<input type="date">` wants `YYYY-MM-DD`, `datetime-local`
- * wants `YYYY-MM-DDTHH:mm`. One function for the widget that draws the box and for the decode that
- * reads it back, so "the operator left it as it was" is a comparison of one text with itself.
- */
-export const datetimeInputValue = (iso: string, precision: 'date' | 'instant'): string =>
-  iso.slice(0, precision === 'date' ? 10 : 16);
+/** The posted name of what an edit form was drawn with, beside `_version`. Never a column. */
+export const DRAWN_FIELD = '_drawn';
 
-const isoOf = (value: unknown): string | undefined =>
-  value instanceof Date
-    ? Number.isNaN(value.getTime())
-      ? undefined
-      : value.toISOString()
-    : typeof value === 'string'
-      ? value
-      : undefined;
+const printOf = (drawn: ControlText): string => keyedFingerprint(partsOf(drawn), 'admin.drawn');
 
 /**
- * An instant posted back as the box rendered it. `datetime-local` holds minutes, so writing what
- * came back turned `10:20:45.123` into `10:20:00.000` on every edit of ANY field — a change nobody
- * made, recorded in the audit diff as theirs. Such a field is left out of the patch and the stored
- * instant stands. A calendar date carries every digit it has and is never in this position.
+ * What each control of an edit form is drawn with over `row`, one fingerprint per field, posted back
+ * hidden. It is what tells "untouched" apart from "changed" once the row has moved on: against the
+ * row as it is NOW, a box nobody touched looks like an edit back to the old value.
  */
-const untouchedInstant = (
-  field: AdminField,
-  raw: string | undefined,
-  before: AdminRow,
-): boolean => {
-  if (field.widget !== 'datetime' || field.type === 'date' || raw === undefined) return false;
-  const stored = isoOf(before[field.name]);
-  return stored !== undefined && raw === datetimeInputValue(stored, 'instant');
-};
-
-/** The last value a posted name carried, as text. A repeated name arrives as a list. */
-export const posted = (form: Posted, name: string): string | undefined => {
-  if (!Object.hasOwn(form, name)) return undefined;
-  const value = form[name];
-  const last: unknown = Array.isArray(value) ? value[value.length - 1] : value;
-  return typeof last === 'string' ? last : undefined;
-};
-
-/** The widgets whose value is not text: an empty box of one is no value, never `''`. */
-const TYPED: ReadonlySet<AdminField['widget']> = new Set([
-  'money',
-  'number-input',
-  'datetime',
-  'json-editor',
-]);
-
-/**
- * Empty is "no value" for a column that may hold none, and the empty string for a required TEXT
- * one — so the schema refuses it in its own words. A typed widget has no empty string: `''` in a
- * money field reached the widget on the 422 re-render and was refused as "money value is a
- * string", a 500 where the form's own issue belonged.
- */
-const blank = (field: AdminField): unknown =>
-  field.required && !TYPED.has(field.widget) ? '' : null;
-
-/**
- * Schema's own decimal reader, never `Number(raw)`: that reads hex, binary and octal too, so `0x10`
- * in a money box was stored as `minor: 16`. Anything else is handed on as typed for the schema to
- * refuse against the field. Whitespace never reaches here — `decodeField` blanks it first.
- */
-const numberOf = (raw: string): unknown => numeric(raw) ?? raw;
-
-/** The widgets that hold a number: a box of only whitespace is as empty as `''` for them. */
-const NUMERIC: ReadonlySet<AdminField['widget']> = new Set(['money', 'number-input']);
-
-const jsonOf = (raw: string): unknown => {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    // Left as typed: the schema names the field, which a thrown SyntaxError would not.
-    return raw;
-  }
-};
-
-/**
- * `datetime-local` text → the UTC instant the control says it is, or the text as typed. Both an
- * Invalid Date and a rolled-over one (`02-30` read as `03-02`) fail the round trip back to the
- * minutes that were posted, so neither reaches the schema in place of what the operator wrote.
- */
-const instantOf = (raw: string): unknown => {
-  const minutes = raw.slice(0, 16);
-  const at = new Date(`${minutes}:00.000Z`);
-  return isoOf(at) === `${minutes}:00.000Z` ? at : raw;
-};
-
-function decodeField(field: AdminField, form: Posted): unknown {
-  const raw = posted(form, field.name);
-  // An unchecked box posts nothing at all, so absence IS the answer for a checkbox.
-  if (field.widget === 'checkbox') return raw !== undefined && raw !== 'false';
-  if (raw === undefined || raw === '') return blank(field);
-  // `Number(' ')` is 0, so a space in an untouched optional number box was a write of 0 over a
-  // stored null — a change the audit diff then attributed to the operator.
-  if (NUMERIC.has(field.widget) && raw.trim() === '') return blank(field);
-  switch (field.widget) {
-    case 'number-input':
-      return numberOf(raw);
-    case 'money':
-      return {
-        minor: numberOf(raw),
-        currency: posted(form, currencyFieldOf(field.name)) ?? field.currency ?? '',
-      };
-    case 'datetime':
-      // `datetime-local` posts `YYYY-MM-DDTHH:mm` and the control says UTC beside the box; a
-      // calendar date stays the `YYYY-MM-DD` string its column holds.
-      return field.type === 'date' ? raw : instantOf(raw);
-    case 'json-editor':
-      return jsonOf(raw);
-    default:
-      return raw;
-  }
+export function drawnPrints(resource: AdminResource, row: AdminRow): string {
+  return JSON.stringify(
+    Object.fromEntries(
+      fieldsFor(resource.formFields, 'edit').map((field) => [
+        field.name,
+        printOf(drawnText(field, row[field.name])),
+      ]),
+    ),
+  );
 }
+
+/** The posted fingerprints, or `null` for a form that carried none (or nothing readable). */
+const postedPrints = (form: Posted): ReadonlyMap<string, unknown> | null => {
+  const raw = posted(form, DRAWN_FIELD);
+  if (raw === undefined) return null;
+  try {
+    const held: unknown = JSON.parse(raw);
+    return typeof held === 'object' && held !== null ? new Map(Object.entries(held)) : null;
+  } catch {
+    return null;
+  }
+};
+
+export interface ReadForm {
+  /** Every value to write, typed. On an edit, of the touched fields alone. */
+  readonly input: Readonly<Record<string, unknown>>;
+  /** The same fields as they were typed: what a refused form is drawn with again. Never a secret. */
+  readonly typed: ReadonlyMap<string, ControlText>;
+  /**
+   * The sealed columns whose clear box was ticked. A list of its own because an empty secret box
+   * says "unchanged": no value of the input could mean this without an untouched form meaning it too.
+   */
+  readonly clear: readonly string[];
+}
+
+/** The sealed columns an edit form offers to clear: a NOT NULL one has nothing to be cleared to. */
+export const clearableSecrets = (
+  resource: Pick<AdminResource, 'secretFields'>,
+): readonly AdminField[] =>
+  fieldsFor(resource.secretFields, 'edit').filter((field) => field.nullable === true);
 
 /**
  * Every field the form rendered, decoded. A sealed column rides along as the string that was
  * typed — `crud.ts` drops an empty one, which is what makes an untouched box mean "unchanged".
  *
- * `before` is the row an EDIT form was rendered from: an instant that comes back exactly as it was
- * drawn is left out rather than rewritten at the control's precision. A create has none.
+ * `before` is the row an EDIT form was rendered from. A create has none, and writes every field.
  */
-export function decodeForm(
+export function readForm(resource: AdminResource, form: Posted, before?: AdminRow): ReadForm {
+  const input: Record<string, unknown> = {};
+  const typed = new Map<string, ControlText>();
+  const prints = before === undefined ? null : postedPrints(form);
+
+  const untouched = (field: AdminField, given: ControlText, row: AdminRow): boolean => {
+    const print = prints?.get(field.name);
+    return print === undefined
+      ? sameText(given, drawnText(field, row[field.name]))
+      : print === printOf(given);
+  };
+
+  for (const field of fieldsFor(resource.formFields, before === undefined ? 'create' : 'edit')) {
+    const given = givenText(field, form);
+    if (before !== undefined) {
+      // Not on the form that was posted, so not a change: nothing was asked about it.
+      if (given === undefined) continue;
+      if (prints !== null && !prints.has(field.name) && !Object.hasOwn(form, field.name)) continue;
+      if (untouched(field, given, before)) continue;
+    }
+    const said = given ?? { text: '' };
+    typed.set(field.name, said);
+    input[field.name] = meaningOf(field, said);
+  }
+  for (const field of resource.secretFields) input[field.name] = posted(form, field.name) ?? '';
+  const clear =
+    before === undefined
+      ? []
+      : clearableSecrets(resource)
+          .map((field) => field.name)
+          .filter((name) => posted(form, clearFieldOf(name)) !== undefined);
+  return { input, typed, clear };
+}
+
+/** The input half of `readForm` — what `crud.ts` is handed. */
+export const decodeForm = (
   resource: AdminResource,
   form: Posted,
   before?: AdminRow,
-): Readonly<Record<string, unknown>> {
-  const out: Record<string, unknown> = {};
-  for (const field of resource.formFields) {
-    if (before !== undefined && untouchedInstant(field, posted(form, field.name), before)) continue;
-    out[field.name] = decodeField(field, form);
-  }
-  for (const field of resource.secretFields) out[field.name] = posted(form, field.name) ?? '';
-  return out;
-}
+): Readonly<Record<string, unknown>> => readForm(resource, form, before).input;
+
+/**
+ * What a create form is drawn with: each column's declared literal default. Drawn, so what is saved
+ * is what the operator was shown — a `.default(true)` drawn as an unticked box was stored `false`.
+ */
+export const newRowValues = (resource: AdminResource): AdminRow =>
+  Object.fromEntries(
+    adminColumnsOf(resource.entity).flatMap((column) =>
+      column.defaultValue === undefined ? [] : [[column.name, column.defaultValue] as const],
+    ),
+  );

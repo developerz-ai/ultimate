@@ -268,7 +268,7 @@ export const createPost = action({
 
 | Caller | Answer |
 |---|---|
-| a browser form POST — `accept` names `text/html` and the body is `application/x-www-form-urlencoded` or `multipart/form-data` (the client router's submit included) | succeeded: `303` to `success(output)`; a `setRedirect()` inside `handle` still wins for that request (a sign-in's `next`). Refused with a 4xx other than `X_UNAUTHENTICATED` (a sign-in's own 401, a wrong password, included): `303` to `refusal(refusal)`, else the path and query of a `Referer` on this host (`http`/`https`, the request's own host and port). Either way a flash cookie carries the outcome |
+| a browser form POST — `accept` names `text/html`, or the browser marks it a navigation (`Sec-Fetch-Mode: navigate`) and asks for no JSON, and the body is `application/x-www-form-urlencoded` or `multipart/form-data` (the client router's submit included) | succeeded: `303` to `success(output)`; a `setRedirect()` inside `handle` still wins for that request (a sign-in's `next`). Refused with a 4xx other than `X_UNAUTHENTICATED` (a sign-in's own 401, a wrong password, included): `303` to `refusal(refusal)`, else the path and query of a `Referer` on this host (`http`/`https`, the request's own host and port). Either way a flash cookie carries the outcome |
 | the same POST refused with `X_UNAUTHENTICATED`, a 5xx, or a refusal with no `refusal` and no `Referer` on this host | the ordinary error path: the sign-in redirect, the error page |
 | `fetch` / the typed client / `rpc()` / MCP / `.job()` / a direct call | unchanged — JSON, the problem document, the output. `native` is read by the HTTP projection alone |
 

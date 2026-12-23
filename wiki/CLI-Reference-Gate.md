@@ -43,7 +43,7 @@ config, a catalog) runs every test.
 | `root-config` · `deleted` · `unknown` · `outside` | a root file, any `app.config.ts`, a vanished module, another directory, a path outside the app | every step |
 
 **`As of 2026-11-29`** — the width is `min(cpu, memory)` read from the cgroup (CPU quota,
-`memory.max`; the machine's figures only when unlimited). On a CI runner (`mode=ci`): every core
+the lower of `memory.high` and `memory.max`; the machine's figures only when unlimited). On a CI runner (`mode=ci`): every core
 and the whole memory limit less 704 MiB. Elsewhere: cores less one for the parent, and the cgroup
 cap less 2.5 GiB up to 16 GiB (no cap: 50% of RAM up to 10 GiB) less 704 MiB. Either way over each
 suite's MEASURED p95 worker peak (1.25 GiB, 1.75 isolated, until measured), re-planned per batch against live free memory, printed up front with the limit it read
@@ -207,7 +207,7 @@ because it was slow ([#342](https://github.com/developerz-ai/ultimate/issues/342
 | `e2e` | a real browser (raw CDP) against the app, spawned on a throwaway database when Chrome is present, including offline and SW update |
 | `eval` | prompt scores vs. their recorded baselines, and a prompt with no eval at all |
 | `drift` | schema vs migrations |
-| `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump |
+| `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump. A page that lost its gate, had it loosened, or that a shared cache may newly keep though it renders per request, is printed as `X_ROUTE_EXPOSED` and leaves the step green (`As of 2026-12`): read `ok`, never the count of `findings` |
 | `budgets` | per-route JS bytes, the global style layer every document carries (`X_STYLES_GLOBAL_MISSING`), and every route that reads live rows with no island to receive them (`X_LIVE_ROUTE_NO_ISLAND`). **Builds first** when `.x/build-stats.json` is missing, of an earlier measurement rule, or older than the newest app source, `app.config.ts` or `bun.lock` (an upgrade moves bytes with no source touched): `x build --target static --no-preflight --no-capture --out .x/verify-static`, under this step's deadline (`stepTimeoutMs.budgets`), never over a deployable `.x/static`. A failed build is the step's verdict, with the build's own findings. `As of 30.0` |
 | `manifest` | the files an agent reads: `x.manifest.json` **and `openapi.json`** freshness — the one check `x manifest --check` runs (`X_MANIFEST_MISSING` / `X_MANIFEST_DRIFT` / `X_MANIFEST_STALE`) — `.env.example`, a hand-written `AGENTS.md` that exists and is under 12kB, and `x.verify.json` naming only steps the gate runs |
 | `roadmap` | runs wherever `docs/idea/14-roadmap.md` exists — the framework repo, or an app that keeps one: every milestone carries a status marker, and a milestone marked shipped still has the artifacts its own row names. Absent in an app (an `app.config.ts` at the root): reported skipped, owed no `skip` why, never in `unrun` (`As of 2026-12`) — unless `x.verify.json`'s `steps` names `roadmap`, which makes the missing file `X_VERIFY_SUITE_VANISHED` |

@@ -16,7 +16,7 @@ import {
   islandBuildWidth,
   islandBundle,
 } from './island-bundle';
-import { islandGroups } from './island-groups';
+import { groupIslands, groupingKeys, islandReferences } from './island-groups';
 import type { MemoryLimit } from './memory-limit';
 import { processRoot } from './process-root-fixture';
 
@@ -134,7 +134,8 @@ describe('buildIslands', () => {
         `import { mount } from './${name.replace('.tsx', '')}';\nexport const Page = (): string => { mount(document.body); return ''; };\n`,
       );
     }
-    const groups = await islandGroups(ROOT, await discoverIslands(ROOT));
+    const files = await discoverIslands(ROOT);
+    const groups = groupIslands(files, groupingKeys(await islandReferences(ROOT, new Set(files))));
     expect(groups.length).toBe(count);
     const width = islandBuildWidth(groups.length, cpus.cpus, widths(input).bundler);
     // The old host-core-only width is `count`; the budget-derived width is far below it.

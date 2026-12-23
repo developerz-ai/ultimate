@@ -206,7 +206,7 @@ describe('the pg step store', () => {
     await store?.list('run-1');
     await store?.del('run-1', 'charge');
     await store?.clear('run-1');
-    expect(executor.calls[0]?.sql).toContain('where run_id = $1 order by x_job_steps.started_at');
+    expect(executor.calls[0]?.sql).toMatch(/run_id = \$1 and .+\s order by x_job_steps.started_at/);
     expect(executor.calls[1]?.sql).toContain(
       'delete from x_job_steps where run_id = $1 and name = $2',
     );
@@ -456,13 +456,13 @@ describe('the pg driver`s introspection', () => {
   test('cancel answers the cancelled row, and undefined for a job no longer cancellable', async () => {
     const cancelled = executorFor({ x_jobs: [row({ state: 'dead', last_error: 'cancelled' })] });
     const record = await driverWith(cancelled).introspect?.cancel?.('job-1', 'operator');
-    expect(cancelled.calls[0]?.sql).toBe(SQL_CANCEL);
-    expect(cancelled.calls[0]?.params).toEqual(['job-1', 'operator']);
+    // `calls[0]` holds a running row first (`cancel-pg.ts`).
+    expect(cancelled.calls[1]).toEqual({ sql: SQL_CANCEL, params: ['job-1', 'operator'] });
     expect(record?.lastError).toBe('cancelled');
 
     const gone = executorFor();
     expect(await driverWith(gone).introspect?.cancel?.('job-1')).toBeUndefined();
-    expect(gone.calls[0]?.params).toEqual(['job-1', null]);
+    expect(gone.calls[1]?.params).toEqual(['job-1', null]);
   });
 });
 

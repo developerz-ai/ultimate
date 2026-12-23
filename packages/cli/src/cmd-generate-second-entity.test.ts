@@ -138,6 +138,32 @@ describe('unit · x g entity --feature: the first entity and every one after it'
     ]);
   });
 
+  // Refused, with `--force` over this very file as the fix; three entities were written by hand.
+  test('a slice holding only its author’s repo.ts takes its first entity beside it', async () => {
+    const repo = '// reads the ledger another service owns\nexport const balance = () => 0;\n';
+    await Bun.write(join(root, `${SLICE}/repo.ts`), repo);
+    const result = await generateCommand.run(contextFor(root, 'blog-attempt'));
+    expect(result.findings).toEqual([]);
+    expect(filesOf(result.data).slice(0, 4)).toEqual([
+      `${SLICE}/entity-blog-attempt.ts`,
+      `${SLICE}/entity-blog-attempt.test.ts`,
+      `${SLICE}/repo-blog-attempt.ts`,
+      `${SLICE}/repo-blog-attempt.test.ts`,
+    ]);
+    expect(await read(`${SLICE}/repo.ts`)).toBe(repo);
+    expect(await read(HANDLE_FILE)).toContain('  blogAttempts: blogAttempt,\n');
+    const own = await exec(
+      [
+        'bun',
+        'test',
+        `./${SLICE}/entity-blog-attempt.test.ts`,
+        `./${SLICE}/repo-blog-attempt.test.ts`,
+      ],
+      { cwd: root },
+    );
+    expect(`${own.stdout}${own.stderr}`).toContain(' 0 fail');
+  }, 30_000);
+
   test('it joins the handle, the role map and the catalog exactly as a first entity does', async () => {
     await generated('blog-post', 'blog-attempt');
     const handle = await read(HANDLE_FILE);
