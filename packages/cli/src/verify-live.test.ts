@@ -187,21 +187,24 @@ describe('one line says which stack the suites got', () => {
       async () => 'ok',
       (line) => said.push(line),
     );
-    await step.run(ctxOf(root, runner));
-    return said;
+    const { warnings = [] } = await step.run(ctxOf(root, runner));
+    return { said, warnings };
   }
 
   test('a stack already up is reported as reused, with how to stop it', async () => {
-    const said = await run('up');
+    const { said } = await run('up');
     expect(said).toHaveLength(1);
     expect(said[0]).toStartWith('services: reused shop-test');
     expect(said[0]).toContain('x clean --services');
   });
 
-  test('a cold start is reported as started', async () => {
-    const said = await run('cold');
+  // Once: a warning beside the line ended a new app's first green gate on "with 1 warning(s)".
+  test('a cold start is reported as started, with how to stop it, and is no warning', async () => {
+    const { said, warnings } = await run('cold');
     expect(said).toHaveLength(1);
     expect(said[0]).toStartWith('services: started shop-test');
+    expect(said[0]).toContain('x clean --services');
+    expect(warnings).toEqual([]);
   });
 });
 
