@@ -5,9 +5,11 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
+import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
 import { isGroup, orMembers } from './predicate-node';
+import { operandKind } from './predicate-operand';
 import type { FilteredWriteOptions } from './repo';
 import { SEARCH_PROPERTY } from './search';
 import type { Predicate, QueryPlan } from './tenancy';
@@ -42,17 +44,16 @@ const verbOf = (op: string): 'updateAll' | 'deleteAll' =>
   op.startsWith('update') ? 'updateAll' : 'deleteAll';
 
 /**
- * The first predicate with no value, at any depth of a group. A `via` is not walked: its inner level
+ * The first predicate `test` picks, at any depth of a group. A `via` is not walked: its inner level
  * is a READ of another table, whose `undefined` cannot widen this write's rows past the hop.
  */
-const firstUnnamed = (where: readonly Predicate[]): Predicate | undefined => {
+const firstLeaf = (
+  where: readonly Predicate[],
+  test: (leaf: Predicate) => boolean,
+): Predicate | undefined => {
   for (const predicate of where) {
-    if (isGroup(predicate)) {
-      const inner = firstUnnamed(orMembers(predicate));
-      if (inner !== undefined) return inner;
-    } else if (!named(predicate)) {
-      return predicate;
-    }
+    const found = isGroup(predicate) ? firstLeaf(orMembers(predicate), test) : predicate;
+    if (found !== undefined && (found !== predicate || test(predicate))) return found;
   }
   return undefined;
 };
@@ -79,13 +80,38 @@ const chainUndefined = <Row>(
   op: string,
   where: readonly Predicate[],
 ): EntityError | undefined => {
-  const missing = firstUnnamed(where);
+  const missing = firstLeaf(where, (leaf) => !named(leaf));
   if (missing === undefined) return undefined;
   const verb = verbOf(op);
   return new EntityError({
     code: 'X_WRITE_UNFILTERED',
     cause: `${entity.$name}.where(…).${verb}() — the predicate on ${missing.column} has an undefined value, and dropping it would widen the write to every row the rest of the chain matches`,
     fix: `db.${entity.$name}.where({ ${missing.column} }).${verb}(${verb === 'updateAll' ? '…' : ''})   # guard ${missing.column} so it is defined before the write; for SQL NULL write .andWhere('${missing.column}', 'is-null')`,
+  });
+};
+
+/**
+ * `neq` against a value the column cannot hold is true of every row: `.andWhere('id', 'neq',
+ * current).deleteAll()`, "sign out everywhere else", with a `current` that is no uuid would delete
+ * this session too. A read may answer every row; a write that means "all but one" and finds no one
+ * is refused.
+ */
+const exceptsNoRow = <Row>(
+  entity: EntityCore<Row>,
+  op: string,
+  where: readonly Predicate[],
+): EntityError | undefined => {
+  const kindOf = ({ column }: Predicate) => operandKind(entity, column);
+  const blind = firstLeaf(
+    where,
+    (leaf) => leaf.op === 'neq' && equalsNoValue(kindOf(leaf), leaf.value),
+  );
+  if (blind === undefined) return undefined;
+  const kind = String(kindOf(blind));
+  return new EntityError({
+    code: 'X_WRITE_UNFILTERED',
+    cause: `${entity.$name}.where(…).${verbOf(op)}() — ${blind.column} is compared with neq to a value no ${kind} column holds, so it excepts no row and the write would reach every one the rest of the chain matches`,
+    fix: `db.${entity.$name}.andWhere('${blind.column}', 'neq', value)   # pass a ${kind} the column can hold: check the value where it enters, before the write`,
   });
 };
 
@@ -118,6 +144,8 @@ export const writeWherePlan = <Row>(
   const refused = chainUndefined(entity, op, options?.where ?? []);
   if (refused !== undefined) throw refused;
   const where = boundedBy(filter, options);
+  const blind = exceptsNoRow(entity, op, where);
+  if (blind !== undefined) throw blind;
   // A tree that holds for every row is no filter: `andWhereNode({ and: [] }).deleteAll()` would
   // reach the tenant's whole table exactly as an empty chain would, so it is refused as one.
   if (where.every(boundsNothing)) throw unfiltered(entity, op, options?.where !== undefined);

@@ -58,7 +58,7 @@ A job body runs **before** its checkpoint lands, so both layers are load-bearing
    INSIDE the step** (`fanout-gate.ts`), never in the body around it: the body replays from the top
    after a later `wait`, and an answer no step holds is taken again then. A digest checkpoints who is
    appended per chunk (`digest-allowed:<channel>:chunk-<n>`), asks again at the send and sends per
-   chunk (`digest-send:<channel>:chunk-<n>`, ledger-fenced the same way), but
+   chunk (`digest-send:<channel>:audience-<n>`, ledger-fenced the same way), but
    its `digest:` append and `digest-drain:` steps stay ONE PER RECIPIENT: a chunked append re-runs
    appends whose joined window may be drained by then (below), and a chunked drain widens the
    drain seam's loss from one batch to 500.

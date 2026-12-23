@@ -286,6 +286,22 @@ describe('every address in a feed is absolute', () => {
     });
   });
 
+  test('an address on another host keeps its host: //cdn takes the scheme, data: stays whole', () => {
+    const pixel = 'data:image/png;base64,iVBORw0KGgo=';
+    const other = buildFeed({ ...CHANNEL, icon: '//cdn.example.com/i.png' }, [
+      { ...relative, url: '//cdn.example.com/a', image: pixel },
+    ]);
+    const link = 'https://cdn.example.com/a';
+    expect(other.rss).toContain(`<link>${link}</link>`);
+    expect(other.atom).toContain(`<link href="${link}"/>`);
+    for (const text of [other.rss, other.atom]) expect(text).toContain(pixel);
+    expect(other.atom).toContain('<icon>https://cdn.example.com/i.png</icon>');
+    expect(JSON.parse(other.json)).toMatchObject({
+      icon: 'https://cdn.example.com/i.png',
+      items: [{ url: link, image: pixel }],
+    });
+  });
+
   test('an address of another scheme is the author’s own, left alone', () => {
     const other = buildFeed(CHANNEL, [{ ...relative, url: 'urn:isbn:0451450523' }]);
     expect(other.rss).toContain('<link>urn:isbn:0451450523</link>');

@@ -101,7 +101,9 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
     // Named by the chunk's place in the frozen AUDIENCE, exactly as `deliver:<channel>:chunk-<n>`.
     // Over the owners still allowed, one opt-out before a retry moved everybody up a place: the
     // first of chunk 1 landed in chunk 0, already checkpointed as sent, with their window emptied.
-    const name = `digest-send:${channel.name}:chunk-${String(index)}`;
+    // `audience-<n>`, never the `chunk-<n>` 33.1 counted over the owners alone: a worker of either
+    // version retrying the other's run would read a place as sent that held somebody else.
+    const name = `digest-send:${channel.name}:audience-${String(index)}`;
     index += 1;
     // Drain stays ONE STEP PER WINDOW: a drain empties its window, and a process killed between a
     // drain and its checkpoint loses that batch (`DigestStore.drain`'s seam). A chunked drain would
