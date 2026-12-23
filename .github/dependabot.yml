@@ -25,11 +25,11 @@ updates:
       prefix: 'chore(deps)'
     groups:
       dev-tooling:
-        patterns: ['@biomejs/*', 'typescript', 'lefthook', '@types/*']
+        patterns: ['@biomejs/*', 'typescript', '@types/*']
         update-types: [minor, patch]
       runtime:
         patterns: ['*']
-        exclude-patterns: ['@biomejs/*', 'typescript', 'lefthook', '@types/*']
+        exclude-patterns: ['@biomejs/*', 'typescript', '@types/*']
         update-types: [minor, patch]
     ignore:
       # Bun is pinned by `engines` and installed by the workflow, not by npm.
