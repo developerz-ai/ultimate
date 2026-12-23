@@ -21,6 +21,12 @@ test.each<[string, Record<string, string>, boolean]>([
     { accept: 'application/problem+json', ...NAVIGATE },
     false,
   ],
+  [
+    'a bearer token beside a browser’s headers',
+    { authorization: 'Bearer nope', ...NAVIGATE },
+    false,
+  ],
+  ['a proxy’s basic sign-in on a navigation', { authorization: 'Basic dTpw', ...NAVIGATE }, true],
   ['fetch() in a page', { accept: '*/*', 'sec-fetch-mode': 'cors' }, false],
   ['fetch() of the same origin', { accept: '*/*', 'sec-fetch-mode': 'same-origin' }, false],
   ['an image', { accept: 'image/avif,*/*', 'sec-fetch-mode': 'no-cors' }, false],

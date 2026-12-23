@@ -227,9 +227,9 @@ function visitorState(root: HTMLElement): Step {
  */
 export function mountOver(el: HTMLElement, draw: IslandDraw): () => void {
   const server = Array.from(el.childNodes);
-  // An empty wrapper holds nothing a visitor could have touched, so it is asked for nothing more: a
-  // test that mounts over a stand-in of `childNodes` and `textContent` alone did pass before this.
-  const restore = server.length > 0 ? visitorState(el) : () => {};
+  // An app's own test mounts over a stand-in of `childNodes`, `textContent` and `appendChild`, all an
+  // island ever asked of its wrapper before 33.2: no visitor typed into that one.
+  const restore = 'querySelectorAll' in el ? visitorState(el) : () => {};
   el.textContent = '';
   let dispose: () => void;
   try {

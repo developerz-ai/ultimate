@@ -4,6 +4,8 @@
 
 /** `application/json`, `application/problem+json`: a client that says which document it reads. */
 const NAMES_JSON = /[/+]json\b/i;
+/** A program's credential: a browser puts none on a navigation. `Basic` it does, behind a proxy. */
+const BEARER = /^bearer\s/i;
 
 /**
  * Does this caller render HTML? One sniff, three readers — the dev overlay, the production error
@@ -11,11 +13,16 @@ const NAMES_JSON = /[/+]json\b/i;
  * problem document by the next for the same request.
  *
  * `Accept` first. A navigation whose `Accept` names no type (a webview, a proxy that rewrote it) is
- * known by `Sec-Fetch-Mode`, which a browser sets itself and no script can: a `fetch()`, an image
- * and an API client never carry `navigate`, so none of them is answered with a page.
+ * known by `Sec-Fetch-Mode`, which a browser sets itself and no script can: a `fetch()` and an image
+ * never carry `navigate`. A client that copied a browser's headers and brings a bearer token is an
+ * API client: it is told its token was refused, never sent to a sign-in page.
  */
 export const acceptsHtml = (request: Request): boolean => {
   const accept = request.headers.get('accept') ?? '';
   if (accept.includes('text/html')) return true;
-  return request.headers.get('sec-fetch-mode') === 'navigate' && !NAMES_JSON.test(accept);
+  return (
+    request.headers.get('sec-fetch-mode') === 'navigate' &&
+    !NAMES_JSON.test(accept) &&
+    !BEARER.test(request.headers.get('authorization') ?? '')
+  );
 };
