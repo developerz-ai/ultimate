@@ -216,7 +216,17 @@ const OWN: Readonly<Record<string, () => Files>> = {
     '.claude/agents/web.md': '---\nname: web\n---\nmine\n',
   }),
   'agents-md-budget': () => ({ [FLOOR]: json({ steps: [] }) }),
-  'agents-md-budget-promoted': () => ({ [FLOOR]: json({ steps: [], agentsMdMaxBytes: 13_120 }) }),
+  'agents-md-budget-promoted': () => ({
+    [FLOOR]: json({ steps: [], agentsMdMaxBytes: 13_120 }),
+    // Within the budget as it stands, and over it with the promoted rows.
+    [BRIEF]: lines(
+      '| Rule | Detail | Refused by |',
+      '|---|---|---|',
+      '| Island mounts | m | `island-mount-clears` |',
+      '',
+      'x'.repeat(12_800),
+    ),
+  }),
   'docs-visual-quality': () => ({ [BRIEF]: '# app\n\n## Agent tools\n\nnone\n' }),
   'settings-kit-allow': () => ({
     '.claude/settings.json': json({ permissions: { allow: ['Bash(bun test:*)'] } }),

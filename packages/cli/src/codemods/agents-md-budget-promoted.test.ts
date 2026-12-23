@@ -9,19 +9,40 @@ const FLOOR = 'x.verify.json';
 const budgetOf = (app: { readonly files: Record<string, string> }): unknown =>
   JSON.parse(app.files[FLOOR] ?? '').agentsMdMaxBytes;
 
+/** The brief `x new` wrote before the promoted rows: at 31.53.0's budget they do not fit it. */
+const BRIEF = String(
+  docsFiles(names('demo-app')).find((file) => file.path === 'CLAUDE.md')?.contents,
+);
+const BEFORE = BRIEF.replace(/\| Image \|[^\n]*\n(?:\| [^\n]*\n){3}\| States \|[^\n]*\n/, '');
+
 describe('unit · agents-md-budget-promoted codemod', () => {
   test("31.53.0's figure and the default both rise to this hop's, and a second run changes nothing", async () => {
     for (const held of ['"agentsMdMaxBytes":13120', '"agentsMdMaxBytes":12000', '"steps":[]']) {
-      const app = memoryCodemodApp({ [FLOOR]: `{${held}}\n` });
+      const app = memoryCodemodApp({ [FLOOR]: `{${held}}\n`, 'CLAUDE.md': BEFORE });
       expect(await codemod.run(app)).toEqual({ changed: [FLOOR], skipped: [] });
       expect(budgetOf(app)).toBe(13_740);
       expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
     }
   });
 
+  test('a brief with room for the rows, or holding them, or with no place for them, keeps its budget', async () => {
+    const held = '{"agentsMdMaxBytes":13120}\n';
+    const roomy = BEFORE.slice(0, BEFORE.lastIndexOf('\n## '));
+    expect(BEFORE.length - roomy.length).toBeGreaterThan(300);
+    for (const brief of [roomy, BRIEF, '# app\n\nNo table here.\n', undefined]) {
+      const app = memoryCodemodApp({
+        [FLOOR]: held,
+        ...(brief === undefined ? {} : { 'CLAUDE.md': brief }),
+      });
+      expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+      expect(app.files[FLOOR]).toBe(held);
+      expect(app.files['CLAUDE.md']).toBe(brief);
+    }
+  });
+
   test("a budget the author chose, above or below, is the author's", async () => {
     for (const held of ['{"agentsMdMaxBytes":20000}\n', '{"agentsMdMaxBytes":10000}\n']) {
-      const app = memoryCodemodApp({ [FLOOR]: held });
+      const app = memoryCodemodApp({ [FLOOR]: held, 'CLAUDE.md': BEFORE });
       expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
       expect(app.files[FLOOR]).toBe(held);
     }
@@ -35,23 +56,19 @@ describe('unit · agents-md-budget-promoted codemod', () => {
 
   // Why the hop exists: at 31.53.0's budget, the promoted rows do not fit a scaffolded brief.
   test("the brief x new wrote before the promoted rows takes them only at this hop's budget", async () => {
-    const brief = String(
-      docsFiles(names('demo-app')).find((file) => file.path === 'CLAUDE.md')?.contents,
-    );
-    const before = brief.replace(/\| Image \|[^\n]*\n(?:\| [^\n]*\n){3}\| States \|[^\n]*\n/, '');
-    expect(before.length).toBeLessThan(brief.length);
+    expect(BEFORE.length).toBeLessThan(BRIEF.length);
     const tight = memoryCodemodApp({
-      'CLAUDE.md': before,
+      'CLAUDE.md': BEFORE,
       [FLOOR]: '{"agentsMdMaxBytes":13120}\n',
     });
     expect((await promotedRows.run(tight)).changed).toEqual([]);
     const lifted = memoryCodemodApp({
-      'CLAUDE.md': before,
+      'CLAUDE.md': BEFORE,
       [FLOOR]: '{"agentsMdMaxBytes":13120}\n',
     });
     await codemod.run(lifted);
     expect((await promotedRows.run(lifted)).changed).toEqual(['CLAUDE.md']);
-    expect(lifted.files['CLAUDE.md']).toBe(brief);
+    expect(lifted.files['CLAUDE.md']).toBe(BRIEF);
     expect(AGENTS_MD_BUDGET_32_1).toBe(13_740);
   });
 });

@@ -8,3 +8,4 @@
 - `@ultimat3/cli`: codemod `island-budgets` raises the dashboard, resource and offline page budgets `x new` wrote to what 33.2.0 measures, so an app nobody edited stays green; a budget you wrote or raised is left alone.
 - `@ultimat3/cli`: `x g` reads an app's source in any formatter style: columns, imports and registrations no longer assume two spaces, single quotes and semicolons, and columns it cannot read are said, not guessed.
 - `@ultimat3/cli`: `x doctor` warns when an app pins `@ultimat3/*` at two exact versions (`X_PACKAGE_DUPLICATED`), naming the manifest left behind and the version to write.
+- `@ultimat3/cli`: `x upgrade`'s `agents-md-budget-promoted` raises `agentsMdMaxBytes` only where the new guard rows do not fit; it was offered on every hop to an app whose brief had room.
