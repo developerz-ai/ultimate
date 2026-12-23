@@ -9,6 +9,7 @@ import type { HydrateStrategy } from '@ultimat3/core';
 import { escapeHtml, HYDRATE_STRATEGIES } from '@ultimat3/core';
 import { escapeJsonContent } from './html';
 import { ISLAND_HOLD_ATTRIBUTES, RUNTIME_HOLD } from './island-hold';
+import { ISLAND_EDITED_PROPERTY } from './island-mount';
 
 export interface IslandDirective {
   /** Unique per INSTANCE: two of the same island on a page need two prop bags to find. */
@@ -135,7 +136,12 @@ export function requiredStrategies(
 // `el.__x` resolves to whatever `mount()` returned. An island's `mount` may return `() => void`,
 // its disposer (Solid's `render` answers one); the runtime keeps it there and
 // `@ultimat3/testing`'s `mountIsland` calls it on dispose. Nothing here ever calls it.
+//
+// First of all, once per tab: a field that hears a TRUSTED `input` or `change` is marked, and
+// `mountOver` carries a marked one alone into the live island. A value the browser restored on Back
+// fires neither, and is nobody's edit.
 const RUNTIME_PRELUDE = `
+if(!self.${ISLAND_EDITED_PROPERTY}){self.${ISLAND_EDITED_PROPERTY}=1;['input','change'].forEach(function(n){addEventListener(n,function(v){if(v.isTrusted)v.target.${ISLAND_EDITED_PROPERTY}=1},true)})}
 function boot(el){var e=el.getAttribute('data-x-entry');
 if(!e)return Promise.resolve();if(el.__x)return el.__x;
 var p=el.querySelector(':scope>script[data-x-props]');

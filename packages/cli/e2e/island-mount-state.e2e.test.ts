@@ -66,6 +66,10 @@ const VIEWS: Readonly<Record<string, readonly [string, string]>> = {
     '<select name="tags" multiple><option value="a">A</option><option value="b">B</option><option value="c">C</option></select>',
     '<select name="tags" multiple onChange={on()}><option value="a">A</option><option value="b">B</option><option value="c">C</option></select>',
   ],
+  saved: [
+    '<input name="note" value="server"><select name="status"><option value="open">Open</option><option value="closed">Closed</option></select><input type="checkbox" name="done">',
+    '<input name="note" value="server" onInput={on()} onChange={on()} /><select name="status" onChange={on()}><option value="open">Open</option><option value="closed">Closed</option></select><input type="checkbox" name="done" onChange={on()} />',
+  ],
   scroller: [
     `<div style="height:60px;overflow:auto"><p style="height:900px">Long</p></div>`,
     `<div style="height:60px;overflow:auto"><p style="height:900px">Long</p></div>`,
@@ -164,7 +168,8 @@ describe.skipIf(chrome === undefined && !required)('mountOver keeps what the vis
 window.__heard = []; window.__errors = [];
 addEventListener('error', (event) => __errors.push(String(event.message)));
 </script></head><body><div data-x-island="v-1" data-x-hydrate="${strategy}" data-x-entry="${chunk.url}">${shell}<script type="application/json" data-x-props="v-1">{"view":"${view}"}</script></div><button id="outside">out</button>${runtime}</body></html>`,
-          { headers: { 'content-type': 'text/html' } },
+          // As a gated page is served: Back asks the server again, and the browser fills it in.
+          { headers: { 'content-type': 'text/html', 'cache-control': 'no-store' } },
         );
       },
     });
@@ -356,6 +361,56 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
   );
 
   test(
+    'Back: what the browser put into the server’s fresh fields is nobody’s edit, until somebody edits one',
+    async () => {
+      const VALUES = `(() => {
+        const [note, done] = document.querySelectorAll('input');
+        return [note.value, document.querySelector('select').value, done.checked];
+      })()`;
+      await visit('saved', 'visible');
+      await mounted();
+      await page().focus('[name="note"]');
+      await page().press('End');
+      await page().type('[name="note"]', ' mine');
+      await page().focus('select');
+      await page().press('ArrowDown');
+      await page().click('[name="done"]');
+      expect(await read(VALUES)).toEqual(['server mine', 'closed', true]);
+
+      const back = async (): Promise<void> => {
+        await page().goto(`http://localhost:${String(server?.port)}/untouchedPicks`);
+        gate = new Promise((resolve) => {
+          release = resolve;
+        });
+        await page().evaluate('void setTimeout(() => history.back(), 0)');
+        await page().waitFor('[name="note"]', { state: 'attached' });
+        await page().evaluate(
+          `new Promise((r) => document.readyState === 'complete' ? r(1) : addEventListener('load', () => r(1)))`,
+        );
+      };
+      await back();
+      // The browser's own doing, and the premise of the case: the server sent none of it.
+      expect(await read(VALUES)).toEqual(['server mine', 'closed', true]);
+      await mounted();
+      expect(await read(VALUES)).toEqual(['server', 'open', false]);
+      expect(await heard()).toEqual([]);
+
+      // The same page once more, and this time a person is in one field before the mount.
+      await page().focus('select');
+      await page().press('ArrowDown');
+      await back();
+      expect(await read(VALUES)).toEqual(['server', 'closed', false]);
+      await page().focus('[name="note"]');
+      await page().press('End');
+      await page().type('[name="note"]', ' now');
+      await mounted();
+      expect(await read(VALUES)).toEqual(['server now', 'open', false]);
+      expect(await heard()).toEqual(['input:server now']);
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  test(
     'a pick the island no longer offers leaves its own; several picks all survive',
     async () => {
       const chosen = (): Promise<unknown> =>
@@ -368,11 +423,13 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
       expect(await chosen()).toEqual(['free']);
       expect(await heard()).toEqual([]);
       await visit('many', 'visible');
-      await page().evaluate(
-        `for (const o of document.querySelector('select').options) o.selected = o.value !== 'b'`,
-      );
+      // Real keys: a script that sets `selected` is nobody's pick.
+      await page().focus('select');
+      await page().press('ArrowDown');
+      await page().press('Shift+ArrowDown');
+      expect(await chosen()).toEqual(['a', 'b']);
       await mounted();
-      expect(await chosen()).toEqual(['a', 'c']);
+      expect(await chosen()).toEqual(['a', 'b']);
       expect(await heard()).toEqual(['change:a']);
     },
     HOOK_TIMEOUT_MS,

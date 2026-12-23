@@ -2,125 +2,94 @@
  * What a person typed into a form, kept until the server took it. A refused submission lands on a
  * page rendered afresh, with an empty form; so does a session that ended (sign in, come back), an
  * error page left with Back, a page loaded again after the network failed, a modal closed by a key
- * nobody meant. The router puts the fields back: into the same form, on the same page, once.
+ * nobody meant. The router puts the text back: into the same form, on the same page, once.
  *
- * In `sessionStorage`, because half of those endings are a real document load. This tab's alone, and
- * bound to the member it was typed as (`ultimate-scope`): another member signing in here never reads
- * it, and a sign-out's `Clear-Site-Data` empties it. Never a password, a card number, a file, a
- * hidden field, or anything the form marks `autocomplete="off"` — the browser's own rule for what it
- * restores on Back.
+ * Text lost is a nuisance; text in the wrong row is damage. So a draft goes back only where all of
+ * it holds — the same member, the same address, and one form there that the server renders exactly
+ * as the one typed into (`printOf`) — and is dropped where the form is there and any of it does not.
+ *
+ * In `sessionStorage`, because half of those endings are a real document load; a sign-out's
+ * `Clear-Site-Data` empties it. Never a password, a card number, a file, a hidden field, or anything
+ * marked `autocomplete="off"`, field or form — the browser's own rule for what it restores on Back.
  */
 
 import { CLIENT_SCOPE_META } from '@ultimat3/core/page';
+import {
+  controls,
+  fillable,
+  printOf,
+  read,
+  rendered,
+  same,
+  type Typed,
+  write,
+} from './navigation-draft-form';
 import { type Answer, metaOf } from './navigation-fetch';
 import { NAVIGATION_UNSENT_ATTRIBUTE, NAVIGATION_UNSENT_META } from './navigation-rules';
 
-/** One entry per page, so signing in between two of them drops neither. */
+/** One entry per address, query included: `/edit?id=1` is not `/edit?id=2`. */
 const KEY = 'x-draft:';
 
-type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-type Typed = string | boolean | readonly string[];
-
 interface Draft {
-  /** Who it was typed as; `''` for nobody signed in. */
+  /** Who it was typed as (`ultimate-scope`); `''` for nobody signed in. */
   readonly scope: string;
-  /** The form's `id` and the action it posts to. */
+  /** The form's `id` and the address it posts to. */
   readonly form: string;
-  /** The form's hidden fields: which row's form this is, on a page with one per row. */
-  readonly hidden: string;
-  readonly fields: readonly (readonly [name: string, value: Typed])[];
+  /** `printOf` the form, without the values of `fields`. */
+  readonly print: number;
+  /** Touched fields only: its place, what was typed, and what the server had there. */
+  readonly fields: readonly (readonly [at: number, typed: Typed, was: Typed])[];
 }
 
-/** Positional, as `Interception` is: a property name survives minification. */
+/** Positional, as `Interception` is: a property name survives minification. None of them throws. */
 export type Drafts = readonly [
   /** `form`, on the page at `url`, is being sent. */
   keep: (form: HTMLFormElement, url: string) => void,
   /** The server's answer to it: what it took is dropped, what it refused waits for its form. */
-  answered: (answer: Answer) => void,
+  answered: (answer: Pick<Answer, 'status' | 'refused'>) => void,
   /** The page at `url` is on screen: its form gets the text back, and the focus. */
   restore: (url: string) => void,
-  /** No answer came: the form says so beside what it holds. `false`: the document has no words for it. */
-  unsent: () => boolean,
+  /** No answer came: the form says so beside what it holds. `true` once it does. */
+  unsent: () => boolean | undefined,
   /** What is on screen in `root`, the page at `url`, is going, unsent: a half-written form is kept. */
   hold: (root: Element, url: string) => void,
 ];
 
-const pathOf = (url: string): string => new URL(url, 'http://x.invalid').pathname;
-
-/** The controls of `form` a person fills in, in document order. */
-const controls = (form: HTMLFormElement): Control[] =>
-  ([...form.elements] as Control[]).filter(
-    (el) =>
-      el.name &&
-      /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) &&
-      !/^(hidden|password|file|submit|button|reset)$/.test(el.type) &&
-      !/\b(off|one-time|cc-)|password/.test(el.autocomplete),
-  );
-
-const checkable = (el: Control): el is HTMLInputElement => /^(checkbox|radio)$/.test(el.type);
-
-const read = (el: Control): Typed =>
-  checkable(el)
-    ? el.checked
-    : el.type === 'select-multiple'
-      ? [...(el as HTMLSelectElement).selectedOptions].map((option) => option.value)
-      : el.value;
-
-const write = (el: Control, value: Typed): void => {
-  if (typeof value === 'boolean') (el as HTMLInputElement).checked = value;
-  else if (typeof value === 'string') {
-    const had = el.value;
-    el.value = value;
-    // An option the new page no longer offers would leave the box blank.
-    if (el.value !== value) el.value = had;
-  } else {
-    for (const option of (el as HTMLSelectElement).options) {
-      option.selected = value.includes(option.value);
+/**
+ * Remembering is a kindness: a form it cannot read, or a browser older than a call it makes, costs
+ * the text and nothing else. The submit it hangs on, the page it runs over and the modal it leaves
+ * with all go on.
+ */
+const spared =
+  <A extends readonly unknown[], R>(run: (...args: A) => R) =>
+  (...args: A): R | undefined => {
+    try {
+      return run(...args);
+    } catch {
+      return undefined;
     }
-  }
-  // A counter or a preview beside the field hears it, as it hears the browser's own autofill.
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-};
-
-/** Not as the server rendered it. A menu that names no default shows its first option. */
-const touched = (el: Control): boolean =>
-  checkable(el)
-    ? el.checked !== el.defaultChecked
-    : el.tagName === 'SELECT'
-      ? [...(el as HTMLSelectElement).options].some(({ selected, defaultSelected }, at) =>
-          defaultSelected ? !selected : selected && at > 0,
-        )
-      : el.value !== (el as HTMLTextAreaElement).defaultValue;
-
-const hiddenOf = (form: HTMLFormElement): string =>
-  JSON.stringify(
-    ([...form.elements] as HTMLInputElement[])
-      .filter((el) => el.type === 'hidden')
-      .map((el) => [el.name, el.value]),
-  );
+  };
 
 export function drafts(win: Window): Drafts {
   const doc = win.document;
-  /**
-   * Read as attributes: a field named `id` or `action` shadows the form's own property. An action
-   * that is the page itself is `''`: its query (`?x_answer=`) moves with every answer.
-   */
-  const nameOf = (form: HTMLFormElement, at: string): string => {
-    const to = URL.parse(form.getAttribute('action') ?? '', doc.baseURI);
-    return `${form.getAttribute('id') ?? ''} ${to?.pathname === at ? '' : to?.href}`;
+  /** Without the fragment, and without the id every answer adds (`@ultimat3/action`'s). */
+  const bare = (url: string, base = win.location.href): string => {
+    const at = new URL(url, base);
+    at.searchParams.delete('x_answer');
+    at.hash = '';
+    return at.href;
   };
-  /** The form in flight, the page it is on, and whether it holds anything a person typed. */
-  let sending: { form: HTMLFormElement; at: string; held: boolean } | undefined;
+  /** Read as attributes: a field named `id` or `action` shadows the form's own property. */
+  const nameOf = (form: HTMLFormElement): string => {
+    const action = form.getAttribute('action') ?? '';
+    const known = URL.canParse(action, doc.baseURI);
+    return `${form.getAttribute('id') ?? ''} ${known ? bare(action, doc.baseURI) : action}`;
+  };
+  /** The form in flight, its page's key, and whether anything of it was kept. */
+  let sending: { form: HTMLFormElement; key: string; held?: boolean } | undefined;
 
-  /** `null` drops it. A browser that denies storage (a private window) only loses the text. */
-  const store = (key: string, value: string | null): void => {
-    try {
-      if (value === null) win.sessionStorage.removeItem(key);
-      else win.sessionStorage.setItem(key, value);
-    } catch {
-      // Denied or full: the submission itself is untouched.
-    }
-  };
+  const drop = (key: string): void => win.sessionStorage.removeItem(key);
+  /** Something else under the key, or nothing: no draft. */
   const stored = (key: string): Draft | null => {
     try {
       return JSON.parse(win.sessionStorage.getItem(key) ?? 'null') as Draft | null;
@@ -128,75 +97,89 @@ export function drafts(win: Window): Drafts {
       return null;
     }
   };
-  const save = (form: HTMLFormElement, at: string, held: readonly Control[]): void => {
-    const draft: Draft = {
-      scope: who(),
-      form: nameOf(form, at),
-      hidden: hiddenOf(form),
-      fields: held.map((el) => [el.name, read(el)]),
-    };
-    store(KEY + at, JSON.stringify(draft));
+  /** Whose document this is: `''` for nobody's, `null` for one that cannot say (any cache's). */
+  const who = (): string | null => metaOf(doc, CLIENT_SCOPE_META);
+
+  const named = (draft: Draft): HTMLFormElement[] =>
+    [...doc.querySelectorAll('form')].filter((one) => nameOf(one) === draft.form);
+
+  /** The server renders `form` as the one typed into: each field typed over holds what it held. */
+  const proven = (form: HTMLFormElement, draft: Draft): boolean => {
+    const all = controls(form);
+    const typedAt = draft.fields.map(([at]) => at);
+    return (
+      printOf(form, typedAt) === draft.print &&
+      draft.fields.every(([at, typed, was]) => {
+        const el = all[at];
+        if (el === undefined || !fillable(el, form)) return false;
+        // Or already what was typed: the page put it back itself (`native.echo`).
+        return same(rendered(el), was) || same(rendered(el), typed);
+      })
+    );
   };
-  /** Every page's entry, for the page of somebody else to drop. */
-  const keys = (): string[] => {
-    try {
-      return Object.keys(win.sessionStorage).filter((key) => key.startsWith(KEY));
-    } catch {
-      return [];
-    }
+
+  /** Keeps what a person typed into `form`; `false` when there is nothing that could go back. */
+  const save = (form: HTMLFormElement, key: string): boolean => {
+    // The last word on this form: an older text of it never comes back after a newer one.
+    if (stored(key)?.form === nameOf(form)) drop(key);
+    const scope = who();
+    const fields = controls(form).flatMap((el, at) =>
+      fillable(el, form) && !same(read(el), rendered(el))
+        ? [[at, read(el), rendered(el)] as const]
+        : [],
+    );
+    // An island's own form is the island's to fill: the server never rendered what it shows.
+    if (scope === null || fields.length === 0 || form.closest('[data-x-island]')) return false;
+    const typedAt = fields.map(([at]) => at);
+    const draft: Draft = { scope, form: nameOf(form), print: printOf(form, typedAt), fields };
+    // Two forms nothing tells apart: whose text it was could not be said later.
+    if (named(draft).filter((one) => proven(one, draft)).length !== 1) return false;
+    win.sessionStorage.setItem(key, JSON.stringify(draft));
+    return true;
   };
-  /** Whose document this is: `''` for a page rendered for nobody, or for anyone. */
-  const who = (): string => metaOf(doc, CLIENT_SCOPE_META) ?? '';
-  const quiet = (form: HTMLFormElement): void =>
-    form.querySelector(`[${NAVIGATION_UNSENT_ATTRIBUTE}]`)?.remove();
+
+  const unsentLine = (form: Element): Element | null =>
+    form.querySelector(`[${NAVIGATION_UNSENT_ATTRIBUTE}]`);
 
   return [
-    (form, url) => {
-      const at = pathOf(url);
-      const all = controls(form);
-      sending = { form, at, held: all.length > 0 };
-      quiet(form);
-      if (sending.held) save(form, at, all);
-    },
-    ({ status, refused, location }) => {
-      if (sending?.held !== true) return;
-      const { at } = sending;
-      // A redirect whose `next=` names the form's own page is the sign-in wall: come back here.
-      const next = location === null ? null : new URL(location).searchParams.get('next');
-      const back = next !== null && pathOf(next) === at;
-      if (status < 400 && !refused && !back) store(KEY + at, null);
-    },
-    (url) => {
-      const at = pathOf(url);
+    spared((form, url) => {
+      const key = KEY + bare(url);
+      sending = { form, key };
+      unsentLine(form)?.remove();
+      sending = { form, key, held: save(form, key) };
+    }),
+    spared(({ status, refused }) => {
+      if (sending?.held && status < 400 && !refused) drop(sending.key);
+    }),
+    spared((url) => {
       const scope = who();
-      // Typed before signing in, it is still this person's.
-      const mine = (draft: Draft | null): draft is Draft =>
-        draft !== null && (draft.scope === '' || draft.scope === scope);
-      // A page rendered for nobody — the offline fallback, the sign-in wall — says nothing about
-      // who is here; a member's page says that the texts of a member before them go.
-      if (scope !== '') for (const key of keys()) if (!mine(stored(key))) store(key, null);
-      const draft = stored(KEY + at);
-      if (!mine(draft)) return;
-      const same = [...doc.querySelectorAll('form')].filter(
-        (one) => nameOf(one, at) === draft.form,
-      );
-      const form = same.length > 1 ? same.find((one) => hiddenOf(one) === draft.hidden) : same[0];
-      if (form === undefined) return;
-      store(KEY + at, null);
-      const typed = [...draft.fields];
-      let first: Element | undefined;
-      for (const el of controls(form)) {
-        const index = typed.findIndex(([name]) => name === el.name);
-        const [field] = index === -1 ? [] : typed.splice(index, 1);
-        if (field === undefined) continue;
-        first ??= el;
-        write(el, field[1]);
+      if (scope === null) return;
+      // A member's page says that the texts of anybody before them go. One for nobody — the sign-in
+      // wall, mostly — does not: the member who meets it is on the way back.
+      if (scope !== '') {
+        for (const key of Object.keys(win.sessionStorage)) {
+          if (key.startsWith(KEY) && stored(key)?.scope !== scope) drop(key);
+        }
+      }
+      const key = KEY + bare(url);
+      const draft = stored(key);
+      if (draft?.scope !== scope) return;
+      const forms = named(draft);
+      // Not a page with the form at all (offline, an error): it waits for one.
+      if (forms.length === 0) return;
+      drop(key);
+      const [form, twin] = forms.filter((one) => proven(one, draft));
+      if (form === undefined || twin !== undefined) return;
+      const all = controls(form);
+      for (const [at, typed] of draft.fields) {
+        const el = all[at];
+        if (el !== undefined) write(el, typed);
       }
       // Where the page says what was wrong, else where the text is: never the top of the page.
-      const land = form.querySelector('[aria-invalid="true"]') ?? first;
-      (land as HTMLElement | undefined)?.focus();
-    },
-    () => {
+      const land = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+      (land ?? all[draft.fields[0]?.[0] ?? 0])?.focus();
+    }),
+    spared(() => {
       const words = metaOf(doc, NAVIGATION_UNSENT_META);
       const form = sending?.form;
       if (words === null || form?.isConnected !== true) return false;
@@ -208,23 +191,11 @@ export function drafts(win: Window): Drafts {
       form.append(line);
       line.scrollIntoView({ block: 'nearest' });
       return true;
-    },
-    (root, url) => {
-      for (const form of root.querySelectorAll('form')) {
-        // One being sent is kept already, until its answer; an island saves its own as it likes.
-        if (form.getAttribute('aria-busy') === 'true' || form.closest('[data-x-island]')) continue;
-        const all = controls(form);
-        // By name: a box of a group means nothing without the others. A field nobody touched is
-        // left out: opened again, it shows what the server says by then.
-        const names = new Set(all.filter(touched).map((el) => el.name));
-        if (names.size === 0) continue;
-        save(
-          form,
-          pathOf(url),
-          all.filter((el) => names.has(el.name)),
-        );
-        return;
-      }
-    },
+    }),
+    spared((root, url) => {
+      // One being sent is kept already, until its answer.
+      if (root.querySelector('form[aria-busy="true"]') !== null) return;
+      for (const form of root.querySelectorAll('form')) if (save(form, KEY + bare(url))) return;
+    }),
   ];
 }

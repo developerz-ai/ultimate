@@ -102,8 +102,8 @@ export const CLIENT_NAVIGATION_SCOPE_HEADER = 'x-ultimate-navigation-scope';
 export const CLIENT_NAVIGATION_LOCATION_HEADER = 'x-ultimate-location';
 
 /**
- * On the redirect a REFUSED form submission is answered with (`@ultimat3/action`'s `native`): the
- * page it names is the form's own, so the router puts back what the person typed. A success carries
- * none: its form starts empty.
+ * On the redirect a REFUSED form submission is answered with: `@ultimat3/action`'s `native`, back to
+ * the form, and `@ultimat3/http`'s sign-in wall. Nothing was taken, so the router keeps what the
+ * person typed for that form. A success carries none: its form starts empty.
  */
 export const CLIENT_NAVIGATION_REFUSED_HEADER = 'x-ultimate-refused';

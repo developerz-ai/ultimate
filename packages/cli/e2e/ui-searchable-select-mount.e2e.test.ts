@@ -153,10 +153,13 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
     'several picks survive together',
     async () => {
       await visit('many');
-      await page().evaluate(`document.querySelector('select').options[2].selected = true`);
+      // Real keys: a script that sets `selected` is nobody's pick.
+      await page().focus('select');
+      await page().press('Shift+ArrowDown');
+      expect(await posts()).toEqual(['utc', 'cet']);
       await mounted();
-      expect(await posts()).toEqual(['utc', 'jst']);
-      expect(await read('window.__heard')).toEqual([['utc', 'jst']]);
+      expect(await posts()).toEqual(['utc', 'cet']);
+      expect(await read('window.__heard')).toEqual([['utc', 'cet']]);
     },
     HOOK_TIMEOUT_MS,
   );

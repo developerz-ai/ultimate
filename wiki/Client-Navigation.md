@@ -69,7 +69,7 @@ An opted-in document (every page of the surface except a `'document'` one) carri
 | `<script src="/_x/assets/navigation/<hash>.js" defer>` | the router: one classic script, content-addressed, `immutable`, `'self'` under the default CSP. `x dev`, the container and `x build --target static` all serve or write it |
 | `<meta name="ultimate-modals" content='{"routes":[…],"close":"…","loading":"…"}'>` | only on a surface with a `'modal'` route: the modal patterns, most specific first, with `!<pattern>` for a page that outranks one (`/runs/new/peek` over `/runs/:id/peek`), the frame's two words in the document's locale (`ui.close`, `ui.loading` — override them in the app's catalog), and `"reserve":{"<pattern>":"30rem"}` only when a modal declared one. What lets a click open the dialog before the answer ([Modals](#opening-on-the-click)) |
 
-**Budget:** the router is 38,155 B minified (13,811 B gzip) `As of 2026-12-23`: +4,174 B over 33.1.x for
+**Budget:** the router is 38,860 B minified (14,116 B gzip) `As of 2026-12-23`: +4,879 B over 33.1.x for
 [one submission, one write](#a-form-is-sent-once-and-its-text-is-kept) and the text a form keeps. It was
 33,584 B `As of 2026-11-30` — 33,090 B before a modal's
 reserved loading height (+494 B); 32,699 B (11,809 B gzip) earlier in 2026-11; 31,904 B (11,507 B
@@ -171,13 +171,26 @@ swapped in over the newer page.
 | Moment | What the router does |
 |---|---|
 | a second submit of a form whose POST is on its way: a double click, a repeated Enter, its other button | ignores it. The form is `aria-busy`, its submit buttons `aria-disabled`, until the answer is in |
-| the form is refused, the session ended and the visitor signs in again, an error page is left with Back, the network failed, a modal is closed by a key nobody meant | puts what was typed back into the same form on the same page, once, and moves focus to the field marked `aria-invalid`, else to the first one |
+| the form is refused, the session ended and the same member signs in again, an error page is left with Back, the network failed, a modal is closed by a key nobody meant | puts what was typed back into the same form at the same address, once, and moves focus to the field marked `aria-invalid`, else to the first one restored |
 | the server took it | forgets the text |
 
-Kept in `sessionStorage`, for this tab and this member alone; a sign-out empties it. Never kept: a
-password, a card number, a one-time code, a file, a hidden field, a field with `autocomplete="off"`.
-Without the router the page puts the text back itself, from the fields
-[`native.echo`](Actions#native-forms-native) names. A double click without the router is still two
+**Text lost is a nuisance, text in the wrong row is damage**, so it goes back only on proof, and is
+dropped without it:
+
+| It must be the same | Read off |
+|---|---|
+| member | `<meta name="ultimate-scope">`: somebody else on this tab, or somebody signing in where nobody was, never sees it. A page that carries no scope (one any cache may hold) keeps nothing |
+| address | path and query: `/edit?id=1` is not `/edit?id=2` |
+| form | its `id`, the address it posts to, and every control the server renders in it: the names, the hidden values, the values nobody touched. A new version number, a colleague's change or a field more is another form, and so is one of two forms nothing tells apart |
+
+Only fields the visitor changed are kept. Kept in `sessionStorage`, for this tab; a sign-out empties
+it. Never kept: a password, a card number, a one-time code, a file, a hidden field (its value is
+compared as a digest), a field or a whole form with `autocomplete="off"`, a form an island draws.
+
+**A form whose hidden fields change with every render gets its text back from the server**: an id
+minted for the row, or a version after a stale-version refusal. Name the fields in
+[`native.echo`](Actions#native-forms-native): the page that knows the row puts them in its boxes, with
+or without the router. A double click without the router is still two
 requests: give the row an id minted when the page renders.
 
 ## The swap

@@ -11,7 +11,7 @@ import { boundedRing } from './rings';
 import { EMPTY_SESSION } from './session-state';
 
 /** One byte per character, so a test can write a page in the bytes it was served as. */
-const latin = (text: string): Uint8Array =>
+const latin = (text: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(text, (character) => character.charCodeAt(0));
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 

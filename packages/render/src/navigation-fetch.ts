@@ -28,7 +28,7 @@ export interface Answer {
   readonly opaqueRedirect: boolean;
   /** `x-ultimate-location`, resolved against the requested URL. */
   readonly location: string | null;
-  /** The submission was refused and the redirect goes back to its form (`navigation-draft.ts`). */
+  /** The submission was refused, whatever page the redirect names (`navigation-draft.ts`). */
   readonly refused: boolean;
   readonly contentType: string;
   readonly build: string | null;

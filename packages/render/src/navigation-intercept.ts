@@ -98,11 +98,13 @@ export function interceptNavigation(
       verdict.encoding === 'multipart'
         ? fields
         : new URLSearchParams(facts.fields.map(([name, value]) => [name, value]));
-    const page = new URL(modal.address ?? '', rendered()).href;
+    // The address on screen, not `rendered()`: a refusal shown in place is the ACTION's document at
+    // the form's address, and the form it drew is submitted from there. No fragment: `''` drops it.
+    const page = new URL(modal.address ?? '', win.location.href).href;
     keep(form, page);
     // Until the page its redirect names is on screen, not until the redirect: the form is still
     // there to press while that page is on its way.
-    void navigate(verdict.url, { method: 'POST', body, page }).then(() =>
+    void navigate(verdict.url, { method: 'POST', body, page }).finally(() =>
       (left() ? lend : free)(form),
     );
   };

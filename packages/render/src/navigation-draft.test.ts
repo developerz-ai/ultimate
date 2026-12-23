@@ -2,95 +2,19 @@
 // back, and what is never kept at all. Real controls and real page loads are
 // `packages/cli/e2e/client-navigation-submit.e2e.test.ts`'s.
 import { describe, expect, test } from 'bun:test';
+import { ACTION_ANSWER_PARAM } from '../../action/src/action-answer';
+import { type FakeElement, type FakeForm, h } from './navigation-dom-fixture';
 import {
-  FakeDocument,
-  type FakeElement,
-  type FakeForm,
-  fakeWindow,
-  h,
-  routerHead,
-} from './navigation-dom-fixture';
-import { drafts } from './navigation-draft';
+  AT,
+  bodyOf,
+  control,
+  fieldOf,
+  form,
+  pagesOf,
+  show,
+  tabStorage,
+} from './navigation-draft-fixture';
 import type { Answer } from './navigation-fetch';
-
-const AT = 'https://app.test/messages/7?tab=all';
-
-interface Field {
-  value?: string;
-  checked?: boolean;
-  autocomplete?: string;
-}
-type Control = FakeElement & Required<Field> & { name: string };
-
-const control = (tag: string, name: string, type: string, field: Field = {}): Control =>
-  Object.assign(
-    h(tag, { name, type }),
-    { name, value: '', checked: false, autocomplete: '', defaultValue: '', defaultChecked: false },
-    field,
-  );
-
-/** A form of a thread: its hidden row, a box, a password, a tick, and what the test adds. */
-const form = (row: string, body = '', attrs: Record<string, string> = {}, more: Control[] = []) =>
-  h('form', { action: '/api/send', ...attrs }, [
-    control('input', 'row', 'hidden', { value: row }),
-    control('input', 'secret', 'password', { value: 'hunter2' }),
-    control('textarea', 'body', '', { value: body }),
-    control('input', 'urgent', 'checkbox', { value: 'on', checked: body !== '' }),
-    ...more,
-  ]) as FakeForm;
-
-/** One tab's storage, across every document it shows: its entries are its own keys, as a browser's. */
-const tabStorage = () => {
-  const held: Record<string, string> = Object.create({
-    getItem: (key: string) => held[key] ?? null,
-    setItem: (key: string, value: string) => {
-      held[key] = value;
-    },
-    removeItem: (key: string) => {
-      delete held[key];
-    },
-  });
-  return held;
-};
-const pagesOf = (storage: Storage): string[] => Object.keys(storage);
-type Storage = ReturnType<typeof tabStorage>;
-
-/** The page on screen, holding `forms`, rendered for `scope`. */
-const show = (
-  storage: Storage | undefined,
-  forms: FakeForm[],
-  scope: string | null = 'member:1',
-  words?: string,
-) => {
-  const meta = scope === null ? {} : { scope };
-  const doc = new FakeDocument(
-    routerHead(
-      'T',
-      words === undefined
-        ? []
-        : [h('meta', { name: 'ultimate-navigation-unsent', content: words })],
-      meta,
-    ),
-    [h('main', {}, forms)],
-  );
-  const win = Object.assign(
-    fakeWindow(doc, AT, () => Promise.reject(new TypeError('no fetch here'))),
-    storage === undefined ? {} : { sessionStorage: storage },
-  );
-  const [keep, answered, restore, unsent, hold] = drafts(win as unknown as Window);
-  return {
-    doc,
-    keep: (one: FakeForm, url = AT) => keep(one as unknown as HTMLFormElement, url),
-    answered: (answer: Partial<Answer>) =>
-      answered({ status: 204, refused: false, location: null, ...answer } as Answer),
-    restore: (url = AT) => restore(url),
-    unsent,
-    hold: (url = AT) => hold(doc.body as unknown as Element, url),
-  };
-};
-const fieldOf = (one: FakeForm, name: string): Control =>
-  one.elements.find((el) => (el as Control).name === name) as Control;
-const bodyOf = (one: FakeForm): string => fieldOf(one, 'body').value;
 
 describe('which answer keeps the text', () => {
   const kept = (answer: Partial<Answer> | undefined): boolean => {
@@ -107,14 +31,14 @@ describe('which answer keeps the text', () => {
     ['a page saying it broke', { status: 500 }, true],
     ['a page saying no', { status: 422 }, true],
     [
-      'the sign-in wall, back to this page',
-      { location: 'https://app.test/signin?next=%2Fmessages%2F7%3Ftab%3Dall' },
+      'the sign-in wall, whatever page it leads back to',
+      { location: 'https://app.test/signin?next=%2Ffeed', refused: true },
       true,
     ],
     ['taken: a redirect', { location: AT }, false],
     [
-      'taken: a redirect whose next is another page',
-      { location: 'https://app.test/pay?next=%2Fdone' },
+      'taken: a redirect that comes back here in the end',
+      { location: 'https://app.test/pay?next=%2Fmessages%2F7%3Ftab%3Dall' },
       false,
     ],
     ['taken: a page', { status: 200 }, false],
@@ -193,20 +117,31 @@ describe('which form gets it back', () => {
     expect(pagesOf(storage)).toHaveLength(0);
   });
 
-  test('typed before signing in, and back signed in: still this person’s', () => {
+  test('typed before anybody signed in: whoever signs in next is not known to have typed it', () => {
     const storage = tabStorage();
     const sent = form('7', 'typed');
     show(storage, [sent], '').keep(sent);
     const next = form('7');
     show(storage, [next], 'member:1').restore();
-    expect(bodyOf(next)).toBe('typed');
+    expect(bodyOf(next)).toBe('');
+    expect(pagesOf(storage)).toHaveLength(0);
+  });
+
+  test('a page that cannot say whose it is keeps nothing and gives nothing back', () => {
+    const storage = tabStorage();
+    const sent = form('7', 'typed');
+    show(storage, [sent], null).keep(sent);
+    show(storage, [sent], null).hold();
+    expect(pagesOf(storage)).toHaveLength(0);
   });
 
   test('a page for nobody at that address — offline, a sign-in wall: it waits for the form', () => {
-    const next = form('7');
-    const { storage } = after([form('7', 'typed')], [next], AT, null);
-    expect(bodyOf(next)).toBe('');
-    expect(pagesOf(storage)).toHaveLength(1);
+    for (const scope of [null, '']) {
+      const next = form('7');
+      const { storage } = after([form('7', 'typed')], [next], AT, scope);
+      expect(bodyOf(next)).toBe('');
+      expect(pagesOf(storage)).toHaveLength(1);
+    }
     // And a page without the form at all, for the same person.
     const other = after([form('7', 'typed')], [form('7', '', { action: '/else' })]);
     expect(pagesOf(other.storage)).toHaveLength(1);
@@ -221,8 +156,10 @@ describe('which form gets it back', () => {
     first.doc.baseURI = AT;
     first.keep(sent);
     const page = show(storage, [next]);
-    page.doc.baseURI = `${AT}&x_answer=abcdefghijkl`;
-    page.restore(`${AT}&x_answer=abcdefghijkl`);
+    // The parameter `@ultimat3/action` puts on the redirect: another answer, the same page.
+    page.doc.baseURI = `${AT}&${ACTION_ANSWER_PARAM}=abcdefghijkl`;
+    // And a fragment names a place on the page, not another page.
+    page.restore(`${page.doc.baseURI}#end`);
     expect(bodyOf(next)).toBe('typed');
   });
 });
@@ -297,10 +234,36 @@ describe('what is never kept', () => {
     ]);
     show(storage, [sent]).keep(sent);
     const [draft] = Object.values(storage);
+    // By place: the row, the password, then the box and the tick.
     expect(JSON.parse(draft ?? '{}').fields).toEqual([
-      ['body', 'typed'],
-      ['urgent', true],
+      [2, 'typed', ''],
+      [3, true, false],
     ]);
+    for (const secret of [
+      'row-value',
+      'hunter2',
+      '4242',
+      '123456',
+      'swordfish',
+      'private',
+      'me.jpg',
+    ]) {
+      expect(draft).not.toContain(secret);
+    }
+  });
+
+  test('a form marked off, but for a field of it marked otherwise', () => {
+    const fields = (attrs: Record<string, string>, autocomplete = ''): unknown => {
+      const storage = tabStorage();
+      const sent = form('7', 'typed', attrs);
+      fieldOf(sent, 'body').autocomplete = autocomplete;
+      show(storage, [sent]).keep(sent);
+      return JSON.parse(Object.values(storage)[0] ?? '{}').fields;
+    };
+    expect(fields({ autocomplete: 'off' })).toBeUndefined();
+    expect(fields({ autocomplete: 'OFF' })).toBeUndefined();
+    expect(fields({ autocomplete: 'off' }, 'on')).toEqual([[2, 'typed', '']]);
+    expect(fields({ autocomplete: 'on' })).toHaveLength(2);
   });
 
   test('a browser that denies storage, or holds something else there, only loses the text', () => {
@@ -312,114 +275,21 @@ describe('what is never kept', () => {
       page.restore();
     }).not.toThrow();
     const storage = tabStorage();
-    storage['x-draft:/messages/7'] = '{not json';
+    storage[`x-draft:${AT}`] = '{not json';
     expect(() => show(storage, [sent]).restore()).not.toThrow();
   });
-});
 
-// A modal has no page to go Back to: Escape, a press beside it or a reload took a half-written form
-// away without a word, and it opened again empty.
-describe('a form left without being sent', () => {
-  /** The form left, and the same one as the server renders it when the modal opens again. */
-  const reopened = (left: FakeForm, next = form('7')) => {
-    const storage = tabStorage();
-    show(storage, [left]).hold();
-    show(storage, [next]).restore();
-    return { storage, next };
-  };
-
-  test('gets its text back when it is shown again, never the password', () => {
-    const { next, storage } = reopened(form('7', 'half a thought'));
-    expect(bodyOf(next)).toBe('half a thought');
-    expect(fieldOf(next, 'urgent').checked).toBe(true);
-    expect(JSON.stringify(storage)).not.toContain('hunter2');
-  });
-
-  test('only what was typed: a field left as it was takes what the server says now', () => {
-    const next = form('7');
-    fieldOf(next, 'body').value = 'changed by a colleague';
-    const left = form('7');
-    fieldOf(left, 'urgent').checked = true;
-    reopened(left, next);
-    expect([bodyOf(next), fieldOf(next, 'urgent').checked]).toEqual([
-      'changed by a colleague',
-      true,
-    ]);
-  });
-
-  test.each<[string, (left: FakeForm) => FakeForm]>([
-    [
-      'untouched',
-      (left) => {
-        fieldOf(left, 'body').value = '';
-        fieldOf(left, 'urgent').checked = false;
-        return left;
-      },
-    ],
-    [
-      'on its way to the server, which will say',
-      (left) => {
-        left.setAttribute('aria-busy', 'true');
-        return left;
-      },
-    ],
-    ['an island’s own, saved as the island likes', (left) => left],
-  ])('nothing is kept of one %s', (name, prepare) => {
-    const storage = tabStorage();
-    const left = prepare(form('7', 'typed'));
-    const shown = name.startsWith('an island')
-      ? (h('div', { 'data-x-island': 'i1' }, [left]) as FakeForm)
-      : left;
-    show(storage, [shown]).hold();
-    expect(pagesOf(storage)).toEqual([]);
-  });
-
-  const select = (options: [selected: boolean, byDefault: boolean][], multiple = false) =>
-    Object.assign(control('select', 'to', multiple ? 'select-multiple' : 'select-one'), {
-      multiple,
-      value: 'v',
-      options: options.map(([selected, defaultSelected], at) => ({
-        value: `o${at}`,
-        selected,
-        defaultSelected,
-      })),
-    });
-  test.each<[string, ReturnType<typeof select>, boolean]>([
-    [
-      'the first option, which nobody picked',
-      select([
-        [true, false],
-        [false, false],
-      ]),
-      false,
-    ],
-    [
-      'another option',
-      select([
-        [false, false],
-        [true, false],
-      ]),
-      true,
-    ],
-    [
-      'the option the server picked',
-      select([
-        [false, false],
-        [true, true],
-      ]),
-      false,
-    ],
-    [
-      'the first one instead of the server’s',
-      select([
-        [true, false],
-        [false, true],
-      ]),
-      true,
-    ],
-  ])('a menu on %s', (_name, menu, kept) => {
-    const storage = tabStorage();
-    show(storage, [form('7', '', {}, [menu])]).hold();
-    expect(pagesOf(storage)).toHaveLength(kept ? 1 : 0);
+  test('nothing it meets reaches the page: a form it cannot read, a browser without what it calls', () => {
+    const odd = form('7', 'typed');
+    // A field named `elements` shadows the form's own list.
+    Object.defineProperty(odd, 'elements', { value: odd });
+    const page = show(tabStorage(), [odd], 'member:1', 'words');
+    expect(() => {
+      page.keep(odd);
+      page.answered({ status: 500 });
+      page.hold();
+      page.restore();
+      page.unsent();
+    }).not.toThrow();
   });
 });

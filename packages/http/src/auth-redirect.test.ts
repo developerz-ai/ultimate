@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { CLIENT_NAVIGATION_REFUSED_HEADER } from '@ultimat3/core';
 import { configureLocales, resetLocaleConfig } from '@ultimat3/i18n';
 import { nextAfterSignIn, signInRedirect } from './auth-redirect';
+import { defineHttpConfig } from './config';
+import { redirect } from './response';
+import { httpServer } from './server';
 
 const browser = new Request('https://app.test/dashboard', {
   headers: { accept: 'text/html,application/xhtml+xml' },
@@ -308,4 +312,29 @@ describe('unit · where a visitor lands after signing in', () => {
   ])('a dot segment hiding a `//` (%p) falls back', (raw) => {
     expect(nextAfterSignIn(raw, '/dashboard')).toBe('/dashboard');
   });
+});
+
+// To the client router a wall and a success are both a redirect: it keeps what the person typed only
+// for an answer that says the submission was refused.
+test('unit · the wall says it refused, to a form and to a page, and a success does not', async () => {
+  const server = httpServer({
+    config: defineHttpConfig({ rateLimit: { scope: 'process' }, signInPath: '/signin' }),
+    routes: (['required', 'public'] as const).map((auth) => ({
+      method: 'POST' as const,
+      path: `/api/${auth}`,
+      meta: { name: auth, auth },
+      handler: () => redirect('/done', 303),
+    })),
+  });
+  const refused = async (path: string): Promise<unknown[]> => {
+    const response = await server.fetch(
+      new Request(`https://app.test${path}`, {
+        method: 'POST',
+        headers: { accept: 'text/html', origin: 'https://app.test' },
+      }),
+    );
+    return [response.status, response.headers.get(CLIENT_NAVIGATION_REFUSED_HEADER)];
+  };
+  expect(await refused('/api/required')).toEqual([303, '1']);
+  expect(await refused('/api/public')).toEqual([303, null]);
 });

@@ -33,6 +33,8 @@ export class FakeControl {
   selectionStart: number | null = null;
   selectionEnd: number | null = null;
   popoverOpen = false;
+  /** Set by the boot runtime on a field that heard a trusted event (`ISLAND_EDITED_PROPERTY`). */
+  __e?: number;
   parentNode: FakeControl | null = null;
   childNodes: FakeControl[] = [];
   readonly text: string;

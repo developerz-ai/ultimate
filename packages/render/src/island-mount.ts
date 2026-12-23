@@ -3,6 +3,14 @@
 // to it first — text, a pick, a tick, focus and caret, an open popover, a scroll — goes into the
 // live copy. Framework-neutral: the caller hands in the draw (Solid's `render`).
 
+/**
+ * On a field that heard a TRUSTED `input` or `change` since its document loaded, set by the boot
+ * runtime (`hydrate.ts`): the one proof a person entered what it holds. On Back or a reload the
+ * browser puts an old value into the server's fresh field and says nothing, and an island told of it
+ * saved it over whatever had been stored since.
+ */
+export const ISLAND_EDITED_PROPERTY = '__e';
+
 /** What an island draws into its wrapper, answering the disposer (Solid's `render` does). */
 export type IslandDraw = (root: HTMLElement) => () => void;
 
@@ -21,6 +29,7 @@ interface Control extends HTMLElement {
   selectionStart?: number | null;
   selectionEnd?: number | null;
   popoverTargetElement?: Element | null;
+  [ISLAND_EDITED_PROPERTY]?: number;
   setSelectionRange(start: number, end: number): void;
 }
 type Step = () => void;
@@ -73,7 +82,7 @@ const reads = (field: Control, values: readonly string[]): boolean =>
   valuesOf(field).join('\n') === values.join('\n');
 
 /**
- * Whether the visitor moved it off the server's default. A copy put back to its default is the
+ * Whether it holds anything but the server's default. A copy put back to its default is the
  * comparison, never `defaultValue` itself: a range with no value reads `50` against a default of ''.
  */
 function edited(field: Control): boolean {
@@ -133,7 +142,10 @@ function visitorState(root: HTMLElement): Step {
     }
     if (top || left) carry(settle, (live) => live.scrollTo({ top, left, behavior: 'instant' }));
 
-    if (TOGGLE.test(type)) {
+    // Nobody was heard to enter it: what the island draws stands, however the field differs. Text
+    // typed before the runtime itself had run goes with it, and that is the cheaper mistake.
+    const heard = node[ISLAND_EDITED_PROPERTY] !== undefined;
+    if (heard && TOGGLE.test(type)) {
       // A radio that lost its tick says nothing: the one that took it does.
       if (checked !== node.defaultChecked && (checked || type !== 'radio')) {
         carry(settle, (live) => {
@@ -141,6 +153,7 @@ function visitorState(root: HTMLElement): Step {
         });
       }
     } else if (
+      heard &&
       /^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName) &&
       !PRIVATE.test(type) &&
       edited(node)

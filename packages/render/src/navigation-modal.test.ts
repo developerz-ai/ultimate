@@ -29,12 +29,17 @@ import { NAVIGATED_EVENT, NAVIGATION_ERROR_EVENT } from './navigation-rules';
 afterEach(stopRouter);
 
 /** A `navigation: 'modal'` page: a heading, a relative link, an action-less form, an island. */
-const modalPage = (title: string, extra: FakeElement[] = [], heading = true) => {
+const modalPage = (
+  title: string,
+  extra: FakeElement[] = [],
+  heading = true,
+  meta: { scope?: string } = {},
+) => {
   const form = h('form', { id: 'create', method: 'post' }) as FakeForm;
   form.fields = [['name', 'ada']];
   const island = h('div', { 'data-x-island': `i-${title}` });
   return new FakeDocument(
-    routerHead(title, [h('meta', { name: 'ultimate-presentation', content: 'modal' })]),
+    routerHead(title, [h('meta', { name: 'ultimate-presentation', content: 'modal' })], meta),
     [
       h('nav', {}, [h('a', { id: 'nav-outside', href: '/elsewhere' }, 'outside')]),
       h('main', {}, [
@@ -391,10 +396,16 @@ describe('a half-written form in a modal', () => {
         defaultValue: '',
         autocomplete: '',
       });
-    const opened = open({
-      '/note': () =>
-        htmlAnswer('modal:Note', modalPage('Note', [h('form', { action: '/n' }, [box()])])),
-    });
+    // Kept for the member the page beneath names; a page that names nobody keeps nothing.
+    const member = { scope: 'member:1' };
+    const note = () => modalPage('Note', [h('form', { action: '/n' }, [box()])], true, member);
+    const routes: Record<string, Handler> = {
+      '/a': () => htmlAnswer('page:A2', page('A again', member)),
+      '/b': () => htmlAnswer('page:B', page('B', member)),
+      '/m/deeper': () => htmlAnswer('modal:Deeper', modalPage('Deeper', [], true, member)),
+      '/note': () => htmlAnswer('modal:Note', note()),
+    };
+    const opened = tab(routes, page('A', member));
     Object.assign(opened.win, {
       sessionStorage: {
         getItem: (key: string) => held[key] ?? null,
@@ -425,7 +436,7 @@ describe('a half-written form in a modal', () => {
     const { win, held, show } = await write();
     leave(win);
     await settle();
-    expect(held()).toEqual(['x-draft:/note']);
+    expect(held()).toEqual(['x-draft:https://app.test/note']);
     expect((await show())?.value).toBe('half a thought');
     // Given back, it is the form's again: nothing stays behind it.
     expect(held()).toEqual([]);
@@ -434,7 +445,7 @@ describe('a half-written form in a modal', () => {
   test('a reload keeps it too, and only while the modal is open', async () => {
     const { win, held } = await write();
     win.dispatchEvent(new Event('pagehide'));
-    expect(held()).toEqual(['x-draft:/note']);
+    expect(held()).toEqual(['x-draft:https://app.test/note']);
     const other = await write('');
     other.win.dispatchEvent(new Event('pagehide'));
     expect(other.held()).toEqual([]);
@@ -454,6 +465,6 @@ describe('a half-written form in a modal', () => {
     if (field !== null) field.value = 'another';
     modal(win)?.dispatchEvent(new Event('cancel', { cancelable: true }));
     await settle();
-    expect(held()).toEqual(['x-draft:/note']);
+    expect(held()).toEqual(['x-draft:https://app.test/note']);
   });
 });

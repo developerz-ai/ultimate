@@ -28,7 +28,9 @@ const ENTRIES = [
   { id: 'rm', label: 'Delete', action: '/posts/delete', destructive: true },
 ];
 
-const render = (extra: Record<string, unknown> = {}): { control: Control; nodes: RenderNode[] } => {
+const render = (
+  extra: Record<string, unknown> = {},
+): { control: Control; nodes: readonly RenderNode[] } => {
   const seen: Control[] = [];
   const nodes = renderNodes(Menu, {
     items: ENTRIES,
@@ -39,7 +41,8 @@ const render = (extra: Record<string, unknown> = {}): { control: Control; nodes:
     },
     ...extra,
   });
-  return { control: one(seen, 'the trigger control'), nodes };
+  expect(seen).toHaveLength(1);
+  return { control: seen[0] ?? {}, nodes };
 };
 const panelOf = (nodes: readonly RenderNode[]): RenderNode =>
   one(withAttr(nodes, 'popover', 'auto'), 'the panel');

@@ -641,7 +641,7 @@ taken out — and rethrows, so the runtime still marks the root `data-x-failed` 
 `x g island` / `x new` island is written as
 `return mountOver(el, (root) => render(() => <Island {...props} />, root));`; an older app's
 islands are found by the shipped guard `x g guard island-mount-clears` (`X_ISLAND_MOUNT_CLEARS`).
-2,333 B minified, 1,242 B gzip. Framework-neutral: the draw is the caller's, so this package takes
+2,404 B minified. Framework-neutral: the draw is the caller's, so this package takes
 no `solid-js`.
 
 **What the visitor did before the mount goes into the live copy** (`As of 2026-12`): text, a pick, a
@@ -653,7 +653,10 @@ restored, never another field.
 |---|---|
 | typed or picked | `input`, then one `change`: at once, or on leaving a field still focused |
 | ticked | one `click` |
-| touched nothing | nothing |
+| touched nothing, or the browser restored an old value on Back or a reload | nothing; the island's own value stands |
+
+The proof of an edit is a trusted `input` or `change`, marked on the field by the hydration runtime
+from the moment it runs; text typed before that is lost.
 
 Never carried: a password, a hidden or file input, a disabled or read-only field, a pick the island no
 longer offers, a `contenteditable`.

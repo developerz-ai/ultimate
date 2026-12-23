@@ -82,7 +82,7 @@ describe('patternSamples', () => {
   });
 
   test('a short month, a leap day and the year 0 are held to, where the pattern could draw either', () => {
-    const drawn = (pattern: RegExp): readonly string[] => [
+    const drawn = (pattern: RegExp): string[] => [
       ...new Set(Array.from({ length: 60 }, (_, seed) => patternSamples(pattern, seed)).flat()),
     ];
     expect(drawn(/^2026-04-(03|31)$/)).toEqual(['2026-04-03']);

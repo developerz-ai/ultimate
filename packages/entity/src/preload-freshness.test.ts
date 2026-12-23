@@ -30,7 +30,7 @@ const AUTHOR = idAt(20);
 
 let client: RecordingClient;
 let now = 0;
-const clock: Clock = { now: () => new Date(now) };
+const clock: Clock = { now: () => new Date(now), monotonic: () => now };
 
 beforeEach(() => {
   now = Date.parse('2026-12-23T10:00:00Z');

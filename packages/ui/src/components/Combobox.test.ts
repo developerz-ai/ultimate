@@ -130,8 +130,8 @@ describe('Combobox, mounted', () => {
     const { nodes, element, heard } = mount({
       onFilter: (query: string) => filtered.push(query),
     });
-    const [, bern] = withAttr(nodes, 'role', 'option');
-    fire(one([bern], 'Bern') as never, 'onClick', {});
+    const bern = one(withAttr(nodes, 'role', 'option').slice(1, 2), 'Bern');
+    fire(bern as never, 'onClick', {});
     expect(element.value).toBe('Bern');
     // Bubbling, so a form listening for changes hears a pick from this list too.
     expect(heard).toEqual(['input bubbles', 'change bubbles']);
@@ -141,9 +141,9 @@ describe('Combobox, mounted', () => {
 
   test('a press on a row keeps focus in the field', () => {
     const { nodes } = mount();
-    const row = withAttr(nodes, 'role', 'option')[0];
+    const row = one(withAttr(nodes, 'role', 'option').slice(0, 1), 'a row');
     let prevented = 0;
-    fire(one([row], 'a row') as never, 'onMouseDown', { preventDefault: () => (prevented += 1) });
+    fire(row as never, 'onMouseDown', { preventDefault: () => (prevented += 1) });
     expect(prevented).toBe(1);
   });
 });

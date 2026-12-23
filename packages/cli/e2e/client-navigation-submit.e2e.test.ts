@@ -13,7 +13,14 @@ import {
   TIMEOUT_MS,
   useBrowser,
 } from './client-navigation-fixture';
-import { base, holdAnswers, reset, stored, writes } from './client-navigation-submit-fixture';
+import {
+  base,
+  holdAnswers,
+  reset,
+  state,
+  stored,
+  writes,
+} from './client-navigation-submit-fixture';
 
 const open = async (): Promise<void> => {
   await currentTab().goto(`${base}/compose`);
@@ -300,6 +307,88 @@ describe.skipIf(noBrowser)('client navigation · one submission is one write', (
       expect(writes).toEqual(['/api/send save two\r\nlines']);
       await openNote();
       expect(await typed('note')).toEqual(EMPTY);
+    },
+    TIMEOUT_MS,
+  );
+
+  /** The edit form as it stands: hidden row and version, name, status. */
+  const EDITED = `[...document.querySelector('#edit').elements].filter((el) => el.name).map((el) => el.value)`;
+  const openRow = async (id: number): Promise<void> => {
+    await currentTab().goto(`${base}/edit?id=${String(id)}`);
+    await currentTab().waitFor('window.__xNavigation !== undefined', 'the router to start');
+  };
+  const fillName = (name: string): Promise<unknown> =>
+    read(`(() => { ${ELEMENTS('edit')}.name.value = '${name}'; })()`);
+
+  test(
+    'text typed into one row is never shown in another, and is there when its own comes back',
+    async () => {
+      await openRow(1);
+      await fillName('Ada Lovelace');
+      await session()?.session.offline(true);
+      await read(`document.getElementById('edit').requestSubmit()`);
+      await currentTab().waitFor(`document.querySelector('[data-x-unsent]') !== null`, 'the line');
+      await session()?.session.offline(false);
+      await currentTab().click('#other');
+      await currentTab().waitFor('location.search === "?id=2"', 'the other row');
+      await currentTab().waitFor(`${ELEMENTS('edit')}.id.value === '2'`, 'its form');
+      expect(await read(EDITED)).toEqual(['2', '1', 'Bob', 'open']);
+      await read('history.back()');
+      await currentTab().waitFor(`${ELEMENTS('edit')}.name.value === 'Ada Lovelace'`, 'the text');
+      expect(await read(EDITED)).toEqual(['1', '1', 'Ada Lovelace', 'open']);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'refused for a stale version: the form shows what the server has now, and saves that',
+    async () => {
+      await openRow(1);
+      const row = state.rows['1'] ?? expect.unreachable('the fixture has a row 1');
+      Object.assign(row, { status: 'closed', version: 2 });
+      await fillName('Ada typed');
+      await read(`document.getElementById('edit').requestSubmit()`);
+      await currentTab().waitFor(`${ELEMENTS('edit')}.version.value === '2'`, 'the refusal');
+      expect(await read(EDITED)).toEqual(['1', '2', 'Ada', 'closed']);
+      await fillName('Ada typed');
+      await read(`document.getElementById('edit').requestSubmit()`);
+      await currentTab().waitFor('location.search === "?sent=1"', 'the answer to land');
+      expect(writes).toEqual(['1 Ada typed closed']);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'somebody else signs in on this tab: the text is gone, from the page and from the browser',
+    async () => {
+      await type('broken');
+      await press('broken');
+      await currentTab().waitFor('document.title === "Broken"', 'the error page');
+      const KEPT = `Object.keys(sessionStorage).filter((key) => key.startsWith('x-draft:')).length`;
+      expect(await read(KEPT)).toBe(1);
+      state.member = 'member:2';
+      await currentTab().goto(`${base}/compose`);
+      await currentTab().waitFor('window.__xNavigation !== undefined', 'the router to start');
+      expect(await typed('broken')).toEqual(EMPTY);
+      expect(await read(KEPT)).toBe(0);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'a browser from before `URL.parse`, and one where remembering throws: the form is sent',
+    async () => {
+      await read('(() => { URL.parse = undefined; })()');
+      await type('send');
+      await press('send');
+      await currentTab().waitFor('location.search === "?sent=1"', 'the answer to land');
+      await read(
+        `(() => { Storage.prototype.setItem = () => { throw new TypeError('denied'); }; })()`,
+      );
+      await type('refused');
+      await press('refused');
+      await stored(2);
+      expect(writes).toEqual(['/api/send save two\r\nlines', '/api/refused save two\r\nlines']);
     },
     TIMEOUT_MS,
   );

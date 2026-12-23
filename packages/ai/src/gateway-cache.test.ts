@@ -192,17 +192,21 @@ const answering = (texts: readonly string[], cache: GatewayCache) => {
 describe('a cache that cannot answer', () => {
   // Handed TO the subject, never this test's verdict.
   const down = (): Promise<string> => Promise.reject(new TypeError('redis: connection refused'));
-  test.each([
+  const broken: readonly (readonly [string, GatewayCache['get']])[] = [
     ['is away', down],
     ['holds an entry cut half way', () => '{"text":"stal'],
     ['holds an entry that is no answer', () => 'null'],
-  ] as const)('one that %s is a miss: the model is asked, the call answers', async (_, get) => {
-    const written: string[] = [];
-    const { ask, calls } = answering(['fresh'], { get, set: (key) => void written.push(key) });
-    expect(await ask()).toBe('fresh');
-    expect(calls()).toBe(1);
-    expect(written).toEqual([promptCacheKey(base)]);
-  });
+  ];
+  test.each(broken)(
+    'one that %s is a miss: the model is asked, the call answers',
+    async (_, get) => {
+      const written: string[] = [];
+      const { ask, calls } = answering(['fresh'], { get, set: (key) => void written.push(key) });
+      expect(await ask()).toBe('fresh');
+      expect(calls()).toBe(1);
+      expect(written).toEqual([promptCacheKey(base)]);
+    },
+  );
 });
 
 describe('an answer that says nothing', () => {

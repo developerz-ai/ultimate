@@ -151,3 +151,71 @@ describe('a form the browser submits itself', () => {
     expect(busy('f')).toEqual(BUSY);
   });
 });
+
+describe('a form whose text cannot be remembered', () => {
+  test('is sent all the same, once, and given back: remembering never stops a submit', async () => {
+    const { doc, calls, answers, submit, busy } = rig();
+    const parse = URL.parse;
+    // A browser from before `URL.parse` (Chrome 126, Safari 18); and `tab`'s has no storage at all.
+    Object.assign(URL, { parse: undefined });
+    try {
+      const form = doc.getElementById('f') as FakeForm;
+      const box = Object.assign(h('input', { name: 'body', type: 'text' }), {
+        name: 'body',
+        value: 'typed',
+        defaultValue: '',
+        autocomplete: '',
+      });
+      form.append(box);
+      expect(submit('f').defaultPrevented).toBe(true);
+      expect(calls).toEqual(['POST /send soft']);
+    } finally {
+      Object.assign(URL, { parse });
+    }
+    answers[0]?.(new Response(null, { status: 204 }));
+    await settle();
+    expect(busy('f')).toEqual(IDLE);
+  });
+});
+
+describe('a refusal answered in place, twice', () => {
+  test('the address stays the page’s, never the action’s, and the text comes back each time', async () => {
+    const box = (value = '') =>
+      Object.assign(h('input', { name: 'body', type: 'text' }), {
+        name: 'body',
+        value,
+        defaultValue: '',
+        autocomplete: '',
+      });
+    const drawn = (value = ''): FakeForm =>
+      h('form', { id: 'f', method: 'post', action: '/send' }, [box(value)]) as FakeForm;
+    const scoped = { scope: 'member:1' };
+    let refusals = 0;
+    const { win, doc } = tab(
+      {
+        '/send': () =>
+          htmlAnswer(`refused:${++refusals}`, page('Refused', scoped, [drawn()]), { status: 422 }),
+      },
+      page('A', scoped, [drawn('typed')]),
+    );
+    const held = new Map<string, string>();
+    Object.assign(win, {
+      sessionStorage: {
+        getItem: (key: string) => held.get(key) ?? null,
+        setItem: (key: string, value: string) => held.set(key, value),
+        removeItem: (key: string) => held.delete(key),
+      },
+    });
+    for (const refusal of [1, 2]) {
+      fire(win, 'submit', doc.getElementById('f'), { submitter: null });
+      await settle();
+      expect([refusal, refusals, win.location.href]).toEqual([
+        refusal,
+        refusal,
+        'https://app.test/a',
+      ]);
+      const [shown] = (doc.getElementById('f') as FakeForm).elements;
+      expect([refusal, (shown as unknown as { value: string }).value]).toEqual([refusal, 'typed']);
+    }
+  });
+});

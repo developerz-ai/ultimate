@@ -26,7 +26,7 @@ const disks: readonly (readonly [string, () => Promise<StorageDriver>])[] = [
     async () => {
       const root = await mkdtemp(join(tmpdir(), 'x-storage-metadata-'));
       roots.push(root);
-      return localDriver({ root, secret: 'metadata-header-test-secret-0123456789' });
+      return localDriver({ root, signingSecret: 'metadata-header-test-secret-0123456789' });
     },
   ],
 ];

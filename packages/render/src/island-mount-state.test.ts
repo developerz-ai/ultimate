@@ -3,7 +3,7 @@
 // browser half — a real click replayed, a caret, an IME — is `island-mount-state.e2e.test.ts`.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mountOver } from './island-mount';
+import { ISLAND_EDITED_PROPERTY, mountOver } from './island-mount';
 import { FakeControl, type FakePage } from './island-mount-fixture';
 
 let page: FakePage;
@@ -39,7 +39,16 @@ const select = (name: string, values: readonly string[], chosen?: string): FakeC
   for (const option of field.childNodes) option.selected = option.value === chosen;
   return field;
 };
+/** A person's hand on `field`: the browser's trusted event, which the boot runtime notes. */
+const touch = (field: FakeControl): FakeControl => {
+  field[ISLAND_EDITED_PROPERTY] = 1;
+  return field;
+};
+const typeInto = (field: FakeControl, text: string): void => {
+  touch(field).value = text;
+};
 const pick = (field: FakeControl, value: string): void => {
+  touch(field);
   for (const option of field.childNodes) option.selected = option.value === value;
 };
 const picked = (field: FakeControl): unknown[] =>
@@ -65,7 +74,7 @@ const mount = (shell: readonly FakeControl[], live: readonly FakeControl[]) => {
 describe('a field the visitor changed', () => {
   test('its text goes into the copy with its name, which hears `input`, then `change`', () => {
     const [was, is] = [input({ name: 'city' }), input({ name: 'city' })];
-    was.value = 'Atl';
+    typeInto(was, 'Atl');
     mount([was], [is]).mount();
     expect(is.value).toBe('Atl');
     expect(is.heard).toEqual(['input', 'change']);
@@ -77,7 +86,7 @@ describe('a field the visitor changed', () => {
     for (const editedSince of [false, true]) {
       const [was, is, next] = [input({ name: 'city' }), input({ name: 'city' }), input()];
       const view = mount([was], [is, next]);
-      was.value = 'Atl';
+      typeInto(was, 'Atl');
       was.focus();
       was.setSelectionRange(1, 2);
       view.mount();
@@ -106,20 +115,42 @@ describe('a field the visitor changed', () => {
 
   test('a copy the island drew already saying it hears nothing', () => {
     const [was, is] = [input({ name: 'q' }), input({ name: 'q', defaultValue: 'db' })];
-    was.value = 'db';
+    typeInto(was, 'db');
     mount([was], [is]).mount();
     expect(is.heard).toEqual([]);
   });
 
   test('a field the island drew disabled is left as it drew it', () => {
     const [was, is] = [input({ name: 'q' }), input({ name: 'q', disabled: true })];
-    was.value = 'db';
+    typeInto(was, 'db');
     mount([was], [is]).mount();
     expect(is.value).toBe('');
   });
 });
 
 describe('what is never carried', () => {
+  // Back onto a `no-store` page: the browser puts an old pick into the server's fresh field, and
+  // says nothing. An island that saves on `change` then wrote it over a colleague's.
+  test('a value nobody was heard to enter: the island’s own stands, and nothing is heard', () => {
+    const box = (init: Init = {}): FakeControl =>
+      input({ type: 'checkbox', name: 'done', ...init });
+    const was = [input({ name: 'q' }), select('status', ['open', 'closed'], 'open'), box()];
+    const is = [input({ name: 'q' }), select('status', ['open', 'closed'], 'open'), box()];
+    const [text, status, done] = was as [FakeControl, FakeControl, FakeControl];
+    text.value = 'restored';
+    for (const option of status.childNodes) option.selected = option.value === 'closed';
+    done.checked = true;
+    const view = mount(was, is);
+    view.mount();
+    view.settle();
+    expect([is[0]?.value, picked(is[1] as FakeControl), is[2]?.checked]).toEqual([
+      '',
+      ['open'],
+      false,
+    ]);
+    expect(is.flatMap((field) => field.heard)).toEqual([]);
+  });
+
   test('a field nobody touched: the island’s newer value stands', () => {
     const was = [input({ name: 'qty', defaultValue: '1' }), select('plan', ['a', 'b'], 'a')];
     const is = [input({ name: 'qty', defaultValue: '2' }), select('plan', ['a', 'b'], 'b')];
@@ -132,13 +163,13 @@ describe('what is never carried', () => {
     for (const type of ['password', 'hidden', 'file']) {
       const secret = input({ name: 'x', type });
       const drawn = input({ name: 'x', type });
-      secret.value = 'typed';
+      typeInto(secret, 'typed');
       mount([secret], [drawn]).mount();
       expect([type, drawn.value]).toEqual([type, '']);
 
       const text = input({ name: 'x' });
       const became = input({ name: 'x', type });
-      text.value = 'typed';
+      typeInto(text, 'typed');
       mount([text], [became]).mount();
       expect([type, became.value]).toEqual([type, '']);
     }
@@ -151,14 +182,14 @@ describe('which field is the same one', () => {
   test('an id wins over place', () => {
     const was = [input({ id: 'a' }), input({ id: 'b' })];
     const is = [input({ id: 'b' }), input({ id: 'a' }), input()];
-    (was[1] as FakeControl).value = 'B';
+    typeInto(was[1] as FakeControl, 'B');
     mount(was, is).mount();
     expect(is.map((field) => field.value)).toEqual(['B', '', '']);
   });
 
   test('a minted id is no identity: the name finds it', () => {
     const [was, is] = [input({ id: 'field-1', name: 'q' }), input({ id: 'field-x-9', name: 'q' })];
-    was.value = 'db';
+    typeInto(was, 'db');
     mount([was], [is]).mount();
     expect(is.value).toBe('db');
   });
@@ -184,7 +215,7 @@ describe('which field is the same one', () => {
     ] as const) {
       const was = list('Ada', 'Bob');
       const is = list(...names);
-      (was.childNodes[1]?.childNodes[0] as FakeControl).value = '4';
+      typeInto(was.childNodes[1]?.childNodes[0] as FakeControl, '4');
       mount([was], [is]).mount();
       expect(values(is)).toEqual([...expected]);
     }
@@ -196,7 +227,7 @@ describe('which field is the same one', () => {
       ['Street', ''],
     ] as const) {
       const [was, is] = [input(), input()];
-      was.value = 'Atl';
+      typeInto(was, 'Atl');
       mount([row('City', was)], [row(label, is)]).mount();
       expect([label, is.value]).toEqual([label, expected]);
     }
@@ -210,7 +241,7 @@ describe('what a click toggles waits for the frame after the replay', () => {
     for (const replayed of [false, true]) {
       const [was, is] = [box(), box()];
       const view = mount([was], [is]);
-      was.checked = true;
+      touch(was).checked = true;
       view.mount();
       expect(is.checked).toBe(false);
       if (replayed) is.checked = true;
@@ -226,7 +257,7 @@ describe('what a click toggles waits for the frame after the replay', () => {
     const was = [radio('s', true), radio('m')];
     const is = [radio('s', true), radio('m')];
     (was[0] as FakeControl).checked = false;
-    (was[1] as FakeControl).checked = true;
+    touch(was[1] as FakeControl).checked = true;
     const view = mount(was, is);
     view.mount();
     view.settle();
@@ -283,7 +314,7 @@ describe('what a click toggles waits for the frame after the replay', () => {
 test('a draw that throws gets the server’s fields back with their values, and focus with them', () => {
   const field = input({ name: 'city' });
   const root = node('DIV', {}, field);
-  field.value = 'Atl';
+  typeInto(field, 'Atl');
   field.focus();
   const broken = new TypeError('render threw');
   expect(() =>

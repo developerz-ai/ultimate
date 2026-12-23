@@ -8,7 +8,7 @@ import { expect } from 'bun:test';
 // why: Bun has no file-URL-to-path API; the router's entry is located beside this file.
 import { fileURLToPath } from 'node:url';
 import { CLIENT_NAVIGATION_REFUSED_HEADER } from '@ultimat3/core';
-import type { Route } from '@ultimat3/http';
+import type { Route, UltimateRequest } from '@ultimat3/http';
 import { defineHttpConfig, httpServer, redirect } from '@ultimat3/http';
 import { clientNavigationTags, modalRouteList, renderHead } from '@ultimat3/render';
 import { buildNavigationScript } from '../src/worker-bundle';
@@ -35,11 +35,23 @@ export const stored = (count: number): Promise<void> =>
     look();
   });
 
+/** Who is signed in, and the rows `/edit?id=` shows; a colleague is a test that writes here. */
+export const state = {
+  member: 'member:1',
+  rows: {} as Record<string, { name: string; status: string; version: number }>,
+};
+
 /** A new test: nothing stored, and no gate a failed one left closed. */
 export function reset(): void {
   gate = undefined;
   writes.length = 0;
+  state.member = 'member:1';
+  state.rows = {
+    1: { name: 'Ada', status: 'open', version: 1 },
+    2: { name: 'Bob', status: 'open', version: 1 },
+  };
 }
+reset();
 
 /** Every write after this one is stored at once and ANSWERED only when the release is called. */
 export function holdAnswers(): () => void {
@@ -76,7 +88,7 @@ const head = (modal: boolean): string =>
       modals: MODALS,
     }),
   );
-const document = (title: string, body: string, scope = 'member:1', modal = false): string =>
+const document = (title: string, body: string, scope = state.member, modal = false): string =>
   `<!doctype html><html lang="en"><head><title>${title}</title>${head(modal)}` +
   `<meta name="ultimate-scope" content="${scope}"></head><body><main><h1>${title}</h1>${body}</main></body></html>`;
 
@@ -101,7 +113,42 @@ const COMPOSE =
   form('file', '/api/file', 'data-x-reload') +
   '<a id="away" href="/away">away</a><a id="to-note" href="/note">note</a>';
 
-const page = (path: string, answer: () => Response, navigable = true): Route => ({
+/** `/edit?id=`: the row in the query and in a hidden field, its version beside it. */
+const edit = (id: string): string => {
+  const row = state.rows[id];
+  if (row === undefined) return '<p>gone</p>';
+  const options = ['open', 'closed'].map(
+    (one) => `<option${one === row.status ? ' selected' : ''}>${one}</option>`,
+  );
+  return (
+    `<form id="edit" method="post" action="/api/save"><input type="hidden" name="id" value="${id}">` +
+    `<input type="hidden" name="version" value="${String(row.version)}">` +
+    `<input name="name" aria-label="Name" value="${row.name}">` +
+    `<select name="status" aria-label="Status">${options.join('')}</select><button>Save</button></form>` +
+    '<a id="other" href="/edit?id=2">2</a>'
+  );
+};
+const save = async (request: UltimateRequest): Promise<Response> => {
+  const fields = await request.raw.formData();
+  const id = String(fields.get('id'));
+  const row = state.rows[id];
+  if (row === undefined || String(row.version) !== fields.get('version')) {
+    const response = redirect(`/edit?id=${id}`, 303);
+    response.headers.set(CLIENT_NAVIGATION_REFUSED_HEADER, '1');
+    return response;
+  }
+  row.name = String(fields.get('name'));
+  row.status = String(fields.get('status'));
+  row.version += 1;
+  writes.push(`${id} ${row.name} ${row.status}`);
+  return redirect('/compose?sent=1', 303);
+};
+
+const page = (
+  path: string,
+  answer: (request: UltimateRequest) => Response,
+  navigable = true,
+): Route => ({
   method: 'GET',
   path,
   meta: {
@@ -109,7 +156,7 @@ const page = (path: string, answer: () => Response, navigable = true): Route => 
     auth: 'public',
     ...(navigable ? { navigation: { surface: SURFACE, prefetch: false } } : {}),
   },
-  handler: () => answer(),
+  handler: (request) => answer(request),
 });
 
 const action = (path: string, answer: () => Response): Route => ({
@@ -136,6 +183,7 @@ const pipeline = httpServer({
   config: defineHttpConfig({
     dev: false,
     buildId: 's1',
+    signInPath: '/signin',
     rateLimit: { enabled: false },
     security: { csp: { reportUri: null, reportOnly: true } },
   }),
@@ -152,7 +200,7 @@ const pipeline = httpServer({
         document(
           'Note',
           `${form('note', '/api/send')}<a id="cancel" href="/compose">Cancel</a>`,
-          'member:1',
+          state.member,
           true,
         ),
       ),
@@ -162,7 +210,17 @@ const pipeline = httpServer({
     page('/signin', () => html(document('Sign in', '', ''))),
     action('/api/send', () => redirect('/compose?sent=1', 303)),
     action('/api/refused', refused),
-    action('/api/expired', () => redirect('/signin?next=%2Fcompose', 303)),
+    // Nobody is signed in to this pipeline: the framework's own wall answers.
+    {
+      method: 'POST',
+      path: '/api/expired',
+      meta: { name: 'expired', auth: 'required' },
+      handler: () => redirect('/compose', 303),
+    },
+    { method: 'POST', path: '/api/save', meta: { name: 'save', auth: 'public' }, handler: save },
+    page('/edit', (request) =>
+      html(document('Edit', edit(new URL(request.raw.url).searchParams.get('id') ?? ''))),
+    ),
     action('/api/broken', () => html(document('Broken', '<p>broke</p>'), 500)),
     action(
       '/api/file',

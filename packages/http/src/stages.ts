@@ -6,7 +6,7 @@
 // implementations it names, so `Record<StageName, StageRun>` below is the build error that catches
 // a missing one.
 
-import { BUILD_ID_HEADER, isAnonymous } from '@ultimat3/core';
+import { BUILD_ID_HEADER, CLIENT_NAVIGATION_REFUSED_HEADER, isAnonymous } from '@ultimat3/core';
 import { admitRequest } from './admit-stage';
 import { signInRedirect } from './auth-redirect';
 import { authenticatedActor } from './authenticated-actor';
@@ -320,7 +320,13 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         request: request.raw,
         ctx,
       });
-      if (toSignIn !== undefined) return redirect(toSignIn.location, toSignIn.status);
+      if (toSignIn !== undefined) {
+        const wall = redirect(toSignIn.location, toSignIn.status);
+        // Nothing ran: a form sent here was not taken, and the client router keeps its text for the
+        // member who signs back in. Said, because a redirect alone reads as an accepted one.
+        wall.headers.set(CLIENT_NAVIGATION_REFUSED_HEADER, '1');
+        return wall;
+      }
       // The limiter's own decision first — it is the live one and it knows this request's bucket —
       // then whatever the THROWABLE computed. Only the first half existed, so every other refusal
       // that had a delay to give told the caller to come back without saying when:

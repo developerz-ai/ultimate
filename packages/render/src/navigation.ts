@@ -353,7 +353,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
           inert.replaceWith(fresh),
         );
         landFocus(doc, live, hold);
-        restore(landed);
+        // The address, not `landed`: a refusal shown in place stands at its form's page.
+        restore(win.location.href);
         doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
         reconcile();
         // Scripts and listeners ran since the swap: a newer navigation, or `stop()`, may have
