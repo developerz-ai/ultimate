@@ -6,10 +6,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ctxOf, frozenClock } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import { memoryJobDriver } from './driver-memory';
-import type { EventLookup } from './events';
 import { executeJob } from './execute';
 import type { AnyJobHandle, JobRunArgs } from './job';
 import { job, resetJobs } from './job';
+import type { EventLookup } from './steps-api';
 import { OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
 
 afterEach(() => resetJobs());

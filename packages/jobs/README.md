@@ -423,7 +423,9 @@ export const checkout = job({
 | crash on the final attempt | rows are enqueued with `UNWIND_MARGIN` (2) attempts past `retry.attempts` (`enqueuedAttempts`); the claim re-offers the lapsed row and it unwinds |
 | a compensator throws | handed back while the unwind has attempts; then dead, `X_JOB_COMPENSATION_FAILED`. `X_RATE_LIMITED` is "not yet" and spends none |
 | `once` unknown | `x jobs resolve-step <id> <step> --ran --output '<json>'` or `--not-ran` (`resolveJobStep`), then `x jobs retry <id>` |
-| reserved | `unwinding`, `compensate:*` as a body's step name: `X_JOB_DECLARATION_INVALID` |
+| `compensates` dropped by a release | a cancelled run still owed an undo has no compensator left: it ends `cancelled` on its next attempt, and `jobs.unwind.undeclared` (warn) names the steps not undone |
+| an older release's worker ended the run | in a roll or a rollback it does not start what waits behind it. A worker of this release does, once, within 5 minutes (`JobDriver.startStranded`, `jobs.next-run.recovered`), while a job it registers declares `compensates` |
+| reserved | `unwinding`, `compensate:*` as a body's step name; `compensate:owed`, `compensate:owed-once` as an event name in `step.waitForEvent`: `X_JOB_DECLARATION_INVALID` |
 
 Step names are the replay key, so they must be deterministic and unique in a run — a
 duplicate is `X_STEP_DUPLICATE`, not a silent overwrite. Suspension is control flow
@@ -1885,6 +1887,7 @@ export const refundCharge = job({
 | the per-process fast path refuses a concurrency this heap alone already fills, with no round trip | `limits.ts`' `concurrencyLimiter({ perQueue })`, keyed by the limiter's name. Never the rate: a window is time, and the store keeps its own |
 | whole numbers ≥ 1, `rate.limit` ≤ `MAX_LIMITER_RATE` (1,000), `concurrency` ≤ `MAX_LIMITER_CONCURRENCY` (1,000) — each grant probes that many slots, and past 2^31 Postgres refuses the probe outright — a name of `[a-z0-9._-]`, one set of numbers per name | `X_JOB_DECLARATION_INVALID` at `limiter()`; a value `limiter()` did not build (identity, not shape) at `job()` |
 | a driver with no `leases` | `X_JOB_CONCURRENCY_UNENFORCEABLE` — `jobWorker().start()` refuses to boot (`assertConcurrencyEnforceable`); the gate refuses the run too, for a body run outside a worker. Never a per-process budget |
+| the lease store itself fails before the body starts | handed back **uncounted**, after 1 s, then twice as long for each claim that spent no attempt, 60 s at most; the job's own `retry` delay stands where it is longer. A code every retry would meet again fails as an attempt |
 | `describe().limiter` | `{ name, rate: { limit, windowMs } \| null, concurrency \| null }`, or `null` for a job that spends none |
 
 The gate wraps the BODY, so a refusal happens before the first `step.run` and replays nothing.
