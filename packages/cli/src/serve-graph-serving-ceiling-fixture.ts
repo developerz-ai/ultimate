@@ -422,5 +422,7 @@
  * raised 1631 → 1632, measured 1632 (2026-12-20, plan 101 sweep 3): `cli/src/messages-retire.ts`,
  * the `x retire` and `x env --contract` strings, joined into the one catalog `messages.ts` every
  * role's `msg()` reads.
+ * raised 1632 → 1633, measured 1633 (2026-12-23): `storage/src/svg-namespace.ts`, the one-pass
+ * namespace scan of an uploaded body, on the storage barrel.
  */
-export const SERVING_ROLE_CEILING = 1632;
+export const SERVING_ROLE_CEILING = 1633;
