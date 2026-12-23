@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
-import { ADMIN_FILE } from './admin-registration';
+import { ADMIN_FILE } from './admin-file';
 import { REQUIRED_BUN } from './app-root';
 import { generateCommand } from './cmd-generate';
 import { writeNewApp } from './cmd-new';

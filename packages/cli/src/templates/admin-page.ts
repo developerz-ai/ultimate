@@ -7,7 +7,7 @@
 // second way in that seam exists to close.
 
 import { trimTrailingSlashes } from '@ultimat3/core';
-import { ADMIN_FILE } from '../admin-registration';
+import { ADMIN_FILE } from '../admin-file';
 import { catalogJson } from './catalog-json';
 import { sortedImports } from './imports';
 import { catalogPath, resolveLocales } from './locales';

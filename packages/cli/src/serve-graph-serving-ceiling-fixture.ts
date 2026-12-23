@@ -427,5 +427,13 @@
  * raised 1632 → 1636, measured 1636 (2026-12-23, production sweep, this change alone): the two on
  * `MIGRATE_CEILING`, `cli/src/runtime-purge-fallback.ts` (any role sweeps the framework tables where
  * no worker and scheduler do) and `cli/src/runtime-sessions-retention.ts` (expired `x_sessions`).
+ * raised 1637 → 1673, measured 1673 (2026-12-23, the bug-hunt round, metafile diff against main):
+ * the twenty-one on `MIGRATE_CEILING`, and fifteen on this role's barrels. auth ×4: who may join an
+ * account (`email-domain-trust.ts`, `oauth-link-rules.ts`), `display-name.ts`,
+ * `api-key-listing.ts`. realtime ×6: a change feed nothing in one row can stop
+ * (`replicator-{fit,refusal,tail}.ts`, `nats-wire.ts`, `fanout-portable.ts`, `failure-report.ts`).
+ * render ×3: `route-guard.ts`, `css-scope.ts`, and `island-mount.ts` for the one property name the
+ * boot runtime and the island share. `mail/src/recipient-shape.ts`,
+ * `storage/src/metadata-header.ts`.
  */
-export const SERVING_ROLE_CEILING = 1637;
+export const SERVING_ROLE_CEILING = 1673;

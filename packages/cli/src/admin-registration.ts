@@ -6,6 +6,7 @@
 // a `defineAdmin({ … })` this can add to, the finding names the two lines.
 
 import { errorDocsUrl, maskLiterals, stripComments } from '@ultimat3/core';
+import { ADMIN_FILE } from './admin-file';
 import { tableIn } from './entity-source';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
@@ -14,8 +15,6 @@ import { holdsKey, withKeyedLine, withLastRows, withSortedImport } from './sourc
 import type { GeneratedFile } from './templates/naming';
 import { declareWorkspaceDependency, readWorkspace } from './workspace-dep-edit';
 
-/** The scaffold's one admin declaration. */
-export const ADMIN_FILE = 'apps/admin/app/admin/admin.ts';
 const ADMIN_WORKSPACE = 'apps/admin';
 const WEB_WORKSPACE = 'apps/web';
 
