@@ -37,9 +37,9 @@
 - repository: `bun run input-growth` times every framework function that reads untrusted text and refuses one slower than linear, or one nobody listed.
 - repository: `bun run release:rehearse --app <dir>` upgrades a clone of a real app to this tree and reports only what is newly red.
 - repository: a seeded crash simulator holds the memory, Postgres and Redis job drivers to the documented promises, and to each other.
-- repository: `bun run scripts/release-maint.ts --check` answers whether every superseded major has its maintenance lane, and `next-sync.yml` resolves version stamps and `bun.lock` by itself.
+- repository: `next-sync.yml` resolves version stamps and `bun.lock` by itself.
 - `@ultimat3/cli`: `x routes` prints the permission each page asks for. `--json` adds its cache, navigation and prerender settings, and the file and line each value came from.
-- `@ultimat3/manifest`, `@ultimat3/cli`: every route in `x.manifest.json` states its `permissions` and who may cache it, `defineAdmin()` pages included. When a page loses its gate or a permission of it, or a shared cache may newly keep a page rendered per visitor, `contract-diff` stays green and prints `X_ROUTE_EXPOSED` with the pages, both rules and the files. Run `x manifest` after upgrading.
+- `@ultimat3/manifest`, `@ultimat3/cli`: every route in `x.manifest.json` states its `permissions` and who may cache it, `defineAdmin()` pages included. When a page loses its gate or a permission of it, or a shared cache may newly keep a page rendered per visitor (a `static` page that became `ssr` included), `contract-diff` stays green and prints `X_ROUTE_EXPOSED` with the pages, both rules and the files. Run `x manifest` after upgrading.
 - `@ultimat3/cli`: `x verify` warns on a page that reads a path parameter its route does not have (`X_ROUTE_PARAM_UNKNOWN`).
 - `@ultimat3/cli`: `x upgrade --plan --to <version>` reads across several majors: every hop in order, each breaking entry once. A run still moves one major.
 - `@ultimat3/cli`: codemods `advisory-overrides`, `ci-alarm-repo`, `ci-dead-plan`, `ci-frozen-install`, `dev-session-secret` and `dockerignore-tests` carry an existing app to what `x new` writes.
@@ -60,7 +60,7 @@
 - `@ultimat3/testing`: `jobDriverConformance` holds a driver to the expiry, debounce, compensation and cancel rules. A driver of your own with the old behaviour gets one `test warning` per rule it breaks; the next major makes it red.
 - `@ultimat3/time`: a cron day field that begins with `*` and a restriction in the other must both match, as in Vixie cron. `0 9 */2 * 1-5` no longer runs on weekends; `0 9 1-31/2 * 1-5` keeps the old days.
 - `@ultimat3/render`: an island that mounts through `mountOver` keeps what the visitor typed, picked, ticked, focused, opened or scrolled before it mounted. A value the browser put back on Back or a reload is nobody's edit: the island's own stands, and it hears nothing. +2.3 kB per island, +135 B per page with one.
-- `@ultimat3/render`: under `navigation.client`, a form in flight is submitted once however often it is clicked. Typed text survives a refusal, the same member's ended session, a lost network and a modal closed by mistake, where the server renders the same form for the same address; without that proof it is dropped. Never a password, hidden or file field, nor a field or form with `autocomplete="off"`. A POST nobody answered keeps the page and says so beside the form. +4.9 kB on the router.
+- `@ultimat3/render`: under `navigation.client`, a form in flight is submitted once however often it is clicked. Typed text survives a refusal, the same member's ended session, a lost network and a modal closed by mistake, where the server renders the same form for the same address; without that proof it is dropped. Never a password, hidden or file field, nor a field or form with `autocomplete="off"`. A POST nobody answered keeps the page and says so beside the form. +5.0 kB on the router.
 - `@ultimat3/cli`: a route rendering two or more Solid islands built apart downloads Solid once, each island keeping its own instance: about 34 kB less per such route (#1773). Not on `navigation.client` surfaces; `islands.vendorSolid: false` opts out, and `@ultimat3/core` reads an undeclared one as `undefined`.
 - **Fixes, security fixes included, ship on the latest major only.** Older majors get no more: 32.2.3, 31.63.4 and 30.9.2 are the last releases of 32.x, 31.x and 30.x. The six months of security patches for the previous major are gone. On an older major, run `x upgrade`, one major per run; an advisory names the latest version as the patch. The 90-day window between majors is unchanged ([Stability](https://github.com/developerz-ai/ultimate/wiki/Stability)).
 - repository: a pending release note is a bullet in `docs/changelog/unreleased.md`, and `CHANGELOG.md` is only the index. A file under `.changes/` is refused.
@@ -163,12 +163,40 @@
 - `@ultimat3/cli`: codemod `solid-2-effect-split` no longer writes an apply whose value Solid 2 throws on, no longer moves reads of refs, browser globals and later names, and repairs an apply that answers a signal's setter.
 - `@ultimat3/cli`: every codemod keeps CRLF and the BOM, `on-mount` keeps the formatter's width, and `testing-kits-out-of-app` leaves a kit that reads its own directory or that `bunfig.toml` names.
 - `@ultimat3/cli`: an empty `match` in `guards/shipped.json` no longer hangs the guard scan, and `x upgrade --plan` skips binary files.
-- `@ultimat3/render`, `@ultimat3/cli`: after an upgrade, stylesheets and cached islands are built against the installed packages. The old version's were served until `.x/cache` was deleted.
+- `@ultimat3/render`, `@ultimat3/cli`: after an upgrade, stylesheets and cached islands are built against the installed packages. The old version's were served until `.x/cache` was deleted. A package replaced while the build runs is not cached.
 - `@ultimat3/cli`: `x doctor`'s `oidc-by-hand` no longer flags a message or a `fix:` naming the discovery path, and finds a helper that reads `jwks_uri` itself.
 - `@ultimat3/cli`: codemod `island-budgets` raises the dashboard, resource and offline page budgets `x new` wrote to what 33.2.0 measures, so an app nobody edited stays green; a budget you wrote or raised is left alone.
 - `@ultimat3/cli`: `x g` reads an app's source in any formatter style: columns, imports and registrations no longer assume two spaces, single quotes and semicolons, and columns it cannot read are said, not guessed.
 - `@ultimat3/cli`: `x doctor` warns when an app pins `@ultimat3/*` at two exact versions (`X_PACKAGE_DUPLICATED`), naming the manifest left behind and the version to write.
 - `@ultimat3/cli`: `x upgrade`'s `agents-md-budget-promoted` raises `agentsMdMaxBytes` only where the new guard rows do not fit; it was offered on every hop to an app whose brief had room.
+- `@ultimat3/auth`: naming `emailDomains` for an issuer already linked to a verified account opens that account to every other way in at the next sign-in through it.
+- `@ultimat3/auth`: `putApiKey` returns the key as stored, with its name trimmed.
+- `@ultimat3/admin`: an action argument named `__proto__` reaches the action instead of being dropped.
+- `@ultimat3/jobs`: on Postgres, an edit enqueued behind a cancelled run is no longer lost when a second relay publishes the same outbox row at that moment, or when an older debounce arrives after a newer one.
+- `@ultimat3/jobs`: a `limiter()` start granted after the job's deadline gives its rate back, instead of counting for the whole window.
+- `@ultimat3/entity`: the memory driver no longer refuses a same-tenant reference with `X_DB_FOREIGN_KEY_VIOLATION` because another tenant holds the same value, such as a slug unique per org. Rows of one `insertAll`, `upsertAll` or `updateMany` may name each other, as on Postgres.
+- `@ultimat3/entity`: with strict memory parity, deleting a row no longer cascades to, nulls or is refused by another tenant's rows holding the same referenced value.
+- `@ultimat3/realtime`: a member who joins again while their leave is being announced is still tracked, so their later expiry is announced.
+- `@ultimat3/realtime`: a hub given its own `channels` delivers a change too large for the bus instead of dropping it.
+- `@ultimat3/cli`: `x doctor` and `x upgrade` no longer stall on a long file that repeats `jwks_uri`, `x token`, a trailing comment marker or the word "retry".
+- `@ultimat3/cli`: `x doctor` recognises an identity provider whose discovery path constant follows a declaration with a type and no value.
+- `@ultimat3/cli`: `x test` and `x verify` name the files that register no test when every file of a parallel run is empty.
+- `@ultimat3/cli`: a two-builder typecheck reserves 4,288 MB, its highest measured peak, instead of 4,160 MB.
+- `@ultimat3/cli`: a source file or package deleted while the islands build no longer fails the build with a raw `ENOENT`.
+- `@ultimat3/cli`: the corrected command `x g resource` and `x g entity` print for a bad column keeps the run's flags (`--feature`, `--locales`) and never suggests a column name the command already uses.
+- `@ultimat3/cli`: `x g policy` and the generators that edit `exercise.ts` no longer drop an `import { type as name }` binding.
+- `@ultimat3/cli`: `x g sign-in` no longer treats a scaffold file as untouched when the author changed only spaces, quotes or semicolons inside a string.
+- `@ultimat3/cli`: adding an entity or an admin resource to an object with nested values or multi-line templates puts the line between the object's own entries.
+- `@ultimat3/cli`: `x g query` adds the `archivedAt` filter to the SQL only when the repo's `list` has it.
+- `@ultimat3/cli`: a date column on a page from `x g resource` is formatted for the reader's locale.
+- `@ultimat3/mail`: a subject or display name of any length is folded in one pass, and an ASCII name past the line limit is encoded. 1 MB of words took 2.2 s, now 3 ms.
+- `@ultimat3/render`: Back and Escape close a modal opened over a page that shows a refused form, a link to a place on it scrolls instead of replacing it, and `refresh()` leaves it alone.
+- `@ultimat3/render`: a form being sent no longer stops another form's text on that page from being kept.
+- `@ultimat3/mcp`: a caller who hangs up during a prompt read is logged at `info`, as for a tool call.
+- `@ultimat3/schema`: a sample drawn for a date pattern is a real day whenever the pattern allows one.
+- `@ultimat3/scraping`: the cookies of one response reach the browser in one call, one by one only after a refusal.
+- `@ultimat3/seo`: a feed whose `siteUrl` is no URL takes `https:` for a `//host` address instead of throwing a bare `TypeError`.
+- `@ultimat3/time`: `describeCron` says "every day" when one of two restricted day fields names every day.
 
 ### Security
 
@@ -181,7 +209,9 @@
 - `@ultimat3/policy`: `not()` around a predicate that answers with something other than `true` or `false` (a promise, `undefined`) denies, and logs `policy.predicate_non_answer`.
 - `@ultimat3/db`: a database error's text is redacted whole when the connection string's password holds an `@`.
 - `@ultimat3/jobs`: a published `x_outbox` row no longer keeps a copy of the job's input.
-- `@ultimat3/realtime`: every value that becomes part of a bus subject is encoded, so no tenant id, whatever it holds, can interrupt another tenant's live updates or be taken for one of its changes. It concerns an app whose tenant column is free text and takes its value from somebody the app does not trust; a `uuid()` column, what `x g entity` writes, refuses such an id. A channel topic over 2,048 characters is refused (`X_TOPIC_FORBIDDEN`).
+- `@ultimat3/realtime`: every value that becomes part of a bus subject is encoded, so no tenant id, whatever it holds, can interrupt another tenant's live updates or share its subject. An id that is not a plain name is `_b64_<base64url>` there, ordinary ids are unchanged: change a consumer or a NATS permission of your own that filters `x.change.<table>.<tenant>` for such an id. It concerns an app whose tenant column is free text and takes its value from somebody the app does not trust; a `uuid()` column, what `x g entity` writes, refuses such an id. A channel topic over 2,048 characters is refused (`X_TOPIC_FORBIDDEN`).
 - `@ultimat3/realtime`: a tenant id of any length no longer stops the change feed. One past 256 characters is a fixed-size digest in the bus subject, and a change the bus refuses every time is passed over: logged once per table, and every node reads its lists again.
 - `@ultimat3/render`: `defineRoute` refuses a `policy` that is present and names no permission (`undefined`, `null`, `{}`), and a `cache` that is present and `undefined` or `null` (`X_ROUTE_MODE_INVALID`). A merge of group defaults and a page can no longer lose either without a word.
 - `@ultimat3/cli`: `x new` writes the `overrides` entry that keeps `bun audit` clean (GHSA-wp8c-jm64-5g84, `parse5` under the Solid compiler; not reachable), and `x doctor` names `parse5` and `semver` 6.x below their advisory floors, each with a command that clears it.
+- `@ultimat3/auth`: an app that uses `oidcDiscovery()` without `oidcLogin()` no longer lets a mailed link, another provider or a password reset open an account that an issuer without `emailDomains` made on an earlier release, in a process where nobody has signed in through that issuer yet.
+- `@ultimat3/admin`: a key named `__proto__` in an action's answer is kept as data instead of becoming the prototype of the object sent to the agent.

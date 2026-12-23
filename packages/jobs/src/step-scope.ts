@@ -64,9 +64,10 @@ export const keptFromBody = (end: AbortSignal, job: string, runId: string): bool
 export const currentStep = (): string | undefined => scope.get()?.step;
 
 /**
- * Call `letGo` once the job stops WAITING for the work running here: its `timeout` or its step's
- * `stepTimeout` passed. Never on any other end — a drain, a lost lease and a failed sibling cancel
- * `ctx.signal` too, and leave a call that is still on the wire. At once when it already has.
+ * Call `letGo` as soon as the job stops WAITING for the work running here: its `timeout` or its
+ * step's `stepTimeout` passed — and again should the other pass too, so a repeat must do nothing.
+ * Never on any other end — a drain, a lost lease and a failed sibling cancel `ctx.signal` too, and
+ * leave a call that is still on the wire. At once when it already has.
  * Returns the unsubscribe; outside a job it never calls.
  */
 export function onGivenUp(letGo: () => void): () => void {

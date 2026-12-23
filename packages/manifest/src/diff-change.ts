@@ -24,7 +24,10 @@ export interface PageExposure {
   readonly url: string;
   /** Which of the page's facts opened: who it answers, or who may keep the answer. */
   readonly fact: 'permissions' | 'cache';
-  /** The committed value and the new one. No permission at all is a public page. */
+  /**
+   * The committed value and the new one. No permission at all is a public page. For `cache`, the
+   * two render modes when the page is rendered per request now and its cache stayed `shared`.
+   */
   readonly was: readonly string[];
   readonly now: readonly string[];
 }

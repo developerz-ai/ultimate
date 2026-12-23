@@ -24,6 +24,14 @@ const push = workflow.jobs?.['push'];
 const report = workflow.jobs?.['report'];
 const runOf = (job: Job | undefined): string =>
   (job?.steps ?? []).map((step: Step) => step.run ?? '').join('\n');
+/** An `echo` of ONE quoted text that runs nothing: it only names a command for a person to run. */
+const SAYS = /^\s*echo (?:'[^']*'|"(?:[^"\\`$]|\\.|\$(?!\())*")$/;
+/** What a step executes: its lines without the comments and the texts it only prints. */
+const executed = (script: string): string =>
+  script
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line) && !SAYS.test(line))
+    .join('\n');
 /** The one tracking issue's title: the workflow finds, comments on and closes it by this. */
 const TITLE = 'next-sync: main is not merged into next';
 
@@ -111,17 +119,25 @@ describe('unit · next-sync.yml holds least privilege', () => {
     for (const job of [merge, push, report]) {
       for (const step of job?.steps ?? []) {
         expect(step.uses ?? '').not.toContain('./.github/actions/setup');
-        // An `echo` only names a command for a person to run.
-        const ran = (step.run ?? '').split('\n').filter((line) => !/^\s*(?:#|echo )/.test(line));
-        expect(ran.join('\n')).not.toMatch(/\bbun (install|x)\b|\bbunx\b/);
+        const ran = executed(step.run ?? '');
+        expect(ran).not.toMatch(/\bbun (install|x)\b|\bbunx\b/);
         if (job !== merge) {
-          expect(ran.join('\n')).not.toMatch(/\bbunx?\s/);
+          expect(ran).not.toMatch(/\bbunx?\s/);
           expect(step.uses ?? '').not.toContain('setup-bun');
         }
         if (step.uses?.startsWith('actions/checkout@')) {
           expect(step.with?.['persist-credentials']).toBe(false);
         }
       }
+    }
+  });
+
+  test('an echo is read as text only when the shell runs nothing beside or inside it', () => {
+    for (const line of ["echo 'bun x && y'", 'echo "$commit: bun run x"', '# bun install']) {
+      expect(executed(line)).toBe('');
+    }
+    for (const line of ['echo hi; bun install', 'echo "$(bun run x)"', 'echo "`bun x`"']) {
+      expect(executed(line)).toBe(line);
     }
   });
 

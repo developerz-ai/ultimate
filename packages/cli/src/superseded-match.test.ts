@@ -50,6 +50,16 @@ describe('unit · comment blocks', () => {
     ]);
   });
 
+  // `.` stops at a stray `\r`, so each ` // ` of the line was tried, and read to it, in turn.
+  test('a trailing note is comment on a line a stray \\r ends, and found in one pass', () => {
+    const lock = 'pg_advisory_xact_lock(1)';
+    expect(ids('a.ts', `f(); // never ${lock}\r\r\ng();\r\r\n`)).toEqual([]);
+    const started = Bun.nanoseconds();
+    commentBlocks('a.ts', `f()${' // a'.repeat(60_000)}\r\r\n`);
+    commentBlocks('a.sh', `f${' # a'.repeat(60_000)}\r\r\n`);
+    expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(2_000);
+  });
+
   test('markdown is prose: each paragraph is a block', () => {
     const blocks = commentBlocks('docs/gaps.md', '# Gaps\n\nline a\nline b\n\nline c');
     expect(blocks.map((block) => block.text)).toEqual(['# Gaps', 'line a line b', 'line c']);
@@ -110,6 +120,17 @@ describe('unit · token-unimplemented', () => {
     const text =
       '// Not `x token grant`: that command is planned and exits X_NOT_IMPLEMENTED.\nf();';
     expect(ids('a.test.ts', text)).toEqual([]);
+  });
+
+  test('the last x token before the verb decides, and a long note is read in one pass', () => {
+    const note = (text: string) => ids('a.ts', `// ${text}\nf();`);
+    expect(note('Run x token first; today x token create exits X_NOT_IMPLEMENTED')).toEqual([
+      'token-unimplemented',
+    ]);
+    expect(note('Mint with x token create, for x token grant exits X_NOT_IMPLEMENTED')).toEqual([]);
+    const started = Bun.nanoseconds();
+    expect(note('x token '.repeat(40_000))).toEqual([]);
+    expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(2_000);
   });
 
   test('history in the past tense is not a workaround', () => {

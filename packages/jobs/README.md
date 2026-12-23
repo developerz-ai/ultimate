@@ -1881,7 +1881,7 @@ export const refundCharge = job({
 
 | Rule | Enforced by |
 |---|---|
-| `rate`: at most `limit` starts in ANY `windowMs`, fleet-wide — a sliding window, no burst past it | one `x_job_leases` row per start, TTL the window, never released (`limiter-gate.ts`) |
+| `rate`: at most `limit` starts in ANY `windowMs`, fleet-wide — a sliding window, no burst past it | one `x_job_leases` row per start, TTL the window (`limiter-gate.ts`). Given back only when the attempt had ended before the grant came (its deadline, a drain): nothing started |
 | `concurrency`: at most this many runs holding the limiter at once, fleet-wide | one row per held slot, renewed while the body runs, released when it ends, reclaimed by TTL after a SIGKILL — the worker's visibility timeout, renewed on its heartbeat interval through `WorkerOptions.schedule` (`limiter-frame.ts`), as `job.concurrency`'s slot is |
 | a run over either is **deferred, uncounted** | the gate throws `X_RATE_LIMITED` with `retryAfterSeconds` (when the oldest start lapses; 1 s for a full concurrency cap) — `executeJob`'s `rateLimitDeferralMs`, so a backlog waits and is never dead-lettered for waiting |
 | the per-process fast path refuses a concurrency this heap alone already fills, with no round trip | `limits.ts`' `concurrencyLimiter({ perQueue })`, keyed by the limiter's name. Never the rate: a window is time, and the store keeps its own |

@@ -204,6 +204,57 @@ describe('a call that ignores its cancellation', () => {
   });
 });
 
+// The budget was asked for in time and answered too late: the attempt was handed back meanwhile, so
+// no call goes out on it. Kept, its rate row counted for the whole window a start that never was.
+describe('a start granted after its deadline', () => {
+  const DAY = 86_400_000;
+  const rowsOf = async (driver: JobDriver): Promise<readonly (number | undefined)[]> => [
+    await driver.leases?.held(limiterLeaseKey('vendor', 'rate')),
+    await heldOf(driver, 'vendor'),
+  ];
+
+  /** The installed driver, its answers `ms` late: a stalled database. */
+  const stalled = (ms: number): JobDriver => {
+    const driver = install();
+    const leases = driver.leases ?? expect.unreachable('memory has a lease store');
+    installJobDriver({
+      ...driver,
+      leases: {
+        ...leases,
+        acquire: (...asked) => time.sleep(ms).then(() => leases.acquire(...asked)),
+      },
+    });
+    return driver;
+  };
+
+  for (const declared of [true, false]) {
+    const where = declared ? 'job({ limiter })' : 'withLimiter in a step';
+    test(`${where}: gives its rate back, so the day's budget is still whole`, async () => {
+      const driver = stalled(30);
+      const vendor = limiter('vendor', { concurrency: 2, rate: { limit: 2, windowMs: DAY } });
+      let charged = 0;
+      const charge = () => {
+        charged += 1;
+      };
+      for (const _ of ['one', 'two', 'three']) {
+        const outcome = declared
+          ? await attempt(driver, { limiter: vendor, timeout: 20 }, async () => charge())
+          : await attempt(driver, { stepTimeout: 20 }, ({ step }) =>
+              step.run('charge', () => withLimiter(vendor, charge)),
+            );
+        expect(outcome).toBe('retried X_JOB_TIMEOUT');
+        await time.advance(100);
+        expect(await rowsOf(driver)).toEqual([0, 0]);
+      }
+      expect(charged).toBe(0);
+      installJobDriver(driver);
+      expect(await withLimiter(vendor, () => 'ran')).toBe('ran');
+      // That one did start, and stays counted.
+      expect(await rowsOf(driver)).toEqual([1, 0]);
+    });
+  }
+});
+
 // The other half. Only a deadline stops the job waiting for its body: everything else that aborts
 // the run's signal leaves a call that is still on the wire, and it still counts against the cap.
 describe('a call that is cancelled, and still running', () => {

@@ -90,7 +90,10 @@ export async function routeOrigins(root: string): Promise<ReadonlyMap<string, Ro
   return origins;
 }
 
-/** The files an origin map names, each once: `file:line` without the line, `default` left out. */
+/**
+ * The places an origin map names, each once, as a reader is told them: a file without its line, or
+ * the call that hides the value. `default` is left out.
+ */
 export const filesOf = (from: RouteFrom): readonly string[] => [
   ...new Set(
     Object.values(from)
@@ -98,3 +101,7 @@ export const filesOf = (from: RouteFrom): readonly string[] => [
       .map((at) => at.replace(/:\d+$/, '')),
   ),
 ];
+
+/** The file one of those places is in: `make() at <file>` is in it, a package's function in none. */
+export const fileOf = (place: string): string | undefined =>
+  /^[^/]* from /.test(place) ? undefined : place.replace(/^[^/]*\(\) at /, '');

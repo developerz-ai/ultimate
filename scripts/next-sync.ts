@@ -57,6 +57,11 @@ async function sync(root: string, exec: Command): Promise<ScriptResult> {
     (await git('merge-base', '--is-ancestor', ancestor, tip)).ok;
   const merging = async (): Promise<boolean> =>
     (await git('rev-parse', '--quiet', '--verify', 'MERGE_HEAD')).ok;
+  /** Whether the merge in progress is one a blocked run left: main, or a shipped major's join. */
+  const ownMerge = async (): Promise<boolean> =>
+    (await read('branch', '--show-current')) === SYNC_BRANCH &&
+    ((await holds('MERGE_HEAD', MAIN)) ||
+      ((await holds('MERGE_HEAD^1', NEXT)) && (await holds('MERGE_HEAD^2', MAIN))));
 
   if ((await read('ls-remote', '--heads', 'origin', 'refs/heads/next')) === '') {
     throw failed(
@@ -96,6 +101,12 @@ async function sync(root: string, exec: Command): Promise<ScriptResult> {
   let left: readonly string[] = [];
   let shipped: ShippedMajor | undefined;
   if (await merging()) {
+    if (!(await ownMerge())) {
+      throw failed(
+        'a merge this script did not begin is in progress, and it would be committed as main into next',
+        `git status   # finish that merge (git commit) or drop it (git merge --abort), then: ${RERUN}`,
+      );
+    }
     left = await settle(MERGE_MAIN);
   } else {
     if ((await read('status', '--porcelain')) !== '') {

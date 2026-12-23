@@ -124,6 +124,14 @@ const saidByJson = (value: object): unknown =>
   'toJSON' in value && typeof value.toJSON === 'function' ? value.toJSON() : undefined;
 
 /**
+ * One property of a copy. Never `out[name] = value`: a stored JSON value may hold a key named
+ * `__proto__`, and assigning that one replaces the copy's prototype and loses the property.
+ */
+const put = (out: Record<string, unknown>, name: string, value: unknown): void => {
+  Object.defineProperty(out, name, { value, enumerable: true, writable: true, configurable: true });
+};
+
+/**
  * The answer with every row in it cut, at any depth. What the handler computed beside its rows — a
  * count, a link, an object that carries no entity's columns — is the app's to answer with.
  */
@@ -180,12 +188,11 @@ export function shownAnswer(answer: unknown, source: AnswerSource): unknown {
     open.set(value, out);
     for (const [name, held] of entries) {
       const verdict = verdictOn(rows, name);
-      if (verdict === 'mark') out[name] = REDACTED;
-      else if (verdict === 'keep')
-        out[name] = walk(
-          held,
-          nodes.flatMap((node) => under(node, name)),
-        );
+      if (verdict === 'mark') put(out, name, REDACTED);
+      else if (verdict === 'keep') {
+        const declared = nodes.flatMap((node) => under(node, name));
+        put(out, name, walk(held, declared));
+      }
     }
     open.delete(value);
     return out;

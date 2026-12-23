@@ -42,13 +42,9 @@ const num = (input: McpInput, key: string): number | undefined => {
   return typeof value === 'number' ? value : undefined;
 };
 
-const withoutKeys = (input: McpInput, keys: readonly string[]): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (!keys.includes(key)) out[key] = value;
-  }
-  return out;
-};
+/** `Object.fromEntries`, never `out[key] = value`: an argument may be named `__proto__`. */
+const withoutKeys = (input: McpInput, keys: readonly string[]): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(input).filter(([key]) => !keys.includes(key)));
 
 /** The `where` argument as a list of asked filters; anything else in it is refused by name. */
 const askedFilters = (where: unknown): readonly AskedFilter[] => {

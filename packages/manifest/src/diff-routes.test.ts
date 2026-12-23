@@ -268,6 +268,28 @@ describe('route access', () => {
     }
   });
 
+  // The other way round: what the shared cache held was rendered as nobody, and now is not.
+  test('a static or isr page that renders per request, its cache still shared, is an exposure', () => {
+    for (const render of ['static', 'isr'] as const) {
+      const diff = diffOf({ ...open, render }, { ...open, render: 'ssr' });
+      expect(diff.hasBreaking).toBe(false);
+      expect(diff.exposed).toEqual([
+        {
+          kind: 'additive',
+          path: 'routes./members.cache',
+          detail: `render ${render} -> ssr, cache shared; a shared cache may keep one visitor's page and answer others with it`,
+          exposes: { url: '/members', fact: 'cache', was: [render], now: ['ssr'] },
+        },
+      ]);
+      // As the framework writes a stream, and an `ssr` page that withholds itself: kept by nobody.
+      const kept = { permissions: 'public', cache: 'no-store' } as const;
+      expect(diffOf({ ...open, render }, { ...kept, render: 'stream' }).exposed).toEqual([]);
+      expect(diffOf({ ...open, render }, { ...kept, render: 'ssr' }).exposed).toEqual([]);
+    }
+    expect(diffOf({ ...open, render: 'static' }, { ...open, render: 'isr' }).exposed).toEqual([]);
+    expect(diffOf(open, { ...open, render: 'stream' }).exposed).toEqual([]);
+  });
+
   test('a cache that narrows is internal', () => {
     expect(accessOf({ cache: 'private' }, { cache: 'no-store' })).toEqual([
       { kind: 'internal', path: 'routes./members.cache', detail: 'cache private -> no-store' },

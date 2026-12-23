@@ -302,6 +302,14 @@ describe('every address in a feed is absolute', () => {
     });
   });
 
+  test('a site address that is no URL joins as every other link does, and //cdn is https', () => {
+    const other = buildFeed({ ...CHANNEL, siteUrl: 'ultimate.dev' }, [
+      { ...relative, url: '//cdn.example.com/a' },
+    ]);
+    expect(other.rss).toContain('<link>https://cdn.example.com/a</link>');
+    expect(other.rss).toContain('ultimate.dev/blog/feed.xml');
+  });
+
   test('an address of another scheme is the author’s own, left alone', () => {
     const other = buildFeed(CHANNEL, [{ ...relative, url: 'urn:isbn:0451450523' }]);
     expect(other.rss).toContain('<link>urn:isbn:0451450523</link>');

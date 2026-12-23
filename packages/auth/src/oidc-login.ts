@@ -104,7 +104,7 @@ export interface OidcLogin {
    * `emailDomains`. No network.
    */
   assertConfigured(): void;
-  /** Discovery, shared by every concurrent caller and retried once a failure's cooldown passed. */
+  /** Discovery, shared by every concurrent caller. A failure is asked again; from the third in a row, after a wait. */
   ready(): Promise<DiscoveredIssuer>;
 }
 

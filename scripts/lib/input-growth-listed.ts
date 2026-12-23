@@ -5,7 +5,8 @@
 //   a module that takes a header, a query parameter or a form off a request and runs a regex with
 //   an unbounded repeat of its own.
 //
-// What it cannot see: a reader with another name and no request in sight (`looksLikeSpam(body)`).
+// What it cannot see: a reader with another name and no request in sight (`looksLikeSpam(body)`),
+// and one whose text is not its first parameter (`decodeIdToken(provider, idToken)`).
 
 import { regexSites } from './input-growth-regex';
 import type { InputRow } from './input-growth-row';

@@ -10,7 +10,7 @@ import type { RouteDescriptor } from '@ultimat3/render';
 import { describePages } from '@ultimat3/render';
 import type { Finding } from './output';
 import type { RouteFrom } from './route-facts';
-import { filesOf, routeOrigins } from './route-facts';
+import { fileOf, filesOf, routeOrigins } from './route-facts';
 
 const CODE = 'X_ROUTE_EXPOSED';
 
@@ -20,9 +20,9 @@ const PAGES_SHOWN = 3;
 /** One opened page, and where its config is built. */
 interface OpenedPage {
   readonly exposure: PageExposure;
-  /** The page file, then every other file that wrote part of its config. None when mounted. */
+  /** The page file, then every other place that wrote part of its config. None when mounted. */
   readonly files: readonly string[];
-  /** `defineAdmin`, for a page no app file declares. */
+  /** `defineAdmin`, for a page whose gate and cache no app file writes. */
   readonly mountedBy?: string;
 }
 
@@ -66,7 +66,8 @@ function openedPage(
 ): OpenedPage {
   if (route === undefined) return { exposure, files: [] };
   const { mount } = route;
-  return mount === undefined || mount.claimed === true
+  // A claimed one too: the config its file exports is the one the mounter issued for it.
+  return mount === undefined
     ? { exposure, files: [route.file, ...filesOf(from)] }
     : { exposure, files: [], mountedBy: mount.by };
 }
@@ -74,7 +75,7 @@ function openedPage(
 function findingOf(pages: readonly OpenedPage[]): Finding {
   const [first] = pages as readonly [OpenedPage, ...OpenedPage[]];
   const places = placesOf(pages);
-  const at = places[0] ?? first.files[0];
+  const at = places.map(fileOf).find((file) => file !== undefined) ?? first.files[0];
   return {
     code: CODE,
     cause: causeOf(first.exposure, namedPages(pages)),
@@ -104,9 +105,16 @@ function namedPages(pages: readonly OpenedPage[]): string {
 const ruleOf = (permissions: readonly string[]): string =>
   permissions.length === 0 ? 'public' : permissions.join(' + ');
 
-function causeOf({ fact, was, now }: PageExposure, pages: string): string {
+/** What moved, by its key: a cache also opens when the page it holds is rendered per request now. */
+const movedKey = ({ fact, was }: PageExposure): 'permissions' | 'cache' | 'render' =>
+  fact === 'cache' && (was[0] === 'static' || was[0] === 'isr') ? 'render' : fact;
+
+function causeOf(exposure: PageExposure, pages: string): string {
+  const { fact, was, now } = exposure;
   if (fact === 'cache') {
-    return `cache ${was.join()} -> ${now.join()}: a CDN may keep one visitor's page and answer others with it, on ${pages}`;
+    const key = movedKey(exposure);
+    const kept = key === 'render' ? ', cache shared' : '';
+    return `${key} ${was.join()} -> ${now.join()}${kept}: a CDN may keep one visitor's page and answer others with it, on ${pages}`;
   }
   const move = `${ruleOf(was)} -> ${ruleOf(now)}`;
   if (now.length === 0) return `gate removed, ${move}: everyone is served ${pages}`;
@@ -119,15 +127,19 @@ function causeOf({ fact, was, now }: PageExposure, pages: string): string {
 
 /** Opens with the rule to paste back: the version or the manifest is the last thing to edit. */
 function restoreOf({ exposure, mountedBy }: OpenedPage, places: readonly string[]): string {
-  const { fact, was } = exposure;
+  const { was } = exposure;
+  const key = movedKey(exposure);
   if (mountedBy !== undefined) {
-    const listed = was.map((permission) => `'${permission}'`).join(', ');
-    return `x routes --json   # ${mountedBy}() mounts it: put back the permissions ${listed}.`;
+    const listed = was.map((value) => `'${value}'`).join(', ');
+    return `x routes --json   # ${mountedBy}() mounts it: put back the ${key} ${listed}.`;
   }
   const where =
     places.length === 0 ? "each page's file (x routes --json names it)" : places.join(' or ');
+  if (key === 'render') {
+    return `cache: 'no-store'   // add it in ${where}, or put render: '${was[0] ?? ''}' back.`;
+  }
   const rule =
-    fact === 'permissions'
+    key === 'permissions'
       ? `policy: { permission: '${was[0] ?? ''}' }`
       : was[0] === 'private'
         ? "cache: { mode: 'private' }"

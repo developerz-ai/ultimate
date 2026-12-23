@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { exec } from './exec';
-import { isFocused } from './test-silent';
+import { emptyFiles, isFocused } from './test-silent';
 import { runCovered } from './verify-coverage-run';
 import { runParallel } from './verify-test-run';
 
@@ -38,13 +38,13 @@ const runnerOf =
     exec(command, { ...options, env: { ...HERE, ...SHAPES[shape], ...options.env } });
 
 const run = {
-  unit: (shape: Shape) =>
-    runCovered({ root, runner: runnerOf(shape), files, workers: 1, env: envOf(shape) }),
-  contract: (shape: Shape) =>
+  unit: (shape: Shape, handed = files) =>
+    runCovered({ root, runner: runnerOf(shape), files: handed, workers: 1, env: envOf(shape) }),
+  contract: (shape: Shape, handed = files) =>
     runParallel({
       root,
       runner: runnerOf(shape),
-      files: files.map((path) => ({ path, bytes: 1 })),
+      files: handed.map((path) => ({ path, bytes: 1 })),
       workers: 2,
       type: 'contract',
       env: envOf(shape),
@@ -66,6 +66,38 @@ describe.each([
       expect.stringContaining('no test registered by apps/web/app/empty.test.ts:'),
     ]);
   });
+});
+
+// `--parallel` prints no header at all then: only bun's closing `Ran 0 tests` says it.
+test.each([
+  ['unit', 'bare'],
+  ['contract', 'bare'],
+  ['contract', 'coloured'],
+] as const)('%s, %s, over files that are all empty: each is named', async (type, shape) => {
+  const empty = ['apps/web/app/a.test.ts', 'apps/web/app/b.test.ts'];
+  for (const path of empty) await Bun.write(join(root, path), 'export const helper = 1;\n');
+  const outcome = await run[type](shape, empty);
+  expect([outcome.ok, outcome.warnings]).toEqual([
+    true,
+    [expect.stringContaining(`no test registered by ${empty.join(', ')}:`)],
+  ]);
+});
+
+test('output naming no file is evidence of an empty one only when bun counted no test', () => {
+  const emptyIn = (stdout: string) =>
+    emptyFiles({
+      files: ['a.test.ts'],
+      result: { command: [], code: 0, ok: true, stdout, stderr: '', durationMs: 0 },
+    });
+  expect(emptyIn('.\n\n1 pass\n0 fail\nRan 1 test across 1 file. [4.00ms]\n')).toEqual([]);
+  // `-t` over a file whose tests all have another name: bun counts them as skipped, not as none.
+  expect(emptyIn('error: regex "no" matched 0 tests. Searched 1 file (skipping 1 test)\n')).toEqual(
+    [],
+  );
+  // A nested run's own closing line, printed by a test of this one: the last line is bun's.
+  const nested = 'Ran 0 tests across 1 file. [1.00ms]\n';
+  expect(emptyIn(`${nested}.\nRan 1 test across 1 file. [4.00ms]\n`)).toEqual([]);
+  expect(emptyIn(nested)).toEqual(['a.test.ts']);
 });
 
 test('focus is read from code: every spelling of it, never a comment, a string or another object', () => {

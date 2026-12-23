@@ -50,6 +50,25 @@ describe('unit · the members of an interface', () => {
     expect((await interfaceMembers(lone, 'gone.ts', 'A')).unresolved).toEqual(['gone.ts#A']);
   });
 
+  test('an accessor is a member, and one called `get` still is', () => {
+    const source = 'interface A { get size(): number; set size(to: number); get(key: string): B }';
+    expect(declaredInterface(source, 'A')?.own).toEqual(['size', 'size', 'get']);
+  });
+
+  test('an import inside a string is text: the parent is read from the real one', async () => {
+    const sources: Readonly<Record<string, string>> = {
+      'a.ts': `const EMITTED = \`
+import type { Far } from './fake';
+\`;
+import type { Far } from './far';
+interface A extends Far { b(): void }`,
+      'fake.ts': 'interface Far { wrong(): void }',
+      'far.ts': 'interface Far { right(): void }',
+    };
+    const { members } = await interfaceMembers(async (file) => sources[file], 'a.ts', 'A');
+    expect([...members].sort()).toEqual(['b', 'right']);
+  });
+
   test('two interfaces that extend each other end', async () => {
     const loop = async () =>
       'interface A extends B { a(): void }\ninterface B extends A { b(): void }';

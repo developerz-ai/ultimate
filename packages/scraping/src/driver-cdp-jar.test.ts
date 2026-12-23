@@ -35,6 +35,13 @@ async function openOn(
     return Promise.resolve(routes[pathname]?.() ?? new Response('{}'));
   }) as typeof globalThis.fetch;
   const browser = fakeCdpBrowser({ url: SHOP, html: '', cookies, refuseCookie });
+  const { setCookie } = browser;
+  /** The cookies of each `setCookie` call: one round trip to the browser. */
+  const trips: number[] = [];
+  browser.setCookie = (...next) => {
+    trips.push(next.length);
+    return setCookie(...next);
+  };
   const session = await localBrowser({
     launcher: { launch: () => Promise.resolve(browser) },
   }).open({
@@ -48,7 +55,7 @@ async function openOn(
     globalThis.fetch = real;
     await session.close();
   };
-  return { http: session.http, page: session.page, sent };
+  return { http: session.http, page: session.page, sent, trips };
 }
 
 const setting = (...lines: readonly string[]) => {
@@ -94,6 +101,16 @@ describe('unit · the HTTP leg keeps the cookies it is sent', () => {
     await http.request(`${SHOP}/api/2`);
     expect(sent).toEqual(['/api/1', '/api/2 ok=1']);
   });
+});
+
+test('unit · the cookies of one answer cross to the browser together, in the order they were set', async () => {
+  const { http, sent, trips } = await openOn({
+    '/api/1': () =>
+      new Response('{}', { headers: setting('a=1; Path=/', 'b=1; Path=/', 'a=2; Path=/') }),
+  });
+  for (const n of [1, 2]) await http.request(`${SHOP}/api/${n}`);
+  expect(trips).toEqual([3]);
+  expect(sent).toEqual(['/api/1', '/api/2 b=1; a=2']);
 });
 
 test('unit · one nameless cookie on the site does not end the session', async () => {

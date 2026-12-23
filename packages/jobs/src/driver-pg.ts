@@ -393,7 +393,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     // Which statement, and its three kinds of answer row — `driver-pg-claim-sql.ts`.
     claim: (claimOptions) => pgClaim(exec, clock, claimOptions),
 
-    // Whether each landed, and the edit a run it ends was followed by: `driver-pg-settle.ts`.
+    // `ack` and `nack`: each answers whether it landed, and one that ends a run starts the edit
+    // recorded behind it in the same write (`driver-pg-settle.ts`).
     ...pgSettles(exec, clock, tally),
 
     async heartbeat(jobId: string, heartbeatOptions: HeartbeatOptions): Promise<boolean> {

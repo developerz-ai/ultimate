@@ -298,7 +298,7 @@ admitted step's peak sum to no more than it. A step that does not fit runs in it
 | `GATE_PARENT_PEAK_MB` | 1,024 | the gate's own process |
 
 **`typecheck` narrows to the limit too**, less 704 MiB for the parent (`typecheckWidthFlags`): two
-builders (4,160 MiB), one (3,264), one with one checker (2,368, the floor: a smaller limit still gets
+builders (4,288 MiB), one (3,264), one with one checker (2,368, the floor: a smaller limit still gets
 it). At a 4 GB cap that is `--builders 1`, where two were OOM-killed. The startup report prints the
 line the step runs: `typecheck: tsc -b --builders 2 --pretty false`. A scaffolded app has no project
 references and compiles as one `-p` program, so there is no width to narrow.

@@ -61,6 +61,50 @@ describe('unit · rows added to an object land in its own layout', () => {
   });
 });
 
+describe('unit · a keyed line lands between the object’s own entries, never inside one', () => {
+  test.each([
+    [
+      'a template literal whose lines read like entries',
+      '\n  about: `first\nrole\nlast`,\n  zone: z,\n',
+      '\n  about: `first\nrole\nlast`,\n  name: n,\n  zone: z,\n',
+    ],
+    [
+      'a nested object',
+      '\n  a: {\n    b: 2,\n    zone: 3,\n  },\n  zone: z,\n',
+      '\n  a: {\n    b: 2,\n    zone: 3,\n  },\n  name: n,\n  zone: z,\n',
+    ],
+    [
+      'a nested object that is the last entry',
+      '\n  a: {\n    zone: 3,\n  }\n',
+      '\n  a: {\n    zone: 3,\n  },\n  name: n,\n',
+    ],
+    [
+      'a comment shaped like an entry',
+      '\n  a: 1,\n  // was:\n  // zone: old,\n  zone: z,\n',
+      '\n  a: 1,\n  // was:\n  // zone: old,\n  name: n,\n  zone: z,\n',
+    ],
+    [
+      'a brace that shares the last entry’s row',
+      '\n  a: f({\n    b: 1 }) ',
+      '\n  a: f({\n    b: 1 }),\n  name: n,\n',
+    ],
+    [
+      'a comment beside an entry, on one line',
+      ' zone, /* why: a, b */ a ',
+      '\n  /* why: a, b */ a,\n  name: n,\n  zone,\n',
+    ],
+    [
+      'a nested object on one line',
+      ' zone: { a: 1, b: 2 }, call: f(1, 2) ',
+      '\n  call: f(1, 2),\n  name: n,\n  zone: { a: 1, b: 2 },\n',
+    ],
+  ])('%s', (_name, body, expected) => {
+    const next = withKeyedLine(body, 'name', '  name: n,', '  ');
+    expect(next).toBe(expected);
+    expect(parses(`const x = {${next}};`)).toBe(true);
+  });
+});
+
 describe('unit · an import is added once, whatever the quotes', () => {
   const line = "import { b } from '@app/b';";
   test('one already there in double quotes is there', () => {

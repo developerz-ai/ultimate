@@ -130,13 +130,20 @@ export interface QueryOptions extends FeatureTarget {
   readonly slicePolicy?: string;
 }
 
+/** The repo's own `list`, up to the next export; the whole module when it declares none. */
+const listIn = (repo: string): string =>
+  /\bexport\s+(?:(?:async\s+)?function|const)\s+list\b[\s\S]*?(?=\nexport\b|$)/.exec(repo)?.[0] ??
+  repo;
+
 /**
  * Whether `repo.list` answers only the rows nobody archived. Read off the repo when one is on disk:
- * the SQL and the in-memory half are one read, so a filter only one of them has is two answers.
+ * the SQL and the in-memory half are one read, so a filter only one of them has is two answers. Off
+ * `list` alone: an `archive()` beside it writes the same column.
  */
 const readsUnarchived = (target: QueryOptions): boolean =>
   /\barchivedAt\s*:/.test(stripComments(target.sliceEntity ?? '')) &&
-  (target.sliceRepo === undefined || /\barchivedAt\b/.test(stripComments(target.sliceRepo)));
+  (target.sliceRepo === undefined ||
+    /\barchivedAt\b/.test(listIn(stripComments(target.sliceRepo))));
 
 export function queryFiles(rawName: string, target: QueryOptions): readonly GeneratedFile[] {
   const name = names(rawName);

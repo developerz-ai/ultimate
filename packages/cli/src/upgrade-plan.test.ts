@@ -261,6 +261,14 @@ describe('unit · planWalk', () => {
     ]);
   });
 
+  test('a major with no release of its own is stepped over, never waited for', () => {
+    const versions = ['19.4.0', '20.0.0-rc.1', '21.0.0', '22.1.0'];
+    expect(walk(['19.4.0'], '22.1.0', versions).map(([from, to]) => [from, to])).toEqual([
+      ['19.4.0', '21.0.0'],
+      ['21.0.0', '22.1.0'],
+    ]);
+  });
+
   test('a --to npm has not published, or one below the pins, is refused before any hop', () => {
     expect(() => walk(['19.4.0'], '99.0.0')).toThrow('X_UPGRADE_VERSION_UNPUBLISHED');
     expect(() => walk(['19.4.0'], '7.0.0')).toThrow('X_UPGRADE_HOP_TOO_WIDE');

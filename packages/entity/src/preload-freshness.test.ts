@@ -3,7 +3,14 @@
 // first answer until its attempt ended. Statements are counted, never rows guessed at.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type Clock, ctxOf, instrument, runWithContext, userActor } from '@ultimat3/core';
+import {
+  type Clock,
+  ctxOf,
+  instrument,
+  resetInstrumentation,
+  runWithContext,
+  userActor,
+} from '@ultimat3/core';
 import {
   db,
   type RecordingClient,
@@ -114,6 +121,24 @@ describe('a cache bust says some row was rewritten', () => {
       bust();
       await poll();
       expect(reads()).toBe(2);
+    });
+  });
+
+  // Any other suite's teardown does this. The listener was thought to be there still, and from then
+  // on no bust of the process was heard.
+  test('and still does after a suite dropped every subscription', async () => {
+    await inJob(async () => {
+      await page();
+      await poll();
+    });
+    resetInstrumentation();
+    await inJob(async () => {
+      await page();
+      await poll();
+      const before = reads();
+      bust();
+      await poll();
+      expect(reads()).toBe(before + 1);
     });
   });
 

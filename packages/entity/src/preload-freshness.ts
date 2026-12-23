@@ -3,7 +3,7 @@
 // here at all, so a job that polled a row with `findById` read the first answer until its attempt
 // ended. Three signals bound that: a cache bust, the end of a transaction, and age.
 
-import { subscribe } from '@ultimat3/core';
+import { subscribe, subscribed } from '@ultimat3/core';
 import { currentTx } from '@ultimat3/db';
 import { entityNow } from './clock';
 
@@ -27,13 +27,14 @@ let watching = false;
 
 /**
  * On the first bucket, never at import: an app that reads no page subscribes to nothing. Once per
- * process — `resetInstrumentation()`, a test's, drops it, and age still bounds what is served.
+ * process, and once more when `resetInstrumentation()`, a test's, has dropped it: the flag alone
+ * went on saying it was there, and no bust was heard by any suite after that one.
  *
  * `forget` drops what the request that ran the bust itself preloaded, at once: it is saying that
  * something it just did changed rows, a raw statement's included.
  */
 const watchBusts = (forget: () => void): void => {
-  if (watching) return;
+  if (watching && subscribed('cache.invalidate')) return;
   watching = true;
   subscribe('cache.invalidate', () => {
     busts += 1;

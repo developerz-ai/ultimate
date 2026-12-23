@@ -76,8 +76,9 @@ const NOTED: readonly SupersededWorkaround[] = [
     pattern: {
       comment: [
         // Present tense only, and never `x token grant`, which is still planned: a changelog line
-        // saying the command "exited X_NOT_IMPLEMENTED" is history, not a workaround.
-        /\bx token`?(?! grant)\s+(?:\w+\s+){0,3}?(?:is|isn't|still|remains)\s+(?:not (?:yet )?(?:implemented|shipped|available)|unimplemented|planned|a stub)\b|\bx token`?(?! grant)[^.]*\bexits\s+`?X_NOT_IMPLEMENTED/i,
+        // saying the command "exited X_NOT_IMPLEMENTED" is history, not a workaround. The gap stops at the
+        // next `x token`: that one starts its own match, and a scan past it is quadratic.
+        /\bx token`?(?! grant)\s+(?:\w+\s+){0,3}?(?:is|isn't|still|remains)\s+(?:not (?:yet )?(?:implemented|shipped|available)|unimplemented|planned|a stub)\b|\bx token`?(?! grant)(?:(?!\bx token)[^.])*\bexits\s+`?X_NOT_IMPLEMENTED/i,
       ],
     },
     shippedIn: '31.17.0',

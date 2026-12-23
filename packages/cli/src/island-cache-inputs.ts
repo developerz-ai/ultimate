@@ -6,8 +6,8 @@
 // (the lockfile, the tsconfig chain, the package manifests).
 
 // why: Bun ships no directory listing (`readdir` answers the names a resolver chooses between), no
-// `realpath` and no `lstat`.
-import { lstat, readdir, realpath } from 'node:fs/promises';
+// `realpath`, no `lstat` and no directory `stat`.
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 // why: Bun ships no path API; the bundler names its inputs relative to the building process's cwd.
 import { basename, dirname, join, resolve } from 'node:path';
 import { trimTrailingSlashes } from '@ultimat3/core';
@@ -17,14 +17,15 @@ import { hasPathSegment } from './path-segments';
 /** One path's digest, or `undefined` when it is gone — each path read once per `buildIslands`. */
 export type InputDigester = (path: string) => Promise<string | undefined>;
 
-/** File bytes, hashed once per path. */
+/** File bytes, hashed once per path — `undefined` when it is gone. */
 export function inputDigester(): InputDigester {
   const seen = new Map<string, Promise<string | undefined>>();
   return (path) => {
     let digest = seen.get(path);
     if (digest === undefined) {
-      const file = Bun.file(path);
-      digest = file.exists().then(async (ok) => (ok ? contentHash(await file.text()) : undefined));
+      digest = Bun.file(path)
+        .text()
+        .then(contentHash, () => undefined);
       seen.set(path, digest);
     }
     return digest;
@@ -116,7 +117,7 @@ export function packageLinks(
   return [...links.values()];
 }
 
-/** What a link reaches, and when it was last made to reach it. */
+/** What a link reaches, and when that last changed. */
 export interface InstalledPackage {
   /** Its real directory and its manifest: a link that moved, and a package replaced in place. */
   readonly digest: string;
@@ -127,6 +128,19 @@ export type PackageDigester = (link: PackageLink) => Promise<InstalledPackage>;
 
 const ABSENT: InstalledPackage = { digest: 'absent', movedAt: 0 };
 
+/**
+ * When an install last touched what `link` reaches. The link alone says it moved; a package
+ * replaced behind an unmoved one shows in its directory (a file swapped in, whose own mtime is the
+ * package cache's) or its manifest (written over). Gone since it was found is moving right now.
+ */
+const lastMoved = async (link: string, real: string, manifest: string): Promise<number> => {
+  const times = [lstat(link), stat(real), stat(manifest).catch(() => undefined)];
+  return Promise.all(times).then(
+    (stats) => Math.max(...stats.map((one) => one?.mtimeMs ?? 0)),
+    () => Number.POSITIVE_INFINITY,
+  );
+};
+
 /** The nearest `node_modules/<name>` at or above the importer, as Bun finds it; each read once. */
 export function packageDigester(): PackageDigester {
   const seen = new Map<string, Promise<InstalledPackage>>();
@@ -134,11 +148,14 @@ export function packageDigester(): PackageDigester {
     const path = join(dir, 'node_modules', name);
     const real = await realpath(path).catch(() => undefined);
     if (real === undefined) return dirname(dir) === dir ? ABSENT : at(dirname(dir), name);
-    const manifest = await Bun.file(join(real, 'package.json'))
+    const manifest = join(real, 'package.json');
+    const text = await Bun.file(manifest)
       .text()
       .catch(() => '');
-    const { mtimeMs } = await lstat(path);
-    return { digest: contentHash(`${real}\0${manifest}`), movedAt: mtimeMs };
+    // Asked after the manifest is read: a swap between the two leaves the later time, never a new
+    // digest under an old one.
+    const movedAt = await lastMoved(path, real, manifest);
+    return { digest: contentHash(`${real}\0${text}`), movedAt };
   };
   const at = (dir: string, name: string): Promise<InstalledPackage> => {
     const key = `${dir}\0${name}`;

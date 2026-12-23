@@ -26,7 +26,14 @@ export interface SourceModule {
 /** What a name stands for: a value written in this app, or an export of a package. */
 export type Binding =
   | { readonly kind: 'local'; readonly node: AstNode; readonly module: SourceModule }
-  | { readonly kind: 'package'; readonly specifier: string; readonly name: string };
+  | PackageBinding;
+
+interface PackageBinding {
+  readonly kind: 'package';
+  /** `a or b` when a barrel stars several packages and any of them may export the name. */
+  readonly specifier: string;
+  readonly name: string;
+}
 
 export interface SourceModules {
   /** The module at an app-root-relative path; undefined when it is missing or does not parse. */
@@ -130,13 +137,19 @@ export function sourceModules(root: string): SourceModules {
           : imported(module, source, local, next);
       }
     }
+    const packages: PackageBinding[] = [];
     for (const statement of module.body) {
       if (statement.type !== 'ExportAllDeclaration') continue;
       const source = stringValue(child(statement, 'source'));
       const found = source === undefined ? undefined : await imported(module, source, name, next);
       if (found?.kind === 'local') return found;
+      if (found !== undefined) packages.push(found);
     }
-    return undefined;
+    // A package's exports are not read here, so its star may be where the name comes from: said,
+    // or the caller takes the name for one nobody exports.
+    const [first] = packages;
+    if (first === undefined) return undefined;
+    return { ...first, specifier: packages.map(({ specifier }) => specifier).join(' or ') };
   };
 
   const nameIn = async (

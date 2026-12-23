@@ -76,6 +76,28 @@ const opened = async (
   return contractDiffOutcome(tree.path, noGit, built());
 };
 
+/** One page a package mounts, itself or — `claimed` — through the app file that serves its config. */
+const mountPage = (
+  permissions: readonly string[],
+  {
+    claimed = false,
+    route = { policy: { permission: 'admin:read' } },
+  }: { readonly claimed?: boolean; readonly route?: Partial<RouteDefinition> } = {},
+): void => {
+  clearRoutes();
+  const config = defineRoute({ render: 'ssr', offline: 'network-only', meta, ...route });
+  const mount = {
+    key: '/admin',
+    by: 'defineAdmin',
+    file: '@ultimat3/admin',
+    surface: 'app',
+  } as const;
+  registerMountedRoutes({ ...mount, claimable: (_path, given) => claimed && given === config }, [
+    { path: '/admin/posts', permissions, config },
+  ]);
+  if (claimed) registerRoute({ file: pageOf('admin/posts'), config });
+};
+
 describe('unit · contract-diff says a page opened', () => {
   test('green, with the page, both rules, the files it is built in, and the guard to put back', async () => {
     const outcome = await opened(['members']);
@@ -107,6 +129,24 @@ describe('unit · contract-diff says a page opened', () => {
     }
   });
 
+  // `at` is a path a reader opens: a function is said in the text, and is never one.
+  test.each([
+    ['a package builds', "from '@acme/routes'", 'memberRoute() from @acme/routes', pageOf('a')],
+    ['a call hides', "from '../member-route'", `make() at ${WRAPPER}`, WRAPPER],
+  ])('pages %s: the text names the function, and at is a file', async (_, from, said, at) => {
+    const names = ['a', 'b'];
+    await opened(names);
+    await Bun.write(`${tree.path}/${WRAPPER}`, 'export const memberRoute = (r: I) => make(r);\n');
+    for (const name of names) {
+      const source = `import { memberRoute } ${from};\nexport const config = memberRoute({ meta });\n`;
+      await Bun.write(`${tree.path}/${pageOf(name)}`, source);
+    }
+    const { findings } = await contractDiffOutcome(tree.path, noGit, built());
+    expect(findings.map((one) => one.at)).toEqual([at]);
+    expect(findings[0]?.cause).toContain(`/a (${pageOf('a')} + ${said})`);
+    expect(findings[0]?.fix).toContain(`put it back in ${said}.`);
+  });
+
   test('a private page a shared cache may keep names the cache to put back', async () => {
     const [finding] = (await opened(['members'], {}, { cache: 'no-store' })).findings;
     expect(finding?.cause).toStartWith(
@@ -118,28 +158,27 @@ describe('unit · contract-diff says a page opened', () => {
     expect(kept?.fix).toStartWith("cache: { mode: 'private' }   // put it back in ");
   });
 
-  test('a mounted page names the call that mounts it, and has no file to open', async () => {
-    const mount = (permissions: readonly string[]): void => {
-      clearRoutes();
-      registerMountedRoutes(
-        { key: '/admin', by: 'defineAdmin', file: '@ultimat3/admin', surface: 'app' },
-        [
-          {
-            path: '/admin/posts',
-            permissions,
-            config: defineRoute({
-              render: 'ssr',
-              offline: 'network-only',
-              policy: { permission: 'admin:read' },
-              meta,
-            }),
-          },
-        ],
-      );
-    };
-    mount(['admin:read', 'posts:read']);
+  // `site/`: the one surface that serves both modes, where an `ssr` page is shared by default.
+  test('a page that renders per request now names the cache to add, or the render it had', async () => {
+    const file = 'apps/web/site/pricing/page.tsx';
+    const config = { offline: 'network-only', meta } as const;
+    registerRoute({ file, config: defineRoute({ ...config, render: 'static' }) });
     await writeAppManifest(tree.path, built());
-    mount(['admin:read']);
+    clearRoutes();
+    registerRoute({ file, config: defineRoute({ ...config, render: 'ssr' }) });
+    const [finding] = (await contractDiffOutcome(tree.path, noGit, built())).findings;
+    expect(finding?.cause).toBe(
+      `render static -> ssr, cache shared: a CDN may keep one visitor's page and answer others with it, on /pricing (${file})`,
+    );
+    expect(finding?.fix).toStartWith(
+      `cache: 'no-store'   // add it in ${file}, or put render: 'static' back. Only if`,
+    );
+  });
+
+  test('a mounted page names the call that mounts it, and has no file to open', async () => {
+    mountPage(['admin:read', 'posts:read']);
+    await writeAppManifest(tree.path, built());
+    mountPage(['admin:read']);
     const [finding] = (await contractDiffOutcome(tree.path, noGit, built())).findings;
     expect(finding?.cause).toBe(
       'gate loosened, admin:read + posts:read -> admin:read: visitors without posts:read are served /admin/posts (defineAdmin())',
@@ -148,6 +187,33 @@ describe('unit · contract-diff says a page opened', () => {
       "x routes --json   # defineAdmin() mounts it: put back the permissions 'admin:read', 'posts:read'.",
     );
     expect(finding).not.toHaveProperty('at');
+  });
+
+  // The file holds a config the mounter issued: neither permission is the file's to write.
+  test('a mounted page an app file serves is still gated by the mount', async () => {
+    mountPage(['admin:read', 'posts:read'], { claimed: true });
+    await writeAppManifest(tree.path, built());
+    mountPage(['admin:read'], { claimed: true });
+    const [finding] = (await contractDiffOutcome(tree.path, noGit, built())).findings;
+    expect(finding?.cause).toEndWith('are served /admin/posts (defineAdmin())');
+    expect(finding?.fix).toStartWith(
+      "x routes --json   # defineAdmin() mounts it: put back the permissions 'admin:read', 'posts:read'.",
+    );
+    expect(finding).not.toHaveProperty('at');
+  });
+
+  test('a mounted page whose cache or render opened names that, never a permission', async () => {
+    const fixes: (string | undefined)[] = [];
+    for (const was of [{ cache: 'no-store' }, { render: 'static' }] as const) {
+      mountPage([], { route: was });
+      await writeAppManifest(tree.path, built());
+      mountPage([], { route: {} });
+      fixes.push((await contractDiffOutcome(tree.path, noGit, built())).findings[0]?.fix);
+    }
+    expect(fixes.map((fix) => fix?.split('. ')[0])).toEqual([
+      "x routes --json   # defineAdmin() mounts it: put back the cache 'no-store'",
+      "x routes --json   # defineAdmin() mounts it: put back the render 'static'",
+    ]);
   });
 
   test('another permission says who it lets in, and leaves the step green: it may be a rename', async () => {

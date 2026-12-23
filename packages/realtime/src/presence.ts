@@ -152,15 +152,29 @@ export class PresenceRegistry {
   async leave(name: Topic, id: string): Promise<void> {
     const current = await this.#find(name, id);
     await this.#transport.shared.drop(this.#key(name), id);
-    await this.#emit(
+    await this.#sayLeft(
       name,
-      'leave',
       current
         ? [current]
         : [{ id, actorId: null, meta: {}, updatedAt: this.#clock.now().getTime() }],
     );
-    // After the frame, never before it: `sweep` announces whoever is tracked and no longer there.
-    this.#track(name).delete(id);
+  }
+
+  /**
+   * Forgotten before the frame goes out: one who re-joins meanwhile is tracked again, and a delete
+   * after it took them too — live, unknown here, and their own expiry never announced. A leave the
+   * bus refused is still owed, so they are put back for the next sweep to pay it.
+   */
+  async #sayLeft(name: Topic, gone: readonly PresenceMember[]): Promise<void> {
+    const tracked = this.#track(name);
+    for (const member of gone) tracked.delete(member.id);
+    try {
+      await this.#emit(name, 'leave', gone);
+    } catch (error) {
+      // Asked for again: a pass that found the room empty meanwhile has dropped the set above.
+      for (const member of gone) this.#track(name).add(member.id);
+      throw error;
+    }
   }
 
   async list(name: Topic): Promise<readonly PresenceMember[]> {
@@ -195,9 +209,7 @@ export class PresenceRegistry {
       }
     }
     for (const id of liveIds) tracked.add(id);
-    if (gone.length > 0) await this.#emit(name, 'leave', gone);
-    // Forgotten only once it is said: a refused leave is still owed, and the next sweep pays it.
-    for (const member of gone) tracked.delete(member.id);
+    if (gone.length > 0) await this.#sayLeft(name, gone);
     return gone;
   }
 

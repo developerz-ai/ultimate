@@ -142,7 +142,8 @@ function encodeAs(mode: HeaderMode, value: string, lead: number): string {
  * an 8-bit octet on a wire this package never negotiates SMTPUTF8 for, so it is the display name
  * that gets encoded — the addr-spec is copied through untouched, because a mailbox is the
  * server's to parse and an encoded word is not one. An address with no phrase, or an ASCII
- * phrase with no special in it, comes back byte-identical; an ASCII phrase holding one is quoted.
+ * phrase with no special in it, comes back byte-identical; an ASCII phrase holding one is quoted,
+ * and one with a run no fold could break is encoded, as `encodeHeaderValue` does for a subject.
  *
  * The MAILBOX is a different question and `hasNonAsciiAddrSpec` is where it is asked: RFC 2047
  * encoded words are legal in a phrase and nowhere else, so there is no encoding this function
@@ -153,9 +154,14 @@ export function encodeAddressPhrase(address: string, lead = CONTINUATION_LEAD): 
   if (match === null) return address;
   const phrase = address.slice(0, match.index).trim();
   if (phrase === '') return address;
-  if (!isPureAscii(phrase)) return `${encodeHeaderValue(phrase, lead)} <${match[1] ?? ''}>`;
-  if (!needsQuoting(phrase)) return address;
-  return `"${phrase.replace(/["\\]/g, (char) => `\\${char}`)}" <${match[1] ?? ''}>`;
+  const quoted = needsQuoting(phrase)
+    ? `"${phrase.replace(/["\\]/g, (char) => `\\${char}`)}"`
+    : phrase;
+  // Measured as it would be sent: the escapes count towards the line too.
+  if (!isPureAscii(phrase) || hasUnfoldableRun(quoted, lead)) {
+    return `${encodedWords(phrase, lead)} <${match[1] ?? ''}>`;
+  }
+  return quoted === phrase ? address : `${quoted} <${match[1] ?? ''}>`;
 }
 
 /**
@@ -209,7 +215,10 @@ export function addressDomain(address: string): string {
  * the field name: a full-width one did not, and there is no fold point in front of it.
  */
 export function encodeHeaderValue(value: string, lead = CONTINUATION_LEAD): string {
-  if (isPureAscii(value) && !hasUnfoldableRun(value, lead)) return value;
+  return isPureAscii(value) && !hasUnfoldableRun(value, lead) ? value : encodedWords(value, lead);
+}
+
+function encodedWords(value: string, lead: number): string {
   // Encoded-words are joined by a plain space, not a hard fold: RFC 2047 says any linear
   // whitespace between adjacent encoded-words is discarded on decode, so `foldHeaderLine`
   // is free to turn that space into a CRLF continuation later without changing the meaning.
@@ -261,21 +270,25 @@ function isPureAscii(value: string): boolean {
  * stopping there sent the whole rest of the header as one line.
  */
 export function foldHeaderLine(name: string, value: string): string {
+  const whole = `${name}: ${value}`;
   const lines: string[] = [];
-  let remainder = `${name}: ${value}`;
+  // Offsets into the one string, each line sliced out once: cutting the rest off again per line
+  // was quadratic in a value the app's own user may have written.
+  let start = 0;
   // The space after the colon is not a fold point, and neither is a continuation's own leading
   // space: folding there would emit a line holding nothing but the field name.
   let earliest = name.length + 1;
   const limit = value.includes(ENCODED_WORD_PREFIX) ? MAX_ENCODED_LINE : MAX_FOLD_LINE;
-  while (remainder.length > limit) {
-    const before = remainder.lastIndexOf(' ', limit);
-    const at = before > earliest ? before : remainder.indexOf(' ', limit + 1);
+  while (whole.length - start > limit) {
+    const before = whole.lastIndexOf(' ', start + limit);
+    const at = before > earliest ? before : whole.indexOf(' ', start + limit + 1);
     if (at === -1) break;
-    lines.push(remainder.slice(0, at));
-    remainder = ` ${remainder.slice(at + 1)}`;
-    earliest = 0;
+    lines.push(whole.slice(start, at));
+    // The space folded at is the one the continuation opens with.
+    start = at;
+    earliest = at;
   }
-  lines.push(remainder);
+  lines.push(whole.slice(start));
   return lines.join(CRLF);
 }
 

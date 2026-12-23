@@ -31,8 +31,8 @@ const MIB = 2 ** 20;
  */
 export const TSC_BUILDERS = 2;
 
-/** `tsc -b --builders 2` from cold, GOMAXPROCS=4: the table's highest such row, rounded up. */
-export const TYPECHECK_BUILD_PEAK_MB = 4160;
+/** `tsc -b --builders 2` from cold, GOMAXPROCS=4: its highest reading, 4,251 MB (below), rounded up. */
+export const TYPECHECK_BUILD_PEAK_MB = 4288;
 
 /**
  * The heaviest compiler a host check starts: `tsc -p tsconfig.tests.json`, every test source as one

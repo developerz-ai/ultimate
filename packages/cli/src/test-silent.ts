@@ -5,6 +5,7 @@
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { maskLiterals, stripComments } from '@ultimat3/core';
+import { plainBunOutput } from './bun-output';
 import { execOutput } from './exec';
 import { msg } from './messages';
 import type { TestProcess } from './test-finished';
@@ -28,14 +29,20 @@ const TEST_LINE = /^\((?:pass|fail|skip|todo)\) /;
 export const isFocused = (source: string): boolean =>
   source.includes('.only') && FOCUSED.test(maskLiterals(stripComments(source)));
 
+/** Bun's closing line, and the tests it counted. `-t` matching none prints another line instead. */
+const CLOSING = /^Ran (\d+) tests? across /gm;
+const ranNone = (output: string): boolean =>
+  [...plainBunOutput(output).matchAll(CLOSING)].at(-1)?.[1] === '0';
+
 /**
  * The files of one finished process that registered no test. A plain run prints such a file's
  * header over nothing; `--parallel` prints no header for it. Output naming none of the files (a
- * `--reporter=dots` run) says nothing about any of them.
+ * `--reporter=dots` run) says nothing about any of them, unless bun closes on no test at all.
  */
 export function emptyFiles(run: TestProcess): readonly string[] {
-  const sections = fileSections(execOutput(run.result), run.files);
-  if (sections.size === 0) return [];
+  const output = execOutput(run.result);
+  const sections = fileSections(output, run.files);
+  if (sections.size === 0 && !ranNone(output)) return [];
   const spoke = (file: string): boolean =>
     sections.get(file)?.some((line) => TEST_LINE.test(line)) === true;
   return [...new Set(run.files.map(normalPath))].filter((file) => !spoke(file)).sort();

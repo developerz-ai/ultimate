@@ -203,6 +203,16 @@ const exists = (year: number, month: number, day: number): boolean =>
   day >= 1 &&
   day <= new Date(Date.UTC(2000 + (year % 400), month, 0)).getUTCDate();
 
+const numbersOf = (sample: string): readonly number[] =>
+  DAY.exec(sample)?.slice(1).map(Number) ?? [];
+
+/** Date-shaped, and no day there is. */
+const offCalendar = (sample: string): boolean => {
+  const [year, month, day] = numbersOf(sample);
+  if (year === undefined || month === undefined || day === undefined) return false;
+  return !exists(year, month, day);
+};
+
 const two = (value: number): string => String(value).padStart(2, '0');
 
 /**
@@ -210,9 +220,8 @@ const two = (value: number): string => String(value).padStart(2, '0');
  * and every reader of a date refuses it. Moved only where the pattern accepts the day it moves to.
  */
 function onCalendar(sample: string, judge: RegExp): string {
-  const [year, month, day] = DAY.exec(sample)?.slice(1).map(Number) ?? [];
-  if (year === undefined || month === undefined || day === undefined) return sample;
-  if (exists(year, month, day)) return sample;
+  if (!offCalendar(sample)) return sample;
+  const [year = 0, month = 0, day = 0] = numbersOf(sample);
   // Every month has 28 days, so the year never decides whether the moved day is one.
   const rest = `${two(((month + 11) % 12) + 1)}-${two(((day + 27) % 28) + 1)}`;
   const moved = `${year === 0 ? '2000' : sample.slice(0, 4)}-${rest}`;
@@ -234,9 +243,12 @@ export function patternSamples(pattern: RegExp, seed: number, count = 4): readon
   // `lastIndex` would make `test` stateful under `g`/`y`; a copy without them judges each draw.
   const judge = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''));
   const out: string[] = [];
+  /** Days the calendar lacks: an answer only where the pattern drew nothing else. */
+  const unreal: string[] = [];
   for (let attempt = 0; attempt < count * ATTEMPTS && out.length < count; attempt += 1) {
     const sample = onCalendar(draw(tree, random), judge);
-    if (judge.test(sample) && !out.includes(sample)) out.push(sample);
+    const held = offCalendar(sample) ? unreal : out;
+    if (judge.test(sample) && !held.includes(sample)) held.push(sample);
   }
-  return out;
+  return out.length > 0 ? out : unreal.slice(0, count);
 }

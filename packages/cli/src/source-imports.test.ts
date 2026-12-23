@@ -27,6 +27,20 @@ describe('unit · an import reads the same however it is spelled', () => {
     });
   }
 
+  test('`type` is a modifier only where a name follows it', () => {
+    const list = 'type as T, type, type Row, type Row as R, type as as, type type as Kind';
+    const named = readImports(`import { ${list} } from './m';`)[0]?.named ?? [];
+    expect(named.map((name) => name.text)).toEqual(list.split(', '));
+    expect(named.map((name) => [name.imported, name.local])).toEqual([
+      ['type', 'T'],
+      ['type', 'type'],
+      ['Row', 'Row'],
+      ['Row', 'R'],
+      ['type', 'as'],
+      ['type', 'Kind'],
+    ]);
+  });
+
   test('a default, a namespace, a type and a side effect, told apart', () => {
     const source = [
       "import en from './en.json' with { type: 'json' };",

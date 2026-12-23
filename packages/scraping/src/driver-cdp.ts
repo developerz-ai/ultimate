@@ -156,16 +156,22 @@ const withWedgeSignal = (run: AbortSignal | undefined, guard: AbortSignal): Abor
 const COOKIE_REFUSED_EVENT = 'scrape.cookie.refused';
 
 /**
- * The HTTP leg's cookies, into the browser's own jar. One call each: Chrome refuses a whole
- * `setCookies` over one entry it will not have (a `__Host-` name that breaks its rule), and a browser
- * reading the same response would have dropped that one alone. So a refusal costs that cookie; a
- * browser that is GONE is reported by the jar read which follows.
+ * The HTTP leg's cookies, into the browser's own jar: one call, one round trip. Chrome refuses a
+ * whole `setCookies` over one entry it will not have (a `__Host-` name that breaks its rule), and a
+ * browser reading the same response would have dropped that one alone. So a refused call is asked
+ * again one by one, and costs that cookie; a browser that is GONE is reported by the jar read which
+ * follows.
  */
 async function keepCookies(
   browser: CdpBrowserLike,
   cookies: readonly ReceivedCookie[],
   logger: Logger,
 ): Promise<void> {
+  const kept = await browser.setCookie?.(...cookies).then(
+    () => true,
+    () => false,
+  );
+  if (kept !== false) return;
   for (const cookie of cookies) {
     await browser.setCookie?.(cookie).catch(() => {
       logger.debug(COOKIE_REFUSED_EVENT, { cookie: cookie.name, domain: cookie.domain });

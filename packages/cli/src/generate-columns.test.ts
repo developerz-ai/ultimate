@@ -61,6 +61,21 @@ describe('unit · columns named on the command line', () => {
       'x g resource invoice a:text b:date:nullable',
     ],
     ['not a column', ['name:text', '-:x:y'], 'x g resource invoice name:text title:text'],
+    [
+      'not a column, beside a title',
+      ['title:text', '-:x:y'],
+      'x g resource invoice title:text name:text',
+    ],
+    [
+      'no text, and both usual names taken',
+      ['name:integer', 'title:integer'],
+      'x g resource invoice title2:text name:integer title:integer',
+    ],
+    [
+      'a nullable checkbox, spelled with a `?`',
+      ['name:text', 'on:boolean?'],
+      'x g resource invoice name:text on:boolean',
+    ],
   ])('%s is refused with the corrected command', (_what, words, fix) => {
     const refused = refusal(() => read(...words));
     expect(refused.fix).toBe(fix);
@@ -87,6 +102,14 @@ describe('unit · columns named on the command line', () => {
       }
     }
     expect.unreachable('the fixes never reached an accepted command');
+  });
+
+  test('a corrected command keeps the flags of the run it corrects', () => {
+    const flags = ['--feature', 'posts', '--locales', 'en'];
+    const typed = refusal(() => readColumns(['title:string'], 'entity', 'gift', flags));
+    expect(typed.fix).toBe('x g entity gift title:text --feature posts --locales en');
+    const kind = refusal(() => readColumns(['title:text'], 'action', 'publish-post', flags));
+    expect(kind.fix).toBe('x g action publish-post --feature posts --locales en');
   });
 
   test('a kind that writes no table takes no columns', () => {

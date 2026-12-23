@@ -270,6 +270,12 @@ describe('unit · retry-in-error-prose', () => {
     ]);
   });
 
+  test('a long line is read in one pass, whatever it says of retrying', () => {
+    const started = Bun.nanoseconds();
+    expect(ids('a.ts', `const text = a / ${'retry '.repeat(60_000)};`)).toEqual([]);
+    expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(2_000);
+  });
+
   test('reading the classification, or prose for anything else, is not one', () => {
     expect(ids('a.ts', "if (error.retry === 'retryable') await later();")).toEqual([]);
     expect(ids('a.ts', "if (error.message.includes('not found')) return;")).toEqual([]);

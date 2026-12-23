@@ -81,7 +81,10 @@ export const generateCommand: CliCommand = {
     const name = readName(ctx.args.positionals[1], kind);
     // Everything after the name is a column: `number:text due:date:nullable`.
     const columnWords = ctx.args.positionals.slice(2);
-    const columns = readColumns(columnWords, kind, name);
+    // The caller's own invocation, EVERY flag it set included: without `--feature` a fix wrote a
+    // second slice beside the one it was about.
+    const flags = reproducedFlags(generateCommand.spec, ctx.args);
+    const columns = readColumns(columnWords, kind, name, flags);
     const featureFlag = readFeature(flagString(ctx.args, 'feature'), kind);
     // Both flags are resolved before a single file is planned: a bad surface or a locale that is
     // really a path fails here, with nothing written and nothing to undo.
@@ -112,7 +115,7 @@ export const generateCommand: CliCommand = {
       name,
       feature: featureFlag,
       slice,
-      flags: reproducedFlags(generateCommand.spec, ctx.args),
+      flags,
     });
     const sliceErrors = await readSliceErrors(root, kind, slice);
     // And its `policy.ts`, for the same two kinds and the same reason: the action imports from it.
@@ -161,9 +164,6 @@ export const generateCommand: CliCommand = {
     // A non-default locale's strings arrive marked, and a locale with no catalog yet is refused
     // with `x i18n add <locale>` — before a dry run answers, so it answers the same files.
     const files = await localiseCatalogs(root, planFor(name));
-    // The caller's own invocation, EVERY flag it set included: without `--feature` the fix wrote
-    // a second slice beside the one that conflicted.
-    const flags = reproducedFlags(generateCommand.spec, ctx.args);
     const rest = [...columnWords, ...flags];
     // On the planned files, before a dry run answers or anything lands: a name whose type spelling
     // the emitted code also uses as a global is a slice that does not compile.

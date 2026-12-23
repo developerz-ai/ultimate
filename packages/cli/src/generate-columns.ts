@@ -48,14 +48,25 @@ const typeOf = (word: string): ColumnType | undefined => COLUMN_TYPES.find((type
 const spelled = (column: ScaffoldColumn): string =>
   `${column.name}:${column.type}${column.nullable ? ':nullable' : ''}`;
 
+/** A required text column none of `words` names yet: the one a correction may add. */
+const freeTextColumn = (words: readonly string[]): string => {
+  const named = new Set(words.map((word) => camel(COLUMN.exec(word)?.[1] ?? '')));
+  // One more candidate than there are words, so one is always free.
+  const candidates = ['title', 'name', ...words.map((_, index) => `title${index + 2}`)];
+  return `${candidates.find((candidate) => !named.has(candidate)) ?? 'title'}:text`;
+};
+
 /**
  * The columns, or `undefined` when none are named and the default pair is written. A name is the
  * property it becomes (`due-date` is `dueDate`); the types are `COLUMN_TYPES`, spelled exactly.
+ * `flags` are the run's own, ready to paste (`reproducedFlags`): a corrected command without its
+ * `--feature` writes into another slice.
  */
 export function readColumns(
   words: readonly string[],
   kind: Generator,
   name: string,
+  flags: readonly string[] = [],
 ): readonly ScaffoldColumn[] | undefined {
   if (words.length === 0) return undefined;
   const refuse = (reason: string, columns: readonly string[]): BadFlagError =>
@@ -63,7 +74,7 @@ export function readColumns(
       flag: 'column',
       command: `g ${kind}`,
       reason,
-      fix: ['x g', kind, quoteArg(name), ...columns.map(quoteArg)].join(' '),
+      fix: ['x g', kind, quoteArg(name), ...columns.map(quoteArg), ...flags].join(' '),
     });
   if (kind !== 'resource' && kind !== 'entity') {
     throw refuse(
@@ -82,7 +93,10 @@ export function readColumns(
     const match = COLUMN.exec(word);
     const property = camel(match?.[1] ?? '');
     if (match === null || property === '') {
-      throw refuse(`"${word}" is not a column: write <name>:<type>`, corrected(at, 'title:text'));
+      throw refuse(
+        `"${word}" is not a column: write <name>:<type>`,
+        corrected(at, freeTextColumn(words)),
+      );
     }
     const nullable = match[3] !== undefined;
     const mark = nullable ? ':nullable' : '';
@@ -102,16 +116,16 @@ export function readColumns(
     if (columns.some((column) => column.name === property)) {
       throw refuse(`"${word}": ${property} is named twice`, corrected(at, undefined));
     }
-    if (match[3] === '?') {
-      throw refuse(
-        `"${word}": a column that may hold null is spelled ${property}:${type}:nullable`,
-        corrected(at, `${property}:${type}:nullable`),
-      );
-    }
     if (type === 'boolean' && nullable) {
       throw refuse(
         `"${word}": a checkbox answers yes or no, so the form could never send null`,
         corrected(at, `${property}:boolean`),
+      );
+    }
+    if (match[3] === '?') {
+      throw refuse(
+        `"${word}": a column that may hold null is spelled ${property}:${type}:nullable`,
+        corrected(at, `${property}:${type}:nullable`),
       );
     }
     columns.push({ name: property, type, nullable });
@@ -119,7 +133,7 @@ export function readColumns(
   // The list sorts by it, a card prints it and every test names its rows with it.
   if (!columns.some((column) => column.type === 'text' && !column.nullable)) {
     throw refuse('no required text column: a person reads a row, and the list sorts, by one', [
-      columns.some((column) => column.name === 'title') ? 'name:text' : 'title:text',
+      freeTextColumn(words),
       ...columns.map(spelled),
     ]);
   }

@@ -43,8 +43,12 @@ function codeOnly(text: string): string {
   return out + outside(code.slice(at));
 }
 
-/** `{ jwks_uri: url } =`, `({ jwks_uri }: Doc) =>` and `function f({ jwks_uri }) {`: READING it. */
-const BOUND = String.raw`\}\s*(?::[^(){}=]+)?(?:=(?![=>])|(?:,[^(){}=]*)?\)\s*(?:=>|\{))`;
+/**
+ * `{ jwks_uri: url } =`, `({ jwks_uri }: Doc) =>` and `function f({ jwks_uri }) {`: READING it. An
+ * annotation runs to its `=` or `)`, commas and all: one repeat over that text, never two in a row.
+ */
+const ENDS = String.raw`(?:=(?![=>])|\)\s*(?:=>|\{))`;
+const BOUND = String.raw`\}\s*(?::[^(){}=]+${ENDS}|(?:,[^(){}=]*\)\s*(?:=>|\{))|${ENDS})`;
 const DESTRUCTURED = new RegExp(String.raw`\{[^{}]*${BOUND}`, 'g');
 
 /**
@@ -61,8 +65,9 @@ function servesDiscovery(code: string): boolean {
     String.raw`\b${KEYS}['"]?\s*:\s*(?!(?:string|unknown)\b|[\w$.]+\.(?:string|url)\s*\()[^\s;,}]`,
   );
   if (emitted.test(code.replace(DESTRUCTURED, ''))) return true;
+  // An annotation stops at the next `:`, another declaration's: each read to its end is quadratic.
   const named = new RegExp(
-    `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*(['"\`])[^'"\`]*${PATH}\\2`,
+    `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=:]+)?=\\s*(['"\`])[^'"\`]*${PATH}\\2`,
     'g',
   );
   return [...code.matchAll(named)].some(([, name]) => {
@@ -73,11 +78,14 @@ function servesDiscovery(code: string): boolean {
   });
 }
 
-/** The key set's address read off the document: `doc.jwks_uri`, `doc['jwks_uri']`, destructured. */
+/**
+ * The key set's address read off the document: `doc.jwks_uri`, `doc['jwks_uri']`, destructured. The
+ * last stops at the next key: from each one to the end of a long file is quadratic.
+ */
 const READ = [
   String.raw`\.\s*${KEYS}\b(?!\s*=(?!=))`,
   String.raw`[\w$)\]](?:\?\.)?\[\s*['"]${KEYS}['"]\s*\]`,
-  String.raw`\b${KEYS}\b[^{}]*${BOUND}`,
+  String.raw`\b${KEYS}\b(?:(?!\b${KEYS}\b)[^{}])*${BOUND}`,
 ];
 /** What asks for an address: `fetch`, an injected `deps.fetch`, a client's `get` or `request`. */
 const ASKS = /fetch|\brequest\s*\(|\.get\s*\(/i;

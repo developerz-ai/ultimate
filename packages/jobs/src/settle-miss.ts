@@ -18,10 +18,12 @@ export interface SettleMiss {
   readonly maxWaitMs?: number;
 }
 
-/** The row, or `undefined` when no driver can read it, the read rejects, or it outlasts `ms`. */
+/** The row, or `undefined` when no driver can read it, the read fails, or it outlasts `ms`. */
 async function rowWithin(options: SettleMiss, ms: number): Promise<JobRecord | undefined> {
-  const read = options.driver.introspect?.job(options.claimed.id);
-  if (read === undefined) return undefined;
+  const { introspect } = options.driver;
+  if (introspect === undefined) return undefined;
+  // Called inside the promise: a driver that throws before it answers one is a failed read too.
+  const read = Promise.resolve().then(() => introspect.job(options.claimed.id));
   let bound: ReturnType<typeof setTimeout> | undefined;
   const outlasted = new Promise<undefined>((resolve) => {
     bound = setTimeout(resolve, ms, undefined);

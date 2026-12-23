@@ -108,9 +108,12 @@ const cellOf = ({ name, type, nullable }: ScaffoldColumn, feature: NameSet): str
   if (type === 'boolean') {
     return `row.${name} ? t('app.${feature.kebab}.yes') : t('app.${feature.kebab}.no')`;
   }
-  if (type !== 'money') return `row.${name}`;
-  const money = `<Money value={row.${name}} />`;
-  return nullable ? `row.${name} === null ? null : ${money}` : money;
+  if (type !== 'money' && type !== 'date') return `row.${name}`;
+  const shown =
+    type === 'money'
+      ? `<Money value={row.${name}} />`
+      : `<DateTime value={row.${name}} format={calendarDate} />`;
+  return nullable ? `row.${name} === null ? null : ${shown}` : shown;
 };
 
 /** The table's columns: the one the list sorts by carries the sort link, a figure aligns right. */
@@ -149,11 +152,18 @@ const CURRENCY = 'USD';
 
 `;
 
+const CALENDAR_DATE = `/** A calendar date names a day, not an instant: printed in UTC, so no reader sees the day before. */
+const calendarDate: DateTimeFormatter = (at, { locale }) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(at);
+
+`;
+
 const pageSource = (options: ResourcePageOptions): string => {
   const { feature } = options;
   const path = feature.pluralKebab;
   const shape = rowOf(options);
   const money = hasType(shape, 'money');
+  const dated = hasType(shape, 'date');
   const list = `${feature.camel}List`;
   const translator = options.catalogModule === undefined ? '' : '\n  const t = useT();\n';
   const open = options.shell
@@ -178,7 +188,7 @@ ${sortedImports([
   "import type { AsyncState, Page as RowPage } from '@ultimat3/core';",
   "import type { KnownPermission } from '@ultimat3/policy';",
   "import { defineRoute, Hole, island } from '@ultimat3/render';",
-  `import {\n  DataTable,\n  type ListUrl,\n  listUrl,\n${money ? '  Money,\n' : ''}  PageHeader,\n  Section,\n  Skeleton,\n} from '@ultimat3/ui';`,
+  `import {\n  DataTable,\n${dated ? '  DateTime,\n  type DateTimeFormatter,\n' : ''}  type ListUrl,\n  listUrl,\n${money ? '  Money,\n' : ''}  PageHeader,\n  Section,\n  Skeleton,\n} from '@ultimat3/ui';`,
 ])}
 ${options.shell ? "import { Shell } from '../../shared/shell';\n" : ''}import type { ${feature.pascal}View } from '../${feature.kebab}/entity';
 ${wrapImport([list, `${list}Sorts`], `../${feature.kebab}/live/${feature.kebab}-list`)}
@@ -187,7 +197,7 @@ import styles from './page.module.scss';
 /** The most rows one page shows; \`?limit=\` may ask for fewer, never more. */
 const PAGE_ROWS = 50;
 
-${money ? CURRENCY_CONST : ''}/** What the slice's list query answers: its view, never the whole row (no tenant column). */
+${money ? CURRENCY_CONST : ''}${dated ? CALENDAR_DATE : ''}/** What the slice's list query answers: its view, never the whole row (no tenant column). */
 type Row = ${feature.pascal}View;
 
 /** The read's outcome as DATA, so the table renders each of its states. */

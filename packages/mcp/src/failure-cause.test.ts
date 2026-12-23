@@ -238,6 +238,25 @@ describe('the other surfaces that answer a fixed sentence', () => {
     expect(JSON.stringify(lines)).not.toContain(SECRET_ARG);
     expect(monitor.events).toHaveLength(1);
   });
+
+  test('a prompt whose caller hung up is no error, as a tool’s is not', async () => {
+    const gone = new AbortController();
+    gone.abort();
+    await send(
+      {
+        prompts: [
+          { name: 'triage', description: 'left', read: () => Promise.reject(gone.signal.reason) },
+        ],
+      },
+      'prompts/get',
+      { name: 'triage' },
+      gone.signal,
+    );
+    expect(lines.map((line) => [line['msg'], line['level'], line['code']])).toEqual([
+      ['mcp.prompt-get.failed', 'info', 'X_ABORTED'],
+    ]);
+    expect(monitor.events).toHaveLength(0);
+  });
 });
 
 describe('app code whose throw is answered with less', () => {

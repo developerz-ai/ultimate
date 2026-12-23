@@ -103,14 +103,19 @@ function refusedIn(relation: PgRelation, physical: PhysicalRow | null): readonly
 /** The columns that say whose row it is and which: each one read on its own, or left out. */
 function keyOf(relation: PgRelation, physical: PhysicalRow | null): LiveRow | null {
   if (physical === null) return null;
+  const tenant = tenantColumnOfTable(relation.name);
+  const wanted = new Set(tenant === null ? ['id'] : ['id', tenant]);
   const row: PhysicalRow = {};
   for (const [name, value] of Object.entries(physical)) {
-    const tenant = tenantColumnOfTable(relation.name);
+    // Each column read is a decode of its own, and once both are here no other can say either.
+    if (wanted.size === 0) break;
     try {
       const read = entityRow(relation, { [name]: value }, 'after');
-      for (const property of ['id', tenant]) {
-        const key = property === null ? undefined : read[property];
-        if (property !== null && key !== undefined) row[property] = key;
+      for (const property of wanted) {
+        const key = read[property];
+        if (key === undefined) continue;
+        row[property] = key;
+        wanted.delete(property);
       }
     } catch {
       // The refused value itself, which is what is being left out.

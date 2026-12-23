@@ -58,22 +58,40 @@ const edgesInto = (parent: EntityCore, tables: MemoryTables): readonly Edge[] =>
       .map((key) => ({ child, key })),
   );
 
-/** The referenced values `rows` held, spelled as the referencing column would be read. */
+/**
+ * One end of `key` in `row`, spelled the same from either side. A same-tenant key is the pair
+ * `(tenant, value)`: two tenants may hold one slug, and a delete in one is nothing to the other's
+ * children. `undefined` when a column of it is NULL, which references nothing.
+ */
+const endOf = (
+  entity: EntityCore,
+  key: ReferenceDescription,
+  property: string,
+  row: unknown,
+): string | undefined => {
+  const tenant = key.sameTenant === null ? null : entity.$tenantColumn;
+  const cells: string[] = [];
+  for (const each of tenant === null ? [property] : [tenant, property]) {
+    const value = valueAt(row, each);
+    if (value == null) return undefined;
+    cells.push(keyOf(kindOf(entity, each) ?? '', value));
+  }
+  return JSON.stringify(cells);
+};
+
+/** The referenced ends `rows` held. */
 const referencedBy = (
   parent: EntityCore,
   key: ReferenceDescription,
   rows: readonly unknown[],
-): ReadonlySet<string> => {
-  const kind = kindOf(parent, key.targetProperty) ?? '';
-  const values = rows.map((row) => valueAt(row, key.targetProperty));
-  return new Set(values.filter((value) => value != null).map((value) => keyOf(kind, value)));
-};
+): ReadonlySet<string> =>
+  new Set(rows.flatMap((row) => endOf(parent, key, key.targetProperty, row) ?? []));
 
 const isReferencing =
   ({ child, key }: Edge, gone: ReadonlySet<string>) =>
   (row: unknown): boolean => {
-    const value = valueAt(row, key.property);
-    return value != null && gone.has(keyOf(kindOf(child.entity, key.property) ?? '', value));
+    const end = endOf(child.entity, key, key.property, row);
+    return end !== undefined && gone.has(end);
   };
 
 const constraintOf = ({ child, key }: Edge): string =>

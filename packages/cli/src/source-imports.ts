@@ -36,7 +36,10 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const namedOf = (list: string): readonly ImportedName[] =>
   list.split(',').flatMap((part) => {
     const text = part.trim();
-    const [imported = '', local = imported] = text.replace(/^type\s+/, '').split(/\s+as\s+/);
+    const words = text.split(/\s+/);
+    // `type` is a modifier in front of a name (`type T`, `type A as B`) and a name of its own
+    // everywhere else (`type`, `type as T`): only a modifier makes the count of words even.
+    const [imported = '', , local = imported] = words.length % 2 === 0 ? words.slice(1) : words;
     return IDENTIFIER.test(local) ? [{ imported, local, text }] : [];
   });
 

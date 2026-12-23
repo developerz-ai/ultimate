@@ -3,7 +3,7 @@
 // capability the server claims and does not have.
 
 import { failureFields, logger } from '@ultimat3/core';
-import { reportServerFault } from './failure-report';
+import { callerLeft, reportServerFault } from './failure-report';
 import { asFrameworkError } from './framework-error';
 import type { McpCaller } from './registry';
 import { visibleToCaller } from './registry';
@@ -63,12 +63,16 @@ export async function promptsGet(
   } catch (error) {
     // No internals: a reader's own message names a path the caller has no business seeing — the
     // rule `resources/read` follows. The line keeps it, and never the arguments the caller sent.
-    logger.error('mcp.prompt-get.failed', {
+    const line = {
       surface: 'mcp',
       prompt: name,
       actor: caller.actor.id,
       ...failureFields(error),
-    });
+    };
+    // A caller that hung up is nobody's fault: named, and below every alert's level, as a tool's
+    // audit line is (`asCallerLeft`).
+    if (callerLeft(error)) logger.info('mcp.prompt-get.failed', { ...line, code: 'X_ABORTED' });
+    else logger.error('mcp.prompt-get.failed', line);
     reportServerFault(
       { error },
       {

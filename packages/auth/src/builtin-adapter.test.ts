@@ -347,9 +347,10 @@ describe('PostgresAuthAdapter — verification tokens', () => {
 });
 
 describe('PostgresAuthAdapter — api keys', () => {
-  test('putApiKey inserts the scopes array', async () => {
+  test('putApiKey inserts the scopes array, and answers the name as it is stored', async () => {
     setup();
-    await adapter.putApiKey({
+    const put = await adapter.putApiKey({
+      name: ' CI ',
       id: 'key-1',
       prefix: 'ult_live_key1',
       keyHash: 'hash',
@@ -363,6 +364,8 @@ describe('PostgresAuthAdapter — api keys', () => {
     });
     expect(lastValues()).toContain('ult_live_key1');
     expect(lastValues()).toContainEqual(['posts:write']);
+    expect(lastValues()).toContain('CI');
+    expect(put.name).toBe('CI');
   });
 
   test('listApiKeys matches on either the user or the org owning it', async () => {

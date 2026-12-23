@@ -301,6 +301,17 @@ describe('foldHeaderLine', () => {
     expect(lines.join('')).toBe(`Subject: ${value}`);
   });
 
+  test('a value of a megabyte folds in one pass, with or without a long first token', () => {
+    // Each line copied what was left of the value: 2.2 s here, and past 2 MB the process died.
+    for (const first of ['x'.repeat(90), 'word']) {
+      const value = `${first}${' word'.repeat(200_000)}`;
+      const started = performance.now();
+      const folded = foldHeaderLine('Subject', value);
+      expect(performance.now() - started).toBeLessThan(500);
+      expect(folded.replace(/\r\n/g, '') === `Subject: ${value}`).toBe(true);
+    }
+  });
+
   test('a run of spaces inside a value survives folding', () => {
     const value = `${'word '.repeat(20)}two  spaces`;
     const folded = foldHeaderLine('Subject', value);
@@ -348,6 +359,19 @@ describe('a subject no line may hold', () => {
     expect(subjectLines('Welcome aboard')).toEqual(['Subject: Welcome aboard']);
     const long = `ref ${'x'.repeat(200)}`;
     expect(subjectLines(long).join('')).toBe(`Subject: ${long}`);
+  });
+
+  test.each([
+    ['plain', 'x'.repeat(1_200)],
+    ['quoted for its comma', `Doe, ${'x'.repeat(1_200)}`],
+    ['past the limit only once its quotes are escaped', `${'"'.repeat(600)}, Doe`],
+  ])('an ASCII display name with nowhere to fold is encoded: %s', (_, name) => {
+    const built = buildMimeMessage(baseMessage({ replyTo: `${name} <a@x.test>` }), baseOptions());
+    const head = built.split('\r\n\r\n')[0] ?? '';
+    for (const line of head.split('\r\n')) expect(line.length).toBeLessThanOrEqual(76);
+    expect(
+      parseAddressList(/^Reply-To: (.*(?:\r\n .*)*)/m.exec(head)?.[1]?.replace(/\r\n/g, '')),
+    ).toEqual([{ address: 'a@x.test', name }]);
   });
 
   test('a long display name folds the same way', () => {

@@ -116,7 +116,7 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     // decision as `retry`, in `--json` too, since 2.0.0.
     id: 'retry-in-error-prose',
     pattern: {
-      code: /\b(?:cause|fix|message)\s*\.\s*(?:includes|match|startsWith|endsWith|search)\s*\(\s*(?:'[^']*|"[^"]*|`[^`]*|\/[^/]*)\b(?:retry|retryable|try again|transient|temporar)|\/[^/]*\b(?:retry|try again|transient)\b[^/]*\/\w*\.test\(\s*[\w.]*\b(?:cause|fix|message)\b/i,
+      code: /\b(?:cause|fix|message)\s*\.\s*(?:includes|match|startsWith|endsWith|search)\s*\(\s*(?:'[^']*|"[^"]*|`[^`]*|\/[^/]*)\b(?:retry|retryable|try again|transient|temporar)|\/(?=[^/]*\b(?:retry|try again|transient)\b)[^/]*\/\w*\.test\(\s*[\w.]*\b(?:cause|fix|message)\b/i,
     },
     shippedIn: '2.0.0',
     replacement: "error.retry — 'terminal' | 'retryable' | 'retry-after', on every UltimateError",

@@ -9,8 +9,9 @@
  * as the one typed into (`printOf`) — and is dropped where the form is there and any of it does not.
  *
  * In `sessionStorage`, because half of those endings are a real document load; a sign-out's
- * `Clear-Site-Data` empties it. Never a password, a card number, a file, a hidden field, or anything
- * marked `autocomplete="off"`, field or form — the browser's own rule for what it restores on Back.
+ * `Clear-Site-Data` empties it. Never a password, a file, a hidden field, or anything `autocomplete`
+ * marks as a card's (`cc-*`), a one-time code or `off`, field or form — the browser's own rule for
+ * what it restores on Back. A card number in a field that does not say so is text like any other.
  */
 
 import { ACTION_ANSWER_PARAM, CLIENT_SCOPE_META } from '@ultimat3/core/page';
@@ -193,9 +194,13 @@ export function drafts(win: Window): Drafts {
       return true;
     }),
     spared((root, url) => {
-      // One being sent is kept already, until its answer.
-      if (root.querySelector('form[aria-busy="true"]') !== null) return;
-      for (const form of root.querySelectorAll('form')) if (save(form, KEY + bare(url))) return;
+      const key = KEY + bare(url);
+      const kept = stored(key)?.form;
+      const forms = [...root.querySelectorAll('form')];
+      const busy = (form: Element): boolean => form.getAttribute('aria-busy') === 'true';
+      // Text being sent is kept already, until its answer, and an address keeps one form's.
+      if (forms.some((form) => busy(form) && nameOf(form) === kept)) return;
+      for (const form of forms) if (!busy(form) && save(form, key)) return;
     }),
   ];
 }

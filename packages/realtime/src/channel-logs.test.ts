@@ -83,6 +83,26 @@ test('a channel that cannot say where a change belongs does not take it from the
   expect(ws.frames.map((frame) => [frame.type, frame['seq']])).toEqual([['records', 3]]);
 });
 
+// `ChannelHub` hands over a `Map`'s `values()` when it was given its channels: one walk and it is spent.
+test('a change without its largest value reaches the channels a one-shot iterator names', () => {
+  const { logs, sockets, socket, ws } = seated();
+  sockets.joinTopic(socket, TOPIC);
+  logs.deliverChange(new Map([[feed.name, feed]]).values(), {
+    table: 'channel_logs_posts',
+    op: 'update',
+    before: null,
+    after: { id: 'p2', orgId: 'o1' },
+    lsn: '03',
+    txid: '1',
+    orgId: 'o1',
+    at: 0,
+    write: null,
+    omitted: ['title'],
+    oversized: true,
+  });
+  expect(ws.frames.map((frame) => frame.type)).toEqual(['replay-gap']);
+});
+
 describe('resume', () => {
   test('a resume that is already CURRENT is answered: the frame at its cursor, carrying nothing', () => {
     const { logs, socket, ws, epoch } = seated();

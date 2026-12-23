@@ -26,9 +26,10 @@ export const ENQUEUE_ARITY = 16;
  *
  * A replace starts a NEW run on a holder ever claimed and leaves an unwinding one alone, as
  * `SQL_ENQUEUE_REPLACE` does and for its reasons; the old run's steps then expire as an ended
- * row's do, where pg's retention sweeps them. For a job that compensates, a holder ever claimed is
- * left as it is and the request is recorded on its run (`SQL_ENQUEUE_AFTER`): its fields as they
- * came, so `start_next` enqueues exactly what was sent.
+ * row's do, where pg's retention sweeps them. For a job that compensates, a WAITING holder ever
+ * claimed is left as it is and the request is recorded on its run (`SQL_ENQUEUE_AFTER`): its fields
+ * as they came, so `start_next` enqueues exactly what was sent. A running or suspended one with
+ * nothing recorded is past replacing on every driver, and answers `deduped` (`ConflictPolicy`).
  *
  * A holder whose run a cancel is undoing (`is_stopping`) takes any request that way, whatever its
  * policy, and answers it `created` under its own ids; one already waiting there is met as a waiting

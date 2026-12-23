@@ -44,6 +44,8 @@ export function interceptNavigation(
   keep: (form: HTMLFormElement, url: string) => void,
   /** The tab was handed to the browser, which is loading a document over the page on screen. */
   left: () => boolean,
+  /** Where the document on screen stands: `rendered`, or a refused POST's form. */
+  place: () => string,
 ): Interception {
   const doc = win.document;
   const [take, free, lend, freeAll] = submissions(win);
@@ -67,7 +69,7 @@ export function interceptNavigation(
     if (verdict.kind !== 'soft') return;
     event.preventDefault();
     // A link to the page beneath an open modal (its Cancel) closes the modal: nothing is fetched.
-    if (modal.address !== undefined && withoutFragment(verdict.url) === rendered()) modal.close();
+    if (modal.address !== undefined && withoutFragment(verdict.url) === place()) modal.close();
     else void navigate(verdict.url);
   };
 
@@ -135,7 +137,7 @@ export function interceptNavigation(
     const same =
       entry !== undefined
         ? wanted === rendered()
-        : new URL(url).pathname === new URL(rendered()).pathname;
+        : new URL(url).pathname === new URL(place()).pathname;
     if (!same) {
       void navigate(url, { history: 'none' });
       return;

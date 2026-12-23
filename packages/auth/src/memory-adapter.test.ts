@@ -244,6 +244,18 @@ describe('api keys', () => {
     ...overrides,
   });
 
+  test('putApiKey answers what it stored: the name trimmed, and none where none was given', async () => {
+    const adapter = memoryAuthAdapter();
+    const cases = [
+      { put: key({ name: ' CI ' }), stored: { ...key(), name: 'CI' } },
+      { put: key(), stored: key() },
+    ];
+    for (const { put, stored } of cases) {
+      expect(await adapter.putApiKey(put)).toStrictEqual(stored);
+      expect(await adapter.findApiKeyById(put.id)).toStrictEqual(stored);
+    }
+  });
+
   test('findApiKeyById returns null for an unknown id', async () => {
     const adapter = memoryAuthAdapter();
     expect(await adapter.findApiKeyById('ghost')).toBeNull();

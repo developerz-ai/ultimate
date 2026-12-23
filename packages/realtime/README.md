@@ -697,9 +697,10 @@ made it — a key already queued collapses as always, and nothing queued is ever
   over 3,900 bytes, holding whitespace or with an empty token is `X_TRANSPORT_PROTOCOL`; a topic
   over 2,048 characters is `X_TOPIC_FORBIDDEN`. The server hangs up on such a line, and a
   subscription is sent again on every reconnect: one was a node with no live updates at all.
-  Data in a subject goes through `subjectToken`: ordinary ids as they are, else one base64url token,
-  and past 256 characters a fixed-size digest (`~` and 43 characters). A node reads the table and the
-  tenant from the envelope, never from the subject, so builds that spell it differently interoperate.
+  Data in a subject goes through `subjectToken`, one spelling per value: ordinary ids as they are,
+  else `_b64_` and base64url, and past 256 characters a fixed-size digest (`~` and 43 characters). A
+  node reads the table and the tenant from the envelope, never from the subject, so builds that spell
+  it differently interoperate. What reads it is a consumer or a permission of your own.
 - **No row, tenant or table stops the feed.** A change the bus refuses twice while it is up goes out
   bare, with its table and tenant and no row; refused again, the run's count goes out with a hole in
   it, every node reads its lists again, and the change is passed over (`stats().skipped`,

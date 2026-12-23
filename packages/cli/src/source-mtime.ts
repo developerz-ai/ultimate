@@ -1,7 +1,7 @@
 // The newest mtime over what a static build reads, for `budgets`' freshness: every file under the
-// app's source directories, whatever its extension — an island imports JSON, CSS and images, and a
-// page reads content — the root files that move bytes, and every directory walked: a deleted page
-// changes no remaining file's mtime, only its directory's.
+// app's source directories but tests and declarations, whatever its extension (an island imports
+// JSON, CSS and images, a page reads content), the root files that move bytes, and every directory
+// walked: a deleted page changes no remaining file's mtime, only its directory's.
 
 // why: Bun ships no directory listing with entry kinds; the walk must not enter an install.
 import { readdir } from 'node:fs/promises';

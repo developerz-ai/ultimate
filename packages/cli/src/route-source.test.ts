@@ -126,6 +126,30 @@ describe('unit · the file behind each key of a route', () => {
     expect(origins?.keyAt('policy')).toBe('claimAdminRoute() from @ultimat3/admin');
   });
 
+  test('a package behind a barrel’s star is named, a constant spread from it included', async () => {
+    const page = `import { gate, memberRoute } from '../../shared';\nexport const config = memberRoute({ ...gate, offline: 'runtime' });\n`;
+    const barrel = (stars: string) => ({ 'apps/web/shared/index.ts': stars });
+    const called = await originsOf(page, barrel(`export * from '@acme/routes';\n`));
+    expect(called?.keyAt('policy')).toBe('memberRoute() from @acme/routes');
+    expect(called?.keyAt('offline')).toBe(`${PAGE}:2`);
+
+    const spread = `import { defineRoute } from '@ultimat3/render';\nimport { gate } from '../../shared';\nexport const config = defineRoute({ ...gate, render: 'ssr' });\n`;
+    const one = await originsOf(spread, barrel(`export * from '@acme/routes';\n`));
+    expect(one?.keyAt('policy')).toBe('gate from @acme/routes');
+    // Two stars: either may export it, and naming one would be a guess.
+    const two = await originsOf(
+      spread,
+      barrel(`export * from '@acme/routes';\nexport * from '@acme/ui';\n`),
+    );
+    expect(two?.keyAt('policy')).toBe('gate from @acme/routes or @acme/ui');
+    // The app's own file still answers first, wherever its star stands.
+    const own = await originsOf(spread, {
+      ...barrel(`export * from '@acme/routes';\nexport * from './gate';\n`),
+      'apps/web/shared/gate.ts': `export const gate = {\n  policy: { permission: 'org:read' },\n};\n`,
+    });
+    expect(own?.keyAt('policy')).toBe('apps/web/shared/gate.ts:2');
+  });
+
   test('a call the source cannot follow is named by its own line', async () => {
     const origins = await originsOf(
       `import { groups } from '../groups';\nexport const config = groups.member({ offline: 'runtime' });\n`,

@@ -3,6 +3,7 @@
 // how a clone, a check or a hop is made is handed in, so the rule is testable without any of them.
 
 import type { Finding } from './log';
+import { NO_VERDICT } from './rehearsal-checks';
 import type { FileChange } from './rehearsal-clone';
 import type { Measured, NewRed, RouteBytes, StepVerdict } from './rehearsal-compare';
 import { compareSteps, movedBytes, newLines } from './rehearsal-compare';
@@ -129,6 +130,17 @@ export async function rehearseApp(input: AppInput): Promise<AppReport> {
 
   say('checks after the hop');
   const after = await clone.check();
+  if ([before, after].every((side) => side.every((step) => step.name === NO_VERDICT))) {
+    const said = after.flatMap((step) => step.lines).join(' | ');
+    return done({
+      ...hopped,
+      unbuilt: {
+        code: 'X_REHEARSAL_UNBUILT',
+        cause: `${app}: its gate printed no step before the hop and none after it, so nothing was compared: ${said.slice(-600)}`,
+        fix: 'x verify --json   # in the app: repair what it prints, commit it, then re-run',
+      },
+    });
+  }
   const first = compareSteps(before, after);
   const bytes = movedBytes(measured, await clone.bytes());
   const warnedAfter = await clone.doctor();
@@ -136,10 +148,12 @@ export async function rehearseApp(input: AppInput): Promise<AppReport> {
   let unstable: readonly string[] = [];
   if (red.length > 0) {
     say(`again: ${red.map((step) => step.name).join(', ')}`);
-    const again = compareSteps(before, await clone.check(red.map((step) => step.name))).red;
-    const held = new Set(again.map((step) => step.name));
-    unstable = red.filter((step) => !held.has(step.name)).map((step) => step.name);
-    red = red.filter((step) => held.has(step.name));
+    const answers = await clone.check(red.map((step) => step.name));
+    const again = new Set(compareSteps(before, answers).red.map((step) => step.name));
+    // Only its own verdict clears a step: a gate that crashed or was killed answers for none.
+    const cleared = new Set(answers.map((step) => step.name).filter((name) => !again.has(name)));
+    unstable = red.filter((step) => cleared.has(step.name)).map((step) => step.name);
+    red = red.filter((step) => !cleared.has(step.name));
   }
   return done({
     ...hopped,

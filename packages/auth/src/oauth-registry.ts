@@ -101,11 +101,13 @@ export function oauthProviderIds(): readonly string[] {
 /**
  * What a sign-in's own wiring says of an issuer's domains, over what it was registered with. Said
  * when the wiring is BUILT, never at its first sign-in: an account another issuer made is judged by
- * a process that may not have discovered that issuer yet.
+ * a process that may not have discovered that issuer yet. A wiring that names no domains says the id
+ * is an issuer's and takes back nothing another one named, as a registration keeps its own.
  */
 const stated = new Map<string, readonly string[] | undefined>();
 
 export function stateEmailDomains(id: string, domains: readonly string[] | undefined): void {
+  if (domains === undefined && stated.has(id)) return;
   // As written: a bad list is refused where the wiring screens it, and vouches for nothing here.
   stated.set(
     id,

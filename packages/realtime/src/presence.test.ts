@@ -99,6 +99,67 @@ describe('presence', () => {
     expect(await presence.sweep(room)).toEqual([]);
   });
 
+  // The delete ran after the frame and took whoever had come back meanwhile: live on the bus, unknown
+  // here, their room forgotten — so when they did go, nobody said it.
+  test.each(['sweep', 'leave'] as const)(
+    'one who re-joins while their %s is being announced is still known, and their expiry is said',
+    async (how) => {
+      const clock = frozenClock(0);
+      const transport = new InProcessTransport({ clock });
+      const announced: string[] = [];
+      const held = Promise.withResolvers<void>();
+      let hold = true;
+      const hub = {
+        emit: async (_name: string, event: { presence: string; members: { id: string }[] }) => {
+          for (const member of event.members) announced.push(`${event.presence} ${member.id}`);
+          if (hold && event.presence === 'leave') await held.promise;
+        },
+      } as unknown as ChannelHub;
+      const presence = new PresenceRegistry({ transport, hub, clock, ttlMs: 30_000 });
+      await presence.join(room, { id: 'm1', actorId: 'alice' });
+      if (how === 'sweep') clock.advance(31_000);
+      const leaving = how === 'sweep' ? presence.sweepAll() : presence.leave(room, 'm1');
+      for (let turn = 0; turn < 100 && !announced.includes('leave m1'); turn += 1) {
+        await Promise.resolve();
+      }
+      await presence.join(room, { id: 'm1', actorId: 'alice' });
+      hold = false;
+      held.resolve();
+      await leaving;
+
+      expect(presence.rooms).toBe(1);
+      clock.advance(31_000);
+      expect((await presence.sweepAll()).map((member) => member.id)).toEqual(['m1']);
+      expect(announced).toEqual(['join m1', 'leave m1', 'join m1', 'leave m1']);
+    },
+  );
+
+  test('a leave refused after another pass forgot the empty room is still owed', async () => {
+    const clock = frozenClock(0);
+    const transport = new InProcessTransport({ clock });
+    const announced: string[] = [];
+    const refusal = Promise.withResolvers<void>();
+    let sent = 0;
+    const hub = {
+      emit: async (_name: string, event: { presence: string }) => {
+        if (event.presence !== 'leave') return;
+        sent += 1;
+        if (sent === 1) await refusal.promise;
+        announced.push(event.presence);
+      },
+    } as unknown as ChannelHub;
+    const presence = new PresenceRegistry({ transport, hub, clock, ttlMs: 30_000 });
+    await presence.join(room, { id: 'm1', actorId: 'alice' });
+    clock.advance(31_000);
+    const refused = presence.sweep(room);
+    for (let turn = 0; turn < 100 && sent === 0; turn += 1) await Promise.resolve();
+    await presence.sweepAll();
+    refusal.reject(new TransportUnavailableError({ transport: 'nats', reason: 'away' }));
+    await expect(refused).rejects.toBeUltimateError('X_TRANSPORT_UNAVAILABLE');
+    await presence.sweepAll();
+    expect(announced).toEqual(['leave']);
+  });
+
   test('the sync frame carries the whole set — presence has no delta protocol', async () => {
     const { presence } = harness();
     await presence.join(room, { id: 'm1', actorId: 'alice' });

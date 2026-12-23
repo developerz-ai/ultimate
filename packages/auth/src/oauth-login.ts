@@ -29,6 +29,7 @@ import {
 import { type OAuthGrantContext, oauthGrantContext } from './oauth-grant-context';
 import {
   clearUnproven,
+  isRegisteredIssuer,
   isUnscopedIssuer,
   mayOpenHeld,
   oauthAddressHeld,
@@ -398,10 +399,11 @@ export async function signInWithOAuth(auth: Auth, input: OAuthSignInInput): Prom
   // proof from the next sign-in on, never of an address the row was given meanwhile.
   const proves =
     !unscoped && input.profile.emailVerified && profileEmail(input.profile) === granted.email;
-  // An account just joined, or never stamped: the only two an unproven word can still be held against.
-  if (proves && !made && (linked === null || granted.emailVerifiedAt === null)) {
-    await clearUnproven(auth, granted);
-  }
+  // An account just joined, or never stamped — or signed in to by an issuer the app may have named
+  // the domains of since it was linked. A built-in needed none, so its sign-ins do not read for it.
+  const mayBeHeld =
+    linked === null || granted.emailVerifiedAt === null || isRegisteredIssuer(provider);
+  if (proves && !made && mayBeHeld) await clearUnproven(auth, granted);
   const user =
     proves && granted.emailVerifiedAt === null
       ? await stampVerified(auth, granted, provider)

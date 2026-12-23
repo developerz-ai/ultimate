@@ -91,6 +91,12 @@ const RECORD_NEXT = `, recorded as (
  * nothing recorded (`NO_NEXT_RUN`), and never moves back but for that. A publish repeated after its
  * record was dropped (`held` still carries its id) records nothing: the cancel that dropped it stands.
  *
+ * `published`: the job this request already made, answered as `SQL_ENQUEUE` would have. The driver
+ * looked before it came here and found none, but a second relay publishing the same row can make it in
+ * between, and a cancel turn that very run round. Recorded all the same, the request could never start
+ * (its row exists), and an edit met behind it was answered and lost. A debounce that a newer one
+ * overtook in that same gap records nothing either, as `newer` answers it when nothing raced.
+ *
  * `met`: whether one was waiting already, this very request included — a publish whose answer was
  * lost. Kept in `attempts`, below 0 for each request that met it: the upsert alone sees it.
  *
@@ -104,14 +110,18 @@ with held as (
      and j.idempotency_key = $5::text
      and j.state in ('ready', 'delayed', 'running', 'suspended') and ${stopping('j')}
      for update of j
+), published as (
+  select p.id, p.run_id from x_jobs p where p.id = $1::uuid
 ), recorded as (
   insert into x_job_steps (run_id, name, status, output, attempts)
   select h.run_id, '${NEXT_RUN_STEP}', 'cleared',
          ${NEXT_REQUEST}
            || case when $13::boolean then '{"fenced": true}'::jsonb else '{}'::jsonb end, 0
     from held h
-   where h.debounced_id is distinct from $1::uuid or exists (
-     select 1 from x_job_steps w where w.run_id = h.run_id and w.name = '${NEXT_RUN_STEP}')
+   where not exists (select 1 from published)
+     and not ($13::boolean and coalesce(h.debounced_id > $1::uuid, false))
+     and (h.debounced_id is distinct from $1::uuid or exists (
+       select 1 from x_job_steps w where w.run_id = h.run_id and w.name = '${NEXT_RUN_STEP}'))
   on conflict (run_id, name) do update
      set output = case
            when x_job_steps.attempts > 0 then excluded.output
@@ -129,10 +139,10 @@ with held as (
     from held h join recorded r on r.run_id = h.run_id
    where j.id = h.id and $1::text in (r.output->>'id', r.output->>'stamp')
 )
-select coalesce(r.output->>'id', h.id::text) as id,
-       coalesce(r.output->>'runId', h.run_id::text) as run_id,
+select coalesce(r.output->>'id', p.id::text, h.id::text) as id,
+       coalesce(r.output->>'runId', p.run_id::text, h.run_id::text) as run_id,
        coalesce(r.attempts < 0, true) as met
-  from held h left join recorded r on r.run_id = h.run_id
+  from held h left join recorded r on r.run_id = h.run_id left join published p on true
 `.trim();
 
 /** `plain`: a live holder wins. `replace`: a debounce. `after`: a debounce of a job that compensates. */

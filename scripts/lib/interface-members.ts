@@ -24,7 +24,7 @@ interface Declared {
 /** TypeScript's own parents whose members are symbols alone: nothing a call can name. */
 const SYMBOLS_ONLY: ReadonlySet<string> = new Set(['Disposable', 'AsyncDisposable']);
 
-const MEMBER = /^\s*(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*\??\s*[:(<]/;
+const MEMBER = /^\s*(?:readonly\s+|[gs]et\s+(?=[\w$]))?([A-Za-z_$][\w$]*)\s*\??\s*[:(<]/;
 
 /**
  * What follows the interface's name, up to its body: the header with every `<…>` left out, and
@@ -90,9 +90,11 @@ function importedFrom(
   file: string,
   name: string,
 ): readonly [string, string] | undefined {
+  const masked = maskLiterals(source);
   for (const match of stripComments(source).matchAll(
     /\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*'(\.[^']*)'/g,
   )) {
+    if (masked[match.index] === ' ') continue; // Source this file emits, inside a string.
     for (const raw of (match[1] ?? '').split(',')) {
       const [original, local] = raw
         .trim()

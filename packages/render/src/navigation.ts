@@ -92,6 +92,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     ),
   );
   let rendered = withoutFragment(win.location.href);
+  /** Where `rendered` stands: a refused POST's page is its action's, at its form's address. */
+  let place = rendered;
   /** The URL a navigation in flight is fetching: a prefetch never asks for it a second time. */
   let navigatingTo: string | undefined;
   const press = pressTracker(doc);
@@ -331,6 +333,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             swapped.body.append(live);
             rendered = withoutFragment(landed);
             const address = answer.status < 400 ? landed : (options.page ?? landed);
+            place = withoutFragment(address);
             recordEntry(win, address, rendered, history);
             // Inside the swap, so a view transition's "after" frame is already where the page lands.
             scrollAfter(win, doc, landed, history);
@@ -356,9 +359,9 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         // The address, not `landed`: a refusal shown in place stands at its form's page.
         restore(win.location.href);
         doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
-        reconcile();
         // Scripts and listeners ran since the swap: a newer navigation, or `stop()`, may have
         // taken the body. The holes left unread are then cancelled below, never filled.
+        if (!mine.signal.aborted) reconcile();
         if (mine.signal.aborted) return;
         if (unread !== null) {
           fill(unread, landed, method, scrolled);
@@ -423,9 +426,11 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     // Until that Back lands, the hash still names the modal just left: it would be opened again.
     // `hashchange` (`late`) trails the `popstate` that already came here, by a task a click fits in:
     // what is on its way since is newer, and closing its frame lost that click for good.
-    if (backing || (late !== undefined && inflight !== undefined)) return;
+    // The address is checked for it alone: every other caller has that entry's page on screen, even
+    // where the two differ (a refused POST's page, a query an app wrote into the address bar).
     const at = win.location.href;
-    if (withoutFragment(at) !== rendered) return;
+    const newer = inflight !== undefined || withoutFragment(at) !== place;
+    if (backing || (late !== undefined && newer)) return;
     const wanted = modalAddress(new URL(at).hash, at);
     if (wanted === null) modal.dismiss();
     else if (wanted !== modal.address) {
@@ -448,6 +453,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     reconcile,
     keep,
     () => left,
+    () => place,
   );
 
   const router: NavigationRouter = {
@@ -456,7 +462,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     async refresh(held) {
       // A fresh answer for the page on screen, landing where the visitor is scrolled. Not under
       // an open modal: the page beneath is out of reach, and the swap would take the modal with it.
-      if (modal.address !== undefined) return false;
+      // Nor a refused POST's page: its address answers a POST alone.
+      if (modal.address !== undefined || rendered !== place) return false;
       cache.delete(rendered);
       scroll.save();
       const run: RefreshRun = { held, settled: false };

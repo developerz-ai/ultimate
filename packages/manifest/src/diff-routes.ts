@@ -184,16 +184,24 @@ function readPermissions(route: RouteFact): readonly string[] | undefined {
     : undefined;
 }
 
+/** One document for every visitor: rendered with no actor, whoever asks. */
+const renderedAsNobody = ({ render }: RouteFact): boolean =>
+  render === 'static' || render === 'isr';
+
 /**
  * A page rendered per request that a shared cache may newly keep is one visitor's page handed to
- * the next. `static` and `isr` are rendered as nobody, so becoming one of them exposes nothing.
+ * the next: its cache opened, or it was `static` or `isr` and only its render moved. Becoming one
+ * of those two exposes nothing.
  */
 function diffCache(path: string, route: RouteFact, next: RouteFact): readonly ManifestChange[] {
   const [from, to] = [route.cache, next.cache];
   const withheld = from === 'no-store' || from === 'private';
-  if (withheld && to === 'shared' && next.render !== 'static' && next.render !== 'isr') {
-    const detail = `cache ${from} -> shared; a shared cache may keep one visitor's page and answer others with it`;
-    const exposes = { url: route.url, fact: 'cache', was: [from], now: [to] } as const;
+  const everyones = from === 'shared' && renderedAsNobody(route);
+  if (to === 'shared' && !renderedAsNobody(next) && (withheld || everyones)) {
+    const [was, now] = withheld ? [from, to] : [route.render, next.render];
+    const move = withheld ? `cache ${was} -> ${now}` : `render ${was} -> ${now}, cache shared`;
+    const detail = `${move}; a shared cache may keep one visitor's page and answer others with it`;
+    const exposes = { url: route.url, fact: 'cache', was: [was], now: [now] } as const;
     return [{ kind: 'additive', path, detail, exposes }];
   }
   return diffScalar('internal', path, from, to, (was, is) => `cache ${was} -> ${is}`);

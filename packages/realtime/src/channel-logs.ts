@@ -61,13 +61,15 @@ export class ChannelLogs {
    */
   deliverChange(channels: Iterable<Channel>, change: ChangeEvent): number {
     if (change.op === 'truncate') return this.invalidate(change.table);
+    // Walked twice below, and a hub given its channels hands over an iterator that is spent by one.
+    const declared = [...channels];
     // A param or a key may be the value that did not fit: then every topic with the table re-reads.
-    if (change.oversized === true && !routable(channels, change)) {
+    if (change.oversized === true && !routable(declared, change)) {
       return this.invalidate(change.table);
     }
     let frames = 0;
     const updates: TopicUpdate[] = [];
-    for (const channel of channels) {
+    for (const channel of declared) {
       try {
         updates.push(...updatesFor([channel], change));
       } catch (error) {

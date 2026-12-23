@@ -4,6 +4,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import { type CronPhrases, describeCron } from './cron-describe';
+import { nextCronOccurrence } from './cron-occurrence';
+import { fromIso } from './instant';
+import { UTC } from './zones';
 
 /** The caller owns the wording; the package ships none, so the fixture supplies it here. */
 const EN: CronPhrases = {
@@ -32,6 +35,17 @@ describe('describeCron', () => {
     expect(describeCron('0 9 */10 * *', 'en', EN)).toContain('1, 11, 21, and 31');
     expect(describeCron('0 9 * * */3', 'en', EN)).toContain('Wednesday, Saturday, and Sunday');
     expect(describeCron('0 9 1-31 * 1-7', 'en', EN)).toBe('at 09:00 every day');
+  });
+
+  test('a day field that names every day makes the other one say nothing', () => {
+    // Vixie's rule: with both restricted either match is a hit, so these fire on a Sunday the 2nd.
+    for (const expression of ['0 9 1-31 * 1-5', '0 9 1 * 0-7']) {
+      const next = nextCronOccurrence(expression, UTC, fromIso('2026-08-01T12:00:00Z'));
+      expect(next).toEqual(fromIso('2026-08-02T09:00:00Z'));
+      expect(describeCron(expression, 'en', EN)).toBe('at 09:00 every day');
+    }
+    // A star narrows instead: both must match, and the weekdays are what is left.
+    expect(describeCron('0 9 */1 * 1-5', 'en', EN)).toContain('on Monday');
   });
 
   test('every phrase comes from the caller, so no English leaks into another locale', () => {

@@ -198,6 +198,25 @@ describe('a form left without being sent', () => {
     expect(pagesOf(storage)).toEqual([]);
   });
 
+  /** A modal of two forms, the first being sent, and whose text is kept once it closes. */
+  const beside = (sent: FakeForm, left: FakeForm, submit: boolean) => {
+    const storage = tabStorage();
+    const page = show(storage, [left, sent]);
+    if (submit) page.keep(sent);
+    sent.setAttribute('aria-busy', 'true');
+    page.hold();
+    return Object.values(storage).map((draft) => JSON.parse(draft).fields[0][1]);
+  };
+  test('a form being sent takes no other form’s text with it', () => {
+    const save = form('7', '', { action: '/api/close' });
+    expect(beside(save, form('7', 'half a thought'), true)).toEqual(['half a thought']);
+  });
+
+  test('the text being sent is the one kept, while its answer is out', () => {
+    const sent = form('7', 'sent', { action: '/api/reply' });
+    expect(beside(sent, form('7', 'half a thought'), true)).toEqual(['sent']);
+  });
+
   const select = (
     options: [selected: boolean, byDefault: boolean, disabled?: boolean][],
     multiple = false,

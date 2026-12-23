@@ -36,6 +36,15 @@ describe('attack strings read off a regex', () => {
     expect(attacks(regex)).toContainEqual(attack);
   });
 
+  // Without the `u` flag `\p{` is those two characters, so each of these compiles.
+  test.each([
+    ['[\\p{]+x', ['', 'p']],
+    ['[\\k<]+x', ['', '<']],
+    ['\\p{+x', ['p', '{']],
+  ])('an escape %s never closes is its letter, and the read ends', (source, attack) => {
+    expect(attacks(new RegExp(source))).toContainEqual(attack);
+  });
+
   test('a pattern with no unbounded repeat has none', () => {
     expect(attacks(/^[0-9a-f]{8}-(?:a|b)?$/)).toEqual([]);
   });
@@ -51,14 +60,13 @@ describe('attack strings read off a regex', () => {
 });
 
 describe('the shapes of one reader', () => {
-  const source =
-    "if (text.startsWith('<!--')) return /;\\s*q=/.test(text);\nfail('not a header at all');";
+  const source = "if (text.startsWith('<!--')) return /;\\s*q=/.test(text);\nfail('no header');";
   const alphabet = alphabetOf([source]);
   const labels = shapesFor(alphabet, { starts: ['a;'], pumps: ['zz'] }).map(({ label }) => label);
 
   test('spell the literals and the class members of its source, and no sentence', () => {
     expect(alphabet.words).toEqual(expect.arrayContaining(['<!--', ';', '=']));
-    expect(alphabet.words).not.toContain('not a header at all');
+    expect(alphabet.words).not.toContain('no header');
   });
 
   test('try every line terminator, wide space, NUL and lone surrogate, whatever the source', () => {

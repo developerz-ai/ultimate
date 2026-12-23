@@ -163,6 +163,9 @@ const cli = (subject: Subject, args: readonly string[]) =>
     timeoutMs: CHECK_TIMEOUT_MS,
   });
 
+/** What the gate is called when it printed no document: no step's name, so it answers for none. */
+export const NO_VERDICT = 'x verify';
+
 /** The checks, or only those `named`: an app's gate steps, a repository's own two scripts. */
 export async function runChecks(
   subject: Subject,
@@ -186,7 +189,7 @@ export async function runChecks(
   // Built again by each side's own `budgets` step, never read off the other side's build.
   if (steps.includes('budgets')) rmSync(join(subject.root, BUILD_STATS_FILE), { force: true });
   const ran = await cli(subject, ['verify', '--only', steps.join(','), '--json']);
-  return readSteps(ran.output) ?? [{ name: 'x verify', ok: false, lines: errorLines(ran.output) }];
+  return readSteps(ran.output) ?? [{ name: NO_VERDICT, ok: false, lines: errorLines(ran.output) }];
 }
 
 /** `x doctor --json`'s findings and warnings, one line each; none outside an app. */

@@ -180,7 +180,11 @@ export function modalController(
       scroll: [win.scrollX, win.scrollY] as const,
       doc: rendered(),
     };
-    win.history.replaceState({ ...state, [STATE_KEY]: entry }, '', rendered());
+    win.history.replaceState(
+      { ...state, [STATE_KEY]: entry },
+      '',
+      withoutFragment(win.location.href),
+    );
   };
 
   const close = (): void => {
@@ -318,7 +322,7 @@ export function modalController(
       const state = {
         [STATE_KEY]: { scroll: [win.scrollX, win.scrollY], doc: rendered(), modal: at },
       };
-      const url = modalLocation(rendered(), at);
+      const url = modalLocation(win.location.href, at);
       if (history === 'push') win.history.pushState(state, '', url);
       else win.history.replaceState(state, '', url);
     }

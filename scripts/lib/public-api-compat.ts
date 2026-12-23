@@ -212,6 +212,8 @@ export function classify(before: ApiSymbol, after: ApiSymbol, consumedOnly = fal
       now.leaner,
     );
   }
+  // By decision: wiki/Stability.md promises no literal type, and held to one a tuned bound or timeout
+  // would wait for a major. The caller that notices wrote the value as a type: `const n: 32 = BOUND`.
   if (was.kind === 'number' && now.kind === 'number') {
     return compatible('its number changed, and it is still a number');
   }

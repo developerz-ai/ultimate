@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { ChangeEvent } from './changefeed';
+import { encodeToken } from './nats-kv';
 import { assertSubject, MAX_SUBJECT_BYTES, subjectToken } from './nats-wire';
 import { changeSubject } from './replicator-subject';
 
@@ -32,6 +33,14 @@ describe('subjectToken()', () => {
 
   test('no other value spells a digest: `~` is encoded wherever an id holds one', () => {
     for (const long of LONG) expect(subjectToken(subjectToken(long))).not.toBe(subjectToken(long));
+  });
+
+  // Whoever may choose its own tenant id chose another's: a consumer filtering by this token got both.
+  test('an id spelled as another one’s token is not on that one’s subject', () => {
+    const texts = ['Acme Corp', 'żółw', 'a..b', '', 'Acme Corp '.repeat(300)];
+    const spelled = texts.flatMap((text) => [encodeToken(text), subjectToken(text)]);
+    const all = [...new Set([...texts, ...spelled, ...spelled.map(subjectToken)])];
+    expect(new Set(all.map(subjectToken)).size).toBe(all.length);
   });
 });
 

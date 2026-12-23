@@ -97,10 +97,11 @@ const needsCreator = (author: FeedAuthor | undefined): author is FeedAuthor =>
 
 /**
  * An address a feed names: the site's own when relative, and one of any scheme as its author wrote
- * it. `//cdn.example.com/a.png` names another host, so it takes the site's scheme and not its path.
+ * it. `//cdn.example.com/a.png` names another host, so it takes the site's scheme and not its path —
+ * `https:` for a `siteUrl` that is no URL, which every other link here joins without a throw.
  */
 const linkTo = (channel: FeedChannel, url: string): string => {
-  if (url.startsWith('//')) return `${new URL(channel.siteUrl).protocol}${url}`;
+  if (url.startsWith('//')) return `${URL.parse(channel.siteUrl)?.protocol ?? 'https:'}${url}`;
   return /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)
     ? url
     : absoluteUrl(channel.siteUrl, url);

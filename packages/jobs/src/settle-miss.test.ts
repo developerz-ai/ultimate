@@ -129,7 +129,7 @@ describe('a settle that matched no row', () => {
     expect(said(warn, 'jobs.settle.unowned')).toMatchObject([{ state: 'cancelled' }]);
   });
 
-  test('a row nobody can read, or reads in time, is not assumed cancelled', async () => {
+  test('a row no driver reads, whose read fails, or is not back in time, is not assumed cancelled', async () => {
     const driver = memoryJobDriver();
     await driver.enqueue({
       name: 'scrape',
@@ -141,14 +141,19 @@ describe('a settle that matched no row', () => {
     const claimed = await claimOnce(driver, 'w1');
     const miss = { claimed, settling: 'completed', maxWaitMs: 1 };
     await reportSettleMiss({ ...miss, driver: {} });
+    const down = new RangeError('down');
     for (const read of [
-      () => Promise.reject(new RangeError('down')),
+      () => Promise.reject(down),
+      // A driver of an app's own that throws before it answers a promise.
+      () => {
+        throw down;
+      },
       () => new Promise<undefined>(() => undefined),
     ]) {
       const introspect = driver.introspect ?? expect.unreachable('memory introspects');
       await reportSettleMiss({ ...miss, driver: { introspect: { ...introspect, job: read } } });
     }
-    expect(said(warn, 'jobs.settle.unowned')).toHaveLength(3);
+    expect(said(warn, 'jobs.settle.unowned')).toHaveLength(4);
   });
 });
 

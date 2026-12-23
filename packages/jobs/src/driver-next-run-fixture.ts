@@ -4,13 +4,15 @@
 // refunded; then the edit runs, whole and once — a worker that dies on the way included.
 
 import { afterEach, expect, test } from 'bun:test';
-import { ctxOf } from '@ultimat3/core';
+import { ctxOf, uuidV7 } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
-import type { ClaimedJob, JobDriver } from './driver';
+import type { ClaimedJob, EnqueueRequest, JobDriver } from './driver';
+import { claimOf } from './driver';
 import { executeJob } from './execute';
 import type { JobHandle } from './job';
 import { job, resetJobs } from './job';
 import { outboxJobsFacade, resetJobsFacade, setJobsFacade } from './outbox';
+import { OWES_UNDO } from './steps-owed';
 
 export interface NextRunHarness {
   /** A store with no rows a scenario could mistake for its own. */
@@ -135,6 +137,89 @@ export function nextRunScenarios(label: string, harness: NextRunHarness): void {
     expect(effects).toEqual(['charge red']);
     while (await attempt());
     expect(effects).toEqual(['charge red', 'refund red', 'charge blue', 'ship blue']);
+  });
+
+  /** The queue alone, no body: what each call answers is the scenario. */
+  async function queue() {
+    const driver = await harness.driver();
+    const claim = async (): Promise<ClaimedJob | undefined> =>
+      (
+        await driver.claim({
+          queues: ['default'],
+          limit: 1,
+          visibilityTimeoutMs: LEASE_MS,
+          workerId: 'w',
+        })
+      )[0];
+    const send = (id: string, item: string, how: Partial<EnqueueRequest> = {}) =>
+      driver.enqueue({
+        id,
+        name: 'checkout',
+        queue: 'default',
+        input: { item },
+        idempotencyKey: 'o-1',
+        tenantId: 't-1',
+        maxAttempts: 9,
+        compensates: true,
+        ...how,
+      });
+    return {
+      driver,
+      send,
+      claim,
+      claimed: async () => (await claim()) ?? expect.unreachable('a row was claimable'),
+      cancel: (jobId: string) => driver.tenantJobs?.cancel({ jobId, tenantId: 't-1' }),
+      /** One completed step of the run `row` holds. */
+      done: (row: ClaimedJob, name: string, event?: string) =>
+        driver.steps.put(
+          {
+            runId: row.runId,
+            name,
+            status: 'completed',
+            startedAt: 1,
+            completedAt: 1,
+            attempts: 1,
+            ...(event === undefined ? {} : { event }),
+          },
+          { job: row.name, jobId: row.id, ...claimOf(row) },
+        ),
+    };
+  }
+
+  for (const onConflict of ['dedupe', 'error', 'replace'] as const) {
+    test(`${label}: a publish of the run being undone, repeated (${onConflict}), hides no edit`, async () => {
+      const { driver, send, claimed, cancel, done } = await queue();
+      const [staged, edit] = [uuidV7(), uuidV7()];
+      await send(staged, 'red', { onConflict });
+      const run = await claimed();
+      await done(run, 'charge', OWES_UNDO);
+      await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'carrier down' });
+      await cancel(staged);
+      expect(await send(staged, 'red', { onConflict })).toMatchObject({
+        id: staged,
+        deduped: true,
+      });
+      expect(await send(edit, 'blue', { onConflict })).toMatchObject({ id: edit, deduped: false });
+      const undo = await claimed();
+      await done(undo, 'compensate:charge');
+      await cancel(staged);
+      expect(await claimed()).toMatchObject({ id: edit, input: { item: 'blue' } });
+    });
+  }
+
+  // `EnqueueRequest.compensates`: only a WAITING run has an edit recorded behind it.
+  test(`${label}: an edit onto a run in progress is the plain dedupe, as for any job`, async () => {
+    const { driver, send, claim, claimed } = await queue();
+    const [first, edit] = [uuidV7(), uuidV7()];
+    await send(first, 'red', { onConflict: 'replace' });
+    const run = await claimed();
+    expect(await send(edit, 'blue', { onConflict: 'replace' })).toEqual({
+      id: first,
+      runId: run.runId,
+      deduped: true,
+    });
+    await driver.ack(run.id, claimOf(run));
+    expect(await claim()).toBeUndefined();
   });
 }
 

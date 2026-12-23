@@ -20,7 +20,8 @@ name: next-sync
 # Three jobs, so no write token sits beside a second one or beside this repository's code: `merge`
 # (contents: read) runs the script, with no install; `push` (contents + actions: write) runs git and
 # gh only and takes nothing on trust — it re-merges each commit it was handed and refuses one that
-# differs outside a package.json or bun.lock; `report` (issues: write) has no checkout at all.
+# differs outside a package.json or bun.lock, unless the release PR of a shipped major explains it;
+# `report` (issues: write) has no checkout at all.
 
 on:
   schedule:
@@ -129,14 +130,22 @@ jobs:
           git fetch --no-tags origin +refs/heads/next:refs/remotes/origin/next +refs/heads/main:refs/remotes/origin/main
           git fetch --no-tags "$RUNNER_TEMP/next-sync/merge.bundle" +refs/heads/chore/next-sync:refs/heads/next-sync
           tip="$(git rev-parse refs/heads/next-sync)"
-          # Handed over by a job that ran this repository's code, so read back: every new commit is a
-          # merge holding its second side whole, or git's own merge but for the files the script writes.
+          # Handed over by a job that ran this repository's code, so read back: every new commit is
+          # git's own merge of two but for the files the script writes, or a shipped major's join.
+          release='^(chore(\([^)]*\))?: release|release:) [0-9]+\.0\.0 \(#([0-9]+)\)$'
           for commit in $(git rev-list "$tip" ^origin/next ^origin/main); do
-            if ! git rev-parse --quiet --verify "$commit^2" > /dev/null; then
-              echo "::error::$commit is not a merge, so it is not what scripts/next-sync.ts makes: nothing was pushed. Run it by hand: bun run scripts/next-sync.ts"
+            read -r -a sides <<< "$(git show -s --format=%P "$commit")"
+            if [ "${#sides[@]}" -ne 2 ]; then
+              echo "::error::$commit is not a merge of two, so it is not what scripts/next-sync.ts makes: nothing was pushed. Run it by hand: bun run scripts/next-sync.ts"
               exit 1
             fi
-            if [ "$(git rev-parse "$commit^{tree}")" = "$(git rev-parse "$commit^2^{tree}")" ]; then
+            # The join (scripts/next-sync-shipped.ts) holds a release commit of main whole and drops
+            # the rest of its first side: true only of what that release's PR carried, asked again.
+            if [[ "$(git show -s --format=%s "$commit^2")" =~ $release ]] &&
+              [ "$(git rev-parse "$commit^{tree}")" = "$(git rev-parse "$commit^2^{tree}")" ] &&
+              git merge-base --is-ancestor "$commit^2" origin/main &&
+              git fetch --quiet --no-tags origin "refs/pull/${BASH_REMATCH[3]}/head" &&
+              git merge-base --is-ancestor "$commit^1" FETCH_HEAD; then
               continue
             fi
             # Exit 1 is a conflict: the tree still prints first, its conflicted files marked.

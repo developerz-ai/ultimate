@@ -6,8 +6,6 @@
 import { bindingImports, importsFrom, withImportLine } from './source-imports';
 import { maskOf, readList } from './source-list-edit';
 
-const IDENTIFIER = '[A-Za-z_$][\\w$]*';
-
 const keyOf = (item: string): string => item.split(':')[0]?.trim() ?? '';
 
 /** Whether the object body already holds `key` — as `key: value` or as a shorthand. */
@@ -20,30 +18,43 @@ export const holdsKey = (body: string, key: string): boolean =>
  * `indent` is what an entry of this literal is indented by.
  */
 export function withKeyedLine(body: string, key: string, line: string, indent: string): string {
+  // The object's OWN entries, off the masked text: a line of a template literal, of a comment or of
+  // a nested object can read like one and is not.
+  const literal = `{${body}}`;
+  const masked = maskOf(literal);
+  const entries = readList(literal, masked, 0)?.entries ?? [];
   if (!body.includes('\n')) {
-    const items = body
-      .split(',')
-      .map((item) => item.trim())
-      .filter((item) => item !== '');
-    const lines = [...items.map((item) => `${indent}${item},`), line].sort((a, b) =>
-      keyOf(a) < keyOf(b) ? -1 : 1,
-    );
-    return `\n${lines.join('\n')}\n${indent.slice(2)}`;
+    let from = 1;
+    const held = entries.map((entry) => {
+      // Up to the comma after it, so a comment beside an entry moves with it.
+      const comma = masked.indexOf(',', entry.end);
+      const text = literal.slice(from, comma === -1 ? literal.length - 1 : comma).trim();
+      from = comma + 1;
+      return { key: keyOf(entry.text), row: `${indent}${text},` };
+    });
+    const rows = [...held, { key, row: line }].sort((a, b) => (a.key < b.key ? -1 : 1));
+    return `\n${rows.map(({ row }) => row).join('\n')}\n${indent.slice(2)}`;
   }
-  const lines = body.split('\n');
-  const isEntry = (text: string): boolean =>
-    new RegExp(`^\\s*${IDENTIFIER}\\s*(?:[:,]|$)`).test(text);
-  const entry = lines.find(isEntry);
-  const own = entry === undefined ? line : `${/^\s*/.exec(entry)?.[0] ?? ''}${line.trimStart()}`;
-  const after = lines.findIndex((text) => isEntry(text) && keyOf(text).replace(/,$/, '') > key);
-  if (after !== -1) {
-    lines.splice(after, 0, own);
-    return lines.join('\n');
+  // Those that start their row, each with the row's start in `literal`.
+  const rowed = entries.flatMap((entry) => {
+    const start = literal.lastIndexOf('\n', entry.start) + 1;
+    return start > 0 && literal.slice(start, entry.start).trim() === '' ? [{ entry, start }] : [];
+  });
+  const first = rowed[0];
+  const lead = first === undefined ? undefined : literal.slice(first.start, first.entry.start);
+  const own = lead === undefined ? line : `${lead}${line.trimStart()}`;
+  const after = rowed.find(({ entry }) => keyOf(entry.text) > key);
+  // One character off: `literal` opens with the brace `body` does not have.
+  if (after !== undefined) {
+    return `${body.slice(0, after.start - 1)}${own}\n${body.slice(after.start - 1)}`;
   }
-  // Past the last entry when none sorts later: the row before the closing brace's own indent.
-  const rows = withComma(body).split('\n');
-  rows.splice(rows.length - 1, 0, own);
-  return rows.join('\n');
+  // Past the last entry when none sorts later: above the closing brace's own row, which it is given
+  // when it shares the last entry's.
+  const closed = withComma(body);
+  const closeRow = closed.lastIndexOf('\n') + 1;
+  return closed.slice(closeRow).trim() === ''
+    ? `${closed.slice(0, closeRow)}${own}\n${closed.slice(closeRow)}`
+    : `${closed.trimEnd()}\n${own}\n${indent.slice(2)}`;
 }
 
 /** The whitespace the line holding `at` starts with. */

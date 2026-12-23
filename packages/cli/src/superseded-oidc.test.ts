@@ -86,6 +86,30 @@ describe('unit · oidc-by-hand finds the slice', () => {
     expect(hits('doc.jwks_uri = new URL(keys, origin).href;')).toEqual([]);
   });
 
+  // Each took 8 to 24 s at this size, four times that at twice it: `x doctor` read as hung.
+  test.each([
+    ['the key, over and over', 'jwks_uri '.repeat(40_000)],
+    ['the key in one open brace', `{${'jwks_uri '.repeat(40_000)}`],
+    ['an annotation of commas', `f({ jwks_uri }: ${'a, '.repeat(40_000)}`],
+    ['annotations with no value', `jwks_uri;\n${'const a : '.repeat(40_000)}`],
+  ])('a long file is read in one pass: %s', (_name, text) => {
+    const started = Bun.nanoseconds();
+    expect(hits(text)).toEqual([]);
+    expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(2_000);
+  });
+
+  test('a destructured read is found however long, whatever else its braces name', () => {
+    const rest = Array.from({ length: 400 }, (_, at) => `field_${String(at)}`).join(',\n  ');
+    expect(
+      hits(`const {\n  jwks_uri,\n  my_jwks_uri,\n  ${rest},\n} = await discovery();`),
+    ).toEqual(['apps/web/app/auth/sso.ts:2']);
+  });
+
+  test('a constant after one with no value is still the path a provider answers', () => {
+    const text = `let seen: string;\nconst at: string = '${PATH}';\nif (url.pathname === at) serve(await fetch(up));`;
+    expect(hits(text)).toEqual([]);
+  });
+
   test('an unclosed string, template or brace ends the read, never hangs it', () => {
     for (const open of ["'", '`', '`${', '{', '/*', "doc['"]) {
       const text = `fetch(a);\n${open}${` {jwks_uri ${PATH} `.repeat(2_000)}`;

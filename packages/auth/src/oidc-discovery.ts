@@ -27,6 +27,7 @@ import {
   oauthProviderDuplicate,
   providerFor,
   registerOAuthProvider,
+  stateEmailDomains,
 } from './oauth-registry';
 
 /** The longest an issuer that keeps failing is left alone (`JWKS_FAILURE_COOLDOWN_MS`, for keys). */
@@ -88,6 +89,9 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
   const { id } = options;
   const issuer = options.issuer.trim();
   const clock = options.clock ?? liveClock;
+  // Now, not once discovered: an account this issuer made is judged at every other door, and the
+  // first request of a new process may be at one of those.
+  stateEmailDomains(id, options.emailDomains);
 
   const assertConfigured = (): void => {
     if (options.emailDomains !== undefined) oauthEmailDomains(id, options.emailDomains);

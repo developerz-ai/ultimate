@@ -22,6 +22,7 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
+import { apiKeyCursorScope } from './api-key-listing';
 import {
   type Row,
   SESSION_WITH_USER_COLUMNS,
@@ -424,13 +425,15 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   async putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
+    const { name: given, ...rest } = record;
+    const name = apiKeyName(given);
     await this.#db.execute(sql`
       insert into x_api_keys (id, prefix, key_hash, user_id, org_id, scopes, expires_at, created_at,
                               name)
       values (${record.id}, ${record.prefix}, ${record.keyHash}, ${record.userId},
               ${record.orgId}, ${[...record.scopes]}, ${record.expiresAt}, ${record.createdAt},
-              ${apiKeyName(record.name)})`);
-    return record;
+              ${name})`);
+    return name === null ? rest : { ...rest, name };
   }
 
   async findApiKeyById(id: string): Promise<AuthApiKeyRecord | null> {
@@ -447,7 +450,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
 
   async listApiKeysByOrg(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>> {
     const keys = keyset({
-      scope: `x_api_keys:${orgId}`,
+      scope: apiKeyCursorScope(orgId),
       keys: [
         { column: raw('created_at'), kind: 'timestamptz', direction: 'desc' },
         { column: raw('id collate "C"'), kind: 'text', direction: 'desc' },

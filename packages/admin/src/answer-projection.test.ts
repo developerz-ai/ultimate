@@ -285,6 +285,19 @@ describe('unit · the action’s own rows, and values that are not plain rows', 
     });
   });
 
+  test('an own `__proto__` key is one more property: kept, cut, and never the copy’s prototype', () => {
+    const parsed: unknown = JSON.parse(
+      `{"count":1,"__proto__":{"admin":true,"by":${JSON.stringify(row)}}}`,
+    );
+    const data = shown(parsed) as Record<string, unknown>;
+    expect(Object.keys(data)).toEqual(['count', '__proto__']);
+    expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+    expect(data['admin']).toBeUndefined();
+    expect(JSON.stringify(data)).toContain('"__proto__":{"admin":true');
+    expect(JSON.stringify(data)).toContain('[redacted]');
+    expect(JSON.stringify(data)).not.toContain('CANARY');
+  });
+
   test('an answer that holds itself ends', () => {
     const loop: Record<string, unknown> = { ...row };
     loop['self'] = loop;

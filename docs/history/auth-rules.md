@@ -182,5 +182,5 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   alone could not: an app stamps a row when somebody clicks its "verify your email", and that person
   is the address's owner, not the account's. So every door that proves an address and holds no session
   asks `assertNotHeld`, and what the app says of the issuer today (`issuerProvenFor`) outranks the
-  record. Wiring states its domains when it is BUILT (`stateEmailDomains`): `oidcLogin` registers its
-  provider at the first request, too late for a process whose first sign-in is somebody else's.
+  record. Wiring states its domains when it is BUILT (`stateEmailDomains`): `oidcLogin` and
+  `oidcDiscovery` register their provider at the first request, too late for a process whose first sign-in is somebody else's.

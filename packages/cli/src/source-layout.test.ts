@@ -41,6 +41,23 @@ describe('unit · a restyled file is the one that was written', () => {
   });
 
   test.each([
+    ['a string', 'const label = "a b";', 'const label = "ab";'],
+    ['a semicolon in a string', "const rule = 'a;b';", "const rule = 'ab';"],
+    ['a quote in a string', `const said = "a 'b'";`, `const said = 'a "b"';`],
+    ['a template', 'const text = `a\n  b`;', 'const text = `a b`;'],
+    ['a regular expression', 'const rule = /a b/;', 'const rule = /ab/;'],
+  ])('the text inside %s is the author’s, spaces included', (_name, now, written) => {
+    expect(onlyRestyled(now, written)).toBe(false);
+  });
+
+  test('what is a formatter’s choice around a literal stays one', () => {
+    const written = "const all = [`a\nb  c`, /x y/g, 'd e'];\n// don't\nf(a / 2, b / 'g h');\n";
+    const now =
+      'const all = [\r\n\t`a\r\nb  c`,\r\n\t/x y/g,\r\n\t"d e",\r\n]\r\n// don\'t\r\nf(a/2, b/"g h")\r\n';
+    expect(onlyRestyled(now, written)).toBe(true);
+  });
+
+  test.each([
     ['a value', WRITTEN.replace("id: 'dev'", "id: 'ada'")],
     ['a comment', WRITTEN.replace('// Who asks.', '// Who asks. Ours: keep.')],
     ['a line', WRITTEN.replace('  return', '  audit(request);\n  return')],

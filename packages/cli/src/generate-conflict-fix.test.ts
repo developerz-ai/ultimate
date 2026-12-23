@@ -191,6 +191,19 @@ describe('unit · no conflict fix overwrites what the author wrote', () => {
     }
   });
 
+  test('a refused column is handed back with every flag of the run', async () => {
+    await Bun.write(join(root, 'apps/web/app/posts/.keep'), '');
+    const argv = 'g entity gift title:string --feature posts --locales en'.split(' ');
+    const refused = await generateCommand.run(contextFor(argv)).catch((error: unknown) => error);
+    const fix = (refused as { readonly fix?: string }).fix ?? '';
+    expect(fix.split(' ').sort()).toEqual(
+      'x g entity gift title:text --feature posts --locales en'.split(' ').sort(),
+    );
+    const ran = await generateCommand.run(contextFor(argvOf(fix)));
+    const files = (ran.data as { files: readonly string[] }).files;
+    expect(files[0]).toStartWith('apps/web/app/posts/');
+  });
+
   test('a generator an app has one of names no second one: its fix only looks', async () => {
     for (const [invocation, name] of [
       ['x g sign-in --password', 'password'],

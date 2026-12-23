@@ -24,8 +24,9 @@ interface Syntax {
   readonly tail: RegExp;
 }
 
-const SLASH: Syntax = { whole: /^(?:\/\/+|\/\*+|\*+\/?|\{\/\*+)\s?(.*)$/, tail: /\s\/\/\s(.*)$/ };
-const HASH: Syntax = { whole: /^#+\s?(.*)$/, tail: /\s#\s(.*)$/ };
+// `s` on each `tail`: a line may still hold a `\r`, and the first marker is where the comment starts.
+const SLASH: Syntax = { whole: /^(?:\/\/+|\/\*+|\*+\/?|\{\/\*+)\s?(.*)$/, tail: /\s\/\/\s(.*)$/s };
+const HASH: Syntax = { whole: /^#+\s?(.*)$/, tail: /\s#\s(.*)$/s };
 
 /**
  * Shell, TOML, YAML, a Dockerfile and an extensionless `bin/` script comment with `#`: where a

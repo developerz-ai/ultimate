@@ -72,14 +72,14 @@ const stampHolder = (expiresAtMs: number, runId: string): string =>
 
 const expiryOf = (holder: string): number => Number(holder.slice(0, holder.indexOf('|')));
 
-/** Never fails the run over bookkeeping: an unreleased slot expires on its own TTL. */
-async function releaseSlot(
+/** Never fails the run over bookkeeping: an unreleased row expires on its own TTL. */
+async function releaseRow(
   store: LeaseStore,
-  slot: HeldLease,
+  row: HeldLease,
   limiter: string,
   job: string,
 ): Promise<void> {
-  await store.release(slot).catch((error: unknown) => {
+  await store.release(row).catch((error: unknown) => {
     logger.warn('jobs.limiter.release-failed', { limiter, job, error: renderThrowable(error) });
   });
 }
@@ -200,6 +200,7 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
 
     const { ttlMs, renewIntervalMs, schedule } = timings();
     let slot: HeldLease | undefined;
+    let stamp: HeldLease | undefined;
     try {
       if (limiter.concurrency !== undefined) {
         const answer = await grant(
@@ -213,7 +214,8 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
       }
       if (limiter.rate !== undefined && (await start())) {
         const at = nowMs(clock);
-        // Never released: a start stays counted for its whole window, and the TTL is the window.
+        // A start stays counted for its whole window, and the TTL is the window: given back below
+        // by one that never was.
         const answer = await grant(
           store,
           limiterLeaseKey(limiter.name, 'rate'),
@@ -221,7 +223,7 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
           limiter.rate.windowMs,
           stampHolder(at + limiter.rate.windowMs, runId),
         );
-        leaseOf('rate', answer, (holders) => {
+        stamp = leaseOf('rate', answer, (holders) => {
           const opens = Math.min(...holders.map(expiryOf).filter(Number.isFinite));
           return Number.isFinite(opens) ? (opens - at) / 1_000 : rateSpacing();
         });
@@ -230,9 +232,12 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
       // the one that starts. A body let in here would be the second of two.
       refuseIfOver();
     } catch (error) {
-      // Never started: this process's count and the fleet slot go back.
+      // Never started: this process's count and both fleet rows go back. The rate's too: kept, a
+      // store answering late spent a whole window's budget on attempts that ran nothing.
       fast.abandon();
-      if (slot !== undefined) await releaseSlot(store, slot, limiter.name, job);
+      for (const row of [slot, stamp]) {
+        if (row !== undefined) await releaseRow(store, row, limiter.name, job);
+      }
       throw error;
     }
     entered?.();
@@ -253,7 +258,7 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
       fast.release();
       renewal?.stop();
       released ??=
-        slot === undefined ? Promise.resolve() : releaseSlot(store, slot, limiter.name, job);
+        slot === undefined ? Promise.resolve() : releaseRow(store, slot, limiter.name, job);
       return released;
     };
     // Past its deadline the job has cancelled the body and stopped waiting for it. One that never

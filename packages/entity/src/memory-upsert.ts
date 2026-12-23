@@ -13,6 +13,12 @@ import type { RowWrite } from './types';
 const field = (row: unknown, property: string): unknown =>
   typeof row === 'object' && row !== null ? (row as Record<string, unknown>)[property] : undefined;
 
+/** What a caller of the one write judged already, of every row of its batch against the whole of it. */
+export interface BatchJudged {
+  readonly uniques?: boolean;
+  readonly references?: boolean;
+}
+
 /** What the upsert needs of the repository it belongs to: its rows and its one write. */
 export interface MemoryUpsertScope<Row> {
   readonly entity: EntityCore<Row>;
@@ -22,6 +28,7 @@ export interface MemoryUpsertScope<Row> {
     options: RepoOptions | undefined,
     operation: string,
     from?: string,
+    judged?: BatchJudged,
   ): Row;
   storeKey(row: unknown): string;
   judgeReferences(row: Row, batch?: readonly Row[]): void;
@@ -91,6 +98,7 @@ export const memoryUpsertAll = <Row>(
         { tx },
         'upsertAll',
         existing === undefined ? undefined : storeKey(existing),
+        { references: true },
       );
       // Filed as it lands, so a later row of the same batch collides with an earlier one exactly
       // as it would with a row the request stored a moment before it.

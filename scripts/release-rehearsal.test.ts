@@ -14,6 +14,7 @@ import type { Rehearsal } from './lib/rehearsal-app';
 import { PATCH_MAX, rehearseApp } from './lib/rehearsal-app';
 import {
   errorLines,
+  NO_VERDICT,
   readBytes,
   readSteps,
   runChecks,
@@ -353,6 +354,33 @@ describe('one app, in order', () => {
     expect(report.unstable).toEqual(['unit']);
     expect(appFindings(report)).toEqual([]);
     expect(appLines(report).join('\n')).toContain('red once, then green (not counted): unit');
+  });
+
+  test('a second look that gave no verdict on a red step clears nothing', async () => {
+    const after = [red('unit', '(fail) a'), red('lint', 'b')];
+    // What `runChecks` answers for a gate that crashed or was killed: no step by its own name.
+    const silent = await rehearsing([
+      [green('unit'), green('lint')],
+      after,
+      [red(NO_VERDICT, 'Killed')],
+    ]);
+    expect(silent.report.red.map((step) => step.name)).toEqual(['unit', 'lint']);
+    expect(silent.report.unstable).toEqual([]);
+    expect(appFindings(silent.report)).toHaveLength(2);
+    // Heard for one of the two: that one is a flake, the other still stands.
+    const half = await rehearsing([[green('unit'), green('lint')], after, [green('unit')]]);
+    expect(half.report.red.map((step) => step.name)).toEqual(['lint']);
+    expect(half.report.unstable).toEqual(['unit']);
+  });
+
+  test('a gate that answers no step before or after the hop is never a green app', async () => {
+    const silent = [red(NO_VERDICT, 'error: out of memory')];
+    const { report } = await rehearsing([silent, silent]);
+    expect(appFindings(report)).toMatchObject([
+      { code: 'X_REHEARSAL_UNBUILT', cause: expect.stringContaining('out of memory') },
+    ]);
+    // Heard after the hop, the new release's own steps are the answer.
+    expect(appFindings((await rehearsing([silent, [green('unit')]])).report)).toEqual([]);
   });
 
   test('a hop that did not land is one finding, and nothing after it is asked', async () => {

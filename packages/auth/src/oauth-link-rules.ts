@@ -23,15 +23,17 @@ export const oauthIssuerUnscoped = (provider: string, email: string): AuthError 
     meta: { provider, email },
   });
 
+/** An issuer the app registered itself: the only kind whose word is proven, or not, by a setting. */
+export const isRegisteredIssuer = (provider: string): boolean =>
+  hasOAuthProvider(provider) && !BUILTIN_OAUTH_PROVIDER_IDS.includes(provider);
+
 /**
  * Whether the issuer's word about an address stands on nothing the app stated: one the app
  * registered itself, with no `emailDomains`. The two built-ins verify addresses for the public, and
  * a provider outside the OAuth registry (SAML) made its own statement before the profile existed.
  */
 export const isUnscopedIssuer = (profile: OAuthProfile): boolean =>
-  profile.emailDomains === undefined &&
-  hasOAuthProvider(profile.provider) &&
-  !BUILTIN_OAUTH_PROVIDER_IDS.includes(profile.provider);
+  profile.emailDomains === undefined && isRegisteredIssuer(profile.provider);
 
 /**
  * Whether an unscoped issuer may link to `user`. Its admin can assert any address, so it never

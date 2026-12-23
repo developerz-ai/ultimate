@@ -1,19 +1,19 @@
-// The FIRST request recorded behind a cancelled run, against the write that ends that run, on two
-// sessions of a real server: the ending is already waiting on the row lock when the record commits,
-// so its snapshot does not hold it. Held open in a transaction to widen a window of microseconds —
-// what the embedded database cannot show, running one statement at a time. Skips unless
-// `TEST_DATABASE_URL`.
+// What is enqueued behind a cancelled run, against another session of a real server: the first request
+// recorded while the write that ends the run waits on its lock, held open in a transaction to widen a
+// window of microseconds; and a publish repeated by a second relay, held up between two of its reads.
+// Skips unless `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { probeDatabaseName, sweepProbeDatabases, uuidV7 } from '@ultimat3/core';
 import type { PostgresClient } from '@ultimat3/db';
 import { dbExecutor, postgresClient, raw } from '@ultimat3/db';
-import type { ClaimedJob, JobDriver } from './driver';
+import type { ClaimedJob, EnqueueRequest, JobDriver } from './driver';
 import { claimOf } from './driver';
 import { postgresJobDriver } from './driver-pg';
 import { SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
-import { SQL_JOBS_TABLE } from './driver-pg-sql';
+import { SQL_FIND_LIVE_BY_KEY, SQL_JOBS_TABLE } from './driver-pg-sql';
+import { UNWINDING_STEP } from './errors-saga';
 import { OWES_UNDO } from './steps-owed';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -73,7 +73,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a next run recorded as its ru
     return row ?? expect.unreachable('a row was claimable');
   };
 
-  const done = (row: ClaimedJob, name: string, event?: string) =>
+  const done = (row: ClaimedJob, name: string, event?: string, output?: unknown) =>
     driver.steps.put(
       {
         runId: row.runId,
@@ -83,27 +83,41 @@ describe.skipIf(!hasPostgres)('live · postgres · a next run recorded as its ru
         completedAt: 1,
         attempts: 1,
         ...(event === undefined ? {} : { event }),
+        ...(output === undefined ? {} : { output }),
       },
       { job: row.name, jobId: row.id, ...claimOf(row) },
     );
 
-  /** A cancelled run on its undo attempt, the undo just recorded: one write from its end. */
-  async function undoneRun(): Promise<ClaimedJob> {
-    await driver.enqueue({
-      name: 'checkout',
-      queue: 'default',
-      input: { v: 1 },
-      idempotencyKey: 'o-1',
-      tenantId: TENANT,
-      maxAttempts: 9,
-    });
-    const first = await claimOne();
-    await done(first, 'charge', OWES_UNDO);
-    await driver.nack(first.id, { ...claimOf(first), delayMs: 0, error: 'no stock' });
-    await driver.tenantJobs?.cancel({ jobId: first.id, tenantId: TENANT });
+  const order = (id: string, v: number): EnqueueRequest => ({
+    id,
+    name: 'checkout',
+    queue: 'default',
+    input: { v },
+    idempotencyKey: 'o-1',
+    tenantId: TENANT,
+    maxAttempts: 9,
+  });
+
+  /** The due run, charged and cancelled: on its way out, its undo still owed. */
+  async function cancelledRun(unwinding?: 'unwinding'): Promise<void> {
+    const run = await claimOne();
+    await done(run, 'charge', OWES_UNDO);
+    if (unwinding !== undefined) await done(run, UNWINDING_STEP, undefined, { error: 'no stock' });
+    await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'no stock' });
+    await driver.tenantJobs?.cancel({ jobId: run.id, tenantId: TENANT });
+  }
+
+  /** The cancelled run's undo attempt, the undo just recorded: one write from its end. */
+  async function undone(): Promise<ClaimedJob> {
     const undo = await claimOne();
     await done(undo, 'compensate:charge');
     return undo;
+  }
+
+  async function undoneRun(): Promise<ClaimedJob> {
+    await driver.enqueue(order(uuidV7(), 1));
+    await cancelledRun();
+    return undone();
   }
 
   const ENDINGS = {
@@ -143,4 +157,70 @@ describe.skipIf(!hasPostgres)('live · postgres · a next run recorded as its ru
       expect([next.id, next.runId, next.input]).toEqual([id, runId, { v: 2 }]);
     });
   }
+
+  /** The driver on a session held up once, between the reads of an enqueue, while `meanwhile` runs. */
+  const heldUp = (meanwhile: () => Promise<unknown>): JobDriver => {
+    let held = false;
+    const query = async <R>(text: string, values: readonly unknown[]): Promise<readonly R[]> => {
+      if (text === SQL_FIND_LIVE_BY_KEY && !held) {
+        held = true;
+        await meanwhile();
+      }
+      return executor.query<R>(text, values);
+    };
+    return postgresJobDriver({ executor: { query } });
+  };
+
+  /** What runs once the undo of the cancelled run has ended. */
+  const afterUndo = async (): Promise<ClaimedJob> => {
+    const undo = await undone();
+    await driver.tenantJobs?.cancel({ jobId: undo.id, tenantId: TENANT });
+    return claimOne();
+  };
+
+  // Two relays publish one staged row, the second held up between its reads: it saw no job under the
+  // row's id and meets, a moment later, a run a cancel is undoing. Recorded there all the same, the
+  // job that already existed stood in the edit's place, and the edit was answered and never run.
+  const MEANWHILE = {
+    'that job is the cancelled run': () => cancelledRun('unwinding'),
+    'that job has run, and a later one is cancelled': async () => {
+      const ran = await claimOne();
+      await driver.ack(ran.id, claimOf(ran));
+      await driver.enqueue(order(uuidV7(), 9));
+      await cancelledRun();
+    },
+  };
+
+  for (const [name, meanwhile] of Object.entries(MEANWHILE)) {
+    test(`a publish repeated across a cancel, ${name}: the edit sent next runs`, async () => {
+      const [stagedId, editId] = [uuidV7(), uuidV7()];
+      const staged = order(stagedId, 1);
+      await driver.enqueue(order(uuidV7(), 0));
+      const holder = await claimOne();
+      const late = heldUp(async () => {
+        await driver.ack(holder.id, claimOf(holder));
+        await driver.enqueue(staged);
+        await meanwhile();
+      });
+      expect(await late.enqueue(staged)).toMatchObject({ id: stagedId, deduped: true });
+
+      expect(await driver.enqueue(order(editId, 2))).toMatchObject({ id: editId, deduped: false });
+      const next = await afterUndo();
+      expect([next.id, next.input]).toEqual([editId, { v: 2 }]);
+    });
+  }
+
+  test('an older debounce held up behind a newer one never puts its input back', async () => {
+    const debounce = (id: string, v: number): EnqueueRequest => ({
+      ...order(id, v),
+      onConflict: 'replace',
+    });
+    await driver.enqueue(order(uuidV7(), 1));
+    await cancelledRun();
+    const [older, newer] = [uuidV7(), uuidV7()];
+    const late = heldUp(() => driver.enqueue(debounce(newer, 3)));
+    expect(await late.enqueue(debounce(older, 2))).toMatchObject({ deduped: true });
+    const next = await afterUndo();
+    expect([next.id, next.input]).toEqual([newer, { v: 3 }]);
+  });
 });

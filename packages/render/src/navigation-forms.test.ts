@@ -1,16 +1,26 @@
 // A form on the router: what is navigated, what is sent and how many times, and the page a refused or
 // unanswered POST leaves behind. The router's other verdicts are `navigation.test.ts`.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { answers, click, fire, page, stopRouter, tab } from './navigation-controller-fixture';
 import {
+  answers,
+  click,
+  currentRouter,
+  fire,
+  page,
+  stopRouter,
+  tab,
+} from './navigation-controller-fixture';
+import {
+  FakeDocument,
   type FakeElement,
   type FakeForm,
   type FakeWindow,
   h,
   htmlAnswer,
+  routerHead,
   settle,
 } from './navigation-dom-fixture';
-import { NAVIGATION_ERROR_EVENT } from './navigation-rules';
+import { NAVIGATED_EVENT, NAVIGATION_ERROR_EVENT } from './navigation-rules';
 
 afterEach(stopRouter);
 
@@ -192,5 +202,123 @@ describe('forms', () => {
     const f = form({ method: 'post', action: '/send' }, []);
     doc.body.append(f);
     expect(submit(win).defaultPrevented).toBe(false);
+  });
+});
+
+// Two names from here on: the document is the action's (`/send`), its address the form's (`/a`).
+describe('the page a refused POST leaves on screen', () => {
+  const toModal = () => h('a', { id: 'to-m', href: '/m' }, 'm');
+  const modalOf = (win: FakeWindow) => win.document.querySelector('dialog');
+  const modalPage = () =>
+    new FakeDocument(
+      routerHead('M', [h('meta', { name: 'ultimate-presentation', content: 'modal' })]),
+      [
+        h('main', {}, [
+          h('h1', {}, 'M'),
+          h('a', { id: 'cancel', href: '/a' }, 'cancel'),
+          h('a', { id: 'deeper', href: '/m/deeper' }, 'deeper'),
+        ]),
+      ],
+    );
+  const start = () => {
+    const sent = h('form', { id: 'f', method: 'post', action: '/send' }) as FakeForm;
+    return tab(
+      {
+        '/send': (init) =>
+          init?.method === 'POST'
+            ? htmlAnswer('page:No', page('No', {}, [toModal()]), { status: 422 })
+            : Response.json({}, { status: 405 }),
+        '/a': () => htmlAnswer('page:A2', page('A2')),
+        '/b': answers.b,
+        '/m': () => htmlAnswer('modal:M', modalPage()),
+        '/m/deeper': () => htmlAnswer('modal:Deeper', modalPage()),
+      },
+      page('A', {}, [sent, toModal()]),
+    );
+  };
+  const refused = async () => {
+    const at = start();
+    fire(at.win, 'submit', at.doc.getElementById('f'), { submitter: null });
+    await settle();
+    expect(at.doc.title).toBe('No');
+    return at;
+  };
+
+  test.each<[string, (win: FakeWindow) => unknown]>([
+    ['Back', (win) => win.go(-1)],
+    ['Escape', (win) => fire(modalOf(win) as FakeElement, 'cancel', modalOf(win))],
+    ['closeModal()', () => currentRouter()?.closeModal()],
+  ])('a modal opened over it closes with %s, at the form’s address', async (_name, close) => {
+    const { win, doc, calls } = await refused();
+    click(win, 'to-m');
+    await settle();
+    expect(win.location.href).toBe('https://app.test/a#/m');
+    close(win);
+    await settle();
+    expect(modalOf(win)).toBeNull();
+    expect([win.location.href, doc.title]).toEqual(['https://app.test/a', 'No']);
+    expect(calls).toEqual(['POST /send soft', 'GET /m soft']);
+  });
+
+  test('two modals deep, Back is the one before it: the page beneath is not asked for', async () => {
+    const { win, calls } = await refused();
+    click(win, 'to-m');
+    await settle();
+    click(win, 'deeper');
+    await settle();
+    win.go(-1);
+    await settle();
+    expect(modalOf(win)).not.toBeNull();
+    expect(win.document.querySelector('h1')?.textContent).toBe('No');
+    expect(calls.slice(1)).toEqual(['GET /m soft', 'GET /m/deeper soft', 'GET /m soft']);
+  });
+
+  test('a link from the modal to the form’s page closes it, and the refused page is still there', async () => {
+    const { win, doc, calls } = await refused();
+    click(win, 'to-m');
+    await settle();
+    click(win, 'cancel');
+    await settle();
+    expect([modalOf(win), doc.title]).toEqual([null, 'No']);
+    expect(calls).toEqual(['POST /send soft', 'GET /m soft']);
+  });
+
+  test('a link to a place on it scrolls there: the page is not asked for', async () => {
+    const { win, doc, calls } = await refused();
+    win.history.pushState(null, '', 'https://app.test/a#email');
+    win.go(0);
+    await settle();
+    expect([doc.title, calls]).toEqual(['No', ['POST /send soft']]);
+  });
+
+  test('is not refreshed: its address answers a POST alone, and the refusal is what is read', async () => {
+    const { win, doc, calls } = await refused();
+    expect(await currentRouter()?.refresh()).toBe(false);
+    await settle();
+    expect([doc.title, win.assigned, calls]).toEqual(['No', [], ['POST /send soft']]);
+  });
+
+  test('Back onto a modal’s entry as another page lands: its own page first, then the modal', async () => {
+    const { win, doc, calls } = start();
+    const entry = { scroll: [0, 0], doc: 'https://app.test/a', modal: '/m' };
+    win.history.pushState({ __x: entry }, '', 'https://app.test/a#/m');
+    doc.addEventListener(NAVIGATED_EVENT, () => win.go(-1), { once: true });
+    void currentRouter()?.navigate('https://app.test/b');
+    await settle(10);
+    expect(calls).toEqual(['GET /b soft', 'GET /a soft', 'GET /m soft']);
+    expect(modalOf(win)).not.toBeNull();
+    // Asked for at once, the modal took the place of the page it belongs over.
+    expect(doc.querySelector('h1')?.textContent).toBe('A2');
+  });
+
+  test('a query the app put in the address bar strands no modal either', async () => {
+    const { win } = start();
+    win.history.replaceState(win.history.state, '', 'https://app.test/a?q=x');
+    click(win, 'to-m');
+    await settle();
+    expect(modalOf(win)).not.toBeNull();
+    win.go(-1);
+    await settle();
+    expect(modalOf(win)).toBeNull();
   });
 });

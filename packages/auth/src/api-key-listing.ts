@@ -83,9 +83,13 @@ export async function listOrgApiKeys(
   return pageOf(rows, page.nextCursor);
 }
 
-const scopeOf = (orgId: string): string => `x_api_keys:${orgId}`;
+/** What a cursor of one org's keys is signed for. One copy: both adapters page with it. */
+export const apiKeyCursorScope = (orgId: string): string => `x_api_keys:${orgId}`;
 
-/** Newest first, then by id descending, by byte: `order by created_at desc, id collate "C" desc`. */
+/**
+ * Newest first, then by id descending: `order by created_at desc, id collate "C" desc`. An issued id
+ * is hex, where `<` is that byte order.
+ */
 const newestFirst = (a: AuthApiKeyRecord, b: AuthApiKeyRecord): number =>
   b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
@@ -97,7 +101,7 @@ export function pageOrgApiKeys(
 ): Page<ApiKeyListing> {
   let seek: ((key: AuthApiKeyRecord) => boolean) | undefined;
   if (page.after !== null) {
-    const { key, id } = decodeCursor(page.after, scopeOf(orgId));
+    const { key, id } = decodeCursor(page.after, apiKeyCursorScope(orgId));
     const [at] = key;
     if (typeof at !== 'number') throw new CursorInvalidError('it carries no position to seek');
     // A position, not a row: the page goes on when the key it ended on is gone.
@@ -113,6 +117,10 @@ export function pageOrgApiKeys(
     shown,
     last === undefined || rows.length <= shown.length
       ? null
-      : encodeCursor({ scope: scopeOf(orgId), key: [last.createdAt.getTime()], id: last.id }),
+      : encodeCursor({
+          scope: apiKeyCursorScope(orgId),
+          key: [last.createdAt.getTime()],
+          id: last.id,
+        }),
   );
 }

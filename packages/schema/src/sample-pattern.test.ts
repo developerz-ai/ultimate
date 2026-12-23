@@ -95,6 +95,13 @@ describe('patternSamples', () => {
     expect(drawn(/^[02]000-05-05$/)).toEqual(['2000-05-05']);
   });
 
+  test('a day the calendar lacks gives way to any the pattern does take', () => {
+    for (let seed = 0; seed < 60; seed += 1) {
+      expect(patternSamples(/^2026-02-(29|28)$/, seed)).toEqual(['2026-02-28']);
+      expect(patternSamples(/^2026-(02|03)-30$/, seed)).toEqual(['2026-03-30']);
+    }
+  });
+
   test('a day the calendar lacks is still offered where the pattern takes no other', () => {
     expect(patternSamples(/^9999-99-99$/, 7)).toEqual(['9999-99-99']);
   });

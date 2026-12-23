@@ -159,6 +159,7 @@ const isChunk = (value: unknown): boolean => {
     strings(one['imports']) &&
     (one['lazy'] === undefined || strings(one['lazy'])) &&
     (one['sources'] === undefined || strings(one['sources'])) &&
+    (one['routes'] === undefined || strings(one['routes'])) &&
     (kind === undefined || kind === 'restores' || kind === 'follows')
   );
 };

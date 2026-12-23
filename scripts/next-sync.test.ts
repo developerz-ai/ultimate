@@ -217,6 +217,44 @@ describe('unit · next-sync · refusals', () => {
     expect(await at.g(at.work, 'branch', '--show-current')).toBe('main');
   });
 
+  test('a merge somebody else began is not committed as this one, on any branch', async () => {
+    const at = await repos({ 'a.txt': 'one\n' });
+    await at.push('next', 'a break', { 'b.txt': 'break\n' });
+    const begin = async (): Promise<string> => {
+      await at.g(at.work, 'merge', '--quiet', '--no-ff', '--no-commit', 'feature');
+      return at.g(at.work, 'rev-parse', 'HEAD');
+    };
+    await at.g(at.work, 'switch', '--quiet', '-c', 'feature');
+    await Bun.write(join(at.work, 'mine.txt'), 'mine\n');
+    await at.g(at.work, 'add', '-A');
+    await at.g(at.work, 'commit', '--quiet', '-m', 'mine');
+    for (const branch of [['main'], ['-C', SYNC_BRANCH, 'origin/next']]) {
+      await at.g(at.work, 'switch', '--quiet', ...branch);
+      const head = await begin();
+      const result = await nextSync(at.work, at.exec);
+      expect(result.data).toBeUndefined();
+      expect(result.findings?.[0]?.cause).toContain('a merge this script did not begin');
+      expect(await at.g(at.work, 'rev-parse', 'HEAD')).toBe(head);
+      await at.g(at.work, 'merge', '--abort');
+    }
+  });
+
+  test('a shipped major whose join conflicts is finished by the re-run, as main is', async () => {
+    const at = await repos({ 'a.txt': 'one\n' });
+    const cut = await at.push('next', 'the break', { 'a.txt': 'next\n' });
+    await at.g(at.work, 'push', '--quiet', 'origin', `${cut}:refs/pull/5/head`);
+    await at.push('main', 'chore: release 2.0.0 (#5)', { 'a.txt': 'next, reviewed\n' });
+    await at.push('next', 'the next break', { 'a.txt': 'next, parked\n' });
+    expect(dataOf(await nextSync(at.work, at.exec))).toMatchObject({
+      state: 'blocked',
+      files: ['a.txt'],
+    });
+    await Bun.write(join(at.work, 'a.txt'), 'both\n');
+    await at.g(at.work, 'add', 'a.txt');
+    expect(dataOf(await nextSync(at.work, at.exec)).state).toBe('merged');
+    expect(await read(at, 'a.txt')).toBe('both\n');
+  });
+
   test('an origin with no next names the command that creates it', async () => {
     const at = await repos({ 'a.txt': 'one\n' });
     await at.g(at.origin, 'update-ref', '-d', 'refs/heads/next');

@@ -64,6 +64,8 @@ function readEscape(cursor: Cursor): readonly string[] | null {
     /[{<]/.test(source[cursor.at] ?? '')
   ) {
     const close = source.indexOf(letter === 'k' ? '>' : '}', cursor.at);
+    // Never closed, it is the letter alone (legal without `u`); a cursor set from -1 goes backwards.
+    if (close === -1) return [letter];
     const name = source.slice(cursor.at + 1, close);
     cursor.at = close + 1;
     if (letter === 'k') return null;

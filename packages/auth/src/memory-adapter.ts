@@ -376,8 +376,9 @@ export class MemoryAuthAdapter implements AuthAdapter {
   async putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
     const { name: given, ...rest } = record;
     const name = apiKeyName(given);
-    this.#apiKeys.set(record.id, { ...rest, ...(name === null ? {} : { name }) });
-    return record;
+    const stored: AuthApiKeyRecord = name === null ? rest : { ...rest, name };
+    this.#apiKeys.set(record.id, stored);
+    return stored;
   }
 
   async findApiKeyById(id: string): Promise<AuthApiKeyRecord | null> {

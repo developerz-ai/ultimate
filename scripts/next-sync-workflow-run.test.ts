@@ -256,6 +256,48 @@ describe('unit · next-sync.yml · the push step reads back what it was handed',
     expect(await at.g(at.origin, 'show', 'refs/heads/next:b.txt')).toBe('a break, reviewed');
   });
 
+  /** Pushes a commit forged over `parents` holding `tree`, handed on as the merge job's bundle. */
+  const forged = async (
+    at: Awaited<ReturnType<typeof repos>>,
+    tree: string,
+    parents: readonly string[],
+  ) => {
+    const { g, work } = at;
+    await at.step('merge', at.base);
+    const sides = parents.flatMap((parent) => ['-p', parent]);
+    const tip = await g(work, 'commit-tree', `${tree}^{tree}`, ...sides, '-m', 'x');
+    await g(work, 'update-ref', 'refs/heads/chore/next-sync', tip);
+    const bundle = join(at.base.RUNNER_TEMP, 'next-sync/merge.bundle');
+    await g(work, 'bundle', 'create', bundle, 'chore/next-sync', '^origin/next', '^origin/main');
+    const before = await at.next();
+    const pushed = await at.step('push', at.pushEnv);
+    return { pushed, moved: (await at.next()) !== before, calls: await at.calls() };
+  };
+  const REFUSED = { pushed: { ok: false }, moved: false, calls: '' };
+
+  test("a merge holding main's tree whole, next's own commits dropped, is refused", async () => {
+    const got = await forged(await repos(false), 'origin/main', ['origin/next', 'origin/main']);
+    expect(got).toMatchObject(REFUSED);
+    expect(got.pushed.output).toContain('b.txt');
+  });
+
+  test('next hidden behind a third parent is refused: its content is in no comparison', async () => {
+    const parents = ['origin/main~1', 'origin/main', 'origin/next'];
+    const got = await forged(await repos(false), 'origin/main', parents);
+    expect(got).toMatchObject(REFUSED);
+    expect(got.pushed.output).toContain('is not a merge of two');
+  });
+
+  test('a major is no excuse for commits its release PR never carried', async () => {
+    const at = await repos(false);
+    const old = await at.g(at.origin, 'rev-parse', 'refs/heads/next~1');
+    await at.g(at.work, 'push', '--quiet', 'origin', `${old}:refs/pull/5/head`);
+    await at.push('main', 'chore: release 2.0.0 (#5)', { 'a.txt': 'two\n' });
+    const got = await forged(at, 'origin/main', ['origin/next', 'origin/main']);
+    expect(got).toMatchObject(REFUSED);
+    expect(got.pushed.output).toContain('b.txt');
+  });
+
   test('a commit on top of the merge is refused', async () => {
     const got = await tampered('commit');
     expect(got).toMatchObject({ pushed: { ok: false }, moved: false, calls: '' });
