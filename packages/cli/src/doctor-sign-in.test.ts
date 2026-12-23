@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clearRoutes } from '@ultimat3/render';
 import { probe } from './cmd-doctor-fixture';
+import { planNewApp } from './cmd-new';
 import { signInFindings, signInProbe } from './doctor-sign-in';
 import { doctorWarnings } from './doctor-warnings';
 
@@ -73,6 +74,25 @@ describe('unit · doctor · the facts, read off an app', () => {
       page(" policy: { permission: 'feed:read' },"),
     );
     await Bun.write(join(dir, 'apps/web/app/about/page.tsx'), page(''));
+    expect(await signInProbe(dir)).toEqual({ signInPath: null, gated: ['/feed'] });
+  });
+
+  // What `x new` wrote warned on its own first `x doctor`, over a page the app does not have yet.
+  test('on the development viewer there is no page to name; with a sign-in of its own there is', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'doctor-sign-in-'));
+    dirs.push(dir);
+    await Bun.write(
+      join(dir, 'apps/web/app/feed/page.tsx'),
+      page(" policy: { permission: 'feed:read' },"),
+    );
+    const path = 'apps/web/app/auth/authenticator.ts';
+    const scaffolded = planNewApp({ name: 'sign-in-demo', example: true }).find((file) =>
+      file.path.endsWith(path),
+    )?.contents;
+    await Bun.write(join(dir, path), String(scaffolded));
+    expect(await signInProbe(dir)).toEqual({ signInPath: null, gated: undefined });
+
+    await Bun.write(join(dir, path), "// import { devAuthenticate } from './dev-actor';\n");
     expect(await signInProbe(dir)).toEqual({ signInPath: null, gated: ['/feed'] });
   });
 });

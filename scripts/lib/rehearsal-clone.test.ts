@@ -71,7 +71,9 @@ describe('the clone', () => {
     const own = await cloneApp(source, trees.make('rehearsal-own-'), mono.path, Bun.env);
     expect((await mono.git(['rev-parse', '--show-prefix'], { cwd: own })).stdout.trim()).toBe('');
     // What it leaned on the parent root for comes along; what it pins itself is not overridden.
-    expect(await Bun.file(join(own, '.gitignore')).text()).toBe('.x/\n');
+    // Line endings are the checkout's: git on Windows writes CRLF into every clone.
+    const ignored = await Bun.file(join(own, '.gitignore')).text();
+    expect(ignored.replaceAll('\r\n', '\n')).toBe('.x/\n');
     expect((await Bun.file(join(own, 'package.json')).json()).devDependencies).toEqual({
       typescript: '7.0.2',
     });

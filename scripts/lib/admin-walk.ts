@@ -38,15 +38,15 @@ const attributeText = (raw: string): string =>
  * What a browser lets each control hold, by its `type`: a date box takes a date and nothing else,
  * so text typed into one is a post no person could make and the admin rightly refuses.
  */
-const TYPED: Readonly<Record<string, string>> = {
-  number: '100',
-  date: '2026-01-02',
+const TYPED: ReadonlyMap<string, string> = new Map([
+  ['number', '100'],
+  ['date', '2026-01-02'],
   // Minutes, no zone: the admin's own box says beside it that they are UTC.
-  'datetime-local': '2026-01-02T03:04',
-  time: '03:04',
-  email: 'smoke@example.com',
-  url: 'https://example.com/smoke',
-};
+  ['datetime-local', '2026-01-02T03:04'],
+  ['time', '03:04'],
+  ['email', 'smoke@example.com'],
+  ['url', 'https://example.com/smoke'],
+]);
 
 /**
  * A form, filled from ITS OWN fields — never a list of columns kept here, which would be a second
@@ -71,7 +71,7 @@ export function filledForm(
     }
     const numeric = /\binputmode="(?:numeric|decimal)"/.test(tag);
     const text = name.endsWith('.currency') ? 'USD' : numeric ? '100' : 'smoke row';
-    fields.set(name, TYPED[type] ?? text);
+    fields.set(name, TYPED.get(type) ?? text);
   }
   return { action, fields };
 }

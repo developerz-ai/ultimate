@@ -1,8 +1,11 @@
 // `x doctor`'s sign-in check: an app with pages a visitor must sign in for, and no `auth.signInPath`.
 // A browser that is refused one then gets a 401 page whose "Sign in" link is `/`, and the page it
-// wanted is forgotten. A warning: such an app works, it only leaves its visitors at a wall.
+// wanted is forgotten. A warning: such an app works, it only leaves its visitors at a wall. An app
+// still signed in by `x new`'s development viewer has no page to name, and its boot says so.
 
-import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
+import { APP_CONFIG_FILE, errorDocsUrl, stripComments } from '@ultimat3/core';
 import { describePages } from '@ultimat3/render';
 import { loadSignInPath } from './app-auth';
 import { loadApp } from './app-load';
@@ -11,7 +14,10 @@ import type { Finding } from './output';
 export interface SignInFact {
   /** `auth.signInPath` as the boot reads it, or `null` when the app declares none. */
   readonly signInPath: string | null;
-  /** Pages behind a policy, or `undefined` when the app did not load: a short table judges nothing. */
+  /**
+   * Pages behind a policy, or `undefined` where there is nothing to judge: the app did not load, or
+   * its sign-in is still the development viewer.
+   */
   readonly gated: readonly string[] | undefined;
 }
 
@@ -31,9 +37,19 @@ export function signInFindings(fact: SignInFact): readonly Finding[] {
   ];
 }
 
+/** The scaffold's authenticator, and the module it leans on until `x g sign-in` rewrites it. */
+const AUTHENTICATOR = 'apps/web/app/auth/authenticator.ts';
+const DEV_VIEWER = /\bfrom\s+['"]\.\/dev-actor['"]/;
+
+async function onDevViewer(root: string): Promise<boolean> {
+  const file = Bun.file(join(root, AUTHENTICATOR));
+  return (await file.exists()) && DEV_VIEWER.test(stripComments(await file.text()));
+}
+
 /** Read off a real app root: the same config the boot reads, and the one route table. */
 export async function signInProbe(root: string): Promise<SignInFact> {
   const signInPath = await loadSignInPath(root);
+  if (await onDevViewer(root)) return { signInPath, gated: undefined };
   const app = await loadApp(root);
   return {
     signInPath,

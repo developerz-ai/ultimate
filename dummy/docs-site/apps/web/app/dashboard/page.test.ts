@@ -26,7 +26,8 @@ unitTest('the dashboard is gated, renders per request, and hydrates one island',
   expect(page.config.render).toBe('stream');
   expect(page.config.policy?.permission).toBe('dashboard:read');
   expect(page.config.offline).toBe('runtime');
-  expect(page.config.budget.js).toBe('60kb');
+  // Declared, not repeated: `x verify` weighs the build against the number in page.tsx.
+  expect(page.config.budget.js).toBeDefined();
   // What the render emitted, beside what the config declares: the theme toggle, and only it.
   expect(view.islands.map((island) => [island.moduleId, island.strategy])).toEqual([
     ['shared-theme-toggle', 'visible'],

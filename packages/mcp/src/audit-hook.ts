@@ -9,7 +9,7 @@ import type { Clock, Logger } from '@ultimat3/core';
 import { addressNetwork, logger, stringField, systemClock } from '@ultimat3/core';
 import type { RequestFacts as McpRequestFacts } from '@ultimat3/http';
 import type { McpAuditEntry, McpResourceAuditEntry } from './audit';
-import { auditResourceRead, auditToolCall, CALLER_LEFT } from './audit';
+import { asCallerLeft, auditResourceRead, auditToolCall } from './audit';
 import type { Thrown } from './failure-report';
 import { callerLeft, reportServerFault } from './failure-report';
 
@@ -61,7 +61,7 @@ export interface McpAuditorInput {
 
 /** A caller's hang-up arrives as an uncoded throw: named, so it reads as one and not as a bug. */
 const named = <E extends { readonly code?: string }>(entry: E, thrown: Thrown | undefined): E =>
-  thrown !== undefined && callerLeft(thrown.error) ? { ...entry, code: CALLER_LEFT } : entry;
+  thrown !== undefined && callerLeft(thrown.error) ? asCallerLeft(entry) : entry;
 
 export function mcpAuditor(input: McpAuditorInput = {}): McpAuditor {
   const log = input.log ?? logger;

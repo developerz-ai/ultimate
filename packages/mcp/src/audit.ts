@@ -141,7 +141,13 @@ export interface McpResourceAuditEntry {
 }
 
 /** Core's code for a request its own caller ended, as HTTP answers one (499). */
-export const CALLER_LEFT = 'X_ABORTED';
+const CALLER_LEFT = 'X_ABORTED';
+
+/** The entry of a call its caller hung up on: an uncoded throw, named, so it reads as no bug. */
+export const asCallerLeft = <E extends { readonly code?: string }>(entry: E): E => ({
+  ...entry,
+  code: CALLER_LEFT,
+});
 
 /**
  * Severity per outcome. Every refusal a prober can drive is `warn` so one alert rule covers
@@ -165,7 +171,7 @@ const levelOf = (entry: {
   readonly outcome: McpOutcome;
   readonly code?: string;
 }): 'info' | 'warn' | 'error' =>
-  // The caller hung up (`audit-hook.ts` names it): nothing failed here, so no alert is owed.
+  // The caller hung up (`asCallerLeft`): nothing failed here, so no alert is owed.
   entry.code === CALLER_LEFT ? 'info' : (LEVEL.get(entry.outcome) ?? 'error');
 
 /**

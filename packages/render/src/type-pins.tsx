@@ -1,7 +1,6 @@
 // Compile-time pins for the route's data seam, a function an app writes over `defineRoute`, and
-// island JSX. Source, not a `.test.ts`, on
-// purpose: `tsconfig.json` excludes `src/**/*.test.ts`, so `tsc -b` never reads a test file and a
-// type-level claim written in one can never fail. This module emits nothing and exports nothing
+// island JSX. Source, not a `.test.ts`: `tsconfig.json` excludes those, so `tsc -b` never reads one
+// and a type-level claim in it can never fail. This module emits nothing and exports nothing
 // anybody imports — a regression here is a build error, the only enforcement that counts.
 //
 // `.tsx`, not `.ts`, since 1.2.0: half of what is pinned here is only decidable by writing the JSX
