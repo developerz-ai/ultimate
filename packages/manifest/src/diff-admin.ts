@@ -9,7 +9,7 @@
 
 import type { ManifestChange } from './diff-change';
 import { diffNamedSet, index } from './diff-change';
-import { diffPermissions } from './diff-operations';
+import { diffPermissions } from './diff-policy';
 import type { AdminActionFact, AdminFact, AdminResourceFact } from './schema';
 
 /** A change of one boolean fact, breaking in one direction and additive in the other. */

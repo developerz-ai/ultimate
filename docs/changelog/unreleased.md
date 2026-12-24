@@ -111,3 +111,4 @@
 - `@ultimat3/testing`: `leaseE2eBrowser()` replaces a shared browser that died, so one timed-out test no longer fails the suites after it.
 - `@ultimat3/ui`, `@ultimat3/money`, `@ultimat3/time`, `@ultimat3/i18n`, `@ultimat3/effects`: an island that shows a price, a date or a component no longer carries core's error titles: about 5.9 kB less each on the reference app, 2.2 kB gzipped (`As of 2026-12-24`).
 - `@ultimat3/ui`: `uiCatalog(t)` cuts the design system's strings once per translator, 266.5 to 0.14 us a call (`As of 2026-12-24`).
+- `@ultimat3/manifest`: `contract-diff` judges a changed policy by who it refuses. `org:read` widened to `or(org:read, connector:manage)` was breaking and is additive now; narrowing it back still is breaking, and the message names who is refused. A policy holding `allow`, `deny` or `not` is breaking whenever it changed, as before.

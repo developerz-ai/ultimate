@@ -5,7 +5,7 @@
 import { canonicalJson } from '@ultimat3/core';
 import type { ManifestChange } from './diff-change';
 import { index } from './diff-change';
-import { diffPermissions } from './diff-operations';
+import { diffPolicy } from './diff-policy';
 import type { ChannelFact } from './schema';
 
 export function diffChannels(
@@ -26,14 +26,7 @@ export function diffChannels(
     if (canonicalJson(channel.params) !== canonicalJson(next.params)) {
       changes.push({ kind: 'breaking', path: `${path}.params`, detail: 'params changed' });
     }
-    if (channel.policy !== next.policy) {
-      changes.push({
-        kind: 'breaking',
-        path: `${path}.policy`,
-        detail: `policy ${channel.policy} -> ${next.policy}`,
-      });
-    }
-    changes.push(...diffPermissions(path, channel, next));
+    changes.push(...diffPolicy(path, channel, next));
     // Losing a record type or the events stream breaks a page that renders them; gaining one
     // breaks nobody.
     for (const type of channel.records) {

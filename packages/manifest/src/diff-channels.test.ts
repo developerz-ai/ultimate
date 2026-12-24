@@ -36,16 +36,15 @@ describe('channels in the contract diff', () => {
     ]);
   });
 
-  test('a newly required permission is breaking; a dropped one widens access', () => {
-    expect(
-      paths([feed()], [feed({ policy: 'post:admin', permissions: ['post:admin'] })]).sort(),
-    ).toEqual(
-      [
-        ['breaking', 'channels.org-feed.policy'],
-        ['breaking', 'channels.org-feed.permissions.post:admin'],
-        ['additive', 'channels.org-feed.permissions.post:read'],
-      ].sort(),
-    );
+  test('a policy that refuses who passed is breaking, once; one that admits more is additive', () => {
+    const admin = feed({ policy: 'post:admin', permissions: ['post:admin'] });
+    expect(paths([feed()], [admin])).toEqual([['breaking', 'channels.org-feed.policy']]);
+    const either = feed({
+      policy: 'or(post:read, post:admin)',
+      permissions: ['post:admin', 'post:read'],
+    });
+    expect(paths([feed()], [either])).toEqual([['additive', 'channels.org-feed.policy']]);
+    expect(paths([either], [feed()])).toEqual([['breaking', 'channels.org-feed.policy']]);
   });
 
   test('a record type or the events stream lost is breaking, gained is additive', () => {

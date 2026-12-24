@@ -1,20 +1,15 @@
-// The two callable surfaces — actions and queries — and the permissions they require. The
-// permission rule is exported: a channel's subscribe requires permissions the same way.
+// The two callable surfaces — actions and queries. Who may call them is `diff-policy.ts`.
 
 import { canonicalJson, isMcpExposed } from '@ultimat3/core';
 import type { ManifestChange } from './diff-change';
 import { diffScalar, index } from './diff-change';
 import { diffInput } from './diff-input';
 import { diffMeter } from './diff-meter';
+import { diffPolicy } from './diff-policy';
 import { diffRateLimit } from './diff-rate-limit';
 import { diffDeclaredErrors } from './diff-registries';
 import { diffRows } from './diff-rows';
 import type { ActionFact, HttpPinFact, QueryFact } from './schema';
-
-/** Any fact that names the permissions it requires — an action, a query, a channel. */
-export interface PermissionBearing {
-  readonly permissions: readonly string[];
-}
 
 export function diffActions(
   before: readonly ActionFact[],
@@ -35,13 +30,6 @@ export function diffActions(
     changes.push(...diffInput(`${path}.input`, action.input, next.input, 'input schema changed'));
     if (canonicalJson(action.output) !== canonicalJson(next.output)) {
       changes.push({ kind: 'breaking', path: `${path}.output`, detail: 'output schema changed' });
-    }
-    if (action.policy !== next.policy) {
-      changes.push({
-        kind: 'breaking',
-        path: `${path}.policy`,
-        detail: `policy ${action.policy ?? 'none'} -> ${next.policy ?? 'none'}`,
-      });
     }
     // Through `isMcpExposed`, not the raw field: `before` is a file parsed from disk, so an
     // older or hand-trimmed manifest can carry an absent, `null` or non-boolean `expose` that
@@ -86,7 +74,7 @@ export function diffActions(
         detail: `mutator ${String(mutator)} -> ${String(nextMutator)}`,
       });
     }
-    changes.push(...diffPermissions(path, action, next));
+    changes.push(...diffPolicy(path, action, next));
     changes.push(...diffHttpPin(path, action.http, next.http));
     changes.push(...diffDeclaredErrors(path, action.errors, next.errors));
     changes.push(...diffRateLimit(path, action, next));
@@ -142,14 +130,7 @@ export function diffQueries(
     } else if (next.rows !== undefined) {
       changes.push({ kind: 'additive', path: `${path}.rows`, detail: 'row published' });
     }
-    if (query.policy !== next.policy) {
-      changes.push({
-        kind: 'breaking',
-        path: `${path}.policy`,
-        detail: `policy ${query.policy ?? 'none'} -> ${next.policy ?? 'none'}`,
-      });
-    }
-    changes.push(...diffPermissions(path, query, next));
+    changes.push(...diffPolicy(path, query, next));
     changes.push(...diffHttpPin(path, query.http, next.http));
     changes.push(...diffDeclaredErrors(path, query.errors, next.errors));
     if (query.live !== next.live) {
@@ -231,63 +212,4 @@ export function diffHttpPin(
       detail: `${before.method} ${before.path} -> ${after.method} ${after.path}`,
     },
   ];
-}
-
-/**
- * The permissions an operation REQUIRES, and the direction each move points.
- *
- * Gaining one is breaking: every caller holding yesterday's grant set is refused by an operation
- * that served them, and the failure arrives at runtime as a 403 with nothing in the build that
- * said so. Losing one is additive — nothing that worked stops working — but it is still reported,
- * because a grant quietly dropped from an operation is a widening of access a reviewer has to see.
- *
- * Matched on `permissions`, never `policy`: `policy` is a display label, and a composite's label
- * (`and(post:publish, org:administer)`) equals no permission, so a rule reading it would call
- * every non-trivially-guarded operation unchanged while both of its real grants moved.
- */
-export function diffPermissions(
-  path: string,
-  before: PermissionBearing,
-  after: PermissionBearing,
-): readonly ManifestChange[] {
-  const declared = readPermissions(before);
-  const next = readPermissions(after);
-  // Absence is no evidence, on either side. Unlike `mcp.expose` there is no value to fold it
-  // into: `[]` asserts "this operation requires nothing", so reading an absent field as `[]`
-  // would report every permission of every operation as newly required the first time an app
-  // diffs against a manifest written before the field existed — a wall of false breakings for
-  // an upgrade that changed no authorization at all.
-  if (declared === undefined || next === undefined) return [];
-
-  const changes: ManifestChange[] = [];
-  const declaredSet = new Set(declared);
-  const nextSet = new Set(next);
-  for (const permission of next) {
-    if (!declaredSet.has(permission)) {
-      changes.push({
-        kind: 'breaking',
-        path: `${path}.permissions.${permission}`,
-        detail: 'now required; callers granted the old set are refused',
-      });
-    }
-  }
-  for (const permission of declared) {
-    if (!nextSet.has(permission)) {
-      changes.push({
-        kind: 'additive',
-        path: `${path}.permissions.${permission}`,
-        detail: 'no longer required; access widened',
-      });
-    }
-  }
-  return changes;
-}
-
-/** The list as the FILE carries it, or `undefined` when it carries nothing this can compare. */
-function readPermissions(fact: PermissionBearing): readonly string[] | undefined {
-  const value: unknown = fact.permissions;
-  if (!Array.isArray(value)) return undefined;
-  return value.every((entry) => typeof entry === 'string')
-    ? (value as readonly string[])
-    : undefined;
 }

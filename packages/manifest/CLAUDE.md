@@ -17,7 +17,8 @@ by the CLI, not imported.
 | `sources-admin.ts` | the declared admins, read off `Symbol.for('ultimate.admin.mounts')` through each one's own `describe()` — never an import of `@ultimat3/admin`. `unknown` in, field by field: a description this build does not understand is skipped whole |
 | `diff.ts` | `diffManifest` — the orchestrator: one classifier per section, nothing else |
 | `diff-change.ts` | the shared vocabulary: `ManifestChange`, `index`, `diffNamedSet`, `diffScalar` |
-| `diff-operations.ts` | actions, queries and the permissions they require |
+| `diff-operations.ts` | actions and queries |
+| `diff-policy.ts` | how a policy moved, on actions, queries and channels: breaking iff a caller it let through is refused, judged on the label's `and(…)`/`or(…)`; anything else in a label falls back to the flat permission lists, which over-report. A predicate is in no label, so a changed one is not seen |
 | `diff-rate-limit.ts` | how a declared rate limit moved |
 | `diff-meter.ts` | how a declared `meter:` moved: breaking iff a call pattern the old one admitted is refused (UTC periods nest — a shorter period at the same limit is LOOSER); a rename is breaking (`meta.meter` is public), `warnAt` internal |
 | `diff-entities.ts` | tables, columns, keys, invariants |
