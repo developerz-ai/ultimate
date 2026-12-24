@@ -6,8 +6,9 @@
 # maintained", reverses the 2026-10-14 split that left org members' work to its authors:
 #
 #   everyone          outside users, org members and collaborators alike: issues are triaged, junk
-#                     is closed, real bugs are fixed by the fleet, and pull requests are driven to
-#                     green and merged
+#                     is closed, real bugs are fixed by the fleet, and pull requests are reviewed.
+#                     A person with write access merges them (owner ruling 2026-12-24); the bot
+#                     drives its own to green and merges those
 #   Dependabot        driven to green and merged, majors included — CI is the verdict
 #   breaking changes  the bot's call too (`escalate.ask_before_acting: []`), inside the major
 #                     window (wiki/Stability.md: from v30 one major per 90 days, refused by
