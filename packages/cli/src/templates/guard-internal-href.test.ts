@@ -24,6 +24,26 @@ describe('unit · shipped guard · internal-href', () => {
     ]);
   });
 
+  // A static route holds every literal of the link, in its order and none over another. `*`: a value.
+  test.each([
+    ['/a*b*c', '/axxc', 1],
+    ['/a*b*c', '/axbyc', 0],
+    ['/a*bb*bc', '/axbbc', 1],
+    ['/a*b*c*d', '/axcybd', 1],
+    ['/a*b*c', '/:page', 0],
+    ['/a*b*c', '/ax/yc', 0],
+  ])('a segment of several values: %s beside %s warns %i time(s)', async (link, url, warned) => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source the guard reads.
+    const href = link.replaceAll('*', '${value}');
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': JSON.stringify({ routes: [{ url }], locales: [], mounts: [] }),
+      [PAGE]: `export const Page = () => <a href={\`${href}\`}>x</a>;\n`,
+    });
+    expect(report.warnings.map((finding) => finding.code)).toEqual(
+      Array.from({ length: warned }, () => 'X_INTERNAL_HREF'),
+    );
+  });
+
   test('a registered route, a locale prefix, a mount, a file and a framework path are silent', async () => {
     const report = await shippedGuardReport('internal-href', {
       'x.manifest.json': MANIFEST,

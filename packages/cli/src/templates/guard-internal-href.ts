@@ -98,6 +98,18 @@ export function internalPath(value: string, locales: readonly string[]): string 
 const may = (segment: string | undefined, accepts: (text: string) => boolean): boolean =>
   segment !== undefined && (segment.startsWith(':') || accepts(segment));
 
+/** Whether one text holds every part in order, none over another: the first opens it, the last ends it. */
+function holds(text: string, parts: readonly string[]): boolean {
+  const last = parts.at(-1) ?? '';
+  let from = 0;
+  for (const [index, part] of parts.slice(0, -1).entries()) {
+    const found = index === 0 ? (text.startsWith(part) ? 0 : -1) : text.indexOf(part, from);
+    if (found === -1) return false;
+    from = found + part.length;
+  }
+  return text.length >= from + last.length && text.endsWith(last);
+}
+
 /**
  * Whether a route pattern (\`/posts/:id\`) may answer a path. A last \`*rest\` segment answers zero or
  * more segments, as \`compilePattern\` in \`@ultimat3/render\` does. A value fills one segment or
@@ -113,8 +125,9 @@ export function answers(pattern: string, path: string): boolean {
   let reached: ReadonlySet<number> = new Set([0]);
   for (const [index, own] of have.entries()) {
     const next = new Set<number>();
-    const [head = '', ...rest] = own.split(VALUE);
-    const tail = rest.at(-1);
+    const parts = own.split(VALUE);
+    const head = parts[0] ?? '';
+    const tail = parts.length === 1 ? undefined : parts.at(-1);
     for (const at of reached) {
       if (at === want.length) {
         // Past the pattern: a catch-all takes the rest, and a value that ends a link may be empty.
@@ -123,9 +136,9 @@ export function answers(pattern: string, path: string): boolean {
         if (may(want[at], (text) => text === own)) next.add(at + 1);
       } else if (may(want[at], (text) => text.startsWith(head))) {
         for (let end = at; end < want.length; end += 1) {
-          // Within one segment the two halves stand side by side: \`/aa\${x}aa\` is never \`/aaa\`.
-          const least = tail.length + (end === at ? head.length : 0);
-          const ends = (text: string): boolean => text.length >= least && text.endsWith(tail);
+          // Within one segment every literal stands beside the others: \`/aa\${x}aa\` is never \`/aaa\`.
+          const ends = (text: string): boolean =>
+            end === at ? holds(text, parts) : text.endsWith(tail);
           if (may(want[end], ends)) next.add(end + 1);
         }
       }
