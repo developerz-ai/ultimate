@@ -124,7 +124,8 @@ The parsed-vs-raw asymmetry between `.local()` and `.server()` is deliberate, no
 
 | The answer to a replay | The write |
 |---|---|
-| a 4xx refusal; a `409` that is a decision (a duplicate row, a state that moved on, your own code) | leaves the front at once, as refused |
+| a 4xx refusal, unless a row below names its code; a `409` that is a decision (a duplicate row, a state that moved on, your own code) | leaves the front at once, as refused |
+| a session that is not the write's owner: `409 X_REPLAY_PRINCIPAL_MISMATCH`, or, for a write queued signed in, `401` `X_SESSION_EXPIRED` or `X_UNAUTHENTICATED` | waits for its owner. A session that expired drops nothing: the next replay under the owner's session sends it |
 | a failure the server replays under the key (`X_IDEMPOTENCY_REPLAYED_FAILURE`, or any answer carrying `x-ultimate-replayed: 1`) | refused at once: the key's outcome is recorded and is repeated for 24 h |
 | `X_IDEMPOTENCY_CONFLICT` while the first attempt runs, `X_IDEMPOTENCY_RESERVATION_LOST` | waits. A server killed on the write is given up on when its lease ends (75 s by default), and answers the row above |
 | `X_BUILD_SKEW` | waits for the reload |

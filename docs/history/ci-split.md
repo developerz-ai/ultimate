@@ -475,9 +475,6 @@ Moving files between bands moves the function fold, a lower bound (2026-11-17, a
 96.32% / 94.64% before, against pins of 95 / 94.3; the reading after is the first run's
 `packages (merge)`. Below the pin, the bands go back; the pin does not come down.
 
-`cli` folded from its four parts on one machine reads 96.5% lines and 94.79% functions, over its pin
-(95 / 94.3); three parts read 94.86% functions on CI.
-
 Expected, not yet run on a runner: 4,000 draws from the eight runs' own queues, fixed costs and
 per-runner factors (the model reads the old layout as 432 s against the 448 measured). The last two
 rows also assume a part's core-seconds spread evenly over its four workers; no quiet machine has

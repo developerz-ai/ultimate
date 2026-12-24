@@ -386,8 +386,10 @@ event held in it. The window of somebody who opted out meanwhile is emptied and 
 
 The run that opened a window is the only one that closes it, and other runs' events are in it. So a
 channel that fails for good (its last attempt, or a terminal refusal) while a window is still open
-does not end the run there: it is logged as `notify.failure_held`, the window is sent when it ends,
-and then the run fails with that error. The held channel is tried once more each time the run wakes.
+does not end the run there: it is logged as `notify.failure_held`, and the run goes on to its end. The
+window is sent when it ends, the channels still waiting go at their own time, one after the window
+included, and then the run fails with that error. The held channel is tried once more each time the
+run wakes.
 
 ## At-least-once
 

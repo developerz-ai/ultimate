@@ -280,7 +280,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **This package owns NO cache store**: a `cache:` read fills `cacheStack(registeredTiers(), { clock })`,
   uncached with none registered. Never call `tier.invalidateTags()` here.
 - **The read path reads NO clock**: a relative `ttlMs` (`read-tier.test.ts`).
-- **In a transaction: no tier, the memo keyed by `transactionRevision()`; over, one the request READ in moves the memo on** (`eraOf`).
+- **In a transaction: no tier, the memo keyed by `transactionRevision()` (memory's: none); over, one READ in moves it on** (`eraOf`).
 - **A tagged fill reads the primary** (`withPrimaryReads`), an untagged one the replica.
 - **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs first,
   on every call. The memo above it would be an authz bypass.

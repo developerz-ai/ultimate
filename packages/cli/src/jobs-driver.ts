@@ -13,6 +13,7 @@ import { displaceAmbient } from './db-client-displace';
 import { embeddedHolder } from './dev-lock-live';
 import type { Held } from './dev-lock-live-read';
 import type { CommandResult } from './output';
+import { typedCommand } from './parse';
 import { resolveServices } from './runtime-bindings';
 import { installBootPorts, openAppQueue } from './runtime-boot-ports';
 import type { RuntimeOverrides } from './runtime-overrides';
@@ -86,8 +87,7 @@ export async function withJobDriver(
   // clock and secret source the ones the app runs on.
   const services = resolveServices(root, ctx.env);
   const holder = await embeddedHolder(services);
-  const { command, subcommand, positionals } = ctx.args;
-  const resume = [command, ...(subcommand === undefined ? [] : [subcommand]), ...positionals];
+  const resume = typedCommand(ctx.args);
   const queue =
     holder === undefined
       ? await openAppQueue(root, ctx.env)

@@ -83,6 +83,7 @@ const entryTag = (chunk: IslandChunk): string => ` data-x-entry="${chunk.url}"`;
 interface Heaviest extends MeasuredJs {
   readonly at: string;
   readonly html: string;
+  readonly status: number;
 }
 
 export async function weighRoute(input: WeighInput): Promise<Weighed> {
@@ -106,7 +107,7 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
     for (const [src, chunk] of absent) if (html.includes(entryTag(chunk))) absent.delete(src);
     const measured = await measure(html);
     if (heaviest !== undefined && measured.jsBytes <= heaviest.jsBytes) continue;
-    heaviest = { ...measured, at: at.path, html };
+    heaviest = { ...measured, at: at.path, html, status };
   }
   if (heaviest === undefined) return { rows: [], unmeasured: [] };
   const row = routeStatsRow(entry.path, heaviest, heaviestSource(islands, heaviest.entries));
@@ -127,7 +128,7 @@ export async function weighRoute(input: WeighInput): Promise<Weighed> {
   // One path that answered is one page weighed as served; a listed path with no row is not a gap.
   if (statuses.every((status) => status >= 400)) {
     return other(
-      `${weighed}, where its load answered ${String(statuses[0])}: ${formatBytes(heaviest.jsBytes)} is that state's weight and not the page's, so its ${ceiling} budget is not proven`,
+      `${weighed}, where its load answered ${String(heaviest.status)}: ${formatBytes(heaviest.jsBytes)} is that state's weight and not the page's, so its ${ceiling} budget is not proven`,
     );
   }
   // With every island it left out: what the page can come to. Under the budget, the budget holds

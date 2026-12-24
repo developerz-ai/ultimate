@@ -370,6 +370,26 @@ describe('a re-decision that never answers', () => {
     expect(clock.armed()).toBe(0);
   });
 
+  test('a seat answered after its socket was given up on arms no new wait', async () => {
+    const book = new GrantBook();
+    renewing(book, 'late');
+    const clock = timers();
+    let answer: () => void = () => undefined;
+    const pass = sweepGrants({
+      ...deps(book, 5_000, recorder()),
+      onActor: (_socketId: string, _actor: Actor, decided?: () => void) => {
+        answer = () => decided?.();
+        return new Promise(() => undefined);
+      },
+      schedule: clock.schedule,
+    });
+    await turns();
+    clock.fire();
+    expect(await pass).toEqual({ refreshed: 0, revoked: 0, failed: 1 });
+    answer();
+    expect(clock.armed()).toBe(0);
+  });
+
   test('a loader every socket needs costs the pass a few waits, not one per socket', async () => {
     const book = new GrantBook();
     renewing(book, ...Array.from({ length: 33 }, (_, n) => `s${n}`));

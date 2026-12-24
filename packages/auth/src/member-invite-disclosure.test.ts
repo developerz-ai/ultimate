@@ -78,7 +78,8 @@ describe('defineMemberInvite — what an answer gives away', () => {
       expect(await answer('ada', JUNK)).toEqual(nobody);
       // The link itself, once it has expired, is no better than one made up.
       w.clock.advance(TTL);
-      expect(await answer('ada', token)).toMatchObject({ code: nobody.code, cause: nobody.cause });
+      const { asked: _, ...told } = nobody;
+      expect(await answer('ada', token)).toMatchObject(told);
     });
   }
 
@@ -123,5 +124,25 @@ describe('defineMemberInvite — an adapter written before `findVerification`', 
     });
     const token = await inviteToken({ ...w, auth }, f, 'org-x', 'ada@corp.test');
     expect((await accept(f, auth, 'ada', token)).user.orgId).toBe('org-x');
+  });
+
+  test('that one spends the link before it can refuse, and never says the link is still valid', async () => {
+    const [w, links] = [await world([['ada', null]]), await world()];
+    const f = flow();
+    const auth = defineAuth({
+      adapter: withMembers(w.adapter, {
+        putVerification: links.adapter.putVerification.bind(links.adapter),
+        takeVerification: links.adapter.takeVerification.bind(links.adapter),
+      }),
+      clock: w.clock,
+    });
+    const token = await inviteToken({ ...w, auth }, f, 'org-x', 'ada@corp.test');
+    await w.adapter.updateUser('ada', { passwordHash: 'argon2id$set' });
+    const refused = await caught(() => accept(f, auth, 'ada', token));
+    expect(refused?.code).toBe('X_UNAUTHENTICATED');
+    expect(refused?.callerFix).toContain('ask for a new invite');
+    expect(refused?.fix).toContain('findVerification');
+    await w.adapter.updateUser('ada', { passwordHash: null });
+    expect((await caught(() => accept(f, auth, 'ada', token)))?.cause).toContain('already used');
   });
 });

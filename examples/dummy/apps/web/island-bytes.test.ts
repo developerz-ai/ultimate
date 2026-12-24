@@ -314,8 +314,10 @@ test('the module retention is judged by is one a package still declares as a sid
 
 test('every island reaching core keeps its side-effecting module, in both builds', async () => {
   // The retention flap's other face: oven-sh/bun#40650 on 1.3.14 dropped the module from BOTH
-  // builds of one process, which byte equality alone reads as agreement. The expected set is
-  // derived from each island's graph, so an import change moves an island loudly.
+  // builds of one process, which byte equality alone reads as agreement. For core it is the islands
+  // drawing an error screen, never every island whose graph holds `@ultimat3/ui`: the rest of ui
+  // reads `@ultimat3/core/page` (held by its `core-page-entry.test.ts`), and a new package in an
+  // island's graph turns the classification above red first. For realtime it is the graph's.
   const reaching = (through: (pkg: string) => boolean): string[] =>
     [...first.keys()].filter((file) => (reachable.get(file) ?? []).some(through)).sort();
   const files = [...first.keys()].sort();

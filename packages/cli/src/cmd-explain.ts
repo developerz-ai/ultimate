@@ -27,7 +27,7 @@ import { captureStatements } from './explain-capture';
 import { readsAsProduction } from './mcp-db-target';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
-import { flagString } from './parse';
+import { flagString, typedCommand } from './parse';
 import { resolveServices } from './runtime-bindings';
 import { openAppQueue } from './runtime-boot-ports';
 
@@ -45,7 +45,7 @@ export type OpenDb = (root: string, ctx: CommandContext) => Promise<OpenPlanDb>;
  * which the holder's read door does not give.
  */
 const openDevDb: OpenDb = async (root, ctx) => {
-  await refuseEmbeddedWriteBesideDev(root, ctx.env, ['explain', ...ctx.args.positionals]);
+  await refuseEmbeddedWriteBesideDev(root, ctx.env, typedCommand(ctx.args));
   const queue = await openAppQueue(root, ctx.env);
   return { db: queue.db, close: () => queue.stop() };
 };

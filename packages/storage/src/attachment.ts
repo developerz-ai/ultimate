@@ -232,11 +232,14 @@ export async function promoteAttachment(input: PromoteAttachmentInput): Promise<
 const codeOf = (error: unknown): string | undefined =>
   isStorageError(error) ? error.code : undefined;
 
-/** Which of two objects was written first, where the disk tells: S3 does, in whole seconds. */
-const writtenAfter = (one: StorageObject, other: StorageObject): boolean =>
+/**
+ * Whether `one` may be the later of two, where the disk tells. S3 dates in whole seconds, so one
+ * instant on both is an order nobody can read. It counts as later: their bytes are compared next.
+ */
+const maybeWrittenAfter = (one: StorageObject, other: StorageObject): boolean =>
   one.lastModified !== undefined &&
   other.lastModified !== undefined &&
-  one.lastModified.getTime() > other.lastModified.getTime();
+  one.lastModified.getTime() >= other.lastModified.getTime();
 
 const sameEtag = (one: StorageObject, other: StorageObject): boolean =>
   one.etag !== '' && one.etag === other.etag;
@@ -258,7 +261,7 @@ const isOneFile = async (
  * Onto the row's key. A file already there is written over in two cases. It is this upload, put
  * there by a confirm that did not finish. Or it was there before the upload was: an app that names
  * its uploads itself replaces a cover by a new one of the same name. ANOTHER file attached since the
- * upload was put is somebody else's, and refused.
+ * upload was put, or in the same second, is somebody else's, and refused.
  */
 async function attach(
   disk: StorageDriver,
@@ -275,7 +278,7 @@ async function attach(
   // Asked of the pending object, because a scanned attempt outlives it.
   if (!(await disk.exists(pending.key))) throw objectNotFound(disk.name, pending.key);
   const there = await disk.stat(attached);
-  if (there && writtenAfter(there, pending) && !(await isOneFile(disk, there, pending))) {
+  if (there && maybeWrittenAfter(there, pending) && !(await isOneFile(disk, there, pending))) {
     throw attachedByAnother(pending.key, attached);
   }
   return disk.copy(source.key, attached, { ifMatch });

@@ -29,6 +29,7 @@ const PAGE = 'the wiki/Error-Codes*.md pages';
  * a few are a row ahead of a stale site (`X_RPC_FAILED`'s site is thrown by nothing since 21.0.0).
  * Agreeing one lowers this by one in the same diff; `X_DOC_FIX_DISAGREES_PIN_STALE` says when.
  * lowered 17 → 16, measured 16 (2026-11-19, r9 sweep 3): a row the docs pass brought into agreement.
+ * lowered 16 → 14, measured 14 (2026-12-24): two rows fewer disagree.
  */
 export const DISAGREEMENT_PIN = 14;
 

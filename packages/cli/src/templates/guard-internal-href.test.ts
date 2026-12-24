@@ -75,13 +75,19 @@ describe('unit · shipped guard · internal-href', () => {
         `  { href: \`/projetcs-\${slug}\` },`,
         `  { href: \`/home-\${slug}\` },`,
         `  { href: \`/h\${slug}e\` },`,
+        `  { href: \`/ho\${slug}ome\` },`,
         "  { href: '/posts/' + id },",
         `  { href: \`/posts/\${id}\` },`,
         '];',
         '',
       ].join('\n'),
     });
-    expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:2`, `${PAGE}:3`]);
+    // Line 5 needs two letters o: its halves never overlap in the one of `/home`.
+    expect(report.warnings.map((finding) => finding.at)).toEqual([
+      `${PAGE}:2`,
+      `${PAGE}:3`,
+      `${PAGE}:5`,
+    ]);
   });
 
   // `?.`, a nested template's `/` and an object's `}` are code: cut at the `?`, the link was judged

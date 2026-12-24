@@ -58,6 +58,26 @@ const runsOf = (name: string): string =>
     .join('\n');
 const prepare = runsOf('prepare');
 const cut = runsOf('cut');
+
+const listed = (filter: unknown): readonly string[] =>
+  Array.isArray(filter) ? filter.map(String) : [];
+// `release/[0-9]+.x` is GitHub's `+`, which Bun's glob does not know: named is enough.
+const matches = (filter: string, branch: string): boolean =>
+  filter.startsWith('release') || new Bun.Glob(filter).match(branch);
+
+/** Why a push of `branch` starts a workflow whose `on.<event>` is `trigger`; `undefined`: it does not. */
+function startsOn(trigger: unknown, branch: string): string | undefined {
+  const { branches, tags, ...rest } = (trigger ?? {}) as Readonly<Record<string, unknown>>;
+  if (branches !== undefined) return listed(branches).find((filter) => matches(filter, branch));
+  const ignored = rest['branches-ignore'];
+  if (ignored !== undefined) {
+    const out = listed(ignored).some((filter) => new Bun.Glob(filter).match(branch));
+    return out ? undefined : `branches-ignore ${listed(ignored).join(', ')}`;
+  }
+  // A push filtered by tags alone runs on no branch; an unfiltered one runs on every branch.
+  return tags === undefined && rest['tags-ignore'] === undefined ? 'no branch filter' : undefined;
+}
+
 /** Where in `shell` the first occurrence of `needle` is, -1 when absent. */
 const at = (shell: string, needle: string): number => shell.indexOf(needle);
 
@@ -83,25 +103,41 @@ describe('unit · release-tag.yml starts only on a green push run of a release c
     const offenders: string[] = [];
     let read = 0;
     for (const file of new Bun.Glob('*.{yml,yaml}').scanSync(dir)) {
-      const parsed = Bun.YAML.parse(await Bun.file(`${dir}/${file}`).text()) as {
-        readonly on?: Readonly<Record<string, { readonly branches?: unknown } | null>>;
+      const { on } = Bun.YAML.parse(await Bun.file(`${dir}/${file}`).text()) as {
+        readonly on?: Readonly<Record<string, unknown>>;
       };
       for (const event of ['push', 'workflow_run']) {
-        const branches = parsed.on?.[event]?.branches;
-        for (const filter of Array.isArray(branches) ? branches.map(String) : []) {
-          read += 1;
-          for (const branch of ['release/32.x', 'release/31.1.0']) {
-            // `release/[0-9]+.x` is GitHub's `+`, which Bun's glob does not know: named is enough.
-            if (filter.startsWith('release') || new Bun.Glob(filter).match(branch)) {
-              offenders.push(`${file} on.${event}: ${filter}`);
-            }
-          }
+        if (on === undefined || !Object.hasOwn(on, event)) continue;
+        read += 1;
+        for (const branch of ['release/32.x', 'release/31.1.0']) {
+          const why = startsOn(on[event], branch);
+          if (why !== undefined) offenders.push(`${file} on.${event}: ${why}`);
         }
       }
     }
     expect(offenders).toEqual([]);
     // main in at least ci, release-tag, both deploys, wiki and workflow-lint.
     expect(read).toBeGreaterThan(5);
+  });
+
+  test('that scan reads every way a push filter lets a release/ branch in', () => {
+    const starts = (trigger: unknown) => startsOn(trigger, 'release/32.x') !== undefined;
+    for (const trigger of [
+      null,
+      { paths: ['**'] },
+      { branches: ['**'] },
+      { branches: ['release/[0-9]+.x'] },
+      { 'branches-ignore': ['next'] },
+    ]) {
+      expect([trigger, starts(trigger)]).toEqual([trigger, true]);
+    }
+    for (const trigger of [
+      { branches: ['main', 'next'] },
+      { 'branches-ignore': ['release/**'] },
+      { tags: ['v*'] },
+    ]) {
+      expect([trigger, starts(trigger)]).toEqual([trigger, false]);
+    }
   });
 
   test('prepare requires success, a push, main, this repository and a release subject', () => {

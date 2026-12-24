@@ -137,8 +137,11 @@ export function lazyServices(input: { readonly root: string; readonly env: Env }
   const release = (): Promise<void> => {
     const last = boot;
     boot = undefined;
-    // A boot that rejected unwound itself and has nothing to stop.
-    released = Promise.resolve(last?.catch(() => undefined)).then((one) => one?.running.stop());
+    // After the one before it, which reported its own failure. A boot that rejected unwound itself
+    // and has nothing to stop.
+    released = released
+      .catch(() => undefined)
+      .then(async () => (await last?.catch(() => undefined))?.running.stop());
     return released;
   };
 

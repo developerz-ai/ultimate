@@ -173,9 +173,10 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
     const main = JSON.stringify({ name: '@ultimat3/core', version: '2.4.0' });
     const { result, codes } = await release(tree.path, ['--bump', 'patch'], {
       ...CLEAN,
-      branch: 'fix/thing',
+      branch: 'main',
       main,
     });
+    expect(result.summary).toBe('refusing to release: only the latest major is released');
     expect(codes).toEqual(['X_RELEASE_VERSION_INVALID']);
     expect(result.findings?.[0]?.cause).toContain(
       'only the latest major is released; land the fix on main',
@@ -185,13 +186,17 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
   test('a bump of main`s own major, or of the next one, is not', async () => {
     for (const [bump, main] of [
       ['minor', '1.2.0'],
+      ['major', '1.2.0'],
       ['minor', 'not a manifest'],
     ] as const) {
       await using tree = tempTree('release-result-');
       await seed(tree.path);
       const text = main.startsWith('1') ? JSON.stringify({ version: main }) : main;
-      const { result } = await release(tree.path, ['--bump', bump], { ...CLEAN, main: text });
-      expect(result.summary).not.toContain('a release is cut from main');
+      const { result, codes } = await release(tree.path, ['--bump', bump, '--dry-run'], {
+        ...CLEAN,
+        main: text,
+      });
+      expect([bump, main, result.ok, codes]).toEqual([bump, main, true, []]);
     }
   });
 

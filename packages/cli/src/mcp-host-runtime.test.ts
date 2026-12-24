@@ -50,3 +50,21 @@ test("the lazy boot honours runtime.ts: its clock while running, the system's af
   }
   expect(ambientClock().now().getUTCFullYear()).not.toBe(2031);
 }, 60_000);
+
+test('a host closed while its last call lets the database go waits for that too', async () => {
+  const root = trees.make('mcp-close-fixture-');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'mcp-close' };\n");
+  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' } });
+  const order: string[] = [];
+  const ran = Promise.withResolvers<void>();
+  // A call settles once the database it was the last to use is let go.
+  const call = lazy.use(async () => ran.resolve()).then(() => order.push('let go'));
+  await ran.promise;
+  // Past the microtasks that end the call and no timer: its release has begun and is not done.
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  expect(order).toEqual([]);
+  await lazy.close();
+  order.push('closed');
+  await call;
+  expect(order).toEqual(['let go', 'closed']);
+}, 60_000);

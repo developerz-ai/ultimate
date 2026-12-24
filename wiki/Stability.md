@@ -79,7 +79,7 @@ The next 90-day window is counted from the 33.0.0 release date. Each ruling is o
 
 **The latest one, and no other.** Every fix, security fixes included, ships on the latest major (`npm view @ultimat3/core version`). To get one, an app upgrades, one major per `x upgrade` run ([Upgrading](Upgrading)), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last of their lines.
 
-A release is cut from `main` and nowhere else: `release-tag.yml` starts on no other branch. Publishing a version of an older major than npm's `latest` is refused before the publish job starts (`scripts/dist-tag.ts`, `X_RELEASE_VERSION_INVALID`).
+A release is cut from `main` and nowhere else: `release-tag.yml` starts on no other branch. A prerelease (`X.0.0-next.1`) is the one exception: its tag may name a commit on `next` too, and npm serves it as `next`, never as `latest`. Publishing a version of an older major than npm's `latest` is refused before the publish job starts (`scripts/dist-tag.ts`, `X_RELEASE_VERSION_INVALID`).
 
 ## Deprecation
 

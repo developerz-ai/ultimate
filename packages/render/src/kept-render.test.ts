@@ -65,6 +65,21 @@ test('what a load makes of the read its limit cancelled is no page', async () =>
   expect(run.ended).toBe('X_TIMEOUT');
 });
 
+test('nor does a visitor who leaves abort one with no deadline', async () => {
+  const gate = Promise.withResolvers<void>();
+  let aborted: boolean | undefined;
+  const run = started(async () => {
+    const { signal } = useContext();
+    await gate.promise;
+    aborted = signal.aborted;
+    return 'page';
+  });
+  run.visitor.abort();
+  gate.resolve();
+  await turn(0);
+  expect([run.ended, aborted]).toEqual(['page', false]);
+});
+
 test('an app that gives its requests no deadline gives this none', async () => {
   const run = started(never);
   await turn(10 * FLOOR_MS);

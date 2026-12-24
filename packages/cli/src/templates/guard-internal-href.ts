@@ -123,7 +123,10 @@ export function answers(pattern: string, path: string): boolean {
         if (may(want[at], (text) => text === own)) next.add(at + 1);
       } else if (may(want[at], (text) => text.startsWith(head))) {
         for (let end = at; end < want.length; end += 1) {
-          if (may(want[end], (text) => text.endsWith(tail))) next.add(end + 1);
+          // Within one segment the two halves stand side by side: \`/aa\${x}aa\` is never \`/aaa\`.
+          const least = tail.length + (end === at ? head.length : 0);
+          const ends = (text: string): boolean => text.length >= least && text.endsWith(tail);
+          if (may(want[end], ends)) next.add(end + 1);
         }
       }
     }

@@ -6,12 +6,15 @@
 import { describe, expect, test } from 'bun:test';
 import { type Actor, isUltimateError, userActor } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
+import { RingChangeBuffer } from './change-buffer';
 import { ChannelHub } from './channel';
 import { channel } from './channel-decl';
 import { DEFAULT_MAX_TOPICS_PER_ACTOR } from './channel-principal-topics';
 import { InProcessTransport } from './fanout';
+import { LiveQueryRegistry } from './live-query';
 import { DEFAULT_MAX_SOCKETS_PER_ACTOR } from './principal-sockets';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
+import { type SyncWs, syncNode } from './sync-node';
 
 const ws: WsLike = {
   send: (data) => data.length,
@@ -25,12 +28,8 @@ const room = channel('cap-room', { params: ['slug'], events: true, policy: allow
 
 function rig(options: { maxTopicsPerActor?: number; maxTopicsPerNode?: number } = {}) {
   const sockets = new SocketRegistry();
-  const hub = new ChannelHub({
-    transport: new InProcessTransport(),
-    sockets,
-    channels: [room],
-    ...options,
-  });
+  const transport = new InProcessTransport();
+  const hub = new ChannelHub({ transport, sockets, channels: [room], ...options });
   let opened = 0;
   const socket = (who: { actor?: Actor | null; address?: string | null }): SyncSocket => {
     opened += 1;
@@ -55,7 +54,13 @@ function rig(options: { maxTopicsPerActor?: number; maxTopicsPerNode?: number } 
     }
     return 'joined';
   };
-  return { hub, socket, join, refusal };
+  /** The browser is gone: what a node does when Bun tells it so. */
+  const hangUp = (gone: SyncSocket): void => {
+    const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() });
+    const node = syncNode({ hub, registry, transport, buildId: 'b', sockets });
+    node.websocket.close({ data: { socketId: gone.id, clientBuildId: 'b' } } as SyncWs);
+  };
+  return { hub, socket, join, refusal, hangUp };
 }
 
 const alice = userActor({ id: 'alice', orgId: 'o1' });
@@ -103,7 +108,10 @@ describe('distinct channel topics one caller may hold on a node', () => {
   });
 
   test('room comes back with a release, a refused join and a closed socket', async () => {
-    const { hub, socket, join, refusal } = rig({ maxTopicsPerActor: 1, maxTopicsPerNode: 1 });
+    const { hub, socket, join, refusal, hangUp } = rig({
+      maxTopicsPerActor: 1,
+      maxTopicsPerNode: 1,
+    });
     const on = socket({ actor: alice });
     const topic = await join(on, 'a');
     hub.unsubscribe(on, topic);
@@ -113,6 +121,10 @@ describe('distinct channel topics one caller may hold on a node', () => {
     expect(await refusal(on, 'b')).toContain('maxTopicsPerNode');
     hub.unsubscribe(other, held);
     expect(await refusal(on, 'b')).toBe('joined');
+    const next = socket({ actor: alice });
+    expect(await refusal(next, 'c')).toContain('X_SUBSCRIPTION_LIMIT');
+    hangUp(on);
+    expect(await refusal(next, 'c')).toBe('joined');
   });
 
   test('a socket that held several topics gives back every one', async () => {

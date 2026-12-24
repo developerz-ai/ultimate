@@ -58,5 +58,5 @@ entered is stated in `README.md` and `wiki/Stability.md`, nowhere else.
 | **Does not change** | the eight primitives (`PRIMITIVE_KINDS`, pinned at eight); no new package and no new capability without an outside report behind it — an issue from someone running an app, not an idea from inside the repository; a request that fits no primitive is declined by `.dz/maintainer/maintainer.yml`'s `non_goals` |
 | **Who acts** | the maintainer (`.dz/maintainer/maintainer.yml`, `app/developerz-ai`): triages issues, repairs a red `main` ([`main-red.md`](../ops/maintainer-runbooks/main-red.md)), judges weekly whether a release is due and opens the bump PR that cuts it ([`.dz/briefs/release-due.md`](../../.dz/briefs/release-due.md)), and runs the weekly adopter check ([`.dz/briefs/adopter-canary.md`](../../.dz/briefs/adopter-canary.md)). No person is on the path; the platform's hardcoded asks — security, license, CLA — are the only ones that reach a human |
 
-A finished row that goes red again is an ask the `health` checkup files, and the row's own finding
-is the repair. Finished is re-read every week, never declared once.
+A finished row that goes red again carries its own repair, the row's finding. Finished is read again
+by hand (`bun run finished --check --json`; no schedule runs it, above), never declared once.

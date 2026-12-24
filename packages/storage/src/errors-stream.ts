@@ -72,10 +72,14 @@ export const writeOutcomeUnknown = (
   sent: { readonly size: number; readonly etag: string | undefined },
 ): StorageError => {
   const reason = renderThrowable(lost);
+  const landed =
+    sent.etag === undefined
+      ? 'An object of meta.sentSize there may be it: its etag cannot be known, so compare the bytes'
+      : 'meta.sentSize and meta.sentEtag there: it landed';
   return new StorageError({
     code: 'X_STORAGE_WRITE_OUTCOME_UNKNOWN',
     cause: `the write of "${key}" on the ${disk} disk got no answer (${reason}), and what is at the key now does not say whether it landed`,
-    fix: `await disk.stat(${keyArg(key)})   # meta.sentSize and meta.sentEtag there: it landed. Nothing there, or your older object: write it again. Anything else is a newer write, leave it`,
+    fix: `await disk.stat(${keyArg(key)})   # ${landed}. Nothing there, or your older object: write it again. Anything else is a newer write, leave it`,
     meta: {
       disk,
       key,

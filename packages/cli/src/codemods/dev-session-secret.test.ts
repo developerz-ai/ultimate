@@ -31,7 +31,8 @@ describe('unit · codemod dev-session-secret', () => {
   });
 
   test("a short value of the developer's own is kept and listed, and never printed", async () => {
-    const short = 'k'.repeat(31);
+    const short = 'correct-horse-battery-staple-ok';
+    expect(short).toHaveLength(31);
     expect(() => handshakeSecret({ SESSION_SECRET: short })).toThrow();
     for (const line of [short, `"${short}"   # mine`, `${short} # mine`, '']) {
       const app = memoryCodemodApp({ [ENV]: `SESSION_SECRET=${line}\n` });
@@ -39,7 +40,10 @@ describe('unit · codemod dev-session-secret', () => {
       expect([changed, app.files[ENV]]).toEqual([[], `SESSION_SECRET=${line}\n`]);
       expect(skipped.map((one) => one.path)).toEqual([ENV]);
       expect(skipped[0]?.reason).toContain('32 characters');
-      expect(skipped[0]?.reason).not.toContain(short);
+      // Nor a part of it: four characters are enough to know it by.
+      for (let at = 0; at + 4 <= short.length; at += 1) {
+        expect(skipped[0]?.reason).not.toContain(short.slice(at, at + 4));
+      }
     }
     // One longer is what the handshake accepts, and nothing is said of it.
     const held = `${short}k`;

@@ -216,16 +216,17 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   const mainCore = await run(['git', 'show', 'origin/main:packages/core/package.json'], {
     cwd: root,
   });
+  const offMain = branchNameFindings(branch.ok ? branch.output.trim() : undefined, version);
   const elsewhere = [
-    ...branchNameFindings(branch.ok ? branch.output.trim() : undefined, version),
+    ...offMain,
     ...olderMajorFindings(version, mainCore.ok ? stampedVersion(mainCore.output) : undefined),
   ];
   if (elsewhere.length > 0) {
-    return refusal('refusing to release: a release is cut from main and nowhere else', elsewhere, {
-      version,
-      current,
-      dryRun,
-    });
+    const rule =
+      offMain.length > 0
+        ? 'a release is cut from main and nowhere else'
+        : 'only the latest major is released';
+    return refusal(`refusing to release: ${rule}`, elsewhere, { version, current, dryRun });
   }
 
   // Bounded by the PREVIOUS tag, so a subject that shipped in an earlier release cannot appear

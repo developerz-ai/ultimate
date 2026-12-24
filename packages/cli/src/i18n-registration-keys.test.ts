@@ -168,6 +168,21 @@ describe('unit · X_CATALOG_MISSING_KEYS ends', () => {
     },
   );
 
+  test('close to a key only another locale holds: the fix claims nothing of the file without it', async () => {
+    const { empty, feedTitle } = EN.app.booking;
+    const root = await appOf("t('app.booking.feedTitel');\n", {
+      en: { app: { booking: { empty } } },
+      es: { app: { booking: { empty, feedTitle } } },
+    });
+    const [finding] = await missing(root);
+    expect(finding?.cause).toContain(
+      `"app.booking.feedTitle" is one slip away: it reads "Bookings"`,
+    );
+    expect(finding?.fix).toStartWith(
+      'edit packages/i18n/catalogs/en.json:1 — add "app.booking.feedTitel" (nested) with the string',
+    );
+  });
+
   // Replacing the key put another key's text on the page and removed the finding: nobody was left
   // to tell. What the fix leads with writes the reader's string, whichever the author meant.
   test.each(SLIPS)(

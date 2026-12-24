@@ -75,7 +75,8 @@ export class OfflineQueue {
   #written = 0;
   /** Keys this tab wrote OR deleted that a `reload` now reading may not see. Empty when idle. */
   readonly #unread = new Set<string>();
-  #reading = false;
+  /** How many are reading: overlapping, the first to end must not forget what the next one misses. */
+  #reading = 0;
 
   private constructor(store: QueueStore, state: QueueState, options: OfflineQueueOptions) {
     this.#store = store;
@@ -110,7 +111,7 @@ export class OfflineQueue {
    */
   async reload(): Promise<void> {
     if (this.#abandoned) return;
-    this.#reading = true;
+    this.#reading += 1;
     try {
       const state = await this.#store.load();
       // A change of this tab's that raced the read may not be in it: seated as read, a write waited
@@ -121,7 +122,7 @@ export class OfflineQueue {
       this.#seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
       this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
     } finally {
-      this.#reading = false;
+      this.#reading -= 1;
       this.#forgetWritten();
     }
     await this.#reclaimInflight();
@@ -478,7 +479,7 @@ export class OfflineQueue {
 
   /** On the disk, and nobody is reading: whatever reads next sees it. */
   #forgetWritten(): void {
-    if (this.#writing === 0 && !this.#reading) this.#unread.clear();
+    if (this.#writing === 0 && this.#reading === 0) this.#unread.clear();
   }
 }
 

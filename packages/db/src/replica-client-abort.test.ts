@@ -156,9 +156,12 @@ describe('a visitor who leaves during a replica read', () => {
 
     const next = await visit(client);
     expect(on('replica')).toHaveLength(5);
-    on('replica').at(-1)?.answer([]);
+    // One failure parks it again: a breaker the leaver had closed would count this as the first of three.
+    on('replica').at(-1)?.fail(new TypeError('connection refused'));
+    await turns();
+    on('primary').at(-1)?.answer([]);
     expect(await now(next.outcome)).toBe('answered');
-    expect(client.stats).toMatchObject({ replica: 1, primary: 3, parked: false });
+    expect(client.stats).toMatchObject({ replica: 0, primary: 4, parked: true });
   });
 });
 

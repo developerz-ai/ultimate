@@ -3,6 +3,7 @@
 // from the SQL, for the tenant proof to judge or to say it could not (`tenant-users.ts`).
 
 import { statementTables } from '@ultimat3/db';
+import { sqlPieces } from './sql-pieces';
 
 /** `@ultimat3/db`'s `FRAMEWORK_TABLE_PREFIX`, which its barrel does not export. */
 const PREFIX = 'x_';
@@ -31,16 +32,32 @@ const NOBODYS: ReadonlySet<string> = new Set([
   'x_totp_steps',
 ]);
 
-const INSERTED = /\binsert\s+into\s+(?:"?\w+"?\.)?"?(\w+)"?/gi;
+/** How often `text` inserts into each table. A comment or a string that says so is no insert. */
+function insertsIn(text: string): ReadonlyMap<string, number> {
+  const { pieces } = sqlPieces(text);
+  const word = (at: number, spelt: string): boolean =>
+    pieces[at]?.kind === 'word' && pieces[at]?.text === spelt;
+  const inserts = new Map<string, number>();
+  for (const at of pieces.keys()) {
+    if (!word(at, 'insert') || !word(at + 1, 'into')) continue;
+    const schema = pieces[at + 3]?.kind === 'mark' && pieces[at + 3]?.text === '.';
+    const name = pieces[at + (schema ? 4 : 2)]?.text.toLowerCase() ?? '';
+    inserts.set(name, (inserts.get(name) ?? 0) + 1);
+  }
+  return inserts;
+}
 
 /**
  * Every framework table holding somebody's rows that `text` reads, updates or deletes from. One it
- * inserts into is left out: a row the call itself writes is no other tenant's.
+ * only inserts into is left out: a row the call itself writes is no other tenant's.
  */
 export function frameworkTablesIn(text: string): readonly string[] {
   if (!text.toLowerCase().includes(PREFIX)) return [];
-  const inserted = new Set([...text.matchAll(INSERTED)].map((match) => match[1]?.toLowerCase()));
-  return [...new Set(statementTables(text))].filter(
-    (name) => name.startsWith(PREFIX) && !NOBODYS.has(name) && !inserted.has(name),
+  const inserts = insertsIn(text);
+  const named = statementTables(text);
+  const beside = (name: string): boolean =>
+    named.filter((one) => one === name).length > (inserts.get(name) ?? 0);
+  return [...new Set(named)].filter(
+    (name) => name.startsWith(PREFIX) && !NOBODYS.has(name) && beside(name),
   );
 }

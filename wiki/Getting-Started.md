@@ -210,13 +210,13 @@ Introspection an agent should use instead of grepping:
 
 | Want | Command | MCP tool |
 |---|---|---|
-| every action + schemas | `x actions list --json` | `actions.describe` (no arguments — every action and query) |
-| one action in detail | `x actions show duplicatePost --json` | `actions.describe`, then pick the entry |
-| is this protected | `x policy explain duplicatePost --json` | none — `policies.list` returns the catalog, not the per-declaration matrix |
-| what an edit reaches | `x impact apps/web/app/post/repo.ts --json` | `graph.query` |
-| the whole app as data | `x manifest --json` | `manifest.read` |
-| what an `X_*` code means | `x errors explain X_FORBIDDEN` | `errors.explain` |
-| how the framework does X — **ask this first**, before stating a limit | `x docs "send email"` (offline: the installed packages and this wiki) | `docs.search` |
+| every action + schemas | `bunx x actions list --json` | `actions.describe` (no arguments — every action and query) |
+| one action in detail | `bunx x actions show duplicatePost --json` | `actions.describe`, then pick the entry |
+| is this protected | `bunx x policy explain duplicatePost --json` | none — `policies.list` returns the catalog, not the per-declaration matrix |
+| what an edit reaches | `bunx x impact apps/web/app/post/repo.ts --json` | `graph.query` |
+| the whole app as data | `bunx x manifest --json` | `manifest.read` |
+| what an `X_*` code means | `bunx x errors explain X_FORBIDDEN` | `errors.explain` |
+| how the framework does X — **ask this first**, before stating a limit | `bunx x docs "send email"` (offline: the installed packages and this wiki) | `docs.search` |
 
 ## 4. `bun run verify`
 
@@ -242,7 +242,7 @@ bun run verify
 
 One command. Green means shippable. It is `x verify`: 21 steps, in this order: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. An app runs 20 of them: `roadmap` is this repository's own.
 
-A fresh scaffold is green on its first run: 84 s on the laptop above, and the `scaffold-smoke` job in this repository's `ci.yml` holds it there on every push.
+With a browser installed, a fresh scaffold is green on its first run: 84 s on the laptop above, and the `scaffold-smoke` job in this repository's `ci.yml` holds it there on every push.
 
 | The gate, unlike the app, looks for | Without it |
 |---|---|
@@ -254,7 +254,7 @@ A red step names its fix:
 ```text
 X_DB_DRIFT: schema differs from migrations
   cause: table "posts" has column "publish_at" not present in any migration
-  fix:   x db gen "add publish_at"
+  fix:   bunx x db gen "add publish_at"
 ```
 
 `x verify --json` emits the same content machine-readably. CI runs the same gate, cut into parts — a check that lives only in CI is a check you cannot run.

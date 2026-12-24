@@ -27,11 +27,15 @@ export interface AiThinking {
 /** What a request is made under: the two halves of `AiThinking` that must match for a replay. */
 export type ThinkingScope = Pick<AiThinking, 'model' | 'under'>;
 
+/** Marks off the blocks and tools that carry them. Deeper, `cache_control` is a tool's own word. */
+const unmarked = (entries: unknown): unknown =>
+  Array.isArray(entries)
+    ? entries.map((entry) => ({ ...recordOf(entry), cache_control: undefined }))
+    : (entries ?? null);
+
 /** The scope of a Messages body, its cache marks left out: where to cache is not what was read. */
 export function thinkingScope(body: Readonly<Record<string, unknown>>): ThinkingScope {
-  const prefix = JSON.stringify([body['system'] ?? null, body['tools'] ?? null], (key, value) =>
-    key === 'cache_control' ? undefined : value,
-  );
+  const prefix = JSON.stringify([unmarked(body['system']), unmarked(body['tools'])]);
   return { model: String(body['model']), under: fingerprint(prefix) };
 }
 

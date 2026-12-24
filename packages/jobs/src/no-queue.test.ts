@@ -14,6 +14,7 @@ import type { JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { postgresJobDriver } from './driver-pg';
 import { job, resetJobs } from './job';
+import { queueMustLast } from './no-queue';
 import { resetJobsFacade } from './outbox';
 
 const PACKAGES = join(import.meta.dir, '../..');
@@ -110,6 +111,9 @@ describe('no queue in this process', () => {
       test(`${what}, in ${environment}: the fix never offers a memory queue`, async () => {
         inEnvironment(environment);
         const fix = await fixOf(call);
+        expect(fix).toStartWith(
+          'postgresJobDriver({ executor })   # jobs: in apps/<app>/runtime.ts',
+        );
         expect(fix).not.toMatch(/memory/i);
         expect(fix).toContain('x dev');
       });
@@ -158,6 +162,17 @@ describe('a queue only its own process reads', () => {
       });
     });
   }
+
+  test('a process that names no environment is a deployed one', () => {
+    const inherited = process.env['NODE_ENV'];
+    delete process.env['ULTIMATE_ENV'];
+    delete process.env['NODE_ENV'];
+    try {
+      expect(queueMustLast()).toBe(true);
+    } finally {
+      if (inherited !== undefined) process.env['NODE_ENV'] = inherited;
+    }
+  });
 
   test('is not news in development or a test, and a stored queue never is', () => {
     expect(installed('development', memoryJobDriver())).toEqual([]);

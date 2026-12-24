@@ -87,7 +87,11 @@ export class GrantBook {
 export interface GrantSweepDeps {
   readonly grants: GrantBook;
   readonly clock: Clock;
-  /** The grant was renewed: re-decide every subscription this socket holds, under the new actor. */
+  /**
+   * The grant was renewed: re-decide every subscription this socket holds, under the new actor.
+   * Called with a third argument, which an implementation takes as `decided?: () => void` and calls
+   * after each seat (`SeatBySeat`). Not in this type before a major: the lock reads that as a break.
+   */
   onActor: (socketId: string, actor: Actor) => Promise<void>;
   /** Nobody may hold this socket any longer. The caller closes it. */
   onRevoked: (socketId: string) => void;

@@ -24,6 +24,14 @@ describe(testName('unit', 'framework tables in a statement'), () => {
       [],
     ],
     ['insert into archive select id from x_users', ['x_users']],
+    // It writes the table and reads it too: what it read is somebody's.
+    ['insert into x_users (id) select id from x_users where org_id = $1', ['x_users']],
+    ["select id from x_users where email <> 'insert into x_users'", ['x_users']],
+    ['select id from x_users -- never insert into x_users', ['x_users']],
+    [
+      'with made as (insert into public.x_users (id) values ($1) returning id) select id from made',
+      [],
+    ],
     ['select x_users, max_x_offset from posts', []],
     ['select tokens from x_rate_limit where key = $1', []],
     ['select s.id from x_sessions s, x_meter m', ['x_sessions']],

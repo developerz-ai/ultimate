@@ -103,6 +103,10 @@ describe('unit · a bump of an older major than main is refused', () => {
     const codes = (version: string, main: string | undefined) =>
       olderMajorFindings(version, main).map((finding) => finding.code);
     expect(codes('32.2.4', '33.2.0')).toEqual(['X_RELEASE_VERSION_INVALID']);
+    const [finding] = olderMajorFindings('32.2.4', '33.2.0');
+    expect(finding?.cause).toContain('32.2.4 is of an older major than 33.2.0');
+    expect(finding?.cause).toContain(ONLY_LATEST_MAJOR);
+    expect(finding?.fix).toStartWith('git switch main && bun run scripts/release.ts --bump patch ');
     expect(codes('9.9.9', '10.0.0')).toEqual(['X_RELEASE_VERSION_INVALID']);
     expect(codes('33.2.1', '33.2.0')).toEqual([]);
     expect(codes('34.0.0', '33.2.0')).toEqual([]);

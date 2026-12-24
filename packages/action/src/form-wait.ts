@@ -10,7 +10,7 @@ export const MAX_WAITING = 4;
 
 /** Between two looks at a post still running: a double click is answered in the first few. */
 const POLL_FIRST_MS = 20;
-const POLL_MAX_MS = 250;
+export const POLL_MAX_MS = 250;
 
 interface Wait {
   waiting: number;

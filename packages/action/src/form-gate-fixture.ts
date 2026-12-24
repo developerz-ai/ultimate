@@ -20,6 +20,7 @@ import {
   until,
 } from './form-harness-fixture';
 import { mintFormKey } from './form-key';
+import { POLL_MAX_MS } from './form-wait';
 
 export function formGateCases(name: string, build: () => Promise<FormStore>): void {
   describe(`a double click on a rendered form — ${name}`, () => {
@@ -308,9 +309,21 @@ export function formGateCases(name: string, build: () => Promise<FormStore>): vo
       expect(answers.map((one) => one.status)).toEqual([504, 504]);
       release();
       await until(() => h.ended === 1);
-      // real-clock: a copy still waiting h.looks again within 250 ms, and would run.
-      await Bun.sleep(400);
+      // real-clock: a copy still waiting would look within one interval more, and then run.
+      await Bun.sleep(POLL_MAX_MS + 150);
       expect(h.world.started).toBe(1);
+    });
+
+    test('the store fails one look at an accepted post: the copy lands there all the same', async () => {
+      const form = newPost();
+      const on = target(true);
+      const first = landedOn(await post(on, form));
+      h.world.look = () => {
+        h.world.look = () => Promise.resolve();
+        return Promise.reject(new Broken());
+      };
+      expect(landedOn(await post(on, form))).toBe(first);
+      expect(h.world.written).toEqual(['hello']);
     });
 
     test('the record names neither what was typed nor who typed it', async () => {

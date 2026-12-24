@@ -8,7 +8,7 @@ import { tryResolveEnvironment } from '@ultimat3/core';
 export function noQueueFix(): string {
   return tryResolveEnvironment() === 'test'
     ? "beforeAll(() => swapAdapter('jobs', memoryJobDriver()));   // in this test file, with import { beforeAll } from 'bun:test', import { swapAdapter } from '@ultimat3/testing' and import { memoryJobDriver } from '@ultimat3/jobs'"
-    : "x dev   # deployed: the image's own entry. Either boot builds postgresJobDriver() over DATABASE_URL, and an action, a job or a task (x tasks run <name>) enqueues there; a script or a hand-built server has no queue";
+    : "postgresJobDriver({ executor })   # jobs: in apps/<app>/runtime.ts, or drop that field and the boot (the image's own entry, or x dev) builds it over DATABASE_URL: an action, a job or a task (x tasks run <name>) enqueues there; a script or a hand-built server has no queue";
 }
 
 /** `installJobDriver`'s line for a queue that only its own process reads, outside `x dev` and a test. */

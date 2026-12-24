@@ -24,12 +24,27 @@ describe(testName('unit', 'a read of x_users with every word placed'), () => {
     'with a as (select id as who from x_users), b as (select a.who as whom from a) select b.whom from b where exists (select 1 from a where a.who = b.whom)',
     // A form feed ends no comment in Postgres.
     'select id -- c\f , ledger\n from x_users',
+    // A table in a parenthesis, or with `only` before it, is the table.
+    'select * from (x_users) where org_id = $1',
+    'select id from ((x_users)) where org_id = $1',
+    'select * from only x_users where org_id = $1',
+    'select u.id from only public.x_users as u where u.org_id = $1',
+    'select id from only (x_users)',
+    'select who.id from ((select id from x_users)) who',
+    'select u.id from (with m as (select id from x_users) select id from m) u',
+    // Postgres needs no `as` before a name in the select list.
+    'select count(*) total from x_users where org_id = $1',
+    'select u.email mail, id "Who" from x_users u order by mail',
+    "select 1 one, case when id = $1 then 'me' end mine from x_users",
+    'select s.mail from (select email mail from x_users) s',
   ])('%s', (text) => {
     expect(read(text)).toEqual({ unplaced: [], reads: 1 });
   });
 
   test('two reads are counted, whatever they are called', () => {
     expect(read('select id from x_users where id in (select id from x_users)').reads).toBe(2);
+    expect(read('select id from x_users where id in (select id from (x_users))').reads).toBe(2);
+    expect(read('select id from x_users where id in (select id from only x_users)').reads).toBe(2);
   });
 });
 
@@ -42,6 +57,17 @@ describe(testName('unit', 'a word with no place in one'), () => {
     ['select id from x_users join ledger on true', 'join'],
     ['select id from x_users u ledger', 'ledger'],
     ['select id from x_users left join ledger on true', 'left'],
+    ['select * from (x_users join ledger l on l.id = x_users.id)', 'ledger'],
+    ['select id from (ledger)', 'ledger'],
+    ['select id from (x_users), ledger', 'ledger'],
+    ['select id from only ledger', 'ledger'],
+    ['select x_users.id from only x_users, ledger', 'ledger'],
+    // A name after a whole expression is given, and gives no table and no column anywhere else.
+    ['select id ledger from x_users, ledger', 'ledger'],
+    ['select secret from x_users', 'secret'],
+    ['select id, secret mail from x_users', 'secret'],
+    ['select id from x_users where secret', 'secret'],
+    ['select email mail, u.mail from x_users u', 'mail'],
     ['table ledger', 'table'],
     ["execute find_note('x')", 'execute'],
     ['select find_ledger($1) as id from x_users', 'find_ledger'],

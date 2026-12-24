@@ -3,7 +3,14 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
-import { type PgliteClient, pgliteClient, raw } from '@ultimat3/db';
+import {
+  type DbClient,
+  type PgliteClient,
+  pgliteClient,
+  raw,
+  replicatedClient,
+  withReplicaReads,
+} from '@ultimat3/db';
 import type { AuthVerification } from './adapter';
 import { postgresAuthAdapter } from './builtin-adapter';
 import { memoryAuthAdapter } from './memory-adapter';
@@ -56,3 +63,21 @@ for (const [name, adapterOf] of [
     });
   });
 }
+
+// A link mailed a moment ago is on the primary, and the replica may not have it yet.
+test('postgresAuthAdapter: a live row the replica does not have is found on the primary', async () => {
+  await postgresAuthAdapter(client, clock).putVerification(row('fresh', 2));
+  const behind: DbClient = {
+    query: async () => [],
+    one: async () => null,
+    execute: async () => expect.unreachable('a write on the replica'),
+  };
+  const routed = replicatedClient(client, behind);
+  await withReplicaReads(async () => {
+    const adapter = postgresAuthAdapter(routed, clock);
+    const found = await adapter.findVerification('password-reset', 'ada@corp.test', 'fresh');
+    expect(found).toEqual(row('fresh', 2));
+    // Any other read here is the replica's: without that the line above would prove nothing.
+    expect(await routed.one(raw('select 1 as n'))).toBeNull();
+  });
+});

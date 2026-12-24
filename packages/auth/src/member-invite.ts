@@ -86,15 +86,17 @@ const tenantOf = (orgId: string): string => {
   throw authForbidden('member invite', 'it names no tenant, so accepting it would join nothing');
 };
 
-/** Before the consume, so the link is still good once the person has signed in. */
-const inviteNeedsSession = (): AuthError =>
+/**
+ * Before the consume, so the link is still good once the person has signed in. Unless it is `spent`:
+ * an adapter whose `takeVerification` redeemed a row its `findVerification` had not found.
+ */
+const inviteNeedsSession = (spent: boolean): AuthError =>
   new AuthError({
     code: 'X_UNAUTHENTICATED',
     cause:
       'the account at the invited address never verified it and can already be signed in to, so an invite joins it only for somebody signed in to that account',
-    fix: 'memberInvite.accept(auth, { orgId, token, userId, session })   // the session of the person once signed in to that account, by password or after a password reset; an app that registers the account on its invite page signs it in first. The link is not spent',
-    callerFix:
-      'Sign in to the account at this address, or reset its password and then sign in, and open the invite link again. The link is still valid.',
+    fix: `memberInvite.accept(auth, { orgId, token, userId, session })   // the session of the person once signed in to that account, by password or after a password reset; an app that registers the account on its invite page signs it in first. ${spent ? "The link is spent: the adapter's findVerification has to read the rows its takeVerification redeems. Invite again" : 'The link is not spent'}`,
+    callerFix: `Sign in to the account at this address, or reset its password and then sign in, and ${spent ? 'ask for a new invite.' : 'open the invite link again. The link is still valid.'}`,
   });
 
 /** Whether the request in flight is authenticated as `user`: a bearer token's says so with no session. */
@@ -122,9 +124,9 @@ const inRequest = (): boolean => {
  * visitor is asking, and an app's own code that joined such an account yesterday is told, not
  * stopped, until `next`.
  */
-async function assertNoOtherWayIn(auth: Auth, user: AuthUser): Promise<void> {
+async function assertNoOtherWayIn(auth: Auth, user: AuthUser, spent: boolean): Promise<void> {
   if (!(await unverifiedWithWayIn(auth, user))) return;
-  const refusal = inviteNeedsSession();
+  const refusal = inviteNeedsSession(spent);
   if (inRequest()) throw refusal;
   // Not the refusal's own fix: a session handed to a job is rotated there, where nobody can set the
   // new cookie, so the person would be signed out.
@@ -209,7 +211,9 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
       if (accept.session?.userId !== user.id) {
         await assertNotHeld(auth, user);
         // Nor may a password somebody set there, or any other way in, gain what this invite grants.
-        if (user.orgId !== accept.orgId && !askedBy(user)) await assertNoOtherWayIn(auth, user);
+        if (user.orgId !== accept.orgId && !askedBy(user)) {
+          await assertNoOtherWayIn(auth, user, held === false);
+        }
       }
       if (held !== false) await consume(key);
       // Already a member of this org: the link is spent and nothing was granted, so there is

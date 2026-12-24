@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { ssrElement } from '@solidjs/web';
+import { Hole } from './hole';
 import { h } from './jsx';
 import { renderToHtml } from './render-html';
 import { renderAlone } from './render-walk';
@@ -116,12 +117,15 @@ describe('<select value> marks the option it names', () => {
   const select = (props: Props, ...children: unknown[]) =>
     renderToHtml(h('select', props, ...children));
 
-  test('directly, in a group, from a component, a thunk, a list and a promise', async () => {
+  test('directly, in a group, from a component, a thunk, a list, a promise and a hole', async () => {
     const options = ['a', 'b'].map((of) => h(Option, { of }));
     const marked = '<option value="a">a</option><option value="b" selected>b</option>';
     expect(await select({ value: 'b' }, options)).toBe(`<select>${marked}</select>`);
     expect(await select({ value: 'b' }, () => options)).toBe(`<select>${marked}</select>`);
     expect(await select({ value: 'b' }, Promise.resolve(options))).toBe(
+      `<select>${marked}</select>`,
+    );
+    expect(await select({ value: 'b' }, h(Hole, { fallback: null }, options))).toBe(
       `<select>${marked}</select>`,
     );
     expect(await select({ value: 'b' }, h('optgroup', { label: 'g' }, options))).toBe(
@@ -158,6 +162,16 @@ describe('<select value> marks the option it names', () => {
       (await select({ multiple: true, value: ['a'] }, three)).match(/ selected/g),
     ).toHaveLength(2);
     expect((await select({ value: 'a' }, three)).match(/ selected/g)).toHaveLength(1);
+  });
+
+  test('an option that says it is selected beside a list of others: the list still names its own', async () => {
+    const html = await select(
+      { multiple: true, value: ['a', 'b'] },
+      h('option', { value: 'a', selected: true }, 'a'),
+      ['b', 'c'].map((of) => h(Option, { of })),
+    );
+    expect(html).toContain('<option value="b" selected>');
+    expect(html).toContain('<option value="c">');
   });
 
   test('an option that says it is selected decides for itself', async () => {

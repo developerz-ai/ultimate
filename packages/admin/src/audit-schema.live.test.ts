@@ -4,9 +4,9 @@
 // Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { probeDatabaseName } from '@ultimat3/core';
+import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import type { DbClient, PostgresClient, SqlFragment } from '@ultimat3/db';
-import { postgresClient, raw } from '@ultimat3/db';
+import { dbExecutor, postgresClient, raw } from '@ultimat3/db';
 import { postgresAuditLog } from './audit-pg';
 import { SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
 
@@ -28,6 +28,11 @@ describe.skipIf(url === '')("live · postgres · one admin's entries", () => {
 
   beforeAll(async () => {
     admin = postgresClient({ url, role: 'web', profile: { max: 1 } });
+    await admin.execute(raw(`drop database if exists ${NAME} with (force)`));
+    await sweepProbeDatabases(
+      dbExecutor(() => admin),
+      NAME,
+    );
     await admin.execute(raw(`create database ${NAME}`));
     const own = new URL(url);
     own.pathname = `/${NAME}`;

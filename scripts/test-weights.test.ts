@@ -75,6 +75,27 @@ describe('unit · scripts/test-weights.ts', () => {
       ]);
     }));
 
+  test('a run whose every measured file has left the tree is not called unpaired', () =>
+    withDir(async (dir) => {
+      const gone = 'scripts/no-such-file.test.ts';
+      await Bun.write(
+        join(dir, 'verify-part-unit-1-attempt-1', 'unit-1.attempt-1.json'),
+        JSON.stringify({ steps: [{ name: 'unit', shard: { files: [gone] } }] }),
+      );
+      await Bun.write(
+        join(dir, 'test-timings-unit-1-attempt-1', 'test-timings.json'),
+        JSON.stringify({ version: 1, files: { [gone]: 9000 } }),
+      );
+      const out = join(dir, 'weights.json');
+      const { code, doc } = await run([dir, '--out', out]);
+      expect(code).toBe(1);
+      const [finding] = doc['findings'] as { code: string; cause: string }[];
+      expect(finding?.code).toBe('X_CORPUS_UNSCANNED');
+      expect(finding?.cause).toContain('1 file(s) measured, and this tree holds none of them');
+      expect(finding?.cause).not.toContain('paired');
+      expect(await Bun.file(out).exists()).toBe(false);
+    }));
+
   test('a directory with no paired part is X_CORPUS_UNSCANNED, and nothing is written', () =>
     withDir(async (dir) => {
       await mkdir(join(dir, 'test-timings-unit-1-attempt-1'), { recursive: true });

@@ -31,7 +31,7 @@ const STATE: ReadonlyMap<string, readonly (readonly [state: string, initial: str
 /** A `<select value>` being rendered. Its options are marked in tree order. */
 export interface SelectState {
   readonly value: unknown;
-  /** One value names one option, and an option that says `selected` itself ends the search. */
+  /** One value names one option, and an option that says `selected` itself ends that search. */
   decided: boolean;
 }
 
@@ -80,11 +80,12 @@ export function formElement(type: string, props: JsxProps): FormElement | undefi
 
 /** Whether the option holding `value` is the one, or one of those, `select` names. */
 export function marksOption(select: SelectState, value: unknown): boolean {
-  if (select.decided || !given(value)) return false;
+  if (!given(value)) return false;
   const label = String(value);
   if (Array.isArray(select.value)) {
     return select.value.some((one: unknown) => given(one) && String(one) === label);
   }
+  if (select.decided) return false;
   select.decided = String(select.value) === label;
   return select.decided;
 }

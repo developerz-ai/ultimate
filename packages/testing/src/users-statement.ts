@@ -109,11 +109,24 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
     frame.aliases.set(name, frame.aliases.has(name) ? NONE : outputs);
     given.add(name);
   };
-  const startsTable = (at: number): boolean =>
-    word(at - 1, 'from') ||
-    mark(at - 1, ',') ||
-    (mark(at - 1, '.') && word(at - 2, 'public')) ||
-    (mark(at - 1, '.') && is(at - 2, 'name', 'public'));
+  /** Asked of a word and of a `(` alike, and only where tables stand: `from (`, `from only x_users`. */
+  const startsTable = (at: number): boolean => {
+    const before = word(at - 1, 'only') ? at - 2 : at - 1;
+    return (
+      word(before, 'from') ||
+      mark(before, ',') ||
+      mark(before, '(') ||
+      (mark(at - 1, '.') && (word(at - 2, 'public') || is(at - 2, 'name', 'public')))
+    );
+  };
+
+  /** `count(*) total from`: a name right after a whole expression and before the next, `as` left out. */
+  const labels = (at: number): boolean =>
+    (mark(at - 1, ')') ||
+      word(at - 1, 'end') ||
+      pieces[at - 1]?.kind === 'value' ||
+      columns.has(nameAt(at - 1) ?? '')) &&
+    (mark(at + 1, ',') || word(at + 1, 'from'));
 
   /** What an alias may follow: the table itself, a subquery, or `as`. */
   const endsTable = (at: number): boolean =>
@@ -159,7 +172,10 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
       if (piece.text === '(') {
         const argument =
           pieces[at - 1]?.kind === 'word' && FROM_ARGUMENT.has(pieces[at - 1]?.text ?? '');
-        frames.push(frameOf(argument, naming));
+        const inner = frameOf(argument, naming);
+        // `from (x_users`: tables still, until a `select` or a `with` says it is a subquery.
+        inner.tables = frame.tables && startsTable(at) && !word(at + 1, 'with');
+        frames.push(inner);
         naming = undefined;
       } else if (piece.text === ')' && frames.length > 1) close();
       else if (piece.text === ';') {
@@ -177,6 +193,7 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
     }
     if (bare && AFTER_FROM.has(name)) frame.tables = false;
     if (frame.tables) {
+      if (bare && name === 'only' && startsTable(at)) continue;
       if (startsTable(at)) table(frame, at, name);
       else if (bare && name === 'as') continue;
       else if (endsTable(at - 1) && !(bare && NO_ALIAS.has(name))) alias(frame, name);
@@ -197,7 +214,7 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
       if (!known || dotted) unplaced.add(name);
     } else if (mark(at + 1, '.')) frame.dotted.push({ of: name, name: nameAt(at + 2) });
     else if (columns.has(name) || dotted) continue;
-    else if (word(at - 1, 'as') && !(bare && KEYWORDS.has(name))) {
+    else if (word(at - 1, 'as') ? !(bare && KEYWORDS.has(name)) : !known && labels(at)) {
       frame.outputs.add(name);
       given.add(name);
     } else if (!known) owed.push(name);

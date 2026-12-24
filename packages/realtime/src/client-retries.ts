@@ -10,7 +10,9 @@ export const RETRY_MAX_MS = 30_000;
 
 /**
  * The stated delay is the floor; the room above it doubles with each refusal and the wait is drawn
- * from it. So an outage's pages, refused together, do not return together, and ask less as it lasts.
+ * from it. So an outage's pages, refused together, do not return together, and ask less as it lasts:
+ * the node draws the delay it states for one (`live-refusal.ts`), which spreads the first ask too.
+ * A stated delay of `RETRY_MAX_MS` or more leaves no room, and is kept exactly.
  */
 export function retryDelay(statedMs: number, refusals: number, rng: Rng): number {
   const max = Math.max(RETRY_MAX_MS, statedMs);

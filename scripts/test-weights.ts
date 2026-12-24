@@ -46,6 +46,7 @@ if (import.meta.main) {
   const runs = await Promise.all(dirs.map(readMeasuredParts));
   const unpaired = runs.flatMap((run) => run.unpaired);
   const files = medianWeights(runs.map((run) => freshWeights(run.parts)));
+  const measured = Object.keys(files).length;
   // An older run timed files the tree has since dropped or renamed; no deal can hand one out.
   for (const file of Object.keys(files)) {
     if (!(await Bun.file(join(root, file)).exists())) delete files[file];
@@ -59,7 +60,10 @@ if (import.meta.main) {
         findings: [
           {
             code: 'X_CORPUS_UNSCANNED',
-            cause: `${dirs.join(', ') || 'no directory given'}: no test-timings-<part>-attempt-<n> artifact paired with its verify-part document, so no file was measured${unpaired.length === 0 ? '' : ` (unpaired: ${unpaired.join(', ')})`}`,
+            cause:
+              measured > 0
+                ? `${dirs.join(', ')}: ${String(measured)} file(s) measured, and this tree holds none of them: renamed or deleted since, so a newer run has to be read`
+                : `${dirs.join(', ') || 'no directory given'}: no test-timings-<part>-attempt-<n> artifact paired with its verify-part document, so no file was measured${unpaired.length === 0 ? '' : ` (unpaired: ${unpaired.join(', ')})`}`,
             fix: FIX,
           },
         ],

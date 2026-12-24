@@ -207,7 +207,7 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 |---|---|
 | A `tool-call` chunk arrives whole | `input_json_delta` fragments are not arguments until the block closes |
 | `thinking` chunks never join `text` | concatenating every chunk must not ship the reasoning to the user |
-| An answer that came with thinking carries `GenerateResult.turn` | the assistant message to replay: its blocks as they were said, and the thinking (signatures included) on `AiMessage.thinking`. Put it in `messages` unedited, with everything before it unchanged, or leave `thinking` off all of them. Only `anthropicProvider()` writes or reads it, and only for the model, system prompt and tools it was written under |
+| An answer that came with thinking carries `GenerateResult.turn` | the assistant message to replay: its blocks as they were said, and the thinking (signatures included) on `AiMessage.thinking`. Put it in `messages` unedited, with everything before it unchanged, or leave `thinking` off all of them. Only `anthropicProvider()` makes it and sends it back, and only for the model, system prompt and tools it was written under; an `agent()` stores it in its transcript and drops it when it compacts |
 | A stream cut before `message_stop` **throws** | a truncated answer reporting `end_turn` is wrong with no signal |
 | `[DONE]` with a tool call still open **throws** | the OpenAI format has no per-call stop event, so the finish reason is the only close there is; the sentinel alone cannot tell "finished asking" from "cut mid-arguments" |
 | A body with no frame boundary in it **throws** | an SSE peer that never completes a frame is an unbounded allocation no read deadline interrupts |

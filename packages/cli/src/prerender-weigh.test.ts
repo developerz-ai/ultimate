@@ -9,11 +9,20 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import type { RouteConfig } from '@ultimat3/render';
-import { clearRoutes, defineRoute, island, registerRoute, withStatus } from '@ultimat3/render';
+import {
+  clearRoutes,
+  defineRoute,
+  island,
+  registerRoute,
+  routeFor,
+  withStatus,
+} from '@ultimat3/render';
 import { appManifest } from './app-manifest';
 import { checkBudgets, declaredFileOf, readBuildStats } from './budgets';
 import { unweighedBudgetWarnings } from './budgets-unmeasured';
+import type { IslandBundle } from './island-bundle';
 import { prerenderSite } from './prerender';
+import { weighRoute } from './prerender-weigh';
 import { processRoot } from './process-root-fixture';
 import { readStaticReport } from './static-report';
 
@@ -142,5 +151,91 @@ describe('x build --target static · a page weighed in another state than the on
     expect(jsBytes).toBeGreaterThan(3000);
     expect(findings.map((finding) => finding.code)).toEqual(['X_BUDGET_EXCEEDED']);
     expect(warnings).toEqual([]);
+  });
+});
+
+/** `/posts/:id` weighed at `pages` in order: what its load answers there, its bytes, its island. */
+async function weighPages(
+  budget: string,
+  pages: Readonly<Record<string, { status: number; jsBytes: number; shows: boolean }>>,
+) {
+  await post({ js: budget }, withRow);
+  const entry = routeFor('/posts/:id') ?? expect.unreachable('no route');
+  const file = PAGE.replace('page.tsx', 'editor.island.tsx');
+  const editor = { file, moduleId: 'editor', url: '/islands/editor.js', code: '', bytes: 9000 };
+  const islands: IslandBundle = {
+    chunks: [{ ...editor, imports: [] }],
+    shared: [],
+    resolverFor: () => () => editor.url,
+    realtime: new Map(),
+    chunkAt: () => undefined,
+    assetAt: () => undefined,
+  };
+  const { unmeasured } = await weighRoute({
+    entry: {
+      ...entry,
+      config: {
+        ...entry.config,
+        islands: [{ moduleId: 'editor', src: './editor.island.tsx', propKeys: [], tag: 'div' }],
+        load: async ({ params }) => withStatus(pages[params['id'] ?? '']?.status ?? 200, params),
+      },
+    },
+    paths: Object.keys(pages).map((id) => ({ path: `/posts/${id}`, params: { id } })),
+    islands,
+    render: async (asked, { params }) => {
+      await asked.config.load?.({ params } as never);
+      const page = pages[params['id'] ?? ''];
+      return `${page?.jsBytes}${page?.shows ? `<i data-x-entry="${editor.url}"></i>` : ''}`;
+    },
+    measure: async (html) => ({
+      jsBytes: Number.parseInt(html, 10) + (html.includes(editor.url) ? editor.bytes : 0),
+      frameworkBytes: 0,
+      inlineBytes: 0,
+      entries: [],
+      scriptRequests: 0,
+      styleRequests: 0,
+    }),
+  });
+  return unmeasured.map((one) => one.reason);
+}
+
+describe('unit · a route weighed at several paths', () => {
+  const [found, missing] = [
+    { status: 200, jsBytes: 10, shows: true },
+    { status: 404, jsBytes: 20, shows: false },
+  ];
+
+  test('one that answered, with its island, is the page: nothing is said of the other', async () => {
+    expect(await weighPages('2kb', { p1: found, nope: missing })).toEqual([]);
+    clearRoutes();
+    expect(await weighPages('2kb', { nope: missing, p1: found })).toEqual([]);
+  });
+
+  test('an island one page shows is not missing from the heavier one that does not', async () => {
+    const plain = { status: 200, jsBytes: 9500, shows: false };
+    const [reason] = await weighPages('12kb', { p2: plain });
+    expect(reason).toContain('without ./editor.island.tsx');
+    for (const pages of [
+      { p1: found, p2: plain },
+      { p2: plain, p1: found },
+    ]) {
+      clearRoutes();
+      expect(await weighPages('12kb', pages)).toEqual([]);
+    }
+  });
+
+  test('when none answered, the heaviest is named, with the answer of its own load', async () => {
+    const [light, heavy] = [
+      { status: 500, jsBytes: 10, shows: false },
+      { status: 404, jsBytes: 3000, shows: false },
+    ];
+    for (const pages of [
+      { p1: light, p2: heavy },
+      { p2: heavy, p1: light },
+    ]) {
+      clearRoutes();
+      const [reason] = await weighPages('60kb', pages);
+      expect(reason).toContain('was weighed at /posts/p2, where its load answered 404: 2.9kb');
+    }
   });
 });

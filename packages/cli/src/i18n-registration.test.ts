@@ -303,7 +303,14 @@ describe('unit · a mounted admin’s DERIVED keys are audited per locale', () =
       }
       return { findings: [], locales: UNDECLARED_LOCALES };
     });
-    expect(report.findings).toHaveLength(2);
+    expect(report.findings.map(({ code, at }) => [code, at])).toEqual([
+      ['X_CATALOG_MISSING_KEYS', 'packages/i18n/catalogs/en.json'],
+      ['X_CATALOG_MISSING_KEYS', 'packages/i18n/catalogs/es.json'],
+    ]);
+    // Sync wrote it, so naming the sync again was the loop: the string is an edit.
+    for (const { at, fix } of report.findings) {
+      expect(fix).toStartWith(`edit ${at}:1 — replace "⟦admin.orgs.title⟧" with the string`);
+    }
   });
 
   test('every derived key defined is silence', async () => {

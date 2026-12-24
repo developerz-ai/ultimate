@@ -159,9 +159,10 @@ export interface RequestContext extends Ctx {
    */
   submission?: SubmissionFacts;
   /**
-   * `true` while a SHARED document renders (`withAnonymousRequest`: `isr`, `static`), absent
-   * otherwise. For what belongs to one visitor and so has no place in it: `headers` is still this
-   * response's own, and a cookie set there would leave with a page every later visitor is handed.
+   * `true` while a document renders as nobody (`withAnonymousRequest`: `isr`, `static`), absent
+   * otherwise: one that is kept, and one that turns out not to be and answers this visitor alone.
+   * For what belongs to one visitor and so has no place in it: `headers` is still this response's
+   * own, and a cookie set there would leave with a page every later visitor is handed.
    */
   readonly sharedDocument?: true;
   /**

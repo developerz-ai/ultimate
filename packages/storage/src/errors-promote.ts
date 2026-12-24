@@ -52,7 +52,7 @@ export const objectChanged = (key: string, expected: string, actual: string): St
 export const attachedByAnother = (key: string, attachedKey: string): StorageError =>
   new StorageError({
     code: 'X_STORAGE_OBJECT_CHANGED',
-    cause: `"${attachedKey}" was given another file after "${key}" was uploaded, so this upload was not attached: neither file was touched`,
+    cause: `"${attachedKey}" was given another file after "${key}" was uploaded, or in the same second, so this upload was not attached: neither file was touched`,
     fix: 'grantUpload({ disk, orgId, request, policy })   # a name of its own for every upload; send the file again under it, and confirm that key',
     meta: { key, attachedKey },
   });

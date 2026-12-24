@@ -68,6 +68,22 @@ describe('unit · the embedded database beside the x dev that holds it', () => {
   });
 
   test(
+    'the lock of an x dev that was killed holds nothing: startQueue opens the directory',
+    async () => {
+      const killed = Bun.spawn([process.execPath, '-e', '']);
+      await killed.exited;
+      const { services, opened } = await appHeldBy(killed.pid);
+      const queue = await startQueue(services, undefined, {});
+      try {
+        expect(await opened()).toBe(true);
+      } finally {
+        await queue.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  test(
     'the holder opens its own directory, and so does anyone once nobody holds it',
     async () => {
       for (const pid of [process.pid, undefined]) {
@@ -89,7 +105,7 @@ describe('unit · the embedded database beside the x dev that holds it', () => {
 // that takes the app's directory from its services and opens it by hand is red.
 test('unit · no other module opens the directory the app’s services name', async () => {
   const doors: string[] = [];
-  for await (const file of new Bun.Glob('*.{ts,tsx}').scan({ cwd: import.meta.dir })) {
+  for await (const file of new Bun.Glob('**/*.{ts,tsx}').scan({ cwd: import.meta.dir })) {
     if (/\.test\.|fixture/.test(file)) continue;
     const source = await Bun.file(join(import.meta.dir, file)).text();
     if (/\bpgliteClient\(/.test(source) && /\bservices\.db\b|\bresolveServices\(/.test(source)) {

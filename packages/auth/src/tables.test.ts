@@ -57,6 +57,7 @@ describe('AUTH_TABLES upgrades an older table in place', () => {
   );
 
   test('x_accounts and x_api_keys as 33.2 made them gain the index each growing read needs', async () => {
+    await apply(AUTH_TABLES);
     for (const table of ['x_accounts', 'x_api_keys']) {
       await client.execute(raw(`drop table if exists ${table}`));
     }

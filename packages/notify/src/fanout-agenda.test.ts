@@ -13,6 +13,7 @@ import { notifier } from './notifier';
 import type { Driver, TestParams } from './notify-fixture';
 import { driver, RUN_ID, START } from './notify-fixture';
 import type { ChannelDelivery } from './plan';
+import { NotifyPushProviderRefusedError } from './push-errors';
 
 const POST = '00000000-0000-7000-8000-00000000beef';
 const ANA = { params: { postId: POST }, recipients: [{ id: 'ana' }] };
@@ -20,6 +21,8 @@ const MINUTE = 60_000;
 
 // A foreign failure handed to the subject: test input, never its verdict.
 const PROVIDER_503 = new RangeError('provider 503');
+/** A refusal whose code says no retry changes it. */
+const REFUSED = new NotifyPushProviderRefusedError({ provider: 'apns', status: 403, reason: 'x' });
 
 beforeEach(() => resetJobs());
 afterEach(() => {
@@ -40,11 +43,15 @@ const handleOf = (
   });
 
 /** Channels that write down who got how many events, and how many minutes after the event. */
-function timed(run: Driver, failing: ReadonlySet<string> = new Set()) {
+function timed(
+  run: Driver,
+  failing: ReadonlySet<string> = new Set(),
+  thrown: unknown = PROVIDER_503,
+) {
   const sent: string[] = [];
   const channel = (name: string): NotifyChannel<TestParams> =>
     deliveryChannel<TestParams>(name, ({ recipient, batch }) => {
-      if (failing.has(name)) throw PROVIDER_503;
+      if (failing.has(name)) throw thrown;
       const minutes = (run.clock.now().getTime() - START) / MINUTE;
       sent.push(`${name}>${recipient.id}x${String(batch.length)}@${String(minutes)}m`);
     });
@@ -115,11 +122,16 @@ describe('unit · a digest window holds back no other channel', () => {
 });
 
 describe('unit · a window this run owns outlives another channel’s last failure', () => {
-  const failing = (name: string, broken: ReadonlySet<string>) => {
+  const failing = (
+    name: string,
+    broken: ReadonlySet<string>,
+    thrown: unknown = PROVIDER_503,
+    signal?: AbortSignal,
+  ) => {
     const digest = memoryDigestStore();
     installNotifyStores({ digest });
-    const run = driver();
-    const { sent, channel } = timed(run, broken);
+    const run = driver({ signal });
+    const { sent, channel } = timed(run, broken, thrown);
     const handle = handleOf(name, [
       { channel: channel('email'), digest: { window: '1h' } },
       { channel: channel('sms') },
@@ -140,6 +152,26 @@ describe('unit · a window this run owns outlives another channel’s last failu
     // What others put in the window went out: this run was the only one that would ever close it.
     expect(sent).toEqual(['email>anax1@60m']);
     expect(digest.open).toBe(0);
+  });
+
+  test('a refusal no retry can change ends the run too: the window is flushed on the first attempt', async () => {
+    const { digest, run, sent, handle } = failing('agenda.terminal', new Set(['sms']), REFUSED);
+
+    expect(await run.once(handle, ANA)).toBeUndefined();
+    await expect(run.once(handle, ANA)).rejects.toMatchObject({ retry: 'terminal' });
+    expect(sent).toEqual(['email>anax1@60m']);
+    expect(digest.open).toBe(0);
+  });
+
+  test('a failure while the worker drains is thrown at once: the run goes back, its window open', async () => {
+    const drain = AbortSignal.abort();
+    const { digest, run, sent, handle } = failing('agenda.drain', new Set(['sms']), REFUSED, drain);
+
+    await expect(run.once(handle, ANA, { finalAttempt: true })).rejects.toBeUltimateError(
+      'X_NOTIFY_DELIVERY_FAILED',
+    );
+    expect(sent).toEqual([]);
+    expect(digest.open).toBe(1);
   });
 
   test('a channel that recovers while the window is open is a run that succeeded', async () => {

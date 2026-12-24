@@ -912,7 +912,9 @@ hyphens, braces) matches as `findUserById` does.
 `findVerification` answers the row `takeVerification` would take and takes nothing. A member invite's
 `accept` asks it first, so what it says about an account it says to the holder of the live link alone.
 Without the member `accept` works as before it, and its refusals tell a wrong token the state of the
-account ([wiki](../../wiki/Auth.md#member-invites)).
+account ([wiki](../../wiki/Auth.md#member-invites)). An adapter that wraps one of ours and keeps the
+links elsewhere replaces both members: with the inherited `findVerification`, an invite that is refused
+has spent its link.
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
 `org_id` index. `As of 2026-12` `x_accounts` is indexed on `user_id`, and `x_api_keys` on

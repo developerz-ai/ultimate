@@ -228,10 +228,12 @@ export function misspeltFinding(
   const text = JSON.stringify(value.length > SHOWN_TEXT ? `${cutText(value, SHOWN_TEXT)}…` : value);
   const catalog = catalogFileOf(layout, locale, near);
   const leaf = `"${near.split('.').at(-1) ?? near}": ${JSON.stringify(value)}`;
+  // `near` may be another locale's alone: then this file has no line that shows the nesting.
+  const as = Object.hasOwn(home, near) ? `, as "${commentSafe(near)}" on this line is` : '';
   return {
     ...findingFrom(catalogMissingKeys(locale, [key], catalog)),
     cause: `${call} names "${key}", which no catalog defines, and "${near}" is one slip away: it reads ${text}. x i18n sync leaves this key out, because a misspelling in the catalog type-checks`,
-    fix: `edit ${commentSafe(catalog)}:${lineOf(root, catalog, leaf)} — add "${commentSafe(key)}" (nested, as "${commentSafe(near)}" on this line is) with the string a reader sees; only if that is ${commentSafe(text)}, write "${commentSafe(near)}" at ${commentSafe(call)} instead; then: x i18n check --json`,
+    fix: `edit ${commentSafe(catalog)}:${lineOf(root, catalog, leaf)} — add "${commentSafe(key)}" (nested${as}) with the string a reader sees; only if that is ${commentSafe(text)}, write "${commentSafe(near)}" at ${commentSafe(call)} instead; then: x i18n check --json`,
     at: call,
   };
 }

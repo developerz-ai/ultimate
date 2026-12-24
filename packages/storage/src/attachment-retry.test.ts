@@ -89,6 +89,28 @@ describe.each(KINDS)('on the %s disk', (_name, open) => {
     expect((await disk.get(KEY)).bytes).toEqual(PNG);
   });
 
+  // S3 dates an object to the second, so one instant on both is an order nobody can read.
+  test.each([
+    ['another length', LONGER],
+    ['the same length', OTHER],
+  ])('another file, %s, of the same instant: refused, both kept', async (_what, theirs) => {
+    const disk = open(root, clock);
+    await disk.put(KEY, PNG, PNG_TYPE);
+    await disk.put(ATTACHED, theirs, PNG_TYPE);
+    expect((await confirm(disk, KEY))[0]).toBe('X_STORAGE_OBJECT_CHANGED');
+    expect((await disk.get(ATTACHED)).bytes).toEqual(theirs);
+    expect((await disk.get(KEY)).bytes).toEqual(PNG);
+  });
+
+  test('this upload is there, copied in the instant it was put: the confirm is finished', async () => {
+    const disk = open(root, clock);
+    await disk.put(KEY, PNG, PNG_TYPE);
+    await disk.copy(KEY, ATTACHED);
+    expect(await confirm(disk, KEY)).toEqual(MOVED);
+    expect((await disk.get(ATTACHED)).bytes).toEqual(PNG);
+    expect(await disk.exists(KEY)).toBe(false);
+  });
+
   test('the upload is swept away mid-confirm, under a key that holds another file: not found', async () => {
     const inner = open(root, clock);
     await inner.put(ATTACHED, LONGER, PNG_TYPE);

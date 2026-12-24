@@ -91,6 +91,23 @@ describe('a reload that a write of this tab raced', () => {
     expect(keys(queue)).toEqual(['like:p1']);
   });
 
+  test('a write queued after the first of two overlapping reads ended outlives the second', async () => {
+    const store = new SlowStore();
+    const queue = await OfflineQueue.open(store);
+    store.hold('load');
+    const first = queue.reload();
+    await settle();
+    store.hold('load');
+    const second = queue.reload();
+    await settle();
+    store.release();
+    await first;
+    await queue.enqueue(like(1));
+    store.release();
+    await second;
+    expect(keys(queue)).toEqual(['like:p1']);
+  });
+
   test('a refused key issued again during the read keeps its new intent, not the old refusal', async () => {
     const store = new SlowStore();
     const queue = await OfflineQueue.open(store);

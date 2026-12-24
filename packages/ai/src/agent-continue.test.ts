@@ -99,7 +99,7 @@ describe('.continue() resumes the loop', () => {
     const request = seen[0] ?? expect.unreachable('no continued request');
     const body = wire.body(request) as {
       system: { text: string }[];
-      messages: { content: unknown }[];
+      messages: unknown[];
     };
     expect(body.system[0]?.text).toBe(
       'RULES: answer from the knowledge base only.\n\nINDEX\nkb-1: tides',
@@ -112,7 +112,10 @@ describe('.continue() resumes the loop', () => {
     );
     expect(marked).toEqual([false, false, false, true, true]);
     // The prompt stays the block it was sent as; every message after it is the transcript's bytes.
-    expect(body.messages[0]?.content).toEqual([{ type: 'text', text: 'Write about tides.' }]);
+    expect(body.messages[0]).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: 'Write about tides.' }],
+    });
     expect(JSON.stringify(body.messages.slice(1, 3))).toBe(
       JSON.stringify(first.transcript.messages.slice(1, 3)),
     );

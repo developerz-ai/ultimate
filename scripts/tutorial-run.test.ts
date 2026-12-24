@@ -199,13 +199,26 @@ describe('on disk', () => {
     expect((await editFile({ file: '', hunks }, app)).code).toBe(1);
   });
 
+  test('a diff fence with no @@ line edits nothing, and says so instead of passing', async () => {
+    await Bun.write(join(app, 'b.ts'), 'old\n');
+    const [step] = tutorialSteps('wiki/T.md', '```diff\n+++ b/b.ts\n-old\n+new\n```');
+    if (step?.edit === undefined) return expect.unreachable('the fence is an edit');
+    const ran = await editFile(step.edit, app);
+    expect([ran.code, ran.output]).toEqual([1, expect.stringContaining('no @@ line')]);
+    expect(await Bun.file(join(app, 'b.ts')).text()).toBe('old\n');
+  });
+
   test('bun run dev returns when the server is ready, and leaves it running', async () => {
-    await dev("echo '✓ dev ready on http://localhost' && sleep 2 && touch outlived-the-fence");
+    // It writes the marker only once `go` is there, so no slow runner can be behind it. Bounded: a
+    // failed assertion leaves no child waiting for good.
+    await dev(
+      "echo '✓ dev ready on http://localhost'; for i in $(seq 600); do [ -f go ] && touch outlived-the-fence && exit; sleep 0.05; done",
+    );
     const served = await shellExecute(repoRoot())('bun run dev', app);
     expect([served.code, served.cwd]).toEqual([0, app]);
     expect(served.output).toContain('✓ dev ready on http://localhost');
+    await Bun.write(join(app, 'go'), '');
     const late = Bun.file(join(app, 'outlived-the-fence'));
-    expect(await late.exists()).toBe(false);
     // real-clock: a child process writes the file on its own time; nothing here can await it.
     for (let tries = 0; tries < 200 && !(await late.exists()); tries += 1) await Bun.sleep(50);
     expect(await late.exists()).toBe(true);

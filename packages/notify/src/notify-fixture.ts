@@ -95,10 +95,10 @@ const MAX_ATTEMPTS = 20;
  * a second first attempt.
  */
 export function driver<P = TestParams>(
-  options: { store?: StepStore; runId?: string } = {},
+  options: { store?: StepStore; runId?: string; signal?: AbortSignal | undefined } = {},
 ): Driver<P> {
   const clock = frozenClock(START);
-  const ctx = ctxOf({ clock });
+  const ctx = ctxOf({ clock, signal: options.signal });
   const store = options.store ?? memoryStepStore();
   const runId = options.runId ?? RUN_ID;
   let attempts = 0;

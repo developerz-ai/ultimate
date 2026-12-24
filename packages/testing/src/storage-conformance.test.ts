@@ -6,12 +6,17 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no `tmpdir()`; `node:os` is the only way to ask where the platform's is.
 import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
 import { frozenClock } from '@ultimat3/core';
 import { localDriver, memoryStorageDriver } from '@ultimat3/storage';
 import { behavesLike } from './shared-examples';
 import { STORAGE_DRIVER_CHECKS, storageDriverConformance } from './storage-conformance';
 import type { StorageDriverLike } from './storage-conformance-shape';
+import { tempTree } from './temp-tree';
+import { TEST_PROOF_ENV } from './test-proof';
 import { testName } from './test-types';
+import { testWarningsIn } from './test-warning';
 
 const clock = frozenClock('2026-07-26T12:00:00.000Z');
 const roots: string[] = [];
@@ -137,4 +142,52 @@ describe(testName('unit', 'a disk that breaks the contract fails conformance'), 
     const names = STORAGE_DRIVER_CHECKS.map((each) => each.name);
     expect(new Set(names).size).toBe(names.length);
   });
+});
+
+describe(testName('unit', 'a disk written before a rule a minor added'), () => {
+  const tree = tempTree('storage-rules-', { inPackage: join(import.meta.dir, '..') });
+  afterAll(() => tree.dispose());
+
+  /** The whole suite over a disk that refuses to copy a key onto itself, in a process of its own. */
+  const prove = async (proof: 'warn' | 'strict') => {
+    const file = join(tree.path, `${proof}.test.ts`);
+    await Bun.write(
+      file,
+      `import { memoryStorageDriver } from '@ultimat3/storage';
+import { behavesLike } from '${import.meta.dir}/shared-examples';
+import { storageDriverConformance } from '${import.meta.dir}/storage-conformance';
+behavesLike(storageDriverConformance, () => {
+  const inner = memoryStorageDriver({ signingSecret: 's' });
+  return {
+    ...inner,
+    copy: async (from, to, options) =>
+      from === to ? Promise.reject(new TypeError('InvalidRequest')) : inner.copy(from, to, options),
+  };
+});
+`,
+    );
+    const child = tree.spawn([process.execPath, 'test', file], {
+      cwd: tree.path,
+      env: { [TEST_PROOF_ENV]: proof, CLAUDECODE: undefined, AGENT: undefined },
+      timeout: 60_000,
+    });
+    const [code, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stderr).text(),
+      new Response(child.stdout).text(),
+    ]);
+    return { code, stderr, said: testWarningsIn(stderr) };
+  };
+
+  test('is told what it breaks and stays green', async () => {
+    const { code, said } = await prove('warn');
+    expect(said).toEqual([expect.stringContaining('this disk breaks "a key copied onto itself')]);
+    expect(code).toBe(0);
+  }, 90_000);
+
+  test('is red where the proof is strict', async () => {
+    const { code, stderr, said } = await prove('strict');
+    expect([code, said]).toEqual([1, []]);
+    expect(stderr).toContain('(fail) behaves like a storage driver > a key copied onto itself');
+  }, 90_000);
 });

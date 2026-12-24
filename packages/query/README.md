@@ -714,11 +714,13 @@ in a transaction of its own, and a loop of those would read what it checks again
 until its tag is busted, and a standby that has not replayed the write behind the bust would refill
 it with the old row for the whole lease. The cost is one primary read per miss: 300 visitors on
 three cold keys are three. An entry with no tag promises its `ttlMs` alone and is filled from the
-replica, as is every read that is not cached.
+replica. A read that is not cached asks the replica too, until a transaction the request read in is
+over: from then on it asks the primary, as above.
 
 **`requestMemo(ctx)` returns `MemoFlights`** (`@ultimat3/cache`), not a `Map` — `get`, `has`,
-`publish`, `bytes` over `memoFlights(ctx, 'query')`, the one per-ctx memo store. A caller that wrote
-`requestMemo(ctx).set(…)`/`.delete(…)` no longer compiles: publish with `readFresh(ctx, key, run)`,
+`publish`, `bytes` over `memoFlights(ctx, 'query')`, the one per-ctx memo store. Once a
+transaction the request read in is over, the name is a new one (`query:1`, then `query:2`). A caller
+that wrote `requestMemo(ctx).set(…)`/`.delete(…)` no longer compiles: publish with `readFresh(ctx, key, run)`,
 and let a rejection evict itself. A held read is charged by `approxBytes` — a bounded sample of
 the rows (≈2 µs for 50 or 500 rows), never a `JSON.stringify` (≈155 µs / 1.5 ms).
 

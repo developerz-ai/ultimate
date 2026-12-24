@@ -41,7 +41,7 @@ describe('unit · codemod ci-frozen-install', () => {
     expect(app.files[CI_WORKFLOW_PATH]).toBe(`${steps('bun install --frozen-lockfile')}${own}`);
     // A workflow that writes the lockfile needs the install that does.
     expect(app.files[relock]).toBe(steps('bun install'));
-    expect((await codemod.run(app)).changed).toEqual([]);
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped });
   });
 
   // The declaration it writes is legal between statements and nowhere else: after `if (…)` the file

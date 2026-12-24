@@ -122,10 +122,16 @@ async function orgsOf({ org, orgNow }: FormPost): Promise<Accepted['orgs']> {
   return [org];
 }
 
-/** Asked of the store, for only its clock dates the record. One that states no date is a new post. */
+/**
+ * Asked of the store, for only its clock dates the record. One that states no date is a new post. A
+ * look that fails says nothing of the post, so it is asked again; a store that is down is the answer.
+ */
 async function settledRecently(store: IdempotencyStore, key: string): Promise<boolean> {
-  const settledMs = (await store.get(key))?.settledMs;
-  return settledMs !== undefined && settledMs <= COPY_MS;
+  const record = await store.get(key).catch((error: unknown) => {
+    logger.warn('action.form-key.look-failed', { key, error });
+    return store.get(key);
+  });
+  return record?.settledMs !== undefined && record.settledMs <= COPY_MS;
 }
 
 const unfit = new WeakSet<IdempotencyStore>();

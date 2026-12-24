@@ -8,6 +8,7 @@ import type { PutOptions, StorageDriver } from './driver';
 import { s3Driver } from './driver-s3';
 import { bytesOf, catchError, FAKE_ENV } from './driver-s3-fixture';
 import { isAnswered } from './driver-s3-settle';
+import { writeOutcomeUnknown } from './errors-stream';
 
 const KEY = 'org/org-1/a.bin';
 
@@ -196,4 +197,15 @@ test.each([
   ['UnknownError', true],
 ])('an S3Error of code %s is an answer: %p', (code, answered) => {
   expect(isAnswered(Object.assign(new TypeError('x'), { name: 'S3Error', code }))).toBe(answered);
+});
+
+// KMS part etags make the whole one unknowable, and then `meta` has no `sentEtag` to compare.
+test.each([
+  ['known', md5('hello'), true],
+  ['unknown', undefined, false],
+] as const)('an etag that is %s: the fix names only what meta holds', (_which, etag, named) => {
+  const { fix, meta } = writeOutcomeUnknown('s3', KEY, 'closed', { size: 5, etag });
+  expect(fix.includes('meta.sentEtag')).toBe(named);
+  expect('sentEtag' in (meta ?? {})).toBe(named);
+  expect(fix).toContain('meta.sentSize');
 });

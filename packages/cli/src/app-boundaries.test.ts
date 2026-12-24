@@ -81,7 +81,7 @@ describe('unit · app boundaries', () => {
     expect(findings[0]?.code).toBe('X_BOUNDARY_ROUTE_TO_DB');
     // Every fix is a line a caller can paste: a command first, the rest behind a `#`. What it is
     // for each app is run to green in `app-boundaries-route-db.test.ts`.
-    expect(findings[0]?.fix).toStartWith('x g ');
+    expect(findings[0]?.fix).toStartWith('x g entity order ');
   });
 
   // A slice's `repo.ts` is the typed handle one hop away: a page reading it skips the query that

@@ -240,7 +240,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`reapBranches` sweeps branches of THIS database**: marker `ultimate:branch:<base>:<iso>`, split
   on the ISO tail; an unparseable one is skipped, never dropped. The CLI's `ls`/`drop` scope by name prefix.
 - **Read replicas are opt-in twice**: `DATABASE_REPLICA_URL` (`default-client.ts`), and `withReplicaReads(fn)` (`replica-scope.ts`). `withTransaction` stays on the primary; `isPlainRead` is an allow-list; the breaker is core's.
-- **An answer KEPT past the request reads in `withPrimaryReads(fn)`.** **A caller who left is no verdict** (`replicaUninvolved`): never re-run or counted.
+- **An answer KEPT past the request reads in `withPrimaryReads(fn)`.** **A cancelled read is no verdict** (`replicaUninvolved`): never re-run or counted.
 - **Read-your-writes is one comparison** (`replica-position.ts`): `pg_current_wal_insert_lsn()`
   after the write, never `pg_current_wal_lsn()` (it trails under `synchronous_commit = off`), vs the
   standby's `pg_last_wal_replay_lsn()`, sampled once per `POSITION_CACHE_MS`. Unknown = primary.

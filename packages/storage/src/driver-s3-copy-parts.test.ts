@@ -215,6 +215,13 @@ describe('copyS3InParts, when the abort is lost too', () => {
 });
 
 describe('copyS3', () => {
+  const TAKEN = 'org/o/copy.bin';
+  const take = (fake: FakeS3Client) => fake.store.set(TAKEN, { bytes: bytesOf('theirs') });
+  const completes = (fake: FakeS3Client) =>
+    fake.signedCalls.filter(
+      ({ method, url }) => method === 'POST' && url.searchParams.has('uploadId'),
+    );
+
   test('a source past CopyObject’s 5 GiB ceiling goes in parts, never one CopyObject', async () => {
     const { fake, target, stat } = await wired();
     await copyS3(
@@ -232,6 +239,32 @@ describe('copyS3', () => {
     expect(ranged.length).toBe(1);
     expect(textOf(fake.store.get('org/o/copy.bin')?.bytes ?? new Uint8Array())).toBe('abcdefghij');
   });
+
+  // A copy in parts sends no condition, so what another writer stored meanwhile is looked for.
+  test.each(['before the first part', 'while the parts are copied'])(
+    'ifAbsent past the ceiling, the key taken %s: refused, and theirs stays',
+    async (when) => {
+      const { fake, target, stat } = await wired(undefined, (fake) => async (url, init) => {
+        const answer = await fake.fetch(url, init);
+        if (init.headers['x-amz-copy-source-range']) take(fake);
+        return answer;
+      });
+      if (when === 'before the first part') take(fake);
+      const source = 'org/o/big.bin';
+      const found = { size: 6 * 1024 ** 3, etag: '"big"' };
+      const caught = await copyS3(
+        target.wire,
+        { source, destination: TAKEN, ifMatch: undefined, ifAbsent: true, found, stat },
+        target.refused,
+      ).catch((error: unknown) => error);
+      expect(caught).toBeUltimateError('X_STORAGE_OBJECT_CHANGED');
+      expect(textOf(fake.store.get(TAKEN)?.bytes ?? new Uint8Array())).toBe('theirs');
+      const opened = fake.signedCalls.some((call) => call.url.searchParams.has('uploads'));
+      expect(opened).toBe(when === 'while the parts are copied');
+      expect(completes(fake)).toEqual([]);
+      expect(fake.openUploads()).toEqual([]);
+    },
+  );
 
   test('a source under the ceiling is one CopyObject, and its refusal goes to `refused`', async () => {
     const { fake, target, stat } = await wired();

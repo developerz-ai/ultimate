@@ -137,7 +137,7 @@ Gotchas:
 - **The upload route streams** (`accept-stream.ts`). Keys refuse `:`, a trailing `.`, Win32 device names; `contentType`/`cacheControl` are `HEADER_VALUE` on every disk.
 - **`promoteAttachment` sniffs a head window** (`validateStoredHead`, 64 KiB), then ties it to the
   copy: `ifMatch`, then size and etag. Never refuse on etag alone: SSE-KMS mints one per copy.
-- **The PENDING object says whether a confirm finished** (`attach`, `attachment-retry.test.ts`). Gone, file there: `X_STORAGE_ALREADY_PROMOTED`, never a 404. Still there: finish it and answer the object, or every retry is refused and no row is written. ANOTHER file attached since: `X_STORAGE_OBJECT_CHANGED`; one attached before: replaced. Never judge "another" by the etag alone (`isOneFile`).
+- **The PENDING object says whether a confirm finished** (`attach`, `attachment-retry.test.ts`). Gone, file there: `X_STORAGE_ALREADY_PROMOTED`, never a 404; lost mid-call, only when the file there has its size, else `X_STORAGE_NOT_FOUND`. Still there: finish it and answer the object, or every retry is refused and no row is written. ANOTHER file attached since, or in the same second (all S3 tells): `X_STORAGE_OBJECT_CHANGED`; one attached before: replaced. Never judge "another" by the etag alone (`isOneFile`).
 - **`/media`'s variant key names its source's revision and format.** No `revision`: the old key.
 - **`delete()` is idempotent for an ABSENT key and for nothing else** — a swallowed refusal made
   `sweepOrphans` certify an erasure that never happened. s3 classifies structurally (`NoSuchKey`/

@@ -131,6 +131,9 @@ export async function editFile(edit: TutorialEdit, cwd: string): Promise<StepRun
   const file = Bun.file(join(cwd, edit.file));
   const refused = (output: string): StepRun => ({ code: 1, output, cwd });
   if (edit.file === '') return refused('the diff fence names no file: open it with `+++ b/<path>`');
+  if (edit.hunks.length === 0) {
+    return refused(`the diff fence for ${edit.file} has no @@ line, so it edits nothing: add one`);
+  }
   if (!(await file.exists())) return refused(`the app has no ${edit.file}`);
   const edited = applyEdit(await file.text(), edit);
   if ('stoppedAt' in edited) {

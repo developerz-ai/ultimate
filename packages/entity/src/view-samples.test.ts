@@ -99,6 +99,7 @@ describe('a view samples values its own columns accept', () => {
     const { properties } = shape.node;
     expect(properties?.['site']).toMatchObject({ kind: 'string' });
     expect(properties?.['site']?.format).toBeUndefined();
-    expect(properties?.['rate']?.pattern).toBeUndefined();
+    expect(properties?.['rate']).toMatchObject({ kind: 'string' });
+    expect(properties?.['rate']?.values).toBeUndefined();
   });
 });

@@ -207,6 +207,24 @@ describe('unit · a rule a migration records and no entity declares any more', (
     expect(await drift()).toEqual([]);
   });
 
+  // `team.team-id` is a subtraction: a property is not always an identifier.
+  test('a reference to a property that is no identifier is spelled as TypeScript reads it', async () => {
+    const line = ".references(() => team['team-id'])";
+    const seats = (referring: boolean): void => {
+      declare();
+      const key = uuid().column('team_id').primaryKey();
+      const team = entity('team', { table: 'teams', columns: { 'team-id': key } } as never);
+      const teamId = referring ? run(`of${line}`, { team, of: uuid() }) : uuid();
+      entity('seat', { table: 'seats', columns: { id: uuid().primaryKey(), teamId } } as never);
+    };
+    seats(true);
+    await record();
+    seats(false);
+    const found = await drift();
+    expect(found.length).toBeGreaterThan(0);
+    for (const finding of found) expect(halves(finding).edit).toBe(line);
+  });
+
   test('beside a lost rule, no other difference hands out the command that would drop it', async () => {
     const line = "invariants: (c) => [invariant('seated', c.seats.atLeast(1))]";
     put(line);

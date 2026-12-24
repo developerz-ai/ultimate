@@ -101,8 +101,9 @@ function referenceLine(key: Key, entity: EntityDescriptionLike, of: Of): string 
   // `set null (column)` is how a key inside a tenant spells the one column it clears.
   const rule = key.onDelete?.replace(/ \(.*\)$/, '');
   const options = rule === undefined ? '' : `, { onDelete: '${rule}' }`;
+  const at = IDENTIFIER.test(targets) ? `.${targets}` : `[${quoted(targets)}]`;
   return edit(
-    `.references(() => ${target?.name}.${targets}${options})`,
+    `.references(() => ${target?.name}${at}${options})`,
     `on ${property} ${within(entity)}`,
   );
 }

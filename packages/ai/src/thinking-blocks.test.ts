@@ -35,6 +35,14 @@ test('the scope ignores where the cache marks are, and nothing else', () => {
   expect(thinkingScope({ ...body, system: [{ ...text, ...mark }] })).toEqual(thinkingScope(body));
   expect(thinkingScope({ ...body, tools: [{ name: 'b' }] })).not.toEqual(thinkingScope(body));
   expect(thinkingScope({ ...body, system: 'Done.' })).not.toEqual(thinkingScope(body));
+  // A mark sits on the tool. The same name in its schema is an argument the model was offered.
+  const offers = (properties: object) => ({
+    ...body,
+    tools: [{ name: 'a', input_schema: { type: 'object', properties } }],
+  });
+  expect(thinkingScope(offers({ cache_control: { type: 'string' } }))).not.toEqual(
+    thinkingScope(offers({})),
+  );
 });
 
 describe('a request carrying thinking', () => {
