@@ -200,7 +200,7 @@ test(
     await passkeys.register({ userId: id, response: await device.create(asked) });
     await saveTotpSecret(auth, id, SECRET);
     const recovery = generateRecoveryCodes();
-  const unspent = [...recovery.codes];
+    const unspent = [...recovery.codes];
     await adapter.updateUser(id, { recoveryCodeHashes: recovery.hashes });
     const oauth = await serverFixture();
     const granted = await grantTo(oauth, id);
