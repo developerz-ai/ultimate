@@ -7,6 +7,7 @@
 
 import { type AddressRefusal, addressInvalid, type EnvelopeAddressField } from './errors';
 import { addressSpec, hasNonAsciiAddrSpec } from './mime';
+import { isMailbox } from './recipient-shape';
 
 /**
  * Every character that can restructure the command line: C0 controls (CR and LF above all), DEL,
@@ -43,10 +44,11 @@ function hasControlCharacter(address: string): boolean {
 /** What `isUnsafe` and the mailbox check say of a bare addr-spec — the half both gates share. */
 function specRefusal(spec: string): AddressRefusal | undefined {
   if (isUnsafe(spec)) return 'injection';
-  // Two reasons, checked in this order: an injection is the dangerous one and an address carrying
-  // both should say so. The addr-spec, never the phrase — `mime.ts` has an RFC 2047 encoding for a
+  // Checked in this order: an injection is the dangerous one and an address carrying two of them
+  // should say so. The addr-spec, never the phrase — `mime.ts` has an RFC 2047 encoding for a
   // display name and none for a mailbox.
-  return hasNonAsciiAddrSpec(spec) ? 'non-ascii' : undefined;
+  if (hasNonAsciiAddrSpec(spec)) return 'non-ascii';
+  return isMailbox(spec) ? undefined : 'no-mailbox';
 }
 
 /** Throws `X_MAIL_ADDRESS_INVALID` before a single byte of the envelope is written. */

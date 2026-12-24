@@ -93,14 +93,12 @@ const down = (): never => {
 };
 const UNDONE = ['release', 'refund'] as const;
 
-/** What the attempt that ended the row answers. A cancel is said beside the outcome, never by one. */
-const ANSWERED: ReadonlyMap<Ending['state'], Pick<JobExecution, 'outcome' | 'cancelled'>> = new Map(
-  [
-    ['dead', { outcome: 'dead-lettered' }],
-    ['failed', { outcome: 'dropped' }],
-    ['cancelled', { outcome: 'interrupted', cancelled: true }],
-  ],
-);
+/** What the attempt that ended the row answers. */
+const ANSWERED: ReadonlyMap<Ending['state'], JobExecution['outcome']> = new Map([
+  ['dead', 'dead-lettered'],
+  ['failed', 'dropped'],
+  ['cancelled', 'cancelled'],
+]);
 
 const ENDINGS: readonly Ending[] = [
   {
@@ -333,7 +331,7 @@ export function sagaEndings(label: string, harness: EndingsHarness): void {
     };
     let lease: Awaited<ReturnType<NonNullable<JobDriver['leases']>['acquire']>>;
     const tenants = new Set<string | undefined>();
-    const answers: Pick<JobExecution, 'outcome' | 'cancelled'>[] = [];
+    const answers: JobExecution['outcome'][] = [];
     const undo =
       (name: Undone) =>
       async (_output: unknown, { signal }: { signal: AbortSignal }) => {
@@ -399,7 +397,7 @@ export function sagaEndings(label: string, harness: EndingsHarness): void {
     }
     const last = answers.pop();
     // Only the attempt that ended the row says so: not the one a cancel or a deploy cut short.
-    expect(answers.filter((answer) => answer.cancelled !== undefined)).toEqual([]);
+    expect(answers).not.toContain('cancelled');
     return { effects: saga.effects, state: await state(), tenants: [...tenants], last };
 
     /** One attempt, to its end or to the instant the process dies in it. */
@@ -427,8 +425,7 @@ export function sagaEndings(label: string, harness: EndingsHarness): void {
         if (parked && ended) break;
       }
       if (dying) return;
-      const { outcome, cancelled } = await watched;
-      answers.push({ outcome, ...(cancelled === undefined ? {} : { cancelled }) });
+      answers.push((await watched).outcome);
     }
   }
 

@@ -96,7 +96,7 @@ describe('a cancelled run nothing can undo', () => {
       await attempt({ compensates: true }, (args) => body(args, { compensate: () => undefined }));
       expect(await cancel()).toBe('ready');
       const last = await attempt({}, (args) => body(args));
-      expect(last).toMatchObject({ outcome: 'interrupted', cancelled: true });
+      expect(last).toMatchObject({ outcome: 'cancelled' });
       expect(await state()).toBe('cancelled');
       expect(ran).toEqual(['charge']);
       expect(await attempt({}, (args) => body(args))).toBeUndefined();

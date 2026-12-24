@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { exec } from './exec';
+import { runShards } from './test-shards';
 import { emptyFiles, isFocused } from './test-silent';
 import { runCovered } from './verify-coverage-run';
 import { runParallel } from './verify-test-run';
@@ -59,13 +60,15 @@ describe.each([
   ['contract', 'bare'],
   ['contract', 'coloured'],
 ] as const)('%s, %s, over a focused file and an empty one', (type, shape) => {
-  test('stays green and names each, never the file whose tests only skipped', async () => {
+  test('is red and names each, never the file whose tests only skipped', async () => {
     for (const [path, text] of Object.entries(FILES)) await Bun.write(join(root, path), text);
     const outcome = await run[type](shape);
-    expect([outcome.ok, outcome.findings]).toEqual([true, []]);
-    expect(outcome.warnings).toEqual([
+    expect(outcome.ok).toBe(false);
+    expect(outcome.findings.map((finding) => finding.cause)).toEqual([
       expect.stringContaining('.only in apps/web/app/only.test.ts:'),
       expect.stringContaining('no test registered by apps/web/app/empty.test.ts:'),
+    ]);
+    expect(outcome.warnings).toEqual([
       expect.stringContaining('every test in apps/web/app/whole.test.ts skipped:'),
     ]);
   });
@@ -80,21 +83,35 @@ test.each([
   const empty = ['apps/web/app/a.test.ts', 'apps/web/app/b.test.ts'];
   for (const path of empty) await Bun.write(join(root, path), 'export const helper = 1;\n');
   const outcome = await run[type](shape, empty);
-  expect([outcome.ok, outcome.warnings]).toEqual([
-    true,
-    [expect.stringContaining(`no test registered by ${empty.join(', ')}:`)],
+  expect(outcome.ok).toBe(false);
+  expect(outcome.findings.map((finding) => finding.cause)).toEqual([
+    expect.stringContaining(`no test registered by ${empty.join(', ')}:`),
   ]);
 });
 
-// Its service is what it waits for: named as skipped, and never told to be deleted.
-test.each(['unit', 'contract'] as const)('%s, over a live suite with no service', async (type) => {
+// Its service is what it waits for: an app with none configured has a green gate, and is told.
+test.each(['unit', 'contract'] as const)(
+  '%s, over a live suite with no service: green',
+  async (type) => {
+    const whole = 'apps/web/app/whole.test.ts';
+    await Bun.write(join(root, whole), FILES[whole]);
+    const outcome = await run[type]('bare', [whole]);
+    expect([outcome.ok, outcome.findings]).toEqual([true, []]);
+    expect(outcome.warnings).toEqual([expect.stringContaining(`x test --filter ${whole}`)]);
+    // What a `skipCeiling` reads: bun itself counts no skip here.
+    expect(outcome.tests).toEqual({ ran: 0, skipped: 1 });
+  },
+);
+
+test('x test over that suite alone checked nothing, and says so as over any skipped one', async () => {
   const whole = 'apps/web/app/whole.test.ts';
   await Bun.write(join(root, whole), FILES[whole]);
-  const outcome = await run[type]('bare', [whole]);
-  expect([outcome.ok, outcome.warnings]).toEqual([
-    true,
-    [expect.stringMatching(`^every test in ${whole} skipped: .* x test --filter ${whole}$`)],
-  ]);
+  const files = [{ path: whole, bytes: 1 }];
+  const env = envOf('bare');
+  const result = await runShards({ root, runner: runnerOf('bare'), files, workers: 1, env });
+  expect(result.ok).toBe(false);
+  const causes = result.steps?.flatMap((step) => (step.findings ?? []).map((one) => one.cause));
+  expect(causes).toEqual([expect.stringContaining('executed 0 of 1 test(s)')]);
 });
 
 test('output naming no file is evidence of an empty one only when bun counted no test', () => {

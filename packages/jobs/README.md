@@ -1327,7 +1327,7 @@ there, as before. A manual `stop()` aborts nothing: it waits for the work it hol
 | the body throwing, none left or `terminal` | `dead-lettered` | yes | `dead` |
 | the same, on a job declaring `retry.deadLetter: false` | `dropped` — the row is `failed` | yes | `failed` |
 | the worker's drain (`X_DRAINING` on `ctx.signal`) | `interrupted` | **no** | not counted |
-| a cancel, once the run's completed steps are undone | `interrupted`, with `cancelled: true` beside it — the row is `cancelled` | — | not counted |
+| a cancel, once the run's completed steps are undone | `cancelled` | — | not counted |
 | `whenBusy: 'fail'` over a busy concurrency key — the body never started | `refused` | **no** | `failed` |
 
 Three ceilings, declared on the job and nowhere else (`As of 2026-08` — `stepTimeout` and

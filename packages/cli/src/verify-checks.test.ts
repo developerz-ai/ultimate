@@ -288,25 +288,20 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     ['GitLab', { CI: 'true', GITLAB_CI: 'true', CI_MERGE_REQUEST_IID: '1' }],
     ['Buildkite', { CI: 'true', BUILDKITE: 'true', BUILDKITE_PULL_REQUEST: '1' }],
   ] as const;
-  test.each(PLACES)(
-    '%s: a break already committed on the branch is a warning',
-    async (_at, env) => {
-      const dir = await rebaselinedBranch();
-      const outcome = await contractDiffOutcome(dir, exec, broken, env);
-      expect([outcome.ok, outcome.findings]).toEqual([true, []]);
-      expect(outcome.warnings).toEqual([
-        expect.stringMatching(/^X_MANIFEST_BREAKING .*\/about.* — fix: .+/),
-      ]);
-      expect(outcome.output).toContain('merge base with origin/main');
-    },
-  );
+  test.each(PLACES)('%s: a break already committed on the branch is red', async (_at, env) => {
+    const dir = await rebaselinedBranch();
+    const outcome = await contractDiffOutcome(dir, exec, broken, env);
+    expect(outcome.ok).toBe(false);
+    expect(outcome.findings.map((one) => one.code)).toEqual(['X_MANIFEST_BREAKING']);
+    expect(outcome.output).toContain('merge base with origin/main');
+  });
 
   test('a push to the default branch in CI is compared with the commit before it', async () => {
     const dir = await rebaselinedBranch();
     await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     const pushed = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
-    expect(pushed.ok).toBe(true);
-    expect(pushed.warnings).toEqual([expect.stringContaining('X_MANIFEST_BREAKING')]);
+    expect(pushed.ok).toBe(false);
+    expect(pushed.findings.map((one) => one.code)).toEqual(['X_MANIFEST_BREAKING']);
     expect(pushed.output).toContain('the commit before HEAD');
     // On a laptop the same HEAD is what the working tree is measured against, and it says that.
     const laptop = await contractDiffOutcome(dir, exec, broken);

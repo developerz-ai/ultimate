@@ -1,5 +1,5 @@
-// This repository is held to what an app only hears as a warning until the next major: every way its
-// own suites start sets `ULTIMATE_TEST_PROOF=strict`. One that forgot would be green over files that
+// This repository is held to the strict proof whatever the shell says by default: every way its own
+// suites start sets `ULTIMATE_TEST_PROOF=strict`. One that forgot would be green over files that
 // never ran, and would say so in a line nobody waits for.
 
 import { expect, test } from 'bun:test';

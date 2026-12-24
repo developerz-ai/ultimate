@@ -4,9 +4,9 @@
 import { expect, test } from 'bun:test';
 import { DEFAULT_TEST_PROOF, isStrictProof, TEST_PROOF_ENV } from './test-proof';
 
-test('an app that says nothing gets the default, a warning until the next major', () => {
-  expect(DEFAULT_TEST_PROOF).toBe('warn');
-  expect(isStrictProof({})).toBe(false);
+test('an app that says nothing gets the failure itself', () => {
+  expect(DEFAULT_TEST_PROOF).toBe('strict');
+  expect(isStrictProof({})).toBe(true);
 });
 
 test.each([

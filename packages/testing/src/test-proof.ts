@@ -8,11 +8,8 @@
 
 export type TestProof = 'warn' | 'strict';
 
-/**
- * `'warn'` through 33.x: `'strict'` turns an app's green gate red, which waits for the major
- * (`wiki/Stability.md`). On `next` this constant becomes `'strict'` and nothing else moves.
- */
-export const DEFAULT_TEST_PROOF: TestProof = 'warn';
+/** Red since the major after 33.x. `ULTIMATE_TEST_PROOF=warn` is the 33.x answer, for an upgrade. */
+export const DEFAULT_TEST_PROOF: TestProof = 'strict';
 
 /** Read by the test processes and by the `x verify` / `x test` that started them. */
 export const TEST_PROOF_ENV = 'ULTIMATE_TEST_PROOF';

@@ -131,7 +131,8 @@ expect(second?.body).toBe(first?.body);
 
 - `match`: an exact URL, a prefix ending in `*`, or a RegExp, every verb. A string may name one verb first, `'POST https://…'`. An address-literal URL carrying a `host` header also matches a route on that name, so a pinned dial answers the mock of its host.
 - `answer`: a handler, or a list of `Response | Error` answered in order with the last repeated. An `Error` is thrown. An empty list is `X_INVARIANT`.
-- `requestLog()`: `{ method, url, headers, body }[]`, in call order, refused calls and socket dials included, unredacted. Header names are lowercase. `body` is UTF-8 text or `null`; a `ReadableStream` on its way to a real server is never read and logs `null`. A stream body or a `Request`'s own is captured beside the call, never ahead of the answer: it is in the entry once it ends, `null` until then.
+- A mock and an `allowHost` end with the test that made them; one made in `beforeAll` ends with its file, and a preload's is every file's.
+- `requestLog()`: `{ method, url, headers, body }[]`, this file's calls in call order, refused calls and socket dials included, unredacted. Header names are lowercase. `body` is UTF-8 text or `null`; a `ReadableStream` on its way to a real server is never read and logs `null`. A stream body or a `Request`'s own is captured beside the call, never ahead of the answer: it is in the entry once it ends, `null` until then.
 
 **A vendor's answers, recorded once** — `cassette(dir, name, options)`, `As of 2026-11`. Replay is
 `mockFetch`: each recorded URL becomes one route answered in call order, so anything else is still
@@ -234,7 +235,7 @@ committed baseline, never on an absolute score — models drift, prompts should 
 | Rule | Code |
 |---|---|
 | a prompt no `defineEval` names | `X_EVAL_MISSING` |
-| the run mean or a case fell past `tolerance` | `X_EVAL_THRESHOLD` |
+| the run mean or a case fell past `tolerance`, or a recorded case did not run | `X_EVAL_THRESHOLD` |
 | the baseline was never recorded | `X_EVAL_BASELINE_MISSING` |
 
 ```ts
@@ -760,7 +761,7 @@ e2eTest('the dialog is keyboard-reachable and the page logs no error', async ({ 
 | `pressKey(page, key)` | a trusted key press at the focused element: a name in `PRESS_KEYS` (`Tab` `Enter` `Escape` `Backspace` `Delete` `Home` `End` `PageUp` `PageDown` the arrows, `' '`), one printable ASCII character but `+`, or a chord `Mod+…+key` (`Shift+Tab`, `Control+k`) — Shift makes the key a US keyboard makes (`Shift+1` is `!`, `Shift+/` is `?`), a shifted symbol presses its key with Shift held (`?` is `Shift+/`, `!` is `Shift+1`); a capital letter is typed as itself, so write `Shift+a` when the page must see Shift; the literal `+` is the chord grammar's separator, so type it as `Shift+=`, Control/Meta/Alt type nothing. `As of 2026-11-29`. A chord the grammar refuses is `X_SCRAPE_KEY_INVALID` (the one chord grammar, `@ultimat3/scraping`'s); a key it does not know, `X_CDP_CALL_FAILED` |
 | `setViewport(page, { width, height, zoom? })` | the tab's window, from the next layout, in screen px; `zoom` is a person's browser zoom, so `zoom: 2` on 1280 × 800 lays the page out at 640 × 400 CSS px with `devicePixelRatio` 2, the 200% check. No touch and no mobile viewport: a phone is not a narrow window. A size no window has (not whole px from 1 to 10,000, zoom outside 0.25 to 5) is `X_CDP_CALL_FAILED` before anything is sent; a port with no `viewport()`, `X_TEST_FIXTURE_UNAVAILABLE` |
 | `consoleMessages(page)` | `readonly E2eConsoleMessage[]`, `{ level: 'debug' \| 'log' \| 'info' \| 'warning' \| 'error', text, source: 'console' \| 'exception' }`, since the running test began — each `e2eTest` and each test that takes the `{ page }` fixture starts it, after flushing the previous test's lines in flight — and after one round trip, so a line printed just before is in it. A cross-site iframe's console counts. `text` is the raw arguments joined by a space (no `%d` substitution). The tab keeps 1,000 lines of 2,000 characters at most, dropping the oldest non-error first, so an error survives a noisy page |
-| `expectNoConsoleErrors(page)` | resolves when no `error` arrived since the test began (`console.error`, a failed `console.assert`, an uncaught throw); else `X_E2E_CONSOLE_ERRORS` listing them all. Warnings pass; filter `consoleMessages` for another rule |
+| `expectNoConsoleErrors(page)` | resolves when no `error` arrived since the test began (`console.error`, a failed `console.assert`, an uncaught throw); else `X_E2E_CONSOLE_ERRORS` listing them all. Warnings pass; filter `consoleMessages` for another rule. An `e2eTest` that asks neither still fails on an uncaught throw, with the same code |
 
 A page no e2e driver built, or a hand-rolled `E2eBrowserPage` without `press` / `consoleMessages` (with `clearConsole` to start each test's console), is refused by name (`X_TEST_FIXTURE_UNAVAILABLE`). `As of 2026-11`.
 
@@ -997,25 +998,27 @@ terminal and never the logger, so a test asserting on an `info` audit line passe
 
 A test that passes on something production would not do prints one line on stderr, once per run,
 whatever `LOG_LEVEL` is, marked `test warning: <cause> — fix: <fix>`. `testWarningsIn(output)` reads them
-back from a run's output. `As of 2026-12-23`; each is a failure from the next major.
+back from a run's output. One is left: the in-process bus carried over 1 MiB, or a subject holding
+whitespace or an empty token. A NATS server refuses the first, misroutes or loses the second.
 
-| The line says | Because |
+**What 33.x warned about is refused**, from 34.0.0:
+
+| In a test | The answer |
 |---|---|
-| a mock an earlier test or test file left answered, or an `allowHost` one made let a dial out | run alone, that call is `X_TEST_NETWORK_SEALED`: the test passes on its neighbour |
-| `requestLog()` answered calls an earlier test file made | the assertion can pass on requests this file never sent |
-| an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
-| the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only |
-| the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
-| the memory mail driver kept a recipient that is not one address | a mail server refuses it for good, and the job dead-letters |
-| the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
-| `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
-| `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
-| `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
-| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+| a call to a mock or an `allowHost` an earlier test left | `X_TEST_NETWORK_SEALED`. Each ends with the test that made it, one made in `beforeAll` with its file; a preload's is every file's |
+| `requestLog()` | the calls of this file, never an earlier one's |
+| an `e2eTest` whose page threw an uncaught error | `X_E2E_CONSOLE_ERRORS`. An island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and passes |
+| metadata s3 refuses, on the memory or local disk | `X_INVARIANT`: s3 sends each field as a header, printable ASCII only |
+| a mail recipient that is not one address | `X_MAIL_ADDRESS_INVALID` at `send()` |
+| a write Postgres refuses, or one that changes other rows, on the memory entity driver | what Postgres does. `setMemoryParity('warn')` in the preload keeps the 33.x answer and prints `entity.memory.parity` |
+| `defineEval` without a case its baseline records | `X_EVAL_THRESHOLD`: a case that is not run cannot regress |
+| `evalTest` with no cases, or a threshold or a score that is no number † | the test fails: no score is below `NaN` |
+| `toEmitSteps` over one step name taken twice, or a reserved one † | the worker's own error: it refuses that run, and the job dead-letters |
+| `jobDriverConformance`: a driver of your own breaks a rule added in a minor † | the check fails |
 
-† `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
-too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files
-after it that never ran). The default is `warn`; the next major's is `strict`.
+† `ULTIMATE_TEST_PROOF=warn` prints the warning instead, in `bun test`, `x test` and `x verify`: for these
+three, and for a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and
+the files after it that never ran). Nothing else reads it. The default is `strict`.
 
 ## An N+1 fails the test it happened in
 

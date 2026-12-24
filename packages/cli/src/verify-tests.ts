@@ -18,7 +18,7 @@ import {
   checkEvalBaselines,
   checkEvalCoverage,
   checkEvalRecording,
-  unscoredEvalWarnings,
+  unscoredEvalFindings,
 } from './app-evals';
 import { judgeCoverage } from './coverage-floor';
 import { execOutput } from './exec';
@@ -204,7 +204,7 @@ const runSerial = async (
     ...(finished.neverRan === undefined ? {} : { neverRan: finished.neverRan }),
     output: ok ? shown : readableTestOutput(shown),
     workers: 1,
-    tests: countsOf([result]),
+    tests: countsOf([result], finished.skippedWhole),
   };
   // A floored e2e step that found no browser says which browser to install, never only "re-run".
   return type === 'e2e'
@@ -418,8 +418,7 @@ const evalStep: VerifyStep = {
       ? [...(await checkEvalCoverage(ctx.root)), ...(await checkEvalBaselines(ctx.root))]
       : [];
     if ((await filesFor(ctx.root, 'eval')).length === 0) {
-      const warnings = isApp(ctx.root) ? unscoredEvalWarnings() : [];
-      return { ...fromFindings(declarations), ...(warnings.length === 0 ? {} : { warnings }) };
+      return fromFindings([...declarations, ...(isApp(ctx.root) ? unscoredEvalFindings() : [])]);
     }
     const suite = await runType(ctx, 'eval');
     return {

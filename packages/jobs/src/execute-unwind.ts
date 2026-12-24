@@ -62,7 +62,7 @@ export interface UnwindSettleOptions {
   readonly stopped: string | undefined;
 }
 
-type Ending = Pick<JobExecution, 'error' | 'code' | 'resumeAt' | 'stopReason' | 'cancelled'>;
+type Ending = Pick<JobExecution, 'error' | 'code' | 'resumeAt' | 'stopReason'>;
 
 /** The execution's `code`, when the thrown value carried one. */
 const codeOf = (thrown: unknown): Pick<JobExecution, 'code'> => {
@@ -136,7 +136,7 @@ export async function endUndeclared(
   }
   landed(await endCancelled(driver, claimed), 'cancelled');
   logger.warn('jobs.unwind.undeclared', { job: handle.name, jobId: claimed.id, notUndone: owed });
-  return endings(options).finish('interrupted', { error: mark.error, cancelled: true });
+  return endings(options).finish('cancelled', { error: mark.error });
 }
 
 /** An unknown `once` step stops the unwind on any attempt: only a person can answer it. */
@@ -250,7 +250,7 @@ export async function unwindAndSettle(
       jobId: claimed.id,
       attempt: claimed.attempt,
     });
-    return finish('interrupted', { error: original, cancelled: true });
+    return finish('cancelled', { error: original });
   }
 
   const stack = failure === undefined ? undefined : failureStack(failure.thrown);

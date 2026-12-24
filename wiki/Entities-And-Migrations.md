@@ -299,7 +299,7 @@ export const comments = entity('comments', {
 |---|---|
 | The refusal | `X_DB_FOREIGN_KEY_VIOLATION`, the same code and text as a dangling id: no existence oracle |
 | Raw SQL | meets the same key. It is the database's, not the repo's |
-| Memory driver | refuses a target **found under another tenant**, same code. Not found stays accepted. What a delete does to the children (`onDelete`) is `setMemoryParity('strict')`'s, [below](#where-the-memory-driver-is-kinder) |
+| Memory driver | refuses a target **found under another tenant**, same code. Not found stays accepted. A delete acts on the children (`onDelete`) as Postgres does, [below](#where-the-memory-driver-is-kinder) |
 | The index behind it | a unique `(tenant, column)` on the target, one per referenced table, skipped when a total unique over those columns exists. `x db gen` declares it for you, and keeps it while a retired column's key still needs it |
 | `onDelete: 'set null'` | written `on delete set null (<column>)`, or the tenant column would go too. Needs Postgres 15+ |
 | Onto live tables | `x db gen "same-tenant keys"`: all deferred, in order — build the index, add the key `not valid`, validate, drop the old key. Writes keep landing and the old key holds until the new one validates |
@@ -307,15 +307,15 @@ export const comments = entity('comments', {
 
 ### Where the memory driver is kinder
 
-Unit tests run on the memory driver. Three things Postgres does it does not do by default, and says
-once per constraint in the log (`entity.memory.parity`), `As of 2026-12`: refuse a duplicate under a
-partial unique index, act on the children of a deleted row, refuse the rest of a transaction after a
-caught failure. One switch in the test preload makes it answer as Postgres does:
+Unit tests run on the memory driver. From 34.0.0 it does three things as Postgres does them: it refuses
+a duplicate under a partial unique index, acts on the children of a deleted row, and refuses the rest
+of a transaction after a caught failure. In 33.x it did not, and said so once per constraint in the log
+(`entity.memory.parity`). One switch in the test preload brings that back while you fix the tests:
 
 ```ts
 import { setMemoryParity } from '@ultimat3/entity';
 
-setMemoryParity('strict'); // the default is 'warn'; the next major's is 'strict'
+setMemoryParity('warn'); // the default is 'strict'
 ```
 
 "Insert, on duplicate update" inside one transaction is the usual find: the failed insert has lost the
@@ -1252,9 +1252,8 @@ is the shape a table already has, `As of 2026-08`.
 | `arrayOf(column)` | `<element>[]` | `readonly T[]`, each member parsed by the element column. Elements: `uuid`, `text` (and `url`, `enumerated`, `tz`, `locale`), `integer`, `boolean`, `timestamp`, `decimal`, `date`, `bigint`, each optionally `.nullable()`. The row is the same on both drivers: a driver that returns an array as its text literal (`Bun.SQL` does for `uuid[]`) is read by the column's declaration |
 
 **Text Postgres stores as written.** `text()` and `url()` refuse a string carrying U+0000
-(`X_INVARIANT_VIOLATED`, `column.format`; SQLSTATE 22021 otherwise). Half a surrogate pair,
-`title.slice(0, 80)` through an emoji, is stored as U+FFFD by both drivers and logged once per process
-(`entity.text.half_character`); from the next major it is refused too. Cut by character:
+(`X_INVARIANT_VIOLATED`, `column.format`; SQLSTATE 22021 otherwise), and half a surrogate pair,
+`title.slice(0, 80)` through an emoji, which Postgres would store as U+FFFD. Cut by character:
 `[...title].slice(0, 80).join('')`. `t.string` refuses both at the wire first, as a 400.
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·

@@ -368,7 +368,7 @@ there is no flag on the fixture and no code to silence.
 | `liveTest` | exactly what each subscriber receives | `live` |
 | `jobTest` | step sequence, retries, idempotency | `job` |
 | `e2eTest` | a browser driver; with none registered it SKIPS, and a step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
-| `evalTest` | LLM output scoring against a threshold. No cases, or a threshold or a score that is no number, judges nothing: [a warning](#a-warning-on-a-green-test), red from the next major | `eval` |
+| `evalTest` | LLM output scoring against a threshold. No cases, or a threshold or a score that is no number, judges nothing: [the test fails](#a-warning-on-a-green-test) | `eval` |
 
 Each takes an optional `{ timeoutMs }` after the body — `unitTest(name, body, { timeoutMs: 30_000 })`,
 and `test` takes the same; `evalTest` reads it off its options — handed to `bun:test` as that
@@ -738,7 +738,8 @@ expect(requestLog().map((call) => call.headers['authorization'])).toEqual([BEARE
 
 | Rule | Detail |
 |---|---|
-| `requestLog()` | `{ method, url, headers, body }[]`, in call order, refused calls included, unredacted, process-local. Header names are lowercase; `body` is UTF-8 text or `null`. `resetNetwork` clears it, `captureNetwork` carries it |
+| How long it holds | a mock and an `allowHost` end with the test that made them; one made in `beforeAll` ends with its file, and a preload's is every file's |
+| `requestLog()` | `{ method, url, headers, body }[]`, this file's calls in call order, refused calls included, unredacted, process-local. Header names are lowercase; `body` is UTF-8 text or `null`. `resetNetwork` clears it, `captureNetwork` carries it |
 | A body is read from a clone | so a handler and the real call still get theirs. A `ReadableStream` on its way to a real server is never read and logs `null`: reading it would take its backpressure away |
 | Never ahead of the answer | a stream body or a `Request`'s own is captured beside the call, so a mock answering 413 at once is not held to the stream's end: it is in the entry once it ends, `null` until then |
 | A socket dial | logs `method: 'WEBSOCKET'` or `'CONNECT'`, empty `headers`, `body: null` |
@@ -1506,25 +1507,27 @@ what was named), and installs the filter. It is the preload's first import for t
 
 A test that passes on something production would not do prints one line on stderr, once per run,
 whatever `LOG_LEVEL` is, marked `test warning: <cause> — fix: <fix>`. `testWarningsIn(output)` reads them
-back from a run's output. `As of 2026-12-23`; each is a failure from the next major.
+back from a run's output. One is left: the in-process bus carried over 1 MiB, or a subject holding
+whitespace or an empty token. A NATS server refuses the first, misroutes or loses the second.
 
-| The line says | Because |
+**What 33.x warned about is refused**, from 34.0.0:
+
+| In a test | The answer |
 |---|---|
-| a mock an earlier test or test file left answered, or an `allowHost` one made let a dial out | run alone, that call is `X_TEST_NETWORK_SEALED`: the test passes on its neighbour |
-| `requestLog()` answered calls an earlier test file made | the assertion can pass on requests this file never sent |
-| an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
-| the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only |
-| the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
-| the memory mail driver kept a recipient that is not one address | a mail server refuses it for good, and the job dead-letters |
-| the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
-| `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
-| `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
-| `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
-| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+| a call to a mock or an `allowHost` an earlier test left | `X_TEST_NETWORK_SEALED`. Each ends with the test that made it, one made in `beforeAll` with its file; a preload's is every file's |
+| `requestLog()` | the calls of this file, never an earlier one's |
+| an `e2eTest` whose page threw an uncaught error | `X_E2E_CONSOLE_ERRORS`. An island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and passes |
+| metadata s3 refuses, on the memory or local disk | `X_INVARIANT`: s3 sends each field as a header, printable ASCII only |
+| a mail recipient that is not one address | `X_MAIL_ADDRESS_INVALID` at `send()` |
+| a write Postgres refuses, or one that changes other rows, on the memory entity driver | what Postgres does. `setMemoryParity('warn')` in the preload keeps the 33.x answer and prints `entity.memory.parity` |
+| `defineEval` without a case its baseline records | `X_EVAL_THRESHOLD`: a case that is not run cannot regress |
+| `evalTest` with no cases, or a threshold or a score that is no number † | the test fails: no score is below `NaN` |
+| `toEmitSteps` over one step name taken twice, or a reserved one † | the worker's own error: it refuses that run, and the job dead-letters |
+| `jobDriverConformance`: a driver of your own breaks a rule added in a minor † | the check fails |
 
-† `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
-too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files
-after it that never ran). The default is `warn`; the next major's is `strict`.
+† `ULTIMATE_TEST_PROOF=warn` prints the warning instead, in `bun test`, `x test` and `x verify`: for these
+three, and for a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and
+the files after it that never ran). Nothing else reads it. The default is `strict`.
 
 A lower package says one by logging a warning named `fake.*` or `eval.*` (or `entity.memory.parity`) with a `cause` and a `fix`,
 under `isLocal({ fallback: 'production' })`; every other log line still follows the table above.

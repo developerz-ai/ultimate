@@ -115,7 +115,7 @@ never runs, while the subpath retains the projection, the key and the registry a
 | `money()` | `<name>_minor bigint` + `<name>_currency char(3)` + `<name>_scale integer null` | never a float, never one implied currency. The row value is `@ultimat3/schema`'s `MoneyValue` — the same declaration `@ultimat3/money`'s `Money` is — so a decoded row goes straight to `add()`/`formatMoney()`. A writer may hand a `bigint` — `Insertable` says so on a table, `RowWrite<Row>` at a repository, and every whole-row write narrows it at its own entry, before an invariant or a statement sees it; a minor unit past ±2^53 is refused there and on read, never rounded. `scale` is the decimal exponent `minor` counts in when it is not the currency's own (`{ minor: 2, currency: 'USD', scale: 6 }` is $0.000002); NULL in the column means "the currency's own minor unit" and round-trips as an ABSENT key, never as `0` |
 | `enumerated(v)` | `text` + CHECK | a variant is a one-line migration, not `ALTER TYPE` |
 | `tz(zones)`, `locale(tags)` | `text` + CHECK, `Intl`-validated at declaration | an offset is not a time zone |
-| `text({ max })`, `integer()`, `boolean()`, `url()` | `text`/`integer`/`boolean` + CHECK | format is enforced by the database too. Text with a NUL is refused: Postgres cannot store one. Half a surrogate pair (an emoji cut by `slice()`) is stored as U+FFFD, as Postgres does, and logged once (`entity.text.half_character`). `url()` judges the STORED text against its CHECK (`^https?://`), so leading whitespace, a tab inside the scheme and `https:/a.b` are refused here rather than by a raw `23514` |
+| `text({ max })`, `integer()`, `boolean()`, `url()` | `text`/`integer`/`boolean` + CHECK | format is enforced by the database too. Text with a NUL is refused: Postgres cannot store one. So is half a surrogate pair (an emoji cut by `slice()`): Postgres would store U+FFFD in its place. Cut by character, `[...value].slice(0, n).join('')`. `url()` judges the STORED text against its CHECK (`^https?://`), so leading whitespace, a tab inside the scheme and `https:/a.b` are refused here rather than by a raw `23514` |
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·
 `.onUpdateNow()` · `.references(() => other.id, { onDelete, crossTenant })` · `.tenant()` · `.column(name)` ·
@@ -1409,16 +1409,17 @@ a `null` also matches the NULL rows, which `col = null` never does).
 | observers | `entity.row` and the action's cache bust wait for the root commit, and see nothing of a rollback |
 
 **Where memory is still kinder than Postgres, one switch decides** (`As of 2026-12`,
-`memory-parity.ts`): `setMemoryParity('strict')`, once, in the test preload.
+`memory-parity.ts`). It answers as Postgres does; `setMemoryParity('warn')`, once, in the test preload,
+is the 33.x answer.
 
-| What Postgres does | `'warn'`, the default | `'strict'` |
+| What Postgres does | `'warn'` | `'strict'`, the default |
 |---|---|---|
 | refuses a duplicate under a partial unique (`where:`, a unique invariant on a soft-deleting table) or a `lower(col)` key | both rows are stored | `X_DB_UNIQUE_VIOLATION`. The predicate is judged per row; NULL is not TRUE, so such a row is not in the index |
 | `onDelete: 'cascade'` / `'set null'` on a hard delete; no `onDelete` refuses it | the children stay as they were | the children go, or lose the key; `X_DB_FOREIGN_KEY_VIOLATION` from a key with no action, checked per level after that level's cascades. A child with two keys into one parent, one cascading, is never refused; Postgres decides it by the order the keys were created in |
 | refuses every statement after a failed one in a transaction, and its commit | the rest is kept | `X_DB_STATEMENT_FAILED` (`25P02`), then `X_DB_TRANSACTION_ABORTED`. A nested `run` or a lock's callback is a savepoint |
 
 `'warn'` writes one `log.record` line per constraint, `entity.memory.parity`, with the cause and the
-fix. The next major defaults to `'strict'`. Not judged in either: a unique on other SQL (said once per
+fix. Not judged in either: a unique on other SQL (said once per
 index), and a row whose parent does not exist, which is accepted. Prove those in a `.live.test.ts`.
 
 `memoryJournal()` answers the open memory transaction of this async chain, or `undefined` — the

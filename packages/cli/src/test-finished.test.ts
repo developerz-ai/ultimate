@@ -1,7 +1,7 @@
 // A `bun test` process that exits 0 before it finishes: `process.exit(0)` in one test, and every
 // test after it, in that file and in the rest of the process's files, never runs. Real processes
 // over real files, through each runner that spawns them: `unit`'s slices, the serial suites, the
-// parallel ones and `x test`. Red here; an app is told, on every one of them, until the next major.
+// parallel ones and `x test`. Red on each, and said on each under `ULTIMATE_TEST_PROOF=warn`.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive and no recursive delete.
@@ -244,7 +244,7 @@ describe('a file bun never loaded', () => {
     expect(finding.cause).not.toContain('a.test.ts');
   });
 
-  test('in an app until the next major: a warning, by the same name', async () => {
+  test('under ULTIMATE_TEST_PROOF=warn: a warning, by the same name', async () => {
     const outcome = await run(await app(), ['a', 'c', 'gone'], 'warn');
     expect([outcome.ok, outcome.findings, outcome.neverRan]).toEqual([true, [], 1]);
     expect(outcome.warnings).toEqual([
@@ -264,11 +264,10 @@ describe('a file bun never loaded', () => {
     expect(outcome.warnings).toHaveLength(1);
   });
 
-  test('a suite that finished says nothing, a file with no test in it included', async () => {
-    const root = await app('', { 'apps/web/app/empty.test.ts': 'export {};\n' });
-    const outcome = await run(root, ['a', 'c', 'empty']);
-    expect([outcome.ok, outcome.findings, outcome.neverRan]).toEqual([true, [], undefined]);
-    expect((await run(await app(), ['a', 'c'])).warnings).toBeUndefined();
+  test('a suite that finished says nothing', async () => {
+    const outcome = await run(await app(), ['a', 'c']);
+    expect([outcome.ok, outcome.findings, outcome.warnings]).toEqual([true, [], undefined]);
+    expect(outcome.neverRan).toBeUndefined();
   });
 });
 

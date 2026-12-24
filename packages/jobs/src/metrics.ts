@@ -36,6 +36,8 @@ export const JOB_OUTCOME_LABELS = Object.freeze<
   dropped: 'failed',
   interrupted: null,
   refused: 'failed',
+  // Somebody stopped it: a cancel was never a failure of the job's, and undoing it is not one.
+  cancelled: null,
 });
 
 /** Seconds and not milliseconds: every Prometheus duration is seconds, and the alert is `> 300`. */

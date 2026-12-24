@@ -1,5 +1,5 @@
 // A rule a minor adds to `jobDriverConformance` meets drivers apps wrote and proved before it
-// existed: said as a warning there, red in this repository and from the next major. Proved over a
+// existed: red, and said as a warning under `ULTIMATE_TEST_PROOF=warn`. Proved over a
 // real `bun test` process, and by a list no new check can join unmarked.
 
 import { afterAll, describe, expect, test } from 'bun:test';

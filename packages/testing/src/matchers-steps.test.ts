@@ -162,8 +162,8 @@ describe('names a real worker refuses', () => {
     );
   });
 
-  // An app whose job a worker dead-letters had a green test for it: told until the next major.
-  test('in an app until the next major: recorded as before, and said', async () => {
+  // An app whose job a worker dead-letters had a green test for it: the switch gives it time.
+  test('under ULTIMATE_TEST_PROOF=warn: recorded as in 33.x, and said', async () => {
     const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
     const before = Bun.env[TEST_PROOF_ENV];
     Bun.env[TEST_PROOF_ENV] = 'warn';

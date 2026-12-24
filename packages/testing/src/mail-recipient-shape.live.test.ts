@@ -1,5 +1,5 @@
-// `isMailbox` against a real SMTP server: what it calls no mailbox is refused at `RCPT TO:`, and
-// what it calls one is delivered. `TEST_SMTP_URL` is Mailpit from docker/docker-compose.test.yml.
+// `isMailbox` against a real SMTP server: what it calls a mailbox is delivered, and what it calls
+// none is refused before `RCPT TO:`. `TEST_SMTP_URL` is Mailpit from docker/docker-compose.test.yml.
 // Here and not beside the rule: trusting that server needs this package's TLS fixture.
 
 import { describe, expect, test } from 'bun:test';
@@ -38,7 +38,7 @@ describe.skipIf(url === undefined)('live · a real SMTP server', () => {
           () => 'delivered',
           (error: unknown) => stringField(error, 'code'),
         );
-      expect(answer).toBe(isMailbox(address) ? 'delivered' : 'X_MAIL_SEND_FAILED');
+      expect(answer).toBe(isMailbox(address) ? 'delivered' : 'X_MAIL_ADDRESS_INVALID');
     },
     30_000,
   );

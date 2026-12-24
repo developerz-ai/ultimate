@@ -296,17 +296,19 @@ const ADDRESS_FIXES: Readonly<Record<EnvelopeAddressField, string>> = {
 };
 
 /**
- * Why an envelope address was refused. Two reasons, one code: the value is recipient data either
+ * Why an envelope address was refused. Three reasons, one code: the value is recipient data either
  * way, so a caller reading `meta.reason` is the only way to tell them apart — and a `cause` naming
  * both would be wrong half the time, which is the misdirection axiom 4 refuses.
  */
-export type AddressRefusal = 'injection' | 'non-ascii';
+export type AddressRefusal = 'injection' | 'non-ascii' | 'no-mailbox';
 
 const ADDRESS_CAUSES: Readonly<Record<AddressRefusal, string>> = {
   injection:
     'holds a control character or an angle bracket, which would end the command line and inject SMTP commands',
   'non-ascii':
     'holds a non-ASCII byte in its mailbox, and this package negotiates no SMTPUTF8, so it cannot be written to the command line at all',
+  'no-mailbox':
+    'is not one local@domain mailbox, which a mail server refuses for good — two addresses are two array entries, never one string',
 };
 
 /**

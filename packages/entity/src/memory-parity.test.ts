@@ -406,8 +406,8 @@ describe('the default keeps the old answer and says so once', () => {
     return seen;
   };
 
-  test('is warn: strict waits for the major', () => {
-    expect(DEFAULT_MEMORY_PARITY).toBe('warn');
+  test('is strict: what Postgres refuses, memory refuses', () => {
+    expect(DEFAULT_MEMORY_PARITY).toBe('strict');
   });
 
   test('a partial duplicate is stored, warned once, naming the index and the switch', async () => {

@@ -240,7 +240,7 @@ export async function mergeGateParts(root: string, files: readonly string[]) {
 }
 
 if (import.meta.main) {
-  // This repository is red today where an app is only told until the next major (`test-proof.ts`).
+  // Red here where an app that asks for `warn` is only told (`test-proof.ts`).
   Bun.env[TEST_PROOF_ENV] ??= 'strict';
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();

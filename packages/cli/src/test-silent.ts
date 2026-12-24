@@ -1,14 +1,14 @@
 // What a green `bun test` passes over without a word: a file focused with `.only`, whose other tests
-// did not run and are counted nowhere, and a file that registers no test, told from one that skipped
-// itself (`test-skipped-whole.ts`). Warnings that name them: a gate verdict getting stricter waits
-// for a major (wiki/Stability.md).
+// did not run and are counted nowhere, and a file that registers no test. Red, naming the files; a
+// file that registered none because it skipped itself (`test-skipped-whole.ts`) is a warning.
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { maskLiterals, stripComments } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals, stripComments } from '@ultimat3/core';
 import { plainBunOutput } from './bun-output';
 import { execOutput } from './exec';
 import { msg } from './messages';
+import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { TestProcess } from './test-finished';
 import { skipsItselfWhole } from './test-skipped-whole';
@@ -51,11 +51,21 @@ export function emptyFiles(run: TestProcess): readonly string[] {
   return [...new Set(run.files.map(normalPath))].filter((file) => !spoke(file)).sort();
 }
 
-/** A line for the focused files, one for the empty ones, one for those that skipped whole. */
-export async function silentWarnings(
+/** The part of a catalog line before its fix. */
+const causeOf = (line: string): string => line.split(' — fix: ')[0] ?? line;
+
+export interface Silence {
+  readonly findings: readonly Finding[];
+  readonly warnings: readonly string[];
+  /** How many files skipped whole: a `skipCeiling` counts what bun did not. */
+  readonly skippedWhole: number;
+}
+
+/** One finding for the focused files, one for the empty ones, a line for those that skipped whole. */
+export async function judgeSilence(
   root: string,
   processes: readonly TestProcess[],
-): Promise<readonly string[]> {
+): Promise<Silence> {
   const files = [...new Set(processes.flatMap((run) => run.files.map(normalPath)))].sort();
   const unregistered = new Set(processes.flatMap(emptyFiles));
   const focused: string[] = [];
@@ -68,16 +78,36 @@ export async function silentWarnings(
     if (isFocused(source)) focused.push(file);
     if (unregistered.has(file)) (skipsItselfWhole(source) ? skipped : empty).push(file);
   }
-  return [
-    ...(focused.length === 0 ? [] : [msg('cli.test.focused', { files: listed(focused) })]),
-    ...(empty.length === 0 ? [] : [msg('cli.test.noneRegistered', { files: listed(empty) })]),
-    ...(skipped.length === 0
+  const findings = [
+    ...(focused.length === 0
+      ? []
+      : [
+          {
+            code: 'X_TEST_FAILED',
+            cause: causeOf(msg('cli.test.focused', { files: listed(focused) })),
+            fix: `grep -nF '.only' ${quoteArg(focused)}   # delete each, then: x test --filter ${quoteArg(focused.join(','))}`,
+            docs: errorDocsUrl('X_TEST_FAILED'),
+          },
+        ]),
+    ...(empty.length === 0
+      ? []
+      : [
+          {
+            code: 'X_TEST_FAILED',
+            cause: causeOf(msg('cli.test.noneRegistered', { files: listed(empty) })),
+            fix: `git rm ${quoteArg(empty)}   # or write the test each was for`,
+            docs: errorDocsUrl('X_TEST_FAILED'),
+          },
+        ]),
+  ];
+  const warnings =
+    skipped.length === 0
       ? []
       : [
           msg('cli.test.skippedWhole', {
             files: listed(skipped),
             filter: quoteArg(skipped.join(',')),
           }),
-        ]),
-  ];
+        ];
+  return { findings, warnings, skippedWhole: skipped.length };
 }

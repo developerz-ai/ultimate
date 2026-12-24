@@ -257,6 +257,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
   const steps: StepResult[] = [];
   const spent: JsonValue[] = [];
   let batchCount = 0;
+  let skippedWhole = 0;
   let peak = 1;
   let ok = true;
   let exitCode = 0;
@@ -319,6 +320,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
           env,
         });
     const passed = result.ok && (finished?.findings.length ?? 0) === 0;
+    skippedWhole += finished?.skippedWhole ?? 0;
     const shown = forReader(result.output, env);
     const narrowed = reached < pass.workers;
     const label = narrowed
@@ -381,7 +383,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     ...(options.type === undefined ? {} : { type: options.type }),
   });
   // `bun test` exits 0 over a run whose every test skipped itself: only the counts say nothing ran.
-  const counts = countsOf(results);
+  const counts = countsOf(results, skippedWhole);
   const skippedOnly = ok && !watching && counts.ran === 0 && counts.skipped > 0;
   if (skippedOnly) {
     const paths = options.files.map((file) => file.path);

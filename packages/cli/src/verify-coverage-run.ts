@@ -253,7 +253,7 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
     ...(options.widthReason === undefined
       ? {}
       : { widthReason: reachedWidth(width, want, options.widthReason) }),
-    tests: countsOf(results),
+    tests: countsOf(results, finished.skippedWhole),
     ...(findings.length === 0 ? {} : { output: readableTestOutput(forReader(output, env)) }),
     ...(Object.keys(measured).length === 0 ? {} : { slowest: slowestOf(measured, options.files) }),
     coverage,

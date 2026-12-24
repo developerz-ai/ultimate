@@ -27,7 +27,8 @@ export interface Regression {
   /** A case name, or `overall` for the run's mean. */
   readonly case: string;
   readonly baseline: number;
-  readonly score: number;
+  /** Absent when the baseline records the case and the run no longer has it. */
+  readonly score?: number | undefined;
 }
 
 /** The run-level entry, named so a failure reads the same whether one case or all of them fell. */
@@ -86,6 +87,9 @@ export async function writeBaseline(path: string, baseline: EvalBaseline): Promi
  * Every score that dropped further than `tolerance`. The run mean AND each case, because a mean
  * that holds while one case collapses is the regression an eval exists to catch.
  *
+ * A case the baseline records and the run lacks fell out of the gate: deleting the failing case is
+ * not a fix. Dropping one on purpose is a re-record, which is a reviewed diff.
+ *
  * A case the baseline does not know is not compared — a new case has nothing to regress from,
  * and the run mean already covers whatever it scores.
  */
@@ -106,26 +110,15 @@ export function regressionsAgainst(input: {
   }
   for (const [name, was] of Object.entries(input.baseline.cases)) {
     const now = input.cases[name];
-    if (now !== undefined && fell(was, now)) found.push({ case: name, baseline: was, score: now });
+    if (now === undefined) found.push({ case: name, baseline: was });
+    else if (fell(was, now)) found.push({ case: name, baseline: was, score: now });
   }
   return found;
 }
 
-/**
- * The recorded cases a run did not have, each with the score it was last held to. Not a regression
- * in 33.x — a renamed case reads the same — but a gate that lost one has to say so.
- */
-export const casesMissing = (
-  baseline: EvalBaseline,
-  cases: Readonly<Record<string, number>>,
-): readonly string[] =>
-  Object.entries(baseline.cases)
-    .filter(([name]) => !Object.hasOwn(cases, name))
-    .map(([name, was]) => `${name} (${was.toFixed(2)})`);
-
 /** `case 0.40 ← 0.95` — the two numbers a reader needs, in the order they happened. */
 export const describeRegression = (regression: Regression): string =>
-  `${regression.case} ${regression.score.toFixed(2)} ← ${regression.baseline.toFixed(2)}`;
+  `${regression.case} ${regression.score?.toFixed(2) ?? 'not run'} ← ${regression.baseline.toFixed(2)}`;
 
 /** Three decimals: enough to see a real drift, few enough that noise is not a diff. */
 const round = (value: number): number => Math.round(value * 1000) / 1000;

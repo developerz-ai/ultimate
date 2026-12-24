@@ -1,8 +1,8 @@
 // Single responsibility: the metadata s3 can carry, stated once. S3 sends each field as an
-// `x-amz-meta-*` header, so `driver-s3-lock.ts` refuses the rest; the local and memory disks keep it,
-// and say so where a test or `x dev` runs, or a suite is green on a `put()` production refuses.
+// `x-amz-meta-*` header, so `put()` refuses the rest on EVERY disk: a suite on the memory disk is
+// never green on a call production refuses.
 
-import { describeValue, isLocal, logger } from '@ultimat3/core';
+import { describeValue } from '@ultimat3/core';
 
 /** Printable ASCII: what one HTTP header value may carry, on the way in and on the way out. */
 export const HEADER_VALUE = /^[\x20-\x7e]*$/;
@@ -27,24 +27,4 @@ export function unsendableField(
     return { name, described: `(name ${shown}, value ${describeValue(value)})` };
   }
   return undefined;
-}
-
-/** Fields said already, `<disk> <name>`. Bounded: past it the point has been made. */
-const said = new Set<string>();
-const MAX_SAID = 64;
-
-/** `fake.*` is what the test kit prints from a run whose log lines are otherwise dropped. */
-export function warnUnsendable(
-  disk: string,
-  metadata: Readonly<Record<string, string>> | undefined,
-): void {
-  const field = unsendableField(metadata);
-  if (field === undefined || !isLocal({ fallback: 'production' })) return;
-  const key = `${disk} ${field.name}`;
-  if (said.has(key) || said.size >= MAX_SAID) return;
-  said.add(key);
-  logger.warn('fake.storage.metadata', {
-    cause: `the ${disk} disk kept metadata s3 refuses with X_INVARIANT: it cannot travel as an x-amz-meta-* header ${field.described}`,
-    fix: METADATA_FIX,
-  });
 }

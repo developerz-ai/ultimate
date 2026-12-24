@@ -32,7 +32,7 @@ async function hold(check: JobDriverCheck, driver: JobDriver): Promise<void> {
     await check.run(driver);
   } catch (error) {
     warnTest({
-      cause: `jobDriverConformance: this job driver breaks "${check.name}", a rule it is red on from the next major: ${found(error)}`,
+      cause: `jobDriverConformance: this job driver breaks "${check.name}", a rule it is red on without ${TEST_PROOF_ENV}=warn: ${found(error)}`,
       fix: `${TEST_PROOF_ENV}=strict bun test -t 'behaves like a job driver'   # shows the whole difference; change the driver until it is green`,
     });
   }

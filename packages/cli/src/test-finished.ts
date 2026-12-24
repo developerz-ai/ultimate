@@ -1,5 +1,5 @@
 // Whether the `bun test` processes that exited 0 got to their end. Every file handed to a runner must
-// report; one that did not is named: red, or in an app a warning until the next major
+// report; one that did not is named, and red: a warning under `ULTIMATE_TEST_PROOF=warn`
 // (`isStrictProof`, `@ultimat3/testing`).
 //
 // `process.exit(0)` in one test ends the process as a pass: no summary, and every test after it, in
@@ -18,7 +18,7 @@ import { msg } from './messages';
 import type { Finding } from './output';
 import { failureOf } from './test-failure';
 import type { ReproduceOptions } from './test-reproduce';
-import { listed, silentWarnings } from './test-silent';
+import { judgeSilence, listed } from './test-silent';
 import { fileSections, normalPath } from './test-verdict';
 
 /** One spawned process, and the files it was handed. */
@@ -34,6 +34,8 @@ export interface FinishedVerdict {
   readonly unfinished: ReadonlySet<number>;
   /** How many files never ran to their end, the one a process stopped in included; absent at 0. */
   readonly neverRan?: number;
+  /** How many files skipped every test they hold, uncounted by bun; absent at 0. */
+  readonly skippedWhole?: number;
 }
 
 /** Files nothing was proved about, and the finding that says so. */
@@ -95,7 +97,7 @@ function leftEarly(run: TestProcess, plan: ReproduceOptions): Unproven {
   };
 }
 
-/** The finding as an app reads it until the next major: the same code, files and fix, on one line. */
+/** The finding under `ULTIMATE_TEST_PROOF=warn`: the same code, files and fix, on one line. */
 const asWarning = ({ code, cause, fix }: Finding): string => `${code} ${cause} — fix: ${fix}`;
 
 /**
@@ -149,16 +151,18 @@ export async function judgeFinished(input: {
   const done = input.processes
     .filter((run, index) => run.result.ok && !unfinished.has(index))
     .map((run) => ({ ...run, files: run.files.filter((file) => !skipped.has(normalPath(file))) }));
-  warnings.push(...(await silentWarnings(input.root, done)));
+  const silent = await judgeSilence(input.root, done);
+  warnings.push(...silent.warnings);
   // What the kit said while the tests ran, from a red process too: a leaked mock is one either way.
   warnings.push(...input.processes.flatMap((run) => testWarningsIn(execOutput(run.result))));
   const strict = isStrictProof(input.env);
   const said = unproven.map(({ finding }) => finding);
   const neverRan = unproven.reduce((sum, { files }) => sum + files.length, 0);
   return {
-    findings: strict ? said : [],
+    findings: [...(strict ? said : []), ...silent.findings],
     warnings: [...new Set([...(strict ? [] : said.map(asWarning)), ...warnings])],
     unfinished,
     ...(neverRan === 0 ? {} : { neverRan }),
+    ...(silent.skippedWhole === 0 ? {} : { skippedWhole: silent.skippedWhole }),
   };
 }

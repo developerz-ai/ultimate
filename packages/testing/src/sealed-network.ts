@@ -7,19 +7,13 @@ import { NetworkOfflineError, NetworkRaceError, NetworkSealedError } from './err
 import type { MockHandler, MockRoute } from './mock-route';
 import { mockRoute, routeMatches, routeNamesHost } from './mock-route';
 import type { Made } from './network-owner';
-import {
-  madeHere,
-  warnForeignHost,
-  warnForeignLog,
-  warnForeignMock,
-  widerOf,
-} from './network-owner';
+import { madeHere, stillOpen, widerOf } from './network-owner';
 import type { LoggedRequest } from './request-log';
 import { hasStreamBody, headersOf, isOpenEnded, readBody, requestProbe } from './request-log';
 import type { DnsVerdict } from './sealed-dns';
 import { ADDRESS_QUERIES, installDnsSeal } from './sealed-dns';
 import { installSocketSeal } from './sealed-sockets';
-import { currentOwner, type TestOwner } from './test-owner';
+import { currentOwner, leftBy, type TestOwner } from './test-owner';
 
 export type FetchLike = typeof globalThis.fetch;
 
@@ -56,17 +50,11 @@ const mockedBy = new WeakMap<MockRoute, Made>();
 const allowedBy = new Map<string, Made>();
 const dialledBy = new WeakMap<LoggedRequest, TestOwner>();
 
-/** Whether `host` is allowed, saying so when it was somebody else who allowed it. */
-const isOpen = (host: string): boolean => {
-  if (!state.allowed.has(host)) return false;
-  warnForeignHost(allowedBy.get(host), host);
-  return true;
-};
+const liveMocks = (): readonly MockRoute[] =>
+  state.mocks.filter((route) => stillOpen(mockedBy.get(route)));
 
-const spelled = ({ match, method }: MockRoute): string =>
-  typeof match === 'string'
-    ? `'${method === undefined ? '' : `${method} `}${match}'`
-    : String(match);
+/** Whether `host` is allowed by the running test, its file or a preload. */
+const isOpen = (host: string): boolean => state.allowed.has(host) && stillOpen(allowedBy.get(host));
 
 const dialListeners = new Set<(call: LoggedRequest) => void>();
 
@@ -167,10 +155,8 @@ const socketRefusal = (url: string, method: string): Error | undefined => {
 
 /** A host the allow-list names, whatever port it was allowed on: a lookup carries no port. */
 const isAllowedName = (hostname: string): boolean => {
-  const named = [...state.allowed].find(
-    (host) => safeHost(`https://${host}`)?.split(':')[0] === hostname,
-  );
-  return named !== undefined && isOpen(named);
+  const named = (host: string): boolean => safeHost(`https://${host}`)?.split(':')[0] === hostname;
+  return [...state.allowed].some((host) => named(host) && isOpen(host));
 };
 
 /**
@@ -188,7 +174,7 @@ const dnsVerdict = (hostname: string, query: string): DnsVerdict => {
   }
   const literal = query === 'LOOKUP' && peerAddressClass(name) !== undefined;
   if (isThisMachine(name) || literal || isAllowedName(name)) return { real: true };
-  if (ADDRESS_QUERIES.has(query) && state.mocks.some((route) => routeNamesHost(route, name))) {
+  if (ADDRESS_QUERIES.has(query) && liveMocks().some((route) => routeNamesHost(route, name))) {
     return { answer: [MOCKED_HOST_ADDRESS] };
   }
   const allowed = [...state.allowed];
@@ -227,9 +213,8 @@ export function sealNetwork(): void {
       await logBody(probe);
       throw new NetworkOfflineError({ url, method, mode });
     }
-    const mock = state.mocks.find((route) => routeMatches(route, call));
+    const mock = liveMocks().find((route) => routeMatches(route, call));
     if (mock !== undefined) {
-      warnForeignMock(mockedBy.get(mock), spelled(mock), `${method} ${url}`);
       const request =
         input instanceof Request && init === undefined ? input : new Request(input, init);
       // The probe left a stream out, and a mock is the one consumer that cannot lose backpressure.
@@ -337,8 +322,8 @@ export function mockJson(match: string | RegExp, body: unknown, status = 200): v
 
 /** Every dial a test attempted, in order, refused ones included — what it sent, and to whom. */
 export const requestLog = (): readonly LoggedRequest[] => {
-  warnForeignLog(state.log.map((call) => dialledBy.get(call)));
-  return [...state.log];
+  // An earlier test's calls are the file's own story; an earlier file's are not.
+  return state.log.filter((call) => leftBy(dialledBy.get(call)) !== 'test file');
 };
 
 export function resetNetwork(): void {

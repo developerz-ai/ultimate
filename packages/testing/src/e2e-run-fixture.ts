@@ -7,10 +7,12 @@ import { registerSessionPort } from './cdp-ports';
 import type { E2eApp } from './e2e-app';
 import { e2eBrowser } from './e2e-browser-handle';
 import type { E2eDriverOptions } from './e2e-driver';
+import { setFailureContext } from './failure-context';
 
-/** The run's published handle, removed after each test so the next one starts with none. */
+/** The run's published handle and its app's log, removed after each test: the next has neither. */
 export const clearPublishedRun = (): void => {
   Reflect.deleteProperty(globalThis, Symbol.for('ultimate.e2e.run'));
+  setFailureContext(undefined);
 };
 
 /**

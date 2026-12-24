@@ -111,9 +111,10 @@ async function againstCommitted(
     manifest === undefined ? [] : diffManifest(manifest, built).exposed,
   );
   return {
-    // A page that opened reds nothing on `main`: a gate verdict getting stricter waits on `next`
-    // (wiki/Stability.md). It is a FINDING all the same, and the first: a green step's `warnings`
-    // are a count on the terminal and nothing at all in CI's summary, its findings print in both.
+    // A page that opened reds nothing: a pull request is compared with its merge base, so one that
+    // means it could never go green, and an app has no line yet to say that it does. It is a FINDING
+    // all the same, and the first: a green step's `warnings` are a count on the terminal and nothing
+    // at all in CI's summary, its findings print in both.
     ok: broken.length === 0,
     findings: [...exposed.findings, ...broken],
     ...(notice === undefined ? {} : { output: notice }),
@@ -123,9 +124,8 @@ async function againstCommitted(
 
 /**
  * `built` — the manifest the code describes now — against the committed contract, then against the
- * one published before this branch or push (`publishedBaseline`), whose break is a warning: it was
- * never compared, and a gate verdict getting stricter waits on `next` (wiki/Stability.md). A pull
- * request on GitHub already has its merge base as the first. `output` says what was compared.
+ * one published before this branch or push (`publishedBaseline`): a break is red against either. A
+ * pull request on GitHub already has its merge base as the first. `output` says what was compared.
  */
 export async function contractDiffOutcome(
   root: string,
@@ -142,17 +142,13 @@ export async function contractDiffOutcome(
   const exposed = await exposureReport(root, diffManifest(manifest, built).exposed);
   const said = new Set(outcome.findings.map((finding) => finding.cause));
   const broken = outcome.ok ? contractFindings(manifest, built) : [];
-  const warnings = [
-    ...new Set([
-      ...(outcome.warnings ?? []),
-      ...exposed.warnings,
-      ...broken.map((one) => `${one.code} ${one.cause} — fix: ${one.fix}`),
-    ]),
-  ];
+  const warnings = [...new Set([...(outcome.warnings ?? []), ...exposed.warnings])];
   return {
     ...outcome,
+    ok: outcome.ok && broken.length === 0,
     findings: [
       ...outcome.findings,
+      ...broken,
       ...exposed.findings.filter((finding) => !said.has(finding.cause)),
     ],
     output: notice,

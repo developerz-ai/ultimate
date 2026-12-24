@@ -135,7 +135,7 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
       : { widthReason: reachedWidth(reached, workers, options.widthReason) }),
     // Per batch: each process printed its own summary, and one parse of the joined text would
     // read only the last one.
-    tests: countsOf(result.results),
+    tests: countsOf(result.results, finished.skippedWhole),
     ...(slowest.length === 0 ? {} : { slowest }),
     // Only on failure: a green run's summary is already the step table's, and the reader of a red
     // gate needs the assertion diff.

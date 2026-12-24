@@ -8,7 +8,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { installLogSink } from '@ultimat3/core';
 import { RECORD_ENV, readBaseline, writeBaseline } from './eval-baseline';
 import { defineEval, resetEvals } from './evals';
 import type { Gateway } from './gateway';
@@ -48,42 +47,26 @@ async function evalOf(names: readonly string[], score = 1) {
     scorers: [{ name: 'fixed', score: () => score }],
     cases: names.map((name) => ({ name, vars: {} })),
   });
-  const lines: Record<string, unknown>[] = [];
-  const release = installLogSink((line) => lines.push(JSON.parse(line)));
   const outcome = await evaluation.assert(gateway).then(
     () => 'passed',
     (error: unknown) => String(error),
   );
-  release();
-  return { outcome, path, warnings: lines.filter((line) => line['msg'] === 'eval.cases_missing') };
+  return { outcome, path };
 }
 
-test('a recorded case the run no longer has is named, with the score that went with it', async () => {
-  const { outcome, warnings } = await evalOf(['easy']);
-  expect(outcome).toBe('passed');
-  expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toMatchObject({
-    level: 'warn',
-    cause:
-      'eval "refunds" passed without 1 case(s) its baseline records: hard (0.80); a case that is not run cannot regress',
-  });
-  expect(String(warnings[0]?.['fix'])).toContain('ULTIMATE_EVAL_RECORD=1 x test eval');
-});
-
-test('every recorded case run, and one more, is no news', async () => {
-  const { outcome, warnings } = await evalOf(['easy', 'hard', 'new']);
-  expect([outcome, warnings]).toEqual(['passed', []]);
-});
-
-test('a run that failed says its own failure only', async () => {
-  const { outcome, warnings } = await evalOf(['easy'], 0);
+test('a recorded case the run no longer has fails the eval by name', async () => {
+  const { outcome } = await evalOf(['easy']);
   expect(outcome).toContain('X_EVAL_THRESHOLD');
-  expect(warnings).toEqual([]);
+  expect(outcome).toContain('regressed: hard not run ← 0.80');
+});
+
+test('every recorded case run, and one more, passes', async () => {
+  expect((await evalOf(['easy', 'hard', 'new'])).outcome).toBe('passed');
 });
 
 test('recording is how a case is dropped: the file is the reviewed diff', async () => {
   Bun.env[RECORD_ENV] = '1';
-  const { outcome, path, warnings } = await evalOf(['easy']);
-  expect([outcome, warnings]).toEqual(['passed', []]);
+  const { outcome, path } = await evalOf(['easy']);
+  expect(outcome).toBe('passed');
   expect(Object.keys((await readBaseline(path))?.cases ?? {})).toEqual(['easy']);
 });

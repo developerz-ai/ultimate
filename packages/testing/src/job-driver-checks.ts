@@ -16,8 +16,8 @@ import { STARTED_CHECKS } from './job-driver-checks-started';
 export interface JobDriverCheck {
   readonly name: string;
   /**
-   * A rule a minor added: a driver an app wrote and proved before it is told, not failed, until the
-   * next major (`test-proof.ts`). `job-driver-new-rules.test.ts` refuses a new check without it.
+   * A rule a minor added: a driver an app wrote and proved before it is told, not failed, under
+   * `ULTIMATE_TEST_PROOF=warn` (`test-proof.ts`). `job-driver-new-rules.test.ts` refuses a new check without it.
    */
   readonly addedInMinor?: true;
   run(driver: JobDriver): Promise<void>;

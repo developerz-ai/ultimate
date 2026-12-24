@@ -7,7 +7,7 @@ import type { Clock, Page } from '@ultimat3/core';
 import { assert, describeValue } from '@ultimat3/core';
 import { pumpBounded } from './byte-pump';
 import { putTooLarge } from './errors';
-import { HEADER_VALUE, warnUnsendable } from './metadata-header';
+import { HEADER_VALUE, METADATA_FIX, unsendableField } from './metadata-header';
 import type { MultipartCapability } from './multipart';
 import type { ObjectLock, ObjectLockOptions } from './object-lock';
 import type { PutStreamOptions } from './put-stream';
@@ -308,8 +308,12 @@ export function assertPutOptions(driver: string, options: PutOptions | undefined
     `put() on the ${driver} disk was given metadata that is not a plain object of string values`,
     "put(key, body, { metadata: { name: 'value' } }) — every value a string: String(n) a number, JSON.stringify anything nested",
   );
-  // The s3 disk refuses it itself, where it builds the headers.
-  if (driver !== 's3') warnUnsendable(driver, options.metadata);
+  const unsendable = unsendableField(options.metadata);
+  assert(
+    unsendable === undefined,
+    `put() on the ${driver} disk was given metadata that cannot travel as an x-amz-meta-* header ${unsendable?.described ?? ''}`,
+    METADATA_FIX,
+  );
 }
 
 /**

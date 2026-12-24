@@ -232,18 +232,16 @@ describe('unit · an eval with no baseline gates on nothing', () => {
 // A scorer that always answers 0 beside a baseline of 0.95 was `✓ eval`: with no `*.eval.test.ts`
 // there is no suite to run, and a recorded baseline is a file, never a measurement.
 describe('unit · an eval no test file scores', () => {
-  test('is a warning naming it, on a step that stays green', async () => {
+  test('is red, naming it', async () => {
     await Bun.write(COVERED_BASELINE, RECORDED);
     try {
-      await checkEvalBaselines(COVERED);
       const step = TEST_STEPS.find((candidate) => candidate.name === 'eval');
       const runner = async () => expect.unreachable('there is no eval suite to spawn');
       const outcome = await step?.run({ root: COVERED, runner });
-      const about = (outcome?.warnings ?? []).filter((line) => line.includes('"summarize"'));
-      expect(about).toHaveLength(1);
-      expect(about[0]).toContain('no *.eval.test.ts');
-      expect(about[0]).toContain('x test eval');
-      expect(forCovered(outcome?.findings ?? [])).toEqual([]);
+      expect(outcome?.ok).toBe(false);
+      const [finding, ...more] = forCovered(outcome?.findings ?? []);
+      expect(finding).toMatchObject({ code: 'X_TEST_FAILED', at: 'summarize' });
+      expect(more).toEqual([]);
     } finally {
       await rm(COVERED_BASELINE, { force: true });
     }

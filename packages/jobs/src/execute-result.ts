@@ -12,8 +12,8 @@ import type { StepRecord } from './steps';
  * `retry.deadLetter: false`: the row is `failed`, where it used to go back `ready` and run
  * forever. `refused` is `whenBusy: 'fail'` over a busy concurrency key: the
  * row is `failed`, the body never ran, and it is neither a retry nor a dead letter
- * (`worker-key-busy.ts`). `interrupted` with `cancelled: true` beside it is a run somebody stopped, not
- * a drain: a new member here would stop an app's exhaustive `switch` compiling in a minor.
+ * (`worker-key-busy.ts`). `cancelled` is a run somebody stopped after it had completed a step with a
+ * compensator: this attempt undid the last of them and ended the row (`cancel-end.ts`).
  */
 export type JobOutcome =
   | 'completed'
@@ -22,15 +22,11 @@ export type JobOutcome =
   | 'dead-lettered'
   | 'dropped'
   | 'interrupted'
-  | 'refused';
+  | 'refused'
+  | 'cancelled';
 
 export interface JobExecution {
   readonly outcome: JobOutcome;
-  /**
-   * The run was cancelled after it had completed a step with a compensator: this attempt undid the
-   * last of them and ended the row `cancelled` (`cancel-end.ts`). Present, and `true`, only there.
-   */
-  readonly cancelled?: true;
   readonly jobId: string;
   readonly job: string;
   readonly attempt: number;

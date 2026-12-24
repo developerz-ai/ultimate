@@ -1,5 +1,5 @@
-// Metadata s3 refuses, on the disks a test runs on: kept, as it always was, and said out loud. A
-// green suite on the memory disk was the first anyone heard of `X_INVARIANT` in production.
+// Metadata s3 refuses is refused on every disk: a green suite on the memory disk was the first
+// anyone heard of `X_INVARIANT` in production.
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive and no recursive delete.
@@ -8,11 +8,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { installLogSink, stringField } from '@ultimat3/core';
+import { stringField } from '@ultimat3/core';
 import type { StorageDriver } from './driver';
 import { localDriver } from './driver-local';
 import { memoryStorageDriver } from './driver-memory';
-import { objectHeaders } from './driver-s3-lock';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -32,68 +31,29 @@ const disks: readonly (readonly [string, () => Promise<StorageDriver>])[] = [
 ];
 
 const body = new TextEncoder().encode('x');
-/** The `fake.*` lines `run` logged; every other line is some other test's business. */
-async function warned(run: () => Promise<unknown>): Promise<readonly Record<string, unknown>[]> {
-  const lines: Record<string, unknown>[] = [];
-  const release = installLogSink((line) => lines.push(JSON.parse(line)));
-  try {
-    await run();
-  } finally {
-    release();
-  }
-  return lines.filter((line) => String(line['msg']).startsWith('fake.'));
-}
-
-/** A field name no other test in the process has used: each is said once. */
-let next = 0;
-const field = (): string => {
-  next += 1;
-  return `metadata-header-${String(next)}`;
-};
-
-describe.each(disks)('the %s disk', (name, open) => {
-  test('keeps metadata s3 refuses, and says so once per field', async () => {
+describe.each(disks)('the %s disk', (_name, open) => {
+  test.each([
+    ['a value', { title: 'żółw' }],
+    ['a name', { 'title (draft)': 'plain' }],
+    ['a line break', { title: 'a\nb' }],
+  ])('refuses metadata s3 refuses, and stores nothing: %s', async (_what, metadata) => {
     const disk = await open();
-    const title = field();
-    const put = () => disk.put('a.txt', body, { metadata: { [title]: 'żółw' } });
-    const lines = await warned(async () => {
-      expect((await put()).metadata).toEqual({ [title]: 'żółw' });
-      await put();
-    });
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ level: 'warn', msg: 'fake.storage.metadata' });
-    expect(lines[0]?.['cause']).toContain(`the ${name} disk kept metadata s3 refuses`);
-    expect(lines[0]?.['cause']).toContain(title);
-    expect(lines[0]?.['fix']).toContain('encodeURIComponent');
+    const code = (write: Promise<unknown>): Promise<string> =>
+      write.then(
+        () => 'stored',
+        (error: unknown) => String(stringField(error, 'code')),
+      );
+    expect(await code(disk.put('a.txt', body, { metadata }))).toBe('X_INVARIANT');
+    const stream = new Blob([body]).stream();
+    expect(
+      await code(Promise.resolve(disk.putStream?.('b.txt', stream, { maxBytes: 64, metadata }))),
+    ).toBe('X_INVARIANT');
+    expect(await disk.stat('a.txt')).toBeUndefined();
   });
 
-  test('says so of a streamed body and of a name that is no header', async () => {
+  test('takes what s3 takes', async () => {
     const disk = await open();
-    const title = `${field()} (draft)`;
-    const lines = await warned(async () => {
-      await disk.putStream?.('b.txt', new Blob([body]).stream(), {
-        maxBytes: 64,
-        metadata: { [title]: 'plain' },
-      });
-    });
-    expect(lines).toHaveLength(1);
+    const metadata = { title: encodeURIComponent('żółw'), uploadedBy: 'user-1' };
+    expect((await disk.put('c.txt', body, { metadata })).metadata).toEqual(metadata);
   });
-
-  test('is silent on metadata s3 takes', async () => {
-    const disk = await open();
-    const metadata = { [field()]: encodeURIComponent('żółw'), uploadedBy: 'user-1' };
-    expect(await warned(() => disk.put('c.txt', body, { metadata }))).toEqual([]);
-  });
-});
-
-test('what is said of a fake is what s3 does: the same metadata, the same rule', () => {
-  for (const metadata of [{ title: 'żółw' }, { 'a b': 'x' }, { title: 'a\nb' }, { '': 'x' }]) {
-    let code: string | undefined;
-    try {
-      objectHeaders({ metadata });
-    } catch (error) {
-      code = stringField(error, 'code');
-    }
-    expect(code).toBe('X_INVARIANT');
-  }
 });

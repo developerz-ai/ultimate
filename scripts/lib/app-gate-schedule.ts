@@ -68,7 +68,7 @@ export const trackedAppChild =
         ULTIMATE_APP_GATE_CHILD: '1',
         // Non-test pools inherit the same per-app grant as the test workers.
         ULTIMATE_LANE_BYTES: env?.[MEMORY_BUDGET_ENV],
-        // Held to what every app meets from the next major (`packages/testing/src/test-proof.ts`).
+        // Held to what an app that says nothing meets (`packages/testing/src/test-proof.ts`).
         [TEST_PROOF_ENV]: 'strict',
       },
     });

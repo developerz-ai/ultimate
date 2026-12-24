@@ -24,7 +24,7 @@ export interface EvalProof {
 /**
  * Passes only on evidence. `NaN < threshold` is false whichever side is `NaN`, and a list with no
  * case has no failing one, so each of those three was a green eval that judged nothing. Strict, each
- * is red; until the next major an app is told instead (`test-proof.ts`). A number below the
+ * is red; under `ULTIMATE_TEST_PROOF=warn` it is said instead (`test-proof.ts`). A number below the
  * threshold is red either way.
  */
 export async function judgeEval<TInput, TOutput>(

@@ -11,7 +11,10 @@ import { errorsIn } from './mcp-test-run';
 export interface TestCounts {
   /** Tests that executed — passed plus failed. A failed test is a test that ran. */
   readonly ran: number;
-  /** Tests bun reported as skipped or todo, which is the same thing here: they did not run. */
+  /**
+   * Tests bun reported as skipped or todo, which is the same thing here: they did not run. A file
+   * whose skip left bun nothing to count (`test-skipped-whole.ts`) is one more.
+   */
   readonly skipped: number;
   /**
    * Errors raised OUTSIDE any test — a `describe` body or a module that threw on load, a failed
@@ -32,9 +35,9 @@ export interface TestCounts {
  * test rather than as zeros — which is what keeps a runner that died before printing a summary
  * from reading as a suite that ran nothing.
  */
-export const countsOf = (results: readonly ExecResult[]): TestCounts => {
+export const countsOf = (results: readonly ExecResult[], skippedWhole = 0): TestCounts => {
   let ran = 0;
-  let skipped = 0;
+  let skipped = skippedWhole;
   let errors = 0;
   for (const result of results) {
     const output = execOutput(result);

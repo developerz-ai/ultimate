@@ -129,16 +129,18 @@ describe(testName('unit', 'entitySeedWriter'), () => {
     expect(new Set(before).size).toBe(before.length);
     expect(await writer.snapshot(mine)).toEqual(before);
 
-    const [team, player] = [
-      mine.find((row) => row.entity === 'sw_teams'),
-      mine.find((row) => row.entity === 'sw_players'),
-    ];
+    const led = mine.filter((row) => row.entity === 'sw_teams');
+    const player = mine.find((row) => row.entity === 'sw_players');
     const repoOf = (target: EntityCore) => driver.repo(target) as Repo<Record<string, unknown>>;
-    await repoOf(teams).update(String(team?.row['id']), { name: 'renamed' }, { orgId: one });
+    // A player a team still names as its captain is not deletable: each team lets its own go first.
+    for (const { row } of led) {
+      await repoOf(teams).update(String(row['id']), { captainId: null }, { orgId: one });
+    }
     await repoOf(players).delete(String(player?.row['id']), { orgId: one });
     const after = await writer.snapshot(mine);
     const changed = mine.flatMap((row, i) => (after[i] === before[i] ? [] : [row.row['id']]));
-    expect(changed.sort()).toEqual([team?.row['id'], player?.row['id']].sort());
+    expect(changed.sort()).toEqual([...led, player].map((row) => row?.row['id']).sort());
+    expect(changed.length).toBeLessThan(mine.length);
     expect(after[mine.indexOf(player as (typeof mine)[number])]).toBeNull();
     // The other tenant's rows are read under their own tenant, untouched.
     const theirs = graph.inserts.filter((row) => row.tenant === other && row.entity !== 'sw_orgs');

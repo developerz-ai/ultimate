@@ -59,7 +59,7 @@ type Duration = Parameters<StepApi['sleep']>[0];
  */
 function stepNames(jobName: string) {
   const runner = stepRunner({ runId: `step-names:${jobName}`, jobName, store: memoryStepStore() });
-  /** Strict, the worker's refusal is the test's; until the next major it is said (`test-proof.ts`). */
+  /** Strict, the worker's refusal is the test's; under `ULTIMATE_TEST_PROOF=warn` it is said (`test-proof.ts`). */
   const refused = (error: unknown): void => {
     const [cause, fix] = [stringField(error, 'cause'), stringField(error, 'fix')];
     if (isStrictProof() || cause === undefined || fix === undefined) throw error;

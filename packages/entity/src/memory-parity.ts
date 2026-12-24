@@ -10,11 +10,8 @@ import { logger } from '@ultimat3/core';
 
 export type MemoryParity = 'warn' | 'strict';
 
-/**
- * `'warn'` through 33.x: `'strict'` can turn an app's green unit test red, which waits for the
- * major (`wiki/Stability.md`). On `next` this constant becomes `'strict'` and nothing else moves.
- */
-export const DEFAULT_MEMORY_PARITY: MemoryParity = 'warn';
+/** Red since the major after 33.x. `setMemoryParity('warn')` is the 33.x answer, for an upgrade. */
+export const DEFAULT_MEMORY_PARITY: MemoryParity = 'strict';
 
 let parity: MemoryParity = DEFAULT_MEMORY_PARITY;
 

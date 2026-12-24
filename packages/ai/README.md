@@ -1035,7 +1035,9 @@ Recording and the gate are mutually exclusive: `x verify` with `ULTIMATE_EVAL_RE
 `X_EVAL_RECORDING` and runs no suite. Recording passes by definition, and a gate that inherited
 the flag would report green over numbers it had just written over the committed ones.
 
-A failure names the score, what it fell from, the exact prompt hash, and every case that moved:
+A failure names the score, what it fell from, the exact prompt hash, and every case that moved. A case
+the baseline records and the run lacks is one of them, `hard not run ← 0.80`: recording is how a case is
+dropped.
 
 ```
 X_EVAL_THRESHOLD: an eval scored below its tolerance

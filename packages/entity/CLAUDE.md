@@ -22,8 +22,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **`entityDriverConformance` runs every write on memory, PGlite, a server and a `defineDriver`
   store**: `undefined` is ABSENT (only `null` clears). †
 - **Memory is never kinder than Postgres in silence** (`memory-parity.ts`): partial uniques, `onDelete`
-  and 25P02 after a failure warn once, and answer as Postgres under `setMemoryParity('strict')`, the
-  default on `next`. `memory-parity.test.ts` plays one script on both; a new gap joins that switch.
+  and 25P02 after a failure answer as Postgres does, or warn once under `setMemoryParity('warn')`. `memory-parity.test.ts` plays one script on both; a new gap joins that switch.
 - **`min`/`max` over a `timestamptz` crosses as epoch ms** (`entity-driver-conformance-pglite.test.ts`). A whole
   row read under a non-UTC session still fails on PGlite.
 - **Text order is the database's collation; memory's is code point, which is `C`** (`byCodePoint`), by

@@ -1,6 +1,6 @@
 // `evalTest` green on nothing: no case, a score that is no number, a threshold that is none. Each
-// passed, because `NaN < 0.9` is false and an empty list has no failure in it. Red here and from the
-// next major; until then an app is told, with the same cause and fix.
+// passed, because `NaN < 0.9` is false and an empty list has no failure in it. Red, or under
+// `ULTIMATE_TEST_PROOF=warn` said, with the same cause and fix.
 
 import { describe, expect, test } from 'bun:test';
 import { stringField } from '@ultimat3/core';
@@ -70,7 +70,7 @@ describe('judgeEval, strict', () => {
   });
 });
 
-describe('judgeEval, in an app until the next major', () => {
+describe('judgeEval under ULTIMATE_TEST_PROOF=warn', () => {
   const told = async (threshold: unknown, cases = scoring(1)): Promise<readonly TestWarning[]> => {
     const said: TestWarning[] = [];
     let ran = 0;
