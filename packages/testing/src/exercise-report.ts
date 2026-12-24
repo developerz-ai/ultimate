@@ -80,7 +80,7 @@ export interface TenantFinding {
   readonly sweep?: true;
   /**
    * Only A's own `x_users` row shows it, which no repository scopes: the fix is a predicate on the
-   * org. A warning on 33.x (`tenantProofWarnings`), red on 34.0.0.
+   * org. A warning on 33.x (`tenantProofWarnings`), red on the next major.
    */
   readonly users?: true;
 }

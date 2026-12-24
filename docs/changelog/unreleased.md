@@ -62,6 +62,7 @@
 - `@ultimat3/auth`: a SAML name keeps every character the identity provider issued, and only the XML white space around it is dropped.
 - `@ultimat3/auth`: a client identified by a metadata document stays known when the person whose request was reading it closes the page. The `fix:` for a session that has ended names `auth.adapter.listSessions(userId)`, which an app can call.
 - `@ultimat3/cache`: bytes survive the cache. A `Uint8Array` was itself on the miss and a plain object on every hit; it, every other typed array, a `Buffer`, a `URL`, `NaN`, `-0` and `undefined` in an array come back as written, from every tier. Caching an `Error`, a `RegExp` or a `Promise` says so once per kind (`cache.value.lossy`).
+- `@ultimat3/cli`: `x repro --write` spells a string with an apostrophe in double quotes, as Biome keeps it, so the test it writes passes `lint` as written.
 - `@ultimat3/cli`: no second command opens the embedded database a live `x dev` holds, which could empty it once that `x dev` was killed. `x dev` answers `x jobs list`, `x status`, `x tasks list` and the dev MCP server's reads itself; `x token`, `x cache clear` and every other command that would open it is `X_DEV_ALREADY_RUNNING`.
 - `@ultimat3/cli`: an entity that throws at import no longer ends `x dev`. The finding, with its file, line and code frame, is on screen, and `x doctor` names that module, not a false `X_DB_DRIFT` whose printed fix dropped its table.
 - `@ultimat3/cli`: a save of `app.config.ts` restarts `x dev`. It printed `reloaded app.config.ts` and applied nothing.

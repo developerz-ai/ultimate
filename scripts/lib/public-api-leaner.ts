@@ -46,7 +46,10 @@ interface Read {
 }
 const UNREAD: Read = { names: undefined, spans: [] };
 
-function objectAt(words: readonly string[], [from, to]: Range): Read {
+/** An interface named as an arm → its member names (`names …` lines). One not here is unread. */
+export type Named = ReadonlyMap<string, readonly string[]>;
+
+function objectAt(words: readonly string[], [from, to]: Range, named: Named): Read {
   const members = rangesAt(words, [from + 1, to - 1], ';').map((range) => {
     const [name, code] = memberOf(words.slice(...range));
     return { name, range, optional: code.startsWith('?') };
@@ -58,7 +61,7 @@ function objectAt(words: readonly string[], [from, to]: Range): Read {
     const colon = rangesAt(words, [start, end], ':')[0]?.[1] ?? end;
     // `name ( … )` and `name < T > ( … )` are methods: what a call takes is not read inside.
     const typed = words[colon] === ':' && !words.slice(start, colon).includes('(');
-    const inside = typed ? readAt(words, [colon + 1, end]).spans : [];
+    const inside = typed ? readAt(words, [colon + 1, end], named).spans : [];
     const once = names.filter((one) => one === name).length === 1;
     return optional && once ? [{ name, from: start, to: end + 1 }, ...inside] : inside;
   });
@@ -66,8 +69,8 @@ function objectAt(words: readonly string[], [from, to]: Range): Read {
 }
 
 /** Arms of a union or an intersection. One's new name must be no sibling's, and every one read. */
-function armsAt(words: readonly string[], arms: readonly Range[]): Read {
-  const read = arms.map((arm) => readAt(words, arm));
+function armsAt(words: readonly string[], arms: readonly Range[], named: Named): Read {
+  const read = arms.map((arm) => readAt(words, arm, named));
   if (read.some((one) => one.names === undefined)) return UNREAD;
   return {
     names: read.flatMap((one) => one.names ?? []),
@@ -80,33 +83,39 @@ function armsAt(words: readonly string[], arms: readonly Range[]): Read {
 }
 
 /**
- * The object literals a VALUE of this type hands its reader, through `|`, `&`, `( )` and `[ ]`. Any
- * other form — a call, `keyof`, a condition, a type's argument — is unread, and so is a union with it.
+ * The object literals a VALUE of this type hands its reader, through `|`, `&`, `( )` and `[ ]`. A
+ * `named` interface is read for its names, never its spans: it is judged as its own symbol. Any other
+ * form — a call, `keyof`, a condition, a type's argument — is unread, and so is a union with it.
  */
-function readAt(words: readonly string[], range: Range): Read {
+function readAt(words: readonly string[], range: Range, named: Named): Read {
   const [from, to] = range;
   if (from >= to) return UNREAD;
   for (const separator of ['|', '&']) {
     const arms = rangesAt(words, range, separator);
-    if (arms.length > 1) return armsAt(words, arms);
+    if (arms.length > 1) return armsAt(words, arms, named);
     const [only] = arms;
-    if (only !== undefined && only[0] !== from) return readAt(words, only);
+    if (only !== undefined && only[0] !== from) return readAt(words, only, named);
   }
   const first = words[from] ?? '';
-  if (first === 'readonly') return readAt(words, [from + 1, to]);
+  if (first === 'readonly') return readAt(words, [from + 1, to], named);
   if (to - from > 2 && words[to - 1] === ']' && words[to - 2] === '[') {
-    return { names: [], spans: readAt(words, [from, to - 2]).spans };
+    return { names: [], spans: readAt(words, [from, to - 2], named).spans };
   }
   if ((first === '{' || first === '(') && closing(words, from) === to - 1) {
-    return first === '{' ? objectAt(words, range) : readAt(words, [from + 1, to - 1]);
+    return first === '{' ? objectAt(words, range, named) : readAt(words, [from + 1, to - 1], named);
   }
   if (to - from === 1 && (ATOMS.has(first) || LITERAL.test(first))) return { names: [], spans: [] };
+  if (to - from === 1 && named.has(first)) return { names: named.get(first), spans: [] };
   return UNREAD;
 }
 
 /** `words`, whose type starts at `from`; `undefined` when nothing in it can have been added. */
-export function leanerOf(words: readonly string[], from: number): Leaner | undefined {
-  const { spans } = readAt(words, [from, words.length]);
+export function leanerOf(
+  words: readonly string[],
+  from: number,
+  named: Named = new Map(),
+): Leaner | undefined {
+  const { spans } = readAt(words, [from, words.length], named);
   return spans.length === 0 ? undefined : { words, spans };
 }
 

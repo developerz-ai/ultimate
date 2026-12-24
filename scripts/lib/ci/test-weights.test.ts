@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { mergeParts } from '../../../packages/cli/src/verify-merge';
 import { readTimings, shardFiles } from '../../../packages/cli/src/verify-shard';
 import { expr, jobOf, planRows, readWorkflow, text } from '../ci-workflow-read';
+import { toPosix } from '../posix-path';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from '../run';
 import {
   E2E_WEIGHTS_FILE,
@@ -159,9 +160,9 @@ describe('unit · test weights · the committed file and ci.yml', () => {
   // The deal is only as good as the files it knows: one count-dealt split of `e2e` ran 86 s and 223 s.
   test(`${E2E_WEIGHTS_FILE} times the browser suites, and its two shards are level`, async () => {
     const weights = await readTimings(join(root, E2E_WEIGHTS_FILE));
-    const files = [
-      ...new Bun.Glob('packages/**/*.e2e.test.{ts,tsx}').scanSync({ cwd: root }),
-    ].filter((file) => !file.includes('node_modules'));
+    const files = [...new Bun.Glob('packages/**/*.e2e.test.{ts,tsx}').scanSync({ cwd: root })]
+      .map(toPosix)
+      .filter((file) => !file.includes('node_modules'));
     const unknown = files.filter((file) => !Object.hasOwn(weights, file));
     // A new suite weighs the median until the next measurement; a file full of strangers is stale.
     expect(unknown.length / files.length).toBeLessThan(0.2);

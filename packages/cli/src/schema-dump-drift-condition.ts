@@ -4,6 +4,7 @@
 // `undefined` for anything an entity has no word for: half a rule is worse than none.
 
 import type { EntityDescriptionLike } from '@ultimat3/db';
+import { quoted } from './repro-literal';
 
 interface Bare {
   readonly at: number;
@@ -75,10 +76,6 @@ const EQUALS = pattern('(.+?) = (.+)');
 const TRIMMED = pattern('btrim\\((.+)\\)');
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-
-/** A string as TypeScript source, in single quotes wherever that needs no escape. */
-export const quoted = (value: string): string =>
-  /['\\\n\r]/.test(value) ? JSON.stringify(value) : `'${value}'`;
 
 /** The value of a `STRING`. */
 function textOf(literal: string): string {

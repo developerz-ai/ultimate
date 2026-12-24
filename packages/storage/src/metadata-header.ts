@@ -1,6 +1,7 @@
 // Single responsibility: the metadata s3 can carry, stated once. S3 sends each field as an
 // `x-amz-meta-*` header, so `driver-s3-lock.ts` refuses the rest. The local and memory disks keep it
-// and say so, in production too: 34.0.0 refuses it on every disk, and a local disk is a deployment's.
+// and say so, in production too: the next major refuses it on every disk, a deployment's local one
+// included.
 
 import { describeValue, logger } from '@ultimat3/core';
 

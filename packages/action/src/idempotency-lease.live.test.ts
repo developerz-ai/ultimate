@@ -3,6 +3,8 @@
 // charge under a key that answered 409 for a day. Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+// why: Bun ships no path joiner.
+import { join } from 'node:path';
 import {
   ctxOf,
   probeDatabaseName,
@@ -54,7 +56,7 @@ describe.skipIf(!hasPostgres)('live · postgres · how a keyed run ends', () => 
     const pod = Bun.spawn({
       cmd: [
         process.execPath,
-        new URL('./idempotency-killed-fixture.ts', import.meta.url).pathname,
+        join(import.meta.dir, 'idempotency-killed-fixture.ts'),
         probeUrl.toString(),
         KEY,
         'ch_1',

@@ -28,15 +28,19 @@ const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
 const TABLE = 'x_cache_tx_live';
 
+// At file scope: a skipped suite runs none of its own hooks, and its file is still evaluated.
+const restoreTiers = isolateTiers();
+const restoreTags = isolateDeclaredTags();
+beforeAll(resetTiers);
+afterAll(() => {
+  restoreTiers();
+  restoreTags();
+});
+
 describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transaction', () => {
   let client: PostgresClient;
-  let restoreTiers: () => void;
-  let restoreTags: () => void;
 
   beforeAll(async () => {
-    restoreTiers = isolateTiers();
-    restoreTags = isolateDeclaredTags();
-    resetTiers();
     registerTier(lruTier());
     declareTags(['plan']);
     client = postgresClient({ url: url ?? '', role: 'web', profile: { max: 3 } });
@@ -48,8 +52,6 @@ describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transa
 
   afterAll(async () => {
     setDbClient(undefined);
-    restoreTiers();
-    restoreTags();
     await client.execute(raw(`drop table if exists ${TABLE}`));
     await client.close();
   });

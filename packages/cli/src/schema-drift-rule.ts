@@ -3,8 +3,9 @@
 // rule the app relied on until a declaration went missing, so nothing here leads with its drop.
 
 import type { EntityDescriptionLike, SchemaDescription, TableDescription } from '@ultimat3/db';
+import { quoted } from './repro-literal';
 import type { SchemaDifference } from './schema-diff';
-import { columnsOf, conditionOf, quoted } from './schema-dump-drift-condition';
+import { columnsOf, conditionOf } from './schema-dump-drift-condition';
 import { indexesEntry } from './schema-dump-drift-entry';
 import { quoteArg } from './shell-quote';
 

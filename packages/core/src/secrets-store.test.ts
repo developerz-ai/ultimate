@@ -2,7 +2,7 @@
 // seam: which key wins, what happens when there is none, and — the load-bearing one — that a real
 // environment variable is never overwritten by the committed file.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive: `mkdtemp`/`rm` build and remove the throwaway app roots.
 import { chmod, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,6 +53,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(base, { recursive: true, force: true });
 });
+
+afterEach(resetEnvWarnings);
 
 describe('unit · finding the master key', () => {
   test('the env var wins over the key file — that is what makes one image run everywhere', async () => {
@@ -230,7 +232,6 @@ describe('unit · installSecrets is the one path to defineEnv', () => {
       expect(defineEnv(schema, { env, redact: false }).SEALED_BLANK).toBe('   ');
     } finally {
       release();
-      resetEnvWarnings();
     }
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0] ?? '{}')).toMatchObject({

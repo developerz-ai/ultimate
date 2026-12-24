@@ -2,7 +2,7 @@
 // place that asks it. A row says what a major does with the address, so `next` reads the same table.
 
 /**
- * `taken`: sent by 33.x and by 34.0.0. `warned`: sent by 33.x with a warning, refused by 34.0.0.
+ * `taken`: sent by 33.x and by the next major. `warned`: sent by 33.x with a warning, refused next.
  * `refused`: `X_MAIL_ADDRESS_INVALID` or `X_MAIL_HEADER_INVALID` on both, so there is nothing to warn of.
  */
 export type AddressVerdict = 'taken' | 'warned' | 'refused';

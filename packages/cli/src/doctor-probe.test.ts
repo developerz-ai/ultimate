@@ -34,7 +34,8 @@ test('a module that does not load is reported, with its line, and drift is not g
   expect([...new Bun.Glob('*.sql').scanSync(join(root, MIGRATIONS_DIR))]).toHaveLength(1);
 
   // Above the declaration, so the throw comes before `entity()` registers the table.
-  const broken = ENTITY.replace('\n', '\nexport const n = (undefined as any).length;\n');
+  const [first, ...others] = ENTITY.split('\n');
+  const broken = [first, 'export const n = (undefined as any).length;', ...others].join('\n');
   await Bun.write(join(root, module), broken);
   const probe = probeFor(root, REQUIRED_BUN, 3000);
   expect(await probe.drift()).toEqual([]);

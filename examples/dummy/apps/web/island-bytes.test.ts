@@ -116,11 +116,7 @@ async function frameworkImports(entry: string): Promise<readonly string[]> {
 /** `<file> <bytes> <url>` for one chunk — one string, so a failure prints what moved. */
 const line = (chunk: IslandChunk): string => `${chunk.file} ${chunk.bytes} ${chunk.url}`;
 
-/**
- * `@ultimat3/core/page` is constants only and reaches no error registry; every other framework
- * entry an island imports reaches core's barrel, and with it the anchored module — bar the one
- * named below.
- */
+/** `@ultimat3/core/page`: what a page reads of core, with no table of error titles behind it. */
 const CONSTANTS_ONLY = '@ultimat3/core/page';
 
 /**
@@ -133,18 +129,11 @@ const CONSTANTS_ONLY = '@ultimat3/core/page';
 const OWN_TITLES_ONLY = '@ultimat3/realtime';
 
 /**
- * The typed action client reaches core through `@ultimat3/core/page` only (plan 101 slice 11, K6:
- * `client.ts` imported core's barrel), so an island whose only framework import is the action
- * client carries neither of core's anchored tables — `summary` and `contact-sales` paid both.
+ * The components of `@ultimat3/ui` that draw its error screen, the one module left that brings core's
+ * barrel into an island: it titles and links whatever code the page raised, so it reads the tables.
+ * Everything else ui, money, time, i18n and the typed clients read of core is `@ultimat3/core/page`.
  */
-const LEAN_ACTION_CLIENT = '@ultimat3/action';
-
-/**
- * `@ultimat3/render/client` — `mountOver`, `navigate` — reaches core through `@ultimat3/core/page`
- * only (`packages/render/src/client-bundle.test.ts` holds its graph), so an island mounting over its
- * server markup carries neither of core's anchored tables (31.15.0).
- */
-const LEAN_RENDER_CLIENT = '@ultimat3/render/client';
+const ERROR_SCREENS = /\b(?:AsyncRegion|DataTable|ErrorState)\b/;
 
 /** Whether realtime's anchored titles module reached this chunk: every title, as for core's. */
 const carriesRealtimeTitles = (code: string): boolean =>
@@ -323,28 +312,23 @@ test('the module retention is judged by is one a package still declares as a sid
   expect(manifest.sideEffects ?? []).toContain('./src/schema-error-codes.ts');
 });
 
-test('every island reaching core keeps its side-effecting module, in both builds', () => {
+test('every island reaching core keeps its side-effecting module, in both builds', async () => {
   // The retention flap's other face: oven-sh/bun#40650 on 1.3.14 dropped the module from BOTH
   // builds of one process, which byte equality alone reads as agreement. The expected set is
   // derived from each island's graph, so an import change moves an island loudly.
   const reaching = (through: (pkg: string) => boolean): string[] =>
     [...first.keys()].filter((file) => (reachable.get(file) ?? []).some(through)).sort();
-  const expected = reaching(
-    (pkg) =>
-      pkg !== CONSTANTS_ONLY &&
-      pkg !== OWN_TITLES_ONLY &&
-      pkg !== LEAN_ACTION_CLIENT &&
-      pkg !== LEAN_RENDER_CLIENT,
-  );
-  // Six until 27.6.0: `like` and `likes-badge` import realtime and nothing else, and realtime no
-  // longer brings core's barrel with it (`OWN_TITLES_ONLY`). Five from plan 101 wave 9: `summary`
-  // reaches the typed action client, as `settings` and `contact-sales` do. Six from plan 101 wave
-  // 10, with the posts board, which reaches the typed action client and ui's registry (the runs
-  // page's date filter, briefly its own island, is drawn inside the run console).
-  // Four from plan 101 slice 11 (K6): `summary` and `contact-sales` reach only the action client,
-  // which no longer brings core's barrel (`LEAN_ACTION_CLIENT`).
-  // Five from the health counts island (`CountUp` and `UiProvider` reach core through `@ultimat3/ui`).
-  expect(expected).toHaveLength(5);
+  const files = [...first.keys()].sort();
+  const sources = await Promise.all(files.map((file) => Bun.file(join(APP_ROOT, file)).text()));
+  const drawing = files.filter((_, at) => ERROR_SCREENS.test(sources[at] ?? ''));
+  // Two since 33.3.0, five before: the board, the settings and the health counts draw no error
+  // screen, and ui reads the rest of core through `@ultimat3/core/page`.
+  expect(drawing).toEqual([
+    'apps/web/app/feed/feed.island.tsx',
+    'apps/web/app/runs/run-console.island.tsx',
+  ]);
+  // The health counts sit beside the run console on `/runs`, and grouped islands share one copy.
+  const expected = [...drawing, 'apps/web/app/runs/health/health-counts.island.tsx'].sort();
   // The same two faces of the flap, on the module realtime anchors: every island reaching it.
   const realtime = reaching((pkg) => pkg === OWN_TITLES_ONLY);
   expect(realtime).toHaveLength(4);

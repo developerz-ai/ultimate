@@ -1,6 +1,6 @@
 // Whether an address is a mailbox at all: `local@domain`, bare or behind a display name. What a
-// mail server answers 501 or 553 to, for good, and what 34.0.0 refuses with `X_MAIL_ADDRESS_INVALID`.
-// 33.x sends it and says so, once per process, wherever 34.0.0 refuses: in production too, where a
+// mail server answers 501 or 553 to, for good, and the next major refuses: `X_MAIL_ADDRESS_INVALID`.
+// 33.x sends it and says so, once per process, wherever that one refuses: in production too, where a
 // `replyTo` nobody can answer is delivered and no test ever sees the address a customer typed.
 
 import { logger, renderCauseValue } from '@ultimat3/core';

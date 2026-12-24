@@ -3,13 +3,13 @@
 // a line that drops half a rule is worse than none.
 
 import type { EntityDescriptionLike } from '@ultimat3/db';
+import { quoted } from './repro-literal';
 import {
   COLUMN,
   type Columns,
   columnsOf,
   conditionOf,
   parenthesised,
-  quoted,
   split,
 } from './schema-dump-drift-condition';
 

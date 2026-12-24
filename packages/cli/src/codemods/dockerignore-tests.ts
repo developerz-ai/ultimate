@@ -3,6 +3,7 @@
 // Only a glob the file lacks is added. The last matching line of an ignore file decides, so it goes
 // ahead of a line keeping a test in the image, and whatever still puts one back is said, not moved.
 
+import { trimTrailingSlashes } from '@ultimat3/core';
 import type { Codemod, CodemodSkip } from './codemod';
 
 const DOCKERIGNORE = 'docker/Dockerfile.dockerignore';
@@ -22,7 +23,7 @@ const keepsTests = (line: string): boolean => /^!.*(?:\.test\b|\*test\*)/.test(l
 /** As Docker reads the file: the last line matching `path`, or a folder above it. */
 function decidedBy(lines: readonly string[], path: string): string | undefined {
   return lines.findLast((line) => {
-    const pattern = line.replace(/^!\s*/, '').replace(/^(?:\.?\/)+|\/+$/g, '');
+    const pattern = trimTrailingSlashes(line.replace(/^!\s*/, '').replace(/^(?:\.?\/)+/, ''));
     return new Bun.Glob(pattern).match(path) || new Bun.Glob(`${pattern}/**`).match(path);
   });
 }

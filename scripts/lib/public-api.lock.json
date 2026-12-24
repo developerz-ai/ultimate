@@ -143,10 +143,10 @@
       "RemoteFailure": {"hash":"c0a50ec8f9ad34e3","shape":{"kind":"members","head":"76078987","members":{"action":"1fb0a448","cause":"1fb0a448","code":"1fb0a448","docs":"?d7489c18","fix":"1fb0a448","issues":"?f496b296","issuesTruncated":"?04f48221","meta":"?a0202ec4","requestId":"?2456a234","retryAfterSeconds":"?5d7469a7","status":"4e57c805","title":"?6c665e22"}}},
       "ResolvedLimit": {"hash":"c51e13eece4610ec","shape":{"kind":"declaration","keyword":"type","head":"c51e13ee"}},
       "RpcFailedError": {"hash":"b1ca0100b451d5c3","shape":{"kind":"class","head":"68177d7d","members":{},"ctor":["473287f8","12886f9d"]}},
-      "SQL_AUDIT_TABLE": {"hash":"b6f1199d9f91f61a","shape":{"kind":"declaration","keyword":"const","head":"b6f1199d"}},
-      "SQL_IDEMPOTENCY_TABLE": {"hash":"37f45349e3cb7e95","shape":{"kind":"declaration","keyword":"const","head":"37f45349"}},
-      "SQL_METER_KEY_TABLE": {"hash":"cc5ba374ee7f48fd","shape":{"kind":"declaration","keyword":"const","head":"cc5ba374"}},
-      "SQL_METER_TABLE": {"hash":"01cc894ec377275d","shape":{"kind":"declaration","keyword":"const","head":"01cc894e"}},
+      "SQL_AUDIT_TABLE": {"hash":"6754e872621a0c4f","shape":{"kind":"script","head":"01369b3f"},"released":{"hash":"b6f1199d9f91f61a","shape":{"kind":"script","head":"01369b3f"}}},
+      "SQL_IDEMPOTENCY_TABLE": {"hash":"8d0beffcd6ae2c70","shape":{"kind":"script","head":"164dfac7"},"released":{"hash":"37f45349e3cb7e95","shape":{"kind":"script","head":"164dfac7"}}},
+      "SQL_METER_KEY_TABLE": {"hash":"cc5ba374ee7f48fd","shape":{"kind":"script","head":"e1c787ac"}},
+      "SQL_METER_TABLE": {"hash":"01cc894ec377275d","shape":{"kind":"script","head":"a638ee10"}},
       "StreamAction": {"hash":"505d9a7a3c50a9e6","shape":{"kind":"members","head":"1c2d2ec2","members":{"client":"c87ba903","named":"2c7508f2"}}},
       "StreamActionDef": {"hash":"0aace3714aa9ecde","shape":{"kind":"members","head":"cb89c76e","members":{"handle":"a1db69fc","stream":"142bc4c3"}}},
       "StreamClientMethod": {"hash":"f0ae10bfa600e637","shape":{"kind":"members","head":"387fe017","members":{"stream":"1a0f8aad"}}},
@@ -620,8 +620,8 @@
     "@ultimat3/admin/schema": {
       "ADMIN_AUDIT_TABLE": {"hash":"e09d138607017403","shape":{"kind":"declaration","keyword":"const","head":"e09d1386"}},
       "ERROR_GROUPS_TABLE": {"hash":"804f8c775a43160b","shape":{"kind":"declaration","keyword":"const","head":"804f8c77"}},
-      "SQL_ADMIN_AUDIT_TABLE": {"hash":"7b5f1245d4b28fac","shape":{"kind":"declaration","keyword":"const","head":"7b5f1245"}},
-      "SQL_ERROR_GROUPS_TABLE": {"hash":"a540269ae9230dd0","shape":{"kind":"declaration","keyword":"const","head":"a540269a"}}
+      "SQL_ADMIN_AUDIT_TABLE": {"hash":"811ce4a332bf669a","shape":{"kind":"script","head":"71c6603d"},"released":{"hash":"7b5f1245d4b28fac","shape":{"kind":"script","head":"71c6603d"}}},
+      "SQL_ERROR_GROUPS_TABLE": {"hash":"a540269ae9230dd0","shape":{"kind":"script","head":"f0aaf53e"}}
     },
     "@ultimat3/ai": {
       "AI_ERROR_CODES": {"hash":"54e79287aaa781a0","shape":{"kind":"literals","head":"9238b1ed","values":["03a13e48","054bc48b","0aa2f339","10de34ea","12c3e66a","1778db9c","1ec500b6","24d072e9","27fad132","2a75406f","31e503ac","346680ef","44c43800","4796bc58","56dfd8ae","5950f407","63a5a157","7576d131","7da366cf","7e51208e","8fcb6d8c","94abfa86","a0c54a00","a79b902d","aa208329","abf83744","b346afa3","b7011fcc","c2caee04","c665e1a3","d3a790b5","d92fac6b","e8a70e0d","ea48d53d","ee32c24b","f352c926"]}},
@@ -1137,8 +1137,8 @@
       "SESSION_WITH_USER_COLUMNS": {"hash":"0ebfcbd3eb5ef73c","shape":{"kind":"declaration","keyword":"const","head":"0ebfcbd3"}},
       "SIGN_OUT_CLEAR_SITE_DATA": {"hash":"9ca3e4da679217cb","shape":{"kind":"declaration","keyword":"const","head":"9ca3e4da"}},
       "SQL_AUTH_LIMIT_TABLES": {"hash":"e9715902297f1358","shape":{"kind":"declaration","keyword":"const","head":"e9715902"}},
-      "SQL_AUTH_SERVER_TABLES": {"hash":"4751d0e789cbab6a","shape":{"kind":"declaration","keyword":"const","head":"4751d0e7"}},
-      "SQL_TOTP_REPLAY_TABLE": {"hash":"741659588ac8c2a7","shape":{"kind":"declaration","keyword":"const","head":"74165958"}},
+      "SQL_AUTH_SERVER_TABLES": {"hash":"4751d0e789cbab6a","shape":{"kind":"script","head":"fafa5401"}},
+      "SQL_TOTP_REPLAY_TABLE": {"hash":"741659588ac8c2a7","shape":{"kind":"script","head":"6529f778"}},
       "SamlIdentityProviderConfig": {"hash":"4c4709479cd6872d","shape":{"kind":"declaration","keyword":"type","head":"2c2e23ed","locals":{"SamlProviderBase":{"hash":"5dec62df","shape":{"kind":"members","head":"8ab0febc","members":{"emailAttributes":"?abd1b7dc","id":"1fb0a448","idp":"a804618a","nameAttributes":"?abd1b7dc","nameIdFormat":"?6c665e22","skewMs":"?5d7469a7","spEntityId":"1fb0a448"}}}}}},
       "SamlIdpMetadata": {"hash":"45cf558408c289b6","shape":{"kind":"members","head":"92c59a0a","members":{"certificates":"f8639a23","entityId":"1fb0a448","ssoUrl":"1fb0a448"}}},
       "SealMfaSecretsReport": {"hash":"955f1e81986a14e1","shape":{"kind":"members","head":"9031449a","members":{"alreadySealed":"4e57c805","sealed":"4e57c805","skipped":"4e57c805"}}},
@@ -1410,8 +1410,8 @@
       "AUTH_TABLES": {"hash":"f64babf1675d1f66","shape":{"kind":"declaration","keyword":"const","head":"f64babf1"}},
       "AUTH_TABLE_NAMES": {"hash":"7fb5dc5d21f56167","shape":{"kind":"declaration","keyword":"const","head":"7fb5dc5d"}},
       "SQL_AUTH_LIMIT_TABLES": {"hash":"e9715902297f1358","shape":{"kind":"declaration","keyword":"const","head":"e9715902"}},
-      "SQL_AUTH_SERVER_TABLES": {"hash":"4751d0e789cbab6a","shape":{"kind":"declaration","keyword":"const","head":"4751d0e7"}},
-      "SQL_TOTP_REPLAY_TABLE": {"hash":"741659588ac8c2a7","shape":{"kind":"declaration","keyword":"const","head":"74165958"}}
+      "SQL_AUTH_SERVER_TABLES": {"hash":"4751d0e789cbab6a","shape":{"kind":"script","head":"fafa5401"}},
+      "SQL_TOTP_REPLAY_TABLE": {"hash":"741659588ac8c2a7","shape":{"kind":"script","head":"6529f778"}}
     },
     "@ultimat3/auth/soft-authenticator": {
       "SoftAuthenticator": {"hash":"cf69cad2e9c16024","shape":{"kind":"members","head":"0a5586db","members":{"create":"552d524e","credentialId":"1fb0a448","get":"add6b8f8"}}},
@@ -3201,7 +3201,7 @@
       "SLOW_STATEMENT_THRESHOLD_MS": {"hash":"45a077a3c30eb1d4","shape":{"kind":"number","head":"c7d6aff3"}},
       "SLOW_STATEMENT_WINDOW_MS": {"hash":"202231499c4e17c8","shape":{"kind":"number","head":"5af3d382"}},
       "SQLSTATE": {"hash":"a9d77640788ca936","shape":{"kind":"value","head":"b1604c90","members":{"checkViolation":"9768fb26","deadlockDetected":"9a845401","foreignKeyViolation":"271ab10c","idleInTransactionTimeout":"3d63efff","lockNotAvailable":"4821e86f","outOfMemory":"04c425ca","protocolViolation":"9b24f4a0","queryCanceled":"283fdad8","serializationFailure":"89d9121b","tooManyConnections":"20fed08e","undefinedColumn":"d7ac7b3d","undefinedFunction":"31e0cc68","undefinedObject":"842d8fe8","undefinedTable":"90844ce1","uniqueViolation":"a28a8f21"}}},
-      "SQL_FAILURES_TABLE": {"hash":"aa07c18be3ad9353","shape":{"kind":"declaration","keyword":"const","head":"aa07c18b"}},
+      "SQL_FAILURES_TABLE": {"hash":"aa07c18be3ad9353","shape":{"kind":"script","head":"ca8c3dfb"}},
       "SchemaDescription": {"hash":"4477828e2aa8b940","shape":{"kind":"members","head":"e7524226","members":{"tables":"7b5fe3c4","views":"?d21f0dd5"}}},
       "SlowStatementLogOptions": {"hash":"36c3119328107be2","shape":{"kind":"members","head":"27469713","members":{"now":"?106ecfbd","thresholdMs":"4e57c805","windowMs":"?5d7469a7"}}},
       "SqlFragment": {"hash":"fa9633ee5623fb59","shape":{"kind":"members","head":"812707bf","members":{"text":"1fb0a448","values":"cb1900ea"}}},
@@ -4001,7 +4001,7 @@
       "NEXT_PARAM": {"hash":"a81f178d8e1f165e","shape":{"kind":"declaration","keyword":"const","head":"a81f178d"}},
       "NO_STORE": {"hash":"515df39d2f2942a1","shape":{"kind":"declaration","keyword":"const","head":"515df39d"}},
       "NavigationPurpose": {"hash":"bd02ab16cfdcc1dc","shape":{"kind":"literals","head":"cdb86d73","values":["68c1d0d5","7f706133"]}},
-      "OVERLAY_STYLE": {"hash":"30698a8a4f523dc7","shape":{"kind":"declaration","keyword":"const","head":"30698a8a"}},
+      "OVERLAY_STYLE": {"hash":"30698a8a4f523dc7","shape":{"kind":"script","head":"1f86637d"}},
       "ObjectRequest": {"hash":"356e05861af3835b","shape":{"kind":"members","head":"94e4f4bc","members":{"header":"a3bb4f12"}}},
       "ObjectResponseOptions": {"hash":"601916ad813a6ae1","shape":{"kind":"members","head":"129a66ea","members":{"cache":"?567d981b","headers":"?730abe21"}}},
       "ObjectSource": {"hash":"2adfa0ef4ae4fbf5","shape":{"kind":"members","head":"05c2e224","members":{"object":"be7e7ea9","open":"262f96c4"}}},
@@ -5411,7 +5411,7 @@
     },
     "@ultimat3/mcp/schema": {
       "MCP_CONFIRMATIONS_TABLE": {"hash":"a1323a644b272a4e","shape":{"kind":"declaration","keyword":"const","head":"a1323a64"}},
-      "SQL_MCP_CONFIRMATIONS_TABLE": {"hash":"a958eb589b609fbf","shape":{"kind":"declaration","keyword":"const","head":"a958eb58"}}
+      "SQL_MCP_CONFIRMATIONS_TABLE": {"hash":"a958eb589b609fbf","shape":{"kind":"script","head":"f4dee7fa"}}
     },
     "@ultimat3/money": {
       "CURRENCIES": {"hash":"7b9fb66c0670e72f","shape":{"kind":"declaration","keyword":"const","head":"7b9fb66c"}},
@@ -5570,10 +5570,10 @@
       "Pusher": {"hash":"a1212e9ae3ef7d70","shape":{"kind":"members","head":"c3412442","members":{"send":"2477f505"}}},
       "Recipient": {"hash":"c0eb0e8806ee9bde","shape":{"kind":"members","head":"f2296a66","members":{"id":"1fb0a448","locale":"?6c665e22","to":"?6c665e22","tz":"?6c665e22"}}},
       "RecipientArgs": {"hash":"70ebe8617ff25cbd","shape":{"kind":"members","head":"1187a634","members":{"ctx":"72df2015","input":"f07c05b2"}}},
-      "SQL_NOTIFY_DELIVERIES_TABLE": {"hash":"f3c9d542fb9d223d","shape":{"kind":"declaration","keyword":"const","head":"f3c9d542"}},
-      "SQL_NOTIFY_DIGESTS_TABLE": {"hash":"009d8c2a7e15af69","shape":{"kind":"declaration","keyword":"const","head":"009d8c2a"}},
-      "SQL_NOTIFY_INBOX_TABLE": {"hash":"26c0459c088e152c","shape":{"kind":"declaration","keyword":"const","head":"26c0459c"}},
-      "SQL_PUSH_DEVICES_TABLE": {"hash":"2201a3f32c00322c","shape":{"kind":"declaration","keyword":"const","head":"2201a3f3"}},
+      "SQL_NOTIFY_DELIVERIES_TABLE": {"hash":"f3c9d542fb9d223d","shape":{"kind":"script","head":"8f4c6ad2"}},
+      "SQL_NOTIFY_DIGESTS_TABLE": {"hash":"009d8c2a7e15af69","shape":{"kind":"script","head":"ff333d2b"}},
+      "SQL_NOTIFY_INBOX_TABLE": {"hash":"26c0459c088e152c","shape":{"kind":"script","head":"8af82afe"}},
+      "SQL_PUSH_DEVICES_TABLE": {"hash":"2201a3f32c00322c","shape":{"kind":"script","head":"3a718a97"}},
       "SmsChannelOptions": {"hash":"c2d0a741f8136dd2","shape":{"kind":"members","head":"76164581","members":{"message":"83b664fa","name":"?6c665e22","numberOf":"?842ab9af","translate":"?4553b4f7","transport":"?ace12c5b"}}},
       "allowAllPreferences": {"hash":"f1ea515839521264","shape":{"kind":"function","head":"ca66881d","params":[],"returns":"3f0330d6"}},
       "assertSmsNumber": {"hash":"0099ceabac9204a2","shape":{"kind":"function","head":"0d348ca3","params":["473287f8","?473287f8"],"returns":"445be54d"}},
@@ -5923,8 +5923,8 @@
     },
     "@ultimat3/pwa/schema": {
       "PUSH_SUBSCRIPTIONS_TABLE": {"hash":"b081b112a5caebda","shape":{"kind":"declaration","keyword":"const","head":"b081b112"}},
-      "SQL_PUSH_SUBSCRIPTIONS_SESSION": {"hash":"15b7e8a030fa9d8f","shape":{"kind":"declaration","keyword":"const","head":"15b7e8a0"}},
-      "SQL_PUSH_SUBSCRIPTIONS_TABLE": {"hash":"96907029d92f861f","shape":{"kind":"declaration","keyword":"const","head":"96907029"}}
+      "SQL_PUSH_SUBSCRIPTIONS_SESSION": {"hash":"15b7e8a030fa9d8f","shape":{"kind":"script","head":"8bacf887"}},
+      "SQL_PUSH_SUBSCRIPTIONS_TABLE": {"hash":"96907029d92f861f","shape":{"kind":"script","head":"83886fd1"}}
     },
     "@ultimat3/query": {
       "AnyQuery": {"hash":"26dc88ba8d2900d5","shape":{"kind":"members","head":"968da853","members":{"as":"8f618f1b","cache":"?d21d790a","deprecated":"?980e7882","describe":"553be8e2","download":"?0cf4dddb","errors":"?f8639a23","input":"a461b8e5","isLive":"a001763a","kind":"eb30437f","live":"a5b35164","maxPage":"?4e57c805","mcp":"?e0b970cf","name":"1fb0a448","named":"30d1e743","page":"e4bf7af5","policy":"8aa5846c","rateLimit":"?8b2dc628","rows":"?a461b8e5","single":"?a001763a","subscribes":"?f8639a23"}}},
@@ -7811,7 +7811,7 @@
       "ExerciseDefect": {"hash":"0ac14655d962b5e3","shape":{"kind":"members","head":"7b64c86d","members":{"cause":"1fb0a448","fields":"?f8639a23","statement":"?1fb0a448"}}},
       "ExerciseEffect": {"hash":"087845f04f10a3a6","shape":{"kind":"declaration","keyword":"type","head":"087845f0"}},
       "ExerciseOutcome": {"hash":"ef25936fa08f16b9","shape":{"kind":"literals","head":"d05500ae","values":["090c4338","38058d7c","9f3becba","e953ee97"]}},
-      "ExerciseOverride": {"hash":"ef37a829060b06cb","shape":{"kind":"declaration","keyword":"type","head":"ef37a829"}},
+      "ExerciseOverride": {"hash":"286d46189a4778a2","shape":{"kind":"declaration","keyword":"type","head":"286d4618"},"released":{"hash":"ef37a829060b06cb","shape":{"kind":"declaration","keyword":"type","head":"ef37a829"}}},
       "ExerciseOverrides": {"hash":"2a869a3c8860361c","shape":{"kind":"members","head":"bf508e32","members":{"actorColumn":"?1fb0a448","actorEntity":"?1fb0a448","entries":"acefd415","factories":"?821a95cf","kind":"b87cf5dd","routes":"?9b798fe7","setup":"?4dd46a01"}}},
       "ExercisePassOptions": {"hash":"d074caee39c9ca25","shape":{"kind":"members","head":"d291b194","members":{"entities":"24c748f1","onPhases":"?93bfed1f","onRoutes":"?4bbe2290","only":"?1fb0a448","overrides":"?d81a4fc6","roles":"6ae15964","routes":"?24635927","seed":"?4e57c805","shard":"?1cf1dbb1","writer":"64aa1ad7"}}},
       "ExercisePhaseMs": {"hash":"5506c1fae1fd66d5","shape":{"kind":"members","head":"74b4870b","members":{"plans":"4e57c805","primitives":"4e57c805","scale":"4e57c805","seed":"4e57c805"}}},
@@ -8029,7 +8029,7 @@
       "TemplateDbConfig": {"hash":"c167e8f0a34877dc","shape":{"kind":"members","head":"a9e1119d","members":{"adminUrl":"?6c665e22","migrate":"?2a29a8b6","rowSecurity":"?f4af6dab","templateName":"?1fb0a448"}}},
       "TenantFinding": {"hash":"63c67ae6c7b6ef37","shape":{"kind":"members","head":"d0e7f1ca","members":{"code":"5c7c0d40","id":"?1fb0a448","leg":"a34441fa","path":"?1fb0a448","sweep":"?0cf4dddb","table":"?1fb0a448","users":"?0cf4dddb"}},"released":{"hash":"d53f6eb2ba5733be","shape":{"kind":"members","head":"d0e7f1ca","members":{"code":"5c7c0d40","id":"?1fb0a448","leg":"a34441fa","path":"?1fb0a448","sweep":"?0cf4dddb","table":"?1fb0a448"}}}},
       "TenantLeg": {"hash":"4d53c57d821228df","shape":{"kind":"literals","head":"ea0d3ddc","values":["26c4f38e","e5396a57"]}},
-      "TenantProof": {"hash":"1b166848e2a762af","shape":{"kind":"declaration","keyword":"type","head":"1b166848"}},
+      "TenantProof": {"hash":"aab1230242c74e22","shape":{"kind":"declaration","keyword":"type","head":"aab12302"},"released":{"hash":"1b166848e2a762af","shape":{"kind":"declaration","keyword":"type","head":"1b166848"}}},
       "TenantProofFinding": {"hash":"4bcda8ba4fa1bc6f","shape":{"kind":"members","head":"6fd0680b","members":{"at":"1fb0a448","cause":"1fb0a448","code":"1663e8c3","fix":"1fb0a448"}}},
       "TestBudget": {"hash":"8fe7b02fd8bc1cae","shape":{"kind":"members","head":"c0619a61","members":{"jsBytes":"5df04b5e"}}},
       "TestClock": {"hash":"96088efcc7e934ee","shape":{"kind":"members","head":"03e2f4ec","members":{"#084b4eff":"084b4eff","advance":"1bc8557f","now":"da553446","set":"bcb9715c"}}},

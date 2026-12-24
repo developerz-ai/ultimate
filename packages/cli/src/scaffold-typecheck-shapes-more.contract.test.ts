@@ -1,5 +1,5 @@
-// The other half of `scaffold-typecheck-shapes.contract.test.ts`: every second `x new --shape`, in a
-// file of its own so that two workers share the longest compile of the suite.
+// The second half of the `x new --shape` list, beside `scaffold-typecheck-shapes.contract.test.ts`:
+// a file of its own, so two workers share the longest compile of the suite.
 // slow: one real tsc over a whole scaffold per shape, one at a time (eight at once ran a 16 GB runner out of memory).
 
 import { describe, expect, test } from 'bun:test';

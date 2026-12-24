@@ -60,16 +60,20 @@ const caughtUp = async (primary: DbClient, standby: DbClient): Promise<void> => 
   });
 };
 
+// At file scope: a skipped suite runs none of its own hooks, and its file is still evaluated.
+const restoreTiers = isolateTiers();
+const restoreTags = isolateDeclaredTags();
+beforeAll(resetTiers);
+afterAll(() => {
+  restoreTiers();
+  restoreTags();
+});
+
 describe.skipIf(!hasStandby)('live · standby · a cache fill behind a paused replay', () => {
   let primary: PostgresClient;
   let standby: PostgresClient;
-  let restoreTiers: () => void;
-  let restoreTags: () => void;
 
   beforeAll(async () => {
-    restoreTiers = isolateTiers();
-    restoreTags = isolateDeclaredTags();
-    resetTiers();
     registerTier(lruTier());
     declareTags(['post']);
     primary = postgresClient({ url: url ?? '', role: 'web', profile: { max: 2 } });
@@ -81,8 +85,6 @@ describe.skipIf(!hasStandby)('live · standby · a cache fill behind a paused re
 
   afterAll(async () => {
     setDbClient(undefined);
-    restoreTiers();
-    restoreTags();
     await primary.execute(raw(`drop table if exists ${TABLE}`));
     await primary.close();
     await standby.close();

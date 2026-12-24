@@ -23,3 +23,12 @@ test('a key named __proto__ stays a key', () => {
   expect(Object.keys(back)).toEqual(['__proto__']);
   expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
 });
+
+test('a string takes the quotes Biome keeps: double only when that escapes less', () => {
+  expect(tsLiteral("won't")).toBe(`"won't"`);
+  expect(tsLiteral('say "hi"')).toBe(`'say "hi"'`);
+  expect(tsLiteral(`it's "it"`)).toBe(`'it\\'s "it"'`);
+  for (const text of ["won't", 'a\\b', `it's "it"`, 'line\nbreak', '\u2028\u2029']) {
+    expect(readBack(tsLiteral(text))).toBe(text);
+  }
+});
