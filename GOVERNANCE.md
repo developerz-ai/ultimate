@@ -2,7 +2,8 @@
 
 > **Signed** `As of 2026-11-10`. Every statement below describes how the project runs today, and
 > the owner's signature at the foot of this page makes it a commitment: it takes effect from that
-> date.
+> date. One rule changed since, on the owner's ruling of 2026-12-24: who merges a person's pull
+> request. The signature is older than that change.
 
 Ultimate is owned by one organisation and maintained day to day by an AI. This page says who
 decides what, what the AI may and may not do, how a release reaches npm, and what happens to the
@@ -23,7 +24,8 @@ a contributor meets.
 
 - Triage every issue, from anyone: ask for a reproduction, label, close a duplicate or an
   unanswered request after the period its policy states.
-- Review every pull request, from anyone, and drive it to green and merge it.
+- Review every pull request, from anyone. It drives its own to green and merges them; a member merges the rest
+  once CI is green and every comment is resolved (changed 2026-12-24).
 - Merge Dependabot updates once CI is green.
 - Make a breaking change: a major is its call inside the major window ([Stability](wiki/Stability.md)), weighed against the migration it costs every app.
 - Open the version bump when it judges a release is due. Merging that bump is the release.
