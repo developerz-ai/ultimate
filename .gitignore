@@ -38,8 +38,6 @@ packages/cli/wiki/
 
 # ulsp index marker (the index itself lives in the user cache)
 .ulsp/
-# left behind by CodeGraph in older checkouts
-.codegraph/
 
 # Tests / coverage
 coverage/
