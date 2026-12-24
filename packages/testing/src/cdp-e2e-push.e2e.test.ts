@@ -1,8 +1,9 @@
 // A push message to a REAL service worker: `deliverPush(session, { origin, data })` resolves the
 // worker the page registered and Chrome runs its `push` listener — which shows a notification and
 // tells the page what it read — with no push service and no subscription. The notification shows
-// only once `grantPermissions` granted it: a headless profile never does. A push to an origin with
-// no worker is the declared refusal.
+// only once `grantPermissions` granted it: a headless profile never does. The push answers once the
+// listener is done, so ONE read then has the notification: a read any earlier can delete it (#1884).
+// A push to an origin with no worker, and one whose listener fails, are declared refusals.
 //
 //   bun test ./packages/testing/src/cdp-e2e-push.e2e.test.ts
 //
@@ -22,6 +23,11 @@ const SHOWN = `navigator.serviceWorker.ready
   .then((registration) => registration.getNotifications())
   .then((notes) => notes.map((note) => [note.title, note.body, note.tag]))`;
 
+/** Closes every notification shown, so the next read answers the next push's alone. */
+const CLOSE = `navigator.serviceWorker.ready
+  .then((registration) => registration.getNotifications())
+  .then((notes) => notes.forEach((note) => note.close()))`;
+
 const PAGE = `<!doctype html><html lang="en"><head><title>push</title></head><body><main>push
 <script>
 window.__pushes = [];
@@ -31,11 +37,19 @@ navigator.serviceWorker.addEventListener('message', (event) => window.__pushes.p
 // Claims its page, so the `message` it posts reaches the tab that registered it. It reports each push
 // once its `showNotification` has SETTLED — `[data, 'shown' | 'refused']` — so a page reading the
 // list after the report reads what that push did; each notification is tagged with its data, so a
-// second push never replaces the first's.
+// second push never replaces the first's. Three messages ask for a listener that reports nothing:
+// `slow …` shows its notification late, `bare …` hands `showNotification` straight to `waitUntil`,
+// `never` does not end.
 const WORKER = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener('push', (event) => {
   const data = event.data ? event.data.text() : '';
+  const show = () => self.registration.showNotification('pushed', { body: data, tag: data });
+  if (data === 'never') return event.waitUntil(new Promise(() => {}));
+  if (data.startsWith('bare ')) return event.waitUntil(show());
+  if (data.startsWith('slow ')) {
+    return event.waitUntil(new Promise((done) => setTimeout(done, 300)).then(show));
+  }
   event.waitUntil(
     self.registration
       .showNotification('pushed', { body: data, tag: data })
@@ -138,6 +152,71 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
       expect(await tab.evaluate('window.__pushes[1]')).toEqual(['granted here', 'shown']);
       expect(await tab.evaluate(SHOWN)).toEqual([['pushed', 'granted here', 'granted here']]);
       await context.close();
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  /** A tab in a profile of its own, so a listener left running is no later test's. */
+  const alone = async (granted: boolean): Promise<{ tab: E2eTab; close: () => Promise<void> }> => {
+    const { session } = opened();
+    const context = await newBrowserContext(session);
+    if (granted) {
+      await grantPermissions(session, {
+        origin: origin(),
+        permissions: ['notifications'],
+        context,
+      });
+    }
+    return { tab: await registered(await context.newTab()), close: () => context.close() };
+  };
+  const refusedPush = async (tab: E2eTab, data: string, timeoutMs?: number): Promise<string> => {
+    const refused = await deliverPush(opened().session, {
+      origin: origin(),
+      data,
+      tab,
+      timeoutMs,
+    }).then(
+      () => expect.unreachable('the push ended well'),
+      (error: unknown) => error,
+    );
+    expect(refused).toMatchObject({ code: 'X_TEST_PUSH_EVENT_FAILED' });
+    return String((refused as { cause: unknown }).cause);
+  };
+
+  test(
+    'a push answers once its notification is up: the one read after it has it, every time',
+    async () => {
+      const { tab, close } = await alone(true);
+      // One late show is red without the wait on any machine; the rest are the race itself.
+      const messages = ['slow x', ...Array.from({ length: 50 }, (_, n) => `bare ${String(n)}`)];
+      for (const data of messages) {
+        await deliverPush(opened().session, { origin: origin(), data, tab });
+        expect([data, await tab.evaluate(SHOWN)]).toEqual([data, [['pushed', data, data]]]);
+        await tab.evaluate(CLOSE);
+      }
+      await close();
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
+    "a listener whose work is refused is X_TEST_PUSH_EVENT_FAILED, in the worker's words",
+    async () => {
+      const { tab, close } = await alone(false);
+      const cause = await refusedPush(tab, 'bare x');
+      expect(cause).toContain(`${origin()}/`);
+      expect(cause).toContain('No notification permission has been granted for this origin');
+      await close();
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
+    'a listener that never ends is X_TEST_PUSH_EVENT_FAILED at the deadline',
+    async () => {
+      const { tab, close } = await alone(true);
+      expect(await refusedPush(tab, 'never', 1_500)).toContain('had not ended within 1500ms');
+      await close();
     },
     E2E_BROWSER_OPEN_MS,
   );

@@ -160,6 +160,7 @@ export {
   NetworkOfflineError,
   NetworkSealedError,
   NondeterministicError,
+  PushEventFailedError,
   PushNoActiveWorkerError,
   PushWorkerAmbiguousError,
   RegistryLeakError,
