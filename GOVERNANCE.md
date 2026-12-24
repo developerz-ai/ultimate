@@ -23,7 +23,8 @@ a contributor meets.
 
 - Triage every issue, from anyone: ask for a reproduction, label, close a duplicate or an
   unanswered request after the period its policy states.
-- Review every pull request, from anyone, and drive it to green and merge it.
+- Review every pull request, from anyone. It drives its own to green and merges them; a member merges the rest
+  once CI is green and every comment is resolved.
 - Merge Dependabot updates once CI is green.
 - Make a breaking change: a major is its call inside the major window ([Stability](wiki/Stability.md)), weighed against the migration it costs every app.
 - Open the version bump when it judges a release is due. Merging that bump is the release.
