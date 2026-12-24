@@ -2,7 +2,7 @@
 // box — a skeleton that changes size on load is just a slower layout shift.
 
 import type { JSX } from '@solidjs/web';
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { cx } from '../cx';
 import styles from './Skeleton.module.scss';
 

@@ -23,7 +23,9 @@ import {
   isCanonicalWebhookField,
   isUltimateError,
   liveClock,
+  logger,
   throwIfAborted,
+  tryResolveEnvironment,
   WEBHOOK_FIELD_MAX,
 } from '@ultimat3/core';
 import { resolveDialHost } from '@ultimat3/core/outbound';
@@ -185,8 +187,25 @@ export interface WebhookDefinition {
    * The ceiling for ONE attempt, and therefore for the request inside it. Deliberately not a
    * second per-request timeout: `ctx.signal` already carries this deadline into `fetch`, and two
    * numbers for one wait is the ambiguity axiom 1 refuses.
+   *
+   * Set it. Without one the receiver decides how long it holds a worker slot; the first delivery
+   * says so (`webhook.no_timeout`), and the next major gives it a default.
    */
   readonly timeout?: DurationInput;
+}
+
+/**
+ * Said at the first delivery of a webhook that declares no `timeout`. A warning in 33.x: a default
+ * would cut off a receiver that is only slow, so it waits for the next major.
+ */
+function warnNoTimeout(webhook: string): void {
+  // A test's receiver is a fake that answers.
+  if (tryResolveEnvironment() === 'test') return;
+  logger.warn('webhook.no_timeout', {
+    webhook,
+    cause: `webhook "${webhook}" declares no timeout, so an endpoint that accepts the request and never answers holds a worker slot for about five minutes, on every attempt; a few of them stop every other job on that queue`,
+    fix: `timeout: '10s',   # in webhook({ name: '${webhook}', … }): the ceiling of one attempt and of the request inside it`,
+  });
 }
 
 export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliveryInput> {
@@ -200,6 +219,7 @@ export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliver
   const send =
     definition.fetch ?? ((url, init) => fetch(url, { ...init, signal: init.signal ?? null }));
 
+  let warned = definition.timeout !== undefined;
   // Named so `run` can read the deadline `job()` resolved — one parse of `timeout`, never two.
   const handle: JobHandle<WebhookDeliveryInput> = factoryJob<WebhookDeliveryInput>({
     name: definition.name,
@@ -212,6 +232,8 @@ export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliver
     ...(definition.queue === undefined ? {} : { queue: definition.queue }),
     ...(definition.timeout === undefined ? {} : { timeout: definition.timeout }),
     async run({ input, ctx, attempt }): Promise<WebhookReport> {
+      if (!warned) warnNoTimeout(definition.name);
+      warned = true;
       // On the clock `executeJob`'s deadline timer runs on, read as the body starts — which is
       // when that timer is armed.
       const deadline =

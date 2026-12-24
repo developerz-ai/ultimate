@@ -2,7 +2,7 @@
 // classed runs whose JOINED text is the input byte for byte. Classes only — the colours are roles,
 // so a theme recolours. Unknown language: one plain run. `defineLanguage` is the mechanism.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 
 /** The closed set of classes a run can carry; `CodeBlock.module.scss` styles each by role. */

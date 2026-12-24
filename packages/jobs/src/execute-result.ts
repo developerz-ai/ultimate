@@ -14,6 +14,10 @@ import type { StepRecord } from './steps';
  * row is `failed`, the body never ran, and it is neither a retry nor a dead letter
  * (`worker-key-busy.ts`). `interrupted` with `cancelled: true` beside it is a run somebody stopped, not
  * a drain: a new member here would stop an app's exhaustive `switch` compiling in a minor.
+ *
+ * **The next major adds `'cancelled'`** for that run, and `JobExecution.cancelled` goes. A `switch` over
+ * this type with a `default:` compiles on both; an exhaustive one, or a `Record<JobOutcome, …>`,
+ * needs the new member then.
  */
 export type JobOutcome =
   | 'completed'
@@ -29,6 +33,10 @@ export interface JobExecution {
   /**
    * The run was cancelled after it had completed a step with a compensator: this attempt undid the
    * last of them and ended the row `cancelled` (`cancel-end.ts`). Present, and `true`, only there.
+   *
+   * @deprecated Gone in the next major, which answers `outcome: 'cancelled'` for this run instead of
+   * `'interrupted'`. Read both until then:
+   * `execution.cancelled === true || (execution.outcome as string) === 'cancelled'`.
    */
   readonly cancelled?: true;
   readonly jobId: string;

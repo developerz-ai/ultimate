@@ -1,7 +1,7 @@
-// 31.45.0: ci.yml's `verify-part-*` upload keeps its document one day. The verdict job reads it in
-// the same run, and GitHub's 90-day default let one adopter's parts fill the org's artifact quota
-// until CI could not run. Keyed on the upload's `name:` line, not the template's exact bytes, so an
-// upload the app reshaped still gets it; one already holding a `retention-days` is the app's.
+// 31.45.0: ci.yml's `verify-part-*` upload keeps its document one day, not GitHub's 90, which
+// filled one org's artifact quota until CI could not run. Keyed on the upload's `name:` line, so
+// one the app reshaped still gets it; one already holding a `retention-days` is the app's, and one
+// laid out another way is listed.
 
 import { CI_WORKFLOW_PATH } from '../templates/github/ci.yml';
 import type { Codemod, CodemodResult } from './codemod';
@@ -38,6 +38,21 @@ const reindent = (indent: number): string[] =>
     .split('\n')
     .map((line) => `${' '.repeat(indent)}${line.trimStart()}`);
 
+/** A list item of the workflow: an action's step from its dash to the next one. */
+const ITEMS = /^(?= *- )/m;
+
+/** Whether an upload of a part's document, in words this did not read, still keeps it 90 days. */
+const keepsParts = (text: string): boolean =>
+  text
+    .split(ITEMS)
+    .map((item) => item.replace(/^ *#.*$/gm, ''))
+    .some(
+      (item) =>
+        item.includes('actions/upload-artifact@') &&
+        item.includes('verify-part') &&
+        !item.includes('retention-days'),
+    );
+
 export const codemod: Codemod = {
   id: 'ci-artifact-retention',
   since: '31.45.0',
@@ -56,8 +71,11 @@ export const codemod: Codemod = {
       lines.splice(last + 1, 0, ...reindent(indent));
     }
     const next = lines.join('\n');
-    if (next === file.text) return NOTHING;
+    const reason =
+      'an upload of a verify-part document is not laid out as x new wrote it, so it was left alone, and GitHub keeps each one 90 days: add retention-days: 1 beside its name:, since only the verdict of the same run reads it';
+    const skipped = keepsParts(next) ? [{ path: CI_WORKFLOW_PATH, reason }] : [];
+    if (next === file.text) return { changed: [], skipped };
     await app.write(CI_WORKFLOW_PATH, file.restore(next));
-    return { changed: [CI_WORKFLOW_PATH], skipped: [] };
+    return { changed: [CI_WORKFLOW_PATH], skipped };
   },
 };

@@ -134,11 +134,11 @@ export const CODEMODS: readonly Codemod[] = [
   verifyFloorRoadmap,
   dependabotGroup,
   runtimePin,
-  advisoryOverrides,
   ciAlarmRepo,
+  islandBudgets,
+  advisoryOverrides,
   ciDeadPlan,
   ciFrozenInstall,
   devSessionSecret,
   dockerignoreTests,
-  islandBudgets,
 ];

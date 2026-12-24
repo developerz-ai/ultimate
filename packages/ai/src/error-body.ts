@@ -6,7 +6,7 @@
 // header a proxy can echo into its own 4xx body. Two copies of either rule is two behaviours to
 // keep in step — and the scrub was on one provider only until 2026-08.
 
-import { REDACTED } from '@ultimat3/core';
+import { cutText, REDACTED } from '@ultimat3/core';
 
 /** Enough of an error body to name the field that was wrong, not enough to fill a log. */
 const DETAIL_LIMIT = 300;
@@ -30,7 +30,7 @@ export type DetailScreen = (text: string) => string;
 export const detailScreen =
   (apiKey: string): DetailScreen =>
   (text) =>
-    withoutKey(text, apiKey).slice(0, DETAIL_LIMIT);
+    cutText(withoutKey(text, apiKey), DETAIL_LIMIT);
 
 /** For an answer read without the request that asked for it: no credential is known, the cut holds. */
 export const unkeyedDetail: DetailScreen = detailScreen('');

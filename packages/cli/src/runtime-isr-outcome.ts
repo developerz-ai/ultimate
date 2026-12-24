@@ -3,6 +3,7 @@
 // anything thrown as a failure and logs it, and a redirect is an ordinary answer, not a failure.
 
 import { logger } from '@ultimat3/core';
+import { withPrimaryReads } from '@ultimat3/db';
 import type { RedirectIntent, RequestContext, RouteParams } from '@ultimat3/http';
 import { asCtx, requestAddress, takeRedirect, withAnonymousRequest } from '@ultimat3/http';
 import type { RenderResult, RouteData, RouteEntry } from '@ultimat3/render';
@@ -168,7 +169,7 @@ export async function isrOutcome(arrived: IsrRequest): Promise<IsrOutcome> {
   let decided: RedirectIntent | undefined;
   // `{ html, status }`, never the bare string: the entry stores the status beside the HTML and
   // serves it on every hit, so a 404 under `isr` is a 404 for its whole TTL.
-  const served = await isr.serve(key, () =>
+  const render = () =>
     withAnonymousRequest(ctx, new URL(data.url), async (scope) => {
       const loaded = await routeDataFor(entry.config, data);
       const to = takeRedirect(scope);
@@ -184,8 +185,13 @@ export async function isrOutcome(arrived: IsrRequest): Promise<IsrOutcome> {
       decided = to;
       await dropPage(isr, key);
       return { html: '', status: to.status };
-    }),
-  );
+    });
+  // A page on a tag is kept until that tag is busted, so it is rendered from the primary: a standby
+  // that has not replayed the write behind the bust would store the old page again, for good when
+  // the page has no ttl. One with a ttl alone promises its ttl, and stays on the replica.
+  const tags = entry.config.revalidate?.tags;
+  const kept = tags !== undefined && tags.length > 0;
+  const served = await isr.serve(key, () => (kept ? withPrimaryReads(render) : render()));
   if (decided !== undefined) return { kind: 'redirect', to: decided };
   if (!isRedirectMarker(served.entry)) return { kind: 'page', result: served.result };
   return ownOutcome(request);

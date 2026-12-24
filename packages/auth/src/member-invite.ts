@@ -3,21 +3,23 @@
 // token minted for X has no row under Y to match: cross-tenant redemption is a miss in the store,
 // not a check a caller can forget. Who may invite, seat limits and the roles offered are the app's.
 
-import { logger } from '@ultimat3/core';
+import { type Ctx, logger, parentContext, tryUseContext } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import type { Auth } from './auth';
 import { normaliseEmail } from './email';
-import { authForbidden, authWriteFailed } from './errors';
+import { AuthError, authForbidden, authWriteFailed } from './errors';
 import { putMark, takeMark } from './member-invite-marks';
 import { assertNotHeld } from './oauth-link-rules';
 import { type UpdatePrivilegesResult, updatePrivileges } from './privileges';
 import type { IssuedSession } from './session';
 import { endUserSessions } from './session-events';
+import { unverifiedWithWayIn } from './unverified-account';
 import {
   defineVerificationPurpose,
   type IssuedVerification,
   type MailSender,
   type VerificationRuntime,
+  verificationHeld,
 } from './verify';
 
 export interface DefineMemberInviteInput {
@@ -45,7 +47,11 @@ export interface AcceptInviteInput {
   readonly userId: string;
   /** What the app's wrapper decided this invite grants. Replaces the account's roles; default none. */
   readonly roles?: readonly string[] | undefined;
-  /** The caller's own session, rotated because membership is a privilege change. */
+  /**
+   * The caller's own session, rotated because membership is a privilege change: set the `cookie` this
+   * answers, so never hand a job one. In a request, an account that never verified its address and can
+   * already be signed in to joins only with it, or where the ambient actor is that account.
+   */
   readonly session?: IssuedSession['session'] | undefined;
 }
 
@@ -79,6 +85,57 @@ const tenantOf = (orgId: string): string => {
   if (orgId.trim() !== '') return orgId;
   throw authForbidden('member invite', 'it names no tenant, so accepting it would join nothing');
 };
+
+/**
+ * Before the consume, so the link is still good once the person has signed in. Unless it is `spent`:
+ * an adapter whose `takeVerification` redeemed a row its `findVerification` had not found.
+ */
+const inviteNeedsSession = (spent: boolean): AuthError =>
+  new AuthError({
+    code: 'X_UNAUTHENTICATED',
+    cause:
+      'the account at the invited address never verified it and can already be signed in to, so an invite joins it only for somebody signed in to that account',
+    fix: `memberInvite.accept(auth, { orgId, token, userId, session })   // the session of the person once signed in to that account, by password or after a password reset; an app that registers the account on its invite page signs it in first. ${spent ? "The link is spent: the adapter's findVerification has to read the rows its takeVerification redeems. Invite again" : 'The link is not spent'}`,
+    callerFix: `Sign in to the account at this address, or reset its password and then sign in, and ${spent ? 'ask for a new invite.' : 'open the invite link again. The link is still valid.'}`,
+  });
+
+/** Whether the request in flight is authenticated as `user`: a bearer token's says so with no session. */
+const askedBy = (user: AuthUser): boolean => {
+  const actor = tryUseContext()?.actor;
+  return actor?.kind === 'user' && actor.id === user.id;
+};
+
+/**
+ * Whether an HTTP request is behind this call: the ambient context's own, or one it was derived
+ * inside. `requestHeaders` is the field only the pipeline sets, and what `@ultimat3/http`'s own
+ * `hasRequest()` asks for; a job, a task's job among them, runs in a context without it. Read
+ * structurally: http is this package's own tier. `member-invite-surfaces.test.ts` (`@ultimat3/cli`)
+ * runs the real pipeline and the real worker through it.
+ */
+const inRequest = (): boolean => {
+  for (let ctx: Ctx | undefined = tryUseContext(); ctx !== undefined; ctx = parentContext(ctx)) {
+    if (Reflect.get(ctx, 'requestHeaders') !== undefined) return true;
+  }
+  return false;
+};
+
+/**
+ * Refused in every request. Outside one — a job, a task, a seed, a script, a test's setup — no
+ * visitor is asking, and an app's own code that joined such an account yesterday is told, not
+ * stopped, until `next`.
+ */
+async function assertNoOtherWayIn(auth: Auth, user: AuthUser, spent: boolean): Promise<void> {
+  if (!(await unverifiedWithWayIn(auth, user))) return;
+  const refusal = inviteNeedsSession(spent);
+  if (inRequest()) throw refusal;
+  // Not the refusal's own fix: a session handed to a job is rotated there, where nobody can set the
+  // new cookie, so the person would be signed out.
+  logger.warn('auth.member_invite.accepted_without_session', {
+    userId: user.id,
+    cause: refusal.cause,
+    fix: 'withChildContext({ actor: userActor({ id: userId }) }, () => memberInvite.accept(auth, { orgId, token, userId }))   // in a job: as the person who accepted, the actor of the request that queued it; or accept in that request, with its session',
+  });
+}
 
 /**
  * The sender accept's runtime carries: `consumeVerification` reads the store and the clock and
@@ -119,20 +176,30 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
     },
 
     async accept(auth, accept) {
-      const consume = (identifier: string) =>
-        purpose.consume(runtime(auth, consumeOnly), { identifier, token: accept.token });
+      const { token } = accept;
+      const store = runtime(auth, consumeOnly);
+      const consume = (identifier: string) => purpose.consume(store, { identifier, token });
       // The refusal a bad token gets, word for word, asked of the verification door itself under a
       // key no invite can have (`storeKey` only ever writes strings): one factory, so a renamed
       // purpose cannot make an unknown account read differently from a wrong link.
+      const noInvite = JSON.stringify([accept.orgId, null]);
       const refuse = async (): Promise<never> => {
-        await consume(JSON.stringify([accept.orgId, null]));
+        await consume(noInvite);
         // Reached only by a store that answered a row for a key nothing wrote: it broke the seam.
         throw authWriteFailed('takeVerification', 'x_verifications');
       };
-      const user = await auth.adapter.findUserById(accept.userId);
+      const found = await auth.adapter.findUserById(accept.userId);
+      const user = found?.disabledAt === null ? found : null;
+      // Keyed on THIS account's address: a link forwarded to another account finds no row.
+      const key = user === null ? noInvite : storeKey(accept.orgId, user.email);
+      const held = await verificationHeld(store, { purpose: purpose.name, identifier: key, token });
       // Which accounts exist, and which are disabled, is not this caller's to learn.
-      if (user === null || user.disabledAt !== null) return await refuse();
-      // Checked BEFORE the consume, so the refusal leaves the link live for after the move.
+      if (user === null) return await refuse();
+      // Nor is anything below it, without the link: a token the store does not hold is consumed
+      // here, which refuses it in the words every bad link gets. Consumed and not just refused, so
+      // an adapter whose own `takeVerification` knows more than the read it inherited still joins.
+      if (held === false) await consume(key);
+      // Checked BEFORE a held link is spent, so the refusal leaves it live for after the move.
       if (user.orgId !== null && user.orgId !== accept.orgId) {
         throw authForbidden(
           'member invite',
@@ -141,10 +208,14 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
       }
       // The link proves the inbox; only a session proves the account is the reader's. An issuer the
       // app never proved may have made the one at this address, and still signs in to it.
-      if (accept.session?.userId !== user.id) await assertNotHeld(auth, user);
-      // Keyed on THIS account's address: a link forwarded to another account finds no row.
-      const key = storeKey(accept.orgId, user.email);
-      await consume(key);
+      if (accept.session?.userId !== user.id) {
+        await assertNotHeld(auth, user);
+        // Nor may a password somebody set there, or any other way in, gain what this invite grants.
+        if (user.orgId !== accept.orgId && !askedBy(user)) {
+          await assertNoOtherWayIn(auth, user, held === false);
+        }
+      }
+      if (held !== false) await consume(key);
       // Already a member of this org: the link is spent and nothing was granted, so there is
       // nothing for a revoke to take back — no `joined` mark, which is what keeps a founder who
       // redeems an invite to their own org out of revoke's reach.

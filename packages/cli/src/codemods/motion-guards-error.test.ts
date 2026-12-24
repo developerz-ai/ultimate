@@ -38,6 +38,15 @@ describe('unit · codemod motion-guards-error', () => {
     expect(result.changed).toEqual([SHIPPED_GUARD_CONFIG]);
   });
 
+  test('an allow row the app wrote rides through as written', async () => {
+    const allow = { 'raw-fetch': [{ glob: 'packages/x/src/a.ts', why: 'a vendor SDK' }] };
+    const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: JSON.stringify({ severity: { 'motion-adapter': 'warning' }, allow }),
+    });
+    await codemod.run(app);
+    expect(JSON.parse(app.files[SHIPPED_GUARD_CONFIG] ?? '')).toEqual({ severity: {}, allow });
+  });
+
   test('an error or off row is the app’s choice and is kept', async () => {
     const before = config({ 'motion-adapter': 'error', 'raw-frame-loop': 'off' });
     const app = memoryCodemodApp({ [SHIPPED_GUARD_CONFIG]: before });

@@ -4,14 +4,18 @@
 
 const BARE_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-const quoted = (text: string): string =>
-  `'${text
+/** `text` as TypeScript source, in the quotes Biome keeps: single, or double when that escapes less. */
+export function quoted(text: string): string {
+  const quote = text.split("'").length > text.split('"').length ? '"' : "'";
+  const escaped = text
     .replaceAll('\\', '\\\\')
-    .replaceAll("'", "\\'")
+    .replaceAll(quote, `\\${quote}`)
     .replaceAll('\n', '\\n')
     .replaceAll('\r', '\\r')
     .replaceAll(' ', '\\u2028')
-    .replaceAll(' ', '\\u2029')}'`;
+    .replaceAll(' ', '\\u2029');
+  return `${quote}${escaped}${quote}`;
+}
 
 /** `__proto__` written bare or quoted SETS the prototype; only a computed key stays a key. */
 const keyOf = (key: string): string =>

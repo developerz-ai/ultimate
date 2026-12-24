@@ -3,7 +3,7 @@
  * shipped locale. Under every app catalog, so an app overrides any framework key and forgets none.
  */
 
-import { DEFAULT_LOCALE } from '@ultimat3/core';
+import { DEFAULT_LOCALE } from '@ultimat3/core/page';
 import { type Catalog, loadCatalog } from './catalog';
 import en from './catalogs/en.json';
 import es from './catalogs/es.json';

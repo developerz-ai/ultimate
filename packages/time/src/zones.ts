@@ -4,7 +4,7 @@
  * is no offset table to keep in sync and no `date-fns-tz` dependency.
  */
 
-import { assertLocale, cachedFormatter } from '@ultimat3/core';
+import { assertLocale, cachedFormatter } from '@ultimat3/core/page';
 import { timezoneInvalid } from './errors';
 import type { Instant } from './instant';
 import { canonicalTimeZone } from './zone-canonical';

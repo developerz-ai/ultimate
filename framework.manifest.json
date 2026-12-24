@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "adba77098184fa3828425465717799a8e69a5550464fd33dbd55900e3e81e2f3",
+  "buildId": "3671c78c2f7691fca0f93ec253579564683c12ba4e74d04cfd989be302f2d7d5",
   "tiers": {
     "0": [
       "core",
@@ -5250,11 +5250,6 @@
       "code": "X_RELEASE_HEAD_NOT_MAIN",
       "owner": "scripts",
       "at": "scripts/release-due.ts"
-    },
-    {
-      "code": "X_RELEASE_LANE_PATCH_ONLY",
-      "owner": "scripts",
-      "at": "scripts/lib/release-lane.ts"
     },
     {
       "code": "X_RELEASE_MAJOR_WINDOW",

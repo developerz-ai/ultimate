@@ -62,7 +62,7 @@ Declared one per file in a feature's `actions/` (`actions/publish-post.ts`, what
 | `http.path` | `string` | no | pins the URL whatever the app's `pathStyle` derives — for a path a caller already holds (`'/api/uploads/signed'`) or a resource-shaped one (`'/orders/:id/refund'`). Lowercase static segments and `:param`s, never `/_x`; each `:param` a REQUIRED `t.string` key of `input:`, else `X_ACTION_HTTP_PATH_INVALID` at registration. The URL's value joins the body before the input is parsed, so the schema, the policy, `row` and the handler read one object; a body naming the key with another value is **400** `X_HTTP_PATH_INPUT_CONFLICT`, never overridden. Under a bearer mount the pin is served at the prefix (`/v1/orders/:id/refund`) — and still at its own path, with the cookie session, as every pin is; the policy decides both. `derivePath(name)` refuses a template; `actionHttpPath(name, { id })` fills it. A `deprecated.replacedBy` naming one is `X_ACTION_DEPRECATION_INVALID`. An inbound webhook is not this door: it is `webhookReceiver()` ([Jobs and workflows](Jobs-And-Workflows#inbound-webhooks)) |
 | `http.method` | `'POST'` · `'PUT'` · `'PATCH'` · `'DELETE'` | no — `'POST'` | the verb the pin answers; needs `http.path`. `X_ACTION_PATH_DUPLICATE` keys on method and path, so `PUT /orders/:id` and `DELETE /orders/:id` are two actions. `action.client()` sends it and fills the URL from the input (each value one encoded segment, the key left out of the body); `rpc()` by name cannot see a pin. In `openapi.json`: `{id}`, an `in: path` required parameter, the key gone from the request body, the operation under the declared verb. `x.manifest.json` writes `http: { path, method }` for a pin only; moving it is breaking. `As of 2026-11`. A pinned query on the same template shares the path item, merged PER METHOD (`As of 2026-12`: before, the query's item replaced the actions' operations in the spec and the typed client); one method both declare is `X_OPENAPI_METHOD_CLASH`, and so are two pins spelling one template with different parameter names (`/orders/:id` beside `/orders/:orderId`, whatever their methods): OpenAPI reads them as one path, so name the parameter the same on every pin (`As of 2026-12`) |
 | `errors` | `readonly string[]` | no — `x g action` writes `errors: []` | the refusals a caller may branch on, each a registered 4xx code listed once (`X_ACTION_ERRORS_INVALID` otherwise, at `action()`). Declared, the list is CLOSED — see [Declared refusals](#declared-refusals-errors). Absent: today's open contract, bytes unchanged. `As of 2026-11` |
-| `native` | `{ success: (output) => path; refusal?: (refusal) => path; echo?: string[]; download?: (output) => NativeDownload \| undefined }` | no — expected on an action a `page.tsx` `<form method="post">` posts to: `X_NATIVE_FORM_UNANSWERED` is a warning on `main`, a refusal planned for `next` | the answer a browser's own form submission gets: `303` to a path, the outcome in a one-read flash — or, when `download(output)` answers a file, a `200` text attachment with no redirect and no flash ([below](#a-file-instead-of-a-page)). A fetch or MCP caller is answered exactly as before — see [Native forms](#native-forms-native). `As of 2026-11` |
+| `native` | `{ success: (output) => path; refusal?: (refusal) => path; echo?: string[]; download?: (output) => NativeDownload \| undefined }` | no — expected on an action a `page.tsx` `<form method="post">` posts to, unless its handler reaches `setRedirect()`: `X_NATIVE_FORM_UNANSWERED` is a warning on `main`, a refusal planned for `next` | the answer a browser's own form submission gets: `303` to a path, the outcome in a one-read flash — or, when `download(output)` answers a file, a `200` text attachment with no redirect and no flash ([below](#a-file-instead-of-a-page)). A fetch or MCP caller is answered exactly as before — see [Native forms](#native-forms-native). `As of 2026-11` |
 | `handle({ input, ctx, decide, idempotencyKey })` | `(args) => Promise<Output>` | yes | the body. Parsed `input`, ambient `ctx`, [`decide(rows)`](Policies-And-Authz#many-rows-in-one-action--deciderows), and the caller's [`idempotencyKey`](#a-dry-run-and-the-idempotency-key). Returns `output`-shaped data |
 
 **`.sensitive()` on an input field** — `cardPan: t.string.sensitive()` — means sent in, never
@@ -236,10 +236,11 @@ An action that answers in pieces declares `stream: <chunk schema>` and writes `h
 
 | Caller | Gets |
 |---|---|
-| `accept: text/event-stream` on its route | `event: chunk` per yield (parsed by `stream` first), then one `event: done` (output) or `event: error` (problem document). Each `chunk` and the `done` frame carry their instants on a `dates:` field, which a reader that does not know it ignores. A fault after the first chunk is recorded as the JSON path's is — monitor (5xx), `hooks.onError`, log line — once (`reportLateFault`, `@ultimat3/http`); a reader's cancel is not a fault; `x-accel-buffering: no`, a `: keep-alive` every 15 s |
+| `accept: text/event-stream` on its route | `event: chunk` per yield (parsed by `stream` first), then one `event: done` (output) or `event: error` (problem document). Each `chunk` and the `done` frame carry their instants on a `dates:` field, which a reader that does not know it ignores. A fault after the first chunk is recorded as the JSON path's is — monitor (5xx), `hooks.onError`, log line — once (`reportLateFault`, `@ultimat3/http`); a reader's cancel is not a fault; `x-accel-buffering: no`, a `: keep-alive` every 2 s |
 | anything else — JSON, MCP, `.job()`, `.as()`, a direct call | the generator drained, the output alone: one contract |
 | refused before the handler starts (policy, input, rate limit) | the ordinary problem response, never a stream |
 | the client leaves mid-stream | `ctx.signal` aborts inside the handler |
+| the client reads slower than the handler yields | the handler waits at its `yield` with at most 64 KiB made ahead, and goes on as the client reads. One that stops reading altogether is cut by the socket's idle limit (the request deadline plus 2 s, 32 s by default), which aborts `ctx.signal`. So never `yield` inside `withTransaction`: a slow reader would hold its connection. `As of 2026-12` |
 | a browser | `clientStream({ url, body })` from `@ultimat3/core`: `fetch`, never `EventSource` |
 | a `Date` in the output | a `Date` again in `clientStream` and the typed client: the server names each instant's path (`x-ultimate-dates` on the plain and the enveloped 200, `dates:` on each `chunk` and the `done` frame) and the client revives it. The body and OpenAPI are unchanged; a client ignoring the header reads the ISO string. `As of 2026-11-19` (`packages/action/src/record-wire.ts`, `packages/action/src/http-stream.ts`). The header is capped at 1,536 bytes (`WIRE_DATES_MAX_BYTES`): an answer whose instants need one path each — a `string \| Date` column, a `[label, instant]` tuple — past that is sent with no `x-ultimate-dates` (and no `dates:` line), the client reads those instants as ISO strings, and the operation is logged once at `warn` as `http.wire_dates_dropped`. `As of 2026-11-19`. |
 
@@ -300,6 +301,80 @@ export const load = async (): Promise<{ readonly answer: ActionAnswer | null }> 
 | field values are not carried back | a password or a card number does not belong in a cookie; the form re-renders empty, or the page keeps a draft |
 | `ctx.submission?.id` in `handle`, `refusal.submission` in `native.refusal`, `useSubmissionId()` on the page | the same id the redirect carries and the flash cookie ends in when the post lands on a path on this site (a landing on another origin carries neither, so only the handler and `native.refusal` see the id), `As of 2026-12` (#1576): key app state that rides with a submission (a short-lived sealed echo of what was typed, say) to it, and the page that `?x_answer=` names reads its own, never another tab's. `ctx.submission` is absent, as a key, for a JSON, MCP or job call and for a direct call; it is set only on a browser's own form post to an action declaring `native`, and a child scope inside `handle` keeps it. `refusal.submission` is set for every refusal, including one by the input schema, which runs no handler. `useSubmissionId()` returns the id the URL names, or `null` (no id, not an id's shape, no request); it reads and clears nothing, so ask as often as needed. Like `useActionAnswer` it needs the request's own context: inside a scope derived from it (`withChildContext`) it is `X_NO_REQUEST`, not `null`. Nothing proves the framework minted a URL's id: state keyed to it is a hint, not an authenticated fact |
 
+### One submission per rendered form
+
+With no script on the page, a double click on a submit button sends the form twice. Give the form a key and the two are one submission:
+
+```tsx
+// app/posts/new/page.tsx
+import { derivePath, FORM_KEY_FIELD, useFormKey } from '@ultimat3/action';
+import { t } from '@ultimat3/i18n';
+
+// `load:` of the page's `defineRoute({ render: 'ssr', … })`
+export const load = async (): Promise<{ readonly formKey: string | null }> => ({
+  formKey: useFormKey(),
+});
+
+export const NewPost = (props: { readonly data: { readonly formKey: string | null } }) => (
+  <form method="post" action={derivePath('createPost').path}>
+    <input type="hidden" name={FORM_KEY_FIELD} value={props.data.formKey ?? ''} />
+    <input name="title" aria-label={t('posts.titleLabel')} required />
+    <button type="submit">{t('posts.create')}</button>
+  </form>
+);
+```
+
+| The form is posted again | Answer |
+|---|---|
+| while the first post is still running | waits for it, then lands where it landed. Never `X_IDEMPOTENCY_CONFLICT` |
+| within 10 seconds after the first was accepted, unchanged | the same `303`; nothing runs |
+| later than that, unchanged (Back, and send again) | runs. By then it is a person's new post: a card that was fixed, a post published again after it was withdrawn |
+| edited | runs: other content is another submission |
+| after a refusal, a 5xx or a timeout that wrote nothing | runs |
+| from a second tab, or the page loaded again | runs: each render has its own key |
+| after the first write changed who may post (published the draft, used up the grant, moved the person to the org it made) | the same `303`. It is answered before the policy, and holds only the address the first post was sent to: that page runs its own policy |
+| after the person switched to another org in another tab | runs, in that org. The one exception: they switched, and sent the same page again, while the first post was still running. That is taken for a copy, for a first post that makes an org and moves them there looks the same |
+
+In doubt both run, as with no key. An identical post from the same page is taken for a copy in two spans only: while the first one runs, and for 10 seconds after it. The browser shows the answer to its LAST post, so after a double click the page that opens reads `repeated: true`:
+
+```ts
+import { type AnyAction, useActionAnswer } from '@ultimat3/action';
+
+declare const createPost: AnyAction; // the action the form posts to
+
+// in the `load:` of the page the form lands on
+export const load = async () => {
+  const answer = useActionAnswer(createPost);
+  return {
+    saved: answer?.outcome === 'success',
+    // Say "already received" here, or treat it as any success. Nothing in the framework shows it.
+    alreadyReceived: answer?.outcome === 'success' && answer.repeated === true,
+  };
+};
+```
+
+| Rule | Why |
+|---|---|
+| the action needs a `native:` answer, and no `idempotent: true` | what is kept is where the post landed. The key is the `Idempotency-Key` of a client that cannot set a header, in the same store; a post that sends the header uses the header alone |
+| call `useFormKey()` in `load`, once: one key serves every form on the page | for an anonymous visitor it sets a cookie (`__Host-x_form`, random, `HttpOnly`, for the browser session), and a header after the first flush is `X_STREAM_ALREADY_FLUSHED` |
+| only a key this app made counts | it carries the app's own mark (its signing secret, `ULTIMATE_CURSOR_SECRET`). An invented one, or one from before that secret rotated, is ignored: the form is sent, unprotected |
+| a key names nobody's answer by itself | the member, or the anonymous browser's cookie, is part of the record: two visitors handed one page each get their own. The cookie also makes an anonymous page `private`, so a CDN no longer holds it |
+| `null` on a `static` or `isr` page, and the server log says so (`action.form-key.shared-document`) | one document for every visitor. The form works, unprotected; make the page `ssr`. Never bake a row id into such a page instead: every visitor would send the same one |
+| leave the key out of a form a person sends twice on purpose from one page ("+1", "add another") | the same content within 10 seconds is a copy, and writes nothing |
+| **upgrade in one deploy, add the field in the next** | a pod still on the release before refuses the hidden field as undeclared (`X_INPUT_INVALID`), and the visitor cannot see why. The same after a rollback |
+| not covered: an answer that sets a cookie or a header of its own (sign-in, sign-up, sign-out), a `download`, a landing on another origin | landing there again would not say all the first answer said. The copy waits its turn, then runs. For a sign-up, a unique column is still what refuses the second |
+| not covered either: a landing with a `#fragment`, a query member named as a credential or a signature (`token`, `x-sig`), at any depth (`?next=/reset?token=…`) | the address rests in `x_idempotency` for a day. A secret in the PATH (`/reset/abc`) or under an innocent name (`?code=abc`) is not recognised, and does rest there: do not land on one |
+| a copy writes no `audit` record and spends no rate limit or meter | nothing was attempted. At most 4 copies of one post wait in a process; the rest run as if they had no key, so a flood meets the limit |
+| several web processes: nothing to do with a database | the boot installs the Postgres store whatever `configureIdempotency` says. `configureIdempotency({ scope: 'shared' })` makes a boot without one an error (`X_IDEMPOTENCY_NOT_SHARED`); `x new` leaves it as a comment in `apps/web/server.ts`. With no database each process keeps its own records, and a copy that reaches another one runs |
+| a store of your own needs `endLost` | without it the form of a killed process would be held for a day, so the key changes nothing and the log says so once (`action.form-key.store-unfit`) |
+
+One small row is kept per accepted post for the idempotency window (24 h), and none for a refused one. A form left open longer than that still sends. If the process running a post is killed, the form is held until the run could no longer be going: the run ceiling plus 15 seconds, 75 s by default. Until then each press waits and ends in the request deadline's 504; the first one after it runs. `As of 2026-12`.
+
+| Two writes can still happen when | What prevents it |
+|---|---|
+| the database takes the write and then refuses to record it (it fell over between the two). The visitor lands; a press 75 seconds later finds no accepted post, and runs | a unique column on what must exist once |
+| a handler ignores `ctx.signal` and writes after the form was given up on, 75 seconds after it began | `withTransaction` around the write: past the ceiling its statements are refused |
+
 ### A file instead of a page
 
 Something shown once — recovery codes after `enrolTotp` — is saved by posting a form, with scripting off and no `data:` URL (`safeUrl` refuses one). Declare `download` beside `success`: a successful native post is answered with the output as a text file, or, when `download` answers `undefined`, lands on `success(output)` exactly as without it.
@@ -357,7 +432,7 @@ export const SaveCodes = () => (
 
 `As of 2026-12`.
 
-**Enforced.** The `manifest` step of `x verify` reads every component under `apps/*/{app,site,shared}/` (`page.tsx` alone until 2026-12; a test and an island excepted) for a `<form method="post">` whose `action` names an action — a literal path, `derivePath(name).path`, `actionHttpPath(name, …).path`, or a `const` in the same file holding one — and reports one with no `native` as `X_NATIVE_FORM_UNANSWERED`, the `file:line` and the fix. On `main` it is a **warning** — listed under the step's `warnings` in `--json`, the step stays green — because refusing it would turn an app's gate red between two minors (`X_BREAKING_ON_MAIN`); the refusal is planned for `next`. `As of 2026-12`.
+**Enforced.** The `manifest` step of `x verify` reads every component under `apps/*/{app,site,shared}/` (`page.tsx` alone until 2026-12; a test and an island excepted) for a `<form method="post">` whose `action` names an action — a literal path, `derivePath(name).path`, `actionHttpPath(name, …).path`, or a `const` in the same file holding one — and reports one with no `native` whose handler reaches no `setRedirect()` (followed by name through the app's own files, eight names deep) as `X_NATIVE_FORM_UNANSWERED`, the `file:line` and the fix. On `main` it is a **warning** — listed under the step's `warnings` in `--json`, the step stays green — because refusing it would turn an app's gate red between two minors (`X_BREAKING_ON_MAIN`); the refusal is planned for `next`. `As of 2026-12`.
 
 ## The fluent surface
 
@@ -494,9 +569,10 @@ export const likePost = mutator({
 | `X_INPUT_INVALID` | body fails the `input` schema — including a string (or a `t.record` key) carrying U+0000, which every string-backed `t` refuses because Postgres `text`/`jsonb` cannot store it. Tabs, newlines and the other C0 controls are accepted. `As of 2026-09-29` | `x actions show <name> --json` prints the expected schema |
 | `X_FORBIDDEN` | the policy said no — one code for the direct call, the HTTP 403 and the MCP tool error | grant the capability, or call as an actor who has it |
 | `X_UNAUTHENTICATED` | no session; anonymous actor hit a policy needing one (401) | sign in, or send a valid token |
-| `X_IDEMPOTENCY_CONFLICT` | key reused with a different payload, or still in flight | send a fresh `Idempotency-Key`, or retry after the first settles |
+| `X_IDEMPOTENCY_CONFLICT` | key reused with a different payload, or still in flight: the problem document's `meta.reason` says `payload-mismatch` or `in-flight` | send a fresh `Idempotency-Key`, or retry after the first settles |
 | `X_IDEMPOTENT_REPLAY_REDACTED` | a replay of an answer whose secret-named field (`isRedactedKey`, or a `Secret`) was stored as `[redacted]` — the first call ran, its answer is not kept in plaintext (409) | read the effect with a query; a new `Idempotency-Key` runs the call again |
 | `X_IDEMPOTENCY_OUTPUT_UNSERIALIZABLE` | a keyed handler's answer holds a value JSON has no form for (a `bigint`), so no retry could replay it. The handler ran, and a retry replays this refusal | return JSON from `handle`: `String(id)` for a `bigint`, then send a fresh `Idempotency-Key` |
+| `X_IDEMPOTENCY_REPLAYED_FAILURE` | the first attempt under this key failed with no code of its own, or its process was killed before it recorded an outcome: it may have committed, and is never run again under the key (500, `x-ultimate-replayed: 1`) | read whether its write landed, then send a fresh `Idempotency-Key` |
 | `X_IDEMPOTENCY_RESERVATION_LOST` | an idempotent action inside a transaction outlived the request deadline and a retry took its key; its transaction rolls back (409) | resend with the same `Idempotency-Key` |
 | `X_ACTION_ERRORS_INVALID` | an `errors:` entry is not `X_SCREAMING_SNAKE`, has no registered 4xx status, or repeats | `defineError({ code, status })` first and import it, then list it once |
 | `X_ERROR_UNDECLARED` | a test or dev run threw a 4xx code outside `errors:`, or `.contract()`'s scan found one | add `'<CODE>'` to `errors:`, or stop throwing it there |

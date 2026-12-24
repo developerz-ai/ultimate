@@ -90,6 +90,11 @@ export function stagedMultipart(options: StagedMultipartOptions): MultipartCapab
       await openSession(assertSafeKey(key), uploadId);
       const part = { partNumber, etag: etagOf(bytes), size: bytes.byteLength };
       await store.writePart(uploadId, part, bytes);
+      // Dropped while this part was being written: what it left has no session for a sweep to list.
+      if ((await store.session(uploadId)) === undefined) {
+        await store.drop(uploadId);
+        throw uploadUnknown(options.driver.name, key, uploadId);
+      }
       return part;
     },
 

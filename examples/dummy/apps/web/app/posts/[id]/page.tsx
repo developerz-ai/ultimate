@@ -13,7 +13,13 @@ import { excerptOf } from '@postly/domain';
 import { useT } from '@postly/i18n';
 import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
-import { actionHttpPath, derivePath, useActionAnswer } from '@ultimat3/action';
+import {
+  actionHttpPath,
+  derivePath,
+  FORM_KEY_FIELD,
+  useActionAnswer,
+  useFormKey,
+} from '@ultimat3/action';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import {
@@ -210,7 +216,8 @@ export const config = defineRoute({
     const row = oneRow(await memberQueries.postById({ orgId: useActor().orgId, postId }), postId);
     // Publish, withdraw and comment all declare `native`: each lands back here, and a refused one
     // left its code in the flash. Read once, here, where a header can still be set.
-    return { ...row, answer: useActionAnswer() };
+    // The key makes each of them one submission: a double click publishes, or comments, once.
+    return { ...row, answer: useActionAnswer(), formKey: useFormKey() };
   },
   meta: ({ data, t }) => ({
     title: t('app.post.metaTitle', { title: data.title }),
@@ -221,10 +228,11 @@ export const config = defineRoute({
 
 /**
  * The row the loader unwrapped, not the page of rows the read answered — and what the last native
- * form on this page left. `answer` is optional: a test's `load` answers the row alone.
+ * form on this page left, and the key its forms carry. Both optional: a test's `load` answers the row.
  */
 type PostPage = Awaited<ReturnType<typeof memberQueries.postById>>[number] & {
   readonly answer?: ActionAnswer | null;
+  readonly formKey?: string | null;
 };
 
 export function Page(props: { readonly data: PostPage }): JSX.Element {
@@ -346,6 +354,7 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
               >
                 <input type="hidden" name="postId" value={props.data.id} />
                 <input type="hidden" name="orgId" value={props.data.orgId} />
+                <input type="hidden" name={FORM_KEY_FIELD} value={props.data.formKey ?? ''} />
                 <Button type="submit">{t('app.post.publish')}</Button>
               </form>
             </Show>
@@ -359,6 +368,7 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
               >
                 <input type="hidden" name="postId" value={props.data.id} />
                 <input type="hidden" name="orgId" value={props.data.orgId} />
+                <input type="hidden" name={FORM_KEY_FIELD} value={props.data.formKey ?? ''} />
               </ConfirmDialog>
             </Show>
           </div>
@@ -393,6 +403,7 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
           {/* `postRead` decides on the org, so it travels in the input — including on the
               pre-hydration path, which would otherwise fail the action's own schema. */}
           <input type="hidden" name="orgId" value={props.data.orgId} />
+          <input type="hidden" name={FORM_KEY_FIELD} value={props.data.formKey ?? ''} />
           <label class={styles.label} for="comment-body">
             {t('app.post.commentsHeading')}
           </label>

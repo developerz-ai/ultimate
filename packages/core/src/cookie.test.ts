@@ -68,6 +68,30 @@ describe('readCookies', () => {
     ]);
   });
 
+  // RFC 6265 allows a space and a tab around a pair. Every other octet is the name's or the value's.
+  test('only a space and a tab are trimmed: any other character stays part of the name', () => {
+    expect(readCookies(' \t a \t = 1 \t ;\tb=2')).toEqual([
+      ['a', '1'],
+      ['b', '2'],
+    ]);
+    for (const octet of ['\u00a0', '\u000b', '\u000c', '\ufeff']) {
+      expect(readCookies(`${octet}a=1; a${octet}=2; a=${octet}3${octet}`)).toEqual([
+        [`${octet}a`, '1'],
+        [`a${octet}`, '2'],
+        ['a', `${octet}3${octet}`],
+      ]);
+      expect(readCookie(`${octet}a=1; a=2`, 'a')).toBe('2');
+    }
+  });
+
+  test('a long run of spaces inside a value costs one pass, not one per space', () => {
+    const value = `x${' '.repeat(100_000)}y`;
+    const started = performance.now();
+    expect(readCookie(`a=${value}`, 'a')).toBe(value);
+    // One pass is under a millisecond; a pass per space is five billion steps.
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   test('no header, or one that is not a string, is no cookie', () => {
     expect(readCookies(null)).toEqual([]);
     expect(readCookies(undefined)).toEqual([]);

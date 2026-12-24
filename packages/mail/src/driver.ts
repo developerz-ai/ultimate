@@ -15,7 +15,7 @@ import {
 import { adapterSlot } from '@ultimat3/core/adapter';
 import { driverUnavailable, mailCredentialMissing } from './errors';
 import { mailIdempotencyKey, mailMessageIdToken } from './idempotency';
-import { recipientWarnings } from './recipient-shape';
+import { warnNotMailbox } from './recipient-shape';
 import type { RetainedMime } from './retain-mime';
 
 /** The rendered envelope. Everything a transport needs; nothing it does not. */
@@ -154,13 +154,12 @@ export interface MemoryMailDriverOptions {
  */
 export function memoryMailDriver(options: MemoryMailDriverOptions = {}): MemoryMailDriver {
   const sent: SentMail[] = [];
-  const warnRecipients = recipientWarnings();
   return {
     name: 'memory',
     sent,
     send(message: MailMessage): Promise<SendResult> {
       const result = resultFor('memory', message, `mem_${nanoid(12)}`);
-      warnRecipients(message.mailId, result.accepted);
+      warnNotMailbox(message);
       sent.push({ at: (options.clock ?? liveClock).now(), message, result });
       return Promise.resolve(result);
     },

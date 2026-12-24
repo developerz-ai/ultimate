@@ -1,13 +1,17 @@
 // One responsibility: ONE browser shared by the suites of a test process that ask for it by the
 // same key — opened by the first, a holder count per suite, closed by the last out or at the run's
-// end. Opening and closing a browser is `cdp-browser.ts`; this file only decides WHEN.
+// end, and opened anew when it died in between. `cdp-browser.ts` opens and closes; this decides WHEN.
 
 import { afterAll } from 'bun:test';
 import type { E2eBrowser } from './cdp-browser';
 import { E2E_BROWSER_OPEN_MS } from './cdp-browser';
+import { answersWithin } from './e2e-probe';
 
 export interface E2eBrowserLease {
-  /** The shared browser: opened by the first lease of its key, `undefined` with no browser here. */
+  /**
+   * The shared browser: opened by the first lease of its key, and by a later one that found it
+   * dead. `undefined` with no browser here.
+   */
   readonly opened: Promise<E2eBrowser | undefined>;
   /** This holder is done. Idempotent. The last one out closes it, unless the run closes it at its end. */
   release(): Promise<void>;
@@ -23,9 +27,28 @@ export interface E2eBrowserLeases {
 }
 
 interface Held {
-  readonly opening: Promise<E2eBrowser | undefined>;
+  /** The newest open: a lease that finds the browser dead replaces it, for every holder after. */
+  opening: Promise<E2eBrowser | undefined>;
   holders: number;
 }
+
+/** How long a live browser gets to answer before a new holder is given another one. */
+const ANSWER_MS = 5_000;
+
+/**
+ * The browser while it lives, else a new one — the dead one's profile and children gone first. Bun
+ * ends every process a test process started when a test runs out of time, a leased browser with
+ * them. Asked through the page, as an e2e run asks before each test (`e2e-run.ts`): a browser told
+ * to end may still answer a call of its own, and no page of it does (20 of 20, Chrome 159).
+ */
+const living = async (
+  browser: E2eBrowser | undefined,
+  open: () => Promise<E2eBrowser | undefined>,
+): Promise<E2eBrowser | undefined> => {
+  if (browser === undefined || (await answersWithin(browser.page, ANSWER_MS))) return browser;
+  await browser.close();
+  return open();
+};
 
 /** Its open already failed in front of the holder that awaited it: the close has nothing to add. */
 const closeHeld = async (held: Held): Promise<void> => {
@@ -47,19 +70,23 @@ export function createE2eBrowserLeases(): E2eBrowserLeases {
     lease(key, open) {
       let shared = held.get(key);
       if (shared === undefined) {
-        const made: Held = { opening: open(), holders: 0 };
-        held.set(key, made);
-        // A failed open is nobody's to share: the next holder opens afresh and meets its own error.
-        made.opening.catch(() => {
-          if (held.get(key) === made) held.delete(key);
-        });
-        shared = made;
+        shared = { opening: open(), holders: 0 };
+        held.set(key, shared);
+      } else {
+        // Chained, so suites that ask at the same moment are answered in turn: the first finds the
+        // browser dead and opens one, and the next finds that one alive.
+        shared.opening = shared.opening.then((browser) => living(browser, open));
       }
       const mine = shared;
+      const { opening } = mine;
+      // A failed open is nobody's to share: the next holder opens afresh and meets its own error.
+      opening.catch(() => {
+        if (held.get(key) === mine) held.delete(key);
+      });
       mine.holders += 1;
       let released = false;
       return {
-        opened: mine.opening,
+        opened: opening,
         async release() {
           if (released) return;
           released = true;

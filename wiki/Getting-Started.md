@@ -1,233 +1,269 @@
 # Getting started
 
-```
+```bash
 bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
 ```
+
+Then open <http://localhost:3000>. You need Bun **>= 1.5.0** and git, nothing else: no Docker, no service, no `.env` to fill in. `.env.development` ships committed non-secret defaults, and an empty `DATABASE_URL` means embedded PGlite → [Installation](Installation) · [Bare VM](Bare-VM).
+
+| Step | Empty Bun cache |
+|---|---|
+| `bunx create-ultimate myapp` | 4.7 s |
+| `bun run setup` | 16.1 s |
+| `bun run dev`, to the first page | 3.5 s |
+| **a running app** | **24.3 s** |
+
+One run on an 8-core laptop with little else running, `As of 2026-12-24`; three runs while that machine was fully loaded took 63 to 80 s. Medians from a CI runner, and the script that takes them: [Compared](Compared#measured-and-how-to-reproduce-it).
 
 Building a blog or an API rather than a dashboard? Add `--shape blog` or `--shape api` to the
 first command: [Shapes](Shapes) says what each writes and leaves out.
 
+**Ran it before? `bunx create-ultimate@latest myapp`.** Without `@latest`, `bunx` can answer from its own cache and scaffold the release you ran last time (measured `As of 2026-12-24`: 33.1.3, with 33.2.0 on npm).
+
 **Four commands, and `bun run setup` is one of them.** It is the scaffold's own script, seven steps —
 `bun install`, `x merge-driver install`, an `.env.development.local` touch, `x db gen "initial"` when
 `packages/db/migrations` holds no `.sql`, `x db migrate`, `x db seed`, `x manifest` — idempotent, so
-re-running it after a pull is safe. The last step is not optional either: `x.manifest.json` is a
-projection of the loaded app, nothing else ever runs the command, and `x verify`'s `manifest` step
-refuses its absence with `X_MANIFEST_MISSING`. `bunx create-ultimate myapp && cd myapp && x dev` is what this page said until 2026-08-23 and
-it does not work: `x new` writes files and installs nothing, so the app has no `node_modules`, no `x`
-of its own, and `x dev` stops on `X_BUILD_FAILED` — *"Could not resolve `@ultimat3/ui`. Maybe you
-need to `bun install`?"*
+re-running it after a pull is safe. Skip it and `bun run dev` answers `x: command not found`: `x new`
+writes files and installs nothing.
 
 **PowerShell and cmd run the same commands.** `bun run setup` runs the app's `bin/setup.ts` —
 TypeScript that Bun executes, no bash and no WSL — and `bun run dev` and `bun run verify` are
 `x dev` and `x verify`. Windows PowerShell 5.1 has no `&&`: type the commands one per line there
 (PowerShell 7 and cmd take the line as written).
 
-No Docker daemon, no `.env` scavenger hunt, no service to provision — `.env.development` ships
-committed non-secret defaults and an empty `DATABASE_URL` means embedded PGlite.
+**`x` is the app's own CLI, on no `PATH`:** inside the app, spell it `bunx x <command>`.
 
-No service to install either — bun and git are the whole prerequisite list → [Bare VM](Bare-VM).
+`bun run dev` is ready when it prints:
 
-`bun run setup`, then `x dev`, measured on a fresh scaffold `As of 2026-08-23` (6.7s for setup on a warm
-Bun cache) — recorded **before** the `.env.development.local` touch and `x manifest` joined the
-script, so neither is in the transcript or the number, and the closing line now reads
-`next: bun run dev`:
-
-```
-$ bun run setup
-  packages/db/migrations/20260823155026_initial.sql
-✓ migration 20260823155026_initial generated
-✓ migrations applied
-✓ 1 seed(s): 2 inserted, 0 updated, 0 already stored
-setup complete — next: x dev
-
-$ x dev
+```text
   roles web, sync, worker, scheduler
   panels routes, timeline, live, jobs, db, mail, cache, policy, manifest, services, boundaries
   manifest /path/to/myapp/x.manifest.json
   introspect http://localhost:3000/_x
-✓ dev ready on http://localhost:3000 — /_x mounted (11 panels), db=embedded events=embedded storage=embedded mail=embedded cdn=none
+  mcp POST /mcp
+  mcp POST /admin/mcp
+✓ dev ready on http://localhost:3000 — /_x mounted (11 panels), db=embedded events=embedded storage=embedded mail=embedded cdn=none live=in-process
 ```
 
-`replicator` is the fifth role and is **opt-in** — it takes a replication slot, which is not
-something every `x dev` should do by starting: `x dev --role web,sync,worker,scheduler,replicator`.
+Leave it running, and open a second terminal in `myapp` for the rest of this page. Port 3000 taken? It stops on `X_PORT_IN_USE`, which names the process holding the port and prints the `--port` to use instead.
 
 ## What you get before writing a line
 
-Measured on a fresh scaffold, `As of 2026-08-23`.
+Read off a fresh scaffold, `As of 2026-12-24`.
 
-| Thing | Where | Detail |
+| Open | What it is |
+|---|---|
+| `/` | the landing page, `apps/web/site/page.tsx`: `render: 'static'`, `hydrate: 'never'`, `budget: { js: '0kb' }`, real meta + JSON-LD |
+| `/posts` | the example feature, `apps/web/app/post/`: an entity, a policy, two actions, a query, a job, a form |
+| `/dashboard` | `apps/web/app/dashboard/page.tsx`: `render: 'stream'`, `budget: { js: '60kb' }` for its one island, behind `policy: { permission: 'dashboard:read' }` |
+| `/admin` | the generated admin: list, detail and edit per entity, the audit log, the jobs dashboard |
+| `/_x` | the dev panel: routes, timeline, live, jobs, db, mail, cache, policy, manifest, services, boundaries |
+
+No sign-in page yet, so `x dev` answers a request with no session as a development viewer holding the `admin` role, and logs the cookie that makes you a `member` instead. Never outside development.
+
+| Service | In dev | Detail |
 |---|---|---|
-| Embedded Postgres | `.x/pgdata` | PGlite in-process, no local install; `bun run setup` migrates and seeds it |
-| In-process events | same process | `events=embedded`; the same seam NATS fills in prod |
-| S3 | `./.x/storage` | real S3 API surface via `Bun.s3` |
-| Mail | `/_x` inbox | captured, never sent |
-| Redis (the shared cache tier) | not started | the scaffold's `cache.tiers` is `['request-memo', 'lru']`; adding `'redis'` is what builds the shared rung |
-| `/_x` dev panel | `http://localhost:3000/_x` | 11 panels: routes, timeline, live, jobs, db, mail, cache, policy, manifest, services, boundaries |
-| MCP server | `x mcp serve` | 24 dev tools over `stdio` or `http` (`x mcp tools` lists them). **Not started by `x dev`** — `/mcp` on the dev server is 404 |
-| Landing page | `apps/web/site/page.tsx` | `render: 'static'`, `hydrate: 'never'`, `budget: { js: '0kb' }`, real meta + JSON-LD |
-| Dashboard | `apps/web/app/dashboard/page.tsx` | `render: 'stream'`, `hydrate: 'visible'`, `budget: { js: '64kb' }` (one island, the theme toggle), behind `policy: { permission: 'dashboard:read' }`. A `<Hole>` is the next read it does not wait for ([Routes and render modes](Routes-And-Render-Modes#what-a-hole-does)) |
-| Admin app | `apps/admin/` | one `ssr` page; your actions reach an agent through `mcp: { expose: true }` and `x mcp serve`, not through this app |
-| Green gate | `bun run verify` — `x verify` | 21 steps, in this order: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. `budgets` weighs `.x/build-stats.json` and runs `x build --target static` itself when that file is missing or older than the source, so `x verify` alone is the gate on an app nobody has built (`As of 30.0`). The first-run verdict on a fresh scaffold is measured by CI, never asserted here |
+| Postgres | embedded | PGlite in-process, in `.x/pgdata`; `bun run setup` migrates and seeds it |
+| Events | embedded | the same seam NATS fills in prod |
+| Object storage | embedded | `./.x/storage`, the S3 API surface via `Bun.s3` |
+| Mail | captured | the `/_x` inbox; nothing is sent |
+| Redis | not started | the scaffold's `cache.tiers` is `['request-memo', 'lru']`; adding `'redis'` is what builds the shared rung |
 
-`x dev` runs **every role in one process** with isolation simulated, not skipped: separate ALS contexts, a real Postgres queue, real logical replication, a real SIGTERM drain on `x stop` and on every restart. Nothing in the framework branches on `if (dev)` — only the drivers differ.
+`x dev` runs **four roles in one process**, isolated as they are in production: separate ALS contexts, a real Postgres queue, a real SIGTERM drain on `bunx x stop` and on every restart. Only the drivers differ. The embedded database has no replication stream, so live queries follow this process's own writes (`live=in-process`). `replicator` is the fifth role and is **opt-in**, against a real Postgres: `bunx x dev --role web,sync,worker,scheduler,replicator`.
 
 ## 1. Write your first action
 
-```
-x g action publish-post --feature post
-```
+Copy a post. Generate it, never hand-write it:
 
-```ts
-import { action, t } from '@ultimat3/action';
-import { tag } from '@ultimat3/cache';
-import type { Actor } from '@ultimat3/core';
-import type { JobHandle } from '@ultimat3/jobs';
-import { can } from '@ultimat3/policy';
-
-declare module '@ultimat3/cache' {
-  interface CacheTagRegistry {
-    post: true;
-    feed: true;
-  }
-}
-declare module '@ultimat3/core' {
-  interface CtxServices {
-    readonly posts: {
-      publish(id: string): Promise<{ id: string; orgId: string; title: string }>;
-      like(id: string): Promise<{ likeCount: number; likedByMe: boolean }>;
-      body(id: string): Promise<string>;
-    };
-  }
-}
-
-declare const notifySubscribers: JobHandle<{ postId: string; orgId: string }>;
-declare function ownsPost(actor: Actor | null, postId: string): boolean;
-const PostView = t.object({ id: t.uuid, orgId: t.uuid, title: t.string });
-
-export const publishPost = action({
-  input:  t.object({ postId: t.uuid, notify: t.boolean.default(true) }),
-  output: PostView,
-  policy: can<{ postId: string }>('post:publish', ({ input, actor }) => ownsPost(actor, input.postId)),
-  cache:  { invalidates: [tag.post, tag.feed] },
-  mcp:    { expose: true, description: 'Publish a draft post' },
-  async handle({ input, ctx }) {
-    const post = await ctx.posts.publish(input.postId);
-    if (input.notify) await notifySubscribers.enqueue({ postId: post.id, orgId: post.orgId });
-    return post;
-  },
-});
+```bash
+bunx x g action duplicate-post --feature post
 ```
 
-That one declaration emits six artifacts — HTTP route, OpenAPI operation, typed client function, job handle, MCP tool, test scaffold. See [Actions](Actions).
-
-Register it, with every other primitive, in one call. Importing `api/index.ts` IS the boot.
-
-```ts
-// apps/web/api/index.ts
-import { defineApi } from '@ultimat3/action';
-import * as postActions from '../app/posts/actions';
-import * as postJobs from '../app/posts/jobs';
-import * as postQueries from '../app/posts/live';
-import * as postMutators from '../app/posts/mutator';
-import * as scheduledTasks from './tasks';
-
-export const api = defineApi({
-  actions: [postActions],
-  mutators: [postMutators],
-  queries: [postQueries],
-  jobs: [postJobs],
-  tasks: [scheduledTasks],
-});
-
-export type Api = typeof api;
+```text
+  + apps/web/app/post/actions/duplicate-post.ts
+  + apps/web/app/post/actions/duplicate-post.test.ts
+  + apps/web/app/post/actions/duplicate-post.contract.test.ts
+  + apps/web/api/index.ts
+  + apps/web/exercise.ts
+  + x.manifest.json
+  + openapi.json
+✓ wrote 7 file(s) for action duplicate-post
 ```
 
-## 2. Call it from `app/`
+It is already registered (`apps/web/api/index.ts`), validated and guarded by the feature's policy. What it does is yours: the generated handler throws `X_NOT_IMPLEMENTED` until you write it. Three files.
 
-`app/` may import `api/` **types only**. The typed client is derived from those types; there is no codegen step to remember and no `fetch`.
+The work:
 
-```ts
-// apps/web/shared/client.ts
-import { rpc } from '@ultimat3/action';
-import type { Api } from '../api';
-
-export const api = rpc<Api['actions']>({ baseUrl: '/' });
+```diff
+--- a/apps/web/app/post/actions/duplicate-post.ts
++++ b/apps/web/app/post/actions/duplicate-post.ts
+@@
+-import { NotImplementedError } from '@ultimat3/core';
+@@
+     if (row === undefined) throw new PostNotFoundError({ id: input.id });
+-    throw new NotImplementedError({
+-      cause: 'duplicatePost has no body: x g declared it, its work is yours',
+-      fix: 'edit apps/web/app/post/actions/duplicate-post.ts — replace this throw with the work, then its test',
+-    });
++    return repo.insert({ orgId: row.orgId, title: row.title, price: row.price });
 ```
 
-```tsx
-// apps/web/app/posts/ui/publish-button.tsx
-import { api } from '../../../shared/client';
-import { t as translate } from '@ultimat3/i18n';
-import type { PostView } from '@myapp/domain';
+Its test, in place of the one that expects the refusal:
 
-export function PublishButton(props: { post: PostView }) {
-  const publish = async (): Promise<void> => {
-    await api.publishPost({ postId: props.post.id, notify: true });
-  };
-  return (
-    <button type="button" onClick={publish}>
-      {translate('post.publish')}
-    </button>
-  );
-}
+```diff
+--- a/apps/web/app/post/actions/duplicate-post.test.ts
++++ b/apps/web/app/post/actions/duplicate-post.test.ts
+@@
+-// Loud until it is written: a 501 naming the file to edit. With the work, replace this test and
+-// delete the `off` line of its entry in apps/web/exercise.ts.
+-unitTest('its row is read once, and the work nobody wrote is refused', async ({ statements }) => {
++unitTest('the copy is a new row with the same title', async () => {
+   const draft = { orgId, title: 'kept', price: { minor: 0, currency: 'USD' } };
+   const row = await runWithContext(ctxOf({ actor: writer }), () => repo.insert(draft));
+-  const call = { id: row.id, orgId };
+-  const before = statements.count();
+-  const refused = await target.as(writer, call).catch((error: unknown) => error);
+-  expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');
+-  // Its own lookup and nothing else, on this driver as on Postgres: a read added per row is red.
+-  expect(statements.count() - before).toBe(1);
++  const copy = await target.as(writer, { id: row.id, orgId });
++  expect(copy.title).toBe('kept');
++  expect(copy.id).not.toBe(row.id);
+ });
 ```
 
-Rename `postId` in the action and this file fails typecheck. One rename, N errors, all real work.
+And its entry in the exercise file: it has a body now, so the gate may run it on generated rows.
 
-## 3. Drive it from an agent over MCP
-
-**`x dev` does not serve MCP** — measured `As of 2026-08-23`, `GET /mcp` on the dev server answers
-404 and nothing listens on 9229. The MCP server is its own command, and it prints the bearer token
-your client must send:
-
-```
-x mcp serve --transport stdio                  # a client that spawns the server
-x mcp serve --transport http --port 9229       # POST /mcp, bearer token printed at boot
+```diff
+--- a/apps/web/exercise.ts
++++ b/apps/web/exercise.ts
+@@
+-    off: 'no body yet: delete this line when you replace its NotImplementedError',
 ```
 
-`stdio` and `http` are the two transports (`x help mcp`); there is no `ws` transport, and a client
-configured for one gets no connection. Register the printed URL and token with whatever MCP client
-you use.
+```bash
+bun test ./apps/web/app/post/actions/
+```
 
-The agent now sees `publishPost` as a tool with JSON Schema from `input`, the description from `mcp.description`, and **the action's own `policy` as its authorization** — unwrapped, identical to the HTTP path. A denial is the same code in all three encodings:
+That one declaration is six artifacts: the HTTP route, the OpenAPI operation, the typed client function, the job handle, the MCP tool, the test scaffold. See [Actions](Actions).
+
+## 2. Call it
+
+The server you left running has registered it already: on each of these saves its terminal printed `restarting: …`, then `✓ dev ready` again. The seed writes the same ids into every new app, so this line works as pasted:
+
+```bash
+curl -s http://localhost:3000/api/posts/duplicate \
+  -H 'content-type: application/json' -H 'sec-fetch-site: same-origin' \
+  -d '{"id":"ec54dc5e-e74d-533a-81ea-193ed6fd7558","orgId":"9c7ca12f-7aa0-57c4-a1cf-79b3afc8d1dd"}'
+```
 
 ```json
-{ "code": "X_FORBIDDEN", "cause": "actor user_2 lacks post:publish on post_9",
-  "fix": "grant post:publish to the actor's role, or call as the post owner",
-  "docs": "https://ultimate.developerz.ai/errors/X_FORBIDDEN/" }
+{"id":"…","title":"Hello Myapp"}
 ```
+
+That is the new row, and `/posts` lists it. The `sec-fetch-site` header is what a browser sends by itself; without it, a write is `X_CSRF_BLOCKED`.
+
+From a component, never `fetch`: `apps/web/shared/browser-client.ts` already holds the typed client, derived from the actions' types with no codegen step, so the call is `browserClient.duplicatePost({ id, orgId })`. Misspell `id` there and `bun run typecheck` fails. Rename it in the action and every caller fails: one rename, N errors, all real work.
+
+## 3. Give it to an agent
+
+An action is no MCP tool until you describe it. Describe it, and expect it in the contract test:
+
+```diff
+--- a/apps/web/app/post/actions/duplicate-post.ts
++++ b/apps/web/app/post/actions/duplicate-post.ts
+@@
+-  // No `mcp`: a tool's description is what an agent reads to decide to call it, and a placeholder
+-  // there is worse than no tool. Write one, then `mcp: { expose: true, description: '…' }`.
++  mcp: { expose: true, description: 'Copy one post in your organisation.' },
+```
+
+```diff
+--- a/apps/web/app/post/actions/duplicate-post.contract.test.ts
++++ b/apps/web/app/post/actions/duplicate-post.contract.test.ts
+@@
+-// No MCP tool until it is described: a placeholder description misleads the agent reading it.
+-contractTest('duplicatePost projects one operation and no tool', () => {
++contractTest('duplicatePost projects one operation and one tool', () => {
+@@
+-  expect(target.mcp?.expose ?? false).toBe(false);
++  expect(target.mcp?.expose).toBe(true);
+```
+
+`x dev` serves the app's exposed actions at `POST /mcp`, and has restarted on this save too. In development `dev-agent.<role>` is a bearer token for that role, from this machine only:
+
+```bash
+curl -s http://localhost:3000/mcp \
+  -H 'content-type: application/json' -H 'authorization: Bearer dev-agent.member' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"duplicatePost","arguments":{"id":"ec54dc5e-e74d-533a-81ea-193ed6fd7558","orgId":"9c7ca12f-7aa0-57c4-a1cf-79b3afc8d1dd"}}}'
+```
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"X_FORBIDDEN: policy denied this actor\n  cause: duplicatePost denied: actor lacks post:write\n  fix:   …"}],"isError":true}}
+```
+
+The same policy, unwrapped: a `member` is refused with the code HTTP answers, and `dev-agent.admin` gets the copy.
+
+**The dev tools are a second server**, for the agent that writes the app: 24 tools (routes, schema, policies, logs, tests, read-only SQL), none of them your actions. The scaffold's `.mcp.json` already points a client at it over `stdio`; `bunx x mcp tools` lists them, and `bunx x mcp serve --transport http --port 9229` serves them over HTTP and prints the bearer token.
 
 Introspection an agent should use instead of grepping:
 
 | Want | Command | MCP tool |
 |---|---|---|
-| every action + schemas | `x actions list --json` | `actions.describe` (no arguments — every action and query) |
-| one action in detail | `x actions show publishPost --json` | `actions.describe`, then pick the entry |
-| is this protected | `x policy explain publishPost --json` | none — `policies.list` returns the catalog, not the per-declaration matrix |
-| the whole app as data | `x manifest --json` | `manifest.read` |
-| what an `X_*` code means | `x errors explain X_FORBIDDEN` | `errors.explain` |
-| how the framework does X — **ask this first**, before stating a limit | `x docs "send email"` (offline: the installed packages and this wiki) | none |
+| every action + schemas | `bunx x actions list --json` | `actions.describe` (no arguments — every action and query) |
+| one action in detail | `bunx x actions show duplicatePost --json` | `actions.describe`, then pick the entry |
+| is this protected | `bunx x policy explain duplicatePost --json` | none — `policies.list` returns the catalog, not the per-declaration matrix |
+| what an edit reaches | `bunx x impact apps/web/app/post/repo.ts --json` | `graph.query` |
+| the whole app as data | `bunx x manifest --json` | `manifest.read` |
+| what an `X_*` code means | `bunx x errors explain X_FORBIDDEN` | `errors.explain` |
+| how the framework does X — **ask this first**, before stating a limit | `bunx x docs "send email"` (offline: the installed packages and this wiki) | `docs.search` |
 
-## 4. `x verify`
+## 4. `bun run verify`
 
-One command. Green means shippable.
+`x.manifest.json` is the committed map of the app, and the gate holds it to the code. Describing the tool changed the action, so write it again:
 
-```text
-$ x verify
-  ✓ typecheck  ✓ lint  ✓ boundaries  ✓ filesize  ✓ package-shape  ✓ errors
-  ✓ unit  ✓ contract  ✓ live  ✓ job  ✓ e2e  ✓ eval
-  ✗ drift
-      X_DB_DRIFT: schema differs from migrations
-        cause: table "posts" has column "publish_at" not present in any migration
-        fix:   x db gen "add publish_at"
+```bash
+bunx x manifest
 ```
 
-`x verify --json` emits the same content machine-readably. CI runs exactly `x verify` — a check that lives only in CI is a check you cannot run.
+```text
+✓ manifest written to x.manifest.json (25 routes, 4 actions)
+```
+
+Then the gate:
+
+```bash
+bun run verify
+```
+
+```text
+✓ 20 of 21 steps passed in …ms — 1 skipped: roadmap
+```
+
+One command. Green means shippable. It is `x verify`: 21 steps, in this order: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. An app runs 20 of them: `roadmap` is this repository's own.
+
+With a browser installed, a fresh scaffold is green on its first run: 84 s on the laptop above, and the `scaffold-smoke` job in this repository's `ci.yml` holds it there on every push.
+
+| The gate, unlike the app, looks for | Without it |
+|---|---|
+| Chrome or Chromium | the `e2e` step is red: `X_VERIFY_E2E_BROWSER_MISSING`, whose `fix:` is [the one command for your platform](Installation#the-browser-the-gate-drives) |
+| Docker | nothing is red: `live` runs on the embedded database and warns. With it, the gate starts the scaffold's test services and leaves them running; `bunx x clean --services` stops them |
+
+A red step names its fix:
+
+```text
+X_DB_DRIFT: schema differs from migrations
+  cause: table "posts" has column "publish_at" not present in any migration
+  fix:   bunx x db gen "add publish_at"
+```
+
+`x verify --json` emits the same content machine-readably. CI runs the same gate, cut into parts — a check that lives only in CI is a check you cannot run.
 
 ## Where next
 
 | Page | Read it for |
 |---|---|
+| [Tutorial 2 — your first feature](Tutorial-02-First-Feature) | a whole feature: entity, migration, policy, action, query, page |
 | [Installation](Installation) | prerequisites, `x new` flags, typed env, MCP client setup |
 | [Project layout](Project-Layout) | the generated tree, surfaces, the `site/` → `app/` boundary |
 | [The eight primitives](The-Eight-Primitives) | the whole conceptual surface, in eight lines |
@@ -241,7 +277,5 @@ $ x verify
 | [CLI reference](CLI-Reference) | every command, every `--json` |
 | [Error codes](Error-Codes) | code → cause → fix |
 | [Troubleshooting](Troubleshooting) | first-run failures |
-
-## Status
-
-`As of 2026-08-23`. Stable API — semver from here ([Upgrading](Upgrading); `x upgrade` moves one major per run). The repository holds 31 `@ultimat3/*` packages plus the unscoped `create-ultimate` and versions all 30 in lockstep. Every major so far has been a correctness sweep with no codemod, so each `BREAKING —` entry names its own manual edit; [Upgrading](Upgrading) walks all of them, oldest first, and each section states its own count. Only the [footer](_Footer) stamps a version number, and this page states none. **What `bunx create-ultimate myapp` installs is npm's `latest`**, one version for all 32 workspaces, each published by the release workflow over OIDC with a provenance attestation. Resolve it, do not trust this line — `npm view @ultimat3/core version`, and `npm view @ultimat3/core dist.attestations` for the attestation. **No publication holes**: `@ultimat3/scraping` was the last never-published package, bootstrapped by hand at 2.0.0, so `bun add @ultimat3/scraping` resolves. Milestones 0–10 are ✅; milestone 11 is 🚧, open on its two-platform deploy proof. Realtime tiers 1–2 ship, and tier 3 (local-first) shipped in 21.0.0, opt-in per entity (`entity(name, { persist: true })`). The 50k-socket forced-restart benchmark **is measured and committed** — first patch on the reconnected socket at p50 54.0s / p90 105.5s, on one node; delivery is a second run, 10,000 clients, 1,666,882 patches, 0 observed sequence gaps ([Realtime](Realtime)). Status markers come from [`docs/idea/14-roadmap.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/14-roadmap.md). See [FAQ](FAQ).
+| [Stability](Stability) · [Upgrading](Upgrading) | what semver covers, which major gets fixes, how `x upgrade` moves an app |
+| [Known gaps](Known-Gaps) | what is broken and known |

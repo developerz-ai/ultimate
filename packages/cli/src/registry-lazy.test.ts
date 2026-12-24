@@ -3,6 +3,8 @@
 // took ~1.2s. Proved in a child process: this one has loaded command modules through other tests.
 
 import { expect, test } from 'bun:test';
+import { evaluatedWith, moduleGraphOf } from './serve-graph-fixture';
+import { HELP_CEILING } from './serve-graph-help-ceiling-fixture';
 
 const PROBE = `
 const bodies = () =>
@@ -38,6 +40,20 @@ test('importing the registry evaluates no command body, and every spec is there'
   // registry does (every CLI code read as X_ERROR_CODE_UNREGISTERED in the gate when it did not).
   expect(answer.registered).toBe(true);
 });
+
+// A spec that reads one constant out of a body-side module loads everything behind it, with no command
+// body in sight: `x env`'s, `x secrets`' and `x db`'s did, and `x --help` evaluated auth, entity, db,
+// http, action and storage. Every command starts through this graph, so every command paid it.
+test('`x --help` evaluates the parser, the specs and core — no other package — under its pin', async () => {
+  const inputs = await moduleGraphOf('bin.ts');
+  const entry = Object.keys(inputs).find((path) => path.endsWith('packages/cli/src/bin.ts')) ?? '';
+  const evaluated = evaluatedWith(inputs, [entry]);
+  // Non-vacuity: a build that lost the entry, or its edges, would pass both assertions below.
+  expect(evaluated.some((path) => path.endsWith('packages/cli/src/cmd-db-spec.ts'))).toBe(true);
+  const ours = /packages\/(?:cli|core|schema|testing)\/src\//;
+  expect(evaluated.filter((path) => !ours.test(path)).slice(0, 5)).toEqual([]);
+  expect(evaluated.length).toBeLessThanOrEqual(HELP_CEILING);
+}, 60_000);
 
 // The other half of laziness: every row's loader reaches a body, and the body declares the SAME
 // spec object the parser answered from — so a command cannot parse one shape and run another.

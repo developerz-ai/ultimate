@@ -3,7 +3,15 @@
 // out as one `SamlAssertion`. It only ever sees the node whose signature `saml-response.ts` just
 // verified: it is handed that node, never a document to search.
 
-import { attribute, BEARER, childElements, NAMEID_TRANSIENT, SAML_NS, textOf } from './saml-dom';
+import {
+  attribute,
+  BEARER,
+  childElements,
+  NAMEID_TRANSIENT,
+  SAML_NS,
+  textOf,
+  trimXmlSpace,
+} from './saml-dom';
 import type { SamlCheck } from './saml-errors';
 import type { XmlElement } from './saml-xml';
 
@@ -130,7 +138,7 @@ export function readAssertion(assertion: XmlElement, expect: AssertionExpectatio
     refuse('issuer', 'the assertion Issuer is not the metadata entityID');
   const subject = one(assertion, 'Subject', 'subject');
   const nameIdElement = one(subject, 'NameID', 'subject');
-  const nameId = leaf(nameIdElement, 'subject').trim();
+  const nameId = trimXmlSpace(leaf(nameIdElement, 'subject'));
   const nameIdFormat = attribute(nameIdElement, 'Format') ?? null;
   if (nameId === '') refuse('subject', 'the NameID is empty');
   // A transient NameID is a new id per login: linked by it, every sign-in is a stranger.

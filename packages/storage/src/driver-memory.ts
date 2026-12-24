@@ -15,11 +15,12 @@ import {
   systemClock,
 } from '@ultimat3/core';
 import { pumpBounded } from './byte-pump';
+import { assertCopySource, copiedOntoItself } from './copy-condition';
 import {
   assertListOptions,
   assertPutOptions,
   type CopyOptions,
-  DEFAULT_CONTENT_TYPE,
+  contentTypeOf,
   etagOf,
   type ListOptions,
   type PutOptions,
@@ -40,7 +41,7 @@ import { refuseUnsupportedPut } from './driver-local-write';
 import { keyInTheWay } from './driver-memory-conflict';
 import { memoryPartStore } from './driver-memory-multipart';
 import { checksumMismatch, getTooLarge, keyConflict, objectNotFound, putFailed } from './errors';
-import { objectChanged } from './errors-promote';
+import { destinationTaken } from './errors-promote';
 import { revisionChanged } from './errors-stream';
 import { withStagedMultipart } from './multipart-staged';
 import {
@@ -153,7 +154,7 @@ export function memoryStorageDriver(options: MemoryStorageDriverOptions = {}): M
     const object: StorageObject = {
       key: safe,
       size: bytes.byteLength,
-      contentType: putOptions?.contentType ?? DEFAULT_CONTENT_TYPE,
+      contentType: contentTypeOf(putOptions),
       etag: etagOf(bytes),
       lastModified: clock.now(),
       ...(putOptions?.cacheControl === undefined ? {} : { cacheControl: putOptions.cacheControl }),
@@ -296,8 +297,10 @@ export function memoryStorageDriver(options: MemoryStorageDriverOptions = {}): M
         // refusal whether or not the source exists.
         const [from_, destination] = [assertSafeKey(from), assertSafeKey(to)];
         const source = found(from_);
-        if (options?.ifMatch !== undefined && source.object.etag !== options.ifMatch) {
-          throw objectChanged(from_, options.ifMatch, source.object.etag);
+        if (from_ === destination) return copiedOntoItself(snapshot(source.object), options);
+        assertCopySource(source.object, options);
+        if (options?.ifAbsent === true && stored.has(destination)) {
+          throw destinationTaken(destination);
         }
         refuseConflict(destination);
         refuseOverwrite(destination, 'copy onto');

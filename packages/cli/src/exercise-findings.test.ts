@@ -12,6 +12,7 @@ import {
   exerciseReport,
   renderExerciseTable,
   slowestProofLines,
+  usersLeakWarnings,
 } from './exercise-findings';
 
 const record = (over: Partial<ExerciseRecord> & Pick<ExerciseRecord, 'name'>): ExerciseRecord =>
@@ -145,6 +146,38 @@ describe('unit · exercise findings', () => {
     ]);
     expect(findings[0]?.fix).toStartWith('x exercise readPost --json');
     expect(renderExerciseTable(tenanted).join('\n')).toContain('crossed');
+  });
+
+  test('a proven that could not look everywhere reads unjudged in the table', () => {
+    const unjudged = "x_sessions: the pass plants no row of A's there";
+    const table = renderExerciseTable([
+      record({ name: 'signOut', tenant: { verdict: 'proven', unjudged } }),
+      record({ name: 'rename', tenant: { verdict: 'proven' } }),
+    ]);
+    expect(table.find((line) => line.includes('signOut'))).toContain('unjudged');
+    expect(table.find((line) => line.includes('rename'))).toMatch(/\bproven\b/);
+  });
+
+  test('A’s x_users row in B’s answer is a leak warning, coded and fixed as red would be', () => {
+    const people = record({
+      name: 'people',
+      kind: 'query',
+      tenant: {
+        verdict: 'crossed',
+        findings: (['before', 'after'] as const).map((leg) => ({
+          code: 'X_TENANT_LEAK' as const,
+          leg,
+          path: 'output[0].email',
+          users: true as const,
+        })),
+      },
+    });
+    expect(exerciseFindings([people])).toEqual([]);
+    const [warning, ...rest] = usersLeakWarnings([people]);
+    expect(rest).toEqual([]);
+    expect(warning).toStartWith('LEAK X_TENANT_LEAK query people');
+    expect(warning).toContain('34.0.0 makes it red — fix: x exercise people --json');
+    expect(warning).toContain("people: { globalUsers: '<why>' }");
   });
 
   // plan 101 / 40-next-job-crash-proof: a reached job killed at a step boundary made an effect

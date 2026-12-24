@@ -23,7 +23,6 @@ import {
 } from '@ultimat3/db/schema-dump';
 import { chooseReplayEngine, withScratchDatabase } from './db-replay-engine';
 import { applyFrameworkSchema } from './framework-schema';
-import { resolveServices } from './runtime-bindings';
 
 /** Where the dump lives. App-root-relative, POSIX — beside `MIGRATIONS_DIR`, its one source. */
 export const SCHEMA_DUMP_DIR = 'packages/db/schema';
@@ -84,14 +83,17 @@ export async function replaySchema(
   });
 }
 
-/** The replay for an app on disk: its own state directory, its command's environment. */
+/**
+ * The replay for an app on disk, under its command's environment. The snapshot is kept in the app
+ * root's `.x`, as the migrated template is (`test-db-template.ts`), never in `ULTIMATE_STATE_DIR`:
+ * the e2e harness hands down an empty one per run, and each run paid an `initdb`.
+ */
 export const replayFor = (
   root: string,
   env: Readonly<Record<string, string | undefined>>,
   reload: boolean,
 ): ((migrations: readonly Migration[]) => Promise<ReplayedSchema>) => {
-  return (migrations) =>
-    replaySchema(migrations, { reload, env, stateDir: resolveServices(root, env).stateDir });
+  return (migrations) => replaySchema(migrations, { reload, env, stateDir: join(root, '.x') });
 };
 
 export const hasSchemaDump = (root: string): boolean => existsSync(join(root, SCHEMA_DUMP_DIR));

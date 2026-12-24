@@ -28,7 +28,14 @@ const { start, callback } = oauthLogin(auth);   // /auth/sso/:provider and its c
 
 The tables (`x_users`, `x_sessions`, `x_accounts`, `x_verifications`, `x_api_keys`, and the
 passkeys' `x_passkeys`, `x_passkey_challenges`, `x_passkey_evidence`) are created by every boot; an
-app writes no migration for them.
+app writes no migration for them. A column or an index a release adds arrives the same way, in the
+migrate step (`ROLE=migrate`, `x db migrate`), and `x upgrade` writes it into a committed schema
+dump. An index is built in one transaction, so writes to that table wait for the build: about 0.1 s
+at 100,000 rows and 0.7 to 1.4 s at a million (`As of 2026-12`). On a larger table build it by hand first,
+under the same name, with `create index concurrently`; the migrate step then finds it and builds
+nothing. A concurrent build that fails leaves an INVALID index: the next migrate step drops it, builds
+it again and logs `ultimate framework index rebuilt`, as it does for an index somebody dropped or
+renamed.
 
 **Signing in by handle** (`As of 2026-10`): an app whose users are `@ada` names the lookup once —
 `defineAuth({ adapter, handles: async (handle) => (await db.users.where({ handle }).one())?.id ?? null })`
@@ -445,13 +452,61 @@ are the app's `policy` and the app's wrapper action.
 | Call | What the framework guarantees |
 |---|---|
 | `flow.invite(auth, mail, { orgId, email, locale, link?, data? })` | a single-use token, hashed at rest, living `ttlMs`, keyed on the **pair** (tenant, normalised address) and mailed to the address. Re-inviting the pair is the resend: it supersedes the earlier link, so one live link per pair. A blank `orgId` is `X_FORBIDDEN` before anything is written. `link` must carry `orgId`: accept needs it |
-| `flow.accept(auth, { orgId, token, userId, roles?, session? })` | the token is consumed under (that tenant, **the signed-in account's own address**), so a link aimed at another tenant or forwarded to another account finds no row and stays live for its invitee. Success sets `orgId`, replaces `roles` with what the wrapper passed (default none), clears direct `permissions`, stamps `emailVerifiedAt` (the link proved the inbox), and rotates `session` through `updatePrivileges` — set the returned `cookie`. An unknown or disabled account gets the bad-link refusal word for word, under the flow's own purpose name |
+| `flow.accept(auth, { orgId, token, userId, roles?, session? })` | the token is consumed under (that tenant, **the signed-in account's own address**), so a link aimed at another tenant or forwarded to another account finds no row and stays live for its invitee. Success sets `orgId`, replaces `roles` with what the wrapper passed (default none), clears direct `permissions`, stamps `emailVerifiedAt` (the link proved the inbox), and rotates `session` through `updatePrivileges` — set the returned `cookie`. Pass `session` whenever the caller has one: [an account that never verified](#who-accepts-an-invite-without-a-session) may need it. An unknown or disabled account gets the bad-link refusal word for word, under the flow's own purpose name, and so does **every** account when the token is not its live link (`As of 2026-12`): what is said about an account is said to the holder of its link |
 | `flow.revoke(auth, { orgId, email, reason })` | logs `auth.revocation` first and kills the pending link. It removes a membership **only one this invite flow granted** — the address joined this tenant by redeeming an invite (`orgId`, `roles`, `permissions` cleared, every session ended). A founder, a seeded admin, a member who was already in the org when they redeemed a link, or a member of another tenant is never touched: who else may be removed is the app's. A revoke racing an accept wins — the accept that loses is refused and leaves nobody joined |
 
 | Refusal | Code |
 |---|---|
 | expired, already used, superseded, revoked, another tenant's, another account's, unknown or disabled account | `X_UNAUTHENTICATED` — one code and one cause for all of them, as every mailed credential: telling them apart tells a caller which address has a live invite |
-| the account is a member of another tenant | `X_FORBIDDEN`, checked before the consume so the link survives a move. Membership is one tenant per account (`x_users.org_id`); moving is the app's own `updatePrivileges` call |
+| a request with the live link, not signed in to the account, which never verified its address and can already be signed in to (`As of 2026-12`) | `X_UNAUTHENTICATED` with a cause of its own, before the consume: the link still works once the person has signed in |
+| the live link of an account that is a member of another tenant | `X_FORBIDDEN`, checked before the consume so the link survives a move. Membership is one tenant per account (`x_users.org_id`); moving is the app's own `updatePrivileges` call |
+
+Telling a live link from a wrong one before it is spent takes `findVerification(purpose, identifier,
+tokenHash)`, an optional member of `AuthAdapter` that both built-ins have. **Limit:** with an adapter
+of your own that lacks it, the last two refusals, and the one for an account an issuer made, are
+given to a wrong token too, and tell whoever sent it which state the account is in. Add the member (what `takeVerification` would take, with nothing
+taken), or call `accept` only for a signed-in person, as what `x g invite` writes does.
+
+### Who accepts an invite without a session
+
+The link proves the inbox. A session proves the account is the reader's, and `accept` asks for one
+only where nothing else does. The `session` you pass counts, and so does a request already
+authenticated as that user (a bearer token's):
+
+| The account at the invited address | `accept` in a request signed in to no account |
+|---|---|
+| verified its address | joins |
+| one your app created for the invite, with no password and nothing else that signs in | joins. Set the password after, or sign the person in |
+| never verified, and holds a password, a passkey, a linked provider, a live session or an API key | refused. The person signs in to it, or resets its password and signs in, and opens the same link: `accept` with that `session` joins and verifies the address |
+| made by an issuer without `emailDomains` | refused, naming the issuer ([above](#an-account-an-issuer-made)) |
+
+A page that registers a new person and accepts in one request signs them in between:
+
+```ts
+import { type Auth, login, type MemberInviteFlow, register } from '@ultimat3/auth';
+
+export async function registerAndJoin(
+  auth: Auth,
+  memberInvite: MemberInviteFlow,
+  input: { email: string; password: string; orgId: string; token: string },
+) {
+  const { email, password, orgId, token } = input;
+  const { id: userId } = await register(auth, { email, password });
+  const { session } = await login(auth, { email, password });
+  return await memberInvite.accept(auth, { orgId, token, userId, session }); // set its `cookie`
+}
+```
+
+What `x g invite` writes asks for a signed-in person already and passes the session. Outside an HTTP
+request (a job, a task, a seed, a script, a test's setup) the never-verified account of the third row joins
+too and logs `auth.member_invite.accepted_without_session`; the next major refuses it there as well. A
+websocket handler, and a context an app builds itself with `runWithContext(ctxOf({ … }), …)`, count as
+outside a request, wherever they run: check who is asking before you call `accept` there. An app that
+accepts in a job does one of two things. It accepts in the request instead, with the `session`. Or the
+request, signed in to the account, queues its own `ctx.actor.id`, and the job accepts as that person:
+`withChildContext({ actor: userActor({ id: userId }) }, () => memberInvite.accept(auth, { orgId, token,
+userId }))` (both from `@ultimat3/core`). Never hand the job a `session`: `accept` rotates it, a job
+has no response to set the new cookie on, and the person is signed out.
 
 The flow is functions, not actions: `@ultimat3/auth` is tier 2 and cannot import
 `@ultimat3/action`. Wrap each call in the app's own `action()` with the app's policy — the shape
@@ -507,7 +562,7 @@ const resolveToken = oauthBearerResolver(oauth, { actor: (grant) => actorFor(gra
 | `resource` (RFC 8707) binds the grant; one not in `resources` is `invalid_target` | `authorization-server-request.test.ts`, `oauth-bearer-resolver.test.ts` |
 | tokens are opaque and stored hashed, never a JWT, so `revoke` holds on the next lookup | `token-endpoints.test.ts` |
 | `revokeGrant({ subject, grantId })` ends one grant and leaves its sibling on the same client refreshing; a rotation keeps the id; another subject's id revokes nothing | `authorization-server-grants.test.ts`, `authorization-server-postgres.test.ts` |
-| an `https://` `client_id` is a metadata document, fetched through `outbound({ dial: 'public' })`, 5 KiB, cached 5 minutes, public clients only | `authorization-server-clients.test.ts` |
+| an `https://` `client_id` is a metadata document, fetched through `outbound({ dial: 'public' })`, 5 KiB, cached 5 minutes, public clients only. One read serves everybody waiting for it, whoever closed their page meanwhile. A host that cannot be read (no answer, 5xx, 429) is asked again after 30 seconds, and the document last read still names the client for an hour past those 5 minutes; a 404, or a document that names no such client, is an unknown client at once (`As of 2026-12`) | `authorization-server-clients.test.ts`, `authorization-server-client-reads.test.ts` |
 | every metadata-document fetch is metered (`X_ACCOUNT_LOCKED` past 10 a minute): per `callerKey`'s network (`ipKey`: IPv4 whole, IPv6 per /64), or — when the consent page names none — on ONE shared bucket, so an unkeyed page is throttled as one caller | `authorization-server-clients.test.ts` |
 | `client_credentials`: confidential only, no refresh token, subject is the client | `grant-client-credentials.test.ts` |
 | dynamic registration never hands out `client_credentials` and is counted per network (`ipKey`, as login is) | `authorization-server-clients.test.ts` |

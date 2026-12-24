@@ -129,10 +129,9 @@ function segments(value: string): string[] {
   return out;
 }
 
+/** What the quotes hold; a comment after them is no part of the value. */
 const unquote = (text: string): string =>
-  text.startsWith('"') && text.endsWith('"') && text.length >= 2
-    ? text.slice(1, -1).replace(/\\(.)/g, '$1')
-    : text;
+  /^"((?:[^"\\]|\\.)*)"/.exec(text)?.[1]?.replace(/\\(.)/g, '$1') ?? text;
 
 const percentDecoded = (text: string): string =>
   text.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
@@ -162,9 +161,9 @@ function continued(pieces: ReadonlyMap<number, Piece>): string {
         text = rest.join("'");
       }
     }
-    binary += piece.extended
-      ? percentDecoded(text)
-      : String.fromCharCode(...new TextEncoder().encode(text));
+    // Bytes first: a sender that leaves a character raw in an extended piece means its UTF-8.
+    const written = String.fromCharCode(...new TextEncoder().encode(text));
+    binary += piece.extended ? percentDecoded(written) : written;
   }
   return decodeCharset(bytesOf(binary), charset);
 }

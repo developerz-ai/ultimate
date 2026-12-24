@@ -5,7 +5,7 @@
 import { type Actor, type Ctx, runWithContext } from '@ultimat3/core';
 import { guardQuery, QueryDeniedError } from '@ultimat3/query';
 import type { Channel } from './channel-decl';
-import { assertChannelTenant } from './channel-tenant';
+import { assertChannelTenant, warnTenantUnchecked } from './channel-tenant';
 import { isTenancyDenial, TopicForbiddenError } from './errors';
 import { subscriberContext } from './policy-gate';
 
@@ -15,7 +15,7 @@ import { subscriberContext } from './policy-gate';
  *
  * Three answers are denials before any rule runs, because none is an outage:
  * - **a param naming a records entity's tenant column that is not the actor's org**
-   (`assertChannelTenant`): every frame kind — records, events, presence — rides the seat this
+ *   (`assertChannelTenant`): every frame kind — records, events, presence — rides the seat this
    grants, so the tenant is the mechanism's to check, never a rule's to remember.
  * - **nobody, on a channel that decides on a row.** A loader runs AS the subscriber; with no actor
  *   it would run as the node, and a row is not something nobody is entitled to.
@@ -29,9 +29,13 @@ export async function authorizeChannel(
   topic: string,
   params: Readonly<Record<string, string>>,
 ): Promise<void> {
-  assertChannelTenant(channel, actor, topic, params, (who) => subscriberContext(ctx, who));
+  const contextFor = (who: Actor): Ctx => subscriberContext(ctx, who);
+  assertChannelTenant(channel, actor, topic, params, contextFor);
   const loader = channel.row;
-  if (loader === undefined) return decide(channel, ctx, actor, topic, params, null);
+  if (loader === undefined) {
+    decide(channel, ctx, actor, topic, params, null);
+    return warnTenantUnchecked(channel, actor, params, contextFor);
+  }
   if (actor === null) {
     throw new TopicForbiddenError({
       topic,
@@ -54,6 +58,7 @@ export async function authorizeChannel(
     });
   }
   decide(channel, scoped, actor, topic, params, row);
+  warnTenantUnchecked(channel, actor, params, contextFor);
 }
 
 function decide(

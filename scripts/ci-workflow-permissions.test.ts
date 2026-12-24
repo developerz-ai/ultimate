@@ -48,12 +48,6 @@ const installs = (step: Step): boolean =>
         !line.includes('--ignore-scripts'),
     );
 
-/**
- * release.yml's `publish` replaces the npm the image ships: npm itself, one exact version, whose
- * provenance bug is why it is pinned there. Nothing else installs beside `id-token: write`.
- */
-const NPM_ITSELF = /^npm install -g npm@\d+\.\d+\.\d+$/;
-
 /** A commit another workflow's run names, in a context a checkout may read. */
 const FOREIGN_REF = /github\.event\.workflow_run\.(?:head_sha|head_branch|pull_requests)/;
 
@@ -83,7 +77,7 @@ function gaps(file: string, source: string): readonly string[] {
     const steps = job.steps ?? [];
     const moves = writes(job.permissions).filter((s) => s === 'write-all' || MOVES.includes(s));
     for (const step of steps) {
-      if (moves.length > 0 && installs(step) && !NPM_ITSELF.test(text(step.run).trim())) {
+      if (moves.length > 0 && installs(step)) {
         found.push(
           `${at} installs dependencies beside ${moves.join(', ')}: write — \`${step.name ?? step.uses ?? 'step'}\``,
         );
@@ -155,9 +149,25 @@ describe('unit · workflows · a mutated copy goes red', () => {
     ).toEqual([
       'security-channel.yml:floors installs dependencies beside contents, pull-requests, actions: write — `refresh the lockfile for the raised ranges, with no token`',
     ]);
-    expect(mutate('release.yml', 'npm install -g npm@11.5.2', 'npm install -g npm@latest')).toEqual(
-      ['release.yml:publish installs dependencies beside id-token: write — `upgrade npm`'],
+    expect(mutate('release.yml', '--offline --ignore-scripts', '--offline')).toEqual([
+      'release.yml:publish installs dependencies beside id-token: write — `upgrade npm`',
+    ]);
+  });
+
+  // The npm that publishes is not the one Node ships, so it is the one program the job downloads.
+  test('the npm that publishes is installed from the bytes a committed hash names', () => {
+    const publish = (Bun.YAML.parse(sources.get('release.yml') ?? '') as Workflow).jobs?.[
+      'publish'
+    ];
+    const lines = text((publish?.steps ?? []).find((step) => step.name === 'upgrade npm')?.run)
+      .trim()
+      .split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(
+      /^curl -fsSL .*-o "\$RUNNER_TEMP\/npm\.tgz" https:\/\/registry\.npmjs\.org\/npm\/-\/npm-\d+\.\d+\.\d+\.tgz$/,
     );
+    expect(lines[1]).toMatch(/^echo "[0-9a-f]{128} {2}\$RUNNER_TEMP\/npm\.tgz" \| sha512sum -c -$/);
+    expect(lines[2]).toBe('npm install -g --offline --ignore-scripts "$RUNNER_TEMP/npm.tgz"');
   });
 
   test('a checkout that keeps its token', () => {

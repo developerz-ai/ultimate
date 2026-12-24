@@ -54,7 +54,7 @@ const answer = (command: readonly string[], ok: boolean, output = ''): RunResult
 interface Script {
   status?: string;
   branch?: string;
-  upstream?: string;
+  main?: string;
   log?: string;
   gh?: string;
 }
@@ -65,7 +65,7 @@ function scripted(script: Script): { deps: Omit<ReleaseDeps, 'root'>; ran: strin
   const rows: Record<string, string | undefined> = {
     'git status --porcelain': script.status,
     'git branch --show-current': script.branch,
-    'git rev-parse --abbrev-ref @{upstream}': script.upstream,
+    'git show origin/main:packages/core/package.json': script.main,
     'git log --pretty=format:%s v1.2.0..HEAD': script.log,
   };
   return {
@@ -152,29 +152,52 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
     );
   });
 
-  test("a bump branch named like an older major's line is refused", async () => {
-    await using tree = tempTree('release-result-');
-    await seed(tree.path);
-    const { result, codes } = await release(tree.path, ['--bump', 'minor'], {
-      ...CLEAN,
-      branch: 'release/1.3.0',
-    });
-    expect(result.summary).toBe(
-      "refusing to release: the branch is named like an older major's line",
-    );
-    expect(codes).toEqual(['X_RELEASE_BRANCH_NAME']);
+  // #1054: `release/31.1.0`, a bump branch, was tagged on the PR head, off main's history.
+  test('a bump on any release/* branch is refused: a release is cut from main', async () => {
+    for (const branch of ['release/1.3.0', 'release/1.x']) {
+      await using tree = tempTree('release-result-');
+      await seed(tree.path);
+      const { result, codes } = await release(tree.path, ['--bump', 'patch'], { ...CLEAN, branch });
+      expect(result.summary).toBe(
+        'refusing to release: a release is cut from main and nowhere else',
+      );
+      expect(codes).toEqual(['X_RELEASE_BRANCH_NAME']);
+      const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
+      expect(core.version).toBe('1.2.0');
+    }
   });
 
-  test("a minor on an older major's line is refused", async () => {
+  test('a bump of an older major than main is refused, whatever its branch is called', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
-    const { result, codes } = await release(tree.path, ['--bump', 'minor'], {
+    const main = JSON.stringify({ name: '@ultimat3/core', version: '2.4.0' });
+    const { result, codes } = await release(tree.path, ['--bump', 'patch'], {
       ...CLEAN,
-      branch: 'fix/thing',
-      upstream: 'origin/release/1.x',
+      branch: 'main',
+      main,
     });
-    expect(result.summary).toBe("refusing to release: release/1.x is an older major's line");
-    expect(codes).toEqual(['X_RELEASE_LANE_PATCH_ONLY']);
+    expect(result.summary).toBe('refusing to release: only the latest major is released');
+    expect(codes).toEqual(['X_RELEASE_VERSION_INVALID']);
+    expect(result.findings?.[0]?.cause).toContain(
+      'only the latest major is released; land the fix on main',
+    );
+  });
+
+  test('a bump of main`s own major, or of the next one, is not', async () => {
+    for (const [bump, main] of [
+      ['minor', '1.2.0'],
+      ['major', '1.2.0'],
+      ['minor', 'not a manifest'],
+    ] as const) {
+      await using tree = tempTree('release-result-');
+      await seed(tree.path);
+      const text = main.startsWith('1') ? JSON.stringify({ version: main }) : main;
+      const { result, codes } = await release(tree.path, ['--bump', bump, '--dry-run'], {
+        ...CLEAN,
+        main: text,
+      });
+      expect([bump, main, result.ok, codes]).toEqual([bump, main, true, []]);
+    }
   });
 
   test('no index to add the row to is refused before a manifest moves', async () => {

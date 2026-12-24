@@ -4,7 +4,7 @@
  * Boot-time only — nothing here runs per request.
  */
 
-import { assertLocale } from '@ultimat3/core';
+import { assertLocale } from '@ultimat3/core/page';
 import { type Catalog, catalogKeys, loadCatalog, mergeCatalogs } from './catalog';
 import { configureLocales, registerCatalog } from './context';
 import { localeUnsupported } from './errors';

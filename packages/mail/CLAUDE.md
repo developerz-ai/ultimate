@@ -63,6 +63,7 @@
   to `to`/`cc`/`bcc`/`replyTo` after the header gate, and `mailMessageSchema` refines with it. It was
   `t.email` on the queue and nothing inline, so `Jane Doe <jane@x.test>` answered `queued: true` and
   the worker's parse refused the row. `unsubscribeUrl` is `t.url` on both paths for the same reason.
+- **What 34.0.0 refuses is warned about where it will be** (`recipient-shape.ts`); both majors read `ADDRESSES`.
 - `X_MAIL_HEADER_INVALID` carries `meta.reason` (`line-break` | `non-ascii`) with a cause per
   reason; the non-ASCII mailbox refusal was raised with the line-break cause until 2026-10-02.
   `Reply-To` takes the `address` mode in `mime.ts` (encoded phrase, refused non-ASCII mailbox), and

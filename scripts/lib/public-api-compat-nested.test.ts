@@ -208,3 +208,48 @@ describe('a numeric const', () => {
     ]);
   });
 });
+
+describe('a const holding a text of several lines', () => {
+  const ddl = (columns: string): string =>
+    `const SQL_T = "\\ncreate table t (\\n  ${columns}\\n);"`;
+
+  test('whose text changed is compatible: SQL a caller runs', () => {
+    expect(verdict(ddl('id uuid'), ddl('id uuid, at timestamptz'))).toBe(
+      'compatible: its text of several lines changed, and it is still one',
+    );
+  });
+
+  test.each([
+    ['a string of one line', 'const SQL_T = "select 1"'],
+    ['a number', 'const SQL_T = 1'],
+    ['typed instead of read off its value', 'const SQL_T : string'],
+  ])('that became %s is a break, and the other way round', (_what, after) => {
+    expect(verdict(ddl('id uuid'), after)).toStartWith('break');
+    expect(verdict(after, ddl('id uuid'))).toStartWith('break');
+  });
+
+  test('named by another type through `typeof`, a new text is still a break', () => {
+    const type = (value: string) => `type Exactly = readonly [ typeof SQL_T ]\nlocal ${ddl(value)}`;
+    expect(verdict(type('a'), type('b'))).toStartWith('break: the local type `SQL_T` it names');
+  });
+});
+
+describe('an arm that is an interface of its own', () => {
+  const CHANGED_TYPE =
+    'break: its type declaration changed, and one of this form is judged by its text';
+  const type = (added: string, lines = 'names Actor actor runs\nnames Off off') =>
+    `type Entry = ( Actor & { a ? : 1 ; ${added}} ) | Off\n${lines}`;
+
+  test('beside it, a new optional member is compatible', () => {
+    expect(verdict(type(''), type('b ? : 2 ; '))).toBe('compatible: optional `b` added inside it');
+  });
+
+  test('a name one of the arms has, a required member, or an arm nobody read is a break', () => {
+    expect(verdict(type(''), type('runs ? : 2 ; '))).toBe(CHANGED_TYPE);
+    expect(verdict(type(''), type('off ? : 2 ; '))).toBe(CHANGED_TYPE);
+    expect(verdict(type(''), type('b : 2 ; '))).toBe(CHANGED_TYPE);
+    expect(verdict(type('', 'names Off off'), type('b ? : 2 ; ', 'names Off off'))).toBe(
+      CHANGED_TYPE,
+    );
+  });
+});

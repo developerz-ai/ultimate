@@ -69,7 +69,7 @@ describe('unit · render and ui agree on the storage key', () => {
   test('the boot reads the THEME_STORAGE_KEY core declares, and ui declares no key of its own', async () => {
     const theme = Bun.fileURLToPath(new URL('../../ui/src/theme/theme.ts', import.meta.url));
     const source = await Bun.file(theme).text();
-    expect(source).toContain("import { THEME_STORAGE_KEY } from '@ultimat3/core';");
+    expect(source).toContain("import { THEME_STORAGE_KEY } from '@ultimat3/core/page';");
     expect(source).not.toContain(JSON.stringify(THEME_STORAGE_KEY).replaceAll('"', "'"));
     expect(themeBoot('system').head).toContain(JSON.stringify(THEME_STORAGE_KEY));
   });

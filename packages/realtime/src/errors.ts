@@ -198,13 +198,15 @@ export class SubscriptionLimitError extends RealtimeError {
     knob?: string;
   }) {
     const knob = args.knob ?? (args.scope === 'socket' ? 'maxPerSocket' : 'maxPerTenant');
+    // A channel topic's cap has its own option, and what frees room is a channel, not a query.
+    const topics = knob.startsWith('maxTopics');
     super({
       code: 'X_SUBSCRIPTION_LIMIT',
       cause: `${args.scope} ${args.id} reached the subscription cap of ${args.limit}`,
       fix:
-        args.scope === 'actor'
+        args.scope === 'actor' && !topics
           ? `defineConfig({ realtime: { maxSubscriptionsPerActor: ${args.limit * 2} } })   # in app.config.ts — realtime.maxSubscriptionsPerActor; or maxPerActor on new LiveQueryRegistry({…}) where a host builds its own; or unsubscribe unused live queries`
-          : `{ ${knob}: ${args.limit * 2} }   # where this sync node is constructed — or unsubscribe unused live queries`,
+          : `{ ${knob}: ${args.limit * 2} }   # ${topics ? 'on the ChannelHub this sync node is built with — or release the channels no page shows' : 'where this sync node is constructed — or unsubscribe unused live queries'}`,
     });
   }
 }
@@ -471,6 +473,17 @@ export class GrantRefreshTimeoutError extends RealtimeError {
       code: 'X_TIMEOUT',
       cause: `refresh() for the grant of socket ${args.socketId} did not answer within ${args.afterMs}ms, so the re-auth pass moved on; the grant stays expired and is asked again on the next pass`,
       fix: 'x doctor --json',
+    });
+  }
+}
+
+/** A renewed socket's seats were not all re-decided: app code asked about one never answered. */
+export class GrantDecisionTimeoutError extends RealtimeError {
+  constructor(args: { socketId: string; afterMs: number }) {
+    super({
+      code: 'X_TIMEOUT',
+      cause: `socket ${args.socketId} was closed: its grant was renewed, and re-deciding one of its channels or live queries did not answer within ${args.afterMs}ms`,
+      fix: "outbound({ url, vendor, dial: 'public', deadlineMs: 5_000 })   # the call inside the channel's row: loader that hangs — or give it any other deadline under this one",
     });
   }
 }

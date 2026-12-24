@@ -211,3 +211,30 @@ describe('mountAppMcp', () => {
     expect(warned.warning?.code).toBe('X_MCP_APP_UNMOUNTED');
   });
 });
+
+// The boot scan names the module that broke; `apps/admin/mcp.ts` imports every entity, so the mount
+// met the same throw again and ended `x dev` on a TypeError with no file (measured, 33.2.0).
+describe('appMcpMount over a module the boot scan could not load', () => {
+  test('the file is left out, the others mount, and nothing claims no file exports mcp', async () => {
+    const root = await fixture('broken-import', {
+      'app.config.ts': configWith('{ expose: true }'),
+      'apps/web/mcp.ts': MCP_WITH_ROUTE,
+      'apps/admin/entity.ts': 'export const entity = (undefined as any).lessThan();\n',
+      'apps/admin/mcp.ts': `import './entity';\n${mcpWithRoute('/admin/mcp')}`,
+    });
+    const mount = await appMcpMount(root);
+    expect(mount.paths).toEqual(['/mcp']);
+    expect(mount.warning).toBeUndefined();
+
+    const alone = await fixture('broken-alone', {
+      'app.config.ts': configWith('{ expose: true }'),
+      'apps/web/mcp.ts': "throw new RangeError('broken at import');\n",
+    });
+    expect(await appMcpMount(alone)).toEqual({
+      routes: [],
+      path: null,
+      paths: [],
+      warning: undefined,
+    });
+  });
+});

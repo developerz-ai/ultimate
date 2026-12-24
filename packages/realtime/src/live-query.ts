@@ -314,7 +314,7 @@ export class LiveQueryRegistry {
   }
 
   /** Actor changed mid-connection — re-decided per subscription; `live-reauth.ts` owns how. */
-  reauthorize(socket: SyncSocket): Promise<readonly string[]> {
+  reauthorize(socket: SyncSocket, decided?: () => void): Promise<readonly string[]> {
     return reauthorizeSocket(
       {
         book: this.#book,
@@ -323,6 +323,7 @@ export class LiveQueryRegistry {
         tenantOf: (qid) => this.#entries.get(qid)?.tenant,
         // A re-seat is the subscription it already was, so it is never charged again.
         resubscribe: (args) => this.#subscribe(args, { due: false }),
+        ...(decided === undefined ? {} : { decided }),
       },
       socket,
     );

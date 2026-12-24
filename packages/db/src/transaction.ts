@@ -17,6 +17,7 @@ import { serializationRetryDelayMs } from './transaction-backoff';
 import { commitUnknown, siblingScopeTimeout, transactionAborted } from './transaction-errors';
 import { refuseAbandoned, refuseIfFinished, storage, type TxMark } from './transaction-guard';
 import { beginStatement, type DbTx, type TransactionOptions } from './transaction-options';
+import { newRevision, noteStatement, type Revision, revise } from './transaction-revision';
 import { transactionSettings } from './transaction-settings';
 
 export interface TxState {
@@ -58,6 +59,8 @@ export interface TxState {
   readonly children: TurnQueue;
   /** The savepoint of the child holding that turn — what a sibling that gave up waiting names. */
   readonly holder: { value: string | undefined };
+  /** `transactionRevision()`'s number — shared by reference across nesting, like `live`. */
+  readonly revision: Revision;
 }
 
 /**
@@ -138,20 +141,23 @@ function makeTx(
   outcome: TxOutcome,
   abort: TxAbort,
   completing: TxMark,
+  revision: Revision,
 ): DbTx {
   // `async` so a refusal rejects like the statement would have, and it sends synchronously, in
   // call order. Never on `outer.connection` or the `ROLLBACK`s: those are how the scope ends.
-  const guarded = async <T>(send: () => Promise<T>): Promise<T> => {
+  const guarded = async <T>(text: string, send: () => Promise<T>): Promise<T> => {
     refuseIfFinished(id, outcome.value);
     refuseAbandoned(completing);
+    noteStatement(revision, text);
     return watched(abort, send());
   };
   const tx: DbTx = {
     id,
     origin,
-    query: <T>(fragment: SqlFragment) => guarded(() => connection.query<T>(fragment)),
-    one: <T>(fragment: SqlFragment) => guarded(() => connection.one<T>(fragment)),
-    execute: (fragment: SqlFragment) => guarded(() => connection.execute(fragment)),
+    query: <T>(fragment: SqlFragment) =>
+      guarded(fragment.text, () => connection.query<T>(fragment)),
+    one: <T>(fragment: SqlFragment) => guarded(fragment.text, () => connection.one<T>(fragment)),
+    execute: (fragment: SqlFragment) => guarded(fragment.text, () => connection.execute(fragment)),
     onRollback: (undo: () => void) => {
       undos.push(undo);
     },
@@ -169,7 +175,7 @@ function makeTx(
   const copyIn = pin.copyIn.bind(pin);
   return Object.assign(tx, {
     copyIn: (target: SqlFragment, rows: Iterable<readonly unknown[]>) =>
-      guarded(() => copyIn(target, rows)),
+      guarded(target.text, () => copyIn(target, rows)),
   });
 }
 
@@ -231,6 +237,7 @@ async function runNested<T>(
     outer.outcome,
     abort,
     outer.completing,
+    outer.revision,
   );
   // `SAVEPOINT` and `RELEASE` are deliberately uncaught: a savepoint that was never taken means
   // this scope never opened, and a release that failed means its work is not durable in the outer
@@ -270,6 +277,7 @@ async function runNested<T>(
       if (!abort.value) abort.first = rollbackError;
       abort.value = true;
     }
+    revise(outer.revision);
     runUndos(undos);
     throw error;
   }
@@ -304,6 +312,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
   const outcome: TxOutcome = { value: 'open' };
   const abort: TxAbort = { value: false, first: undefined };
   const completing = { value: false };
+  const revision = newRevision();
   const tx = makeTx(
     `tx_${nanoid(12)}`,
     connection,
@@ -313,6 +322,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     outcome,
     abort,
     completing,
+    revision,
   );
   // Each attempt gets its own state, and therefore its own `live` — a retry re-runs `fn` against a
   // transaction that is genuinely new, so the abandoned attempt's stragglers must read as closed.
@@ -328,6 +338,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     completing,
     children: createTurnQueue(),
     holder: { value: undefined },
+    revision,
   };
 
   let committed = false;

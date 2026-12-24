@@ -18,8 +18,10 @@ import { isUniqueViolation, outsideTransactions } from './tx-scope';
  * `create table if not exists` is a no-op against a database that already has it, so a new column
  * is added by `alter table … add column if not exists` and never by editing the `create`.
  *
- * **Two indexes and no third.** "Who did what, when" is the only question an audit table is opened
- * for, and an index is a write cost paid on the audited path. A SUBJECT index — which row the
+ * **"Who did what, when" is the question an audit table is opened for**, and an index is a write
+ * cost paid on the audited path. So: `at`, the actor, and who was acted FOR, which exporting or
+ * erasing a person asks beside the actor (`audit-subject-target.ts`). That one is partial, so a
+ * call nobody was acted for writes nothing to it. A SUBJECT index — which row the
  * action was about — is deliberately absent: the framework does not know a record's subject, and
  * guessing one is the audit ENTITY this seam refuses to ship.
  *
@@ -72,6 +74,9 @@ alter table x_audit add column if not exists primitive text not null default 'ac
 create index if not exists x_audit_at_idx on x_audit (at desc);
 
 create index if not exists x_audit_actor_at_idx on x_audit (actor_id, at desc);
+
+create index if not exists x_audit_on_behalf_of_idx on x_audit (on_behalf_of_id)
+  where on_behalf_of_id is not null;
 `;
 
 /**

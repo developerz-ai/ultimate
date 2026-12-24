@@ -74,6 +74,8 @@ export interface StorageSubject {
 
 export interface StorageCheck {
   readonly name: string;
+  /** A rule a minor release added: a disk that breaks it is warned until the next major. */
+  readonly addedInMinor?: true | undefined;
   run(subject: StorageSubject): Promise<void>;
 }
 

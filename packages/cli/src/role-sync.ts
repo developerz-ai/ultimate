@@ -14,6 +14,7 @@ import { listQueries } from '@ultimat3/query';
 import type { SyncNode, SyncWs } from '@ultimat3/realtime/server';
 import {
   ChannelHub,
+  DEFAULT_MAX_TOPICS_PER_ACTOR,
   describeChannels,
   LiveQueryRegistry,
   listenSyncNode,
@@ -224,6 +225,21 @@ export function syncNodeCaps(realtime: RealtimeConfig | undefined): {
   return max === undefined ? {} : { maxSocketsPerActor: max };
 }
 
+/** What one socket may join by `ChannelHub`'s own default (`maxTopicsPerSocket`). */
+const TOPICS_PER_SOCKET = 64;
+
+/**
+ * The hub's half: an app that let one principal hold more sockets also lets it fill them, so its
+ * topic cap grows along and is never what refuses it first.
+ */
+export function channelHubCaps(realtime: RealtimeConfig | undefined): {
+  readonly maxTopicsPerActor?: number;
+} {
+  const max = realtime?.maxSocketsPerActor;
+  if (max === undefined) return {};
+  return { maxTopicsPerActor: Math.max(DEFAULT_MAX_TOPICS_PER_ACTOR, max * TOPICS_PER_SOCKET) };
+}
+
 const healthDetailPeersOf = (
   peers: readonly string[] | undefined,
 ): { readonly healthDetailPeers?: readonly string[] } =>
@@ -259,7 +275,11 @@ function devOrigins(
  */
 export async function prepareSync(options: StartRolesOptions): Promise<PreparedSync> {
   const sockets = new SocketRegistry();
-  const hub = new ChannelHub({ transport: options.runtime.transport, sockets });
+  const hub = new ChannelHub({
+    transport: options.runtime.transport,
+    sockets,
+    ...channelHubCaps(options.runtime.realtime),
+  });
   // The node evaluated no credential of its own and no host ever handed it one, so every socket
   // the framework opened was anonymous and every guard, gate, presence entry and tenant cap
   // decided against `null`. The app's own HTTP resolver, or nothing at all — which is what `x dev`

@@ -344,7 +344,7 @@ CPU autoscaling is wrong for `sync` and `worker`: a node holding 80k idle socket
 
 ## Error groups
 
-`errorGroupsSink` (`@ultimat3/admin/error-groups`, `As of 2026-11`) is an `ErrorReporter` that folds every report into its `errorFingerprint` group in `x_error_groups` — first seen, last seen, count, a redacted sample — and `/admin/errors` lists them (`errorGroupsPages`, permission `errors:read`).
+`errorGroupsSink` (`@ultimat3/admin/error-groups`, `As of 2026-11`) is an `ErrorReporter` that folds every report into its `errorFingerprint` group in `x_error_groups` — first seen, last seen, count, a redacted sample — and `/admin/errors` lists them (`errorGroupsPages`, permission `errors:read`). A group records no tenant: whoever holds `errors:read` sees every org's errors.
 
 ```ts
 // apps/web/runtime.ts

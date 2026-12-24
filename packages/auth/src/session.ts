@@ -75,15 +75,6 @@ export interface CookieJar {
   delete(name: string): void;
 }
 
-export interface SessionDevice {
-  readonly sessionId: string;
-  readonly ip: string | null;
-  readonly userAgent: string | null;
-  readonly lastSeenAt: Date;
-  readonly createdAt: Date;
-  readonly current: boolean;
-}
-
 export interface SessionExpiry {
   readonly absoluteExpired: boolean;
   readonly idleExpired: boolean;
@@ -312,23 +303,6 @@ export async function revokeOtherSessions(
   keepSessionId: string,
 ): Promise<number> {
   return await endUserSessions(runtime.store, userId, keepSessionId);
-}
-
-/** What the "your devices" screen renders. Never includes the token hash. */
-export async function listDevices(
-  runtime: SessionRuntime,
-  userId: string,
-  currentSessionId?: string,
-): Promise<readonly SessionDevice[]> {
-  const sessions = await runtime.store.listSessions(userId);
-  return sessions.map((session) => ({
-    sessionId: session.id,
-    ip: session.ip,
-    userAgent: session.userAgent,
-    lastSeenAt: session.lastSeenAt,
-    createdAt: session.createdAt,
-    current: session.id === currentSessionId,
-  }));
 }
 
 export interface SessionCookieOptions {

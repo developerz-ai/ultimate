@@ -138,6 +138,16 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       },
     ],
   },
+  {
+    ids: '#1874',
+    title: '`JobExecution.cancelled` goes: the outcome says it',
+    change:
+      "`executeJob()` answers `outcome: 'cancelled'` for a run cancelled after a step with a compensator, where 33.x answers `'interrupted'` beside `cancelled: true`; code that reads the field reads the outcome",
+    sources: [
+      { path: 'packages/jobs/src/execute-result.ts', anchor: 'readonly cancelled?: true;' },
+    ],
+    removes: [{ path: 'packages/jobs/src/execute-result.ts', symbol: 'cancelled' }],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

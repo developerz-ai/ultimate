@@ -4,7 +4,7 @@
 // a `declaration` — its own text, and the shapes of the local types it names.
 
 import { tokenize } from './public-api-dts';
-import { leanerOf } from './public-api-leaner';
+import { leanerOf, type Named } from './public-api-leaner';
 import type { ApiShape, LocalShape } from './public-api-shape-kinds';
 import {
   classOf,
@@ -13,6 +13,7 @@ import {
   literalsOf,
   narrowedOf,
   numberOf,
+  scriptOf,
   shorterOf,
 } from './public-api-shape-kinds';
 import {
@@ -107,7 +108,7 @@ function structural(
   }
   if (keyword === 'function') return functionOf(words, topLevel(words, '(', 2), ':', locals, binds);
   if (keyword === 'class' || keyword === 'abstract') return classOf(words, locals);
-  if (keyword === 'const' && words[2] === '=') return numberOf(words);
+  if (keyword === 'const' && words[2] === '=') return numberOf(words) ?? scriptOf(words);
   if (keyword === 'const' && words[2] === ':') {
     const shaped = literalsOf(words, localLines) ?? constObjectOf(words, locals);
     if (shaped !== undefined) return shaped;
@@ -132,8 +133,8 @@ function localShapes(lines: readonly string[]): Record<string, LocalShape> {
     [...out].map(([name, texts]) => {
       const text = texts.map((one) => one.slice('local '.length)).join('\n');
       const read = texts.length === 1 ? structural(tokenize(text), []) : undefined;
-      // A type names a const through `typeof`, which is its literal type: another number is another.
-      const shape = read?.kind === 'number' ? undefined : read;
+      // A type names a const through `typeof`, which is its literal type: another value is another.
+      const shape = read?.kind === 'number' || read?.kind === 'script' ? undefined : read;
       const hash = shortDigest(text);
       return [name, shape === undefined ? { hash } : { hash, shape }];
     }),
@@ -158,7 +159,7 @@ export function shapeOf(text: string): ApiShape {
   const localLines = lines.filter((line) => line.startsWith('local '));
   const parents = lines.filter((line) => line.startsWith('inherits '));
   const binds = bindsOf(lines);
-  const own = lines.filter((line) => !/^(?:local|inherits|binds) /.test(line));
+  const own = lines.filter((line) => !/^(?:local|inherits|binds|names) /.test(line));
   if (own.length === 1) {
     const shaped = structural(tokenize(own[0] ?? ''), localLines, binds);
     if (shaped?.kind === 'members' && parents.length > 0) {
@@ -175,7 +176,8 @@ export function shapeOf(text: string): ApiShape {
     own.length > 1 ? `overloaded ${first}` : /^\w+=/.test(first) ? 'namespace' : first;
   const locals = localShapes(localLines);
   const words = tokenize(own[0] ?? '');
-  const leaner = keyword === 'type' ? leanerOf(words, topLevel(words, '=', 2) + 1) : undefined;
+  const leaner =
+    keyword === 'type' ? leanerOf(words, topLevel(words, '=', 2) + 1, namedOf(lines)) : undefined;
   return {
     kind: 'declaration',
     keyword,
@@ -185,6 +187,15 @@ export function shapeOf(text: string): ApiShape {
     ...(keyword === 'namespace' ? { exports: namespaceExports(own[0] ?? '') } : {}),
   };
 }
+
+/** A symbol's `names <Arm> <member>…` lines as a map. */
+const namedOf = (lines: readonly string[]): Named =>
+  new Map(
+    lines
+      .filter((line) => line.startsWith('names '))
+      .map((line) => line.split(' '))
+      .map(([, arm = '', ...members]) => [arm, members]),
+  );
 
 /** A namespace's text, `name=digest,…` (`public-api-symbols.ts`'s `namespaceText`), as a record. */
 function namespaceExports(text: string): Record<string, string> {

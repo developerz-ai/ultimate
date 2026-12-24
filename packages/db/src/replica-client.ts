@@ -8,12 +8,14 @@ import {
   breaker,
   type Clock,
   finiteCount,
+  isUltimateError,
   logger,
   renderThrowable,
   systemClock,
 } from '@ultimat3/core';
 import { type DbClient, type DbConnection, isReservable, type ReservableClient } from './client';
 import type { CopyInClient } from './copy-in';
+import { type QueueExit, scopeExit } from './pool-gate';
 import { POSITION_CACHE_MS, primaryPosition, replayReader } from './replica-position';
 import { isPlainRead } from './replica-route';
 import { markScopeWrote, replicaScope } from './replica-scope';
@@ -71,6 +73,25 @@ function replicaUnavailable(error: unknown): boolean {
   );
 }
 
+/**
+ * What the caller's abort takes this statement out with, or `undefined` while the caller is still
+ * there — and for a statement no abort takes out (`scopeExit`): a write, a `with` under a hang-up,
+ * anything sent by a scope that was already over.
+ */
+const departure = (exit: QueueExit | undefined): unknown =>
+  exit?.signal.aborted === true ? exit.reason() : undefined;
+
+/**
+ * An error that says nothing about the REPLICA: the caller's own abort coming back from the cancel
+ * it caused, or a value this process refused to bind (`X_INVARIANT`), which reached no server. Both
+ * carry no SQLSTATE, which read as an outage: a visitor who hung up had the read run again on the
+ * primary, past the abort and so uncancellable, and three of them parked a healthy replica.
+ */
+function replicaUninvolved(error: unknown, left: unknown): boolean {
+  if (!isUltimateError(error)) return false;
+  return error.code === 'X_INVARIANT' || (isUltimateError(left) && error.code === left.code);
+}
+
 /** Three in a row, then a ten-second rest — an outage costs 3 doubled reads, not every read. */
 export const BREAKER_FAILURES = 3;
 export const BREAKER_COOLDOWN_MS = 10_000;
@@ -125,7 +146,10 @@ export function replicatedClient(
   );
 
   /** The breaker's ticket when the statement goes to the replica, else `undefined`. */
-  async function nodeIsReplica(text: string): Promise<BreakerTicket | undefined> {
+  async function nodeIsReplica(
+    text: string,
+    exit: QueueExit | undefined,
+  ): Promise<BreakerTicket | undefined> {
     const scope = replicaScope();
     // No scope: nobody declared these reads replica-safe, so this is a single-pool client.
     if (scope === undefined) return undefined;
@@ -147,14 +171,21 @@ export function replicatedClient(
     // before reaching the primary — the outage the breaker exists to keep off the request path.
     // `state()` only reads, so the half-open probe is still there once the cooldown lapses.
     if (scope.minPosition !== undefined) {
-      if (parked() || !(await replay.caughtUp(scope.minPosition))) return undefined;
+      if (parked()) return undefined;
+      const caughtUp = await replay.caughtUp(scope.minPosition);
+      // Gone while the standby was asked: sent now, on either node, nothing could cancel it.
+      const left = departure(exit);
+      if (left !== undefined) throw left;
+      if (!caughtUp) return undefined;
     }
     // Last, so only a statement about to reach the replica consumes the half-open probe.
     return gate.admit();
   }
 
   async function send<T>(fragment: SqlFragment, on: (client: DbClient) => Promise<T>): Promise<T> {
-    const ticket = await nodeIsReplica(fragment.text);
+    // Taken before anything is awaited: a scope already over by now is watched by nobody.
+    const exit = scopeExit(fragment.text);
+    const ticket = await nodeIsReplica(fragment.text, exit);
     if (ticket === undefined) {
       primaryCount += 1;
       return on(primary);
@@ -165,6 +196,11 @@ export function replicatedClient(
       gate.succeeded(ticket);
       return answer;
     } catch (error) {
+      const left = departure(exit);
+      if (replicaUninvolved(error, left)) {
+        gate.released(ticket);
+        throw error;
+      }
       if (!replicaUnavailable(error)) {
         // The replica answered — with a refusal of the statement — so it is up, and the run of
         // failures the breaker is counting is over.
@@ -176,6 +212,11 @@ export function replicatedClient(
       // costs latency and never an answer — which is the whole point, since a read replica is a
       // capacity tier and must not become a new way for the app to be down.
       gate.failed(ticket);
+      // The replica failed AND the caller is gone: the failure counts, the second read does not run.
+      if (left !== undefined) throw left;
+      // A read's verb over a function that writes (`select raise_price(30)`): the primary runs it
+      // below, so this scope has written, and its next read may not go back to a replica.
+      if (sqlState(error) === '25006') markScopeWrote();
       fallbackCount += 1;
       // `renderThrowable`, never `${error}`: a driver error's `message` getter is app code.
       logger.warn('db.replica_fallback', {

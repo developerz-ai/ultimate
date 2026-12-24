@@ -77,9 +77,9 @@ The next 90-day window is counted from the 33.0.0 release date. Each ruling is o
 
 ## Which major gets fixes
 
-**The latest one, and no other.** Every fix, security fixes included, ships on the latest major (`npm view @ultimat3/core version`). An app on an older one upgrades, one major per `x upgrade` run ([Upgrading](Upgrading)), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last releases of 32.x, 31.x and 30.x.
+**The latest one, and no other.** Every fix, security fixes included, ships on the latest major (`npm view @ultimat3/core version`). To get one, an app upgrades, one major per `x upgrade` run ([Upgrading](Upgrading)), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last of their lines.
 
-No release of an older major is planned, and the release workflows never move `latest` to one. `npm publish` never runs without the tag `scripts/dist-tag.ts` reads from the registry, which is `maint-<major>` for an older major, and `release-tag.yml` marks a GitHub Release latest only when it is cut from `main`. A bump PR's branch is `chore/release-X.Y.Z`: `scripts/release.ts` refuses `release/X.Y.Z` (`X_RELEASE_BRANCH_NAME`), and on an older major's `release/<major>.x` anything but a patch of it (`X_RELEASE_LANE_PATCH_ONLY`).
+A release is cut from `main` and nowhere else: `release-tag.yml` starts on no other branch. A prerelease (`X.0.0-next.1`) is the one exception: its tag may name a commit on `next` too, and npm serves it as `next`, never as `latest`. Publishing a version of an older major than npm's `latest` is refused before the publish job starts (`scripts/dist-tag.ts`, `X_RELEASE_VERSION_INVALID`).
 
 ## Deprecation
 
@@ -116,6 +116,7 @@ The maintainer bot judges whether a release is due and which kind (`.dz/briefs/r
 | no break on `main` while the window is closed | `bun run changelog-check` and the gate, on the pull request's base branch | `X_BREAKING_ON_MAIN` |
 | a removal was deprecated first | `bun run scripts/deprecation-window.ts` and the gate | `X_RELEASE_UNDEPRECATED_REMOVAL` |
 | every release from 30.0.0 opens with Highlights, the Release body | `bun run changelog-check` and the gate, over `docs/changelog/` | `X_CHANGELOG_HIGHLIGHTS_MISSING` |
-| a bump branch is `chore/release-X.Y.Z`, never `release/*` | `scripts/release.ts --bump`; `ci.yml` and `release-tag.yml` filter on `release/[0-9]+.x` (`scripts/release-tag-workflow-shape.test.ts`) | `X_RELEASE_BRANCH_NAME` |
+| a release is cut from `main`; its bump branch is `chore/release-X.Y.Z`, never `release/*` | `scripts/release.ts --bump`, and `release.yml` on a tag whose commit is not on `main` (a prerelease: `main` or `next`) | `X_RELEASE_BRANCH_NAME` |
 | the supported runtimes are the ones `compat.yml` and the gate run | `scripts/compat-table.test.ts`, in the gate's `unit` step | `X_COMPAT_TABLE_DRIFT` |
-| an older major never moves npm's `latest` | `scripts/dist-tag.ts`, in `release-tag.yml` before the tag and in `release.yml` before the publish; `scripts/registry-audit.ts` audits `latest` daily | `X_REGISTRY_LATEST_DRIFT` |
+| only the latest major is released | `scripts/release.ts --bump`, against `origin/main`; `scripts/dist-tag.ts` in `release.yml`, against npm's `latest` | `X_RELEASE_VERSION_INVALID` |
+| npm's `latest` names the released version | `scripts/registry-audit.ts`, daily | `X_REGISTRY_LATEST_DRIFT` |

@@ -117,11 +117,11 @@ moved. The version is the app's `package.json` `version`, never `app.config.ts` 
 has no `version` field. An unparseable version counts as "not bumped" — fail-closed.
 
 ```
-X_MANIFEST_BREAKING: contract broke without a version bump
+X_MANIFEST_BREAKING: a published contract was removed or narrowed
   cause: 1 breaking change(s) from 1.4.2 to 1.5.0 with no major version bump:
          actions.publishPost: action removed
-  fix:   bump the major version in package.json - the leading integer, so 1.4.2 becomes
-         2.0.0 - or restore the removed contract
+  fix:   bun pm pkg set version=2.0.0 && x manifest   # the major bump in package.json, and the
+         manifest that records it — or restore the removed contract
 ```
 
 `from === to` is the shape this fires in first, and it gets its own cause: the drift gate forces
@@ -129,11 +129,10 @@ both sides equal in any green state, so a comparison that "moved" from 0.1.0 to 
 nothing. It reads `N breaking change(s) against the committed x.manifest.json, with package.json
 unchanged at 0.1.0` instead.
 
-An app still at **0.x** gets its own fix line too. `majorOf` compares leading integers only, so
-`0.1.0 -> 0.2.0` does not satisfy the gate and only `1.0.0` does — which is a strange demand of an
-app `x new` scaffolded at `0.1.0` with no published clients. That branch names the two honest
-actions: re-commit the baseline with `x manifest`, or `bun pm pkg set version=1.0.0 && x manifest`
-if the app really does have clients to keep a promise to.
+An app still at **0.x** gets the same line, with `version=1.0.0`: only the leading integer is
+compared, so `0.1.0 -> 0.2.0` does not satisfy the gate. `x manifest` alone clears nothing, at any
+version. The gate compares with a commit (HEAD, or a pull request's merge base), and regenerating
+the file moves neither. The other way out is taking the break back.
 
 ## AGENTS.md: validated, never generated
 
@@ -220,7 +219,7 @@ never writes, and it never synthesises a sentence.
 | Code | Meaning | Fix |
 |---|---|---|
 | `X_MANIFEST_DRIFT` | committed file no longer matches the code, or was hand-edited so its `buildId` no longer hashes its own body | `x manifest` |
-| `X_MANIFEST_BREAKING` | contract broke with no major bump | bump the version, or restore |
+| `X_MANIFEST_BREAKING` | contract broke with no major bump | `bun pm pkg set version=<next-major>.0.0 && x manifest`, or restore the contract |
 | `X_AGENTS_MD_MISSING` | no `AGENTS.md` | write one by hand |
 | `X_AGENTS_MD_TOO_LARGE` | over the byte budget | move facts to `x.manifest.json` |
 | `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match its own `buildId` | set the declaration that publishes it to a finite number other than `-0` (`0` for zero), then `x manifest` |

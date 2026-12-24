@@ -2,11 +2,10 @@
 // framework schema, volumes) and its dashboard their panels. Each file, still exactly as 31.18.0
 // through 31.28.x wrote it (recognised by hash), is replaced whole; one the app edited is reported.
 
-import { CHART_FILE } from '../generate-chart-alerts';
 import { DASHBOARD_FILE, dashboardJson } from '../templates/chart-dashboard';
 import { names } from '../templates/naming';
 import { helmMonitoringFiles } from '../templates/scaffold-helm-alerts';
-import { chartName } from './chart-dashboard';
+import { chartOf } from './chart-dashboard';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
 import { mergeResults, readText } from './engine-edits';
@@ -62,8 +61,9 @@ export const codemod: Codemod = {
   since: '31.29.0',
   summary: `${RULES_FILE} gains the latency, Postgres, framework-schema and volume rules, and ${DASHBOARD_FILE} their panels`,
   async run(app) {
-    const chart = chartName((await readText(app, CHART_FILE))?.text ?? '');
-    if (chart === undefined) return { changed: [], skipped: [] };
+    const found = await chartOf(app, RULES_FILE);
+    if ('left' in found) return found.left;
+    const chart = found.name;
     const rules = helmMonitoringFiles(names(chart)).find((one) => one.path === RULES_FILE);
     if (typeof rules?.contents !== 'string') return { changed: [], skipped: [] };
     return mergeResults([

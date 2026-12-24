@@ -109,6 +109,11 @@ export type ApiShape =
       readonly head: string;
     }
   | {
+      /** `const X = "…\n…"`: its name alone — a text of several lines is run, never compared. */
+      readonly kind: 'script';
+      readonly head: string;
+    }
+  | {
       /** Anything else: judged by its own text, and by the shapes of the locals it names. */
       readonly kind: 'declaration';
       readonly keyword: string;
@@ -291,6 +296,17 @@ export function numberOf(words: readonly string[]): ApiShape | undefined {
     return undefined;
   }
   return { kind: 'number', head: shortDigest(`const ${words[1] ?? ''} = <number>`) };
+}
+
+/** A string literal holding a line break, as `tsc` writes a const read off a template with none open. */
+const SCRIPT = /^"(?:[^"\\]|\\.)*?\\n(?:[^"\\]|\\.)*"$/;
+
+/** `const SQL_AUDIT_TABLE = "\ncreate table …"`: a DDL a caller hands on. One line stays a value. */
+export function scriptOf(words: readonly string[]): ApiShape | undefined {
+  if (words[0] !== 'const' || words[2] !== '=' || !SCRIPT.test(words.slice(3).join(' '))) {
+    return undefined;
+  }
+  return { kind: 'script', head: shortDigest(`const ${words[1] ?? ''} = <script>`) };
 }
 
 /** A method's `name ( … ) : R` with its reviewed supertypes narrowed; property syntax never. */

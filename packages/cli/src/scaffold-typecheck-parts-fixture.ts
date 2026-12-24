@@ -14,11 +14,14 @@ import {
   unexpectedIn,
 } from './scaffold-typecheck-fixture';
 
-/** Variant names per part. A shape added to `NEW_SHAPES` lands in `shapes` with no edit here. */
+const HALF = Math.ceil(NEW_SHAPES.length / 2);
+
+/** Variant names per part. A shape added to `NEW_SHAPES` lands in one of the two with no edit here. */
 export const SCAFFOLD_PARTS = {
   example: ['x new'],
   bare: ['x new --no-example'],
-  shapes: NEW_SHAPES.map((shape) => `x new --shape ${shape}`),
+  shapes: NEW_SHAPES.slice(0, HALF).map((shape) => `x new --shape ${shape}`),
+  shapesMore: NEW_SHAPES.slice(HALF).map((shape) => `x new --shape ${shape}`),
 } as const satisfies Record<string, readonly string[]>;
 
 export type ScaffoldPart = keyof typeof SCAFFOLD_PARTS;

@@ -38,6 +38,7 @@ type Wire = { readonly type: string } & Record<string, unknown>;
 
 class FakeWs implements WsLike {
   readonly frames: Wire[] = [];
+  buffered = 0;
   send(data: string): number {
     this.frames.push(JSON.parse(data) as Wire);
     return data.length;
@@ -46,7 +47,7 @@ class FakeWs implements WsLike {
   subscribe(): void {}
   unsubscribe(): void {}
   getBufferedAmount(): number {
-    return 0;
+    return this.buffered;
   }
   of(type: string): Wire[] {
     return this.frames.filter((frame) => frame.type === type);
@@ -57,16 +58,20 @@ class FakeWs implements WsLike {
 class RecordingRegistry extends LiveQueryRegistry {
   readonly delivered: ChangeEvent[] = [];
   invalidated = 0;
+  /** What `invalidate()` answers: the live subscriptions this node holds. */
+  subscribers = 0;
   override async deliver(event: ChangeEvent): Promise<number> {
     this.delivered.push(event);
     return 0;
   }
   override invalidate(): number {
     this.invalidated += 1;
-    return 0;
+    return this.subscribers;
   }
 }
 
+/** More buffered bytes than any socket's ceiling: it takes no frame until it drains. */
+const SLOW = Number.MAX_SAFE_INTEGER;
 const ORG = '00000000-0000-4000-8000-000000000001';
 let registry: RecordingRegistry;
 let bus: SyncBus;
@@ -158,6 +163,63 @@ describe('a hole in the change stream (#681)', () => {
       expect.objectContaining({ reason: 'slot recreated', producer: 'r9' }),
     );
     warn.mockRestore();
+  });
+});
+
+// #1871: on a roll a node can start before the new replicator, whose first word is then a gap with
+// nobody on the node to have missed anything. `warn` asks an operator to act; that gap asks nothing.
+describe('the level a gap is said at', () => {
+  type Said = { readonly level: 'info' | 'warn'; readonly fields: unknown };
+
+  const gap = (over: SyncBus): readonly Said[] => {
+    const said: Said[] = [];
+    const spies = (['info', 'warn'] as const).map((level) =>
+      spyOn(logger, level).mockImplementation((event, fields) => {
+        if (event === 'live.change_gap') said.push({ level, fields });
+      }),
+    );
+    try {
+      const handle = changeHandler(over);
+      handle(envelope('p1', 1, 'run-1'));
+      handle(envelope('p3', 3, 'run-1'));
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    return said;
+  };
+  const nobodyJoined = (): ChannelHub =>
+    new ChannelHub({
+      transport: new InProcessTransport(),
+      sockets: new SocketRegistry(),
+      channels: [feed],
+    });
+
+  test('info when no live subscriber and no channel member was on the node', () => {
+    expect(gap({ ...bus, hub: nobodyJoined() })).toEqual([
+      { level: 'info', fields: { table: 'bus_gap_posts', desynced: 0, channelGaps: 0 } },
+    ]);
+  });
+
+  test('warn when a live subscriber owes a re-read', () => {
+    registry.subscribers = 2;
+    expect(gap({ ...bus, hub: nobodyJoined() })).toEqual([
+      { level: 'warn', fields: { table: 'bus_gap_posts', desynced: 2, channelGaps: 0 } },
+    ]);
+  });
+
+  test('warn when a channel member owes one', () => {
+    expect(gap(bus)).toEqual([
+      { level: 'warn', fields: { table: 'bus_gap_posts', desynced: 0, channelGaps: 1 } },
+    ]);
+  });
+
+  // Counted as told, this member read as nobody: the one page that lost a change AND was not told.
+  test('warn when the member is too slow to be told yet: it is owed the re-read, not spared it', () => {
+    ws.buffered = SLOW;
+    expect(gap(bus)).toEqual([
+      { level: 'warn', fields: { table: 'bus_gap_posts', desynced: 0, channelGaps: 1 } },
+    ]);
+    expect(ws.of('replay-gap')).toEqual([]);
   });
 });
 

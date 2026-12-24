@@ -77,11 +77,22 @@ const fault = (detail: string) => {
 export const isSimFault = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && planted.has(value);
 
-const dead = (worker: string) =>
-  fault(`the simulated worker "${worker}" died: its connection to the queue is gone`);
+const DIED = 'died: its connection to the queue is gone';
+const LOST = 'was lost after it landed';
+
+const dead = (worker: string) => fault(`the simulated worker "${worker}" ${DIED}`);
 
 const lost = (op: SimOp) =>
-  fault(`the answer to ${op.call} from simulated worker "${op.worker}" was lost after it landed`);
+  fault(`the answer to ${op.call} from simulated worker "${op.worker}" ${LOST}`);
+
+/** A quote as text holds it: plain, or escaped by each JSON string around it. */
+const SIM_FAULT = new RegExp(`simulated worker \\\\*"[^"]*" (?:${DIED}|${LOST})`);
+
+/**
+ * A log line quoting one of the two faults above: the worker loop says `X_DB_UNAVAILABLE: cannot reach
+ * the database` for each, exactly as it would of a real one. Any other failure's line is not one.
+ */
+export const isSimFaultLine = (line: string): boolean => SIM_FAULT.test(line);
 
 export function simDriver(base: MemoryJobDriver, hooks: SimHooks): SimDriver {
   const killed = new Set<string>();

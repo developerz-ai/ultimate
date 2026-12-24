@@ -22,6 +22,21 @@ const decodeCookieValue = (raw: string): string => {
   }
 };
 
+const isSpaceOrTab = (code: number): boolean => code === 0x20 || code === 0x09;
+
+/**
+ * `text` without the spaces and tabs around it: all RFC 6265 lets a parser drop. `trim()` drops
+ * U+00A0 and more, so it answered to a name the browser never sent. Two scans, not a regex: an
+ * end-anchored one retries from every space of a long run.
+ */
+function trimSpaceAndTab(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isSpaceOrTab(text.charCodeAt(start))) start += 1;
+  while (end > start && isSpaceOrTab(text.charCodeAt(end - 1))) end -= 1;
+  return text.slice(start, end);
+}
+
 /**
  * The value of cookie `name` in a `Cookie:` header, or `null` when the header or the cookie is
  * absent. Never throws: the header is client-authored, so an unreadable value is the raw value and
@@ -45,7 +60,10 @@ export function readCookies(
   for (const part of header.split(';')) {
     const equals = part.indexOf('=');
     if (equals === -1) continue;
-    pairs.push([part.slice(0, equals).trim(), decodeCookieValue(part.slice(equals + 1).trim())]);
+    pairs.push([
+      trimSpaceAndTab(part.slice(0, equals)),
+      decodeCookieValue(trimSpaceAndTab(part.slice(equals + 1))),
+    ]);
   }
   return pairs;
 }

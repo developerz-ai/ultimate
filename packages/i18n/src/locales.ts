@@ -3,7 +3,7 @@
  * HTTP `Accept-Language` negotiation. Knows nothing about catalogs or interpolation.
  */
 
-import { DEFAULT_LOCALE } from '@ultimat3/core';
+import { DEFAULT_LOCALE } from '@ultimat3/core/page';
 import { localeUnsupported } from './errors';
 
 /** A normalized BCP-47 tag — primary subtag, lowercase (`pt`), or `lang-script` (`zh-hant`). */
@@ -49,19 +49,37 @@ export const SUPPORTED_LOCALES: readonly Locale[] = [
 // one import path is `@ultimat3/core`.
 export type { Direction } from '@ultimat3/core';
 
+/** How a tag is compared: lowercase, hyphenated. */
+const comparable = (tag: string): string => tag.toLowerCase().replace(/_/g, '-');
+
 /**
  * The registered spelling of `lower`, compared case-insensitively. A registered `pt-BR` used to
  * be compared EXACTLY against a request tag this function had just lowercased, so `pt-BR` from a
  * query, a cookie or a header never matched it and every such request fell back.
  */
 function registered(lower: string, supported: readonly Locale[]): Locale | undefined {
-  return supported.find((locale) => locale.toLowerCase().replace(/_/g, '-') === lower);
+  return supported.find((locale) => comparable(locale) === lower);
+}
+
+/**
+ * `zh-hans` for `zh-cn`: the script Unicode's likely-subtags data gives a tag that spells none; a
+ * spelled one is kept. `undefined` when the data has none or `Intl` cannot parse the tag.
+ */
+function impliedScriptTag(lower: string): string | undefined {
+  try {
+    const { language, script } = new Intl.Locale(lower).maximize();
+    return script === undefined ? undefined : `${language}-${script}`.toLowerCase();
+  } catch {
+    // A header is the client's text: a malformed tag is one nobody registered, never a 500.
+    return undefined;
+  }
 }
 
 /**
  * Strip region, match case-insensitively, answer the REGISTERED spelling, fall back to the default.
  * `pt-BR` → `pt-BR` when that tag is registered, else `pt`; `ZH-Hant-TW` → `zh-hant` (or
- * `zh-Hant`, as registered) when that tag is supported, else `zh`.
+ * `zh-Hant`, as registered) when that tag is supported, else `zh`. Last, the script the tag
+ * implies: `zh-CN` → `zh-Hans` and `zh-TW` → `zh-Hant` where the app registered no `zh`.
  */
 export function normalizeLocale(
   tag?: string | null,
@@ -69,7 +87,7 @@ export function normalizeLocale(
   fallback: Locale = DEFAULT_LOCALE,
 ): Locale {
   if (!tag) return fallback;
-  const lower = tag.trim().toLowerCase().replace(/_/g, '-');
+  const lower = comparable(tag.trim());
   if (lower.length === 0 || lower === '*') return fallback;
   const whole = registered(lower, supported);
   if (whole !== undefined) return whole;
@@ -82,7 +100,12 @@ export function normalizeLocale(
     const withScript = registered(`${primary}-${script}`, supported);
     if (withScript !== undefined) return withScript;
   }
-  return registered(primary, supported) ?? fallback;
+  const bare = registered(primary, supported);
+  if (bare !== undefined) return bare;
+  // Asked only for a language the app registers with a subtag: a header names thousands.
+  if (!supported.some((locale) => comparable(locale).startsWith(`${primary}-`))) return fallback;
+  const implied = impliedScriptTag(lower);
+  return (implied === undefined ? undefined : registered(implied, supported)) ?? fallback;
 }
 
 /** Same as `normalizeLocale` but loud: use where an unknown locale is a caller bug. */

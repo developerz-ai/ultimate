@@ -17,6 +17,7 @@ import {
 import { type AdminColumnFacts, adminColumnsOf } from './entity-columns';
 import { AdminFieldUnsupportedError } from './errors';
 import type { AdminEntity } from './registry';
+import { adminResource } from './resource';
 
 const orgs = entity('admin_col_org', {
   columns: { id: uuid().primaryKey(), name: text({ max: 80 }) },
@@ -131,6 +132,70 @@ describe('a real entity projects onto the facts the admin derives from', () => {
     expect(column(plans, 'code')?.primaryKey).toBe(true);
     expect(column(plans, 'currency')?.primaryKey).toBe(true);
     expect(column(plans, 'monthly')?.primaryKey).toBe(false);
+  });
+});
+
+describe("an index declared in the entity's `indexes:`", () => {
+  const orders = entity('admin_col_order', {
+    columns: {
+      id: uuid().primaryKey(),
+      orgId: uuid()
+        .references(() => orgs.id)
+        .tenant(),
+      number: text({ max: 32 }),
+      total: integer(),
+      placedAt: timestamp(),
+      shippedAt: timestamp().nullable(),
+      note: text({ max: 200 }),
+      ref: text({ max: 32 }),
+      email: text({ max: 120 }),
+      city: text({ max: 80 }),
+    },
+    indexes: [
+      { on: ['number'] },
+      { on: ['orgId', 'placedAt', 'total'], order: 'desc' },
+      { on: ['shippedAt'], where: (c) => c.shippedAt.isNotNull() },
+      { on: ['email'], expression: 'lower(email)' },
+      { on: ['city'], using: 'gin', operatorClass: 'gin_trgm_ops' },
+    ],
+  });
+  const indexed = adminColumnsOf(orders)
+    .filter((facts) => facts.index)
+    .map((facts) => facts.name);
+
+  test('marks the column it opens with, past the tenant every admin read is scoped by', () => {
+    expect(indexed).toEqual(['id', 'orgId', 'number', 'placedAt', 'city']);
+  });
+
+  test('marks nothing a filter could not use: a later key, a partial index, an expression', () => {
+    for (const name of ['total', 'shippedAt', 'email', 'note', 'ref']) {
+      expect(column(orders, name)?.index).toBe(false);
+    }
+  });
+
+  test('is a filter and a sort key of the resource, as the README promises', () => {
+    const resource = adminResource(orders);
+    // `email` is the label and `id` the key: filters before any index was read.
+    expect(resource.filters.map((field) => field.name)).toEqual([
+      'email',
+      'id',
+      'number',
+      'placedAt',
+      'city',
+    ]);
+    expect(resource.field('number').sortable).toBe(true);
+    expect(resource.field('ref').sortable).toBe(false);
+  });
+
+  // Which rows match a filter reads the value back a few characters at a time.
+  test('is never a filter over a column the admin does not show', () => {
+    const resource = adminResource(orders, {
+      fields: { number: { sensitive: true }, city: { hidden: true } },
+    });
+    expect(resource.filters.map((field) => field.name)).toEqual(['email', 'id', 'placedAt']);
+    expect(resource.fields.filter((field) => field.sortable).map((field) => field.name)).toEqual(
+      expect.not.arrayContaining(['number', 'city']),
+    );
   });
 });
 

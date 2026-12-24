@@ -97,9 +97,12 @@ export const object = await disk('media').putStream(key, request.body, {
 | `streamRange(key, [first, last])` | inclusive and clamped, as `get`'s range. No byte before `first` is read and there is no ceiling, because nothing is buffered. A `first` past the end is `X_STORAGE_RANGE_UNSATISFIABLE`, whose fix is `stat(key)`. `/_storage` serves `Range:` through it |
 | `putStream(key, stream, { maxBytes, contentType?, cacheControl?, metadata? })` | past the required `maxBytes` the write is abandoned (`X_STORAGE_TOO_LARGE`), the source cancelled and the key left as it was. Ignores `maxPutBytes`, which bounds what `put()` buffers |
 | Not taken by `putStream` | `checksum`, `retention`, `legalHold`, `serverSideEncryption`: each needs the bytes before the object exists. A type error, and `X_INVARIANT` for an untyped caller. Use `put()` |
+| `metadata`, on `put` and `putStream` | s3 sends each field as a header: a name of the characters a header name takes (letters, digits, hyphens, and the rest of RFC 9110's `token`, `_` among them; no space), a value of printable ASCII, `X_INVARIANT` otherwise. The local and memory disks keep any string and warn once per field, in production too (`fake.storage.metadata`); 34.0.0 refuses it there as well. Write `encodeURIComponent(file.name)`, read `decodeURIComponent(…)` |
 | s3, on the wire | a body under one part is one signed PUT; past it a multipart upload, sent one part at a time, so a part (5 MiB, or `maxBytes / 10000` if larger) is what the process holds. Nothing exists at the key until the Complete; every other exit aborts the upload |
 | local | staged under `.meta/.tmp/` and renamed through `put()`'s commit steps. Measured: 1 GiB over a 1 MiB `maxPutBytes` grew RSS by 3 MiB (`As of 2026-11-02`) |
 | memory | a `Map` holds bytes: the contract and the refusals, not the memory profile |
+| `copy(from, to, { ifMatch?, ifAbsent? })` | one revision of the source; only onto a key that holds nothing. Either refused is `X_STORAGE_OBJECT_CHANGED`. `copy(key, key)` answers the object as it is |
+| a write to s3 that got no answer | the key is looked at. It holds what was sent: the write resolves. Anything else is `X_STORAGE_WRITE_OUTCOME_UNKNOWN`, never `X_STORAGE_PUT_FAILED`, and nothing is sent again. `disk.stat(key)` before you do: `meta.sentSize` and `meta.sentEtag` there mean it landed, another object may be a newer one |
 
 Both are required `StorageDriver` methods, so a driver lacking one is a compile error. A third-party
 driver reuses `assertPutStream`, `pumpBounded`, `streamLimit`, `assertStreamRange` and `streamedRange`.
@@ -177,7 +180,7 @@ every one held to the actor's org:
 | `grantMultipart({ disk, orgId, request, policy, partBytes? })` | `{ key, uploadId, partBytes, maxParts, contentType, size, expiresAt }`: `grantUpload`'s refusals, then a session. `partBytes` is what 10,000 parts need for `size`, never under 5 MiB |
 | `signPart({ disk, orgId, key, uploadId, partNumber, size, policy })` | a PUT URL whose length is signed. s3: S3's own `UploadPart`, presigned by core's signer. Local and memory: `/_storage/<disk>/<key>?x-upload=…&x-part=…&x-len=…`, all three inside the HMAC (`v3-part`, `As of 2026-11`); a part of any other length is `X_STORAGE_URL_INVALID`, as s3 refuses it. A part no object under `policy.maxBytes` holds — past `max((partNumber − 1) × 5 MiB + size, partNumber × size)` — is `X_STORAGE_TOO_LARGE` |
 | `listParts({ disk, orgId, key, uploadId })` | `{ partNumber, etag, size }[]`, the resume |
-| `completeUpload({ disk, orgId, key, uploadId, parts, policy })` | the object. Each named part must have landed, ascending, every one but the last at least 5 MiB (`X_STORAGE_PARTS_INVALID`); the etags are the disk's own, so no bucket CORS has to expose `ETag`. A total past `policy.maxBytes` aborts and is `X_STORAGE_TOO_LARGE` |
+| `completeUpload({ disk, orgId, key, uploadId, parts, policy })` | the object. Each named part must have landed, ascending, every one but the last at least 5 MiB (`X_STORAGE_PARTS_INVALID`); the etags are the disk's own, so no bucket CORS has to expose `ETag`. A total past `policy.maxBytes` aborts and is `X_STORAGE_TOO_LARGE`. Safe to ask again: once done, a repeat answers the object |
 | `abortUpload({ disk, orgId, key, uploadId })` | nothing left: no session, no part |
 
 **`policy` is required on `signPart` and `completeUpload`** (`As of 2026-11-07`; no policy is `X_INVARIANT`). The server keeps no record of a grant, and the grant's `size` is the client's own claim, so the policy the app passes on its server is the bound: pass the one the grant was made under, never a value off the request.
@@ -201,7 +204,8 @@ so a completed 2 GiB upload is never read whole. On s3 no part passes through th
 disks the one `PUT /_storage` route takes a part URL as well as a grant's.
 
 A disk whose driver has no `multipart` (a third-party one) is `X_STORAGE_MULTIPART_UNSUPPORTED`; a
-session that was completed, aborted or never opened is `X_STORAGE_UPLOAD_UNKNOWN`.
+session that was completed, aborted or never opened is `X_STORAGE_UPLOAD_UNKNOWN`, except to
+`completeUpload` on a pending key whose object is there: it answers that object.
 
 ## Which disks `/_storage` and `/media` serve
 
@@ -331,7 +335,7 @@ An upload lands under `org/<org>/pending/…` before its row exists, and is prom
 
 | Call | Does |
 |---|---|
-| `promoteAttachment({ disk, key, orgId, target, policy })` | measure, copy, then delete, onto `org/<org>/<entity>/<id>/<field>/…`. **`policy` is required** — pass the one the upload was granted under: the object's size is read with `stat()` and one over `policy.maxBytes` is `X_STORAGE_TOO_LARGE` and stays pending. Only a **pending** key: another row's attached key is `X_STORAGE_NOT_PENDING`. A second call for a key an earlier call already moved is `X_STORAGE_ALREADY_PROMOTED` (409, `meta.attachedKey`) and touches nothing: answer the row that holds that key, and never delete it in your own cleanup |
+| `promoteAttachment({ disk, key, orgId, target, policy })` | measure, copy, then delete, onto `org/<org>/<entity>/<id>/<field>/…`. **`policy` is required** — pass the one the upload was granted under: the object's size is read with `stat()` and one over `policy.maxBytes` is `X_STORAGE_TOO_LARGE` and stays pending. Only a **pending** key: another row's attached key is `X_STORAGE_NOT_PENDING`. Once a call has finished, another for the same key is `X_STORAGE_ALREADY_PROMOTED` (409, `meta.attachedKey`) and touches nothing: answer the row that holds that key, and never delete it in your own cleanup. A call that did not finish (`X_STORAGE_WRITE_OUTCOME_UNKNOWN`, a dead process) is finished by the next, which is answered the object. Two at the same moment may both be answered it: make the row write idempotent, as `uploadFlow`'s `attached` is, or hold `withLock`. Another file attached under the same name since the upload is `X_STORAGE_OBJECT_CHANGED` and both are kept; `grantUpload` names never meet |
 | `sweepOrphans({ disk, orgId, olderThanMs })` | deletes stale `pending/` keys of one org and answers `{ deleted, failed }` — a refused delete is reported, never counted as done |
 | `deleteVariants({ disk, key })` | deletes every stored variant of one source, of every revision, and answers `{ deleted, failed }`. The source is yours to delete. A variant keeps its source's prefix, so an org-wide erasure by prefix already collects them |
 

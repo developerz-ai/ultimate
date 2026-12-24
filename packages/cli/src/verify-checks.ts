@@ -9,6 +9,7 @@ import type { MetaIssue } from '@ultimat3/seo';
 import { llmsDescriptionIssues, validateMeta } from '@ultimat3/seo';
 import { readAppSources } from './app-boundaries';
 import { routeParamWarnings } from './app-boundaries-params';
+import { misplacedRouteWarnings } from './app-boundaries-route-files';
 import { loadAppConfig } from './app-config-load';
 import { devImportFindings } from './app-dev-imports';
 import { loadApp } from './app-load';
@@ -115,6 +116,7 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
       const guards = await guardReport(ctx.root, sources);
       const warnings = guards.warnings.map(guardWarningLine);
       warnings.push(...(await routeParamWarnings(sources)));
+      warnings.push(...(await misplacedRouteWarnings(ctx.root)));
       return {
         ...fromFindings([
           ...(await appBoundaryFindings(ctx.root, sources)),

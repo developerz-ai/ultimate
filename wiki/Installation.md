@@ -5,7 +5,8 @@
 | Requirement | Version | Needed for | Notes |
 |---|---|---|---|
 | Bun | **>= 1.5.0** (`engines.bun`; target 2.0) | everything | the only runtime. No Node, Deno, or workerd support — ever |
-| Postgres | 16+ | prod, parity checks | **optional in dev** — `x dev` embeds one in `.x/pg` |
+| Chrome or Chromium | any | **`bun run verify`**: its `e2e` step drives one | never needed by `bun run dev`. Without one the gate is red, one command fixes it: [The browser the gate drives](#the-browser-the-gate-drives) |
+| Postgres | 16+ | prod, parity checks | **optional in dev** — `x dev` embeds one in `.x/pgdata` |
 | Docker | any | parity checks, prod images | never required for `x dev`; `x build --target docker` needs it |
 | Redis | 7+ | cache tier 3 in prod | dev uses an in-process map behind the same interface |
 | NATS | 2.10+ | fanout in prod | dev runs it in-process |
@@ -19,7 +20,20 @@ X_BUN_VERSION: bun version is below the framework floor
   fix:   bun upgrade
 ```
 
-`x doctor --json` checks the runtime, the embedded Postgres, ports, and the resolved env. Outside an app, `x` is on no `PATH` and `bunx x` fetches an **unrelated** npm package named `x`: spell it `bunx @ultimat3/cli doctor --json` there, and start an app with `bunx create-ultimate myapp`.
+Inside an app, `bunx x doctor --json` checks the runtime, the embedded Postgres, ports, and the resolved env. Outside an app, `x` is on no `PATH` and `bunx x` fetches an **unrelated** npm package named `x`: spell it `bunx @ultimat3/cli doctor --json` there, and start an app with `bunx create-ultimate myapp`.
+
+### The browser the gate drives
+
+The scaffold's `e2e` tests open the app in a real browser. With none installed, the first `bun run verify` is red with `X_VERIFY_E2E_BROWSER_MISSING`, on that step alone. Its `fix:` is the command for your platform:
+
+| Platform | Command |
+|---|---|
+| Debian, Ubuntu (x64) | `curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get install -y /tmp/google-chrome.deb` |
+| Debian, Ubuntu (arm64) | the same line with `arm64` in place of `amd64` |
+| macOS | `brew install --cask google-chrome` |
+| Windows | `winget install --id Google.Chrome -e`, and only if Edge is gone: Edge counts |
+
+A browser installed anywhere else counts too: `export CHROME_PATH=<any Chrome, Chromium or Edge binary>`. `bunx x doctor`, inside the app, names the one it found. On an app with no `e2e` test (`--no-example`) the step is skipped and nothing asks for a browser.
 
 | Platform | Status | Proved by |
 |---|---|---|
@@ -29,7 +43,7 @@ X_BUN_VERSION: bun version is below the framework floor
 
 | Without Docker | Works |
 |---|---|
-| `bun run dev`, `bun run setup`, `bun run verify` (the gate) | yes — the database is embedded and no service is dialled ([Bare VM](Bare-VM)) |
+| `bun run dev`, `bun run setup`, `bun run verify` (the gate) | yes — the database is embedded and no service is dialled ([Bare VM](Bare-VM)); the gate's browser is [its own line](#the-browser-the-gate-drives) |
 | a deploy | takes an image (`x build --target docker` needs Docker, or a host that builds the Dockerfile — [Deploy recipes](Deploy-Recipes)), or `x build --target binary` with no container runtime |
 
 ## Create an app
@@ -45,9 +59,9 @@ TypeScript that Bun executes, no bash and no WSL — and `bun run dev` and `bun 
 `x dev` and `x verify`. Windows PowerShell 5.1 has no `&&`: type the commands one per line there
 (PowerShell 7 and cmd take the line as written).
 
-**`bun run setup` is not optional.** `x new` writes files and installs nothing, so `cd myapp && x dev`
-stops on `X_BUILD_FAILED` naming `bun install` (measured `As of 2026-08-23`; this page said
-otherwise until then). `bun run setup` is seven steps, idempotent and safe to re-run:
+**`bun run setup` is not optional.** `x new` writes files and installs nothing, so without it `bun run dev`
+answers `x: command not found` (measured `As of 2026-12-24`). `bun run setup` is seven steps, idempotent
+and safe to re-run:
 
 | # | Step | Why it is in the script |
 |---|---|---|

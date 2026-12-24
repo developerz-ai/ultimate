@@ -3,76 +3,47 @@
   Ultimate
 </h1>
 
-<p align="center"><strong>A web framework built for an AI agent to write the code: describe a feature once, and it becomes the API, the screen, the background job and the test.</strong></p>
+<p align="center"><strong>A full-stack web framework for apps an AI agent writes. Declare an action once: it is the HTTP route, the typed client, the background job, the MCP tool and the contract test.</strong></p>
 
 <div align="center">
 
 [![CI](https://github.com/developerz-ai/ultimate/actions/workflows/ci.yml/badge.svg)](https://github.com/developerz-ai/ultimate/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/npm/v/%40ultimat3%2Fcore?label=version&color=blue)](https://www.npmjs.com/package/@ultimat3/core)
+[![Bun version floor](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdeveloperz-ai%2Fultimate%2Fmain%2Fpackage.json&query=%24.engines.bun&label=bun&color=black)](https://bun.com)
 [![npm provenance](https://img.shields.io/badge/npm-provenance%20%28SLSA%29-blue)](https://www.npmjs.com/package/@ultimat3/core#provenance)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/developerz-ai/ultimate/badge)](https://scorecard.dev/viewer/?uri=github.com/developerz-ai/ultimate)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Maintained by developerz.ai](https://img.shields.io/badge/maintained%20by-developerz.ai-blue)](https://developerz.ai)
 
 </div>
 
-![The live demo's public feed: a social network built on Ultimate, every post visible or not by one policy](assets/demo-feed.png)
+```sh
+bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
+```
 
-**What it is.** Rails' philosophy on Bun + Postgres + SolidJS. Declare an `action` once: HTTP route, OpenAPI operation, typed client, job, MCP tool and test, with one `policy` guarding all of them.
+Needs Bun and git, nothing else: no Docker, no account, no env file. From an empty cache to a page on `localhost:3000`: 24 s on an 8-core laptop, `As of 2026-12-24` ([step by step](wiki/Getting-Started.md), [medians and the script that takes them](wiki/Compared.md#measured-and-how-to-reproduce-it)).
 
-**Try it** (no Docker): `bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev`
+**What it is.** Rails' philosophy on Bun + Postgres + SolidJS: jobs, realtime, auth, mail, storage, admin and MCP in the box, one `policy` guarding every way in, and one command, `x verify`, that says whether the app can ship.
 
-[Live demo](https://social-media.ultimate.demo.developerz.ai) ·
+**Why believe it.** The claims come with [the command or the CI job that checks them](#check-every-claim), and [what is not proven](#when-not-to-use-it) is written down too. A new app passes its whole gate on the first run, checked on every push. The [live demo](https://social-media.ultimate.demo.developerz.ai) deploys from `main` on every green push.
+
+**Status.** Released, every package on one version, at most one major every 90 days. Fixes, security fixes included, ship on the latest major only ([Stability](wiki/Stability.md)). Maintained by [developerz.ai](https://developerz.ai), day to day by an AI ([how](#ai-maintained)). No outside security audit yet ([SECURITY.md](SECURITY.md)).
+
+[Getting started](wiki/Getting-Started.md) ·
 [Docs](https://github.com/developerz-ai/ultimate/wiki) ·
 [How it compares](wiki/Compared.md) ·
 [When not to use it](#when-not-to-use-it) ·
-[Write your own adapter](wiki/Adapters.md)
-
-**Status.** Released, every package on one version. v31 is the stable line: from it, at most one major every 90 days. Fixes, security fixes included, ship on the latest major only ([Stability](wiki/Stability.md)). No outside security audit yet ([SECURITY.md](SECURITY.md)). One maintainer organisation, maintained day to day by an AI ([GOVERNANCE.md](GOVERNANCE.md)).
-
-**Who uses it.**
-<!-- generated: production-apps — bun run scripts/production-apps.ts --write -->
-9 apps outside this repository build on Ultimate, small to medium in size; at least 1 of them serves production traffic. Owner-reported, `As of 2026-11`: adopters are never named (`scripts/private-names.ts` refuses a name in the tree), so no command here re-derives this line.
-<!-- end generated -->
+[Known gaps](wiki/Known-Gaps.md)
 
 > **If you are a coding agent, start with [`llms.txt`](llms.txt)**: every doc, wiki page and package README as one link map.
 
-## Check every claim
+![The live demo's public feed: a social network built on Ultimate, every post visible or not by one policy](assets/demo-feed.png)
 
-A number written into a file goes stale on the next commit; the command does not. Run the right-hand column.
-
-| Claim | Check it yourself |
-|---|---|
-| what npm serves; every package is there, with a provenance attestation | `npm view @ultimat3/core version` · `bun run scripts/registry-audit.ts --json` |
-| a fresh scaffold is green on its first gate run, every push | the `scaffold-smoke` job in [`ci.yml`](.github/workflows/ci.yml) |
-| the gate's steps, in order, each with a verdict | `bun run x -- verify --json` |
-| `x new` writes 197 files you never edit (164 with `--no-example`), asks 0 questions | `bun run scripts/generator-counts.ts --json` |
-| a rolling restart on Kubernetes drops no request: 0 of 9,201, `As of 2026-11-10` | the `deploy-proof` job in [`ci.yml`](.github/workflows/ci.yml), `docker/deploy-proof/run.sh` |
-| realtime recovery on one node, from a forced restart | [`scripts/bench/results/README.md`](scripts/bench/results/README.md), each run dated in its JSON and held to the prose by [`scripts/bench-claims.ts`](scripts/bench-claims.ts) |
-| every `X_*` code, its owner and its fix | `bun run x -- errors explain <CODE> --json` |
-| the facts below are the tree's | `bun run scripts/readme-facts.ts --json` |
-
-<!-- generated: readme-facts — bun run scripts/readme-facts.ts --write -->
-| Fact | Today | Re-derive it |
-|---|---|---|
-| packages, versioned and published in lockstep | 32 | `bun run scripts/list-workspaces.ts --json` |
-| steps in the gate, `x verify` | 21 | `bun run x -- verify --json` |
-| coverage, per package and `create-ultimate` | ≥ 95% lines and functions; `cli/` pinned at 95% / 94.3%; `scripts/` pinned at 86% / 91% | `bun run coverage` |
-| test files beside their source | 5,400+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
-| `X_*` codes, each with a cause and a `fix:` | 1,400+ | `jq '.errorCodes \| length' framework.manifest.json` |
-<!-- end generated -->
-
-**What those numbers do not say:**
-
-| Not claimed | Why |
-|---|---|
-| that a green gate guarantees feature completeness | the gate asserts what its steps check, no more ([`scripts/lib/gated-apps.ts`](scripts/lib/gated-apps.ts)) |
-| that few lines means many features | the demo's [`DOMAIN.md`](dummy/social-media-clone/DOMAIN.md) is partly a plan: `likes` and `comments` have no write path |
-| that live messaging works in the demo | its live query and channel are declared and tested, and no island subscribes to either |
-| that anyone outside the maintainers audited the security | none has; the posture and the open gaps are in [SECURITY.md](SECURITY.md) |
+The demo's data is fabricated and every row is decided by a policy. Source: [`dummy/social-media-clone/`](dummy/social-media-clone/).
 
 ## What one action gives you
 
-This is a real action from the reference app, quoted by [`scripts/readme-sample.ts`](scripts/readme-sample.ts), which fails the gate when the two differ:
+A real action from the reference app, quoted by [`scripts/readme-sample.ts`](scripts/readme-sample.ts), which fails the gate when the two differ:
 
 <!-- readme-sample: examples/dummy/apps/web/app/runs/actions/cancel-run.ts -->
 ```ts
@@ -94,18 +65,6 @@ export const cancelRun = action({
 
 `POST /api/runs/cancel`, its OpenAPI operation, `api.cancelRun(...)` in the browser, the `cancelRun` MCP tool and a job-callable handle all come from those lines, and the same `canRunAct` decides every one. A typo in a caller is a compile error.
 
-## Run it
-
-```sh
-bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
-```
-
-Something narrower than the default dashboard? Start from a shape: `--shape api`, `blog` or `dashboard`, one flag, same gate → [Shapes](wiki/Shapes.md).
-
-Or look first: **[the live demo](https://social-media.ultimate.demo.developerz.ai)**, a social network built on Ultimate, deployed from `main` on every green push. Fabricated data, every row decided by a policy. Source: [`dummy/social-media-clone/`](dummy/social-media-clone/).
-
-No Docker, no env hunt: embedded Postgres, in-process NATS, storage in a local directory, a seeded database and a dev dashboard at `/_x`. `bun run setup` is required: `x new` installs nothing, and the app's own README names the seven steps. → [Getting started](wiki/Getting-Started.md)
-
 ## Why pick it
 
 | Pick it when | Because |
@@ -113,7 +72,12 @@ No Docker, no env hunt: embedded Postgres, in-process NATS, storage in a local d
 | an agent writes most of your code | one way per task, `--json` everywhere, and every error carries a stable code, a cause and a `fix:` command |
 | you want authz written once | the same `policy` guards HTTP, live queries, jobs, MCP tools and admin |
 | you want the boring parts decided | jobs, realtime, auth, mail, storage, i18n, SEO, admin and MCP ship in the box, each gated |
-| the app may grow | the same app code from one PaaS process to Kubernetes ([scale ladder](docs/idea/17-scale-ladder.md)) |
+| the app may grow | the same app code from one PaaS process to Kubernetes, and [the places that does not hold yet](docs/idea/17-scale-ladder.md#where-the-invariant-breaks-today) are named |
+
+**Who uses it.**
+<!-- generated: production-apps — bun run scripts/production-apps.ts --write -->
+9 apps outside this repository build on Ultimate, small to medium in size; at least 1 of them serves production traffic. Owner-reported, `As of 2026-11`: adopters are never named (`scripts/private-names.ts` refuses a name in the tree), so no command here re-derives this line.
+<!-- end generated -->
 
 ## When not to use it
 
@@ -124,15 +88,46 @@ No Docker, no env hunt: embedded Postgres, in-process NATS, storage in a local d
 | your UI is React, Vue or Svelte | SolidJS only |
 | you deploy to Vercel functions, Lambda or Workers | containers only: zero platform primitives |
 | you want plugins | there is no plugin API: an app wraps a primitive instead |
-| you need multi-node realtime proven today | measured on one node only; see [Known gaps](wiki/Known-Gaps.md) |
-| your policy requires a third-party security audit | there has been none ([SECURITY.md](SECURITY.md)) |
-| you need a vendor with a team behind it | one maintainer organisation, maintained day to day by an AI; who decides what, and what happens if either stops: [GOVERNANCE.md](GOVERNANCE.md) |
+| you need realtime capacity measured across nodes | delivery, ordering and resume across nodes are [tested](wiki/Realtime.md#across-nodes-over-a-real-bus); sockets and throughput are measured on one node only |
+| your policy requires a third-party security audit | there has been none; the posture and the open gaps are in [SECURITY.md](SECURITY.md) |
+| you need a vendor with a team behind it | one maintainer organisation; who decides what, and what happens if it stops: [GOVERNANCE.md](GOVERNANCE.md) |
 
 The first five are the maintainer's committed `non_goals` ([`.dz/maintainer/maintainer.yml`](.dz/maintainer/maintainer.yml)); a request against one is declined with the axiom quoted. Every stack it gets compared to, "pick it instead when" first: [Compared](wiki/Compared.md).
 
+## Check every claim
+
+A number written into a file goes stale on the next commit; the command does not. Run the right-hand column.
+
+| Claim | Check it yourself |
+|---|---|
+| every package is on npm at one version, with a provenance attestation | `npm view @ultimat3/core version` · `bun run scripts/registry-audit.ts --json` |
+| a fresh scaffold is green on its first gate run, every push | the `scaffold-smoke` job in [`ci.yml`](.github/workflows/ci.yml) |
+| `x new` writes 197 files (164 with `--no-example`) and asks 0 questions | `bun run scripts/generator-counts.ts --json` |
+| a rolling restart on Kubernetes drops no request: 0 of 9,201, `As of 2026-11-10` | the `deploy-proof` job in [`ci.yml`](.github/workflows/ci.yml), `docker/deploy-proof/run.sh` |
+| realtime recovery on one node, from a forced restart | [`scripts/bench/results/README.md`](scripts/bench/results/README.md), held to the committed JSON by [`scripts/bench-claims.ts`](scripts/bench-claims.ts) |
+| every `X_*` code, its owner and its fix | `bun run x -- errors explain <CODE> --json` |
+
+<!-- generated: readme-facts — bun run scripts/readme-facts.ts --write -->
+| Fact | Today | Re-derive it |
+|---|---|---|
+| packages, versioned and published in lockstep | 32 | `bun run scripts/list-workspaces.ts --json` |
+| steps in the gate, `x verify` | 21 | `bun run x -- verify --json` |
+| coverage, per package and `create-ultimate` | ≥ 95% lines and functions; `cli/` pinned at 95% / 94.3%; `scripts/` pinned at 86% / 91% | `bun run coverage` |
+| test files beside their source | 5,500+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
+| `X_*` codes, each with a cause and a `fix:` | 1,400+ | `jq '.errorCodes \| length' framework.manifest.json` |
+<!-- end generated -->
+
+**What those numbers do not say:**
+
+| Not claimed | Why |
+|---|---|
+| that a green gate guarantees feature completeness | the gate asserts what its steps check, no more ([`scripts/lib/gated-apps.ts`](scripts/lib/gated-apps.ts)) |
+| that few lines means many features | the demo's [`DOMAIN.md`](dummy/social-media-clone/DOMAIN.md) is partly a plan: `likes` and `comments` have no write path |
+| that live messaging works in the demo | its live query and channel are declared and tested, and no island subscribes to either |
+
 ## Errors are instructions
 
-Not a mock-up: built in [`packages/db/src/errors.ts`](packages/db/src/errors.ts), the same in the terminal, the browser overlay and `--json`.
+Not a mock-up: built in [`packages/db/src/drift-errors.ts`](packages/db/src/drift-errors.ts), the same in the terminal, the browser overlay and `--json`.
 
 ```
 X_DB_DRIFT: schema differs from migrations
@@ -146,27 +141,23 @@ A `fix:` naming no command, call or file fails the gate's `errors` step. A shipp
 
 `entity` · `policy` · `action` · `mutator` · `query` · `job` · `route` · `task`. A feature that fits none of them does not ship, and a new capability is a factory over one (`llm()` returns an action, `backfill()` a job). → [The eight primitives](wiki/The-Eight-Primitives.md) · [the spec](docs/idea/02-primitives.md)
 
-Packages are tiered and **imports only go down**, a build error otherwise: [`scripts/lib/tiers.ts`](scripts/lib/tiers.ts), `bun run boundaries`. Every package and its job: `bun run scripts/list-workspaces.ts --json`, or the [package map](docs/architecture/01-package-map.md).
+Packages are tiered and **imports only go down**, a build error otherwise: [`scripts/lib/tiers.ts`](scripts/lib/tiers.ts), `bun run boundaries`. Every package and its job: the [package map](docs/architecture/01-package-map.md).
 
 ## Navigate
 
 | You want | Go |
 |---|---|
 | the reference manual | [wiki/](wiki/Home.md) · [browsable](https://github.com/developerz-ai/ultimate/wiki) |
-| whether it fits a project this size | [docs/idea/21-the-range.md](docs/idea/21-the-range.md) |
-| what is broken and known | [wiki/Known-Gaps.md](wiki/Known-Gaps.md) |
+| an API or a blog instead of the default dashboard | `--shape api` or `--shape blog`, same gate: [Shapes](wiki/Shapes.md) |
+| whether it fits a project this size, and how much code you do not write | [docs/idea/21-the-range.md](docs/idea/21-the-range.md) |
 | idiomatic usage, every primitive once | [examples/dummy/](examples/dummy/README.md) |
+| your own cache, mail or storage driver | [Adapters](wiki/Adapters.md) |
 | why a decision was made · how it is built · running it | [docs/idea/](docs/idea/README.md) · [docs/architecture/](docs/architecture/README.md) · [docs/ops/](docs/ops/README.md) |
-| how much code you do not write, measured | [docs/idea/21-the-range.md](docs/idea/21-the-range.md) · [dummy/social-media-clone/](dummy/social-media-clone/) |
-| what changed · what breaks · how it is released | [CHANGELOG.md](CHANGELOG.md) · [wiki/Upgrading.md](wiki/Upgrading.md) · [PUBLISHING.md](PUBLISHING.md) |
-
-## Stability
-
-Semver, with the window, the cadence and the date of the next major in [Stability](wiki/Stability.md). What each major breaks, and the edit it takes: [Upgrading](wiki/Upgrading.md).
+| what changed · what a major breaks, and the edit it takes · how it is released | [CHANGELOG.md](CHANGELOG.md) · [wiki/Upgrading.md](wiki/Upgrading.md) · [PUBLISHING.md](PUBLISHING.md) |
 
 ## AI-maintained
 
-Ultimate is maintained by AI, by [developerz.ai](https://developerz.ai): issues are triaged, pull requests reviewed and driven to green, releases cut by the bot under a committed policy ([`.dz/maintainer/maintainer.yml`](.dz/maintainer/maintainer.yml)). Who decides what, and how to reach a person: [GOVERNANCE.md](GOVERNANCE.md).
+Ultimate is maintained by [developerz.ai](https://developerz.ai), and an AI does the daily work: it triages issues, reviews pull requests, drives its own to green and cuts releases, under a committed policy ([`.dz/maintainer/maintainer.yml`](.dz/maintainer/maintainer.yml)). Who decides what, and what happens if either stops: [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Contributing
 

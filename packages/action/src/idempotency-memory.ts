@@ -51,6 +51,8 @@ export interface MemoryIdempotencyStoreOptions {
  * object: a settled or failed record is a new object, so these never outlive the flight.
  */
 interface Flight {
+  /** The longest its run can go on, as it said when it reserved: `undefined` never lapses. */
+  readonly leaseMs: number | undefined;
   /** Reserved inside a transaction: its settle commits with the write or not at all. */
   readonly bound: boolean;
   /** The settle ran and its transaction has not ended yet — nobody may reclaim it now. */
@@ -67,6 +69,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
   readonly #now: () => number;
   readonly #reclaimAfterMs: () => number;
   readonly #flights = new WeakMap<IdempotencyRecord, Flight>();
+  readonly #settledAt = new WeakMap<IdempotencyRecord, number>();
   readonly #records = new Map<string, IdempotencyRecord>();
   #lastSweepMs = Number.NEGATIVE_INFINITY;
 
@@ -97,7 +100,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
     return this.#records.size;
   }
 
-  reserve(key: string, requestHash: string): Promise<IdempotencyReservation> {
+  reserve(key: string, requestHash: string, leaseMs?: number): Promise<IdempotencyReservation> {
     const nowMs = this.#now();
     const existing = this.#records.get(key);
     // Expired is missing. A record past the window answers exactly as a first-ever key does, so
@@ -107,7 +110,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
       !this.#expired(existing, nowMs) &&
       !this.#abandoned(existing, nowMs)
     ) {
-      return Promise.resolve({ record: existing, created: false });
+      return Promise.resolve({ record: this.#read(existing, nowMs), created: false });
     }
     const record: IdempotencyRecord = {
       id: uuidV7(),
@@ -118,7 +121,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
       createdAt: nowMs,
     };
     this.#records.set(key, record);
-    this.#flights.set(record, { bound: settleScope() !== undefined, settling: false });
+    this.#flights.set(record, { leaseMs, bound: settleScope() !== undefined, settling: false });
     this.#maintain(nowMs);
     return Promise.resolve({ record, created: true });
   }
@@ -152,15 +155,19 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
   settle(key: string, value: unknown, reservationId: string, redacted: boolean): Promise<void> {
     const existing = this.#owned(key, reservationId);
     // Spread only when set, so an unredacted record keeps the exact shape it always had.
-    const settled = (from: IdempotencyRecord): IdempotencyRecord => ({
-      ...from,
-      status: 'settled',
-      value,
-      ...(redacted ? { redacted: true } : {}),
-    });
+    const put = (from: IdempotencyRecord): void => {
+      const settled: IdempotencyRecord = {
+        ...from,
+        status: 'settled',
+        value,
+        ...(redacted ? { redacted: true } : {}),
+      };
+      this.#records.set(key, settled);
+      this.#settledAt.set(settled, this.#now());
+    };
     const tx = settleScope();
     if (tx === undefined) {
-      if (existing !== undefined) this.#records.set(key, settled(existing));
+      if (existing !== undefined) put(existing);
       else fenced(key, reservationId, 'settle');
       return Promise.resolve();
     }
@@ -178,9 +185,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
     });
     tx.onCommit(() => {
       // Still this reservation's: `settling` kept a reclaim away, and `release` may have dropped it.
-      if (this.#records.get(key) === existing) {
-        this.#records.set(key, settled(existing));
-      }
+      if (this.#records.get(key) === existing) put(existing);
     });
     return Promise.resolve();
   }
@@ -193,6 +198,32 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
       fenced(key, reservationId, 'fail');
     }
     return Promise.resolve();
+  }
+
+  endLost(key: string, failure: IdempotencyFailure, reservationId: string): Promise<boolean> {
+    const existing = this.#owned(key, reservationId);
+    if (existing === undefined || !this.#lapsed(existing, this.#now())) {
+      return Promise.resolve(false);
+    }
+    this.#records.set(key, { ...existing, status: 'failed', value: undefined, failure });
+    return Promise.resolve(true);
+  }
+
+  #lapsed(record: IdempotencyRecord, nowMs: number): boolean {
+    const flight = this.#flights.get(record);
+    if (record.status !== 'in-flight' || flight?.leaseMs === undefined) return false;
+    // Settled, its COMMIT on the way: Postgres holds that row's lock against whoever asks.
+    return !flight.settling && nowMs - record.createdAt > flight.leaseMs;
+  }
+
+  /** A record as it is READ, with what the clock says of it. A copy: the map's own keeps its flight. */
+  #read(record: IdempotencyRecord, nowMs: number): IdempotencyRecord {
+    const settledAt = this.#settledAt.get(record);
+    return {
+      ...record,
+      ...(this.#lapsed(record, nowMs) ? { lapsed: true } : {}),
+      ...(settledAt === undefined ? {} : { settledMs: nowMs - settledAt }),
+    };
   }
 
   /** The record this reservation may still write, or nothing — the fence, in one place. */
@@ -211,9 +242,9 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
 
   get(key: string): Promise<IdempotencyRecord | undefined> {
     const record = this.#records.get(key);
-    if (record === undefined || this.#expired(record, this.#now()))
-      return Promise.resolve(undefined);
-    return Promise.resolve(record);
+    const nowMs = this.#now();
+    if (record === undefined || this.#expired(record, nowMs)) return Promise.resolve(undefined);
+    return Promise.resolve(this.#read(record, nowMs));
   }
 
   #expired(record: IdempotencyRecord, nowMs: number): boolean {

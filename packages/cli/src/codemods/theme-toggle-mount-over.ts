@@ -1,6 +1,7 @@
 // 31.15.0: an island's mount replaces its server markup through `mountOver`, which puts it back if
 // the render throws — the shipped `island-mount-clears` guard refuses `el.textContent = ''`. The
-// scaffold's own theme toggle, where it stands as `x new` wrote it; the example slice is the app's.
+// scaffold's own theme toggle, where it stands as `x new` wrote it, listed where it clears the shell
+// another way; the example slice is the app's.
 
 import type { Codemod } from './codemod';
 import type { SnippetEdit } from './engine-edits';
@@ -57,14 +58,18 @@ export const THEME_TOGGLE_EDITS: readonly SnippetEdit[] = [
   },
 ];
 
+/** The clear the guard refuses, in any of its spellings. */
+const CLEARS = /\.(?:textContent|innerHTML)\s*=\s*(?:''|""|``)|\.replaceChildren\s*\(\s*\)/;
+
 export const codemod: Codemod = {
   id: 'theme-toggle-mount-over',
   since: '31.15.0',
   summary: `${TOGGLE} mounts through mountOver: a toggle whose render throws keeps the server's copy`,
   async run(app) {
-    // The import alone would be added to a toggle whose mount the app rewrote: both, or neither.
+    // A mount that clears nothing owes nothing. Both edits land or neither: the import and the mount
+    // are required, so a toggle whose mount the app rewrote is listed and gains no unused import.
     const held = (await app.read(TOGGLE)) ?? '';
-    if (!held.includes("  el.textContent = '';")) return { changed: [], skipped: [] };
+    if (held.includes('mountOver') || !CLEARS.test(held)) return { changed: [], skipped: [] };
     return editSnippets(app, TOGGLE, THEME_TOGGLE_EDITS);
   },
 };

@@ -125,7 +125,12 @@ export function matchSuperseded(
 ): readonly SupersededHit[] {
   const prose = path.endsWith('.md');
   const parts = lineParts(path, text.split(/\r?\n/));
-  const applies = rows.filter((row) => row.pattern.files?.test(path) ?? true);
+  const code = parts.map((part) => part.code).join('\n');
+  const applies = rows.filter(
+    ({ pattern }) =>
+      (pattern.files?.test(path) ?? true) &&
+      !('unless' in pattern && pattern.unless?.(code) === true),
+  );
   const hits: SupersededHit[] = [];
   for (const row of applies) {
     if ('script' in row.pattern) {
@@ -135,8 +140,6 @@ export function matchSuperseded(
       continue;
     }
     if (!('code' in row.pattern)) continue;
-    const unless = row.pattern.unless;
-    if (unless?.(parts.map((part) => part.code).join('\n')) === true) continue;
     const at = codeHit(path, parts, row.pattern.code);
     if (at !== undefined) hits.push({ id: row.id, at });
   }

@@ -15,6 +15,7 @@ import type { Migration } from '@ultimat3/db';
 import type { SchemaDumpFile } from '@ultimat3/db/schema-dump';
 import {
   readSchemaDump,
+  replayFor,
   replaySchema,
   SCHEMA_DUMP_DIR,
   schemaDumpLines,
@@ -79,6 +80,30 @@ describe('replaySchema · the real embedded database', () => {
       expect(paths.some((path) => path.startsWith('08_functions/'))).toBe(false);
       expect(replayed.catalog.unrendered).toEqual([]);
       expect(replayed.reload).toEqual([]);
+    },
+    REPLAY_MS,
+  );
+});
+
+describe('replayFor', () => {
+  test(
+    'keeps the embedded snapshot in the app root, never in a state directory handed down',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'x-replay-root-'));
+      const state = mkdtempSync(join(tmpdir(), 'x-replay-state-'));
+      try {
+        await replayFor(
+          root,
+          { ULTIMATE_STATE_DIR: state },
+          false,
+        )([migration('0001_init', 'create table t (id int);')]);
+        const snapshots = new Bun.Glob('**/*.snapshot');
+        expect([...snapshots.scanSync({ cwd: root, dot: true })]).toHaveLength(1);
+        expect([...snapshots.scanSync({ cwd: state, dot: true })]).toEqual([]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(state, { recursive: true, force: true });
+      }
     },
     REPLAY_MS,
   );

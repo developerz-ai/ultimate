@@ -2,7 +2,7 @@
 // its focus, its open "more" disclosure — exactly where it was. Pure over an injected runtime, so
 // the rule is proven under real Solid without a renderer; `solid-js` stays a type-only import.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 import type { Accessor, SolidRuntime } from '../theme/solid-adapter';
 

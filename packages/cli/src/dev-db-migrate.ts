@@ -3,7 +3,7 @@
 // so the command asks the holder instead of opening `.x/pgdata` a second time. Loopback Host and
 // peer, same-origin: the `/_x/db` doors.
 
-import { renderThrowable, UltimateError } from '@ultimat3/core';
+import { logger, renderThrowable, UltimateError } from '@ultimat3/core';
 import type { DriftDifference } from '@ultimat3/db';
 import { checkDrift, migrate } from '@ultimat3/db';
 import type { CatalogDescription } from '@ultimat3/db/schema-dump';
@@ -12,7 +12,7 @@ import type { Route, UltimateRequest } from '@ultimat3/http';
 import { jsonResponse } from '@ultimat3/http';
 import { acceptCreatedTables } from './db-accept-created';
 import { DEV_LEDGER_PATH, DEV_MIGRATE_PATH, DEV_ROLLBACK_PATH } from './db-dev-wire';
-import { frameworkStorageDrift } from './db-object-drift';
+import { frameworkIndexDrift, frameworkStorageDrift } from './db-object-drift';
 import { assertSameOrigin, hostRefusal } from './dev-dashboard-guard';
 import { devMigratorPass } from './dev-db-migrator-hold';
 import { ledgerInDev, rollbackInDev, stepsOf } from './dev-db-rollback';
@@ -57,6 +57,10 @@ export async function migrateInDev(root: string, env: Env): Promise<DevMigrateDa
     const drift = acceptCreatedTables(await checkDrift({ migrations, client }), migrations);
     const catalog = await introspectCatalog({ client });
     const storage = await frameworkStorageDrift(client);
+    // This pass applies no framework DDL, so an index dropped by hand is not rebuilt here: say so.
+    for (const { cause, fix } of await frameworkIndexDrift(client)) {
+      logger.warn('ultimate framework index missing', { cause, fix });
+    }
     return {
       applied: report.applied.map((entry) => entry.id),
       skipped: report.skipped.length,

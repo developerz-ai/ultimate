@@ -3,7 +3,7 @@
 // No `docs:` line, and that is deliberate: `UltimateError`'s constructor resolves the registered
 // descriptor, whose default is `errorDocsUrl` in @ultimat3/core. A URL written out here is a
 // second answer to a question core already answers, and the last one went stale host and all.
-import { registerErrorCodes, UltimateError } from '@ultimat3/core';
+import { registerErrorCodes, UltimateError } from '@ultimat3/core/page';
 
 // The shape `bun run new-error-code` adds to: the owned array, the TITLES beside it, and the
 // registration. A package written another way is refused by that generator, so it is written this

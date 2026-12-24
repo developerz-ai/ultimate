@@ -7,7 +7,7 @@ import { errorDocsUrl } from '@ultimat3/core';
 import type { ExerciseRecord } from '@ultimat3/testing';
 import { STATEMENTS_MAX, scaleSeedFindings, statementCeilingFindings } from '@ultimat3/testing';
 import type { ExerciseFloor } from './exercise-floor';
-import { judgeUnproven } from './exercise-floor';
+import { judgeUnproven, unjudgedWarnings } from './exercise-floor';
 import type { Finding } from './output';
 
 /** What the verdict reads of a record: who it is and its three proofs. */
@@ -94,6 +94,7 @@ export function exerciseFloorVerdict(
     ],
     warnings: [
       ...unproven.warnings,
+      ...unjudgedWarnings(records),
       ...(seedRed ? [] : seeds.map(asWarning)),
       ...(max === undefined ? statements.map(asWarning) : []),
     ],

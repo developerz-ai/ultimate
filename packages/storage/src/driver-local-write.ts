@@ -9,6 +9,7 @@ import { assert, renderFixShellArg, stringField } from '@ultimat3/core';
 import type { PutOptions } from './driver';
 import type { Sidecar } from './driver-local-sidecar';
 import { isStorageError, keyConflict, putFailed } from './errors';
+import { destinationTaken } from './errors-promote';
 import { META_DIR } from './path';
 
 /**
@@ -102,6 +103,8 @@ export interface ObjectWrite {
   readonly body: Uint8Array | Blob | { readonly stagedAt: string };
   /** `etag` MUST be the body's own: it is what the pending marker announces. */
   readonly sidecar: Sidecar;
+  /** A copy that may not replace. Asked once the bytes are staged, so no transfer widens the gap. */
+  readonly ifAbsent?: boolean | undefined;
 }
 
 /** The four mutations a commit makes, in order — the seam a crash test dies at. */
@@ -153,6 +156,9 @@ async function commit(write: ObjectWrite, steps: WriteSteps): Promise<void> {
     }
     await Bun.write(`${staged}.sidecar`, JSON.stringify(write.sidecar));
     await Bun.write(`${staged}.pending`, write.sidecar.etag);
+    if (write.ifAbsent === true && (await Bun.file(`${write.root}/${write.key}`).exists())) {
+      throw destinationTaken(write.key);
+    }
     await settle('pending', pendingPath);
     await settle('sidecar', sidecarPath);
     await settle('object', write.key);

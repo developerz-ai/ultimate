@@ -114,9 +114,18 @@ export interface RouteBudget {
    * list `prerender()` paths (`render: 'ssr'`, `'stream'`), which would otherwise never be weighed
    * and so never checked. Rendered in memory as the measurement actor and thrown away; nothing is
    * written, served or listed in a sitemap. One string per param the path names, no more. Refused
-   * beside `prerender` (one way to say it) and on a path with no params.
+   * beside `prerender` (one way to say it) and on a path with no params. Name a row the app's `dev`
+   * seeds write (`seedId('<label>')`): the build reads those, and any other id weighs the page's
+   * not-found state, which the build says (`X_BUDGET_UNMEASURED`).
    */
   readonly params?: Readonly<Record<string, string>>;
+  /**
+   * The query every weighing of this route asks with: `budget: { js: '60kb', query: { edit: '1' } }`
+   * for an island only `?edit=1` shows. Beside `params`, beside `prerender`, or alone; measurement
+   * only, as `params` is. Refused on a `static` route, whose one file is served whatever the query,
+   * and for a parameter an `isr` route does not list in `revalidate.query`, which `load` never sees.
+   */
+  readonly query?: Readonly<Record<string, string>>;
 }
 
 /**

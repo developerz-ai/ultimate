@@ -2,7 +2,7 @@
 // subtree is skipped), what a key does — left and right follow `dir` — and type-ahead. Pure, so
 // `Tree` is markup over these and every keyboard rule is tested without a renderer.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 
 export interface TreeNode {

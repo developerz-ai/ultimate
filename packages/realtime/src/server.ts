@@ -50,12 +50,10 @@ export {
   selectChangeFeed,
 } from './changefeed-env';
 // ---- tier 1: channels + presence ---------------------------------------------------------------
-export {
-  ChannelHub,
-  type ChannelHubOptions,
-  DEFAULT_MAX_TOPICS_PER_NODE,
-} from './channel';
+export { ChannelHub, type ChannelHubOptions } from './channel';
+export { DEFAULT_MAX_TOPICS_PER_NODE } from './channel-bridge';
 export { type ChannelDescription, describeChannels } from './channel-describe';
+export { DEFAULT_MAX_TOPICS_PER_ACTOR } from './channel-principal-topics';
 // What a job or an action publishes an event with: the process's own bus, no hub needed.
 // Its installer is the boot's, on `./adapter` (`adapter.ts`), never here.
 export { publishChannelEvent } from './channel-publish';

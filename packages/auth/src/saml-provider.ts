@@ -13,7 +13,7 @@ import {
 } from './identity-provider';
 import { assertFiniteAuthCount } from './policy-numbers';
 import type { SamlAssertion } from './saml-assertion';
-import { NAMEID_EMAIL } from './saml-dom';
+import { NAMEID_EMAIL, trimXmlSpace } from './saml-dom';
 import { type SamlEmailTrust, samlTrustedDomains } from './saml-email-trust';
 import { samlResponseInvalid } from './saml-errors';
 import { type SamlIdpMetadata, samlMetadataKeys } from './saml-metadata';
@@ -80,8 +80,8 @@ function readState(provider: string, state: string): SamlState {
 
 const firstOf = (assertion: SamlAssertion, names: readonly string[]): string | null => {
   for (const name of names) {
-    const value = assertion.attributes[name]?.find((one) => one.trim() !== '');
-    if (value !== undefined) return value.trim();
+    const value = assertion.attributes[name]?.map(trimXmlSpace).find((one) => one !== '');
+    if (value !== undefined) return value;
   }
   return null;
 };

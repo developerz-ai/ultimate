@@ -61,7 +61,7 @@ A count reads no row, so it is not audited. Upgrading from a release that counte
 
 | On the page | Source | Notes |
 |---|---|---|
-| Filter bar | one control per derived filter: text → `contains`, enum → a select of the entity's own values, boolean, number/date/timestamp → a from–to range, reference → a picker | the label field is always first — it is the list's search box. Money, JSON, sealed and tenant columns are never filters |
+| Filter bar | one control per derived filter: text → `contains`, enum → a select of the entity's own values, boolean, number/date/timestamp → a from–to range, reference → a picker | derived for an enum, a boolean, a reference, and a column an index serves: a unique one, a key, or the one an `entity({ indexes })` entry opens with (after the tenant; not a partial index or an expression, `As of 2026-12`). The label field is always first — it is the list's search box. Money, JSON, sealed and tenant columns are never filters |
 | Scope tabs | `scopes: { open: { where, default?, count? } }` | at most one `default`; a count is read only for a scope that sets `count: true` |
 | Reference cells | the TARGET resource's `labelField`, linked to the row | one read per referenced resource per page, never one per row |
 | Computed columns | `columns: { age: { value, render } }` | `render`: `badge`, `relative-time`, `money`, `truncate`, `link`, `json`, or a component |
@@ -77,7 +77,7 @@ A count reads no row, so it is not audited. Upgrading from a release that counte
 | `?sort=<field>:<asc\|desc>` | a sortable field. A `money()` column sorts by currency, then minor (`As of 2026-11-19`): amounts compare only within a currency, so each currency is a group, and the id breaks ties; it answered 500 `X_INVARIANT_VIOLATED` before |
 | `?cursor=<signed>` | keyset position on `(sort, id)`: any number of rows sharing a sort value, and NULLs (last ascending, first descending), are reached both ways |
 
-An unknown field, operator, sort, scope or parameter — or a value that is not the column's type (a number is decimal digits: no blank, hex or exponent; a date is one the calendar has) — is `X_ADMIN_FILTER_INVALID`: a 400 naming what the list answers, never the unfiltered list. The MCP list tool takes the same grammar (`scope`, `where: [{ field, op?, value }]`).
+An unknown field, operator, sort, scope or parameter — or a value that is not the column's type (a number is decimal digits: no blank, hex or exponent, and no fraction on a whole-number column; a date is one the calendar has) — is `X_ADMIN_FILTER_INVALID`: a 400 naming what the list answers, never the unfiltered list. The MCP list tool takes the same grammar (`scope`, `where: [{ field, op?, value }]`).
 
 **A view lists read-only.** An entity declared `view: { sql }` ([Entities and migrations](Entities-And-Migrations#views)) offers `list`, `detail` and `search` and nothing else: no `new` or `edit` route, no create, edit or delete button, no `admin.<entity>.create`/`update`/`delete` MCP tool — for an actor holding every permission too, because its rows are Postgres' to derive. An `operations` override naming a write on one is `X_ADMIN_VIEW_WRITE` at `defineAdmin`, before any route exists. `As of 2026-11`.
 
@@ -199,6 +199,7 @@ export const admin = defineAdmin({
 | Rule | Detail |
 |---|---|
 | Who | `admin:read` plus `errors:read` (`ERRORS_READ`). Grant it in the role map, or the `policy` step is `X_PERMISSION_UNGRANTED` |
+| Whose errors | **every org's.** A group folds the same failure across the deployment and records no tenant, so `errors:read` shows the message, stack and request id of an error any org hit. It is a permission for the people who run the system: never put it in a role an org's own admin holds |
 | The store | the one the app's sink writes (`@ultimat3/admin/error-groups`): `postgresErrorGroupsStore()` (`x_error_groups`, applied at boot), `memoryErrorGroupsStore()` in tests. Installing the sink → [Observability](Observability#error-groups) |
 | A row | code, source, operation, the cause's first line, first and last seen, count, status (`open`, `resolved`, `ignored`; a resolved group that recurs re-opens). The detail shows the redacted sample: release, environment, request and trace ids, meta, stack |
 | Labels | `admin.errors.*` keys in the app's catalogs: `title`, `detail.title`, `empty`, `missing`, `back`, `count`, `filter.status`, `status.<status>`, `field.<code\|count\|environment\|first\|last\|operation\|release\|request\|source\|status\|trace>` |

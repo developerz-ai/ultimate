@@ -23,7 +23,7 @@ describe('escaping', () => {
 
 describe('attributePair', () => {
   test('drops props the tree consumes rather than emits', () => {
-    for (const name of ['children', 'ref', 'key', 'innerHTML', 'textContent']) {
+    for (const name of ['children', 'ref', 'key', 'innerHTML', 'textContent', 'innerText']) {
       expect(attributePair(name, 'x')).toBeNull();
     }
   });

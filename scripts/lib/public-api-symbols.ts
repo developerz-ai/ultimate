@@ -7,6 +7,7 @@ import { posix } from 'node:path';
 import type { Declared, DtsModule } from './public-api-dts';
 import { parseDts } from './public-api-dts';
 import { bindsReader } from './public-api-origins';
+import { memberOf, splitAt } from './public-api-shape-words';
 
 export interface DtsTree {
   /** Emitted `.d.ts` text by `/`-separated path. */
@@ -17,10 +18,13 @@ export interface DtsTree {
 
 /**
  * name → that name's normalised declaration, then a `local …` line per local type it names, then
- * an `inherits …` line per ancestor interface and a `binds …` line per reviewed name it uses (shape
- * only: `public-api-surface.ts` never hashes either).
+ * an `inherits …` line per ancestor interface, a `binds …` line per reviewed name it uses and a
+ * `names …` line per interface that is an arm of it (shape only: never hashed, `SHAPE_ONLY`).
  */
 export type SymbolTexts = Readonly<Record<string, string>>;
+
+/** A line the shape reads and the hash never does. */
+export const SHAPE_ONLY = /^(?:inherits|binds|names) /;
 
 export const digest = (text: string): string =>
   new Bun.CryptoHasher('sha256').update(text).digest('hex').slice(0, 16);
@@ -28,7 +32,7 @@ export const digest = (text: string): string =>
 const withoutBinds = (text: string): string =>
   text
     .split('\n')
-    .filter((line) => !line.startsWith('binds '))
+    .filter((line) => !/^(?:binds|names) /.test(line))
     .join('\n');
 
 const sortedRecord = (map: ReadonlyMap<string, string>): Record<string, string> =>
@@ -101,7 +105,7 @@ export function symbolReader(tree: DtsTree): (file: string) => SymbolTexts {
 
   const namespaceText = (file: string): string =>
     Object.entries(sortedRecord(exportsOf(file)))
-      // `binds` lines dropped, `inherits` kept: the digests a namespace recorded before binds.
+      // `binds` and `names` dropped, `inherits` kept: the digests a namespace recorded before them.
       .map(([name, text]) => `${name}=${digest(withoutBinds(text))}`)
       .join(',');
 
@@ -159,14 +163,35 @@ export function symbolReader(tree: DtsTree): (file: string) => SymbolTexts {
     return out;
   };
 
-  /** `textOf`, with the `inherits` lines of an interface's ancestors and its `binds` lines after it. */
+  /**
+   * One `names <Arm> <member>…` line per interface a type alias holds beside `|` or `&`: an optional
+   * member added to an object literal there is only an addition when no arm had the name. One with
+   * an ancestor, a parameter or an index signature has names no line can list, and gets none.
+   */
+  const armsOf = (file: string, module: DtsModule, line: string): string[] => {
+    const words = line.split(' ');
+    if (words[0] !== 'type') return [];
+    const arms = words.filter(
+      (word, at) => /^[A-Z][\w$]*$/.test(word) && /^[=|&(]$/.test(words[at - 1] ?? ''),
+    );
+    return [...new Set(arms)].flatMap((arm) => {
+      const [head = ''] = textOf(file, module, arm).split('\n');
+      const declared = head.split(' ');
+      if (declared[0] !== 'interface' || declared[2] !== '{') return [];
+      const names = splitAt(declared.slice(3, -1), ';').map((member) => memberOf(member)[0]);
+      return names.some((name) => name.startsWith('#')) ? [] : [['names', arm, ...names].join(' ')];
+    });
+  };
+
+  /** `textOf`, then the lines only the shape reads: its ancestors, its arms and its `binds`. */
   const withParents = (file: string, module: DtsModule, local: string): string => {
     const text = textOf(file, module, local);
     const lines = inheritsOf(file, module, text.split('\n')[0] ?? '', new Set([local]));
     // An imported text carries the binds its own module wrote; only a declaration here needs them.
     const declared = module.declarations.some((one) => one.name === local);
     const binds = declared ? bindsOf(file, text) : [];
-    return lines.length + binds.length === 0 ? text : [text, ...lines, ...binds].join('\n');
+    const arms = declared ? armsOf(file, module, text.split('\n')[0] ?? '') : [];
+    return [text, ...lines, ...arms, ...binds].join('\n');
   };
 
   const exportsOf = (file: string): ReadonlyMap<string, string> => {

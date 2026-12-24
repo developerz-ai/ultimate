@@ -91,6 +91,8 @@ export interface RouteDescriptor {
    * still compiles).
    */
   readonly budgetParams?: Readonly<Record<string, string>>;
+  /** `budget.query`: what every weighing of the route asks with. Absent as `budgetParams` is. */
+  readonly budgetQuery?: Readonly<Record<string, string>>;
   /**
    * Present on a route a package mounted: who mounted it and every permission that gates it.
    * `file` is the package — unless `mount.claimed`, when an app file serves the path in the
@@ -151,7 +153,7 @@ export function registerRoute<TData = RouteData>(
     path,
     surface: derived.surface,
   });
-  const config = withParamsSnapshot(budgeted);
+  const config = withServedSnapshot(budgeted);
 
   assertPurgeableTags(input.file, config.revalidate?.tags);
 
@@ -192,13 +194,18 @@ export function registerRoute<TData = RouteData>(
 }
 
 /**
- * `budget.params` copied and frozen once validated: the caller's object stays theirs to mutate,
- * and the build weighs, and the descriptor reports, exactly the values registration checked.
+ * `budget.params` and `budget.query` copied and frozen once validated: the caller's object stays
+ * theirs to mutate, and the build weighs, and the descriptor reports, exactly the values
+ * registration checked.
  */
-function withParamsSnapshot<TData>(config: RouteConfig<TData>): RouteConfig<TData> {
-  const params = config.budget.params;
-  if (params === undefined) return config;
-  const budget = Object.freeze({ ...config.budget, params: Object.freeze({ ...params }) });
+function withServedSnapshot<TData>(config: RouteConfig<TData>): RouteConfig<TData> {
+  const { params, query } = config.budget;
+  if (params === undefined && query === undefined) return config;
+  const budget = Object.freeze({
+    ...config.budget,
+    ...(params === undefined ? {} : { params: Object.freeze({ ...params }) }),
+    ...(query === undefined ? {} : { query: Object.freeze({ ...query }) }),
+  });
   return Object.freeze({ ...config, budget });
 }
 
@@ -376,6 +383,7 @@ const descriptorOf = (
   islandSources: config.islands.map((spec) => spec.src),
   budgetJs: config.budget.js ?? null,
   ...(config.budget.params === undefined ? {} : { budgetParams: config.budget.params }),
+  ...(config.budget.query === undefined ? {} : { budgetQuery: config.budget.query }),
 });
 
 /** See `RouteDescriptor.personal`. */

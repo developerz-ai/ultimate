@@ -103,8 +103,7 @@ export interface RecipientArgs<Params> {
 export interface NotifyPlan<Params> {
   readonly name: string;
   readonly maxRecipients: number;
-  /** Sorted by `waitMs` ascending — the fan-out sleeps the DELTA between one and the next, so a
-   * channel with no wait fires immediately even when a later one waits an hour. */
+  /** Sorted by `waitMs` ascending, a tie in declaration order: the agenda the fan-out starts from. */
   readonly deliveries: readonly ResolvedDelivery<Params>[];
   keyFor(params: Params): string;
   /** The notifier's `input`, for params read back out of a store or a step in their stored form. */

@@ -4,7 +4,7 @@
 // the framework catalog in every island chunk with a provider (issue #490).
 
 import type { JSX } from '@solidjs/web';
-import { directionOf } from '@ultimat3/core';
+import { directionOf } from '@ultimat3/core/page';
 import type { Locale, Translator } from '@ultimat3/i18n';
 import type { TimeZone } from '@ultimat3/time';
 import { providerNeedsRuntimeError } from '../errors';

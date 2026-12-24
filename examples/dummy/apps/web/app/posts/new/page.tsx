@@ -8,7 +8,7 @@ import { TITLE_MAX } from '@postly/domain';
 import { useT } from '@postly/i18n';
 import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
-import { derivePath, useActionAnswer } from '@ultimat3/action';
+import { derivePath, FORM_KEY_FIELD, useActionAnswer, useFormKey } from '@ultimat3/action';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute } from '@ultimat3/render';
 import { Button, Stack, Stepper, Text } from '@ultimat3/ui';
@@ -144,19 +144,22 @@ export const config = defineRoute({
   /**
    * The org the draft is written in, and what the last submission left: `createPost` declares
    * `native`, so a refused draft lands back HERE (`refusal: () => '/posts/new'`) and this read —
-   * once, in `load`, where a header can still be set — is how the page hears why.
+   * once, in `load`, where a header can still be set — is how the page hears why. The key makes the
+   * form one submission: with no script, a double click still writes one draft.
    */
   load: async (): Promise<EditorData> => ({
     orgId: useActor().orgId,
     answer: useActionAnswer(CREATE_ACTION),
+    formKey: useFormKey(),
   }),
   meta: ({ t }) => ({ title: t('posts.create'), robots: { index: false } }),
 });
 
-/** What the editor needs before it renders. `answer` is optional: a test's `load` may omit it. */
+/** What the editor needs before it renders. A test's `load` may omit the optional two. */
 interface EditorData {
   readonly orgId: string;
   readonly answer?: ActionAnswer | null;
+  readonly formKey?: string | null;
 }
 
 export function Page(props: { readonly data: EditorData }): JSX.Element {
@@ -182,6 +185,7 @@ export function Page(props: { readonly data: EditorData }): JSX.Element {
           {/* `postCreate` decides on the org, so it travels in the input — the action's schema
               requires it, and without it every scripting-off draft was a 400. */}
           <input type="hidden" name="orgId" value={props.data.orgId} />
+          <input type="hidden" name={FORM_KEY_FIELD} value={props.data.formKey ?? ''} />
 
           <label class={styles.label} for="post-title">
             {t('posts.titleLabel')}

@@ -344,6 +344,7 @@ write, and the run stays green; with it, above a declared figure is red.
 | unproven ÷ reached — a tenant, crash or scale proof that could not ask | `X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, naming the first three | the ratio, rounded up, to write as `unprovenMax`; also when it fell under the floor, naming the lower figure |
 | a sized-seed table the database refused | `X_EXERCISE_SEED_FAILED`, one per table, naming the entity, the driver's words and its readers — red exactly when the unproven ratio is | the same finding as a line |
 | one call over its statement ceiling — `statementsMax`, or the entry's own `statements: { max, why }` | `X_STATEMENTS_OVER_BUDGET`, the busiest call and its three largest shapes | the same finding as a line, judged at 100 |
+| a tenant proof that could not judge a framework table (`unjudged`) | never: a warning, outside `unprovenMax` | the first three named, each with its tables and why |
 
 **Route loads** (`As of 31.17.0`). After the primitives, the pass runs every `app/` and `site/`
 file route that declares a `load` — the route table `x routes` prints — once in its own seeded

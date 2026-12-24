@@ -2,6 +2,7 @@
 // shipped `error-declared` guard refuses it from the `@ultimat3/core` barrel. A mechanical import
 // rewrite over every app source file (the rest of an import stays put), and the prose that names it.
 
+import { editBrief } from './agents-doc-row';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
 import type { SnippetEdit } from './engine-edits';
 import { editSnippets, mergeResults } from './engine-edits';
@@ -15,6 +16,17 @@ const MOVES = /^defineError(?:\s+as\s+[A-Za-z_$][\w$]*)?$/;
 const LEFT =
   /\bimport\s*(?:type\s*)?\{[^}]*\bdefineError\b[^}]*\}\s*from\s*['"]@ultimat3\/core['"]/;
 
+/** A line of prose that still sends `defineError` to the barrel, in the app's own words. */
+const namesBarrel = (text: string): boolean =>
+  text
+    .split('\n')
+    .some(
+      (line) =>
+        line.includes('defineError') &&
+        line.includes('`@ultimat3/core`') &&
+        !line.includes('@ultimat3/core/page'),
+    );
+
 /** The rows that name where `defineError` comes from, in CLAUDE.md, the server agent and /feature. */
 export const DEFINE_ERROR_PROSE: Readonly<Record<string, readonly SnippetEdit[]>> = {
   'CLAUDE.md': [
@@ -22,6 +34,7 @@ export const DEFINE_ERROR_PROSE: Readonly<Record<string, readonly SnippetEdit[]>
       from: '| Errors | never `throw new Error` — declare each code once, `defineError({ code, title, status, cause, fix })` from `@ultimat3/core`, and throw its class; never a handwritten `UltimateError` subclass | `guards/bare-error.ts`, `guards/error-declared.ts` |',
       to: '| Errors | never `throw new Error` — declare each code once, `defineError({ code, title, status, cause, fix })` from `@ultimat3/core/page`, and throw its class; never a handwritten `UltimateError` subclass | `guards/bare-error.ts`, `guards/error-declared.ts` |',
       optional: true,
+      owes: namesBarrel,
     },
   ],
   '.claude/agents/server.md': [
@@ -29,6 +42,7 @@ export const DEFINE_ERROR_PROSE: Readonly<Record<string, readonly SnippetEdit[]>
       from: '| Errors are instructions | never `throw new Error` — declare each code once with `defineError({ code, title, status, cause, fix })` from `@ultimat3/core`: a stable `X_SCREAMING_SNAKE` code, a cause and a `fix:` a caller can actually run. `guards/error-declared.ts` refuses a handwritten `UltimateError` subclass |',
       to: '| Errors are instructions | never `throw new Error` — declare each code once with `defineError({ code, title, status, cause, fix })` from `@ultimat3/core/page`: a stable `X_SCREAMING_SNAKE` code, a cause and a `fix:` a caller can actually run. `guards/error-declared.ts` refuses a handwritten `UltimateError` subclass |',
       optional: true,
+      owes: namesBarrel,
     },
   ],
   '.claude/commands/feature.md': [
@@ -36,6 +50,7 @@ export const DEFINE_ERROR_PROSE: Readonly<Record<string, readonly SnippetEdit[]>
       from: 'Never a bare `throw new Error` — declare each code once with `defineError` from `@ultimat3/core`:',
       to: 'Never a bare `throw new Error` — declare each code once with `defineError` from `@ultimat3/core/page`:',
       optional: true,
+      owes: namesBarrel,
     },
   ],
 };
@@ -91,7 +106,9 @@ export const codemod: Codemod = {
   async run(app) {
     const results = [await sources(app)];
     for (const [path, edits] of Object.entries(DEFINE_ERROR_PROSE)) {
-      results.push(await editSnippets(app, path, edits));
+      results.push(
+        await (path === 'CLAUDE.md' ? editBrief(app, edits) : editSnippets(app, path, edits)),
+      );
     }
     return mergeResults(results);
   },

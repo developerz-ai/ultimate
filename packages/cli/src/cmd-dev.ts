@@ -5,8 +5,9 @@
 
 // why: Bun ships no path API; `join` builds the host-separator paths under the app root.
 import { join } from 'node:path';
-import { METRICS_PATH } from '@ultimat3/core';
+import { logger, METRICS_PATH, renderThrowable } from '@ultimat3/core';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
+import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { requireAppRoot } from './app-root';
 import { devSpec } from './cmd-dev-spec';
 import type { CliCommand, CommandContext } from './command';
@@ -20,8 +21,9 @@ import { certificateNames } from './dev-tls';
 import { devCertificate } from './dev-tls-cache';
 import { holdUntilShutdown } from './hold';
 import { msg } from './messages';
-import type { CommandResult } from './output';
+import type { CommandResult, Finding } from './output';
 import { renderFinding } from './output';
+import { runnableFix } from './output-findings';
 import { flagString } from './parse';
 import { selectRoles } from './role-start';
 import { describeServices, reportedUrls, resolveServices } from './runtime-bindings';
@@ -33,6 +35,32 @@ import { writeErrorLine, writeLine } from './write-line';
 // package barrel already reach them.
 export type { DevServer, StartDevOptions } from './dev-boot';
 export { startDev } from './dev-boot';
+
+/** A finding printed outside `dispatch`, whose printer is what spells `x` as an app runs it. */
+const printed = (finding: Finding): string =>
+  renderFinding({ ...finding, fix: runnableFix(finding.fix) });
+
+/**
+ * Each route file no scan reads, printed once: at boot, and on the save that wrote it. On fd 2 and
+ * beside the verdict, because it is a warning on `main`: the app that has one still boots green.
+ */
+function misplacedWarner(root: string): () => Promise<void> {
+  const told = new Set<string>();
+  return async () => {
+    try {
+      for (const finding of await misplacedRouteFindings(root)) {
+        if (told.has(finding.cause)) continue;
+        told.add(finding.cause);
+        writeErrorLine(printed(finding));
+      }
+    } catch (error) {
+      // A file deleted between the listing and the read. The next save looks again.
+      logger.warn('x dev could not look for misplaced route files', {
+        cause: renderThrowable(error),
+      });
+    }
+  };
+}
 
 export const devCommand: CliCommand = {
   spec: devSpec,
@@ -77,6 +105,7 @@ export const devCommand: CliCommand = {
           })
         : undefined;
     const restart = childRestart(root, ctx.env);
+    const warnMisplaced = misplacedWarner(root);
     const server = await startDev({
       root,
       port,
@@ -86,9 +115,10 @@ export const devCommand: CliCommand = {
       env: ctx.env,
       onReload: (file, durationMs) => {
         if (!ctx.args.json) writeLine(msg('cli.dev.hmr', { file, ms: durationMs }));
+        void warnMisplaced();
       },
       // Fd 2 under `--json` too: fd 1 is that reader's one document, already written.
-      onFailed: (finding) => writeErrorLine(renderFinding(finding)),
+      onFailed: (finding) => writeErrorLine(printed(finding)),
       // Supervised, a save this process cannot serve is a drain and an exit for a fresh child.
       ...restart.options,
     }).catch((error: unknown) => {
@@ -98,6 +128,7 @@ export const devCommand: CliCommand = {
     });
     // A restart retires this worker before it drains, so a save never cancels a running job.
     restart.adopt(server.running.worker);
+    await warnMisplaced();
     // A specific non-loopback bind has no loopback listener, and `/_x` answers loopback only.
     const introspect = dashboardUrl(server.url);
     const result: CommandResult = {
@@ -164,19 +195,34 @@ export const devCommand: CliCommand = {
         ...server.mcpPaths.map((path) => msg('cli.dev.mcp', { path })),
       ],
     };
-    await writeLock(services.stateDir, {
-      pid: process.pid,
-      port,
-      url: server.url,
-      startedAt: new Date().toISOString(),
-    });
-    if (ctx.args.flags.get('once') === true) {
-      clearLock(services.stateDir);
+    const claim = (): Promise<void> =>
+      writeLock(services.stateDir, {
+        pid: process.pid,
+        port,
+        url: server.url,
+        startedAt: new Date().toISOString(),
+      });
+    await claim();
+    /**
+     * The database closed, then the lock: a lock that went first let another command find no holder
+     * and open the directory this process still had. Stamped again before the close, because the
+     * port is shut by now: `askDev` waits for a claim this fresh, as it waits for a boot, where an
+     * `x db migrate` that met the close under the old stamp would be refused. Cleared whatever `stop()`
+     * did, or the next boot would refuse for a process that is gone.
+     */
+    const giveBack = async (): Promise<void> => {
       try {
+        await claim().catch((error: unknown) => {
+          logger.warn('x dev could not stamp its lock again', { cause: renderThrowable(error) });
+        });
         await server.stop();
       } finally {
+        clearLock(services.stateDir);
         untee();
       }
+    };
+    if (ctx.args.flags.get('once') === true) {
+      await giveBack();
       return result;
     }
     // Long-running: `dispatch` awaits this instead of exiting, so the watcher keeps reloading and
@@ -187,16 +233,7 @@ export const devCommand: CliCommand = {
       ...result,
       hold: holdUntilShutdown(
         'dev',
-        async () => {
-          // The lock first: a stop() that throws must not leave a file claiming this pid still owns
-          // the directory, because the next boot would then refuse for a process that is gone.
-          clearLock(services.stateDir);
-          try {
-            await server.stop();
-          } finally {
-            untee();
-          }
-        },
+        giveBack,
         // Released — the port, the lock and the embedded database are free for the next child.
         { exit: restart.exit },
       ),

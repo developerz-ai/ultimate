@@ -12,6 +12,21 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Whether `x_users` exists on this client, asked once per client: the schema does not move. */
 const hasUsers = new WeakMap<DbClient, Promise<boolean>>();
 
+/** The installed client when it holds `x_users`, else `undefined`: nobody to seat, no row to read. */
+export async function usersClient(): Promise<DbClient | undefined> {
+  const { db, dbClientInstalled, sql } = await import('@ultimat3/db');
+  if (!dbClientInstalled()) return undefined;
+  const client = db();
+  let known = hasUsers.get(client);
+  if (known === undefined) {
+    known = client
+      .one<{ found: boolean }>(sql`select to_regclass('x_users') is not null as found`)
+      .then((row) => row?.found === true);
+    hasUsers.set(client, known);
+  }
+  return (await known) ? client : undefined;
+}
+
 /** The insert was refused: the pass cannot act as a user it could not create. */
 export class ExerciseActorUserUnseatedError extends UltimateError {
   constructor(error: unknown) {
@@ -37,17 +52,9 @@ export async function seatActorUsers(actors: readonly (Actor | null)[]): Promise
     ).values(),
   ];
   if (users.length === 0) return;
-  const { db, dbClientInstalled, sql } = await import('@ultimat3/db');
-  if (!dbClientInstalled()) return;
-  const client = db();
-  let known = hasUsers.get(client);
-  if (known === undefined) {
-    known = client
-      .one<{ found: boolean }>(sql`select to_regclass('x_users') is not null as found`)
-      .then((row) => row?.found === true);
-    hasUsers.set(client, known);
-  }
-  if (!(await known)) return;
+  const client = await usersClient();
+  if (client === undefined) return;
+  const { sql } = await import('@ultimat3/db');
   for (const user of users) {
     const org = typeof user.orgId === 'string' && UUID.test(user.orgId) ? user.orgId : null;
     try {

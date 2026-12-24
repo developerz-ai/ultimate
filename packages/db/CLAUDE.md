@@ -237,10 +237,10 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 
 ## Branches, replicas, read-only
 
-- **`reapBranches` sweeps branches of THIS database**: the marker is `ultimate:branch:<base>:<iso>`,
-  split on the ISO tail; an older one-segment marker or an unparseable `createdAt` is skipped, never
-  dropped. `@ultimat3/cli`'s `ls`/`drop` scope by name prefix.
-- **Read replicas are opt-in twice**: a pool when `DATABASE_REPLICA_URL` names one (`default-client.ts`), and a read only inside `withReplicaReads(fn)` (`replica-scope.ts`). `withTransaction` stays on the primary; `isPlainRead` is an allow-list; the breaker is core's (`db.replica`). Full rule: `docs/history/db.md`.
+- **`reapBranches` sweeps branches of THIS database**: marker `ultimate:branch:<base>:<iso>`, split
+  on the ISO tail; an unparseable one is skipped, never dropped. The CLI's `ls`/`drop` scope by name prefix.
+- **Read replicas are opt-in twice**: `DATABASE_REPLICA_URL` (`default-client.ts`), and `withReplicaReads(fn)` (`replica-scope.ts`). `withTransaction` stays on the primary; `isPlainRead` is an allow-list; the breaker is core's.
+- **An answer KEPT past the request reads in `withPrimaryReads(fn)`.** **A cancelled read is no verdict** (`replicaUninvolved`): never re-run or counted.
 - **Read-your-writes is one comparison** (`replica-position.ts`): `pg_current_wal_insert_lsn()`
   after the write, never `pg_current_wal_lsn()` (it trails under `synchronous_commit = off`), vs the
   standby's `pg_last_wal_replay_lsn()`, sampled once per `POSITION_CACHE_MS`. Unknown = primary.
@@ -259,7 +259,7 @@ Gotchas:
 - `exactOptionalPropertyTypes` — declare optional fields as `x?: T | undefined`.
 - `noUncheckedIndexedAccess` — array reads are `T | undefined`; `chunks[i] ?? ''` everywhere.
 - `recordingClient()` is test-only, checks SQL text: a verdict on Postgres' answer runs on `pgliteClient()`.
-- A test that must prove a pin came back uses `reservableOver()` (`fake-reservable.ts`), never a copy.
+- A test proving a pin came back uses `reservableOver()` (`fake-reservable-fixture.ts`).
 - `ALTER DEFAULT PRIVILEGES` is scoped to an object's creator, so layer 1 covers future tables only for
   the roles in `creators` (default: the connected user).
 - `Bun.SQL` is reached lazily inside `connect()` — importing `client.ts` must not open a socket.

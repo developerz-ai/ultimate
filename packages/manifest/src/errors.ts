@@ -50,15 +50,7 @@ export class ManifestDriftError extends UltimateError {
   }
 }
 
-/**
- * Whether this app has ever published a major. NOT `verify.ts`'s `majorOf`, which DECIDES the gate
- * and is fail-closed on an unparseable version; this one only picks which sentence the reader gets,
- * and a version it cannot recognise (`"0"`, `"next"`) falls to the `else` branch — the stricter of
- * the two instructions, so a guess is never the permissive one.
- */
-const neverShippedAMajor = (version: string): boolean => version.trim().startsWith('0.');
-
-/** The leading integer, plus one: `majorOf` compares nothing else, so `1.4.2` needs `2.0.0`. */
+/** The leading integer, plus one: `majorOf` compares nothing else, so `0.1.0` needs `1.0.0`. */
 const nextMajor = (version: string): string => {
   const major = Number.parseInt(version.trim(), 10);
   return Number.isInteger(major) ? `${major + 1}.0.0` : '<next-major>.0.0';
@@ -67,22 +59,25 @@ const nextMajor = (version: string): string => {
 /**
  * A breaking contract change landed without a version bump.
  *
- * Two causes and two fixes, because the FIRST time this fires it fires in a shape the single
- * message described wrongly, twice over.
- *
  * `from === to` is the guaranteed first-fire shape, not an edge case: the drift gate forces the
  * committed manifest to match the code in any green state, so both sides carry the same
  * `package.json` version and `from 0.1.0 to 0.1.0` reads as a comparison that moved when nothing
- * did. And `x new` scaffolds at `0.1.0`, where the instruction to bump the major is a demand for
- * `1.0.0` from an app with no published clients — `0.2.0` does not satisfy the gate, because
+ * did. It gets a cause of its own.
+ *
+ * One fix, a 0.x app's included: the version moves first, then the manifest that records it.
+ * `x manifest` alone never clears this. The other side of the comparison is a commit (HEAD, or a
+ * pull request's merge base), and regenerating the file moves neither
+ * (`errors-fix.test.ts` runs the line). A 0.x app is also told that `0.2.0` is not enough, because
  * `majorOf` compares leading integers only.
  *
- * The file was wrong too: `AppConfig` has no `version` field and `defineConfig` excess-property-
- * checks its literal, so "bump the major version in app.config.ts" fails typecheck when followed
- * literally. The version is read from `package.json` (`app-manifest.ts`).
+ * The version is `package.json`'s (`app-manifest.ts`), never `app.config.ts`'s: `AppConfig` has no
+ * such field, so an edit there fails typecheck.
  */
 export class ManifestBreakingError extends UltimateError {
   constructor(input: { changes: readonly string[]; from: string; to: string }) {
+    const zeroMajor = input.from.trim().startsWith('0.')
+      ? ' (from 0.x that is 1.0.0: a 0.x minor does not satisfy this gate)'
+      : '';
     super({
       code: 'X_MANIFEST_BREAKING',
       cause:
@@ -91,9 +86,7 @@ export class ManifestBreakingError extends UltimateError {
             `with package.json unchanged at ${input.from}: ${summarize(input.changes)}`
           : `${input.changes.length} breaking change(s) from ${input.from} to ${input.to} ` +
             `with no major version bump: ${summarize(input.changes)}`,
-      fix: neverShippedAMajor(input.from)
-        ? 'x manifest   # re-commit the baseline: a 0.x app has published no compatibility promise — or make one in package.json: bun pm pkg set version=1.0.0 && x manifest (0.2.0 does not satisfy this gate)'
-        : `bun pm pkg set version=${renderFixShellArg(nextMajor(input.from), '<next-major>.0.0')} && x manifest   # the major bump in package.json, and the manifest that records it — or restore the removed contract`,
+      fix: `bun pm pkg set version=${renderFixShellArg(nextMajor(input.from), '<next-major>.0.0')} && x manifest   # the major bump in package.json, and the manifest that records it${zeroMajor} — or restore the removed contract`,
     });
   }
 }

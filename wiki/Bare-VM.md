@@ -1,13 +1,14 @@
 # Bare VM
 
-A fresh Ubuntu box with **bun** and **git** runs a scaffolded app's whole gate. No Docker daemon, no
-Postgres, no Redis, no NATS, no object store, no `.env` editing. Bun runs all four commands below;
-git is what commits the scaffold, and `--no-git` is the form that skips it.
+A fresh Ubuntu box with **bun** and **git** runs a scaffolded app, and with **Chrome** beside them its
+whole gate. No Docker daemon, no Postgres, no Redis, no NATS, no object store, no `.env` editing. git
+is what commits the scaffold, and `--no-git` is the form that skips it.
 
 ```sh
 bunx create-ultimate demo --no-git
 cd demo
 bun run setup
+curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get install -y /tmp/google-chrome.deb
 bun run verify
 ```
 
@@ -16,10 +17,11 @@ bun run verify
 | `bunx create-ultimate demo --no-git` | bun, and a network the npm registry answers on. `--no-git` skips `git init`, which is the form an automated provisioner uses; without it the scaffold is committed, and that is git's only job here |
 | `cd demo` | — |
 | `bun run setup` | bun. Seven steps: `bun install`, `x merge-driver install`, an `.env.development.local` touch, `x db gen "initial"` when `packages/db/migrations` holds no `.sql`, `x db migrate`, `x db seed`, `x manifest` |
-| `bun run verify` | bun. `x verify`, the whole gate: its `budgets` step runs `x build --target static` itself, because `.x/build-stats.json` does not exist yet on a fresh box (`As of 30.0`) |
+| the Chrome line | `sudo`, and nothing if a Chrome or Chromium is already there. The gate's `e2e` step drives one; without it that step is red with `X_VERIFY_E2E_BROWSER_MISSING`, whose `fix:` is this line. A box that only runs the app needs no browser |
+| `bun run verify` | bun and that browser. `x verify`, the whole gate: its `budgets` step runs `x build --target static` itself, because `.x/build-stats.json` does not exist yet on a fresh box (`As of 30.0`) |
 
-`x new` installs nothing, so `bun run setup` is not optional and `cd demo && bun run verify` stops on
-`X_BUILD_FAILED` naming `bun install` ([Installation](Installation)).
+`x new` installs nothing, so `bun run setup` is not optional: without it `bun run dev` and
+`bun run verify` answer `x: command not found` ([Installation](Installation)).
 
 ## Why no service is needed
 

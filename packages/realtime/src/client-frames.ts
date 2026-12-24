@@ -39,7 +39,7 @@ export interface ClientFrameTarget {
   setUpdate(buildId: string | null): void;
   /** The node named the beat this socket must keep (`hello.heartbeatMs`). */
   followHeartbeat(intervalMs: number): void;
-  /** A refused registration the node said may succeed later: subscribe it again after `afterMs`. */
+  /** A refusal the node said may pass: ask again, `afterMs` at the soonest. */
   retryLater(registration: Registration, afterMs: number): void;
   /** The node assigned this socket its own delay before closing it. */
   scheduleReconnect(afterMs: number | null): void;
@@ -82,6 +82,7 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
       registration.cursor = frame.cursor;
       registration.state = 'live';
       registration.error = undefined;
+      registration.refusals = 0;
       const { entity, rows, keys, writes } = frame;
       target.windows.snapshot(registration, entity ?? null, rows, keys, writes);
       return;
@@ -102,6 +103,7 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
           registration.cursor = frame.sig === undefined ? next : { ...next, sig: frame.sig };
         }
         registration.state = 'live';
+        registration.refusals = 0;
         // The writes the frame names settle in the window's own batch, as a `records` frame's do.
         target.windows.patch(registration, frame.patches, frame.writes);
         return;
@@ -124,7 +126,8 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
         return;
       }
       failed(registration, refusal);
-      // A refusal that states when it may succeed (a rate limit's refill) is not final.
+      // A refusal that states when it may succeed (a rate limit's refill, a database that is away
+      // for a moment) is not final; one that states nothing is a decision, and stands.
       const after = frame.error.retryAfterSeconds;
       if (after !== undefined) target.retryLater(registration, after * 1000);
       return;

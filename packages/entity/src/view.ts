@@ -8,6 +8,7 @@ import {
   type SchemaNode,
   type StandardIssue,
   type StandardSchemaV1,
+  tryIntrospect,
 } from '@ultimat3/schema';
 // What `date()` puts on a row: a `PlainDate`, by the time package's own pattern.
 import { PLAIN_DATE_PATTERN } from '@ultimat3/time';
@@ -75,7 +76,13 @@ export const columnNode = (column: AnyColumn): SchemaNode => {
         return { kind: 'unknown' };
     }
   })();
-  return meta.notNull ? base : { ...base, nullable: true };
+  // A value generated for this column must pass its `$parse`, which the shape above does not state.
+  const sampledAs = meta.sampledAs ?? tryIntrospect(meta.schema);
+  return {
+    ...base,
+    ...(sampledAs === undefined ? {} : { sampledAs }),
+    ...(meta.notNull ? {} : { nullable: true }),
+  };
 };
 
 /**

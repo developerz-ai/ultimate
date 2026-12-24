@@ -26,7 +26,7 @@ export interface TxHarness {
    */
   charge(key: string, id: string, hooks?: ChargeHooks): Promise<unknown>;
   /** The same charge with no transaction around it — every statement its own commit. */
-  chargeAutocommit(key: string, id: string): Promise<unknown>;
+  chargeAutocommit(key: string, id: string, during?: () => Promise<void>): Promise<unknown>;
   charges(): Promise<readonly string[]>;
   statusOf(key: string): Promise<string | undefined>;
   /** Make every record `ms` older, as the store's own clock sees it. */
@@ -114,7 +114,7 @@ export async function txHarness(client: DbClient, under: StoreUnderTest): Promis
         },
         { client },
       ),
-    chargeAutocommit: (key, id) => run(key, id),
+    chargeAutocommit: (key, id, during) => run(key, id, during),
     charges: async () =>
       (await client.query<{ id: string }>(raw('select id from tx_charges order by id'))).map(
         (row) => row.id,

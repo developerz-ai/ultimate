@@ -10,7 +10,7 @@
 // second copy: a duplicate is read twice or, hidden, is links the reader is told are not there.
 
 import type { JSX } from '@solidjs/web';
-import { type AsyncState, finiteCount } from '@ultimat3/core';
+import { type AsyncState, finiteCount } from '@ultimat3/core/page';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

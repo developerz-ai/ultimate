@@ -14,6 +14,9 @@ import {
 } from './output-findings';
 import type { TestCounts } from './test-counts';
 
+/** What opens a step's warning that is a tenant leak: printed in full on a green run, never counted. */
+export const LEAK_WARNING = 'LEAK ';
+
 /** One shard's share of one step's corpus — what `x verify merge` checks the parts against. */
 export interface ShardFacts {
   readonly index: number;
@@ -353,8 +356,12 @@ export function renderHuman(
     // A step whose files never ran is not advice: a count there is a green gate nobody reads.
     if (verbose || step.neverRan !== undefined) {
       for (const warning of warnings) out.push(`      ! ${singleLine(warning)}`);
-    } else if (warnings.length > 0) {
-      out.push(`      ! ${msg('cli.verify.warnings', { count: warnings.length })}`);
+    } else {
+      // The one kind a count must not stand for: data of one tenant's another was shown.
+      const leaks = warnings.filter((warning) => warning.startsWith(LEAK_WARNING));
+      for (const leak of leaks) out.push(`      ! ${singleLine(leak)}`);
+      const rest = warnings.length - leaks.length;
+      if (rest > 0) out.push(`      ! ${msg('cli.verify.warnings', { count: rest })}`);
     }
     // NOT escaped, and that is the one exception: `output` is this process's own captured
     // subprocess stdout — `bun test`'s colour is the reason a human reads it at all, and it is

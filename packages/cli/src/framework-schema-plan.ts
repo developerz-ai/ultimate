@@ -99,6 +99,8 @@ interface CatalogRelation {
   readonly columns: ReadonlySet<string>;
   /** The table an index is on; `null` for anything else. */
   readonly onTable: string | null;
+  /** An index a failed `create index concurrently` left behind: written to, never read. */
+  readonly invalid: boolean;
 }
 
 /** What the database holds of the framework's own objects, by name. */
@@ -114,6 +116,7 @@ interface CatalogRow {
   readonly settings: string;
   readonly columns: string;
   readonly on_table: string | null;
+  readonly invalid: boolean;
 }
 
 const namesOf = (...kinds: readonly Target['kind'][]): readonly string[] =>
@@ -124,6 +127,13 @@ const namesOf = (...kinds: readonly Target['kind'][]): readonly string[] =>
 /**
  * ONE read of the system catalogs, so no framework table is locked, whoever holds one. Names are
  * read in `current_schema()`, where an unqualified `create … if not exists` looks for them.
+ *
+ * An INVALID index somebody is building or repairing is left to them, with any other of its table:
+ * nothing could drop it before they end. Which index a build is on, Postgres tells only the role
+ * running it; the lock on the table it tells everyone. `SHARE` is taken to build an index and for
+ * nothing else. A concurrent build shares its lock with a vacuum, and a `vacuum full` or `cluster`
+ * still copying rows shares its own with any DDL, so there the pid has to be one that reports
+ * building. A rewrite that reports nothing is waited for, and `dropInvalid` looks again.
  */
 export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkCatalog> {
   const rows = await client.query<CatalogRow>(sql`
@@ -132,12 +142,23 @@ export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkC
            coalesce(array_to_string(c.reloptions, ','), '') as settings,
            coalesce((select string_agg(a.attname::text, ',') from pg_attribute a
                       where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped), '') as columns,
-           (select t.relname::text from pg_index i join pg_class t on t.oid = i.indrelid
-             where i.indexrelid = c.oid) as on_table
+           t.relname::text as on_table,
+           coalesce(not i.indisvalid and not exists (
+             select 1 from pg_locks l
+              where l.locktype = 'relation' and l.relation = i.indrelid and l.granted
+                and l.pid <> pg_backend_pid()
+                and l.database = (select oid from pg_database where datname = current_database())
+                and (l.mode = 'ShareLock'
+                     or l.mode in ('ShareUpdateExclusiveLock', 'AccessExclusiveLock')
+                        and l.pid in (select pid from pg_stat_progress_create_index
+                                      union all select pid from pg_stat_progress_cluster))
+           ), false) as invalid
       from pg_class c join here on here.oid = c.relnamespace
+      left join pg_index i on i.indexrelid = c.oid
+      left join pg_class t on t.oid = i.indrelid
      where c.relname = any(${namesOf('table', 'sequence', 'index', 'drop-index')}::text[])
     union all
-    select p.proname::text, 'function', false, '', '', null
+    select p.proname::text, 'function', false, '', '', null, false
       from pg_proc p join here on here.oid = p.pronamespace
      where p.proname = any(${namesOf('function')}::text[])`);
   const functions = new Set<string>();
@@ -151,6 +172,7 @@ export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkC
         settings: settingsOf(row.settings),
         columns: new Set(row.columns.split(',')),
         onTable: row.on_table,
+        invalid: row.invalid,
       });
     }
   }
@@ -166,8 +188,9 @@ function satisfied(target: Target, { relations, functions }: FrameworkCatalog, s
   switch (target.kind) {
     case 'table':
     case 'sequence':
-    case 'index':
       return relations.has(target.name);
+    case 'index':
+      return relations.get(target.name)?.invalid === false;
     case 'drop-index':
       return relations.get(target.name)?.isIndex !== true;
     case 'function':
@@ -185,12 +208,30 @@ function satisfied(target: Target, { relations, functions }: FrameworkCatalog, s
   }
 }
 
+/** The framework's indexes this database lacks, or holds INVALID. */
+export const missingIndexes = (
+  catalog: FrameworkCatalog,
+): readonly { readonly name: string; readonly table: string; readonly invalid: boolean }[] =>
+  FRAMEWORK_STATEMENTS.flatMap(({ target }) =>
+    target.kind !== 'index' || satisfied(target, catalog, true)
+      ? []
+      : [{ ...target, invalid: catalog.relations.has(target.name) }],
+  );
+
 /** The table a statement locks, or `undefined` when it locks none that exists by name here. */
 function tableOf(target: Target, { relations }: FrameworkCatalog): string | undefined {
   if (target.kind === 'table') return target.name;
   if (target.kind === 'drop-index') return relations.get(target.name)?.onTable ?? undefined;
   return 'table' in target ? target.table : undefined;
 }
+
+/**
+ * Drops an index only if it is still INVALID once nobody else holds its table: a build that ended
+ * after the catalog was read, or while this waited, left a good one. The migration lock keeps other
+ * migrators out and no builder. One statement, so the look costs no round trip.
+ */
+const dropInvalid = (index: string, table: string): string =>
+  `do $$ begin lock table ${table} in access exclusive mode; if exists (select 1 from pg_index where indexrelid = to_regclass('${index}') and not indisvalid) then drop index ${index}; end if; end $$`;
 
 export interface FrameworkPlanInput {
   readonly catalog: FrameworkCatalog;
@@ -204,6 +245,10 @@ export interface FrameworkPlanInput {
  *
  * One statement, so the transaction holds one table's lock and waits for nothing while it does —
  * that is what makes a deadlock with a running job impossible, whatever order the job locks in.
+ * An index left INVALID is dropped first, before anything else is planned: `create index if not
+ * exists` would find its name and build nothing. Alone, so its rebuild, the next step, blocks
+ * writes and not reads.
+ *
  * Three cases take more, and none adds a second contended table:
  *
  *  - no framework table exists: everything, since nobody can hold a lock on what is not there;
@@ -218,6 +263,12 @@ export function nextSchemaStep(input: FrameworkPlanInput): readonly FrameworkSta
   );
   const first = missing[0];
   if (first === undefined) return [];
+  for (const { pkg, tables, target } of missing) {
+    if (target.kind !== 'index' || !catalog.relations.has(target.name)) continue;
+    const text = dropInvalid(target.name, target.table);
+    if (input.ran.has(text)) continue;
+    return [{ pkg, tables, text, target: { kind: 'drop-index', name: target.name } }];
+  }
   if (!frameworkTableNames().some((table) => catalog.relations.has(table))) return missing;
   const table = tableOf(first.target, catalog);
   if (table === undefined) return [first];

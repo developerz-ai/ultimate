@@ -263,7 +263,7 @@ export { BREAKER_COOLDOWN_MS, BREAKER_FAILURES, replicatedClient } from './repli
 export { formatPosition, parsePosition, primaryPosition } from './replica-position';
 export { isPlainRead } from './replica-route';
 export type { ReplicaReadsOptions, ReplicaScope } from './replica-scope';
-export { markScopeWrote, withReplicaReads } from './replica-scope';
+export { markScopeWrote, withPrimaryReads, withReplicaReads } from './replica-scope';
 export { recordRetired } from './retired';
 export type { RollingUnsafeKind, RollingUnsafeStatement } from './rolling';
 export {
@@ -327,6 +327,7 @@ export {
 export { refuseAbandoned } from './transaction-guard';
 export type { DbTx, IsolationLevel, TransactionOptions } from './transaction-options';
 export { beginStatement } from './transaction-options';
+export { transactionLive, transactionRevision } from './transaction-revision';
 export { setTransactionSettings, transactionSettings } from './transaction-settings';
 export type { GeneratableForm } from './ungeneratable';
 export { GENERATABLE_FORMS, ungeneratableStatements } from './ungeneratable';

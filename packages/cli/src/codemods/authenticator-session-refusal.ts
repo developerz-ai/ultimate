@@ -202,8 +202,12 @@ export const codemod: Codemod = {
     // The scaffold's file names `sessionAuthenticator`; one that does not is the app's own, and
     // one that already answers `isSessionRefusal` has been carried across, by hand or otherwise.
     const source = (await readText(app, SOURCE))?.text ?? '';
-    if (!source.includes('sessionAuthenticator') || source.includes('isSessionRefusal')) {
-      return { changed: [], skipped: [] };
+    if (source.includes('isSessionRefusal')) return { changed: [], skipped: [] };
+    if (!source.includes('sessionAuthenticator')) {
+      // Its own, and it asks for the session: listed with the template's change, never edited.
+      return /\bauthenticate\(/.test(source)
+        ? editSnippets(app, SOURCE, SCAFFOLD)
+        : { changed: [], skipped: [] };
     }
     const signIn = await isSignIn(app);
     return mergeResults([

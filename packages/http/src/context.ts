@@ -14,6 +14,7 @@ import {
   parentContext,
   type Role,
   readCookie,
+  runToCompletion,
   runWithContext,
   type ServiceBag,
   type SubmissionFacts,
@@ -116,6 +117,12 @@ export interface RequestContext extends Ctx {
    * as a contract violation that only shows up on the first unauthenticated request.
    */
   actor: Actor;
+  /**
+   * Who the request's credential names NOW: the authenticator the `auth` stage asked, asked again,
+   * where `actor` is what it said then. For one that acts after a write that may have moved its own
+   * caller (another org). Set by the `auth` stage; absent where nothing authenticates.
+   */
+  readActor?: (() => Promise<Actor>) | undefined;
   locale: string;
   /**
    * The locale a leading `/<locale>/` segment named, set by the `context` stage before the route
@@ -151,6 +158,13 @@ export interface RequestContext extends Ctx {
    * refuse in one. Absent, as a key, for every call that is not a browser's own native form post.
    */
   submission?: SubmissionFacts;
+  /**
+   * `true` while a document renders as nobody (`withAnonymousRequest`: `isr`, `static`), absent
+   * otherwise: one that is kept, and one that turns out not to be and answers this visitor alone.
+   * For what belongs to one visitor and so has no place in it: `headers` is still this response's
+   * own, and a cookie set there would leave with a page every later visitor is handed.
+   */
+  readonly sharedDocument?: true;
   /**
    * The request body's exact bytes, through `UltimateRequest`'s one capped, cached read — set by
    * its constructor, so there is still one reader and one limit. A slot and not the request: the
@@ -296,6 +310,10 @@ export const asCtx = (ctx: RequestContext): Ctx => ctx;
  * its work as `ctx.locale`, which IS. The zone is the default, since an actor's or a cookie's is
  * not in the key (`preferences.ts`). `locale` stays: bounded, keyed, and no secret.
  *
+ * The signal and the deadline are the visitor's too, and here they are those of the scope this is
+ * CALLED in: a render that is kept runs under a limit of its own (`renderKept`), so no closed tab cancels its
+ * reads, and one answered to this visitor alone runs in the request, and ends with it.
+ *
  * What `fn` writes is on `scope`: read a redirect back with `takeRedirect(scope)`, never `ctx`.
  * `scope.headers` is `ctx.headers`, so a response header set inside still reaches the response.
  */
@@ -303,14 +321,17 @@ export const withAnonymousRequest = <T>(
   ctx: RequestContext,
   url: URL,
   fn: (scope: RequestContext) => T,
-): T =>
-  runWithContext(asCtx(ctx), () => {
+): T => {
+  const { signal, deadlineAt } = tryUseContext() ?? asCtx(ctx);
+  const asNobody = (): T => {
     const tz = timeConfig().defaultZone;
     return withChildContext({ actor: anonymousActor(), tz }, () => {
       const child = useContext();
       const scope: RequestContext = {
         ...child,
         ...ctx,
+        signal: child.signal,
+        deadlineAt: child.deadlineAt ?? null,
         actor: child.actor,
         tz,
         url,
@@ -321,10 +342,16 @@ export const withAnonymousRequest = <T>(
         authz: undefined,
         rateLimit: undefined,
         readBody: undefined,
+        readActor: undefined,
+        sharedDocument: true,
       };
       return runWithContext(asCtx(scope), () => fn(scope));
     });
-  });
+  };
+  return runWithContext(asCtx(ctx), () =>
+    runToCompletion(asNobody, { signal, deadlineAt: deadlineAt ?? undefined }),
+  );
+};
 
 /**
  * The ambient `Ctx`, WIDENED to the request shape and not yet proven to be one. Private for that

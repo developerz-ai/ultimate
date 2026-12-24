@@ -11,7 +11,7 @@ const ISSUE = `gh issue list --state open --search 'next-sync: main is not merge
 const NEXT_SYNC = scheduledRow({
   row: 'next-sync',
   workflow: 'next-sync.yml',
-  // A week and a day: the cron fires Mondays at 04:41 UTC, and GitHub stops a schedule on its own.
+  // A week and a day: the cron fires Sundays at 04:41 UTC, and GitHub stops a schedule on its own.
   staleMs: 8 * 24 * 60 * 60 * 1000,
   noun: 'next-sync run',
   green: 'this week main merged cleanly into next',

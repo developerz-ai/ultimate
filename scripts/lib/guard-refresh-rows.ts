@@ -1,7 +1,7 @@
 // Single responsibility: `changelog-check`'s GUARD-CHANGE rule, pure. A shipped guard that changed
 // between two releases runs in every app on its next install (built in since 31.28.0) and may report
-// what it never did, so wiki/Upgrading.md names it, per guard, in a row naming that release and
-// `x upgrade` (`x g guard` in a row before 31.28.0). 31.4.0 and 31.4.1 changed twelve, said nothing.
+// what it never did, so wiki/Upgrading.md names it, per guard, in a row naming that release and what
+// becomes of a copy in `guards/`. 31.4.0 and 31.4.1 changed twelve and said nothing.
 
 export const GUARD_TEMPLATE_DIR = 'packages/cli/src/templates';
 export const GUARD_REFRESH_PAGE = 'wiki/Upgrading.md';
@@ -64,8 +64,12 @@ export function pageUnits(page: string): readonly PageUnit[] {
   return units;
 }
 
-/** `x upgrade` migrates a vendored copy; `x g guard … --force` was the refresh before 31.28.0. */
-const REFRESH = /\bx (?:upgrade|g guard)\b/;
+/**
+ * What a row says of a vendored copy. `x doctor` names one, with the command that removes it
+ * (`X_GUARD_VENDORED`). `x upgrade` migrates it on the way past 31.28.0 and never after, and
+ * `x g guard … --force` was the refresh before that.
+ */
+const REFRESH = /\bx (?:upgrade|g guard)\b|\bX_GUARD_VENDORED\b/;
 
 /** `X.Y.Z` order, numerically: every version this rule reads is a release, never a prerelease. */
 export const compareVersions = (a: string, b: string): number => {
@@ -89,7 +93,7 @@ const namesRange = (text: string, change: GuardChange): boolean =>
 const namesGuard = (text: string, guard: string): boolean =>
   new RegExp(`(?<![\\w-])${guard}(?![\\w-])`).test(text);
 
-/** The guards of `change` no unit names together with `x upgrade` and a version of the range. */
+/** The guards of `change` no unit names together with a `REFRESH` and a version of the range. */
 export function unstatedGuards(change: GuardChange, page: string): readonly string[] {
   const units = pageUnits(page).filter(
     (unit) => REFRESH.test(unit.text) && namesRange(unit.text, change),

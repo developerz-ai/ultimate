@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive; the catalog module is joined to the app root.
 import { join } from 'node:path';
-import { DEFAULT_LOCALE } from '@ultimat3/core';
+import { DEFAULT_LOCALE } from '@ultimat3/core/page';
 import { localeConfig, routedLocales } from './context';
 import type { CatalogSet, CatalogSources } from './define-catalogs';
 import { catalogDeclarationCount, isDeclaredCatalogSet } from './define-catalogs';

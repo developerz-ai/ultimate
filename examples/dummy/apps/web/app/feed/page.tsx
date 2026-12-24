@@ -288,7 +288,11 @@ export const config = defineRoute({
   // which keeps what was typed, picked or focused before it mounted (`mountOver`); the page boot
   // +2,173 B (85,134 → 87,307), a refused realtime session that heals and a change feed no one
   // tenant can stop, and the inline runtime +135 B. Raised 250kb → 259kb.
-  budget: { js: '259kb' },
+  // measured: 268,488 B (2026-12-24; x build --target static; was 265,003) — why: the page boot
+  // +3,090 B (87,307 → 90,397): a write queued offline that the server refuses leaves the queue and
+  // is kept for the page to show, and one that waits is asked again, as a refused live read is; the
+  // feed island +201 B, the client router +194 B. Raised 259kb → 263kb.
+  budget: { js: '263kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

@@ -1,7 +1,7 @@
 // A slider's numbers: bounds checked, the value snapped onto the step grid and kept in range. Pure,
 // so the refusals — a zero step, a min above max, a non-finite anything — are tested without a DOM.
 
-import { finiteOption } from '@ultimat3/core';
+import { finiteOption } from '@ultimat3/core/page';
 import { invalidValueError } from '../errors';
 
 export interface SliderNumbers {

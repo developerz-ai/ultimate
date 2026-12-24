@@ -189,7 +189,7 @@ export const sessionUnknown = (): AuthError =>
     // No lookup by cookie is offered, and that is deliberate: a forged id and a deleted session
     // are indistinguishable here by design. The reader signs in again; a developer holding a
     // user id can see what is still live without the cookie telling them anything.
-    fix: 'listDevices(auth.sessions, userId)   // the sessions still live for a user — sign in again to mint a fresh one',
+    fix: 'await auth.adapter.listSessions(userId)   // the sessions a user still holds — sign in again to mint a fresh one',
   });
 
 /**

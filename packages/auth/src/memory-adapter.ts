@@ -354,22 +354,39 @@ export class MemoryAuthAdapter implements AuthAdapter {
     this.#verifications.set(verificationKey(record.purpose, record.identifier), record);
   }
 
+  async findVerification(
+    purpose: string,
+    identifier: string,
+    tokenHash: string,
+  ): Promise<AuthVerification | null> {
+    return this.#liveVerification(purpose, identifier, tokenHash);
+  }
+
+  /** Synchronous, so `takeVerification` finds and consumes with no await for a second one between. */
+  #liveVerification(
+    purpose: string,
+    identifier: string,
+    tokenHash: string,
+  ): AuthVerification | null {
+    const record = this.#verifications.get(verificationKey(purpose, identifier));
+    if (record === undefined || record.consumedAt !== null) return null;
+    return timingSafeEqual(tokenHash, record.tokenHash) ? record : null;
+  }
+
   async takeVerification(
     purpose: string,
     identifier: string,
     tokenHash: string,
   ): Promise<AuthVerification | null> {
-    const key = verificationKey(purpose, identifier);
-    const record = this.#verifications.get(key);
-    if (record === undefined || record.consumedAt !== null) return null;
     // Before the write, never after: a wrong guess that consumed the row would be an
     // unauthenticated way to kill the victim's live link, which is the Postgres adapter's rule too.
-    if (!timingSafeEqual(tokenHash, record.tokenHash)) return null;
+    const record = this.#liveVerification(purpose, identifier, tokenHash);
+    if (record === null) return null;
     // The moment it was REDEEMED, which is what `consumed_at = now()` writes on the Postgres
     // side. This was `new Date(record.createdAt)` — the moment it was ISSUED — so every window
     // measured from the stamp read a redemption as having happened at issue time.
     const consumed: AuthVerification = { ...record, consumedAt: this.#clock.now() };
-    this.#verifications.set(key, consumed);
+    this.#verifications.set(verificationKey(purpose, identifier), consumed);
     return consumed;
   }
 

@@ -236,6 +236,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
 
   const driver: MemoryJobDriver = {
     name: 'memory',
+    stored: false,
     steps,
     backfills,
     leases,

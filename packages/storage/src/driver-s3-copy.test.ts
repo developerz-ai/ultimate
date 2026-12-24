@@ -36,6 +36,18 @@ describe('copy without ifMatch', () => {
   });
 });
 
+test('ifAbsent is asked in S3’s header and in R2’s own, both signed', async () => {
+  const fake = new FakeS3Client();
+  const driver = s3Driver({ bucket: 'b', client: fake, fetch: fake.fetch, env: FAKE_ENV });
+  await driver.put('org/o/a.txt', bytesOf('hello'));
+  await driver.copy('org/o/a.txt', 'org/o/c.txt', { ifAbsent: true });
+  const headers = fake.signedCalls.at(-1)?.headers ?? {};
+  for (const name of ['if-none-match', 'cf-copy-destination-if-none-match']) {
+    expect(headers[name]).toBe('*');
+    expect(headers['authorization']).toContain(name);
+  }
+});
+
 describe('copy with ifMatch', () => {
   const wired = () => {
     const fake = new FakeS3Client();
@@ -86,7 +98,7 @@ describe('copy with ifMatch', () => {
       },
       'a',
       'b',
-      '"e"',
+      { ifMatch: '"e"' },
     );
     expect(refusal?.code).toBe('InternalError');
   });

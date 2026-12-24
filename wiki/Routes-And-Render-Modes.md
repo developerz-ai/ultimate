@@ -204,7 +204,7 @@ export const config = defineRoute({
 | a gated route | may narrow its cache (`'no-store'`, `{ mode: 'private', … }`), never widen it. `public` or `immutable` is `X_ROUTE_MODE_INVALID` |
 | a signed-in visitor | the table above still applies. A declared `public` becomes `private, max-age=0` for them |
 
-**A shared document is rendered as nobody.** `As of 2026-11-02`. `isr` and `static` run `load`, `meta` and the page with the anonymous actor, services rebuilt for it, the app's default zone, `ctx.url` at the document's own address, and no inbound headers at all, `ctx.ip` and `ctx.peer` `null` (`withAnonymousRequest`, `@ultimat3/http`). Whatever a stored page holds is answered to every later visitor, with public cache headers, so it varies on what its key carries: the URL and the locale. `useRequestHeader()` answers `null`; `setRedirect()` still works. A page that varies per visitor is `ssr`.
+**A shared document is rendered as nobody.** `As of 2026-11-02`. `isr` and `static` run `load`, `meta` and the page with the anonymous actor, services rebuilt for it, the app's default zone, `ctx.url` at the document's own address, and no inbound headers at all, `ctx.ip` and `ctx.peer` `null` (`withAnonymousRequest`, `@ultimat3/http`). Whatever a stored page holds is answered to every later visitor, with public cache headers, so it varies on what its key carries: the URL and the locale. `useRequestHeader()` answers `null`; `setRedirect()` still works. Nor does a visitor end it: the render that is kept runs under a limit of its own, 30 s or `requestTimeoutMs` where that is longer (`renderKept`), so a closed tab or a request's deadline ends the wait and never the page's reads. A visitor who waited too long gets a 504, and the next one finds the page. Past the limit the reads are cancelled and nothing is kept: a page that needs longer raises `requestTimeoutMs`. A page that varies per visitor is `ssr`.
 
 **No declared origin: an `isr` entry is keyed by the request's origin too.** `canonical` and `og:url` are absolute against the declared origin (`APP_URL`, `SITE_ORIGIN`, `site.origin`) or, with none, the request's own, so without this a first request with a foreign `Host` wrote that host into a page later visitors were answered. The origin rides the reserved `__x_origin` parameter. With a declared origin (http or https) there is no such parameter: one entry, and `load` is handed `url` at the declared origin. Without one, a process stores pages for 16 request origins (`ISR_MAX_REQUEST_ORIGINS`); any other `Host` is answered uncached, `private, no-store`, and evicts nothing (`isr.origin.over_cap`, logged once: declare `APP_URL`).
 
@@ -426,7 +426,7 @@ export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search
 
 ## Budgets
 
-Per route: `budget.js`, in bytes, and `budget.params`, the values a route with path params is weighed at. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.
+Per route: `budget.js`, in bytes, and what a weighing is served: `budget.params`, the values a route with path params is weighed at, and `budget.query`, the query it is opened with. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.
 
 **`budget.js` counts raw minified bytes on disk — uncompressed**, `As of 2026-09-05`: what the
 browser parses and executes, never the gzip or brotli size it transfers. A 350 kB library is 350 kB
@@ -435,6 +435,18 @@ bandwidth. `measureDocumentJs` in `packages/cli/src/budgets-measure.ts` is the o
 `X_BUDGET_EXCEEDED` line says `(minified, uncompressed)` so the unit is never inferred.
 
 **`budget.params`, `As of 2026-11`.** A route with path params is weighed at the paths its `prerender()` lists. One that cannot list any (`render: 'ssr'` or `'stream'` on `app/`, where `prerender` is `X_ROUTE_MODE_INVALID`) was never weighed, so its budget was never checked: give the build one value per param, `budget: { js: '60kb', params: { slug: 'x' } }`. `x build --target static` renders the route there in memory as the measurement actor and throws the page away; nothing is written, served or listed in a sitemap. Exactly one non-empty string for each param the path names, and not beside `prerender` (`X_ROUTE_MODE_INVALID`). Without it such a route is reported unweighable, and the report names this edit.
+
+**`budget.query`, `As of 2026-12`.** What only a query shows is weighed when the budget names the query: `budget: { js: '60kb', query: { edit: '1' } }` renders the route at `?edit=1`, beside `params`, beside `prerender()`, or alone. One non-empty record of strings; measurement only, as `params` is. Refused where the page is never given it (`X_ROUTE_MODE_INVALID`): on a `static` route, and for a parameter an `isr` route does not list in `revalidate.query`.
+
+**A page that needs a stored row** is weighed on one: the build applies the app's migrations and its `dev` seeds to a database of its own, and reads it as the [measurement actor](Configuration#budgets). So `params` names a row a seed writes; `seedId('<label>')` is the same id on every machine. Any other id opens the page in its not-found state, and that weight is not the page's:
+
+| The render | What the build and the `budgets` step say |
+|---|---|
+| `load` answered `withStatus(404, …)`, or any 4xx or 5xx, at every path weighed | the row is kept, and `X_BUDGET_UNMEASURED` is printed as a warning: the budget is not proven, with the edit that names a real row |
+| `load` threw `X_NOT_FOUND` | not weighed; the finding carries the same edit |
+| an island the page declares is not in the document, and with it the page would pass its budget | the row is kept, and the warning names the island and both weights |
+| that island is absent, and the page holds its budget with it too | nothing |
+| the page draws its not-found state and answers 200 | nothing: no build can tell it from the page. Answer `withStatus(404, …)` |
 
 | Check | Source of truth |
 |---|---|

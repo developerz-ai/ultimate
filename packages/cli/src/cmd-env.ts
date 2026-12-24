@@ -143,6 +143,16 @@ async function checkProcessEnv(ctx: CommandContext): Promise<CommandResult> {
       // The environment the answer is for; an unnamed table under CI is the boot's: production.
       environment: tryResolveEnvironment({ env, fallback: 'production' }) ?? null,
       values: maskedEnvValues(schema, report.values) as JsonValue,
+      // Beside the verdict, never in `findings`: the app boots with these, so the exit stays 0.
+      ...(report.warnings === undefined
+        ? {}
+        : {
+            warnings: report.warnings.map(({ key, expected, fix }) => ({
+              code: 'X_ENV_MISSING',
+              cause: `${key} is set to no usable value (expected ${expected})`,
+              fix,
+            })),
+          }),
     },
     exitCode: ok ? 0 : 1,
   };

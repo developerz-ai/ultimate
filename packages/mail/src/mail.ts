@@ -17,6 +17,7 @@ import { mailIdempotencyKey } from './idempotency';
 import { sendMailJob } from './job';
 import { BASE_LAYOUT } from './layout';
 import { assertPreview } from './preview-check';
+import { EVERY_ADDRESS, warnNotMailbox } from './recipient-shape';
 import { type RenderableMail, renderMail } from './render';
 import { applyMailTransform } from './transform';
 
@@ -218,6 +219,7 @@ function renderChecked<I>(
   for (const address of [...envelopeRecipients(message), ...replyTo]) {
     assertRecipientAddress('recipient', address);
   }
+  warnNotMailbox(message, EVERY_ADDRESS);
   return { message, misses: rendered.misses };
 }
 

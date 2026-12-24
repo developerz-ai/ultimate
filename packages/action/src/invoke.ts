@@ -364,8 +364,12 @@ async function perform(
   // committed write answers its own retry with a refusal. So the loader and the rule wait, and
   // `withIdempotency` answers: the replay, or the conflict for another payload. Who is asking was
   // already decided, per call, by `guardActionBeforeInput` above: a revoked `can()` is refused
-  // here too. In flight or absent, nothing has been decided yet, so the rule decides.
-  const answered = def.row !== undefined && peeked !== undefined && peeked.status !== 'in-flight';
+  // here too. In flight or absent, nothing has been decided yet, so the rule decides; a LOST run is
+  // finished in this sense, for it too may have deleted its row.
+  const answered =
+    def.row !== undefined &&
+    peeked !== undefined &&
+    (peeked.status !== 'in-flight' || peeked.lapsed === true);
   // The handler's `decide(rows)`: this declaration's policy, this caller, this parsed input, this
   // surface — bound here so a handler can name none of them. Built after the parse, so `row()`
   // and anything before the input stage never hold one.

@@ -61,7 +61,8 @@ export interface ListCall {
 /**
  * What Bun hands back when the SERVICE refuses: an ordinary `Error` named `S3Error`, carrying the
  * provider's own code and status. The driver must read those structurally, because nothing in the
- * type system says a caught value has them.
+ * type system says a caught value has them. Bun gives a connection that died the same name, with a
+ * `code` of its own (`ConnectionClosed`): `driver-s3-lost-answer.test.ts` proves it on a socket.
  */
 export function s3Error(code: string, statusCode: number, key: string): Error {
   return Object.assign(new Error(`${code}: the fake provider refused ${key}`), {
@@ -387,7 +388,7 @@ export class FakeS3Client implements S3ClientLike {
         const lost = client.loseAnswerOf;
         if (lost === 'write-before') {
           client.loseAnswerOf = undefined;
-          throw new TypeError('The socket connection was closed unexpectedly');
+          throw s3Error('ConnectionClosed', 0, key);
         }
         const source = client.sourceOf(data);
         const bytes =
@@ -396,10 +397,12 @@ export class FakeS3Client implements S3ClientLike {
             : data instanceof Uint8Array
               ? data
               : new Uint8Array(await (data as Blob).arrayBuffer());
-        store.set(key, { bytes, type: options?.type, etag: `"${md5Of(bytes)}"` });
+        // Bun respells the type on the wire, a charset on text among it: `bunTypeOf`.
+        const type = options?.type && Bun.file('/', { type: options.type }).type;
+        store.set(key, { bytes, type, etag: `"${md5Of(bytes)}"` });
         if (lost === 'write-after') {
           client.loseAnswerOf = undefined;
-          throw new TypeError('The socket connection was closed unexpectedly');
+          throw s3Error('ConnectionClosed', 0, key);
         }
         return bytes.byteLength;
       },

@@ -1,9 +1,11 @@
-// Which npm dist-tag a release publishes under (wiki/Stability.md): the current major's release is
-// `latest`, a release of an older major is `maint-<major>`, a prerelease is `next`. The registry is
-// a fixture, so an older major's publish is proven to leave `latest` alone.
+// Which npm dist-tag a release publishes under (wiki/Stability.md): the latest major's release is
+// `latest`, a prerelease is `next`, and a version of an older major is refused, never published. The
+// registry is a fixture, so the refusal is proven against the answer npm gives. `maint-<major>` is
+// what the audit of an older tree reads (`registry-audit-maint.test.ts`), never a publish's tag.
 
 import { describe, expect, test } from 'bun:test';
 import { distTagFor, distTagResult, servingTag } from './dist-tag';
+import { ONLY_LATEST_MAJOR } from './lib/release-preflight';
 import { packumentUrl, type RegistryFetch } from './registry-audit';
 
 const registry =
@@ -24,8 +26,20 @@ describe('unit · dist-tag · the tag a version publishes under', () => {
     expect(servingTag('30.0.0', undefined)).toBe('latest');
   });
 
-  test('a release of an older major is maint-<major>, never latest', () => {
+  test('a tree on an older major is named by maint-<major>, never latest', () => {
     expect(servingTag('29.4.1', '30.2.0')).toBe('maint-29');
+  });
+
+  test('a version of an older major is refused by name: no tag to publish under, not maint either', () => {
+    // A prerelease of one too: `next` is the coming major's, and this would move it backwards.
+    for (const version of ['29.4.1', '29.99.0', '9.0.0', '29.5.0-next.1']) {
+      const read = distTagFor(version, '30.2.0');
+      if (!('finding' in read))
+        return expect.unreachable(`${version} would publish as ${read.tag}`);
+      expect(read.finding.code).toBe('X_RELEASE_VERSION_INVALID');
+      expect(read.finding.cause).toContain(ONLY_LATEST_MAJOR);
+      expect(read.finding.fix).toStartWith('git switch main && ');
+    }
   });
 
   test('a prerelease is next', () => {
@@ -39,10 +53,12 @@ describe('unit · dist-tag · the tag a version publishes under', () => {
 });
 
 describe('unit · dist-tag · read against the registry', () => {
-  test("an older major's publish leaves dist-tags.latest unchanged", async () => {
+  // release.yml reads `.data.tag` and stops on none, so a refusal that still named a tag would publish.
+  test("an older major's version is refused against the registry, and the answer names no tag", async () => {
     const result = await distTagResult('29.4.1', registry('30.2.0'));
-    expect(result.ok).toBe(true);
-    expect(result.data).toEqual({ version: '29.4.1', latest: '30.2.0', tag: 'maint-29' });
+    expect(result.ok).toBe(false);
+    expect(result.data).toBeUndefined();
+    expect(result.findings?.map((finding) => finding.code)).toEqual(['X_RELEASE_VERSION_INVALID']);
   });
 
   test('the first publish of a package npm does not hold yet is latest', async () => {

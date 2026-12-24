@@ -50,7 +50,7 @@ export const liveFeed = query({
 | `etag` | no | `true` answers `GET` with a strong `ETag` (a SHA-256 of the body and the actor's authority, so one actor's validator never matches another's) and `cache-control: private, no-cache`; a matching `If-None-Match` is a bodiless **304**, decided AFTER the policy and the rate limit — a 304 is still a read of that person's rows, so a denied caller is 403 and the 304 spends the bucket. Opt-in: it moves the answer from `no-store` to the browser's disk. `openapi.json` documents the header, the `ETag` and the 304. On a `live` read, or beside `download`, `X_QUERY_ETAG_INVALID`. `As of 2026-11` |
 | `timeoutMs` | no | this read's own `statement_timeout`, tighter than the role's: the source runs inside `withStatementTimeout` (`@ultimat3/db`), one read-only transaction with a transaction-local bound. **A `timeoutMs` read skips replicas** — a transaction is pinned to the primary. Firing is `X_DB_STATEMENT_TIMEOUT`; above the bound in force is `X_DB_STATEMENT_BOUND_INVALID` (a read cannot extend what the role was sized for); not a whole positive number, `X_QUERY_TIMEOUT_INVALID` at `query()`. `As of 2026-11` |
 | `download` | no | `{ handle, expiresInMs? }` in place of `sql`: the read answers a FILE at a short-lived signed URL. Every rows field beside it is `X_QUERY_DOWNLOAD_INVALID`. See [A file at a signed URL](#a-file-at-a-signed-url--download) |
-| cache tags | derived | acquired automatically from the tables `sql` touches. Never hand-declared on a query |
+| cache tags | declared | `cache: { tags: [...] }`. Nothing derives them from `sql`. Not enforced: with `ttlMs` and no tag the entry lives out its `ttlMs` ([the contract](#every-cached-query-carries-a-tag)) |
 
 Nothing else is a query field. Sorting, paging, and filtering are `input` fields consumed by `sql`.
 
@@ -79,7 +79,7 @@ Every projection this package owns is a method on the query — `liveFeed.live(i
 | HTTP GET | name + `input` | `GET /_x/query/live-feed?orgId=…`, errors as `UltimateError` JSON |
 | Read hook | the query's name, and `live` | `const feed = useQuery({ name: 'liveFeed', live: true }, { orgId })` in an island. It returns an `AsyncState` accessor; see below |
 | Live subscription | `live: true` | WS frames `{qid, op, row, lsn}` patched into the page's one record store |
-| Cache entry | tags from `sql` | key is the query name + a fingerprint of the parsed input + the sorted tag keys — the actor is not in it; see [Caching and invalidation](Caching-And-Invalidation) |
+| Cache entry | `cache:` | key is the query name + who may share the answer (`cache.scope`, the calling actor by default) + a fingerprint of the parsed input + the sorted tag keys; see [Caching and invalidation](Caching-And-Invalidation) |
 | MCP read tool | `input` + `policy` + name | one read tool per query, named for the export **verbatim** — `liveFeed`, never `live_feed`. The URL is kebab-cased; the tool name is not. Identical authz. See [MCP and AI](MCP-And-AI) |
 
 ### The read hook, precisely
@@ -412,12 +412,30 @@ Three components on one page calling `liveFeed({ orgId })` resolve **one** query
 | Authorization | parsing, the policy and `sql` run on every call. What the memo holds is the execution, never the decision |
 | Failure | a rejection is evicted, so the next read in the request retries rather than replaying one failure |
 | Invalidation | none — a write in the same request drops tier entries, not memo entries. `fresh: true` is the read-past, and what it read replaces the memo entry, so the next plain read of that key sees the write too |
+| Inside a transaction | a read is kept only until the next write, lock or rollback in it, and never past its end (`As of 2026-12`). Asked twice with no write between, it is still one statement. A `select` that calls your own function counts as a write; a view over one does not, so read past it with `fresh: true` |
+| After a transaction the request read in | every query is read once more, so no read answers a row older than one the request was already shown (`As of 2026-12`). A transaction it only wrote in changes nothing: `fresh: true` is the read-past |
 
 Streamed `<Hole>`s ([Routes and render modes](Routes-And-Render-Modes)) are the common case: independent holes, one round trip to Postgres. The same memo is what keeps an uncached lookup called once per row of a list to one round trip — `As of 2026-08`, per row is what it used to cost.
 
 The memo collapses the *same* read asked twice. Fifty *different* row lookups collapse one layer down, in the repo: `findById` issued across one microtask of a request is one `where "id" in (…)` ([Entities and migrations → Point lookups batch themselves](Entities-And-Migrations#point-lookups-batch-themselves)) — or, named on the chain instead of inferred from a loop, one `preload()` per relation ([Entities and migrations → Preload states a relation the loop would infer](Entities-And-Migrations#preload-states-a-relation-the-loop-would-infer)).
 
 Fifty *counts* collapse neither way — one `count()` per row is fifty different questions, so nothing above the repo can batch them. The repo answers them in one statement instead: `db.likes.where({ orgId }).andWhere('postId', 'in', ids).countBy('postId')` is a map keyed by the column's values, biggest group first, with a value nothing matched absent rather than `0` ([Entities and migrations → A count per row is one grouped count](Entities-And-Migrations#a-count-per-row-is-one-grouped-count)).
+
+### A cached query inside a transaction, or behind a read replica
+
+`As of 2026-12`.
+
+| A `cache:` query read | Is answered by | Because |
+|---|---|---|
+| inside an open transaction | the database, on the transaction's own connection. No tier is read or written | an entry from before would hide your own write, and a rollback would leave everybody a row that never existed |
+| after it ended, in the request that read inside it | the primary, once, then the request memo | a tier may still hold the row from before: until the bust lands, or for the whole `ttlMs` if nothing busts it |
+| after it committed, in every other request | the tiers, once the action's `invalidates` has dropped the entry | the bust waits for the commit, and a rollback busts nothing |
+| on a miss, with `DATABASE_REPLICA_URL` set and a tag declared | the **primary**, once per miss | the entry is kept until its tag is busted: a standby still replaying that write would refill it with the old row |
+| on a miss, with `ttlMs` and no tag | the replica | it promises its `ttlMs` and nothing else |
+
+Inside a transaction a cached query costs a statement: when the cached answer is good enough, read it
+before the transaction opens. With a replica, the primary serves the misses of tagged queries, one
+statement each; `client.stats` counts what each server answered.
 
 ## Audit: who saw what
 

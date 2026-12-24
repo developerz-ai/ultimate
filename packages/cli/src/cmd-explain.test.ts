@@ -15,8 +15,9 @@ import { from, query, resetQueries, t } from '@ultimat3/query';
 import { registerQueries } from '@ultimat3/query/loader';
 import { isolateEntityRegistry } from '@ultimat3/testing/registry-isolation';
 import { REQUIRED_BUN } from './app-root';
-import { explainCommandOver, type OpenDb } from './cmd-explain';
+import { explainCommand, explainCommandOver, type OpenDb } from './cmd-explain';
 import type { CommandContext } from './command';
+import { clearLock, lockPath } from './dev-lock';
 import { exec } from './exec';
 import { parseArgs } from './parse';
 import { processRoot } from './process-root-fixture';
@@ -119,6 +120,23 @@ describe('unit · x explain', () => {
       'X_DECLARATION_UNKNOWN',
     );
     expect(opened).toBe(0);
+  }, 60_000);
+
+  test('beside a live x dev, the fix runs the command that was typed, its input and tenant too', async () => {
+    const lock = { pid: process.pid, port: 1, url: 'http://localhost:1', startedAt: '' };
+    await Bun.write(lockPath(ENV.ULTIMATE_STATE_DIR), JSON.stringify(lock));
+    try {
+      const input = '{"name":"a"}';
+      const refused = await explainCommand
+        .run(ctxFor(['explain', 'xeByName', '--input', input, '--org', 'o1', '--json']))
+        .catch((error: unknown) => error);
+      expect(refused).toBeUltimateError('X_DEV_ALREADY_RUNNING');
+      expect((refused as { fix: string }).fix).toStartWith(
+        `x stop --json && x explain xeByName '--input=${input}' --org=o1 && x dev`,
+      );
+    } finally {
+      await clearLock(ENV.ULTIMATE_STATE_DIR);
+    }
   }, 60_000);
 
   test('an external database in production is refused before anything opens: policy is skipped', async () => {

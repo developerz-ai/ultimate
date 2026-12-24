@@ -90,7 +90,21 @@ describe('the reservation statement says whether its settle is bound to a transa
       reclaimAfterMs: () => 5_000,
     });
     await store.reserve('k', 'hash');
-    expect(calls[0]?.slice(2)).toEqual(['hash', 60, false, 5]);
+    // No lease given, none written: the row then never reads as lapsed.
+    expect(calls[0]?.slice(2)).toEqual(['hash', 60, false, 5, null]);
+  });
+
+  test('the lease is kept in whole ms, and never past the window: an interval has an end', async () => {
+    const { executor, calls } = recording();
+    const store = postgresIdempotencyStore({
+      executor,
+      origin,
+      windowMs: 60_000,
+      reclaimAfterMs: () => 5_000,
+    });
+    await store.reserve('k', 'hash', 1_234.5);
+    await store.reserve('k', 'hash', Number.MAX_SAFE_INTEGER);
+    expect([...new Set(calls.map((params) => params[6]))]).toEqual([1_235, 60_000]);
   });
 
   test('the deadline is read at each reservation — the app declares it after the store is built', async () => {

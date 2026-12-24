@@ -166,7 +166,13 @@ describe('the flags the gate reads', () => {
   });
 
   test('--merge <dir> folds the cut units alone, and refuses to run a suite beside it', () => {
-    expect(unitsFor(root, flags({ merge: '.x/coverage-parts' }))).toEqual(['cli']);
+    // Which units are cut follows from what their files measured: read off the plan, never listed.
+    const parts = unitsFor(root, flags({ all: true })).filter((name) => name.includes('#'));
+    const cut = new Set(parts.map((name) => name.split('#')[0] ?? ''));
+    expect(cut).toContain('cli');
+    expect(unitsFor(root, flags({ merge: '.x/coverage-parts' })).toSorted()).toEqual(
+      [...cut].toSorted(),
+    );
     for (const entries of [
       { merge: true },
       { merge: 'd', all: true },

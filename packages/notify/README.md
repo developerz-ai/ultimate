@@ -372,8 +372,9 @@ disagree. Every write is scoped by recipient: an id somebody else named is simpl
 
 ## Delivery order
 
-`deliver` entries are sorted by `wait` ascending and the fan-out sleeps the **delta**, so a channel
-with no wait fires immediately even when a later one waits an hour. `if`, `unless` and the
+Each `deliver` entry fires at its own `wait`, measured from the moment the run opened, and a digest
+when its window ends: neither holds another channel back. An in-app channel beside an e-mail with a
+one-hour digest arrives now. `if`, `unless` and the
 recipients' preferences are asked **after** the wait, inside the step that delivers — a condition
 that goes false during a ten-minute delay sends nothing. A step that finished keeps its answer, so a
 channel skipped at noon does not fire when the run wakes at one for a later entry; a step that
@@ -382,6 +383,13 @@ FAILED asks again on its retry, and somebody who opted out in between gets nothi
 A digest asks twice: preferences and gates when the event joins the window, checkpointed
 (`digest-allowed:<channel>:chunk-<n>`), and both again when the window closes, the gates once per
 event held in it. The window of somebody who opted out meanwhile is emptied and never sent.
+
+The run that opened a window is the only one that closes it, and other runs' events are in it. So a
+channel that fails for good (its last attempt, or a terminal refusal) while a window is still open
+does not end the run there: it is logged as `notify.failure_held`, and the run goes on to its end. The
+window is sent when it ends, the channels still waiting go at their own time, one after the window
+included, and then the run fails with that error. The held channel is tried once more each time the
+run wakes.
 
 ## At-least-once
 

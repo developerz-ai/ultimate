@@ -24,6 +24,8 @@ import { providerOptionsBody } from './provider-options';
 import { samplingBody } from './sampling';
 import { readSse } from './sse';
 import { trackSent, trackStreamBill } from './stream-bill';
+import type { ThinkingScope } from './thinking-blocks';
+import { holdsThinking, thinkingScope, thinkingTurn, withThinking } from './thinking-blocks';
 import { assertToolArguments } from './tool-arguments';
 import type { LlmToolCall } from './tools';
 import {
@@ -129,8 +131,8 @@ export class AnthropicProvider implements Provider {
   async generate(request: GenerateRequest): Promise<GenerateResult> {
     const model = this.modelOf(request);
     if (requiresStreaming({ ...request, model })) return this.assemble(request);
-    const { response, screen } = await this.send(model, request, false);
-    return parseMessage(model, await readAnswerBody(response, this.name, screen), screen);
+    const { response, screen, scope } = await this.send(model, request, false);
+    return parseMessage(model, await readAnswerBody(response, this.name, screen), screen, scope);
   }
 
   /** Drive `stream()` to its `done` chunk. It throws on a cut stream, so a partial never lands. */
@@ -151,7 +153,7 @@ export class AnthropicProvider implements Provider {
    */
   async *stream(request: GenerateRequest): AsyncIterable<StreamChunk> {
     const model = this.modelOf(request);
-    const { response, screen } = await this.send(model, request, true);
+    const { response, screen, scope } = await this.send(model, request, true);
     if (response.body === null) {
       throw new AiTransportError({
         provider: this.name,
@@ -183,9 +185,17 @@ export class AnthropicProvider implements Provider {
     const cost = costOf(model, state.usage);
     // After usage is known, so a finished turn with unreadable arguments fails WITH its bill.
     assertToolArguments({ provider: this.name, model, ...state, malformed, cost });
+    const content = message.content();
+    const turn = content === undefined ? undefined : thinkingTurn(content, scope);
     yield {
       type: 'done',
-      result: { model, ...state, cost, costExact: exactCostOf(model, state.usage) },
+      result: {
+        model,
+        ...state,
+        ...(turn === undefined ? {} : { turn }),
+        cost,
+        costExact: exactCostOf(model, state.usage),
+      },
     };
   }
 
@@ -219,6 +229,14 @@ export class AnthropicProvider implements Provider {
       body['tools'] = anthropicTools(request.tools);
     }
     if (request.stopSequences !== undefined) body['stop_sequences'] = request.stopSequences;
+    if (holdsThinking(request.messages)) {
+      // Last, because a thinking block goes back only under the system and tools now in the body.
+      const scope = thinkingScope(body);
+      body['messages'] = prompt.messages.map(({ role, content }, index) => ({
+        role,
+        content: withThinking(content, request.messages[index]?.thinking, scope),
+      }));
+    }
     return body;
   }
 
@@ -231,7 +249,12 @@ export class AnthropicProvider implements Provider {
     model: ModelId,
     request: GenerateRequest,
     stream: boolean,
-  ): Promise<{ readonly response: Response; readonly screen: DetailScreen }> {
+  ): Promise<{
+    readonly response: Response;
+    readonly screen: DetailScreen;
+    /** Read only for an answer that came with thinking. */
+    readonly scope: () => ThinkingScope;
+  }> {
     const body = { ...this.body(request), stream };
     const { signal } = request;
     const apiKey = this.config.apiKey ?? Bun.env[API_KEY_ENV];
@@ -274,7 +297,7 @@ export class AnthropicProvider implements Provider {
         headers: response.headers,
       });
     }
-    return { response, screen };
+    return { response, screen, scope: () => thinkingScope(body) };
   }
 }
 
@@ -283,6 +306,8 @@ export function parseMessage(
   model: ModelId,
   input: unknown,
   screen: DetailScreen = unkeyedDetail,
+  /** What the request was made under. Without it an answer's thinking is not kept for a replay. */
+  scope?: () => ThinkingScope,
 ): GenerateResult {
   // `null`, an array or a string is no message: read as one it threw a bare TypeError, or
   // resolved as an empty answer — `openai-wire.ts`'s `parseChatCompletion` refuses the same.
@@ -317,10 +342,12 @@ export function parseMessage(
   }
   const usage = parseUsage(raw['usage']);
   const stopDetails = parseStopDetails(raw['stop_details']);
+  const turn = scope === undefined ? undefined : thinkingTurn(content, scope);
   return {
     model,
     text,
     toolCalls,
+    ...(turn === undefined ? {} : { turn }),
     // A refusal detail is a refusal whatever the stop field says: `parseStopReason` answers
     // `end_turn` for a spelling this build has never seen, and `llm()` branches on the REASON —
     // `stopDetails` has no reader that can refuse — so the pair would arrive as a complete answer

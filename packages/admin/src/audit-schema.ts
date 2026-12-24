@@ -14,10 +14,11 @@ export const ADMIN_AUDIT_TABLE = 'x_admin_audit';
  * every framework table follows. A plain table: there is no `appendOnly` entity modifier in this
  * tree, so "append-only" is `audit-pg.ts` issuing an `insert` and a `select` and nothing else.
  *
- * **Two indexes.** `(entity, entity_id, at desc, id desc)` is the detail page's history card: one
- * row's trail, newest first, a keyset seek with no sort. `(at desc, id desc)` is the audit screen.
- * `actor_id` and `org_id` have none — both are filters over the second index's order, and an index
- * is a write cost paid on every audited request.
+ * **Three indexes.** `(entity, entity_id, at desc, id desc)` is the detail page's history card: one
+ * row's trail, newest first, a keyset seek with no sort. `(at desc, id desc)` is the audit screen,
+ * and `(actor_id, at desc, id desc)` that screen filtered by who acted: without it, somebody who
+ * rarely acts is found by reading a trail nothing purges. `org_id` has none — it is a filter over
+ * the second index's order, and an index is a write cost paid on every audited request.
  *
  * **`diff` is what the admin already redacted.** A sealed column and a `sensitive` field reach it
  * as `[redacted]` (`crud-input.ts`'s `rowDiff`), so no plaintext is ever a value in this table.
@@ -48,4 +49,7 @@ create index if not exists x_admin_audit_entity_idx
   on x_admin_audit (entity, entity_id, at desc, id desc);
 
 create index if not exists x_admin_audit_at_idx on x_admin_audit (at desc, id desc);
+
+create index if not exists x_admin_audit_actor_idx
+  on x_admin_audit (actor_id, at desc, id desc);
 `;

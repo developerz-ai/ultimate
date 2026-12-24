@@ -5,9 +5,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import {
+  bigint,
   boolean,
   clearRegistry,
   date,
+  decimal,
   entity,
   enumerated,
   integer,
@@ -23,6 +25,8 @@ import { NO_SCOPE } from './resource-list';
 const owners = entity('admin_url_owners', {
   columns: { id: uuid().primaryKey(), name: text({ max: 80 }) },
 });
+
+const numbered = entity('admin_url_numbered', { columns: { id: integer().primaryKey() } });
 
 const tickets = entity('admin_url_tickets', {
   columns: {
@@ -238,7 +242,42 @@ describe('unit · a typed filter value is a value of its type, strictly', () => 
     for (const typed of ['%20', '0x10', '1e3', '0b1', '1_000', 'Infinity']) {
       expect(causeOf(resource, `?f.weight=${typed}`)).toContain('takes a number');
     }
-    expect(ask('?f.weight=-2.5').filters).toEqual([{ field: 'weight', op: 'eq', value: -2.5 }]);
+    expect(ask('?f.weight=-2').filters).toEqual([{ field: 'weight', op: 'eq', value: -2 }]);
+  });
+
+  // The entity refuses the fraction too, as a broken row (`X_INVARIANT_VIOLATED`): the operator was
+  // told a row nobody wrote had violated an invariant, on a page that only listed.
+  test('a whole-number column takes no fraction, whichever control draws it', () => {
+    const counted = entity('admin_url_counted', {
+      columns: {
+        id: uuid().primaryKey(),
+        parent: integer().references(() => numbered.id),
+        total: integer(),
+        big: bigint(),
+        price: decimal({ precision: 10, scale: 2 }),
+      },
+      indexes: [{ on: ['total'] }, { on: ['big'] }, { on: ['price'] }],
+    });
+    const list = adminResource(counted);
+    for (const [search, got] of [
+      ['?f.total=3.5', '3.5'],
+      ['?f.total.gt=1.5', '1.5'],
+      ['?f.big=1.5', '1.5'],
+      ['?f.big.in=7&f.big.in=1e1', '1e1'],
+      ['?f.parent=0.5', '0.5'],
+    ] as const) {
+      expect(causeOf(list, search)).toContain(`takes a whole number, got "${got}"`);
+    }
+    // An MCP caller sends the number itself.
+    expect(() => checkedFilter(list, { field: 'total', value: 3.5 })).toThrow('got 3.5');
+
+    const read = (search: string) => pageRequestOf(list, url(search)).filters?.[0]?.value;
+    expect(read('?f.total=7.0')).toBe(7);
+    expect(read('?f.big=9007199254740993')).toBe('9007199254740993');
+    expect(read('?f.big=%20%2B7%20')).toBe(' +7 ');
+    // No number at all is no fraction: it matches no row, as text that is no uuid does.
+    expect(read('?f.big=abc')).toBe('abc');
+    expect(read('?f.price=1.5')).toBe('1.5');
   });
 
   test('a date that is not on the calendar never reaches the driver', () => {

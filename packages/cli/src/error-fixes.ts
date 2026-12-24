@@ -22,6 +22,9 @@ export type CodeFixIndex = ReadonlyMap<string, readonly CodeFixSite[]>;
  */
 const PACKAGE_SOURCES = '*/src/**/*.{ts,tsx}';
 
+/** What every code starts with, so a file without it declares none. */
+const CODE_PREFIX = 'X_';
+
 const byPosition = (a: CodeFixSite, b: CodeFixSite): number =>
   a.at === b.at ? a.line - b.line : a.at.localeCompare(b.at);
 
@@ -32,8 +35,11 @@ const byPosition = (a: CodeFixSite, b: CodeFixSite): number =>
  */
 const located = (path: string): string => `@ultimat3/${path}`;
 
-/** One scope directory in, one index out — pure enough for a test to point at a fixture tree. */
-export async function scanScopeFixes(scope: string): Promise<CodeFixIndex> {
+/**
+ * One scope directory in, one index out — pure enough for a test to point at a fixture tree. With
+ * `only`, that code's sites and no other's.
+ */
+export async function scanScopeFixes(scope: string, only?: string): Promise<CodeFixIndex> {
   const index = new Map<string, CodeFixSite[]>();
   // `followSymlinks` defaults to FALSE. `node_modules/@ultimat3/*` is a symlink per package under
   // `bun link` and under any workspace an app resolves without realpath, and the default answer
@@ -44,7 +50,11 @@ export async function scanScopeFixes(scope: string): Promise<CodeFixIndex> {
   for await (const path of walk) {
     if (isTest(path) || isGenerated(path) || isVendored(path)) continue;
     const text = await Bun.file(join(scope, path)).text();
+    // Every site's code is a literal of its own file (beside the fix, in a module const, or a table
+    // key), so a file that does not spell it holds no site, and the lexing is what costs.
+    if (!text.includes(only ?? CODE_PREFIX)) continue;
     for (const site of scanCodeFixSites(text, located(path))) {
+      if (only !== undefined && site.code !== only) continue;
       // `${…}` holds a value only the throw site knows. Blanked to `<value>` — the same shape the
       // `errors` step judges the line in — because a fix quoting a variable name an agent cannot
       // resolve reads as a command it can paste, and it is not one.
@@ -76,16 +86,19 @@ let state: CodeFixScan = 'unread';
  * whole of `x mcp serve`'s startup down for an index that is a nicety. `pending` caches the
  * settled promise either way, so a rejection would have been permanent for the process too.
  */
-async function build(): Promise<CodeFixIndex> {
+async function build(only?: string): Promise<CodeFixIndex> {
   const scope = frameworkScopeDir();
   if (scope === undefined) return scanned;
   try {
-    scanned = await scanScopeFixes(scope);
+    const found = await scanScopeFixes(scope, only);
+    // One code joins what is already read: a second explain in the process still finds the first.
+    scanned = only === undefined ? found : new Map([...scanned, ...found]);
     state = 'read';
   } catch {
     // Deliberately swallowed and deliberately not logged: `explainErrorCode` is the reporter, and
     // `state` is what makes it say "could not be read" instead of "nothing raises this code".
     scanned = new Map();
+    state = 'unread';
   }
   return scanned;
 }
@@ -95,8 +108,13 @@ async function build(): Promise<CodeFixIndex> {
  * imports every package once. Callers await this before anything reads `codeFixes()`, exactly as
  * they await the catalog before reading `listErrorCodes()` — the seam is synchronous because
  * `@ultimat3/mcp`'s `DevCapabilities.explainError` is.
+ *
+ * `only` is for a caller that will read ONE code: lexing every package for it was 2.4 s of
+ * `x errors explain`'s 3.9 s of CPU (2026-12-24). Never memoised as the whole index, so a later
+ * `loadCodeFixes()` still reads every package.
  */
-export function loadCodeFixes(): Promise<CodeFixIndex> {
+export function loadCodeFixes(only?: string): Promise<CodeFixIndex> {
+  if (only !== undefined && pending === undefined) return build(only);
   pending ??= build();
   return pending;
 }

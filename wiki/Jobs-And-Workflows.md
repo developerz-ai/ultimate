@@ -64,6 +64,14 @@ Every projection is a method on the job — `onboardOrg.enqueue({ orgId })`, nev
 
 `describe().steps` is **empty by design**. Step names are chosen inside `run()` at execution time, so they are not statically knowable — the steps a run actually recorded come from the run itself, via `x jobs show <id> --json`. `x.manifest.json`, the `/_x` jobs panel and the MCP dev server read one list, and that list is a map over each handle's own `describe()` — so the list and a single job can never disagree. `name` is the export name, stamped by `defineApi({ jobs: [postJobs] })` — the same call that names actions and queries. A module nobody hands over keeps `job()`'s positional `anonymous-job-<n>`, on the queue row and in `x.manifest.json`. A definition carrying its own `name:` keeps it: the name is a durable queue key, so queued and dead-lettered rows survive a renamed export.
 
+**A script that enqueues imports the app's API index first.** A script that imports one job and not `apps/web/api/index.ts` queues it as `anonymous-job-<n>`. The row is stored, and a worker finds no job by that name, parks the row for 30 s and claims it again, for good. `As of 2026-12` the enqueue logs `X_JOB_UNREGISTERED` at `warn`, once per job, with the file that declares the job and the line to add: `import '../apps/web/api/index';` in a file under `scripts/`.
+
+| Enqueue | Warns |
+|---|---|
+| `enqueue`, `enqueueMany`, `.as()`, a delayed `runAt`, staged in a transaction or not | yes, once per job |
+| a [task](Scheduled-Tasks)'s own `enqueue()`, and its scheduled fire | yes, once per job |
+| any of them on `memoryJobDriver()`, a unit test's queue | no: the worker is this process, so the job runs. A driver says so with `stored: false` |
+
 ## Transactional outbox by default
 
 `<job>.enqueue` inside an [action](Actions) writes the job row in the **same transaction** as the business write — the handle resolves the ambient jobs facade, the one `ctx.jobs` names. Commit *is* the enqueue.
@@ -822,6 +830,7 @@ export const deliver = webhook({
   event: ({ eventId }) => eventById(eventId),             // { topic, body }
   ledger: memoryWebhookLedger(),     // dev only — a fleet: postgresWebhookLedger({ executor })
   disableAfter: 10,                  // DEFAULT_WEBHOOK_DISABLE_AFTER
+  timeout: '10s',                    // one attempt: how long a silent receiver holds a worker slot
 });
 
 for (const endpoint of await subscribersOf('orders.paid')) {
@@ -839,7 +848,7 @@ for (const endpoint of await subscribersOf('orders.paid')) {
 | a disabled endpoint | `X_WEBHOOK_ENDPOINT_DISABLED`; re-enabling is always the app's |
 | the org | `tenant: ({ orgId }) => orgId` needs `orgId` on every enqueue, and both seams are handed it. A tenant that reads no `orgId` enqueues without one, as in 25.0.0. A payload naming no org for its tenant, or an `orgId` that is not the run's org, is `X_JOB_TENANT_MISMATCH` — terminal, dead-lettered on attempt 1. Switching a live webhook to an org tenant: drain its queue first, or re-enqueue what dead-letters with its `orgId` |
 | the ledger | `memoryWebhookLedger()` in dev; `postgresWebhookLedger({ executor })` for a fleet (`As of 2026-12`) — `x_webhook_attempts` (a row per attempt) and `x_webhook_endpoints` (the consecutive-failure count and the disable verdict), shared by every replica and surviving a restart. Retention is the app's: schedule `ledger.prune(olderThanMs)` from a `task()`; `ledger.enable(endpointId, { tenant })` re-enables a repaired endpoint — the tenant it was delivered under, `tenant: undefined` for a `tenant: 'none'` one. `WebhookLedger` stays a seam: the reference app's `apps/web/app/webhooks/ledger.ts` is one over its own `webhook_deliveries` |
-| the attempt deadline | `timeout:` bounds one attempt and the request inside it — there is no second per-request timeout |
+| the attempt deadline | `timeout:` bounds one attempt and the request inside it — there is no second per-request timeout. Declare it: with none, an endpoint that accepts and never answers holds a worker slot for about five minutes per attempt. The first delivery warns (`webhook.no_timeout`, `As of 2026-12`); the next major sets a default |
 
 Full contract, every rule with its reason: [`packages/jobs/README.md` § Outbound webhooks](https://github.com/developerz-ai/ultimate/blob/main/packages/jobs/README.md#outbound-webhooks-are-jobs-too).
 
@@ -1037,7 +1046,7 @@ Three implementations ship, `As of 2026-11-18`: `postgresJobDriver()`, `redisJob
 |---|---|---|---|
 | `postgres` (default) | **shipped** | always, up to ~thousands of jobs/sec. `x dev` runs it too, against the embedded PGlite | outbox is free (same DB, same tx); `SELECT ... FOR UPDATE SKIP LOCKED` claiming; zero extra infra |
 | `redis` | **shipped** | a queue off the database, `jobs: redisJobDriver()` | one Lua script per operation; no `introspect`, `backfills` or `leases`, so a job declaring `concurrency` refuses `jobWorker().start()` (`X_JOB_CONCURRENCY_UNENFORCEABLE`); the outbox still stages in Postgres. `As of 2026-11-19`: failed, dead and expired rows, their steps and debounce fences expire after `deadTtlMs` (default 90 days, pg's `jobs.deadRetentionMs`; `redisJobDriver({ deadTtlMs: 0 })` keeps them forever), and with no `clock` injected every lease, retry, settle debt and gauge is measured on the Redis server's clock (`TIME`), as pg's `now()` — skewed pods can no longer both hold one job |
-| `memory` | **shipped**; there is no config value for any driver | tests and fixtures, through `memoryJobDriver()` | in-process; nothing survives a restart — which is why it was never a safe drain target |
+| `memory` | **shipped**; there is no config value for any driver | tests and fixtures, through `memoryJobDriver()` | in-process; nothing survives a restart — which is why it was never a safe drain target. Installed outside development and test it is accepted in 33.x and logged at every boot as `jobs.driver.in-process` (`As of 2026-12`); the next major refuses it. A test takes one for itself: `swapAdapter('jobs', memoryJobDriver())` |
 
 **There is no `jobs.driver`, and 5.0.0 is where it went.** It accepted `'postgres' | 'redis' | 'nats'` and had **no reader anywhere** — boot always built `postgresJobDriver`, stated in [`packages/jobs/src/driver.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/jobs/src/driver.ts)'s own header. So setting it to `redis` changed nothing at all and you silently got Postgres, which is the more dangerous behaviour because nothing reports it. From 5.0.0 to 24.x a stale key still rode through untyped; **25.0.0 refuses it** at `defineConfig`, naming the driver seam. Deleting it from `app.config.ts` is the whole of the upgrade.
 

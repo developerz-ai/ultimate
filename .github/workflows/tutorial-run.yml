@@ -1,7 +1,8 @@
 name: tutorial-run
 
-# Does a stranger following tutorials 1–4 on this commit see what the pages show? Every ```bash
-# fence, in order, on a scaffold built from this checkout (`scripts/tutorial-run.ts`). Its own
+# Does a stranger following Getting started and tutorials 1–4 on this commit see what the pages show?
+# Every command and every edit, in order, on a scaffold built from this checkout
+# (`scripts/tutorial-run.ts`). Its own
 # workflow, never a `ci` job: it installs and gates a scaffold several times, and `ci`'s clock and
 # push count must not pay for that. On a push to `main` AND a pull request, filtered to the files
 # that can move a tutorial's output — the generators, `x new`, `x db` and the CLI's message
@@ -21,6 +22,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'wiki/Getting-Started.md'
       - 'wiki/Tutorial-0[1-4]*'
       - 'packages/cli/src/templates/**'
       - 'packages/cli/src/cmd-generate*'
@@ -37,6 +39,7 @@ on:
       - '.github/workflows/tutorial-run.yml'
   pull_request:
     paths:
+      - 'wiki/Getting-Started.md'
       - 'wiki/Tutorial-0[1-4]*'
       - 'packages/cli/src/templates/**'
       - 'packages/cli/src/cmd-generate*'
@@ -77,5 +80,5 @@ jobs:
       - uses: ./.github/actions/setup
       - name: the Building-Your-Own-Base recipes, run
         run: bun test ./scripts/base-recipes/
-      - name: tutorials 1–4, fence by fence
+      - name: Getting started and tutorials 1–4, fence by fence
         run: bun run scripts/tutorial-run.ts

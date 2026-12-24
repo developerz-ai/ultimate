@@ -1,7 +1,7 @@
 // What a log viewer shows: the lines at or above a level, matching a filter, and only the newest
 // `cap` of them — a live log trims from the top as it grows, so a long run never holds every line.
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 
 export const LOG_VIEWER_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 export type LogViewerLevel = (typeof LOG_VIEWER_LEVELS)[number];

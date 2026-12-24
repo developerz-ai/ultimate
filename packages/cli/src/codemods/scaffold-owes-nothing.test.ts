@@ -1,6 +1,7 @@
 // What `x new` writes owes no codemod, at any release: every codemod, dry-run over each scaffold
-// the CLI can plan, changes nothing. So `x doctor`'s X_UPGRADE_CODEMODS_PENDING on a fresh app is a
-// broken template or a codemod that rewrites what is already current, never a stamp that moved.
+// the CLI can plan, changes nothing and lists nothing to do by hand. So `x doctor`'s
+// X_UPGRADE_CODEMODS_PENDING on a fresh app is a broken template or a codemod that rewrites what is
+// already current, never a stamp that moved.
 
 import { describe, expect, test } from 'bun:test';
 import { planNewApp } from '../cmd-new';
@@ -33,8 +34,8 @@ describe('unit · a fresh scaffold owes no codemod', () => {
         dryRun: true,
       });
       const owed = report.applied
-        .filter((one) => one.changed.length > 0)
-        .map((one) => ({ id: one.id, changed: one.changed }));
+        .filter((one) => one.changed.length + one.skipped.length > 0)
+        .map(({ id, changed, skipped }) => ({ id, changed, left: skipped.map((s) => s.reason) }));
       expect(owed).toEqual([]);
     });
   }

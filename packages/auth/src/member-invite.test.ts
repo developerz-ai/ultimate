@@ -5,86 +5,13 @@
 // address has a live invite — and none of them changes the membership.
 
 import { describe, expect, test } from 'bun:test';
-import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
+import { installLogSink } from '@ultimat3/core';
 import { type Auth, defineAuth } from './auth';
 import { caught } from './auth-fixture';
 import { defineMemberInvite, type MemberInviteFlow } from './member-invite';
-import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
+import { flow, freshName, inviteToken, mailbox, START, TTL, world } from './member-invite-fixture';
+import type { MemoryAuthAdapter } from './memory-adapter';
 import { createSession } from './session';
-import { verificationPurposeNames } from './verification-purposes';
-import type { MailSender } from './verify';
-
-const START = 1_700_000_000_000;
-const TTL = 60_000;
-
-/**
- * Every flow needs its own purpose name: the registry is process-wide and refuses a repeat, and it
- * outlives this module — `--rerun-each` evaluates the file again over the same registry, so a
- * counter alone restarts at a name already taken. Skip any name the registry already holds.
- */
-let flows = 0;
-const freshName = (prefix: string): string => {
-  const taken = new Set(verificationPurposeNames());
-  let name = `${prefix}-${++flows}`;
-  while (taken.has(name)) name = `${prefix}-${++flows}`;
-  return name;
-};
-const flow = (): MemberInviteFlow =>
-  defineMemberInvite({
-    name: freshName('member-invite-test'),
-    template: 'auth.member-invite',
-    ttlMs: TTL,
-  });
-
-interface Sent {
-  readonly to: string;
-  readonly data: Readonly<Record<string, unknown>>;
-}
-
-const mailbox = (): { mail: MailSender; sent: Sent[] } => {
-  const sent: Sent[] = [];
-  return {
-    sent,
-    mail: {
-      async send(_template, to, data) {
-        sent.push({ to, data });
-      },
-    },
-  };
-};
-
-interface World {
-  readonly auth: Auth;
-  readonly adapter: MemoryAuthAdapter;
-  readonly clock: FrozenClock;
-}
-
-const world = async (users: readonly [string, string | null][] = []): Promise<World> => {
-  const clock = frozenClock(START);
-  const adapter = memoryAuthAdapter(clock);
-  const auth = defineAuth({ adapter, clock });
-  for (const [id, orgId] of users) {
-    await adapter.createUser({
-      id,
-      email: `${id}@corp.test`,
-      passwordHash: null,
-      orgId,
-      roles: orgId === null ? [] : ['member'],
-      createdAt: new Date(START),
-    });
-  }
-  return { auth, adapter, clock };
-};
-
-const inviteToken = async (
-  w: World,
-  f: MemberInviteFlow,
-  orgId: string,
-  email: string,
-): Promise<string> => {
-  const { mail } = mailbox();
-  return (await f.invite(w.auth, mail, { orgId, email, locale: 'en' })).token;
-};
 
 describe('defineMemberInvite — accept', () => {
   test('a live invite makes the invited account a member of exactly that tenant', async () => {

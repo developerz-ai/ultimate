@@ -3,7 +3,7 @@
 // one comparison: a request that carries the position its own write produced is served by a
 // replica only once the replica has replayed past it.
 
-import type { Clock } from '@ultimat3/core';
+import { type Clock, runToCompletion } from '@ultimat3/core';
 import type { DbClient } from './client';
 import { sql } from './sql';
 
@@ -68,7 +68,12 @@ export function replayReader(replica: DbClient, clock: Clock, cacheMs: number): 
   let sample: Sample | undefined;
   const read = async (): Promise<bigint | undefined> => {
     try {
-      const row = await replica.one<PositionRow>(sql`select pg_last_wal_replay_lsn()::text as lsn`);
+      // To its end whatever happens to the request that asked first: the answer is every joiner's,
+      // and cancelled by that one visitor leaving, it read "unknown" and sent all of them to the
+      // primary. The pool's own statement bound still ends it.
+      const row = await runToCompletion(() =>
+        replica.one<PositionRow>(sql`select pg_last_wal_replay_lsn()::text as lsn`),
+      );
       return parsePosition(row?.lsn);
     } catch {
       // Deliberate: a standby that cannot say how far it is serves no read that needs to know. The

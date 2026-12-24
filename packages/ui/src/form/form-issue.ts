@@ -2,7 +2,7 @@
 // and a rejection off the server (the authoritative half). Nothing here decides what a user reads
 // — `FormIssue.message` is a schema's diagnostic text, never a translated string.
 
-import { renderThrowable, stringField } from '@ultimat3/core';
+import { renderThrowable, stringField } from '@ultimat3/core/page';
 import {
   formatPath,
   issueRuleFacts,

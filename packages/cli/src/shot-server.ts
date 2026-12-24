@@ -73,9 +73,14 @@ export async function devServerFor(
   return {
     url: dev.url,
     origin: 'booted',
+    // The database closed, then the lock, as `cmd-dev.ts` gives its own back: cleared first, another
+    // command finds no holder and opens the directory this process still has.
     async stop() {
-      clearLock(services.stateDir);
-      await dev.stop();
+      try {
+        await dev.stop();
+      } finally {
+        clearLock(services.stateDir);
+      }
     },
   };
 }

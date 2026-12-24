@@ -64,3 +64,19 @@ export function textOf(element: XmlElement): string | undefined {
   }
   return text;
 }
+
+const isXmlSpace = (code: number): boolean =>
+  code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a;
+
+/**
+ * `text` without the XML white space around it, which a pretty-printed document adds. Never
+ * `trim()`: it drops U+00A0 and more, and the IdP may hold `ada` and `ada` with such a space after
+ * it as two people. Two scans, not a regex: an end-anchored one retries from every space of a run.
+ */
+export function trimXmlSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isXmlSpace(text.charCodeAt(start))) start += 1;
+  while (end > start && isXmlSpace(text.charCodeAt(end - 1))) end -= 1;
+  return text.slice(start, end);
+}

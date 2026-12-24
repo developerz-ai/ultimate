@@ -38,9 +38,12 @@ export const codemod: Codemod = {
     const held = await app.read(BIOME);
     if (held === undefined || held.includes('"noDefaultExport"'))
       return { changed: [], skipped: [] };
-    // Not the file x new wrote (a monorepo child extending the repo's): its rules are the app's.
+    // Not the file x new wrote (a monorepo child extending the repo's): its rules are the app's,
+    // so the edit is the report that lists them.
     const text = fileText(held).text;
-    if (BIOME_EDITS.some((edit) => !text.includes(edit.from))) return { changed: [], skipped: [] };
+    if (BIOME_EDITS.some((edit) => !text.includes(edit.from))) {
+      return editSnippets(app, BIOME, BIOME_EDITS);
+    }
     const blocking = await defaultExports(app);
     if (blocking.length === 0) return editSnippets(app, BIOME, BIOME_EDITS);
     const wanted = BIOME_EDITS.reduce((text, edit) => text.replace(edit.from, () => edit.to), held);

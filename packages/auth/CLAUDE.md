@@ -137,7 +137,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
-  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members;
+  `getSessionWithUser`, `findUsersByIds` and `findVerification`, each with a fallback;
   `listSessionsCreatedBefore` (without it no `ended` is announced); `renamePasskey` and
   `listApiKeysByOrg`, whose one caller refuses.
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
@@ -183,11 +183,11 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 |---|---|
 | `auth.ts` | `defineAuth`, entity schemas, `login`/`register`/`authenticate`/`logout`. Suites: `auth.test.ts` (credential flow), `auth-config.test.ts` (defaults, refusals), `auth-lockout.test.ts` (tenant and address buckets) |
 | `policy-bridge.ts` | the one funnel: identity → `Actor`, all four `ActorKind`s |
-| `session.ts` | two expiries, rotation, revocation, device list, the cookie |
-| `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, its row readers in `builtin-adapter-rows.ts`) + `memory-adapter.ts` |
+| `session.ts` | two expiries, rotation, revocation, the cookie |
+| `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, rows in `builtin-adapter-rows.ts`) + `memory-adapter.ts` |
 | `users-by-ids.ts` | `findUsersByIds(adapter, ids)`: `MAX_USERS_BY_IDS`, de-duplication, first-appearance order; the optional member, else bounded `findUserById` |
 | `session-user.ts` | token → admitted session + its user: one join when the adapter has `getSessionWithUser`, else two reads |
-| `tables.ts` (`./schema`) | every auth table the boot applies — `AUTH_TABLES`, the limiter and TOTP DDL, and `authorization-server-schema.ts` re-exported. `x_auth_lockouts` renders through db's `tableDdl` from `AUTH_LOCKOUTS_STORAGE` (logged, stated). A LEAF: it imports nothing else but `@ultimat3/db` (`schema-subpath.test.ts`), so `FRAMEWORK_SCHEMA` keeps the barrel off `ROLE=migrate` (`MIGRATE_CEILING`). The per-table constants stay module-private (removed from the API in 22.0.0). Also on `.` |
+| `tables.ts` (`./schema`) | every auth table the boot applies — `AUTH_TABLES`, the limiter and TOTP DDL, and `authorization-server-schema.ts` re-exported. `x_auth_lockouts` renders through db's `tableDdl` from `AUTH_LOCKOUTS_STORAGE` (logged, stated). A LEAF: it imports nothing else but `@ultimat3/db` (`schema-subpath.test.ts`), so `FRAMEWORK_SCHEMA` keeps the barrel off `ROLE=migrate` (`MIGRATE_CEILING`). The per-table constants stay module-private. Also on `.` |
 | `adapter-subpath.ts` | `@ultimat3/auth/adapter`: the `authLimiter`/`totpReplay`/`authServerStore` port types, their installers and resets, and `installKdfGate` |
 | `authorization-server-installed.ts` | the `authServerStore` slot: `authorizationServer()` with no `store` reads it per CALL (never captured: `runtime.ts` may build the server first); empty, Postgres over the ambient pool |
 | `builtin-adapter-violation.ts` | a Postgres unique violation on an auth table → `authUniqueViolation` |
@@ -203,7 +203,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `workload.ts` | a workload JWT (K8s SA / SPIFFE / IMDS / RFC 8693) → a `ServiceIdentity`; `checkWorkloadToken`, the verdict form |
 | `jwt-bearer-resolver.ts` | an external bearer JWT → `{ actor, scopes } \| null` |
 | `revocation.ts` | per-user, per-org and before-an-instant sweeps; `disableUser` (sessions and api keys) |
-| `member-invite.ts` / `member-invite-marks.ts` | `defineMemberInvite`: a verification purpose keyed on (tenant, address), accept into `orgId` via `updatePrivileges`; revoke = link, plus membership + sessions only where a `joined` mark proves an invite granted it. The `joined`/`revoked` marks make a racing revoke win without a transaction |
+| `member-invite.ts` / `member-invite-marks.ts` | `defineMemberInvite`: a verification purpose keyed on (tenant, address), accept into `orgId` via `updatePrivileges`; revoke = link, plus membership + sessions only where a `joined` mark proves an invite granted it. The marks make a racing revoke win. `accept` names a state to the link's holder only |
+| `unverified-account.ts` | does an unverified account have a live way in; `accept` asks |
 | `link-login.ts` | `signInWithLink`: a consumed link → `LoginResult`, or `X_MFA_REQUIRED` and no session. Refuses a purpose not declared `signIn: true` (the built-ins never are) and an unverified account |
 | `mfa-challenge.ts` | the sealed challenge `X_MFA_REQUIRED` carries, and `completeMfa` |
 | `mfa-handoff.ts` | `mfaPath`: the challenge from a built-in callback to the app's page — path check, `__Host-x_mfa` cookie, reader |
@@ -235,7 +236,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `client-scope.ts` | `clientScopeOf(actor)`, the OPAQUE id for `<meta name="ultimate-scope">`: keyed SHA-256 (`SESSION_SECRET`, else a per-process key and one warning) over kind, id, impersonator; `''` anonymous |
 | `identity-provider*.ts` | SSO port, `signInWithIdentity`, OIDC adapter, route core, state cookie, status table |
 | `saml-*.ts` | SAML adapter: strict XML reader, exc-c14n, XML-DSig, response checks, metadata, AuthnRequest |
-| `saml-test-idp.ts` / `saml-test-signer.ts` (`./saml-test-idp`) | the in-process test IdP and its RSA signer, SHIPPED (moved from `*-fixture.ts` in 31.3): this package's SAML suites, `@ultimat3/testing`'s `fakeSamlIdentityProvider` and an app's test sign with the one implementation. Never on `.` |
+| `saml-test-idp.ts` / `saml-test-signer.ts` (`./saml-test-idp`) | the in-process test IdP and its RSA signer, SHIPPED: this package's SAML suites, `@ultimat3/testing`'s `fakeSamlIdentityProvider` and an app's test sign with the one implementation. Never on `.` |
 
 ```bash
 bun test ./packages/auth/

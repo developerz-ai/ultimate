@@ -53,7 +53,7 @@ export async function refuseBacklog(
   assert(
     driver.backlog !== undefined,
     `job "${job.name}" declares maxPending, and the ${driver.name} job driver counts no backlog (JobDriver.backlog), so the ceiling would hold nothing`,
-    `postgresJobDriver()   # or memoryJobDriver() / redisJobDriver() — the drivers that count one — in apps/<app>/runtime.ts, or drop maxPending from job("${job.name}")`,
+    `postgresJobDriver({ executor })   # or redisJobDriver() — both count one — jobs: in apps/<app>/runtime.ts, or drop maxPending from job("${job.name}")`,
   );
   const waiting = await driver.backlog(queue, max);
   if (waiting + (extra.staged ?? 0) + adding <= max) return;

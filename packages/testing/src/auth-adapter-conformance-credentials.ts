@@ -48,6 +48,23 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
     },
   },
   {
+    name: 'findVerification answers the row takeVerification would take, and takes nothing',
+    async run({ adapter, clock }) {
+      // Optional: an adapter written before it still binds.
+      if (adapter.findVerification === undefined) return;
+      const identifier = emailOf('find');
+      await adapter.putVerification(verification(identifier, clock.now(), 'digest'));
+      const find = (hash: string) =>
+        adapter.findVerification?.('password-reset', identifier, hash) ??
+        expect.unreachable('kept');
+      expect(await find('wrong')).toBeNull();
+      expect((await find('digest'))?.tokenHash).toBe('digest');
+      const taken = await adapter.takeVerification('password-reset', identifier, 'digest');
+      expect(taken?.tokenHash).toBe('digest');
+      expect(await find('digest')).toBeNull();
+    },
+  },
+  {
     name: 'issuing a new token for one purpose and address invalidates the previous one',
     async run({ adapter, clock }) {
       const identifier = emailOf('reissue');

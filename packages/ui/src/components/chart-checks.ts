@@ -2,7 +2,7 @@
 // the keys, x positions that are not ascending, gauge thresholds out of order. A misaligned row
 // drawn anyway puts a value under the wrong key — a chart that lies quietly — so each is coded.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 import type { ChartSeries } from './chart-frame-view';
 

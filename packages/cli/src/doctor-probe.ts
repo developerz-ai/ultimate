@@ -6,7 +6,6 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PGLITE_PACKAGE } from '@ultimat3/db';
 import { loadApp } from './app-load';
-import { IMPORT_UNRESOLVED } from './app-load-unresolved';
 import { findAppRoot } from './app-root';
 import { checkMigrationSnapshots } from './db-snapshot';
 import type { PortOwner } from './dev-lock-holder-dir';
@@ -166,12 +165,15 @@ export function probeFor(
       selected: externalUrl(process.env['DATABASE_URL']) === undefined,
       resolved: installedAbove(root ?? cwd, PGLITE_PACKAGE),
     }),
-    drift: async () => (root === undefined ? [] : checkMigrationDrift(root)),
-    // The import half too: `X_CLI_UNEXPECTED` used to send a reader here and find this silent.
+    // A module that did not load declares nothing: its table reads as dropped, and the drift fix
+    // writes that migration. The load finding (below) is the one instruction until it loads.
+    drift: async () =>
+      root === undefined || (await loadFindings(root)).length > 0 ? [] : checkMigrationDrift(root),
+    // The load half too: `X_CLI_UNEXPECTED` used to send a reader here and find this silent.
     snapshots: async () =>
       root === undefined
         ? []
-        : [...(await unresolvedImportFindings(root)), ...(await checkMigrationSnapshots(root))],
+        : [...(await loadFindings(root)), ...(await checkMigrationSnapshots(root))],
     // `routes: undefined` outside an app is "not judged", which is what the caller already is:
     // `runDoctor` returns on `X_NOT_IN_APP` before this can be asked.
     offlineFallback: async () =>
@@ -199,6 +201,6 @@ export function probeFor(
   };
 }
 
-/** What a load reports, narrowed to the one failure a doctor can name a repair for. */
-const unresolvedImportFindings = async (root: string): Promise<readonly Finding[]> =>
-  (await loadApp(root)).findings.filter((finding) => finding.code === IMPORT_UNRESOLVED);
+/** Every module that did not load, with its file and line. An app with no module yet has none. */
+const loadFindings = async (root: string): Promise<readonly Finding[]> =>
+  (await loadApp(root)).findings.filter((finding) => finding.code !== 'X_APP_EMPTY');

@@ -51,7 +51,7 @@ import { testJobs } from './fixture-jobs';
 import { deferredMayStayNull, pairGraph, seedPass, tenantPair } from './seed-graph-pass';
 import type { SeedGraph, SeedWriter } from './seed-graph-plan';
 import type { SeedEntity } from './seed-graph-shape';
-import { tenantTaint } from './tenant-canary';
+import { seededKeys, tenantTaint } from './tenant-canary';
 import type { ControlAnswer, LegAnswer } from './tenant-proof';
 import {
   globalEntities,
@@ -60,6 +60,7 @@ import {
   readsOf,
   withoutCrossTenant,
 } from './tenant-proof';
+import { frameworkRows, mintedFor } from './tenant-users';
 
 export interface ExercisePassOptions {
   readonly entities: readonly SeedEntity[];
@@ -118,6 +119,13 @@ type Controlled = ControlAnswer & { readonly input: unknown };
 class BindThrew {
   constructor(readonly error: unknown) {}
 }
+
+/** What the calls touched: the entities a repository attributed, and the framework's own tables. */
+const tablesOf = (segments: readonly Observed[]) => ({
+  reads: readsOf(segments),
+  framework: segments.flatMap((segment) => segment.framework ?? []),
+  sources: segments.flatMap((segment) => segment.sources ?? []),
+});
 
 /**
  * A's positive control: 39's loop, as the pass has always run it. The room records each CALL
@@ -188,7 +196,7 @@ async function control(run: Prepared, room: ExerciseRoom, sampler: Sampler): Pro
       ms: Math.round(performance.now() - started),
       ...inputThrew(name, key, error.error),
     };
-    return { record, output, input: lastInput, reads: readsOf(segments) };
+    return { record, output, input: lastInput, ...tablesOf(segments) };
   }
   const ms = Math.round(performance.now() - started);
   const observed = mergeObserved(segments);
@@ -213,7 +221,7 @@ async function control(run: Prepared, room: ExerciseRoom, sampler: Sampler): Pro
     ...(defect === undefined ? {} : { defect }),
     ...(statementCeiling === undefined ? {} : { statementCeiling }),
   };
-  return { record, output, input: lastInput, reads: readsOf(segments) };
+  return { record, output, input: lastInput, ...tablesOf(segments) };
 }
 
 /** One B leg: B's actor, A's ids, a queue of its own. What it answered and every effect it had. */
@@ -248,7 +256,8 @@ async function attack(
     offCrossings();
   }
   const payloads = [...observed.payloads, ...(await queuedPayloads(subject))];
-  return { output, payloads, crossings };
+  const { framework, sources } = observed;
+  return { output, payloads, crossings, framework, sources };
 }
 
 async function exerciseOne(
@@ -331,16 +340,27 @@ async function exerciseOne(
     };
   }
   const input = seat === undefined ? given : seat.input;
+  const taint = tenantTaint(graph, tenant);
+  const framework = await frameworkRows({
+    entities: options.entities,
+    tenant,
+    actor,
+    intruder,
+    tenantless: seat?.kind === 'none',
+    minted: mintedFor(given, drawn, [...seededKeys(graph), tenant, actor?.id ?? '']),
+    globalUsers: override?.globalUsers,
+  });
   let reachedWith: unknown;
   const tenantStarted = performance.now();
   const record = await proveTenant({
-    taint: tenantTaint(graph, tenant),
+    taint,
     input,
     public: publicReason(subject.policy),
     read: kind === 'query',
     sweep: kind === 'job',
     tenantless: seat?.kind === 'none',
     globals: globalEntities(options.entities),
+    framework,
     attack: () => attack(subject, key, input, intruder, other, room),
     control: async () => {
       const done = await control(run, room, sampler);

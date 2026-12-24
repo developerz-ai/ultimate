@@ -16,6 +16,8 @@ export interface CommentPattern {
   readonly comment: readonly RegExp[];
   readonly near?: RegExp;
   readonly files?: RegExp;
+  /** Whether the file's code, read as `CodePattern.unless` is, gives the construct another use. */
+  readonly unless?: (code: string) => boolean;
 }
 
 /**

@@ -1,7 +1,7 @@
 // @ultimat3/ui error codes. Every throw carries a stable code, the cause, and
 // the exact fix — identical in the terminal, the browser overlay, and `--json`.
 
-import { renderCauseValue, UltimateError } from '@ultimat3/core';
+import { renderCauseValue, UltimateError } from '@ultimat3/core/page';
 // The registration is `error-registry.ts`, imported bare: this module is then side-effect-free
 // as `package.json` declares it, so a bundler that honours `sideEffects` (Bun 1.4.2 does; 1.4.0
 // ignored the array, oven-sh/bun#40650) drops it from a chunk that reaches it only through the

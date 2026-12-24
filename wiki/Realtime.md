@@ -93,7 +93,7 @@ export const likePost = mutator({
 | 2 | applies to the page's record-store **overlay** immediately, visible in every island; dropped when the HTTP answer's records land, or on refusal | runs as an HTTP `POST` to the action's path, with an idempotency key; its records flow back into the store |
 | 3 | applies to the overlay, and when the network takes nothing the write is queued in the page's outbox (the call resolves `undefined`) with the overlay kept on screen | runs on replay, over HTTP with the same idempotency key |
 
-**A mutation the server *refuses* is rolled back, not retried.** The optimistic write goes, and so does every write made after it — undone newest first, then replayed without it, which is sound only because `local` is pure. The refused intent is dropped from the rebase log: a denial is a decision about that intent, and retrying it would put the write the server refused back on the screen. A refused key stays in the queue as `failed` for the UI to render, and re-issuing the same idempotency key is treated as a **new** intent with a new sequence at the back of the queue, not a collapse onto the denial.
+**A mutation the server *refuses* is rolled back, not retried.** The optimistic write goes, and so does every write made after it — undone newest first, then replayed without it, which is sound only because `local` is pure. The refused intent is dropped from the rebase log: a denial is a decision about that intent, and retrying it would put the write the server refused back on the screen. A refused key stays in the queue as `failed` for the UI to render (`useRefusedWrites()`), and re-issuing the same idempotency key is treated as a **new** intent with a new sequence at the back of the queue, not a collapse onto the denial.
 
 `local` is a pure function of `(tx, input)`, therefore replayable. Hence the rule: **no I/O, no `Date.now()`, no `Math.random()` inside `local`.** Same input, same patch, every replay.
 
@@ -118,6 +118,69 @@ The parsed-vs-raw asymmetry between `.local()` and `.server()` is deliberate, no
 
 `.named()` rewraps rather than dropping the twin — a renamed mutator keeps both halves, its `conflict`, and every inherited action member.
 
+## A queued write the server refuses
+
+`As of 2026-12`. Every queued write waits for the one in front of it, so an answer that will never change must not hold the front.
+
+| The answer to a replay | The write |
+|---|---|
+| a 4xx refusal, unless a row below names its code; a `409` that is a decision (a duplicate row, a state that moved on, your own code) | leaves the front at once, as refused |
+| a session that is not the write's owner: `409 X_REPLAY_PRINCIPAL_MISMATCH`, or, for a write queued signed in, `401` `X_SESSION_EXPIRED` or `X_UNAUTHENTICATED` | waits for its owner. A session that expired drops nothing: the next replay under the owner's session sends it |
+| a failure the server replays under the key (`X_IDEMPOTENCY_REPLAYED_FAILURE`, or any answer carrying `x-ultimate-replayed: 1`) | refused at once: the key's outcome is recorded and is repeated for 24 h |
+| `X_IDEMPOTENCY_CONFLICT` while the first attempt runs, `X_IDEMPOTENCY_RESERVATION_LOST` | waits. A server killed on the write is given up on when its lease ends (75 s by default), and answers the row above |
+| `X_BUILD_SKEW` | waits for the reload |
+| no answer, a proxy's own error page, a `429`, an answer with `Retry-After` | waits, for as long as it lasts |
+| any other coded 5xx | waits 24 h from the first one, then is refused. That is how long the server remembers the key: past it, a replay could run a write that was committed |
+| `X_IDEMPOTENT_REPLAY_REDACTED` | landed: the first attempt succeeded, only its answer cannot be shown again |
+
+**A write that waits is asked about again by the page itself**, with no new write, reconnect or reload: after up to 15 s, then twice as long each time up to 5 min, and never before the answer's `Retry-After` has passed. One timer per open tab, for the write in front; a pass that gets through goes on with the rest. After a day on one write the timer stops, the write stays queued, and the next write, reconnect or reload asks. No timer where asking cannot help: `X_BUILD_SKEW` (the reload), a session that is not the write's owner (the sign-in), a browser that says it is offline (`online`).
+
+Order holds: the writes behind a refused one are sent in order, and each is the server's to judge. One that needed the refused write is refused in its turn and reported the same way.
+
+A refused write is never dropped in silence. It is one console warning, one more in `useMutationQueue().failed`, and it stays on disk, input and error, until the page dismisses it:
+
+**`write.mayHaveLanded` is `true` when nobody can say whether it was saved**: the server was killed while it handled the write, or failed on it with a 5xx. It may have been committed first, and `error.cause` does not say so (production masks the cause of a 5xx). Tell the person to look before they send it again, or the write is there twice. Absent, the server said no and nothing was saved.
+
+```tsx
+import { type RefusedWrite, useRefusedWrites } from '@ultimat3/realtime';
+import { Button } from '@ultimat3/ui';
+import { For } from 'solid-js';
+
+interface Words {
+  /** "This was not saved." */
+  readonly refused: string;
+  /** "This may have been saved. Look for it before you send it again." */
+  readonly inDoubt: string;
+  readonly sendAgain: string;
+  readonly dismiss: string;
+}
+
+// In an island. `t()` for the words; `send` is your mutation: (write) => addNote(write.input).
+export function UnsavedWrites(props: {
+  readonly words: Words;
+  readonly send: (write: RefusedWrite) => Promise<unknown>;
+}) {
+  const refused = useRefusedWrites();
+  const sendAgain = async (write: RefusedWrite): Promise<void> => {
+    await props.send(write);
+    await refused.dismiss(write.key);
+  };
+  return (
+    <For each={refused.writes}>
+      {(write) => (
+        <p>
+          {write.mayHaveLanded === true ? props.words.inDoubt : props.words.refused} {write.name}
+          <Button onClick={() => void sendAgain(write)}>{props.words.sendAgain}</Button>
+          <Button onClick={() => void refused.dismiss(write.key)}>{props.words.dismiss}</Button>
+        </p>
+      )}
+    </For>
+  );
+}
+```
+
+Sending it again calls the mutator with `write.input`: a new write, under a new key.
+
 ## Tier 3 shipped in 21.0.0
 
 Opt-in per entity, and shipped in 21.0.0 (`CHANGELOG.md`). The 20.x shape (`store`, `queue` and `log` on
@@ -133,7 +196,7 @@ Opt-in per entity, and shipped in 21.0.0 (`CHANGELOG.md`). The 20.x shape (`stor
 | an answer that did not carry every row the overlay wrote | the overlay stays for those rows until a server row for them arrives, capped at 10 s (`DEFAULT_AWAIT_SERVER_MS`), after which server truth stands |
 | a write with no response | only `X_CLIENT_TRANSPORT_FAILED` with `meta.failure: 'network'`: `useMutation` queues it in the page's one outbox under its idempotency key, keeps its overlay on screen, and resolves `undefined`. `'status'` rejects and drops the overlay; `'body'` (a 2xx that was not JSON, which may have landed) rejects and keeps the overlay until the next server row |
 | two online calls of one mutator | sent in call order (**31.14.0**): one lane per mutator **name**, page-wide, so the next POST starts when the previous one settled — answered, queued or refused. Each overlay still paints at once; only the network leg waits. Before, a like then an unlike were POSTed together and could commit in either order. Different mutators never wait on each other. A write made while the browser is known offline never joins the lane: it reaches the outbox at once, so a POST hanging on a half-open socket cannot hold it off the disk. An online write that waited `LANE_WAIT_MS` (10 s) behind the previous one goes to the outbox under its key, and the writes after it queue behind it |
-| replay | in order, over HTTP, each write with its original idempotency key: whenever the page socket (re)connects, on `online`, and on the service worker's `OUTBOX_DRAIN_MESSAGE` ([PWA and offline](PWA-And-Offline)). A retryable failure stops the pass; a refusal is final and rolls back its overlay. **At least once**: an entry leaves the disk when its ack is written, so a 2xx that reached a document already being replaced is sent again by the next one, under the same key — answered from the action's idempotency store (a `mutator()` is `idempotent: true` or it does not declare), never applied twice. A `409 X_IDEMPOTENCY_CONFLICT` for a first attempt still running stays queued and is asked again |
+| replay | in order, over HTTP, each write with its original idempotency key: whenever the page socket (re)connects, on `online`, and on the service worker's `OUTBOX_DRAIN_MESSAGE` ([PWA and offline](PWA-And-Offline)). A failure that may pass stops the pass, and nothing overtakes it; a refusal is final, rolls back its overlay and the pass goes on ([which is which](#a-queued-write-the-server-refuses)). **At least once**: an entry leaves the disk when its ack is written, so a 2xx that reached a document already being replaced is sent again by the next one, under the same key — answered from the action's idempotency store (a `mutator()` is `idempotent: true` or it does not declare), never applied twice. A `409 X_IDEMPOTENCY_CONFLICT` for a first attempt still running stays queued and is asked again |
 | whose session a replay runs under | **31.47.0**: each replay names its queue's principal in `x-ultimate-replay-scope`: `p:<principal>`, or `anon`; an unscoped page sends no header. The action route compares it with the session's scope before reading the body (`packages/action/src/replay-scope.ts`). Any other session, signed in or anonymous, is `409 X_REPLAY_PRINCIPAL_MISMATCH` and the handler does not run. The entry stays `pending` with its overlay, the pass stops so nothing overtakes it, and a later replay under the owner's session sends it. A signed-in queue treats a `401` `X_UNAUTHENTICATED` or `X_SESSION_EXPIRED` the same way. A request without the header, which is every ordinary call, is not checked. The scope id is keyed by `SESSION_SECRET` (32+ characters); unset, each process mints its own key, so a replay reaching another process than the one that rendered the page is refused |
 | a write queued offline | flushes the persisted records it touched first, so a reload inside the 250 ms persist debounce keeps the row the write changed. No replay runs while `navigator.onLine` is `false` (`page-outbox.ts`) |
 | a principal change | **within one page** (`rescope()`): the previous principal's rows and queue are wiped, and writes still queued are lost, deliberately. A replay on the wire at that moment is abandoned before its next write: nothing queued by one principal is sent under the next one's session. A write being queued at that moment is refused — `mutate` rejects with `X_OFFLINE_QUEUE_ABANDONED` and its optimistic twin is taken back. **A sign-out that navigates** to a new document (the reference app's idiom: the `endSession` action at `POST /api/sessions/end`, posted by a native form) clears the browser first: its response carries `signOutHeaders()` from `@ultimat3/auth`, whose `Clear-Site-Data: "cache", "storage"` drops IndexedDB, local storage, the service worker and its cache, in a secure context. The next boot is the second line: it wipes every stored scope except the current principal's before restoring anything (`packages/realtime/src/boot.ts`, `wipeOthers`). An unscoped page wipes nothing |
@@ -386,7 +449,7 @@ query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_
 | a policy subject | `row: ({ params, ctx }) => …` loads what the policy decides about, the way an action's `row:` does |
 | registration | `channel()` registers itself in the process's channel table. `new ChannelHub({ transport, sockets })` serves every declared channel |
 | subscribe | by declared name + params. An undeclared name is `X_TOPIC_FORBIDDEN`, and so is a policy denial, latched per (socket, topic) until the session changes. Two more are denials before the policy runs: an anonymous socket on a channel that declares `row`, and a `row` loader the tenant guard refused |
-| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. Undecided (the policy or loader raised): kept but **suspended** — nothing is delivered until a later pass succeeds, then a records channel is told `replay-gap` |
+| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. Undecided (the policy or loader raised): kept but **suspended** — nothing is delivered until a later pass succeeds, then a records channel is told `replay-gap`. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
 | the first join | a join with no cursor on a channel that carries records is answered with **one** `replay-gap`, so the client runs one catch-up read. Rows written between a page's render and its join are otherwise never seen. A resubscribe with `since` replays from the ring, or gets `replay-gap` when `since` fell out of it (`channel-logs.ts`, `resume`). A `since` that is already current is answered too — the `records` frame at that cursor, carrying nothing — so `useChannel()` leaves `joining`; an `events`-only channel leaves it on its first `events` frame, which is its presence roster |
 | records | rows of the listed entities travel as `records` frames, carrying `seq` and `epoch`, into the record store; read them back as a list with `useRecords(type, { where?, order? })` |
 | a missed change | a hole in a producer's `seq` on the change bus, or a bus that reconnected, tells every member of every open records topic `replay-gap` at a new epoch, beside the live windows' re-snapshot (24.0.0, #681) |
@@ -418,6 +481,11 @@ replay alike; every other member receives that frame's `seq` alone, carrying no 
 rows, and every row on a topic keyed by the tenant column, reach every member as before
 (`channel-tenant.ts`, `rowTenant`). The catch-up read is a query, tenant-scoped by
 `@ultimat3/entity` like every other.
+
+`As of 2026-12`. A channel that lists no `records` names no entity, so its policy decides alone. When
+it seats an actor on another org's value of a param that some entity calls its tenant column, the
+node logs `channel.tenant_unchecked` once for that channel, with the edit; the next major refuses the
+seat. Compare the org in the policy, or say `allow('public')`.
 
 ## A channel event re-reads the page
 
@@ -512,7 +580,7 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
 | what is terminal | every other refusal: `X_TOPIC_FORBIDDEN` (a policy denial, an undeclared channel), a cap (`X_SUBSCRIPTION_LIMIT`), an auth failure. `failed`, with `error()` the node's own coded refusal |
 | the retry | the beat itself. A membership is re-asked every heartbeat whatever its state — that is what the presence heartbeat already is — so an outage adds no timer and no load, and no backoff is needed: one frame per topic per 10 s is the healthy rate |
 | a state the outage does not touch | `catching-up` (a read in flight), a `failed` catch-up read, a terminal `failed`, `offline` |
-| a live query | not on this path: a live subscribe reads the database and never the bus, so no node refuses one with `X_TRANSPORT_UNAVAILABLE`, and the beat re-sends channels only. Its `ack` handling is unchanged — `failed` is a decision, and a rate limit is retried after the delay the node names |
+| a live query | not on this path: a live subscribe reads the database and never the bus, and the beat re-sends channels only. A refusal that is a decision stays `failed`. One that may pass (`X_DB_UNAVAILABLE`, any code classified `retryable`, a rate limit) carries `retryAfterSeconds`, and the page asks again by itself: never before that delay, up to 30 s apart as refusals repeat, spread so that a failover's pages do not return together (`client-retries.ts`). Until 2026-12 it stayed `failed` until a reload |
 | every tab | one socket per origin (the SharedWorker): the engine's own beat is the re-ask, and the refusal and the answer are routed to every tab holding the topic |
 | a records-only channel on a seated socket | its beat touches nothing on the bus, so it is **not** refused and reads `live` through the outage, with no row arriving; the `replay-gap` on return repairs it |
 
@@ -584,7 +652,8 @@ One outage is one fact. Each condition below is written on its 1st, 2nd, 4th, 8t
 | `cache.invalidate.partial recovered` `{ tier, after }` | `info` | a publisher | once, when that tier clears again |
 | `cache.broadcast.subscribe-failed` `{ attempt, error }` · `… recovered` `{ after }` | `warn` · `info` | every role | silent for the first 10 s of the boot subscribe (`FIRST_DIAL_GRACE_MS`: the bus's first dial is still in progress, and the subscribe lands within it on a healthy pod); past that the first refusal and then attempts 2, 4, 8, … warn, and the landing is said once at info — only after a warning. `As of 2026-10-17` |
 | `cache.broadcast.deferred-failed` `{ error, code? }` · `cache.broadcast.deferred-recovered` `{ failures }` | `warn` · `info` | a publisher | publishing the busts a bus outage deferred, on each reconnect: once per cause (a new one carries `previous`), then once when a settle lands, with the count. `As of 2026-11-14` |
-| `live.bus_reconnected` `{ desynced, channelGaps }` | `warn` | `sync` | once per recovery: how many windows and topics were told to re-read |
+| `live.bus_reconnected` `{ desynced, channelGaps }` | `warn` | `sync` | once per recovery: how many live subscriptions and channel members owe a re-read. A member too slow to take the notice yet is counted |
+| `live.change_gap` `{ table, desynced, channelGaps }` | `warn`; `info` when both counts are 0 | `sync` | a hole in the change stream, once each: every window and records topic on the node is re-read. Two zeros are a node nobody was on, as when `sync` starts before the new replicator on a roll: nobody missed anything. `As of 2026-12`; before, always `warn` |
 
 Until 2026-10-10 a three-minute outage wrote `presence.sweep failed` at `error` every 10 s on every `sync` node (19 lines on one), sent the monitor one event per refused beat per socket, and wrote `cache.invalidate.partial` once per bust on every publisher. A failure that is **not** the bus being away — a policy that threw inside a presence leave — is still written every time, as `<operation> failed`.
 
@@ -638,7 +707,7 @@ A frame is routed as soon as it arrives, so two frames from one socket can be in
 | `subscribe` on a topic | the same topic name | one membership, same add/drop pair |
 | `hello`, everything else | nothing | they read state and write none |
 
-**Ordering is not what bounds the caps.** N sequential subscribes still pass a check-then-act limit N times, so every refusal a subscribe can answer with — the sid claim, `maxPerSocket`, `maxPerTenant`, `maxTopicsPerSocket`, `maxTopicsPerNode` — is decided **synchronously, before the first `await`**, against a count that already includes the subscribes still in flight. One WebSocket write carrying N subscribe frames used to pass each cap N times.
+**Ordering is not what bounds the caps.** N sequential subscribes still pass a check-then-act limit N times, so every refusal a subscribe can answer with — the sid claim, `maxPerSocket`, `maxPerTenant`, `maxTopicsPerSocket`, `maxTopicsPerActor`, `maxTopicsPerNode` — is decided **synchronously, before the first `await`**, against a count that already includes the subscribes still in flight. One WebSocket write carrying N subscribe frames used to pass each cap N times.
 
 ## Staying connected
 
@@ -906,7 +975,7 @@ the listener's websocket paths are fixed when it binds. A container scans once, 
 | Code | Cause | Fix |
 |---|---|---|
 | `X_TOPIC_FORBIDDEN` | an undeclared channel name, or the declaration's policy denied the actor | `x policy list --json`, then widen the policy on the `channel()` declaration, or subscribe as an actor it allows |
-| `X_SUBSCRIPTION_LIMIT` | a socket, tenant or node reached a cap; the error names which scope refused, and which knob | `raise maxPerSocket / maxPerTenant / maxEntries on the LiveQueryRegistry (per socket, default 128), or unsubscribe unused live queries` — a **channel topic** cap answers `maxTopicsPerSocket` (64) / `maxTopicsPerNode` (10,000) on the `ChannelHub`. All constructor options, none an `app.config.ts` field |
+| `X_SUBSCRIPTION_LIMIT` | a socket, tenant or node reached a cap; the error names which scope refused, and which knob | `raise maxPerSocket / maxPerTenant / maxEntries on the LiveQueryRegistry (per socket, default 128), or unsubscribe unused live queries` — a **channel topic** cap answers `maxTopicsPerSocket` (64) / `maxTopicsPerActor` (2,048 distinct topics, an anonymous caller by network) / `maxTopicsPerNode` (10,000) on the `ChannelHub`. All constructor options, none an `app.config.ts` field |
 | `X_PROTOCOL_VERSION` | client and server disagree on the wire format, or a malformed frame. The wire is at **3** `As of 2026-09-22` ([above](#wire-protocol-version)) — a v2 client and a v3 node cannot talk in either direction, so the two are redeployed together | `x build && redeploy the client; the sync node sends 'update-available' before it drains` |
 | `X_LIVE_QUERY_UNKNOWN` | a `subscribe` frame named a live query this node does not have | `x queries list --json` |
 | `X_CURSOR_STALE` | resume cursor cannot be honoured and no snapshot path was supplied | `pass 'snapshot' to resumeFrom() so the fallback path can re-snapshot instead of failing` |

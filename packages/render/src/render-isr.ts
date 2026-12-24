@@ -20,6 +20,7 @@ import {
 } from '@ultimat3/cache';
 import { finiteCount, logger, renderThrowable, singleFlight } from '@ultimat3/core';
 import { finiteStatus } from './finite-status';
+import { renderKept } from './kept-render';
 import type { RouteDescriptor } from './registry';
 import { describePages } from './registry';
 import { timedRender } from './render-instrument';
@@ -45,8 +46,8 @@ import type { RenderResult } from './route';
  * `requestTimeoutMs`, so the request that started a render has been cut off by then. Without it,
  * one `render()` that never settled pinned its path for the life of the process: a missed page
  * hung every later request, a stale one was served stale forever, and only a restart cleared it.
- * Eviction frees the PATH; the hung render is not cancellable from here, and its late result is
- * dropped if a newer regeneration has started since (`latest`).
+ * Eviction frees the PATH; the render has the same time, or the request's when that is longer
+ * (`renderKept`), and its late result is dropped if a newer one has started since (`latest`).
  */
 export const DEFAULT_ISR_REGENERATE_DEADLINE_MS = 30_000;
 
@@ -80,15 +81,13 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
   const isrDependents =
     options.isrDependents ?? ((tags: readonly CacheTag[]) => dependentsOfKind(tags, 'isr-route'));
   const buildId = options.buildId ?? 'dev';
-  const flight = singleFlight({
-    deadlineMs: finiteCount(
-      'isrController',
-      'regenerateDeadlineMs',
-      options.regenerateDeadlineMs ?? DEFAULT_ISR_REGENERATE_DEADLINE_MS,
-      1,
-    ),
-    schedule: options.schedule,
-  });
+  const deadlineMs = finiteCount(
+    'isrController',
+    'regenerateDeadlineMs',
+    options.regenerateDeadlineMs ?? DEFAULT_ISR_REGENERATE_DEADLINE_MS,
+    1,
+  );
+  const flight = singleFlight({ deadlineMs, schedule: options.schedule });
   /**
    * The newest regeneration STARTED per path, by identity. Once a deadline can evict a flight, two
    * renders of one path can overlap, and the older one settling last would publish its HTML over
@@ -207,18 +206,16 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         // Sampled before the render for the reason `@ultimat3/cache`'s read-through fill samples
         // before its `load()` (`tiers.ts`): the HTML below is built from rows read in the past,
         // and a `markStale` landing in between was then ERASED by `store.set({ stale: false })`.
-        // For a tag-only route `isFresh` is true forever, so the process went on serving pre-write
-        // HTML for the rest of its life. One mechanism, not a second one grown here.
+        // For a tag-only route `isFresh` is true forever: pre-write HTML for the process's life.
         const fence = fences.sample({ key: path, tags: policy.tags });
         // And the STORE's own fence, for a store another process writes: read before the rows are.
         const entities = entitiesOf(policy.tags);
         const reading = await store.tagFence?.sample(entities);
-        // One event per GENERATION — the requests that joined this flight are not renders.
         const rendered = renderedOf(
           await timedRender(
             'render.isr.regenerate',
             { route: descriptor?.path ?? path, path },
-            async () => await render(path),
+            () => renderKept(path, () => render(path), deadlineMs),
           ),
         );
         const entry: IsrEntry = {
@@ -430,8 +427,8 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         return { state: 'hit', entry: cached, result: answer(cached), regenerating: false };
       }
 
-      // stale-while-revalidate: answer from the stale copy now, refresh behind the request —
-      // unless the last refresh just failed, which the next one a moment later would repeat.
+      // stale-while-revalidate: the stale copy now, a refresh behind the request, unless the last
+      // one just failed, which the next a moment later would repeat.
       let started = false;
       if (failed.get(path) !== undefined) {
         return { state: 'stale', entry: cached, result: answer(cached, true), regenerating: false };

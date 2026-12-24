@@ -30,7 +30,9 @@ export const ISLAND_CACHE_DIR = '.x/cache/islands';
 // 5: an entry says whether its build read Solid and which chunks its islands defer, and a group's
 // roots contain their errors. A 3 entry says and does neither; no release wrote a 4 or a 5.
 // 6: an entry names the packages it was built from, as installed.
-const FORMAT = 6;
+// 7: a group's effects and ownerless roots contain their errors, and it asks a vendor only for the
+// names it uses.
+const FORMAT = 7;
 
 /** An entry or a partial nobody read or wrote for this long is swept. */
 const SWEEP_AFTER_MS = 14 * 86_400_000;
@@ -245,7 +247,9 @@ export async function readGroup(
     if (!(await source.exists())) return undefined;
     registerIslandStylesheet(sheet, await source.text());
   }
-  const now = new Date();
+  // The sweep's clock, never `new Date()`: a test freezes that one, and an entry read under it was
+  // stamped months old and swept by the next process, so every second run rebuilt each island.
+  const now = new Date(performance.timeOrigin + performance.now());
   await utimes(path, now, now).catch(() => undefined);
   const strip = <T>({ codeHash: _, ...rest }: Stored<T>): T => rest as T;
   const chunks = entry.chunks.map(strip<IslandChunk>).map((chunk) => ({

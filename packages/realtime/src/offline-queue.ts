@@ -10,9 +10,10 @@
 //      `ack`/`fail` frame settles it, or a lost connection returns it to the queue.
 
 import type { ActionPin } from '@ultimat3/core/page';
-import { finiteCount, renderThrowable, stringField } from '@ultimat3/core/page';
+import { finiteCount } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
 import type { MutationStatus, QueuedMutation, QueueState, QueueStore } from './offline-queue-store';
+import { adopted, toQueueError } from './offline-queue-store';
 import { OfflineQueueAbandonedError, OfflineQueueFullError } from './page-errors';
 import type { WireError } from './sync-protocol';
 
@@ -25,6 +26,7 @@ export {
   type QueuedMutation,
   type QueueState,
   type QueueStore,
+  toQueueError,
 } from './offline-queue-store';
 
 export interface DrainReport {
@@ -71,6 +73,10 @@ export class OfflineQueue {
   /** Durable writes in progress, and every one ever started: what a `refresh` must not race. */
   #writing = 0;
   #written = 0;
+  /** Keys this tab wrote OR deleted that a `reload` now reading may not see. Empty when idle. */
+  readonly #unread = new Set<string>();
+  /** How many are reading: overlapping, the first to end must not forget what the next one misses. */
+  #reading = 0;
 
   private constructor(store: QueueStore, state: QueueState, options: OfflineQueueOptions) {
     this.#store = store;
@@ -105,9 +111,20 @@ export class OfflineQueue {
    */
   async reload(): Promise<void> {
     if (this.#abandoned) return;
-    const state = await this.#store.load();
-    this.#seat(state.mutations.map((mutation) => ({ ...mutation })));
-    this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
+    this.#reading += 1;
+    try {
+      const state = await this.#store.load();
+      // A change of this tab's that raced the read may not be in it: seated as read, a write waited
+      // unsent and a dismissed one came back. So for those keys memory stands, present or gone; one
+      // another tab settled meanwhile is sent once more, under a key the server has answered.
+      const mine = this.all().filter((mutation) => this.#unread.has(mutation.key));
+      const read = state.mutations.filter((mutation) => !this.#unread.has(mutation.key));
+      this.#seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
+      this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
+    } finally {
+      this.#reading -= 1;
+      this.#forgetWritten();
+    }
     await this.#reclaimInflight();
   }
 
@@ -123,28 +140,10 @@ export class OfflineQueue {
       const state = await this.#store.load();
       if (this.#abandoned) return;
       if (this.#writing > 0 || this.#written !== started) continue;
-      this.#adopt(state);
+      this.#seat(adopted(this.#mutations.values(), state.mutations));
+      this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
       return;
     }
-  }
-
-  #adopt(state: QueueState): void {
-    const onDisk = new Map(state.mutations.map((mutation) => [mutation.key, mutation]));
-    const kept: QueuedMutation[] = [];
-    for (const mutation of this.#mutations.values()) {
-      const disk = onDisk.get(mutation.key);
-      onDisk.delete(mutation.key);
-      // Gone from the disk: another tab's pass settled it. One on THIS tab's wire stays its own.
-      if (disk === undefined && mutation.status !== 'inflight') continue;
-      if (disk !== undefined && mutation.status !== 'inflight') {
-        mutation.status = disk.status;
-        mutation.error = disk.error;
-      }
-      kept.push(mutation);
-    }
-    for (const disk of onDisk.values()) kept.push({ ...disk });
-    this.#seat(kept);
-    this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
   }
 
   /** The whole queue replaced — a load, a reload, a refresh: sorted ONCE here, never on a read. */
@@ -205,6 +204,14 @@ export class OfflineQueue {
 
   all(): readonly QueuedMutation[] {
     return [...this.#mutations.values()];
+  }
+
+  /** Forget one refused write. `false`, and nothing touched, for a key that is not one. */
+  async dismiss(key: string): Promise<boolean> {
+    if (this.find(key)?.status !== 'failed') return false;
+    this.#mutations.delete(key);
+    await this.#persist([], [key]);
+    return true;
   }
 
   async enqueue(args: {
@@ -457,6 +464,7 @@ export class OfflineQueue {
     if (this.#abandoned) return;
     this.#writing += 1;
     this.#written += 1;
+    for (const key of [...puts.map((mutation) => mutation.key), ...deletes]) this.#unread.add(key);
     try {
       await this.#store.write({
         puts: puts.map((mutation) => ({ ...mutation })),
@@ -465,26 +473,17 @@ export class OfflineQueue {
       });
     } finally {
       this.#writing -= 1;
+      this.#forgetWritten();
     }
+  }
+
+  /** On the disk, and nobody is reading: whatever reads next sees it. */
+  #forgetWritten(): void {
+    if (this.#writing === 0 && this.#reading === 0) this.#unread.clear();
   }
 }
 
 /** Read through a call: `send` awaited in between, and the compiler still narrows to `inflight`. */
 function statusOf(mutation: QueuedMutation): MutationStatus {
   return mutation.status;
-}
-
-/** A thrown value as the queue records it — `code`, `cause`, `fix`, never a throw of its own. */
-export function toQueueError(error: unknown): WireError {
-  return {
-    // `stringField`, not `shape?.code`: the sender is a transport the app supplied, so the probe
-    // for "did it throw a coded error" is itself a property read on an app value. A getter that
-    // throws escaped `drain`'s catch through the probe rather than the render — the same contract
-    // break one line earlier than the one the comment below records.
-    code: stringField(error, 'code') ?? 'X_TRANSPORT_UNAVAILABLE',
-    // Whatever the sender threw. `String()` here escaped `drain`'s own catch, so the queue's
-    // stop-at-the-first-failure contract broke on the failure it exists to record.
-    cause: stringField(error, 'cause') ?? renderThrowable(error),
-    fix: stringField(error, 'fix') ?? 'the queue retries on the next reconnect',
-  };
 }

@@ -7,7 +7,7 @@
 // and the request readers live in `ambient.ts`, reached through `ambient-slot.ts` (issue #490).
 
 import type { Direction } from '@ultimat3/core';
-import { directionOf } from '@ultimat3/core';
+import { directionOf } from '@ultimat3/core/page';
 import type { Locale, Translator } from '@ultimat3/i18n';
 import type { TimeZone } from '@ultimat3/time';
 import type { Theme } from '../tokens/tokens';

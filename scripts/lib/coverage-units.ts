@@ -14,6 +14,7 @@ import { parseWeights, WEIGHTS_FILE } from './ci/test-weights';
 import type { UnitPart } from './coverage-parts';
 import { coverageFiles, PARTS_DIR, partName, planParts, unitOfName } from './coverage-parts';
 import { unitWeight } from './coverage-schedule';
+import { toPosix } from './posix-path';
 
 /**
  * One thing this gate measures alone: a package, or `scripts/`. `name` is what `--package` takes
@@ -96,7 +97,8 @@ export function testFilesOf(root: string, unit: CoverageUnit): readonly string[]
   const base = unit.test.replace(/^\.\//, '');
   const files: string[] = [];
   for (const rel of new Bun.Glob(`${base}/**/*.{test,spec}.{ts,tsx}`).scanSync({ cwd: root })) {
-    if (!rel.includes('/node_modules/')) files.push(rel);
+    const path = toPosix(rel);
+    if (!path.includes('/node_modules/')) files.push(path);
   }
   return files;
 }

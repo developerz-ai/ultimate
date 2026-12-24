@@ -6,6 +6,9 @@ import { describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { type MailMessage, messageHeaders } from './driver';
 import { buildMimeMessage, encodeAddressPhrase, type MimeOptions } from './mime';
+import { parseMime } from './mime-parse';
+import { parseAddressList } from './mime-parse-address';
+import { rawHeaderOf } from './mime-parse-headers';
 
 function baseMessage(overrides: Partial<MailMessage> = {}): MailMessage {
   return {
@@ -109,6 +112,22 @@ describe('a display phrase holding a special is quoted', () => {
     expect(encodeAddressPhrase('"Doe, Jane" <jane@x.test>')).toBe('"Doe, Jane" <jane@x.test>');
     expect(encodeAddressPhrase('Jane Q. Doe <jane@x.test>')).toBe('Jane Q. Doe <jane@x.test>');
     expect(encodeAddressPhrase('jane@x.test')).toBe('jane@x.test');
+  });
+
+  // An encoded word is text, never quoting (RFC 2047 §5(3)): quotes inside one are shown.
+  test.each([
+    ['a comma and an accent', '"García, Ana" <ana@x.test>', 'García, Ana'],
+    ['an accent alone', '"Muñoz" <m@x.test>', 'Muñoz'],
+    ['an escaped quote', '"Ana \\"Añi\\" García" <ana@x.test>', 'Ana "Añi" García'],
+    ['an escaped backslash', '"Año\\\\Mes" <a@x.test>', 'Año\\Mes'],
+    ['quotes in a phrase that is not one', 'Ana "Añi" García <ana@x.test>', 'Ana "Añi" García'],
+    ['ASCII no fold can break', `"${'x'.repeat(1200)}, y" <a@x.test>`, `${'x'.repeat(1200)}, y`],
+  ])('%s: the reader is shown the name, not its quoting', (_what, address, name) => {
+    const built = buildMimeMessage(baseMessage({ to: [address] }), baseOptions());
+    const parsed = parseMime(new TextEncoder().encode(built));
+    expect(parseAddressList(rawHeaderOf(parsed.headers, 'to')).map((to) => to.name)).toEqual([
+      name,
+    ]);
   });
 });
 

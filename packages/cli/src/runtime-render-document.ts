@@ -3,7 +3,8 @@
 // mode and answering with what it rendered; every mode's document is built here, once.
 
 import { actionPathStyle } from '@ultimat3/action';
-import { escapeHtml } from '@ultimat3/core';
+import type { AppConfig } from '@ultimat3/core';
+import { escapeHtml, isJsonObject } from '@ultimat3/core';
 import type { RouteParams } from '@ultimat3/http';
 import { currentLocale } from '@ultimat3/i18n';
 import type { IslandCollector, RouteData, RouteEntry } from '@ultimat3/render';
@@ -21,7 +22,7 @@ import {
 } from '@ultimat3/render';
 import type { HoleSink } from '@ultimat3/render/server';
 import { ROOT_ELEMENT_ID, renderComponent, siteAssetTable } from '@ultimat3/render/server';
-import { loadAppConfig } from './app-config-load';
+import { APP_CONFIG_EXPORT, appConfigExport, loadAppConfig } from './app-config-load';
 import type { DocumentOptions } from './document-options';
 import { routeQuery } from './isr-query-guard';
 import { navigationTagsOf } from './page-navigation';
@@ -30,12 +31,30 @@ import { bootScript, collectorFor } from './route-islands';
 import { linkHeader, preloadTagsOf, preloadUrls } from './route-islands-preload';
 import { styleBundle } from './style-bundle';
 
+type Favicon = AppConfig['site']['favicon'];
+
+/** `site.favicon` by the `config` object that declared it (`declaredFavicon`). */
+const favicons = new WeakMap<object, Favicon>();
+
+/**
+ * `root`'s `site.favicon`, with the config validated once per evaluation of `app.config.ts`, not
+ * once per document. Keyed on the exported object, never on the root: a reload evaluates the module
+ * again and exports a new one, and a second app exports its own, so neither can read a stale answer.
+ */
+async function declaredFavicon(root: string): Promise<Favicon> {
+  const exported = await appConfigExport(root, APP_CONFIG_EXPORT);
+  if (isJsonObject(exported) && favicons.has(exported)) return favicons.get(exported);
+  const favicon = (await loadAppConfig(root))?.site.favicon;
+  if (isJsonObject(exported)) favicons.set(exported, favicon);
+  return favicon;
+}
+
 /**
  * The app-wide favicon head, from `site.favicon`: the content-hashed URL `asset('assets/….svg')`
  * returns and `/assets/*` serves, never the raw path. Per render, never frozen at boot.
  */
 export async function appFaviconHead(root: string): Promise<string | undefined> {
-  const favicon = (await loadAppConfig(root))?.site.favicon;
+  const favicon = await declaredFavicon(root);
   if (favicon === undefined) return undefined;
   const url = siteAssetTable(root).resolve(favicon).url;
   return `<link rel="icon" type="image/svg+xml" href="${escapeHtml(url)}">`;

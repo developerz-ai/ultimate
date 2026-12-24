@@ -33,7 +33,10 @@ export interface CodemodResult {
 
 export interface Codemod {
   readonly id: string;
-  /** The framework version whose template change this carries an app across. */
+  /**
+   * The framework version whose template change this carries an app across, or the later one that
+   * repaired it: a hop runs only what comes after the version it leaves.
+   */
   readonly since: string;
   /** the release that first carried this codemod, when later than since */
   readonly shippedIn?: string;

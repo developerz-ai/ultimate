@@ -18,6 +18,13 @@ export const controls = (form: HTMLFormElement): Control[] =>
       !/^(submit|button|image|reset)$/.test(el.type),
   );
 
+/**
+ * `@ultimat3/action`'s `FORM_KEY_FIELD`, a hidden field new at every render (`useFormKey`). Written
+ * out: the router's chunk may not reach that package. `navigation-draft-form-key.test.ts` holds the
+ * two to one name.
+ */
+export const FORM_KEY_NAME = 'x_form_key';
+
 /** A person fills it in, and neither it nor its form asks for it to be forgotten. */
 export const fillable = (el: Control, form: HTMLFormElement): boolean =>
   !/^(hidden|password|file)$/.test(el.type) &&
@@ -68,7 +75,8 @@ export const write = (el: Control, value: Typed): void => {
 /**
  * What the server rendered, in 53 bits (cyrb53): the kind, the name and the value of every control,
  * hidden ones first of all — which row this is. The values of the fields in `typed`, each by its
- * place, are left out: those are compared one by one. A digest, because a hidden field may hold a token, and a page that
+ * place, are left out: those are compared one by one. So is the form key's, which names one render
+ * and not the form: with it, no form met later would ever be the one typed into. A digest, because a hidden field may hold a token, and a page that
  * closes has no time for an asynchronous one.
  */
 export function printOf(
@@ -82,7 +90,7 @@ export function printOf(
       el.disabled,
       (el as HTMLInputElement).readOnly,
       menu(el) ? [...el.options].map((option) => option.value) : checkable(el) && el.value,
-      typed.some(([place]) => place === at) || rendered(el),
+      el.name === FORM_KEY_NAME || typed.some(([place]) => place === at) || rendered(el),
     ]),
   );
   let a = 0xdeadbeef;

@@ -23,6 +23,8 @@ export interface Registration {
   state: LiveState;
   /** What the node answered when it refused this subscription. Set with `state: 'failed'`. */
   error: unknown;
+  /** Refusals in a row, for the wait before the next ask (`client-retries.ts`). A frame clears it. */
+  refusals?: number;
   /** Called after anything a reader of this window renders has moved. */
   readonly notify: () => void;
 }

@@ -103,6 +103,7 @@ asserts the order. Ordering rules worth restating:
 |---|---|
 | admit second | a stopped or saturated process refuses before any work — no route match, no auth, no body; a DRAINING one serves and closes the connection |
 | auth before rate-limit | limiter keys per actor/tenant, not per NAT address. A request that FAILS `auth: 'required'` leaves here, so this stage spends `rateLimit.defaultBucket` for it under `unauthenticated\|ip:<address>` — one key per address across every route, the bearer mount's bad tokens included; a signed-in caller behind that address spends nothing from it |
+| `ctx.actor` is the answer the `auth` stage got | `ctx.readActor()` asks the same authenticator again: who the credential names NOW, for code that acts after a write that may have moved its caller to another org (`As of 2026-12`) |
 | csrf after auth | it has to know who is calling: a bearer caller is exempt (not ambient); an anonymous write is judged like a signed-in one once it carries `Origin` or `sec-fetch-site`, because a forged sign-in lands the visitor in the attacker's account. Anonymous with neither header — a webhook, a server-to-server call — passes. A route declaring `meta.csrf: 'cookieless'` (an RFC 6749 token endpoint) passes an anonymous caller; it needs its own `meta.authenticate`, or `httpRouter` refuses it `X_CONFIG_INVALID` |
 | csrf before body | a forged write never makes the server allocate its payload |
 | rate-limit before body | a limited request never allocates its payload |
@@ -588,8 +589,9 @@ export const choosePreferences = action({
 | `url` | the one handed in: the document's address, already narrowed to its key |
 | `tz` | the app's default; `locale` stays, because it is in the key |
 | `ip`, `peer`, `clientBuildId`, `authz`, `rateLimit`, `readBody` | empty |
+| `signal`, `deadlineAt` | those of the scope it is CALLED in: inside `renderKept` (`@ultimat3/render/server`) for a document that is kept, so no closed tab cancels its reads; the request's own for one answered to this visitor alone |
 | a redirect | `setRedirect()` lands on `scope`: read it with `takeRedirect(scope)` |
-| the response headers | `scope.headers` is `ctx.headers` |
+| the response headers | `scope.headers` is `ctx.headers`, so a cookie set here would leave with a page every visitor is handed: `scope.sharedDocument` is `true`, whether or not this one ends up kept, for whatever belongs to one visitor to ask first |
 | the outer `ctx` | unchanged: the pipeline still answers the identified request privately |
 
 ## Errors
@@ -654,7 +656,8 @@ used to run a regex over `cause`.
 
 A framework code's public keys are not an app's call: they are one reviewed table,
 `problem-meta-framework.ts`, held by its test to a 4xx code and keys an app's declaration could
-carry, none secret-shaped. Three rows: `X_METER_EXCEEDED` carries
+carry, none secret-shaped. Four rows: `X_IDEMPOTENCY_CONFLICT` carries `meta: { reason }`
+(`in-flight`, which clears by itself, or `payload-mismatch`), `X_METER_EXCEEDED` carries
 `meta: { meter, limit, resetsAt }` (`As of 2026-11`; its delay is the `Retry-After` header), and
 `@ultimat3/mcp`'s two refusals that tell the caller what to send next (`As of 2026-12`, #1588):
 `X_MCP_USER_CONFIRMATION_REQUIRED` carries `meta: { resource, action, retry_with }` and

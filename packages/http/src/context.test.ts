@@ -10,6 +10,7 @@ import {
   defineService,
   isAnonymous,
   resetServices,
+  runToCompletion,
   runWithContext,
   useContext,
   userActor,
@@ -290,7 +291,9 @@ describe('withAnonymousRequest', () => {
         expect(useRequestHeader(name)).toBeNull();
       }
       expect([...scope.requestHeaders.keys()]).toEqual([]);
+      expect(useRequestContext().sharedDocument).toBe(true);
     });
+    expect(ctx.sharedDocument).toBeUndefined();
     // The pipeline still knows who asked: it answers her privately.
     expect(ctx.actor).toBe(ALICE);
     expect(ctx.requestHeaders.get('cookie')).toBe('session=abc');
@@ -346,6 +349,29 @@ describe('withAnonymousRequest', () => {
       expect(takeRedirect(scope)).toEqual({ location: '/elsewhere', status: 302 });
     });
     expect(ctx.redirect).toBeUndefined();
+  });
+
+  // Whose render is it: kept for everybody, it is called inside `runToCompletion`; answered to this
+  // visitor alone, in their request. The signal and the deadline are that scope's, on every door.
+  test.each([
+    ['to its end, whoever leaves', (run: () => void) => runToCompletion(run), false, null],
+    ['no longer than the request', (run: () => void) => run(), true, 1_000],
+  ] as const)('it runs %s', (_what, around, aborted, deadlineAt) => {
+    const visitor = new AbortController();
+    const ctx = signedIn();
+    Object.assign(ctx, { signal: visitor.signal, deadlineAt: 1_000 });
+    visitor.abort();
+    let ran = 0;
+    runWithContext(asCtx(ctx), () =>
+      around(() =>
+        withAnonymousRequest(ctx, ctx.url, (scope) => {
+          ran += 1;
+          expect([scope.signal.aborted, useContext().signal.aborted]).toEqual([aborted, aborted]);
+          expect(scope.deadlineAt).toBe(deadlineAt);
+        }),
+      ),
+    );
+    expect(ran).toBe(1);
   });
 
   test('a registered service is rebuilt for nobody, on every door to it', () => {

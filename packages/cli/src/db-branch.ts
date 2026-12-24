@@ -18,16 +18,10 @@ import {
   pgliteBranchDir,
   pgliteDataDir,
 } from '@ultimat3/db';
+import { BRANCH_SUBCOMMANDS } from './cmd-db-spec';
 
-/**
- * The closed set `x db branch` takes as its first positional, and the reason a branch name can no
- * longer be mistaken for one. `x db branch <name>` read its argument as a name, so `x db branch
- * ls` — a fix line three shipped errors hand out — cloned a database called `ls`.
- *
- * `reap` is deliberately absent: a nightly sweep is a `task` (`reapBranches` from `@ultimat3/db`),
- * and a CLI verb for it would be a second path to one job with a max-age nobody can default.
- */
-export const BRANCH_SUBCOMMANDS = ['list', 'create', 'delete'] as const;
+// Declared in `x db`'s spec, which `x help` loads: from here it brought all of `@ultimat3/db` along.
+export { BRANCH_SUBCOMMANDS };
 
 export type BranchSubcommand = (typeof BRANCH_SUBCOMMANDS)[number];
 

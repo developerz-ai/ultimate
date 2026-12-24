@@ -117,7 +117,8 @@ describe('unit · schema snapshot drift', () => {
   });
 
   // The other direction, and it is the other finding: a constraint the migration carries that no
-  // entity declares any more. Its `fix:` may not be a bare `x db gen`, which would emit the DROP.
+  // entity declares any more. Its `fix:` may not lead with `x db gen`, which would emit the DROP:
+  // a reader who lost the rule puts it back (`schema-drift-rule.test.ts` runs both halves).
   test('a recorded check no entity declares is X_DB_SCHEMA_UNDECLARED', async () => {
     await withRoot(async (root) => {
       await commit(root, '0001_init', {
@@ -129,9 +130,11 @@ describe('unit · schema snapshot drift', () => {
       expect(findings).toHaveLength(1);
       expect(findings[0]?.code).toBe('X_DB_SCHEMA_UNDECLARED');
       expect(findings[0]?.cause).toContain('comments_gone_check');
-      // One runnable command: the re-declare branch rides in the cause, never behind a `#`.
-      expect(findings[0]?.fix).toBe("x db gen 'drop comments_gone_check'");
-      expect(findings[0]?.cause).toContain('re-declare it on the entity instead');
+      expect(findings[0]?.cause).toContain('every row must hold true');
+      expect(findings[0]?.fix).toStartWith(
+        "git log -p -1 -Ggone -- '*.ts'   # shows the declaration",
+      );
+      expect(findings[0]?.fix).toEndWith("Removed on purpose: x db gen 'drop comments_gone_check'");
     });
   });
 
@@ -146,7 +149,9 @@ describe('unit · schema snapshot drift', () => {
       });
       const [finding] = await checkSnapshotDrift(root, supply(comments()));
       expect(finding?.code).toBe('X_DB_SCHEMA_UNDECLARED');
-      expect(finding?.fix).toBe("x db gen 'drop gone_$(touch pwned)_check'");
+      expect(finding?.fix).toEndWith(": x db gen 'drop gone_$(touch pwned)_check'");
+      // The command it leads with carries the name too, as a pattern: nothing left to expand.
+      expect(finding?.fix).toStartWith("git log -p -1 -Ggone_..touch.pwned._check -- '*.ts'   # ");
       expect(finding?.cause).toContain(hostile);
     });
   });

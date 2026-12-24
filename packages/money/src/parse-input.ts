@@ -3,7 +3,7 @@
 // `Money`, or refused. The notation is `Intl`'s (`parse-numerals.ts`); an ambiguous or
 // over-precise reading is refused, never rounded, and the digits go on to `fromDecimal` as a string.
 
-import { assertLocale, renderCauseValue } from '@ultimat3/core';
+import { assertLocale, renderCauseValue } from '@ultimat3/core/page';
 import { assertCurrency, exponentOf } from './currency';
 import { MoneyError } from './errors';
 import type { Money } from './money';

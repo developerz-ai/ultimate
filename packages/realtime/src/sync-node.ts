@@ -15,9 +15,9 @@ import type { Topic } from './channel';
 import { ChannelSids } from './channel-sids';
 import { detach } from './detach';
 import { evictInChunks } from './drain-evictions';
-import { isClientFault } from './errors';
-import { dependencyFailures, reportFailure } from './failure-report';
+import { dependencyFailures } from './failure-report';
 import type { TransportSubscription } from './fanout';
+import { frameRefusals } from './live-refusal';
 import { PrincipalSockets } from './principal-sockets';
 import { CHANGE_SUBJECT_ALL } from './replicator';
 import { SeqGapDetector } from './replicator-envelope';
@@ -28,7 +28,7 @@ import { actorChangeHandler } from './sync-actor-change';
 import { GrantBook, sweepGrants } from './sync-auth';
 import { changeHandler, ProducerKinds, reconnectHandler } from './sync-bus-handlers';
 import { busOutage } from './sync-bus-outage';
-import { ackRefOf, frameRouter } from './sync-frames';
+import { frameRouter } from './sync-frames';
 import {
   clientHeartbeatMs,
   drainGraceMs,
@@ -37,7 +37,7 @@ import {
   syncNodeBounds,
 } from './sync-node-bounds';
 import type { SyncNode, SyncNodeOptions, SyncWs } from './sync-node-contract';
-import { decode, type Frame, PROTOCOL_VERSION, toWireError } from './sync-protocol';
+import { decode, type Frame } from './sync-protocol';
 import { handleUpgrade, refusedAtOpen, type UpgradeTarget } from './sync-upgrade';
 import { AcceptBudget, type DrainedSocket, drainPlan, reconnectFrame } from './thundering-herd';
 
@@ -76,6 +76,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
   // Kept across restarts of the bus subscription: a table's producer kind is a fact of the fleet.
   const producers = new ProducerKinds();
   const outage = busOutage();
+  const refusals = frameRefusals(outage, options.rng);
   const channelSids = new ChannelSids();
   let reconnects: (() => void) | null = null;
   /** The re-auth pass in flight, shared by every tick that lands while it runs. */
@@ -410,19 +411,9 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
           try {
             frame = decode(message);
             await routeFrame(socket, frame);
+            refusals.served(frame);
           } catch (error) {
-            // The ack frame tells the client what it did wrong; the monitor only hears about what
-            // this node did wrong. Same rule the HTTP pipeline applies at `status >= 500`.
-            if (!outage.refused(error, 'sync.frame') && !isClientFault(error)) {
-              reportFailure(error, 'sync.frame', { socketId: socket.id });
-            }
-            socket.send({
-              type: 'ack',
-              v: PROTOCOL_VERSION,
-              ref: ackRefOf(frame, ws.data.socketId),
-              lsn: null,
-              error: toWireError(error),
-            });
+            refusals.refused(socket, frame, error);
           }
         })();
       },

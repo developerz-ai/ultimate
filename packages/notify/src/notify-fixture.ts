@@ -71,10 +71,14 @@ export interface Driver<P = TestParams> {
   readonly store: StepStore;
   /** Attempts this driver has made. A replay is an attempt that found its steps already done. */
   readonly attempts: number;
-  /** One attempt. Answers the report, or `undefined` when the run suspended on a sleep. */
+  /**
+   * One attempt. Answers the report, or `undefined` when the run suspended on a sleep.
+   * `finalAttempt`: the policy allows no retry after this one, as the worker tells the body.
+   */
   once(
     handle: JobHandle<NotifyPayload<P>>,
     payload: NotifyPayload<P>,
+    options?: { readonly finalAttempt?: boolean },
   ): Promise<NotifyReport | undefined>;
   /** Attempts until the run completes, advancing the clock to each suspension's wake time. */
   finish(handle: JobHandle<NotifyPayload<P>>, payload: NotifyPayload<P>): Promise<NotifyReport>;
@@ -91,10 +95,10 @@ const MAX_ATTEMPTS = 20;
  * a second first attempt.
  */
 export function driver<P = TestParams>(
-  options: { store?: StepStore; runId?: string } = {},
+  options: { store?: StepStore; runId?: string; signal?: AbortSignal | undefined } = {},
 ): Driver<P> {
   const clock = frozenClock(START);
-  const ctx = ctxOf({ clock });
+  const ctx = ctxOf({ clock, signal: options.signal });
   const store = options.store ?? memoryStepStore();
   const runId = options.runId ?? RUN_ID;
   let attempts = 0;
@@ -102,6 +106,7 @@ export function driver<P = TestParams>(
   const once = async (
     handle: JobHandle<NotifyPayload<P>>,
     payload: NotifyPayload<P>,
+    { finalAttempt = false }: { readonly finalAttempt?: boolean } = {},
   ): Promise<NotifyReport | undefined> => {
     attempts += 1;
     const runner = stepRunner({ runId, jobName: handle.name, store, clock });
@@ -111,7 +116,7 @@ export function driver<P = TestParams>(
         step: runner.step,
         ctx,
         attempt: attempts,
-        finalAttempt: false,
+        finalAttempt,
         progress: () => undefined,
         jobId: 'job-notify-1',
         runId,

@@ -5,6 +5,7 @@
 import { ERASED_MEMBER_NAME } from '@postly/domain';
 import { useT } from '@postly/i18n';
 import type { ActionAnswer } from '@ultimat3/action';
+import { FORM_KEY_FIELD } from '@ultimat3/action';
 import { ctxOf, runWithContext } from '@ultimat3/core';
 import { expect, renderRoute, unitTest } from '@ultimat3/testing';
 import { demoActorFor } from '../../auth/demo-actor';
@@ -138,6 +139,29 @@ unitTest('a refused native form shows its code as a translated sentence', async 
   expect(await render({ action: 'createComment', outcome: 'success' })).not.toContain(
     'That did not go through.',
   );
+});
+
+// A draft its author may publish shows two of the page's native forms, a published post the other.
+unitTest('every native form on the page carries the key `load` minted', async () => {
+  const key = 'f'.repeat(32);
+  const formsOf = async (status: 'draft' | 'published') => {
+    const load = () => Promise.resolve({ ...POST_ROW, status, formKey: key });
+    const { html } = await renderRoute(
+      { ...page, config: { ...page.config, load } },
+      { url: `https://example.test/posts/${POST}`, actor: demoActorFor('ada') },
+    );
+    const forms = html.match(/<form\b[^>]*action="\/api\/posts\/[^"]*"[\s\S]*?<\/form>/g) ?? [];
+    const comment =
+      html.match(/<form\b[^>]*action="\/api\/comments\/[^"]*"[\s\S]*?<\/form>/g) ?? [];
+    return [...forms, ...comment];
+  };
+  for (const status of ['draft', 'published'] as const) {
+    const forms = await formsOf(status);
+    expect(forms).toHaveLength(2);
+    for (const form of forms) {
+      expect(form).toMatch(new RegExp(`name="${FORM_KEY_FIELD}"[^>]*value="${key}"`));
+    }
+  }
 });
 
 // An erased author's row keeps a stored placeholder; the reader sees the catalog's label instead.

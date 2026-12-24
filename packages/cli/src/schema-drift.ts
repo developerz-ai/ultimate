@@ -36,6 +36,7 @@ import type { Finding } from './output';
 import { findingFrom } from './output';
 import { appRowSecurity, type RowSecurityWanted, rowSecurityFindings } from './row-security-wanted';
 import { diffDeclaredSchema, type SchemaDifference } from './schema-diff';
+import { type LostRule, lostRule } from './schema-drift-rule';
 import { quoteArg } from './shell-quote';
 
 /**
@@ -67,7 +68,7 @@ export const appEntities: DeclaredEntities = async (root) => {
  * instruction: `@ultimat3/db` owns that wording, and a second one here would drift from it.
  */
 interface Repair {
-  /** One runnable command or one edit — never a second option behind a shell comment. */
+  /** One runnable command or one edit; a lost rule names its drop after it, for a rule removed on purpose. */
   readonly fix: string;
   /** Why this fix and not the obvious one, appended to the cause where the reader sees it. */
   readonly why?: string;
@@ -76,6 +77,7 @@ interface Repair {
 function repairFix(
   unrendered: readonly UnrenderedDeclaration[],
   difference: SchemaDifference,
+  rules: readonly LostRule[],
 ): Repair {
   // The entry ABOUT this difference first, then any entry at all. Reading `unrendered[0]`
   // unconditionally meant that in any app carrying an unrendered DEFAULT, every difference —
@@ -100,11 +102,28 @@ function repairFix(
       why: `${blocker.table}.${blocker.name} reaches no SQL, so regenerating would drop it — repair that before recording ${difference.name}`,
     };
   }
+  // A rule is declared again first, and dropped by whoever took it out on purpose: the other order
+  // had a reader who had lost a check delete it (#1869). Every other difference answers with that
+  // rule too, for the blocker's reason: one `x db gen`, whatever it is named, writes them all.
+  const own = rules.find((one) => one.table === difference.table && one.name === difference.name);
+  const rule = own ?? rules[0];
+  if (rule !== undefined) {
+    const others = rules.some((one) => one.declare !== rule.declare);
+    const alone = others ? ', with every other rule reported here put back first' : '';
+    return {
+      fix: `${rule.declare}. Removed on purpose${alone}: x db gen ${quoteArg(`drop ${rule.name}`)}`,
+      why:
+        own !== undefined
+          ? `${rule.holds}, and a drop lets in what it refused`
+          : `x db gen writes every difference in one migration, so it would drop ${rule.name} too — settle that first`,
+    };
+  }
   // "record", not "add": one finding covers a declaration the migrations never carried AND one they
   // carry differently, so `add` would be a wrong migration name for half of them. `undeclared` runs
-  // the DROP, and the other branch — the declaration may have been LOST rather than removed, which
-  // is the whole reason this direction is its own finding — rides in the cause: a `fix:` is one
-  // command, and a `# or …` after it was a shell comment nobody's paste would run.
+  // the DROP of a column, a table or an index no rule rides on, and the other branch — the
+  // declaration may have been LOST rather than removed, which is the whole reason this direction is
+  // its own finding — rides in the cause: a `fix:` is one command, and a `# or …` after it was a
+  // shell comment nobody's paste would run.
   // The name can be read off a sidecar on disk, so the description is SINGLE-quoted: inside
   // double quotes `$(…)` and a backtick still run, inside single quotes nothing does, and the line
   // stays the one runnable command naming the real object.
@@ -195,17 +214,19 @@ export async function checkSnapshotDrift(
   // record though no entity declares it, and that is the design rather than a difference.
   // Its own code, ahead of the generic diff: a flipped flag moves no entity and no source hash.
   const policies = rowSecurityFindings(entities, recorded, await rowSecurity(root));
-  const differences = diffDeclaredSchema(
-    recordRetired(snapshotOf(entities, wanted.tables), entities, recorded),
-    recorded,
-  );
+  const current = recordRetired(snapshotOf(entities, wanted.tables), entities, recorded);
+  const differences = diffDeclaredSchema(current, recorded);
   if (differences.length === 0) return policies;
   // `recorded` and not the entities alone: whether an `assert` is a LOSS depends on whether a
   // migration recorded a CHECK for it, which only the sidecar knows.
   const unrendered = unrenderedOf(entities, recorded);
+  const sides = { declared: current, recorded, entities };
+  const rules = differences.flatMap((difference) => lostRule(difference, sides) ?? []);
   return [
     ...policies,
-    ...differences.map((difference) => findingFor(difference, repairFix(unrendered, difference))),
+    ...differences.map((difference) =>
+      findingFor(difference, repairFix(unrendered, difference, rules)),
+    ),
   ];
 }
 

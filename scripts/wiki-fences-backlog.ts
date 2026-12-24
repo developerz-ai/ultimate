@@ -70,17 +70,6 @@ export const WIKI_FENCE_BACKLOG: Readonly<Record<string, number>> = {
   // why: imports `./entity`, `@myapp/db`: the app's own files, which a one-file fixture cannot
   // resolve
   'Entities-And-Migrations: // apps/web/app/widget/repo.ts — as `x g entity widget` writes it': 1,
-  // why: object members shown without their call, opening `embed:`; they do not parse alone
-  "Entities-And-Migrations: embed: { field: 'body', model: 'text-embedding-3-large' },": 1,
-  // why: imports `../app/posts/actions`, `../app/posts/jobs`, `../app/posts/live`,
-  // `../app/posts/mutator`, `./tasks`: the app's own files, which a one-file fixture cannot
-  // resolve
-  'Getting-Started: // apps/web/api/index.ts': 1,
-  // why: imports `../../../shared/client`, `@myapp/domain`: the app's own files, which a
-  // one-file fixture cannot resolve
-  'Getting-Started: // apps/web/app/posts/ui/publish-button.tsx': 1,
-  // why: imports `../api`: the app's own files, which a one-file fixture cannot resolve
-  'Getting-Started: // apps/web/shared/client.ts': 1,
   // why: the `handle` method shown without its `action({ … })`
   'Jobs-And-Workflows: async handle({ input, ctx }) {': 1,
   // why: object members shown without their call, opening `idempotencyKey:`; they do not parse

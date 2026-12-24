@@ -278,6 +278,7 @@ gate's `exercise` step, around each primitive's own call: B, then A, then B agai
 | an effect past the guard — a mail to A's address, an outbound body, an enqueued job's input | the same marks, in the effect's payload |
 | a cache key without the tenant | the second B leg, after A filled the entry |
 | a write by input id — update, delete, soft delete | a digest of each of A's seeded rows, before and after each B leg |
+| the framework's `x_users`, which no repository scopes: a member directory, a suspend, with no `org_id` in it | A's own actor is a row of it: its address and id in B's answer, its digest around each B leg. A warning on 33.x, red on 34.0.0 |
 
 ```
 X_TENANT_LEAK: another tenant's row reached a call's output or effect
@@ -291,7 +292,9 @@ X_TENANT_LEAK: another tenant's row reached a call's output or effect
 | `public`, as a declared sweep | a job that reads every org on purpose says so with `crossTenant(reason, fn)`, and its input names no org's rows. The proof sees the scope and quotes the reason; the read half is skipped, a crossed **write** is still red. The same scope in an action or a query, or in a job handed A's id, is still `X_TENANT_LEAK` |
 | `public`, as a tenantless job | a job declaring `tenant: 'none'` whose input names none of A's rows — a nightly cleanup across every org, input `{ occurrenceMs }`. No org and no id of B's choosing reaches its run, so B's run is A's run: what it writes it writes for every enqueuer. The **write** half is skipped, the read half kept. Handed one of A's ids it is crossed as ever; an action or a query handed no id still crosses, since B's org runs it |
 | `global` | a query whose every statement read an `entity('<name>', { global: '<why>' })` table — a plan catalog the same for every org. No row of A's exists to come back, so the reasons are quoted; a crossed **write** is still red. One other entity, or one hand-written statement, and it stays `unproven` |
+| `global`, as a directory | a query whose exercise entry says `globalUsers: '<why>'`: every tenant may read `x_users` through it, and it reads no other table that could hold a tenant's row. A crossed **write** still counts |
 | `unproven` | A's own call was not reached (that record is already red as `X_CONTRACT_EXERCISE_UNREACHED`), or a query answered A none of A's rows — B's empty answer then proves nothing |
+| `proven`, with `unjudged` | clean, but it read or changed a framework table the pass holds no row of A's in (`x_sessions`; `x_users` from a job): not judged there, a warning. Test it with two tenants of your own |
 
 B holds the role A held, minus `tenancy:cross`. **Not checked**: a `route` `load` and a `task`
 are not walked, so raw SQL there is outside the proof; neither is another user in the **same**

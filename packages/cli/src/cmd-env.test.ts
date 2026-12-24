@@ -117,6 +117,43 @@ describe('unit · x env check', () => {
     expect(record(record(result.data)['values'] as JsonValue)['RETRIES']).toBe(3);
   });
 
+  // A value the boot accepts with a warning is reported beside the verdict: red here would refuse
+  // an app that boots (#1842).
+  test('a required string that is blank is a warning in data: no finding, exit 0', async () => {
+    const dir = join(base, 'check-blank');
+    await Bun.write(
+      join(dir, 'app.config.ts'),
+      `export const envSchema = {
+  STRIPE_KEY: { type: 'string', secret: true },
+  REGION: { type: 'string' },
+};
+export const config = { name: 'fixture' };
+`,
+    );
+    const run = (key: string) =>
+      envCommand.run(
+        context(['env', 'check', '--json'], dir, {
+          STRIPE_KEY: key,
+          REGION: 'eu',
+          ULTIMATE_ENV: 'development',
+        }),
+      );
+    const blank = await run(' \t ');
+    expect(blank.ok).toBe(true);
+    expect(blank.exitCode).toBe(0);
+    expect(blank.findings).toEqual([]);
+    expect(record(blank.data)['warnings']).toEqual([
+      {
+        code: 'X_ENV_MISSING',
+        cause: 'STRIPE_KEY is set to no usable value (expected a string that is not blank)',
+        fix: "grep -n -e '^STRIPE_KEY=' .env*   # the line to set to a string that is not blank",
+      },
+    ]);
+    expect(JSON.stringify(blank)).not.toContain('\\t');
+    // Nothing to say: the document is the one every reader already parses.
+    expect('warnings' in record((await run('sk_1')).data)).toBe(false);
+  });
+
   // One table for the whole report: `checkEnv` read `process.env` while the command was handed
   // `ctx.env`, so the app's keys and the framework's below could be judged against two processes.
   test('the declared keys are read from the environment the command was handed', async () => {

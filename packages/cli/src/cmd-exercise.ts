@@ -35,9 +35,11 @@ import {
   exerciseReport,
   renderExerciseTable,
   slowestProofLines,
+  usersLeakWarnings,
 } from './exercise-findings';
 import { exerciseFloorVerdict } from './exercise-floor-verdict';
 import { readExerciseOverrides } from './exercise-overrides';
+import { withSimulatedCrashesFolded } from './exercise-quiet';
 import { EXERCISE_APP_URL, servedInProcess } from './exercise-route-api';
 import { emptyReachWarnings, routeLoadWarnings } from './exercise-routes';
 import { readExerciseSeed } from './exercise-seed';
@@ -66,7 +68,9 @@ export const exerciseCommand: CliCommand = {
     const seed = readExerciseSeed(ctx.args);
     // Read before anything loads: a refused split runs nothing.
     readExerciseShard(ctx.args, ctx.args.positionals[0]);
-    return withExerciseProcess(root, ctx.env, () => exercise(ctx, root, seed));
+    return withSimulatedCrashesFolded(ctx.env, () =>
+      withExerciseProcess(root, ctx.env, () => exercise(ctx, root, seed)),
+    );
   },
 };
 
@@ -144,10 +148,14 @@ async function exercisePass(
       ? exerciseFloorVerdict(records, (await readVerifyFloor(root))?.exercise)
       : { findings: [], warnings: [] };
   // Warnings, never red on `main`: no floor key opts a page read in yet (`exercise-routes.ts`).
-  // First: a view every tenant reads whole is the one line here that is a leak.
-  const views = whole ? viewTenantWarnings(describeEntities()) : [];
+  // First: the lines here that are a leak, whatever slice ran — a member directory every tenant is
+  // shown, then a view every tenant reads whole.
+  const leaks = [
+    ...usersLeakWarnings(records),
+    ...(whole ? viewTenantWarnings(describeEntities()) : []),
+  ];
   const warnings = [
-    ...views,
+    ...leaks,
     ...floor.warnings,
     ...routeLoadWarnings(routes),
     ...(only === undefined ? emptyReachWarnings(records) : []),
@@ -178,7 +186,7 @@ async function exercisePass(
         ? msg('cli.exercise.none')
         : msg('cli.exercise.summary', { ...report.counts, file: reportFile }),
     lines: [
-      ...views.map((warning) => `! ${warning}`),
+      ...leaks.map((warning) => `! ${warning}`),
       msg('cli.exercise.seed', { seed }),
       ...renderExerciseTable(records),
       ...(phases === undefined ? [] : [exercisePhaseLine(phases)]),
@@ -186,7 +194,7 @@ async function exercisePass(
       ...tenantFindingLines(records),
       ...crashFindingLines(records),
       ...planSweepLines(records),
-      ...warnings.slice(views.length).map((warning) => `! ${warning}`),
+      ...warnings.slice(leaks.length).map((warning) => `! ${warning}`),
     ].map((line) => `  ${line}`),
     findings,
     // The warning lines ride in `--json` too (`lines` never holds what the document lacks).

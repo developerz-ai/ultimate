@@ -217,6 +217,10 @@ export function classify(before: ApiSymbol, after: ApiSymbol, consumedOnly = fal
   if (was.kind === 'number' && now.kind === 'number') {
     return compatible('its number changed, and it is still a number');
   }
+  // The same decision: a schema change is an app's to see (`X_DB_DRIFT`), never its compiler's.
+  if (was.kind === 'script' && now.kind === 'script') {
+    return compatible('its text of several lines changed, and it is still one');
+  }
   if (was.kind === 'function' && now.kind === 'function') {
     if (was.returns !== now.returns) return breaks('its return type changed');
     // Either side read from a `type … = (…) =>` alias: judged as something an app implements.

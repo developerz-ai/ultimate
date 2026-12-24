@@ -13,12 +13,10 @@ import {
   testPorts,
   testServicesFiles,
 } from '../templates/scaffold-test-services';
-import type { Codemod, CodemodResult } from './codemod';
+import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
 import type { FileText } from './engine-edits';
 import { readText } from './engine-edits';
-
-const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
 // Fixed-port scaffolds shipped this pin. Keep it independent of future scaffold image bumps.
 const FIXED_PORTS_IMAGE =
@@ -79,13 +77,30 @@ function heldBack(files: readonly PortFile[]): CodemodResult {
   return { changed: [], skipped };
 }
 
+/**
+ * A stack that names no app this can read its ports from: each file still on a fixed port is listed.
+ * One on ports of its own already shares none.
+ */
+async function unnamed(app: CodemodApp): Promise<CodemodResult> {
+  const fixed = Object.values(TEST_PORTS).map(String);
+  const skipped: CodemodResult['skipped'][number][] = [];
+  for (const path of [TEST_COMPOSE_PATH, TEST_ENV_PATH]) {
+    const text = (await readText(app, path))?.text ?? '';
+    const held = fixed.filter((port) => new RegExp(`:${port}\\b`).test(text));
+    if (held.length === 0) continue;
+    const reason = `it is on ${held.join(', ')}, the ports every app once shared, and ${TEST_ENV_PATH} has no TEST_DATABASE_URL naming this app as x new wrote it, so none was picked for it: give ${TEST_COMPOSE_PATH} and ${TEST_ENV_PATH} the same ports of your own if two apps share this machine`;
+    skipped.push({ path, reason });
+  }
+  return { changed: [], skipped };
+}
+
 export const codemod: Codemod = {
   id: 'test-ports',
   since: '31.27.0',
   summary: `${TEST_COMPOSE_PATH} and ${TEST_ENV_PATH} publish this app's own test ports, so two apps on one machine run at once`,
   async run(app) {
     const kebab = appName((await readText(app, TEST_ENV_PATH))?.text ?? '');
-    if (kebab === undefined) return NOTHING;
+    if (kebab === undefined) return unnamed(app);
     const name = names(kebab);
     const files: PortFile[] = [];
     for (const { path, contents } of testServicesFiles(name)) {
