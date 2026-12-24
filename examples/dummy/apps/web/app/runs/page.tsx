@@ -257,9 +257,9 @@ export const config = defineRoute({
   // which keeps what was typed, picked or focused before it mounted (`mountOver`); the page boot
   // +2,173 B (85,134 → 87,307), a refused realtime session that heals and a change feed no one
   // tenant can stop, and the inline runtime +135 B. Raised 281kb → 290kb.
-  // measured: 299,307 B (2026-12-24; x build --target static; was 296,162) — why: the page boot
-  // +2,921 B (87,307 → 90,228): a write queued offline that the server refuses leaves the queue and
-  // is kept for the page to show, and a live read refused during an outage is asked again; the
+  // measured: 299,476 B (2026-12-24; x build --target static; was 296,162) — why: the page boot
+  // +3,090 B (87,307 → 90,397): a write queued offline that the server refuses leaves the queue and
+  // is kept for the page to show, and one that waits is asked again, as a refused live read is; the
   // client router +194 B. Raised 290kb → 293kb.
   budget: { js: '293kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.

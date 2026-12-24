@@ -327,7 +327,7 @@ export {
 export { refuseAbandoned } from './transaction-guard';
 export type { DbTx, IsolationLevel, TransactionOptions } from './transaction-options';
 export { beginStatement } from './transaction-options';
-export { transactionRevision } from './transaction-revision';
+export { transactionLive, transactionRevision } from './transaction-revision';
 export { setTransactionSettings, transactionSettings } from './transaction-settings';
 export type { GeneratableForm } from './ungeneratable';
 export { GENERATABLE_FORMS, ungeneratableStatements } from './ungeneratable';

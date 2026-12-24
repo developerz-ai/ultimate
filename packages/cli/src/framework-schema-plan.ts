@@ -128,8 +128,11 @@ const namesOf = (...kinds: readonly Target['kind'][]): readonly string[] =>
  * ONE read of the system catalogs, so no framework table is locked, whoever holds one. Names are
  * read in `current_schema()`, where an unqualified `create … if not exists` looks for them.
  *
- * An index still being built concurrently is not valid yet either. `pg_stat_progress_create_index`
- * names it for as long as its command runs, so it is left to whoever is building it.
+ * An index still being built concurrently is not valid yet either, and is left to whoever builds
+ * it. Which index that is, Postgres tells only the role building it; the pid of a build it tells
+ * everyone, and so the lock that pid holds on the table until it ends. The lock alone would not do:
+ * an autovacuum holds the same one. Another INVALID index of that table waits with it, for the next
+ * apply: nothing can drop it before the build ends.
  */
 export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkCatalog> {
   const rows = await client.query<CatalogRow>(sql`
@@ -140,7 +143,10 @@ export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkC
                       where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped), '') as columns,
            t.relname::text as on_table,
            coalesce(not i.indisvalid and not exists (
-             select 1 from pg_stat_progress_create_index b where b.index_relid = c.oid
+             select 1 from pg_stat_progress_create_index b join pg_locks l on l.pid = b.pid
+              where l.locktype = 'relation' and l.relation = i.indrelid and l.granted
+                and l.mode = 'ShareUpdateExclusiveLock'
+                and l.database = (select oid from pg_database where datname = current_database())
            ), false) as invalid
       from pg_class c join here on here.oid = c.relnamespace
       left join pg_index i on i.indexrelid = c.oid

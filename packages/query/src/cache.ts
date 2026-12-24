@@ -8,10 +8,10 @@
 import type { CacheStack, CacheTag, CacheTier, MemoFlights } from '@ultimat3/cache';
 import { cacheStack, memoFlights, registeredTiers, tagKeys } from '@ultimat3/cache';
 import type { Actor, Clock, Ctx } from '@ultimat3/core';
-import { assertNever, fingerprint } from '@ultimat3/core';
-import { transactionRevision, withPrimaryReads } from '@ultimat3/db';
+import { assertNever, fingerprint, parentContext } from '@ultimat3/core';
+import { transactionLive, transactionRevision, withPrimaryReads } from '@ultimat3/db';
 import { memoryJournal } from '@ultimat3/entity';
-import { memoryTxOpen } from '@ultimat3/entity/internal/memory-tx';
+import { forgetPreloaded, memoryTxOpen } from '@ultimat3/entity/internal/memory-tx';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -32,7 +32,56 @@ export const DEFAULT_READ_CACHE_TTL_MS = 60_000;
  * An evicted entry is one more read of the source, never a wrong answer.
  */
 export function requestMemo(ctx: Ctx): MemoFlights {
-  return memoFlights(ctx, 'query');
+  // A name per era, so what the request read before a transaction it read in is not found after it.
+  const era = eraOf(ctx);
+  return memoFlights(ctx, era === 0 ? 'query' : `query:${String(era)}`);
+}
+
+/** The transactions a request read in: how many are over, and how to ask that of the others. */
+interface ReadIn {
+  over: number;
+  readonly open: Map<object, () => boolean>;
+}
+
+const readIn = new WeakMap<Ctx, ReadIn>();
+
+/** The context the request began with: a read made `.as()` another actor is still this request's. */
+function requestOf(ctx: Ctx): Ctx {
+  let first = ctx;
+  for (let at = parentContext(ctx); at !== undefined; at = parentContext(at)) first = at;
+  return first;
+}
+
+/**
+ * How many transactions this request READ in are over. Each one moves the request on: it was shown
+ * rows as of then, so nothing it kept from before may answer it again.
+ *
+ * Asked of the transaction, never told by its `onCommit`: a COMMIT whose answer was lost runs no
+ * hook, and the read that comes next is the one that finds out. One the request only WROTE in does
+ * not count. The repository opens one of its own around many single writes, and a loop of those would
+ * read what it checks against once per turn; `fresh: true` reads past a write, as it does outside.
+ */
+function eraOf(ctx: Ctx): number {
+  const seen = readIn.get(requestOf(ctx));
+  if (seen === undefined) return 0;
+  for (const [transaction, isOver] of seen.open) {
+    if (!isOver()) continue;
+    seen.open.delete(transaction);
+    seen.over += 1;
+    // `entity` learns of an ended transaction from its own calls: raw SQL inside made none.
+    forgetPreloaded();
+  }
+  return seen.over;
+}
+
+function noteReadIn(ctx: Ctx, transaction: object, isOver: () => boolean): void {
+  const request = requestOf(ctx);
+  const seen = readIn.get(request) ?? { over: 0, open: new Map() };
+  readIn.set(request, seen);
+  if (seen.open.has(transaction)) return;
+  // Those that are over leave here too: a job that reads only inside asks nothing outside.
+  eraOf(ctx);
+  seen.open.set(transaction, isOver);
 }
 
 /**
@@ -128,40 +177,58 @@ export function cacheKeyFor(
   return `query:${name}:${authority}:${fingerprint(input)}:${tagKeys(tags).join(',')}`;
 }
 
-/** The memory store's transaction, which an app's unit tests open where production opens a real one. */
-function inMemoryTransaction(): boolean {
-  const tx = memoryJournal();
-  return tx !== undefined && memoryTxOpen(tx);
+/** Where one read is kept, and where it is read from. */
+interface Place {
+  readonly memo: MemoFlights | undefined;
+  readonly key: string;
+  readonly inside: boolean;
 }
 
 /**
- * Where the memo keeps a read. Inside a transaction, under that stretch of it (`transactionRevision`):
- * its rows may be rolled back, so nothing after it may be answered by them, and a read made before a
- * write or a lock in it is not the answer after. `undefined` is "keep nothing": the memory
- * transaction counts no writes, and a read there costs no statement.
+ * Inside a transaction a read is kept under that stretch of it (`transactionRevision`): its rows may
+ * be rolled back, so nothing after it may be answered by them, and a read made before a write or a
+ * lock in it is not the answer after. The memory transaction, which an app's unit tests open where
+ * production opens a real one, counts no writes, and a read there costs no statement: no memo.
  */
-function memoSlot(key: string): string | undefined {
-  const revision = transactionRevision();
-  if (revision !== undefined) return `${key}\u0000tx:${String(revision)}`;
-  return inMemoryTransaction() ? undefined : key;
+function placeOf(ctx: Ctx, key: string): Place {
+  const live = transactionLive();
+  if (live !== undefined) {
+    noteReadIn(ctx, live, () => !live.value);
+    return {
+      memo: memoFlights(ctx, 'query'),
+      key: `${key}\u0000tx:${String(transactionRevision())}`,
+      inside: true,
+    };
+  }
+  const memory = memoryJournal();
+  if (memory !== undefined && memoryTxOpen(memory)) {
+    noteReadIn(ctx, memory, () => !memoryTxOpen(memory));
+    return { memo: undefined, key, inside: true };
+  }
+  return { memo: requestMemo(ctx), key, inside: false };
 }
+
+/**
+ * `run`, for a request a transaction has moved on: on the primary. After a read-only transaction
+ * the scope has not written, and a replica may be behind the rows that transaction showed.
+ */
+const current = <T>(ctx: Ctx, run: () => Promise<T>): Promise<T> =>
+  eraOf(ctx) === 0 ? run() : withPrimaryReads(run);
 
 /**
  * One execution per key per request: the first caller runs it, every caller after joins it. Inside a
- * transaction, per stretch of it with no write between (`memoSlot`).
+ * transaction, per stretch of it with no write between, and once more when it is over (`eraOf`).
  *
  * This is the layer a query gets whether or not it declares `cache:` — an uncached read asked
  * once per row of a list is the N+1 the memo exists to collapse.
  */
 export async function readOnce<T>(ctx: Ctx, key: string, run: () => Promise<T>): Promise<T> {
-  const slot = memoSlot(key);
-  if (slot === undefined) return await run();
-  const memo = requestMemo(ctx);
-  const joined = memo.get(slot);
+  const place = placeOf(ctx, key);
+  const joined = place.memo?.get(place.key);
   // Already answered or already being answered: the second reader waits on the first read
   // rather than starting a competing one. Awaiting a settled promise costs a microtask.
   if (joined !== undefined) return (await joined) as T;
-  return publish(memo, slot, run);
+  return publish(ctx, place, run);
 }
 
 /**
@@ -175,8 +242,7 @@ export async function readOnce<T>(ctx: Ctx, key: string, run: () => Promise<T>):
  */
 export async function readFresh<T>(ctx: Ctx, key: string, run: () => Promise<T>): Promise<T> {
   // `async`, so a `run` that throws synchronously rejects like every other failed read.
-  const slot = memoSlot(key);
-  return await (slot === undefined ? run() : publish(requestMemo(ctx), slot, run));
+  return await publish(ctx, placeOf(ctx, key), run);
 }
 
 /**
@@ -184,10 +250,10 @@ export async function readFresh<T>(ctx: Ctx, key: string, run: () => Promise<T>)
  * drops it and a later read in the same request retries — only ours: a fresh read may have
  * replaced this entry already, and evicting that one would discard a live answer (`holdValue`).
  */
-function publish<T>(memo: MemoFlights, key: string, run: () => Promise<T>): Promise<T> {
+function publish<T>(ctx: Ctx, { memo, key, inside }: Place, run: () => Promise<T>): Promise<T> {
   // Published before the first await, so a reader arriving in the same tick finds this read.
-  const flight = run();
-  memo.publish(key, flight);
+  const flight = inside ? run() : current(ctx, run);
+  memo?.publish(key, flight);
   return flight;
 }
 
@@ -225,7 +291,9 @@ function stackFor(clock: Clock): CacheStack {
  *
  * Inside an open transaction there is no ladder: the source answers, on the transaction's own
  * connection. What it reads is uncommitted, so a tier would serve it to everyone and keep it past a
- * rollback; and what a tier holds is from before the transaction's own writes.
+ * rollback; and what a tier holds is from before the transaction's own writes. Nor is there one for
+ * the request once that transaction is over: a tier may hold the row from before it until the bust
+ * lands, and for the whole `ttlMs` when nothing busts it.
  */
 export function readThrough<T>(
   ctx: Ctx,
@@ -236,7 +304,7 @@ export function readThrough<T>(
   negativeTtlMs: number | null = null,
 ): Promise<T> {
   return readOnce(ctx, key, () =>
-    transactionRevision() !== undefined || inMemoryTransaction()
+    placeOf(ctx, key).inside || eraOf(ctx) > 0
       ? run()
       : fill(ctx.clock, key, { ttlMs, negativeTtlMs }, tags, run),
   );

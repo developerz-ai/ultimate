@@ -3,6 +3,7 @@
 // seeded one. Every other such table holds no row of A's: a call that read one is not judged there.
 
 import type { Actor } from '@ultimat3/core';
+import { appRelations } from './app-relations';
 import { usersClient } from './exercise-actor-user';
 import type { TenantLeg } from './exercise-report';
 import type { SeedEntity } from './seed-graph-shape';
@@ -22,6 +23,8 @@ export interface TenantUser {
 export interface FrameworkRows {
   /** The tables the app's entities declare: an `x_*` one among them is seeded, and judged. */
   readonly declared: ReadonlySet<string>;
+  /** What else a call can read a tenant's row from (`tenant-evidence.ts`). */
+  readonly others: ReadonlySet<string>;
   /** A's own `x_users` row, or why there is none B could be caught with. */
   readonly user: TenantUser | { readonly none: string };
   /** The entry's `globalUsers`: why every tenant may read `x_users` through this primitive. */
@@ -70,7 +73,16 @@ export async function frameworkRows(
 ): Promise<FrameworkRows | undefined> {
   if (!options.entities.some((entity) => entity.$tenantColumn !== null)) return undefined;
   const declared = new Set(options.entities.map((entity) => entity.$table));
-  return { declared, user: await userOf(options), globalUsers: options.globalUsers };
+  const client = await usersClient();
+  const others = new Set([
+    ...declared,
+    ...(client === undefined ? [] : await appRelations(client)),
+  ]);
+  others.delete(USERS_TABLE);
+  for (const entity of options.entities) {
+    if (entity.$describe().global !== undefined) others.delete(entity.$table);
+  }
+  return { declared, others, user: await userOf(options), globalUsers: options.globalUsers };
 }
 
 async function userOf(options: FrameworkRowsOptions): Promise<FrameworkRows['user']> {

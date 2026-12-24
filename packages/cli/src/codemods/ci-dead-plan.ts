@@ -26,7 +26,8 @@ const RUNS_AFTER_FAILURE = /(?:!cancelled|always)\(\)/;
 
 export const codemod: Codemod = {
   id: 'ci-dead-plan',
-  since: '33.2.0',
+  // Repaired since 33.2.0, which said nothing of what it left: an app on it runs this again.
+  since: '33.3.0',
   summary: `${CI_WORKFLOW_PATH}: the verdict job runs, and is red, when the plan job failed; skipped, GitHub counted it as passed`,
   async run(app) {
     const text = await app.read(CI_WORKFLOW_PATH);

@@ -7,14 +7,14 @@
 // somebody remembered to write.
 
 import type { Clock } from '@ultimat3/core';
-import { assert, finiteCount, nanoid, renderThrowable, systemClock } from '@ultimat3/core';
+import { assert, finiteCount, logger, nanoid, renderThrowable, systemClock } from '@ultimat3/core';
 import type { StorageDriver, StorageListEntry, StorageObject } from './driver';
 import { isStorageError, objectNotFound, orgMismatch, tooLarge } from './errors';
-import { alreadyPromoted, notPending, objectChanged } from './errors-promote';
+import { alreadyPromoted, attachedByAnother, notPending, objectChanged } from './errors-promote';
 import { assertSafeKey, isWithinOrg, orgPrefix, scopedKey } from './path';
 import type { UploadPolicy } from './upload';
 import { SNIFF_WINDOW_BYTES, validateStoredHead } from './upload';
-import { SCAN_SEGMENT, scanAttempt, scanning } from './upload-scan';
+import { digestOf, SCAN_SEGMENT, scanAttempt, scanning } from './upload-scan';
 
 /** The one segment an unattached upload lives under. `sweepOrphans` reads only this prefix. */
 export const PENDING_SEGMENT = 'pending';
@@ -155,13 +155,18 @@ async function assertCopyIsWhatWasJudged(
  * `X_STORAGE_QUARANTINED`, the upload pending, and no policy overrides it. None ever touches the
  * row's key. This is the ONE scan path: the v30 `quarantine: true` segment is retired.
  *
- * A source that is gone with the destination already there is `X_STORAGE_ALREADY_PROMOTED`
- * (409, `meta.attachedKey`), never the destination answered as if this call had moved it, and so is
- * a call another one overtook: of two confirms at once, one moves the file and one is told. 27.1.0
- * answered it: a confirm sent twice then inserted a second row for one key, that insert failed,
- * and its cleanup deleted the FIRST row's bytes. Only the call that moved the bytes may hand them
- * back; a retry is told where they are and answers the row that holds them. A source that is gone
- * with NO destination is still `X_STORAGE_NOT_FOUND`.
+ * The pending object is what says whether a confirm finished. GONE, with the destination there, is
+ * `X_STORAGE_ALREADY_PROMOTED` (409, `meta.attachedKey`), never the destination answered as if this
+ * call had moved it, and so is a call another one overtook. 27.1.0 answered it: a confirm sent twice
+ * then inserted a second row for one key, that insert failed, and its cleanup deleted the FIRST
+ * row's bytes. A retry is told where they are and answers the row that holds them. A source that is
+ * gone with NO destination is still `X_STORAGE_NOT_FOUND`.
+ *
+ * STILL THERE, with these bytes on the row's key, is a confirm that did not finish: its copy's
+ * answer was lost, or its process died, and its app wrote no row. It is finished and the object
+ * answered. A second confirm that comes between the first one's copy and its delete looks the same
+ * and is answered too, so an app's clean-up asks which row holds the key before it deletes it. A
+ * pending object that cannot be deleted refuses nothing: the file is attached, and the sweep has it.
  *
  * The copy is `disk.copy`, not `get` + `put`: promotion used to download the whole object into
  * this process and upload it again, so attaching a 500MB file moved a gigabyte through the pod
@@ -201,9 +206,10 @@ export async function promoteAttachment(input: PromoteAttachmentInput): Promise<
     object = await attach(disk, source, attached, pending);
     await assertCopyIsWhatWasJudged(disk, source, object, input.policy);
   } catch (error) {
-    // Overtaken: the other of two confirms moved it, which is no missing upload. Or this call's own
-    // copy got no answer: it cannot claim the move, and the file is where the row wants it.
-    if (isOvertaken(error) && holdsUpload(await disk.stat(attached), pending)) {
+    // Gone under this call's feet: another confirm finished the move, which is no missing upload.
+    // Its size is all that can still be asked of it: a file of another one is not it.
+    const gone = codeOf(error) === 'X_STORAGE_NOT_FOUND';
+    if (gone && (await disk.stat(attached))?.size === pending.size) {
       throw alreadyPromoted(input.key, attached, input.orgId);
     }
     throw error;
@@ -212,35 +218,47 @@ export async function promoteAttachment(input: PromoteAttachmentInput): Promise<
     // never a refusal of a promotion that already happened.
     if (scanned !== undefined) await disk.delete(scanned.key).catch(() => undefined);
   }
-  await disk.delete(input.key);
+  // The file is attached whatever becomes of this: refused here, the app would write no row for it.
+  await disk.delete(input.key).catch((error: unknown) => {
+    logger.warn('storage.promote.pending_kept', {
+      key: input.key,
+      attachedKey: attached,
+      reason: renderThrowable(error),
+    });
+  });
   return object;
 }
 
-const OVERTAKEN: ReadonlySet<string> = new Set([
-  'X_STORAGE_NOT_FOUND',
-  'X_STORAGE_OBJECT_CHANGED',
-  'X_STORAGE_WRITE_OUTCOME_UNKNOWN',
-]);
-const isOvertaken = (error: unknown): boolean => isStorageError(error) && OVERTAKEN.has(error.code);
+const codeOf = (error: unknown): string | undefined =>
+  isStorageError(error) ? error.code : undefined;
+
+/** Which of two objects was written first, where the disk tells: S3 does, in whole seconds. */
+const writtenAfter = (one: StorageObject, other: StorageObject): boolean =>
+  one.lastModified !== undefined &&
+  other.lastModified !== undefined &&
+  one.lastModified.getTime() > other.lastModified.getTime();
+
+const sameEtag = (one: StorageObject, other: StorageObject): boolean =>
+  one.etag !== '' && one.etag === other.etag;
 
 /**
- * Whether the row's key holds THIS upload, moved there by another call: written after the upload was
- * put, or in the same instant (S3 tells whole seconds) under the same etag. The etag alone decides
- * where a disk keeps no instant; it cannot on a bucket that mints one per copy (SSE-KMS), and the
- * same file attached EARLIER under a name used twice is not this upload.
+ * Whether two objects are one file. Another etag does not say they differ: SSE-KMS mints one per
+ * copy, and a copy of an upload in parts has another than the parts did. So the bytes say it, both
+ * read as streams, and only for two of one size.
  */
-function holdsUpload(there: StorageObject | undefined, pending: StorageObject): boolean {
-  if (there === undefined) return false;
-  const same = pending.etag !== '' && there.etag === pending.etag;
-  const [put, moved] = [pending.lastModified?.getTime(), there.lastModified?.getTime()];
-  if (put === undefined || moved === undefined) return same;
-  return moved > put || (moved === put && same);
-}
+const isOneFile = async (
+  disk: StorageDriver,
+  one: StorageObject,
+  other: StorageObject,
+): Promise<boolean> =>
+  sameEtag(one, other) ||
+  (one.size === other.size && (await digestOf(disk, one)) === (await digestOf(disk, other)));
 
 /**
- * Onto a key that holds nothing, so that of two confirms at once one lands, whichever process each
- * runs in. A key that holds ANOTHER file is replaced, as it always was: an app that names its
- * uploads itself may use a name twice.
+ * Onto the row's key. A file already there is written over in two cases. It is this upload, put
+ * there by a confirm that did not finish. Or it was there before the upload was: an app that names
+ * its uploads itself replaces a cover by a new one of the same name. ANOTHER file attached since the
+ * upload was put is somebody else's, and refused.
  */
 async function attach(
   disk: StorageDriver,
@@ -252,11 +270,15 @@ async function attach(
   try {
     return await disk.copy(source.key, attached, { ifMatch, ifAbsent: true });
   } catch (error) {
-    if (!isStorageError(error) || error.code !== 'X_STORAGE_OBJECT_CHANGED') throw error;
-    const there = await disk.stat(attached);
-    if (there === undefined || holdsUpload(there, pending)) throw error;
-    return disk.copy(source.key, attached, { ifMatch });
+    if (codeOf(error) !== 'X_STORAGE_OBJECT_CHANGED') throw error;
   }
+  // Asked of the pending object, because a scanned attempt outlives it.
+  if (!(await disk.exists(pending.key))) throw objectNotFound(disk.name, pending.key);
+  const there = await disk.stat(attached);
+  if (there && writtenAfter(there, pending) && !(await isOneFile(disk, there, pending))) {
+    throw attachedByAnother(pending.key, attached);
+  }
+  return disk.copy(source.key, attached, { ifMatch });
 }
 
 /**

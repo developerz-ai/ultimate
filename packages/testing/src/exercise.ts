@@ -124,6 +124,7 @@ class BindThrew {
 const tablesOf = (segments: readonly Observed[]) => ({
   reads: readsOf(segments),
   framework: segments.flatMap((segment) => segment.framework ?? []),
+  sources: segments.flatMap((segment) => segment.sources ?? []),
 });
 
 /**
@@ -255,7 +256,8 @@ async function attack(
     offCrossings();
   }
   const payloads = [...observed.payloads, ...(await queuedPayloads(subject))];
-  return { output, payloads, crossings, framework: observed.framework };
+  const { framework, sources } = observed;
+  return { output, payloads, crossings, framework, sources };
 }
 
 async function exerciseOne(

@@ -57,6 +57,20 @@ describe('unit · codemod dockerignore-tests', () => {
     expect(await codemod.run(memoryCodemodApp({}))).toEqual({ changed: [], skipped: [] });
   });
 
+  // Docker reads no braces: the line names one file, so all 152 tests of one app stayed in its image.
+  test('a glob in braces covers nothing, and the two that do are added under it', async () => {
+    const held = 'node_modules\n**/*.test.{ts,tsx}\n';
+    expect(await carried(held, ['apps/web/a.test.ts', 'packages/db/b.test.tsx'])).toEqual({
+      text: `${held}${IGNORED_TESTS}`,
+      reasons: [],
+    });
+  });
+
+  test('a folder let back in after them keeps no test: nothing is left to say', async () => {
+    const held = '**/*.test.ts\n**/*.test.tsx\n!apps\n';
+    expect(await carried(held, ['apps/web/a.test.ts'])).toEqual({ text: held, reasons: [] });
+  });
+
   // The last matching line decides, so a line added after the app's own `!` would undo it.
   test('a test the app keeps in the image stays there, and is said', async () => {
     const { text, reasons } = await carried('.git\n!apps/web/smoke.test.ts\ndocs\n', [

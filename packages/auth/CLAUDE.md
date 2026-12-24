@@ -137,7 +137,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
-  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members;
+  `getSessionWithUser`, `findUsersByIds` and `findVerification`, each with a fallback;
   `listSessionsCreatedBefore` (without it no `ended` is announced); `renamePasskey` and
   `listApiKeysByOrg`, whose one caller refuses.
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
@@ -203,7 +203,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `workload.ts` | a workload JWT (K8s SA / SPIFFE / IMDS / RFC 8693) → a `ServiceIdentity`; `checkWorkloadToken`, the verdict form |
 | `jwt-bearer-resolver.ts` | an external bearer JWT → `{ actor, scopes } \| null` |
 | `revocation.ts` | per-user, per-org and before-an-instant sweeps; `disableUser` (sessions and api keys) |
-| `member-invite.ts` / `member-invite-marks.ts` | `defineMemberInvite`: a verification purpose keyed on (tenant, address), accept into `orgId` via `updatePrivileges`; revoke = link, plus membership + sessions only where a `joined` mark proves an invite granted it. The `joined`/`revoked` marks make a racing revoke win without a transaction |
+| `member-invite.ts` / `member-invite-marks.ts` | `defineMemberInvite`: a verification purpose keyed on (tenant, address), accept into `orgId` via `updatePrivileges`; revoke = link, plus membership + sessions only where a `joined` mark proves an invite granted it. The marks make a racing revoke win. `accept` names a state to the link's holder only |
 | `unverified-account.ts` | does an unverified account have a live way in; `accept` asks |
 | `link-login.ts` | `signInWithLink`: a consumed link → `LoginResult`, or `X_MFA_REQUIRED` and no session. Refuses a purpose not declared `signIn: true` (the built-ins never are) and an unverified account |
 | `mfa-challenge.ts` | the sealed challenge `X_MFA_REQUIRED` carries, and `completeMfa` |

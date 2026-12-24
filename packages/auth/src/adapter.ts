@@ -244,6 +244,19 @@ export interface VerificationStore {
     identifier: string,
     tokenHash: string,
   ): Promise<AuthVerification | null>;
+  /**
+   * The row `takeVerification` would take, and nothing taken: `null` for a wrong hash and a row
+   * already consumed. Expiry is the caller's to judge. Read where a write is seen at once, never a
+   * replica that may lag. For a flow that must say something to the holder of a link and nothing to
+   * anybody else before it spends the link (`defineMemberInvite`'s `accept`). Optional, unlike the
+   * rest of the seam, so an adapter written before it still binds: its `accept` then answers a
+   * guess by the account's state (`wiki/Auth.md`, "Member invites").
+   */
+  findVerification?(
+    purpose: string,
+    identifier: string,
+    tokenHash: string,
+  ): Promise<AuthVerification | null>;
 }
 
 export interface AuthApiKeyRecord {

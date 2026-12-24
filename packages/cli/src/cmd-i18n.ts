@@ -364,7 +364,9 @@ async function runSync(root: string, ctx: CommandContext): Promise<CommandResult
 
   const total = catalogKeys(merged).length;
   // Same as `runAdd`: the merge landed, and a finding still fails the run.
-  const slips = (owed?.misspelt ?? []).map((slip) => misspeltFinding(slip, locale, layout));
+  // Over what was just written: the lines the fix names are the file's as it is now.
+  const now = { root, layout, catalogs: { ...catalogs, [locale]: merged } };
+  const slips = (owed?.misspelt ?? []).map((slip) => misspeltFinding(slip, locale, now));
   const findings = [...slips, ...indexFindings, ...app.findings];
   return {
     ok: findings.length === 0,

@@ -5,12 +5,22 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { markListening } from '@ultimat3/core';
 import { attachmentKey, pendingKey } from './attachment';
-import { HELD, ORG, overlapped, PNG, TARGET } from './attachment-overlap-fixture';
-import type { StorageDriver } from './driver';
+import {
+  confirm,
+  HELD,
+  ORG,
+  overlapped,
+  PNG,
+  TARGET,
+  UNFINISHED,
+} from './attachment-overlap-fixture';
+import type { StorageDriver, StorageObject } from './driver';
 import { s3Driver } from './driver-s3';
 import { bytesOf, catchError, codeOf, textOf } from './driver-s3-fixture';
 import { targetOf, wallClock } from './driver-s3-live-fixture';
 import { losingProxy } from './driver-s3-losing-proxy-fixture';
+import { completeUpload, grantMultipart, signPart } from './grant-multipart';
+import { uploadPolicy } from './upload';
 
 const target = targetOf(Bun.env['TEST_S3_URL']);
 
@@ -35,6 +45,21 @@ describe.skipIf(target === undefined)('live · s3 · who wrote, and what is ther
       clock: wallClock,
     });
 
+  /** `write` again until the store dates `key` after `other`: S3 tells an instant in whole seconds. */
+  const untilLater = async (
+    key: string,
+    other: StorageObject,
+    write: () => Promise<unknown>,
+  ): Promise<void> => {
+    const deadline = performance.now() + 5_000;
+    while (performance.now() < deadline) {
+      await write();
+      const written = (await disk.stat(key))?.lastModified?.getTime() ?? 0;
+      if (written > (other.lastModified?.getTime() ?? 0)) return;
+    }
+    expect.unreachable('five seconds of writes, and the store never dated one later');
+  };
+
   beforeAll(() => {
     if (target === undefined) return;
     disk = diskAt(target.endpoint);
@@ -48,23 +73,56 @@ describe.skipIf(target === undefined)('live · s3 · who wrote, and what is ther
     release();
   });
 
-  test.each(HELD)(
-    'one confirm held %s its %s: one moves the file, one is told where',
-    async (when, method) => {
-      const name = `${crypto.randomUUID()}.png`;
-      const [key, attached] = [pendingKey(ORG, name), attachmentKey(ORG, TARGET, name)];
-      made.push(key, attached);
-      await disk.put(key, PNG, { contentType: 'image/png' });
-      const told = await overlapped(disk, key, [when, method]);
-      const [first, second] = [told.held, told.other].sort((a) => (a[0] === 'moved' ? -1 : 1));
-      expect([first, second]).toEqual([
-        ['moved', attached],
-        ['X_STORAGE_ALREADY_PROMOTED', attached],
-      ]);
-      expect((await disk.get(attached)).bytes).toEqual(PNG);
-      expect(await disk.exists(key)).toBe(false);
-    },
-  );
+  /** A pending key and the row's key of one upload, both deleted when the run ends. */
+  const upload = (): readonly [key: string, attached: string] => {
+    const name = `${crypto.randomUUID()}.png`;
+    const keys = [pendingKey(ORG, name), attachmentKey(ORG, TARGET, name)] as const;
+    made.push(...keys);
+    return keys;
+  };
+
+  test.each(HELD)('one confirm held %s its %s: both hear of the one file', async (when, method) => {
+    const [key, attached] = upload();
+    await disk.put(key, PNG, { contentType: 'image/png' });
+    const told = await overlapped(disk, key, [when, method]);
+    const twice = UNFINISHED.has(`${when} ${method}`);
+    const said = [told.held, told.other].sort((a) => (a[0] === 'moved' ? -1 : 1));
+    expect(said).toEqual([
+      ['moved', attached],
+      [twice ? 'moved' : 'X_STORAGE_ALREADY_PROMOTED', attached],
+    ]);
+    expect((await disk.get(attached)).bytes).toEqual(PNG);
+    expect(await disk.exists(key)).toBe(false);
+  });
+
+  // The parts' etag is `-N`, and what a store gives their copy is its own affair.
+  test('an upload in parts whose confirm did not finish is finished by the next', async () => {
+    const policy = uploadPolicy({ maxBytes: 1024, allowedContentTypes: ['image/png'] });
+    const request = { filename: 'a.png', contentType: 'image/png', size: PNG.byteLength };
+    const { key, uploadId } = await grantMultipart({ disk, orgId: ORG, request, policy });
+    const session = { disk, orgId: ORG, key, uploadId, policy };
+    const url = await signPart({ ...session, partNumber: 1, size: PNG.byteLength });
+    expect((await fetch(url, { method: 'PUT', body: PNG })).status).toBe(200);
+    const whole = await completeUpload({ ...session, parts: [{ partNumber: 1 }] });
+    expect(whole.etag).toContain('-1');
+    const attached = attachmentKey(ORG, TARGET, key.slice(key.lastIndexOf('/') + 1));
+    made.push(key, attached);
+    await untilLater(attached, whole, () => disk.copy(key, attached));
+    expect(await confirm(disk, key)).toEqual(['moved', attached]);
+    expect(await disk.exists(key)).toBe(false);
+  });
+
+  test('another file attached since is refused, and both are kept', async () => {
+    const [key, attached] = upload();
+    const theirs = new Uint8Array([...PNG.slice(0, -1), 7]);
+    const mine = await disk.put(key, PNG, { contentType: 'image/png' });
+    await untilLater(attached, mine, () =>
+      disk.put(attached, theirs, { contentType: 'image/png' }),
+    );
+    expect(await confirm(disk, key)).toEqual(['X_STORAGE_OBJECT_CHANGED', attached]);
+    expect((await disk.get(attached)).bytes).toEqual(theirs);
+    expect((await disk.get(key)).bytes).toEqual(PNG);
+  });
 
   test('of eight copies at once onto one free key, one lands', async () => {
     const sources = Array.from({ length: 8 }, (_, index) => at(`race/${index}`));
@@ -122,6 +180,14 @@ describe.skipIf(target === undefined)('live · s3 · who wrote, and what is ther
         expect(codeOf(caught)).toBe('X_STORAGE_WRITE_OUTCOME_UNKNOWN');
         expect(await disk.exists(at('lost'))).toBe(false);
       }
+      // The confirm whose copy landed unheard is said as it is, and its retry is answered.
+      const [key, attached] = upload();
+      await disk.put(key, PNG, { contentType: 'image/png' });
+      proxy.lose('answer');
+      expect((await confirm(lossy, key))[0]).toBe('X_STORAGE_WRITE_OUTCOME_UNKNOWN');
+      expect(await disk.exists(attached)).toBe(true);
+      expect(await confirm(disk, key)).toEqual(['moved', attached]);
+      expect(await disk.exists(key)).toBe(false);
       await disk.put(at('from'), bytesOf('hello'));
       proxy.lose('answer');
       expect((await lossy.copy(at('from'), at('to'))).size).toBe(5);

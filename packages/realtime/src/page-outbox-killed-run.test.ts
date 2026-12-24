@@ -220,15 +220,6 @@ describe('a write still running on the server', () => {
     expect(outbox.refused()).toEqual([]);
   });
 
-  test('only that answer arms a timer: a dropped connection waits for its own signal', async () => {
-    const outbox = open();
-    await outbox.enqueue(note('n1', 'milk'));
-    kill = 'before its commit';
-    await outbox.replay();
-    expect(outbox.pending()).toHaveLength(1);
-    expect(timers).toEqual([]);
-  });
-
   test('a trigger that empties the queue first leaves no timer behind', async () => {
     const outbox = await killedWrite('before its commit');
     expect(timers).toHaveLength(1);

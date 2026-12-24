@@ -124,8 +124,8 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   const started = realPerformanceNow();
   signal(lock.pid, input.kill ?? ((pid: number) => process.kill(pid, 'SIGTERM')));
   const waited = (): number => Math.round(realPerformanceNow() - started);
-  // The drain removes the lock BEFORE it stops the server (`cmd-dev.ts`), so a pid that is gone
-  // is a lock already cleared — unless no drain ran, which the clear below finishes.
+  // The drain removes the lock AFTER it stopped the server (`cmd-dev.ts`), so the pid is waited for
+  // and never the lock: one whose drain never ran left it behind, which the clear below finishes.
   while (alive(lock.pid)) {
     if (waited() >= input.timeoutMs) {
       throw new DevStopTimeoutError({ pid: lock.pid, waitedMs: waited() });

@@ -78,7 +78,8 @@ async function withOverrides(source: string, value: unknown): Promise<string | u
 
 export const codemod: Codemod = {
   id: 'advisory-overrides',
-  since: '33.2.0',
+  // Repaired since 33.2.0, which said nothing of what it left: an app on it runs this again.
+  since: '33.3.0',
   summary: `package.json overrides hold ${Object.values(ADVISORY_OVERRIDES)
     .flatMap((floors) => Object.entries(floors))
     .map(([name, to]) => `${name} ${to}`)

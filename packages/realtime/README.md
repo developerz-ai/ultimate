@@ -340,8 +340,8 @@ replay over HTTP, under their original idempotency keys, when the socket comes b
 counts them until the server takes each one, so an island's "sent when you reconnect" notice reads
 the queue itself. A replay the server refuses for good leaves the queue and is `useRefusedWrites()`'s,
 input and error, until dismissed; `mayHaveLanded: true` on one says the server failed on it and it may
-have been saved first. An answer that may pass keeps its place (`outbox-verdict.ts`), and one still
-running on the server is asked about again by a timer (`outbox-ask-again.ts`). The outbox is
+have been saved first. An answer that may pass keeps its place (`outbox-verdict.ts`) and is asked
+about again by one timer per tab, never before its `Retry-After` (`outbox-ask-again.ts`). The outbox is
 the page boot's (`@ultimat3/realtime/boot`): an island only reads it off the page. On a page the
 CLI renders no boot for (no scope tag, so nothing on it persists) the island's runtime chunk opens
 no outbox, and such a write is refused like any other — rejected, overlay taken back — never held

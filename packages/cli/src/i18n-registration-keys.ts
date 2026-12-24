@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { nearestName } from '@ultimat3/core';
+import { cutText, nearestName } from '@ultimat3/core';
 import type { Catalog, ExtractReport, KeyUsage, Locale } from '@ultimat3/i18n';
 import { catalogMissingKeys, familyIncomplete, pluralVariantsOf } from '@ultimat3/i18n';
 import type { CatalogLayout } from './catalog-layout';
@@ -147,7 +147,7 @@ export interface MisspeltKey {
   readonly near: string;
 }
 
-/** Two neighbouring characters swapped and nothing else: `feedTitel` for `feedTitle`. */
+/** Two neighbouring characters swapped and nothing else: `titel` for `title`. */
 function swapped(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   const at = [...a].findIndex((char, index) => char !== b[index]);
@@ -156,10 +156,41 @@ function swapped(a: string, b: string): boolean {
   );
 }
 
+/** A key's words: `app.feedTitle2` is `app`, `feed`, `Title` and `2`. */
+const WORDS = /[A-Z]?[a-z]+|[A-Z]+|\d+/g;
+
 /**
- * The missing keys that read as a misspelling: one edit, or one swap, from a defined key. No wider:
- * `signIn` and `signUp` are two edits apart and both real. `x i18n sync` writes none of these, since
- * a catalog that holds the misspelling makes it type-check, the one check that had caught it.
+ * Whether one word is a slip of the other. Real words crowd together one edit apart: any two
+ * numbers, short words (`form`, `from`; `place`, `plane`) and every ending (`save`, `saved`;
+ * `post`, `posts`). So a long word, its last letter kept; or two letters swapped, from five up.
+ */
+function slipOf(a: string, b: string): boolean {
+  if (/\d/.test(a + b)) return false;
+  const shorter = Math.min(a.length, b.length);
+  if (swapped(a, b)) return shorter >= 5;
+  return shorter >= 6 && a.at(-1) === b.at(-1) && nearestName(a, [b], 1) === b;
+}
+
+/** `key` and `name` differ in capitals alone, or in one word that is a slip. */
+function misspells(key: string, name: string): boolean {
+  if (key.toLowerCase() === name.toLowerCase()) return true;
+  const typed = key.match(WORDS) ?? [];
+  const meant = name.match(WORDS) ?? [];
+  if (typed.length !== meant.length || key.replace(WORDS, '') !== name.replace(WORDS, '')) {
+    return false;
+  }
+  const differing = typed.flatMap((word, at) => (word === meant[at] ? [] : [at]));
+  const [at = -1] = differing;
+  return (
+    differing.length === 1 &&
+    slipOf((typed[at] ?? '').toLowerCase(), (meant[at] ?? '').toLowerCase())
+  );
+}
+
+/**
+ * The missing keys that read as a misspelling of a defined one. `x i18n sync` writes none of these,
+ * since a catalog that holds the misspelling makes it type-check, the one check that had caught
+ * it; and it writes every other key, so a new `q2` beside `q1` is a sync away as it always was.
  */
 export function misspeltKeys(report: ExtractReport, catalogs: Catalogs): readonly MisspeltKey[] {
   const defined = [...new Set(Object.values(catalogs).flatMap((one) => Object.keys(one)))];
@@ -169,25 +200,39 @@ export function misspeltKeys(report: ExtractReport, catalogs: Catalogs): readonl
         missing.includes(key) && !answersWithPlaceholder(catalogs[locale] ?? {}, key),
     );
   return report.used.filter(nowhere).flatMap((key) => {
-    const near = nearestName(key, defined, 1) ?? defined.find((name) => swapped(key, name));
+    const near = defined.find((name) => misspells(key, name));
     const usage = report.usages.find((one) => one.key === key);
     return near === undefined || usage === undefined ? [] : [{ usage, near }];
   });
 }
 
-/** The misspelling at its call site, and what to do when it was meant: the key by hand. */
+/** Enough of a string to tell whether it is the one meant. */
+const SHOWN_TEXT = 60;
+
+/**
+ * The key at its call, beside the one it is close to and that one's text. The fix leads with the
+ * reading that loses nothing: the new string, written. Correcting the call instead puts the other
+ * key's text on the page and takes the finding with it, so it is said second, under the one
+ * condition it is right on.
+ */
 export function misspeltFinding(
   { usage, near }: MisspeltKey,
   locale: Locale,
-  layout: CatalogLayout | undefined,
+  { root, catalogs, layout }: Pick<MissingKeysInput, 'root' | 'catalogs' | 'layout'>,
 ): Finding {
-  const { key, file, line } = usage;
-  const catalog = catalogFileOf(layout, locale, key);
+  const { key, file } = usage;
+  const call = `${file}:${usage.line}`;
+  const home = catalogs[locale] ?? {};
+  const holder = [home, ...Object.values(catalogs)].find((one) => Object.hasOwn(one, near));
+  const value = holder?.[near] ?? '';
+  const text = JSON.stringify(value.length > SHOWN_TEXT ? `${cutText(value, SHOWN_TEXT)}…` : value);
+  const catalog = catalogFileOf(layout, locale, near);
+  const leaf = `"${near.split('.').at(-1) ?? near}": ${JSON.stringify(value)}`;
   return {
     ...findingFrom(catalogMissingKeys(locale, [key], catalog)),
-    cause: `${file}:${line} names "${key}", which no catalog defines; "${near}" is one slip away and defined. x i18n sync leaves a key like this out: if it is a new string, add it to ${catalog} by hand, nested`,
-    fix: `edit ${commentSafe(file)}:${line} — replace "${commentSafe(key)}" with "${commentSafe(near)}"; then: x i18n check --json`,
-    at: `${file}:${line}`,
+    cause: `${call} names "${key}", which no catalog defines, and "${near}" is one slip away: it reads ${text}. x i18n sync leaves this key out, because a misspelling in the catalog type-checks`,
+    fix: `edit ${commentSafe(catalog)}:${lineOf(root, catalog, leaf)} — add "${commentSafe(key)}" (nested, as "${commentSafe(near)}" on this line is) with the string a reader sees; only if that is ${commentSafe(text)}, write "${commentSafe(near)}" at ${commentSafe(call)} instead; then: x i18n check --json`,
+    at: call,
   };
 }
 
@@ -229,7 +274,7 @@ export function missingKeyFindings(input: MissingKeysInput): readonly Finding[] 
       return { ...findingFrom(familyIncomplete(audit.locale, audit.incomplete, at)), at };
     });
   return [
-    ...(home === undefined ? [] : misspelt.map((slip) => misspeltFinding(slip, home, layout))),
+    ...(home === undefined ? [] : misspelt.map((slip) => misspeltFinding(slip, home, input))),
     ...missing,
     ...incomplete,
   ];

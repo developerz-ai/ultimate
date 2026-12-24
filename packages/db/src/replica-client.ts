@@ -214,6 +214,9 @@ export function replicatedClient(
       gate.failed(ticket);
       // The replica failed AND the caller is gone: the failure counts, the second read does not run.
       if (left !== undefined) throw left;
+      // A read's verb over a function that writes (`select raise_price(30)`): the primary runs it
+      // below, so this scope has written, and its next read may not go back to a replica.
+      if (sqlState(error) === '25006') markScopeWrote();
       fallbackCount += 1;
       // `renderThrowable`, never `${error}`: a driver error's `message` getter is app code.
       logger.warn('db.replica_fallback', {

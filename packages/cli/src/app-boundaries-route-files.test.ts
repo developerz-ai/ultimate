@@ -11,7 +11,7 @@ const trees = tempTrees();
 afterAll(() => trees.dispose());
 
 const PAGE =
-  "import { defineRoute } from '@ultimat3/render';\nexport const route = defineRoute({});\n";
+  "import { defineRoute } from '@ultimat3/render';\nexport const config = defineRoute({});\n";
 
 async function appOf(files: Readonly<Record<string, string>>): Promise<string> {
   const root = trees.make('route-files-');
@@ -58,6 +58,52 @@ describe('unit · a route file outside site/ and app/', () => {
     expect(found.map((one) => [one.at, one.fix.split(' ').slice(0, 3).join(' ')])).toEqual([
       ['apps/web/api/export/route.ts', 'x g query'],
       ['apps/web/app/hooks/route.ts', 'x g action'],
+    ]);
+  });
+
+  // 33.x told an app that followed this page to move its helper, and the move broke the typecheck.
+  test('the wiki’s own function over defineRoute is no page, whatever it is exported as', async () => {
+    const wiki = await Bun.file(
+      join(import.meta.dir, '../../../wiki/Routes-And-Render-Modes.md'),
+    ).text();
+    const section = wiki.slice(wiki.indexOf('### Keys a group of pages repeats'));
+    const [, example = ''] = /```ts\n([\s\S]*?)```/.exec(section) ?? [];
+    const [helper = '', page = ''] = example.split('// apps/web/app/members/page.tsx\n');
+    expect(helper).toContain('defineRoute<TData>({');
+    expect(page).toContain('export const config = memberRoute(');
+    const root = await appOf({
+      'apps/web/shared/member-route.ts': helper,
+      'apps/web/app/members/page.tsx': page,
+      'apps/web/shared/titled.ts':
+        "import { defineRoute } from '@ultimat3/render';\nexport function route(title: string) {\n  return defineRoute({ meta: () => ({ title }) });\n}\n",
+      'apps/web/shared/configs.ts':
+        "import { defineRoute } from '@ultimat3/render';\nexport const config = (js: string) => defineRoute({ budget: { js } });\n",
+      'apps/web/shared/quoted.ts':
+        "import { defineRoute } from '@ultimat3/render';\n/*\nexport const config = defineRoute({});\n*/\nexport const sample = `\nexport const config = defineRoute({});\n`;\nexport const make = defineRoute;\n",
+    });
+    expect(await misplacedRouteFindings(root)).toEqual([]);
+  });
+
+  test.each([
+    ['a type argument', 'export const config = defineRoute<Data>({});'],
+    ['a type annotation', 'export const config: RouteConfig<Data> = defineRoute<Data>({});'],
+    ['a break after the equals sign', 'export const config =\n  defineRoute({});'],
+  ])('a page with %s is still a page', async (_name, line) => {
+    const root = await appOf({
+      'apps/web/bookings/page.tsx': `import { defineRoute } from '@ultimat3/render';\n${line}\n`,
+    });
+    expect((await misplacedRouteFindings(root)).map((one) => one.at)).toEqual([
+      'apps/web/bookings/page.tsx',
+    ]);
+  });
+
+  test('a constant named for a method is no handler', async () => {
+    const root = await appOf({
+      'apps/web/api/methods.ts': "export const GET = 'GET';\nexport const POST = label('POST');\n",
+      'apps/web/api/hooks/route.ts': 'export const PUT = async () => new Response();\n',
+    });
+    expect((await misplacedRouteFindings(root)).map((one) => one.at)).toEqual([
+      'apps/web/api/hooks/route.ts',
     ]);
   });
 

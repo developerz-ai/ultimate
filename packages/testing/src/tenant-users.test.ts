@@ -16,7 +16,12 @@ import { testName } from './test-types';
 const ID = '3f2504e0-4f89-51d3-9a0c-0305e82c3301';
 const user = { id: ID, email: `${ID}@exercise.invalid`, stored: async () => 'd0' };
 const declared = new Set(['posts', 'x_ledger']);
-const rows = (init: Partial<FrameworkRows> = {}): FrameworkRows => ({ declared, user, ...init });
+const rows = (init: Partial<FrameworkRows> = {}): FrameworkRows => ({
+  declared,
+  others: declared,
+  user,
+  ...init,
+});
 
 describe(testName('unit', 'the marks of A’s own user'), () => {
   test('the id is hunted until A’s own write could have put it anywhere', () => {

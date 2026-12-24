@@ -126,11 +126,13 @@ The parsed-vs-raw asymmetry between `.local()` and `.server()` is deliberate, no
 |---|---|
 | a 4xx refusal; a `409` that is a decision (a duplicate row, a state that moved on, your own code) | leaves the front at once, as refused |
 | a failure the server replays under the key (`X_IDEMPOTENCY_REPLAYED_FAILURE`, or any answer carrying `x-ultimate-replayed: 1`) | refused at once: the key's outcome is recorded and is repeated for 24 h |
-| `X_IDEMPOTENCY_CONFLICT` while the first attempt runs, `X_IDEMPOTENCY_RESERVATION_LOST` | waits, and the page asks again by itself: after 15 s, then twice as long each time up to 5 min, for a day. A server killed on the write is given up on when its lease ends (75 s by default), and answers the row above |
+| `X_IDEMPOTENCY_CONFLICT` while the first attempt runs, `X_IDEMPOTENCY_RESERVATION_LOST` | waits. A server killed on the write is given up on when its lease ends (75 s by default), and answers the row above |
 | `X_BUILD_SKEW` | waits for the reload |
 | no answer, a proxy's own error page, a `429`, an answer with `Retry-After` | waits, for as long as it lasts |
 | any other coded 5xx | waits 24 h from the first one, then is refused. That is how long the server remembers the key: past it, a replay could run a write that was committed |
 | `X_IDEMPOTENT_REPLAY_REDACTED` | landed: the first attempt succeeded, only its answer cannot be shown again |
+
+**A write that waits is asked about again by the page itself**, with no new write, reconnect or reload: after up to 15 s, then twice as long each time up to 5 min, and never before the answer's `Retry-After` has passed. One timer per open tab, for the write in front; a pass that gets through goes on with the rest. After a day on one write the timer stops, the write stays queued, and the next write, reconnect or reload asks. No timer where asking cannot help: `X_BUILD_SKEW` (the reload), a session that is not the write's owner (the sign-in), a browser that says it is offline (`online`).
 
 Order holds: the writes behind a refused one are sent in order, and each is the server's to judge. One that needed the refused write is refused in its turn and reported the same way.
 

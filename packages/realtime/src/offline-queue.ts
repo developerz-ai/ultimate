@@ -13,7 +13,7 @@ import type { ActionPin } from '@ultimat3/core/page';
 import { finiteCount } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
 import type { MutationStatus, QueuedMutation, QueueState, QueueStore } from './offline-queue-store';
-import { toQueueError } from './offline-queue-store';
+import { adopted, toQueueError } from './offline-queue-store';
 import { OfflineQueueAbandonedError, OfflineQueueFullError } from './page-errors';
 import type { WireError } from './sync-protocol';
 
@@ -73,8 +73,9 @@ export class OfflineQueue {
   /** Durable writes in progress, and every one ever started: what a `refresh` must not race. */
   #writing = 0;
   #written = 0;
-  /** Keys this tab put since its last read that no write of its own raced: maybe not in the next. */
+  /** Keys this tab wrote OR deleted that a `reload` now reading may not see. Empty when idle. */
   readonly #unread = new Set<string>();
+  #reading = false;
 
   private constructor(store: QueueStore, state: QueueState, options: OfflineQueueOptions) {
     this.#store = store;
@@ -109,18 +110,20 @@ export class OfflineQueue {
    */
   async reload(): Promise<void> {
     if (this.#abandoned) return;
-    const started = this.#written;
-    const state = await this.#store.load();
-    // A write of this tab's that raced the read may not be in it: seated as read, it fell out of
-    // memory and waited, unsent, for the next trigger. So this tab's own entry stands; one another
-    // tab settled meanwhile is sent once more, under a key the server has already answered.
-    const raced = this.#writing > 0 || this.#written !== started;
-    const mine = raced ? this.all().filter((mutation) => this.#unread.has(mutation.key)) : [];
-    if (!raced) this.#unread.clear();
-    const kept = new Set(mine.map((mutation) => mutation.key));
-    const read = state.mutations.filter((mutation) => !kept.has(mutation.key));
-    this.#seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
-    this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
+    this.#reading = true;
+    try {
+      const state = await this.#store.load();
+      // A change of this tab's that raced the read may not be in it: seated as read, a write waited
+      // unsent and a dismissed one came back. So for those keys memory stands, present or gone; one
+      // another tab settled meanwhile is sent once more, under a key the server has answered.
+      const mine = this.all().filter((mutation) => this.#unread.has(mutation.key));
+      const read = state.mutations.filter((mutation) => !this.#unread.has(mutation.key));
+      this.#seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
+      this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
+    } finally {
+      this.#reading = false;
+      this.#forgetWritten();
+    }
     await this.#reclaimInflight();
   }
 
@@ -136,29 +139,10 @@ export class OfflineQueue {
       const state = await this.#store.load();
       if (this.#abandoned) return;
       if (this.#writing > 0 || this.#written !== started) continue;
-      this.#unread.clear();
-      this.#adopt(state);
+      this.#seat(adopted(this.#mutations.values(), state.mutations));
+      this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
       return;
     }
-  }
-
-  #adopt(state: QueueState): void {
-    const onDisk = new Map(state.mutations.map((mutation) => [mutation.key, mutation]));
-    const kept: QueuedMutation[] = [];
-    for (const mutation of this.#mutations.values()) {
-      const disk = onDisk.get(mutation.key);
-      onDisk.delete(mutation.key);
-      // Gone from the disk: another tab's pass settled it. One on THIS tab's wire stays its own.
-      if (disk === undefined && mutation.status !== 'inflight') continue;
-      if (disk !== undefined && mutation.status !== 'inflight') {
-        mutation.status = disk.status;
-        mutation.error = disk.error;
-      }
-      kept.push(mutation);
-    }
-    for (const disk of onDisk.values()) kept.push({ ...disk });
-    this.#seat(kept);
-    this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
   }
 
   /** The whole queue replaced — a load, a reload, a refresh: sorted ONCE here, never on a read. */
@@ -479,8 +463,7 @@ export class OfflineQueue {
     if (this.#abandoned) return;
     this.#writing += 1;
     this.#written += 1;
-    for (const mutation of puts) this.#unread.add(mutation.key);
-    for (const key of deletes) this.#unread.delete(key);
+    for (const key of [...puts.map((mutation) => mutation.key), ...deletes]) this.#unread.add(key);
     try {
       await this.#store.write({
         puts: puts.map((mutation) => ({ ...mutation })),
@@ -489,7 +472,13 @@ export class OfflineQueue {
       });
     } finally {
       this.#writing -= 1;
+      this.#forgetWritten();
     }
+  }
+
+  /** On the disk, and nobody is reading: whatever reads next sees it. */
+  #forgetWritten(): void {
+    if (this.#writing === 0 && !this.#reading) this.#unread.clear();
   }
 }
 

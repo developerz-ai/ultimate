@@ -703,6 +703,13 @@ invalidates is dropped once the root commits, and is left alone by a rollback. A
 cache is made before the transaction opens. The memory transaction an app's tests run in: the same,
 with no memo.
 
+**Once a transaction the request read in is over, nothing it kept from before answers it again**
+(`As of 2026-12`): each query is read once more, from the primary and past the tiers, then memoized as
+usual. So a request never goes back to a row older than one it was shown, however the transaction
+ended, a COMMIT whose answer was lost included. A transaction it only WROTE in does not count, as a
+write outside one does not: `fresh: true` reads past a write. The repository wraps many single writes
+in a transaction of its own, and a loop of those would read what it checks against once per turn.
+
 **With a read replica, an entry on a tag is filled from the primary** (`As of 2026-12`). It is kept
 until its tag is busted, and a standby that has not replayed the write behind the bust would refill
 it with the old row for the whole lease. The cost is one primary read per miss: 300 visitors on

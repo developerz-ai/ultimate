@@ -69,6 +69,12 @@ describe('the rule', () => {
     expect(unstatedGuards(RELEASED, page)).toEqual([]);
   });
 
+  test('a row that names X_GUARD_VENDORED, the finding a copy gets from x doctor: green', () => {
+    const page =
+      '| **31.4.1** changed `bare-error` and `raw-fetch` | `x doctor` names a copy (`X_GUARD_VENDORED`) |\n';
+    expect(unstatedGuards(RELEASED, page)).toEqual([]);
+  });
+
   test('the row names the guards, x g guard and the release: green', () => {
     const page =
       '| **31.4.1** changed `bare-error` and `raw-fetch` | `x g guard <name> --force` per name |\n';

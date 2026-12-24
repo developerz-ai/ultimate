@@ -1,7 +1,7 @@
 // Single responsibility: the world both `member-invite*.test.ts` suites run in — accounts, a flow
 // under a purpose name of its own, a mailbox, and a token mailed through it. Test-only, off `index.ts`.
 
-import { type FrozenClock, frozenClock } from '@ultimat3/core';
+import { type Actor, ctxOf, type FrozenClock, frozenClock, runWithContext } from '@ultimat3/core';
 import { type Auth, defineAuth } from './auth';
 import { defineMemberInvite, type MemberInviteFlow } from './member-invite';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
@@ -46,6 +46,14 @@ export const mailbox = (): { mail: MailSender; sent: Sent[] } => {
     },
   };
 };
+
+/**
+ * `fn` inside an HTTP request, signed in to nobody unless an actor is named. `requestHeaders` is what
+ * makes a context a request's; the pipeline's own runs in `@ultimat3/cli`'s
+ * `member-invite-surfaces.test.ts`, which this package may not import.
+ */
+export const inRequest = <T>(fn: () => T, actor?: Actor): T =>
+  runWithContext({ ...ctxOf({ actor }), requestHeaders: new Headers() }, fn);
 
 export interface World {
   readonly auth: Auth;

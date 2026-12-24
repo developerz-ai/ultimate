@@ -520,7 +520,7 @@ seeded row that moved across a B leg is `X_TENANT_WRITE_CROSSED`. Both are red i
 | `unproven` | A's own call was not `reached` |
 | `public` | the policy admits an anonymous caller: read half skipped, write half kept |
 | `global` | a query whose every statement was a repository read of an `entity({ global })` table: no row of A's to miss, write half kept |
-| `global` | a query whose entry says `globalUsers: '<why>'`, and whose answer held nothing else of A's |
+| `global` | a query whose entry says `globalUsers: '<why>'`, whose answer held nothing else of A's and which read nothing else that could |
 | `unproven` | a query whose A answer held none of A's rows; a framework table it read is named |
 | `proven` | otherwise. With `unjudged: '<tables and why>'` when it touched a framework table the pass holds no row of A's in (`x_sessions`; `x_users` from a job): clean only where the proof could look. A warning in `x exercise`, outside `unprovenMax` |
 
@@ -528,7 +528,10 @@ seeded row that moved across a B leg is `X_TENANT_WRITE_CROSSED`. Both are red i
 address or id in B's answer is `X_TENANT_LEAK`, and A's row changed by B `X_TENANT_WRITE_CROSSED`,
 each marked `users: true` on its `TenantFinding`. On 33.x those are warnings
 (`tenantProofWarnings`, not `tenantProofFindings`): 33.2.0 was green on them, and 34.0.0 makes them
-red. A directory every tenant may read says why in its entry, `globalUsers`; that excuses the read,
+red. A's row there vouches for one read of `x_users` and nothing beside it (`tenant-evidence.ts`): a
+query that also read a tenant's table, a view, a function or `x_users` again, and showed none of A's
+seeded rows, is `unproven`, and `reason` names it. A directory every tenant may read says why in its
+entry, `globalUsers`; that excuses the read of `x_users`,
 never the write. `unproven` beside those findings is why 33.2.0 called the same read `unproven`:
 `exercise.unprovenMax` counts it still.
 

@@ -3,12 +3,26 @@
 // joins as before, and the refusal says what to do and leaves the link good for it.
 
 import { describe, expect, test } from 'bun:test';
-import { agentActor, ctxOf, installLogSink, runWithContext, userActor } from '@ultimat3/core';
+import {
+  type Actor,
+  agentActor,
+  installLogSink,
+  userActor,
+  withChildContext,
+} from '@ultimat3/core';
 import { issueApiKey } from './api-keys';
 import { defineAuth, login, register } from './auth';
 import { caught, FAST_PARAMS } from './auth-fixture';
 import { defineMemberInvite } from './member-invite';
-import { flow, freshName, inviteToken, mailbox, type World, world } from './member-invite-fixture';
+import {
+  flow,
+  freshName,
+  inRequest,
+  inviteToken,
+  mailbox,
+  type World,
+  world,
+} from './member-invite-fixture';
 import { hashPassword } from './password';
 import { updatePrivileges } from './privileges';
 import { createSession } from './session';
@@ -46,7 +60,7 @@ const WAYS_IN: Readonly<Record<string, (w: World) => Promise<unknown>>> = {
 };
 
 /** A request nobody signed in to: what the mailed link opens on a new device. */
-const signedOut = <T>(fn: () => T): T => runWithContext(ctxOf(), fn);
+const signedOut = <T>(fn: () => T): T => inRequest(fn);
 
 describe('defineMemberInvite — accept with no session on an account that never verified', () => {
   for (const [way, open] of Object.entries(WAYS_IN)) {
@@ -94,13 +108,28 @@ describe('defineMemberInvite — accept with no session on an account that never
     const f = flow();
     const token = await inviteToken(w, f, 'org-x', 'ada@corp.test');
     await w.adapter.updateUser('ada', { passwordHash: 'argon2id$set' });
-    const as = (actor: Parameters<typeof ctxOf>[0]) =>
-      runWithContext(ctxOf(actor), () =>
-        f.accept(w.auth, { orgId: 'org-x', userId: 'ada', token }),
-      );
-    const agent = await caught(() => as({ actor: agentActor({ id: 'ada' }) }));
+    const as = (actor: Actor) =>
+      inRequest(() => f.accept(w.auth, { orgId: 'org-x', userId: 'ada', token }), actor);
+    const agent = await caught(() => as(agentActor({ id: 'ada' })));
     expect(agent?.code).toBe('X_UNAUTHENTICATED');
-    expect((await as({ actor: userActor({ id: 'ada' }) })).user.orgId).toBe('org-x');
+    expect((await as(userActor({ id: 'ada' }))).user.orgId).toBe('org-x');
+  });
+
+  test('a scope opened inside the request is still the request', async () => {
+    const w = await world([['ada', null]]);
+    const f = flow();
+    const token = await inviteToken(w, f, 'org-x', 'ada@corp.test');
+    await w.adapter.updateUser('ada', { passwordHash: 'argon2id$set' });
+    const error = await caught(() =>
+      signedOut(() =>
+        withChildContext({ actor: agentActor({ id: 'tool' }) }, () =>
+          withChildContext({ locale: 'fr' }, () =>
+            f.accept(w.auth, { orgId: 'org-x', userId: 'ada', token }),
+          ),
+        ),
+      ),
+    );
+    expect(error?.code).toBe('X_UNAUTHENTICATED');
   });
 
   test('outside a request a seed or a script still joins it, and is told', async () => {
@@ -118,7 +147,7 @@ describe('defineMemberInvite — accept with no session on an account that never
     }
     const said = lines.filter((line) => line.includes('accepted_without_session'));
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain('session');
+    expect(said[0]).toContain('withChildContext({ actor: userActor({ id: userId }) }');
   });
 
   test('what has ended opens nothing: an expired session and a revoked key do not refuse', async () => {

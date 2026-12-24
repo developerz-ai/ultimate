@@ -11,6 +11,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { action, resetActions, t } from '@ultimat3/action';
 import { registerActions } from '@ultimat3/action/loader';
+import { useContext } from '@ultimat3/core';
 import { db, generateMigration, sql } from '@ultimat3/db';
 import { entity, text, uuid } from '@ultimat3/entity';
 import { registeredJobs, resetJobs, restoreJobs } from '@ultimat3/jobs';
@@ -89,6 +90,36 @@ const xlDirectory = query({
     ]),
 });
 
+const mine = () =>
+  db().query<Row>(
+    sql`select id, email as shown from x_users where org_id::text = ${useContext().actor.orgId ?? ''}`,
+  );
+/** Every org's notes by a word: drawn, it matches none, so A's answer shows nothing of A's there. */
+const search = (q: string) =>
+  db().query<Row>(sql`select id, body as shown from xl_notes where body = ${q}`);
+const Word = t.object({ q: t.string.min(12).max(20) });
+interface Found {
+  readonly people: readonly Row[];
+  readonly notes: readonly Row[];
+}
+const beside = (people: () => Promise<readonly Row[]>) =>
+  query({
+    input: Word,
+    policy: can('xl:read'),
+    sql: ({ q }) =>
+      from<Found>('xl_notes', async () => [{ people: await people(), notes: await search(q) }]),
+  });
+const xlSearchWithMembers = beside(mine);
+const xlSearchWithDirectory = beside(() =>
+  db().query<Row>(sql`select id, email as shown from x_users`),
+);
+/** Scoped to the caller's org, and nothing else read: what #1843 asked to be judged. */
+const xlMembers = query({
+  input: t.object({}),
+  policy: can('xl:read'),
+  sql: () => from<Row>('x_users', async () => [...(await mine())]),
+});
+
 /** Every org's notes: the same mistake over the app's own table. */
 const xlNotes = action({
   input: t.object({}),
@@ -143,11 +174,23 @@ afterEach(async () => {
 const requireEveryProof = (): Promise<number> =>
   Bun.write(join(ROOT, 'x.verify.json'), JSON.stringify({ exercise: { unprovenMax: 0 } }));
 
-/** `apps/web/exercise.ts`, as an app would have it. */
-const declare = (entry: string): Promise<number> =>
+/** The two `apps/web/exercise.ts` names: an entry for one nobody registered is refused. */
+const registerPublicDirectories = (): void => {
+  registerActions({ xlPeople });
+  registerQuery('xlSearchWithDirectory', xlSearchWithDirectory);
+};
+/** One text for the file: a process imports it once, so a second one would never be read. */
+const declarePublicDirectories = (): Promise<number> =>
   Bun.write(
     join(ROOT, 'apps', 'web', 'exercise.ts'),
-    `import { defineExercise } from '@ultimat3/testing';\n\nexport const exercise = defineExercise({ ${entry} });\n`,
+    `import { defineExercise } from '@ultimat3/testing';
+
+const globalUsers = 'platform staff look up any account';
+export const exercise = defineExercise({
+  xlPeople: { globalUsers },
+  xlSearchWithDirectory: { globalUsers },
+});
+`,
   );
 
 describe('unit · x exercise on a tenant leak', () => {
@@ -196,12 +239,49 @@ describe('unit · x exercise on a tenant leak', () => {
   );
 
   test(
+    'an unscoped search beside the caller’s own members, or beside a globalUsers directory, stays red at unprovenMax 0',
+    async () => {
+      registerQuery('xlSearchWithMembers', xlSearchWithMembers);
+      registerPublicDirectories();
+      await declarePublicDirectories();
+      await requireEveryProof();
+      const result = await run();
+      expect(verdictsOf(result)).toEqual({
+        xlPeople: 'proven',
+        xlSearchWithMembers: 'unproven',
+        xlSearchWithDirectory: 'unproven',
+      });
+      expect(result.ok).toBe(false);
+      const floor = (result.findings ?? []).find(
+        (one) => one.code === 'X_EXERCISE_UNPROVEN_ABOVE_FLOOR',
+      );
+      expect(floor?.cause).toContain('2 of 3 reached');
+      expect(floor?.cause).toContain('xl_notes');
+    },
+    PASS_MS,
+  );
+
+  test(
+    'a directory scoped to its org is proven, and green at unprovenMax 0',
+    async () => {
+      registerQuery('xlMembers', xlMembers);
+      await requireEveryProof();
+      const result = await run();
+      expect(verdictsOf(result)).toEqual({ xlMembers: 'proven' });
+      expect(result.ok).toBe(true);
+    },
+    PASS_MS,
+  );
+
+  test(
     'globalUsers says why, and nothing is left to warn of',
     async () => {
-      registerActions({ xlPeople });
-      await declare("xlPeople: { globalUsers: 'platform staff look up any account' }");
+      registerPublicDirectories();
+      await declarePublicDirectories();
       const result = await run();
-      expect(result.ok).toBe(true);
+      // The search's word has no index: the plan sweep's red, not asked here.
+      const codes = (result.findings ?? []).map((one) => one.code);
+      expect(codes.filter((code) => code !== 'X_QUERY_UNINDEXED')).toEqual([]);
       expect(warningsOf(result).filter((line) => line.startsWith('LEAK'))).toEqual([]);
     },
     PASS_MS,

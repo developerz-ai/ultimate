@@ -216,8 +216,8 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['tfab0ymn6v51', 'warning'],
   ],
   'unawaited-enqueue': [
+    ['1upel5jknj8qg', 'warning'],
     ['21up8uskrj5a6', 'warning'],
-    ['2km31nix43zi9', 'warning'],
   ],
   'unbounded-fanout': [
     ['27m870avd47et', 'error'],

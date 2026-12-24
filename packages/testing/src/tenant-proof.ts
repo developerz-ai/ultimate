@@ -16,15 +16,10 @@ import type {
 import type { SeedRow } from './seed-graph-plan';
 import type { TenantTaint } from './tenant-canary';
 import { findTaint, huntedMarks } from './tenant-canary';
+import type { CallSources } from './tenant-evidence';
+import { readBeside, usersReadFoundA } from './tenant-evidence';
 import type { FrameworkRows } from './tenant-users';
-import {
-  answersUser,
-  huntedUser,
-  USERS_TABLE,
-  unjudgedTables,
-  userIn,
-  userMarks,
-} from './tenant-users';
+import { huntedUser, USERS_TABLE, unjudgedTables, userIn, userMarks } from './tenant-users';
 
 export type { TenantFinding, TenantLeg, TenantProof } from './exercise-report';
 
@@ -71,6 +66,8 @@ export interface LegAnswer {
   readonly crossings?: readonly string[] | undefined;
   /** Every framework table holding somebody's rows its statements touched. */
   readonly framework?: readonly string[] | undefined;
+  /** Its statements and dials. */
+  readonly sources?: CallSources | undefined;
 }
 
 export interface TenantAttack {
@@ -115,6 +112,8 @@ export interface ControlAnswer {
   readonly output: unknown;
   readonly reads?: readonly string[] | null | undefined;
   readonly framework?: readonly string[] | undefined;
+  /** Each call's statements and dials. */
+  readonly sources?: readonly CallSources[] | undefined;
 }
 
 type Described = { readonly $name: string; $describe(): { readonly global?: string | undefined } };
@@ -257,12 +256,50 @@ const unprovenBesideUsers = (
     ? undefined
     : `A's control returned none of A's seeded rows, only its ${USERS_TABLE} row`;
 
+/**
+ * What `x_users` settles of a read whose answer held none of A's seeded rows, or `undefined` where it
+ * was not what the call read. A's own user there, or `globalUsers`, vouches for that table alone.
+ */
+const usersVerdict = (
+  plan: TenantAttack,
+  control: ControlAnswer,
+  named: readonly string[],
+  legs: readonly CallSources[],
+): TenantProof | undefined => {
+  const { framework, globals } = plan;
+  if (framework === undefined || !named.includes(USERS_TABLE)) return undefined;
+  const own = control.sources ?? [];
+  const calls = [...legs, ...own];
+  const beside = readBeside({ others: framework.others, globals, calls });
+  if (beside.length > 0) {
+    return {
+      verdict: 'unproven',
+      reason: `A's control returned none of A's rows from what it read beside ${USERS_TABLE} (${beside.join(', ')}), so B's answers had nothing of it to leak`,
+    };
+  }
+  const why = framework.globalUsers;
+  if (why !== undefined) {
+    return {
+      verdict: 'global',
+      reason: `every tenant may read ${USERS_TABLE} through it (${why}), so no row of A's can come back that is not B's to see: write half kept`,
+    };
+  }
+  if (usersReadFoundA(huntedUser(framework), control.output, own, calls)) {
+    return { verdict: 'proven' };
+  }
+  return {
+    verdict: 'unproven',
+    reason: `A's control did not show that each of its reads of ${USERS_TABLE} found A's row, so B's answers may have had nothing to leak`,
+  };
+};
+
 const verdictOf = (
   plan: TenantAttack,
   control: ControlAnswer,
   findings: readonly TenantFinding[],
   skipped: readonly string[],
   named: readonly string[],
+  legs: readonly CallSources[],
 ): TenantProof => {
   const { record } = control;
   if (findings.length > 0) {
@@ -283,18 +320,9 @@ const verdictOf = (
   if (global !== undefined) return { verdict: 'global', reason: global };
   const unjudged = unjudgedTables(plan.framework, named).join('; ');
   // Every mark of A's, handed ones included: A was handed its own ids, and reading them is the point.
-  if (
-    plan.read &&
-    findTaint(control.output, 'output', plan.taint.marks).length === 0 &&
-    !answersUser(huntedUser(plan.framework), control.output, control.framework ?? [])
-  ) {
-    const why = plan.framework?.globalUsers;
-    if (why !== undefined && unjudged === '' && named.includes(USERS_TABLE)) {
-      return {
-        verdict: 'global',
-        reason: `every tenant may read ${USERS_TABLE} through it (${why}), so no row of A's can come back that is not B's to see: write half kept`,
-      };
-    }
+  if (plan.read && findTaint(control.output, 'output', plan.taint.marks).length === 0) {
+    const byUsers = usersVerdict(plan, control, named, legs);
+    if (byUsers !== undefined) return byUsers;
     return {
       verdict: 'unproven',
       reason: `A's control returned none of A's rows, so B's answers had nothing to leak${unjudged === '' ? '' : ` (${unjudged})`}`,
@@ -311,6 +339,7 @@ export async function proveTenant(plan: TenantAttack): Promise<ExerciseRecord> {
   const user = userIn(plan.framework);
   const hunted = huntedUser(plan.framework);
   const named = new Set<string>();
+  const legs: CallSources[] = [];
   let swept: string | undefined;
   // What `sweepReason` would credit, had the leg opened a scope: the leak's fix is that scope.
   const undeclared = plan.sweep && plan.tenantless && marks.length === plan.taint.marks.length;
@@ -331,6 +360,7 @@ export async function proveTenant(plan: TenantAttack): Promise<ExerciseRecord> {
   const leg = async (name: TenantLeg): Promise<void> => {
     const answer = await watched(name);
     for (const table of answer.framework ?? []) named.add(table);
+    if (answer.sources !== undefined) legs.push(answer.sources);
     if (plan.public !== undefined) return;
     const sweep = sweepReason(plan, answer, marks);
     if (sweep !== undefined) swept = sweep;
@@ -346,5 +376,8 @@ export async function proveTenant(plan: TenantAttack): Promise<ExerciseRecord> {
   await leg('after');
   const skipped = [swept, unwritten].filter((reason) => reason !== undefined);
   for (const table of control.framework ?? []) named.add(table);
-  return { ...control.record, tenant: verdictOf(plan, control, findings, skipped, [...named]) };
+  return {
+    ...control.record,
+    tenant: verdictOf(plan, control, findings, skipped, [...named], legs),
+  };
 }

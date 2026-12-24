@@ -9,7 +9,7 @@ import { AUTH_TABLES } from '@ultimat3/auth';
 import { useContext } from '@ultimat3/core';
 import { type DbClient, db, generateMigration, migrate, raw, sql } from '@ultimat3/db';
 import { entity, text, uuid } from '@ultimat3/entity';
-import { DEFAULT_RETRY, job } from '@ultimat3/jobs';
+import { DEFAULT_RETRY, job, registeredJobs, restoreJobs } from '@ultimat3/jobs';
 import { can, definePermissions } from '@ultimat3/policy';
 import { from, query } from '@ultimat3/query';
 import { registerQueries } from '@ultimat3/query/loader';
@@ -53,6 +53,9 @@ const People = t.object({ people: t.array(t.object({ id: t.string, email: t.stri
 const Ok = t.object({ ok: t.boolean });
 const signedIn = () => can('tp:read');
 
+/** One declaration a process: two test files share it, and a second action by one name is refused. */
+let declared: ReturnType<typeof declarePeople> | undefined;
+
 /** Migrated, and every primitive registered, on an empty database already installed as `db()`. */
 export async function usePeople(client: DbClient): Promise<void> {
   definePermissions(['tp:read', 'tp:write']);
@@ -68,7 +71,15 @@ export async function usePeople(client: DbClient): Promise<void> {
     client,
     lock: false,
   });
-  registerQueries({
+  declared ??= declarePeople();
+  registerQueries(declared.queries);
+  registerActions(declared.actions);
+  // `job()` registers itself, and the file before this one took it out as it ended.
+  restoreJobs([...new Set([...registeredJobs(), declared.digest])]);
+}
+
+function declarePeople() {
+  const queries = {
     /** The hole: every org's members, whoever asks. */
     tpuEveryone: query({
       input: Empty,
@@ -111,8 +122,8 @@ export async function usePeople(client: DbClient): Promise<void> {
           )),
         ]),
     }),
-  });
-  registerActions({
+  };
+  const actions = {
     tpuSearch: action({
       input: t.object({ q: t.string.max(20) }),
       output: People,
@@ -193,9 +204,9 @@ export async function usePeople(client: DbClient): Promise<void> {
         return { ok: true };
       },
     }),
-  });
+  };
   /** Each org's own digest: a job acts as nobody, so the pass seats no user in its org. */
-  job({
+  const digest = job({
     name: 'tpuDigest',
     tenant: (input) => input.orgId,
     input: t.object({ orgId: t.uuid }),
@@ -207,6 +218,7 @@ export async function usePeople(client: DbClient): Promise<void> {
       ),
     }),
   });
+  return { queries, actions, digest };
 }
 
 export async function provePeople(

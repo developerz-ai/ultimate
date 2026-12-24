@@ -2,9 +2,14 @@
 // that call, on a promise, while the other runs to its end; no clock and no sleep decides the order.
 // Run on the disks of a unit test and on a real store alike.
 
-import { isUltimateError } from '@ultimat3/core';
+import { type FrozenClock, isUltimateError } from '@ultimat3/core';
 import { type AttachmentTarget, promoteAttachment } from './attachment';
-import type { StorageDriver } from './driver';
+import type { StorageDriver, StorageObject } from './driver';
+import { localDriver } from './driver-local';
+import { memoryStorageDriver } from './driver-memory';
+import { s3Driver } from './driver-s3';
+import { FAKE_ENV, FakeS3Client } from './driver-s3-fixture';
+import { objectChanged } from './errors-promote';
 import { uploadPolicy } from './upload';
 
 export const ORG = 'org-1';
@@ -35,6 +40,9 @@ export const HELD: readonly Held[] = [
   ['after', 'delete'],
 ];
 
+/** The windows in which the second confirm comes between the first one's copy and its delete. */
+export const UNFINISHED: ReadonlySet<string> = new Set(['after copy', 'before delete']);
+
 /** The held confirm's answer and the other's, which ran from start to end while it was held. */
 export async function overlapped(
   disk: StorageDriver,
@@ -56,4 +64,71 @@ export async function overlapped(
   await Promise.race([arrived.promise, held]);
   const other = await confirm(disk, key).finally(() => release.resolve());
   return { held: await held, other };
+}
+
+/** Each shipped disk, writing the instants of `clock`. The fake S3 is stamped as S3 stamps a write. */
+export const DISKS: readonly (readonly [
+  string,
+  (root: string, clock: FrozenClock) => StorageDriver,
+])[] = [
+  ['memory', (_root, clock) => memoryStorageDriver({ signingSecret: 'test-secret', clock })],
+  ['local', (root, clock) => localDriver({ root, signingSecret: 'test-secret', clock })],
+  [
+    's3',
+    (_root, clock) => {
+      const fake = new FakeS3Client();
+      const stamp = (key: string): void => {
+        const entry = fake.store.get(key);
+        if (entry !== undefined) entry.lastModified = clock.now();
+      };
+      const inner = s3Driver({
+        bucket: 'b',
+        client: fake,
+        env: FAKE_ENV,
+        fetch: async (url, init) => {
+          const answer = await fake.fetch(url, init);
+          if (init.method === 'PUT' && answer.ok)
+            stamp(decodeURIComponent(new URL(url).pathname).slice(3));
+          return answer;
+        },
+      });
+      return Object.assign(Object.create(inner), {
+        put: async (...args: Parameters<StorageDriver['put']>) => {
+          await inner.put(...args);
+          stamp(args[0]);
+          return inner.stat(args[0]);
+        },
+      });
+    },
+  ],
+];
+
+/**
+ * A bucket whose copy of an object has another etag than the object: SSE-KMS mints one per write,
+ * and a CopyObject of an upload in parts answers a plain MD5 for the `-N` it was copied from.
+ */
+export function mintingEtags(inner: StorageDriver): StorageDriver {
+  const minted = (object: StorageObject): StorageObject => ({
+    ...object,
+    etag: `"${Bun.hash(`${object.key} ${object.etag}`).toString(16)}"`,
+  });
+  const stat = async (key: string) => {
+    const object = await inner.stat(key);
+    return object && minted(object);
+  };
+  return Object.assign(Object.create(inner), {
+    stat,
+    stream: (key: string) => inner.stream(key),
+    copy: async (...[from, to, options]: Parameters<StorageDriver['copy']>) => {
+      const source = await stat(from);
+      if (
+        options?.ifMatch !== undefined &&
+        source !== undefined &&
+        source.etag !== options.ifMatch
+      ) {
+        throw objectChanged(from, options.ifMatch, source.etag);
+      }
+      return minted(await inner.copy(from, to, { ifAbsent: options?.ifAbsent }));
+    },
+  });
 }

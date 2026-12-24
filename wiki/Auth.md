@@ -452,14 +452,20 @@ are the app's `policy` and the app's wrapper action.
 | Call | What the framework guarantees |
 |---|---|
 | `flow.invite(auth, mail, { orgId, email, locale, link?, data? })` | a single-use token, hashed at rest, living `ttlMs`, keyed on the **pair** (tenant, normalised address) and mailed to the address. Re-inviting the pair is the resend: it supersedes the earlier link, so one live link per pair. A blank `orgId` is `X_FORBIDDEN` before anything is written. `link` must carry `orgId`: accept needs it |
-| `flow.accept(auth, { orgId, token, userId, roles?, session? })` | the token is consumed under (that tenant, **the signed-in account's own address**), so a link aimed at another tenant or forwarded to another account finds no row and stays live for its invitee. Success sets `orgId`, replaces `roles` with what the wrapper passed (default none), clears direct `permissions`, stamps `emailVerifiedAt` (the link proved the inbox), and rotates `session` through `updatePrivileges` — set the returned `cookie`. Pass `session` whenever the caller has one: [an account that never verified](#who-accepts-an-invite-without-a-session) may need it. An unknown or disabled account gets the bad-link refusal word for word, under the flow's own purpose name |
+| `flow.accept(auth, { orgId, token, userId, roles?, session? })` | the token is consumed under (that tenant, **the signed-in account's own address**), so a link aimed at another tenant or forwarded to another account finds no row and stays live for its invitee. Success sets `orgId`, replaces `roles` with what the wrapper passed (default none), clears direct `permissions`, stamps `emailVerifiedAt` (the link proved the inbox), and rotates `session` through `updatePrivileges` — set the returned `cookie`. Pass `session` whenever the caller has one: [an account that never verified](#who-accepts-an-invite-without-a-session) may need it. An unknown or disabled account gets the bad-link refusal word for word, under the flow's own purpose name, and so does **every** account when the token is not its live link (`As of 2026-12`): what is said about an account is said to the holder of its link |
 | `flow.revoke(auth, { orgId, email, reason })` | logs `auth.revocation` first and kills the pending link. It removes a membership **only one this invite flow granted** — the address joined this tenant by redeeming an invite (`orgId`, `roles`, `permissions` cleared, every session ended). A founder, a seeded admin, a member who was already in the org when they redeemed a link, or a member of another tenant is never touched: who else may be removed is the app's. A revoke racing an accept wins — the accept that loses is refused and leaves nobody joined |
 
 | Refusal | Code |
 |---|---|
 | expired, already used, superseded, revoked, another tenant's, another account's, unknown or disabled account | `X_UNAUTHENTICATED` — one code and one cause for all of them, as every mailed credential: telling them apart tells a caller which address has a live invite |
-| a request not signed in to the account, which never verified its address and can already be signed in to (`As of 2026-12`) | `X_UNAUTHENTICATED` with a cause of its own, before the consume: the link still works once the person has signed in |
-| the account is a member of another tenant | `X_FORBIDDEN`, checked before the consume so the link survives a move. Membership is one tenant per account (`x_users.org_id`); moving is the app's own `updatePrivileges` call |
+| a request with the live link, not signed in to the account, which never verified its address and can already be signed in to (`As of 2026-12`) | `X_UNAUTHENTICATED` with a cause of its own, before the consume: the link still works once the person has signed in |
+| the live link of an account that is a member of another tenant | `X_FORBIDDEN`, checked before the consume so the link survives a move. Membership is one tenant per account (`x_users.org_id`); moving is the app's own `updatePrivileges` call |
+
+Telling a live link from a wrong one before it is spent takes `findVerification(purpose, identifier,
+tokenHash)`, an optional member of `AuthAdapter` that both built-ins have. **Limit:** with an adapter
+of your own that lacks it, the last two refusals, and the one for an account an issuer made, are
+given to a wrong token too, and tell whoever sent it which state the account is in. Add the member (what `takeVerification` would take, with nothing
+taken), or call `accept` only for a signed-in person, as what `x g invite` writes does.
 
 ### Who accepts an invite without a session
 
@@ -491,9 +497,14 @@ export async function registerAndJoin(
 }
 ```
 
-What `x g invite` writes asks for a signed-in person already and passes the session. Outside a request
-(a seed, a script, a test's setup) the third row joins and logs
-`auth.member_invite.accepted_without_session`; the next major refuses it there too.
+What `x g invite` writes asks for a signed-in person already and passes the session. Outside an HTTP
+request (a job, a task, a seed, a script, a test's setup) the third row joins and logs
+`auth.member_invite.accepted_without_session`; the next major refuses it there too. An app that
+accepts in a job does one of two things. It accepts in the request instead, with the `session`. Or the
+request, signed in to the account, queues its own `ctx.actor.id`, and the job accepts as that person:
+`withChildContext({ actor: userActor({ id: userId }) }, () => memberInvite.accept(auth, { orgId, token,
+userId }))` (both from `@ultimat3/core`). Never hand the job a `session`: `accept` rotates it, a job
+has no response to set the new cookie on, and the person is signed out.
 
 The flow is functions, not actions: `@ultimat3/auth` is tier 2 and cannot import
 `@ultimat3/action`. Wrap each call in the app's own `action()` with the app's policy — the shape

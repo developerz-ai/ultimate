@@ -24,7 +24,8 @@ const secretIn = (text: string): string | undefined => {
 
 export const codemod: Codemod = {
   id: 'dev-session-secret',
-  since: '33.2.0',
+  // Repaired since 33.2.0, which said nothing of what it left: an app on it runs this again.
+  since: '33.3.0',
   summary: `${ENV}: the placeholder SESSION_SECRET is 32 characters or more, so x dev can sign an OAuth handshake`,
   async run(app) {
     const text = await app.read(ENV);

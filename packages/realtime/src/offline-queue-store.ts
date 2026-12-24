@@ -1,7 +1,7 @@
 // Single responsibility: what the durable mutation queue IS on disk — an entry, a queue's state,
 // one keyed change to it — and the in-memory store tests and SSR run it on. The queue's rules
 // (order, dedupe, only the server removes) are `offline-queue.ts`'s, which re-exports these. And how a
-// thrown value is written down there.
+// thrown value is written down there, and what memory holds once the disk was read again.
 
 import type { ActionPin } from '@ultimat3/core/page';
 import { renderThrowable, stringField } from '@ultimat3/core/page';
@@ -49,6 +49,32 @@ export interface QueueChange {
 export interface QueueStore {
   load(): Promise<QueueState>;
   write(change: QueueChange): Promise<void>;
+}
+
+/**
+ * What this tab holds once it has read `disk`, which another tab may have written: its own objects,
+ * because a running pass knows an entry by identity, saying what the disk says of them.
+ */
+export function adopted(
+  held: Iterable<QueuedMutation>,
+  disk: readonly QueuedMutation[],
+): readonly QueuedMutation[] {
+  const unseen = new Map(disk.map((mutation) => [mutation.key, mutation]));
+  const kept: QueuedMutation[] = [];
+  for (const mutation of held) {
+    const read = unseen.get(mutation.key);
+    unseen.delete(mutation.key);
+    // One on THIS tab's wire stays its own. Any other gone from the disk was settled elsewhere.
+    if (mutation.status !== 'inflight') {
+      if (read === undefined) continue;
+      // Whole, never field by field: a copy that left out `mayHaveLanded` told every other tab that
+      // a write in doubt was not saved.
+      for (const field of Object.keys(mutation)) Reflect.deleteProperty(mutation, field);
+      Object.assign(mutation, read);
+    }
+    kept.push(mutation);
+  }
+  return [...kept, ...[...unseen.values()].map((mutation) => ({ ...mutation }))];
 }
 
 export class MemoryQueueStore implements QueueStore {

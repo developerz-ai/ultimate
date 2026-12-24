@@ -45,6 +45,18 @@ export const objectChanged = (key: string, expected: string, actual: string): St
     meta: { key, expected, actual },
   });
 
+/**
+ * The row's key holds another file, attached after this upload was put: two uploads under one name,
+ * which only an app that names them itself can have. Confirming again answers the same.
+ */
+export const attachedByAnother = (key: string, attachedKey: string): StorageError =>
+  new StorageError({
+    code: 'X_STORAGE_OBJECT_CHANGED',
+    cause: `"${attachedKey}" was given another file after "${key}" was uploaded, so this upload was not attached: neither file was touched`,
+    fix: 'grantUpload({ disk, orgId, request, policy })   # a name of its own for every upload; send the file again under it, and confirm that key',
+    meta: { key, attachedKey },
+  });
+
 /** `copy(…, { ifAbsent: true })` onto a key that holds an object, or that another write just took. */
 export const destinationTaken = (key: string): StorageError =>
   new StorageError({

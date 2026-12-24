@@ -4,7 +4,7 @@
 // readers in `builtin-adapter-rows.ts` — no `any`, and a renamed column fails a round trip.
 
 import { type Clock, type Page, pageOf, systemClock } from '@ultimat3/core';
-import { type DbClient, db, keyset, raw, sql } from '@ultimat3/db';
+import { type DbClient, db, keyset, raw, sql, withPrimaryReads } from '@ultimat3/db';
 import type {
   ApiKeyListing,
   ApiKeyPage,
@@ -421,6 +421,14 @@ export class PostgresAuthAdapter implements AuthAdapter {
         limit 1
       )
       returning *`);
+    return row === null ? null : toVerification(row);
+  }
+
+  /** On the primary: a link minted a moment ago is live there, and a replica may not have it yet. */
+  async findVerification(purpose: string, identifier: string, tokenHash: string) {
+    const live = sql`select * from x_verifications where purpose = ${purpose}
+      and identifier = ${identifier} and consumed_at is null and token_hash = ${tokenHash}`;
+    const row = await withPrimaryReads(() => this.#db.one<Row>(live));
     return row === null ? null : toVerification(row);
   }
 

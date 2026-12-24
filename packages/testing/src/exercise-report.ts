@@ -26,6 +26,7 @@ import {
   sealNetwork,
   unsealNetwork,
 } from './sealed-network';
+import type { CallSources, SentRead } from './tenant-evidence';
 
 /**
  * What every record's `statements` counts, stated in the report so a reader comparing it with a
@@ -252,6 +253,8 @@ export interface Observed {
   readonly reads?: readonly string[] | null;
   /** Every framework table holding somebody's rows a statement touched (`framework-tables.ts`). */
   readonly framework?: readonly string[];
+  /** Every statement and dial, for what A's own user in A's answer vouches for (`tenant-evidence.ts`). */
+  readonly sources?: CallSources;
 }
 
 /** What `observe` hands back: what the call did, and its value or what it threw. */
@@ -301,6 +304,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
   const reads = new Set<string>();
   let unattributed = false;
   const framework = new Set<string>();
+  const read: SentRead[] = [];
   const sent = new Map<string, { primitives: Set<string>; scan?: string }>();
   // Every observer below returns at once unless the sender is the observed call: the bus delivers
   // synchronously in the sender's context (`instrument`), so `owns()` reads the sender's marker.
@@ -310,6 +314,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     if (event.attribution === undefined) unattributed = true;
     else reads.add(event.attribution.entity);
     for (const table of frameworkTablesIn(event.text)) framework.add(table);
+    read.push({ text: event.text, rows: event.rows, entity: event.attribution?.entity });
     const fingerprint = statementFingerprint(event);
     const shape = shapes.get(fingerprint) ?? { count: 0, unexpected: 0 };
     shape.count += 1;
@@ -354,6 +359,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     reads.clear();
     unattributed = false;
     framework.clear();
+    read.length = 0;
     rows.length = 0;
     calls.length = 0;
     pushes.length = 0;
@@ -410,8 +416,12 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     ];
     subject = undefined;
     const tallies = [...shapes].map(([fingerprint, shape]) => ({ fingerprint, ...shape }));
-    const read = unattributed ? null : [...reads];
-    const seen = { shapes: tallies, reads: read, framework: [...framework] };
+    const seen = {
+      shapes: tallies,
+      reads: unattributed ? null : [...reads],
+      framework: [...framework],
+      sources: { statements: [...read], dialled: calls.length > 0 },
+    };
     return { statements, effects, refusedHosts, payloads, ...seen };
   };
 

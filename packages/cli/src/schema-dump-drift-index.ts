@@ -60,7 +60,8 @@ export const constraintIndexes = (committed: readonly SchemaDumpFile[]): readonl
     );
 
 const ownMigration = `a hand-written migration of its own under ${MIGRATIONS_DIR} with -- transaction: false`;
-const dropOf = (name: string): string => `DROP INDEX CONCURRENTLY IF EXISTS "${name}";`;
+const dropOf = (name: string): string =>
+  `DROP INDEX CONCURRENTLY IF EXISTS "${name.replaceAll('"', '""')}";`;
 const UNDECLARED = 'which neither the newest migration snapshot nor any entity declares';
 
 /** `keepers`: every index that stays, whatever becomes of this one. */

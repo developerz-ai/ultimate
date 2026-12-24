@@ -174,7 +174,8 @@ async function setup(app: CodemodApp): Promise<CodemodResult> {
 
 export const codemod: Codemod = {
   id: 'ci-frozen-install',
-  since: '33.2.0',
+  // Repaired since 33.2.0, which said nothing of what it left: an app on it runs this again.
+  since: '33.3.0',
   summary: `CI installs with --frozen-lockfile: ${CI_WORKFLOW_PATH}'s bun install steps, and ${SETUP} when CI is set`,
   async run(app) {
     const bunfig = (await readText(app, 'bunfig.toml'))?.text ?? '';

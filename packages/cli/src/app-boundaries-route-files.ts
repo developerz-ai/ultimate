@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { errorDocsUrl } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals } from '@ultimat3/core';
 import { surfaceOf } from '@ultimat3/render';
 import { commentSafe } from './comment-safe';
 import type { Finding } from './output';
@@ -15,9 +15,19 @@ import { toPosix } from './posix-path';
 import { quoteArg } from './shell-quote';
 
 const CODE = 'X_ROUTE_FILE_INVALID';
-const DEFINES_ROUTE = /\bdefineRoute\s*\(/;
+/**
+ * A page IS the call: `export const config = defineRoute({…})`, a type argument allowed. A function
+ * over `defineRoute` is the app's own convention and lives where the app likes
+ * (`wiki/Routes-And-Render-Modes.md`, "Keys a group of pages repeats").
+ */
+const PAGE_EXPORT = /^export\s+const\s+(?:config|route)\b[^=;]*=\s*defineRoute\s*[<(]/m;
 const FROM_RENDER = /from\s+['"]@ultimat3\/render['"]/;
-const HTTP_EXPORT = /^export\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b/m;
+const METHOD = '(GET|POST|PUT|PATCH|DELETE)\\b';
+/** A method's name bound to a function; a constant of that name answers no request. */
+const HTTP_EXPORT = new RegExp(
+  String.raw`^export\s+(?:(?:async\s+)?function\s+${METHOD}|const\s+${METHOD}[^=;]*=\s*(?:async\b|function\b|\(|\w+\s*=>))`,
+  'm',
+);
 /** Directories another framework keeps pages in: dropped from the URL the file was meant to have. */
 const BORROWED_ROOT = new Set(['api', 'shared', 'pages', 'routes', 'src']);
 
@@ -43,10 +53,10 @@ function pageFinding(root: string, path: string): Finding {
   const directory = target.slice(0, target.lastIndexOf('/'));
   return finding(
     path,
-    `${path} calls defineRoute() outside site/ and app/, where no scan reads it: its URL is a 404`,
+    `${path} exports a page outside site/ and app/, where no scan reads it: its URL is a 404`,
     existsSync(join(root, target))
       ? `edit ${commentSafe(target)} — it already answers that URL: move what ${commentSafe(path)} adds into it, then delete ${commentSafe(path)}`
-      : `mkdir -p ${quoteArg(directory)} && mv -n ${quoteArg(path)} ${quoteArg(target)}   # site/ instead of app/ for a public page; its relative imports move with it`,
+      : `mkdir -p ${quoteArg(directory)} && mv -n ${quoteArg(path)} ${quoteArg(target)}   # site/ instead of app/ for a public page; then correct its relative imports, x verify --only typecheck names each`,
   );
 }
 
@@ -71,8 +81,11 @@ export async function misplacedRouteFindings(root: string): Promise<readonly Fin
     // Inside a page surface a misnamed page is the scan's own finding; only a handler hides there.
     if (page && !/\/route\.tsx?$/.test(path)) continue;
     const source = await Bun.file(join(root, path)).text();
-    const method = HTTP_EXPORT.exec(source)?.[1];
-    if (!page && DEFINES_ROUTE.test(source) && FROM_RENDER.test(source)) {
+    // Comments and strings blanked: a page quoted in either is no page.
+    const code = maskLiterals(source);
+    const handler = HTTP_EXPORT.exec(code);
+    const method = handler?.[1] ?? handler?.[2];
+    if (!page && PAGE_EXPORT.test(code) && FROM_RENDER.test(source)) {
       found.push(pageFinding(root, path));
     } else if (method !== undefined && (surface === 'api' || /\/route\.tsx?$/.test(path))) {
       found.push(handlerFinding(path, method));

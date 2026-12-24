@@ -195,19 +195,34 @@ export const devCommand: CliCommand = {
         ...server.mcpPaths.map((path) => msg('cli.dev.mcp', { path })),
       ],
     };
-    await writeLock(services.stateDir, {
-      pid: process.pid,
-      port,
-      url: server.url,
-      startedAt: new Date().toISOString(),
-    });
-    if (ctx.args.flags.get('once') === true) {
-      clearLock(services.stateDir);
+    const claim = (): Promise<void> =>
+      writeLock(services.stateDir, {
+        pid: process.pid,
+        port,
+        url: server.url,
+        startedAt: new Date().toISOString(),
+      });
+    await claim();
+    /**
+     * The database closed, then the lock: a lock that went first let another command find no holder
+     * and open the directory this process still had. Stamped again before the close, because the
+     * port is shut by now: `askDev` waits for a claim this fresh, as it waits for a boot, where an
+     * `x db migrate` that met the close under the old stamp would be refused. Cleared whatever `stop()`
+     * did, or the next boot would refuse for a process that is gone.
+     */
+    const giveBack = async (): Promise<void> => {
       try {
+        await claim().catch((error: unknown) => {
+          logger.warn('x dev could not stamp its lock again', { cause: renderThrowable(error) });
+        });
         await server.stop();
       } finally {
+        clearLock(services.stateDir);
         untee();
       }
+    };
+    if (ctx.args.flags.get('once') === true) {
+      await giveBack();
       return result;
     }
     // Long-running: `dispatch` awaits this instead of exiting, so the watcher keeps reloading and
@@ -218,16 +233,7 @@ export const devCommand: CliCommand = {
       ...result,
       hold: holdUntilShutdown(
         'dev',
-        async () => {
-          // The lock first: a stop() that throws must not leave a file claiming this pid still owns
-          // the directory, because the next boot would then refuse for a process that is gone.
-          clearLock(services.stateDir);
-          try {
-            await server.stop();
-          } finally {
-            untee();
-          }
-        },
+        giveBack,
         // Released — the port, the lock and the embedded database are free for the next child.
         { exit: restart.exit },
       ),

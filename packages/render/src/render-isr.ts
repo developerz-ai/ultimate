@@ -18,7 +18,7 @@ import {
   tagsIntersect,
   unregisterDependent,
 } from '@ultimat3/cache';
-import { finiteCount, logger, renderThrowable, singleFlight, tryUseContext } from '@ultimat3/core';
+import { finiteCount, logger, renderThrowable, singleFlight } from '@ultimat3/core';
 import { finiteStatus } from './finite-status';
 import type { RouteDescriptor } from './registry';
 import { describePages } from './registry';
@@ -37,6 +37,7 @@ import type {
   IsrRendered,
   IsrRenderFn,
 } from './render-isr-types';
+import { renderedForVisitor, visitorSignal } from './render-isr-visitor';
 import { contentHash } from './render-static';
 import type { RenderResult } from './route';
 
@@ -88,7 +89,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
       1,
     ),
     schedule: options.schedule,
-    signal: () => tryUseContext()?.signal,
+    signal: visitorSignal,
   });
   /**
    * The newest regeneration STARTED per path, by identity. Once a deadline can evict a flight, two
@@ -208,8 +209,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         // Sampled before the render for the reason `@ultimat3/cache`'s read-through fill samples
         // before its `load()` (`tiers.ts`): the HTML below is built from rows read in the past,
         // and a `markStale` landing in between was then ERASED by `store.set({ stale: false })`.
-        // For a tag-only route `isFresh` is true forever, so the process went on serving pre-write
-        // HTML for the rest of its life. One mechanism, not a second one grown here.
+        // For a tag-only route `isFresh` is true forever: pre-write HTML for the process's life.
         const fence = fences.sample({ key: path, tags: policy.tags });
         // And the STORE's own fence, for a store another process writes: read before the rows are.
         const entities = entitiesOf(policy.tags);
@@ -219,7 +219,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
           await timedRender(
             'render.isr.regenerate',
             { route: descriptor?.path ?? path, path },
-            async () => await render(path),
+            () => renderedForVisitor(() => render(path)),
           ),
         );
         const entry: IsrEntry = {
@@ -431,8 +431,8 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         return { state: 'hit', entry: cached, result: answer(cached), regenerating: false };
       }
 
-      // stale-while-revalidate: answer from the stale copy now, refresh behind the request —
-      // unless the last refresh just failed, which the next one a moment later would repeat.
+      // stale-while-revalidate: the stale copy now, a refresh behind the request, unless the last
+      // one just failed, which the next a moment later would repeat.
       let started = false;
       if (failed.get(path) !== undefined) {
         return { state: 'stale', entry: cached, result: answer(cached, true), regenerating: false };

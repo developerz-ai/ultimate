@@ -7,7 +7,7 @@ import { setDbClient } from './client';
 import { recordingClient } from './fake';
 import { raw, sql } from './sql';
 import { outsideTransaction, withTransaction } from './transaction';
-import { transactionRevision } from './transaction-revision';
+import { transactionLive, transactionRevision } from './transaction-revision';
 
 beforeEach(() => setDbClient(recordingClient()));
 afterEach(() => setDbClient(undefined));
@@ -37,6 +37,9 @@ describe('transactionRevision', () => {
       const before = revision();
       await tx.query(sql`select id from posts`);
       await tx.one(raw('with r as (select 1) select * from r'));
+      // Built-ins, a list, and a call that is only text: none of them can have written.
+      await tx.query(raw('select count(*), coalesce(sum(n), 0) from t where id in ($1, $2)'));
+      await tx.query(raw(`select id from posts where title = 'raise_price(1)' -- raise_price(1)`));
       expect(revision()).toBe(before);
     });
   });
@@ -46,6 +49,9 @@ describe('transactionRevision', () => {
     'select id from posts for update',
     'select pg_advisory_xact_lock(1)',
     'with d as (delete from posts returning id) select * from d',
+    'select raise_price(30)',
+    'select id from posts where app.touch(id)',
+    'select "raisePrice" (30)',
   ])('moves with %p, before it is answered', async (text) => {
     await withTransaction(async (tx) => {
       const before = revision();
@@ -87,5 +93,43 @@ describe('transactionRevision', () => {
       withTransaction(async () => void seen.add(revision())),
     ]);
     expect(seen.size).toBe(8);
+  });
+});
+
+describe('transactionLive', () => {
+  test('one mark for the root and its savepoints, false once the root is over', async () => {
+    expect(transactionLive()).toBeUndefined();
+    const marks = new Set<unknown>();
+    let mark = transactionLive();
+    await withTransaction(async () => {
+      mark = transactionLive();
+      marks.add(mark);
+      await withTransaction(async () => void marks.add(transactionLive()));
+      expect(mark?.value).toBe(true);
+    });
+    expect(marks.size).toBe(1);
+    expect(mark?.value).toBe(false);
+  });
+
+  test('over as well when it rolled back, and when nobody can say whether it committed', async () => {
+    const client = recordingClient();
+    for (const lost of [false, true]) {
+      setDbClient({
+        ...client,
+        execute: (fragment) =>
+          lost && fragment.text === 'COMMIT'
+            ? Promise.reject(new TypeError('socket closed'))
+            : client.execute(fragment),
+      });
+      let mark = transactionLive();
+      const ended = await withTransaction(async () => {
+        mark = transactionLive();
+        if (!lost) throw undo;
+      }).catch((error: unknown) => error);
+      expect(ended).toMatchObject(
+        lost ? { code: 'X_DB_COMMIT_UNKNOWN' } : { message: undo.message },
+      );
+      expect(mark?.value).toBe(false);
+    }
   });
 });

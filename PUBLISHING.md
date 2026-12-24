@@ -401,6 +401,11 @@ there; to get one, an app upgrades ([`SECURITY.md`](SECURITY.md)). What refuses 
 | publishing a tag whose commit is not on `main` (a prerelease: `main` or `next`) | `release.yml`'s `check` job | `scripts/release-lane-main-only.test.ts` |
 | publishing a version older than npm's `latest`, an older major included (`X_RELEASE_VERSION_INVALID`); no answer from the registry is no publish | `scripts/dist-tag.ts`, in the same job, which otherwise names the tag: `latest`, or `next` for a prerelease | `scripts/dist-tag.test.ts` |
 
+Both `release.yml` rows bind a tag cut from 33.3.0 on: a workflow runs as the tagged commit holds it.
+A `v32.*` tag pushed and dispatched by hand still runs the older file, which publishes under
+`maint-32`, never `latest`. Only the tag rule of the `npm-publish` environment, `v*` today, can refuse
+that one.
+
 0. **On a major only:** `wiki/Upgrading.md` already carries a `## <previous major>.x → <new major>`
    section, written when the first breaking change landed — releasing it is deleting `unreleased`
    from its heading and updating the summary table's counts. If the section does not exist, stop and

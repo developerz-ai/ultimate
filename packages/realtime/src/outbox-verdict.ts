@@ -88,7 +88,7 @@ function judge(mutation: QueuedMutation, error: unknown, at: number): Verdict {
 }
 
 /** "Not yet": the first attempt under this key is still running, and its answer will be this one's. */
-export function isStillRunning(error: unknown): boolean {
+function isStillRunning(error: unknown): boolean {
   if (!isUltimateError(error)) return false;
   if (error.code === 'X_IDEMPOTENCY_RESERVATION_LOST') return true;
   return error.code === 'X_IDEMPOTENCY_CONFLICT' && error.meta?.['reason'] !== 'payload-mismatch';

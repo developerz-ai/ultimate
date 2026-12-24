@@ -4,7 +4,9 @@
 // own changes, and every other tab re-reads the disk (read-only: no reclaim, no lock needed).
 
 import { afterEach, describe, expect, test } from 'bun:test';
+import { UltimateError } from '@ultimat3/core/page';
 import { memoryLocalStore } from './local-store-idb';
+import type { RefusalKeeper } from './outbox-slot';
 import { type OutboxTabs, outboxTabs } from './outbox-tabs';
 import type { OutboxEntry, PageOutbox } from './page-outbox';
 import { localOutbox } from './page-outbox';
@@ -69,6 +71,33 @@ describe('the outbox across tabs', () => {
     await settle();
     expect(b.size).toBe(1);
     expect(b.pending().map((entry) => entry.key)).toEqual(['like:1']);
+  });
+
+  test('a write in doubt is in doubt in EVERY open tab, not only the one that heard it', async () => {
+    const local = memoryLocalStore();
+    const tabs = hub();
+    const open = () =>
+      localOutbox({
+        local,
+        principal: () => 'u1',
+        // What the server answers a replay of a write whose process was killed while it ran.
+        send: () =>
+          Promise.reject(
+            new UltimateError({ code: 'X_IDEMPOTENCY_REPLAYED_FAILURE', cause: 'c', fix: 'x' }),
+          ),
+        warn: () => undefined,
+        overlays: () => undefined,
+        tabs,
+      }) as PageOutbox & RefusalKeeper;
+    const a = open();
+    const b = open();
+    await Promise.all([a.ready, b.ready]);
+    await b.enqueue(like(1));
+    await settle();
+    await a.replay();
+    await settle();
+    expect(a.refused()).toMatchObject([{ key: 'like:1', mayHaveLanded: true }]);
+    expect(b.refused()).toEqual(a.refused());
   });
 
   test('a fresh read answers before any announce has arrived', async () => {

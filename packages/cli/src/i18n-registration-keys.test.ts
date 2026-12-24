@@ -66,18 +66,40 @@ const missing = async (root: string): Promise<readonly Finding[]> =>
     (finding) => finding.code === 'X_CATALOG_MISSING_KEYS',
   );
 
-/** Do what a fix says: its `x i18n …` commands, or its one `edit <file>[:<line>] — replace`. */
+/** `nav.about` written into a nested catalog file, as an author does it. */
+async function writeKey(root: string, file: string, key: string, value: string): Promise<void> {
+  const path = join(root, file);
+  const tree = (await Bun.file(path).json()) as Record<string, unknown>;
+  const parts = key.split('.');
+  let node = tree;
+  for (const part of parts.slice(0, -1)) {
+    node[part] ??= {};
+    node = node[part] as Record<string, unknown>;
+  }
+  node[parts.at(-1) ?? key] = value;
+  await Bun.write(path, json(tree));
+}
+
+const lineAt = async (root: string, file: string, line: string): Promise<string> =>
+  (await Bun.file(join(root, file)).text()).split('\n')[Number(line) - 1] ?? '';
+
+/** Do what a fix leads with: its `x i18n …` commands, or its edit, at the line it names. */
 async function follow(root: string, fix: string): Promise<void> {
-  const edit = /^edit ([^\s:]+)(?::(\d+))? — replace "([^"]+)" with (?:"([^"]+)"|the string)/.exec(
+  const replace = /^edit ([^\s:]+):(\d+) — replace "([^"]+)" with the string/.exec(fix);
+  if (replace !== null) {
+    const [, file = '', line = '', from = ''] = replace;
+    expect(await lineAt(root, file, line)).toContain(from);
+    const path = join(root, file);
+    await Bun.write(path, (await Bun.file(path).text()).replace(from, 'A real string'));
+    return;
+  }
+  const add = /^edit ([^\s:]+):(\d+) — add "([^"]+)" \(nested, as "([^"]+)" on this line is\)/.exec(
     fix,
   );
-  if (edit !== null) {
-    const [, file = '', line, from = '', to = 'A real string'] = edit;
-    const path = join(root, file);
-    const text = await Bun.file(path).text();
-    const at = line === undefined ? text : (text.split('\n')[Number(line) - 1] ?? '');
-    expect(at).toContain(from);
-    await Bun.write(path, text.replace(from, to));
+  if (add !== null) {
+    const [, file = '', line = '', key = '', near = ''] = add;
+    expect(await lineAt(root, file, line)).toContain(`"${near.split('.').at(-1)}": `);
+    await writeKey(root, file, key, 'A real string');
     return;
   }
   const commands = (fix.split('   #')[0] ?? '').split(' && ');
@@ -120,16 +142,72 @@ describe('unit · X_CATALOG_MISSING_KEYS ends', () => {
     expect(await catalogText(root, 'es')).toContain('⟦app.booking.reminder⟧');
   });
 
-  test.each([
+  const SLIPS = [
     ['two letters swapped', 'app.booking.feedTitel', 'app.booking.feedTitle'],
-    ['a letter dropped', 'app.booking.fedTitle', 'app.booking.feedTitle'],
-    ['a letter added', 'app.booking.emptty', 'app.booking.empty'],
-  ])('%s: the fix is the call, at its line, and one step', async (_name, typed, meant) => {
-    const root = await appOf(`// a page\nconst title = t('${typed}');\n`);
-    const [finding] = await missing(root);
-    expect(finding?.at).toBe('app/strings.ts:2');
-    expect(await followToGreen(root)).toHaveLength(1);
-    expect(await Bun.file(join(root, 'app/strings.ts')).text()).toContain(`t('${meant}')`);
+    ['a letter dropped', 'app.booking.remider', 'app.booking.reminder'],
+    ['a letter added', 'app.boooking.empty', 'app.booking.empty'],
+    ['another letter', 'app.booking.remimder', 'app.booking.reminder'],
+    ['a capital lost', 'app.booking.feedtitle', 'app.booking.feedTitle'],
+  ] as const;
+  const DEFINED = { en: { app: { booking: { ...EN.app.booking, reminder: 'See you soon' } } } };
+
+  test.each(SLIPS)(
+    '%s: named at its call, beside the key it is close to and its text',
+    async (_name, typed, meant) => {
+      const root = await appOf(`// a page\nconst title = t('${typed}');\n`, DEFINED);
+      const [finding, ...rest] = await missing(root);
+      expect(rest).toEqual([]);
+      expect(finding?.at).toBe('app/strings.ts:2');
+      const text = loadCatalog(DEFINED.en)[meant] ?? expect.unreachable('not defined');
+      expect(finding?.cause).toContain(`"${meant}"`);
+      expect(finding?.cause).toContain(`"${text}"`);
+      // The other reading, for whoever compares the two strings and finds one: also one step.
+      expect(finding?.fix).toContain(`write "${meant}" at app/strings.ts:2`);
+      await Bun.write(join(root, 'app/strings.ts'), `const title = t('${meant}');\n`);
+      expect(await missing(root)).toEqual([]);
+    },
+  );
+
+  // Replacing the key put another key's text on the page and removed the finding: nobody was left
+  // to tell. What the fix leads with writes the reader's string, whichever the author meant.
+  test.each(SLIPS)(
+    '%s: the fix as it leads loses no text, and is one step',
+    async (_name, typed) => {
+      const call = `t('${typed}');\n`;
+      const root = await appOf(call, DEFINED);
+      expect(await followToGreen(root)).toHaveLength(1);
+      expect(await Bun.file(join(root, 'app/strings.ts')).text()).toBe(call);
+      const after = loadCatalog(JSON.parse(await catalogText(root)));
+      expect(after).toEqual({ ...loadCatalog(DEFINED.en), [typed]: 'A real string' });
+    },
+  );
+
+  // 33.2.0 wrote every one of these, and so does this: a new key is not a typo of its neighbour.
+  test.each([
+    ['app.faq.q1', 'app.faq.q2'],
+    ['tour.step1', 'tour.step3'],
+    ['plan.tier1', 'plan.tier10'],
+    ['plan.note', 'plan.note2'],
+    ['usage.limit100000', 'usage.limit1000000'],
+    ['nav.posts', 'nav.post'],
+    ['nav.postTitle', 'nav.postsTitle'],
+    ['size.s', 'size.m'],
+    ['mail.from', 'mail.form'],
+    ['switch.on', 'switch.in'],
+    ['app.save', 'app.saved'],
+    ['posts.created', 'posts.creates'],
+    ['invite.members', 'invite.member'],
+    ['shop.place', 'shop.plane'],
+    ['shop.price', 'shop.prize'],
+    ['row.later', 'row.latter'],
+    ['nav.signIn', 'nav.signUp'],
+  ])('%s is defined and %s is new: sync writes it, green', async (defined, fresh) => {
+    const root = await appOf(`t('${defined}'); t('${fresh}');\n`, { en: {} });
+    await writeKey(root, 'packages/i18n/catalogs/en.json', defined, 'Defined');
+    const result = await x(root, ['i18n', 'sync', 'en']);
+    expect(result.findings).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(await catalogText(root)).toContain(`⟦${fresh}⟧`);
   });
 
   // The catalog is what the key type is derived from: a misspelling written there type-checks.
@@ -141,11 +219,5 @@ describe('unit · X_CATALOG_MISSING_KEYS ends', () => {
     const text = await catalogText(root);
     expect(text).not.toContain('feedTitel');
     expect(text).toContain('⟦app.booking.reminder⟧');
-  });
-
-  test('two real keys two edits apart are no misspelling', async () => {
-    const root = await appOf("t('nav.signUp');\n", { en: { nav: { signIn: 'Sign in' } } });
-    expect((await x(root, ['i18n', 'sync', 'en'])).ok).toBe(true);
-    expect(await catalogText(root)).toContain('⟦nav.signUp⟧');
   });
 });

@@ -31,14 +31,7 @@ import {
   type RefusalKeeper,
 } from './outbox-slot';
 import { type OutboxTabs, type OutboxTabsWindow, outboxTabs } from './outbox-tabs';
-import {
-  isStillRunning,
-  markSettled,
-  ownerIsAbsent,
-  REPLAYED,
-  refusedWrites,
-  verdictOn,
-} from './outbox-verdict';
+import { markSettled, ownerIsAbsent, REPLAYED, refusedWrites, verdictOn } from './outbox-verdict';
 import { LocalStoreUnavailableError, OfflineQueueAbandonedError } from './page-errors';
 import { peekPageRealtime } from './page-store';
 import { mutationWire } from './pinned-wire';
@@ -233,7 +226,8 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
         // owner: stays queued, and the pass stops so nothing behind it overtakes it. So does a
         // queue whose principal left mid-send.
         if (verdict === 'wait') {
-          if (!absent && !queue.abandoned && isStillRunning(error)) asks.stillRunning(mutation.key);
+          if (!absent && !queue.abandoned && isUltimateError(error))
+            asks.undecided(mutation, error);
           throw error;
         }
         if (verdict === 'refused') {
