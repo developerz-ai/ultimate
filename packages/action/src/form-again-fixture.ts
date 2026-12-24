@@ -284,10 +284,13 @@ export function formAgainCases(name: string, build: () => Promise<FormStore>): v
 
     // --- a copy nobody waits for ----------------------------------------------------------------
 
+    const DEADLINE_MS = 1_500;
+
     for (const at of ['look', 'reserved'] as const) {
       for (const [how, timeoutMs] of [
         ['its client hangs up', 10_000],
-        ['its deadline passes', 300],
+        // Real time, and it must outlast the way to the await below: gone before it, nothing is held.
+        ['its deadline passes', DEADLINE_MS],
       ] as const) {
         test(`the first is refused, and ${how} at the copy’s ${at}: the copy never writes`, async () => {
           const { held, release } = gate();
@@ -314,7 +317,7 @@ export function formAgainCases(name: string, build: () => Promise<FormStore>): v
           await first;
           await reached.held;
           const { ended } = h;
-          if (timeoutMs > 1_000) tab.abort();
+          if (timeoutMs !== DEADLINE_MS) tab.abort();
           else await copy;
           stuck.release();
           await copy;
