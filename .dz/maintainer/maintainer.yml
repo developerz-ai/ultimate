@@ -81,7 +81,7 @@ pr:
   # `author_association`.
   auto_merge_scope: own_and_dependency_bots
   require_review: true
-  # No `human_merge` lane: the owner's ruling is no human in the loop (2026-10-14). The risk is
+  # No `human_merge` lane: none of the bot's own merges waits for a person (owner, 2026-10-14). The risk is
   # stated, not hidden (security audit, 2026-10-14; protection re-read 2026-11-15). `main` carries
   # the ruleset `main-protection` (active, last changed 2026-11-10; no classic protection,
   # `branches/main/protection` is 404): no deletion, no force push, the `verify` check required
