@@ -161,7 +161,7 @@ describe('unit · a disallowed page reached without goto(), offline', () => {
   test('another origin is asked for its own rules, and an unreadable file is said as one', async () => {
     const { session, reads, warnings } = await open(site(), {
       answer: (url) =>
-        Promise.resolve(url.startsWith(SITE) ? RULES : { unreachable: 'answered 503' }),
+        Promise.resolve(new URL(url).origin === SITE ? RULES : { unreachable: 'answered 503' }),
     });
     await session.page.goto(HOME);
     await session.page.click('#away');
@@ -242,7 +242,7 @@ describe('unit · what is NOT warned about', () => {
     const { session, warnings } = await open(site(), {
       signal: run.signal,
       answer: (url) => {
-        if (url.startsWith(SITE)) return Promise.resolve(RULES);
+        if (new URL(url).origin === SITE) return Promise.resolve(RULES);
         run.abort();
         return Promise.reject(new Error('aborted'));
       },

@@ -66,7 +66,7 @@ test('the invite mails a link carrying a token that redeems exactly once', async
   // The button is the absolute link, carrying the org it redeems in: a mail client renders a
   // bare path as a dead `#`.
   expect(sent?.message.html).toContain(
-    `href="http://localhost:3000${inviteAcceptPath({ orgId: member.orgId, token: issued.token }).replace('&', '&amp;')}"`,
+    `href="http://localhost:3000${inviteAcceptPath({ orgId: member.orgId, token: issued.token }).replaceAll('&', '&amp;')}"`,
   );
 
   // Who asks is in the mail: the one line that tells a colleague's invite from a stranger's.

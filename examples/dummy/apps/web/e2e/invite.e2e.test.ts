@@ -37,7 +37,7 @@ const DOUBLE_CLICK_ACCEPT = `(() => {
 const TEXT = 'document.body.innerText';
 const shows = (text: string): string => `${TEXT}.includes(${JSON.stringify(text)})`;
 /** Lin's line of the roster, `''` when it has none. */
-const LIN_ROW = `([...document.querySelectorAll('li')].map((row) => row.innerText).find((row) => row.includes(${JSON.stringify(LIN)})) ?? '')`;
+const LIN_ROW = `([...document.querySelectorAll('li')].map((row) => row.innerText).find((row) => row.includes('${LIN}')) ?? '')`;
 
 /** The accept link in the newest mail to lin that `x dev`'s mailbox caught. */
 async function mailedLink(app: E2eApp): Promise<string> {
@@ -46,7 +46,7 @@ async function mailedLink(app: E2eApp): Promise<string> {
       signal: AbortSignal.timeout(10_000),
     });
     const link = /http[^\s"\\]+\/orgs\/invites\/accept\?[^\s"\\]+/.exec(await mailbox.text())?.[0];
-    if (link !== undefined) return link.replace('&amp;', '&');
+    if (link !== undefined) return link.replaceAll('&amp;', '&');
     await Bun.sleep(200);
   }
   return fail('no invite reached the mailbox in 15 s');

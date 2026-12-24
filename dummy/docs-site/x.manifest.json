@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "c970c3e0b9c8a2c8",
+  "buildId": "65c566e291a85dac",
   "app": {
     "name": "docs-site",
     "version": "0.1.0"
@@ -287,7 +287,7 @@
       "revalidateTags": [],
       "surface": "site",
       "budget": {
-        "js": "19kb"
+        "js": "20kb"
       },
       "permissions": "public",
       "cache": "shared"

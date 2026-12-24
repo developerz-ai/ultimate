@@ -94,6 +94,8 @@ export function watchDevChild(input: DevChildWatchInput): () => void {
   const alive = input.supervisorAlive ?? defaultSupervisorAlive();
   const exists = input.rootExists ?? existsSync;
   let left = false;
+  /** Told on the second look: an `rm -rf` of the app takes the database a moment before the root. */
+  let databaseWasLost = false;
   const timer = setInterval(
     () => {
       if (left) return;
@@ -105,7 +107,8 @@ export function watchDevChild(input: DevChildWatchInput): () => void {
       if (expected !== undefined && !alive(expected)) return leave('supervisor');
       if (!exists(input.root)) return leave('root', input.root);
       const database = input.databaseLost?.();
-      if (database !== undefined) leave('database', database);
+      if (database !== undefined && databaseWasLost) return leave('database', database);
+      databaseWasLost = database !== undefined;
     },
     finiteCount('watchDevChild', 'intervalMs', input.intervalMs ?? DEV_CHILD_WATCH_MS, 1),
   );

@@ -10,9 +10,13 @@ import { sqlState } from './sqlstate';
 
 let client: PgliteClient;
 
-beforeAll(() => {
+/** The first boot of the embedded database is not a test's own time: 6 s on a loaded CI runner. */
+const PGLITE_BOOT_MS = 30_000;
+
+beforeAll(async () => {
   client = pgliteClient();
-});
+  await client.ping();
+}, PGLITE_BOOT_MS);
 afterAll(() => client.close());
 
 const refusal = async (id: string, up: string): Promise<DbError> => {

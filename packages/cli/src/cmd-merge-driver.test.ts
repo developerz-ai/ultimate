@@ -123,8 +123,15 @@ describe('x merge-driver install', () => {
   test('a lock no one releases is a failure in bounded time, naming the file to remove', async () => {
     const { root, runner, lock } = await clone();
     await Bun.write(lock, '');
+    // As git 2.56 answers a held lock, whichever git this machine has.
+    const waiting: Runner = async (argv, options) => {
+      const done = await runner(argv, options);
+      // real-clock: the wait under test is measured in it, git being another process
+      if (done.code === 255) await Bun.sleep(1_000);
+      return done;
+    };
     const started = Bun.nanoseconds();
-    const result = await install(root, runner);
+    const result = await install(root, waiting);
     expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(15_000);
     expect(result.ok).toBe(false);
     const [finding] = result.findings ?? [];

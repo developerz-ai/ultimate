@@ -56,7 +56,8 @@ async function page(strategy: Strategy, answers: readonly ('ok' | 'gone' | 'thro
     }
   };
   const directive = { islandId: 'like-1', strategy, entry: '/islands/like.js' };
-  const source = hydrateRuntime([directive]).replace(/<\/?script[^>]*>/g, '');
+  const script = hydrateRuntime([directive]);
+  const source = script.slice(script.indexOf('>') + 1, script.lastIndexOf('</'));
   new Function(source.replace('import(', '__xImport('))();
   return {
     root,

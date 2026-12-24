@@ -15,7 +15,6 @@ import type { Migration } from '@ultimat3/db';
 import type { SchemaDumpFile } from '@ultimat3/db/schema-dump';
 import {
   readSchemaDump,
-  replayFor,
   replaySchema,
   SCHEMA_DUMP_DIR,
   schemaDumpLines,
@@ -104,11 +103,21 @@ describe('replayFor', () => {
       const root = mkdtempSync(join(tmpdir(), 'x-replay-root-'));
       const state = mkdtempSync(join(tmpdir(), 'x-replay-state-'));
       try {
-        await replayFor(
-          root,
-          { ULTIMATE_STATE_DIR: state },
-          false,
-        )([migration('0001_init', 'create table t (id int);')]);
+        // In a process of its own: one keeps the snapshot it built in memory and writes it once, so a
+        // second run of this test in the same process found no file.
+        const module = Bun.fileURLToPath(new URL('./db-schema-dump.ts', import.meta.url));
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            '-e',
+            `const { replayFor } = await import(${JSON.stringify(module)});
+           await replayFor(${JSON.stringify(root)}, { ULTIMATE_STATE_DIR: ${JSON.stringify(state)} }, false)(
+             ${JSON.stringify([migration('0001_init', 'create table t (id int);')])},
+           );`,
+          ],
+          { timeout: REPLAY_MS },
+        );
+        expect([child.exitCode, child.stderr.toString()]).toEqual([0, '']);
         const snapshots = new Bun.Glob('**/*.snapshot');
         expect([...snapshots.scanSync({ cwd: root, dot: true })]).toHaveLength(1);
         expect([...snapshots.scanSync({ cwd: state, dot: true })]).toEqual([]);

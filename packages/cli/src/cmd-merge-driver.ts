@@ -21,12 +21,16 @@ const NAME = mergeDriverSpec.name;
 /** Git's own answer when another process holds the config's lock: nothing was written. */
 const LOCK_LOST = 255;
 
-/** Tries at one key while its lock is held, about two seconds: a `git config` holds it for a few ms. */
-const LOCK_TRIES = 40;
+/**
+ * How long one key is tried for while its lock is held: a `git config` holds it for a few ms. Time and
+ * never a count of tries: git 2.56 waits a second for the lock by itself (`core.configLockTimeout`)
+ * where 2.54 answers at once, and forty tries were two seconds under the one and forty under the other.
+ */
+const LOCK_WAIT_MS = 4_000;
 
 /**
  * One key, set only when it does not hold `value` already: the worktrees of one clone share
- * `.git/config`, git never waits for its lock, and a setup script runs this in several at once. So a
+ * `.git/config`, git hardly waits for its lock, and a setup script runs this in several at once. So a
  * lost lock reads the key again (the run that held it was writing these same values) and asks again
  * for the next key, which that run may not have reached. `undefined` when the key holds the value.
  */
@@ -38,12 +42,14 @@ async function setOnce(
 ) {
   const git = (...args: readonly string[]) =>
     ctx.runner(['git', 'config', '--local', ...args], { cwd: ctx.cwd });
-  for (let left = LOCK_TRIES; ; left -= 1) {
+  const started = performance.now();
+  for (;;) {
     const held = await git('--get', key);
     if (held.ok && held.stdout === `${value}\n`) return undefined;
     const set = await git(key, value);
     if (set.ok) return undefined;
-    if (set.code !== LOCK_LOST || left <= 1) return set.stderr.trim();
+    const waited = performance.now() - started;
+    if (set.code !== LOCK_LOST || waited >= LOCK_WAIT_MS) return set.stderr.trim();
     // Spread out, so runs that collided once do not collide again in step.
     await Bun.sleep(25 + random() * 50);
   }
