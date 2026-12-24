@@ -199,8 +199,9 @@
 - `@ultimat3/seo`: a feed whose `siteUrl` is no URL takes `https:` for a `//host` address instead of throwing a bare `TypeError`.
 - `@ultimat3/time`: `describeCron` says "every day" when one of two restricted day fields names every day.
 - `@ultimat3/entity`: a store built with `defineDriver` accepts a same-tenant reference to a value another tenant also holds, and to a row stored earlier in the same transaction. Both were refused with `X_DB_FOREIGN_KEY_VIOLATION`.
+- `@ultimat3/entity`: a store built with `defineDriver` is asked for same-tenant references in a few reads per write, not one per tenant or value.
 - `@ultimat3/entity`: a row preloaded before a transaction is read again after it, also when all the transaction read was a page without references.
-- `@ultimat3/jobs`: an edit (`onConflict: 'replace'`) or an enqueue after a cancel that passes the `runId` of the run it follows no longer replays that run's steps. It gets a new run id, which the enqueue answers.
+- `@ultimat3/jobs`: an edit (`onConflict: 'replace'`) that takes a started run's place, or an enqueue after a cancel, no longer replays an earlier run's steps when it passes that run's `runId`. It runs under a new id, which the enqueue answers. Inside a transaction the new run has the answered `id`; behind a `compensates: true` run the answer is that run's ids.
 - `@ultimat3/jobs`: after an upgrade from 33.1, cancelled runs an older worker left behind are cleaned up in small batches, so a large backlog no longer holds up claiming.
 - `@ultimat3/jobs`: `simulateJobs` no longer fails with `X_INVARIANT` when a `compensates: true` body ends before it is back at a completed step.
 - `@ultimat3/notify`: a digest whose window closes while recipients are still being added asks `if` and `unless` again before it sends.

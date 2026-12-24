@@ -85,8 +85,8 @@ export function compensationStack(
     }
     if (!pending()) return;
     let expired = false;
-    const met = new AbortController();
-    clock.sleep(UNWIND_SETTLE_MS, met.signal).then(
+    const deadline = new AbortController();
+    clock.sleep(UNWIND_SETTLE_MS, deadline.signal).then(
       () => {
         expired = true;
         changed();
@@ -100,7 +100,7 @@ export function compensationStack(
         });
       }
     } finally {
-      met.abort();
+      deadline.abort();
       changed = () => undefined;
     }
   };

@@ -92,6 +92,41 @@ describe('an enqueue names its run on every path', () => {
     expect((await driver.introspect?.job(direct.id))?.runId).toBe(other);
   });
 
+  // What an edit meets is known only at its publish, after COMMIT. It runs under its own request's id
+  // where it takes a run's place, so that is what the staged answer has to hold already.
+  for (const named of [undefined, RUN]) {
+    const how = named === undefined ? 'unnamed' : 'naming the run it replaces';
+    test(`a staged edit, ${how}, says under which id it runs once it has replaced a retry`, async () => {
+      const driver = memoryJobDriver();
+      const store = memoryOutboxStore();
+      const tx = fakeTx();
+      let ambient: Tx | undefined;
+      const jobs = outboxJobsFacade({ store, driver }, () => ambient);
+      const options = {
+        onConflict: 'replace',
+        ...(named === undefined ? {} : { runId: named }),
+      } as const;
+      const first = await jobs.enqueue(sync, { requestId: 'r1' }, options);
+      const [run] = await driver.claim({
+        queues: ['default'],
+        limit: 1,
+        visibilityTimeoutMs: 30_000,
+        workerId: 'w1',
+      });
+      if (run === undefined) return expect.unreachable('the job was claimable');
+      await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'down' });
+
+      ambient = tx;
+      const staged = await jobs.enqueue(sync, { requestId: 'r1' }, options);
+      expect(staged.runId).toBe(named ?? staged.id);
+      await store.commit(tx);
+      await outboxRelay({ store, driver }).tick();
+      const row = await driver.introspect?.job(first.id);
+      expect(row?.runId).toBe(staged.id);
+      expect(row?.runId).not.toBe(first.runId);
+    });
+  }
+
   test('a row published twice is one job, even after the first one finished', async () => {
     const driver = memoryJobDriver();
     const store = memoryOutboxStore();

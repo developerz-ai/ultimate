@@ -58,10 +58,11 @@ export const driverRowOutOfScope = (
   entityName: string,
   operation: string,
   column: string,
+  ignored: 'plan.where' | 'after' = 'plan.where',
 ): DriverError =>
   new DriverError({
     code: 'X_DRIVER_ROW_OUT_OF_SCOPE',
-    cause: `driver ${renderCauseValue(driverName)} answered ${entityName}.${operation}() with a row whose ${column} the plan excludes — its select() did not apply plan.where`,
+    cause: `driver ${renderCauseValue(driverName)} answered ${entityName}.${operation}() with a row whose ${column} the plan excludes — its select() did not apply ${ignored}`,
     fix: "selectRows(entity, rows, read)   # return this from the store's select(): it applies every plan.where predicate in process (@ultimat3/entity/adapter); a native store applies each one itself",
     meta: { column, driver: driverName, entity: entityName, operation },
   });

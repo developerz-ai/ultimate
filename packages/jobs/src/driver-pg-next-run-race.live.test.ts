@@ -130,14 +130,13 @@ describe.skipIf(!hasPostgres)('live · postgres · a next run recorded as its ru
   for (const [name, end] of Object.entries(ENDINGS)) {
     test(`${name}: what was recorded while the ending waited is started by it`, async () => {
       const undo = await undoneRun();
-      const [id, runId] = [uuidV7(), uuidV7()];
+      const id = uuidV7();
       using session = await client.reserve();
       const tx = <R>(text: string, values: readonly unknown[] = []) =>
         session.query<R>({ text, values });
       await tx('begin');
       const recorded = await tx<{ id: string }>(SQL_ENQUEUE_AFTER_CANCEL, [
-        ...[id, 'checkout', 'default', '{"v":2}', 'o-1', runId, 9, 1, TENANT, null, null, null],
-        false,
+        ...[id, 'checkout', 'default', '{"v":2}', 'o-1', false, 9, 1, TENANT, null, null, null],
       ]);
       expect(recorded.map((row) => row.id)).toEqual([id]);
 
@@ -154,7 +153,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a next run recorded as its ru
       await ending;
 
       const next = await claimOne();
-      expect([next.id, next.runId, next.input]).toEqual([id, runId, { v: 2 }]);
+      expect([next.id, next.runId, next.input]).toEqual([id, id, { v: 2 }]);
     });
   }
 

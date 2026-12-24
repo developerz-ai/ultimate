@@ -19,9 +19,29 @@ export interface StoreFixture {
   readonly driver: Driver;
   /** Every `select` the kit sent. */
   readonly reads: Read[];
+  /** Rows as another program left them in the store: no guard of the kit's has seen them. */
+  put(entity: EntityCore, rows: readonly object[]): void;
 }
 
-export const storeFixture = (): StoreFixture => {
+export interface StoreFixtureOptions {
+  /** Text is compared as a case-insensitive collation compares it, which the contract allows. */
+  readonly foldsCase?: boolean;
+  /** Most rows a page holds, whatever `limit` says. */
+  readonly capsAt?: number;
+  /** Every page is the first one, which the contract does not allow. */
+  readonly ignoresCursor?: boolean;
+  /** Told the count after each `select` has answered: where another writer lands. */
+  readonly afterRead?: (reads: number) => void;
+}
+
+const folded = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(folded)
+    : typeof value === 'string'
+      ? value.toLowerCase()
+      : value;
+
+export const storeFixture = (options: StoreFixtureOptions = {}): StoreFixture => {
   type Table = Map<string, unknown>;
   const committed = new Map<string, Table>();
   const staged = new Map<Tx, Map<string, Table>>();
@@ -44,11 +64,27 @@ export const storeFixture = (): StoreFixture => {
     };
     const matched = (filter: Parameters<DriverRepo<Row>['count']>[0]): Row[] =>
       selectRows(entity, seen(filter.tx), { ...filter, after: undefined, limit: 1_000_000 });
+    const loosely = (read: Parameters<DriverRepo<Row>['select']>[0]): Row[] => {
+      const stored = new Map(seen(read.tx).map((row) => [rowKey(entity, row), row]));
+      const where = read.plan.where.map((each) => ({ ...each, value: folded(each.value) }));
+      const rows = [...stored.values()].map((row) =>
+        Object.fromEntries(
+          Object.entries(row as object).map(([key, value]) => [key, folded(value)]),
+        ),
+      ) as Row[];
+      return selectRows(entity, rows, { ...read, plan: { ...read.plan, where } }).map(
+        (row) => stored.get(rowKey(entity, row)) as Row,
+      );
+    };
     return {
       select: async (read) => {
         const columns = read.plan.where.map((predicate) => predicate.column);
         reads.push({ entity: entity.$name, columns, limit: read.limit });
-        return selectRows(entity, seen(read.tx), read);
+        const asked = options.ignoresCursor === true ? { ...read, after: undefined } : read;
+        const answer =
+          options.foldsCase === true ? loosely(asked) : selectRows(entity, seen(read.tx), asked);
+        options.afterRead?.(reads.length);
+        return answer.slice(0, options.capsAt);
       },
       count: async (filter) => matched(filter).length,
       insert: async (rows, { tx }) => put(tx, rows),
@@ -89,5 +125,9 @@ export const storeFixture = (): StoreFixture => {
       },
     }),
   };
-  return { driver: defineDriver(definition), reads };
+  const put = (entity: EntityCore, rows: readonly object[]): void => {
+    const table = tableIn(committed, entity.$name);
+    for (const row of rows) table.set(rowKey(entity, row), row);
+  };
+  return { driver: defineDriver(definition), reads, put };
 };

@@ -19,21 +19,20 @@ const one = (params: readonly unknown[]): readonly PlanCase[] => [{ label: 'the 
 /** A tenant's own job: the id under its tenant, and any name or one. */
 const FENCE = [SEEDED.running, 'org-3', 'mail.send'];
 
-/** The thirteen: `SQL_ENQUEUE_REPLACE`'s twelve, over the key a live row holds, then whether it replaces. */
+/** `SQL_ENQUEUE_REPLACE`'s twelve, over the key a live row holds, the sixth whether it replaces. */
 const AFTER_CANCEL = [
   crypto.randomUUID(),
   'mail.send',
   'mail',
   '{"to":"a"}',
   'named:running',
-  crypto.randomUUID(),
+  true,
   3,
   0,
   'org-3',
   null,
   null,
   null,
-  true,
 ];
 
 export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {

@@ -27,18 +27,22 @@ const LONG_AGO = 1;
 export function rollScenarios(label: string, harness: RollHarness): void {
   const open = async () => {
     const { driver, old } = await harness.open();
-    const send = (v: number, extra: Partial<EnqueueRequest> = {}) => ({
-      name: JOB,
-      queue: 'default',
-      input: { v },
-      idempotencyKey: 'order',
-      tenantId: ORG,
-      maxAttempts: 3,
-      runAt: LONG_AGO,
-      ...extra,
-      id: uuidV7(),
-      runId: uuidV7(),
-    });
+    /** As the outbox sends one: a single id, for the job and for its run (`EnqueueRequest.runId`). */
+    const send = (v: number, extra: Partial<EnqueueRequest> = {}) => {
+      const id = uuidV7();
+      return {
+        name: JOB,
+        queue: 'default',
+        input: { v },
+        idempotencyKey: 'order',
+        tenantId: ORG,
+        maxAttempts: 3,
+        runAt: LONG_AGO,
+        ...extra,
+        id,
+        runId: id,
+      };
+    };
     const edit = (v: number) => send(v, { onConflict: 'replace', compensates: true });
     const claim = async (): Promise<readonly ClaimedJob[]> =>
       driver.claim({

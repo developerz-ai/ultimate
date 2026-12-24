@@ -11,7 +11,12 @@ import { driverRowOutOfScope } from './driver-errors';
 import type { DriverRepo } from './driver-kit-types';
 import { referenceTargets } from './driver-reference-targets';
 import type { EntityCore } from './entity';
-import { type MemoryTables, memoryTable, sameTenantJudge } from './memory-same-tenant';
+import {
+  type MemoryTables,
+  memoryTable,
+  sameTenantJudge,
+  writtenBeside,
+} from './memory-same-tenant';
 import { getEntity } from './registry';
 import type { Tx } from './repo';
 import { rowKey } from './row-key';
@@ -91,10 +96,15 @@ export const besideUpserted = <Row>(
 };
 
 /**
- * `sameTenantJudge` over the targets a store was asked for first (`driver-reference-targets.ts`): the
- * judge answers as it does for the memory driver (`X_DB_FOREIGN_KEY_VIOLATION`).
+ * `sameTenantJudge` over the targets a store was asked for first (`driver-reference-targets.ts`,
+ * which refuses one that is only somebody else's): the judge answers as it does for the memory driver
+ * (`X_DB_FOREIGN_KEY_VIOLATION`). `driver` is the store's name.
  */
-export const sameTenantReferences = <Row>(entity: EntityCore<Row>, rawFor: RawFor) => {
+export const sameTenantReferences = <Row>(
+  entity: EntityCore<Row>,
+  rawFor: RawFor,
+  driver: string,
+) => {
   const judge = (tables: MemoryTables) => sameTenantJudge(entity, tables);
   return async (
     rows: readonly Row[],
@@ -113,7 +123,12 @@ export const sameTenantReferences = <Row>(entity: EntityCore<Row>, rawFor: RawFo
     for (const edge of edges) {
       const target = getEntity(edge.targetEntity)?.core;
       if (target === undefined || target.$tenantColumn === null) continue;
-      const write = { rows, tenant, tx };
+      const own = entity as EntityCore;
+      const asking =
+        edge.targetEntity === entity.$name
+          ? rows.filter((row) => !writtenBeside(own, edge, row, beside(row)))
+          : rows;
+      const write = { driver, entity: own, rows: asking, tenant, tx };
       const found = await referenceTargets(
         rawFor(target),
         target,

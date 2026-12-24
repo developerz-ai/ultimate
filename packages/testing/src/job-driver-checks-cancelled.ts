@@ -33,16 +33,20 @@ async function charged(driver: JobDriver, maxAttempts = 9) {
   minted += 1;
   const tag = `${process.pid.toString(36)}-x${minted.toString(36)}`;
   const at = { queue: `conformance-${tag}`, name: `conformance.job-${tag}`, tenantId: `t-${tag}` };
-  const send = (v: number, extra: Partial<EnqueueRequest> = {}): Sent => ({
-    ...at,
-    idempotencyKey: 'order',
-    maxAttempts,
-    runAt: LONG_AGO,
-    input: { v },
-    ...extra,
-    id: uuidV7(),
-    runId: uuidV7(),
-  });
+  /** As the outbox sends one: a single id, for the job and for its run (`EnqueueRequest.runId`). */
+  const send = (v: number, extra: Partial<EnqueueRequest> = {}): Sent => {
+    const id = uuidV7();
+    return {
+      ...at,
+      idempotencyKey: 'order',
+      maxAttempts,
+      runAt: LONG_AGO,
+      input: { v },
+      ...extra,
+      id,
+      runId: id,
+    };
+  };
   const buried: JobRecord[] = [];
   const claim = (visibilityTimeoutMs = 30_000): Promise<readonly ClaimedJob[]> =>
     driver.claim({

@@ -296,7 +296,8 @@ describe('what is never kept', () => {
       page.answered({ status: 500 });
       page.hold();
       page.restore();
-      page.unsent();
     }).not.toThrow();
+    // Read or not, it is the form that was sent: the page says its text went nowhere.
+    expect(page.unsent()).toBe(true);
   });
 });

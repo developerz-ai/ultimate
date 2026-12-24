@@ -5,8 +5,7 @@
 
 import type { PgExecutor } from '@ultimat3/core';
 import { owes } from './cancel-pg';
-import { NEXT_RUN_STEP } from './driver-enqueue';
-import { startNextRun, stopping } from './driver-pg-next-run-sql';
+import { nextRunWaitsOnAny, startNextRun, stopping } from './driver-pg-next-run-sql';
 import { UNWINDING_STEP } from './errors-saga';
 
 /**
@@ -56,9 +55,7 @@ with stranded as (
     from x_jobs j
    where j.name = any($1::text[]) and j.debounced_id is not null and j.debounced_id <> j.id
      and (j.state in ('done', 'dead', 'failed') or (j.state = 'cancelled' and ${stopping('j')}))
-     and exists (
-       select 1 from x_job_steps w
-        where w.run_id = j.run_id and w.name = '${NEXT_RUN_STEP}' and w.attempts <= 0)
+     and ${nextRunWaitsOnAny('j')}
      and not exists (
        select 1 from x_jobs l
         where l.name = j.name and coalesce(l.tenant_id, '') = coalesce(j.tenant_id, '')

@@ -62,7 +62,7 @@ export type DriverWrites<Row> = Pick<
 
 export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> => {
   const { entity, raw } = scope;
-  const judgeReferences = sameTenantReferences(entity, scope.rawFor);
+  const judgeReferences = sameTenantReferences(entity, scope.rawFor, scope.definition.name);
   /** What the store handed back, checked against the tenants the write named. */
   const returned = (op: string, written: readonly Row[], rows: readonly Row[]) =>
     assertWrittenInScope(scope.definition.name, entity, op, written, rows);

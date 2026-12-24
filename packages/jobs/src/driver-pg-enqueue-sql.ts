@@ -4,7 +4,7 @@
 // them, at that file's size ceiling.
 
 import { NEXT_RUN_STEP } from './driver-enqueue';
-import { anotherRun, nextRequest, nextRunWaits, stopping } from './driver-pg-next-run-sql';
+import { NEXT_REQUEST, nextRunWaits, stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
 import { UNWINDING_STEP } from './errors-saga';
 
@@ -23,9 +23,9 @@ import { UNWINDING_STEP } from './errors-saga';
  * THE LAST INPUT WINS, WHOLE. A failed attempt's row waits out its backoff in these same two
  * states, and a run's memoised steps hang off its `run_id`: given only the new input, attempt 2
  * replayed what the OLD input's steps returned, wrote that, and was acked `done` — the edit lost,
- * no error anywhere. So a holder that was ever claimed takes this request's `run_id` too — another
- * one, should an app name on every edit the run id its own table is keyed by (`anotherRun`) — and
- * counts its attempts from 0: a new run on the same row, every step run for the input it now has.
+ * no error anywhere. So a holder that was ever claimed goes on under a new run, whose id is this
+ * request's own `id` and not the `run_id` it names (`EnqueueRequest.runId`), and counts its attempts
+ * from 0: a new run on the same row, every step run for the input it now has.
  * What the old input completed is not undone and not repeated: its records stay under the old run
  * id until retention's orphan pass. `claims` decides and not `attempt`, which a drain or
  * `x jobs retry` leaves at 0 with steps on record; it is not reset, being the settles' fence.
@@ -36,8 +36,7 @@ import { UNWINDING_STEP } from './errors-saga';
 const REPLACE = `do update
        set input = excluded.input, run_at = excluded.run_at, state = excluded.state,
            expires_at = excluded.expires_at, debounced_id = excluded.debounced_id,
-           run_id = case when x_jobs.claims = 0 then x_jobs.run_id
-                         else ${anotherRun('excluded.run_id', 'x_jobs.run_id')} end,
+           run_id = case when x_jobs.claims > 0 then excluded.id else x_jobs.run_id end,
            attempt = 0, last_error = null, last_error_stack = null, progress = null,
            updated_at = now()
      where x_jobs.state in ('ready', 'delayed')
@@ -71,7 +70,7 @@ const REPLACE_AFTER = `do update
 const RECORD_NEXT = `, recorded as (
   insert into x_job_steps (run_id, name, status, output, attempts)
   select i.run_id, '${NEXT_RUN_STEP}', 'cleared',
-         ${nextRequest('i.run_id')} || '{"fenced": true}', 0
+         ${NEXT_REQUEST} || '{"fenced": true}', 0
     from inserted i
    where i.claims > 0
   on conflict (run_id, name) do update set output = excluded.output, attempts = 0
@@ -84,7 +83,7 @@ const RECORD_NEXT = `, recorded as (
  * they name exists once the undo has ended (`startNextRun`).
  *
  * One already waiting there is met as a waiting row is: a plain enqueue leaves it and answers its
- * ids, a debounce (`$13`) gives it this input and keeps the ids its sender holds. The policy
+ * ids, a debounce (`$6`) gives it this input and keeps the ids its sender holds. The policy
  * `'error'` is the driver's to raise, from an answer that is not this request's own.
  *
  * `held` locks the row first, so this and an ending take turns: before it, the ending re-reads the
@@ -102,7 +101,8 @@ const RECORD_NEXT = `, recorded as (
  * `met`: whether one was waiting already, this very request included — a publish whose answer was
  * lost. Kept in `attempts`, below 0 for each request that met it: the upsert alone sees it.
  *
- * $1–$12 as `SQL_ENQUEUE_REPLACE`. Answers no row when no such holder lives.
+ * $1–$12 as `SQL_ENQUEUE_REPLACE`, but $6: whether this is a debounce, in the place of the run id the
+ * request names, which nothing here may run under. Answers no row when no such holder lives.
  */
 export const SQL_ENQUEUE_AFTER_CANCEL = `
 with held as (
@@ -117,17 +117,17 @@ with held as (
 ), recorded as (
   insert into x_job_steps (run_id, name, status, output, attempts)
   select h.run_id, '${NEXT_RUN_STEP}', 'cleared',
-         ${nextRequest('h.run_id')}
-           || case when $13::boolean then '{"fenced": true}'::jsonb else '{}'::jsonb end, 0
+         ${NEXT_REQUEST}
+           || case when $6::boolean then '{"fenced": true}'::jsonb else '{}'::jsonb end, 0
     from held h
    where not exists (select 1 from published)
-     and not ($13::boolean and coalesce(h.debounced_id > $1::uuid, false))
+     and not ($6::boolean and coalesce(h.debounced_id > $1::uuid, false))
      and (h.debounced_id is distinct from $1::uuid or exists (
        select 1 from x_job_steps w where w.run_id = h.run_id and w.name = '${NEXT_RUN_STEP}'))
   on conflict (run_id, name) do update
      set output = case
            when x_job_steps.attempts > 0 then excluded.output
-           when $13::boolean then excluded.output || jsonb_build_object(
+           when $6::boolean then excluded.output || jsonb_build_object(
              'id', x_job_steps.output->'id', 'runId', x_job_steps.output->'runId',
              'stamp', excluded.output->'id')
            else x_job_steps.output end,

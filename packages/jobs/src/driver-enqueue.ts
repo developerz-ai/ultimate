@@ -45,9 +45,12 @@ export interface EnqueueRequest {
    * The run's id — the key its steps, its events and its prompts hang off. Allocated by the
    * outbox at stage time or named by the caller (`EnqueueOptions.runId`); minted here otherwise.
    *
-   * A request that starts a new run in the place of its key's holder — a debounce, an enqueue after a
-   * cancel — and names the HOLDER's run id is given another, and answered with it: under the old one
-   * it would replay the steps of the input it replaces, a cancelled run's undo included.
+   * The run of a job this request CREATES. One that starts a run in the place of another, or behind
+   * one — a debounce onto a retry, an enqueue after a cancel — runs under its own `id` instead,
+   * whatever it names: an app may name one id on every edit, and any run that ever had it left its
+   * steps there to be replayed, a cancelled run's undo included. No run was ever under a request's
+   * own id, so nothing has to be looked up. The outbox stages the two as one where the caller names
+   * none, which keeps the id it answered true whatever its publish meets.
    */
   readonly runId?: string;
   readonly onConflict?: ConflictPolicy;
