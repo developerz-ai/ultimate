@@ -1,9 +1,14 @@
-// The live fixture of the publication tests: the server probe, the names every case shares, and
-// `useLiveDatabase`, which owns each test's tables and publication so that none inherits one.
+// TEST-ONLY. The live fixture of the publication tests: the server probe, the names every case
+// shares, and `useLiveDatabase`, which owns each test's tables and publication so that none
+// inherits one.
 //
-// Skips unless a server with `wal_level = logical` is configured (see `pg-publication.live.test.ts`).
-// Named `.live.test.ts` with no test of its own: the live step owns it, so the part that runs it
-// exports `TEST_REPLICATION_URL`, and coverage reads it as a suite, as it reads the two it serves.
+// `ready` is false unless a server with `wal_level = logical` is configured (see
+// `pg-publication.live.test.ts`). The part that runs those suites exports `TEST_REPLICATION_URL`:
+// `scripts/lib/test-service-coverage.ts` holds every `live` part to it, by the live suites that
+// read it themselves (`replicator.live.test.ts`).
+//
+// Coverage counts this file as source, unreached without that server. A `.live.test.ts` name hid it
+// from coverage, but bun may load an importer first, and the file then registers no test of its own.
 
 import { afterAll, beforeAll, beforeEach } from 'bun:test';
 import { type PostgresChangeFeed, postgresChangeFeed } from './changefeed';

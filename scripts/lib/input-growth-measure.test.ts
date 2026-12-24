@@ -47,6 +47,11 @@ describe('what is a finding', () => {
     expect(await found((n) => 20 * n + (n * n) / 1000)).toHaveLength(1);
   });
 
+  test('a square and n^1.5, at the longest text there is', async () => {
+    expect(await found((n) => n * n, 16_384)).toHaveLength(1);
+    expect(await found((n) => 20 * n ** 1.5, 16_384)).toHaveLength(1);
+  });
+
   test('a reader that remembers the texts it has read', async () => {
     const read = new Set<string>();
     const cost = (n: number, text: string): number => {
@@ -87,6 +92,18 @@ describe('what is not', () => {
 
   test('a cache left at the longest text there is, which no longer one can settle', async () => {
     expect(await found((n) => 20 * n + (n > 20_000 ? 4 * STEPS_PER_MS : 0), 32_768)).toEqual([]);
+  });
+
+  // 2026-12-24, CI: a header read in a straight line, 2.17 ms at the longest there is and 32 times a
+  // shorter one, because the machine was slow for just the readings both questions divide.
+  test('a slow spell over every first reading of the longest text there is', async () => {
+    let long = 0;
+    const cost = (n: number): number => {
+      long += n > 15_000 ? 1 : 0;
+      return 20 * n * (n > 15_000 && long <= 6 ? 3 : 1);
+    };
+    expect(await found(cost, 16_384)).toEqual([]);
+    expect(long).toBeGreaterThan(6);
   });
 
   test.each([3, 7, 9, 11, 42, 99, 1234, 5555])(

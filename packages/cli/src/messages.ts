@@ -290,6 +290,9 @@ const CATALOG = {
     '{count} test file(s) NEVER RAN to the end ({names}), so this run does not prove them — {summary}',
   'cli.test.noneRegistered':
     'no test registered by {files}: it is loaded, and checks nothing — fix: write its test, or delete the file',
+  // The part bun counts nowhere: the describe is skipped, and its body returned before any test.
+  'cli.test.skippedWhole':
+    'every test in {files} skipped: its describe.skipIf held, and its body returned before them — fix: set what that condition reads (a service URL), then: x test --filter {filter}',
   'cli.test.bunfigIgnored':
     'bunfig.toml [test] pathIgnorePatterns keeps bun from loading {files}, so no test in it runs — fix: delete the file, or drop the pattern',
   'cli.clean.nothing': 'nothing to clean: no test leftovers under this app',

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { defineIslandStates } from './define-island-states';
 import type { IslandBuilder } from './fixture-island';
 import { ISLAND_COVERAGE_ENV } from './fixture-island-coverage';
-import { FILE, LIVE_ISLAND, ROOT } from './fixture-island-fixtures.test';
+import { FILE, LIVE_ISLAND, ROOT } from './fixture-island-mount-fixture';
 import { describeIslandState, mountIslandState } from './island-state-mount';
 import { testName } from './test-types';
 
