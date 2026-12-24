@@ -1,5 +1,6 @@
-// The compiled islands and the mount helper every `fixture-island*.test.ts` shares — one copy,
-// split out on 2026-09-07 when the dispose cases pushed the suite past the 500-line ceiling.
+// TEST-ONLY. The compiled islands and the mount helper every `fixture-island*.test.ts` shares — one
+// copy, split out on 2026-09-07 when the dispose cases pushed the suite past the 500-line ceiling.
+
 import { UltimateError } from '@ultimat3/core';
 import type { IslandBuilder } from './fixture-island';
 import { mountIsland } from './fixture-island';

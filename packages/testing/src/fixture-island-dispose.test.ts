@@ -8,7 +8,7 @@
 // real island — is `examples/dummy/apps/web/app/settings/settings.island.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
-import { fakeIntervals, LIVE_ISLAND, mount, TICKING_ISLAND } from './fixture-island-fixtures.test';
+import { fakeIntervals, LIVE_ISLAND, mount, TICKING_ISLAND } from './fixture-island-mount-fixture';
 import { testName } from './test-types';
 
 describe(testName('unit', 'the island fixture disposes what it mounted'), () => {

@@ -3486,7 +3486,6 @@
     "packages/testing/src/fixture-island-cleanup.test.ts": 780,
     "packages/testing/src/fixture-island-coverage.test.ts": 287,
     "packages/testing/src/fixture-island-dispose.test.ts": 213,
-    "packages/testing/src/fixture-island-fixtures.test.ts": 274,
     "packages/testing/src/fixture-island-order.test.ts": 217,
     "packages/testing/src/fixture-island.test.ts": 324,
     "packages/testing/src/fixture-jobs-clock.test.ts": 553,

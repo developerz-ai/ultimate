@@ -1,6 +1,7 @@
 // What a green `bun test` passes over without a word: a file focused with `.only`, whose other tests
-// did not run and are counted nowhere, and a file that registers no test. Warnings that name them:
-// a gate verdict getting stricter waits for a major (wiki/Stability.md).
+// did not run and are counted nowhere, and a file that registers no test, told from one that skipped
+// itself (`test-skipped-whole.ts`). Warnings that name them: a gate verdict getting stricter waits
+// for a major (wiki/Stability.md).
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
@@ -8,7 +9,9 @@ import { maskLiterals, stripComments } from '@ultimat3/core';
 import { plainBunOutput } from './bun-output';
 import { execOutput } from './exec';
 import { msg } from './messages';
+import { quoteArg } from './shell-quote';
 import type { TestProcess } from './test-finished';
+import { skipsItselfWhole } from './test-skipped-whole';
 import { fileSections, normalPath } from './test-verdict';
 
 const SHOWN = 5;
@@ -48,22 +51,33 @@ export function emptyFiles(run: TestProcess): readonly string[] {
   return [...new Set(run.files.map(normalPath))].filter((file) => !spoke(file)).sort();
 }
 
-/** A line naming the focused files, and one naming the empty ones, over processes that finished. */
+/** A line for the focused files, one for the empty ones, one for those that skipped whole. */
 export async function silentWarnings(
   root: string,
   processes: readonly TestProcess[],
 ): Promise<readonly string[]> {
   const files = [...new Set(processes.flatMap((run) => run.files.map(normalPath)))].sort();
+  const unregistered = new Set(processes.flatMap(emptyFiles));
   const focused: string[] = [];
+  const empty: string[] = [];
+  const skipped: string[] = [];
   for (const file of files) {
     const source = await Bun.file(join(root, file))
       .text()
       .catch(() => '');
     if (isFocused(source)) focused.push(file);
+    if (unregistered.has(file)) (skipsItselfWhole(source) ? skipped : empty).push(file);
   }
-  const empty = processes.flatMap(emptyFiles).sort();
   return [
     ...(focused.length === 0 ? [] : [msg('cli.test.focused', { files: listed(focused) })]),
     ...(empty.length === 0 ? [] : [msg('cli.test.noneRegistered', { files: listed(empty) })]),
+    ...(skipped.length === 0
+      ? []
+      : [
+          msg('cli.test.skippedWhole', {
+            files: listed(skipped),
+            filter: quoteArg(skipped.join(',')),
+          }),
+        ]),
   ];
 }

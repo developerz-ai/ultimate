@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { mountIsland } from './fixture-island';
-import { builderOf, FILE, ROOT } from './fixture-island-fixtures.test';
+import { builderOf, FILE, ROOT } from './fixture-island-mount-fixture';
 import { testName } from './test-types';
 
 /** Two `document` keydown listeners — a menu's Escape and a focus trap's Tab — like Menu's. */

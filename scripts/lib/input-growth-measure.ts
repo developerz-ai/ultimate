@@ -120,6 +120,7 @@ async function once(run: Run, text: string, clock: CpuClock): Promise<number> {
  * The least of several readings: everything a busy machine adds is on top of the real cost. Each is
  * a length not read before, a little off `size`, because the engine keeps the last match of a text
  * and a reader may keep a table of answers — the second reading of one text can cost nothing.
+ * `between`, a part of the way from one length to the next, is for the same size asked about again.
  */
 async function least(
   run: Run,
@@ -127,13 +128,14 @@ async function least(
   size: number,
   limit: number,
   clock: CpuClock,
+  between = 0,
 ): Promise<number> {
   let best = Number.POSITIVE_INFINITY;
   const room = Math.max(1, Math.floor(size / 64));
   // Over it, unless the reader would refuse the longer text unread, or never come back from it.
   const step = size >= SHORT && size + REPEATS * room <= limit ? room : -room;
   for (let turn = 1; turn <= REPEATS; turn += 1) {
-    const text = shape.build(Math.max(1, size + turn * step));
+    const text = shape.build(Math.max(1, Math.floor(size + (turn + between) * step)));
     best = Math.min(best, await once(run, text, clock));
     if (turn >= SURELY_AFTER && best > SURELY_SLOW_MS) break;
   }
@@ -144,7 +146,8 @@ const over = (large: number, small: number): number => large / Math.max(small, C
 
 /**
  * A step — a buffer outgrown, a cache left — costs once and reads as growth between two sizes. What
- * is really steeper than linear is still so over the next four times as much input.
+ * is really steeper than linear is still so over the next four times as much input. With no longer
+ * text to ask, this one is read again: a machine slow for one spell is not slow for two.
  */
 async function keepsGrowing(
   run: Run,
@@ -153,7 +156,9 @@ async function keepsGrowing(
   clock: CpuClock,
 ): Promise<boolean> {
   const further = size * STEP <= limit && ms < FURTHER_MS;
-  const large = further ? await least(run, shape, size * STEP, limit, clock) : ms;
+  const large = further
+    ? await least(run, shape, size * STEP, limit, clock)
+    : Math.min(ms, await least(run, shape, size, limit, clock, 0.5));
   const small = further ? ms : await least(run, shape, Math.ceil(size / STEP), limit, clock);
   return over(large, small) >= STEP_CEILING;
 }

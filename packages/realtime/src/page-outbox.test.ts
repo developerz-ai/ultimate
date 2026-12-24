@@ -64,6 +64,48 @@ describe('the page outbox', () => {
     expect(twins.settled).toEqual(['like:1', 'like:2']);
   });
 
+  // A custom merge can throw on the answer. The write IS on the server, so it leaves the queue all
+  // the same, and its overlay goes with it: the server's row stands.
+  test('an overlay whose settle throws is dropped, and the write is not sent again', async () => {
+    const { outbox, sent, twins } = setup('u1');
+    twins.settle = () => {
+      throw new UltimateError({ code: 'X_INVARIANT', cause: 'a merge threw', fix: 'none' });
+    };
+    await outbox.enqueue(like(1));
+    await outbox.enqueue(like(2));
+    expect((await outbox.replay()).sent).toBe(2);
+    expect(twins.dropped).toEqual(['like:1', 'like:2']);
+    await outbox.replay();
+    expect(sent.map((entry) => entry.key)).toEqual(['like:1', 'like:2']);
+  });
+
+  test('a replay runs under the browser`s Web Lock, one name per queue, when it has them', async () => {
+    const asked: string[] = [];
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: <T>(name: string, work: () => Promise<T>): Promise<T> => {
+          asked.push(name);
+          return work();
+        },
+      },
+    });
+    try {
+      const { outbox, sent } = setup('u1');
+      await outbox.enqueue(like(1));
+      asked.length = 0;
+      await outbox.replay();
+      expect(sent).toHaveLength(1);
+      expect(new Set(asked).size).toBe(1);
+      const other = setup('u2');
+      await other.outbox.enqueue(like(2));
+      await other.outbox.replay();
+      expect(new Set(asked).size).toBe(2);
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+
   test('a queued write survives a reload and replays exactly once', async () => {
     const local = memoryLocalStore();
     const first = setup('u1', local);

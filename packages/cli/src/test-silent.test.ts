@@ -23,6 +23,8 @@ const FILES = {
   'apps/web/app/only.test.ts': `${BUN}test.only('one', () => {});\ntest('false', () => expect(1).toBe(2));\n`,
   'apps/web/app/empty.test.ts': 'export const helper = 1;\n',
   'apps/web/app/skipped.test.ts': `${BUN}test.skip('waits', () => {});\n`,
+  // A live suite with no service: bun runs the body, which returns, and prints nothing of it.
+  'apps/web/app/whole.test.ts': `import { describe, test } from 'bun:test';\nconst url = process.env['X_SILENT_URL'];\ndescribe.skipIf(url === undefined)('live', () => {\n  if (url === undefined) return;\n  test('dials', () => {});\n});\n`,
 };
 const files = Object.keys(FILES);
 /** A developer's shell: bun takes `CI` and `GITHUB_ACTIONS` alike for a CI, and refuses `.only`. */
@@ -64,6 +66,7 @@ describe.each([
     expect(outcome.warnings).toEqual([
       expect.stringContaining('.only in apps/web/app/only.test.ts:'),
       expect.stringContaining('no test registered by apps/web/app/empty.test.ts:'),
+      expect.stringContaining('every test in apps/web/app/whole.test.ts skipped:'),
     ]);
   });
 });
@@ -80,6 +83,17 @@ test.each([
   expect([outcome.ok, outcome.warnings]).toEqual([
     true,
     [expect.stringContaining(`no test registered by ${empty.join(', ')}:`)],
+  ]);
+});
+
+// Its service is what it waits for: named as skipped, and never told to be deleted.
+test.each(['unit', 'contract'] as const)('%s, over a live suite with no service', async (type) => {
+  const whole = 'apps/web/app/whole.test.ts';
+  await Bun.write(join(root, whole), FILES[whole]);
+  const outcome = await run[type]('bare', [whole]);
+  expect([outcome.ok, outcome.warnings]).toEqual([
+    true,
+    [expect.stringMatching(`^every test in ${whole} skipped: .* x test --filter ${whole}$`)],
   ]);
 });
 
