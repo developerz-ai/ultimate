@@ -60,6 +60,7 @@ const ROWS: readonly Row[] = [
 const NAMES: readonly NameRow[] = [
   { id: id(1), name: 'Málaga ÑU' },
   { id: id(2), name: 'malaga' },
+  { id: id(3), name: 'ΟΔΟΣΑ' },
 ];
 
 describe.skipIf(!hasPostgres)('live · postgres · text contains', () => {
@@ -125,6 +126,8 @@ describe.skipIf(!hasPostgres)('live · postgres · text contains', () => {
       ['málaga', [1]],
       ['MALAGA', [2]],
       ['aga', [1, 2]],
+      // A capital sigma ends this term and no word of the row: `ς` to JavaScript, `σ` to the server.
+      ['ΟΔΟΣ', [3]],
     ] as const) {
       const where = [{ column: 'name', op: 'contains', value: term } as const];
       for (const repo of [postgresRepo(names), memoryRepo(names, NAMES)]) {

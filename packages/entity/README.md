@@ -1728,6 +1728,9 @@ rather than on it, so no schema hash moves. Rules: [Policies and authz](../../wi
 `(org_id, post_id) -> posts (org_id, id)`, so a row naming another org's post is refused by the
 database with `X_DB_FOREIGN_KEY_VIOLATION`, the code and the text a dangling id gets. Memory refuses
 a target found under another tenant and accepts one not found: it never asks whether a parent exists.
+A `defineDriver` store is judged the same way by the kit, over targets read in the write's own
+transaction; an upsert whose parent is in the same batch, where only the store knows if it skipped
+that row, is refused when another tenant holds the value.
 `crossTenant: '<reason>'` on the option is the stated escape; blank, or on an edge that was never
 same-tenant, is `X_INVARIANT_VIOLATED`. `x db gen` adds the `(tenant, id)` unique index the target
 needs and swaps the key online. [The wiki](../../wiki/Entities-And-Migrations.md#same-tenant-keys).

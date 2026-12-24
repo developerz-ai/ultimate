@@ -13,8 +13,8 @@ import type { ReferenceDescription } from './registry';
 /** One repository's rows as a neighbour may look at them: unscoped, because a guard is reading. */
 export interface MemoryTable {
   readonly entity: EntityCore;
-  /** The first stored row whose `property` holds `value` and which `accept`, when given, takes. */
-  find(property: string, value: unknown, accept?: (row: unknown) => boolean): unknown;
+  /** The stored row whose `property` holds `value`: the first that `prefer` takes, else the first. */
+  find(property: string, value: unknown, prefer?: (row: unknown) => boolean): unknown;
   /**
    * A trigger's write, below every seam as the statement inside a Postgres trigger is: store `row`
    * as given, or replace the stored `before` with `after`. `memory-lifecycle.ts` is the one caller.
@@ -38,18 +38,18 @@ export const memoryTable = <Row>(
   storeKey: (row: unknown) => string,
 ): MemoryTable => ({
   entity: entity as EntityCore,
-  find: (property, value, accept = () => true) => {
+  find: (property, value, prefer = () => true) => {
     const kind = kindOf(entity, property) ?? '';
     const soleColumn = entity.$primaryKey.length === 1 ? entity.$primaryKey[0] : undefined;
     const wanted = keyOf(kind, value);
-    if (soleColumn === property) {
-      const row = rows.get(wanted);
-      return row !== undefined && accept(row) ? row : undefined;
-    }
+    if (soleColumn === property) return rows.get(wanted);
+    let other: Row | undefined;
     for (const row of rows.values()) {
-      if (keyOf(kind, valueAt(row, property)) === wanted && accept(row)) return row;
+      if (keyOf(kind, valueAt(row, property)) !== wanted) continue;
+      if (prefer(row)) return row;
+      other ??= row;
     }
-    return undefined;
+    return other;
   },
   raw: {
     store: (row, undo) => {
@@ -69,16 +69,19 @@ export const memoryTable = <Row>(
 const sameCell = (kind: string | undefined, left: unknown, right: unknown): boolean =>
   keyOf(kind ?? '', left) === keyOf(kind ?? '', right);
 
+/** `MemoryTable.find`'s question, of the rows a statement writes. */
 const inBatch = (
   batch: readonly unknown[],
   owner: EntityCore,
   property: string,
   value: unknown,
-  accept: (row: unknown) => boolean,
-): unknown =>
-  batch.find(
-    (row) => sameCell(kindOf(owner, property), valueAt(row, property), value) && accept(row),
+  prefer: (row: unknown) => boolean,
+): unknown => {
+  const holding = batch.filter((row) =>
+    sameCell(kindOf(owner, property), valueAt(row, property), value),
   );
+  return holding.find(prefer) ?? holding[0];
+};
 
 /**
  * The judge for one entity. The references are read on the first write and kept: a thunk cannot be
@@ -106,17 +109,18 @@ export const sameTenantJudge = <Row>(
       const target = table.entity;
       const targetTenant = target.$tenantColumn;
       if (targetTenant === null) continue;
-      const inTenant = (each: unknown): boolean =>
+      // This tenant's before anybody's: two may hold one value, a slug unique per org, and the key
+      // is the pair. Anybody's is what tells a target elsewhere from one that is not there.
+      const mine = (each: unknown): boolean =>
+        each !== undefined &&
         sameCell(kindOf(target, targetTenant), valueAt(each, targetTenant), rowTenant);
-      const look = (accept: (each: unknown) => boolean): unknown =>
-        table.find(edge.targetProperty, value, accept) ??
-        (target.$name === entity.$name
-          ? inBatch(batch, own, edge.targetProperty, value, accept)
-          : undefined);
-      // This tenant's first: two may hold one value, a slug unique per org, and the key is the pair.
-      // Then anybody's, which is what tells a target elsewhere from one that is not there.
-      const found = look(inTenant) ?? look(() => true);
-      if (found === undefined || inTenant(found)) continue;
+      const stored = table.find(edge.targetProperty, value, mine);
+      if (mine(stored)) continue;
+      const beside =
+        target.$name === entity.$name
+          ? inBatch(batch, own, edge.targetProperty, value, mine)
+          : undefined;
+      if (mine(beside) || (stored === undefined && beside === undefined)) continue;
       const constraint = sameTenantKeyName(entity.$table, edge.column);
       throw driverError(`memory write into ${entity.$table}`, {
         code: '23503',

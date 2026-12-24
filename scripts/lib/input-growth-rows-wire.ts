@@ -16,6 +16,7 @@ import { likeMatches } from '../../packages/entity/src/like';
 import { searchWords } from '../../packages/entity/src/search-index-memory';
 import { parseCsvRecord, splitRecords } from '../../packages/jobs/src/import-format';
 import { parseJobCursor } from '../../packages/jobs/src/introspection';
+import { parseDeliveryJson } from '../../packages/mail/src/delivery-event';
 import { sesDeliveryEvents } from '../../packages/mail/src/delivery-event-ses';
 import { isPinnedCertificateUrl, snsTopicRegion } from '../../packages/mail/src/sns-signature';
 import { decodeHeader } from '../../packages/mcp/src/protocol-era';
@@ -28,6 +29,7 @@ import {
 } from '../../packages/mcp/src/remote-wire';
 import { DEFAULT_MCP_BODY_LIMIT_BYTES } from '../../packages/mcp/src/transport-http';
 import { parseAmount } from '../../packages/money/src/parse-input';
+import { tryDecodeBase64Url } from '../../packages/pwa/src/push-bytes';
 import { isMarkedPayload } from '../../packages/realtime/src/bus-subject';
 import { bearerToken } from '../../packages/realtime/src/device-upgrade';
 import {
@@ -166,18 +168,27 @@ export const WIRE_ROWS: readonly InputRow[] = [
   {
     name: 'A mail provider webhook body',
     reads: [
+      'packages/mail/src/delivery-event.ts#parseDeliveryJson',
       'packages/mail/src/delivery-event-ses.ts#sesDeliveryEvents',
       'packages/mail/src/sns-signature.ts#snsTopicRegion',
       'packages/mail/src/sns-signature.ts#isPinnedCertificateUrl',
     ],
     limit: BODY_LIMIT,
     run: (text) => {
+      settle(() => parseDeliveryJson('ses', text));
       settle(() => sesDeliveryEvents(text, 'a'));
       snsTopicRegion(text);
       isPinnedCertificateUrl(text, 'eu-west-1');
     },
     starts: ['arn:aws:sns:eu', 'https://sns.', '{"notificationType":"'],
     pumps: ['-a', ...JSON_PUMPS],
+  },
+  {
+    name: "The keys of a browser's push subscription",
+    reads: ['packages/pwa/src/push-bytes.ts#tryDecodeBase64Url'],
+    limit: BODY_LIMIT,
+    run: tryDecodeBase64Url,
+    pumps: ['-_', '=', 'aaaa'],
   },
   {
     name: 'A CSV being imported',

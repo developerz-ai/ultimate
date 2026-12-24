@@ -315,7 +315,10 @@ export class FakeDocument extends EventTarget {
     return this.underPointer;
   }
   getElementById(id: string): FakeElement | null {
-    return this.documentElement.querySelectorAll('[id]').find((el) => el.id === id) ?? null;
+    return (
+      this.documentElement.querySelectorAll('[id]').find((el) => el.getAttribute('id') === id) ??
+      null
+    );
   }
   querySelector(selector: string): FakeElement | null {
     return this.documentElement.querySelector(selector);
@@ -366,6 +369,7 @@ export class FakeWindow extends EventTarget {
   navigator: { connection?: { saveData?: boolean; effectiveType?: string } } = {};
   readonly DOMParser = true;
   readonly BroadcastChannel = true;
+  readonly navigation = new EventTarget();
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   __xNavigation?: unknown;
 

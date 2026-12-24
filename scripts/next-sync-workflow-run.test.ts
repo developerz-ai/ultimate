@@ -92,7 +92,7 @@ async function repos(conflict: boolean, workflowChange = false) {
     ...(workflowChange ? { [WORKFLOW_FILE]: 'name: new\n' } : {}),
   });
   const bin = await ghStub(dir);
-  // The throwaway tree holds no scripts/: `bun run scripts/next-sync.ts` is the real one, at its cwd.
+  // The throwaway tree holds no scripts/: the step's `bun` runs the real one, at its cwd.
   const driver = join(dir, 'next-sync-driver.ts');
   await Bun.write(
     driver,
@@ -104,7 +104,7 @@ report(await nextSync(process.cwd()), true);
   await stub(
     bin,
     'bun',
-    `[ "$*" = "run scripts/next-sync.ts --json" ] || exit 9\nexec '${process.execPath}' '${driver}'\n`,
+    `[ "$*" = "--no-install run scripts/next-sync.ts --json" ] || exit 9\nexec '${process.execPath}' '${driver}'\n`,
   );
   const base = {
     PATH: `${bin}:${Bun.env['PATH'] ?? ''}`,

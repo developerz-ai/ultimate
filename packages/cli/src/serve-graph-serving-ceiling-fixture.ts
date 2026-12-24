@@ -435,5 +435,7 @@
  * render ×3: `route-guard.ts`, `css-scope.ts`, and `island-mount.ts` for the one property name the
  * boot runtime and the island share. `mail/src/recipient-shape.ts`,
  * `storage/src/metadata-header.ts`.
+ * raised 1673 → 1674, measured 1674 (2026-12-24): `entity/src/driver-reference-targets.ts`, on the entity
+ * barrel: which stored row a custom store's same-tenant reference is judged by.
  */
-export const SERVING_ROLE_CEILING = 1673;
+export const SERVING_ROLE_CEILING = 1674;

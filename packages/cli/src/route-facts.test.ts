@@ -17,9 +17,15 @@ describe('unit · the places an origin map names', () => {
     ).toEqual([PAGE, 'gate from @acme/routes']);
   });
 
+  test('nothing in the page itself: a reader is told that file already', () => {
+    const from = { policy: `groups.member() at ${PAGE}:4`, cache: 'apps/web/app/gate.ts:2' };
+    expect(filesOf(from, PAGE)).toEqual(['apps/web/app/gate.ts']);
+  });
+
   test.each([
     ['a file', PAGE, PAGE],
     ['a call the source cannot follow', `groups.member() at ${PAGE}`, PAGE],
+    ['a name the source cannot follow', `gate at ${PAGE}`, PAGE],
     ["a package's function", 'memberRoute() from @acme/routes', undefined],
     ["a package's constant", 'gate from @acme/routes or @acme/ui', undefined],
     [

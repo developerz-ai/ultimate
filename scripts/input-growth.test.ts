@@ -130,6 +130,16 @@ describe('no reader is left out', () => {
       'export async function sniffX<T>(\n  bytes: Uint8Array,\n) {}',
     ],
     ['a second verb', 'export function negotiateX(header: string | null, order: string[]) {}'],
+    ['a `try` in front', 'export function tryNormalizeX(text: string): X | undefined {}'],
+    ['its text second', 'export function decodeX(provider: Id, idToken: string): X {}'],
+    [
+      'its text last, behind a callback, a generic and a default',
+      'export const parseX = async <T>(\n  read: (a: A, b: B) => Map<string, C>,\n  { o }: O = {},\n  raw: string | null,\n) => x;',
+    ],
+    [
+      'its text behind a name the program chose',
+      'export function parseX(path: string, text: string) {}',
+    ],
   ])('named for reading: %s', (_name, source) => {
     expect(found(source)).toHaveLength(1);
   });
@@ -148,6 +158,12 @@ describe('no reader is left out', () => {
   test.each([
     ['a name the program chose', 'export function parseX(path: string) {}'],
     ['something already parsed', 'export function parseX(raw: unknown) {}'],
+    [
+      'a text inside another parameter',
+      'export function parseX(o: { text: string }, f: (text: string) => X) {}',
+    ],
+    ['a text after the parameters', 'export function parseX(o: O): (a: A, text: string) => X {}'],
+    ['a parameter list that never closes', 'export function parseX(o: O, '],
     ['not exported', 'function parseX(text: string) {}'],
     ['source a template emits', 'const a = `\nexport function parseX(text: string) {}\n`;'],
   ])('and not %s', (_name, source) => {

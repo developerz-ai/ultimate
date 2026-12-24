@@ -4,7 +4,7 @@
 // them, at that file's size ceiling.
 
 import { NEXT_RUN_STEP } from './driver-enqueue';
-import { NEXT_REQUEST, nextRunWaits, stopping } from './driver-pg-next-run-sql';
+import { anotherRun, nextRequest, nextRunWaits, stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
 import { UNWINDING_STEP } from './errors-saga';
 
@@ -23,7 +23,8 @@ import { UNWINDING_STEP } from './errors-saga';
  * THE LAST INPUT WINS, WHOLE. A failed attempt's row waits out its backoff in these same two
  * states, and a run's memoised steps hang off its `run_id`: given only the new input, attempt 2
  * replayed what the OLD input's steps returned, wrote that, and was acked `done` — the edit lost,
- * no error anywhere. So a holder that was ever claimed takes this request's `run_id` too, and
+ * no error anywhere. So a holder that was ever claimed takes this request's `run_id` too — another
+ * one, should an app name on every edit the run id its own table is keyed by (`anotherRun`) — and
  * counts its attempts from 0: a new run on the same row, every step run for the input it now has.
  * What the old input completed is not undone and not repeated: its records stay under the old run
  * id until retention's orphan pass. `claims` decides and not `attempt`, which a drain or
@@ -35,7 +36,8 @@ import { UNWINDING_STEP } from './errors-saga';
 const REPLACE = `do update
        set input = excluded.input, run_at = excluded.run_at, state = excluded.state,
            expires_at = excluded.expires_at, debounced_id = excluded.debounced_id,
-           run_id = case when x_jobs.claims > 0 then excluded.run_id else x_jobs.run_id end,
+           run_id = case when x_jobs.claims = 0 then x_jobs.run_id
+                         else ${anotherRun('excluded.run_id', 'x_jobs.run_id')} end,
            attempt = 0, last_error = null, last_error_stack = null, progress = null,
            updated_at = now()
      where x_jobs.state in ('ready', 'delayed')
@@ -69,7 +71,7 @@ const REPLACE_AFTER = `do update
 const RECORD_NEXT = `, recorded as (
   insert into x_job_steps (run_id, name, status, output, attempts)
   select i.run_id, '${NEXT_RUN_STEP}', 'cleared',
-         ${NEXT_REQUEST} || '{"fenced": true}', 0
+         ${nextRequest('i.run_id')} || '{"fenced": true}', 0
     from inserted i
    where i.claims > 0
   on conflict (run_id, name) do update set output = excluded.output, attempts = 0
@@ -115,7 +117,7 @@ with held as (
 ), recorded as (
   insert into x_job_steps (run_id, name, status, output, attempts)
   select h.run_id, '${NEXT_RUN_STEP}', 'cleared',
-         ${NEXT_REQUEST}
+         ${nextRequest('h.run_id')}
            || case when $13::boolean then '{"fenced": true}'::jsonb else '{}'::jsonb end, 0
     from held h
    where not exists (select 1 from published)

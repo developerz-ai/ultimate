@@ -166,8 +166,9 @@ export class SourceReader {
     if (QUOTES.has(first)) {
       const end = endOfLiteral(masked, index);
       const value = file.source.slice(index + 1, end - 1);
-      // An escape or a `${}` is a value the text only half spells.
-      if (end === index + 1 || /[\\$]/.test(value) || !endsAt(masked, end)) return undefined;
+      // An escape or a `${}` is a value the text only half spells. No name is written over two
+      // lines, and quoting one would break the finding's own.
+      if (end === index + 1 || /[\\$\r\n]/.test(value) || !endsAt(masked, end)) return undefined;
       return { kind: 'text', read: { value, ...written } };
     }
     if (first === '{') return this.#objectAt(file, index, written.line);
@@ -198,7 +199,7 @@ export class SourceReader {
   /** A module-scope `const` of this file — column 0, so no other scope's — else an import. */
   #named(file: ScannedSource, name: string, hops: number): Value | undefined {
     const declared = new RegExp(
-      `^(?:export\\s+)?const\\s+${name.replaceAll('$', '\\$')}(?![\\w$])[^=;]*=(?![=>])`,
+      `^(?:export\\s+)?const\\s+${RegExp.escape(name)}(?![\\w$])[^=;]*=(?![=>])`,
       'm',
     ).exec(file.masked);
     if (declared !== null) {

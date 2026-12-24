@@ -2,7 +2,8 @@
 // stored — the body replays from the top, so each `step.run` re-registers its own — and every
 // compensator runs as an ordinary step `compensate:<name>`, so a replay skips what already ran.
 
-import { renderThrowable } from '@ultimat3/core';
+import { ambientClock, renderThrowable } from '@ultimat3/core';
+import { systemClock } from '@ultimat3/core/adapter';
 import { COMPENSATE_PREFIX, JobCompensationFailedError, UNWINDING_STEP } from './errors-saga';
 import type { RunnerCore } from './steps-core';
 import { owedUndos, unwindingRecord, unwindMark } from './steps-owed';
@@ -15,6 +16,9 @@ import type { StepWrites } from './steps-write';
  * milliseconds; past this, one that does not is not waited for.
  */
 export const UNWIND_SETTLE_MS = 5_000;
+
+/** Turns of the event loop what is waited for gets on a clock whose own time takes none. */
+const SETTLE_TURNS = 1_000;
 
 interface Compensation {
   readonly step: string;
@@ -71,19 +75,32 @@ export function compensationStack(
 
   /** Until nothing of the body's is in flight and every owed step is known, or the bound. */
   const settled = async (): Promise<void> => {
+    const pending = (): boolean => inFlight > 0 || unreached().length > 0;
+    // The bound is the `clock` port's, never a timer of its own, which a simulation could not move
+    // (`steps-write.ts`). An installed clock sleeps by moving its instant, so the bound would be over
+    // before one step in flight had answered: those get real turns first.
+    const clock = ambientClock();
+    for (let turns = 0; clock !== systemClock && turns < SETTLE_TURNS && pending(); turns += 1) {
+      await new Promise<void>((next) => setImmediate(next));
+    }
+    if (!pending()) return;
     let expired = false;
-    const timer = setTimeout(() => {
-      expired = true;
-      changed();
-    }, UNWIND_SETTLE_MS);
+    const met = new AbortController();
+    clock.sleep(UNWIND_SETTLE_MS, met.signal).then(
+      () => {
+        expired = true;
+        changed();
+      },
+      () => undefined,
+    );
     try {
-      while (!expired && (inFlight > 0 || unreached().length > 0)) {
+      while (!expired && pending()) {
         await new Promise<void>((resolve) => {
           changed = resolve;
         });
       }
     } finally {
-      clearTimeout(timer);
+      met.abort();
       changed = () => undefined;
     }
   };

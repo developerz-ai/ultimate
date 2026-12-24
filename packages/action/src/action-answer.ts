@@ -112,19 +112,25 @@ export type ActionAnswer =
       readonly values?: Readonly<Record<string, string>>;
     };
 
+const textAt = (fields: unknown, name: string): string | undefined => {
+  const value = isJsonObject(fields) && Object.hasOwn(fields, name) ? fields[name] : undefined;
+  return typeof value === 'string' && value !== '' ? value : undefined;
+};
+
 /**
  * The submitted text of the fields `echo` names — a string each, and never one whose name core's
- * redaction table knows for a credential (`password`, `token`, …), whoever listed it.
+ * redaction table knows for a credential (`password`, `token`, …), whoever listed it. `form` is the
+ * body before the schema read it: where `submitted` holds a number or a date, the text it came as.
  */
 export function echoedValues(
   submitted: unknown,
   echo: readonly string[],
+  form?: unknown,
 ): Readonly<Record<string, string>> {
-  const fields = isJsonObject(submitted) ? submitted : {};
   const out: [string, string][] = [];
   for (const name of echo) {
-    const value = Object.hasOwn(fields, name) ? fields[name] : undefined;
-    if (typeof value === 'string' && value !== '' && !isRedactedKey(name)) out.push([name, value]);
+    const value = textAt(submitted, name) ?? textAt(form, name);
+    if (value !== undefined && !isRedactedKey(name)) out.push([name, value]);
   }
   return Object.fromEntries(out);
 }

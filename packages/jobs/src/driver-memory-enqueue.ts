@@ -48,6 +48,10 @@ const sameKey = (row: JobRecord, request: EnqueueRequest): boolean =>
 /** Through JSON, exactly as the pg driver binds it (`JSON.stringify(request.input ?? null)`). */
 const stored = (input: unknown): unknown => JSON.parse(JSON.stringify(input ?? null)) as unknown;
 
+/** The run a request starts in `holder`'s place: never the holder's own (`EnqueueRequest.runId`). */
+const anotherRun = (request: EnqueueRequest, holder: JobRecord): string =>
+  request.runId === undefined || request.runId === holder.runId ? uuidV7() : request.runId;
+
 /** A request recorded on a run it may not interrupt; `stamp` the newest request whose input it is. */
 type Next = EnqueueRequest & {
   readonly id: string;
@@ -119,7 +123,7 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     }: JobRecord = holder;
     return {
       ...kept,
-      runId: (holder.claim ?? 0) > 0 ? (request.runId ?? uuidV7()) : holder.runId,
+      runId: (holder.claim ?? 0) > 0 ? anotherRun(request, holder) : holder.runId,
       attempt: 0,
       input: stored(request.input),
       runAt,
@@ -182,7 +186,7 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     const next: Next = {
       ...request,
       id: waits?.id ?? id,
-      runId: waits?.runId ?? request.runId ?? uuidV7(),
+      runId: waits?.runId ?? anotherRun(request, holder),
       stamp: id,
       runAt: request.runAt ?? nowMs(clock),
       input: stored(request.input),
@@ -246,7 +250,7 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
           nexts.set(existing.id, {
             ...request,
             id,
-            runId: request.runId ?? uuidV7(),
+            runId: anotherRun(request, existing),
             stamp: id,
             runAt,
             input: stored(request.input),

@@ -3,6 +3,7 @@
 // `cmd-dev-restart.live.test.ts`.
 
 import { describe, expect, jest, test } from 'bun:test';
+import { tempTree } from '@ultimat3/testing';
 import { DEV_SUPERVISOR_PID_ENV } from './dev-child-watch';
 import type { DevChild } from './dev-supervisor';
 import {
@@ -126,6 +127,33 @@ describe('unit · superviseDev', () => {
     expect(await run([DEV_RESTART_EXIT_CODE, 137, 0])).toEqual([137, 2]);
     expect(await run([DEV_RESTART_EXIT_CODE, 1, 0], false)).toEqual([1, 2]);
   });
+
+  // Real processes: that a child came up is said over IPC, and only by one that did.
+  test('a restarted child that came up and then crashed is the answer, never a wait', async () => {
+    const run = async (argv: readonly string[]) => {
+      await using tree = tempTree('x-dev-supervisor-');
+      await Bun.write(
+        `${tree.path}/bin.ts`,
+        `import { childRestart } from ${JSON.stringify(`${import.meta.dir}/dev-supervisor.ts`)};
+const turn = Bun.file(import.meta.dir + '/turn');
+const first = !(await turn.exists());
+await Bun.write(turn, '1');
+if (first) process.exit(${String(DEV_RESTART_EXIT_CODE)});
+if (Bun.argv.includes('up')) childRestart(import.meta.dir, Bun.env).adopt(null);
+JSON.parse('uncaught');
+`,
+      );
+      let waits = 0;
+      const nextSave = async (): Promise<boolean> => {
+        waits += 1;
+        return false;
+      };
+      const input = { bin: `${tree.path}/bin.ts`, argv, env: Bun.env, nextSave };
+      return [await superviseDev(input), waits];
+    };
+    expect(await run(['up'])).toEqual([1, 0]);
+    expect(await run(['refused'])).toEqual([1, 1]);
+  }, 20_000);
 
   test('its signal handlers are removed once the last child exits', async () => {
     const before = process.listenerCount('SIGINT');

@@ -99,6 +99,9 @@ test('the migrate Job`s NetworkPolicy is the generator`s own output, a hook ahea
     const after = Number(of(job, order).at(-1)?.replaceAll('"', ''));
     expect({ order, before: before < after }).toEqual({ order, before: true });
   }
+  // `hook-succeeded` would take the policy from a Job that outlived `--timeout`: Helm (3.19 on, and
+  // 4) deletes the hooks that succeeded once a later one fails, and leaves the Job running.
+  expect(of(policy, 'helm.sh/hook-delete-policy')).toEqual(['before-hook-creation']);
 });
 
 test('the migrate Job`s egress floor is the list both charts default', async () => {

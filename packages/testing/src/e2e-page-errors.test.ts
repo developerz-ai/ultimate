@@ -15,6 +15,11 @@ const printed = (): readonly string[] =>
 afterEach(() => {
   stderr.mockClear();
 });
+/**
+ * A warning is said once per process, and `--rerun-each` loads this file again in the same one: a
+ * name no earlier run used.
+ */
+const RUN = String(Bun.nanoseconds());
 
 /** A tab that prints `lines` when it is opened, as an island that mounts there does. */
 function tab(lines: readonly E2eConsoleMessage[], url = 'http://127.0.0.1:3000/posts') {
@@ -57,9 +62,10 @@ const open: E2eBody = async ({ page }) => {
 
 test('a page that threw is named, with the test that passed on it', async () => {
   const run = tab([THROWN, THROWN, LOGGED]);
-  expect(await run(open, 'opens the posts page')).toBe('passed');
+  const name = `opens the posts page, run ${RUN}`;
+  expect(await run(open, name)).toBe('passed');
   expect(printed()).toEqual([
-    'e2e test "opens the posts page" passed while its page, http://127.0.0.1:3000/posts, threw 2 uncaught error(s): "TypeError: x is null\\n  at mount" — fix: await expectNoConsoleErrors(page)   # at the end of the test, once the error is fixed; from the next major an uncaught error fails the test',
+    `e2e test "${name}" passed while its page, http://127.0.0.1:3000/posts, threw 2 uncaught error(s): "TypeError: x is null\\n  at mount" — fix: await expectNoConsoleErrors(page)   # at the end of the test, once the error is fixed; from the next major an uncaught error fails the test`,
   ]);
 });
 
@@ -77,7 +83,7 @@ test('a test that read the console has judged it', async () => {
   expect(await run(reads, 'shows the error page')).toBe('passed');
   expect(printed()).toEqual([]);
   // The next test on the same tab has not.
-  expect(await run(open, 'opens it again')).toBe('passed');
+  expect(await run(open, `opens it again, run ${RUN}`)).toBe('passed');
   expect(printed()).toHaveLength(1);
 });
 

@@ -51,7 +51,10 @@ describe('unit · codemod compose-dev-name', () => {
     expect(FROZEN_DEV_COMPOSE_SHOP).not.toMatch(/^name:/m);
     const app = upgrade(FROZEN_DEV_COMPOSE_SHOP);
     expect(await codemod.run(app)).toEqual({ changed: [DEV_COMPOSE_PATH], skipped: [] });
-    expect(app.files[DEV_COMPOSE_PATH]).toBe(todayFor('shop'));
+    // The gateway's pin has moved since; the codemod writes a name, never an image.
+    const pin = /versity\/versitygw:\S+/;
+    const held = String(FROZEN_DEV_COMPOSE_SHOP.match(pin)?.[0]);
+    expect(app.files[DEV_COMPOSE_PATH]).toBe(todayFor('shop').replace(pin, held));
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 

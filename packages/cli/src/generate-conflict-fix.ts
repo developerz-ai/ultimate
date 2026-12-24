@@ -70,15 +70,20 @@ export function conflictFix({ root, path, invocation, name }: Conflict): string 
   const { surface = '', slice: held = '' } = IN_SLICE.exec(path)?.groups ?? {};
   const module = path.split('/').at(-1);
   const has = (file: string): boolean => existsSync(join(root, file));
+  const own = kebab(name);
+  // Every generator writes under `app/` unless told: a slice on `site/` is named with its surface.
+  const intoSlice = (into: string): string =>
+    `--feature ${quoteArg(into)}${surface.endsWith('/site') ? ' --surface site' : ''}`;
   // `x g policy` on a slice that already declares this very set, its test beside it: an action is
   // the wrong kind. A second set under its own name APPENDS.
   if (kind === 'policy') {
-    return `${head} policy ${quoteArg(`${name}-admin`)} --feature ${quoteArg(held)}   # appends a second permission set: ${surface}/${held}/policy.ts already exports ${commentSafe(name)}'s`;
+    return `${head} policy ${quoteArg(`${name}-admin`)} ${intoSlice(held)}   # appends a second permission set: ${surface}/${held}/policy.ts already exports ${commentSafe(name)}'s`;
   }
-  // A resource's files are its slice's, wherever they land (`posts/page.tsx` for `post`).
-  const slice = kind === 'resource' ? kebab(name) : held;
-  const entity = has(`${surface}/${slice}/entity.ts`);
-  const own = kebab(name);
+  const holdsEntity = (into: string): boolean => has(`${surface}/${into}/entity.ts`);
+  // A resource's files are its slice's, wherever they land (`posts/page.tsx` for `post`), unless
+  // the app keeps the slice itself there, under the plural.
+  const slice = kind === 'resource' && (holdsEntity(own) || !holdsEntity(held)) ? own : held;
+  const entity = holdsEntity(slice);
   // The slice reads its data some other way: the table lands in a slice of its own.
   if (kind === 'entity' && !entity && slice !== own && !has(`${surface}/${own}`)) {
     const rest = flags.replace(/ --feature \S+/, '');
@@ -86,11 +91,11 @@ export function conflictFix({ root, path, invocation, name }: Conflict): string 
   }
   // An existing slice almost always means the next primitive belongs in it.
   if (module === 'entity.ts' || ((kind === 'resource' || kind === 'entity') && entity)) {
-    const into = `--feature ${quoteArg(slice)}`;
+    const into = intoSlice(slice);
     // A read needs the slice's table (X_FEATURE_REQUIRED), so it is offered only beside one.
     const read = entity
       ? `or x g query ${quoteArg(name)} ${into}`
-      : `a read needs x g entity ${quoteArg(slice)} first`;
+      : `a read needs x g entity ${quoteArg(slice)} ${into} first`;
     return `x g action ${quoteArg(name)} ${into}   # ${read}: ${shown} is the author's`;
   }
   const feature = /(?:^| )--feature ([a-z0-9-]+)(?: |$)/.exec(flags)?.[1];

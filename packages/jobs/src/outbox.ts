@@ -272,7 +272,9 @@ export interface EnqueueOptions {
   readonly traceparent?: string;
   /**
    * Name the run instead of having one minted: a uuid the caller already wrote somewhere — the
-   * row its own table keys the run by. `EnqueueResult.runId` answers it back either way.
+   * row its own table keys the run by. `EnqueueResult.runId` answers it back either way — read it:
+   * an edit that names the run it replaces is given another id, since a run's completed steps hang
+   * off its own (`EnqueueRequest.runId`).
    */
   readonly runId?: string;
   /**

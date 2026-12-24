@@ -313,6 +313,37 @@ describe('unit · a digest decides `if` per event, on the attempt that flushes',
     expect(report).toMatchObject({ delivered: 1, skipped: 0 });
   });
 
+  test('a window that closes while the audience is still being appended asks again all the same', async () => {
+    const digest = memoryDigestStore();
+    const run = driver();
+    const read = new Set<string>();
+    installNotifyStores({
+      digest: {
+        ...digest,
+        // A long audience, or a slow store: she reads the post, and the window is over, before the
+        // pass that opened it is back from its last append.
+        append: async (input) => {
+          const bucket = await digest.append(input);
+          read.add(params.postId);
+          run.clock.advance(15 * 60_000);
+          return bucket;
+        },
+      },
+    });
+    const log = recorder();
+    const handle = handleOf('post.slow-append', [
+      {
+        channel: log.one('email'),
+        unless: ({ event }) => read.has(event.params.postId),
+        digest: { window: '15m' },
+      },
+    ]);
+    const report = await run.finish(handle, ANA);
+    expect(log.sent).toEqual([]);
+    expect(report).toMatchObject({ delivered: 0, skipped: 1 });
+    expect(digest.open).toBe(0);
+  });
+
   test('every event stale sends nothing, and the window is closed', async () => {
     const read = new Set<string>();
     const { sent, report, digest } = await twoEvents('post.all-stale', read, () => {

@@ -125,6 +125,30 @@ export function mount(el: { className: string }): void { el.className = styles['
   expect([css.includes('color:blue'), code.includes(ink)]).toEqual([true, true]);
 }, 60_000);
 
+// The app's own `node_modules` holds no `colors`: only the theme that `@use`s it can be asked for it.
+test("a package only another package's stylesheet uses is built again once it moved", async () => {
+  for (const [version, ink] of [
+    ['1.0.0', 'teal'],
+    ['2.0.0', 'navy'],
+  ] as const) {
+    const colors = stored('colors', version);
+    const manifest = { name: 'colors', version, exports: { './ink': './_ink.scss' } };
+    await write(`${colors}/package.json`, JSON.stringify(manifest));
+    await write(`${colors}/_ink.scss`, `$ink: ${ink};\n`);
+  }
+  const theme = `${stored('chart', '1.0.0')}/_theme.scss`;
+  await write(theme, "@use 'colors/ink' as colors;\n$ink: colors.$ink;\n");
+  const colorsOf = 'node_modules/.bun/chart@1.0.0/node_modules/colors';
+  await link(stored('colors', '1.0.0'), colorsOf);
+  await settled();
+  expect((await build()).css).toContain('color:teal');
+  await link(stored('colors', '2.0.0'), colorsOf);
+  // The sheet is compiled again on a hit too: what an old entry keeps is the class the island writes.
+  const { code, css } = await build();
+  const ink = /ink_[0-9a-z]+/.exec(css)?.[0] ?? 'no class';
+  expect([css.includes('color:navy'), code.includes(ink)]).toEqual([true, true]);
+}, 60_000);
+
 test('a package replaced in place, as a hoisted install does, is built again', async () => {
   await settled();
   expect((await build()).code).toContain('scale-1.0.0');

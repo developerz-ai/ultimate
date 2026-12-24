@@ -120,7 +120,12 @@ export interface DevChild {
   kill(signal: 'SIGINT' | 'SIGTERM'): void;
   /** The IPC channel; absent or closed, `stopChild` falls back to the signal. */
   send?(message: DevDrainMessage): void;
+  /** Whether it said it came up (`BOOTED`): one that did crashed, whatever it exits with. */
+  booted?(): boolean;
 }
+
+/** What a child sends its supervisor once it serves. */
+const BOOTED = 'x-dev-booted';
 
 /**
  * Asks the child to drain: a `drain` message over IPC, on every platform — on Windows
@@ -167,15 +172,25 @@ export interface SuperviseDevInput {
 const spawnInherited = (
   command: readonly string[],
   env: Record<string, string | undefined>,
-): DevChild =>
-  Bun.spawn([...command], {
+): DevChild => {
+  let booted = false;
+  const child = Bun.spawn([...command], {
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
     env,
-    // The channel `stopChild` drains over; the child sends nothing back.
-    ipc: () => undefined,
+    // The channel `stopChild` drains over; the child says one thing back.
+    ipc: (message) => {
+      booted ||= message === BOOTED;
+    },
   });
+  return {
+    exited: child.exited,
+    kill: (signal) => child.kill(signal),
+    send: (message) => child.send(message),
+    booted: () => booted,
+  };
+};
 
 /**
  * Runs children until one exits with anything but `DEV_RESTART_EXIT_CODE`, and answers that code.
@@ -223,9 +238,11 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
         restarted = true;
         continue;
       }
-      // The first boot's failure is the command's answer. A later one's is a broken save, already
-      // reported by the child that read it, and the save after it is the repair.
-      if (!restarted || code !== BOOT_FAILED || input.nextSave === undefined) return code;
+      // The first boot's failure is the command's answer, and so is a crash of a child that came up:
+      // an uncaught throw exits 1 too. A later boot's is a broken save, already reported by the
+      // child that read it, and the save after it is the repair.
+      const refused = code === BOOT_FAILED && child.booted?.() !== true;
+      if (!restarted || !refused || input.nextSave === undefined) return code;
       writeErrorLine(msg('cli.dev.waitingForSave'));
       if (!(await input.nextSave(stopped.signal))) return code;
     }
@@ -265,7 +282,7 @@ export interface ChildRestart {
   /**
    * The worker this child booted, handed over once `startDev` returns: a restart retires it before
    * the drain, so a save never cancels a running job (`dev-restart-retire.ts`). `null` for a child
-   * running no worker role.
+   * running no worker role. The supervisor is told the child came up.
    */
   readonly adopt: (worker: RetiringWorker | null) => void;
 }
@@ -318,6 +335,7 @@ export function childRestart(
     },
     adopt: (booted) => {
       worker = booted;
+      if (watched !== undefined) process.send?.(BOOTED);
     },
     exit: () => {
       if (leaving === 'restart') process.exit(DEV_RESTART_EXIT_CODE);

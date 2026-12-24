@@ -44,6 +44,10 @@ export interface EnqueueRequest {
   /**
    * The run's id — the key its steps, its events and its prompts hang off. Allocated by the
    * outbox at stage time or named by the caller (`EnqueueOptions.runId`); minted here otherwise.
+   *
+   * A request that starts a new run in the place of its key's holder — a debounce, an enqueue after a
+   * cancel — and names the HOLDER's run id is given another, and answered with it: under the old one
+   * it would replay the steps of the input it replaces, a cancelled run's undo included.
    */
   readonly runId?: string;
   readonly onConflict?: ConflictPolicy;

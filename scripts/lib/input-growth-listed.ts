@@ -5,8 +5,7 @@
 //   a module that takes a header, a query parameter or a form off a request and runs a regex with
 //   an unbounded repeat of its own.
 //
-// What it cannot see: a reader with another name and no request in sight (`looksLikeSpam(body)`),
-// and one whose text is not its first parameter (`decodeIdToken(provider, idToken)`).
+// What it cannot see: a reader with another name and no request in sight (`looksLikeSpam(body)`).
 
 import { regexSites } from './input-growth-regex';
 import type { InputRow } from './input-growth-row';
@@ -37,14 +36,19 @@ const TEMPLATES = 'packages/cli/src/templates/';
 
 const READS =
   'parse|decode|sniff|probe|negotiate|highlight|tokeni[sz]e|unescape|unquote|unfold|normali[sz]e';
+/** `tryDecodeX`: the same words, each with a capital. */
+const TRIES = READS.replace(/(?<=^|\|)[a-z]/g, (first) => first.toUpperCase());
+/** Up to and with the `(` its parameters open at. */
 const READER = new RegExp(
-  `^export (?:async )?(?:function\\*? |const )((?:try)?(?:${READS})[A-Z]?\\w*)` +
-    '(?: = (?:async )?)?(?:<[^>\\n]*>)?\\(\\s*(\\w+)\\??: ([^,)=]+)',
+  `^export (?:async )?(?:function\\*? |const )((?:${READS}|try(?:${TRIES}))[A-Z]?\\w*)` +
+    '(?: = (?:async )?)?(?:<[^>\\n]*>)?\\(',
   'gm',
 );
+const PARAMETER = /^\s*(\w+)\??:\s*([^=]+)/;
 const TEXT = /^(?:string|Uint8Array)(?: \| (?:string|Uint8Array|null|undefined))*$/;
 /** A parameter named for one of these is a name the program chose, not a text it was sent. */
-const OWN_NAME = /^(?:path|file|root|name|entity|entityName|job|subject|prefix|provider)$/;
+const OWN_NAME =
+  /^(?:path|file|root|name|entity|entityName|actionName|job|subject|prefix|provider)$/;
 
 const REQUEST_READ =
   /\bheaders\s*\.get\(|\bgetSetCookie\(|\.searchParams\b|\.formData\(\)|\bctx\.url\b/;
@@ -62,6 +66,24 @@ const scannable = ({ path }: ReaderFile): boolean => {
 const repeats = (source: string): boolean =>
   UNBOUNDED.test(source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, 'x'));
 
+/** Each `name: type` of the parameter list opening at `open`; a destructured one is no text. */
+function parametersAt(masked: string, open: number): readonly (readonly [string, string])[] {
+  const found: [string, string][] = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let at = open; at < masked.length; at += 1) {
+    const char = masked[at] ?? '';
+    if ('([{<'.includes(char)) depth += 1;
+    else if (')]}'.includes(char) || (char === '>' && masked[at - 1] !== '=')) depth -= 1;
+    if (depth > 1 || (depth === 1 && char !== ',')) continue;
+    const [, name, type] = PARAMETER.exec(masked.slice(start, at)) ?? [];
+    if (name !== undefined && type !== undefined) found.push([name, type.trim()]);
+    if (depth === 0) break;
+    start = at + 1;
+  }
+  return found;
+}
+
 /** Every reader in `files`, in path order. */
 export function readersIn(files: readonly ReaderFile[]): readonly Reader[] {
   const found: Reader[] = [];
@@ -69,12 +91,15 @@ export function readersIn(files: readonly ReaderFile[]): readonly Reader[] {
     if (!scannable(file)) continue;
     const named = packageOf(file.path) === SERVES_TOO ? [] : file.masked.matchAll(READER);
     for (const match of named) {
-      const [, name = '', parameter = '', type = ''] = match;
-      if (OWN_NAME.test(parameter) || !TEXT.test(type.trim())) continue;
+      const [header, name = ''] = match;
+      const text = parametersAt(file.masked, match.index + header.length - 1).find(
+        ([parameter, type]) => TEXT.test(type) && !OWN_NAME.test(parameter),
+      );
+      if (text === undefined) continue;
       found.push({
         id: `${file.path}#${name}`,
         at: `${file.path}:${String(lineOf(file.source, match.index))}`,
-        why: `${name}(${parameter}: ${type.trim()}) is exported and named for reading text`,
+        why: `${name}(${text.join(': ')}) is exported and named for reading text`,
       });
     }
     if (!REQUEST_READ.test(file.masked)) continue;

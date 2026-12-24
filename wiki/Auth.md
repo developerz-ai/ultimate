@@ -142,7 +142,8 @@ on the account, its owner signs in with it and confirms the address. With none, 
    ```
 
 4. **The row must stay:** closes every way into it, has the address proven, then reopens it. Setting
-   `emailVerifiedAt` alone would leave a passkey, API key or session of whoever registered it working.
+   `emailVerifiedAt` alone would leave a passkey, API key, session, password or linked provider of
+   whoever registered it working.
 
    ```ts
    import {
@@ -152,7 +153,10 @@ on the account, its owner signs in with it and confirms the address. With none, 
      type VerificationRuntime,
    } from '@ultimat3/auth';
 
-   /** Ends sessions and API keys, then passkeys, then mails the address its link. */
+   /**
+    * Deletes the sessions and revokes the API keys (`disableUser`; reopening brings back neither),
+    * then deletes the passkeys, then mails the address its link.
+    */
    export async function closeAndProve(
      auth: Auth,
      mail: VerificationRuntime['mail'],
@@ -167,16 +171,27 @@ on the account, its owner signs in with it and confirms the address. With none, 
      await emailVerification.issue(runtime, { identifier: user.email, locale: 'en', link });
    }
 
-   /** Only once that link was consumed (`emailVerification.consume`). */
+   /** Only once that link was consumed (`emailVerification.consume`), and the links below are gone. */
    export async function reopen(auth: Auth, id: string) {
      await auth.adapter.updateUser(id, {
        emailVerifiedAt: auth.clock.now(),
+       passwordHash: null, // whoever registered it may have set one: the person sets their own by reset
        mfaSecret: null,
        recoveryCodeHashes: [],
        disabledAt: null,
      });
    }
    ```
+
+   Between the two calls, while nobody can sign in, delete every provider link: whoever registered
+   the account may have connected a provider of their own.
+
+   ```sql
+   delete from x_accounts where user_id = '<id>';
+   ```
+
+   An app with an [authorization server](#authorization-server) ends the account's grants there too:
+   `await oauth.revoke({ subject: '<id>' })`. A refresh token outlives the closing otherwise.
 
    Never for an account an admin disabled: `reopen` would undo that. The next provider sign-in then
    links under the rules above.
@@ -213,12 +228,10 @@ Addresses on the issuer's own domains need `emailDomains` and nothing more. For 
 the person at it, a row with `also_linked` first:
 
 - **Not their account:** delete it, API keys first (step 3 above). The address is free.
-- **Theirs, and the issuer must not open it:** delete its link, then close, prove and reopen (step 4
-  above): the issuer's sessions, passkeys and API keys outlive the link.
-
-  ```sql
-  delete from x_accounts where user_id = '<id>' and provider = '<issuer id>';
-  ```
+- **Theirs, and the issuer must not open it:** state the issuer's `emailDomains` first, the domains
+  it does own, or stop wiring it. Without them it links to the reopened account again, as to any
+  account of the org it signs people in to. Then close, prove and reopen (step 4 above), every link
+  deleted: the issuer's sessions, passkeys and API keys outlive its own link.
 
 ### One OIDC issuer — `oidcLogin`
 

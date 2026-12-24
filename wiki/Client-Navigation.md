@@ -69,7 +69,7 @@ An opted-in document (every page of the surface except a `'document'` one) carri
 | `<script src="/_x/assets/navigation/<hash>.js" defer>` | the router: one classic script, content-addressed, `immutable`, `'self'` under the default CSP. `x dev`, the container and `x build --target static` all serve or write it |
 | `<meta name="ultimate-modals" content='{"routes":[…],"close":"…","loading":"…"}'>` | only on a surface with a `'modal'` route: the modal patterns, most specific first, with `!<pattern>` for a page that outranks one (`/runs/new/peek` over `/runs/:id/peek`), the frame's two words in the document's locale (`ui.close`, `ui.loading` — override them in the app's catalog), and `"reserve":{"<pattern>":"30rem"}` only when a modal declared one. What lets a click open the dialog before the answer ([Modals](#opening-on-the-click)) |
 
-**Budget:** the router is 39,025 B minified (14,204 B gzip) `As of 2026-12-23`: +5,044 B over 33.1.x for
+**Budget:** the router is 39,031 B minified (14,199 B gzip) `As of 2026-12-24`: +5,050 B over 33.1.x for
 [one submission, one write](#a-form-is-sent-once-and-its-text-is-kept) and the text a form keeps. It was
 33,584 B `As of 2026-11-30` — 33,090 B before a modal's
 reserved loading height (+494 B); 32,699 B (11,809 B gzip) earlier in 2026-11; 31,904 B (11,507 B

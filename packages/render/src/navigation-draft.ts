@@ -107,9 +107,8 @@ export function drafts(win: Window): Drafts {
   /** The server renders `form` as the one typed into: each field typed over holds what it held. */
   const proven = (form: HTMLFormElement, draft: Draft): boolean => {
     const all = controls(form);
-    const typedAt = draft.fields.map(([at]) => at);
     return (
-      printOf(form, typedAt) === draft.print &&
+      printOf(form, draft.fields) === draft.print &&
       draft.fields.every(([at, typed, was]) => {
         const el = all[at];
         if (el === undefined || !fillable(el, form)) return false;
@@ -131,8 +130,7 @@ export function drafts(win: Window): Drafts {
     );
     // An island's own form is the island's to fill: the server never rendered what it shows.
     if (scope === null || fields.length === 0 || form.closest('[data-x-island]')) return false;
-    const typedAt = fields.map(([at]) => at);
-    const draft: Draft = { scope, form: nameOf(form), print: printOf(form, typedAt), fields };
+    const draft: Draft = { scope, form: nameOf(form), print: printOf(form, fields), fields };
     // Two forms nothing tells apart: whose text it was could not be said later.
     if (named(draft).filter((one) => proven(one, draft)).length !== 1) return false;
     win.sessionStorage.setItem(key, JSON.stringify(draft));
@@ -145,9 +143,10 @@ export function drafts(win: Window): Drafts {
   return [
     spared((form, url) => {
       const key = KEY + bare(url);
+      // Recorded first: a form `save` cannot read is still the one `unsent` speaks for.
       sending = { form, key };
       unsentLine(form)?.remove();
-      sending = { form, key, held: save(form, key) };
+      sending.held = save(form, key);
     }),
     spared(({ status, refused }) => {
       if (sending?.held && status < 400 && !refused) drop(sending.key);

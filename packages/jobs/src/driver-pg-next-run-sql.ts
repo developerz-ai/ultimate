@@ -28,9 +28,20 @@ export const stopping = (row: string): string => `coalesce((
          select coalesce(u.output->>'cancelled', u.output->>'stopped') from x_job_steps u
           where u.run_id = ${row}.run_id and u.name = '${UNWINDING_STEP}'), 'false') = 'true'`;
 
-/** The request an enqueue binds as `$1`–`$12`, as the record `startNextRun` inserts a row from. */
-export const NEXT_REQUEST = `jsonb_build_object('id', $1::uuid, 'queue', $3::text, 'input', $4::jsonb,
-           'runId', $6::uuid, 'maxAttempts', $7::int, 'runAt', $8::numeric::bigint,
+/**
+ * The run a request asks for in the place of `held`, the one its key's holder is on: another one, if
+ * it asks for that very run (`EnqueueRequest.runId`).
+ */
+export const anotherRun = (asked: string, held: string): string =>
+  `case when ${asked} = ${held} then gen_random_uuid() else ${asked} end`;
+
+/**
+ * The request an enqueue binds as `$1`–`$12`, as the record `startNextRun` inserts a row from.
+ * `held`: the run it waits behind.
+ */
+export const nextRequest = (held: string): string =>
+  `jsonb_build_object('id', $1::uuid, 'queue', $3::text, 'input', $4::jsonb,
+           'runId', ${anotherRun('$6::uuid', held)}, 'maxAttempts', $7::int, 'runAt', $8::numeric::bigint,
            'traceparent', $10::text, 'enqueuedBy', $11::text,
            'expiresAt', $12::numeric::bigint)`;
 

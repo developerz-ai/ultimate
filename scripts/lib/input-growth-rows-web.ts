@@ -1,12 +1,14 @@
 // Readers of a request before any handler runs: headers, the URL, cookies, the body's decoding and
 // what sign-in reads. Everything here is reachable with no session.
 
+import { decodeAdminCursor } from '../../packages/admin/src/pagination';
 import { parseApiKey } from '../../packages/auth/src/api-keys';
 import { isRegisteredRedirect } from '../../packages/auth/src/authorization-server-request';
 import { decodeCbor } from '../../packages/auth/src/cbor';
 import { normaliseEmail } from '../../packages/auth/src/email';
 import { normaliseUserCode } from '../../packages/auth/src/grant-device';
 import { decodeIdToken } from '../../packages/auth/src/id-token';
+import { decodeOidcState } from '../../packages/auth/src/identity-provider-oidc';
 import { decodeJwtSegment } from '../../packages/auth/src/json';
 import { decodeJwtHeader } from '../../packages/auth/src/jwks';
 import { normaliseHandle } from '../../packages/auth/src/login-identity';
@@ -53,7 +55,7 @@ import { negotiateLocale } from '../../packages/i18n/src/locales';
 import { bearerToken as mcpBearerToken } from '../../packages/mcp/src/transport-http';
 import { t } from '../../packages/schema/src/index';
 import type { InputRow } from './input-growth-row';
-import { BODY_LIMIT, HEADER_LIMIT, octets, utf8 } from './input-growth-row';
+import { BODY_LIMIT, HEADER_LIMIT, octets, settle, utf8 } from './input-growth-row';
 
 const route = (path: string): Route => ({
   method: 'GET',
@@ -310,9 +312,15 @@ export const WEB_ROWS: readonly InputRow[] = [
   },
   {
     name: 'Pagination cursor',
-    reads: ['packages/core/src/cursor.ts#decodeCursor'],
+    reads: [
+      'packages/core/src/cursor.ts#decodeCursor',
+      'packages/admin/src/pagination.ts#decodeAdminCursor',
+    ],
     limit: HEADER_LIMIT,
-    run: (text) => decodeCursor(text, 'posts'),
+    run: (text) => {
+      settle(() => decodeCursor(text, 'posts'));
+      decodeAdminCursor({ name: 'posts' }, text);
+    },
     starts: ['a.'],
   },
   {
@@ -344,17 +352,21 @@ export const WEB_ROWS: readonly InputRow[] = [
     pumps: ['a.', '.a', '@', 'a@'],
   },
   {
-    name: 'JWT and ID token',
+    name: 'JWT, ID token and the sign-in cookie',
     reads: [
       'packages/auth/src/jwks.ts#decodeJwtHeader',
       'packages/auth/src/json.ts#decodeJwtSegment',
       'packages/auth/src/id-token.ts#decodeIdToken',
+      'packages/auth/src/identity-provider-oidc.ts#decodeOidcState',
     ],
     limit: HEADER_LIMIT,
     run: (text) => {
       decodeJwtHeader(text);
       decodeJwtSegment(btoa(JSON.stringify({ sub: text.replace(/[^ -~]/g, '') })));
-      decodeIdToken('google', `a.${text}.a`);
+      settle(() => decodeIdToken('google', `a.${text}.a`));
+      settle(() => decodeOidcState('google', text));
+      const fields = { state: text, nonce: text, verifier: text, redirectUri: text };
+      decodeOidcState('google', JSON.stringify({ ...fields, authorizeUrl: text, issuedAt: 1 }));
     },
   },
   {

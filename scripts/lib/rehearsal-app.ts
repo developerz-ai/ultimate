@@ -33,7 +33,7 @@ export interface AppReport {
   readonly root: string | null;
   /** The checks were `x verify`'s steps; false: the repository's own two scripts. */
   readonly gated: boolean;
-  /** Set when nothing is known about the hop: the clone or its own install failed, and why. */
+  /** Set when nothing is known about the hop: no clone, install or check, or a silent gate. */
   readonly unbuilt: Finding | null;
   /** What was asked on both sides: every step not in it is a step this run says nothing about. */
   readonly checked: readonly string[];

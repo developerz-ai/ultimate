@@ -6,8 +6,10 @@ import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdir.
 import { mkdirSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { ExecResult } from '../packages/cli/src/exec';
+import { LOCAL_CLI_BIN } from '../packages/cli/src/local-cli';
+import { tagRunner } from '../packages/cli/src/upgrade-signals';
 import { tempTrees } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
 import type { Rehearsal } from './lib/rehearsal-app';
@@ -18,6 +20,7 @@ import {
   readBytes,
   readSteps,
   runChecks,
+  runDoctor,
   sealed,
   stepsOf,
 } from './lib/rehearsal-checks';
@@ -27,6 +30,7 @@ import type { Hop } from './lib/rehearsal-hop';
 import { hopRunner, leftToChecks, readUpgrade } from './lib/rehearsal-hop';
 import { appFindings, appLines } from './lib/rehearsal-report';
 import { ScriptError } from './lib/script-error';
+import { strangerChild } from './lib/stranger-env';
 import { appDirs, rehearsalResult } from './release-rehearsal';
 
 const trees = tempTrees();
@@ -192,6 +196,41 @@ describe('the checks', () => {
       green('test'),
     ]);
     expect(sealed({ PATH: '/bin' })['HTTPS_PROXY']).toBe('http://127.0.0.1:9');
+  });
+
+  test('no child of a check, the doctor or the hop gets a credential this shell holds', async () => {
+    const root = trees.make('rehearsal-env-');
+    const seen = join(root, 'seen.txt');
+    // Names, never a value: this file is what a failure prints.
+    const record = `import { appendFileSync } from 'node:fs';
+      appendFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(process.env)) + '\\n');`;
+    await Bun.write(join(root, 'record.ts'), record);
+    await Bun.write(join(root, LOCAL_CLI_BIN), record);
+    await Bun.write(join(root, 'package.json'), '{"scripts":{"test":"bun record.ts"}}');
+    const planted = ['TEST_DATABASE_URL', 'DATABASE_URL', 'GITHUB_TOKEN', 'NPM_TOKEN'];
+    const prior = planted.map((key) => [key, Bun.env[key]] as const);
+    for (const key of planted) Bun.env[key] = 'planted';
+    try {
+      // What `release-rehearsal.ts` hands every child: the allowlist, and no test service.
+      const env = strangerChild(Bun.env, [], root);
+      await runChecks({ root, app: false, env });
+      await runChecks({ root, app: true, env }, ['unit']);
+      await runDoctor({ root, app: true, env });
+      const hop = tagRunner(hopRunner(env), 'a', env, new Set());
+      expect((await hop([process.execPath, 'record.ts'], { cwd: root })).ok).toBe(true);
+    } finally {
+      for (const [key, value] of prior) {
+        if (value === undefined) delete Bun.env[key];
+        else Bun.env[key] = value;
+      }
+    }
+    const children = (await Bun.file(seen).text()).trim().split('\n');
+    expect(children).toHaveLength(4);
+    for (const child of children) {
+      const names: unknown = JSON.parse(child);
+      expect(names).toContain('PATH');
+      for (const key of planted) expect(names).not.toContain(key);
+    }
   });
 
   test('bytes off the build`s stats, budgets off the manifest', async () => {
@@ -434,7 +473,10 @@ describe('one app, in order', () => {
 
 test('--app repeats, resolves once per directory, and is never guessed', () => {
   const dirs = (...argv: string[]) => appDirs(parseScriptArgs(argv));
-  expect(dirs('--app', '/a', '--app=/b', '--json', '--app', '/a/')).toEqual(['/a', '/b']);
+  expect(dirs('--app', '/a', '--app=/b', '--json', '--app', '/a/')).toEqual([
+    resolve('/a'),
+    resolve('/b'),
+  ]);
   for (const argv of [[], ['/a'], ['--app'], ['--app', '--json']]) {
     expect(() => dirs(...argv)).toThrow(expect.objectContaining({ code: 'X_CLI_BAD_FLAG' }));
   }

@@ -181,6 +181,28 @@ describe('the end of a transaction', () => {
     });
   });
 
+  // Such a page leaves nothing to preload from, and it was all the transaction read.
+  test.each(['a row', 'no row'])(
+    'and after one that only read a page without references: %s',
+    async (found) => {
+      client.on('from "fresh_users" where', {
+        rows: found === 'a row' ? [{ id: AUTHOR, name: 'a' }] : [],
+      });
+      client.on('from "fresh_users"', { rows: [{ id: AUTHOR, name: 'a' }] });
+      await inJob(async () => {
+        await page();
+        await poll();
+        await withTransaction(async () => {
+          await postgresRepo(users).findMany();
+          await db().execute(raw(`update fresh_users set name = 'z'`));
+        });
+        const before = reads();
+        await poll();
+        expect(reads()).toBe(before + 1);
+      });
+    },
+  );
+
   test('inside one transaction a loop still batches', async () => {
     await inJob(() =>
       withTransaction(async () => {

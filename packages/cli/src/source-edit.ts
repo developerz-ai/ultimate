@@ -15,7 +15,7 @@ export const holdsKey = (body: string, key: string): boolean =>
 /**
  * An object literal's body with `line` on its own row, in key order. A body the author keeps on
  * one line is expanded — an expanded literal is the shape a formatter leaves alone at any length.
- * `indent` is what an entry of this literal is indented by.
+ * `indent` is what an entry is indented by where the literal has no row of its own to copy.
  */
 export function withKeyedLine(body: string, key: string, line: string, indent: string): string {
   // The object's OWN entries, off the masked text: a line of a template literal, of a comment or of

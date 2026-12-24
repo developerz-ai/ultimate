@@ -207,6 +207,54 @@ export function nextRunScenarios(label: string, harness: NextRunHarness): void {
     });
   }
 
+  // An app that keys a table of its own by the run id names the same one on every edit. The steps of
+  // a run hang off that id, so the edit would replay what the old input's steps answered.
+  for (const compensates of [false, true]) {
+    test(`${label}: an edit naming the run it replaces (compensates: ${compensates}) runs its own steps`, async () => {
+      const { driver, send, claimed, done } = await queue();
+      const how = { onConflict: 'replace', runId: uuidV7(), compensates } as const;
+      await send(uuidV7(), 'red', how);
+      const run = await claimed();
+      await done(run, 'write');
+      await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'carrier down' });
+      const answer = await send(uuidV7(), 'blue', how);
+      if (compensates) {
+        // The retry it waits behind is the old run, whole, and lists no step for what waits on it.
+        expect(answer.runId).toBe(how.runId);
+        const listed = await driver.steps.list(how.runId);
+        expect(listed.map((step) => step.name)).toEqual(['write']);
+        const retry = await claimed();
+        expect([retry.runId, retry.steps?.map((step) => step.name)]).toEqual([
+          how.runId,
+          ['write'],
+        ]);
+        await driver.ack(retry.id, claimOf(retry));
+      }
+      const next = await claimed();
+      expect([next.input, next.steps]).toEqual([{ item: 'blue' }, []]);
+      expect(next.runId).not.toBe(how.runId);
+      if (!compensates) expect(answer.runId).toBe(next.runId);
+    });
+  }
+
+  for (const onConflict of ['dedupe', 'replace'] as const) {
+    test(`${label}: an enqueue after a cancel, naming the run cancelled (${onConflict}), is not undone with it`, async () => {
+      const { driver, send, claimed, cancel, done } = await queue();
+      const [first, runId] = [uuidV7(), uuidV7()];
+      await send(first, 'red', { runId });
+      const run = await claimed();
+      await done(run, 'charge', OWES_UNDO);
+      await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'carrier down' });
+      await cancel(first);
+      const answer = await send(uuidV7(), 'blue', { onConflict, runId });
+      await done(await claimed(), 'compensate:charge');
+      await cancel(first);
+      const next = await claimed();
+      expect([next.input, next.steps]).toEqual([{ item: 'blue' }, []]);
+      expect([answer.id, answer.runId]).toEqual([next.id, next.runId]);
+    });
+  }
+
   // `EnqueueRequest.compensates`: only a WAITING run has an edit recorded behind it.
   test(`${label}: an edit onto a run in progress is the plain dedupe, as for any job`, async () => {
     const { driver, send, claim, claimed } = await queue();

@@ -84,6 +84,13 @@ export function formAction(raw: string, fallback: string, base: string): string 
   return URL.canParse(action, base) ? new URL(action, base).href : action;
 }
 
+/**
+ * A form's controls, past any field named `elements`: a form answers a field's name before a
+ * property of its own. So its attributes are asked by method here too, never `form.id`.
+ */
+export const controlsOf = (form: HTMLFormElement): Iterable<Element> =>
+  Reflect.get(HTMLFormElement.prototype, 'elements', form);
+
 /** The submitted fields, the submitter's own name/value included, as the browser would send. */
 export function formFields(form: HTMLFormElement, submitter: HTMLElement | null): FormData {
   try {
@@ -197,7 +204,10 @@ export function markFocus(doc: Document): FocusMark | null {
   return {
     id: el.id,
     name: el.getAttribute('name'),
-    form: form === null ? null : form.id || [...doc.querySelectorAll('form')].indexOf(form),
+    form:
+      form === null
+        ? null
+        : form.getAttribute('id') || [...doc.querySelectorAll('form')].indexOf(form),
     row: rowEl?.getAttribute('data-row') ?? null,
     tag,
     nth: rowEl === null ? -1 : [...rowEl.querySelectorAll(tag)].indexOf(el),
@@ -220,14 +230,13 @@ function markedIn(doc: Document, mark: FocusMark): HTMLElement | null {
       (el) => el.getAttribute(attr) === value,
     ) ?? null;
   if (mark.name !== null) {
-    const forms = [...doc.querySelectorAll('form')];
     const form =
       mark.form === null
         ? doc
         : typeof mark.form === 'number'
-          ? forms[mark.form]
-          : forms.find((f) => f.id === mark.form);
-    return form === undefined ? null : by(form, 'name', mark.name);
+          ? doc.querySelectorAll('form')[mark.form]
+          : doc.getElementById(mark.form);
+    return form ? by(form, 'name', mark.name) : null;
   }
   if (mark.row === null) return null;
   const row = by(doc, 'data-row', mark.row);

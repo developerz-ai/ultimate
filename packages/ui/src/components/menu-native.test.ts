@@ -55,6 +55,20 @@ describe('Menu of links and posts, server render', () => {
     expect(panelOf(nodes).props['aria-label']).toBe('Post actions');
   });
 
+  test('each address is judged once, however many entries: a table draws a menu per row', () => {
+    let reads = 0;
+    const items = Array.from({ length: 12 }, (_, at) => ({
+      id: `e${String(at)}`,
+      label: 'Open',
+      get href() {
+        reads += 1;
+        return `/posts/${String(at)}`;
+      },
+    }));
+    render({ items });
+    expect(reads).toBe(items.length);
+  });
+
   test('no role promises a keyboard nothing answers yet: a named group of links and buttons', () => {
     const { control, nodes } = render();
     expect(panelOf(nodes).props['role']).toBe('group');

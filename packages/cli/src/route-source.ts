@@ -102,7 +102,9 @@ async function read(node: AstNode, frame: Frame): Promise<Written> {
   const held = frame.scope.get(name);
   if (held !== undefined) return held;
   const binding = frame.calls < MAX_CALLS ? await frame.modules.named(frame.module, name) : null;
-  if (binding === null || binding === undefined) return NOTHING;
+  if (binding === null || binding === undefined) {
+    return name === 'undefined' ? NOTHING : hiding([], `${name} at ${frame.module.at(value)}`);
+  }
   if (binding.kind === 'package') {
     return { keys: new Map(), hidden: `${binding.name} from ${binding.specifier}` };
   }

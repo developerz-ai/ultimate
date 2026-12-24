@@ -5,7 +5,9 @@ import { afterAll, describe } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { redisJobDriver } from './driver-redis';
 import { useFakeTime } from './fake-time-fixture';
+import type { EndingsHarness } from './saga-endings-fixture';
 import { sagaEndings } from './saga-endings-fixture';
+import { sagaDoubts } from './saga-once-fixture';
 
 const url = Bun.env['TEST_REDIS_URL'] ?? '';
 const clock = frozenClock('2026-12-23T00:00:00.000Z');
@@ -23,7 +25,7 @@ describe.skipIf(url === '')('every ending of a compensated run, on the redis dri
     client.close();
   });
 
-  sagaEndings('redis', {
+  const harness: EndingsHarness = {
     driver() {
       const prefix = `xlive-saga-${crypto.randomUUID()}`;
       prefixes.push(prefix);
@@ -37,5 +39,7 @@ describe.skipIf(url === '')('every ending of a compensated run, on the redis dri
       return Promise.resolve();
     },
     time: useFakeTime(),
-  });
+  };
+  sagaEndings('redis', harness);
+  sagaDoubts('redis', harness);
 });

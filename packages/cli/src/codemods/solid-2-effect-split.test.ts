@@ -256,6 +256,11 @@ describe('codemod · solid-2-effect-split', () => {
         'createEffect(() => {\n  const q = query();\n  setTimeout(() => search(q), 1);\n  onCleanup(...([stop] as const));\n});\n',
         NEITHER,
       ],
+      // The debounce, but for a read the formatter would lay out anew: that is what it says.
+      [
+        'createEffect(() => {\n  const q = props\n    .query;\n  setTimeout(() => search(q), 1);\n});\n',
+        'its read spans lines',
+      ],
       ['createEffect(() => paint(view()), undefined);\n', INITIAL],
       ['createEffect(() => paint(view()), 0);\n', INITIAL],
       ['createEffect(function run() {\n  paint(run.name);\n});\n', NOT_INLINE],

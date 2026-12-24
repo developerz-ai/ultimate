@@ -170,6 +170,30 @@ describe('unit · no conflict fix overwrites what the author wrote', () => {
     expect(await Bun.file(join(root, path)).text()).toBe(repo);
   });
 
+  test('every printed fix writes into the slice the file is in, never a second one', async () => {
+    const site = '--surface site'.split(' ');
+    for (const [first, again, slice] of [
+      // The app keeps the slice under the plural, where a resource's page lands.
+      [['entity', 'gift', '--feature', 'gifts'], ['resource', 'gift'], 'apps/web/app/gifts/'],
+      [['entity', 'note', ...site], ['entity', 'note', ...site], 'apps/web/site/note/'],
+      [['policy', 'memo', ...site], ['policy', 'memo', ...site], 'apps/web/site/memo/'],
+    ] as const) {
+      const page = 'apps/web/app/gifts/page.tsx';
+      await Bun.write(join(root, page), 'export const mine = 1;\n');
+      await generateCommand.run(contextFor(['g', ...first]));
+      const refused = await generateCommand.run(contextFor(['g', ...again]));
+      const fixes = (refused.findings ?? []).map((one) => one.fix.split('   #')[0] ?? '');
+      expect(fixes.length).toBeGreaterThan(0);
+      for (const fix of new Set(fixes)) {
+        const ran = await generateCommand.run(contextFor(argvOf(fix)));
+        const files = (ran.data as { files: readonly string[] }).files;
+        const inSlice = files.filter((path) => /\/(?:app|site)\//.test(path));
+        expect([fix, inSlice.length > 0]).toEqual([fix, true]);
+        expect([fix, inSlice.filter((path) => !path.startsWith(slice))]).toEqual([fix, []]);
+      }
+    }
+  });
+
   test('a refused name is handed back with every column and flag of the run', async () => {
     await Bun.write(join(root, 'apps/web/app/posts/.keep'), '');
     const tail = 'number:text due:date:nullable --feature posts --locales en';

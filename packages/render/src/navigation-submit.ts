@@ -6,6 +6,7 @@
  */
 
 import { NAVIGATION_TIMEOUT_MS } from './navigation-deadline';
+import { controlsOf } from './navigation-dom';
 
 /**
  * Positional, as `Interception` is: a property name survives minification.
@@ -36,7 +37,7 @@ export function submissions(win: Window): Submissions {
       marked.push([el, name]);
     };
     mark(form, 'aria-busy');
-    for (const el of form.elements) {
+    for (const el of controlsOf(form)) {
       if ((el as HTMLButtonElement).type === 'submit') mark(el, 'aria-disabled');
     }
     busy.set(form, {

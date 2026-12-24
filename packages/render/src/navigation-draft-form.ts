@@ -4,12 +4,14 @@
  * same one is the first half unchanged. No storage, no page: reads and one write of a field.
  */
 
+import { controlsOf } from './navigation-dom';
+
 export type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 export type Typed = string | boolean | readonly string[];
 
 /** Every named control but the buttons, in document order: a field is known by its place here. */
 export const controls = (form: HTMLFormElement): Control[] =>
-  ([...form.elements] as Control[]).filter(
+  ([...controlsOf(form)] as Control[]).filter(
     (el) =>
       el.name &&
       /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) &&
@@ -65,11 +67,14 @@ export const write = (el: Control, value: Typed): void => {
 
 /**
  * What the server rendered, in 53 bits (cyrb53): the kind, the name and the value of every control,
- * hidden ones first of all — which row this is. The values of the fields at `typed` are left out:
- * those are compared one by one. A digest, because a hidden field may hold a token, and a page that
+ * hidden ones first of all — which row this is. The values of the fields in `typed`, each by its
+ * place, are left out: those are compared one by one. A digest, because a hidden field may hold a token, and a page that
  * closes has no time for an asynchronous one.
  */
-export function printOf(form: HTMLFormElement, typed: readonly number[]): number {
+export function printOf(
+  form: HTMLFormElement,
+  typed: readonly (readonly [at: number, ...unknown[]])[],
+): number {
   const text = JSON.stringify(
     controls(form).map((el, at) => [
       el.name,
@@ -77,7 +82,7 @@ export function printOf(form: HTMLFormElement, typed: readonly number[]): number
       el.disabled,
       (el as HTMLInputElement).readOnly,
       menu(el) ? [...el.options].map((option) => option.value) : checkable(el) && el.value,
-      typed.includes(at) || rendered(el),
+      typed.some(([place]) => place === at) || rendered(el),
     ]),
   );
   let a = 0xdeadbeef;

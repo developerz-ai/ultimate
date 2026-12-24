@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
 import { ctxOf, frozenClock, type logger } from '@ultimat3/core';
+import { installClock } from '@ultimat3/core/adapter';
 import { t } from '@ultimat3/schema';
 import type { JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
@@ -65,7 +66,7 @@ async function saga(run: Body, declared: Partial<JobDefinition<object, unknown>>
     const ctx = ctxOf({ role: 'worker', buildId: 'test' });
     return time.settles(executeJob({ driver, claimed, handle, ctx }), 30_000, 100);
   };
-  return { driver, clock, effects, handle, id, row, attempt };
+  return { driver, clock, effects, handle, id, row, claim, attempt };
 }
 
 /** A step whose effect and whose undo are both recorded in `effects`. */
@@ -215,6 +216,49 @@ describe('what the body left behind', () => {
     });
     expect((await run.attempt()).outcome).toBe('dead-lettered');
     expect(run.effects).toEqual(['charge', 'undo charge']);
+  });
+
+  // Under a clock of its own a simulation arms no timer and moves none: the bound is the clock's.
+  test('under an installed clock the bound passes on it, with no timer to wait out', async () => {
+    const run = await saga(
+      async (args, effects) => {
+        if (args.attempt > 1) down();
+        await step(args, effects, 'charge');
+        down();
+      },
+      { retry: { attempts: 2, backoff: 'fixed', delay: 0, jitter: 'none' } },
+    );
+    await run.attempt();
+    const ambient = frozenClock(0);
+    const release = installClock(ambient);
+    try {
+      run.clock.advance(60_000);
+      const claimed = (await run.claim()) ?? expect.unreachable('the row was due');
+      const { driver, handle } = run;
+      const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+      // No fake time moves here: a timer of the unwind's own would never fire.
+      const { error } = await executeJob({ driver, claimed, handle, ctx });
+      expect(error).toContain('back at step "charge"');
+      expect(ambient.now().getTime()).toBe(UNWIND_SETTLE_MS);
+    } finally {
+      release();
+    }
+  });
+
+  test('under an installed clock a sibling still in flight is waited for all the same', async () => {
+    const turns = async () => {
+      for (let at = 0; at < 50; at += 1) await new Promise((next) => setImmediate(next));
+    };
+    const run = await saga(async (args, effects) => {
+      await Promise.all([step(args, effects, 'charge', turns), args.step.run('ship', down)]);
+    });
+    const release = installClock(frozenClock(0));
+    try {
+      expect((await run.attempt()).outcome).toBe('dead-lettered');
+      expect(run.effects).toEqual(['charge', 'undo charge']);
+    } finally {
+      release();
+    }
   });
 
   test('a once step the run turned round on before it began is not run, and is not an unknown', async () => {

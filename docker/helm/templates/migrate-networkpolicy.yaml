@@ -3,7 +3,12 @@ The migrate Job's own NetworkPolicy. Its pod holds the schema owner's DATABASE_U
 could ask the cloud metadata endpoint for the node's credentials too. A HOOK, because the Job is one:
 Helm creates the release's ordinary objects, networkpolicy.yaml's among them, only after it has
 succeeded. A lower weight than the Job's (an earlier Argo CD wave), so the policy exists before the
-pod does; deleted with the Job once the hooks succeed, and kept beside one that failed.
+pod does.
+
+Never hook-succeeded: Helm 3.19 and later, 4 included, deletes the hooks that succeeded when a later
+one fails. A Job still running when --timeout passes has failed, so its pod would run on unfenced.
+The policy stays until the next deploy replaces it. After networkPolicy.enabled: false or an
+uninstall it is yours to delete: kubectl delete networkpolicy -l app.kubernetes.io/component=migrate
 
 No ingress rule: the Job opens no port, so nothing may connect to it. Egress is the chart's DEFAULT
 list and then your networkPolicy.egress rules, never yours alone: a list narrowed to what the roles
@@ -42,7 +47,7 @@ metadata:
   annotations:
     helm.sh/hook: pre-install,pre-upgrade,pre-rollback
     helm.sh/hook-weight: "-10"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/sync-wave: "-2"
 spec:
