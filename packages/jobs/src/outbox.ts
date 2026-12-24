@@ -43,7 +43,10 @@ import { refuseEnqueueTenant } from './tenant';
 export interface OutboxRecord {
   /** The outbox row's id AND the id of the job its publish creates: allocated once, at stage. */
   readonly id: string;
-  /** The run the published job carries. Allocated at stage, so the enqueue could answer it. */
+  /**
+   * The run the published job carries: the one the caller named, else `id` again, which is the run a
+   * publish that takes another run's place goes on under (`EnqueueRequest.runId`).
+   */
   readonly runId: string;
   readonly job: string;
   readonly queue: string;
@@ -272,7 +275,16 @@ export interface EnqueueOptions {
   readonly traceparent?: string;
   /**
    * Name the run instead of having one minted: a uuid the caller already wrote somewhere — the
-   * row its own table keys the run by. `EnqueueResult.runId` answers it back either way.
+   * row its own table keys the run by. It names the run of a job this enqueue CREATES. An edit
+   * (`onConflict: 'replace'`) that takes a started run's place, and an enqueue after a cancel, run
+   * under an id of their own: a run's completed steps are kept under its id, and one named twice
+   * would replay them. `EnqueueResult.runId` answers it, but for two enqueues that cannot know:
+   *
+   * - inside a transaction, where the publish decides after COMMIT. The run is then either the one
+   *   named or, in another's place, the `id` this call answered;
+   * - an edit that waits behind a `compensates: true` run, answered with that run's ids.
+   *
+   * Name an id once. A NEW job named after a run that already ran replays that run's steps.
    */
   readonly runId?: string;
   /**
@@ -313,10 +325,10 @@ export async function enqueueInTx<I>(
   input: I,
   options: EnqueueOptions = {},
 ): Promise<OutboxRecord> {
-  const runId = namedRunId(handle.name, options.runId);
+  const id = uuidV7();
   const record = stagedRecord(handle, input, options, {
-    id: uuidV7(),
-    runId: runId ?? uuidV7(),
+    id,
+    runId: namedRunId(handle.name, options.runId) ?? id,
     idempotencyKey: handle.idempotencyKeyFor(input),
     at: nowMs(deps.clock),
     trace: options.traceparent ?? ambientTraceparent(),
@@ -386,9 +398,10 @@ export function outboxJobsFacade(deps: OutboxDeps, currentTx: () => Tx | undefin
 
       const record = await enqueueInTx(deps, tx, handle, input, options);
       // The job does not exist until COMMIT, but its ids do: both were allocated at stage time
-      // and the relay publishes under them, so a caller can say which run it started. `deduped`
-      // is the one thing only the publish can know — a staged enqueue whose idempotency key a
-      // LIVE job holds creates nothing, and these ids then name no row.
+      // and the relay publishes under them, so a caller can say which run it started. What the key's
+      // holder is by then only the publish can know: a LIVE job that holds it creates nothing, so
+      // `deduped` is unsaid and these ids name no row; and an edit that takes a started run's place
+      // runs under `id`, whatever run the caller named (`EnqueueOptions.runId`).
       return { id: record.id, runId: record.runId, deduped: false };
     },
     async enqueueMany<I>(

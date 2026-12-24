@@ -15,10 +15,13 @@ import {
 } from '../../packages/core/src/secrets';
 import { parsePgTimestamp, parsePgTimestamptz } from '../../packages/db/src/pg-instant';
 import { parsePosition } from '../../packages/db/src/replica-position';
+import { decodeAggregate } from '../../packages/entity/src/aggregate-decode';
 import { parsePgArray } from '../../packages/entity/src/pg-array-literal';
+import { decodeSettleResult } from '../../packages/jobs/src/settle-result';
 import { parseLsn } from '../../packages/realtime/src/changefeed';
 import { parseNatsUrl } from '../../packages/realtime/src/nats-client';
 import { parsePgUrl } from '../../packages/realtime/src/pg-socket';
+import { decodeValue } from '../../packages/realtime/src/pg-values';
 import { parseResync } from '../../packages/realtime/src/replication-resync';
 import { parseChange } from '../../packages/realtime/src/replicator-envelope';
 import { parseHandover } from '../../packages/realtime/src/replicator-handover';
@@ -27,12 +30,22 @@ import { decodeSegment } from '../../packages/render/src/decode-segment';
 import { parseByteBudget } from '../../packages/render/src/islands';
 import { parseModalRoutes } from '../../packages/render/src/navigation-modal-rules';
 import { parseIsrEntry } from '../../packages/render/src/render-isr-store-codec';
+import { jsonSchema, parse } from '../../packages/schema/src/index';
 import { parseKeyChord } from '../../packages/scraping/src/key-chord';
 import { urlSecretValues } from '../../packages/scraping/src/url-secrets';
 import { listUrl } from '../../packages/ui/src/list-url';
 import { parseChannels } from '../../packages/ui/src/tokens/contrast';
 import type { InputRow } from './input-growth-row';
 import { BODY_LIMIT, HEADER_LIMIT, octets, settle } from './input-growth-row';
+
+/** int8, float8, jsonb, timestamptz and bytea; then an array of text, of timestamptz and of jsonb. */
+const DECODED_OIDS = [20, 701, 3802, 1184, 17, 1009, 1185, 3807] as const;
+const anyJson = jsonSchema();
+/** Parsed here first, by the reader's own steps: it logs a line for each text it refuses. */
+function jobResult(stored: string): void {
+  parse(anyJson, JSON.parse(stored));
+  decodeSettleResult('a', anyJson, stored);
+}
 
 export const STORED_ROWS: readonly InputRow[] = [
   {
@@ -43,6 +56,8 @@ export const STORED_ROWS: readonly InputRow[] = [
       'packages/db/src/pg-instant.ts#parsePgTimestamp',
       'packages/db/src/replica-position.ts#parsePosition',
       'packages/realtime/src/changefeed.ts#parseLsn',
+      'packages/realtime/src/pg-values.ts#decodeValue',
+      'packages/entity/src/aggregate-decode.ts#decodeAggregate',
     ],
     limit: BODY_LIMIT,
     run: (text) => {
@@ -51,17 +66,22 @@ export const STORED_ROWS: readonly InputRow[] = [
       settle(() => parsePgTimestamp(text));
       settle(() => parsePosition(text));
       settle(() => parseLsn(text));
+      for (const oid of DECODED_OIDS) settle(() => decodeValue(oid, text));
+      for (const kind of ['timestamptz', 'integer', 'text'] as const) {
+        decodeAggregate('min', kind, text);
+      }
     },
-    starts: ['{', '{"', '2026-01-01 00:00:00.', '0/'],
-    pumps: ['a,', '"a",', '\\"', '{', '{},', 'NULL,'],
+    starts: ['{', '{"', '2026-01-01 00:00:00.', '0/', '\\x'],
+    pumps: ['a,', '"a",', '\\"', '{', '{},', 'NULL,', '00'],
   },
   {
-    name: 'A cached value, a cached page and a password hash',
+    name: 'A cached value, a cached page, a job result and a password hash',
     reads: [
       'packages/cache/src/value-codec.ts#decodeCacheValue',
       'packages/cache/src/tags.ts#parseTag',
       'packages/render/src/render-isr-store-codec.ts#parseIsrEntry',
       'packages/auth/src/password.ts#parseHashParams',
+      'packages/jobs/src/settle-result.ts#decodeSettleResult',
     ],
     limit: BODY_LIMIT,
     run: (text) => {
@@ -70,6 +90,8 @@ export const STORED_ROWS: readonly InputRow[] = [
       settle(() => parseTag(text));
       settle(() => parseIsrEntry(text, '/'));
       settle(() => parseHashParams(text));
+      settle(() => jobResult(text));
+      settle(() => jobResult(JSON.stringify({ [text]: [text] })));
     },
     starts: ['{"$date":"', '$argon2id$v=1$m=1'],
     pumps: ['$', '"$x":1,', '{"$x":', '[', 'a:'],

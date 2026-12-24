@@ -66,7 +66,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           result="$RUNNER_TEMP/next-sync.json"
           # Exit 1 is a refusal with its reason in the document; no readable document stops here.
-          bun run scripts/next-sync.ts --json > "$result" || true
+          bun --no-install run scripts/next-sync.ts --json > "$result" || true
           jq . "$result"
           state="$(jq -r '.data.state // "failed"' "$result")"
           blocked=''

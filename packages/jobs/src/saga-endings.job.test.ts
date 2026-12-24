@@ -5,13 +5,15 @@ import { describe, setDefaultTimeout } from 'bun:test';
 import { postgresJobDriver } from './driver-pg';
 import { embeddedPg } from './embedded-pg-fixture';
 import { useFakeTime } from './fake-time-fixture';
+import type { EndingsHarness } from './saga-endings-fixture';
 import { sagaEndings } from './saga-endings-fixture';
+import { sagaDoubts } from './saga-once-fixture';
 
 /** The embedded Postgres boot rides the first scenario — the ceiling `queue-wake.job.test.ts` pins. */
 setDefaultTimeout(120_000);
 
 describe('every ending of a compensated run, on the pg driver', () => {
-  sagaEndings('pg', {
+  const harness: EndingsHarness = {
     async driver() {
       const pg = await embeddedPg();
       await pg.reset();
@@ -28,5 +30,7 @@ describe('every ending of a compensated run, on the pg driver', () => {
       await (await embeddedPg()).age(ms);
     },
     time: useFakeTime(),
-  });
+  };
+  sagaEndings('pg', harness);
+  sagaDoubts('pg', harness);
 });

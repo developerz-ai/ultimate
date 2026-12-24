@@ -18,19 +18,32 @@ import { COUNTER_BUCKET_MS } from './introspection';
  */
 export const NO_NEXT_RUN = '(x_jobs.debounced_id is null or x_jobs.debounced_id = x_jobs.id)';
 
-/** A next run is recorded on `row`'s run and not started yet, as this statement's snapshot has it. */
-export const nextRunWaits = (row: string): string => `(
+/** The next run recorded on `row`'s run and not started yet, as this statement's snapshot has it. */
+const recordedOn = (row: string): string => `
          select 1 from x_job_steps s
-          where s.run_id = ${row}.run_id and s.name = '${NEXT_RUN_STEP}' and s.attempts <= 0) is not null`;
+          where s.run_id = ${row}.run_id and s.name = '${NEXT_RUN_STEP}' and s.attempts <= 0`;
+
+/** Whether one is: asked of ONE row, so a scalar, which is always a seek of that run's steps. */
+export const nextRunWaits = (row: string): string => `(${recordedOn(row)}) is not null`;
+
+/**
+ * The same question asked of EVERY ended run at once (`SQL_START_STRANDED`). As `exists` the planner
+ * may answer it with one join; the scalar above is a seek per row whatever their number: 576 ms
+ * against 88 over 100,000 runs, on a statement a claim pass waits for.
+ */
+export const nextRunWaitsOnAny = (row: string): string => `exists (${recordedOn(row)})`;
 
 /** A cancel turned `row`'s run round, or met it undoing itself (`cancel-pg.ts`): it is on its way out. */
 export const stopping = (row: string): string => `coalesce((
          select coalesce(u.output->>'cancelled', u.output->>'stopped') from x_job_steps u
           where u.run_id = ${row}.run_id and u.name = '${UNWINDING_STEP}'), 'false') = 'true'`;
 
-/** The request an enqueue binds as `$1`–`$12`, as the record `startNextRun` inserts a row from. */
+/**
+ * The request an enqueue binds as `$1`–`$12`, as the record `startNextRun` inserts a row from. Its run
+ * id is its OWN id and never the one it names in `$6` (`EnqueueRequest.runId`).
+ */
 export const NEXT_REQUEST = `jsonb_build_object('id', $1::uuid, 'queue', $3::text, 'input', $4::jsonb,
-           'runId', $6::uuid, 'maxAttempts', $7::int, 'runAt', $8::numeric::bigint,
+           'runId', $1::uuid, 'maxAttempts', $7::int, 'runAt', $8::numeric::bigint,
            'traceparent', $10::text, 'enqueuedBy', $11::text,
            'expiresAt', $12::numeric::bigint)`;
 

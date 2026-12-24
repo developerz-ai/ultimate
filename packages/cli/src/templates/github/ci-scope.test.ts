@@ -223,6 +223,31 @@ describe.skipIf(process.platform === 'win32')('unit · the scope step, executed'
     expect(await decide(at, { green: [only] })).toMatchObject({ scope: 'full' });
   });
 
+  // `--unshallow` on a whole history is git's exit 128, which failed the prose run of an app whose
+  // checkout already asks for all of it.
+  test('the prose job reaches the whole history from a shallow checkout and from a full one', async () => {
+    const at = await repo();
+    await at.commit(APP);
+    const head = await at.commit({ 'README.md': '# b\n' });
+    const run = job('prose').steps?.find((step) => step.run?.includes('--unshallow'))?.run ?? '';
+    for (const depth of [['--depth=1'], []]) {
+      made += 1;
+      const checkout = join(at.dir, `prose-${String(made)}`);
+      git(at.dir, 'clone', '-q', ...depth, `file://${at.origin}`, checkout);
+      const child = tree.track(
+        Bun.spawn(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
+          cwd: checkout,
+          env: { ...Bun.env, ...TEMP_TREE_GIT_ENV, GITHUB_SHA: head },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }),
+      );
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      expect([depth, code, stderr]).toEqual([depth, 0, '']);
+      expect(git(checkout, 'rev-list', '--count', 'HEAD')).toBe('2');
+    }
+  });
+
   const TESTED = '{"summary":"PR #7 run 41 tested this tree","data":{"tested":true}}';
 
   test('a push whose tree a green pull request run gated is tested, and nothing else is asked', async () => {

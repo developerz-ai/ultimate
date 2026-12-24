@@ -35,6 +35,9 @@ export const ENQUEUE_ARITY = 16;
  * policy, and answers it `created` under its own ids; one already waiting there is met as a waiting
  * row is — `SQL_ENQUEUE_AFTER_CANCEL`. A 17th field is the newest request whose input it carries.
  *
+ * A run started in the place of another, or behind one, has the request's own id for its run id and
+ * never the one it names (`EnqueueRequest.runId`).
+ *
  * The debounce fence is `SQL_ENQUEUE_REPLACE`'s: a job hash's `debounced` field is the id of the
  * request whose input it holds, and `:debounce:<key>` names the last row a replace wrote — kept
  * past the run, so a replace published again after its holder finished meets it, and expiring WITH
@@ -92,7 +95,7 @@ local function enqueue_one(P, a, o)
         if waits and not replace then return { 'deduped', waits[1], waits[6] } end
         local request = {}
         for i = 0, ${ENQUEUE_ARITY} - 1 do request[i + 1] = a[o + i] end
-        request[${ENQUEUE_ARITY + 1}] = id
+        request[6], request[${ENQUEUE_ARITY + 1}] = id, id
         if waits then request[1], request[6] = waits[1], waits[6] end
         redis.call('HSET', steps, '${NEXT_RUN_STEP}', cjson.encode(request))
         redis.call('ZADD', P .. ':behind', a[o + 8], holder)
@@ -106,6 +109,7 @@ local function enqueue_one(P, a, o)
         and ((waiting and claimed) or redis.call('HEXISTS', steps, '${NEXT_RUN_STEP}') == 1) then
         local request = {}
         for i = 0, ${ENQUEUE_ARITY} - 1 do request[i + 1] = a[o + i] end
+        request[6] = id
         redis.call('HSET', steps, '${NEXT_RUN_STEP}', cjson.encode(request))
         redis.call('ZADD', P .. ':behind', a[o + 8], holder)
         redis.call('HSET', held, 'debounced', id)
@@ -114,7 +118,7 @@ local function enqueue_one(P, a, o)
       elseif newest and waiting and redis.call('HEXISTS', steps, '${UNWINDING_STEP}') == 0 then
         local runId = row[2]
         if claimed then
-          runId = a[o + 5]
+          runId = id
           local ttl = tonumber(a[o + 14])
           if ttl > 0 then redis.call('PEXPIRE', steps, ttl) end
         end

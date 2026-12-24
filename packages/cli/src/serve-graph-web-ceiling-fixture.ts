@@ -371,5 +371,7 @@
  * and the error monitor where the caller is told a fixed sentence.
  * raised 1845 → 1879, measured 1879 (2026-12-23, the bug-hunt round, metafile diff against main):
  * the thirty-six on `SERVING_ROLE_CEILING`, against a figure that stood two above its measurement.
+ * raised 1879 → 1880, measured 1880 (2026-12-24): `entity/src/driver-reference-targets.ts`, on the entity
+ * barrel: which stored row a custom store's same-tenant reference is judged by.
  */
-export const WEB_ROLE_CEILING = 1879;
+export const WEB_ROLE_CEILING = 1880;

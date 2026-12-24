@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { entityFiles } from './entity';
 import { queryFiles } from './query';
 import { resourceFiles } from './resource';
+import { COLUMN_TYPES } from './row-shape';
 
 const target = { surfaceDir: 'apps/web/app', feature: 'invoice', dbModule: '@ledger/db' } as const;
 
@@ -216,6 +217,36 @@ describe('unit · x g query stores rows when the slice still takes the scaffold 
       expect(spec).not.toContain('../repo');
       expect(spec).toContain('an org with no rows reads empty');
     }
+  });
+
+  // The stored-row cases read `row.<label>`: every pair of columns a slice can be given either has
+  // one, or stores no row at all.
+  test('a slice whose rows a test stores always has a column to name them by', () => {
+    const kinds = COLUMN_TYPES.flatMap((type) =>
+      [false, true].map((nullable) => ({ type, nullable })),
+    );
+    let stored = 0;
+    for (const first of kinds) {
+      for (const second of kinds) {
+        const columns = [
+          { name: 'number', ...first },
+          { name: 'title', ...second },
+        ];
+        const files = entityFiles('invoice', { ...target, columns });
+        const slice = {
+          ...target,
+          sliceEntity: textAt(files, '/entity.ts'),
+          sliceRepo: textAt(files, '/repo.ts'),
+        };
+        const texts = [false, true].flatMap((live) =>
+          queryFiles('invoice-search', { ...slice, live }).map((file) => String(file.contents)),
+        );
+        if (texts.some((text) => text.includes('repo.insert(draft)'))) stored += 1;
+        expect(texts.filter((text) => /\brow\.undefined\b/.test(text))).toEqual([]);
+      }
+    }
+    // One of the two is a required text: 12 + 12 - 1 pairs.
+    expect(stored).toBe(23);
   });
 
   test('x g resource hands its own entity to its live query', () => {

@@ -19,21 +19,20 @@ const one = (params: readonly unknown[]): readonly PlanCase[] => [{ label: 'the 
 /** A tenant's own job: the id under its tenant, and any name or one. */
 const FENCE = [SEEDED.running, 'org-3', 'mail.send'];
 
-/** `SQL_ENQUEUE_REPLACE`'s twelve, over the key a live row holds, then whether it replaces. */
+/** `SQL_ENQUEUE_REPLACE`'s twelve, over the key a live row holds, the sixth whether it replaces. */
 const AFTER_CANCEL = [
   crypto.randomUUID(),
   'mail.send',
   'mail',
   '{"to":"a"}',
   'named:running',
-  crypto.randomUUID(),
+  true,
   3,
   0,
   'org-3',
   null,
   null,
   null,
-  true,
 ];
 
 export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
@@ -42,7 +41,7 @@ export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
   SQL_CANCEL_AGAIN: { sql: SQL_CANCEL_AGAIN, cases: one([SEEDED.running]) },
   SQL_ENQUEUE_AFTER_CANCEL: { sql: SQL_ENQUEUE_AFTER_CANCEL, cases: one(AFTER_CANCEL) },
   SQL_START_STRANDED: { sql: SQL_START_STRANDED, cases: one([['mail.send'], 50]) },
-  SQL_STRANDED_CANCELLED: { sql: SQL_STRANDED_CANCELLED, cases: one([['mail.send']]) },
+  SQL_STRANDED_CANCELLED: { sql: SQL_STRANDED_CANCELLED, cases: one([['mail.send'], 1_000]) },
   SQL_JOB_CANCEL_AGAIN_FOR: { sql: SQL_JOB_CANCEL_AGAIN_FOR, cases: one(FENCE) },
   SQL_JOB_CANCEL_FOR: { sql: SQL_JOB_CANCEL_FOR, cases: one([...FENCE, 'stopped by ada']) },
   SQL_JOB_CANCEL_HOLD_FOR: { sql: SQL_JOB_CANCEL_HOLD_FOR, cases: one(FENCE) },

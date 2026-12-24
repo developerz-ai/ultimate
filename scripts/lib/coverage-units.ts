@@ -224,6 +224,13 @@ export function unitsFor(
   }
   if (typeof only === 'string') {
     const unit = unitOfName(only);
+    if (!unitsToGate(root).includes(unit)) {
+      throw refuse(
+        'package',
+        `"${only}" is no unit: a package's directory, or scripts`,
+        `${SELF} --all`,
+      );
+    }
     const names = scheduledNames(root, [unit]);
     if (only === unit) return names;
     // One part of a cut unit, as `--shard` deals it: measured here, left in `PARTS_DIR` to fold.

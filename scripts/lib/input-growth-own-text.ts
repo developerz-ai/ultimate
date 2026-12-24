@@ -11,6 +11,8 @@ export const OWN_TEXT: Readonly<Record<string, string>> = Object.freeze<Record<s
     'packages/http/src/compress.ts': 'the content-length this server wrote on its own answer',
     'packages/render/src/navigation-fetch.ts':
       "the content type of the app's own answer, read in the visitor's own tab",
+    'packages/scraping/src/session-state.ts#parseSessionState':
+      "the key the app's own scrape names; the state beside it is already parsed",
     'packages/storage/src/driver-s3-range.ts': "a content-range from the app's own bucket",
     'packages/storage/src/driver-s3-signed.ts': 'the host of the endpoint the operator configured',
     'packages/ui/src/catalog/parse-component.ts#parseComponents':

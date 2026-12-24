@@ -81,7 +81,9 @@ export async function enqueueMany<I>(
     handle.concurrencyKeyFor(input);
     refuseEnqueueTenant(handle.name, handle.tenantFor(input), options.tenantId);
     const idempotencyKey = handle.idempotencyKeyFor(input);
-    return { input, facts: { id: uuidV7(), runId: uuidV7(), idempotencyKey, at, trace } };
+    // One id for both (`EnqueueRequest.runId`): after a cancel the job runs under its own.
+    const id = uuidV7();
+    return { input, facts: { id, runId: id, idempotencyKey, at, trace } };
   });
 
   if (tx === undefined) {

@@ -140,15 +140,19 @@ export const siblingKeysHeld = (ctx: Ctx): number => {
  * the whole loop rather than a hundred.
  */
 export const tagSiblings = <Row>(entity: EntityCore<Row>, rows: readonly Row[]): void => {
-  if (rows.length === 0) return;
   const ctx = tryUseContext();
   // No request, no store: a job or a script reads the statement it always read. Asked first —
   // resolving the foreign keys is a pass over the columns, and nothing would read the answer.
   if (ctx === undefined) return;
+  // Said of a page that leaves nothing behind too: it may be all a transaction read, and unseen, the
+  // transaction's end was no end — a row preloaded before it was served after its raw write.
+  const opened = requests.get(ctx);
+  if (opened !== undefined) settleTransaction(opened);
+  if (rows.length === 0) return;
   const references = entity.$references();
   if (references.length === 0) return;
   const store = storeFor(ctx);
-  settleTransaction(store);
+  if (store !== opened) settleTransaction(store);
   for (const reference of references) {
     // The declaring column's own kind: a foreign key mirrors the key it points at, and a value is
     // filed here exactly as `findById` will spell it when it comes looking.

@@ -55,9 +55,11 @@ function readEscape(cursor: Cursor): readonly string[] | null {
   const hex = /^(?:x([0-9a-f]{2})|u([0-9a-f]{4})|u\{([0-9a-f]+)\})/i.exec(
     source.slice(cursor.at - 1, cursor.at + 9),
   );
-  if (hex !== null) {
+  const point = Number.parseInt(hex?.[1] ?? hex?.[2] ?? hex?.[3] ?? '', 16);
+  // Past the last code point it is no escape: legal without `u`, where `\u` is the letter.
+  if (hex !== null && point <= 0x10ffff) {
     cursor.at += hex[0].length - 1;
-    return [String.fromCodePoint(Number.parseInt(hex[1] ?? hex[2] ?? hex[3] ?? '61', 16))];
+    return [String.fromCodePoint(point)];
   }
   if (
     (letter === 'p' || letter === 'P' || letter === 'k') &&

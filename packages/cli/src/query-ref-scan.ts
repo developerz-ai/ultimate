@@ -33,11 +33,11 @@ export interface RefUse {
 
 const REALTIME = '@ultimat3/realtime';
 
-/** Every local name `imported` has in this file, from `@ultimat3/realtime` and nothing else. */
+/** Every local name `imported` has in this file, from `@ultimat3/realtime` alone, as a pattern. */
 const localNames = (file: ScannedSource, imported: string): readonly string[] =>
   [...file.bindings]
     .filter(([, bound]) => bound.from === REALTIME && bound.name === imported)
-    .map(([local]) => local.replaceAll('$', '\\$'));
+    .map(([local]) => RegExp.escape(local));
 
 /** Past a call's `<…>`, or `index` itself where there is none; `=>` closes nothing. */
 function pastTypeArguments(masked: string, index: number): number {

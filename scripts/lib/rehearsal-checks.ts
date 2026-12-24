@@ -37,8 +37,9 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 
 /**
  * The environment a check runs in: every HTTP request through a proxy nobody listens on, loopback
- * excepted. Not a sandbox — a raw socket is not stopped, and what keeps one harmless is that no
- * credential and no database URL is in this environment. An install needs the registry and runs outside it.
+ * excepted. Not a sandbox — a raw socket is not stopped, and what keeps one harmless is that `env`
+ * holds no credential and no database URL: `strangerChild` builds it from an allowlist, for the hop's
+ * children too. An install needs the registry and runs outside the proxy.
  */
 export const sealed = (env: Env): Env => {
   const proxy = 'http://127.0.0.1:9';

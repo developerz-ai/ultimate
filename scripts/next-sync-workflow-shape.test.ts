@@ -50,7 +50,8 @@ describe('unit · next-sync.yml runs weekly and on dispatch, never on a push', (
 
 describe('unit · next-sync.yml merges main into next and gates the result', () => {
   test('the merge is scripts/next-sync.ts, the one a maintainer runs on a blocked week', () => {
-    expect(runOf(merge)).toContain('bun run scripts/next-sync.ts --json');
+    // No install runs before it: an npm import added to it is red here, never a silent download.
+    expect(runOf(merge)).toContain('bun --no-install run scripts/next-sync.ts --json');
     expect(runOf(report)).toContain('bun run scripts/next-sync.ts');
   });
 

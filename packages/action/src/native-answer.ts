@@ -134,7 +134,7 @@ export async function answerNatively(
   name: string,
   native: AnyNativeAnswer,
   call: () => Promise<unknown>,
-  /** The body as it was read, before the schema: what `native.echo` gives back. */
+  /** The input the route read: the form's text coerced toward the schema, the URL's values with it. */
   submitted: unknown,
 ): Promise<Response> {
   const id = newSubmissionId();
@@ -163,7 +163,8 @@ export async function answerNatively(
     if (to === undefined) throw error;
     const refusal = withValues(
       { action: name, outcome: 'refusal', code: facts.code, issues, truncated: false },
-      echoedValues(submitted, native.echo ?? []),
+      // The form again as its text, cached since the route read it: `3` was typed as `3`, or `03`.
+      echoedValues(submitted, native.echo ?? [], await req.bodyRaw()),
     );
     const response = answered(to, id, 303, refusal);
     response.headers.set(CLIENT_NAVIGATION_REFUSED_HEADER, '1');

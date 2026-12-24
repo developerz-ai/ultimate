@@ -68,7 +68,7 @@ function openedPage(
   const { mount } = route;
   // A claimed one too: the config its file exports is the one the mounter issued for it.
   return mount === undefined
-    ? { exposure, files: [route.file, ...filesOf(from)] }
+    ? { exposure, files: [route.file, ...filesOf(from, route.file)] }
     : { exposure, files: [], mountedBy: mount.by };
 }
 

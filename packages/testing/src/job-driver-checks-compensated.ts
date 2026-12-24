@@ -25,18 +25,22 @@ function saga(driver: JobDriver) {
   minted += 1;
   const tag = `${process.pid.toString(36)}-c${minted.toString(36)}`;
   const at = { queue: `conformance-${tag}`, name: `conformance.job-${tag}` };
-  const edit = (v: number, extra: Partial<EnqueueRequest> = {}): Edit => ({
-    ...at,
-    idempotencyKey: 'order',
-    maxAttempts: 3,
-    onConflict: 'replace',
-    compensates: true,
-    runAt: LONG_AGO,
-    input: { v },
-    ...extra,
-    id: uuidV7(),
-    runId: uuidV7(),
-  });
+  /** As the outbox sends one: a single id, for the job and for its run (`EnqueueRequest.runId`). */
+  const edit = (v: number, extra: Partial<EnqueueRequest> = {}): Edit => {
+    const id = uuidV7();
+    return {
+      ...at,
+      idempotencyKey: 'order',
+      maxAttempts: 3,
+      onConflict: 'replace',
+      compensates: true,
+      runAt: LONG_AGO,
+      input: { v },
+      ...extra,
+      id,
+      runId: id,
+    };
+  };
   const buried: JobRecord[] = [];
   const claim = (visibilityTimeoutMs = 30_000): Promise<readonly ClaimedJob[]> =>
     driver.claim({

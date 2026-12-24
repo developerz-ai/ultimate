@@ -47,6 +47,7 @@
 
 ### Changed
 
+- `@ultimat3/cli`: `x new` pins Versity S3 Gateway v1.12.0 in the dev and test stacks. An existing app keeps its pin.
 - `@ultimat3/admin`: MCP list, read, create and update results carry the resource's fields only, `sensitive` ones as `[redacted]`. An integer foreign key's MCP argument is `integer`, not `string`.
 - `@ultimat3/query`: `_null` and `_empty` carry `null` and `[]` on the wire, so neither can be the name of an input member.
 - `@ultimat3/entity`: a `text()` or `url()` value cut in the middle of an emoji is stored by the memory driver as Postgres stores it, with a replacement character, and `entity.text.half_character` is logged once with the cut that keeps the character. From the next major the column refuses it.
@@ -197,6 +198,20 @@
 - `@ultimat3/scraping`: the cookies of one response reach the browser in one call, one by one only after a refusal.
 - `@ultimat3/seo`: a feed whose `siteUrl` is no URL takes `https:` for a `//host` address instead of throwing a bare `TypeError`.
 - `@ultimat3/time`: `describeCron` says "every day" when one of two restricted day fields names every day.
+- `@ultimat3/entity`: a store built with `defineDriver` accepts a same-tenant reference to a value another tenant also holds, and to a row stored earlier in the same transaction. Both were refused with `X_DB_FOREIGN_KEY_VIOLATION`.
+- `@ultimat3/entity`: a store built with `defineDriver` is asked for same-tenant references in a few reads per write, not one per tenant or value.
+- `@ultimat3/entity`: a row preloaded before a transaction is read again after it, also when all the transaction read was a page without references.
+- `@ultimat3/jobs`: an edit (`onConflict: 'replace'`) that takes a started run's place, or an enqueue after a cancel, no longer replays an earlier run's steps when it passes that run's `runId`. It runs under a new id, which the enqueue answers. Inside a transaction the new run has the answered `id`; behind a `compensates: true` run the answer is that run's ids.
+- `@ultimat3/jobs`: after an upgrade from 33.1, cancelled runs an older worker left behind are cleaned up in small batches, so a large backlog no longer holds up claiming.
+- `@ultimat3/jobs`: `simulateJobs` no longer fails with `X_INVARIANT` when a `compensates: true` body ends before it is back at a completed step.
+- `@ultimat3/notify`: a digest whose window closes while recipients are still being added asks `if` and `unless` again before it sends.
+- `@ultimat3/action`: a refused native form gives back every field `native.echo` names as the text that was sent, numbers, booleans, dates and nested fields included.
+- `@ultimat3/render`: under `navigation.client`, a form with a field named `elements` is sent by the router and keeps its text, and `refresh()` keeps focus in a form with a field named `id`.
+- `@ultimat3/ui`: `Menu` checks each entry's address once per draw instead of once per pair of entries.
+- `@ultimat3/cli`: the command `X_GENERATE_CONFLICT` prints stays in the slice the file is in, for a slice kept under the plural and for one on `site/`; it could write a second slice.
+- `@ultimat3/cli`: the `prose` job in a generated `ci.yml` no longer fails on a checkout with `fetch-depth: 0`.
+- `@ultimat3/cli`: the Solid 2 effect codemod names the real reason it leaves a debounce whose read spans lines.
+- docs: the recipe in the Auth page that recovers an account somebody else registered also clears the password, every linked provider and the grants of the app's own authorization server, and says to state the issuer's `emailDomains` first. If you ran the earlier recipe, check those four on the accounts you reopened.
 
 ### Security
 
@@ -215,3 +230,4 @@
 - `@ultimat3/cli`: `x new` writes the `overrides` entry that keeps `bun audit` clean (GHSA-wp8c-jm64-5g84, `parse5` under the Solid compiler; not reachable), and `x doctor` names `parse5` and `semver` 6.x below their advisory floors, each with a command that clears it.
 - `@ultimat3/auth`: an app that uses `oidcDiscovery()` without `oidcLogin()` no longer lets a mailed link, another provider or a password reset open an account that an issuer without `emailDomains` made on an earlier release, in a process where nobody has signed in through that issuer yet.
 - `@ultimat3/admin`: a key named `__proto__` in an action's answer is kept as data instead of becoming the prototype of the object sent to the agent.
+- `@ultimat3/entity`: a store built with `defineDriver` no longer accepts a reference to another tenant's row when the same call also names a value several tenants hold. Postgres and the memory driver always refused it.

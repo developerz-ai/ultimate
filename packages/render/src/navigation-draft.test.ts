@@ -3,6 +3,7 @@
 // `packages/cli/e2e/client-navigation-submit.e2e.test.ts`'s.
 import { describe, expect, test } from 'bun:test';
 import { ACTION_ANSWER_PARAM } from '@ultimat3/core/page';
+import { shadowed } from './navigation-controller-fixture';
 import { type FakeElement, type FakeForm, h } from './navigation-dom-fixture';
 import {
   AT,
@@ -101,6 +102,13 @@ describe('which form gets it back', () => {
     const rows = [form('5'), form('9')];
     after([form('7', 'typed'), form('5'), form('9')], rows);
     expect(rows.map(bodyOf)).toEqual(['', '']);
+  });
+
+  test.each(['elements', 'id', 'action'])('a form with a field named `%s` is any other', (name) => {
+    const next = shadowed(form('7'), name);
+    after([shadowed(form('7', 'typed'), name)], [next]);
+    const body = next.querySelector('textarea') as unknown as { value: string };
+    expect(body.value).toBe('typed');
   });
 
   test('another page: kept for the page it was typed on', () => {
@@ -280,16 +288,16 @@ describe('what is never kept', () => {
   });
 
   test('nothing it meets reaches the page: a form it cannot read, a browser without what it calls', () => {
-    const odd = form('7', 'typed');
-    // A field named `elements` shadows the form's own list.
-    Object.defineProperty(odd, 'elements', { value: odd });
+    // A field nobody names like this, in the place of the method every read of the form starts with.
+    const odd = shadowed(form('7', 'typed'), 'getAttribute');
     const page = show(tabStorage(), [odd], 'member:1', 'words');
     expect(() => {
       page.keep(odd);
       page.answered({ status: 500 });
       page.hold();
       page.restore();
-      page.unsent();
     }).not.toThrow();
+    // Read or not, it is the form that was sent: the page says its text went nowhere.
+    expect(page.unsent()).toBe(true);
   });
 });

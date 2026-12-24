@@ -92,8 +92,9 @@ type ImportGraph = Readonly<
  * Every package the build reached, as each importer named it. The key holds the LOCKFILE, which is
  * what should be installed: a build between a `git pull` and its `bun install` filed the old
  * package's bytes under the new lockfile, and every build after the install was served them. A
- * sheet's `@use` is Sass's own, so no bundler edge names it: the packages its partials came from
- * are asked for from the sheet.
+ * sheet's `@use` is Sass's own, so no bundler edge names it, nor says which file wrote it: each
+ * package the partials came from is asked for from the sheets and from every partial, since an
+ * isolated install links a package's own dependency beside that package alone.
  */
 export function packageLinks(
   graph: ImportGraph,
@@ -113,7 +114,7 @@ export function packageLinks(
     for (const { original } of imports) add(resolve(cwd, file), packageName(original ?? './'));
   }
   const used = new Set(partials.flatMap((path) => installedIn(path)?.name ?? []));
-  for (const sheet of sheets) for (const name of used) add(sheet, name);
+  for (const from of [...sheets, ...partials]) for (const name of used) add(from, name);
   return [...links.values()];
 }
 

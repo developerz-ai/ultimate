@@ -158,8 +158,8 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — the outbox".
 - **The claim is a LEASE in one statement**, fenced on every mutation (`and claimed_by = $n`);
   `claimLeaseMs` is normalised in `outbox-lease.ts`. `outbox-claim.test.ts` pins both stores.
 - **The memory outbox store DELETES a published row** (`retained()` is the seam).
-- **A staged row's id IS its job's id; its `runId` is allocated at stage**; a repeated publish is
-  `deduped`. †
+- **A staged id IS its job's, and its run's if unnamed**; a run replacing or following one has its
+  request's. †
 - **The relay publishes a batch in two statements** (`publishBatch`); a failure falls back to the
   row loop. †
 

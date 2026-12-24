@@ -2,9 +2,10 @@
 // in flight, which are never this guard's, and everything that gives a form back. The person's half
 // — a real double click, bfcache, Stop — is `packages/cli/e2e/client-navigation-submit.e2e.test.ts`.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { fire, page, stopRouter, tab } from './navigation-controller-fixture';
+import { fire, page, shadowed, stopRouter, tab } from './navigation-controller-fixture';
 import { NAVIGATION_TIMEOUT_MS } from './navigation-deadline';
 import { type FakeForm, h, htmlAnswer, settle } from './navigation-dom-fixture';
+import { bodyOf, control, tabStorage } from './navigation-draft-fixture';
 import { NAVIGATION_ERROR_EVENT } from './navigation-rules';
 
 afterEach(stopRouter);
@@ -59,6 +60,18 @@ describe('a form with a submission in flight', () => {
     expect(calls).toHaveLength(2);
   });
 
+  test('a field named `elements` is a field: sent once, its buttons marked and given back', async () => {
+    const { doc, calls, answers, submit, busy } = rig();
+    shadowed(doc.getElementById('f') as FakeForm, 'elements');
+    expect(submit('f').defaultPrevented).toBe(true);
+    expect(busy('f')).toEqual(BUSY);
+    submit('f');
+    expect(calls).toEqual(['POST /send soft']);
+    answers[0]?.(new Response(null, { status: 204 }));
+    await settle();
+    expect(busy('f')).toEqual(IDLE);
+  });
+
   test('stays busy until the page its redirect names is shown', async () => {
     const { calls, answers, submit, busy } = rig();
     submit('f');
@@ -97,6 +110,38 @@ describe('a form with a submission in flight', () => {
   });
 });
 
+describe('two forms of one page, one after the other', () => {
+  test('the second submit ends the first: a late answer to that one touches no text', async () => {
+    const scoped = { scope: 'member:1' };
+    const typed = (id: string, value = ''): FakeForm =>
+      h('form', { id, method: 'post', action: '/send' }, [
+        control('textarea', 'body', '', { value }),
+      ]) as FakeForm;
+    const answers: ((response: Response) => void)[] = [];
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const { win, doc } = tab(
+      {
+        // Answers whatever its signal says: the harshest case, one already on its way back.
+        '/send': (init) => {
+          signals.push(init?.signal);
+          return new Promise((resolve) => answers.push(resolve));
+        },
+      },
+      page('A', scoped, [typed('f', 'first'), typed('g', 'second')]),
+    );
+    Object.assign(win, { sessionStorage: tabStorage() });
+    for (const id of ['f', 'g']) fire(win, 'submit', doc.getElementById(id), { submitter: null });
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, false]);
+    answers[0]?.(new Response(null, { status: 204 }));
+    await settle();
+    const refused = page('Refused', scoped, [typed('f'), typed('g')]);
+    answers[1]?.(htmlAnswer('page:refused-second', refused, { status: 422 }));
+    await settle();
+    expect(doc.title).toBe('Refused');
+    expect(bodyOf(doc.getElementById('g') as FakeForm)).toBe('second');
+  });
+});
+
 describe('a form the browser submits itself', () => {
   test('one write too: the first is the browser’s, the second is refused', () => {
     const { calls, submit, busy } = rig({ 'data-x-reload': '' });
@@ -118,6 +163,13 @@ describe('a form the browser submits itself', () => {
     timers.advance(NAVIGATION_TIMEOUT_MS - 1);
     expect(busy('f')).toEqual(BUSY);
     timers.advance(1);
+    expect(busy('f')).toEqual(IDLE);
+  });
+
+  test('given back when the navigation is stopped, or turns out to be a file', () => {
+    const { win, submit, busy } = rig({ 'data-x-reload': '' });
+    submit('f');
+    win.navigation.dispatchEvent(new Event('navigateerror'));
     expect(busy('f')).toEqual(IDLE);
   });
 

@@ -82,11 +82,15 @@ export const proseJob = (setup: string): string => `
     timeout-minutes: 20
     steps:
 ${setup}
-      # \`--changed\` diffs against the merge base, which one commit of history does not hold.
+      # \`--changed\` diffs against the merge base, which one commit of history does not hold. A
+      # checkout that already has all of it (\`fetch-depth: 0\`) has nothing to fetch.
       - shell: bash
         env:
           GH_TOKEN: \${{ github.token }}
-        run: ${fetchHistory('')}
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            ${fetchHistory('')}
+          fi
       - run: bun run setup
       # \`unit\` reads the test Postgres, as in the gate.
       - run: |

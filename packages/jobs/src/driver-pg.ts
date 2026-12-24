@@ -367,7 +367,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
         if (holder?.stopping === true) {
           const [next] = await exec().query<{ id: string; run_id: string; met: boolean }>(
             SQL_ENQUEUE_AFTER_CANCEL,
-            [...params, request.onConflict === 'replace'],
+            [...params.slice(0, 5), request.onConflict === 'replace', ...params.slice(6)],
           );
           if (next === undefined) continue;
           if (next.id === params[0] || request.onConflict !== 'error') {

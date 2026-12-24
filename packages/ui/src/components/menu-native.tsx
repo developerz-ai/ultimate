@@ -45,13 +45,21 @@ export function nativeMenu(props: MenuNativeProps): JSX.Element {
     if ((event.target as Element | null)?.closest(MENU_ITEM_SELECTOR) != null) close();
   };
 
-  const first = (): number =>
-    tabStopIndex(props.items.map((entry) => ({ disabled: targetOf(entry) === null })));
+  /** Where each entry goes, and the first that goes anywhere: judged once a draw, not per entry. */
+  const drawn = () => {
+    const targets = props.items.map(targetOf);
+    const stop = tabStopIndex(targets.map((target) => ({ disabled: target === null })));
+    return props.items.map((entry, index) => ({
+      entry,
+      target: targets[index] ?? null,
+      first: index === stop,
+    }));
+  };
   const role = (): 'menuitem' | undefined => (mounted() ? 'menuitem' : undefined);
   /** Unmounted, every entry is a Tab stop: there are no arrows to reach the second one with. */
-  const tabStop = (index: number): 0 | -1 | undefined => {
+  const tabStop = (first: boolean): 0 | -1 | undefined => {
     if (!mounted()) return undefined;
-    return index === first() ? 0 : -1;
+    return first ? 0 : -1;
   };
   const classOf = (entry: MenuEntry): string =>
     cx(styles['item'], entry.destructive === true && styles['destructive']);
@@ -91,14 +99,13 @@ export function nativeMenu(props: MenuNativeProps): JSX.Element {
         onKeyDown={onKeyDown}
         onClick={onClick}
       >
-        {props.items.map((entry, index) => {
-          const target = targetOf(entry);
+        {drawn().map(({ entry, target, first }) => {
           if (target === null) {
             return (
               <button
                 type="button"
                 role={role()}
-                tabindex={tabStop(index)}
+                tabindex={tabStop(first)}
                 class={classOf(entry)}
                 disabled
               >
@@ -112,8 +119,8 @@ export function nativeMenu(props: MenuNativeProps): JSX.Element {
               <a
                 href={target}
                 role={role()}
-                tabindex={tabStop(index)}
-                autofocus={index === first()}
+                tabindex={tabStop(first)}
+                autofocus={first}
                 class={classOf(entry)}
               >
                 {content(entry)}
@@ -128,8 +135,8 @@ export function nativeMenu(props: MenuNativeProps): JSX.Element {
               <button
                 type="submit"
                 role={role()}
-                tabindex={tabStop(index)}
-                autofocus={index === first()}
+                tabindex={tabStop(first)}
+                autofocus={first}
                 class={classOf(entry)}
               >
                 {content(entry)}

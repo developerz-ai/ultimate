@@ -21,7 +21,7 @@ const ends = (): readonly AbortSignal[] => scope.get()?.ends ?? [];
 export const inJobRun = <T>(end: AbortSignal, body: () => T): T =>
   scope.run({ step: undefined, ends: [end] }, body);
 
-/** Run one step body with its name in flight, under its ceiling. `steps.ts` is the one caller. */
+/** Run one step body with its name in flight, under its ceiling. `steps-write.ts` is the one caller. */
 export const inStep = <T>(name: string, ceiling: AbortSignal, body: () => T): T =>
   scope.run({ step: name, ends: [...ends(), ceiling] }, body);
 

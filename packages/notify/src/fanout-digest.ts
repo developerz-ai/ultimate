@@ -9,7 +9,7 @@ import { attemptDelivery } from './attempt';
 import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
 import type { EventGate } from './fanout-gate';
-import { allowedBy } from './fanout-gate';
+import { allowedBy, eventGate } from './fanout-gate';
 import type { Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
@@ -95,6 +95,9 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
 
   const remaining = lastEndsAt - ctx.now().getTime();
   if (remaining > 0) await step.sleep(`digest-wait:${channel.name}`, remaining);
+  // Asked again now the window has closed. The run usually parked above and came back as another
+  // pass, with a gate of its own; one still in the pass that appended would read its old answer.
+  const stillWants = eventGate(walk, delivery);
 
   index = 0;
   for (const chunk of chunksOf(walk.audience)) {
@@ -138,7 +141,7 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
         // one stale event dropped every event that had joined it.
         const events: NotifyEvent<Params>[] = [];
         for (const entry of rehydrate(batch, plan.parseParams)) {
-          if (await wants(entry)) events.push(entry);
+          if (await stillWants(entry)) events.push(entry);
         }
         const newest = events.at(-1);
         if (newest === undefined) {

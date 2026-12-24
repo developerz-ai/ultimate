@@ -144,7 +144,7 @@ function debounceSplit(source: string, body: AstNode, scope: EffectScope): Effec
   const param = identifier(child(declared, 'id'));
   const read = child(declared, 'init');
   if (first === undefined || field(first, 'kind') !== 'const' || param === undefined) return;
-  if (read === undefined || !isRead(read) || text(source, read).includes('\n')) return;
+  if (read === undefined || !isRead(read)) return;
   const last = after.at(-1);
   const cleanupCall = last?.type === 'ExpressionStatement' ? child(last, 'expression') : undefined;
   const callee = isCall(cleanupCall) ? child(cleanupCall, 'callee') : undefined;
@@ -155,6 +155,9 @@ function debounceSplit(source: string, body: AstNode, scope: EffectScope): Effec
     single && callee !== undefined && scope.isCleanup(callee) ? { fn, callee } : undefined;
   const statements = cleanup === undefined ? after : after.slice(0, -1);
   if (statements.length === 0 || !statements.every(isTimer)) return;
+  if (text(source, read).includes('\n')) {
+    return { kind: 'skip', why: 'its read spans lines, which the formatter would lay out anew' };
+  }
   const late = scope.late(read);
   if (late !== undefined) return { kind: 'skip', why: late };
   return {

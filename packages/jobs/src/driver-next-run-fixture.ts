@@ -207,6 +207,69 @@ export function nextRunScenarios(label: string, harness: NextRunHarness): void {
     });
   }
 
+  // An app that keys a table of its own by the run id names the same one on EVERY edit. A run's steps
+  // hang off that id, so an edit run under it, the next one or the one after, would replay what an
+  // older input's steps answered.
+  for (const compensates of [false, true]) {
+    test(`${label}: edits naming one run id (compensates: ${compensates}) each run their own steps`, async () => {
+      const { driver, send, claimed, done } = await queue();
+      const how = { onConflict: 'replace', runId: uuidV7(), compensates } as const;
+      await send(uuidV7(), 'v0', how);
+      const runs = [how.runId];
+      for (const item of ['v1', 'v2', 'v3']) {
+        const run = await claimed();
+        await done(run, `write ${runs.length}`);
+        await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'carrier down' });
+        const edit = uuidV7();
+        const answer = await send(edit, item, how);
+        if (compensates) {
+          // The retry it waits behind is the old run, whole, and lists no step for what waits on it.
+          expect([answer.id, answer.runId]).toEqual([run.id, run.runId]);
+          const written = [`write ${runs.length}`];
+          const listed = await driver.steps.list(run.runId);
+          expect(listed.map((step) => step.name)).toEqual(written);
+          const retry = await claimed();
+          expect(retry.runId).toBe(run.runId);
+          expect(retry.steps?.map((step) => step.name)).toEqual(written);
+          await driver.ack(retry.id, claimOf(retry));
+        } else {
+          expect(answer.runId).toBe(edit);
+        }
+        const next = await claimed();
+        expect([next.runId, next.input, next.steps]).toEqual([edit, { item }, []]);
+        runs.push(next.runId);
+        // Back to where a worker finds it: the next round claims it again.
+        await driver.nack(next.id, { ...claimOf(next), delayMs: 0, error: 'carrier down' });
+      }
+      expect(new Set(runs).size).toBe(4);
+    });
+  }
+
+  for (const onConflict of ['dedupe', 'replace'] as const) {
+    test(`${label}: enqueues after a cancel naming one run id (${onConflict}) are not undone with it`, async () => {
+      const { driver, send, claimed, cancel, done } = await queue();
+      const how = { onConflict, runId: uuidV7() };
+      let last = uuidV7();
+      await send(last, 'v0', how);
+      for (const item of ['v1', 'v2', 'v3']) {
+        const run = await claimed();
+        await done(run, 'charge', OWES_UNDO);
+        await driver.nack(run.id, { ...claimOf(run), delayMs: 0, error: 'carrier down' });
+        await cancel(last);
+        const next = uuidV7();
+        // Its own ids from the start, though the row they name is there only once the undo has ended.
+        expect(await send(next, item, how)).toEqual({ id: next, runId: next, deduped: false });
+        await done(await claimed(), 'compensate:charge');
+        await cancel(last);
+        const started = await claimed();
+        expect([started.id, started.runId]).toEqual([next, next]);
+        expect([started.input, started.steps]).toEqual([{ item }, []]);
+        await driver.nack(started.id, { ...claimOf(started), delayMs: 0, error: 'carrier down' });
+        last = next;
+      }
+    });
+  }
+
   // `EnqueueRequest.compensates`: only a WAITING run has an edit recorded behind it.
   test(`${label}: an edit onto a run in progress is the plain dedupe, as for any job`, async () => {
     const { driver, send, claim, claimed } = await queue();

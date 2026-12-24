@@ -31,7 +31,7 @@ function declaredBy(route: RouteDescriptor, from: RouteFrom): string {
     return `${route.mount.by}() · ${route.mount.permissions.join(' + ')}`;
   }
   const permission = routeFor(route.path)?.config.policy?.permission;
-  const files = [route.file, ...filesOf(from)].join(' + ');
+  const files = [route.file, ...filesOf(from, route.file)].join(' + ');
   return permission === undefined ? files : `${files} · ${permission}`;
 }
 

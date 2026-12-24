@@ -107,10 +107,15 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
 
   /**
    * `SQL_ENQUEUE_REPLACE`'s write: the last input wins WHOLE. A holder ever claimed starts a new
-   * run with it, since the old run's steps were memoised from the input it is losing; one never
-   * claimed keeps the run id its first enqueue answered.
+   * run with it, under the request's own `id` (`EnqueueRequest.runId`), since the old run's steps were
+   * memoised from the input it is losing; one never claimed keeps the run id its first enqueue answered.
    */
-  const replaced = (holder: JobRecord, request: EnqueueRequest, runAt: number, at: number) => {
+  const replaced = (
+    holder: JobRecord,
+    { request, id }: { readonly request: EnqueueRequest; readonly id: string },
+    runAt: number,
+    at: number,
+  ) => {
     const {
       lastError: _error,
       lastErrorStack: _stack,
@@ -119,7 +124,7 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     }: JobRecord = holder;
     return {
       ...kept,
-      runId: (holder.claim ?? 0) > 0 ? (request.runId ?? uuidV7()) : holder.runId,
+      runId: (holder.claim ?? 0) > 0 ? id : holder.runId,
       attempt: 0,
       input: stored(request.input),
       runAt,
@@ -182,7 +187,7 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     const next: Next = {
       ...request,
       id: waits?.id ?? id,
-      runId: waits?.runId ?? request.runId ?? uuidV7(),
+      runId: waits?.runId ?? id,
       stamp: id,
       runAt: request.runAt ?? nowMs(clock),
       input: stored(request.input),
@@ -246,14 +251,14 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
           nexts.set(existing.id, {
             ...request,
             id,
-            runId: request.runId ?? uuidV7(),
+            runId: id,
             stamp: id,
             runAt,
             input: stored(request.input),
           });
           stamps.set(existing.id, id);
         } else if (newest && waiting(existing) && existing.runId !== unwinding) {
-          const next = replaced(existing, request, runAt, at);
+          const next = replaced(existing, { request, id }, runAt, at);
           jobs.set(existing.id, next);
           stamps.set(existing.id, id);
           expireAt(existing.id, request.expiresAt);

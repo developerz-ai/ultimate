@@ -45,6 +45,12 @@ describe('attack strings read off a regex', () => {
     expect(attacks(new RegExp(source))).toContainEqual(attack);
   });
 
+  test('a code point past the last one is its letters, and the read ends', () => {
+    // Handed over as text: a compiler refuses the literal, and `new RegExp` without `u` does not.
+    expect(attacksOf('\\u{110000F}+x')).toContainEqual({ prefix: 'u{110000F', pump: '}' });
+    expect(attacksOf('\\u{10ffff}+x')).toContainEqual({ prefix: '', pump: '\u{10ffff}' });
+  });
+
   test('a pattern with no unbounded repeat has none', () => {
     expect(attacks(/^[0-9a-f]{8}-(?:a|b)?$/)).toEqual([]);
   });

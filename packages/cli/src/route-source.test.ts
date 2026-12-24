@@ -159,6 +159,25 @@ describe('unit · the file behind each key of a route', () => {
     expect(origins?.keyAt('policy')).toBe(`groups.member() at ${PAGE}:2`);
   });
 
+  // Never `undefined`: that reads as `default`, a value `defineRoute` is said to have derived.
+  test('a name the source cannot follow is named by its own line', async () => {
+    const spread = (declared: string, name: string): string =>
+      `import { defineRoute } from '@ultimat3/render';\n${declared}\nexport const config = defineRoute({ ...${name}, render: 'ssr' });\n`;
+    const taken = await originsOf(spread('const { gate } = make();', 'gate'));
+    expect(taken?.keyAt('policy')).toBe(`gate at ${PAGE}:3`);
+    expect(taken?.keyAt('render')).toBe(`${PAGE}:3`);
+
+    const names = Array.from({ length: 15 }, (_, index) => `g${index}`);
+    const chain = names.map((name, index) =>
+      index === 0 ? `const ${name} = { policy };` : `const ${name} = g${index - 1};`,
+    );
+    const deep = await originsOf(spread(chain.join(' '), 'g14'));
+    expect(deep?.keyAt('policy')).toMatch(/^g\d+ at /);
+
+    const none = await originsOf(spread('', '(open ? undefined : {})'));
+    expect(none?.keyAt('policy')).toBeUndefined();
+  });
+
   test('a page that is missing, does not parse or loops claims nothing', async () => {
     expect(await originsOf('export const config = defineRoute({')).toBeUndefined();
     expect(await originsOf('export const Page = () => null;')).toBeUndefined();

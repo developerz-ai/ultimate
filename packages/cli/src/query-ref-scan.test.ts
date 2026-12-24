@@ -12,6 +12,36 @@ const ISLAND = 'apps/web/app/feed/feed.island.tsx';
 const LIVE = 'apps/web/app/feed/live.ts';
 
 describe('queryRefUses', () => {
+  // A name is text of the app's own file. Run as a pattern, `(a+)+` also backtracks for seconds.
+  test.each([
+    [
+      'the hook',
+      "import { useQuery as (a+)+ } from '@ultimat3/realtime';",
+      "aaa({ name: 'x' }, null);",
+    ],
+    [
+      'the type',
+      "import { QueryRef as (a+)+ } from '@ultimat3/realtime';",
+      "const x: aaa = { name: 'x' };",
+    ],
+    ['a value', `${HOOK} import { (a+)+ as FEED } from './live';`, 'useQuery(FEED, null);'],
+    [
+      'half a group',
+      "import { useQuery as ( } from '@ultimat3/realtime';",
+      "aaa({ name: 'x' }, null);",
+    ],
+  ])(
+    '%s under a name that is no identifier is matched as written, never as a pattern',
+    (...[, bound, use]) => {
+      const live = file(LIVE, "const aaa = { name: 'x' };");
+      expect(queryRefUses([file(ISLAND, bound, use), live])).toEqual([]);
+    },
+  );
+
+  test('a name written over two lines is no name: a finding is one line', () => {
+    expect(queryRefUses([file(ISLAND, HOOK, 'useQuery({ name: `a', 'b` }, null);')])).toEqual([]);
+  });
+
   test('an inline ref: its name, its live, its entity and the input keys', () => {
     const [use, ...rest] = queryRefUses([
       file(

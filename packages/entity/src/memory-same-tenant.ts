@@ -13,8 +13,8 @@ import type { ReferenceDescription } from './registry';
 /** One repository's rows as a neighbour may look at them: unscoped, because a guard is reading. */
 export interface MemoryTable {
   readonly entity: EntityCore;
-  /** The first stored row whose `property` holds `value` and which `accept`, when given, takes. */
-  find(property: string, value: unknown, accept?: (row: unknown) => boolean): unknown;
+  /** The stored row whose `property` holds `value`: the first that `prefer` takes, else the first. */
+  find(property: string, value: unknown, prefer?: (row: unknown) => boolean): unknown;
   /**
    * A trigger's write, below every seam as the statement inside a Postgres trigger is: store `row`
    * as given, or replace the stored `before` with `after`. `memory-lifecycle.ts` is the one caller.
@@ -28,6 +28,25 @@ export interface MemoryTable {
 /** One per driver, keyed by entity name: what a reference names (`Binding.table`). */
 export type MemoryTables = Map<string, MemoryTable>;
 
+/** The first of `rows` whose `property` holds `value` and that `prefer` takes, else the first. */
+const holderIn = <Row>(
+  rows: Iterable<Row>,
+  entity: EntityCore<Row>,
+  property: string,
+  value: unknown,
+  prefer: (row: unknown) => boolean,
+): Row | undefined => {
+  const kind = kindOf(entity, property) ?? '';
+  const wanted = keyOf(kind, value);
+  let other: Row | undefined;
+  for (const row of rows) {
+    if (keyOf(kind, valueAt(row, property)) !== wanted) continue;
+    if (prefer(row)) return row;
+    other ??= row;
+  }
+  return other;
+};
+
 /**
  * `entity`'s rows as its neighbours see them: found by the primary key when that is what is asked,
  * which is nearly every reference, else by a scan; written raw by a trigger.
@@ -38,18 +57,10 @@ export const memoryTable = <Row>(
   storeKey: (row: unknown) => string,
 ): MemoryTable => ({
   entity: entity as EntityCore,
-  find: (property, value, accept = () => true) => {
-    const kind = kindOf(entity, property) ?? '';
+  find: (property, value, prefer = () => true) => {
     const soleColumn = entity.$primaryKey.length === 1 ? entity.$primaryKey[0] : undefined;
-    const wanted = keyOf(kind, value);
-    if (soleColumn === property) {
-      const row = rows.get(wanted);
-      return row !== undefined && accept(row) ? row : undefined;
-    }
-    for (const row of rows.values()) {
-      if (keyOf(kind, valueAt(row, property)) === wanted && accept(row)) return row;
-    }
-    return undefined;
+    if (soleColumn === property) return rows.get(keyOf(kindOf(entity, property) ?? '', value));
+    return holderIn(rows.values(), entity, property, value, prefer);
   },
   raw: {
     store: (row, undo) => {
@@ -69,16 +80,47 @@ export const memoryTable = <Row>(
 const sameCell = (kind: string | undefined, left: unknown, right: unknown): boolean =>
   keyOf(kind ?? '', left) === keyOf(kind ?? '', right);
 
-const inBatch = (
-  batch: readonly unknown[],
-  owner: EntityCore,
-  property: string,
+/** Whether a row, when there is one, is `whose`: the tenant half of the pair a key is. */
+const belongsTo =
+  (target: EntityCore, whose: unknown) =>
+  (row: unknown): boolean => {
+    const column = target.$tenantColumn;
+    if (row === undefined || column === null) return false;
+    return sameCell(kindOf(target, column), valueAt(row, column), whose);
+  };
+
+/** `MemoryTable.find`'s question, of the rows a statement writes beside the one that asks. */
+const targetBeside = (
+  entity: EntityCore,
+  edge: ReferenceDescription,
   value: unknown,
-  accept: (row: unknown) => boolean,
+  batch: readonly unknown[],
+  mine: (row: unknown) => boolean,
 ): unknown =>
-  batch.find(
-    (row) => sameCell(kindOf(owner, property), valueAt(row, property), value) && accept(row),
-  );
+  edge.targetEntity === entity.$name
+    ? holderIn(batch, entity, edge.targetProperty, value, mine)
+    : undefined;
+
+/** Whether `batch` holds the row's own target, so that what is stored elsewhere changes nothing. */
+export const writtenBeside = (
+  entity: EntityCore,
+  edge: ReferenceDescription,
+  row: unknown,
+  batch: readonly unknown[],
+): boolean => {
+  const mine = belongsTo(entity, valueAt(row, entity.$tenantColumn ?? ''));
+  return mine(targetBeside(entity, edge, valueAt(row, edge.property), batch, mine));
+};
+
+/** `23503` over the composite key, as Postgres names it. */
+export const sameTenantViolation = (entity: EntityCore, edge: ReferenceDescription): Error => {
+  const constraint = sameTenantKeyName(entity.$table, edge.column);
+  return driverError(`memory write into ${entity.$table}`, {
+    code: '23503',
+    constraint,
+    message: `insert or update on table "${entity.$table}" violates foreign key constraint "${constraint}"`,
+  });
+};
 
 /**
  * The judge for one entity. The references are read on the first write and kept: a thunk cannot be
@@ -103,26 +145,15 @@ export const sameTenantJudge = <Row>(
       if (value === null || value === undefined) continue;
       const table = tables.get(edge.targetEntity);
       if (table === undefined) continue;
-      const target = table.entity;
-      const targetTenant = target.$tenantColumn;
-      if (targetTenant === null) continue;
-      const inTenant = (each: unknown): boolean =>
-        sameCell(kindOf(target, targetTenant), valueAt(each, targetTenant), rowTenant);
-      const look = (accept: (each: unknown) => boolean): unknown =>
-        table.find(edge.targetProperty, value, accept) ??
-        (target.$name === entity.$name
-          ? inBatch(batch, own, edge.targetProperty, value, accept)
-          : undefined);
-      // This tenant's first: two may hold one value, a slug unique per org, and the key is the pair.
-      // Then anybody's, which is what tells a target elsewhere from one that is not there.
-      const found = look(inTenant) ?? look(() => true);
-      if (found === undefined || inTenant(found)) continue;
-      const constraint = sameTenantKeyName(entity.$table, edge.column);
-      throw driverError(`memory write into ${entity.$table}`, {
-        code: '23503',
-        constraint,
-        message: `insert or update on table "${entity.$table}" violates foreign key constraint "${constraint}"`,
-      });
+      if (table.entity.$tenantColumn === null) continue;
+      // This tenant's before anybody's: two may hold one value, a slug unique per org, and the key
+      // is the pair. Anybody's is what tells a target elsewhere from one that is not there.
+      const mine = belongsTo(table.entity, rowTenant);
+      const stored = table.find(edge.targetProperty, value, mine);
+      if (mine(stored)) continue;
+      const beside = targetBeside(own, edge, value, batch, mine);
+      if (mine(beside) || (stored === undefined && beside === undefined)) continue;
+      throw sameTenantViolation(own, edge);
     }
   };
 };

@@ -154,6 +154,17 @@ describe('the flags the gate reads', () => {
     }
   });
 
+  // was: a misspelt name scheduled nothing, and nothing below its bar read as green.
+  test('--package refuses a name no unit has, whole or as a part', () => {
+    for (const name of ['nosuch', 'nosuch#1/2', 'core\ncli']) {
+      const refused = refusal({ package: name }) as { code: string; cause: string; fix: string };
+      expect(refused.code).toBe('X_CLI_BAD_FLAG');
+      expect(refused.cause).toContain('is no unit');
+      expect(refused.cause).not.toContain('\n');
+      expect(refused.fix).toBe('bun run scripts/coverage-gate.ts --all');
+    }
+  });
+
   test('--merge <dir> folds the cut units alone, and refuses to run a suite beside it', () => {
     expect(unitsFor(root, flags({ merge: '.x/coverage-parts' }))).toEqual(['cli']);
     for (const entries of [
