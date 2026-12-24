@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/flags",
-  "version": "33.1.4",
+  "version": "33.2.0",
   "description": "Feature flags: permanent switches, and temporary ones that cannot be forgotten",
   "keywords": [
     "ultimate",
@@ -41,6 +41,6 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "33.1.4"
+    "@ultimat3/core": "33.2.0"
   }
 }

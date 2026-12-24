@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/notify",
-  "version": "33.1.4",
+  "version": "33.2.0",
   "description": "Notifications: one declaration, many channels — fan-out, preference gate, digest window, delivery ledger, in-app inbox",
   "keywords": [
     "ultimate",
@@ -46,12 +46,12 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/action": "33.1.4",
-    "@ultimat3/core": "33.1.4",
-    "@ultimat3/i18n": "33.1.4",
-    "@ultimat3/jobs": "33.1.4",
-    "@ultimat3/policy": "33.1.4",
-    "@ultimat3/schema": "33.1.4",
-    "@ultimat3/time": "33.1.4"
+    "@ultimat3/action": "33.2.0",
+    "@ultimat3/core": "33.2.0",
+    "@ultimat3/i18n": "33.2.0",
+    "@ultimat3/jobs": "33.2.0",
+    "@ultimat3/policy": "33.2.0",
+    "@ultimat3/schema": "33.2.0",
+    "@ultimat3/time": "33.2.0"
   }
 }

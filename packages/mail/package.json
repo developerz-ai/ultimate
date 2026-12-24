@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/mail",
-  "version": "33.1.4",
+  "version": "33.2.0",
   "description": "Transactional email as data: one template renders HTML and text, sent through a job.",
   "keywords": [
     "ultimate",
@@ -44,11 +44,11 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "33.1.4",
-    "@ultimat3/i18n": "33.1.4",
-    "@ultimat3/jobs": "33.1.4",
-    "@ultimat3/schema": "33.1.4",
-    "@ultimat3/storage": "33.1.4",
-    "@ultimat3/time": "33.1.4"
+    "@ultimat3/core": "33.2.0",
+    "@ultimat3/i18n": "33.2.0",
+    "@ultimat3/jobs": "33.2.0",
+    "@ultimat3/schema": "33.2.0",
+    "@ultimat3/storage": "33.2.0",
+    "@ultimat3/time": "33.2.0"
   }
 }
