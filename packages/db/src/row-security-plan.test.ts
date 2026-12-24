@@ -18,6 +18,7 @@ describe('rowSecurityPlan', () => {
       enabled: true,
       tenantTables: TABLES,
       recorded: new Set(['invites']),
+      written: new Map(),
       appRole: 'x_app',
     });
     expect(plan.up).toHaveLength(4);
@@ -33,13 +34,19 @@ describe('rowSecurityPlan', () => {
       enabled: true,
       tenantTables: TABLES,
       recorded: new Set(['posts', 'invites']),
+      written: new Map(),
     });
     expect(plan).toEqual(fresh());
   });
 
   test('flag off: every recorded policy is dropped, and down puts it back', () => {
     const plan = fresh();
-    const input = { enabled: false, tenantTables: TABLES, recorded: new Set(['posts']) };
+    const input = {
+      enabled: false,
+      tenantTables: TABLES,
+      recorded: new Set(['posts']),
+      written: new Map(),
+    };
     rowSecurityPlan(plan, input);
     expect(plan.up[0]).toBe('drop policy if exists "ultimate_tenant" on "posts";');
     expect(plan.down.at(-1)).toBe('alter table "posts" enable row level security;');

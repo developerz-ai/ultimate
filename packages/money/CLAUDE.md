@@ -175,6 +175,8 @@ the wide shape and answer with the row type.
   grouping come off each CURRENCY form, never the plain number alone (`de-AT` groups a price with
   `.`, a number with a space), and a later set that would read a text two ways is dropped.
   `property-money.test.ts` holds the round trip; a locale it found broken joins its `LOCALES`.
+  `formatMoneyDecimal` takes the PRICE form's decimal mark for the same reason, over every locale:
+  `parse-input-editable.test.ts`.
 - Adding a currency to the *shipped* rows: one row in `currency.ts` with its correct exponent, plus
   a format test. An app never needs this — that is what `registerCurrency` is for.
 

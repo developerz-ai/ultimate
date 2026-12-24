@@ -227,7 +227,11 @@ describe('unit · childRestart · a stop is never turned into a restart', () => 
     return exits;
   };
 
-  const run = (signalled: boolean): { exits: readonly number[]; retired: number } => {
+  /** `up`: the child came up, which a save needs. `signalled`: when the stop came, if one did. */
+  const run = (
+    signalled: 'before the save' | 'after it' | undefined,
+    up = true,
+  ): { exits: readonly number[]; retired: number; restarting: boolean } => {
     let gone: ((why: 'supervisor' | 'root' | 'signal') => void) | undefined;
     let retired = 0;
     const restart = childRestart(
@@ -242,17 +246,29 @@ describe('unit · childRestart · a stop is never turned into a restart', () => 
         return new Promise<void>(() => undefined);
       },
     );
-    if (signalled) gone?.('signal');
-    restart.options.onRestart?.([], 'restarting: a test save');
-    return { exits: exitsOf(() => restart.exit(143)), retired };
+    if (up) restart.adopt(null);
+    if (signalled === 'before the save') gone?.('signal');
+    if (up) restart.options.onRestart?.([], 'restarting: a test save');
+    if (signalled === 'after it') gone?.('signal');
+    const exits = exitsOf(() => restart.exit(143));
+    return { exits, retired, restarting: restart.restarting() };
   };
 
   test('a save alone restarts: the exit answers DEV_RESTART_EXIT_CODE', () => {
-    expect(run(false)).toEqual({ exits: [DEV_RESTART_EXIT_CODE], retired: 1 });
+    const exits = [DEV_RESTART_EXIT_CODE];
+    expect(run(undefined)).toEqual({ exits, retired: 1, restarting: true });
   });
 
   test('a save during a signalled stop does not: no restart exit, no retire', () => {
-    expect(run(true)).toEqual({ exits: [], retired: 0 });
+    expect(run('before the save')).toEqual({ exits: [], retired: 0, restarting: false });
+  });
+
+  test('a stop that comes while the restart drains ends it: no restart exit', () => {
+    expect(run('after it')).toEqual({ exits: [], retired: 1, restarting: false });
+  });
+
+  test('a stop during the boot exits with the drain`s code, not with the boot it broke', () => {
+    expect(run('before the save', false)).toEqual({ exits: [143], retired: 0, restarting: false });
   });
 });
 
@@ -283,6 +299,15 @@ describe('unit · stopChild', () => {
     stopChild(one.child, 'SIGTERM');
     expect(one.sent).toEqual([{ type: 'x-dev-drain', signal: 'SIGTERM' }]);
     expect(one.killed).toEqual([]);
+  });
+
+  test('a child that does not listen yet is signalled at once: it drops the message', () => {
+    const loading = child(() => undefined);
+    stopChild({ ...loading.child, listening: () => false }, 'SIGTERM');
+    expect([loading.sent, loading.killed]).toEqual([[], ['SIGTERM']]);
+    stopChild({ ...loading.child, listening: () => true }, 'SIGTERM');
+    expect(loading.killed).toEqual(['SIGTERM']);
+    expect(loading.sent).toHaveLength(1);
   });
 
   test('no channel, or a closed one, falls back to the signal', () => {

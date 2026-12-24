@@ -407,16 +407,16 @@ Conflicts resolve through core's `resolveConflict` over rows (`'server-wins'`,
 
 | Module | Role |
 |---|---|
-| `socket-engine.ts` | the socket's lifecycle: dial, beat (15 s), redial on `browserBackoff`, reap. Host-agnostic |
+| `socket-engine.ts` | the socket's lifecycle: dial, beat (10 s), redial on `browserBackoff`, reap. Host-agnostic |
 | `socket-routes.ts` | one membership per topic and live query across ports; every server frame routed only to the ports that want it, never broadcast |
-| `socket-port.ts` | the port messages: `open`, `frame` (a wire frame, encoded as a socket carries it), `close`, `bye` |
+| `socket-port.ts` | the port messages: `open`, `frame` (a wire frame, encoded as a socket carries it), `close`, `bye`, `ping`, `pong` |
 | `socket-host.ts` | the tab side: a `SharedWorker` named `ultimate-sync:<scope>` from `<meta name="ultimate-sync-worker">`, or, when `SharedWorker` is absent or throws, the same engine in the page over a `MessageChannel` |
 | `sync-worker.ts` | the worker entry, served at `/_x/assets/sync-worker/<hash>.js`, `immutable` |
 
 Each tab keeps its own page socket (`page-socket.ts`) and record store (`page-store.ts`); to the page
 socket, its port is a socket. A tab sends `bye` on
-`pagehide`, and a port silent for `REAP_AFTER_BEATS = 3` beats is reaped, because a `MessagePort` has
-no close event. Two principals get two workers and never share a socket. A new principal makes the
+`pagehide`, and a port silent for `REAP_AFTER_BEATS = 3` beats is asked (`ping`), and reaped when it does not
+answer within one more: a `MessagePort` has no close event, and a hidden tab's timers run once a minute. Two principals get two workers and never share a socket. A new principal makes the
 tab `bye` the old worker and redial.
 
 ### Offline: persister, outbox, boot

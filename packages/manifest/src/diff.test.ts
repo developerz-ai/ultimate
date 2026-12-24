@@ -149,16 +149,15 @@ describe('classification', () => {
     ]);
     const diff = diffManifest(before, after);
     expect(diff.hasBreaking).toBe(true);
-    expect(diff.breaking.map((c) => c.path)).toEqual([
-      'actions.publishPost.permissions.org:administer',
-    ]);
+    expect(diff.breaking.map((c) => c.path)).toEqual(['actions.publishPost.policy']);
+    expect(diff.breaking[0]?.detail).toContain('without org:administer are refused now');
   });
 
   test('a query that gains a required permission is breaking', () => {
     const before = buildManifest(base);
     const after = withQueries([query('feed', 'feed:read', ['feed:read', 'org:member'])]);
     const diff = diffManifest(before, after);
-    expect(diff.breaking.map((c) => c.path)).toEqual(['queries.feed.permissions.org:member']);
+    expect(diff.breaking.map((c) => c.path)).toEqual(['queries.feed.policy']);
   });
 
   // `archivePost` keeps `org:administer` on both sides deliberately: the top-level `permissions`
@@ -178,9 +177,7 @@ describe('classification', () => {
     const diff = diffManifest(before, after);
     expect(diff.hasBreaking).toBe(false);
     // Reported all the same: a grant dropped from an operation is a widening a reviewer must see.
-    expect(diff.additive.map((c) => c.path)).toContain(
-      'actions.publishPost.permissions.org:administer',
-    );
+    expect(diff.additive.map((c) => c.path)).toContain('actions.publishPost.policy');
   });
 
   // `before` is a file off disk. A manifest written before the field existed carries no
@@ -197,7 +194,7 @@ describe('classification', () => {
       action('archivePost', 'post:archive'),
     ]);
     for (const diff of [diffManifest(parsed, current), diffManifest(parsed, gained)]) {
-      expect(diff.changes.filter((c) => c.path.includes('.permissions.'))).toEqual([]);
+      expect(diff.changes.filter((c) => c.path.endsWith('.policy'))).toEqual([]);
     }
   });
 

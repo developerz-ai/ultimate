@@ -5,13 +5,6 @@
 // delivery whose idempotency key is the slot it is for. The fan-out is a `cronJob()`: the job and
 // the task that fires it are one declaration, and `sendDigest.schedule` is that task.
 //
-// The delivery's unit is one (org, zone) group, not one member. Both halves of that follow from
-// what a digest costs: the post window is org-scoped and bounded by the group's own instant, so a
-// per-member delivery re-ran the identical `publishedSince` once per reader and re-read the row
-// it was handed the id of. A group runs each of those once and mails everybody from the result.
-// The member's promise is unchanged — every member of a group shares a zone, so 09:00 still means
-// 09:00 where they are.
-//
 // `t` comes from @ultimat3/jobs, not @ultimat3/schema: a job file imports one package.
 
 import { localDateIn, scheduleByOrgAndZone } from '@postly/core';

@@ -1,26 +1,10 @@
 // One transaction's search-index ops, merged per `(entity, tenant, id)`: a key's last document, and
-// its removal unless a later op wrote it back — sent once the transaction COMMITS, removals first.
-// Every send to one index rides one chain: an index hears this process's writes in commit order.
+// its removal unless a later op wrote it back — sent once the transaction COMMITS, removals first
+// (`search-mirror-send.ts`).
 
-import { isUltimateError, logger, renderThrowable } from '@ultimat3/core';
 import type { SearchDocument, SearchIndex } from './search-index';
+import { type Removals, sendDocuments, sendRemovals, unmirrored } from './search-mirror-send';
 import type { CommitScope } from './write-commit';
-
-/** The one log event a failed mirror writes — its fields name the entity, the op and the code. */
-export const SEARCH_INDEX_WRITE_FAILED = 'entity.search-index.write-failed';
-
-export const unmirrored = (entity: string, op: string, cause: string, code?: string): void => {
-  logger.warn(SEARCH_INDEX_WRITE_FAILED, {
-    entity,
-    op,
-    ...(code === undefined ? {} : { code }),
-    cause,
-    fix: `reindex({ name: 'reindex-${entity}', entity, source, tenant: 'none' })   # rebuild the index, which missed this ${op}`,
-  });
-};
-
-export const mirrorFailed = (entity: string, op: string, error: unknown): void =>
-  unmirrored(entity, op, renderThrowable(error), isUltimateError(error) ? error.code : undefined);
 
 /** One key's op: its document, or its removal at a tombstone version. */
 export type MirrorOp = { readonly op: string; readonly document: SearchDocument } | Removal;
@@ -50,26 +34,9 @@ interface Pending {
   readonly unnamed: { readonly entity: string; readonly op: string; readonly count: number }[];
 }
 
-/** Each index's tail: the next send waits for the last, whatever it answered. */
-const tails = new WeakMap<SearchIndex, Promise<void>>();
-
-const send = (index: SearchIndex, entity: string, op: string, call: () => Promise<void>) => {
-  const next = (tails.get(index) ?? Promise.resolve()).then(async () => {
-    try {
-      await call();
-    } catch (error) {
-      mirrorFailed(entity, op, error);
-    }
-  });
-  tails.set(index, next);
-};
-
 const flush = ({ index, ops, unnamed }: Pending): void => {
   const documents: SearchDocument[] = [];
-  const removals = new Map<
-    string,
-    { entity: string; tenant: string | null; version: number; op: string; ids: string[] }
-  >();
+  const removals = new Map<string, Removals & { ids: string[] }>();
   for (const { removal, document } of ops.values()) {
     if (document !== undefined) documents.push(document);
     if (removal === undefined) continue;
@@ -78,13 +45,8 @@ const flush = ({ index, ops, unnamed }: Pending): void => {
     group.ids.push(removal.id);
     removals.set(at, group);
   }
-  for (const { entity, tenant, version, op, ids } of removals.values()) {
-    send(index, entity, op, () => index.remove({ entity, tenant }, ids, version));
-  }
-  if (documents.length > 0) {
-    const [first] = documents;
-    send(index, first?.entity ?? '', 'index', () => index.index(documents, { committed: true }));
-  }
+  for (const group of removals.values()) sendRemovals(index, group);
+  if (documents.length > 0) sendDocuments(index, documents);
   for (const { entity, op, count } of unnamed) {
     unmirrored(entity, op, `${count} rows changed by a store that did not name them`);
   }

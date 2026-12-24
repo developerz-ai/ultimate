@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { rescope } from '@ultimat3/core/page';
-import { memoryLocalStore } from './local-store-idb';
+import { type LocalStore, memoryLocalStore } from './local-store-idb';
 import type { RefusalKeeper } from './outbox-slot';
 import { FAULT_PATIENCE_MS } from './outbox-verdict';
 import { localOutbox, type OutboxEntry, type PageOutbox } from './page-outbox';
@@ -12,6 +12,7 @@ import { localOutbox, type OutboxEntry, type PageOutbox } from './page-outbox';
 const MINUTE_MS = 60_000;
 
 let now: number;
+let who: string;
 let timers: { readonly at: number; readonly run: () => void }[];
 let posts: { readonly key: string; readonly at: number }[];
 /** What the server says to one POST. */
@@ -25,6 +26,7 @@ const problem = (status: number, code: string, headers = {}): Response =>
 
 beforeEach(() => {
   now = 0;
+  who = 'u1';
   timers = [];
   posts = [];
   answer = saved;
@@ -50,10 +52,12 @@ afterEach(() => {
 
 const note = (key: string): OutboxEntry => ({ key, name: 'addNote', input: { text: key } });
 
-async function queued(count: number): Promise<PageOutbox & RefusalKeeper> {
-  const outbox = localOutbox({
-    local: memoryLocalStore(),
-    principal: () => 'u1',
+let disk: LocalStore;
+
+const open = (local: LocalStore): PageOutbox & RefusalKeeper =>
+  localOutbox({
+    local,
+    principal: () => who,
     now: () => now,
     rng: () => 1,
     warn: () => undefined,
@@ -66,6 +70,10 @@ async function queued(count: number): Promise<PageOutbox & RefusalKeeper> {
       };
     },
   }) as PageOutbox & RefusalKeeper;
+
+async function queued(count: number): Promise<PageOutbox & RefusalKeeper> {
+  disk = memoryLocalStore();
+  const outbox = open(disk);
   for (let n = 1; n <= count; n += 1) await outbox.enqueue(note(`n${n}`));
   return outbox;
 }
@@ -79,7 +87,7 @@ async function idle(ms: number): Promise<void> {
     const [next] = timers.filter((one) => one.at <= until).sort((a, b) => a.at - b.at);
     if (next === undefined) break;
     timers = timers.filter((one) => one !== next);
-    now = next.at;
+    now = Math.max(now, next.at);
     next.run();
     await settle();
   }
@@ -153,7 +161,8 @@ describe('a write nobody decided is asked about again, with no other trigger', (
     const outbox = await queued(2);
     answer = (key) => (key === 'n1' ? problem(500, 'X_INTERNAL') : saved());
     await outbox.replay();
-    await idle(FAULT_PATIENCE_MS - 6 * MINUTE_MS);
+    // Two hours before the server forgets the key: a clock may be off (`outbox-verdict.ts`).
+    await idle(FAULT_PATIENCE_MS - 126 * MINUTE_MS);
     expect(outbox.size).toBe(2);
     await idle(12 * MINUTE_MS);
     expect(outbox.refused()).toMatchObject([{ key: 'n1', mayHaveLanded: true }]);
@@ -175,6 +184,45 @@ describe('a write nobody decided is asked about again, with no other trigger', (
   });
 });
 
+describe('a wait is time waited, never the clock', () => {
+  const limited = (): Response => problem(429, 'X_RATE_LIMITED');
+
+  test('an answer that never changes is asked for a day and no longer; the write is kept', async () => {
+    const outbox = await queued(1);
+    answer = limited;
+    await outbox.replay();
+    await idle(3 * FAULT_PATIENCE_MS);
+    expect(timers).toEqual([]);
+    expect(times().at(-1)).toBeGreaterThanOrEqual(FAULT_PATIENCE_MS);
+    expect(times().at(-1)).toBeLessThan(FAULT_PATIENCE_MS + 6 * MINUTE_MS);
+    expect(outbox.size).toBe(1);
+    expect(outbox.refused()).toEqual([]);
+  });
+
+  test('a lid closed for more than a day: the first ask after it fails, and the page goes on asking', async () => {
+    const outbox = await queued(1);
+    answer = limited;
+    await outbox.replay();
+    now += 25 * 60 * MINUTE_MS;
+    await idle(MINUTE_MS);
+    expect(posts.length).toBeGreaterThan(1);
+    answer = saved;
+    await idle(5 * MINUTE_MS);
+    expect(outbox.size).toBe(0);
+  });
+
+  test('a clock set back by hours: the wait another tab reads off the disk is no longer than it was', async () => {
+    const outbox = await queued(1);
+    answer = () => problem(429, 'X_RATE_LIMITED', { 'retry-after': '60' });
+    await outbox.replay();
+    timers = [];
+    now -= 5 * 60 * MINUTE_MS;
+    const other = open(disk);
+    await other.refresh();
+    expect(timers.map((one) => one.at - now)).toEqual([75_000]);
+  });
+});
+
 describe('a write no asking can help arms nothing', () => {
   test('a new build waits for the reload, an absent owner for the sign-in', async () => {
     for (const refusal of [
@@ -193,7 +241,8 @@ describe('a write no asking can help arms nothing', () => {
   test('a principal who left while it was on the wire takes the asking along', async () => {
     const outbox = await queued(1);
     answer = () => {
-      rescope('somebody-else');
+      who = 'somebody-else';
+      rescope(who);
       return dropped();
     };
     await outbox.replay();

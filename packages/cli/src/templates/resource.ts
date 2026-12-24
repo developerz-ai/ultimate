@@ -170,7 +170,8 @@ const catalogSource = (
     [`app.${feature.kebab}.new`]: `New ${feature.kebab.replaceAll('-', ' ')}`,
     [`app.${feature.kebab}.submit`]: 'Save',
     [`app.${feature.kebab}.saved`]: 'Saved',
-    [`app.${feature.kebab}.retry`]: 'Try again',
+    // Shown for a refusal and for no answer at all, so it says what helps in either.
+    [`app.${feature.kebab}.retry`]: 'Not saved. Check what you entered, then try again.',
     ...admin,
   });
 

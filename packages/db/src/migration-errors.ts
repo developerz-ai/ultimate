@@ -8,7 +8,7 @@
 
 import { renderFixShellArg, singleLine } from '@ultimat3/core';
 import { DESTRUCTIVE_CAUSE, DESTRUCTIVE_MARKER, type DestructiveStatement } from './destructive';
-import { DbError } from './errors';
+import { DbError, type DbErrorCode } from './errors';
 import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
 import type { MigrationFork } from './migration-fork';
 import { statementExcerpt } from './statement-excerpt';
@@ -319,5 +319,30 @@ export const migrationRowsHoldNull = (held: RowsHoldNull): DbError => {
       : `psql "$DATABASE_URL" -c 'update "${inTable}" set "${inColumn}" = <value> where "${inColumn}" is null'   # with a value for those rows, then run the migration again: this step picks up where it stopped`,
     meta: { id, table, column, sqlState: '23514' },
     sourceError,
+  });
+};
+
+/** The two codes a script's own SQL earns: the text or the names in it, not the rows or the server. */
+const SCRIPT_REFUSED: ReadonlySet<string> = new Set(['X_DB_STATEMENT_FAILED', 'X_DB_SCHEMA_STALE']);
+
+/**
+ * A migration's statement the server refused, told at the file that holds it. The refusal quoted
+ * the statement and named no file, and a missing relation in a script was answered `x db gen`,
+ * which does not touch that script. `line` is the statement's, in the file. `undefined` for every
+ * other failure: its own fix stands.
+ */
+export const migrationStatementRefused = (
+  id: string,
+  line: number,
+  error: unknown,
+): DbError | undefined => {
+  if (!(error instanceof DbError) || !SCRIPT_REFUSED.has(error.code)) return undefined;
+  const file = `packages/db/migrations/${renderFixShellArg(id, '<id>')}.sql`;
+  return new DbError({
+    code: error.code as DbErrorCode,
+    cause: `migration "${singleLine(id)}": ${String(error.cause)}`,
+    fix: `edit ${file}:${line} — correct the statement the cause quotes; then: x db migrate`,
+    meta: { ...error.meta, id, line },
+    sourceError: error.sourceError,
   });
 };

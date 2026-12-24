@@ -6,11 +6,9 @@
  */
 
 import {
-  compareFingerprint,
   finiteCount,
   isUltimateError,
   jsonbRefusal,
-  keyedFingerprint,
   logger,
   timingSafeEqual,
 } from '@ultimat3/core';
@@ -26,6 +24,7 @@ import {
 import { endLostRun, leaseFor, recordEnd, runWithinCeiling } from './idempotency-lease';
 import { memoryIdempotencyStore } from './idempotency-memory';
 import { restingAnswer } from './idempotency-redact';
+import { type KeyedRequest, requestFingerprint, sameRequest } from './idempotency-request';
 import { requestDeadlineMs } from './request-deadline';
 import { answersForAWrite, carrySettleOnCommit } from './tx-scope';
 
@@ -75,10 +74,11 @@ export interface IdempotencyRecord {
   readonly id: string;
   readonly key: string;
   /**
-   * KEYED fingerprint of the parsed input (`keyedFingerprint`, HMAC under the app's signing
+   * KEYED fingerprint of the request (`idempotency-request.ts`, HMAC under the app's signing
    * secret) — a reused key with a new payload is a bug. Never a bare hash: the record outlives the
    * request by a day, and an unkeyed hash of an input holding a short account number is an
-   * offline oracle for that number to anyone who can read the table.
+   * offline oracle for that number to anyone who can read the table. Opaque to a store: 60
+   * characters at most, kept and handed back as given.
    */
   readonly requestHash: string;
   readonly status: IdempotencyStatus;
@@ -266,9 +266,6 @@ export function assertIdempotencyScope(
   if (store.scope !== 'shared') throw new IdempotencyNotSharedError(store.scope);
 }
 
-/** The `purpose` the request fingerprint is keyed under — one derived key, for this use only. */
-export const IDEMPOTENCY_FINGERPRINT_PURPOSE = 'action.idempotency.request';
-
 export interface IdempotentOutcome<T> {
   readonly value: T;
   readonly replayed: boolean;
@@ -298,6 +295,12 @@ export interface WithIdempotencyOptions {
   /** This call's ceiling, in ms, over `idempotencyCeilingMs()`. Past it the failure is settled. */
   readonly ceilingMs?: number | undefined;
   /**
+   * The input as the caller sent it, where `input` is what this build's schema made of it. A retry
+   * repeats the one to the letter; the other changes with the schema, and a release that added a
+   * field with a default answered the retry of a saved write `X_IDEMPOTENCY_CONFLICT`.
+   */
+  readonly sent?: unknown;
+  /**
    * Forget a run that threw instead of settling its failure, so the next one runs. Only for a key a
    * PERSON sends again (`form-gate.ts`): a page left open replays its key at every press, and a
    * failure kept for the window would answer them all. A client's key keeps the default: its retry
@@ -319,13 +322,14 @@ export async function withIdempotency<T>(
     options.ceilingMs ?? idempotencyCeilingMs(),
     1,
   );
-  const requestHash = keyedFingerprint(input, IDEMPOTENCY_FINGERPRINT_PURPOSE);
+  const request = 'sent' in options ? { input, sent: { value: options.sent } } : { input };
+  const requestHash = requestFingerprint(request);
   const reservation = await store.reserve(key, requestHash, leaseFor(ceilingMs));
   const { created } = reservation;
   const reserved = reservation.record;
   // Keyed fingerprints, and the request side is the caller's to vary: compared in constant time.
   if (!timingSafeEqual(reserved.requestHash, requestHash))
-    assertSamePayload(key, reserved.requestHash, input);
+    assertSamePayload(key, reserved.requestHash, request);
   const record = created ? reserved : await endLostRun(store, reserved);
   if (!created) {
     if (record.status === 'in-flight') throw new IdempotencyConflictError(key, 'in-flight');
@@ -426,8 +430,8 @@ function jsonRepresentable(value: unknown): boolean {
  * would be the double charge. What is lost for that window only is the "same key, different body"
  * diagnosis, and a warning says so.
  */
-function assertSamePayload(key: string, stored: string, input: unknown): void {
-  const verdict = compareFingerprint(stored, input, IDEMPOTENCY_FINGERPRINT_PURPOSE);
+function assertSamePayload(key: string, stored: string, request: KeyedRequest): void {
+  const verdict = sameRequest(stored, request);
   if (verdict === 'mismatch') throw new IdempotencyConflictError(key, 'payload-mismatch');
   if (verdict === 'unverifiable')
     logger.warn('action.idempotency.fingerprint-unverifiable', { key });

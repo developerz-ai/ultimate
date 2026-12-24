@@ -114,6 +114,12 @@ export interface CoveredRunOptions {
    * and every file's duration this run measured is written back. Absent: sorted order, nothing kept.
    */
   readonly timings?: string;
+  /**
+   * What the step runs beside the suite (`verify-tests.ts`: the factory lint, the seed run), each on
+   * a worker that has no slice left to take — never beside `workers` slices, so the step's width and
+   * memory stay the plan's. Started here whatever the suite's verdict; the caller reads the answers.
+   */
+  readonly beside?: readonly (() => Promise<unknown>)[];
 }
 
 export interface CoveredRun extends StepOutcome {
@@ -166,6 +172,7 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
   const known = options.timings === undefined ? {} : await loadTimings(options.timings);
   const order = longestFirst(slices.map((slice) => costOf(known, slice)));
   let next = 0;
+  const beside = [...(options.beside ?? [])];
   // Each pool worker names its own numbered test database, as `--parallel`'s workers do.
   const worker = async (slot: number): Promise<void> => {
     while (next < order.length) {
@@ -192,6 +199,7 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
         },
       );
     }
+    for (let job = beside.shift(); job !== undefined; job = beside.shift()) await job();
   };
   let parts: SlicePart[];
   let coverage: CoverageMap;

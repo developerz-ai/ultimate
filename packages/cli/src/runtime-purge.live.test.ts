@@ -9,129 +9,25 @@
 //   docker run -d --name x-purge -e POSTGRES_PASSWORD=ultimate -e POSTGRES_USER=ultimate \
 //     -e POSTGRES_DB=ultimate -p 55432:5432 postgres:17-alpine
 //   TEST_DATABASE_URL=postgres://ultimate:ultimate@127.0.0.1:55432/ultimate \
-//     bun test packages/cli/src/runtime-purge.live.test.ts
+//     bun test ./packages/cli/src/runtime-purge.live.test.ts
 
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp and no recursive remove.
-// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
-import { tmpdir } from 'node:os';
-// why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
-import { join } from 'node:path';
+import { afterEach, expect, test } from 'bun:test';
 import { accountKey, defineAuth, memoryAuthAdapter, totpStep } from '@ultimat3/auth';
-import { ctxOf, probeDatabaseName, sweepProbeDatabases, systemClock } from '@ultimat3/core';
+import { systemClock } from '@ultimat3/core';
 import { dbExecutor } from '@ultimat3/db';
-import type { PurgeReport } from '@ultimat3/jobs';
-import { getJob, memoryStepStore, resetJobs, resetTasks, stepRunner } from '@ultimat3/jobs';
 import { postgresDeliveryLedger, postgresDigestStore, postgresInboxStore } from '@ultimat3/notify';
 import { installNotifyStores, resetNotifyStores } from '@ultimat3/notify/adapter';
-import { resolveServices } from './runtime-bindings';
-import { PURGE_JOB_NAME, SWEEP_LEASE_KEY } from './runtime-purge';
+import { SWEEP_LEASE_KEY } from './runtime-purge';
 import { startRetentionFallback } from './runtime-purge-fallback';
-import type { RunningServices } from './runtime-services';
-import { startServices } from './runtime-services';
+import { BOOT_TIMEOUT_MS, describeLive, purgeProbe } from './runtime-purge-live-fixture';
 
-const url = Bun.env['TEST_DATABASE_URL'];
-const describeLive = url === undefined ? describe.skip : describe;
-
-const BOOT_TIMEOUT_MS = 60_000;
-/** Its own database, because the boot applies DDL to it. Never the one `TEST_DATABASE_URL` names. */
-const PROBE_DB = probeDatabaseName('x_purge_probe');
-
-let runtime: RunningServices | undefined;
-let root: string | undefined;
-
-const probeUrl = (): string => {
-  const parsed = new URL(url ?? '');
-  parsed.pathname = `/${PROBE_DB}`;
-  return parsed.href;
-};
-
-const on = async <R = unknown>(
-  target: string,
-  statement: string,
-  values: readonly unknown[] = [],
-): Promise<readonly R[]> => {
-  const sql = new Bun.SQL(target, { max: 1 });
-  try {
-    return [...(await sql.unsafe(statement, [...values]))] as R[];
-  } finally {
-    await sql.end();
-  }
-};
-
-/** The server-level connection as an executor, for `sweepProbeDatabases`. */
-const adminExecutor = {
-  query: <R>(text: string, values: readonly unknown[]): Promise<readonly R[]> =>
-    on<R>(url ?? '', text, values),
-};
-
-const countIn = async (table: string): Promise<number> => {
-  const sql = new Bun.SQL(probeUrl(), { max: 1 });
-  try {
-    const rows = (await sql.unsafe(`select count(*)::int as n from ${table}`, [])) as {
-      readonly n: number;
-    }[];
-    return rows[0]?.n ?? 0;
-  } finally {
-    await sql.end();
-  }
-};
-
-/**
- * The boot every role runs, over a database this test owns.
- *
- * `config` is written as a real `app.config.ts`, because that is the ONLY path the inbox windows
- * travel: `startServices` loads it through `loadAppConfig` and reads the windows off. A test that
- * handed the windows to `installRetentionSweep` directly would prove the sweep and not the wiring,
- * and the wiring is the half a config key loses.
- */
-async function boot(config?: string): Promise<RunningServices> {
-  root = mkdtempSync(join(tmpdir(), 'x-purge-'));
-  if (config !== undefined) await Bun.write(join(root, 'app.config.ts'), config);
-  await on(url ?? '', `drop database if exists ${PROBE_DB} with (force)`);
-  await sweepProbeDatabases(adminExecutor, PROBE_DB);
-  await on(url ?? '', `create database ${PROBE_DB}`);
-  const dbUrl = probeUrl();
-  runtime = await startServices(resolveServices(root, { DATABASE_URL: dbUrl }), {
-    ULTIMATE_ENV: 'development',
-    DATABASE_URL: dbUrl,
-  });
-  return runtime;
-}
-
-/** The registered sweep, run as a worker would run it. */
-async function runSweep(): Promise<PurgeReport> {
-  const handle = getJob(PURGE_JOB_NAME);
-  if (handle === undefined) expect.unreachable(`${PURGE_JOB_NAME} was never declared by the boot`);
-  const runner = stepRunner({
-    runId: crypto.randomUUID(),
-    jobName: handle.name,
-    store: memoryStepStore(),
-  });
-  const result = await handle.run({
-    input: {},
-    step: runner.step,
-    ctx: ctxOf({ role: 'worker' }),
-    attempt: 1,
-    finalAttempt: false,
-    progress: () => undefined,
-    jobId: 'job-1',
-    runId: 'run-1',
-  });
-  return result as PurgeReport;
-}
+const { boot, countIn, on, release, runSweep, stop } = purgeProbe('x_purge_probe');
 
 afterEach(async () => {
-  await runtime?.stop().catch(() => undefined);
-  runtime = undefined;
-  resetJobs();
-  resetTasks();
+  await release();
   // Also here, at file scope, and not only in the `finally` of the tests that install a store: a
   // reset inside `describeLive` never runs when the suite is skipped (`bun run skip-if-cleanup`).
   resetNotifyStores();
-  if (root !== undefined) rmSync(root, { recursive: true, force: true });
-  root = undefined;
-  if (url !== undefined) await on(url, `drop database if exists ${PROBE_DB} with (force)`);
 });
 
 describeLive('live · postgres · what the boot installs for auth and retention', () => {
@@ -171,33 +67,22 @@ describeLive('live · postgres · what the boot installs for auth and retention'
       // the limiter means waiting out a 15-minute window.
       for (const key of ['account:old', 'ip:1.2.3.4']) {
         await on(
-          probeUrl(),
           `insert into x_auth_lockouts (key, attempts_ms, locked_until_ms) values ('${key}', '{0}', 0)`,
         );
       }
-      await on(
-        probeUrl(),
-        "insert into x_auth_lockouts (key, locked_until_ms) values ('ip:9.9.9.9', 1)",
-      );
+      await on("insert into x_auth_lockouts (key, locked_until_ms) values ('ip:9.9.9.9', 1)");
       // A `mail.send` finished 15 days ago — past the default 14-day `jobs.doneRetentionMs` — with
       // a step record under its run. The boot's own `x_jobs` target, at the config's defaults.
+      await on(`insert into x_jobs (id, name, input, idempotency_key, run_id, state, updated_at)
+         values ('00000000-0000-4000-8000-000000000001', 'mail.send', '{}'::jsonb, 'k', '00000000-0000-4000-8000-000000000002', 'done', now() - interval '15 days')`);
       await on(
-        probeUrl(),
-        `insert into x_jobs (id, name, input, idempotency_key, run_id, state, updated_at)
-         values ('00000000-0000-4000-8000-000000000001', 'mail.send', '{}'::jsonb, 'k', '00000000-0000-4000-8000-000000000002', 'done', now() - interval '15 days')`,
-      );
-      await on(
-        probeUrl(),
         "insert into x_job_steps (run_id, name, status) values ('00000000-0000-4000-8000-000000000002', 'send', 'done')",
       );
       // `published_at` from THIS process's clock, as the relay stamps it — the sweep measures the
       // outbox against the job's clock, which the test preload has frozen.
-      await on(
-        probeUrl(),
-        `insert into x_outbox (id, job, input, idempotency_key, published_at) values
+      await on(`insert into x_outbox (id, job, input, idempotency_key, published_at) values
            ('00000000-0000-4000-8000-000000000003', 'mail.send', '{}'::jsonb, 'p', to_timestamp(${Date.now() - 8 * 86_400_000} / 1000.0)),
-           ('00000000-0000-4000-8000-000000000004', 'mail.send', '{}'::jsonb, 'u', null)`,
-      );
+           ('00000000-0000-4000-8000-000000000004', 'mail.send', '{}'::jsonb, 'u', null)`);
 
       // A step spent years before this process's clock, and one spent just now: only the first is
       // past every window a replica can still offer.
@@ -212,6 +97,7 @@ describeLive('live · postgres · what the boot installs for auth and retention'
         'x_auth',
         'x_totp_steps',
         'x_sessions',
+        'x_verifications',
         'x_notify_deliveries',
         'x_notify_inbox',
         'x_notify_digests',
@@ -287,7 +173,6 @@ describeLive('live · postgres · what the boot installs for auth and retention'
           createdAt: old,
         });
         await on(
-          probeUrl(),
           `update x_notify_inbox set read_at = '${old.toISOString()}' where key = 'old-read'`,
         );
         await inbox.add({
@@ -305,7 +190,6 @@ describeLive('live · postgres · what the boot installs for auth and retention'
           createdAt: now,
         });
         await on(
-          probeUrl(),
           `update x_notify_inbox set read_at = '${now.toISOString()}' where key = 'fresh-read'`,
         );
 
@@ -375,51 +259,14 @@ describeLive('live · postgres · what the boot installs for auth and retention'
     BOOT_TIMEOUT_MS,
   );
 
-  // A session past its own absolute expiry is refused with or without its row, and nothing deleted
-  // the row: two months of addresses and user agents in production, 2026-12.
-  test(
-    'x_sessions shrinks: a row a week past its expiry goes, a live and a just-expired one stay',
-    async () => {
-      await boot();
-      const now = systemClock.now().getTime();
-      const user = crypto.randomUUID();
-      await on(probeUrl(), `insert into x_users (id, email) values ('${user}', 'a@example.test')`);
-      for (const [id, days] of [
-        ['live', 1],
-        ['just-expired', -1],
-        ['old', -8],
-        ['older', -60],
-      ] as const) {
-        await on(
-          probeUrl(),
-          `insert into x_sessions (id, user_id, token_hash, absolute_expires_at, ip)
-           values ('${id}', '${user}', 'h', to_timestamp(${now + days * 86_400_000} / 1000.0), '203.0.113.9')`,
-        );
-      }
-
-      const report = await runSweep();
-
-      expect(report.swept.find((sweep) => sweep.name === 'x_sessions')?.removed).toBe(2);
-      const kept = await on<{ readonly id: string }>(
-        probeUrl(),
-        'select id from x_sessions order by id',
-      );
-      expect(kept.map((row) => row.id)).toEqual(['just-expired', 'live']);
-    },
-    BOOT_TIMEOUT_MS,
-  );
-
   // A web-only deployment: no worker claims the job and no scheduler fires it. The same tables,
   // through the queue's real lease rows, by one replica of two.
   test(
     'two web replicas and no worker: one of them sweeps, over the leases the queue keeps',
     async () => {
       const started = await boot();
-      await on(
-        probeUrl(),
-        `insert into x_job_events (id, name, payload, published_at, expires_at)
-         values (gen_random_uuid(), 'e', '{}', now() - interval '2 hours', now() - interval '1 hour')`,
-      );
+      await on(`insert into x_job_events (id, name, payload, published_at, expires_at)
+         values (gen_random_uuid(), 'e', '{}', now() - interval '2 hours', now() - interval '1 hour')`);
       const asked: (() => void)[] = [];
       const bothAgain = Promise.withResolvers<void>();
       const replicas = [0, 1].map(() =>
@@ -439,41 +286,8 @@ describeLive('live · postgres · what the boot installs for auth and retention'
       for (const stop of replicas) await stop?.();
 
       expect(await countIn('x_job_events')).toBe(0);
-      const leases = await on<{ readonly lease_key: string }>(
-        probeUrl(),
-        'select lease_key from x_job_leases',
-      );
+      const leases = await on<{ readonly lease_key: string }>('select lease_key from x_job_leases');
       expect(leases).toEqual([{ lease_key: SWEEP_LEASE_KEY }]);
-    },
-    BOOT_TIMEOUT_MS,
-  );
-
-  // `x_job_events` takes a row per `publishEvent` and an expired one was only ever FILTERED by
-  // `find`: the bus's purge had no caller, so the table grew for the life of the deployment.
-  test(
-    'x_job_events shrinks: expired events go, a live one stays matchable',
-    async () => {
-      const started = await boot();
-      await started.events.publish('otp.entered', { code: 1 }, { ttl: '1h' });
-      // Expired on the DATABASE's clock, which is the only one this table is measured on. Written
-      // directly, because getting there through the bus means waiting out a ttl.
-      for (const code of [2, 3]) {
-        await on(
-          probeUrl(),
-          `insert into x_job_events (id, name, payload, published_at, expires_at)
-           values (gen_random_uuid(), 'otp.entered', '{"code":${code}}',
-                   now() - interval '2 hours', now() - interval '1 hour')`,
-        );
-      }
-      expect(await countIn('x_job_events')).toBe(3);
-
-      const report = await runSweep();
-
-      expect(report.swept.find((sweep) => sweep.name === 'x_job_events')?.removed).toBe(2);
-      expect(await countIn('x_job_events')).toBe(1);
-      expect((await started.events.find('otp.entered', undefined, 0))?.payload).toEqual({
-        code: 1,
-      });
     },
     BOOT_TIMEOUT_MS,
   );
@@ -481,9 +295,8 @@ describeLive('live · postgres · what the boot installs for auth and retention'
   test(
     'stopping the boot hands the limiter back and leaves the sweep reaching through nothing',
     async () => {
-      const started = await boot();
-      await started.stop();
-      runtime = undefined;
+      await boot();
+      await stop();
 
       // Back to `memoryAuthLimiter`: a limiter over a pool this process has closed is worse than
       // a per-process one, because every sign-in then fails instead of being counted narrowly.

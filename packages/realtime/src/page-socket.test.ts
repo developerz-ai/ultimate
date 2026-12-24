@@ -105,6 +105,54 @@ describe('pageSocket', () => {
     expect(client.connected).toBe(true);
   });
 
+  // A browser whose storage is broken never answers, and the boot waits for it: the queued writes on
+  // that disk may still come. The socket needs none of it, and every live read waited along.
+  test('a disk that never answers holds the dial back for 20 s and no longer, and never dials twice', async () => {
+    const armed = new Map<number, { readonly run: () => void; readonly ms: number }>();
+    const real = [globalThis.setTimeout, globalThis.clearTimeout] as const;
+    let timer = 0;
+    Object.assign(globalThis, {
+      setTimeout: (run: () => void, ms: number) => {
+        timer += 1;
+        armed.set(timer, { run, ms });
+        return timer;
+      },
+      clearTimeout: (id: number) => armed.delete(id),
+    });
+    try {
+      const { hosts, openHost } = countedHosts();
+      resetPageSocket({ openHost });
+      browserPage(TARGET);
+      let boot: () => void = () => undefined;
+      (globalThis as BootHost)[BOOT_KEY] = new Promise<void>((resolve) => {
+        boot = resolve;
+      });
+      pageSocket('useConnection');
+      await microtasks();
+      expect([...armed.values()].map((one) => one.ms)).toEqual([20_000]);
+      expect(hosts[0]?.sockets).toEqual([]);
+      for (const { run } of armed.values()) run();
+      await microtasks();
+      expect(hosts[0]?.sockets).toHaveLength(1);
+      hosts[0]?.sockets[0]?.open();
+      boot();
+      await microtasks();
+      expect(hosts[0]?.sockets).toHaveLength(1);
+
+      // And a page torn down while it waits is not dialled for.
+      armed.clear();
+      browserPage(TARGET);
+      (globalThis as BootHost)[BOOT_KEY] = new Promise<void>(() => undefined);
+      pageSocket('useConnection');
+      await microtasks();
+      expect(armed.size).toBe(1);
+      resetPageSocket();
+      expect(armed.size).toBe(0);
+    } finally {
+      [globalThis.setTimeout, globalThis.clearTimeout] = real;
+    }
+  });
+
   test('pagehide says bye to the host', async () => {
     const { hosts, openHost } = countedHosts();
     resetPageSocket({ openHost });

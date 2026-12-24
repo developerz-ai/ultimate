@@ -471,7 +471,7 @@ describe('clearLock', () => {
   test('removes the file, and is safe to call again — shutdown paths overlap', async () => {
     const dir = scratch();
     try {
-      await writeLock(dir, LOCK);
+      await writeLock(dir, { ...LOCK, pid: process.pid });
       clearLock(dir);
       expect(await Bun.file(lockPath(dir)).exists()).toBe(false);
       expect(() => clearLock(dir)).not.toThrow();

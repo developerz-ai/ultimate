@@ -35,6 +35,8 @@ All three are written by `x new`. A missing one is `X_BUILD_ENTRY_MISSING`, whos
 
 Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize`, `package-shape`, `errors`); if any fail, exits non-zero without building. The content-hash build ID every target shares is `x.manifest.json`'s, written by `x manifest`, not computed here. Errors: `X_BUILD_ENTRY_MISSING`, `X_BUILD_FAILED`, `X_BUILD_OUT_UNSAFE`, `X_CLI_BAD_FLAG`; an unknown `--target` is `X_CLI_UNKNOWN_COMMAND` with `build --target docker` as the suggestion.
 
+With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date to `apps/web/.sitemap-lastmod.json` for the image to copy, and removes the file when the build ends. `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+
 ### `--target static` names every route it emitted, and every one it did not
 
 `.x/static/` is a **partial site**: `site/` routes declaring `render: 'static'` become files, and everything else is served by the app. Both renderers say so — `data.emitted` and `data.skipped` under `--json`, the same rows as a table in the terminal. A screenshot tool pointed at the directory used to photograph the landing page and file "the island did not mount" against a route that had never been in the artifact.

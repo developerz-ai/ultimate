@@ -297,6 +297,7 @@ admitted step's peak sum to no more than it. A step that does not fit runs in it
 | `REPO_E2E_PEAK_MB` | 7,680 | `e2e` at this repository's root, whole process tree |
 | `MANIFEST_PEAK_MB` | 4,864 | the `manifest` step, one `tsc` over every test source |
 | `LINT_PEAK_MB` | 2,112 | `biome check .` |
+| `EXERCISE_PEAK_MB` | 1,024 | an app's `exercise` beside its serial suites |
 | `GATE_PARENT_PEAK_MB` | 1,024 | the gate's own process |
 
 **`typecheck` narrows to the limit too**, less 704 MiB for the parent (`typecheckWidthFlags`): two

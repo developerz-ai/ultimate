@@ -1,13 +1,10 @@
 // One post, wherever it appears. The feed lists posts by many people and a profile lists posts by
 // one, so the byline's author half is optional — but the card, the measure, the metrics and the
 // hover are the same object, which is what stops the two screens drifting into two designs.
-//
-// Presentational only: the caller formats the date, because a date is never formatted without an
-// explicit IANA zone and only the caller knows which one this render is in.
 
 import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
-import { Icon } from '@ultimat3/ui';
+import { DateTime, Icon } from '@ultimat3/ui';
 import { iconHeart } from '@ultimat3/ui/icons/heart';
 import { iconMessageCircle } from '@ultimat3/ui/icons/message-circle';
 import styles from './post-card.module.scss';
@@ -21,10 +18,7 @@ export interface PostCardProps {
   /** Omitted on a profile, where every post has the same author and the byline would repeat it. */
   readonly author?: PostCardAuthor | undefined;
   readonly body: string;
-  /** Machine-readable instant for `<time datetime>`. */
   readonly publishedAt: Date;
-  /** The same instant, already formatted in the render's own zone. */
-  readonly published: string;
   readonly likeCount: number;
   readonly commentCount: number;
 }
@@ -52,9 +46,14 @@ export function PostCard(props: PostCardProps): JSX.Element {
             </span>
           </>
         )}
-        <time class={styles.when} datetime={props.publishedAt.toISOString()}>
-          {props.published}
-        </time>
+        {/* UTC, said out loud: these pages are read by anybody, so there is no reader's zone. */}
+        <DateTime
+          class={styles.when}
+          value={props.publishedAt}
+          timeZone="UTC"
+          dateStyle="medium"
+          timeStyle="none"
+        />
       </header>
 
       <p class={styles.body}>{props.body}</p>

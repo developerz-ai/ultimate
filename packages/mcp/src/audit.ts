@@ -23,8 +23,9 @@ export type McpOutcome =
   | 'scope-denied'
   /**
    * Refused before dispatch by a gate that is not the tool's policy: a tenant-scoped tool called
-   * without its tenant arg (`X_MCP_TENANT_REQUIRED`). The answer names the miss, so it is not a
-   * probe signal — but a string of them is still an agent misusing the surface: `warn`.
+   * without its tenant arg (`X_MCP_TENANT_REQUIRED`), or a tenant the app's `tenant.resolve` refused
+   * with a 4xx of its own. The answer names the reason, so it is not a probe signal — but a string
+   * of them is still an agent misusing the surface: `warn`.
    */
   | 'refused'
   /** OUTCOME 3: ran, and the tool's own policy refused this input. */

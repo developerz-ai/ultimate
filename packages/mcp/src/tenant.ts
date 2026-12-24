@@ -4,13 +4,15 @@
 // acts in under `tenant.arg`. The arg is stripped before anything reads the arguments, membership is
 // the app's `resolve`, and the actor it answers IS the caller from there on — visibility, scope,
 // args, admit, confirmation, policy, `ctx.actor.orgId` — so the tenancy guards see one org per call.
-// A tenant the person is not in answers exactly as a hidden tool; a lookup that throws never does.
+// A tenant the person is not in answers exactly as a hidden tool; a lookup that throws never does:
+// the app's own 4xx is told as itself (http's `isTenantRefusal`), anything else as a failed lookup.
 // The token's scopes and MCP role carry unchanged; the actor is `resolve`'s alone, so it may narrow.
 // Only `tools/call` comes through here: every other method runs as the person, in no tenant.
 // Which calls may name no tenant at all is `tenant-discover.ts`.
 
-import type { Actor } from '@ultimat3/core';
+import type { Actor, UltimateError } from '@ultimat3/core';
 import { isJsonObject, logger, renderCauseValue, renderThrowable } from '@ultimat3/core';
+import { isTenantRefusal } from '@ultimat3/http';
 import {
   McpTenantInvalidError,
   McpTenantRequiredError,
@@ -37,9 +39,17 @@ export interface McpTenant {
   readonly arg: string;
   /**
    * The actor this person acts as in tenant `value`, or `null` when they are not a member — `null`
-   * answers as a hidden tool. Must answer a `kind: 'agent'` actor; a throw is
-   * `X_MCP_TENANT_UNRESOLVED`, never read as "not a member". The answer REPLACES the person's actor
-   * — no role of theirs is merged in — so this is where a tenant's authority is narrowed.
+   * answers as a hidden tool. Must answer a `kind: 'agent'` actor. The answer REPLACES the person's
+   * actor — no role of theirs is merged in — so this is where a tenant's authority is narrowed.
+   *
+   * `null` HIDES the tenant; a throw of your own 4xx (`defineError({ status: 402 })`) refuses it
+   * OPENLY: the caller reads its code, cause, `callerFix` and declared meta, on every call that
+   * names the tenant, and nothing runs. So throw one only to a person you have proven to be a
+   * member — no paid plan, suspended, locked — and never with a 404, which is `null`'s to say.
+   *
+   * Any other throw is `X_MCP_TENANT_UNRESOLVED`, logged, never read as "not a member": a plain
+   * `Error`, a 5xx, a framework code (`X_NOT_FOUND`, `X_FORBIDDEN`) or another service's answer,
+   * which code beneath the lookup raises without knowing this caller. Wrap one to refuse with it.
    */
   resolve(input: {
     readonly person: Actor;
@@ -199,7 +209,12 @@ function published(
 /** One call's tenant step. `not-member` is answered exactly as a hidden tool. */
 export type TenantStep =
   | { readonly kind: 'ok'; readonly caller: McpCaller; readonly args: unknown }
-  | { readonly kind: 'refused'; readonly error: McpTenantRequiredError | McpTenantUnresolvedError }
+  | {
+      readonly kind: 'refused';
+      readonly error: UltimateError;
+      /** How it is audited: an app's code is not one `outcomeForCode` could know. */
+      readonly outcome: 'refused' | 'failed';
+    }
   | { readonly kind: 'not-member' };
 
 /**
@@ -216,6 +231,7 @@ export async function tenantStep(
   if (typeof value !== 'string' || value.length === 0) {
     return {
       kind: 'refused',
+      outcome: 'refused',
       error: new McpTenantRequiredError({ arg: tenant.arg, lister: tenantLister(tenant) }),
     };
   }
@@ -224,6 +240,7 @@ export async function tenantStep(
   try {
     actor = await tenant.resolve({ person: caller.actor, value });
   } catch (thrown) {
+    if (isTenantRefusal(thrown)) return { kind: 'refused', outcome: 'refused', error: thrown };
     return unresolved(`tenant.resolve threw: ${renderThrowable(thrown)}`, thrown);
   }
   if (actor === null) return { kind: 'not-member' };
@@ -247,5 +264,5 @@ function unresolved(cause: string, thrown?: unknown): TenantStep {
     ...(thrown === undefined ? {} : { sourceError: thrown }),
   });
   logger.error('mcp.tenant.unresolved', { surface: 'mcp', code: error.code, cause: error.cause });
-  return { kind: 'refused', error };
+  return { kind: 'refused', outcome: 'failed', error };
 }

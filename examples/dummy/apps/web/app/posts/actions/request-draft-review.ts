@@ -4,9 +4,6 @@
 // same logic runs whether the caller is HTTP, the typed client, a job, an MCP tool or admin.
 //
 // `t` comes from @ultimat3/action, not @ultimat3/schema: an action file imports one package.
-// `llm`, `agent` and `hive` are the other framework imports here, and none is a second primitive:
-// each is a factory that RETURNS an `action`, so `summarize`, `reviewDraft` and `summarizePosts`
-// belong in this file for the same reason the rest do — see `docs/idea/09-ai-first.md`.
 
 import { postId } from '@postly/domain';
 import { action, t } from '@ultimat3/action';

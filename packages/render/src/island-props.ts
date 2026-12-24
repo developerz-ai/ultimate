@@ -85,8 +85,8 @@ function assertJsonSafe(value: unknown, path: string, seen: Set<object>, file: s
   if (isPlainObject(value)) {
     guardCycle(value, path, seen, file);
     const out: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(value)) {
-      put(out, key, assertJsonSafe(item, `${path}.${key}`, seen, file));
+    for (const key of Object.keys(value)) {
+      put(out, key, assertJsonSafe(value[key], `${path}.${key}`, seen, file));
     }
     seen.delete(value);
     return out;
@@ -107,9 +107,17 @@ function assertJsonSafe(value: unknown, path: string, seen: Set<object>, file: s
  * the record the server keeps reading answers whatever the request body chose. `JSON.parse` mints a
  * real own `__proto__` key, so a row off the wire is enough. Same shape as `validate-args.ts`'s
  * `put` in `@ultimat3/mcp`; `defineProperty` writes a plain own data property whatever the name is.
+ * For a name `out` inherits, and no other: this runs per prop per render, and an assignment is cheaper.
  */
 function put(out: Record<string, JsonValue>, key: string, value: JsonValue): void {
-  Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true });
+  if (key in out) {
+    Object.defineProperty(out, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } else out[key] = value;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

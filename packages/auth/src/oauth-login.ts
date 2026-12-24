@@ -18,6 +18,7 @@ import type { IdTokenKeys } from './jwks';
 import { UNVERIFIED_ACCOUNT_RECOVERY_FIX } from './link-login';
 import { mfaChallengeRequired } from './mfa-challenge';
 import type { OAuthCallback, OAuthHandshake } from './oauth';
+import { applyGrants } from './oauth-apply-grants';
 import { oauthExchangeFailed, restartAt } from './oauth-errors';
 import {
   exchangeOAuthCode,
@@ -145,36 +146,6 @@ async function userForAccount(auth: Auth, account: AuthAccount): Promise<AuthUse
   const user = await auth.adapter.findUserById(account.userId);
   if (user === null || user.disabledAt !== null) throw loginFailed();
   return user;
-}
-
-/**
- * The grant seam applied to a row that already exists. Only the fields the seam actually returned
- * are written, and only when they differ — an unconditional `updateUser` would make every SSO
- * login a write, which is the same mistake `verifySession` used to make on every request.
- */
-async function applyGrants(auth: Auth, user: AuthUser, grants: OAuthGrants): Promise<AuthUser> {
-  const same = (a: readonly string[] | undefined, b: readonly string[]): boolean =>
-    a === undefined || (a.length === b.length && a.every((one, index) => one === b[index]));
-  const unchanged = (declared: string | null | undefined, stored: string | null): boolean =>
-    declared === undefined || (declared ?? null) === stored;
-  if (
-    unchanged(grants.orgId, user.orgId) &&
-    unchanged(grants.externalId, user.externalId) &&
-    same(grants.roles, user.roles) &&
-    same(grants.scopes, user.scopes)
-  ) {
-    return user;
-  }
-  const patched = await auth.adapter.updateUser(user.id, {
-    ...(grants.orgId === undefined ? {} : { orgId: grants.orgId ?? null }),
-    ...(grants.roles === undefined ? {} : { roles: grants.roles }),
-    ...(grants.scopes === undefined ? {} : { scopes: grants.scopes }),
-    ...(grants.externalId === undefined ? {} : { externalId: grants.externalId ?? null }),
-  });
-  // Failing closed rather than signing in with the stale row: the whole point of the seam is that
-  // the session about to be minted carries what the IdP says today.
-  if (patched === null) throw authWriteFailed('updateUser', 'x_users');
-  return patched;
 }
 
 /**
@@ -376,6 +347,28 @@ function accountFor(
   };
 }
 
+/** One other tab's sign-in, or one accepted invite, may move the account during this one. */
+const MAX_RESOLVES = 3;
+
+/**
+ * The account this identity opens, holding what the grant seam said. Moved to another org between the
+ * read and the write, it is resolved again from the start: whether this identity may open it at all,
+ * and what it leaves behind, were both judged on the org it was in.
+ */
+async function resolveGranted(auth: Auth, input: OAuthSignInInput) {
+  const { provider, providerAccountId } = input.profile;
+  for (let attempt = 0; attempt < MAX_RESOLVES; attempt += 1) {
+    const linked = await auth.adapter.findAccount(provider, providerAccountId);
+    const { user, made } = await resolveUser(auth, input, linked);
+    const { grants } = input;
+    const granted = grants === undefined ? user : await applyGrants(auth, user, provider, grants);
+    if (granted !== null) return { granted, made, linked };
+  }
+  // Failing closed rather than signing in with a stale row: the whole point of the seam is that the
+  // session about to be minted carries what the IdP says today.
+  throw authWriteFailed('updateUser', 'x_users');
+}
+
 /**
  * Mints the session for an identity the provider has already proven. MFA still applies: an
  * enrolled second factor is the user's rule, not the password path's rule.
@@ -390,10 +383,7 @@ export async function signInWithOAuth(auth: Auth, input: OAuthSignInInput): Prom
     });
   }
 
-  const linked = await auth.adapter.findAccount(provider, input.profile.providerAccountId);
-  const { user: resolved, made } = await resolveUser(auth, input, linked);
-  const granted =
-    input.grants === undefined ? resolved : await applyGrants(auth, resolved, input.grants);
+  const { granted, made, linked } = await resolveGranted(auth, input);
   const unscoped = isUnscopedIssuer(input.profile);
   // This sign-in, for this address: what the app said since of the issuer that made the account is
   // proof from the next sign-in on, never of an address the row was given meanwhile.
@@ -419,7 +409,9 @@ export async function signInWithOAuth(auth: Auth, input: OAuthSignInInput): Prom
     linked === null ? account : { ...account, id: linked.id, createdAt: linked.createdAt },
   );
 
-  if (user.mfaSecret !== null) throw await mfaChallengeRequired(auth, user.id);
+  if (user.mfaSecret !== null) {
+    throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes: [user.passwordHash] });
+  }
 
   const issued = await createSession(auth.sessions, {
     userId: user.id,

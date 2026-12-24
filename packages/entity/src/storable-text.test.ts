@@ -3,17 +3,18 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { logger } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
-import { enumerated, text, url, uuid } from './columns';
+import { enumerated, newId, text, url, uuid } from './columns';
+import { arrayOf } from './columns-data';
 import { memoryDriver } from './database';
 import { entity } from './entity';
 import { database } from './index';
 import { clearRegistry } from './registry';
-import { asStored, hasNul, resetHalfCharacterNotice } from './storable-text';
+import { asStored, hasNul, resetHalfCharacterNotices } from './storable-text';
 
-beforeEach(() => resetHalfCharacterNotice());
+beforeEach(resetHalfCharacterNotices);
 afterAll(() => {
   clearRegistry();
-  resetHalfCharacterNotice();
+  resetHalfCharacterNotices();
 });
 
 const CUT = 'Hi 👋'.slice(0, 4);
@@ -37,18 +38,75 @@ describe('a string cut mid-emoji', () => {
     expect(await db.notes.where({ title: CUT }).count()).toBe(0);
   });
 
-  test('is said once per process, never with the value, and the fix keeps whole characters', () => {
+  test('the cut the warning names keeps the character whole', () => {
+    expect(text().$parse([...'Hi 👋'].slice(0, 4).join(''))).toBe('Hi 👋');
+  });
+});
+
+describe('what is said of it: once per column and place, never with the value', () => {
+  const talks = entity('storable_talks', {
+    columns: { id: uuid().primaryKey(), title: text(), tags: arrayOf(text()), note: text() },
+  });
+  /** `[column, cause]` of every warning `work` wrote. */
+  const saidBy = async (work: () => unknown): Promise<readonly (readonly [string, string])[]> => {
     const warn = spyOn(logger, 'warn');
     try {
-      text().$parse(CUT);
-      text().$parse(CUT);
-      expect(warn.mock.calls.map((call) => call[0])).toEqual(['entity.text.half_character']);
-      expect(JSON.stringify(warn.mock.calls)).not.toContain('Hi ');
-      expect(JSON.stringify(warn.mock.calls)).toContain('[...value].slice(0, 80)');
+      await work();
+      const said = warn.mock.calls.filter(([message]) => message === 'entity.text.half_character');
+      expect(JSON.stringify(said)).not.toContain('Hi ');
+      return said.map(([, fields]) => {
+        expect(fields?.['fix']).toStartWith("[...value].slice(0, 80).join('')");
+        return [String(fields?.['column']), String(fields?.['cause'])] as const;
+      });
     } finally {
       warn.mockRestore();
     }
-    expect(text().$parse([...'Hi 👋'].slice(0, 4).join(''))).toBe('Hi 👋');
+  };
+  const row = (over: object) => ({ id: newId(), title: 'ok', tags: ['ok'], note: 'ok', ...over });
+
+  test('a row and a patch name the column, and what 34.0.0 does', async () => {
+    const said = await saidBy(() => {
+      talks.$parse(row({ title: CUT }));
+      talks.$parse(row({ title: CUT, tags: ['ok', CUT] }));
+      talks.$parsePatch({ note: CUT });
+      talks.$parse(row({}));
+    });
+    expect(said.map(([column]) => column)).toEqual([
+      'storable_talks.title',
+      'storable_talks.tags',
+      'storable_talks.note',
+    ]);
+    for (const [, cause] of said) expect(cause).toContain('34.0.0 refuses it');
+  });
+
+  test('a view of a text the handler cut names it too', async () => {
+    const said = await saidBy(() => talks.$view(['title'])['~standard'].validate({ title: CUT }));
+    expect(said.map(([column]) => column)).toEqual(['storable_talks.title']);
+  });
+
+  test('a filter names it apart: 34.0.0 finds no row by it', async () => {
+    const db = database({ talks }, { driver: memoryDriver() });
+    const said = await saidBy(async () => {
+      await db.talks.insert({ title: 'ok', tags: [], note: 'ok' });
+      await db.talks.where({ title: CUT }).count();
+      await db.talks.where({ title: CUT }).count();
+      await db.talks.andWhere('title', 'in', ['ok', CUT]).count();
+      await db.talks.andWhere('note', 'like', `${CUT}%`).count();
+    });
+    expect(said.map(([column]) => column)).toEqual(['storable_talks.title', 'storable_talks.note']);
+    for (const [, cause] of said) expect(cause).toContain('34.0.0 finds no row');
+  });
+
+  test('nothing of whole text, a refused NUL or a filter a NUL makes empty', async () => {
+    const db = database({ talks }, { driver: memoryDriver() });
+    const said = await saidBy(async () => {
+      talks.$parse(row({ title: 'Hey 👋' }));
+      expect(() => talks.$parse(row({ title: 'a\u0000' }))).toThrow('X_INVARIANT_VIOLATED');
+      await db.talks.insert({ title: 'ok', tags: [], note: 'ok' });
+      await db.talks.where({ title: 'a\u0000' }).count();
+      await db.talks.andWhere('title', 'like', '👋%').count();
+    });
+    expect(said).toEqual([]);
   });
 });
 

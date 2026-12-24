@@ -30,17 +30,18 @@ export const DEV_PERSONA_COOKIE = 'postly_dev_persona';
 const DEMO_COOKIE = 'postly_demo_member';
 
 /**
- * The seeded members (`packages/db/seeds/dev.ts`), as the development issuer vouches for them. The
- * subject IS the member's id — what a directory provisioned from Postly would carry, and the key
- * Postly's sessions resolve a member by (`sessionMember`).
+ * The seeded members (`packages/db/seeds/dev.ts`), as the development issuer vouches for them, and
+ * `lin`, whom no org has seated: who an invite is tried out on. The subject IS the account's id,
+ * `members.userId`: what a directory provisioned from Postly would carry.
  */
 export const DEV_PERSONAS: Readonly<Record<string, OidcDevUser>> = {
-  ada: { sub: seedId('member:ada'), email: 'ada@acme.example', name: 'Ada' },
-  bruno: { sub: seedId('member:bruno'), email: 'bruno@acme.example', name: 'Bruno' },
-  kenji: { sub: seedId('member:kenji'), email: 'kenji@acme.example', name: 'Kenji' },
-  mara: { sub: seedId('member:mara'), email: 'mara@tinta.example', name: 'Mara' },
+  ada: { sub: seedId('user:ada'), email: 'ada@acme.example', name: 'Ada' },
+  bruno: { sub: seedId('user:bruno'), email: 'bruno@acme.example', name: 'Bruno' },
+  kenji: { sub: seedId('user:kenji'), email: 'kenji@acme.example', name: 'Kenji' },
+  mara: { sub: seedId('user:mara'), email: 'mara@tinta.example', name: 'Mara' },
+  lin: { sub: seedId('user:lin'), email: 'lin@postly.example', name: 'Lin' },
 };
-const ADA: OidcDevUser = { sub: seedId('member:ada'), email: 'ada@acme.example', name: 'Ada' };
+const ADA: OidcDevUser = { sub: seedId('user:ada'), email: 'ada@acme.example', name: 'Ada' };
 
 const personaOf = (request: Request): OidcDevUser => {
   const cookies = request.headers.get('cookie');
@@ -49,10 +50,10 @@ const personaOf = (request: Request): OidcDevUser => {
 };
 
 /**
- * Postly's `toActor`: the issuer's subject is a member id, and a member whose verified address the
- * issuer repeats is SEATED — the `x_users` row a session is keyed on is written under the member's
- * own id the first time they sign in, so a seeded database needs none. Anyone else signs in as an
- * identity nobody seated: no grants, and every `can()` denies them by name. The role stays the
+ * Postly's `toActor`: the issuer's subject is an account id, and a member whose verified address the
+ * issuer repeats has that account MADE: the `x_users` row a session is keyed on is written under
+ * the `userId` their seat already names, so a seeded database needs none. Anyone else signs in as
+ * an identity nobody seated: no grants, and every `can()` denies them by name. The role stays the
  * membership's (`./authenticator.ts`), so this returns no grants of its own.
  */
 export const seatMember =
@@ -84,7 +85,7 @@ export const seatMember =
     } catch (error) {
       if (!seatTaken(error)) throw error;
       // A concurrent first sign-in seated them between the read and the write. Its row counts only
-      // if it is the one this call meant to write: the member's id at the member's address.
+      // if it is the one this call meant to write: the seat's account at the member's address.
       const winner = await adapter.findUserById(sub);
       if (winner === null || normaliseEmail(winner.email) !== normaliseEmail(email)) throw error;
       created = winner;

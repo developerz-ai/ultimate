@@ -70,8 +70,34 @@ const MAX_ROUNDS = 100;
 interface Plan {
   readonly at?: number;
   readonly fault?: 'kill' | 'lose';
-  /** Every forward ack dies: the run fails for good on its final attempt and unwinds. */
+  /** The body fails once it has done everything: the run fails for good on its final attempt. */
   readonly forceFail: boolean;
+}
+
+/** Why a run forced to fail does: input to the worker, never a verdict. */
+class ForcedFailure extends Error {
+  override readonly name = 'ForcedFailure';
+}
+
+/**
+ * `handle` with a body that throws after its last step, until disposed. A failure and not a lost ack:
+ * a run killed after its last step had finished, and completes.
+ */
+function failingAtItsEnd<I>(handle: JobHandle<I>): Disposable {
+  const { run } = handle;
+  const seat = (value: JobHandle<I>['run']): void => {
+    Object.defineProperty(handle, 'run', {
+      value,
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+  };
+  seat(async (args) => {
+    await run(args);
+    throw new ForcedFailure('crashProof made this run fail for good');
+  });
+  return { [Symbol.dispose]: () => seat(run) };
 }
 
 interface Ran {
@@ -122,7 +148,6 @@ async function runOnce<I>(
       : (op.call === 'ack' || op.call === 'nack') && op.jobId === ids.job;
   const decide = (op: SimOp): SimDecision => {
     if (!isOwn(op)) return SEND_AND_ANSWER;
-    if (plan.forceFail && op.call === 'ack') return { before: 'kill', after: 'answer' };
     boundaries.push(labelOf(op));
     if (boundaries.length !== plan.at || plan.fault === undefined) return SEND_AND_ANSWER;
     // A step write lands and then the worker dies; a settle dies before it is sent.
@@ -150,6 +175,7 @@ async function runOnce<I>(
   const queued = await world.enqueue(handle, input);
   ids.job = queued.id;
   ids.run = queued.runId;
+  using _failing = plan.forceFail ? failingAtItsEnd(handle) : undefined;
   await drive(world);
   const row = (await world.rows()).find((one) => one.id === queued.id);
   const code = /\b(X_[A-Z0-9_]+)\b/.exec(row?.lastError ?? '')?.[1];
@@ -220,8 +246,8 @@ export async function crashProof<I>(
   const modes: readonly CrashBoundary['mode'][] = handle.compensates
     ? ['clean', 'forced-fail']
     : ['clean'];
-  // A kill on the final attempt of a compensating job unwinds it: that run is held to the run
-  // forced to fail for good, never to the clean one it no longer resembles.
+  // A kill on the final attempt of a compensating job, short of its last step, unwinds it: that run is
+  // held to the run forced to fail for good, never to the clean one it no longer resembles.
   const failed = handle.compensates
     ? await runOnce(handle, input, { forceFail: true }, options)
     : undefined;

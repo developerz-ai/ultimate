@@ -110,6 +110,7 @@ export {
   type QueueState,
   type QueueStore,
 } from './offline-queue';
+export { mayHaveLanded } from './outbox-verdict';
 export {
   listenForDrain,
   localOutbox,

@@ -42,8 +42,7 @@ describe('channels in the contract diff', () => {
     ).toEqual(
       [
         ['breaking', 'channels.org-feed.policy'],
-        ['breaking', 'channels.org-feed.permissions.post:admin'],
-        ['additive', 'channels.org-feed.permissions.post:read'],
+        ['additive', 'channels.org-feed.policy'],
       ].sort(),
     );
   });

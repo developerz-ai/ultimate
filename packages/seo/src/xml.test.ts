@@ -149,6 +149,10 @@ describe('absoluteUrl', () => {
     expect(absoluteUrl('https://example.com', 'https://other.com/x')).toBe('https://other.com/x');
   });
 
+  test('a scheme is one in any case', () => {
+    expect(absoluteUrl('https://example.com', 'HTTPS://other.com/x')).toBe('HTTPS://other.com/x');
+  });
+
   test('a non-http(s) absolute-looking path is NOT treated as passthrough', () => {
     expect(absoluteUrl('https://example.com', 'ftp://x')).toBe('https://example.com/ftp://x');
   });

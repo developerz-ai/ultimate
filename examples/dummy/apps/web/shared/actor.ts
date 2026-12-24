@@ -13,11 +13,12 @@
  * registered the service, so every `app/` render was a `TypeError` on `undefined.actor()`.
  */
 
+import { NotAMember } from '@postly/core';
 import type { MemberId, OrgId, PlanCode } from '@postly/domain';
 import { memberId, orgId } from '@postly/domain';
 import { type Actor, actorFact, type Ctx, useContext, userActor } from '@ultimat3/core';
 import { actorHas, type KnownPermission } from '@ultimat3/policy';
-import type { MemberView, OrgView } from '../app/orgs/entity';
+import type { MemberView, OrgView, SeatedMember } from '../app/orgs/entity';
 import { ActorUnresolved } from './errors';
 
 /**
@@ -47,12 +48,20 @@ export interface AppActor {
  * fixture that needs one. A hand-built object literal would be a second answer to what carries the
  * member row, and the first thing to drift when a fact is added.
  *
+ * `id` is the ACCOUNT that holds the seat, as `@ultimat3/auth` means it: signing out ends what this
+ * id owns, a browser's push device among it. The seat is the `memberId` fact `memberOf()` reads.
+ * A seat nobody has claimed acts as nobody.
+ *
  * `roles: [member.role]` and not a bare role field: `@ultimat3/policy` expands `actor.roles` into
  * the permission set, so the membership column IS the grant with no mapping table in between.
  */
-export const postlyActor = (init: { readonly member: MemberView; readonly org: OrgView }): Actor =>
-  userActor({
-    id: init.member.id,
+export const postlyActor = (init: {
+  readonly member: SeatedMember;
+  readonly org: OrgView;
+}): Actor => {
+  if (init.member.userId === null) throw new NotAMember(init.member.id);
+  return userActor({
+    id: init.member.userId,
     orgId: init.member.orgId,
     roles: [init.member.role],
     // The member's SAVED locale and zone. `@ultimat3/http`'s auth stage re-resolves the request's
@@ -60,8 +69,9 @@ export const postlyActor = (init: { readonly member: MemberView; readonly org: O
     // English browser reads his own language and clock, and a language cookie still wins.
     locale: init.member.locale,
     tz: init.member.tz,
-    facts: { member: init.member, org: init.org },
+    facts: { memberId: init.member.id, member: init.member, org: init.org },
   });
+};
 
 /**
  * The acting org's plan, off the facts the request boundary resolved — what a per-call `rateLimit`

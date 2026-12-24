@@ -37,7 +37,7 @@ import { listJobs, retryJob, showJob } from './jobs-report';
 import { renderJobTable } from './jobs-table';
 import { msg } from './messages';
 import type { CommandResult } from './output';
-import { flagString } from './parse';
+import { flagString, typedCommand } from './parse';
 
 export { JOBS_SUBCOMMANDS } from './cmd-jobs-spec';
 
@@ -288,7 +288,7 @@ export const jobsCommand: CliCommand = {
     // A verb that writes a queue row, through this command's own boot: beside an `x dev` holding
     // the embedded database it is a second PGlite writer, and the holder's next write undoes it.
     if (WRITING_SUBCOMMANDS.has(sub)) {
-      await refuseEmbeddedWriteBesideDev(root, ctx.env, ['jobs', sub, ...ctx.args.positionals]);
+      await refuseEmbeddedWriteBesideDev(root, ctx.env, typedCommand(ctx.args));
     }
     return withJobDriver(root, ctx, (driver) => {
       if (sub === 'show') return runShow(driver, ctx);

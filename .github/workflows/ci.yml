@@ -319,10 +319,20 @@ jobs:
   # and every scripts test naming a version). Only a pull request reaching `scripts/`, those CLI
   # paths, a stamp reader or a suite importing one, or a `package.json`; no list is a full run.
   # Beside the gate: nothing waits on this job.
+  #
+  # Two runners, `bun test --shard` over the one list each computes from the same tree: in one
+  # process the 568 files were 258 s, the longest step of the whole run (51607306439, 2026-12-24),
+  # so a pull request's answer waited on it. Dealt by the committed weights the gate's parts use.
   release-rehearsal:
+    name: release-rehearsal (${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    strategy:
+      # Both halves' findings from one run, as the gate's parts give them.
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
     steps:
       # Depth 2: a pull request checks out its merge commit, whose first parent is the base tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -358,11 +368,15 @@ jobs:
           [ -z "$refs" ] || git fetch --no-tags --depth=1 origin $refs
       - name: the version-sensitive suites, on the stamped tree
         if: steps.due.outputs.due == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           bun run scripts/release-rehearse.ts --suites --json > "$RUNNER_TEMP/suites.json"
           jq -r '.summary' "$RUNNER_TEMP/suites.json"
           mapfile -t paths < <(jq -r '.data.suites[]' "$RUNNER_TEMP/suites.json")
-          bun test --parallel "${paths[@]}"
+          # The weights in the shape bun reads: it deals the shards by them, and starts the slowest first.
+          jq '{version: 1, files}' scripts/lib/ci/test-weights.json > "$RUNNER_TEMP/timings.json"
+          bun test --parallel "--shard=$SHARD" "--timings=$RUNNER_TEMP/timings.json" "${paths[@]}"
 
   # The framework gate, one part per runner. Every part is the same command a contributor runs —
   # `bun run verify --only <steps>` — over a slice of the one step list, and none of them is a

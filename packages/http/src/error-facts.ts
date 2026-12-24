@@ -13,6 +13,7 @@ import {
   renderCauseValue,
   renderFixShellArg,
   singleLine,
+  spellFix,
   stringField,
 } from '@ultimat3/core';
 import type { ValidationIssue } from '@ultimat3/schema';
@@ -101,11 +102,13 @@ export const factsOf = (error: unknown): ErrorFacts => {
     // `renderFixShellArg` and this tree's gate; nothing else has. A framework error that crossed a
     // wire and lost its brand falls to the generated line below, which is honest rather than a
     // command it did not author.
-    fix:
+    // Spelt as this process's reader runs it: `bunx x …` under an app's `x dev`.
+    fix: spellFix(
       (isUltimateError(error) ? str(error, 'fix') : undefined) ??
-      (FRAMEWORK_CODE.test(code)
-        ? `x errors explain ${renderFixShellArg(code, '<the code above>')} --json   # then fix the throwing call site`
-        : 'x errors list --json   # then fix the throwing call site'),
+        (FRAMEWORK_CODE.test(code)
+          ? `x errors explain ${renderFixShellArg(code, '<the code above>')} --json   # then fix the throwing call site`
+          : 'x errors list --json   # then fix the throwing call site'),
+    ),
     callerFix: isUltimateError(error) ? str(error, 'callerFix') : undefined,
     // An `UltimateError` already resolved this at construction, so the fallback only fires for a
     // throwable the framework did not build: the registry's answer, a docs-site page for a framework code.

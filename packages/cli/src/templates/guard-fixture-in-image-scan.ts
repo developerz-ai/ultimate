@@ -1,10 +1,19 @@
 // What the two image guards (`fixture-in-image`, `image-excluded-import`) both read, as source text
-// each guard file carries — a guard imports nothing but types, so a helper is embedded: the
-// dockerignore as a predicate, the runtime imports of a file, and the image's packages and paths.
+// each guard file carries — a guard imports nothing of the framework but types, so a helper is
+// embedded: the dockerignore's one reader (`guard-dockerignore-rules.ts`, as its own text), the
+// runtime imports of a file, and the image's packages and paths.
 
+// why: a template is built synchronously, and Bun reads a file only asynchronously.
+import { readFileSync } from 'node:fs';
 import { TS_BLANK_SOURCE } from './guard-raw-motion-ts-scan';
 
-export const IMAGE_SCAN_SOURCE = `${TS_BLANK_SOURCE}
+const DOCKERIGNORE_READER = readFileSync(
+  new URL('./guard-dockerignore-rules.ts', import.meta.url),
+  'utf8',
+);
+
+export const IMAGE_SCAN_SOURCE = `${DOCKERIGNORE_READER}
+${TS_BLANK_SOURCE}
 /** The ignore file BuildKit reads for \`docker/Dockerfile\`: what it drops, the image never has. */
 export const DOCKERIGNORE = 'docker/Dockerfile.dockerignore';
 
@@ -43,34 +52,15 @@ export const valueImports = (text: string): readonly { spec: string; index: numb
     index: match.index ?? 0,
   }));
 
-/**
- * The dockerignore's rules, as a predicate over app-root-relative POSIX paths. As Docker reads
- * them: in order, the LAST rule matching a path decides, and a \`!\` rule re-includes — so
- * \`fixtures\` then \`!fixtures/keep.ts\` ships that one file. Each pattern compiles once.
- */
+/** Whether \`docker build\` leaves a path out: app-root-relative, POSIX. Asked of a path once. */
 export function ignoredBy(dockerignore: string): (path: string) => boolean {
-  const rules = dockerignore
-    .split('\\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'))
-    .map((line) => {
-      const keep = line.startsWith('!');
-      // Docker cleans each pattern first: \`./scripts\`, \`/scripts\` and \`scripts/\` are \`scripts\`.
-      const raw = keep ? line.slice(1).trim() : line;
-      const pattern = normal(raw) ?? raw;
-      // Docker drops a matched DIRECTORY whole, so a pattern also answers everything under it.
-      const globs = /[*?[]/.test(pattern)
-        ? [new Bun.Glob(pattern), new Bun.Glob(\`\${pattern}/**\`)]
-        : undefined;
-      const matches = (path: string): boolean =>
-        globs === undefined
-          ? path === pattern || path.startsWith(\`\${pattern}/\`)
-          : globs.some((glob) => glob.match(path));
-      return { keep, matches };
-    });
+  const letInBy = imageRules(dockerignore);
+  const answers = new Map<string, boolean>();
   return (path) => {
-    let ignored = false;
-    for (const rule of rules) if (rule.matches(path)) ignored = !rule.keep;
+    const known = answers.get(path);
+    if (known !== undefined) return known;
+    const ignored = letInBy(path) === undefined;
+    answers.set(path, ignored);
     return ignored;
   };
 }

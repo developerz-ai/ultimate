@@ -13,13 +13,10 @@ import { excerptOf } from '@postly/domain';
 import { useT } from '@postly/i18n';
 import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
-import {
-  actionHttpPath,
-  derivePath,
-  FORM_KEY_FIELD,
-  useActionAnswer,
-  useFormKey,
-} from '@ultimat3/action';
+import { actionHttpPath, derivePath, useActionAnswer, useFormKey } from '@ultimat3/action';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
+import { seedId } from '@ultimat3/entity';
+import { catalogSubset } from '@ultimat3/i18n/subset';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import {
@@ -37,12 +34,11 @@ import {
 import { Show } from 'solid-js';
 import type { Api } from '../../../api';
 import { useActor, useCan } from '../../../shared/actor';
-import { memberQueries } from '../../../shared/client';
 import { memberName } from '../../../shared/member-name';
-import { pluralFormsOf } from '../../../shared/plural-forms';
 import { oneRow } from '../../../shared/rows';
 import { Layout, updateBannerIsland } from '../../layout';
 import { useViewer } from '../../viewer-context';
+import { postById } from '../queries/post-by-id';
 import { ActionRefusal } from '../ui/action-refusal';
 import { LikeButton } from '../ui/like-button';
 import styles from './page.module.scss';
@@ -127,83 +123,14 @@ export const config = defineRoute({
    * pressed something, and every like elsewhere would be invisible until then. 115 B buys that.
    */
   hydrate: 'idle',
+  // What each earlier raise bought is in this file's `git log`.
+  // measured: 240,307 B (2026-12-24; x build --target static; was 229,822, summed by hand and never
+  // enforced: `params` is what lets the build weigh this route) — why: the page boot +7,495 B
+  // (87,307 → 94,802), a write queued offline that is refused is kept for the page to show and one
+  // that waits is asked about again; the like control and the count +2,109 B, `subsetTranslator`, the
+  // framework's plural forms where the app had a copy of its own. Raised 225kb → 235kb.
+  budget: { js: '235kb', params: { id: seedId('post:tenancy') } },
   /**
-   * measured: 137,060 B (2026-09-22; `x build`'s `buildIslands`, `buildPageBoot`,
-   * `hydrateRuntimeBytes`) — the like control 78,050 + the header's count 26,927 + the update
-   * banner 712 + the page boot 29,627 + the `idle` runtime 1,744, against 137,216.
-   * Counted the way the `budgets` step sums a document (`packages/cli/src/budgets.ts`): every
-   * executable `<script src>` it carries — the page boot included, only `/x-sw-register.js` is
-   * exempt (`FRAMEWORK_SCRIPTS`) — plus every island chunk and the inline hydration runtime.
-   * why: "one record, many places" — two islands read `posts:<id>` from the page's store, and a
-   * like is optimistic, survives a reload offline and replays once (`posts` is `persist: true`);
-   * the like control also carries the socket's "a new build is live" notice, and the layout's
-   * banner — the service worker's half — is its own 712 B island. Each island is its own bundle
-   * (`splitting: false`, plan 101 decision 12), so each carries its own copy of the page's
-   * realtime — 26,444 B of the header's count is the like control's too. Down from 145,000 when
-   * the outbox left the like control for the page boot (7,940 B); the shared runtime is #505, and
-   * this number comes DOWN again when it lands.
-   *
-   * measured: 155,790 B (2026-09-28: 137,060 above + the router 18,276 + 40 in the runtime + 207
-   * in each of the two islands that reach core's transport, each measured by
-   * `x build --target static` on `/posts/new`, `/settings` and `/feed` — a dynamic route that build
-   * does not prerender), against 156,160 (`152.5kb`).
-   * why: client navigation (`navigation: { client: ['app'] }` in `app.config.ts`) — the router,
-   * `/_x/navigation/<hash>.js`, 18,276 B on every `app/` document, charged like the page boot: it
-   * is interactivity this app opted into, and a route cannot remove it; `/settings`' reason for the island bytes.
-   *
-   * measured: 156,585 B (2026-09-28: 155,790 above + the router's 795, measured by
-   * `x build --target static` on `/posts/new` and `/settings`), against 157,184 (`153.5kb`).
-   * why: the router's input fixes (22.8.1) — a click the view transition aimed at `<html>` is given
-   * to the element under the pointer, a press skips the running transition, and a press or click
-   * cancels the pending prefetch, so a fast click sends one request, not two (+795 B).
-   *
-   * raised 153.5kb → 156.5kb, measured 159,862 B (2026-10-05, plan 101 sweep 9, #505; summed the
-   * way the 2026-09-22 line is, from `buildIslands` and `buildPageBoot`, because this route is not
-   * prerendered and `x verify` weighs no value of `:id`) — the like control 41,738 + the header's
-   * count 26,865 + the update banner 710 + the page boot 68,856 + the router and the `idle`
-   * runtime 21,693, against 160,256. The same sum the same day before it: 181,414 (85,609 +
-   * 36,115 + 710 + 37,287 + 21,693) — unenforced, it had grown past `153.5kb` unseen.
-   * why: −21,552 B. The page runtime (the store, the socket host, the channel book) is in the page
-   * boot, once, and neither island carries a copy: the like control lost 43,871 B, the count
-   * 9,250. What both islands still each carry is solid-js and the error tables (#505 cut 2).
-   *
-   * raised 156.5kb → 173kb, measured 177,027 B (2026-11-05, plan 101 wave 5a; the same sum, because
-   * the static report still lists `:id` `weighable: false`) — the like control 41,477 + the count
-   * 23,488 + the banner 710 + the page boot 79,905 + the router 29,218 + the inline runtime 2,229,
-   * against 177,152. why: the same sum on main is 171,914, already 11,658 B past `156.5kb` and
-   * unenforced, as this budget has been since it was written: the page boot 68,856 → 78,468, the
-   * router's growth, across plan 101's waves. This wave's +5,113 B: the like control +2,267, nearly
-   * all `pollEvery`'s timer, the once-a-minute repair read behind an at-most-once channel; the page
-   * boot +1,437, a pinned read's URL and the session flag; the router +1,409, `refresh()` keeping
-   * the same visitor's focus.
-   *
-   * raised 173kb → 209.5kb, measured 214,059 B (2026-11-06, plan 101 slice 41; the same sum, from
-   * `buildIslands` and `x verify --only budgets`' charges on the routes it weighs) — the like
-   * control 44,182 + the count 23,574 + the summary 30,272 + the banner 710 + the page boot 82,123
-   * + the router 29,570 + `/x-client-vitals.js` 1,202 + the inline runtime 2,426.
-   * why: +30,272 B is the summary island: `summarize` read token by token through the typed
-   * client's `.stream()` — `rpc`, core's transport and `clientStream`, which no other island on
-   * this page carried. The other +6,760 B is the page boot, the router and the vitals beacon
-   * growing since 2026-11-05 on every `app/` route, not this island.
-   *
-   * raised 209.5kb → 214.5kb, measured 219,471 B (2026-12-23, the same sum) — the three islands
-   * 96,672 + the page boot 85,134 + the router 33,981 + the vitals beacon 1,202 + the inline
-   * runtime 2,482.
-   * why: +5,928 B is an error boundary at each island's root, so an uncaught error in one island
-   * no longer freezes the other two, which share its Solid instance.
-   *
-   * raised 214.5kb → 225kb, measured 229,822 B (2026-12-23, the same sum) — the three islands and
-   * the banner 99,830 + the page boot 87,307 + the router 38,866 + the vitals beacon 1,202 + the
-   * inline runtime 2,617.
-   * why: the router +4,885 B, a form submitted without a page load and a draft Back keeps; the
-   * islands, which keep what was typed or picked before they mounted (`mountOver`); the page boot
-   * +2,173 B, a refused realtime session that heals.
-   */
-  budget: { js: '225kb' },
-  /**
-   * `postById` is a read, so it comes off the query client — `client` posts actions, and the two
-   * registries are separate keys on `Api` precisely so this cannot be confused.
-   *
    * The org is required input, not an optional filter: `postRead` decides on it, and a
    * tenant-columned read that names no org is `X_TENANCY_UNSCOPED`. It comes off the actor rather
    * than the URL because `/posts/{id}` carries no tenant and an id from another org must read as
@@ -211,9 +138,7 @@ export const config = defineRoute({
    */
   load: async ({ params }): Promise<PostPage> => {
     const postId = params.id ?? '';
-    // Both instants arrive as the `Date`s the row type says: the read names them on the wire and
-    // the query client revives them, nested comments included.
-    const row = oneRow(await memberQueries.postById({ orgId: useActor().orgId, postId }), postId);
+    const row = oneRow(await postById({ orgId: useActor().orgId, postId }), postId);
     // Publish, withdraw and comment all declare `native`: each lands back here, and a refused one
     // left its code in the flash. Read once, here, where a header can still be set.
     // The key makes each of them one submission: a double click publishes, or comments, once.
@@ -230,7 +155,7 @@ export const config = defineRoute({
  * The row the loader unwrapped, not the page of rows the read answered — and what the last native
  * form on this page left, and the key its forms carry. Both optional: a test's `load` answers the row.
  */
-type PostPage = Awaited<ReturnType<typeof memberQueries.postById>>[number] & {
+type PostPage = Awaited<ReturnType<typeof postById>>[number] & {
   readonly answer?: ActionAnswer | null;
   readonly formKey?: string | null;
 };
@@ -247,7 +172,7 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
    */
   const canPublish = useCan('post:publish');
   /** Every plural form of the count, for both islands: the count they show can be any number. */
-  const likes = pluralFormsOf(t, 'app.post.likes');
+  const likes = catalogSubset(t, ['app.post.likes']);
 
   return (
     <Layout banner={Banner} here={`/posts/${props.data.id}`}>
@@ -260,7 +185,8 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
             <p class={styles.draft}>{t('app.post.draftNotice')}</p>
           </Show>
 
-          <p class={styles.meta}>
+          {/* A `<div>`: an island's wrapper is one, and a `<p>` ends where a `<div>` begins. */}
+          <div class={styles.meta}>
             {t('site.blog.by', { name: memberName(t, props.data.authorName) })}
             {/* The header's count: the same record the like control below writes. */}
             <LikesBadge postId={props.data.id} likeCount={props.data.likeCount} likes={likes}>
@@ -268,10 +194,15 @@ export function Page(props: { readonly data: PostPage }): JSX.Element {
             </LikesBadge>
             <Show when={props.data.publishedAt}>
               {(publishedAt) => (
-                <DateTime value={publishedAt()} timeZone={viewer.zone} dateStyle="long" />
+                <DateTime
+                  value={publishedAt()}
+                  timeZone={viewer.zone}
+                  dateStyle="long"
+                  timeStyle="short"
+                />
               )}
             </Show>
-          </p>
+          </div>
 
           {/*
             The body is markdown a member — or a model through `summarize` — wrote: parsed to a

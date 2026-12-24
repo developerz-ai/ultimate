@@ -13,6 +13,7 @@ import {
   ORG_KEY_PREFIX,
 } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
+import { AUTH_CLOCK_SLACK_MS } from './store-clock';
 
 /**
  * Where a limiter's counters live. A limiter says which it provides; `AuthRateLimitPolicy` says
@@ -204,6 +205,19 @@ export function memoryAuthLimiter(
     return fresh;
   };
 
+  /**
+   * What the clock wrote before it was set back, made an instant of now: the shared limiter's rule
+   * (`rate-limit-postgres.ts`). Missing would be a fresh allowance, as it says an hour more locked out.
+   */
+  const settle = (bucket: Bucket, nowMs: number): void => {
+    const { windowMs, lockoutMs } = policy;
+    const ahead = (atMs: number): boolean => atMs > nowMs + AUTH_CLOCK_SLACK_MS;
+    if (!ahead(bucket.lockedUntilMs - lockoutMs) && !bucket.failures.some(ahead)) return;
+    if (ahead(bucket.lockedUntilMs - lockoutMs)) bucket.lockedUntilMs = nowMs + lockoutMs;
+    bucket.failures = bucket.failures.map((atMs) => (ahead(atMs) ? nowMs : atMs));
+    bucket.forgetAtMs = Math.max(bucket.lockedUntilMs, nowMs + windowMs);
+  };
+
   const sweep = (nowMs: number): void => {
     lastSweepMs = nowMs;
     for (const [key, bucket] of buckets) {
@@ -235,6 +249,7 @@ export function memoryAuthLimiter(
     async reserve(key) {
       const nowMs = clock.now().getTime();
       const existing = buckets.get(key);
+      if (existing !== undefined) settle(existing, nowMs);
       if (existing !== undefined && existing.lockedUntilMs > nowMs) {
         throw accountLocked(key, Math.ceil((existing.lockedUntilMs - nowMs) / 1000));
       }
@@ -268,7 +283,9 @@ export function memoryAuthLimiter(
     },
     async lockedUntil(key) {
       const bucket = buckets.get(key);
-      if (bucket === undefined || bucket.lockedUntilMs <= clock.now().getTime()) return null;
+      const nowMs = clock.now().getTime();
+      if (bucket !== undefined) settle(bucket, nowMs);
+      if (bucket === undefined || bucket.lockedUntilMs <= nowMs) return null;
       return new Date(bucket.lockedUntilMs);
     },
     async reset() {

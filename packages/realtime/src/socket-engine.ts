@@ -37,7 +37,7 @@ export interface SocketEngineOptions {
   readonly heartbeatMs?: number;
 }
 
-/** A tab beats every heartbeat; three missed beats and its port is reaped — a tab has no close. */
+/** A tab beats every heartbeat; three missed and it is asked, and one that is silent still is reaped. */
 export const REAP_AFTER_BEATS = 3;
 
 export class SocketEngine {
@@ -54,6 +54,8 @@ export class SocketEngine {
   #up = false;
   #attempt = 0;
   #reconnect: (() => void) | null = null;
+  /** The armed wait is the slot a draining node gave this socket, not this engine's own backoff. */
+  #slotted = false;
   #reaper: (() => void) | null = null;
   #hello: Frame | null = null;
   /** The node has said a word on THIS socket that is not a refusal of its session. */
@@ -97,6 +99,7 @@ export class SocketEngine {
       asked: false,
       unanswered: false,
       lastSeen: this.#now(),
+      pinged: false,
       topics: new Set(),
       lives: new Map(),
     };
@@ -108,6 +111,7 @@ export class SocketEngine {
   #fromPort(attached: AttachedPort, message: unknown): void {
     if (!this.#ports.has(attached.id) || typeof message !== 'object' || message === null) return;
     attached.lastSeen = this.#now();
+    attached.pinged = false;
     const typed = message as PortMessage;
     if (typed.t === 'open') {
       const arriving = !attached.asked;
@@ -121,6 +125,13 @@ export class SocketEngine {
       // A page arriving is a fresh reason to believe the node is back (a reload, a deploy): the
       // wait an earlier page's failures built up is not this page's to inherit.
       if (arriving && this.#socket === null) this.#restartCurve();
+      // A slot outlasts the time a tab gives an `open` before it takes this port for dead: it re-hosted
+      // and dialled there and then, with every other tab whose slot was later. Told no, it asks again
+      // on its own curve, which says it is there and picks up a socket another page brought back.
+      if (this.#reconnect !== null && this.#slotted) {
+        this.#refuse(attached);
+        return;
+      }
       this.#dial();
       return;
     }
@@ -191,7 +202,12 @@ export class SocketEngine {
     } catch {
       return;
     }
-    if (frame.type === 'hello') this.#hello = frame;
+    if (frame.type === 'hello') {
+      this.#hello = frame;
+      // The node repeats the notice behind every `hello` it still holds for. Remembered past that, a
+      // deploy rolled back told each page of this build to reload, and the reloaded one again.
+      this.#update = null;
+    }
     if (!refusesSession(frame)) this.#welcomed();
     switch (frame.type) {
       case 'hello':
@@ -231,6 +247,9 @@ export class SocketEngine {
       return;
     }
     this.#socket = socket;
+    // From the dial, not from the open: a network that swallows the handshake is silent too, and a
+    // browser waits minutes for one. Nothing is sent before the open; two silent beats end it.
+    this.#heartbeat.start(this.#now());
     socket.onOpen(() => {
       if (this.#socket !== socket) return;
       this.#up = true;
@@ -264,15 +283,19 @@ export class SocketEngine {
     this.#heartbeat.stop();
     socket?.close(1000, 'engine reconnect');
     this.#router.clear();
-    for (const attached of this.#ports.values()) {
-      if (attached.open) this.#post(attached, { t: 'close', code: 1006 });
-      attached.open = false;
-    }
+    for (const attached of this.#ports.values()) this.#refuse(attached);
     if (this.#ports.size > 0) this.#scheduleReconnect(afterMs);
+  }
+
+  /** Its virtual socket is closed; a tab with none open is told nothing. */
+  #refuse(attached: AttachedPort): void {
+    if (attached.open) this.#post(attached, { t: 'close', code: 1006 });
+    attached.open = false;
   }
 
   #scheduleReconnect(afterMs: number | null): void {
     if (this.#reconnect !== null) return;
+    this.#slotted = afterMs !== null;
     const rng = this.#options.rng ?? Math.random;
     const delay =
       // `#attempt` counts reconnects already scheduled, from 0; the wait being armed is the next one.
@@ -311,24 +334,32 @@ export class SocketEngine {
   }
 
   /**
-   * A silent port, released — and TOLD first. Silent is usually a closed tab, but a hidden tab the
-   * browser throttled is silent too, and it was released without a word: its virtual socket stayed
-   * "open" over a port nobody read, and that tab's realtime was dead until a reload. Told, its
-   * client goes offline and redials, and the page re-hosts (`socket-host.ts`'s `rehosting`).
+   * A port that answers nothing, released — and TOLD first. Usually a closed tab, but a page the
+   * browser froze is as silent and may be thawed: told, it goes offline and dials over a new port
+   * (`socket-host.ts`'s `rehosting`), instead of holding this one as a live socket for good.
    */
   #reap(attached: AttachedPort): void {
-    if (attached.open) this.#post(attached, { t: 'close', code: 1006 });
+    this.#refuse(attached);
+    this.#post(attached, { t: 'bye' });
     this.#detach(attached);
   }
 
-  /** A `MessagePort` has no close event: a port silent for three beats is a closed tab. */
+  /**
+   * A `MessagePort` has no close event, so a silent port is a closed tab: once it has been ASKED.
+   * The silence alone is a hidden tab's timers, run once a minute, or a laptop that slept.
+   */
   #armReaper(): void {
     if (this.#reaper !== null) return;
     this.#reaper = this.#schedule(() => {
       this.#reaper = null;
       const cutoff = this.#now() - REAP_AFTER_BEATS * this.#portBeatMs();
       for (const attached of [...this.#ports.values()]) {
-        if (attached.lastSeen < cutoff) this.#reap(attached);
+        if (attached.lastSeen >= cutoff) continue;
+        if (attached.pinged) this.#reap(attached);
+        else {
+          attached.pinged = true;
+          this.#post(attached, { t: 'ping' });
+        }
       }
       if (this.#ports.size > 0) this.#armReaper();
     }, this.#portBeatMs());

@@ -16,7 +16,7 @@ Wraps `apps/web`'s `app/` surface in a Tauri window:
 | UI | the existing `app/` routes — no second component tree |
 | Data | the same typed client against a configured `APP_URL` |
 | Offline | the tier-3 persisted store already in `liveFeed`, so the desktop app is offline-capable on day one |
-| Auth | the same Better Auth session, stored in the OS keychain instead of a cookie jar |
+| Auth | the same session (`apps/web/app/auth/`), stored in the OS keychain instead of a cookie jar |
 | Updates | Tauri's updater, keyed on the same immutable build id the web app uses |
 
 ## Why not Electron

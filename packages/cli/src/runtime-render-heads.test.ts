@@ -182,6 +182,29 @@ describe('unit · the document-level heads, on every mode and every page', () =>
     expect((await faviconBytes(bare)).contentType).toBe('image/png');
     rmSync(bare, { recursive: true, force: true });
   });
+  // A container's files never change, so it does not look at its config again for every document. The
+  // file is removed here to see who still reads it; in `x dev` a save is seen by the next render.
+  test.each([
+    ['a container reads the declaration once', true, true],
+    ['x dev reads it for every document', false, false],
+  ])('%s', async (_what, memoStatic, linked) => {
+    const root = await appRoot(
+      "export const config = { name: 'fixture', site: { favicon: 'assets/brand/icon.svg' } };\n",
+      { 'apps/web/site/assets/brand/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+    );
+    register({ file: 'apps/web/app/feed/page.tsx', render: 'ssr' });
+    const server = httpServer({
+      routes: appRoutes({ buildId: BUILD_ID, root, memoStatic }),
+      role: 'web',
+      config: defineHttpConfig({ dev: true, buildId: BUILD_ID, rateLimit: { scope: 'process' } }),
+    });
+    const page = async (): Promise<string> =>
+      (await server.fetch(new Request('http://dev.test/feed'))).text();
+    expect(await page()).toContain('rel="icon"');
+    rmSync(join(root, 'app.config.ts'));
+    expect((await page()).includes('rel="icon"')).toBe(linked);
+    rmSync(root, { recursive: true, force: true });
+  });
   // The favicon is resolved AT BOOT, so a document never asks the asset table for it: a route
   // renders with no site asset table installed at all, and no favicon setup.
   test('a route renders with no asset resolver installed, and no favicon setup', async () => {

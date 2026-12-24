@@ -17,7 +17,13 @@ const FIRST_PAGE = `select * from members where org_id = '${ORG}' ${ORDER}`;
 /** A continuation page as the runtime sends it: every value bound, a `(role, created_at, id)` cursor. */
 const NEXT_PAGE = `select * from members where org_id = $1 and (role, created_at, id) > ($2, $3, $4) ${ORDER}`;
 
-type PlanNode = { 'Node Type'?: string; 'Index Name'?: string; Plans?: PlanNode[] };
+type PlanNode = {
+  'Node Type'?: string;
+  'Index Name'?: string;
+  'Parent Relationship'?: string;
+  Filter?: string;
+  Plans?: PlanNode[];
+};
 
 describe('the tenant policy keeps a keyset page on its index', () => {
   const client = pgliteClient();
@@ -47,10 +53,17 @@ describe('the tenant policy keeps a keyset page on its index', () => {
     }
   };
 
-  /** `Limit` straight over an ordered scan of `members_keyset`: nothing between them sorts the page. */
+  /**
+   * `Limit` straight over an ordered scan of `members_keyset`: nothing between them sorts the page.
+   * Beside the scan, the two settings the policy reads: once each, and none left in the filter.
+   */
   const expectOrderedIndexPage = (plan: PlanNode): void => {
     expect(plan['Node Type']).toBe('Limit');
-    const [scan] = plan.Plans ?? [];
+    const once = (node: PlanNode) => node['Parent Relationship'] === 'InitPlan';
+    expect((plan.Plans ?? []).filter(once)).toHaveLength(2);
+    const [scan] = (plan.Plans ?? []).filter((node) => !once(node));
+    expect(scan?.Filter).toContain('InitPlan');
+    expect(scan?.Filter).not.toContain('current_setting');
     expect(scan?.['Node Type']).toMatch(/^Index (Only )?Scan$/);
     expect(scan?.['Index Name']).toBe('members_keyset');
     expect(nodesOf(plan).filter((node) => node.includes('Sort'))).toEqual([]);

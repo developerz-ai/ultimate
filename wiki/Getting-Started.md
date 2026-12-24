@@ -23,7 +23,7 @@ first command: [Shapes](Shapes) says what each writes and leaves out.
 **Four commands, and `bun run setup` is one of them.** It is the scaffold's own script, seven steps —
 `bun install`, `x merge-driver install`, an `.env.development.local` touch, `x db gen "initial"` when
 `packages/db/migrations` holds no `.sql`, `x db migrate`, `x db seed`, `x manifest` — idempotent, so
-re-running it after a pull is safe. Skip it and `bun run dev` answers `x: command not found`: `x new`
+re-running it after a pull is safe. Skip it and `bun run dev` stops and names it: `x new`
 writes files and installs nothing.
 
 **PowerShell and cmd run the same commands.** `bun run setup` runs the app's `bin/setup.ts` —

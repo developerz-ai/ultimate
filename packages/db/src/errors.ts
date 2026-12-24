@@ -240,7 +240,7 @@ export const dbUnavailable = (detail: string, sourceError?: unknown): DbError =>
     // The driver's own words ride along when there are any: `ECONNREFUSED 127.0.0.1:5432` is the
     // half of "cannot reach the database" an operator acts on, and it was dropped on the floor.
     cause: sourceError === undefined ? detail : `${detail}: ${renderThrowable(sourceError)}`,
-    fix: 'DATABASE_URL=postgres://user@host:5432/database   # a reachable Postgres url — or run `x dev` to use the embedded PGlite',
+    fix: 'DATABASE_URL=postgres://user@host:5432/database   # a reachable Postgres url — or unset DATABASE_URL, and `x dev` runs its embedded PGlite',
     sourceError,
   });
 

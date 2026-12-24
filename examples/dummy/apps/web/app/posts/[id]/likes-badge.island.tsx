@@ -10,20 +10,22 @@
 
 import type { JSX } from '@solidjs/web';
 import { render } from '@solidjs/web';
+import { type CatalogSubset, subsetTranslator } from '@ultimat3/i18n/subset';
 import { useRecord } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
 import { onCleanup } from 'solid-js';
-import { type PluralForms, pluralText } from '../../../shared/plural-text';
 import type { PostRecord } from '../channel-ref';
 
 export interface LikesBadgeProps {
   readonly postId: string;
   /** The server's count: what shows until the record lands. */
   readonly likeCount: number;
-  readonly likes: PluralForms;
+  /** `app.post.likes` and its plural forms: the count can be one the server never rendered. */
+  readonly likes: CatalogSubset;
 }
 
 function LikesBadge(props: LikesBadgeProps): JSX.Element {
+  const t = subsetTranslator(props.likes);
   const post = useRecord<PostRecord>('posts', props.postId);
   onCleanup(post.release);
   const count = (): number => {
@@ -34,7 +36,7 @@ function LikesBadge(props: LikesBadgeProps): JSX.Element {
   };
   return (
     <span data-role="likes-badge" data-like-count={count()} data-post={props.postId}>
-      {pluralText(props.likes, count())}
+      {t('app.post.likes', { count: count() })}
     </span>
   );
 }

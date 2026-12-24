@@ -49,6 +49,8 @@ export const foldAggregate = <Row>(
   property: string,
   kind: ColumnKind,
   rows: readonly Row[],
+  /** Money's unit when `rows` are a part of a set already judged: a chart has one, not one a bar. */
+  known?: MoneyUnit,
 ): unknown => {
   const values = rows.map((row) => valueAt(row, property)).filter(present);
   if (values.length === 0) return null;
@@ -58,12 +60,14 @@ export const foldAggregate = <Row>(
       return money === undefined ? [] : [money];
     });
     if (amounts.length === 0) return null;
-    const unit = assertOneUnit(
-      entity,
-      fn,
-      property,
-      amounts.map((money): MoneyUnit => ({ currency: money.currency, scale: money.scale ?? null })),
-    );
+    const unit =
+      known ??
+      assertOneUnit(
+        entity,
+        fn,
+        property,
+        amounts.map((each): MoneyUnit => ({ currency: each.currency, scale: each.scale ?? null })),
+      );
     if (unit === undefined) return null;
     const minor =
       fn === 'sum'

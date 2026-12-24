@@ -11,6 +11,7 @@ import { OIDC_DEV_IDP_PATH, oidcDevIdp } from '@ultimat3/auth/oidc-dev';
 import { actorFact, ctxOf, frozenClock, runWithContext } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { afterEach, describe, expect, fakeSamlIdentityProvider, test } from '@ultimat3/testing';
+import { inviteAcceptPath } from '../orgs/invite-link';
 import { sessionAuthenticator } from './authenticator';
 import { postlyAuth } from './login';
 import { AFTER_SIGN_IN } from './sign-in-paths';
@@ -28,6 +29,8 @@ const NOW = new Date('2026-11-13T09:00:00.000Z');
 const ORIGIN = 'https://postly.test';
 const ORG = '00000000-0000-4000-8000-00000000d0a1';
 const MEMBER = '00000000-0000-4000-8000-00000000d0b1';
+/** The account that holds the seat: never the seat's own id. */
+const ACCOUNT = '00000000-0000-4000-8000-00000000d0c1';
 const EMAIL = 'ines@acme.example';
 
 afterEach(() => {
@@ -74,19 +77,19 @@ async function seatMember(auth: ReturnType<typeof postlyAuth>): Promise<void> {
   await db.members.insert({
     id: MEMBER,
     orgId: ORG,
-    userId: MEMBER,
+    userId: ACCOUNT,
     email: EMAIL,
     name: 'Inés Duarte',
   });
   await auth.adapter.createUser({
-    id: MEMBER,
+    id: ACCOUNT,
     email: EMAIL,
     passwordHash: null,
     orgId: null,
     roles: [],
     createdAt: NOW,
   });
-  await auth.adapter.updateUser(MEMBER, { emailVerifiedAt: NOW });
+  await auth.adapter.updateUser(ACCOUNT, { emailVerifiedAt: NOW });
 }
 
 describe('the mounted GitHub login', () => {
@@ -131,8 +134,27 @@ describe('the mounted GitHub login', () => {
     const actor = await runWithContext(ctxOf({}), () =>
       authenticate({ cookie: (name) => cookies.get(name) ?? null, header: () => null }),
     );
-    expect(actor?.id).toBe(MEMBER);
+    expect(actor?.id).toBe(ACCOUNT);
+    expect(actorFact(actor ?? undefined, 'memberId')).toBe(MEMBER);
     expect(actorFact(actor ?? undefined, 'org')?.id).toBe(ORG);
+  });
+
+  test('a sign-in begun on an invite comes back to that invite', async () => {
+    const { auth, server } = serve({});
+    await seatMember(auth);
+    const started = await server.fetch(new Request(`${ORIGIN}/auth/sso/github`));
+    const state = new URL(started.headers.get('location') ?? '').searchParams.get('state') ?? '';
+    const cookies = [...started.headers.getSetCookie().map(cookiePair), `postly_invite=${ORG}.tok`];
+    const done = await server.fetch(
+      new Request(`${ORIGIN}/auth/sso/github/callback?code=the-code&state=${state}`, {
+        headers: { cookie: cookies.join('; ') },
+      }),
+    );
+    expect(done.headers.get('location')).toBe(inviteAcceptPath({ orgId: ORG, token: 'tok' }));
+    // The session rides on the same answer.
+    expect(done.headers.getSetCookie().map(cookiePair).join()).toContain(
+      `${auth.sessions.policy.cookieName}=`,
+    );
   });
 
   test('a provider Postly never enabled is a 404 by code from the mount', async () => {

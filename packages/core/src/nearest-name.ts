@@ -27,13 +27,12 @@ const distance = (a: string, b: string): number => {
 const MAX_EDITS = 3;
 
 /**
- * The cutoff for one pair: `MAX_EDITS`, but never as many edits as the longer name has
- * characters. A fixed 3 is a typo in `migrate` and a different word in `db` — replacing ALL of a
- * one- or two-letter input costs at most its length, so `nearestName('a', ['db', 'gen'])`
- * answered `db` with nothing typed in common.
+ * The cutoff for one pair: `MAX_EDITS`, but never more than half the longer name, rounded up. A
+ * fixed 3 is a typo in `migrate` and a different word in `task`: `mail` is three edits from it, and
+ * `db` is two from `a`, with nothing typed in common.
  */
 const cutoff = (input: string, candidate: string, maxEdits: number): number =>
-  Math.min(MAX_EDITS, maxEdits, Math.max(input.length, candidate.length) - 1);
+  Math.min(MAX_EDITS, maxEdits, Math.ceil(Math.max(input.length, candidate.length) / 2));
 
 /**
  * The nearest candidate within its cutoff, or `undefined` when nothing is close enough. Ties keep

@@ -13,10 +13,11 @@ import { searchDocumentOf } from './search-index';
 import { searchIndex } from './search-index-installed';
 import { answersInStatement } from './search-index-postgres';
 import { searchVersionOf, VERSION_STEP_MS } from './search-index-version';
-import { mirrorBatch, mirrorFailed } from './search-mirror-batch';
+import { mirrorBatch } from './search-mirror-batch';
+import { mirrorFailed } from './search-mirror-send';
 import { commitScope } from './write-commit';
 
-export { SEARCH_INDEX_WRITE_FAILED } from './search-mirror-batch';
+export { SEARCH_INDEX_WRITE_FAILED } from './search-mirror-send';
 
 type Record_ = Readonly<Record<string, unknown>>;
 

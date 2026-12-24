@@ -11,11 +11,9 @@ import {
   logger,
   randomHex,
 } from '@ultimat3/core';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import type { UltimateRequest } from '@ultimat3/http';
 import { hasRequest, setCookie, useRequestContext, useRequestCookie } from '@ultimat3/http';
-
-/** The hidden field's name. Taken out of every body before the action's schema reads it. */
-export const FORM_KEY_FIELD = 'x_form_key';
 
 /** What tells one anonymous browser from another: a session cookie, random, naming nobody. */
 export const FORM_COOKIE = '__Host-x_form';

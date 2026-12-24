@@ -27,6 +27,12 @@ let wrappers = 0;
  * The value is held by reference, not through the cache codec: it is a function's own return
  * value inside one request, not a cache entry shared between readers, and a promise or a class
  * instance must come back as itself.
+ *
+ * Two things it is not told of. A transaction: called inside one for a row that transaction writes, it
+ * keeps the value for the rest of the request, after a rollback too. And a cached query being filled:
+ * it answers what the request read earlier, which may be from before the bust the entry is filled
+ * after, and the entry then serves that to everyone for its `ttlMs`. In either, call `forget` first,
+ * or read the row itself.
  */
 export function memoPerRequest<A extends readonly unknown[], R>(
   fn: (...args: A) => R,

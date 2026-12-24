@@ -52,6 +52,7 @@ afterEach(() => {
 afterAll(() => restoreTags());
 
 const noop = (): void => undefined;
+const undo = new TypeError('undo this one');
 
 interface Hooks {
   onCommit?(effect: () => void): void;
@@ -139,6 +140,32 @@ describe('beyond the table', () => {
     expect(failed).toMatchObject({ code: 'X_DB_COMMIT_UNKNOWN' });
     expect(await read()).toBe(20);
   });
+
+  test.each(['a SQL', 'a memory'])(
+    'read inside `onCommit` and `onRollback`, where %s transaction is over already',
+    async (kind) => {
+      const run = (body: (tx: Hooks) => Promise<void>): Promise<void> =>
+        kind === 'a SQL' ? withTransaction(body) : memoryTransactor().run(body);
+      for (const ends of ['commit', 'rollback'] as const) {
+        let price = 10;
+        const ctx = ctxOf({});
+        const read = () => readOnce(ctx, 'price', async () => price);
+        expect(await read()).toBe(10);
+        const shown: Promise<number>[] = [];
+        await run(async (tx) => {
+          tx.onCommit?.(() => shown.push(read()));
+          tx.onRollback(() => {
+            price = 11;
+            shown.push(read());
+          });
+          price = 20;
+          expect(await read()).toBe(20);
+          if (ends === 'rollback') throw undo;
+        }).catch((error: unknown) => expect(error).toBe(undo));
+        expect(await Promise.all(shown)).toEqual([ends === 'commit' ? 20 : 11]);
+      }
+    },
+  );
 
   test('a cached query is not answered by a tier entry from before, whether or not a bust came', async () => {
     let price = 10;

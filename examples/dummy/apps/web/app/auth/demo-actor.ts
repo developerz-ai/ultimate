@@ -10,7 +10,7 @@ import { seatLimit } from '@postly/domain';
 import { type Actor, readCookie } from '@ultimat3/core';
 import { seedId } from '@ultimat3/entity';
 import { postlyActor } from '../../shared/actor';
-import type { MemberView, OrgView } from '../orgs/entity';
+import type { OrgView, SeatedMember } from '../orgs/entity';
 
 /** Set it to any name in `DEMO_MEMBER_NAMES` to look as that member; unset means the default. */
 export const DEMO_MEMBER_COOKIE = 'postly_demo_member';
@@ -29,7 +29,7 @@ export type DemoMemberName = (typeof DEMO_MEMBER_NAMES)[number];
 export const DEFAULT_DEMO_MEMBER: DemoMemberName = 'ada';
 
 export interface DemoViewer {
-  readonly member: MemberView;
+  readonly member: SeatedMember;
   readonly org: OrgView;
 }
 
@@ -77,6 +77,7 @@ export const DEMO_VIEWERS = Object.freeze<Record<DemoMemberName, DemoViewer>>({
     member: {
       id: seedId('member:ada'),
       orgId: ACME.id,
+      userId: seedId('user:ada'),
       email: 'ada@acme.example',
       name: 'Ada Okonjo',
       role: 'owner',
@@ -93,6 +94,7 @@ export const DEMO_VIEWERS = Object.freeze<Record<DemoMemberName, DemoViewer>>({
     member: {
       id: seedId('member:bruno'),
       orgId: ACME.id,
+      userId: seedId('user:bruno'),
       email: 'bruno@acme.example',
       name: 'Bruno Salas',
       role: 'author',
@@ -108,6 +110,7 @@ export const DEMO_VIEWERS = Object.freeze<Record<DemoMemberName, DemoViewer>>({
     member: {
       id: seedId('member:kenji'),
       orgId: ACME.id,
+      userId: seedId('user:kenji'),
       email: 'kenji@acme.example',
       name: 'Kenji Mori',
       role: 'reader',
@@ -123,6 +126,7 @@ export const DEMO_VIEWERS = Object.freeze<Record<DemoMemberName, DemoViewer>>({
     member: {
       id: seedId('member:mara'),
       orgId: TINTA.id,
+      userId: seedId('user:mara'),
       email: 'mara@tinta.example',
       name: 'Mara Ferrer',
       role: 'owner',

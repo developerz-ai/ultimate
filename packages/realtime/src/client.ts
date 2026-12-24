@@ -361,6 +361,7 @@ export class LiveClient {
       registration: (sid) => this.#registrations.get(sid),
       windows: this.#windows,
       channels: this.#channels,
+      buildId: this.#options.buildId,
       // The client's clock, never `Date.now()`: a cursor's `at` is what decides a delta resume
       // against a re-snapshot, so the frame path reads the same clock every other path does.
       now: () => this.#clock.now().getTime(),

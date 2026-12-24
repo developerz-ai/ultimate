@@ -9,9 +9,9 @@
  */
 
 import type { JSX } from '@solidjs/web';
+import { type CatalogSubset, subsetTranslator } from '@ultimat3/i18n/subset';
 import { DateTime, TerminalView, Timeline, type Tone } from '@ultimat3/ui';
 import { Show } from 'solid-js';
-import { type PluralForms, pluralText } from '../../shared/plural-text';
 import styles from './run-console.module.scss';
 import {
   BUSY_CODE,
@@ -33,8 +33,8 @@ export type RunLabels = {
   readonly usage: UsageLabels;
   /** Names the list for a screen reader: the rows carry no heading of their own. */
   readonly events: string;
-  /** Every plural form of "N accounts read": the count is known only when the run ends. */
-  readonly accounts: PluralForms;
+  /** `app.runs.accounts` and its plural forms: the count is known only when the run ends. */
+  readonly accounts: CatalogSubset;
   /** Names the run's raw output. */
   readonly output: string;
 };
@@ -47,6 +47,9 @@ export interface RunTimelineProps {
   /** The member's IANA zone — every instant here is formatted in it, never the device's. */
   readonly zone: string;
 }
+
+const accountsRead = (event: RunEventRow, labels: RunLabels): string =>
+  subsetTranslator(labels.accounts)('app.runs.accounts', { count: Number(event.message) });
 
 const SGR_RED = '\u001b[31m';
 const SGR_RESET = '\u001b[0m';
@@ -69,7 +72,7 @@ export function runOutput(events: readonly RunEventRow[], labels: RunLabels): st
         return [`${SGR_RED}${seq} ${words}: ${why}${SGR_RESET}`];
       }
       if (event.kind === 'done') {
-        return [`${seq} ${words}: ${pluralText(labels.accounts, Number(event.message))}`];
+        return [`${seq} ${words}: ${accountsRead(event, labels)}`];
       }
       return [`${seq} ${words}`];
     })
@@ -96,9 +99,7 @@ function phaseDetail(event: RunEventRow, labels: RunLabels): JSX.Element | undef
     );
   }
   if (event.kind === 'done') {
-    return (
-      <span data-role="run-summary">{pluralText(labels.accounts, Number(event.message))}</span>
-    );
+    return <span data-role="run-summary">{accountsRead(event, labels)}</span>;
   }
   return undefined;
 }

@@ -134,8 +134,25 @@ export async function assertNoDrift(input: {
     throw new ManifestDriftError({ path, differences: [HAND_EDITED] });
   }
   if (onDisk.buildId === input.manifest.buildId) return;
+  if (onDisk.buildId === beforePolicyTree(input.manifest)) return;
 
   throw new ManifestDriftError({ path, differences: describeDrift(onDisk, input.manifest) });
+}
+
+/**
+ * The id a build older than `policyTree` gave this same code. Such a file is out of date in a field
+ * its reader can do without (`readPolicyTree` takes the label apart), so an app that only upgraded
+ * is not told that its code moved; the next `x manifest` writes the field.
+ */
+function beforePolicyTree({ buildId: _own, ...body }: Manifest): string {
+  const without = <T extends { readonly policyTree?: unknown }>(facts: readonly T[]) =>
+    facts.map(({ policyTree: _tree, ...fact }) => fact);
+  return fingerprint({
+    ...body,
+    actions: without(body.actions),
+    queries: without(body.queries),
+    ...(body.channels === undefined ? {} : { channels: without(body.channels) }),
+  });
 }
 
 /** Which top-level sections moved. Enough to point at the change without dumping the file. */

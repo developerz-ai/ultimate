@@ -1,8 +1,5 @@
 // `upgradePlan`, the orgs slice's action — one primitive per file, the layout `x g` writes.
 //
-// Org commands. `inviteMember` is where the seat limit bites; `upgradePlan` is where money is
-// handled — in integer minor units, quoted by `@postly/core`, formatted by nobody here.
-//
 // `t` comes from @ultimat3/action, not @ultimat3/schema: an action file imports one package.
 
 import { tag } from '@postly/db';

@@ -270,3 +270,126 @@ describeLive('live · postgres · the shared auth limiter', () => {
     RACE_TIMEOUT_MS,
   );
 });
+
+/**
+ * Replicas share one row and no clock. The database's decides, and a row a wrong clock stamped is
+ * neither a longer lockout for its owner nor a fresh allowance for whoever is guessing.
+ */
+describeLive('live · postgres · a replica whose clock is wrong', () => {
+  const HOUR = 3_600_000;
+  /** The database's instant as each test begins: what a right clock says. */
+  let base = 0;
+  beforeEach(async () => {
+    base = await databaseMs();
+  });
+  /** Short enough to wait out. The slack a stamp is given, a minute, is not in it. */
+  const quick: AuthRateLimitPolicy = { ...policy, windowMs: 400, lockoutMs: 400 };
+  const pod = (skewMs: number, limits: AuthRateLimitPolicy = policy): PostgresAuthLimiter =>
+    postgresAuthLimiter({
+      executor: executorOn(sql),
+      clock: frozenClock(base + skewMs),
+      policy: limits,
+      timeFrom: 'store',
+    });
+  /** Rounded as the statements round, so a later look never reads as an earlier one. */
+  const databaseMs = async (): Promise<number> => {
+    const [row] = await sql.unsafe(
+      'select (extract(epoch from clock_timestamp()) * 1000)::bigint as at',
+    );
+    return Number((row as { readonly at: number | string }).at);
+  };
+  /** What is left of the lockout, on the one clock that counts. */
+  const leftMs = async (key: string, on = pod(0)): Promise<number> => {
+    const until = await on.lockedUntil(key);
+    return until === null ? 0 : until.getTime() - (await databaseMs());
+  };
+  /** A row as a replica of the release before wrote it, stamped by its own clock. */
+  const stamped = async (key: string, attempts: readonly number[], lockedUntil: number) => {
+    await sql.unsafe(
+      'insert into x_auth_lockouts (key, attempts_ms, locked_until_ms) values ($1, $2::bigint[], $3)',
+      [key, `{${attempts.join(',')}}`, lockedUntil],
+    );
+  };
+
+  test.each([
+    ['an hour ahead', HOUR],
+    ['an hour behind', -HOUR],
+  ])('one %s counts and locks for everybody exactly as a right one', async (_, skewMs) => {
+    const key = accountKey('ada@example.com');
+    const wrong = pod(skewMs);
+    await wrong.reserve(key);
+    await wrong.reserve(key);
+    // The third of three, whichever replica takes it.
+    await pod(0).reserve(key);
+    expect(await codeOf(pod(0).reserve(key))).toBe('X_ACCOUNT_LOCKED');
+    expect(await codeOf(wrong.reserve(key))).toBe('X_ACCOUNT_LOCKED');
+    for (const on of [pod(0), wrong]) {
+      const left = await leftMs(key, on);
+      expect(left).toBeGreaterThan(policy.lockoutMs - 10_000);
+      expect(left).toBeLessThanOrEqual(policy.lockoutMs);
+    }
+    // Nor does its sweep take a live lockout away.
+    expect(await wrong.purgeExpired()).toBe(0);
+  });
+
+  test('a reservation taken on a wrong clock is given back, and lifts the lockout it completed', async () => {
+    const key = accountKey('grace@example.com');
+    const wrong = pod(HOUR);
+    await wrong.reserve(key);
+    await wrong.reserve(key);
+    const last = await wrong.reserve(key);
+    expect(await leftMs(key)).toBeGreaterThan(0);
+    await pod(-HOUR).refund(last);
+    expect(await leftMs(key)).toBe(0);
+    await wrong.reserve(key);
+    expect(await codeOf(pod(0).reserve(key))).toBe('X_ACCOUNT_LOCKED');
+  });
+
+  test('a lockout stamped an hour ahead ends one lockout from the next try, never on it', async () => {
+    const key = accountKey('locked@example.com');
+    const ahead = (await databaseMs()) + HOUR;
+    await stamped(key, [ahead, ahead, ahead], ahead + quick.lockoutMs);
+    const healthy = pod(0, quick);
+    // Read, and tried, and tried again: refused each time, and the end does not move.
+    expect(await leftMs(key, healthy)).toBeLessThanOrEqual(quick.lockoutMs);
+    expect(await codeOf(healthy.reserve(key))).toBe('X_ACCOUNT_LOCKED');
+    const until = (await healthy.lockedUntil(key))?.getTime();
+    expect(await codeOf(healthy.reserve(key))).toBe('X_ACCOUNT_LOCKED');
+    expect((await healthy.lockedUntil(key))?.getTime()).toBe(until);
+    // real-clock: the database's, which times this lockout and which nothing here can move
+    await Bun.sleep(quick.lockoutMs + 50);
+    // The whole allowance, once, and not a try more.
+    for (let tried = 0; tried < 3; tried += 1) await healthy.reserve(key);
+    expect(await codeOf(healthy.reserve(key))).toBe('X_ACCOUNT_LOCKED');
+  });
+
+  test('attempts stamped an hour ahead still count: whoever is guessing gets the rest, not a new set', async () => {
+    const key = accountKey('sprayed@example.com');
+    const ahead = (await databaseMs()) + HOUR;
+    await stamped(key, [ahead, ahead + 1], 0);
+    const healthy = pod(0, quick);
+    await healthy.reserve(key);
+    expect(await codeOf(healthy.reserve(key))).toBe('X_ACCOUNT_LOCKED');
+    // And count as made just now, so they leave with the window instead of in an hour.
+    // real-clock: the database's, which times this lockout and which nothing here can move
+    await Bun.sleep(quick.lockoutMs + 50);
+    for (let tried = 0; tried < 3; tried += 1) await healthy.reserve(key);
+    expect(await codeOf(healthy.reserve(key))).toBe('X_ACCOUNT_LOCKED');
+  });
+
+  test('ten guesses at once on a row from the future are admitted once', async () => {
+    const key = accountKey('burst@example.com');
+    const ahead = (await databaseMs()) + HOUR;
+    await stamped(key, [ahead, ahead], 0);
+    const codes = await Promise.all(Array.from({ length: 10 }, () => codeOf(pod(0).reserve(key))));
+    expect(codes.filter((code) => code === 'did-not-throw')).toHaveLength(1);
+  });
+
+  test('a sweep keeps a row from the future: dropping it is a fresh allowance', async () => {
+    const key = accountKey('kept@example.com');
+    const ahead = (await databaseMs()) + HOUR;
+    await stamped(key, [ahead], 0);
+    expect(await pod(0).purgeExpired()).toBe(0);
+    expect(await rowCount()).toBe(1);
+  });
+});

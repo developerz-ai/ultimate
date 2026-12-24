@@ -27,6 +27,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TEST_COMPOSE_PATH } from '../packages/cli/src/templates/scaffold-test-services';
 import { parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
@@ -244,6 +245,24 @@ export async function runTutorials(
   return { findings: [], ran, skipped };
 }
 
+/**
+ * Stops the test services each app under `start` left up for its next gate: there is no next one, and
+ * without the compose file nothing names the stack any more. By that file, whose `name:` is that app's
+ * alone. Answers one line per stack that would not stop.
+ */
+export async function stopTestServices(
+  start: string,
+  execute: Execute,
+): Promise<readonly string[]> {
+  const left: string[] = [];
+  for await (const file of new Bun.Glob(`*/${TEST_COMPOSE_PATH}`).scan({ cwd: start })) {
+    const down = `docker compose -f ${file} down --volumes`;
+    const { code, output } = await execute(down, start);
+    if (code !== 0) left.push(`${down} exited ${String(code)}: ${output.trim().slice(-300)}`);
+  }
+  return left;
+}
+
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
@@ -251,10 +270,13 @@ if (import.meta.main) {
     TUTORIALS.map(async (path) => ({ path, text: await Bun.file(join(root, path)).text() })),
   );
   const start = await mkdtemp(join(tmpdir(), 'tutorial-run-'));
-  // Removed before the report: `report` exits the process, so a `finally` after it never runs.
-  const outcome = await runTutorials(pages, shellExecute(root), start).finally(() =>
-    rm(start, { recursive: true, force: true }),
-  );
+  const execute = shellExecute(root);
+  let left: readonly string[] = [];
+  // Before the report: `report` exits the process, so a `finally` after it never runs.
+  const outcome = await runTutorials(pages, execute, start).finally(async () => {
+    left = await stopTestServices(start, execute);
+    await rm(start, { recursive: true, force: true });
+  });
   report(
     {
       ok: outcome.findings.length === 0,
@@ -264,7 +286,10 @@ if (import.meta.main) {
           ? `Getting started and tutorials 1–4 ran as written: ${String(outcome.ran)} step(s), ${String(outcome.skipped.length)} marked no-run`
           : `a page diverged after ${String(outcome.ran)} step(s)`,
       findings: outcome.findings,
-      lines: outcome.skipped.map((one) => `  no-run   ${one}`),
+      lines: [
+        ...outcome.skipped.map((one) => `  no-run   ${one}`),
+        ...left.map((one) => `  still up ${one}`),
+      ],
       data: { ran: outcome.ran, skipped: outcome.skipped },
     },
     args.json,

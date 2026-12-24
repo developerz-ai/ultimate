@@ -11,15 +11,19 @@ import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { requireAppRoot } from './app-root';
 import { devSpec } from './cmd-dev-spec';
 import type { CliCommand, CommandContext } from './command';
-import { startDev } from './dev-boot';
+import { type DevServer, startDev } from './dev-boot';
+import { startDevChildWatch, supervisorPid } from './dev-child-watch';
+import { lostDataDir } from './dev-data-dir-lock';
 import { dashboardUrl, devHostFor } from './dev-host';
 import { clearLock, preflight, writeLock } from './dev-lock';
+import { handOver, holdsLock } from './dev-lock-file';
 import { teeDevLog } from './dev-log';
+import { strangerFinding, strangersLoopback } from './dev-loopback';
 import { devPortFor } from './dev-port';
 import { childRestart } from './dev-supervisor';
 import { certificateNames } from './dev-tls';
 import { devCertificate } from './dev-tls-cache';
-import { holdUntilShutdown } from './hold';
+import { holdWhileBooting } from './hold';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
 import { renderFinding } from './output';
@@ -39,6 +43,9 @@ export { startDev } from './dev-boot';
 /** A finding printed outside `dispatch`, whose printer is what spells `x` as an app runs it. */
 const printed = (finding: Finding): string =>
   renderFinding({ ...finding, fix: runnableFix(finding.fix) });
+
+/** The lock's stamp: how fresh a claim is, never which process holds it. */
+const now = (): string => new Date().toISOString();
 
 /**
  * Each route file no scan reads, printed once: at boot, and on the save that wrote it. On fd 2 and
@@ -77,14 +84,16 @@ export const devCommand: CliCommand = {
     // `fix:` named `x dev`. Neither is discoverable from the message; both are trivial once the
     // preflight has the state directory and the port in front of it.
     const services = resolveServices(root, ctx.env);
-    const { clearedStale, release } = await preflight({
+    const { clearedStale, lock, release } = await preflight({
       stateDir: services.stateDir,
+      supervisor: supervisorPid(ctx.env),
       port,
       // The address the web role will actually bind, never a wider one: probing `0.0.0.0` would
       // refuse a boot that a neighbour on one LAN interface does not actually block.
       hostname,
       embeddedDb: services.db.mode === 'embedded',
     });
+    const strangers = strangersLoopback(port, hostname);
     // The directory is CLAIMED from here down, so a boot that throws has to give it back — the
     // `releaseBoot` shape, with one acquisition. Without it the first failed `x dev` in a shell
     // refuses every later one with a pid that is no longer running.
@@ -104,31 +113,71 @@ export const devCommand: CliCommand = {
             throw error;
           })
         : undefined;
-    const restart = childRestart(root, ctx.env);
+    const restart = childRestart(root, ctx.env, (at, env, gone) =>
+      startDevChildWatch(at, env, gone, lostDataDir),
+    );
     const warnMisplaced = misplacedWarner(root);
-    const server = await startDev({
-      root,
-      port,
-      hostname,
-      ...(tls === undefined ? {} : { tls: { cert: tls.cert, key: tls.key } }),
-      roles,
-      env: ctx.env,
-      onReload: (file, durationMs) => {
-        if (!ctx.args.json) writeLine(msg('cli.dev.hmr', { file, ms: durationMs }));
-        void warnMisplaced();
-      },
-      // Fd 2 under `--json` too: fd 1 is that reader's one document, already written.
-      onFailed: (finding) => writeErrorLine(printed(finding)),
-      // Supervised, a save this process cannot serve is a drain and an exit for a fresh child.
-      ...restart.options,
-    }).catch((error: unknown) => {
-      release();
-      untee();
-      throw error;
-    });
+    /** The lock, dated now. Not where `.x` was deleted meanwhile: what is there may be another's. */
+    const stamp = async (claimed: typeof lock): Promise<void> => {
+      if (holdsLock(services.stateDir)) {
+        await writeLock(services.stateDir, { ...claimed, startedAt: now() });
+      }
+    };
+    /**
+     * The database closed, then the lock: a lock that went first let another command find no holder
+     * and open the directory this process still had. Stamped again before the close, because the
+     * port is shut by now: `askDev` waits for a claim this fresh, as it waits for a boot, where an
+     * `x db migrate` that met the close under the old stamp would be refused. Given up whatever
+     * `stop()` did, or the next boot would refuse for a process that is gone — to the supervisor
+     * when it starts another child, so `x stop` and `x db migrate` find an `x dev` in between.
+     */
+    const giveBack = async (server: DevServer): Promise<void> => {
+      const claimed = { ...lock, url: server.url };
+      try {
+        await stamp(claimed).catch((error: unknown) => {
+          logger.warn('x dev could not stamp its lock again', { cause: renderThrowable(error) });
+        });
+        await server.stop();
+      } finally {
+        if (restart.restarting()) handOver(services.stateDir, claimed);
+        else clearLock(services.stateDir);
+        untee();
+      }
+    };
+    const boot = async (): Promise<{ readonly server: DevServer; stop(): Promise<void> }> => {
+      const server = await startDev({
+        root,
+        port,
+        hostname,
+        ...(tls === undefined ? {} : { tls: { cert: tls.cert, key: tls.key } }),
+        roles,
+        env: ctx.env,
+        onReload: (file, durationMs) => {
+          if (!ctx.args.json) writeLine(msg('cli.dev.hmr', { file, ms: durationMs }));
+          void warnMisplaced();
+        },
+        // Fd 2 under `--json` too: fd 1 is that reader's one document, already written.
+        onFailed: (finding) => writeErrorLine(printed(finding)),
+        // Supervised, a save this process cannot serve is a drain and an exit for a fresh child.
+        ...restart.options,
+      }).catch((error: unknown) => {
+        release();
+        untee();
+        throw error;
+      });
+      return { server, stop: () => giveBack(server) };
+    };
+    // Booted under the drain's handlers, or an `x stop` that met the boot was heard by nobody and
+    // gave up after 35 s. `--once` holds nothing: it reports and exits.
+    const once = ctx.args.flags.get('once') === true;
+    const { app, hold } = once
+      ? { app: await boot(), hold: undefined }
+      : await holdWhileBooting('dev', boot, { exit: restart.exit });
+    const { server } = app;
     // A restart retires this worker before it drains, so a save never cancels a running job.
     restart.adopt(server.running.worker);
     await warnMisplaced();
+    if (strangers !== undefined) writeErrorLine(printed(await strangerFinding(strangers, port)));
     // A specific non-loopback bind has no loopback listener, and `/_x` answers loopback only.
     const introspect = dashboardUrl(server.url);
     const result: CommandResult = {
@@ -195,48 +244,15 @@ export const devCommand: CliCommand = {
         ...server.mcpPaths.map((path) => msg('cli.dev.mcp', { path })),
       ],
     };
-    const claim = (): Promise<void> =>
-      writeLock(services.stateDir, {
-        pid: process.pid,
-        port,
-        url: server.url,
-        startedAt: new Date().toISOString(),
-      });
-    await claim();
-    /**
-     * The database closed, then the lock: a lock that went first let another command find no holder
-     * and open the directory this process still had. Stamped again before the close, because the
-     * port is shut by now: `askDev` waits for a claim this fresh, as it waits for a boot, where an
-     * `x db migrate` that met the close under the old stamp would be refused. Cleared whatever `stop()`
-     * did, or the next boot would refuse for a process that is gone.
-     */
-    const giveBack = async (): Promise<void> => {
-      try {
-        await claim().catch((error: unknown) => {
-          logger.warn('x dev could not stamp its lock again', { cause: renderThrowable(error) });
-        });
-        await server.stop();
-      } finally {
-        clearLock(services.stateDir);
-        untee();
-      }
-    };
-    if (ctx.args.flags.get('once') === true) {
-      await giveBack();
+    await stamp({ ...lock, url: server.url });
+    if (hold === undefined) {
+      await app.stop();
       return result;
     }
     // Long-running: `dispatch` awaits this instead of exiting, so the watcher keeps reloading and
     // `/_x` stays reachable. Ctrl-C drains the web role through core's phases first and releases
     // the embedded Postgres, the worker and the watcher after — a hard kill leaves the PGlite
     // directory locked by a process that no longer exists.
-    return {
-      ...result,
-      hold: holdUntilShutdown(
-        'dev',
-        giveBack,
-        // Released — the port, the lock and the embedded database are free for the next child.
-        { exit: restart.exit },
-      ),
-    };
+    return { ...result, hold };
   },
 };

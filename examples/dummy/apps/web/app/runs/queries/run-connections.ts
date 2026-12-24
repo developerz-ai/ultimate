@@ -1,11 +1,5 @@
 // `runConnections`, the runs slice's query — one primitive per file, the layout `x g` writes.
 //
-// The runs feature's reads. `liveRunEvents` is `live: true`: a row the job writes reaches every
-// open console over the page's one socket, with the policy evaluated per subscriber.
-//
-// Ordered by `seq` and bounded, with `id` last so the order is total — the live matcher places a
-// row by this list alone.
-//
 // `t` comes from @ultimat3/query, not @ultimat3/schema: a query file imports one package.
 
 import { from, query, t } from '@ultimat3/query';

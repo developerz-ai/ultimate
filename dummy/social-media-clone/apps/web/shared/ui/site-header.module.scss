@@ -22,6 +22,8 @@
   inline-size: min(100% - #{t.space(8)}, 72rem);
   margin-inline: auto;
   min-block-size: 3.5rem;
+  // Signed in, the bar is two lines on a tablet: they need air above and below, one line has it.
+  padding-block: t.space(2);
 }
 
 .brand {

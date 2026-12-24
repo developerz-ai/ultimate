@@ -58,7 +58,7 @@ describe('the postgres rate-limit store', () => {
     // One statement, not a select-then-update: the atomicity is the point.
     expect(calls).toHaveLength(1);
     expect(calls[0]?.sql).toBe(SQL_RATE_LIMIT_TAKE);
-    expect(calls[0]?.params).toEqual(['posts.create|ip:1.2.3.4', 3, 1, 1, 1_700_000_000_000]);
+    expect(calls[0]?.params).toEqual(['rl2:posts.create|ip:1.2.3.4', 3, 1, 1, 1_700_000_000_000]);
   });
 
   // The defect this column exists for: 0.5 tokens left is BOTH a spend that landed there and a
@@ -101,7 +101,7 @@ describe('the postgres rate-limit store', () => {
     const { exec, calls } = executor([[]]);
     await postgresRateLimitStore({ executor: exec }).reset('posts.create|ip:1.2.3.4');
     expect(calls[0]?.sql).toBe(SQL_RATE_LIMIT_RESET);
-    expect(calls[0]?.params).toEqual(['posts.create|ip:1.2.3.4']);
+    expect(calls[0]?.params).toEqual(['rl2:posts.create|ip:1.2.3.4']);
     expect(SQL_RATE_LIMIT_RESET).toContain('where key = $1');
   });
 
@@ -166,7 +166,7 @@ describe('the postgres rate-limit store', () => {
     // Four direct reads of the locked row: the three arms of the `case` and the `spent` verdict.
     expect(SQL_RATE_LIMIT_TAKE.split('x_rate_limit.tokens').length - 1).toBe(4);
     // A clock that ran backwards must not buy refill: `last_ms` only moves forward.
-    expect(SQL_RATE_LIMIT_TAKE).toContain('greatest(x_rate_limit.last_ms, $5::bigint)');
+    expect(SQL_RATE_LIMIT_TAKE).toContain('greatest(x_rate_limit.last_ms, excluded.last_ms)');
   });
 });
 
@@ -195,7 +195,7 @@ describe('the postgres store peek', () => {
     const { exec, calls } = executor([[]]);
     const peek = await postgresRateLimitStore({ executor: exec }).peek('k', bucket, 5_000);
     expect(peek).toEqual({ remaining: 3, retryAfterSeconds: 0 });
-    expect(calls).toEqual([{ sql: SQL_RATE_LIMIT_PEEK, params: ['k'] }]);
+    expect(calls).toEqual([{ sql: SQL_RATE_LIMIT_PEEK, params: ['rl2:k'] }]);
     // A select, never the upsert — under one comment line that keeps it off a standby, which
     // cannot read the unlogged table (`rate-limit-postgres-primary.test.ts`).
     const [marker, statement] = SQL_RATE_LIMIT_PEEK.split('\n');

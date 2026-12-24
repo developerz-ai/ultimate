@@ -165,7 +165,7 @@ Tier 1. May import `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/i18n`. Nothi
 | `routes.ts` | the `RouteRecord` shape + `indexableRoutes` / `expandRoute` |
 | `meta.ts` | model + `renderMeta()`; the only place head tags are constructed, and no place they are serialised |
 | `validate.ts` | the gate; `MetaIssue` is the serialisable projection of a `SeoError` |
-| `xml.ts` | all escaping, a path's into a URL included (`absoluteUrl`). Never hand-roll an escape in another module |
+| `xml.ts` | all escaping, a path's into a URL included (`absoluteUrl`). `linkUrl` is for a link an AUTHOR wrote (a feed's, `og:image`): `//cdn…` is another host there. The canonical, `og:url` and alternates go through `pageAddress`: another host too, unless the requested path could spell one (`//`, `%2F`), since a route may echo it. In `meta`, `//pricing` holds no host and is a path (`authoredUrl`). Never hand-roll an escape in another module |
 | `rss.ts` | `buildFeed()` — the three feed formats; owns markup, never a date |
 | `feed-dates.ts` | all timestamp parsing and formatting for feeds. Never `Date.parse` in another module |
 | `images.ts` | what the markup promises: `srcset` widths, `<picture>` order, inlined dimensions — plus `IMAGE_QUERY_KEYS` and `parseImageQuery`, the contract that reads a minted URL back. Decodes nothing |

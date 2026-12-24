@@ -72,7 +72,7 @@ servers a `services:` block cannot start.
 | `container` | 1 | unchanged |
 | `deploy-proof` | 1 | `main`, and a pull request whose diff touches a deciding path (2026-11-19, below) |
 | `fault-drills` | 1 | `x drill` on `examples/dummy` against one Postgres: `pg-blackhole`, `worker-sigkill`, `web-sigterm` — added 2026-11-06, below |
-| `release-rehearsal` | 1 | pull requests only: on a diff touching `scripts/`, the CLI's templates, codemods or upgrade, or any `package.json`, `release.ts --bump minor --rehearse` stamps the next minor in the runner's checkout (never committed) and the version-sensitive suites run against it — a test that bakes the current version breaks here, not on the release PR (added 2026-11-15) |
+| `release-rehearsal` | 2 | pull requests only: on a diff touching `scripts/`, the CLI's templates, codemods or upgrade, or any `package.json`, `release.ts --bump minor --rehearse` stamps the next minor in the runner's checkout (never committed) and the version-sensitive suites run against it — a test that bakes the current version breaks here, not on the release PR (added 2026-11-15; two shards since 2026-12-24) |
 | `windows` | 1 | native Windows in PowerShell: lint, typecheck, a path-heavy unit subset, a scaffold smoke — added 2026-10-05, below |
 | `changes` | 1 | can this diff reach the six jobs that read no prose? — added 2026-11-07, below |
 | `tested` | 1 | a push only: did a green pull-request run already test this tree? Skipped on every other event since 2026-12-23, below |

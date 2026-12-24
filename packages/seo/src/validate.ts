@@ -18,7 +18,7 @@ import {
 import { linkError, linkProblem } from './links';
 import { applyTitleTemplate, DESCRIPTION_MAX_LENGTH, TITLE_MAX_LENGTH, TITLE_SLOT } from './meta';
 import { indexableRoutes, isDynamic, type RouteRecord } from './routes';
-import { absoluteUrl } from './xml';
+import { absoluteUrl, pageAddress } from './xml';
 
 export interface MetaIssue {
   readonly code: string;
@@ -148,7 +148,7 @@ export function validateMeta(
     // canonical is produced per-item at render time.
     if (meta.canonical !== undefined && options.baseUrl !== undefined && !isDynamic(route.path)) {
       const expected = absoluteUrl(options.baseUrl, route.path);
-      const actual = absoluteUrl(options.baseUrl, meta.canonical);
+      const actual = pageAddress(options.baseUrl, route.path, meta.canonical);
       if (actual !== expected) {
         issues.push(
           issueOf(canonicalMismatch(route.file, actual, expected), route.path, route.file),

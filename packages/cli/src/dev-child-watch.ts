@@ -1,12 +1,14 @@
 // A supervised `x dev` child that outlives what it serves stops itself.
 //
-// Two facts nothing else in the child watched: its SUPERVISOR is gone (SIGKILLed, so it forwarded
-// nothing — the child was reparented to init and served forever), and its APP ROOT is gone (the
-// jobs worker, the outbox relay and the scheduler then poll an embedded database whose directory no
-// longer exists, at 100% CPU, measured at ~50 MB/s of heap growth). Found on a laptop, 2026-09-29:
-// two children of `cmd-dev-restart.live.test.ts`, six hours old, ppid 1, cwd deleted, one at 7 GB.
+// Three facts nothing else in the child watched. Its embedded DATABASE was deleted (`git clean -fdx`):
+// it went on answering from files that were gone, and its close destroyed the next one. Its
+// SUPERVISOR is gone (SIGKILLed, so it forwarded nothing — the child was reparented to init and
+// served forever). Its APP ROOT is gone (the jobs worker, the outbox relay and the scheduler then
+// poll an embedded database whose directory no longer exists, at 100% CPU, measured at ~50 MB/s of
+// heap growth). Found on a laptop, 2026-09-29: two children of `cmd-dev-restart.live.test.ts`, six
+// hours old, ppid 1, cwd deleted, one at 7 GB.
 //
-// Both facts and the stop itself hold on Windows: the supervisor is asked for by pid
+// The last two and the stop itself hold on Windows: the supervisor is asked for by pid
 // (`process.kill(pid, 0)`), since a Windows child's ppid never changes, and a stop arrives as a
 // `drain` message over IPC — `kill('SIGTERM')` there is TerminateProcess, with no drain at all.
 //
@@ -27,7 +29,7 @@ export const DEV_CHILD_WATCH_MS = 1_000;
 /** Past the drain's own deadline and `hold.ts`'s release floor, a stop is not going to finish. */
 export const devHardExitMs = (): number => drainDeadlineMs() + MIN_RELEASE_MS + 5_000;
 
-export type DevChildGone = 'supervisor' | 'root';
+export type DevChildGone = 'supervisor' | 'root' | 'database';
 
 /**
  * Why a supervised child is leaving, as its restart bookkeeping records it: `signal` is a stop it
@@ -39,8 +41,10 @@ export type DevChildLeaving = DevChildGone | 'signal';
 export interface DevChildWatchInput {
   readonly root: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** Called once, when the child decides to leave. */
-  readonly leave: (why: DevChildGone) => void;
+  /** Called once, when the child decides to leave. `at` is the path that is gone, if one is. */
+  readonly leave: (why: DevChildGone, at?: string) => void;
+  /** The embedded database this process had open and no longer has: where it was. */
+  readonly databaseLost?: (() => string | undefined) | undefined;
   /** Test seams: the defaults read the process table and the disk. */
   readonly supervisorAlive?: (pid: number) => boolean;
   readonly rootExists?: (root: string) => boolean;
@@ -81,7 +85,7 @@ export function defaultSupervisorAlive(
 }
 
 /**
- * Polls both facts until one fails, then calls `leave` once and stops. Answers the stop. Polled
+ * Polls the facts until one fails, then calls `leave` once and stops. Answers the stop. Polled
  * rather than a pipe from the supervisor: stdin is the terminal's (`inherit`), and IPC closing is
  * not a fact Bun reports to the child.
  */
@@ -93,16 +97,15 @@ export function watchDevChild(input: DevChildWatchInput): () => void {
   const timer = setInterval(
     () => {
       if (left) return;
-      const why: DevChildGone | undefined =
-        expected !== undefined && !alive(expected)
-          ? 'supervisor'
-          : exists(input.root)
-            ? undefined
-            : 'root';
-      if (why === undefined) return;
-      left = true;
-      clearInterval(timer);
-      input.leave(why);
+      const leave = (why: DevChildGone, at?: string): void => {
+        left = true;
+        clearInterval(timer);
+        input.leave(why, at);
+      };
+      if (expected !== undefined && !alive(expected)) return leave('supervisor');
+      if (!exists(input.root)) return leave('root', input.root);
+      const database = input.databaseLost?.();
+      if (database !== undefined) leave('database', database);
     },
     finiteCount('watchDevChild', 'intervalMs', input.intervalMs ?? DEV_CHILD_WATCH_MS, 1),
   );
@@ -115,11 +118,20 @@ export function watchDevChild(input: DevChildWatchInput): () => void {
 }
 
 /** The line the child leaves on stderr (fd 1 may be `--json`'s one document). */
-export function reportGone(root: string, why: DevChildGone): void {
+export function reportGone(at: string, why: DevChildGone): void {
+  if (why === 'database') {
+    logger.error('X_DB_UNAVAILABLE', {
+      code: 'X_DB_UNAVAILABLE',
+      cause: `the embedded database at ${at} was deleted, or its lock file was, while x dev had it open — x dev would go on answering from files nobody else can see, so it stops`,
+      fix: 'x dev   # opens the database that is there now, or a new empty one',
+      docs: errorDocsUrl('X_DB_UNAVAILABLE'),
+    });
+    return;
+  }
   if (why === 'root') {
     logger.error('X_DEV_ROOT_GONE', {
       code: 'X_DEV_ROOT_GONE',
-      cause: `${root}, the app root this x dev serves, no longer exists — nothing is left to serve, so it stops instead of polling a database whose directory is gone`,
+      cause: `${at}, the app root this x dev serves, no longer exists — nothing is left to serve, so it stops instead of polling a database whose directory is gone`,
       fix: 'x dev   # from the app root, once it exists again (restored, re-cloned or moved back)',
       docs: errorDocsUrl('X_DEV_ROOT_GONE'),
     });
@@ -194,6 +206,7 @@ export function startDevChildWatch(
   root: string,
   env: Readonly<Record<string, string | undefined>>,
   onGone: (why: DevChildLeaving) => void,
+  databaseLost?: () => string | undefined,
 ): { readonly stopping: (code: number) => void } {
   const stopping = hardExit((code) => process.exit(code));
   // Beside core's own handlers, never instead of them: the drain is theirs, the deadline is this.
@@ -213,11 +226,12 @@ export function startDevChildWatch(
   watchDevChild({
     root,
     env,
-    leave: (why) => {
-      reportGone(root, why);
+    databaseLost,
+    leave: (why, at = root) => {
+      reportGone(at, why);
       onGone(why);
-      stopping(why === 'root' ? 1 : 0);
-      void drain(why === 'root' ? 'dev-root-gone' : 'dev-supervisor-gone');
+      stopping(why === 'supervisor' ? 0 : 1);
+      void drain(`dev-${why}-gone`);
     },
   });
   return { stopping };

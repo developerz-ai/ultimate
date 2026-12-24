@@ -46,13 +46,14 @@ export const objectChanged = (key: string, expected: string, actual: string): St
   });
 
 /**
- * The row's key holds another file, attached after this upload was put: two uploads under one name,
- * which only an app that names them itself can have. Confirming again answers the same.
+ * The row's key holds another file, attached after this upload began: two uploads under one name,
+ * which only an app that names them itself can have. Confirming again answers the same. "Began",
+ * because that is all the dates prove: AWS dates an upload in parts by its start.
  */
 export const attachedByAnother = (key: string, attachedKey: string): StorageError =>
   new StorageError({
     code: 'X_STORAGE_OBJECT_CHANGED',
-    cause: `"${attachedKey}" was given another file after "${key}" was uploaded, or in the same second, so this upload was not attached: neither file was touched`,
+    cause: `"${attachedKey}" was given another file after the upload of "${key}" began, or in the same second, so this upload was not attached: neither file was touched`,
     fix: 'grantUpload({ disk, orgId, request, policy })   # a name of its own for every upload; send the file again under it, and confirm that key',
     meta: { key, attachedKey },
   });

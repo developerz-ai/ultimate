@@ -270,8 +270,10 @@ export function buildResult(input: {
   readonly report?: StaticReport;
   /** The binary target's `--platform`, when one was named. */
   readonly platform?: BinaryPlatform;
+  /** What this build could not do and is green all the same. */
+  readonly warnings?: readonly string[];
 }): CommandResult {
-  const { report, result, target } = input;
+  const { report, result, target, warnings = [] } = input;
   const output = result.ok ? '' : execOutput(result);
   return {
     ok: result.ok,
@@ -301,12 +303,16 @@ export function buildResult(input: {
       durationMs: result.durationMs,
       ...(result.ok ? {} : { output }),
       ...staticReportData(report),
+      ...(warnings.length === 0 ? {} : { warnings }),
     },
-    lines: result.ok
-      ? report === undefined
-        ? []
-        : renderStaticReport(report)
-      : output.split('\n'),
+    lines: [
+      ...warnings.map((warning) => `! ${warning}`),
+      ...(result.ok
+        ? report === undefined
+          ? []
+          : renderStaticReport(report)
+        : output.split('\n')),
+    ],
   };
 }
 
@@ -449,10 +455,21 @@ export const buildCommand: CliCommand = {
     if (target === 'static') await removeStaticReport(root);
     // `--no-capture` reaches the app's own `prerender.ts` through the env (`build-capture-env.ts`).
     const capture = ctx.args.flags.get('capture') !== false;
-    const result = await ctx.runner(command, {
-      cwd: root,
-      ...(capture ? {} : { env: { [BUILD_CAPTURE_ENV]: 'off' } }),
-    });
+    // After `imageBuildId` loaded the app: the pages dated are the route table's.
+    const lastmod =
+      target === 'binary'
+        ? undefined
+        : await (await import('./sitemap-lastmod-build')).lastmodForBuild(
+            root,
+            target === 'docker',
+            ctx.runner,
+          );
+    const result = await ctx
+      .runner(command, {
+        cwd: root,
+        ...(capture ? {} : { env: { [BUILD_CAPTURE_ENV]: 'off' } }),
+      })
+      .finally(() => lastmod?.release());
     // `prerenderSite` writes it; an app whose `apps/web/prerender.ts` does not call that writes no
     // `.x/build-stats.json` either, and `x verify`'s `budgets` step already reds that app with
     // `X_BUDGET_UNMEASURED` — so the absence needs no second code here.
@@ -464,6 +481,7 @@ export const buildCommand: CliCommand = {
       result,
       ...(report === undefined ? {} : { report }),
       ...(platform === undefined ? {} : { platform }),
+      ...(lastmod === undefined ? {} : { warnings: lastmod.warnings }),
     });
   },
 };

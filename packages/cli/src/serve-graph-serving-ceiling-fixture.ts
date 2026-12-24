@@ -443,5 +443,12 @@
  * `render/src/form-element.ts` (a form field's value on a server page),
  * `render/src/kept-render.ts` (the limit a page kept for everybody renders under) and
  * `storage/src/copy-condition.ts` (one meaning of a copy's conditions on every disk).
+ * raised 1687 → 1721, measured 1721 (2026-12-24, sweep round 3): the seventeen on `MIGRATE_CEILING`, and
+ * seventeen of this role's. auth ×10: access that ends when it should (`after-commit.ts`,
+ * `password-proof.ts`, `org-removal.ts`, `oauth-apply-grants.ts`, `verification-purge.ts`), read from the
+ * primary and on the store's clock (`primary-client.ts`, `store-clock.ts`), the adapter's api keys and its
+ * boot line (`api-key-postgres.ts`, `adapter-gaps.ts`), `uuid-spelling.ts`. render ×6: an `isr` page over a
+ * store two builds share or that is down (`render-isr-{age,builds,busts,calls,edges,keep}.ts`).
+ * `query/src/cache-fill.ts`: what may fill the shared cache.
  */
-export const SERVING_ROLE_CEILING = 1687;
+export const SERVING_ROLE_CEILING = 1721;

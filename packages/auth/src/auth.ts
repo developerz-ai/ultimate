@@ -6,6 +6,7 @@
 import { type Clock, systemClock, timingSafeEqual, uuidV7 } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
+import { warnAdapterGaps } from './adapter-gaps';
 import { limiterPort, totpReplayPort } from './auth-ports';
 import { normaliseEmail } from './email';
 import { mfaRequiredUnenforceable, sessionUnknown } from './errors';
@@ -26,6 +27,7 @@ import {
   type PasswordPolicy,
   verifyPassword,
 } from './password';
+import { keepOnlyIf, stillProven, strengthenHash } from './password-proof';
 import { type PolicyActor, resolveActor } from './policy-bridge';
 import { assertPasswordPolicy, assertRateLimitPolicy, assertSessionPolicy } from './policy-numbers';
 import {
@@ -232,6 +234,7 @@ export function defineAuth(config: AuthConfigInput): Auth {
   const totpReplay = totpReplayPort(config.totpReplay);
   const passkeys =
     config.passkeys === undefined ? undefined : resolvePasskeyPolicy(config.passkeys);
+  void warnAdapterGaps(config.adapter);
   return Object.freeze({
     adapter: config.adapter,
     clock,
@@ -352,7 +355,7 @@ export async function login(auth: Auth, input: LoginInput): Promise<LoginResult>
     throw thrown;
   }
 
-  if (!verification.ok || user === null) throw loginFailed();
+  if (!verification.ok || user === null || user.passwordHash === null) throw loginFailed();
 
   // ONLY the account bucket is cleared, and only once nothing more is owed. The ACCOUNT window
   // belongs to one person, so a success proves the typos before it were theirs. The address and
@@ -365,24 +368,29 @@ export async function login(auth: Auth, input: LoginInput): Promise<LoginResult>
   if (user.mfaSecret === null) await attempt.succeed();
   else await attempt.release();
 
-  // Parameters were raised since this hash was written: upgrade it now, while we hold the
-  // plaintext. This is the only moment it is possible without asking the user for anything.
-  if (verification.needsRehash) {
-    await auth.adapter.updateUser(user.id, {
-      passwordHash: await hashPassword(input.password, auth.password.params),
-    });
-  }
+  // Parameters were raised since this hash was written: upgrade it now, while we hold the plaintext.
+  const userId = user.id;
+  const account = { id: userId, now: () => identity.again(userId) };
+  const proven = verification.needsRehash
+    ? await strengthenHash(auth, account, input.password, user.passwordHash)
+    : user.passwordHash;
 
   // Password proven, second factor not. No half-authenticated session is written: the sealed
   // challenge in the error is the only thing that carries the first leg to `completeMfa`.
-  if (user.mfaSecret !== null) throw await mfaChallengeRequired(auth, user.id);
+  if (user.mfaSecret !== null) {
+    const passwordHashes = [user.passwordHash, proven];
+    throw await mfaChallengeRequired(auth, userId, {}, { passwordHashes });
+  }
 
   const issued = await createSession(auth.sessions, {
-    userId: user.id,
+    userId,
     ip,
     userAgent: input.userAgent,
     mfaSatisfied: true,
   });
+  // After the session and never before it: a reset ends the sessions it can see once its new hash is
+  // written, so a session it did not see was written later, and asks the row it left behind.
+  await keepOnlyIf(auth, issued, () => stillProven(auth, account, input.password, proven));
   return {
     actor: resolveActor({ kind: 'user', user, session: issued.session }),
     session: issued.session,

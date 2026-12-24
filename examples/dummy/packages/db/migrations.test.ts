@@ -433,10 +433,15 @@ describe('the newest migration records the schema this chain creates', () => {
     const declaring = migrationFiles.filter((file) =>
       /^--\s*ungeneratable:/m.test(ups.get(file) ?? ''),
     );
-    expect(declaring).toHaveLength(1);
-    const declared = (ups.get(declaring[0] ?? '') ?? '').match(/^--\s*ungeneratable:\s*(\d+)/m);
+    const declared = declaring.reduce((sum, file) => {
+      const [, count] = (ups.get(file) ?? '').match(/^--\s*ungeneratable:\s*(\d+)/m) ?? [];
+      return sum + Number(count);
+    }, 0);
     const whole = [...ups.values()].join('\n');
     const enums = [...whole.matchAll(/^CREATE TYPE (\w+) AS ENUM/gim)].map((one) => one[1] ?? '');
+    // A fill of rows that exist: `members.user_id`, once it became the account's key.
+    const fills = [...whole.matchAll(/^update "\w+" set /gim)];
+    expect(fills).toHaveLength(1);
     const replicas = [...whole.matchAll(/^ALTER TABLE \w+ REPLICA IDENTITY FULL/gim)];
     expect(enums).toHaveLength(5);
     // Both ALTERs are still ON DISK and are no longer COUNTED. `x db gen` emits
@@ -444,7 +449,7 @@ describe('the newest migration records the schema this chain creates', () => {
     // `subscribes:`, so a squash no longer loses them and counting them would send an author to
     // hand-write SQL the generator writes. It was `enums.length + replicas.length` until then.
     expect(replicas).toHaveLength(2);
-    expect(Number(declared?.[1])).toBe(enums.length);
+    expect(declared).toBe(enums.length + fills.length);
     // And the sidecar cannot name one: a column on an enum type is recorded as the `text` the
     // generator would emit, which is a difference the chain's own ALTERs already performed.
     const types = recorded.flatMap((table) => table.columns.map((column) => column.dataType));

@@ -54,22 +54,44 @@ describe('unit · belongsToType', () => {
 });
 
 describe('unit · readType', () => {
+  const ROOT = '/work/app';
+
   test('no positional means every type', () => {
-    expect(readType(undefined)).toBeUndefined();
+    expect(readType(undefined, ROOT)).toBeUndefined();
   });
 
   test('a real type passes through unchanged', () => {
-    expect(readType('contract')).toBe('contract');
+    expect(readType('contract', ROOT)).toBe('contract');
   });
 
   test('an unknown type throws X_CLI_BAD_FLAG and suggests the nearest real type', () => {
-    const failure = thrownBy(() => readType('contrat'));
+    const failure = thrownBy(() => readType('contrat', ROOT));
     expect(failure.code).toBe('X_CLI_BAD_FLAG');
     expect(failure.fix).toBe('x test contract');
   });
 
+  test('a path is the filter it was meant as, never the whole unit suite', () => {
+    const failure = thrownBy(() => readType('./apps/web/app/post/service.test.ts', ROOT));
+    expect(failure.code).toBe('X_CLI_BAD_FLAG');
+    expect(failure.fix).toBe('x test --filter apps/web/app/post/service.test.ts');
+    expect(thrownBy(() => readType('apps/web/app/(shop)', ROOT)).fix).toBe(
+      "x test --filter 'apps/web/app/(shop)'",
+    );
+  });
+
+  // An editor hands out both, and as a substring of a root-relative path neither matches a file.
+  test('an absolute path and a line number are cut to what --filter can match', () => {
+    const fixOf = (raw: string) => thrownBy(() => readType(raw, ROOT)).fix;
+    const file = 'apps/web/app/post/service.test.ts';
+    expect(fixOf(`/work/app/${file}`)).toBe(`x test --filter ${file}`);
+    expect(fixOf(`${file}:12`)).toBe(`x test --filter ${file}`);
+    expect(fixOf(`/work/app/${file}:12:5`)).toBe(`x test --filter ${file}`);
+    // Another checkout's file: told as it was typed, never as a path that climbs out of this one.
+    expect(fixOf('/work/app-two/a.test.ts')).toBe('x test --filter /work/app-two/a.test.ts');
+  });
+
   test('a type with no close match still gets a runnable fix', () => {
-    const failure = thrownBy(() => readType('totallybogus'));
+    const failure = thrownBy(() => readType('totallybogus', ROOT));
     expect(failure.code).toBe('X_CLI_BAD_FLAG');
     expect(failure.fix).toBe('x test unit');
   });

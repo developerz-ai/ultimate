@@ -64,6 +64,8 @@ export interface ConcurrentPlan extends Plan {
   readonly contractKeys: string[];
   readonly contractKeysDown: string[];
   readonly deferredKeys: DeferredKey[];
+  /** A tenant policy renewed, one table's lock at a time (`renewPolicies`). Last, and no reversal. */
+  readonly policies: string[];
 }
 
 export const emptyConcurrentPlan = (): ConcurrentPlan => ({
@@ -78,6 +80,7 @@ export const emptyConcurrentPlan = (): ConcurrentPlan => ({
   contractKeys: [],
   contractKeysDown: [],
   deferredKeys: [],
+  policies: [],
 });
 
 /**
@@ -90,7 +93,14 @@ export function stepStatements(plan: ConcurrentPlan): {
   readonly down: readonly string[];
 } {
   return {
-    up: [...plan.up, ...plan.keys, ...plan.validate, ...plan.contractKeys, ...plan.contract],
+    up: [
+      ...plan.up,
+      ...plan.keys,
+      ...plan.validate,
+      ...plan.contractKeys,
+      ...plan.contract,
+      ...plan.policies,
+    ],
     down: [
       ...plan.down,
       ...plan.keysDown,

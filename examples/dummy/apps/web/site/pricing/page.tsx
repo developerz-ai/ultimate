@@ -70,74 +70,8 @@ export const config = defineRoute({
   /**
    * No `hydrate` here on purpose: the island below is the declaration, and a route carrying one
    * hydrates on `interaction`.
-   *
-   * measured: 21,487 B (2026-09-22; `x build`'s `buildIslands`, `hydrateRuntimeBytes`) — the
-   * island chunk 19,858 + the `interaction` runtime 1,629, against 21,504. `site/`'s derived
-   * ceiling is 20kb, so this route declares its own.
-   * why: the island posts through the typed action client (`shared/browser-client.ts`,
-   * `@ultimat3/action`'s `rpc` over `@ultimat3/core`'s one browser transport) instead of a
-   * hand-rolled `fetch` — plan 101, slice 16: one naming rule, the build id every write carries
-   * (so a page open across a deploy answers `X_CONTRACT_DRIFT` instead of posting a stale shape),
-   * and one error decode. It was 1,894 B as an 875-byte raw-`fetch` chunk; trimming back means a
-   * second transport, which is the thing slice 16 removed. It still imports no `solid-js`.
-   *
-   * measured: 21,617 B (2026-09-23; `x build --target static`'s `.x/build-stats.json`) — the
-   * island chunk 19,988 + the `interaction` runtime 1,629, against 21,708 (`21.2kb`).
-   * why: the chunk is 130 B heavier than on 2026-09-22 from `@ultimat3/core`'s browser transport,
-   * which it imports whole; the in-process dispatch `x build` measures `app/` routes with costs 0 B
-   * here (it wraps `fetch` server-side only), so this raise is that 130 B and nothing else.
-   *
-   * measured: 22,098 B (2026-09-27; `x build --target static`'s `.x/build-stats.json`) — the
-   * island chunk 20,500 + the runtimes, against 22,118 (`21.6kb`).
-   * why: +481 B, all function the typed client now carries: core's `actionRoute` learned the
-   * `'readable'` path style (`rpc({ pathStyle })`, ~200 B), and `@ultimat3/action`'s error
-   * registry — which the client imports for its decode — gained the titles of three new codes
-   * (`X_ACTION_HTTP_PATH_INVALID`, `X_ACTION_PATH_STYLE_INVALID`, `X_OPENAPI_CONFIG_INVALID`).
-   *
-   * measured: 22,172 B (2026-09-27; `x build --target static`'s `.x/build-stats.json`), against
-   * 22,221 (`21.7kb`).
-   * why: +74 B, the one title the same error registry gained — `X_ACTION_PATH_DERIVED_EARLY`, the
-   * refusal of a path captured before the app's `pathStyle` was declared — shortened to fit.
-   *
-   * measured: 22,419 B (2026-09-28; `x build --target static`'s `.x/build-stats.json`), against
-   * 22,528 (`22kb`).
-   * why: +207 B in the contact island, the 40 B the hydration runtime now spends visiting each
-   * island root once (so the client router can re-run it over a swapped body) and core's transport
-   * announcing every write (`onClientWrite`), which is what empties a router's prefetch cache. This
-   * page ships no router: `site/` did not opt into client navigation.
-   * raised 22kb → 23kb, measured 23,329 B (2026-10-05, plan 101 sweep 3; Bun 1.4.2,
-   * `x build --target static`): +1,076 B over 22,253 for core's remote-refusal decoding, so the
-   * contact form's `rpc` titles any refusal from the problem body and waits the server's stated
-   * `Retry-After` on a 429/503, without shipping `@ultimat3/http` (whose undeclared `sideEffects`
-   * had carried 11.5 kB of server code into this island until this sweep declared them).
-   * raised 23kb → 24kb (plan 101 sweep 9). measured: 23,611 B (2026-10-05;
-   * `x build --target static`), against 24,576. why: +59 B in the inline runtime — `catchUp` lets
-   * go of a press after a mount it did not flush (a held island's first click ran twice, #506); the
-   * other +223 B is the contact island's growth from the rest of sweep 9, measured here.
-   * raised 24kb → 25kb (plan 101 wave 1). measured: 24,729 B (2026-11-02;
-   * `x build --target static`), against 24,576. why: the contact form's `rpc` titles every action
-   * refusal off `action/src/error-titles.ts`, and the two new codes' titles
-   * (`X_IDEMPOTENCY_OUTPUT_UNSERIALIZABLE`, `X_IDEMPOTENCY_RUN_CEILING`) are the bytes that crossed it.
    */
-  // measured: 26156 B (2026-11-03; x build --target static, against main's 24,912) — why:
-  // core's shared refusal-title table gained wave 3's 12 codes (`X_OUTBOUND_*`, `X_BREAKER_OPEN`,
-  // `X_ERROR_DECLARATION_INVALID`, `X_SCHEMA_SENSITIVE_OUTPUT`: 878 B of titles), so a refusal
-  // with one of them reaching the island is still titled, and a refusal's issues carry the `rule` and `params` a form translates
-  // on (plan 101 slice 10) — raised 25kb → 26kb (30.0.0): contact-sales island +1,244 B.
-  // measured: 28474 B (2026-11-05; x build --target static, against main's 26,212) — why: the
-  // contact-sales island +2,262 B, this one `rpc` island's whole rise: `action.client()` filling a
-  // pinned URL (`action/client.ts` +536, `errors-http.ts` 443, `route-path-template.ts` 385), 5a's
-  // titles (+499) and the session flag (+392) — raised 26kb → 28kb (30.0.0).
-  // measured: 29932 B (2026-11-05; x build --target static, against wave 5a's 28,474) — why: the
-  // contact-sales island +1,458 B, all of it: `rpc()` reading the server-stamped path pins read
-  // from `<meta name="ultimate-pins">` (`client-paths-pins.ts`) and filled by `fill-wire.ts`, which
-  // refuses a `.`/`..` segment — raised 28kb → 30kb (30.0.0, plan 101 wave 5b).
-  // measured: 32140 B (2026-11-06; `x verify --only budgets`, against 29,932) — why: the
-  // contact-sales island +2,064 B, all of it: every `rpc` method carrying `.stream(input)` (core's
-  // `clientStream`, plan 101 slice 41), the typed client's one way to read a stream-declaring
-  // action as it is written — raised 30kb → 31.5kb.
-  // measured: 32279 B (2026-11-07, sweep 2; x build --target static) — why: the contact-sales island's
-  // typed client decodes the record envelope's `order` (+63 B over the shared transport).
+  // What each earlier raise bought is in this file's `git log`.
   // measured: 27968 B (2026-11-28; x build --target static) — why: unchanged, 0 B for
   // `SpotlightCard`: the plan cards use its CSS tier (a highlight on hover and keyboard focus is
   // stylesheet), and the contact island's 26,171 B + the interaction runtime are the whole figure.

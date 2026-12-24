@@ -346,6 +346,46 @@ describe('auth rate limiting', () => {
   });
 });
 
+describe('a process whose clock is set back an hour', () => {
+  const HOUR = 3_600_000;
+  const limits = {
+    ...DEFAULT_AUTH_RATE_LIMIT,
+    maxAttempts: 3,
+    windowMs: 60_000,
+    lockoutMs: 300_000,
+  };
+  const setBack = async (attempts: number) => {
+    const clock = frozenClock(1_700_000_000_000);
+    const limiter = memoryAuthLimiter(clock, limits);
+    for (let at = 0; at < attempts; at += 1) await limiter.reserve('account:ada');
+    clock.set(clock.now().getTime() - HOUR);
+    const locked = async () =>
+      (await caught(() => limiter.reserve('account:ada'))).code === 'X_ACCOUNT_LOCKED';
+    return { clock, limiter, locked };
+  };
+
+  test('a lockout ends one lockout from the next try, and that try is refused', async () => {
+    const { clock, limiter, locked } = await setBack(3);
+    expect(await locked()).toBe(true);
+    const until = await limiter.lockedUntil('account:ada');
+    expect(until?.getTime()).toBe(clock.now().getTime() + limits.lockoutMs);
+    clock.advance(limits.lockoutMs - 1);
+    expect(await locked()).toBe(true);
+    clock.advance(1);
+    for (let tried = 0; tried < 3; tried += 1) await limiter.reserve('account:ada');
+    expect(await locked()).toBe(true);
+  });
+
+  test('attempts still count, as made just now: the rest of the allowance, not a new one', async () => {
+    const { clock, limiter, locked } = await setBack(2);
+    await limiter.reserve('account:ada');
+    expect(await locked()).toBe(true);
+    clock.advance(limits.lockoutMs);
+    for (let tried = 0; tried < 3; tried += 1) await limiter.reserve('account:ada');
+    expect(await locked()).toBe(true);
+  });
+});
+
 describe('ipKey counts a network, not a host', () => {
   test('two addresses in one IPv6 /64 share a bucket; the next /64 does not', () => {
     expect(ipKey('2001:db8:1:2::1')).toBe(ipKey('2001:db8:1:2:ffff:ffff:ffff:ffff'));

@@ -10,11 +10,14 @@ import type { Money } from './money';
 import { fromDecimal } from './money';
 import type { AmountNotation, SeparatorSet } from './parse-numerals';
 import { isGroupOf, notationOf } from './parse-numerals';
+import { assertScale } from './scale';
 
 export interface ParseAmountOptions {
   readonly currency: string;
   /** The person's locale: whose separators and digits the text is read with. */
   readonly locale: string;
+  /** Decimal places the amount is counted in, carried on the answer. Absent: the currency's own. */
+  readonly scale?: number;
 }
 
 const refused = (text: unknown, locale: string, currency: string, reason: string): MoneyError =>
@@ -74,7 +77,8 @@ const edgeMark = (text: string, marks: readonly string[], edge: 'start' | 'end')
  * refused, never 1050); a sign is a locale minus, `-`, or the
  * locale's accounting parentheses. Refused (`X_MONEY_INPUT_INVALID`): a character the locale does
  * not use in a number, a group separator out of the locale's own grouping (`1.5` in `de-DE` is not
- * 1.5 and not 15), a second decimal mark, and more fraction digits than the currency has.
+ * 1.5 and not 15), a second decimal mark, and more fraction digits than the currency has (than
+ * `scale`, where the amount names one).
  */
 export function parseAmount(text: string, options: ParseAmountOptions): Money {
   const tag = assertLocale(options.locale);
@@ -121,12 +125,16 @@ export function parseAmount(text: string, options: ParseAmountOptions): Money {
   const readings = notation.sets.map((set) => readWith(rest, set, notation, tag));
   const read = readings.find((each) => each.integer !== undefined) ?? readings[0];
   if (read === undefined || read.integer === undefined) throw fail(read?.reason ?? 'no reading');
-  const exponent = exponentOf(code);
-  if (read.fraction.length > exponent) {
-    throw fail(
-      `${read.fraction.length} digits after the decimal mark, and ${code} has ${exponent}`,
-    );
+  const { scale } = options;
+  const places = scale === undefined ? exponentOf(code) : assertScale(scale);
+  if (read.fraction.length > places) {
+    const takes = scale === undefined ? `${code} has` : 'it takes';
+    throw fail(`${read.fraction.length} digits after the decimal mark, and ${takes} ${places}`);
+  }
+  // More digits than a safe integer of minor units holds: a person is asked again, as for any text.
+  if (!Number.isSafeInteger(Number(`${read.integer}${read.fraction.padEnd(places, '0')}`))) {
+    throw fail('it is larger than an amount can be');
   }
   const decimal = `${negative ? '-' : ''}${read.integer}${read.fraction === '' ? '' : `.${read.fraction}`}`;
-  return fromDecimal(decimal, code);
+  return fromDecimal(decimal, code, scale === undefined ? {} : { scale });
 }

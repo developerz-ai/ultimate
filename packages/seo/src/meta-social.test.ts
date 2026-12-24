@@ -114,3 +114,120 @@ describe('the social card', () => {
     expect(find(tags, 'name', 'twitter:card')).toHaveLength(1);
   });
 });
+
+describe('unit · an image on another host keeps its host', () => {
+  const contentOf = (meta: RouteMeta, key: string, baseUrl = 'https://shop.example') =>
+    renderMeta(meta, { baseUrl, path: '/list' }).find(
+      ({ attrs }) => attrs['property'] === key || attrs['name'] === key,
+    )?.attrs['content'];
+
+  test.each([
+    // How a CMS or a CDN helper writes one. Both were joined onto the site as a path, so the link
+    // preview had no picture and nothing said so.
+    ['//cdn.example/a.png', 'https://cdn.example/a.png'],
+    ['HTTPS://cdn.example/a.png', 'HTTPS://cdn.example/a.png'],
+    ['https://cdn.example/a.png', 'https://cdn.example/a.png'],
+    ['/a.png', 'https://shop.example/a.png'],
+    ['a.png', 'https://shop.example/a.png'],
+  ])('%s', (image, expected) => {
+    expect(contentOf({ og: { image } }, 'og:image')).toBe(expected);
+    expect(contentOf({ og: { image: { url: image } } }, 'og:image')).toBe(expected);
+    expect(contentOf({ twitter: { image } }, 'twitter:image')).toBe(expected);
+  });
+
+  test('`//` takes the site’s own scheme', () => {
+    const image = '//cdn.example/a.png';
+    expect(contentOf({ og: { image } }, 'og:image', 'http://localhost:3000')).toBe(
+      'http://cdn.example/a.png',
+    );
+  });
+
+  test('the page’s own address never leaves the site by a `//`, which a request may hold', () => {
+    const tags = renderMeta(
+      { canonical: '//evil.example/x', og: { url: '//evil.example/x' } },
+      { baseUrl: 'https://shop.example', path: '//evil.example/x' },
+    );
+    const said = tags.flatMap(({ attrs }) => [attrs['href'], attrs['content']]);
+    expect(said.filter((value) => value?.startsWith('https://evil'))).toEqual([]);
+    expect(said).toContain('https://shop.example/evil.example/x');
+  });
+});
+
+// An address the app wrote beside one a visitor chose. `//host/…` names another host, and only the
+// first may: a request for `//evil.example/x` is a page of this site, and must not say otherwise.
+describe('unit · a canonical written //host', () => {
+  const baseUrl = 'https://shop.example';
+  const hrefs = (meta: RouteMeta, path?: string) => {
+    const tags = renderMeta(meta, { baseUrl, ...(path === undefined ? {} : { path }) });
+    const one = (found: (attrs: Readonly<Record<string, string>>) => boolean) =>
+      tags.find((tag) => found(tag.attrs))?.attrs;
+    return {
+      canonical: one((attrs) => attrs['rel'] === 'canonical')?.['href'],
+      og: one((attrs) => attrs['property'] === 'og:url')?.['content'],
+      other: one((attrs) => attrs['hreflang'] === 'de')?.['href'],
+      fallback: one((attrs) => attrs['hreflang'] === 'x-default')?.['href'],
+    };
+  };
+  const written: RouteMeta = {
+    canonical: '//www.example/a',
+    alternates: [{ hreflang: 'de', href: '//de.example/a' }],
+    xDefault: '//www.example/a',
+  };
+
+  test('in the meta of a route is that host, on the scheme of the site', () => {
+    const said = {
+      canonical: 'https://www.example/a',
+      og: 'https://www.example/a',
+      other: 'https://de.example/a',
+      fallback: 'https://www.example/a',
+    };
+    expect(hrefs(written, '/a')).toEqual(said);
+    expect(hrefs(written)).toEqual(said);
+    expect(hrefs({ canonical: '/a', og: { url: '//www.example/b' } }, '/a').og).toBe(
+      'https://www.example/b',
+    );
+  });
+
+  test.each(['//evil.example/x', '/de//evil.example/x', '/%2Fevil.example/x', '/%2fevil.example'])(
+    'on a request for %s names no host, whichever way the route echoes the path',
+    (path) => {
+      const echoes = ['//evil.example/x', '///evil.example/x', path];
+      for (const canonical of [undefined, ...echoes]) {
+        const meta: RouteMeta = {
+          ...(canonical === undefined ? {} : { canonical, og: { url: canonical } }),
+          alternates: [{ hreflang: 'de', href: canonical ?? path }],
+        };
+        for (const href of Object.values(hrefs(meta, path))) {
+          expect(URL.parse(href ?? '')?.host).toBe('shop.example');
+        }
+      }
+    },
+  );
+
+  // `/${path}` over a path that has its slash already: a page of this site on every release so far.
+  test.each(['//pricing', '//posts/hello', '//og/home.png', '//v1.2/notes', '//posts/a.b:3'])(
+    '%s has no host in it, and stays a path',
+    (value) => {
+      const own = `https://shop.example${value.slice(1)}`;
+      expect(hrefs({ canonical: value }, '/pricing').canonical).toBe(own);
+      const tags = renderMeta({ og: { image: value }, twitter: { image: value } }, { baseUrl });
+      const said = tags.flatMap(({ attrs }) =>
+        ['og:image', 'twitter:image'].includes(attrs['property'] ?? attrs['name'] ?? '')
+          ? [attrs['content']]
+          : [],
+      );
+      expect(said).toEqual([own, own]);
+    },
+  );
+
+  test.each(['//www.example', '//www.example?a=1', '//localhost/a', '//assets:3000/a'])(
+    '%s has one',
+    (value) => {
+      expect(hrefs({ canonical: value }, '/a').canonical).toBe(`https:${value}`);
+    },
+  );
+
+  test('three slashes are a path whoever wrote them', () => {
+    expect(hrefs({ canonical: '///a' }, '/a').canonical).toBe('https://shop.example/a');
+  });
+});

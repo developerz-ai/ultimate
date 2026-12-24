@@ -51,9 +51,8 @@ export interface IssuedOrgKey {
 }
 
 /**
- * The key is the ORG's, with no `userId`: whoever issues it is a Postly member, not an `x_users`
- * row, and `verifyApiKey` answers for a key's owner out of that table — an owner it cannot find
- * is a key it refuses. A key owned by nobody is cut by its scopes and its org alone.
+ * The key is the ORG's, with no `userId`: it outlives the member who issued it, whose own account
+ * may leave the org tomorrow. A key owned by nobody is cut by its scopes and its org alone.
  *
  * Every scope of the map unless `scopes` narrows it: a key that may start runs but not publish.
  */

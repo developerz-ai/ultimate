@@ -44,7 +44,7 @@ export interface EntityIndexes {
   readonly covered: readonly CoveredIndex[];
 }
 
-/** Each column's own index: `.unique()`, `.index()`, `.references()`, `.tenant()`. */
+/** Each column's own index: `.unique()`, `.references()`, `.tenant()`. */
 const columnIndexes = (
   name: string,
   table: string,

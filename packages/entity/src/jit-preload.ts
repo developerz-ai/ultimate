@@ -46,6 +46,8 @@ interface Bucket {
   readonly opened: Opened;
   /** Never rejects: a failure is an `Answer`, so an id nobody asks for cannot go unhandled. */
   readonly rows: Map<string, Promise<Answer>>;
+  /** How many ids of a page the next statement may read; see `REOPENED_WIDTH`. */
+  width: number;
 }
 
 interface Store extends TransactionTrail {
@@ -99,6 +101,13 @@ const storeFor = (ctx: Ctx): Store => {
  * old behaviour everywhere else in this file: the caller reads the statement it always read.
  */
 export const MAX_SIBLING_KEYS = MAX_IDS_PER_STATEMENT * 4;
+
+/**
+ * The first page of ids is read whole. Rows gone stale are read back 8 at a time, then 64, then 512:
+ * a loop that writes, or fills a cache entry, on every iteration and looks two rows up in it read the
+ * whole page once per iteration, the page's rows squared.
+ */
+const REOPENED_WIDTH = 8;
 
 /**
  * Newest wins, oldest goes. A `Map` iterates in insertion order, so its first key is the oldest
@@ -211,7 +220,8 @@ const usableBucket = <Row>(
   return open.client === read.client && isCurrent(store, open) ? open : undefined;
 };
 
-const emptyBucket = <Row>(store: Store, read: PointRead<Row>): Bucket => ({
+const emptyBucket = <Row>(store: Store, read: PointRead<Row>, width: number): Bucket => ({
+  width,
   client: read.client,
   generation: store.writes,
   opened: openedNow(forgetPreloaded),
@@ -282,13 +292,14 @@ const keptWindow = <Row>(
   read: PointRead<Row>,
   ids: readonly unknown[],
   filedAt: string,
+  width: number,
 ): readonly unknown[] => {
-  if (ids.length <= MAX_SIBLING_KEYS) return ids;
+  if (ids.length <= width) return ids;
   const start = Math.max(
     0,
     ids.findIndex((id) => keyOf(read.key.kind, id) === filedAt),
   );
-  return ids.slice(start, start + MAX_SIBLING_KEYS);
+  return ids.slice(start, start + width);
 };
 
 const answered = <Row>(answer: Promise<Answer>): Promise<Row | null> =>
@@ -321,12 +332,13 @@ export const preloadedFindById = <Row>(
     // Stale since this scope last preloaded. Declined, not re-preloaded: a loop that writes on
     // every iteration would otherwise re-read the rest of the page each time — the page's rows
     // squared. The empty bucket lets the first lookup after a write-free stretch preload again.
-    store.preloaded.set(scope, emptyBucket(store, read));
+    store.preloaded.set(scope, emptyBucket(store, read, REOPENED_WIDTH));
     return undefined;
   }
-  const target = bucket ?? emptyBucket(store, read);
+  const target = bucket ?? emptyBucket(store, read, MAX_SIBLING_KEYS);
   store.preloaded.set(scope, target);
-  preload(read, target, keptWindow(read, ids, filedAt));
+  preload(read, target, keptWindow(read, ids, filedAt, target.width));
+  target.width = Math.min(target.width * REOPENED_WIDTH, MAX_SIBLING_KEYS);
   const answer = target.rows.get(filedAt);
   return answer === undefined ? undefined : answered<Row>(answer);
 };

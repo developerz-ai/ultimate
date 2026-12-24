@@ -15,13 +15,15 @@ import { DEMO_MEMBER_COOKIE, DEMO_SIGNED_OUT, DEMO_VIEWERS } from './demo-actor'
 const NOW = new Date('2026-11-13T09:00:00.000Z');
 const ORG = '00000000-0000-4000-8000-00000000c0a1';
 const MEMBER = '00000000-0000-4000-8000-00000000c0b1';
+/** The account that holds the seat: never the seat's own id. */
+const ACCOUNT = '00000000-0000-4000-8000-00000000c0c1';
 
 afterEach(() => {
   resetAuthenticator();
   driver.reset?.();
 });
 
-/** One `Auth` over memory, and the `x_users` row a member signs in as: same id, as passkeys key it. */
+/** One `Auth` over memory, and the `x_users` row a person signs in as. */
 async function signedIn(
   userId: string,
   clock = frozenClock(NOW),
@@ -62,7 +64,7 @@ async function seatMember(): Promise<void> {
   await db.members.insert({
     id: MEMBER,
     orgId: ORG,
-    userId: MEMBER,
+    userId: ACCOUNT,
     email: 'ines@acme.example',
     name: 'Inés Duarte',
     role: 'author',
@@ -74,6 +76,24 @@ async function seatMember(): Promise<void> {
 describe('a session cookie', () => {
   test('is the member it belongs to, their org and its seats riding as facts', async () => {
     await seatMember();
+    const { auth, token } = await signedIn(ACCOUNT);
+    const authenticate = sessionAuthenticator({ auth: () => auth, development: false });
+
+    const actor = await resolve(
+      authenticate,
+      requestWith({ [auth.sessions.policy.cookieName]: token }),
+    );
+
+    expect(actor?.id).toBe(ACCOUNT);
+    expect(actorFact(actor ?? undefined, 'memberId')).toBe(MEMBER);
+    expect(actor?.orgId).toBe(ORG);
+    expect(actor?.roles).toEqual(['author']);
+    expect(actorFact(actor ?? undefined, 'member')?.name).toBe('Inés Duarte');
+    expect(actorFact(actor ?? undefined, 'org')).toMatchObject({ slug: 'acme-auth', seatsUsed: 1 });
+  });
+
+  test('whose account is only a member row’s own id is nobody’s member', async () => {
+    await seatMember();
     const { auth, token } = await signedIn(MEMBER);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: false });
 
@@ -82,16 +102,14 @@ describe('a session cookie', () => {
       requestWith({ [auth.sessions.policy.cookieName]: token }),
     );
 
-    expect(actor?.id).toBe(MEMBER);
-    expect(actor?.orgId).toBe(ORG);
-    expect(actor?.roles).toEqual(['author']);
-    expect(actorFact(actor ?? undefined, 'member')?.name).toBe('Inés Duarte');
-    expect(actorFact(actor ?? undefined, 'org')).toMatchObject({ slug: 'acme-auth', seatsUsed: 1 });
+    // One rule: `members.userId`. A lookup that also tried the row's id would seat this one.
+    expect(actorFact(actor ?? undefined, 'memberId')).toBeUndefined();
+    expect(actor?.orgId).toBeUndefined();
   });
 
   test('resolves its member in three reads, whatever the org holds', async () => {
     await seatMember();
-    const { auth, token } = await signedIn(MEMBER);
+    const { auth, token } = await signedIn(ACCOUNT);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: false });
     let sent = 0;
     {
@@ -120,7 +138,7 @@ describe('a session cookie', () => {
   // `null`, never a throw and never the demo viewer: thrown, a stale cookie was a 401 on the
   // sign-in page itself and a live socket the re-auth sweep kept open (#1119).
   test('that is forged is nobody, even in development: never a fallback to the demo viewer', async () => {
-    const { auth } = await signedIn(MEMBER);
+    const { auth } = await signedIn(ACCOUNT);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: true });
 
     expect(
@@ -133,7 +151,7 @@ describe('a session cookie', () => {
 
   test('that was signed out is nobody, even in development: never the demo viewer', async () => {
     await seatMember();
-    const { auth, token } = await signedIn(MEMBER);
+    const { auth, token } = await signedIn(ACCOUNT);
     await logout(auth, token);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: true });
 
@@ -145,7 +163,7 @@ describe('a session cookie', () => {
   test('past its expiry is nobody', async () => {
     await seatMember();
     const clock = frozenClock(NOW);
-    const { auth, token } = await signedIn(MEMBER, clock);
+    const { auth, token } = await signedIn(ACCOUNT, clock);
     clock.advance(auth.sessions.policy.absoluteTtlMs + 1);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: true });
 
@@ -155,7 +173,7 @@ describe('a session cookie', () => {
   });
 
   test('whose store fails is a failure that propagates, not an anonymous visitor', async () => {
-    const { auth, token } = await signedIn(MEMBER);
+    const { auth, token } = await signedIn(ACCOUNT);
     // Input to the code under test: a session store that is down, which says nothing about WHO.
     // Both reads `authenticate()` may take: the joined one when the adapter has it, else the session.
     const down = () => Promise.reject(new Error('session store unreachable'));
@@ -170,19 +188,20 @@ describe('a session cookie', () => {
 
 describe('no session cookie', () => {
   test('is the demo viewer under x dev, and the cookie still switches it', async () => {
-    const { auth } = await signedIn(MEMBER);
+    const { auth } = await signedIn(ACCOUNT);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: true });
 
-    expect((await resolve(authenticate, requestWith({})))?.id).toBe(DEMO_VIEWERS.ada.member.id);
+    const nobodyNamed = await resolve(authenticate, requestWith({}));
+    expect(nobodyNamed?.id).toBe(String(DEMO_VIEWERS.ada.member.userId));
     const mara = await resolve(authenticate, requestWith({ [DEMO_MEMBER_COOKIE]: 'mara' }));
-    expect(mara?.id).toBe(DEMO_VIEWERS.mara.member.id);
+    expect(mara?.id).toBe(String(DEMO_VIEWERS.mara.member.userId));
     expect(
       await resolve(authenticate, requestWith({ [DEMO_MEMBER_COOKIE]: DEMO_SIGNED_OUT })),
     ).toBeNull();
   });
 
   test('is nobody everywhere else', async () => {
-    const { auth } = await signedIn(MEMBER);
+    const { auth } = await signedIn(ACCOUNT);
     const authenticate = sessionAuthenticator({ auth: () => auth, development: false });
 
     expect(await resolve(authenticate, requestWith({ [DEMO_MEMBER_COOKIE]: 'mara' }))).toBeNull();

@@ -120,6 +120,14 @@ export const config = defineRoute({
 });
 ```
 
+**`og.image` is a path of the site or a whole address**, as an author writes either: `/og/home.png`,
+`https://cdn.example.com/a.png`, `HTTPS://…` in any case, or `//cdn.example.com/a.png`, which takes
+the site's scheme (`As of 2026-12-24`; the last two were read as paths of the site, and the preview
+pointed at a picture nobody serves). `canonical`, `og.url`, `alternates` and `xDefault` are read the
+same way, with one difference: on a request whose own path holds `//` or `%2F`, `//host` is a path,
+because a route may write its canonical from the address a visitor made up. A doubled slash with no
+host after it (`//pricing`, `//og/home.png`) is a path, as it always was.
+
 ### A card the build photographs: `og.capture`
 
 `og: { capture: '/og/home' }` names a `site/` page — one you write, laid out at exactly 1200 x 630,
@@ -302,7 +310,7 @@ seo: { sitemap: { extra: ['/verificar', '/estado'], lastmod: 'git' } },
 | Key | Does |
 |---|---|
 | `extra` | lists public `app/` pages beside the `site/` ones — each path must be answered by an `app/` route declaring no `policy`, and is listed per routed locale with the same hreflang cluster and `x-default`. A path no route answers, an `api/` route, a gated page or a `site/` page (listed already) is `X_SITEMAP_EXTRA_INVALID` — refused, never skipped |
-| `lastmod` | `'none'` (default, no `<lastmod>`), `'git'` (the route file's last commit; its mtime without a work tree), `'mtime'`, `'build'` (one timestamp) |
+| `lastmod` | `'none'` (default, no `<lastmod>`), `'git'` (the route file's last commit, recorded for the image by `x build --target docker`; no `<lastmod>` when unknown), `'mtime'`, `'build'` (one timestamp) |
 
 The scaffolded `prerender.ts` passes `sitemap` and `root` from `loadSiteSettings(root)`; an app with
 its own `prerender.ts` adds `sitemap: settings.sitemap, root` to its `siteSeo({ … })` call.

@@ -8,11 +8,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no `tmpdir()`.
 import { tmpdir } from 'node:os';
 import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
-import { attachmentKey, pendingKey } from './attachment';
+import { attachmentKey, pendingKey, promoteAttachment } from './attachment';
 import { confirm, DISKS, mintingEtags, ORG, PNG, TARGET } from './attachment-overlap-fixture';
 import type { StorageDriver } from './driver';
 import { deleteFailed } from './errors';
 import { writeOutcomeUnknown } from './errors-stream';
+import { uploadPolicy } from './upload';
 
 const KEY = pendingKey(ORG, 'cover.png');
 const ATTACHED = attachmentKey(ORG, TARGET, 'cover.png');
@@ -87,6 +88,20 @@ describe.each(KINDS)('on the %s disk', (_name, open) => {
     expect((await confirm(disk, KEY))[0]).toBe('X_STORAGE_OBJECT_CHANGED');
     expect((await disk.get(ATTACHED)).bytes).toEqual(theirs);
     expect((await disk.get(KEY)).bytes).toEqual(PNG);
+  });
+
+  // AWS dates an upload in parts by its start, so the refusal may only claim what that date proves.
+  test('the refusal says the upload BEGAN before the other file, never that it had ended', async () => {
+    const disk = open(root, clock);
+    await disk.put(KEY, PNG, PNG_TYPE);
+    clock.advance(5_000);
+    await disk.put(ATTACHED, LONGER, PNG_TYPE);
+    const policy = uploadPolicy({ maxBytes: 1_024 });
+    const input = { disk, key: KEY, orgId: ORG, target: TARGET, policy };
+    await expect(promoteAttachment(input)).rejects.toMatchObject({
+      code: 'X_STORAGE_OBJECT_CHANGED',
+      cause: `"${ATTACHED}" was given another file after the upload of "${KEY}" began, or in the same second, so this upload was not attached: neither file was touched`,
+    });
   });
 
   // S3 dates an object to the second, so one instant on both is an order nobody can read.

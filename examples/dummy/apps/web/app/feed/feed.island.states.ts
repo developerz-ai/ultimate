@@ -30,7 +30,10 @@ const BASE = {
     empty: 'Nothing published yet.',
     list: 'Feed',
     offline: 'You are offline — this is the copy on this device.',
-    likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
+    likes: {
+      locale: 'en',
+      catalog: { 'app.post.likes_one': '{count} like', 'app.post.likes_other': '{count} likes' },
+    },
     like: 'Like',
     queued: 'You are offline — this will be sent when you reconnect.',
     update: 'A new version is ready.',
@@ -71,10 +74,10 @@ export const feedStates = defineIslandStates({
             'Sunteți offline — acesta este exemplarul aflat pe acest dispozitiv, nu cel de pe server.',
           likes: {
             locale: 'ro',
-            forms: {
-              one: '{count} apreciere',
-              few: '{count} aprecieri',
-              other: '{count} de aprecieri',
+            catalog: {
+              'app.post.likes_one': '{count} apreciere',
+              'app.post.likes_few': '{count} aprecieri',
+              'app.post.likes_other': '{count} de aprecieri',
             },
           },
           like: 'Apreciază',

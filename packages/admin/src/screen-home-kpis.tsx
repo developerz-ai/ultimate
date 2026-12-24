@@ -5,6 +5,8 @@
 import type { JSX } from '@solidjs/web';
 import { currentLocale, t } from '@ultimat3/i18n';
 import { Card, DonutChart, StatTile } from '@ultimat3/ui';
+import { listHref } from './list-request';
+import type { AdminResource } from './resource';
 import styles from './screen-home.module.scss';
 import type { ResourceCount } from './screen-home-counts';
 
@@ -15,6 +17,17 @@ export interface HomeKpisProps {
 
 /** `data-stat` for a resource's tile: the stable hook a test or a live check reads it through. */
 export const countStat = (entity: string): string => `admin-count-${entity}`;
+
+/**
+ * The list of the rows a tile counted. The count reads every row the actor may see, so where the
+ * bare list opens on a default scope the link asks for none.
+ */
+const everyRowHref = (basePath: string, resource: AdminResource): string =>
+  listHref(
+    basePath,
+    resource,
+    resource.scopes.some((scope) => scope.default) ? { scope: null } : {},
+  );
 
 export function HomeKpis(props: HomeKpisProps): JSX.Element {
   // The figure follows the page's locale: `Intl.NumberFormat` needs no time zone.
@@ -32,7 +45,7 @@ export function HomeKpis(props: HomeKpisProps): JSX.Element {
       <ul class={styles['kpis']}>
         {props.counts.map(({ resource, count: total, approximate }) => (
           <li>
-            <a class={styles['kpi']} href={`${props.basePath}${resource.path}`}>
+            <a class={styles['kpi']} href={everyRowHref(props.basePath, resource)}>
               <StatTile
                 label={t(resource.titleKey)}
                 value={

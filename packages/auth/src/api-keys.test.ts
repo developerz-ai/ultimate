@@ -2,11 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import {
   API_KEY_TOUCH_MS,
+  type ApiKeyActorOptions,
   apiKeyActor,
   describeApiKey,
   issueApiKey,
   parseApiKey,
   revokeApiKey,
+  type VerifyApiKeyOptions,
   verifyApiKey,
 } from './api-keys';
 import { AuthError } from './errors';
@@ -27,7 +29,7 @@ const caught = async (fn: () => Promise<unknown>): Promise<AuthError> => {
 const START = 1_700_000_000_000;
 
 /** A store holding one user, and a key that user owns. */
-const owned = async (over: { permissions?: readonly string[] } = {}) => {
+const owned = async (over: { permissions?: readonly string[]; roles?: readonly string[] } = {}) => {
   const clock = frozenClock(START);
   const store = memoryAuthAdapter(clock);
   const owner = await store.createUser({
@@ -35,7 +37,7 @@ const owned = async (over: { permissions?: readonly string[] } = {}) => {
     email: 'ada@corp.test',
     passwordHash: null,
     orgId: 'org-1',
-    roles: ['member'],
+    roles: over.roles ?? ['member'],
     createdAt: new Date(START),
   });
   await store.updateUser(owner.id, { permissions: over.permissions ?? [...SCOPES] });
@@ -144,6 +146,117 @@ describe("a key is its owner's credential", () => {
     expect((await caught(() => verifyApiKey(store, orphan.plaintext, clock))).code).toBe(
       'X_API_KEY_INVALID',
     );
+  });
+
+  test('a key follows its org: refused while its owner is in another, live in none and on return', async () => {
+    const { store, clock } = await owned();
+    const here = issueApiKey({
+      env: 'prod',
+      scopes: SCOPES,
+      userId: 'user-1',
+      orgId: 'org-1',
+      clock,
+    });
+    await store.putApiKey(here.record);
+    const code = (): Promise<string | null> =>
+      verifyApiKey(store, here.plaintext, clock).then(
+        () => null,
+        (error: unknown) => (error instanceof AuthError ? error.code : 'uncoded'),
+      );
+    expect(await code()).toBeNull();
+    // Whatever role they hold there: `owner` of an org anybody may open is not a grant in this one.
+    await store.updateUser('user-1', { orgId: 'org-2', roles: ['owner'] });
+    expect(await code()).toBe('X_API_KEY_INVALID');
+    // No org on the row is what an app with a memberships table of its own has for everybody.
+    await store.updateUser('user-1', { orgId: null });
+    expect(await code()).toBeNull();
+    await store.updateUser('user-1', { orgId: 'org-1' });
+    expect(await code()).toBeNull();
+  });
+
+  test('memberOf is the word of an app that keeps membership itself, both ways, asked on every use', async () => {
+    const { store, clock, issued: personal } = await owned();
+    const key = issueApiKey({
+      env: 'prod',
+      scopes: SCOPES,
+      userId: 'user-1',
+      orgId: 'org-2',
+      clock,
+    });
+    const service = issueApiKey({ env: 'prod', scopes: SCOPES, orgId: 'org-2', clock });
+    for (const { record } of [key, service]) await store.putApiKey(record);
+    const orgs = new Set(['org-1', 'org-2']);
+    const asked: string[] = [];
+    const memberOf = async (owner: { readonly id: string }, orgId: string) => {
+      asked.push(`${owner.id} ${orgId}`);
+      return orgs.has(orgId);
+    };
+    const opens = (plaintext: string, options: VerifyApiKeyOptions = {}): Promise<boolean> =>
+      verifyApiKey(store, plaintext, clock, options).then(
+        () => true,
+        () => false,
+      );
+    // Home org `org-1` on the row, a member of `org-2` as well: only the app can say so.
+    expect(await opens(key.plaintext)).toBe(false);
+    expect(await opens(key.plaintext, { memberOf })).toBe(true);
+    orgs.delete('org-2');
+    expect(await opens(key.plaintext, { memberOf })).toBe(false);
+    expect(asked).toEqual(['user-1 org-2', 'user-1 org-2']);
+    // A key with no org, and one with no owner, are in nobody's membership.
+    expect(await opens(personal.plaintext, { memberOf })).toBe(true);
+    expect(await opens(service.plaintext, { memberOf })).toBe(true);
+    expect(asked).toHaveLength(2);
+  });
+
+  test('memberOf says yes with true and with nothing else', async () => {
+    const { store, clock } = await owned();
+    const key = issueApiKey({
+      env: 'prod',
+      scopes: SCOPES,
+      userId: 'user-1',
+      orgId: 'org-2',
+      clock,
+    });
+    await store.putApiKey(key.record);
+    // What a query answers when nobody turned it into a yes or a no: rows, a row, a count.
+    for (const answer of [[], [{ role: 'owner' }], { member: false }, 'no', 1, null, undefined]) {
+      const memberOf = (async () => answer) as unknown as VerifyApiKeyOptions['memberOf'];
+      const refused = await caught(() => verifyApiKey(store, key.plaintext, clock, { memberOf }));
+      expect(refused.code).toBe('X_API_KEY_INVALID');
+    }
+  });
+
+  test("grantsOf is told the key's org, so a role held in another one adds nothing", async () => {
+    const {
+      store,
+      clock,
+      issued: personal,
+    } = await owned({
+      roles: ['org-1:viewer', 'org-2:owner'],
+    });
+    const mayDo: Readonly<Record<string, readonly string[]>> = {
+      viewer: ['post:read'],
+      owner: ['post:*'],
+    };
+    const told: unknown[] = [];
+    const options: ApiKeyActorOptions & VerifyApiKeyOptions = {
+      memberOf: () => true,
+      grantsOf: (owner, orgId) => {
+        told.push(orgId);
+        const here = owner.roles.filter((role) => role.startsWith(`${orgId}:`));
+        return here.flatMap((role) => mayDo[role.split(':')[1] ?? ''] ?? []);
+      },
+    };
+    const scopesIn = async (orgId: string): Promise<readonly string[]> => {
+      const key = issueApiKey({ env: 'prod', scopes: SCOPES, userId: 'user-1', orgId, clock });
+      await store.putApiKey(key.record);
+      const verified = await verifyApiKey(store, key.plaintext, clock, options);
+      return [...apiKeyActor(verified, options).scopes];
+    };
+    expect(await scopesIn('org-1')).toEqual(['post:read']);
+    expect(await scopesIn('org-2')).toEqual([...SCOPES]);
+    apiKeyActor(await verifyApiKey(store, personal.plaintext, clock), options);
+    expect(told).toEqual(['org-1', 'org-2', null]);
   });
 
   test('a refused key is not stamped as used', async () => {

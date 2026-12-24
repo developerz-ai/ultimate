@@ -30,7 +30,7 @@ import {
 import { AdminDetail } from './detail';
 import { AdminFilterInvalidError } from './errors';
 import { AdminForm } from './form';
-import { drawnPrints, newRowValues, type ReadForm, readForm } from './form-decode';
+import { drawnPrints, formIssues, newRowValues, type ReadForm, readForm } from './form-decode';
 import { AdminList } from './list';
 import { type ListLocation, listHref, pageRequestOf } from './list-request';
 import { type AdminListRequest, findRow, scopeCounts } from './list-scope';
@@ -294,11 +294,9 @@ export function detailScreen(app: AdminApp, resource: AdminResource): AdminScree
         }
         related={related}
         relatedHref={(list) =>
-          // Through the target's own list grammar — only when the key is one of its filters, or
-          // the link would be the unfiltered list.
-          list.related.resource.filters.some((field) => field.name === list.filter.field)
-            ? listHref(app.basePath, list.related.resource, { scope: null, filters: [list.filter] })
-            : listHref(app.basePath, list.related.resource)
+          // The rows the card drew from: this row's, in any scope. `listHref` leaves out a key the
+          // target does not filter by, since its own list would refuse the parameter.
+          listHref(app.basePath, list.related.resource, { scope: null, filters: [list.filter] })
         }
         basePath={app.basePath}
         may={{
@@ -328,21 +326,22 @@ async function form(
     ...values,
     ...Object.fromEntries([...typed].map(([name, one]) => [name, one.text])),
   };
+  // A reference input picks from its target: the option list of a small one, read once.
+  const ctx = await relationsOf(app, resource, request, shown, true);
   return (
     <AdminForm
       resource={resource}
       mode={mode}
       values={values}
-      issues={issues}
+      issues={formIssues(resource, issues, typed, ctx.locale)}
       error={null}
-      // A reference input picks from its target: the option list of a small one, read once.
-      ctx={await relationsOf(app, resource, request, shown, true)}
+      ctx={ctx}
       action={new URL(request.url).pathname}
       cancelHref={mode === 'create' ? list : rowHref(app, resource, idOf(request))}
       typed={typed}
       clear={clear}
       version={mode === 'create' ? null : rowVersion(values)}
-      drawn={mode === 'create' ? null : drawnPrints(resource, values)}
+      drawn={mode === 'create' ? null : drawnPrints(resource, values, ctx.locale)}
     />
   );
 }

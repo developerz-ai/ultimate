@@ -1,8 +1,8 @@
 /**
  * The keys Postly's approvers sign agent publishes with — `mcpConfirmations({ evidence })`'s
  * `verify`, for `./confirmations.ts`. Each member who may approve registers one or more Ed25519
- * public keys (raw, base64url) under their member id in `POSTLY_APPROVER_KEYS`:
- * `{ "<member id>": ["<key>", …] }`. Several per member, so a key rotates by adding the new one
+ * public keys (raw, base64url) under their account's id, `members.userId`, in `POSTLY_APPROVER_KEYS`:
+ * `{ "<account id>": ["<key>", …] }`. Several per member, so a key rotates by adding the new one
  * before removing the old. Read per verification, so a deploy that rotates the secret needs no
  * restart and a verifier running in another process reads the same registry.
  *

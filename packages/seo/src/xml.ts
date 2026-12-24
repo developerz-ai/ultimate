@@ -59,11 +59,58 @@ export function attributes(attrs: Readonly<Record<string, string>>): string {
  * What comes back is a URL: a space, a quote or raw UTF-8 in the path is escaped (`urlEscaped`).
  */
 export function absoluteUrl(baseUrl: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return urlEscaped(path);
+  if (/^https?:\/\//i.test(path)) return urlEscaped(path);
   const base = trimTrailingSlashes(baseUrl);
   const rest = path.replace(/^\/+/, '');
   return rest === '' ? base : urlEscaped(`${base}/${rest}`);
 }
+
+/**
+ * An address an AUTHOR wrote that may name another host, a picture or a feed's link: the site's own
+ * when relative, one of any scheme as it stands. `//cdn.example.com/a.png` takes the site's scheme
+ * and not its path — `https:` for a `baseUrl` that is no URL, which every other link here joins
+ * without a throw.
+ *
+ * A page's own address goes through `pageAddress` instead: that may be the path of a
+ * request, and a request for `//evil.example/x` must not publish that host as the page's canonical.
+ */
+export function linkUrl(baseUrl: string, url: string): string {
+  if (url.startsWith('//')) return `${URL.parse(baseUrl)?.protocol ?? 'https:'}${url}`;
+  return /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)
+    ? url
+    : absoluteUrl(baseUrl, url);
+}
+
+/**
+ * `//host/…`, where what follows the slashes can be a host: a dotted name, one with a port, or
+ * `localhost`. `//pricing` and `//og/home.png` are what `/${path}` writes over a path that has its
+ * slash already, and were pages and pictures of this site on every release before this rule.
+ */
+const NAMES_A_HOST = /^\/\/(?:localhost|[^/?#]*(?:\.[a-z][^/?#.:]*|:\d+))(?:[:/?#]|$)/i;
+
+/** An address in a route's `meta`: `linkUrl`, but for the doubled slash that names no host. */
+export const authoredUrl = (baseUrl: string, value: string): string =>
+  value.startsWith('//') && !NAMES_A_HOST.test(value)
+    ? absoluteUrl(baseUrl, value)
+    : linkUrl(baseUrl, value);
+
+/** An empty segment, or an encoded slash a param decodes to one: what a request writes `//host` with. */
+const MAY_ECHO_A_HOST = /\/\/|%2f/i;
+
+/**
+ * One of a page's own addresses (canonical, `og:url`, an alternate) made absolute. `//www.example/a`
+ * in a route's `meta` is the host its author wrote. The same text can come from the visitor, because
+ * a route may write its canonical from the path it was asked for, and `//evil.example/x` is routed
+ * as a page of this site. So where `requested` could spell a host none is named; nowhere else can it.
+ */
+export const pageAddress = (
+  baseUrl: string,
+  requested: string | undefined,
+  value: string,
+): string =>
+  value.startsWith('//') && !MAY_ECHO_A_HOST.test(requested ?? '')
+    ? authoredUrl(baseUrl, value)
+    : absoluteUrl(baseUrl, value);
 
 /** A character RFC 3986 gives no URL: anything outside printable ASCII, and the eight it leaves out. */
 const NOT_IN_A_URL = /[^\x21-\x7E]|["<>\\^`{|}]/;

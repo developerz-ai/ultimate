@@ -11,10 +11,10 @@ import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
 import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
 import { redactedArgv, shownCommandLine } from './verify-stalled-redact';
+import { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 import { gateStops } from './verify-worker-stops';
 
-/** Carried by every process a step starts, and inherited by everything those start in turn. */
-export const STEP_TAG_ENV = 'ULTIMATE_VERIFY_STEP';
+export { STEP_TAG_ENV, taggedPids } from './verify-tagged';
 
 /** `bun test`-style "the command was stopped" exit, as `timeout(1)` reports it. */
 const EXPIRED_EXIT = 124;
@@ -333,23 +333,6 @@ export async function killTrees(
     killed.push({ pid, command: clipped(redactedArgv(command)) });
   }
   return killed;
-}
-
-/** The pids whose environment carries `tag` as one word of `STEP_TAG_ENV`'s value. */
-export function taggedPids(processes: readonly ProcessEnviron[], tag: string): readonly number[] {
-  const marker = `${STEP_TAG_ENV}=`;
-  const pids: number[] = [];
-  for (const one of processes) {
-    for (const pair of one.environ.split('\0')) {
-      const at = pair.indexOf(marker);
-      if (at < 0) continue;
-      // From `ps`, the pair is one line of space-separated pairs: the value runs to the next
-      // ` NAME=`, and a tag never holds `=`.
-      const value = pair.slice(at + marker.length).split(/ (?=[A-Za-z_][A-Za-z0-9_]*=)/)[0] ?? '';
-      if (value.split(' ').includes(tag)) pids.push(one.pid);
-    }
-  }
-  return pids;
 }
 
 const SWEEPS = 5;

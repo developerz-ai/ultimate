@@ -59,6 +59,13 @@ export const selectDriver = (env: Readonly<Record<string, string | undefined>>):
 export const driver = selectDriver(Bun.env);
 
 /**
+ * Every write inside `work` commits together or not at all: the rows, the jobs it enqueues, and
+ * what `@ultimat3/auth` writes. A request has no transaction of its own; this is how it gets one.
+ */
+export const transaction = <T>(work: () => Promise<T>): Promise<T> =>
+  driver.transactor().run(() => work());
+
+/**
  * `posts_history`, the table `history: { retain }` on `posts` records into — typed nullable because
  * an entity without `history` has none, so the declaration that it exists is checked here, at load.
  */

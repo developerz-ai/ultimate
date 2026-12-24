@@ -3,7 +3,7 @@
 // framework twin, an extension, load equals replay — because a boot is seconds and every other
 // test of the dump injects this function's result instead of paying for it.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun has no temp-directory API and no recursive remove.
 import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir().
@@ -28,6 +28,18 @@ import { migrationExtensions } from './migration-extensions';
 const REPLAY_MS = 120_000;
 
 const migration = (id: string, up: string): Migration => ({ id, name: id, up, down: '' });
+
+// Each boot here is judged on the snapshot folder it was handed. The preload's shared one fills this
+// process's memory at the first boot, and no later boot then writes a file.
+const SHARED_SNAPSHOTS = 'ULTIMATE_TEST_PGLITE_SNAPSHOTS';
+const shared = Bun.env[SHARED_SNAPSHOTS];
+beforeAll(() => {
+  Bun.env[SHARED_SNAPSHOTS] = '';
+});
+afterAll(() => {
+  if (shared === undefined) delete Bun.env[SHARED_SNAPSHOTS];
+  else Bun.env[SHARED_SNAPSHOTS] = shared;
+});
 
 describe('migrationExtensions', () => {
   test('every spelling of create extension, once each, sorted', () => {

@@ -8,7 +8,7 @@
 // which is what lets it read the signed-in viewer — and handed to the page as `data`.
 
 import type { ActionAnswer } from '@ultimat3/action';
-import { useActionAnswer } from '@ultimat3/action';
+import { useActionAnswer, useFormKey } from '@ultimat3/action';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
 import { Stack, Text } from '@ultimat3/ui';
@@ -41,6 +41,8 @@ export const config = defineRoute({
       screen: viewer === null ? null : await friendsScreen(viewer.id),
       // What the last answer to a request, or the last unblock, was refused with.
       answer: useActionAnswer(),
+      // One key for every form on the page: a double click is one submission.
+      formKey: useFormKey(),
     };
   },
   meta: () => ({
@@ -54,6 +56,7 @@ export const config = defineRoute({
 interface FriendsData {
   readonly screen: FriendsScreen | null;
   readonly answer?: ActionAnswer | null;
+  readonly formKey?: string | null;
 }
 
 export function Page(props: { readonly data: FriendsData; readonly url?: string | undefined }) {
@@ -86,7 +89,9 @@ export function Page(props: { readonly data: FriendsData; readonly url?: string 
           badge={{ label: t('app.friends.status.pending'), tone: 'warning' }}
           // The ONLY list with controls. `friendRespond` loads the row by `(requester, caller)`, so
           // the rule that renders these buttons is the rule that answers the call.
-          control={(item) => <RespondForm requesterId={item.person.id} />}
+          control={(item) => (
+            <RespondForm requesterId={item.person.id} formKey={props.data.formKey} />
+          )}
         />
         <EdgeList
           title={t('app.friends.outgoing.title')}
@@ -118,7 +123,7 @@ export function Page(props: { readonly data: FriendsData; readonly url?: string 
           empty={t('app.friends.blocked.empty')}
           items={screen.blocked}
           dateKey="app.friends.blockedOn"
-          control={(item) => <UnblockForm userId={item.person.id} />}
+          control={(item) => <UnblockForm userId={item.person.id} formKey={props.data.formKey} />}
         />
       </Stack>
     </AppShell>

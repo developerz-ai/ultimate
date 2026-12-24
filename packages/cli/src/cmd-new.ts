@@ -13,6 +13,7 @@ import { newSpec } from './cmd-new-spec';
 import { targetConflict } from './cmd-new-target';
 import type { CliCommand, CommandContext } from './command';
 import { invocationOf } from './command';
+import { browserProbe, browserWarnings } from './doctor-browser';
 import { AppNameEmptyError, AppNameIsPathError, MissingPositionalError } from './errors';
 import type { Runner } from './exec';
 import { withDeclaredExercises } from './generate-exercise';
@@ -366,11 +367,21 @@ export const newCommand: CliCommand = {
       // a translated command is a broken one (`packages/cli/CLAUDE.md`).
       lines.push(`  run: cd ${quoteArg(target)} && ${repositoryFix(git)}`);
     }
+    // The gate drives a browser, and a minute into the first `bun run verify` is late to hear that
+    // this machine has none.
+    const browser = await browserProbe(target, ctx.env);
+    const install = browserWarnings(browser).length === 0 ? null : (browser?.install ?? null);
+    if (install !== null) lines.push(msg('cli.doctor.browserMissing', { install }));
     return {
       ok: true,
       command: 'new',
       summary: msg('cli.new.done', { name: app.kebab, cd: cdTarget(ctx.cwd, target) }),
-      data: { dir: written.dir, files, git },
+      data: {
+        dir: written.dir,
+        files,
+        git,
+        browser: { path: browser?.path ?? null, e2eRequired: browser?.required ?? false, install },
+      },
       lines,
     };
   },

@@ -217,8 +217,6 @@ async function assertEval(
       regressed: result.regressions.map(describeRegression),
     });
   }
-  const recorded = await readBaseline(path);
-  if (recorded !== undefined) warnMissing(input.name, recorded, caseScores(result.cases));
   return result;
 }
 
@@ -268,6 +266,9 @@ async function runEval(
           cases: caseScores(cases),
           tolerance: input.tolerance,
         });
+  if (recorded !== undefined && regressions.length === 0 && !recordingBaselines()) {
+    warnMissing(input.name, recorded, caseScores(cases));
+  }
 
   return {
     name: input.name,

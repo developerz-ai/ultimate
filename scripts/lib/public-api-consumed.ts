@@ -5,6 +5,10 @@
 
 /** `<specifier>#<name>` → why no app implements it, and what it implements instead. */
 export const CONSUMED_ONLY: Readonly<Record<string, string>> = Object.freeze({
+  '@ultimat3/jobs#StepRunner':
+    "why: every StepRunner is stepRunner()'s (steps.ts), built by executeJob for the attempt it runs; no option anywhere takes one, and what a job body is handed is its `step`, a type of its own",
+  '@ultimat3/testing#LiveIslandPage':
+    "why: every LiveIslandPage is liveIslandPage()'s (live-island-page.ts), and nothing takes one: a test holds the page it got and hands on its WebSocket",
   '@ultimat3/entity#Table':
     "why: every Table is entity's tableFor over a Repo (query.ts), reached as database()'s or db's handle; an app's store implements the Repo port (defineDriver), whose new members stay optional (repo.ts), never Table",
   '@ultimat3/db#PostgresClient':

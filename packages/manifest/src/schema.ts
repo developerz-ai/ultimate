@@ -10,6 +10,7 @@
 // thing as the route's, and two spellings of one closed set is what `'spa'` escaped through.
 import type { HydrateStrategy, OfflineStrategy, RenderMode } from '@ultimat3/core';
 import type { JsonValue } from '@ultimat3/schema';
+import type { PolicyTree } from './policy-tree';
 import type { SubjectFact } from './schema-subjects';
 
 /**
@@ -201,14 +202,10 @@ export interface ActionFact {
   readonly name: string;
   readonly input: JsonValue;
   readonly output: JsonValue;
-  /**
-   * The policy's DISPLAY label — `post:publish` for a bare `can()`, but
-   * `and(post:publish, org:administer)` for a composite. Read `permissions` to ask which grants a
-   * policy actually asserts; matching on this string reports every composite as enforcing nothing.
-   */
+  /** `PolicyBearing` says each: the display label, every permission, and how they are joined. */
   readonly policy: string | null;
-  /** Every permission the policy asserts, flattened through the combinators, deduped and sorted. */
   readonly permissions: readonly string[];
+  readonly policyTree?: PolicyTree | null;
   readonly cacheInvalidates: readonly string[];
   /**
    * The declared rate limit; absent when the action declares none. A contract, not a tuning
@@ -255,10 +252,10 @@ export interface QueryFact {
    * evidence rather than as a changed schema.
    */
   readonly input?: JsonValue;
-  /** The policy's DISPLAY label — see `ActionFact.policy`, and read `permissions` to match on. */
+  /** `PolicyBearing` says each: the display label, every permission, and how they are joined. */
   readonly policy: string | null;
-  /** Every permission the policy asserts, flattened through the combinators, deduped and sorted. */
   readonly permissions: readonly string[];
+  readonly policyTree?: PolicyTree | null;
   readonly live: boolean;
   /**
    * The relations a live read is patched from, as the query DECLARED them — absent when it
@@ -317,6 +314,7 @@ export interface ChannelFact {
   /** The policy's label. Never null since 22.0.0 — `channel()` requires a policy. */
   readonly policy: string;
   readonly permissions: readonly string[];
+  readonly policyTree?: PolicyTree | null;
 }
 
 export interface JobFact {

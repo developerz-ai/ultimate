@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import { DevStopDeniedError, DevStopTimeoutError, stopDev } from './cmd-stop';
 import { clearStaleLock, liveDevLock, lockPath, parseLock, writeLock } from './dev-lock';
+import { handOver } from './dev-lock-file';
+import { startedOf } from './dev-lock-identity';
 import { liveDevLockChecked, refuseBesideDev } from './dev-lock-live';
 
 const dirs: string[] = [];
@@ -160,6 +162,82 @@ describe('unit · x stop ends the x dev this checkout lock names', () => {
     expect(result).toMatchObject({ stopped: true, pid: child.pid, drained: false });
     await child.exited;
     expect(await Bun.file(lockPath(dir)).exists()).toBe(false);
+  });
+});
+
+// A supervised `x dev` is two processes, and a child asked to stop on its way out for a restart was
+// started again: `x stop` said stopped, or found no lock at all, and the server came back.
+describe('unit · x stop ends the x dev, not the child it happens to run', () => {
+  const named = (child: Bun.Subprocess) =>
+    startedOf(child.pid).then((started) => ({ pid: child.pid, ...started }));
+  const base = { port: 4123, url: 'http://localhost:4123', startedAt: '' };
+
+  test('the supervisor is signalled, and both are gone before it returns', async () => {
+    const dir = stateDir();
+    const child = await holder(dir, true);
+    const supervisor = await holder(dir, true);
+    // As a real one does: told to stop, it stops its child.
+    void supervisor.exited.then(() => child.kill());
+    await writeLock(dir, { ...base, pid: child.pid, supervisor: await named(supervisor) });
+    const signalled: number[] = [];
+    const result = await stopDev({
+      stateDir: dir,
+      timeoutMs: 20_000,
+      kill: (pid) => {
+        signalled.push(pid);
+        process.kill(pid, 'SIGTERM');
+      },
+    });
+    expect(signalled).toEqual([supervisor.pid]);
+    expect(result).toMatchObject({ stopped: true, pid: child.pid, drained: true });
+    expect([supervisor.exitCode, child.exitCode]).toEqual([0, 0]);
+    expect(await Bun.file(lockPath(dir)).exists()).toBe(false);
+  });
+
+  test('between two children the lock is the supervisor`s, and x stop ends it', async () => {
+    const dir = stateDir();
+    const supervisor = await holder(dir, false);
+    handOver(dir, { ...base, pid: 1, supervisor: await named(supervisor) });
+    const kill = (pid: number) => process.kill(pid, 'SIGKILL');
+    const result = await stopDev({ stateDir: dir, timeoutMs: 20_000, kill });
+    expect(result).toMatchObject({ stopped: true, pid: supervisor.pid });
+    // Left behind by a holder that never drained, and cleared: the next `x dev` boots.
+    expect(await Bun.file(lockPath(dir)).exists()).toBe(false);
+  });
+
+  test('a child that crashed leaves its supervisor to be found, but never a reused pid', async () => {
+    const dir = stateDir();
+    const supervisor = await holder(dir, false);
+    const gone = Bun.spawn([process.execPath, '-e', '0'], { stdout: 'ignore', stderr: 'ignore' });
+    await gone.exited;
+    const lock = { ...base, pid: gone.pid };
+    const signalled: number[] = [];
+    const stop = () =>
+      stopDev({
+        stateDir: dir,
+        timeoutMs: 20_000,
+        kill: (pid) => {
+          signalled.push(pid);
+          process.kill(pid, 'SIGKILL');
+        },
+      });
+    for (const supervised of [{ pid: supervisor.pid, started: '1' }, { pid: supervisor.pid }]) {
+      await writeLock(dir, { ...lock, supervisor: supervised });
+      expect(await stop()).toEqual({ stopped: false });
+    }
+    expect(signalled).toEqual([]);
+    await writeLock(dir, { ...lock, supervisor: await named(supervisor) });
+    expect(await stop()).toMatchObject({ stopped: true, pid: gone.pid });
+    expect(signalled).toEqual([supervisor.pid]);
+  });
+
+  test('one that waits for a save has no database open: commands run, and x stop ends it', async () => {
+    const dir = stateDir();
+    const supervisor = await holder(dir, true);
+    await writeLock(dir, { ...base, ...(await named(supervisor)), waiting: true });
+    expect(await liveDevLockChecked(dir)).toBeUndefined();
+    await refuseBesideDev(dir);
+    expect(await stopDev({ stateDir: dir, timeoutMs: 20_000 })).toMatchObject({ stopped: true });
   });
 });
 

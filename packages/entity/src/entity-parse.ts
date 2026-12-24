@@ -8,6 +8,7 @@ import { newId } from './columns';
 import { invariantViolated } from './errors';
 import { holdsJsonNull } from './json-null';
 import { sealedMissing } from './sealed-errors';
+import { parseCell } from './storable-text';
 import type { AnyColumn, ColumnMeta } from './types';
 
 const defaultValue = (meta: ColumnMeta): unknown => {
@@ -53,7 +54,7 @@ export const rowParsers = <Row, Wire>(
         row[property] = null;
         continue;
       }
-      row[property] = column.$parse(given);
+      row[property] = parseCell(name, property, column, given);
     }
     // Every property was validated by its own column above, so the shape is the derived row.
     return row as Row;
@@ -80,7 +81,7 @@ export const rowParsers = <Row, Wire>(
         row[property] = null;
         continue;
       }
-      row[property] = column.$parse(given);
+      row[property] = parseCell(name, property, column, given);
     }
     // Every wire property was validated by its own column, and no sealed one was copied.
     return row as Wire;

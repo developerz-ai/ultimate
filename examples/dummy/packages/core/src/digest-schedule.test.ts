@@ -80,8 +80,10 @@ test('the window closes exactly where the previous slot opened, in a zone with n
 test('the local date is the member’s date, not the server’s', () => {
   // One instant, two members, two different "today"s — which is why the digest's idempotency
   // key is keyed on the member's local date and never on a UTC day.
-  expect(localDateIn(at('2026-03-09T02:00:00.000Z'), 'America/New_York')).toBe('2026-03-08');
-  expect(localDateIn(at('2026-03-09T01:00:00.000Z'), 'Asia/Tokyo')).toBe('2026-03-09');
+  expect<string>(localDateIn(at('2026-03-09T02:00:00.000Z'), 'America/New_York')).toBe(
+    '2026-03-08',
+  );
+  expect<string>(localDateIn(at('2026-03-09T01:00:00.000Z'), 'Asia/Tokyo')).toBe('2026-03-09');
 });
 
 test('members are grouped by (org, zone), and the slot is the zone’s', () => {

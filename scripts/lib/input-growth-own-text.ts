@@ -8,6 +8,8 @@ export const OWN_TEXT: Readonly<Record<string, string>> = Object.freeze<Record<s
     'packages/auth/src/identity-provider-route-core.ts':
       "the regex reads an error's code, which this process threw",
     'packages/auth/src/saml-test-idp.ts': 'a test identity provider reading its own AuthnRequest',
+    'packages/entity/src/storable-text.ts#parseCell':
+      "a column's name, as the app's own entity declares it; the value beside it goes to that column's own parse",
     'packages/http/src/compress.ts': 'the content-length this server wrote on its own answer',
     'packages/render/src/navigation-fetch.ts':
       "the content type of the app's own answer, read in the visitor's own tab",

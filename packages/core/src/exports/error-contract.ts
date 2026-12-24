@@ -20,6 +20,7 @@ export {
 export {
   boundedCause,
   describeValue,
+  installFixSpelling,
   isFixShellSafe,
   isThrownError,
   MAX_CAUSE_LENGTH,
@@ -28,6 +29,7 @@ export {
   renderFixShellArg,
   renderThrowable,
   singleLine,
+  spellFix,
   stringField,
 } from '../error-render';
 export type { ErrorRetry } from '../error-retry';

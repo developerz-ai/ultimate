@@ -18,8 +18,9 @@ jobTest(
       ada: 'member:ada',
       kenji: 'member:kenji',
     });
-    // Ada subscribed one browser, in Spanish: the push renders in the locale it subscribed in.
-    await push.subscribe(ada.id, { locale: 'es' });
+    // Ada subscribed one browser, in Spanish: the push renders in the locale it subscribed in. A
+    // device is the ACCOUNT's (`ctx.actor.id`), so a sign-out can forget it.
+    await push.subscribe(String(ada.userId), { locale: 'es' });
 
     const comment = await createComment.as(actorFor(kenji), {
       postId: post.id,

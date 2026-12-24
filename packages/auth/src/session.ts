@@ -9,6 +9,7 @@
 import type { Clock } from '@ultimat3/core';
 import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
+import { noteOpened } from './after-commit';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 import {
@@ -154,6 +155,7 @@ export async function createSession(
     userAgent: input.userAgent ?? null,
     mfaSatisfied: input.mfaSatisfied ?? false,
   });
+  noteOpened(session);
   return { session, token: `${id}.${secret}` };
 }
 

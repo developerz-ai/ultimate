@@ -92,11 +92,18 @@ describeLive('live · postgres · the shared TOTP replay guard', () => {
     expect(await guard.claim('kept-lagging', STEP - 3, AT)).toBe(false);
   });
 
-  test('the sweep measures against the clock it was handed, never the server', async () => {
+  test('a row goes only when both clocks have written it off, whichever is ahead', async () => {
     await guard.claim('user-1', STEP, AT);
     // Years behind the server's `now()`, and the row is still live by this clock.
     expect(await guard.purgeExpired(START_MS)).toBe(0);
     expect(await guard.purgeExpired(START_MS + STEP_MS * 4)).toBe(1);
+    // A replica an hour ahead sweeps: the code spent a moment ago stays spent.
+    const [row] = await sql.unsafe('select floor(extract(epoch from now()) * 1000) as at', []);
+    const serverMs = Number((row as { readonly at: number | string }).at);
+    const step = totpStep(new Date(serverMs));
+    await guard.claim('user-1', step, new Date(serverMs));
+    expect(await guard.purgeExpired(serverMs + 3_600_000)).toBe(0);
+    expect(await guard.claim('user-1', step, new Date(serverMs))).toBe(false);
   });
 
   test('the sign-in itself: two replicas over one installed guard', async () => {

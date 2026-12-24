@@ -40,7 +40,8 @@ export interface DocsToolOptions {
    */
   readonly index?: 'json' | 'map';
   /**
-   * A `{ name }` / `{ uri }` miss. `'error'` (default): `X_MCP_TOOL_UNKNOWN`, pointing at `docs({})`.
+   * A `{ name }` / `{ uri }` miss. `'error'` (default): `X_MCP_TOOL_UNKNOWN`, pointing at `docs({})`
+   * (with the tenant the call named, on a `tenant:` server).
    * `'closest'`: a text answer, `No doc at that URI. Closest:` (`No doc named "<name>".` for a
    * name) with up to three URIs this caller can read, then `Full list: docs({})`.
    */
@@ -117,7 +118,7 @@ export function recipesTool(
         const uri = uriOfKey(named);
         const found = visible.find((entry) => uriOf(entry.recipe) === uri);
         if (found === undefined) {
-          if (options.miss !== 'closest') throw notFound(named);
+          if (options.miss !== 'closest') throw notFound(named, target().listingCall(caller));
           return text(missed(visible, named, typeof args['name'] === 'string'));
         }
         return text(renderRecipe(found.recipe));
@@ -187,12 +188,13 @@ function answerQuery(visible: readonly SourcedRecipe[], q: string): string {
 const text = (body: string): McpToolResult => ({ content: [{ type: 'text', text: body }] });
 
 /** One answer for hidden and unknown, so a name cannot be probed into existence. */
-function notFound(name: string): UltimateError {
+function notFound(name: string, listing: string): UltimateError {
+  const fix = `${listing}   # lists the recipes this caller can follow`;
   return new UltimateError({
     code: 'X_MCP_TOOL_UNKNOWN',
     cause: `no recipe named ${renderCauseValue(name)} for this caller`,
-    fix: 'docs({})   # lists the recipes this caller can follow',
-    callerFix: 'docs({})   # lists the recipes this caller can follow',
+    fix,
+    callerFix: fix,
   });
 }
 

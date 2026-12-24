@@ -8,6 +8,7 @@ import { byComponent, byTag, one, type RenderNode, renderNodes } from '@ultimat3
 import { expect, unitTest } from '@ultimat3/testing';
 import { useActor } from '../../shared/actor';
 import { DEFAULT_DEMO_MEMBER, demoActorFor } from '../auth/demo-actor';
+import { INVITES_PATH } from '../orgs/invite-link';
 import { Page } from './page';
 
 /** The page as the default demo member: the tree, and the member row it was rendered from. */
@@ -51,4 +52,15 @@ unitTest('the header says what the member’s role lets them do, per role and pe
   );
   expect(headerLines('kenji', 'en')).toContain('You read Acme Editorial.');
   expect(headerLines('bruno', 'es')).toContain('Escribes para Acme Editorial.');
+});
+
+unitTest('the way to the roster is drawn for whoever may invite, and for nobody else', () => {
+  const linked = (name: 'ada' | 'kenji'): boolean =>
+    runWithContext(ctxOf({ actor: demoActorFor(name) }), () =>
+      byTag(renderNodes(Page, {}, { components: 'keep' }), 'a').some(
+        (link) => link.props['href'] === INVITES_PATH,
+      ),
+    );
+  expect(linked('ada')).toBe(true);
+  expect(linked('kenji')).toBe(false);
 });

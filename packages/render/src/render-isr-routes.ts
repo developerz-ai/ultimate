@@ -26,7 +26,7 @@ export interface IsrPolicy {
   readonly maxStaleMs: number | null;
 }
 
-export function isrPolicyOf(descriptor: RouteDescriptor | undefined): IsrPolicy {
+function readPolicy(descriptor: RouteDescriptor | undefined): IsrPolicy {
   const onInvalidate = descriptor?.revalidateOnInvalidate ?? 'stale';
   const declared = descriptor?.revalidateMaxStale ?? null;
   return {
@@ -35,6 +35,16 @@ export function isrPolicyOf(descriptor: RouteDescriptor | undefined): IsrPolicy 
     onInvalidate,
     maxStaleMs: declared === null ? (onInvalidate === 'purge' ? 0 : null) : parseStaleMs(declared),
   };
+}
+
+/** Read once per descriptor: every hit asks, and a tag and a duration were parsed for each. */
+const policies = new WeakMap<RouteDescriptor, IsrPolicy>();
+
+export function isrPolicyOf(descriptor: RouteDescriptor | undefined): IsrPolicy {
+  if (descriptor === undefined) return readPolicy(descriptor);
+  const policy = policies.get(descriptor) ?? readPolicy(descriptor);
+  policies.set(descriptor, policy);
+  return policy;
 }
 
 interface RouteMatcher {

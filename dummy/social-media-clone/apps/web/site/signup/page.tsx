@@ -7,11 +7,10 @@ import { useActionAnswer } from '@ultimat3/action';
 import { NEXT_PARAM, nextAfterSignIn } from '@ultimat3/http';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
-import { Button } from '@ultimat3/ui';
+import { Button, Field, Input } from '@ultimat3/ui';
 import { captchaSiteKey, HCAPTCHA_SCRIPT_URL, MIN_PASSWORD_LENGTH } from '../../shared/auth-policy';
 import { ActionRefusal, typedValues } from '../../shared/ui/action-refusal';
 import { AppShell } from '../../shared/ui/app-shell';
-import { Field } from '../../shared/ui/field';
 import styles from './page.module.scss';
 
 export const config = defineRoute({
@@ -60,45 +59,55 @@ export function Page(props: SignUpProps) {
           <ActionRefusal answer={props.data?.answer} />
           <input type="hidden" name={NEXT_PARAM} value={next} />
 
+          <Field label={t('site.signup.handle')} required hint={t('site.signup.handleHint')}>
+            {(control) => (
+              <Input
+                {...control}
+                name="handle"
+                autocomplete="username"
+                value={typed.handle}
+                maxlength={30}
+                pattern="[A-Za-z0-9_]+"
+              />
+            )}
+          </Field>
+          <Field label={t('site.signup.displayName')} required>
+            {(control) => (
+              <Input
+                {...control}
+                name="displayName"
+                autocomplete="name"
+                value={typed.displayName}
+                maxlength={80}
+              />
+            )}
+          </Field>
+          <Field label={t('site.signup.email')} required>
+            {(control) => (
+              <Input
+                {...control}
+                name="email"
+                type="email"
+                autocomplete="email"
+                value={typed.email}
+              />
+            )}
+          </Field>
           <Field
-            id="signup-handle"
-            name="handle"
-            label={t('site.signup.handle')}
-            autocomplete="username"
-            value={typed.handle}
-            required
-            maxlength={30}
-            pattern="[A-Za-z0-9_]+"
-            hint={t('site.signup.handleHint')}
-          />
-          <Field
-            id="signup-name"
-            name="displayName"
-            label={t('site.signup.displayName')}
-            autocomplete="name"
-            value={typed.displayName}
-            required
-            maxlength={80}
-          />
-          <Field
-            id="signup-email"
-            name="email"
-            label={t('site.signup.email')}
-            type="email"
-            autocomplete="email"
-            value={typed.email}
-            required
-          />
-          <Field
-            id="signup-password"
-            name="password"
             label={t('site.signup.password')}
-            type="password"
-            autocomplete="new-password"
             required
-            minlength={MIN_PASSWORD_LENGTH}
             hint={t('site.signup.passwordHint', { count: MIN_PASSWORD_LENGTH })}
-          />
+          >
+            {(control) => (
+              <Input
+                {...control}
+                name="password"
+                type="password"
+                autocomplete="new-password"
+                minlength={MIN_PASSWORD_LENGTH}
+              />
+            )}
+          </Field>
 
           {siteKey !== null && (
             <>

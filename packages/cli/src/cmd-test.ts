@@ -29,6 +29,7 @@ import { quoteArg } from './shell-quote';
 import type { TestFile } from './test-select';
 import {
   discoverTests,
+  filterPath,
   missingSelection,
   readFilters,
   readSample,
@@ -88,16 +89,16 @@ const seeded = (runner: Runner, seed: number | undefined): Runner =>
  * `live` on the floor, so a caller reading "contract passed" believed two suites had run. A path
  * substring is what `--filter` is for, which is what the fix hands back.
  */
-function readOnlyType(positionals: readonly string[]): TestType | undefined {
+function readOnlyType(positionals: readonly string[], root: string): TestType | undefined {
   const [first, second] = positionals;
-  if (second === undefined) return readType(first);
+  if (second === undefined) return readType(first, root);
   const known: readonly string[] = TEST_TYPES;
   const type = first !== undefined && known.includes(first) ? first : TEST_TYPES[0];
   throw new BadFlagError({
     flag: 'type',
     command: 'test',
     reason: `takes at most one test type, got ${positionals.length}: ${positionals.join(' ')}`,
-    fix: `x test ${quoteArg(type)} --filter ${quoteArg(second)}`,
+    fix: `x test ${quoteArg(type)} --filter ${quoteArg(filterPath(second, root))}`,
   });
 }
 
@@ -183,7 +184,7 @@ const describeSelection = (missing: { type?: string; filter?: string }): string 
 export const testCommand: CliCommand = {
   spec: testSpec,
   async run(ctx: CommandContext): Promise<CommandResult> {
-    const type = readOnlyType(ctx.args.positionals);
+    const type = readOnlyType(ctx.args.positionals, ctx.cwd);
     const filter = flagString(ctx.args, 'filter');
     const filters = readFilters(filter);
     const sample = readSample(ctx.args);

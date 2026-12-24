@@ -4,6 +4,7 @@
  * same one is the first half unchanged. No storage, no page: reads and one write of a field.
  */
 
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { controlsOf } from './navigation-dom';
 
 export type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -17,13 +18,6 @@ export const controls = (form: HTMLFormElement): Control[] =>
       /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) &&
       !/^(submit|button|image|reset)$/.test(el.type),
   );
-
-/**
- * `@ultimat3/action`'s `FORM_KEY_FIELD`, a hidden field new at every render (`useFormKey`). Written
- * out: the router's chunk may not reach that package. `navigation-draft-form-key.test.ts` holds the
- * two to one name.
- */
-export const FORM_KEY_NAME = 'x_form_key';
 
 /** A person fills it in, and neither it nor its form asks for it to be forgotten. */
 export const fillable = (el: Control, form: HTMLFormElement): boolean =>
@@ -90,7 +84,7 @@ export function printOf(
       el.disabled,
       (el as HTMLInputElement).readOnly,
       menu(el) ? [...el.options].map((option) => option.value) : checkable(el) && el.value,
-      el.name === FORM_KEY_NAME || typed.some(([place]) => place === at) || rendered(el),
+      el.name === FORM_KEY_FIELD || typed.some(([place]) => place === at) || rendered(el),
     ]),
   );
   let a = 0xdeadbeef;

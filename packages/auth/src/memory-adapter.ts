@@ -17,6 +17,7 @@ import type {
   SessionPatch,
   SessionWithUser,
   StoredMfaSecret,
+  UserInOrg,
   UserPatch,
   UserQuery,
 } from './adapter';
@@ -166,9 +167,9 @@ export class MemoryAuthAdapter implements AuthAdapter {
     return user;
   }
 
-  async updateUser(id: string, patch: UserPatch): Promise<AuthUser | null> {
+  async updateUser(id: string, patch: UserPatch, from?: UserInOrg): Promise<AuthUser | null> {
     const user = this.#users.get(id);
-    if (user === undefined) return null;
+    if (user === undefined || (from !== undefined && user.orgId !== from.orgId)) return null;
     // `external_id text unique`, on the UPDATE as on the INSERT: every OTHER row, and only a
     // value — NULLS DISTINCT, so clearing it never collides. `UserPatch` carries no `email`.
     if (patch.externalId !== undefined && patch.externalId !== null) {
@@ -222,6 +223,28 @@ export class MemoryAuthAdapter implements AuthAdapter {
       ...user,
       recoveryCodeHashes: user.recoveryCodeHashes.filter((stored) => !held(stored)),
     });
+    return true;
+  }
+
+  // No `await` between the check and the write: the two are one step, as the UPDATE is.
+  async replacePasswordHash(userId: string, expected: string, next: string): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (user === undefined || user.passwordHash === null) return false;
+    if (!timingSafeEqual(user.passwordHash, expected)) return false;
+    this.#users.set(userId, { ...user, passwordHash: next });
+    return true;
+  }
+
+  async removeFromOrg(userId: string, orgId: string, at: Date): Promise<boolean> {
+    const user = this.#users.get(userId);
+    const member = user !== undefined && user.orgId === orgId;
+    for (const [id, key] of this.#apiKeys) {
+      if (key.userId !== userId || key.revokedAt !== null) continue;
+      const ends = key.orgId === orgId || (member && key.orgId !== null);
+      if (ends) this.#apiKeys.set(id, { ...key, revokedAt: at });
+    }
+    if (!member) return false;
+    this.#users.set(userId, { ...user, orgId: null, roles: [], permissions: [], scopes: [] });
     return true;
   }
 

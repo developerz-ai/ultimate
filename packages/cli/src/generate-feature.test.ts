@@ -92,12 +92,18 @@ describe('X_GENERATE_CONFLICT on a slice module', () => {
     // Its files are written whatever it says about a handle this fixture has no client for.
     await generateCommand.run(contextFor(argv, root));
     const second = await generateCommand.run(contextFor(argv, root));
-    const onEntity = second.findings?.find((one) => one.at?.endsWith('post/entity.ts'));
+    // One finding a command, with every file it is about: 35 copies of one refusal were 11.7 kB.
+    const about = (path: string) =>
+      second.findings?.find((one) => JSON.stringify([one.at, one.meta]).includes(path));
+    const onEntity = about('post/entity.ts');
+    expect(second.findings?.length).toBeLessThan(6);
+    expect(onEntity?.cause).toMatch(/^\d+ of the files this run writes already exist: /);
     expect(onEntity?.code).toBe('X_GENERATE_CONFLICT');
     expect(onEntity?.fix).toStartWith('x g action post --feature post');
     expect(onEntity?.fix).toContain('x g query post --feature post');
     expect(onEntity?.fix).not.toContain('--force');
-    const onPolicy = second.findings?.find((one) => one.at?.endsWith('post/policy.ts'));
+    const onPolicy = about('post/policy.ts');
+    expect(onPolicy?.fix).toBeDefined();
     expect(onPolicy?.fix).not.toContain('--force');
   });
 });

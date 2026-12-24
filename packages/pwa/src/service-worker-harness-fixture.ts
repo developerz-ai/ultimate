@@ -105,6 +105,9 @@ export class StubCache {
   }
 }
 
+/** What the server says: nothing for its own page, or a promise, rejected when nobody answers. */
+type Answer = (request: Request) => Response | undefined | Promise<Response>;
+
 /** What `fetch` answers after following a redirect: the target's bytes, flagged `redirected`. */
 export function redirectedResponse(body: string): Response {
   return flagRedirected(new Response(body, { status: 200 }));
@@ -141,7 +144,9 @@ export function swHarness() {
   let maxInFlight = 0;
   let slow = false;
   let offline = false;
-  let respond: ((request: Request) => Response | undefined) | undefined;
+  /** The worker's clock, which a test moves. It never moves by itself. */
+  let now = Date.UTC(2026, 11, 24, 10);
+  let respond: Answer | undefined;
   const fetcher = async (request: Request | string): Promise<Response> => {
     // A worker resolves a bare string against its own scope, so the stub must too — otherwise an
     // emitted call passing a path rather than a `Request` would fail here on `new URL`, which reads
@@ -216,17 +221,24 @@ export function swHarness() {
     goOffline: (): void => {
       offline = true;
     },
-    answerWith: (fn: (request: Request) => Response | undefined): void => {
+    goOnline: (): void => {
+      offline = false;
+    },
+    advance: (ms: number): void => {
+      now += ms;
+    },
+    answerWith: (fn: Answer): void => {
       respond = fn;
     },
     load(source: string): void {
-      const factory = new Function('self', 'caches', 'fetch', 'Request', source) as (
+      const factory = new Function('self', 'caches', 'fetch', 'Request', 'Date', source) as (
         scope: typeof self,
         storage: typeof cacheStorage,
         fetcher: (request: Request | string) => Promise<Response>,
         request: typeof SwRequest,
+        date: { now(): number },
       ) => void;
-      factory(self, cacheStorage, fetcher, SwRequest);
+      factory(self, cacheStorage, fetcher, SwRequest, { now: () => now });
     },
     openWindows(...urls: string[]): void {
       windows.push(...urls);
@@ -261,10 +273,11 @@ export function swHarness() {
     maxInFlight: (): number => maxInFlight,
     /** The response, as the page receives it — the cache copy is NOT awaited, see `settled`. */
     async respond(
-      path: string,
+      asked: string | SwRequest,
       navigate = false,
       preload?: Promise<Response | undefined>,
     ): Promise<Response> {
+      const path = typeof asked === 'string' ? asked : new URL(asked.url).pathname;
       let answer: Promise<Response> | undefined;
       let finished = false;
       let pending = 0;
@@ -272,7 +285,7 @@ export function swHarness() {
         pending -= 1;
       };
       listeners.get('fetch')?.({
-        request: navigate ? new NavigationRequest(path) : new SwRequest(path),
+        request: navigate ? new NavigationRequest(asked) : new SwRequest(asked),
         ...(preload === undefined ? {} : { preloadResponse: preload }),
         waitUntil: (p) => {
           if (finished && pending === 0) {
@@ -306,8 +319,8 @@ export function swHarness() {
       await Promise.allSettled(extended.splice(0));
     },
     /** A request whose cache writes have landed before it returns — what most tests assert on. */
-    async request(path: string): Promise<Response> {
-      const answer = await this.respond(path);
+    async request(asked: string | SwRequest): Promise<Response> {
+      const answer = await this.respond(asked);
       await this.settled();
       return answer;
     },

@@ -9,6 +9,7 @@ import type { CoverageMap } from './coverage-lcov';
 import { encodeCoverage } from './coverage-lcov';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue, StepResult } from './output';
+import { takeDumpRewrite } from './schema-dump-drift-rewrite';
 import type { StepGuard } from './verify-deadline';
 import { guardStep, raceDeadline } from './verify-deadline';
 import { besideLive, e2eBesideLive } from './verify-e2e-lane';
@@ -21,6 +22,7 @@ import {
 import { notApplicableHere, notApplicableWarnings } from './verify-framework-only';
 import { leftOutLines, leftOutOfCi, leftOutSteps } from './verify-local-only';
 import { overlapAllocations } from './verify-memory';
+import { watchGate } from './verify-orphans';
 import { inCi, judgeSkips } from './verify-skip-ceiling';
 import { appliesReason, ranNothingReason, skipLines } from './verify-skip-reason';
 import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
@@ -81,6 +83,8 @@ export async function runVerify(
   // One per run: a step's tag is `<step>@<run>`, so two gates on one machine never kill each
   // other's children.
   const runId = crypto.randomUUID().slice(0, 8);
+  const startedAt = Date.now();
+  const watch = watchGate(runId);
   const run = async (step: VerifyStep, stepCtx: VerifyContext): Promise<void> => {
     // A progress listener, like `onStep` below: one that throws must not take the gate down.
     try {
@@ -88,7 +92,7 @@ export async function runVerify(
     } catch {
       // The step still runs; its line still reaches `onStep` and the document.
     }
-    const execute = () => runStep(step, stepCtx, floor, runId);
+    const execute = () => runStep(step, stepCtx, floor, runId, startedAt);
     const lane = Number(stepCtx.env?.['ULTIMATE_LANE_BYTES']);
     const ran = await (lane > 0 ? withinLane(lane, execute) : execute());
     byName.set(step.name, ran.result);
@@ -114,16 +118,15 @@ export async function runVerify(
   // with no serial suite — a one-step `--only` among them — keeps declared order.
   // The second serial lane (`verify-e2e-lane.ts`): `e2e` beside `live`, its children stripped of
   // every service URL, in a package monorepo only — so only when `live` is listed.
-  const e2eLane = selected.some((step) => step.name === SERIAL_SUITES[0]) && e2eBesideLive(ctx);
-  const grouped = selected.filter(
-    (step) => BESIDE_SERIAL_SUITES.has(step.name) || (e2eLane && step.name === 'e2e'),
-  );
+  const names = selected.map((step) => step.name);
+  const e2eLane = runsBeside('e2e', names, ctx.root);
+  const grouped = selected.filter((step) => runsBeside(step.name, names, ctx.root));
   const anchor = selected.find(
     (step) => SERIAL_SUITES.includes(step.name) && !grouped.includes(step),
   );
   const env = ctx.env ?? Bun.env;
   const allowances = await overlapAllocations(
-    selected.map((step) => step.name),
+    names,
     readings,
     ctx.root,
     ctx.isolate ?? floor?.isolate ?? false,
@@ -136,10 +139,12 @@ export async function runVerify(
     pending = undefined;
   };
   // Isolation is the floor file's unless the caller said: absent in both is off (22.7).
-  const base: VerifyContext =
-    ctx.isolate === undefined && floor?.isolate !== undefined
-      ? { ...ctx, isolate: floor.isolate }
-      : ctx;
+  const isolate = ctx.isolate ?? floor?.isolate;
+  const base: VerifyContext = {
+    ...ctx,
+    runner: watch.over(ctx.runner),
+    ...(isolate === undefined ? {} : { isolate }),
+  };
   const ctxFor = (step: VerifyStep): VerifyContext => {
     const bytes = allowances.get(step.name);
     if (bytes === undefined) return base;
@@ -167,6 +172,7 @@ export async function runVerify(
     await run(step, step.name === 'e2e' && e2eLane ? besideLive(stepCtx) : stepCtx);
   }
   await join();
+  watch.done();
   // Reported in the declared order, whatever order the steps finished in: the table, `--json` and
   // every gate parsing either read the same sequence they always did.
   const results = selected.flatMap((step) => {
@@ -258,11 +264,27 @@ export const BESIDE_SERIAL_SUITES: ReadonlySet<VerifyStepName> = new Set<VerifyS
 /** The consecutive run of steps the static group overlaps, in the order `VERIFY_STEP_NAMES` holds. */
 export const SERIAL_SUITES: readonly VerifyStepName[] = ['live', 'job', 'exercise', 'e2e', 'eval'];
 
+/**
+ * Whether `step` may run beside the serial suites at `root`, with `selected` the run's steps: the
+ * static group, and the one long step that shares nothing with them. In a package monorepo that is
+ * `e2e` (`verify-e2e-lane.ts`). In an app it is `exercise`: a child with its own clock, sealed
+ * network and scratch database, which reads the app and writes nothing a suite reads. Waiting its
+ * turn it was 1.4-2.7 s of a fresh scaffold's gate and 6.6 s of `examples/dummy`'s (CI, 2026-12-24).
+ */
+export const runsBeside = (
+  step: VerifyStepName,
+  selected: readonly VerifyStepName[],
+  root: string,
+): boolean =>
+  BESIDE_SERIAL_SUITES.has(step) ||
+  (e2eBesideLive({ root }) ? step === 'e2e' && selected.includes('live') : step === 'exercise');
+
 async function runStep(
   step: VerifyStep,
   ctx: VerifyContext,
   floor: Awaited<ReturnType<typeof readVerifyFloor>>,
   runId: string,
+  startedAt: number,
 ): Promise<{
   readonly result: StepResult;
   readonly coverage?: CoverageMap;
@@ -329,7 +351,8 @@ async function runStep(
     ctx.pace?.factor ?? 1,
     named ? undefined : await suiteStepDeadline(ctx, step.name),
   );
-  const guard = guardStep(ctx.runner, `${step.name}@${runId}`);
+  const tag = `${step.name}@${runId}`;
+  const guard = guardStep(ctx.runner, tag);
   // And an idle limit inside it: children silent and off-CPU that long are a hang, stopped by the
   // same kill (`verify-stalled-idle.ts`, `X_VERIFY_STEP_STALLED`).
   const work = step.run({ ...ctx, runner: guard.runner }).catch(
@@ -388,7 +411,8 @@ async function runStep(
           strictWithDatabase: isStrict(floor) && required && outcome.services === 'reached',
         })
       : { findings: [], warnings: [] };
-  const warnings = [...(outcome.warnings ?? []), ...skips.warnings, ...staleWhy];
+  const rewritten = await takeDumpRewrite(ctx.root, tag, startedAt);
+  const warnings = [...(outcome.warnings ?? []), ...rewritten, ...skips.warnings, ...staleWhy];
   return {
     result: {
       name: step.name,

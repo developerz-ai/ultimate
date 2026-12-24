@@ -19,6 +19,7 @@ import {
   StepOutcomeUnknownError,
   UNWINDING_STEP,
 } from './errors-saga';
+import { bodyReturned } from './step-scope';
 import type { EventLookup, StepApi, StepRunOptions } from './steps-api';
 import { DEFAULT_EVENT_POLL_MS, WAKING_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
@@ -69,8 +70,8 @@ export interface StepRunnerOptions {
   /** The job declares `compensates: true`: `step.run(…, { compensate })` is legal. */
   readonly compensates?: boolean;
   /**
-   * This attempt is past the policy's last (`isUnwindAttempt`): the run is unwinding whether or
-   * not `unwinding` was written — the final attempt crashed before it could be.
+   * This attempt is past the policy's last (`isUnwindAttempt`): it starts no step, whether or not
+   * `unwinding` was written — the final attempt crashed before it could be, or before its ack.
    */
   readonly unwind?: boolean;
   /** Per-step ceiling; the job-level timeout is enforced by the worker. */
@@ -104,8 +105,19 @@ export interface StepRunner {
   usedNames(): readonly string[];
   /** Names that were served from storage instead of executed. Bounded the same way. */
   replayedNames(): readonly string[];
-  /** Whether the run is unwinding: `options.unwind`, or `unwinding` found among its steps. */
-  unwinding(): Promise<boolean>;
+  /**
+   * Whether the run is unwinding: `options.unwind`, or `unwinding` found among its steps. `notYet`:
+   * the body was turned away by a busy budget, and is asked again when there is room. Then only for a
+   * run known to be undone with everything it owes in reach: any other may have finished, or would be
+   * given up on with a charge standing.
+   */
+  unwinding(notYet?: boolean): Promise<boolean>;
+  /**
+   * Asked of a body that RETURNED: whether the run is undone all the same. Yes, for one that is
+   * recorded `unwinding`. For one only `options.unwind` says so of, not when every step the body
+   * awaited had an outcome: that run had finished, and what the last attempt lost was its ack.
+   */
+  undoesReturned(): Promise<boolean>;
   /**
    * Run this attempt's registered compensators, last-in first-out (`steps-unwind.ts`). Answers
    * the failure the run unwinds from — the one already recorded, else `failure`.
@@ -232,6 +244,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
   };
 
   const now = (): number => nowMs(clock);
+  const beganAt = now();
 
   /**
    * The run is unwinding: this attempt is past the policy's last, or `unwinding` is among the
@@ -258,6 +271,9 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
   });
   const { put, execute } = writes;
 
+  /** The body, still running, was refused a step the run never got an outcome of: it had not finished. */
+  let refused = false;
+
   /**
    * Why a `compensates` body may start nothing more, asked with no turn of the loop before the start:
    * the run is unwinding, or the attempt was given up on under a body that is still running — what it
@@ -280,7 +296,16 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     now,
     replayed: (name) => trace(replayed, name),
     forwardOnly: async (name) => {
-      await unwinding();
+      // Only while it is open whether the run is undone: `undoesReturned` asks for `refused` alone then.
+      // One with an error on its record had its outcome, and a body that swallows it goes on, as it did
+      // before — at once, or a step beside it would find the body still running.
+      const open = (await unwinding()) && !hydrated?.has(UNWINDING_STEP);
+      if (open && hydrated?.get(name)?.error === undefined) {
+        // A turn of the loop first: a body that did not await this step has returned by then, and is
+        // judged by what it did await.
+        await new Promise<void>((next) => setImmediate(next));
+        if (!bodyReturned()) refused = true;
+      }
       const why = halted(name);
       if (why !== undefined) throw why;
     },
@@ -398,7 +423,19 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       hydrated === undefined
         ? undefined
         : [...hydrated.values()].sort((a, b) => a.startedAt - b.startedAt),
-    unwinding,
+    unwinding: async (notYet = false) =>
+      (await unwinding()) &&
+      (!notYet ||
+        ((refused || hydrated?.has(UNWINDING_STEP) === true) && !compensations.pending())),
+    undoesReturned: async () => {
+      if (!(await unwinding())) return false;
+      if (refused || (await hydrate()).has(UNWINDING_STEP)) return true;
+      // Steps it did not await may still be replaying, one behind the other, up to one that is owed.
+      await compensations.settled(
+        beganAt + (options.undoTimeoutMs ?? Number.POSITIVE_INFINITY) - now(),
+      );
+      return compensations.pending();
+    },
     unwind: (failure, unwindOptions) => {
       // From here on a step the body has not completed is one it never starts.
       unwindMode = true;

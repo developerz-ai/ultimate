@@ -34,12 +34,12 @@ describe.skipIf(!hasRedis)('live · redis rate-limit store', () => {
     const key = `ttl-${crypto.randomUUID()}`;
     await shared.take(key, bucket, 1, NOW);
     const live = client as NonNullable<typeof client>;
-    const ttl = Number(await live.send('PTTL', [`${PREFIX}:rl:${key}`]));
+    const ttl = Number(await live.send('PTTL', [`${PREFIX}:rl2:${key}`]));
     // One token short at 0.5/s is 2 s to full.
     expect(ttl).toBeGreaterThan(1_000);
     expect(ttl).toBeLessThanOrEqual(2_000);
     await shared.reset(key);
-    expect(Number(await live.send('EXISTS', [`${PREFIX}:rl:${key}`]))).toBe(0);
+    expect(Number(await live.send('EXISTS', [`${PREFIX}:rl2:${key}`]))).toBe(0);
   });
 
   // A window past a day is a real declaration — five per week — and the key must live as long
@@ -55,7 +55,7 @@ describe.skipIf(!hasRedis)('live · redis rate-limit store', () => {
       );
     }
     const ttl = Number(
-      await (client as NonNullable<typeof client>).send('PTTL', [`${PREFIX}:rl:${key}`]),
+      await (client as NonNullable<typeof client>).send('PTTL', [`${PREFIX}:rl2:${key}`]),
     );
     expect(ttl).toBeGreaterThan(6 * 86_400_000);
     // A day and a fifth on, the week has refilled 0.86 of one token: still refused.

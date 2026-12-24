@@ -49,19 +49,12 @@ const columns = { slug: text(), title: text() };
 const c = invariantColumns<typeof columns>('refuse_test_posts', columns);
 
 /**
- * `sameAs`'s refusal in `expr.ts` has no thunk here because no call can reach it: `eq` dispatches
- * to it only under `isColumnExpr(other)`, which IS `terms.has(other)`, so the `terms.get(other)`
- * below it never answers `undefined`. It carries a repaired fix line anyway — the branch is a
- * narrowing TypeScript needs, and an unreachable fix that is wrong is still one nobody may copy —
- * and it is counted here so the total below still pins every site.
- */
-/**
- * Two now. The second is `transitions()`'s own `!meta.notNull` guard (`columns.ts`): `nullable()`
+ * `transitions()`'s own `!meta.notNull` guard (`columns.ts`) has no thunk here: `nullable()`
  * answers the general `Column`, which has no `transitions`, so TypeScript refuses that order of the
  * chain before the guard can run. It stays because a JS caller and a re-wrapped `$meta` both reach
  * it — and it carries the same fix line as its reachable twin below, which is what this file is for.
  */
-const UNREACHABLE_SITES = 2;
+const UNREACHABLE_SITES = 1;
 
 /**
  * Every site that refuses through `refuseColumn` or `refuseInvariant`, one thunk each. The count
@@ -125,6 +118,8 @@ const SITES: readonly (readonly [string, () => unknown])[] = [
   ['invariant connective of one', () => allOf(c.title.isNotNull())],
   // `col >= NaN` names a column Postgres does not have, so the bound is refused where written.
   ['invariant non-finite operand', () => c.slug.atLeast(Number.NaN)],
+  ['invariant operand no column answered', () => c.slug.eq(JSON.parse('{}'))],
+  ['invariant over two columns with no shared order', () => c.slug.atLeast(c.title)],
   ['searchable kind', () => uuid().searchable()],
   // A JS caller reaching the weight refusal — the union makes it unwritable in TypeScript, and
   // `.searchable(input.weight)` from parsed JSON is exactly how it arrives anyway.

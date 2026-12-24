@@ -20,8 +20,10 @@ export type { Actor, ActorLike, OwnedRecord } from './membership';
 export {
   mayAdministerOrg,
   mayEdit,
+  mayGrant,
   mayInvite,
   mayPublish,
   mayReadFeed,
+  mayUnseat,
   memberOf,
 } from './membership';

@@ -236,8 +236,33 @@ async function planAll(
   return plans;
 }
 
-const conflictsOf = (plans: readonly WritePlan[]): readonly Finding[] =>
-  plans.flatMap((plan) => (plan.kind === 'conflict' ? [plan.finding] : []));
+/** How many of the files in the way the one line names. `meta.paths` carries all of them. */
+const PATHS_SHOWN = 3;
+
+/**
+ * One finding per command to run, however many files are in the way of it. A resource generated
+ * twice was the same refusal 35 times, 11.7 kB, and nearly every copy handed back one command.
+ */
+const conflictsOf = (plans: readonly WritePlan[]): readonly Finding[] => {
+  const byCommand = new Map<string, Finding[]>();
+  for (const plan of plans) {
+    if (plan.kind !== 'conflict') continue;
+    const command = plan.finding.fix.split('   #')[0] ?? '';
+    byCommand.set(command, [...(byCommand.get(command) ?? []), plan.finding]);
+  }
+  return [...byCommand.values()].flatMap((group) => {
+    const [first] = group;
+    if (first === undefined || group.length === 1) return group;
+    const paths = group.flatMap((finding) => finding.at ?? []);
+    const more = paths.length - PATHS_SHOWN;
+    const shown = `${paths.slice(0, PATHS_SHOWN).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}`;
+    return {
+      ...first,
+      cause: `${String(paths.length)} of the files this run writes already exist: ${shown}`,
+      meta: { paths },
+    };
+  });
+};
 
 /**
  * What `writeFiles` WOULD do, and nothing else: the paths it would write and the conflicts that

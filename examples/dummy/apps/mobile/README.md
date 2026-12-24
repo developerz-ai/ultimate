@@ -24,8 +24,8 @@ bunx @openapitools/openapi-generator-cli generate -i openapi.json -g swift5 -o a
 `x manifest` writes `openapi.json`; an OpenAPI generator turns it into a Swift package with one
 method per action and typed request and response structs. The CLI ships no SDK generator of its
 own. Errors arrive as the same problem+json body the web app reads, `code` included (`X_FORBIDDEN`,
-`X_BILLING_SEATS_EXCEEDED`). Auth is the same session cookie or bearer token the web app uses —
-Better Auth issues both.
+`X_BILLING_SEATS_EXCEEDED`). Auth is the session cookie the web app uses
+(`apps/web/app/auth/`), or an org API key as a bearer token on `/v1`.
 
 ## Kotlin
 

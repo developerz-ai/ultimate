@@ -58,7 +58,7 @@ describe('redisRateLimitStore', () => {
     expect(sent[0]?.command).toBe('EVALSHA');
     expect(sent[0]?.args.slice(1)).toEqual([
       '1',
-      'app:rl:r|ip:1.2.3.4',
+      'app:rl2:r|ip:1.2.3.4',
       '2',
       '0.001',
       '1',
@@ -177,6 +177,6 @@ describe('redisRateLimitStore', () => {
   test('reset deletes the prefixed key', async () => {
     const { client, sent } = recording(() => 1);
     await redisRateLimitStore({ client }).reset('k');
-    expect(sent).toEqual([{ command: 'DEL', args: ['x:rl:k'] }]);
+    expect(sent).toEqual([{ command: 'DEL', args: ['x:rl2:k'] }]);
   });
 });

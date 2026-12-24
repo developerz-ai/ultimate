@@ -2,13 +2,13 @@
 // and scopes — on creation, on every login after it, and when the app has no opinion at all.
 
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import { frozenClock, installLogSink } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import { type Auth, defineAuth } from './auth';
 import { MemoryAuthAdapter } from './memory-adapter';
 import { beginOAuth, type OAuthHandshake } from './oauth';
 import type { OAuthFetch } from './oauth-exchange';
-import { completeOAuthLogin, signInWithOAuth } from './oauth-login';
+import { completeOAuthLogin, type OAuthGrants, signInWithOAuth } from './oauth-login';
 import { credentials, freshAuth, json, NOW, profile, tokens } from './oauth-login-fixture';
 
 let adapter: MemoryAuthAdapter;
@@ -111,6 +111,65 @@ describe('the grant seam', () => {
     const afterFirst = writes;
     await signInWithOAuth(countingAuth, { profile: profile(), tokens: tokens(), grants });
     expect(writes).toBe(afterFirst);
+  });
+
+  /** An account in `orgId` holding one of everything, and the sign-in that maps it with `grants`. */
+  const mapped = async (orgId: string | null, grants: OAuthGrants) => {
+    const signIn = (seam: { grants?: OAuthGrants }) =>
+      signInWithOAuth(auth, { profile: profile(), tokens: tokens(), ...seam });
+    const { actor } = await signIn({});
+    const held = { roles: ['owner'], permissions: ['billing:refund'], scopes: ['export:all'] };
+    await adapter.updateUser(actor.id, { orgId, ...held });
+    const lines: string[] = [];
+    const restore = installLogSink((line) => void lines.push(line));
+    try {
+      const { actor: signedIn } = await signIn({ grants });
+      const { roles, permissions, scopes } = signedIn;
+      return {
+        orgId: signedIn.orgId ?? null,
+        held: { roles, permissions, scopes },
+        warned: lines.filter((line) => line.includes('auth.oauth.org_change_cleared_grants')),
+      };
+    } finally {
+      restore();
+    }
+  };
+  const HELD = { roles: ['owner'], permissions: ['billing:refund'], scopes: ['export:all'] };
+  const NOTHING = { roles: [], permissions: [], scopes: [] };
+
+  test.each([
+    ['another org', 'org-2', {}, NOTHING],
+    [
+      'another org, naming the roles',
+      'org-2',
+      { roles: ['member'] },
+      { ...NOTHING, roles: ['member'] },
+    ],
+    [
+      'another org, naming the scopes',
+      'org-2',
+      { scopes: ['a:b'] },
+      { ...NOTHING, scopes: ['a:b'] },
+    ],
+    ['no org', null, {}, NOTHING],
+  ])(
+    'a sign-in that moves an account to %s leaves behind what it held',
+    async (_to, orgId, named, left) => {
+      const { warned, ...now } = await mapped('org-1', { orgId, ...named });
+      expect(now).toEqual({ orgId, held: left });
+      expect(warned).toHaveLength(1);
+      // What was cleared by name, and never what it was.
+      expect(warned[0]).toContain('"permissions"');
+      expect(warned[0]).not.toContain('billing:refund');
+    },
+  );
+
+  test.each([
+    ['joins its first org', null, { orgId: 'org-1' }],
+    ['stays in its org', 'org-1', { orgId: 'org-1' }],
+    ['is told of no org', 'org-1', { externalId: 'scim-1' }],
+  ])('an account that %s keeps what it holds', async (_what, from, grants) => {
+    expect(await mapped(from, grants)).toEqual({ orgId: 'org-1', held: HELD, warned: [] });
   });
 
   test('an absent seam leaves an existing row exactly as it was', async () => {

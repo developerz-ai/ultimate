@@ -72,6 +72,7 @@ export function assertSurfaceSupported(kind: Generator, surface: Surface, name: 
  */
 export function assertLiveSupported(kind: Generator, live: boolean, name: string): void {
   if (!live || kind === 'query') return;
+  const query = `x g query ${quoteArg(`${name}-feed`)} --feature ${quoteArg(name)} --live`;
   throw new BadFlagError({
     flag: 'live',
     command: `g ${kind}`,
@@ -79,7 +80,11 @@ export function assertLiveSupported(kind: Generator, live: boolean, name: string
       kind === 'resource'
         ? "--live is the query generator's: a resource slice already ships a live list query"
         : "--live is the query generator's: it declares a query live",
-    fix: `x g query ${quoteArg(`${name}-feed`)} --feature ${quoteArg(name)} --live`,
+    // A slice being made has no table to read yet, so the query alone was X_FEATURE_UNKNOWN.
+    fix:
+      kind === 'resource'
+        ? `x g resource ${quoteArg(name)}   # with the columns typed, less --live; a second live read, once it is there: ${query}`
+        : query,
   });
 }
 
@@ -88,6 +93,34 @@ export interface TypedRest {
   readonly name?: string | undefined;
   readonly feature?: string | undefined;
 }
+
+/**
+ * Words other tools use for what a generator here writes. Read before the nearest name: `page` is
+ * two edits from `purge` and `api` one from `app`, and each wrote something nobody asked for.
+ */
+const MEANT: ReadonlyMap<string, Generator> = new Map([
+  ['page', 'route'],
+  ['view', 'route'],
+  ['model', 'entity'],
+  ['table', 'entity'],
+  ['schema', 'entity'],
+  ['endpoint', 'action'],
+  ['api', 'action'],
+  ['cron', 'cron-job'],
+  ['worker', 'job'],
+  ['component', 'island'],
+]);
+
+/** What an app writes by hand, and the page that shows it: no generator is near enough to name. */
+const BY_HAND: ReadonlyMap<string, { readonly why: string; readonly docs: string }> = new Map(
+  ['mail', 'mailer', 'email'].map((word) => [
+    word,
+    {
+      why: 'a mail has no generator: defineMail() is written by hand, in the slice that sends it',
+      docs: 'docs mail.mail',
+    },
+  ]),
+);
 
 /** One shell word, unquoted: a name or slice that would need quoting is not reused as typed. */
 const ONE_WORD = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -134,8 +167,17 @@ export function readKind(raw: string | undefined, typed: TypedRest = {}): Genera
   // deliberately never asked about an absent word, since the empty string is within `job`'s
   // cutoff and would "suggest" a generator nobody typed.
   if (raw === undefined) throw new MissingSubcommandError({ command: 'g', known: GENERATORS });
+  const byHand = BY_HAND.get(raw);
+  if (byHand !== undefined) {
+    throw new UnknownCommandError({
+      path: `g ${raw}`,
+      known: GENERATORS,
+      suggestion: byHand.docs,
+      why: byHand.why,
+    });
+  }
   const decided = factoryWithoutGenerator(raw);
-  const near = nearestName(raw, kinds);
+  const near = MEANT.get(raw) ?? nearestName(raw, kinds);
   const suggestion = GENERATORS.find((kind) => kind === near);
   throw new UnknownCommandError({
     path: `g ${raw}`.trim(),

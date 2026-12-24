@@ -51,6 +51,20 @@ describe('unit · shipped guard · image-excluded-import', () => {
     ]);
   });
 
+  test('a folder let back in brings back only what was out by its own name', async () => {
+    const at = async (dockerignore: string) =>
+      (
+        await shippedGuardReport('image-excluded-import', {
+          ...IMAGE,
+          'docker/Dockerfile.dockerignore': dockerignore,
+          'packages/db/src/seed.ts': "import { fake } from './testing';\n",
+        })
+      ).warnings.map((finding) => finding.at);
+    expect(await at('**/testing.ts\n!packages\n')).toEqual(['packages/db/src/seed.ts:1']);
+    expect(await at('**/testing.ts\n!packages/**\n')).toEqual([]);
+    expect(await at('**/{testing,fixtures}.ts\n')).toEqual([]);
+  });
+
   test('a shipped path, a test file and a type import are silent', async () => {
     const report = await shippedGuardReport('image-excluded-import', {
       ...IMAGE,

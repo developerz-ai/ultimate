@@ -232,12 +232,12 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The page runtime (`page-runtime.ts`) is installed once per page, never in an island**;
   hooks call `installedPage(hook).services`. One socket per page (`page-socket.ts`);
   `browser-socket.ts` holds the only `new WebSocket`. `rescope` clears the store, redials.
-- **One socket per ORIGIN and principal, in a SharedWorker** (`socket-engine.ts`); no `SharedWorker`
-  → the same engine in-page. †
+- **One socket per ORIGIN and principal, in a SharedWorker** (`socket-engine.ts`); none, or its
+  script gone → the same engine in-page. †
 - **The socket is READ-ONLY (protocol 3)**. A write is `useMutation`: the twin into the overlay, then
   the stamped pin (`renderedActionPin`) or `POST actionPath(name)`, via `clientTransport`, keyed;
   the answer's records are adopted inside the transport call, before `settle`. An `ack` is only a refusal.
-  KNOWN offline (`knownOffline()`), it is queued with no POST and painted once on disk (#777).
+  KNOWN offline, it is queued with no POST and painted once on disk (#777).
 - **`LiveClient` holds no signal** — plain reads plus `onStatus` / `onChange`; hooks wrap them.
 - **An answer that did not carry a touched row keeps that row's overlay** until the server's next row
   for it, bounded by `DEFAULT_AWAIT_SERVER_MS` (10 s).
@@ -257,24 +257,24 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   reader hears only keys it shows or keeps (history, 2026-10-29).
 - Every subscription handle is `Disposable`; `[Symbol.dispose]` IS the release. Type claims go in
   `type-pins.ts`.
-- **The outbox**: only `pending` is sendable, one chained `drain()` at a time, one tab drains; a `rescope` abandons the queue. Full rule: `docs/history/realtime.md`.
-- **An answer to a replay is judged in `outbox-verdict.ts` alone**: a final one leaves the head and is kept for
-  `useRefusedWrites()`; a write is never dropped in silence.
+- **The outbox**: only `pending` is sendable, one chained `drain()` at a time, one tab drains; a `rescope` abandons it.
+  While writes wait EVERY tab holds a timer (`outbox-ask-again.ts`). Full rule: `docs/history/realtime.md`.
+- **The outbox's promise is atop `page-outbox.ts`: a write is saved once, or the person is told.**
+  `outbox-send.ts` says whose an answer is, `outbox-verdict.ts` what.
 
 ## The client connection
 
 - **The client owns its reconnect**: ONE timer through the injected `Scheduler`; `close()`
   cancels. Detail: `docs/history/realtime-agent-notes.md`.
-- **`connect()` closes the socket it replaces**; `onOpen`, `onMessage` and `onClose` all carry the
-  identity guard.
+- **`connect()` closes the socket it replaces**; all three handlers carry the identity guard.
 - **A refusal `ack` is revived as a branded `UltimateError`** (`refusalError`). One that may pass carries
   `retryAfterSeconds` (`live-refusal.ts`) and is asked again (`client-retries.ts`); else it is a decision.
 - **A reconnect replays registrations AND topics** — one `hello`, one `subscribe` per registration
   (with its cursor) and per topic.
 - **The client beats** (`DEFAULT_HEARTBEAT_MS` 10 s = default ttl / 3, pinned by
   `client-heartbeat.test.ts`; `0` disables): a `hello` plus one subscribe per topic. Two silent
-  windows after an UNANSWERED beat close with `4000`. **The node names the beat: `hello.heartbeatMs`** — `Heartbeat.follow`
-  per socket; the engine reaps ports on the longer of its own and the node's.
+  windows after an UNANSWERED beat close with `4000`. **The node names the beat: `hello.heartbeatMs`**
+  (`Heartbeat.follow`); the engine `ping`s a port silent for 3 beats, then reaps it.
 - **There is ONE `backoffDelay`, `@ultimat3/core`'s, counted from 1** — `policyDelay()` passes a
   `ReconnectBackoff` (core's `RetryPolicy` minus `attempts`/`timeBudgetMs`) to it; `bun run flight-copies` refuses a second curve.
 - Never `Date.now()` — take a `Clock` (`monotonic()` for durations).

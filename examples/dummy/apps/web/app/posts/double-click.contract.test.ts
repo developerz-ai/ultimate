@@ -4,7 +4,8 @@
  * two one submission, so subscribers are mailed once and the member lands on the published post.
  */
 
-import { FORM_KEY_FIELD, toRoute, useActionAnswer, useFormKey } from '@ultimat3/action';
+import { toRoute, useActionAnswer, useFormKey } from '@ultimat3/action';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { expect, test } from '@ultimat3/testing';
 import { publishPost } from './actions/publish-post';

@@ -3,8 +3,8 @@
 // Only a glob the file lacks is added. The last matching line of an ignore file decides, so it goes
 // ahead of a line keeping a test in the image, and whatever still puts one back is said, not moved.
 
+import { imageRules } from '../templates/guard-dockerignore-rules';
 import type { Codemod, CodemodSkip } from './codemod';
-import { imageRules } from './dockerignore-rules';
 
 const DOCKERIGNORE = 'docker/Dockerfile.dockerignore';
 

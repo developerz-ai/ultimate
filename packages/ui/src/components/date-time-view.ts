@@ -6,6 +6,7 @@ import { isIsoDateTime } from '@ultimat3/core/page';
 import {
   type DateTimeStyle,
   type FormatDateTimeOptions,
+  formatDate,
   formatDateTime,
   type Instant,
   instant,
@@ -27,7 +28,8 @@ export interface DateTimeViewOptions {
   /** Required: a date is never formatted without an explicit IANA zone. */
   timeZone: TimeZone;
   dateStyle?: DateStyle | undefined;
-  timeStyle?: DateStyle | undefined;
+  /** `'none'` prints the day alone. Absent, a time is printed whatever `dateStyle` says. */
+  timeStyle?: DateStyle | 'none' | undefined;
   /** Override for tests or a custom calendar. */
   format?: DateTimeFormatter | undefined;
 }
@@ -73,12 +75,18 @@ export function toIsoInstant(value: TimeInput): string {
 
 export function dateTimeView(view: DateTimeViewOptions): DateTimeView {
   const at = toInstant(view.value);
+  if (view.timeStyle === 'none' && view.format === undefined) {
+    const { locale, timeZone: zone, dateStyle: style = 'medium' } = view;
+    return { dateTime: at.toISOString(), text: formatDate(at, { locale, zone, style }) };
+  }
   const format = view.format ?? formatDateTime;
   const options: FormatDateTimeOptions = {
     locale: view.locale,
     zone: view.timeZone,
     ...(view.dateStyle === undefined ? {} : { dateStyle: view.dateStyle }),
-    ...(view.timeStyle === undefined ? {} : { timeStyle: view.timeStyle }),
+    ...(view.timeStyle === undefined || view.timeStyle === 'none'
+      ? {}
+      : { timeStyle: view.timeStyle }),
   };
   return { dateTime: at.toISOString(), text: format(at, options) };
 }

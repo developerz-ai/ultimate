@@ -27,7 +27,7 @@ directory.
 | `bun run verify` | the CI gate, locally |
 | `bun run test` | every package's tests, opt-in suites included; `examples/` is gated by its own `x verify` |
 | `bunx tsc --noEmit -p packages/<pkg>/tsconfig.json` | one package's types, when `tsc -b` stops in another project; the package's `tsconfig.json` excludes its tests, so `bun run scripts/test-typecheck-gate.ts` checks those |
-| `bun run scripts/help.ts` | the full script catalogue |
+| `bun run scripts/help.ts` | the scripts used most. Every guard, with what it refuses: [`docs/architecture/guards.md`](docs/architecture/guards.md) |
 | `docker compose -f docker/docker-compose.test.yml up -d --wait` | the test services: two Postgres servers (pgvector, and one with `wal_level=logical`), Redis, NATS, an S3 gateway — all in RAM, no fsync, no logs. `down` leaves nothing |
 | `set -a; . docker/test-services.env; set +a` | points the suites at them (`TEST_*_URL`). Without it every live suite skips; with it `bun run verify` runs what CI runs |
 

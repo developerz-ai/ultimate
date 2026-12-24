@@ -281,6 +281,34 @@
       "submit": "Send invitation",
       "sent": "Invitation sent to {email}"
     },
+    "invites": {
+      "metaTitle": "People — Postly",
+      "heading": "People in {org}",
+      "seats": "{count} of {seats} seats taken",
+      "pending": "Invited as {role}",
+      "remove": "Remove",
+      "removeOne": "Remove {name}",
+      "withdraw": "Withdraw",
+      "withdrawOne": "Withdraw the invitation for {name}",
+      "resendHint": "Inviting an address again sends a new link, and the old one stops working.",
+      "link": "Invite and remove people"
+    },
+    "accept": {
+      "metaTitle": "Your invitation — Postly",
+      "heading": "You are invited to Postly",
+      "signInFirst": "Sign in with the address the invitation was sent to. You come back here to accept it.",
+      "withGithub": "Sign in with GitHub",
+      "withCorp": "Sign in with your company account",
+      "withDev": "Sign in as a development user",
+      "ready": "You are signed in as {email}.",
+      "submit": "Accept the invitation",
+      "notYou": "Invited at another address? Sign out, then open the link in the mail again.",
+      "refused": "This link does not work for {email}. It was used, replaced or withdrawn, it is older than a week, or it was sent to another address. Ask for a new invitation.",
+      "already": "You are already a member of {org}.",
+      "open": "Open {org}",
+      "elsewhere": "This account is a member of {org}, and an account has one organisation. Nothing was changed. To accept, ask {org} to remove you first, or sign in with another account.",
+      "broken": "This link is incomplete. Open it from the mail again."
+    },
     "upgrade": {
       "heading": "Change plan",
       "submit": "Upgrade to {plan}",
@@ -334,7 +362,7 @@
     },
     "invite": {
       "subject": "You have been invited to Postly",
-      "body": "You have been added as {role}. Accept the invitation to start writing.",
+      "body": "{org} has invited you to Postly as {role}. Accept the invitation to start.",
       "cta": "Accept the invitation"
     },
     "contactSales": {
@@ -357,7 +385,7 @@
   },
   "errors": {
     "policyDenied": "You do not have permission to do that.",
-    "seatsExceeded": "Your plan is full. Upgrade to add another member.",
+    "seatsExceeded": "Every seat of your plan is taken. Remove somebody, or change the plan.",
     "offlineQueued": "You are offline — this will be sent when you reconnect.",
     "likeRefused": "Your like was not saved. Reload the page, and sign in again if it asks.",
     "updateAvailable": "A new version is ready.",
@@ -368,7 +396,9 @@
     "postNotFound": "That post no longer exists.",
     "postSlugTaken": "Another post already uses that address. Change the title and try again.",
     "meterExceeded": "Your plan's posts for today are used up. Try again tomorrow, or upgrade.",
-    "rateLimited": "Too many tries in a row. Wait a moment, then try again."
+    "rateLimited": "Too many tries in a row. Wait a moment, then try again.",
+    "alreadyAMember": "That address is already a member.",
+    "seatKept": "An owner’s seat, and your own, cannot be changed here."
   },
   "admin": {
     "title": "Postly admin",
@@ -397,6 +427,7 @@
         "locale": "Language",
         "theme": "Theme",
         "digestOptIn": "Nightly digest",
+        "active": "Holds a seat",
         "phone": "Phone (texts)",
         "createdAt": "Joined at"
       }

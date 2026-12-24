@@ -11,6 +11,7 @@ import type {
 } from './entity-shape';
 import { generateMigration } from './generate';
 import type { SchemaDescription } from './introspect';
+import { tenantPoliciesIn } from './row-security-written';
 import { stripSqlNoise } from './sql-noise';
 import { statementsOf } from './statement-split';
 import { GENERATABLE_FORMS, ungeneratableStatements } from './ungeneratable';
@@ -45,6 +46,9 @@ const index = (
 });
 
 const id = column('id', { kind: 'uuid', primaryKey: true, notNull: true });
+/** What `x db gen` wrote through 33.2. */
+const OLDER_RULE = `(case when current_setting('x.cross', true) = 'on' then true else "id" = nullif(current_setting('x.tenant', true), '')::uuid end)`;
+const OLDER_POLICY = `create policy "ultimate_tenant" on "ledger" using ${OLDER_RULE} with check ${OLDER_RULE};`;
 
 describe('unit · a hand-written migration', () => {
   // Trimmed from `examples/dummy/packages/db/migrations/0001_init.sql`, which is hand-written and
@@ -96,9 +100,10 @@ ALTER TABLE likes REPLICA IDENTITY FULL;
           `SELECT "backfill"('a', 'b', 'c', 2, NULL);`,
           `drop function if exists "my_fn"(text, text, text, integer, bigint, timestamptz);`,
           `create policy "owner_only" on "posts" using (true);`,
+          `alter policy "owner_only" on "posts" using (true);`,
         ].join('\n'),
       ),
-    ).toHaveLength(8);
+    ).toHaveLength(9);
   });
 
   test('a statement split across lines is judged whole and reported on one line', () => {
@@ -216,7 +221,23 @@ describe('unit · the generatable list is the generators own output', () => {
         indexes: [],
         foreignKeys: [],
       },
+      // Its tenant policy is one an older release wrote, so the renewal is emitted (`alter policy`).
+      {
+        schema: 'public',
+        name: 'ledger',
+        columns: [{ name: 'id', dataType: 'uuid', nullable: false, default: null, position: 1 }],
+        primaryKey: ['id'],
+        indexes: [],
+        foreignKeys: [],
+        rowSecurity: true,
+      },
     ],
+    tenantPolicies: tenantPoliciesIn([
+      {
+        id: '20250101000000_older',
+        up: OLDER_POLICY,
+      },
+    ]),
   };
 
   const posts: EntityDescriptionLike = {
@@ -331,7 +352,13 @@ describe('unit · the generatable list is the generators own output', () => {
     const migration = generateMigration({
       entities: [posts, fresh, plainView, totals, lifecycle, ledger, events],
       // Every tenant table's policy, so `enable row level security` and `create policy` are in it.
-      rowSecurity: { enabled: true, tenants: [{ table: 'posts', column: 'org_id' }] },
+      rowSecurity: {
+        enabled: true,
+        tenants: [
+          { table: 'posts', column: 'org_id' },
+          { table: 'ledger', column: 'id' },
+        ],
+      },
       current: before,
       name: 'every form',
       now: new Date('2026-01-01T00:00:00.000Z'),

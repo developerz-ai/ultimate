@@ -13,7 +13,7 @@ import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
-import { asStored, hasNul } from './storable-text';
+import { asStored, hasNul, sayHalfCharacter } from './storable-text';
 import type { Predicate } from './tenancy';
 import type { ColumnKind } from './types';
 
@@ -187,6 +187,14 @@ const integerOperand = <Row>(
   );
 };
 
+/** The text as the rows hold it. One with a NUL stays as sent: no row holds it. */
+const textOperand = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: string): string => {
+  if (hasNul(value)) return value;
+  const stored = asStored(value);
+  if (stored !== value) sayHalfCharacter(entity.$name, predicate.column, 'filter');
+  return stored;
+};
+
 const scalarOperand = <Row>(
   entity: EntityCore<Row>,
   predicate: Predicate,
@@ -199,6 +207,8 @@ const scalarOperand = <Row>(
   if (kind === 'integer' || kind === 'bigint') {
     return spelledOperand(kind, integerOperand(entity, predicate, value));
   }
+  if (TEXT_KINDS.has(kind) && typeof value === 'string')
+    return textOperand(entity, predicate, value);
   // Every spelling Postgres parses to one value is ONE operand (`operand-value.ts`): memory compared
   // the text, so a braced id, `'1e1'` or `'true'` matched there and nowhere else. A value the kind
   // cannot hold is left as written — `operandFor` decides what it means per operator.
@@ -317,7 +327,7 @@ export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): 
       throw danglingEscape(entity.$name);
     }
     if (hasNul(predicate.value)) return noRow(predicate);
-    return { ...predicate, value: asStored(predicate.value) };
+    return { ...predicate, value: textOperand(entity, predicate, predicate.value) };
   }
   if (!COMPARING.has(predicate.op)) return predicate;
   if (predicate.op === 'in' && Array.isArray(predicate.value)) {

@@ -1,16 +1,33 @@
 /**
  * The page's ONE outbox: writes a page could not send, persisted under the current principal and
- * replayed IN ORDER over HTTP, each under its own idempotency key. AT LEAST once — an entry leaves
- * the disk when its ack is written. A principal change abandons the pass and wipes the queue; a
- * session this page cannot see change (another tab) is refused by the server and the entry waits.
+ * replayed IN ORDER over HTTP, each under its own idempotency key.
+ *
+ * THE PROMISE, which every path here is judged by: a write a person made is saved exactly ONCE, or
+ * they are told that it was not, or that it may have been (`mayHaveLanded`). So:
+ *
+ *   1. An entry leaves the disk on the APP's word alone: its yes, or its no. A yes from anybody else
+ *      is no answer (`outbox-send.ts`), and the entry stays.
+ *   2. From the first time it is sent, a write MAY be saved, and that is on the disk before the POST
+ *      leaves (`OfflineQueue.leaving`). It goes on under the SAME key, which the server runs once.
+ *   3. The server knows a key for a day. A write undecided for that long, less two hours for a clock
+ *      that is off, is never sent again: it is refused, in doubt. One the APP turned away before it ran,
+ *      or never sent, has no such day: it waits.
+ *   4. A refusal is final only for the attempt it answers. With an earlier attempt unanswered it is in
+ *      doubt too, unless the server names it the outcome of the key (`verdictOn`).
+ *   5. What waits is asked about by whichever tab is open (`outbox-ask-again.ts`); each ask ends.
+ *
+ * The key carries all of it, so it is a `mutator()`'s promise. An action that is not `idempotent` has
+ * none on the server: asked about after a lost answer it RUNS again, as it has since 21.0.0. The page
+ * cannot tell before an answer comes, so all it does is never ask again once the app has said yes.
+ *
+ * Two ends are not told, by design: a principal change wipes the queue of the one who left, and a page
+ * whose browser gives it no disk keeps the queue in memory, said once in the console. So does a full
+ * disk with a write already being sent: a page that dies before the answer takes that one with it.
  */
 
 import type { ClientScope, UltimateError } from '@ultimat3/core/page';
 import {
-  CLIENT_REPLAY_SCOPE_HEADER,
-  clientTransport,
   finiteCount,
-  isUltimateError,
   OUTBOX_DRAIN_MESSAGE,
   onRescope,
   pageClient,
@@ -18,10 +35,12 @@ import {
 } from '@ultimat3/core/page';
 import type { LocalStore } from './local-store-idb';
 import { pageLocalStore, scopeKey } from './local-store-idb';
-import type { DrainReport, QueuedMutation, QueueState, QueueStore } from './offline-queue';
-import { memoryQueueStore, OfflineQueue, toQueueError } from './offline-queue';
-import { askAgain } from './outbox-ask-again';
+import type { DrainReport, QueueState, QueueStore } from './offline-queue';
+import { memoryQueueStore, OfflineQueue } from './offline-queue';
+import { type Asked, askAgain, UNREAD } from './outbox-ask-again';
+import { delivery, type Held, type OutboxOverlays, type OutboxSend } from './outbox-deliver';
 import { exclusive } from './outbox-lock';
+import { sendOverHttp } from './outbox-send';
 import {
   knownOffline,
   OUTBOX_KEY,
@@ -31,13 +50,12 @@ import {
   type RefusalKeeper,
 } from './outbox-slot';
 import { type OutboxTabs, type OutboxTabsWindow, outboxTabs } from './outbox-tabs';
-import { markSettled, ownerIsAbsent, REPLAYED, refusedWrites, verdictOn } from './outbox-verdict';
+import { refusedWrites } from './outbox-verdict';
 import { LocalStoreUnavailableError, OfflineQueueAbandonedError } from './page-errors';
 import { peekPageRealtime } from './page-store';
-import { mutationWire } from './pinned-wire';
-import { carriedBy } from './record-store';
 import { type Rng, type Scheduler, timeoutScheduler } from './thundering-herd';
 
+export type { OutboxOverlays } from './outbox-deliver';
 export type { OutboxEntry, RefusedWrite } from './outbox-slot';
 
 export interface PageOutbox extends OutboxHandle {
@@ -53,12 +71,6 @@ export interface PageOutbox extends OutboxHandle {
   readonly ready: Promise<void>;
 }
 
-/** The optimistic twins a replay settles or takes back — the page's record store. */
-export interface OutboxOverlays {
-  settle(key: string, carried?: ReadonlySet<string>): void;
-  drop(key: string): void;
-}
-
 export interface OutboxOptions {
   readonly local: LocalStore | Promise<LocalStore>;
   readonly principal?: (() => ClientScope['principal']) | undefined;
@@ -66,10 +78,9 @@ export interface OutboxOptions {
    * One write, over HTTP. Default: `clientTransport` to the entry's pin or `actionPath(entry.name)` (`pinned-wire.ts`), adding every
    * record the answer carried (`type:key`) to `carried` — what its overlay settles against.
    * `scope` is the queue's owner (`scopeKey`), which the request must name; none on an unscoped page.
+   * One of an app's own is taken at its word: it resolves for a write that is saved, and no other.
    */
-  readonly send?:
-    | ((entry: OutboxEntry, carried: Set<string>, scope: string | undefined) => Promise<unknown>)
-    | undefined;
+  readonly send?: OutboxSend | undefined;
   readonly overlays?: (() => OutboxOverlays | undefined) | undefined;
   /**
    * Runs, and is awaited, before a write is queued. The boot hands it the record persister's
@@ -85,7 +96,7 @@ export interface OutboxOptions {
   readonly tabs?: ((heard: (scope: string | null) => void) => OutboxTabs) | undefined;
   /** Where a refused write, or a disk that refused the queue, is said. Default `console.warn`. */
   readonly warn?: ((error: UltimateError) => void) | undefined;
-  /** Epoch ms, what a fault's patience is measured on (`outbox-verdict.ts`). Default `Date.now`. */
+  /** Epoch ms, what a write's day is measured on (`outbox-verdict.ts`). Default `Date.now`. */
   readonly now?: (() => number) | undefined;
   /** How the wait on a write still running on the server is armed. `pageOutbox`'s is a real timer. */
   readonly schedule?: Scheduler | undefined;
@@ -98,18 +109,6 @@ export interface OutboxOptions {
 }
 
 const EMPTY: DrainReport = { sent: 0, collapsed: 0, remaining: 0, stoppedAt: null };
-
-/**
- * One principal's open queue, and its scope: what the drain lock is named after and what every
- * replay names as its owner. The queue a write sits in IS its binding, so an entry written by a
- * build older than the header is bound too, with nothing to migrate.
- */
-interface Held {
-  readonly queue: OfflineQueue;
-  readonly scope: string | undefined;
-  /** A signed-in principal's: only such a queue can have its session go missing. */
-  readonly signedIn: boolean;
-}
 
 export function localOutbox(options: OutboxOptions): PageOutbox {
   const principal =
@@ -139,8 +138,12 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     schedule: options.schedule,
     now,
     rng: options.rng ?? Math.random,
-    replay: () => void self.replay().catch(() => undefined),
+    replay: (answered) => void start(answered).catch(() => undefined),
   });
+  /** Whenever writes wait and no pass runs, a timer is on the one in front, whatever queued it. */
+  const askLater = (head: Asked | undefined = held?.queue.head): void => {
+    if (running === undefined) asks.arm(head);
+  };
   /** Re-read the durable queue (read-only) and tell this tab's listeners what it holds now. */
   const refreshHeld = async (): Promise<void> => {
     const now = held;
@@ -151,7 +154,10 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
   const tabs = options.tabs?.((scope) => {
     // Another principal's queue is another scope's disk; `null` is "re-read whatever is held".
     if (held === undefined || (scope !== null && scope !== held.scope)) return;
-    refreshHeld().catch((error: unknown) => unavailable('the outbox could not be re-read', error));
+    refreshHeld().catch((error: unknown) => {
+      unavailable('the outbox could not be re-read', error);
+      askLater(UNREAD);
+    });
   });
   /** After this tab changed the disk: every other tab holding that scope re-reads it. */
   const announce = (scope: string | undefined): void => {
@@ -163,6 +169,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
    */
   const listeners = new Set<() => void>();
   const notify = (): void => {
+    askLater();
     for (const listener of listeners) {
       try {
         listener();
@@ -211,64 +218,31 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
   /** A trigger landed while a pass ran: one more pass follows it, never one per trigger. */
   let again = false;
 
-  const deliver =
-    ({ queue, scope, signedIn }: Held) =>
-    async (mutation: QueuedMutation): Promise<void> => {
-      const carried = new Set<string>();
-      try {
-        const { key, name, input, http } = mutation;
-        await send({ key, name, input, ...(http === undefined ? {} : { http }) }, carried, scope);
-      } catch (error) {
-        const absent = ownerIsAbsent(error, signedIn);
-        if (absent && !queue.abandoned && isUltimateError(error)) warn(error);
-        const verdict = absent || queue.abandoned ? 'wait' : verdictOn(mutation, error, now());
-        // The network, a server asking to be asked again, or a session that is not this queue's
-        // owner: stays queued, and the pass stops so nothing behind it overtakes it. So does a
-        // queue whose principal left mid-send.
-        if (verdict === 'wait') {
-          if (!absent && !queue.abandoned && isUltimateError(error))
-            asks.undecided(mutation, error);
-          throw error;
-        }
-        if (verdict === 'refused') {
-          // The server's decision about this write: out of the way, never resent, kept with its
-          // input and its error until the page dismisses it. What is behind it goes on in order:
-          // a write that needed this one is the server's to refuse, and is reported the same way.
-          await queue.fail(mutation.key, toQueueError(error));
-          countRefusal();
-          if (isUltimateError(error)) warn(error);
-          notify();
-          announce(scope);
-          overlays()?.drop(mutation.key);
-          return;
-        }
-      }
-      // The principal changed while this was on the wire: its store and its twins are already
-      // gone, and what is on the page now is somebody else's.
-      if (queue.abandoned) return;
-      await queue.ack(mutation.key);
+  const deliver = delivery({
+    send,
+    schedule: options.schedule,
+    now,
+    warn,
+    overlays,
+    asks,
+    moved: (scope) => {
       notify();
       announce(scope);
-      const store = overlays();
-      try {
-        // Exactly as a live write settles: a row the answer did not carry keeps its overlay until
-        // the server's row for it arrives.
-        store?.settle(mutation.key, carried);
-      } catch {
-        // A custom merge that answered no row: the server's truth stands.
-        store?.drop(mutation.key);
-      }
-    };
+    },
+  });
 
+  const letGo = (): void => {
+    held?.queue.abandon();
+    held = undefined;
+    asks.disarm();
+    epoch += 1;
+  };
   onRescope((_next, prev) => {
     const gone = scopeKey(prev.principal);
     // SYNCHRONOUSLY, before anything is awaited: a pass parked inside `send` resumes into the next
     // principal's session, and the wipe below reaches the disk but never the pass. Abandoned, it
     // sends nothing more and writes nothing back.
-    held?.queue.abandon();
-    held = undefined;
-    asks.disarm();
-    epoch += 1;
+    letGo();
     notify();
     // The single-flight slot is the principal's too: left set, the next principal's trigger JOINED
     // the abandoned pass — handed its report, another principal's key in it — and its own queue
@@ -288,6 +262,58 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     });
   });
 
+  /** One pass. A timer's stops before it sends when `answered` says another tab has asked since. */
+  const start = (answered?: (head: Asked) => boolean): Promise<DrainReport> => {
+    // Single flight: a trigger that lands while a replay is running JOINS it. Open, `online`,
+    // the socket's reconnect and the service worker's drain arrive together, and each chaining
+    // a pass of its own sent the head of the queue once per trigger whenever a send failed —
+    // one write, several POSTs. What the running pass could not have seen — a write queued
+    // after it re-read the store — gets exactly ONE follow-up pass, however many triggers
+    // joined: `again` is a flag, never a count.
+    if (running !== undefined) {
+      again = true;
+      return running;
+    }
+    asks.disarm();
+    const pass = (async (): Promise<DrainReport> => {
+      const now = await current();
+      if (now === undefined) return EMPTY;
+      // Checked when the pass STARTS, whoever asked (the socket's reconnect asks too): an
+      // attempt the browser already knows cannot leave is a failed request on the wire and
+      // nothing more. `online` asks again.
+      if (knownOffline()) return { ...EMPTY, remaining: now.queue.pending().length };
+      // One tab drains a principal's outbox at a time, and it drains what EVERY tab queued: the
+      // queue is re-read under the lock, so a write another tab made since this one opened is
+      // sent too, and an `inflight` entry — which only a pass holding this lock could have put
+      // on the wire, and it is over — goes back to `pending`.
+      return await exclusive(`ultimate-outbox:${now.scope ?? 'memory'}`, async () => {
+        // Re-read under the lock: what another tab queued or sent since is this count too.
+        await now.queue.reload();
+        notify();
+        const { head } = now.queue;
+        if (head !== undefined && answered?.(head) === true) {
+          return { ...EMPTY, remaining: now.queue.pending().length };
+        }
+        return await now.queue.drain(deliver(now));
+      });
+    })();
+    const settled = (report?: DrainReport): void => {
+      if (running !== pass) return;
+      running = undefined;
+      // Only after a pass that reached the end: one stopped by a failure leaves the rest to the
+      // timer, or to the next trigger, whichever comes first.
+      if (again && report !== undefined && report.stoppedAt === null) {
+        again = false;
+        void self.replay().catch(() => undefined);
+      }
+      again = false;
+      askLater();
+    };
+    running = pass;
+    pass.then(settled, () => settled());
+    return pass;
+  };
+
   const self: PageOutbox & RefusalKeeper = {
     enqueue: async (entry) => {
       // WHOSE queue is decided now, before anything is awaited: resolved after the flush below,
@@ -305,51 +331,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
       notify();
       announce(mine.scope);
     },
-    replay: () => {
-      // Single flight: a trigger that lands while a replay is running JOINS it. Open, `online`,
-      // the socket's reconnect and the service worker's drain arrive together, and each chaining
-      // a pass of its own sent the head of the queue once per trigger whenever a send failed —
-      // one write, several POSTs. What the running pass could not have seen — a write queued
-      // after it re-read the store — gets exactly ONE follow-up pass, however many triggers
-      // joined: `again` is a flag, never a count.
-      if (running !== undefined) {
-        again = true;
-        return running;
-      }
-      asks.disarm();
-      const pass = (async (): Promise<DrainReport> => {
-        const now = await current();
-        if (now === undefined) return EMPTY;
-        // Checked when the pass STARTS, whoever asked (the socket's reconnect asks too): an
-        // attempt the browser already knows cannot leave is a failed request on the wire and
-        // nothing more. `online` asks again.
-        if (knownOffline()) return { ...EMPTY, remaining: now.queue.pending().length };
-        // One tab drains a principal's outbox at a time, and it drains what EVERY tab queued: the
-        // queue is re-read under the lock, so a write another tab made since this one opened is
-        // sent too, and an `inflight` entry — which only a pass holding this lock could have put
-        // on the wire, and it is over — goes back to `pending`.
-        return await exclusive(`ultimate-outbox:${now.scope ?? 'memory'}`, async () => {
-          // Re-read under the lock: what another tab queued or sent since is this count too.
-          await now.queue.reload();
-          notify();
-          return await now.queue.drain(deliver(now));
-        });
-      })();
-      const settled = (report?: DrainReport): void => {
-        if (running !== pass) return;
-        running = undefined;
-        // Only after a pass that reached the end: one stopped by a failure leaves the rest for
-        // the next trigger, as it always did.
-        if (again && report !== undefined && report.stoppedAt === null) {
-          again = false;
-          void self.replay().catch(() => undefined);
-        }
-        again = false;
-      };
-      running = pass;
-      pass.then(settled, () => settled());
-      return pass;
-    },
+    replay: () => start(),
     get size(): number {
       return held?.queue.pending().length ?? 0;
     },
@@ -380,6 +362,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     get ready(): Promise<void> {
       return ready;
     },
+    close: letGo,
   };
   return self;
 }
@@ -392,41 +375,6 @@ function queueStore(local: LocalStore, scope: string | undefined): QueueStore {
       (await local.queue(scope)) ?? { mutations: [], nextSeq: 1 },
     write: (change) => local.writeQueue(scope, change),
   };
-}
-
-/** `useMutationQueue().failed`: a refused write counts there whichever way it was sent. */
-function countRefusal(): void {
-  const writes = peekPageRealtime()?.writes;
-  if (writes === undefined) return;
-  writes.failed += 1;
-  for (const listener of writes.listeners) listener();
-}
-
-async function sendOverHttp(
-  entry: OutboxEntry,
-  carried: Set<string>,
-  scope: string | undefined,
-): Promise<unknown> {
-  const wire = mutationWire(entry.name, entry.input, entry.http);
-  let final = false;
-  const answered = clientTransport({
-    method: wire.method,
-    url: wire.url,
-    body: wire.body,
-    idempotencyKey: entry.key,
-    // The cookie is whoever signed in last, in any tab; this says who the write is for.
-    ...(scope === undefined ? {} : { headers: { [CLIENT_REPLAY_SCOPE_HEADER]: scope } }),
-    onEnvelope: (envelope) => carriedBy(envelope, carried),
-    onResponse: (response) => {
-      final = !response.ok && response.headers.get(REPLAYED) === '1';
-    },
-  });
-  try {
-    return await answered;
-  } catch (error) {
-    if (final) markSettled(error);
-    throw error;
-  }
 }
 
 /**

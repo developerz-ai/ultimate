@@ -384,8 +384,10 @@ clamp that set it: `environment`, `platform`, `role`, `cpu`, `memory`, `pool`, `
 
 ## Beside a running `x dev` (embedded database)
 
-PGlite takes one writer and no lock: a second process's writes are replaced by the holder's next
-one, silently. `As of 2026-11`:
+PGlite takes one process at a time and has no lock of its own: a second one's writes were replaced by
+the first one's next, silently. So whoever opens `.x/pgdata` holds `flock(2)` on `.x/pgdata.lock`
+(`As of 2026-12`, not on Windows), and every other one waits, `x dev` included: up to 30 s, then
+`X_DB_LOCK_TIMEOUT` names the pid and the command. A killed holder holds nothing. Beside a live `x dev`:
 
 | Command | Beside a live `x dev` holding `.x/pgdata` |
 |---|---|
@@ -395,6 +397,8 @@ one, silently. `As of 2026-11`:
 | `x db gen` | reads the ledger's checksums from the dev server (`POST /_x/db/ledger`) for its edited-migration check; one that does not answer is a printed line, never a refusal |
 | `x db seed`, `x db backfill --write`, `x jobs retry\|cancel\|delete\|promote\|resolve-step\|pause\|resume`, `x auth seal-mfa` | `X_DEV_ALREADY_RUNNING`; the fix stops the holder, runs the command and starts `x dev` again |
 | `x db reset\|status\|diagnostics\|recount` | `X_DEV_ALREADY_RUNNING`, as before |
+| `x jobs list`, `x tasks list`, `x status`, the dev MCP server's reads | answered by the dev server (`As of 2026-12`) |
+| `x token`, `x cache clear`, `x explain`, any other that would open it | `X_DEV_ALREADY_RUNNING`, where it is opened |
 
 With an external `DATABASE_URL` none of this applies: Postgres takes any number of writers.
 

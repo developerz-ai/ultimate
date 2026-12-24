@@ -58,6 +58,13 @@ describe('unit · the cutoff scales with length', () => {
     expect(nearestName('', ['db', 'gen'])).toBeUndefined();
   });
 
+  // `x g mail reminder` answered `x g task reminder`, and that wrote a cron task nobody asked for.
+  test('four letters with three of them changed is another word', () => {
+    expect(nearestName('mail', ['task', 'route'])).toBeUndefined();
+    expect(nearestName('mial', ['task', 'mail'])).toBe('mail');
+    expect(nearestName('dve', ['new', 'dev'])).toBe('dev');
+  });
+
   test('a short name one edit away still resolves', () => {
     expect(nearestName('d', ['db', 'gen'])).toBe('db');
     expect(nearestName('dbb', ['db', 'gen'])).toBe('db');

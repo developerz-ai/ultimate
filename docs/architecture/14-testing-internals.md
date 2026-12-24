@@ -208,7 +208,8 @@ Ordering principle: **cheapest and most informative first**, and never run a che
 
 **Not all serial, `As of 2026-09-22`** (21.0.0). The static steps (`lint`, `boundaries`,
 `filesize`, `package-shape`, `errors`) read the tree and write nothing a later step reads, so they
-run **beside** the serial suites (`live`, `job`, `e2e`, `eval`). Those are one worker each, Postgres-
+run **beside** the serial suites (`live`, `job`, `e2e`, `eval`). In an app `exercise` runs beside them too:
+a child with its own clock, sealed network and scratch database. Those are one worker each, Postgres-
 and browser-bound, and mostly waiting. `typecheck` stays first and alone, because `tsc -b` writes
 `.tsbuildinfo` and `dist/`, and `unit` saturates every core. The static group used to be 127 s of a
 395 s local run in which nothing else ran (`packages/cli/src/verify-run.ts`'s header). The

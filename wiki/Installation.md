@@ -24,12 +24,13 @@ Inside an app, `bunx x doctor --json` checks the runtime, the embedded Postgres,
 
 ### The browser the gate drives
 
-The scaffold's `e2e` tests open the app in a real browser. With none installed, the first `bun run verify` is red with `X_VERIFY_E2E_BROWSER_MISSING`, on that step alone. Its `fix:` is the command for your platform:
+The scaffold's `e2e` tests open the app in a real browser. With none installed, the first `bun run verify` is red with `X_VERIFY_E2E_BROWSER_MISSING`, on that step alone. Its `fix:` is the command for your platform, and `x new` ends with it when it finds none:
 
 | Platform | Command |
 |---|---|
 | Debian, Ubuntu (x64) | `curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get install -y /tmp/google-chrome.deb` |
 | Debian, Ubuntu (arm64) | the same line with `arm64` in place of `amd64` |
+| the same, in a container as root | `apt-get update && apt-get install -y curl && curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y /tmp/google-chrome.deb` (run `As of 2026-12-24` in `ubuntu:24.04` and `oven/bun:1.5-slim`) |
 | macOS | `brew install --cask google-chrome` |
 | Windows | `winget install --id Google.Chrome -e`, and only if Edge is gone: Edge counts |
 
@@ -60,7 +61,8 @@ TypeScript that Bun executes, no bash and no WSL — and `bun run dev` and `bun 
 (PowerShell 7 and cmd take the line as written).
 
 **`bun run setup` is not optional.** `x new` writes files and installs nothing, so without it `bun run dev`
-answers `x: command not found` (measured `As of 2026-12-24`). `bun run setup` is seven steps, idempotent
+stops with `this app is not set up yet: nothing is installed` and this command (an app scaffolded before 33.3.0:
+`x: command not found`). `bun run setup` is seven steps, idempotent
 and safe to re-run:
 
 | # | Step | Why it is in the script |

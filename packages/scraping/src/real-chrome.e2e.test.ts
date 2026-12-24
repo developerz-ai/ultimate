@@ -1,0 +1,153 @@
+// The two claims this package's offline half rests on, put to a real Chrome: that a page read
+// offline answers what the browser answers (`html-pages-fixture.ts`, the table `html-query.test.ts`
+// holds the offline read to), and which requests are a top-level document (`cdp-arm.ts`), the ones
+// robots.txt is asked about. Skips with no Chrome, refuses to under `E2E_BROWSER_REQUIRED=1`.
+
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { systemClock } from '@ultimat3/core/adapter';
+import { armBrowser } from './cdp-arm';
+import type { LaunchedBrowser } from './cdp-launch';
+import { findChrome, launchFoundChrome } from './cdp-launch';
+import { LAUNCH_TEST_MS } from './cdp-launch-ready';
+import type { CdpBrowserLike, CdpBrowserSessionLike } from './cdp-port';
+import { parseSnapshots, snapshotExpression } from './cdp-snapshot';
+import { HTML_PAGE_CASES } from './html-pages-fixture';
+import { boundedRing } from './rings';
+
+const chrome = await findChrome(process.env);
+const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
+/** One CDP call's deadline, and one page load's. */
+const CALL_MS = 20_000;
+const TEST_MS = 60_000;
+
+/** Every way out of a page, and beside them the requests a page makes for itself. */
+const HOME = `<!doctype html><a id="in" href="/private/list">in</a>
+<a id="hop" href="/hop">hop</a><a id="pop" target="_blank" href="/private/popup">pop</a>
+<form method="post" action="/private/form"><button id="send">send</button></form>
+<iframe src="/private/frame"></iframe><img src="/private/pixel.png">
+<object data="/private/object" type="text/html"></object>
+<script>fetch('/private/api')</script>`;
+
+const answer = (request: Request): Response => {
+  const { pathname } = new URL(request.url);
+  if (pathname === '/hop') return Response.redirect('/hop/2', 302);
+  if (pathname === '/hop/2') return Response.redirect('/private/landed', 302);
+  const row = pathname.startsWith('/case/')
+    ? HTML_PAGE_CASES[Number(pathname.slice(6))]
+    : undefined;
+  const html = row?.html ?? (pathname === '/' ? HOME : `<!doctype html><p>${pathname}</p>`);
+  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+};
+
+describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
+  let browser: LaunchedBrowser | undefined;
+  let tab = '';
+  const documents: string[] = [];
+  const server = Bun.serve({ port: 0, fetch: answer });
+  const origin = `http://127.0.0.1:${String(server.port)}`;
+
+  const call = async (method: string, params?: Record<string, unknown>, session?: string) => {
+    if (browser === undefined) expect.unreachable('Chrome never started');
+    return (await browser.connection.send(method, params, session)).result ?? {};
+  };
+
+  beforeAll(async () => {
+    browser = await launchFoundChrome(process.env, CALL_MS);
+    const { connection } = browser;
+    // `browser.target().createCDPSession()`: the browser's own session, as puppeteer hands it out.
+    const session: CdpBrowserSessionLike = {
+      send: (method, params) => call(method, params),
+      on: (event, handler) =>
+        connection.on(event, (payload, from) => {
+          if (from === undefined) handler(payload);
+        }),
+      detach: () => Promise.resolve(),
+    };
+    await armBrowser(
+      {
+        browser: {
+          target: () => ({ createCDPSession: () => Promise.resolve(session) }),
+        } as unknown as CdpBrowserLike,
+        rules: { allowHosts: ['127.0.0.1'] },
+        clock: systemClock,
+        onDocument: (url) => documents.push(url.replace(origin, '')),
+      },
+      boundedRing(),
+    );
+    const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+    tab = String((await call('Target.attachToTarget', { targetId, flatten: true }))['sessionId']);
+    await call('Page.enable', {}, tab);
+  }, LAUNCH_TEST_MS);
+
+  afterAll(async () => {
+    await browser?.close();
+    server.stop(true);
+  }, LAUNCH_TEST_MS);
+
+  const goto = async (path: string): Promise<void> => {
+    const loaded = browser?.connection.once('Page.loadEventFired', tab, CALL_MS);
+    // Not awaited: Chrome drops this reply when the navigation swaps the render process.
+    call('Page.navigate', { url: `${origin}${path}` }, tab).catch(() => undefined);
+    if (!(await loaded)) expect.unreachable(`Chrome did not load ${path}`);
+  };
+
+  const evaluate = async (expression: string): Promise<unknown> => {
+    const params = { expression, returnByValue: true, awaitPromise: true, userGesture: true };
+    const { exceptionDetails, result } = await call('Runtime.evaluate', params, tab);
+    if (exceptionDetails !== undefined) {
+      expect.unreachable(`the page threw: ${JSON.stringify(exceptionDetails)}`);
+    }
+    return (result as { value?: unknown } | undefined)?.value;
+  };
+
+  /**
+   * Every document asked about from the home page's own to `last`. The home page embeds a frame, an
+   * object, an image and a fetch under `/private/`, so an exact list is also "none of those".
+   */
+  const walked = async (act: string, last: string): Promise<readonly string[]> => {
+    documents.length = 0;
+    await goto('/');
+    await evaluate(act);
+    const until = performance.now() + CALL_MS;
+    while (!documents.includes(last)) {
+      if (performance.now() > until) expect.unreachable(`${last} never came: ${documents.join()}`);
+      // real-clock: the answer is Chrome's own, over its pipe.
+      await Bun.sleep(5);
+    }
+    return [...documents];
+  };
+
+  describe('a page read offline answers the same', () => {
+    test.each(HTML_PAGE_CASES.map((row, index) => [row.rule, row, index] as const))(
+      '%s',
+      async (_rule, row, index) => {
+        await goto(`/case/${String(index)}`);
+        const found = parseSnapshots(await evaluate(snapshotExpression(row.selector)));
+        expect(found).toMatchObject([...row.expected]);
+        expect(found).toHaveLength(row.expected.length);
+      },
+      TEST_MS,
+    );
+  });
+
+  describe('a top-level document', () => {
+    test.each([
+      ['a click', "document.querySelector('#in').click()", ['/private/list']],
+      ['a script', "location.href = '/private/script'", ['/private/script']],
+      ['a form', "document.querySelector('#send').click()", ['/private/form']],
+      ['a popup', "document.querySelector('#pop').click()", ['/private/popup']],
+      ['a popup by script', "void window.open('/private/opened')", ['/private/opened']],
+      [
+        'each hop of a redirect',
+        "document.querySelector('#hop').click()",
+        ['/hop', '/hop/2', '/private/landed'],
+      ],
+    ])(
+      '%s',
+      async (_what, act, expected) => {
+        expect(await walked(act, expected.at(-1) ?? '')).toEqual(['/', ...expected]);
+      },
+      TEST_MS,
+    );
+  });
+});

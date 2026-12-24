@@ -4,15 +4,15 @@
 
 // why: Bun ships no path API; the root is compared as an absolute path.
 import { resolve } from 'node:path';
-import { failureStack, renderThrowable, stringField } from '@ultimat3/core';
+import { failureStack, renderThrowable } from '@ultimat3/core';
+import { missingExportFinding } from './app-load-missing-export';
 import type { SourcePlace } from './app-load-unresolved';
 import { codeFrame, placed } from './app-load-unresolved';
 import { commentSafe } from './comment-safe';
 import type { Finding } from './output';
-import { isUltimateErrorShape } from './output';
+import { findingFrom, isUltimateErrorShape } from './output';
 import { hasPathSegment, isPathUnder } from './path-segments';
 import { posixRelative } from './posix-path';
-import { quoteArg } from './shell-quote';
 
 const POSITION = /:(\d+):(\d+)$/;
 
@@ -48,36 +48,28 @@ async function lineAt(root: string, place: SourcePlace): Promise<string | undefi
   return text?.split(/\r?\n/)[place.line - 1];
 }
 
-/** Bun's own sentence: `Export named 'gone' not found in module '/app/shared/leaf.ts'.` */
-const MISSING_EXPORT = /^Export named '([^']+)' not found in module '(.+)'\.$/;
-
 /**
- * The runtime names the module that lacks the export and never the one importing it, so the fix is
- * the command that prints it: the whole word, over the app's own sources.
+ * A coded error's own cause and fix, at the app line that made the refused call. `can('post:wirte')`
+ * and `$view(['gone'])` were told at `apps/web/api/index.ts`, the first module that reaches them,
+ * and a fix saying "in the file this finding names" named the wrong one.
  */
-function missingExportFinding(error: unknown, file: string, root: string): Finding | undefined {
-  const [, name, module] = MISSING_EXPORT.exec(stringField(error, 'message') ?? '') ?? [];
-  if (name === undefined || module === undefined) return undefined;
-  const from = posixRelative(resolve(root), module);
-  return {
-    code: 'X_APP_MODULE_LOAD_FAILED',
-    cause: `${file} does not load: ${from} exports no "${name}", and a module it reaches imports that name`,
-    fix: `grep -rnwF --include='*.ts' --include='*.tsx' --exclude-dir=node_modules -e ${quoteArg(name)} .   # the import to edit: ${commentSafe(from)} exports no such name`,
-    at: file,
-  };
+function codedPlace(error: unknown, root: string): Finding | undefined {
+  const finding = findingFrom(error, root);
+  const place = finding.at === undefined ? firstAppFrame(error, root) : undefined;
+  return place === undefined ? undefined : { ...finding, at: placed(place) };
 }
 
 /**
  * What `importing file` threw, told at the app line that threw it; `undefined` when nothing in the
- * throw says more than its message does, and for a coded error, which already carries its own fix.
+ * throw says more than its message does.
  */
 export async function moduleScopeFinding(
   error: unknown,
   file: string,
   root: string,
 ): Promise<Finding | undefined> {
-  if (isUltimateErrorShape(error)) return undefined;
-  const missing = missingExportFinding(error, file, root);
+  if (isUltimateErrorShape(error)) return codedPlace(error, root);
+  const missing = await missingExportFinding(error, file, root);
   if (missing !== undefined) return missing;
   const place = firstAppFrame(error, root);
   if (place === undefined) return undefined;

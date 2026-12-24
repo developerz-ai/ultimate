@@ -17,6 +17,14 @@ import {
   type SocketHostOptions,
 } from './socket-host';
 import { pageSyncTarget, syncWorkerFromMeta } from './sync-meta';
+import { timeoutScheduler } from './thundering-herd';
+
+/**
+ * How long the dial waits for the page's disk. It waits so that a restored row is shown before a frame
+ * can race it, and a disk that takes this long, or never answers, is not worth every live read of the
+ * page: a row restored later yields to the server's. The outbox waits on (`local-store-idb.ts`).
+ */
+const DISK_WAIT_MS = 20_000;
 
 /** Get-or-create, and connect on creation. `hook` names the caller in the refusal. */
 export function pageSocket(hook: string): LiveClient {
@@ -48,7 +56,14 @@ export function pageSocket(hook: string): LiveClient {
     up = client.connected;
   });
   // After the disk restore, so a restored record is shown before the first frame can race it.
-  void page.booted.then(() => client.connect());
+  let waited: () => void = () => undefined;
+  const longEnough = new Promise<void>((resolve) => {
+    waited = timeoutScheduler(resolve, DISK_WAIT_MS);
+  });
+  void Promise.race([page.booted, longEnough]).then(() => {
+    waited();
+    client.connect();
+  });
   // A new principal gets its own worker — never the previous principal's socket — and redials.
   const offRescope = onRescope((next) => {
     host.bye();
@@ -81,6 +96,7 @@ export function pageSocket(hook: string): LiveClient {
     teardowns.delete(teardown);
     if (page.closeSocket === teardown) page.closeSocket = undefined;
     offRescope();
+    waited();
     if (listens) {
       removeEventListener('pagehide', bye);
       removeEventListener('pageshow', restored);

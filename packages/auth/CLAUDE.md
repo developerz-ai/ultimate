@@ -38,7 +38,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **Every credential check runs through `openLoginAttempt`**: account → ip → org reserved, in that
   order, BEFORE the KDF or the TOTP compare. †
 - **`postgresAuthLimiter` is the shared limiter**: ONE `x_auth_lockouts` row per key, a sliding
-  window, a one-statement take; a live lockout is never rewritten. †
+  window, a one-statement take, timed by the DATABASE's clock (`timeFrom`, `store-clock.ts`); an
+  instant from the future counts as now, never as missing. A live lockout is never rewritten. †
 - **`installAuthLimiters` (`@ultimat3/auth/adapter`) is the HOST's install point and takes a
   FACTORY**: `config.limiter` → installed factory → `memoryAuthLimiter`. †
 - **Every installed port is read where it is USED, never captured by `defineAuth`**
@@ -59,7 +60,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `providerJwks` whenever there is a `jwksUri`. `HS256` and
   `alg: none` are refused in `decodeJwtHeader`. It checks `nbf` and `azp` too.
 - **`resolveGrants` is a seam, never a group-to-role table**, called on EVERY login. Absent leaves
-  the row alone. A user created with no roles and no org logs a warning. Its second argument is
+  the row alone; leaving an org clears what it does not name (`oauth-apply-grants.ts`), as an invite
+  does. A user created with no roles and no org logs a warning. Its second argument is
   `OAuthGrantContext`; never a second userinfo reader. Full rule: `docs/history/auth.md`.
 - **`verifySession` writes at most once per `idleSlideMs`** (default `idleTtlMs / 20`). Never cache
   the USER row — `authenticate` re-reads it every request so a revoked role bites on the next one.
@@ -137,13 +139,21 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
-  `getSessionWithUser`, `findUsersByIds` and `findVerification`, each with a fallback;
+  `getSessionWithUser`, `findUsersByIds`, `findVerification`, `replacePasswordHash`
+  and `removeFromOrg`, each with a fallback (boot names a gap in the last two, `adapter-gaps.ts`);
   `listSessionsCreatedBefore` (without it no `ended` is announced); `renamePasskey` and
   `listApiKeysByOrg`, whose one caller refuses.
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
   selected. A key's `name` is no part of token, hash or actor (`display-name.ts`).
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
-  matched; `disableUser` revokes their keys. †
+  matched, and refuses one in another org than the key (`memberOf`: an app's own membership table, only
+  `true` is yes); `disableUser` and `removeFromOrg` revoke their keys. `grantsOf` gets the key's org. †
+- **A sign-in writes its session, then reads the account; a password change or a disable writes the
+  account, then sweeps.** Each AFTER its own COMMIT (`after-commit.ts`: again on the outermost one), so
+  one of the two sees the other. Never a lock: a wait holds a pool connection. A challenge seals the
+  hash's digest.
+- **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
+- **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
 - **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †
 - **An authorization code is checked on `getCode`, spent by `takeCode` only after client, PKCE,
   redirect and resource held**; replay revocation needs the verifier. `pollDevice` takes the
@@ -181,25 +191,24 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 
 | File | Job |
 |---|---|
-| `auth.ts` | `defineAuth`, entity schemas, `login`/`register`/`authenticate`/`logout`. Suites: `auth.test.ts` (credential flow), `auth-config.test.ts` (defaults, refusals), `auth-lockout.test.ts` (tenant and address buckets) |
+| `auth.ts` | `defineAuth`, entity schemas, `login`/`register`/`authenticate`/`logout` |
 | `policy-bridge.ts` | the one funnel: identity → `Actor`, all four `ActorKind`s |
 | `session.ts` | two expiries, rotation, revocation, the cookie |
-| `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, rows in `builtin-adapter-rows.ts`) + `memory-adapter.ts` |
+| `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, rows in `builtin-adapter-rows.ts`, keys in `api-key-postgres.ts`) + `memory-adapter.ts` |
 | `users-by-ids.ts` | `findUsersByIds(adapter, ids)`: `MAX_USERS_BY_IDS`, de-duplication, first-appearance order; the optional member, else bounded `findUserById` |
 | `session-user.ts` | token → admitted session + its user: one join when the adapter has `getSessionWithUser`, else two reads |
-| `tables.ts` (`./schema`) | every auth table the boot applies — `AUTH_TABLES`, the limiter and TOTP DDL, and `authorization-server-schema.ts` re-exported. `x_auth_lockouts` renders through db's `tableDdl` from `AUTH_LOCKOUTS_STORAGE` (logged, stated). A LEAF: it imports nothing else but `@ultimat3/db` (`schema-subpath.test.ts`), so `FRAMEWORK_SCHEMA` keeps the barrel off `ROLE=migrate` (`MIGRATE_CEILING`). The per-table constants stay module-private. Also on `.` |
+| `tables.ts` (`./schema`) | every auth table the boot applies — `AUTH_TABLES`, the limiter and TOTP DDL, and `authorization-server-schema.ts` re-exported. `x_auth_lockouts` renders through db's `tableDdl` from `AUTH_LOCKOUTS_STORAGE` (logged, stated). A LEAF: it imports nothing else but `@ultimat3/db` (`schema-subpath.test.ts`), so `FRAMEWORK_SCHEMA` keeps the barrel off `ROLE=migrate` (`MIGRATE_CEILING`). Also on `.` |
 | `adapter-subpath.ts` | `@ultimat3/auth/adapter`: the `authLimiter`/`totpReplay`/`authServerStore` port types, their installers and resets, and `installKdfGate` |
 | `authorization-server-installed.ts` | the `authServerStore` slot: `authorizationServer()` with no `store` reads it per CALL (never captured: `runtime.ts` may build the server first); empty, Postgres over the ambient pool |
 | `builtin-adapter-violation.ts` | a Postgres unique violation on an auth table → `authUniqueViolation` |
 | `rate-limit.ts` | per-ip, per-account and per-org buckets as reservations, lockout, scope check, `loginFailed()` |
-| `login-attempt.ts` | one attempt's reservations across the three buckets, taken before the check and settled after it |
-| `rate-limit-postgres.ts` | the SHARED limiter: one row per key, a one-statement take, over a structural `PgExecutor`. Its DDL is in `tables.ts` |
-| `limiter-install.ts` | the host's one install point for that limiter — the factory, what it built, and the purge over it, and the TOTP guard's |
+| `login-attempt.ts` | one attempt's reservations across the three buckets |
+| `limiter-install.ts` | the host's install point: the limiter factory, what it built, its purge; the TOTP guard's |
 | `oauth.ts` | `OAuthProvider`, PKCE, `beginOAuth`, the callback gate. No I/O, no env |
-| `oauth-builtins.ts` | the two shipped IdPs (`github`, `google`), as data. Imports only the type, so no cycle |
+| `oauth-builtins.ts` | the two shipped IdPs (`github`, `google`), as data |
 | `oauth-registry.ts` | the registry: `registerOAuthProvider`, `providerFor`, `oauthProviderIds`; test-only `registeredOAuthProviders` / `restoreOAuthProviders` (re-seals) |
-| `oauth-discovery.ts` | `/.well-known/openid-configuration` → an `OAuthProvider`. One `fetch` |
-| `jwks.ts` | `crypto.subtle` signature verification, cached by `kid`, one shared in-flight refresh. No dependency |
+| `oauth-discovery.ts` | `/.well-known/openid-configuration` → an `OAuthProvider` |
+| `jwks.ts` | `crypto.subtle` signature verification, cached by `kid`, one shared in-flight refresh |
 | `workload.ts` | a workload JWT (K8s SA / SPIFFE / IMDS / RFC 8693) → a `ServiceIdentity`; `checkWorkloadToken`, the verdict form |
 | `jwt-bearer-resolver.ts` | an external bearer JWT → `{ actor, scopes } \| null` |
 | `revocation.ts` | per-user, per-org and before-an-instant sweeps; `disableUser` (sessions and api keys) |
@@ -207,29 +216,26 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `unverified-account.ts` | does an unverified account have a live way in; `accept` asks |
 | `link-login.ts` | `signInWithLink`: a consumed link → `LoginResult`, or `X_MFA_REQUIRED` and no session. Refuses a purpose not declared `signIn: true` (the built-ins never are) and an unverified account |
 | `mfa-challenge.ts` | the sealed challenge `X_MFA_REQUIRED` carries, and `completeMfa` |
-| `mfa-handoff.ts` | `mfaPath`: the challenge from a built-in callback to the app's page — path check, `__Host-x_mfa` cookie, reader |
+| `mfa-handoff.ts` | `mfaPath`: the challenge from a built-in callback to the app's page |
 | `mfa-replay-postgres.ts` | the shared replay guard: the claim and the sweep. Its DDL is in `tables.ts` |
 | `mfa-secret.ts` | the TOTP secret at rest: seal on write, open on read, the one-shot that seals older rows |
 | `directory.ts` | `describeUser` (allow-list projection), `listOrgUsers`, external-id lookup |
-| `privileges.ts` | `updatePrivileges` — the grant, the rotation it requires, and the sessions a changed password ends |
+| `privileges.ts` | `updatePrivileges` — the grant, the rotation, the sessions a changed password ends |
 | `oauth-cookie.ts` | the handshake's server-side codec: seal, open, secret, TTL |
 | `oauth-handshake-cookie.ts` | the handshake as a cookie — the sign-in routes' own name and seal, plus the one-release legacy read |
 | `sign-in-callback-path.ts` | the callback pattern: default or `callbackPath`, validated; mount, `redirect_uri`, provider segment |
 | `oauth-exchange.ts` | `oauthCredentials` + the one POST to the token endpoint |
 | `id-token.ts` | id token → claims this handshake may believe |
-| `*-fixture.ts` | test-only, off `index.ts`: `id-token-` (the string-input JWT builder), `auth-` (KDF params, password, `AuthError` catcher for `auth*.test.ts`), `oauth-login-` (adapter, clock, profile) |
+| `*-fixture.ts` | test-only, off `index.ts`: `id-token-` (JWT builder), `auth-` (KDF params, password, catcher, `adapterWith`), `oauth-login-` (adapter, clock, profile), `live-database-` (a database, gates) |
 | `oauth-profile.ts` | claims or userinfo → one `OAuthProfile`; `userinfoBody`, the one userinfo reader |
 | `oauth-grant-context.ts` | `resolveGrants`' second argument: tokens, every id-token claim, a lazy subject-checked `userinfo()` |
 | `oauth-login.ts` / `oauth-link-rules.ts` | profile → account link → session (`completeOAuthLogin`); what an issuer with no `emailDomains` may link |
 | `email-domain-trust.ts` | `emailDomains`: screened once, for OIDC and SAML |
 | `errors.ts` | the codes this package owns and borrows, their titles, the one `registerErrorCodes()` call, `AuthError`, and every non-OAuth factory |
-| `oauth-errors.ts` | the OAuth refusals more than one OAuth module raises, and `restartAt`. A refusal with one thrower lives beside it; declares no code and registers nothing |
+| `oauth-errors.ts` | the OAuth refusals more than one OAuth module raises, and `restartAt`. A refusal with one thrower lives beside it |
 | `oauth-route.ts` | `oauthLogin(auth)`, the OAuth policy over the sign-in route core |
 | `oidc-discovery.ts` / `oidc-login.ts` / `oidc-dev-idp.ts` / `oidc-dev-store.ts` | one issuer discovered once on first use; `oidcLogin`, the wiring over `oauthLogin` (legs mountable before discovery; a pre-leg refusal is `oauthLoginRefusal`); the in-process dev/test issuer (ES256, PKCE-bound codes); its capped, expiring memory |
 | `oidc-dev-idp-caller.ts` | the dev issuer's authorize leg answers this machine alone: relay header, non-loopback `caller.ip` (`AuthRouteCaller`, passed by the mount), foreign `Host` → 403 `X_FORBIDDEN` |
-| `kdf-gate.ts` | the one bound on concurrent argon2 work: core's `flightGate`, auth's `X_OVERLOADED` |
-| `email.ts` | `normaliseEmail` — the one normalisation an address gets before it is an identity key |
-| `json.ts` | reading untrusted JSON: `isRecord`, and a base64url JWT segment as an object or `null` |
 | `sign-out.ts` | `signOutHeaders({ session? })` — the expired session cookie plus `Clear-Site-Data: "cache", "storage"` (`SIGN_OUT_CLEAR_SITE_DATA`), never `"cookies"`. Secure contexts only |
 | `subject-target.ts` | `authSubjectTarget({ executor, user })`: the identity tables as a `defineSubject({ targets })` entry, structural (`@ultimat3/jobs` imports nothing from here). Export = `AUTH_SUBJECT_COLUMNS` (never `password_hash`, `mfa_secret`, a recovery digest); erase = api keys, pending verifications, then the user (sessions, accounts cascade). Three idempotent statements, no transaction of its own |
 | `passkey-login.ts` / `passkey-step-up.ts` / `passkey-evidence.ts` | the factories; the offline re-check. `passkey-verify.ts` + `passkey-assertion.ts` are every check; `*-postgres`/`*-memory` the store; `soft-authenticator.ts` (`./soft-authenticator`) the WebCrypto authenticator tests sign with |
@@ -244,8 +250,6 @@ bun run --filter @ultimat3/auth typecheck
 ```
 
 Gotchas:
-- `exactOptionalPropertyTypes` — declare optional fields as `x?: T | undefined`.
-- `noUncheckedIndexedAccess` — index a `Record` into a local before narrowing it.
 - `errors.ts` registers only the codes this package **owns**, unconditionally; borrowed ones
   (`X_FORBIDDEN`, `X_NOT_IMPLEMENTED`, …) sit untitled in `AUTH_BORROWED_ERROR_CODES`. Never a
   `hasErrorCode()` guard.

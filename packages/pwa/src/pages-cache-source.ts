@@ -3,8 +3,8 @@
  * background copy, the offline page read and the sign-out purge.
  *
  * Its own module because `service-worker.ts` is the rest of `sw.js`; it is spliced into the fetch
- * block and reads that block's constants (`PAGES`, `PAGES_PREFIX`, `SCOPE_HEADER`) and `warming`
- * from the activate block. `service-worker-pages.test.ts` runs both modes.
+ * block and reads that block's constants (`PAGES`, `PAGES_PREFIX`, `SCOPE_HEADER`, `STATIC_PAGES`),
+ * its `ruleFor`, and `warming` from the activate block. `service-worker-pages.test.ts` runs both modes.
  */
 
 /**
@@ -44,9 +44,41 @@ function isPrivate(r){
   if(r.headers.has(SCOPE_HEADER))return true;
   return /(^|,)\\s*(private|no-store)\\s*(,|$)/i.test(r.headers.get('cache-control')||'')
 }
+// One page, one key. A closing slash names the same page (its rule takes both), and a STATIC page is
+// one document whatever follows the \`?\`: keyed by the whole address, /pricing?utm_source=mail had no
+// offline answer with /pricing on the device, and every click id kept a copy of its own.
+// The request's own headers stay on the key, so a \`Vary\` is read as it was. Never an asset's.
+function pageKey(req){
+  const url=new URL(req.url);const rule=ruleFor(url);
+  if(!rule||rule.a)return req;
+  const path=url.pathname.replace(/\\/$/,'')||'/';
+  return new Request(url.origin+path+(STATIC_PAGES.has(rule.p)?'':url.search),{headers:req.headers})
+}
+async function matchPage(c,req){
+  const key=pageKey(req);const hit=await c.match(key);
+  if(hit||key===req)return hit;
+  // As the install stored it: a locale's home is spelled with its slash, /en/.
+  const url=new URL(key.url);
+  return c.match(new Request(url.origin+url.pathname+'/'+url.search,{headers:req.headers}))
+}
+// Kept under another address than the one asked for, a redirect's target would stand for the page.
+function strayed(req,r){return r.redirected&&pageKey(req).url!==req.url}
 // Every cache but the pages cache is GUARDED in both modes: a private response is never stored there.
-// A pages cache (\`bounded\`) is capped at PAGES_MAX documents, oldest WRITTEN out first.
-function guarded(c,bounded){return{match:(req)=>c.match(req),put:async(req,r)=>{if(!isPrivate(r))return bounded?putPage(c,req,r):c.put(req,plain(r))}}}
+// A pages cache is capped at PAGES_MAX documents, oldest WRITTEN out first. The precache is what this
+// build shipped and is not: a page with a query is a page somebody visited, kept and counted there.
+function guarded(c,cn){
+  const visited=(req)=>cn===PRECACHE&&new URL(pageKey(req).url).search!=='';
+  return{
+    match:async(req)=>(await matchPage(c,req))||(visited(req)?matchPage(await caches.open(PAGES),req):undefined),
+    put:async(req,r)=>{
+      if(isPrivate(r)||strayed(req,r))return;
+      // An old pod's page names files this build's precache does not hold: the copy there is better.
+      if(cn===PRECACHE&&!visited(req)&&!ours(r))return;
+      if(visited(req))return putPage(await caches.open(PAGES),req,r);
+      return cn===PAGES?putPage(c,req,r):c.put(pageKey(req),plain(r))
+    }
+  }
+}
 // keys() is insertion order and a put re-appends, so the head is the page least recently stored.
 // One write at a time: a trim reads keys() and deletes by URL, so a refresh landing between the two
 // re-appended a page the trim then deleted — the page just written gone, an older one kept.
@@ -55,7 +87,7 @@ let paging=Promise.resolve();
 function putPage(c,req,r){const run=paging.then(()=>putTrim(c,req,r));paging=run.catch(()=>{});return run}
 async function putTrim(c,req,r){
   // plain (the install block's): a redirected copy is a network error to a later navigation.
-  await c.put(req,plain(r));
+  await c.put(pageKey(req),plain(r));
   const keys=await c.keys();
   if(keys.length>PAGES_MAX)await Promise.all(keys.slice(0,keys.length-PAGES_MAX).map((k)=>c.delete(k)));
 }
@@ -69,11 +101,11 @@ async function clearPages(){
 const NEVER = `// A private response (\`private\`/\`no-store\`, or carrying the scope header) is never stored,
 // whatever the rule. 21.0.0 kept one per member for offline, and after sign-out an offline
 // navigation on a shared device answered the previous member's data. \`no-store\` means what it says.
-function openCache(cn){return caches.open(cn).then((c)=>guarded(c,cn===PAGES))}
+function openCache(cn){return caches.open(cn).then((c)=>guarded(c,cn))}
 /** Offline only: the shared copy (a warm-up may have landed it late), then the offline document. */
 async function pageOffline(req){
   await warming;
-  const shared=await (await caches.open(PAGES)).match(req);
+  const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
   return offlineFallback(req)
 }`;
@@ -82,10 +114,11 @@ const LAST_MEMBER = `// personalPages: 'last-member'. The pages cache is a FACAD
 // read as before; a private one is never read from here — so no strategy answers it from cache
 // while online — and is kept only in its principal's own partition, PAGES~<scope>, which offline
 // alone reads. Storing one principal's page wipes every other partition. clear-pages empties them.
-function openCache(cn){return cn===PAGES?Promise.resolve(pagesCache()):caches.open(cn).then((c)=>guarded(c,false))}
+function openCache(cn){return cn===PAGES?Promise.resolve(pagesCache()):caches.open(cn).then((c)=>guarded(c,cn))}
 function pagesCache(){return{
-  match:async(req)=>(await caches.open(PAGES)).match(req),
+  match:async(req)=>matchPage(await caches.open(PAGES),req),
   put:async(req,r)=>{
+    if(strayed(req,r))return;
     if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r);
     const scope=r.headers.get(SCOPE_HEADER);
     // Private with no scope: no principal to file it under, so it is not kept at all.
@@ -104,11 +137,11 @@ async function keepScoped(req,r,name){
 async function pageOffline(req){
   await warming;
   await keeping;
-  const shared=await (await caches.open(PAGES)).match(req);
+  const shared=await matchPage(await caches.open(PAGES),req);
   if(shared)return shared;
   for(const n of await caches.keys()){
     if(!n.startsWith(PAGES+'~'))continue;
-    const hit=await (await caches.open(n)).match(req);
+    const hit=await matchPage(await caches.open(n),req);
     if(hit)return hit;
   }
   return offlineFallback(req)

@@ -15,6 +15,15 @@ x verify                      # the only gate: typecheck, lint, boundaries, 6 te
 x db migrate && x db seed dev # 2 orgs, 5 members across 4 timezones, 2 currencies — deterministic
 ```
 
+**Try an invite** under `x dev`, where a signed-out browser is the demo viewer, ada:
+
+1. `/orgs/invites`: invite `lin@postly.example`. No org has seated them.
+2. Sign out, and in the browser's console: `document.cookie = 'postly_dev_persona=lin; path=/'`.
+3. `/_x/mail`: open the link, sign in as a development user, accept.
+
+[`invite.e2e.test.ts`](apps/web/e2e/invite.e2e.test.ts) walks the same way, and what follows once they
+are removed.
+
 **Seed and app share one store**, `As of 2026-08-23`. `packages/db/src/client.ts` names its driver
 (`postgresDriver()`, or `memoryDriver()` under `bun test`) instead of taking `database()`'s default,
 so what `x db seed dev` writes to the embedded PGlite is what the running app reads back. It did not
@@ -37,7 +46,8 @@ before.
 | `entity` | [`packages/db/src/schema/run-events.ts`](packages/db/src/schema/run-events.ts) | one row per phase of a run; `seq` starts at 1 and the CHECK says so; `usage` is a `json()` column a schema validates |
 | `policy` | [`apps/web/app/posts/policy.ts`](apps/web/app/posts/policy.ts) | `post:publish` = owns-or-org-admin, one definition, five surfaces. Both authoring forms, once each: `can()` where only an agent reads the denial, `definePolicy()` on `post:like` where a person does — same `Policy` object, and `deny:` is a message key so the refusal goes through `t()` |
 | `action` | [`apps/web/app/posts/actions/`](apps/web/app/posts/actions/) | `createPost`, `publishPost`, `withdrawPost` (the write the blog's `onInvalidate: 'purge'` exists for), and `summarize` — an `llm()` model call, which is an action factory rather than a ninth primitive |
-| `action` | [`apps/web/app/orgs/actions/`](apps/web/app/orgs/actions/) | `inviteMember`, `upgradePlan` (minor-unit arithmetic), `grantAvatarUpload` — a presigned PUT whose key and signature are `@ultimat3/storage`'s ([`avatar.ts`](apps/web/app/orgs/avatar.ts)) |
+| `action` | [`apps/web/app/orgs/actions/`](apps/web/app/orgs/actions/) | `inviteMember`, `upgradePlan` (minor-unit arithmetic), `grantAvatarUpload` + `attachAvatar`, one `uploadFlow()` ([`avatar-upload.ts`](apps/web/app/orgs/actions/avatar-upload.ts)) |
+| `action` | [`accept-invite.ts`](apps/web/app/orgs/actions/accept-invite.ts), [`revoke-invite.ts`](apps/web/app/orgs/actions/revoke-invite.ts) | the other two of the three `x g invite` writes: the mailed link seats the account that is signed in, in one transaction with the session ([`seats.ts`](apps/web/app/orgs/seats.ts)) |
 | `action` | [`apps/web/app/settings/actions/`](apps/web/app/settings/actions/) | `savePreferences` — every action its own file, the layout `x g` writes · `subscribePush` / `unsubscribePush` — `pushSubscribe()` / `pushUnsubscribe()` from `@ultimat3/pwa`: this browser's Web Push subscription, stored against the member the request ran as |
 | `action` | [`apps/web/app/runs/actions/`](apps/web/app/runs/actions/) | `startRun`, `answerPrompt`, `cancelRun` — each an MCP tool by one line, and served to machine callers under `/v1` by the bearer mount in [`api/index.ts`](apps/web/api/index.ts); `issueRunKey` mints the key |
 | `policy` | [`apps/web/app/runs/policy.ts`](apps/web/app/runs/policy.ts) | rules that read `actor.orgId`, so a member, an agent and an API key pass the same predicate; `row === null` denies an answer or a cancel for a run nobody loaded |
@@ -69,6 +79,7 @@ before.
 | `route` | [`apps/web/app/posts/[id]/page.tsx`](apps/web/app/posts/%5Bid%5D/page.tsx) | `ssr`, fresh per request |
 | `route` | [`apps/web/app/feed/page.tsx`](apps/web/app/feed/page.tsx) | `stream`, `useQuery(liveFeed)` over the page's one socket in `feed.island.tsx` + a `<Hole>`-streamed activity badge, usable offline |
 | `route` | [`apps/web/app/settings/page.tsx`](apps/web/app/settings/page.tsx) | `spa`, locale + timezone + theme pickers |
+| `route` | [`apps/web/app/orgs/invites/page.tsx`](apps/web/app/orgs/invites/page.tsx), [`accept/page.tsx`](apps/web/app/orgs/invites/accept/page.tsx) | the roster, two native forms per person; and where the mailed link lands: `stream`, no island and no `policy`, an answer per reader (signed out, ready, a member already, a member elsewhere) |
 | `route` | [`apps/web/app/runs/page.tsx`](apps/web/app/runs/page.tsx) | `ssr` + the run console island: `useQuery(liveRunEvents)` in `AsyncRegion`, the prompt form, a refused run said in words, what an ended run used, every write through the typed browser client |
 
 ## Why `packages/`

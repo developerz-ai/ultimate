@@ -51,7 +51,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `verify-floor.ts` | `x.verify.json`: a floor step that ran zero tests is `X_VERIFY_SUITE_VANISHED` |
 | `verify-{strict,skip-reason,guard-baseline,merge-skips}.ts` | `strict` + `skip` (`X_VERIFY_STRICT_UNRUN`), each zero-check step's reason, per-guard `guardBaseline` † |
 | `verify-live.ts` / `verify-services.ts` | `live`: nothing answering → the gate starts `docker/docker-compose.test.yml`; can't → `X_TEST_SERVICES_UNAVAILABLE`, red if floored and none ran, else a warning |
-| `verify-e2e.ts` / `doctor-browser.ts` | `e2e` floored with no Chrome is `X_VERIFY_E2E_BROWSER_MISSING`; `x doctor` reports the browser |
+| `verify-e2e.ts` / `doctor-browser.ts` | `e2e` floored with no Chrome is `X_VERIFY_E2E_BROWSER_MISSING`; `x doctor` and `x new` report the browser |
 | `coverage-remap.ts` / `coverage-island.ts` / `island-bundle-options.ts` | a coverage build credits island chunk lines to their sources via the chunk's source map |
 | `coverage-{floor,lcov,source,island,remap}.ts` / `verify-coverage-run.ts` | an app's `unit` coverage floor; `coverage-lcov.ts` is the ONE lcov reader † |
 | `verify-{step-deadline,deadline,failed-runs,stalled*,progress}.ts` | past its deadline `X_VERIFY_STEP_TIMEOUT`, silent and CPU-idle past `idleTimeoutMs` `X_VERIFY_STEP_STALLED`; children killed by tag † |
@@ -86,7 +86,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `i18n-app-key-shapes.ts` | every shape whose literal is a catalog key; `i18n-app-key-shapes.test.ts` reads `blocks`, so a new block reds until listed |
 | `job-budget.ts` | `X_JOB_OUTLASTS_DRAIN` (`manifest`): `timeout` vs `workerBudgetMs(drain)`, from the registry † |
 | `output-findings.ts` | render layer only: `runnableFix` (`bunx x`, by `dispatch.ts`'s `readerFor`) and `collapseFindings`. Throw sites keep `x …` |
-| `app-load-{unresolved,thrown,import-chain}.ts` / `app-dev-imports.ts` | `X_APP_IMPORT_UNRESOLVED`; `X_BOUNDARY_DEV_IMPORT` † |
+| `app-load-{unresolved,thrown,import-chain,missing-export,framework-package}.ts` / `app-dev-imports.ts` | `X_APP_IMPORT_UNRESOLVED`; `X_BOUNDARY_DEV_IMPORT` † |
 | `fix-truth*.ts` / `db-fix-truth.job.test.ts` | a printed fix, executed against a broken scaffold † |
 
 ### Generators (`x g`, `x new`)
@@ -160,11 +160,12 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `page-navigation.ts` | the client router for `navigation.client` surfaces, built once for every target † |
 | `page-speculation.ts` | Speculation Rules for documents without the router (`navigation.speculation`) ‡ † |
 | `static-document.ts` | a served `static` page: `304` on `If-None-Match`; container keeps the document (never `x dev`) † |
-| `island-{bundle,groups,route-*,contain,contain-names,outputs,build-pool,group-cache,cache-inputs,store,sources,runtime}.ts` / `island-vendor*.ts` / `island-realtime*.ts` / `solid-loader.ts` | islands, named by their final bytes: one `Bun.build` per route group, cached in `.x/cache/islands/` † |
+| `island-*.ts` / `solid-loader.ts` | islands, named by their final bytes: one `Bun.build` per route group, cached in `.x/cache/islands/` † |
 | `local-cli.ts` / `local-cli-handoff.ts` | a global `x` hands over to the app's own CLI † |
 | `serve-prebuilt.ts` / `serve-prebuilt-paths.ts` | the image's prebuilt store; a boot that built anything logs `X_IMAGE_NOT_PREBUILT` † |
 | `dev-*.ts` | `x dev` only: dashboard sources, traces, the N+1 ledger, watcher, reload, lock, port |
-| `cmd-stop.ts` / `cmd-stop-spec.ts` | `x stop`: the lock's pid only, SIGTERM, wait; a reused pid's lock is cleared, unsignalled; `X_DEV_STOP_TIMEOUT` † |
+| `dev-data-dir-lock.ts` | one opener of `.x/pgdata` |
+| `cmd-stop.ts` / `cmd-stop-spec.ts` | `x stop`: SIGTERM to the lock's supervisor only, wait; a reused pid's lock is cleared; `X_DEV_STOP_TIMEOUT` † |
 | `dev-lock-live*.ts` / `db-{migrate,rollback}-pass.ts` / `dev-db-*.ts` | beside a live embedded `x dev`: migrate, rollback and reads (`-read`) run in it (`/_x/db`); `startDb` refuses the rest † |
 | `dev-dashboard-guard.ts` / `loopback-host.ts` | `/_x`: loopback `Host` (`X_DEV_HOST_REFUSED`) and peer (`X_DEV_PEER_REFUSED`) † |
 | `dev-host.ts` / `dev-tls*.ts` | `x dev --host`, `--tls` † |
@@ -177,6 +178,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `cmd-build.ts` / `image-prepare.ts` | `x build`: static gate first; `prebuilt` is the Dockerfile's own `RUN` † |
 | `prerender{,-weigh}.ts` / `measure-scope.ts` / `static-*.ts` | the static export; weigh-only renders as `measurementActor()`, `-weigh`: was that the page † |
 | `sw-artifacts.ts` / `pwa-artifacts.ts` / `favicon.ts` | the service worker, the web manifest, `/favicon.ico` |
+| `sitemap-lastmod*.ts` | `<lastmod>`: git's, never the mtime |
 | `cmd-db.ts` / `migrations.ts` / `db-*.ts` (generate, branch, seed, backfill, subscribes, accept-created) | one migration engine for `x db` and `ROLE=migrate` † |
 | `cmd-db-rollback.ts` / `db-rollback-consent.ts` / `db-applied-edits.ts` | `x db rollback`: on a named deploy, or an external non-loopback database, every id named in `ROLLBACK_ALLOW_DESTRUCTIVE`; `gen` refuses an edited applied migration |
 | `db-diagnostics.ts` | `x db diagnostics`: `startDb`, never `startQueue`; exit 0 whatever it says † |

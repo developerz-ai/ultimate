@@ -8,6 +8,7 @@
 // a binary float loses cents.
 
 import { renderFixShellArg } from '@ultimat3/core';
+import { exponentOf, isValidCurrency } from '@ultimat3/money';
 import { columnFor } from './column';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
@@ -205,18 +206,29 @@ export const aggregateColumnOf = <Row>(
   return column;
 };
 
+const distinctUnits = (units: readonly MoneyUnit[]): readonly MoneyUnit[] => {
+  const seen = new Map<string, MoneyUnit>();
+  for (const unit of units) seen.set(`${unit.currency}/${unit.scale ?? ''}`, unit);
+  return [...seen.values()];
+};
+
+/** A scale that is the currency's own says nothing: five dollars are 500 cents either way. */
+const withoutOwnScale = (unit: MoneyUnit): MoneyUnit =>
+  isValidCurrency(unit.currency) && unit.scale === exponentOf(unit.currency)
+    ? { currency: unit.currency, scale: null }
+    : unit;
+
+/** The unit every amount is in; rows that all state one scale are answered with it stated. */
 export const assertOneUnit = <Row>(
   entity: EntityCore<Row>,
   fn: AggregateFn,
   property: string,
   units: readonly MoneyUnit[],
 ): MoneyUnit | undefined => {
-  const seen = new Map<string, MoneyUnit>();
-  for (const unit of units) seen.set(`${unit.currency}/${unit.scale ?? ''}`, unit);
-  if (seen.size > 1) {
-    throw mixedCurrency(entity.$name, fn, property, [...seen.values()]);
-  }
-  return [...seen.values()][0];
+  const stated = distinctUnits(units);
+  const distinct = stated.length > 1 ? distinctUnits(stated.map(withoutOwnScale)) : stated;
+  if (distinct.length > 1) throw mixedCurrency(entity.$name, fn, property, distinct);
+  return distinct[0];
 };
 
 /**

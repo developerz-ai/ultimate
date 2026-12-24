@@ -137,25 +137,33 @@ export function waitForEventStep(core: RunnerCore) {
       ...keyed,
     } as const;
 
+    /**
+     * The wait threw: the error on its record says it had an outcome (`forwardOnly`), under the floor
+     * its next search starts at. Best effort: the original error is what the caller sees.
+     */
+    const threw = (error: unknown, from: WaitFloor | undefined): Promise<void> =>
+      core
+        .put({
+          ...parked,
+          wakeAt: at,
+          error: renderThrowable(error),
+          ...(from === undefined ? {} : { output: waitFloor(from) }),
+        })
+        .catch((unwritten: unknown) =>
+          logger.warn('jobs.step.floor-unrecorded', {
+            job: jobName,
+            step: name,
+            error: renderThrowable(unwritten),
+          }),
+        );
+
     /** A found event, parsed before it is recorded: a refused one is no step's answer. */
     const consume = async (hit: Hit): Promise<InferOutput<S>> => {
       // The form a replay will parse, so a hit cannot answer what its replay refuses.
       const stored = jsonForm(hit.payload, { job: jobName, step: name });
       const value = await answer(stored).catch(async (refusal: unknown) => {
-        // The original error is what the caller sees; without the floor a retry is refused again.
-        await core
-          .put({
-            ...parked,
-            output: waitFloor(refusedFloor(hit)),
-            wakeAt: at,
-          })
-          .catch((unwritten: unknown) =>
-            logger.warn('jobs.step.floor-unrecorded', {
-              job: jobName,
-              step: name,
-              error: renderThrowable(unwritten),
-            }),
-          );
+        // Without the floor a retry is refused again.
+        await threw(refusal, refusedFloor(hit));
         throw refusal;
       });
       const done: StepRecord = {
@@ -186,12 +194,14 @@ export function waitForEventStep(core: RunnerCore) {
     if (remaining <= 0) remaining = deadline - ((await core.events?.now()) ?? at);
     if (remaining <= 0) {
       if (waitOptions.required === true) {
-        throw new JobTimeoutError({
+        const late = new JobTimeoutError({
           job: jobName,
           step: name,
           timeoutMs,
           fix: `step.waitForEvent('${name}', '${event}', { timeout: '1h' })   # raises the wait's timeout; or make the publisher of "${event}" send it sooner`,
         });
+        await threw(late, floor);
+        throw late;
       }
       logger.warn('jobs.step.wait-timeout', { job: jobName, step: name, event });
       await core.put({

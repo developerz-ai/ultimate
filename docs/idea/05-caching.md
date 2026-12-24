@@ -23,8 +23,8 @@ The shared tier speaks plain single-key commands — `GET`, `SET … PX`, `PTTL`
 
 | Key | Shape | Why that shape |
 |---|---|---|
-| namespace | `<prefix>:<buildId>` — `x:dev` locally, `x:<APP_VERSION>` deployed | two builds sharing one Redis never read each other's payloads. `JSON.parse` does not validate, so an old pod reading a renamed field back gets `undefined` on half the fleet for the length of a rolling deploy. `buildId: null` opts out, for a team that versions its own payloads |
-| value | `<ns>:c:<key>` | capped at `maxValueBytes` (1 MiB) |
+| namespace | `<prefix>:dev` — `x:dev` for every build | the tag buckets live in it, so a write on one build clears the copies of all |
+| value | `<ns>:c2:<build>:<key>`, the build `APP_VERSION` and `BUILD_ID` | capped at `maxValueBytes` (1 MiB). Two builds sharing one Redis never read each other's payloads. `JSON.parse` does not validate, so an old pod reading a renamed field back gets `undefined` on half the fleet for the length of a rolling deploy. `buildId: null` opts out (`<ns>:c:<key>`), for a team that versions its own payloads |
 | collection tag bucket | `<ns>:t2:{<entity>}` | `{entity}` is a Redis Cluster **hash tag** |
 | row tag bucket | `<ns>:t2:{<entity>}:<id>` | the same hash tag, so a row's bucket and its collection's land in one slot |
 | entity index | `<ns>:e2:{<entity>}` | every key of the entity — what a collection bust reads; a row bust never does |

@@ -60,6 +60,33 @@ export const keptFromBody = (end: AbortSignal, job: string, runId: string): bool
   return asked?.entered === false && asked.job === job && asked.runId === runId;
 };
 
+/** By the attempt's own end: what its body came to, once it has. An attempt outside a job has none. */
+const bodies = new WeakMap<AbortSignal, Promise<unknown> | undefined>();
+
+/**
+ * Run the function an app declared. `job.ts` is the one caller. Only the first of an attempt is
+ * recorded: a body may run another job's handle, and goes on when that one returns.
+ */
+export function inBody<T>(body: () => Promise<T>): Promise<T> {
+  const [attempt] = ends();
+  // As it is, a synchronous throw included: a handle run by hand, or inside another's body.
+  if (attempt === undefined || bodies.has(attempt)) return body();
+  bodies.set(attempt, undefined);
+  const running = (async () => body())();
+  const over = (): void => void bodies.set(attempt, running);
+  running.then(over, over);
+  return running;
+}
+
+/** How the body of the attempt `end` belongs to ended, once it has: its value, or what it threw. */
+export const bodyOutcome = (end: AbortSignal): Promise<unknown> | undefined => bodies.get(end);
+
+/** Whether the body of the attempt running here is over, though its limiter may still be letting go. */
+export const bodyReturned = (): boolean => {
+  const [attempt] = ends();
+  return attempt !== undefined && bodyOutcome(attempt) !== undefined;
+};
+
 /** The name of the step whose body is running here, or `undefined` outside every step body. */
 export const currentStep = (): string | undefined => scope.get()?.step;
 

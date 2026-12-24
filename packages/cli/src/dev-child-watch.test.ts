@@ -119,6 +119,26 @@ describe('unit · watchDevChild', () => {
     expect(watched({ parent: () => 4242, exists: () => false }).left).toEqual(['root']);
   });
 
+  test('its embedded database deleted: the child leaves, saying where that was', () => {
+    let lost: string | undefined;
+    const left: unknown[] = [];
+    const stop = watchDevChild({
+      root: '/app',
+      env: SUPERVISED,
+      leave: (why, at) => left.push([why, at]),
+      supervisorAlive: () => true,
+      rootExists: () => true,
+      databaseLost: () => lost,
+      intervalMs: 5,
+    });
+    jest.advanceTimersByTime(50);
+    expect(left).toEqual([]);
+    lost = '/app/.x/pgdata';
+    jest.advanceTimersByTime(50);
+    expect(left).toEqual([['database', '/app/.x/pgdata']]);
+    stop();
+  });
+
   test('an unsupervised process watches its root and never its parent', () => {
     const stays = watched({ parent: () => 1, exists: () => true, env: {} });
     expect(stays).toEqual({ left: [], polls: 20 });

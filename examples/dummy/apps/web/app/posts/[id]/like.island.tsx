@@ -23,6 +23,7 @@
 
 import type { JSX } from '@solidjs/web';
 import { render } from '@solidjs/web';
+import { type CatalogSubset, subsetTranslator } from '@ultimat3/i18n/subset';
 import {
   pollEvery,
   useChannel,
@@ -34,7 +35,6 @@ import {
 } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
 import { createSignal, Show } from 'solid-js';
-import { type PluralForms, pluralText } from '../../../shared/plural-text';
 import { ORG_POSTS, POST_RECORD_READ, type PostRecord } from '../channel-ref';
 import { LIKE_POST } from '../like-mutation';
 import styles from '../ui/like-button.module.scss';
@@ -42,8 +42,8 @@ import styles from '../ui/like-button.module.scss';
 /** Already translated, on the server: an island's props cross as JSON, so `t()` cannot travel. */
 export interface LikeLabels {
   readonly like: string;
-  /** Every plural form of `app.post.likes` — the count can be one no string was rendered for. */
-  readonly likes: PluralForms;
+  /** `app.post.likes` and its plural forms: the count can be one the server never rendered. */
+  readonly likes: CatalogSubset;
   readonly queued: string;
   /** The server refused the like — a session that ended in another tab — and took it back. */
   readonly refused?: string;
@@ -68,6 +68,7 @@ export interface LikeIslandProps {
 const SAFETY_READ_MS = 60_000;
 
 function Like(props: LikeIslandProps): JSX.Element {
+  const t = subsetTranslator(props.labels.likes);
   // Called for its effect, the poll that seeds the record — the value is read through `useRecord`.
   // Every hook here releases itself with the component (`RealtimeInstall.cleanup`).
   useQuery<PostRecord>(
@@ -111,14 +112,14 @@ function Like(props: LikeIslandProps): JSX.Element {
       </button>
 
       {/* The record's count: the twin's optimistic +1, the server's answer, another tab's like —
-          whichever moved the record last. Phrased by the catalog's own forms (`plural-text.ts`). */}
+          whichever moved the record last. */}
       <span
         class={styles.count}
         data-role="count"
         data-like-count={count()}
         data-post={props.postId}
       >
-        {pluralText(props.labels.likes, count())}
+        {t('app.post.likes', { count: count() })}
       </span>
 
       <Show when={connection.updateAvailable !== null}>

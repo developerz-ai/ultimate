@@ -131,13 +131,12 @@ same test's second case, and reaches hops 5+:
 | `apps/web/app/posts/entity.ts` | 1 | 4, from the other side: `summary` is no column of `posts` |
 | `apps/web/app/posts/repo.ts` | 2 | 5: the view and feed mappers return an object the action `output` no longer has |
 | `apps/web/app/posts/actions.contract.test.ts` | 1 | 7: the typed `createPost` call's result has no `excerpt` |
-| `apps/web/app/posts/[id]/page.tsx`, `[id]/page.test.ts` | 3, 4 | 8: the page's own reads and its test's `renderPage` |
-| `apps/web/site/blog/[slug]/page.tsx`, `site/blog/page.tsx` | 3, 1 | 8: the pages that render a post, through `<PostCard>`'s props |
+| `apps/web/app/posts/[id]/page.tsx`, `[id]/page.test.ts` | 3, 6 | 8: the page's own reads and its test's `renderPage` |
+| `apps/web/site/blog/[slug]/page.tsx`, `site/blog/page.tsx` | 2, 1 | 8: the pages that render a post, through `<PostCard>`'s props |
+| `apps/web/app/feed/live.ts`, `feed.island.tsx` | 1, 1 | 9: the live row is derived from the view (`FeedRow`), so its key list and the island that draws it both name the field |
 
-One reader is silent, and the test pins it silent: the feed island reads `FeedRow`
-(`apps/web/app/feed/live.ts`), a hand-written copy of the post shape, so a view rename reaches the
-live feed as `undefined` at runtime. The day that row derives from the view, `feed.island.tsx`
-joins the table above.
+No reader is silent. A row type written by hand beside the view would be: the rename then reaches the
+page as `undefined`.
 
 Contrast: the same rename in a stack where the API response is hand-written and the client types are a copied interface. Nothing fails. The field arrives as `undefined`, renders as an empty paragraph, and the SEO description silently becomes blank on every blog post.
 

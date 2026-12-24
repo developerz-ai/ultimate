@@ -145,25 +145,148 @@ describe('the app load', () => {
     expect(findings[0]?.meta?.['module']).toBe('apps/web/app/rates/page.tsx');
   });
 
-  test('a name the module does not export: the fix prints the import to edit', async () => {
+  test('a name the module does not export: the file and line that import it', async () => {
     fresh();
     await write('apps/web/shared/leaf.ts', 'export const zz = 1;\n');
+    const importer = "import { zz } from '../../shared/leaf';\nimport {\n  gone as was,\n} from";
     await write(
       'apps/web/app/x/service.ts',
-      "import { gone } from '../../shared/leaf';\nexport const y = gone;\n",
+      `${importer} '../../shared/leaf';\nexport const y = was ?? zz;\n`,
     );
+    // The word alone is no import: neither line is named.
+    await write('apps/web/app/y/service.ts', "// gone\nexport const gone = 'gone';\n");
     const [finding, ...rest] = await load();
     expect(rest).toEqual([]);
-    expect(finding?.code).toBe('X_APP_MODULE_LOAD_FAILED');
-    expect(finding?.cause).toBe(
-      'apps/web/app/x/service.ts does not load: apps/web/shared/leaf.ts exports no "gone", and a module it reaches imports that name',
+    expect(finding).toMatchObject({
+      code: 'X_APP_MODULE_LOAD_FAILED',
+      cause:
+        'apps/web/app/x/service.ts:2 imports "gone" from apps/web/shared/leaf.ts, which exports no such name',
+      fix: 'edit apps/web/app/x/service.ts:2 — ../../shared/leaf exports no "gone": correct the name, or export it there; then: x manifest --json',
+      at: 'apps/web/app/x/service.ts:2',
+    });
+  });
+
+  test('a name another framework package exports: that package', async () => {
+    fresh();
+    const barrel = (name: string): string => `node_modules/@ultimat3/${name}/src/index.ts`;
+    const manifest = (name: string): string =>
+      JSON.stringify({ name: `@ultimat3/${name}`, version: '1.0.0', exports: './src/index.ts' });
+    await write('node_modules/@ultimat3/core/package.json', manifest('core'));
+    await write(barrel('core'), '// an action is no name of this one\nexport const zz = 1;\n');
+    await write('node_modules/@ultimat3/action/package.json', manifest('action'));
+    await write('node_modules/@ultimat3/action/src/action.ts', 'export const action = 1;\n');
+    await write(barrel('action'), "export { action } from './action';\n");
+    await write(
+      'apps/web/app/x/service.ts',
+      "import { action } from '@ultimat3/core';\nexport const y = action;\n",
     );
-    const { stdout, ok } = await exec(['sh', '-c', finding?.fix ?? 'false'], { cwd: root });
-    expect(ok).toBe(true);
-    expect(stdout).toContain(
-      "apps/web/app/x/service.ts:1:import { gone } from '../../shared/leaf';",
+    const [finding] = await load();
+    rmSync(join(root, 'node_modules'), { recursive: true, force: true });
+    expect(finding?.cause).toBe(
+      'apps/web/app/x/service.ts:1 imports "action" from @ultimat3/core, which exports no such name',
+    );
+    expect(finding?.fix).toBe(
+      "edit apps/web/app/x/service.ts:1 — import action from '@ultimat3/action'; then: x manifest --json",
     );
   });
+
+  test('a re-exported name the module lacks: the file that asks, not a namesake that is right', async () => {
+    fresh();
+    // A type is erased, so a re-export of one without `type` asks for a name that is not there.
+    await write('apps/web/app/a/repo.ts', 'export interface Row { id: string }\n');
+    await write('apps/web/app/a/service.ts', "\nexport { Row } from './repo';\n");
+    await write('apps/web/app/b/repo.ts', "export * from './rows';\n");
+    await write('apps/web/app/b/rows.ts', 'export class Row {}\n');
+    await write('apps/web/app/b/service.ts', "export { Row } from './repo';\n");
+    const [finding, ...rest] = await load();
+    expect(rest).toEqual([]);
+    expect(finding).toMatchObject({
+      code: 'X_APP_MODULE_LOAD_FAILED',
+      cause:
+        'apps/web/app/a/service.ts:2 imports "Row" from apps/web/app/a/repo.ts, which exports a type of that name and no value',
+      fix: 'edit apps/web/app/a/service.ts:2 — write it as `type Row`: in ./repo it is a type, and none is left when the module runs; then: x manifest --json',
+      at: 'apps/web/app/a/service.ts:2',
+    });
+  });
+
+  test('an import in a comment is not the line to edit', async () => {
+    fresh();
+    await write('apps/web/shared/leaf.ts', 'export const zz = 1;\n');
+    const line = "import { gone } from '../../shared/leaf';\n";
+    await write(
+      'apps/web/app/x/service.ts',
+      `// ${line}/* ${line}*/\n${line}export const y = gone;\n`,
+    );
+    expect((await load())[0]?.at).toBe('apps/web/app/x/service.ts:4');
+  });
+
+  test('a framework name no package exports, and one whose package is installed above the app', async () => {
+    fresh();
+    const pack = async (name: string, barrel: string): Promise<void> => {
+      const dir = `node_modules/@ultimat3/${name}`;
+      const manifest = { name: `@ultimat3/${name}`, version: '1.0.0', exports: './src/index.ts' };
+      await write(`${dir}/package.json`, JSON.stringify(manifest));
+      await write(`${dir}/src/index.ts`, barrel);
+    };
+    await pack('core', "export const zz = 1;\nexport { type Ctx, type Seed } from './ctx';\n");
+    await pack('jobs', "export { job } from './job';\n");
+    await write('node_modules/@ultimat3/jobs/src/job.ts', 'export const job = 1;\n');
+    // The app of a repository that holds others: its packages are hoisted to the repository's root.
+    await write('nested/app.config.ts', "export const config = { name: 'nested' };\n");
+    const service = (name: string): string =>
+      `import { ${name} } from '@ultimat3/core';\nexport const y = ${name};\n`;
+    await write('nested/apps/web/app/x/service.ts', service('definePage'));
+    await write('nested/apps/web/app/y/service.ts', service('job'));
+    await write('nested/apps/web/app/z/service.ts', "export { Ctx } from '@ultimat3/core';\n");
+    const findings = await childLoad(join(root, 'nested'));
+    rmSync(join(root, 'node_modules'), { recursive: true, force: true });
+    rmSync(join(root, 'nested'), { recursive: true, force: true });
+    expect(findings.map((one) => one.fix)).toEqual([
+      'x docs definePage   # no @ultimat3 package exports it: the topics name what does; then edit apps/web/app/x/service.ts:1',
+      "edit apps/web/app/y/service.ts:1 — import job from '@ultimat3/jobs'; then: x manifest --json",
+      'edit apps/web/app/z/service.ts:1 — write it as `type Ctx`: in @ultimat3/core it is a type, and none is left when the module runs; then: x manifest --json',
+    ]);
+  });
+
+  test('a coded error is told at the line that made the refused call, not at the first importer', async () => {
+    fresh();
+    const refuse =
+      "import { UltimateError } from '" +
+      join(import.meta.dir, '../../core/src/index.ts') +
+      "';\n\nthrow new UltimateError({ code: 'X_PERMISSION_UNKNOWN', cause: 'c', fix: 'f' });\n";
+    await write('apps/web/app/post/policy.ts', refuse);
+    await write('apps/web/api/index.ts', "import '../app/post/policy';\n");
+    const findings = await load();
+    expect(findings.map((one) => [one.code, one.fix, one.at])).toEqual([
+      ['X_PERMISSION_UNKNOWN', 'f', 'apps/web/app/post/policy.ts:3:11'],
+      ['X_PERMISSION_UNKNOWN', 'f', 'apps/web/app/post/policy.ts:3:11'],
+    ]);
+    expect(findings[0]?.meta?.['module']).toBe('apps/web/api/index.ts');
+  });
+
+  test.each([
+    [
+      'job',
+      "edit apps/web/app/x/service.ts:2 — import from '@ultimat3/jobs'; then: x manifest --json",
+    ],
+    ['warehouse', 'x docs warehouse   # names the package to import in apps/web/app/x/service.ts'],
+    ['effects', 'bun add @ultimat3/effects'],
+  ])(
+    '@ultimat3/%s, not installed: a real package is added, any other is a misspelling',
+    async (name, fix) => {
+      fresh();
+      // With no `node_modules` above it Bun installs what a module imports, from npm, as it runs.
+      await write('node_modules/.keep', '');
+      await write(
+        'apps/web/app/x/service.ts',
+        `// the queue\nimport * as x from '@ultimat3/${name}';\nexport const y = x;\n`,
+      );
+      const [finding] = await load();
+      rmSync(join(root, 'node_modules'), { recursive: true, force: true });
+      expect(finding?.code).toBe('X_APP_IMPORT_UNRESOLVED');
+      expect(finding?.fix).toBe(fix);
+    },
+  );
 });
 
 /** A `BuildMessage` as Bun hands it to a caught import: no `stack`, no `code`. */

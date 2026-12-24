@@ -12,6 +12,7 @@
 | `zone-canonical.ts` | one zone, one key: `canonicalTimeZone` — the casing/alias collapse every cache keys on |
 | `zoned.ts` | `toZoned` / `fromZoned` + gap and overlap policies. Everything depends on this. |
 | `format.ts` | `Intl` rendering. Every function takes `locale` **and** `zone`. |
+| `relative.ts` | the unit and number `formatRelative` says, and whether `Intl`'s word for it is true |
 | `duration.ts` | `'2h30m'` ⇄ ms |
 | `cron.ts` | barrel over the three cron modules — the only one `index.ts` re-exports |
 | `cron-parse.ts` | field grammar → `CronExpression`. Non-integer, non-name tokens are rejected. |
@@ -180,9 +181,11 @@
   consecutive transitions under 28 days apart.
   `business-linear.test.ts` keeps the old walk as the ORACLE over random zones, walls, weekends and
   holidays; never delete it to make a change pass.
-- **`formatRelative` takes `zone`, and from a day apart counts CALENDAR days** (`daysBetween`).
-  `trunc(47h / 24h)` called two midnights away "tomorrow". Under a day it is elapsed time; a full
-  day apart with no midnight crossed (a 25-hour day) is hours, not "today". **Breaking.**
+- **`formatRelative` takes `zone`, and from a day apart reads the CALENDAR** (`relative.ts`): days are
+  midnights crossed, a month or a year has passed when its day is reached (or a shorter month's
+  end), never blocks of 30 and 365. Under a day it is elapsed time; a full day apart with no
+  midnight crossed (a 25-hour day) is hours, not "today". The word ("next month") is said only where
+  the count is also the distance on the calendar. `relative.test.ts` holds it to an oracle.
 - **A cron name matches EXACTLY** — its three letters or its whole word. First-three-letters
   matching read `marzipan` as March. Extra `-` and `/` parts are refused, not dropped.
 - **A `PlainDate` has four year digits.** `plainDateUtc` (and so `addPlainDays`) and `plainDateIn`

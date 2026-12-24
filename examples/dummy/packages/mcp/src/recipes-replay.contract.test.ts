@@ -17,9 +17,10 @@ interface Member {
 
 const agentFor = (member: Member) => ({
   actor: agentActor({
-    id: member.id,
+    id: String(member['userId']),
     orgId: String(member['orgId']),
     roles: [String(member['role'])],
+    facts: { memberId: member.id },
   }),
   scopes: new Set<string>(),
 });

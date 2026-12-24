@@ -258,7 +258,14 @@ function importFindings(root: string): ImportFinding {
       return (await explain)(error, file);
     }
     const unlinked = unresolvedImportFinding(error, root) ?? syntaxErrorFinding(error, root);
-    if (unlinked !== undefined) return reachedFrom(unlinked, file);
+    if (unlinked !== undefined) {
+      const specifier = unlinked.meta?.['specifier'];
+      if (typeof specifier !== 'string' || !specifier.startsWith('@ultimat3/')) {
+        return reachedFrom(unlinked, file);
+      }
+      const { misspeltPackage } = await import('./app-load-framework-package');
+      return reachedFrom(await misspeltPackage(unlinked, specifier, root), file);
+    }
     const { moduleScopeFinding } = await import('./app-load-thrown');
     const thrown = await moduleScopeFinding(error, file, root);
     // A stylesheet the module imports is told at its own line; anything else at the module.

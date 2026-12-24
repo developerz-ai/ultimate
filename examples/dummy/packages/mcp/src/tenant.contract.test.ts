@@ -20,6 +20,7 @@ interface Row {
 const membershipOf = (member: Row): PostlyMembership => ({
   orgId: String(member['orgId']),
   memberId: member.id,
+  userId: String(member['userId']),
   role: member['role'] as PostlyMembership['role'],
 });
 

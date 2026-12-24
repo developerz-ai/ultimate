@@ -1,7 +1,6 @@
 // The conversation list. `ssr`: the threads are one read, and the list is the whole page, so a
-// `<Hole>` would flush only the heading ahead of it. `hydrate: 'never'` and a 0kb budget say the
-// same thing out loud — there is no DOM renderer in this dependency set, so no page here ships
-// client JS.
+// `<Hole>` would flush only the heading ahead of it. Nothing on it is interactive, so it ships no
+// client JS, and `hydrate: 'never'` with a 0kb budget says so.
 //
 // The threads are the route's `load`, resolved once per render inside the request's context and
 // handed to the page as `data`.
@@ -9,9 +8,9 @@
 import { actorOf, useContext } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
+import { DateTime, EmptyState, Icon } from '@ultimat3/ui';
 import { iconMessageSquare } from '@ultimat3/ui/icons/message-square';
 import { AppShell } from '../../shared/ui/app-shell';
-import { EmptyState } from '../../shared/ui/empty-state';
 import { PageHeading } from '../../shared/ui/page-heading';
 import styles from './page.module.scss';
 import { type ThreadSummary, threadsFor } from './service';
@@ -55,7 +54,7 @@ export function Page(props: {
         // Honest rather than decorative: the demo seed creates no conversations yet, so this is
         // what the screen actually shows until it does.
         <EmptyState
-          glyph={iconMessageSquare}
+          icon={<Icon glyph={iconMessageSquare} />}
           title={t('app.messages.empty')}
           description={t('app.messages.emptyHelp')}
         />
@@ -67,9 +66,13 @@ export function Page(props: {
                 <span class={styles.head}>
                   <span class={styles.name}>{nameOf(thread)}</span>
                   {thread.latest === null ? null : (
-                    <time class={styles.when} datetime={thread.latest.createdAt.toISOString()}>
-                      {stamp(thread.latest.createdAt, ctx.tz)}
-                    </time>
+                    <DateTime
+                      class={styles.when}
+                      value={thread.latest.createdAt}
+                      timeZone={ctx.tz}
+                      dateStyle="medium"
+                      timeStyle="short"
+                    />
                   )}
                 </span>
                 <span class={styles.preview}>
@@ -93,9 +96,3 @@ const nameOf = (thread: ThreadSummary): string =>
   (thread.otherNames.length === 0
     ? t('app.messages.nobodyElse')
     : t('app.messages.directWith', { names: thread.otherNames.join(', ') }));
-
-/** Formatted with the request's zone, passed explicitly. There is no ambient default, anywhere. */
-const stamp = (value: Date, timeZone: string): string =>
-  new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
-    value,
-  );

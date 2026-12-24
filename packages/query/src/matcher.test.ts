@@ -47,6 +47,30 @@ describe('incremental matcher', () => {
     expect(patches).toEqual([]);
   });
 
+  test('a range filter over two columns: a row enters as it comes to overlap, and leaves after', () => {
+    interface Booking {
+      readonly id: string;
+      readonly from: Date;
+      readonly to: Date;
+    }
+    const at = (hour: number): Date => new Date(Date.UTC(2026, 0, 1, hour));
+    const overlapping = from<Booking>('bookings', () => Promise.resolve([]))
+      .compare('from', '<', at(12))
+      .compare('to', '>', at(10))
+      .shape();
+    const row = (from: number, to: number): Booking => ({ id: 'b', from: at(from), to: at(to) });
+    const moved = (held: readonly Booking[], before: Booking, after: Booking) =>
+      match('busy', overlapping, held, {
+        entity: 'bookings',
+        op: 'update',
+        row: after,
+        before,
+      }).map((patch) => patch.kind);
+    expect(moved([], row(8, 10), row(8, 11))).toEqual(['add']);
+    expect(moved([row(8, 11)], row(8, 11), row(12, 13))).toEqual(['remove']);
+    expect(moved([], row(8, 9), row(8, 10))).toEqual([]);
+  });
+
   test('an insert into a full window evicts the tail', () => {
     const full: readonly Post[] = [...rows, { id: 'c', orgId: 'org-1', createdAt: 30 }];
     const patches = match('feed', shape, full, insert({ id: 'd', orgId: 'org-1', createdAt: 5 }));

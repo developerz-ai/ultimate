@@ -112,6 +112,7 @@ describe('the props an island boots with, executed', () => {
     __x?: Promise<unknown>;
     getAttribute(name: string): string | null;
     setAttribute(name: string, value: string): void;
+    removeAttribute(name: string): void;
     querySelector(selector: string): PropsScript | null;
     addEventListener(): void;
     removeEventListener(): void;
@@ -177,6 +178,9 @@ describe('the props an island boots with, executed', () => {
       getAttribute: (name) => attributes.get(name) ?? null,
       setAttribute: (name, value) => {
         attributes.set(name, value);
+      },
+      removeAttribute: (name) => {
+        attributes.delete(name);
       },
       querySelector: (selector) => (selector === ':scope>script[data-x-props]' ? own : null),
       addEventListener: () => undefined,

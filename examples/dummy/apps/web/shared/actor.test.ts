@@ -4,9 +4,10 @@
  */
 
 import { describe, expect, test } from 'bun:test';
+import { memberOf } from '@postly/core';
 import { memberId, orgId } from '@postly/domain';
 import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
-import type { MemberView, OrgView } from '../app/orgs/entity';
+import type { OrgView, SeatedMember } from '../app/orgs/entity';
 import { postlyActor, useActor } from './actor';
 
 const org: OrgView = {
@@ -19,9 +20,10 @@ const org: OrgView = {
   seatsUsed: 3,
 };
 
-const member: MemberView = {
+const member: SeatedMember = {
   id: '00000000-0000-4000-8000-000000000002',
   orgId: org.id,
+  userId: '00000000-0000-4000-8000-000000000003',
   email: 'ada@acme.example',
   name: 'Ada',
   role: 'author',
@@ -74,6 +76,14 @@ describe('postlyActor', () => {
 
     expect(actor.roles).toEqual([member.role]);
     expect(actor.orgId).toBe(org.id);
-    expect(actor.id).toBe(member.id);
+    // The account, and the seat beside it: `memberOf` reads the second, a sign-out ends the first.
+    expect(actor.id).toBe(String(member.userId));
+    expect(memberOf(actor)?.memberId).toBe(memberId(member.id));
+  });
+
+  test('a seat nobody has claimed acts as nobody', () => {
+    expect(() => postlyActor({ member: { ...member, userId: null }, org })).toThrow(
+      /X_ORG_NOT_A_MEMBER/,
+    );
   });
 });

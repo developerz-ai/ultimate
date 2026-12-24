@@ -142,7 +142,30 @@ carries no `X-Ultimate-Build`, so skew is read off the answer: another build's d
 never every entry at once — the fill runs on the first visit, on the connection the first click needs.
 An entry whose answer carries another build's `X-Ultimate-Build` is not stored, `As of 2026-10-02`:
 mid-rollout an old pod's document was the new worker's offline copy. An unstamped answer (a static
-host) is stored; a skipped entry is fetched when asked for.
+host) is stored.
+
+**A skipped entry is asked for again after a later visit**, `As of 2026-12-24`. `install` runs once
+per `sw.js`, so before, a visitor whose browser took the new worker mid-rollout had no offline page
+until the next deploy. Now a visit this build answered (a navigation, or the client router's) fills
+what is missing, after the page has its answer:
+
+| Question | Answer |
+|---|---|
+| How often | at once, then after 5 minutes, 10, 20 and so on, at most once a day, whether the last try was refused or not answered at all. The wait survives a worker the browser stopped |
+| What is asked for | the missing entries alone. A complete precache asks for nothing |
+| Another build's answer | never stored, neither here nor when a precached page is visited: the copy of this build stays |
+| No network: the page came off the device and nothing answered | spends no try |
+
+**One page, one copy**, `As of 2026-12-24`. What the worker keeps a page under:
+
+| Page | Kept under | So |
+|---|---|---|
+| `static` | its path | `/pricing`, `/pricing/` and `/pricing?utm_source=mail` are one copy, and each is answered offline by it |
+| `isr`, `ssr`, `stream` | its path and its query, which it may read | `/blog?page=2` offline is page 2 or the offline page, never page 1 |
+
+A precached page visited with a query it may read is kept with the visited pages, inside their 50.
+Before, each address was a copy of its own in the precache, which has no limit: a hundred click ids
+were a hundred copies, and a campaign link had no offline answer beside the page itself.
 
 **A rule matches the pathname the browser sends**, `As of 2026-10-02`: a literal segment is
 percent-encoded the way `url.pathname` spells it (`/precios-españa`, `/a b` were never handled), and a
@@ -284,7 +307,7 @@ The client is not broken and the server is not broken; they disagree about which
 | # | Mechanism | Detail |
 |---|---|---|
 | 1 | **Immutable build ID per deploy** | content-hash of the build, stamped into `sw.js`, the HTML, every asset path, and `x.manifest.json`. Never a timestamp, never `latest` |
-| 2 | **Client sends its build ID on every request** | `X-Ultimate-Build` header on RPC, query, and WS handshake. The server can answer "you are stale" instead of guessing |
+| 2 | **Client sends its build ID** | the service worker on every document it asks for (`X-Ultimate-Build`), the realtime client on every handshake. The typed client sends it only when the app passes `rpc({ buildId })`. The server can answer "you are stale" instead of guessing |
 | 3 | **N-deploy asset retention** | `assets: { retain: { disk, builds } }` in `app.config.ts`: every web pod publishes its hashed files to that shared disk before it reports ready, and answers an earlier build's `/islands`, `/styles` and assets from it on a miss. Unset (the default), a pod serves only what it built. A **count of deploys, with no time component**. Proven in a browser `As of 2026-11`: a tab opened on build 0 survives six deploys that each change an island, and its first click boots build 0's chunk with a 200 and no 404 ([`six-deploys.e2e.test.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/e2e/six-deploys.e2e.test.ts)); without `retain` the same click is a 404. `retentionPlan` was removed in 30.0.0: it kept nothing on its own, because no boot called it |
 | 4 | **`AppUpdateAvailable` signal, not a 404** | a Solid signal flips when the server reports a newer build. The app renders its own "Update available — reload" affordance. **No forced navigation, no lost form state, no dinosaur** |
 | 5 | **Forced reload after a grace period** | **Not a capability of this package.** Deleted in 9.0.0 — `updateSignal`/`updatePolicy` computed a deadline nothing acted on, and `pwa` (tier 4) sits above the two runtimes that hold both build ids. The service worker posts `{ type: 'AppUpdateAvailable', to }`; act on it yourself, or read `useConnection().updateAvailable` |
@@ -296,11 +319,12 @@ Server behaviour on a stale build ID:
 | Request type | Response |
 |---|---|
 | Asset still within retention | serve it |
-| Asset outside retention | `410 Gone` + `X-Ultimate-Build-Current`, SW serves the fallback and flips `AppUpdateAvailable` |
-| Action / query | executed if the contract is compatible; `X_BUILD_SKEW` with a `fix:` line if the input schema changed incompatibly |
+| Asset outside retention | `404` with `cache-control: no-store`, so no CDN keeps the miss. Declare the window: [`assets.retain`](Deployment#hashed-assets-across-a-deploy--assetsretain) |
+| Request with no `X-Ultimate-Build` | executed; an input the new build cannot read is its ordinary validation error |
+| Request naming another build, a write included | `409` `X_BUILD_SKEW`, whether or not its input changed: the two ids are compared, never the contracts. The service worker asks for a refused document again without the id |
 | WS handshake | accepted, then an `update-available` frame carrying the server's `buildId` → signal flips; the socket is **not** killed |
 
-`410 Gone` rather than `404`: a 404 is indistinguishable from a typo, and a client cannot act on it. `410` plus `X-Ultimate-Build-Current` is an instruction.
+Every answer carries the server's own `X-Ultimate-Build`, a refusal included, so a client that was refused knows which build to become. Pass `rpc({ buildId })` only where a write from an earlier build must not run: with it, every tab open across a deploy has its writes refused until it reloads, and while the deploy rolls out so does a new tab whose write reaches an old pod.
 
 ## Opt-in capabilities
 

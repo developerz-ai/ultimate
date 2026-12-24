@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Enforce, as a gate rule, that a scaffold-owned template changed since the last release tag ships
-// with its codemod (`packages/cli/src/codemods/`) or a written reason none is needed
-// (`scripts/template-codemods-rows.ts`): an app keeps what `x new` wrote, and only a codemod moves it.
+// with its codemod (`packages/cli/src/codemods/`), and that a codemod repaired after its release moves
+// to the next one, or that a written reason says why not (`scripts/template-codemods-rows.ts`): an app
+// keeps what `x new` wrote, and only a codemod its next hop runs moves it.
 // A clone that cannot reach the tag (shallow, tagless) is a notice, never a false red.
 //
 //   bun run scripts/template-codemods.ts [--write] [--json]   (--write: re-lock what x new renders)
@@ -28,14 +29,13 @@ import {
   renderLockText,
   renderScaffold,
 } from './template-codemods-render';
+import { CODEMOD_DIR, repairedInPlace } from './template-codemods-repaired';
 import { TEMPLATE_CODEMOD_ROWS, type TemplateCodemodRow } from './template-codemods-rows';
 
 const SCRIPT = 'template-codemods';
 const CODE = 'X_TEMPLATE_CODEMOD_MISSING';
 export const TEMPLATE_DIR = 'packages/cli/src/templates';
 const ROWS_FILE = 'scripts/template-codemods-rows.ts';
-/** Where `grep` finds a row: the current file and its history split. */
-const ROWS_FILES = 'scripts/template-codemods-rows*.ts';
 
 /**
  * What `x new` and `x g sign-in` write that an app then keeps: the templates these entry modules
@@ -81,8 +81,22 @@ export async function scaffoldOwnedTemplates(root: string): Promise<readonly str
   return [...seen].filter((file) => !NOT_OWNED.test(file)).sort();
 }
 
-const gapFix = (tag: string, template: string): string =>
-  `git diff ${quoteArg(`v${tag}`)} -- ${template}   # then write packages/cli/src/codemods/<id>.ts with since after ${tag}, list it in packages/cli/src/codemods/index.ts and add { template, since, codemod } to ${ROWS_FILE} — or { template, since, none: '<why no app needs it>' }; rerun: bun run scripts/template-codemods.ts --json`;
+const RERUN = 'bun run scripts/template-codemods.ts --json';
+
+/** A codemod's module among the changed paths: repaired under the `since` it already shipped with. */
+const repairGap = (tag: string, path: string): Finding => ({
+  code: CODE,
+  cause: `${path} changed since v${tag}, which already carried it: x upgrade runs a codemod only on a hop that crosses its since, so no app on ${tag} gets the repair`,
+  fix: `git diff ${quoteArg(`v${tag}`)} -- ${quoteArg(path)}   # then raise its since to the release after ${tag} and move it to its place in ${CODEMOD_DIR}/index.ts — or add { template: '${path}', since, none: '<why no app needs to run it again>' } to ${ROWS_FILE}; rerun: ${RERUN}`,
+  at: path,
+});
+
+const templateGap = (tag: string, template: string): Finding => ({
+  code: CODE,
+  cause: `${template} changed since v${tag}, and no codemod or written reason answers for it: an app keeps the file x new wrote, so without a codemod x upgrade leaves every app on the old one`,
+  fix: `git diff ${quoteArg(`v${tag}`)} -- ${quoteArg(template)}   # then write ${CODEMOD_DIR}/<id>.ts with since after ${tag}, list it in ${CODEMOD_DIR}/index.ts and add { template, since, codemod } to ${ROWS_FILE} — or { template, since, none: '<why no app needs it>' }; rerun: ${RERUN}`,
+  at: template,
+});
 
 /** Pure: each changed owned template's missing or broken answer, against the last tag `latest`. */
 export function templateCodemodGaps(input: {
@@ -97,21 +111,16 @@ export function templateCodemodGaps(input: {
   const live = input.rows.filter((row) => compareVersions(row.since, latest) > 0);
   const findings: Finding[] = [];
   for (const template of [...new Set(input.changed)].filter((path) => owned.has(path)).sort()) {
-    if (!live.some((row) => row.template === template)) {
-      findings.push({
-        code: CODE,
-        cause: `${template} changed since v${latest}, and no codemod or written reason answers for it: an app keeps the file x new wrote, so without a codemod x upgrade leaves every app on the old one`,
-        fix: gapFix(latest, template),
-        at: template,
-      });
-    }
+    if (live.some((row) => row.template === template)) continue;
+    const gap = template.startsWith(`${CODEMOD_DIR}/`) ? repairGap : templateGap;
+    findings.push(gap(latest, template));
   }
   for (const row of live) {
     if (!owned.has(row.template)) {
       findings.push({
         code: CODE,
-        cause: `${ROWS_FILE} answers for ${row.template}, which is no scaffold-owned template: a row for nothing excuses nothing`,
-        fix: `grep -n ${quoteArg(row.template)} ${ROWS_FILES}   # remove that row, or name the template as it is; then: bun run scripts/template-codemods.ts --json`,
+        cause: `${ROWS_FILE} answers for ${row.template}, which is no scaffold-owned template and no codemod: a row for nothing excuses nothing`,
+        fix: `grep -n ${quoteArg(row.template)} ${ROWS_FILE}   # remove that row, or name the template as it is; then: ${RERUN}`,
         at: ROWS_FILE,
       });
     } else if ('codemod' in row) {
@@ -128,7 +137,7 @@ export function templateCodemodGaps(input: {
       findings.push({
         code: CODE,
         cause: `${ROWS_FILE} excuses ${row.template} with "${row.none}", which says no reason an app needs no codemod`,
-        fix: `grep -n ${quoteArg(row.template)} ${ROWS_FILES}   # write in that row's none why an app that keeps the old file is not broken by it; then: bun run scripts/template-codemods.ts --json`,
+        fix: `grep -n ${quoteArg(row.template)} ${ROWS_FILE}   # write in that row's none why an app that keeps the old file is not broken by it; then: ${RERUN}`,
         at: ROWS_FILE,
       });
     }
@@ -140,7 +149,7 @@ export interface TemplateCodemodsOutcome {
   readonly findings: readonly Finding[];
   /** Why nothing was judged: the tag or the diff this clone could not answer for. */
   readonly notice?: string;
-  /** The scaffold-owned templates that changed since the tag: what the rows had to answer for. */
+  /** The templates and shipped codemods changed since the tag: what the rows had to answer for. */
   readonly judged?: readonly string[];
 }
 
@@ -180,19 +189,19 @@ export async function templateCodemodFindings(
     };
   }
   const tag = `v${bounds.latest}`;
-  // The working tree against the tag, untracked templates included: a new file is a change too.
-  const diff = await runner(
-    ['git', 'diff', '--no-renames', '--name-only', tag, '--', `${TEMPLATE_DIR}/`],
-    { cwd: root },
-  );
+  // The working tree against the tag, untracked files included: a new file is a change too.
+  const dirs = [`${TEMPLATE_DIR}/`, `${CODEMOD_DIR}/`];
+  const diff = await runner(['git', 'diff', '--no-renames', '--name-only', tag, '--', ...dirs], {
+    cwd: root,
+  });
   const untracked = await runner(
-    ['git', 'ls-files', '--others', '--exclude-standard', '--', `${TEMPLATE_DIR}/`],
+    ['git', 'ls-files', '--others', '--exclude-standard', '--', ...dirs],
     { cwd: root },
   );
   if (!diff.ok || !untracked.ok) {
     return {
       findings: [],
-      notice: `not judged: git could not diff ${TEMPLATE_DIR}/ against ${tag} in this clone — git fetch --no-tags origin ${quoteArg(`+refs/tags/${tag}:refs/tags/${tag}`)} && bun run scripts/template-codemods.ts --json`,
+      notice: `not judged: git could not diff ${dirs.join(' and ')} against ${tag} in this clone — git fetch --no-tags origin ${quoteArg(`+refs/tags/${tag}:refs/tags/${tag}`)} && bun run scripts/template-codemods.ts --json`,
     };
   }
   // What `x new` renders, against the tag's lock: a change made outside `templates/` counts too.
@@ -206,15 +215,29 @@ export async function templateCodemodFindings(
     ...(options.rendered === undefined ? {} : { now: options.rendered }),
   });
   // A tracked template whose change is its header alone ships nothing (`template-header-only.ts`).
+  const moved = [...lines(diff.output), ...lines(untracked.output)];
   const edited: string[] = [];
-  for (const path of lines(diff.output)) {
+  for (const path of moved) {
+    if (!path.startsWith(`${TEMPLATE_DIR}/`)) continue;
     if (!(await headerOnly(root, [tag], path, runner))) edited.push(path);
   }
-  const changed = [...edited, ...lines(untracked.output), ...rendered.changed];
-  const owned = [...(await scaffoldOwnedTemplates(root)), ...rendered.paths];
+  const { latest } = bounds;
+  const repaired = await repairedInPlace({
+    root,
+    latest,
+    changed: moved,
+    codemods: CODEMODS,
+    runner,
+  });
+  const changed = [...edited, ...rendered.changed, ...repaired];
+  const owned = [
+    ...(await scaffoldOwnedTemplates(root)),
+    ...rendered.paths,
+    ...CODEMODS.map(({ id }) => `${CODEMOD_DIR}/${id}.ts`),
+  ];
   const ownedSet = new Set(owned);
   const findings = templateCodemodGaps({
-    latest: bounds.latest,
+    latest,
     changed,
     owned,
     rows: options.rows ?? TEMPLATE_CODEMOD_ROWS,
@@ -249,9 +272,9 @@ if (import.meta.main) {
       script: SCRIPT,
       summary:
         findings.length > 0
-          ? `${findings.length} scaffold-owned template change(s) with no codemod`
+          ? `${findings.length} scaffold-owned template or codemod change(s) that reach no app`
           : (notice ??
-            'every scaffold-owned template changed since the last release has its codemod or its reason'),
+            'every scaffold-owned template or codemod changed since the last release reaches an app, or says why not'),
       findings,
       ...(notice === undefined ? {} : { data: { notice } }),
     },

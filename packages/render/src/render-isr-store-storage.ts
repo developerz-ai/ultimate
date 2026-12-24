@@ -5,10 +5,17 @@
  */
 
 import type { Page } from '@ultimat3/core';
-import { finiteCount, isUltimateError, logger } from '@ultimat3/core';
+import { finiteCount, isUltimateError, logger, renderThrowable } from '@ultimat3/core';
 import type { IsrEntry, IsrStore, IsrTagFence } from './render-isr-store';
 import { DEFAULT_ISR_MAX_BYTES, DEFAULT_ISR_MAX_ENTRIES } from './render-isr-store';
-import { parseIsrEntry } from './render-isr-store-codec';
+import type { WrittenUnder } from './render-isr-store-codec';
+import {
+  MAX_DISK_KEY,
+  parseIsrEntry,
+  segment,
+  unsegment,
+  writtenUnder,
+} from './render-isr-store-codec';
 
 /** One object of a listing: what eviction needs. `StorageListEntry` is one. */
 export interface IsrDiskEntry {
@@ -55,12 +62,6 @@ const NOT_FOUND = 'X_STORAGE_NOT_FOUND';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** Any string as a key segment: a path carries `?`, `&`, `%` and `/`, which a disk may not keep. */
-const segment = (value: string): string =>
-  encoder.encode(value).toBase64({ alphabet: 'base64url', omitPadding: true });
-const unsegment = (value: string): string =>
-  decoder.decode(Uint8Array.fromBase64(value, { alphabet: 'base64url' }));
-
 export function storageIsrStore(options: StorageIsrStoreOptions): IsrStore {
   const { disk } = options;
   const prefix = options.prefix ?? 'isr/';
@@ -76,7 +77,20 @@ export function storageIsrStore(options: StorageIsrStoreOptions): IsrStore {
   };
   const token = options.token ?? (() => crypto.randomUUID());
   const pages = `${prefix}page/`;
-  const pageKey = (path: string): string => `${pages}${segment(path)}`;
+  /**
+   * An address too long for one name. Apart from the rest: 33.2 decodes every name under `page/`, and
+   * one it cannot read ends its listing, so each of its busts, for as long as the page is held. Nor
+   * does it take one down, so a page here says what it was written `under` and `get` asks again.
+   */
+  const longPages = `${prefix}long/`;
+  const objectOf = (path: string): string => {
+    const name = segment(path);
+    return `${name.includes('/') ? longPages : pages}${name}`;
+  };
+  const isLong = (path: string): boolean => objectOf(path).startsWith(longPages);
+  /** Long addresses 33.2 wrote as one name, by the last listing: `delete` takes that one down too. */
+  let oneName: ReadonlyMap<string, string> = new Map();
+  const unheld = (path: string): boolean => objectOf(path).length > MAX_DISK_KEY;
   const fenceKey = (entity: string): string => `${prefix}fence/${segment(entity)}`;
   let writes = 0;
 
@@ -92,13 +106,31 @@ export function storageIsrStore(options: StorageIsrStoreOptions): IsrStore {
 
   async function listPages(): Promise<readonly IsrDiskEntry[]> {
     const all: IsrDiskEntry[] = [];
-    let cursor: string | null = null;
-    do {
-      const page: Page<IsrDiskEntry> = await disk.list({ prefix: pages, cursor });
-      all.push(...page.rows);
-      cursor = page.nextCursor;
-    } while (cursor !== null);
+    for (const under of [pages, longPages]) {
+      let cursor: string | null = null;
+      do {
+        const page: Page<IsrDiskEntry> = await disk.list({ prefix: under, cursor });
+        all.push(...page.rows);
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+    }
     return all;
+  }
+
+  async function paths(): Promise<readonly string[]> {
+    const held = new Set<string>();
+    const whole = new Map<string, string>();
+    for (const { key: object } of await listPages()) {
+      const path = unsegment(object.slice(object.indexOf('/', prefix.length) + 1));
+      if (path === undefined) {
+        logger.warn('isr.store.name_unread', { object });
+        continue;
+      }
+      held.add(path);
+      if (object !== objectOf(path)) whole.set(path, object);
+    }
+    oneName = whole;
+    return [...held].sort();
   }
 
   /**
@@ -120,25 +152,53 @@ export function storageIsrStore(options: StorageIsrStoreOptions): IsrStore {
     }
   }
 
-  async function set(entry: IsrEntry): Promise<void> {
-    const body = encoder.encode(JSON.stringify(entry));
+  async function set(entry: IsrEntry, under?: WrittenUnder): Promise<void> {
+    // Served and rendered again: a visitor chooses the address, so a long one is no error.
+    if (unheld(entry.path)) return;
+    const page = under === undefined || !isLong(entry.path) ? entry : { ...entry, under };
+    const body = encoder.encode(JSON.stringify(page));
     // Kept, it would evict every other page and still be over the cap on its own. Measured on
     // the bytes written — the size the sweep counts — never on `html.length`.
     if (body.byteLength > bounds.maxBytes) {
-      await disk.delete(pageKey(entry.path));
+      await disk.delete(objectOf(entry.path));
       return;
     }
-    await disk.put(pageKey(entry.path), body, { contentType: 'application/json' });
+    await disk.put(objectOf(entry.path), body, { contentType: 'application/json' });
+  }
+
+  /**
+   * Every so many writes, and after the page is known to be kept: a listing and its deletes take their time,
+   * and an old page stood there unchecked for as long. The page is kept whether or not the sweep can be made.
+   */
+  async function sweepAtTimes(): Promise<void> {
     writes += 1;
-    if (writes % bounds.sweepEvery === 1 || bounds.sweepEvery === 1) await sweep();
+    if (writes % bounds.sweepEvery !== 1 && bounds.sweepEvery !== 1) return;
+    try {
+      await sweep();
+    } catch (error) {
+      logger.warn('isr.store.sweep_failed', { error: renderThrowable(error) });
+    }
+  }
+
+  /** The page as it is stored; `busted` asks whether its fence has moved since it was written. */
+  async function held(path: string) {
+    const text = unheld(path) ? undefined : await read(objectOf(path));
+    if (text === undefined) return undefined;
+    const entry = parseIsrEntry(text, path);
+    if (entry === undefined) {
+      logger.warn('isr.store.entry_invalid', { path });
+      return undefined;
+    }
+    const busted = async (): Promise<boolean> => {
+      const under = isLong(path) ? writtenUnder(text) : undefined;
+      return under !== undefined && (await reading(under.entities)) !== under.reading;
+    };
+    return { entry, busted };
   }
 
   async function get(path: string): Promise<IsrEntry | undefined> {
-    const text = await read(pageKey(path));
-    if (text === undefined) return undefined;
-    const entry = parseIsrEntry(text, path);
-    if (entry === undefined) logger.warn('isr.store.entry_invalid', { path });
-    return entry;
+    const page = await held(path);
+    return page === undefined || (await page.busted()) ? undefined : page.entry;
   }
 
   const reading = async (entities: readonly string[]): Promise<string> =>
@@ -166,29 +226,41 @@ export function storageIsrStore(options: StorageIsrStoreOptions): IsrStore {
      */
     setIfCurrent: async (entry, entities, sampled) => {
       if ((await reading(entities)) !== sampled) return false;
-      await set(entry);
-      if ((await reading(entities)) === sampled) return true;
-      await disk.delete(pageKey(entry.path));
-      return false;
+      await set(entry, { entities, reading: sampled });
+      const current = (await reading(entities)) === sampled;
+      if (!current) await disk.delete(objectOf(entry.path));
+      await sweepAtTimes();
+      return current;
     },
   };
 
   return {
     tagFence,
     get,
-    set,
+    set: async (entry) => {
+      await set(entry);
+      await sweepAtTimes();
+    },
     markStale: async (path) => {
-      const entry = await get(path);
+      // As it is stored: the bust that marks it has moved the fence already. The mark says no more of
+      // `under`, so the copy is answered once more, as the route declared.
+      const entry = (await held(path))?.entry;
       if (entry === undefined) return false;
+      // Written again it would be the newest: the copies of a build that is gone, marked by every bust, would
+      // push out the pages of the one that serves.
+      if (entry.stale) return true;
       // A read-modify-write: a page regenerated between the two is marked stale too, which costs
       // one render and never serves a stale page as fresh.
-      await disk.put(pageKey(path), encoder.encode(JSON.stringify({ ...entry, stale: true })), {
+      await disk.put(objectOf(path), encoder.encode(JSON.stringify({ ...entry, stale: true })), {
         contentType: 'application/json',
       });
       return true;
     },
-    delete: (path) => disk.delete(pageKey(path)),
-    paths: async () =>
-      (await listPages()).map((entry) => unsegment(entry.key.slice(pages.length))).sort(),
+    delete: async (path) => {
+      if (!unheld(path)) await disk.delete(objectOf(path));
+      const whole = oneName.get(path);
+      if (whole !== undefined) await disk.delete(whole);
+    },
+    paths,
   };
 }

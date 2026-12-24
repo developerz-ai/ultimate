@@ -2,11 +2,11 @@
 // render, so a refused submission gives the text back: the key is new, the form is not.
 
 import { describe, expect, test } from 'bun:test';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { AT, bodyOf, control, form, show, tabStorage } from './navigation-draft-fixture';
-import { FORM_KEY_NAME } from './navigation-draft-form';
 
 /** The form of row `row`, as one render of it left the server: `extra` is its last hidden field. */
-const rendered = (row: string, body: string, extra: string, name = FORM_KEY_NAME) =>
+const rendered = (row: string, body: string, extra: string, name = FORM_KEY_FIELD) =>
   form(row, body, {}, [control('input', name, 'hidden', { value: extra })]);
 
 /** What the next render of the page shows in its box once `sent` was refused. */
@@ -40,10 +40,5 @@ describe('a refused form that carries a form key', () => {
       afterRefusal(rendered('7', 'typed', 'x', 'version'), rendered('7', '', 'y', 'version')),
     ).toBe('');
     expect(afterRefusal(rendered('7', 'typed', 'a'), rendered('8', '', 'b'))).toBe('');
-  });
-
-  test('the name is the one @ultimat3/action posts', async () => {
-    const source = await Bun.file(new URL('../../action/src/form-key.ts', import.meta.url)).text();
-    expect(source).toContain(`export const FORM_KEY_FIELD = '${FORM_KEY_NAME}';`);
   });
 });

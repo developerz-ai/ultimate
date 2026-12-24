@@ -26,7 +26,7 @@ import { mergeNavigation, navigationIssues } from './config-navigation';
 import * as outboundSection from './config-outbound';
 import type { PwaConfig, PwaOfflineConfig } from './config-pwa';
 import { PWA_FIX, PWA_PUSH_FIX, pwaIssues, pwaPushIssues } from './config-pwa';
-import { removedKeyFix, removedKeyIssue, removedKeysIn } from './config-removed';
+import { refuseRemovedKeys } from './config-removed';
 import {
   booleanIssue,
   nameListIssues,
@@ -65,6 +65,11 @@ export interface ThemeConfig {
  */
 export interface AuthConfig {
   readonly signInPath: string | null;
+  /**
+   * How long a mailed link's row, and the address in it, is kept past the link's expiry. A day
+   * (`@ultimat3/auth`'s `VERIFICATION_RETENTION_MS`) when unset; under an hour counts as an hour.
+   */
+  readonly verificationRetentionMs?: number | undefined;
 }
 
 /**
@@ -322,6 +327,9 @@ function validate(config: AppConfig): void {
     config.auth.signInPath === null
       ? undefined
       : routePathIssue('auth.signInPath', config.auth.signInPath),
+    config.auth.verificationRetentionMs === undefined
+      ? undefined
+      : countIssue('auth.verificationRetentionMs', config.auth.verificationRetentionMs, 1),
     booleanIssue('ai.mcp.expose', config.ai.mcp.expose),
     booleanIssue('realtime.enabled', config.realtime.enabled),
     ...(['maxSubscriptionsPerActor', 'maxSocketsPerActor', 'maxQueued'] as const).map((key) =>
@@ -452,23 +460,6 @@ function merge(name: string, layers: readonly AppConfigOverlay[]): AppConfig {
     ...timeSection.mergeTime(layers),
     ...outboundSection.mergeOutbound(layers),
   };
-}
-
-/**
- * FIRST, before shape: a removed key is an instruction the app is still giving, and the answer is
- * the line to delete and what replaces it — never silence, and never a shape complaint about a
- * section (`theme.tokens: null`) that no longer has the key at all. Every layer is asked, so a
- * stale `config/theme.ts` overlay is caught as surely as the base.
- */
-function refuseRemovedKeys(layers: readonly unknown[]): void {
-  const removed = [...new Set(layers.flatMap((layer) => removedKeysIn(layer)))];
-  if (removed.length === 0) return;
-  const issues = removed.map(removedKeyIssue);
-  throw new ConfigInvalidError({
-    cause: issues.join('; '),
-    fix: [...removed.map(removedKeyFix), BASE_FIX].join('. '),
-    meta: { issues, removed },
-  });
 }
 
 /**

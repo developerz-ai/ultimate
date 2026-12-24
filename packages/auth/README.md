@@ -218,6 +218,13 @@ travels as a statement parameter, so the tenant bucket's wider allowance cannot 
 account bucket's. It reports `maxKeys: undefined` — there is no in-process table to bound — and
 the table does not forget on its own.
 
+**The database's clock times it** (`As of 2026-12`): replicas share the row and no clock, so one an hour
+ahead locked an account for 75 minutes instead of 15, and one an hour behind gave whoever is guessing a
+second allowance. Under `test` it is `clock`, the one a suite freezes (`timeFrom: 'store' | 'caller'`
+says it by hand). An instant more than a minute ahead was stamped by a wrong clock and counts as made
+now: the lockout ends one `lockoutMs` from the next try, which is refused, and the attempts still count.
+`memoryAuthLimiter` does the same in a process whose clock is set back.
+
 A limiter of your own implements the same five members:
 
 | Member | Contract |
@@ -257,7 +264,7 @@ on every boot, so a scaffolded app gets a fleet-wide lockout with nothing to rem
 
 The table does not forget on its own, and `purgeAuthLimits()` is the framework's reader for that:
 it drops every key whose window has emptied and whose lockout has expired, measured against the
-clock the host handed the limiter, and it sweeps only the WIDEST window installed — a sweep on a
+clock the attempts were timed by, and it sweeps only the WIDEST window installed — a sweep on a
 narrower one deletes attempts another limiter is still counting, which hands a sprayer them back.
 `@ultimat3/jobs`' `purge()` job is what calls it hourly; `x dev` and every role container declare
 that sweep at boot.
@@ -446,6 +453,13 @@ convention and business convention never ships ([axiom
 8](../../docs/idea/19-mechanism-not-convention.md)). What the framework owns is calling it on
 **every** login — so removing somebody from a group in the IdP takes effect at their next sign-in,
 rather than never. A seam that returns the stored answer writes nothing.
+
+**A sign-in that takes the account out of its org leaves behind what was held there** (`As of 2026-12`).
+When the seam names another `orgId` than the row has, or `null`, then `roles` and `scopes` it does not
+name are cleared, and so are the direct `permissions`, which it cannot name: the owner of one org is not
+the owner of the next. `auth.oauth.org_change_cleared_grants` logs which, never what. `null` also revokes
+the person's API keys that name an org. Name the `roles`
+whenever you name the `orgId`. An account in no org that joins its first keeps what it has.
 
 **The profile is not all the IdP said.** `resolveGrants(profile, context)` takes a second argument
 (`OAuthGrantContext`) for an IdP that keeps authorization facts off the id token — groups,
@@ -657,7 +671,7 @@ export async function signIn(email: string, password: string, ip: string): Promi
 |---|---|
 | a live challenge and the current code, or an unused recovery code | `{ actor, session, token, cookie }`, `mfaSatisfied: true` |
 | a wrong code, or one already spent | `X_UNAUTHENTICATED`; the guess stays counted |
-| a value this app did not seal, an expired one, or one for an account now disabled or un-enrolled | `X_UNAUTHENTICATED`, one refusal for all of them |
+| a value this app did not seal, an expired one, or one for an account now disabled, un-enrolled or, `As of 2026-12`, with another password than when it was opened | `X_UNAUTHENTICATED`, one refusal for all of them |
 | a guess past `rateLimit.maxAttempts` | `X_ACCOUNT_LOCKED` — the same account, address and tenant buckets a password guess spends |
 
 A code guess is reserved before it is compared, so six digits are worth `maxAttempts` tries per
@@ -712,12 +726,15 @@ const verification = await consumeVerification(runtime, {
 |---|---|
 | `VERIFICATION_PURPOSES` | `['email-verify', 'password-reset']` — the two built in. `VerificationPurpose` is `string` (`As of 2026-11`): any declared name |
 | `defineVerificationPurpose({ name, template, ttlMs, identifier?, signIn? })` | `{ name, issue, consume }` on the same code path — an invite, an email change, an account deletion. `signIn: true` declares the one purpose whose link signs its holder in (`signInWithLink`); absent, it never does. Twice or with no template: `X_VERIFICATION_PURPOSE_INVALID`. `emailVerification` and `passwordReset` are the built-in instances |
-| `defineMemberInvite({ name?, template, ttlMs })` | `{ purpose, invite, accept, revoke }`: a single-use invite keyed on (tenant, address). `accept` consumes it under the signed-in account's own address, sets `orgId`/`roles` and rotates the session. With the live link, a request signed in to no account is refused one that never verified its address and can already be signed in to: the person signs in and opens the same link. A job, a task or a script joins it and logs a warning. `revoke` kills the link and, only where this flow granted it, the membership and that account's sessions; a revoke racing an accept wins. Every bad link is `X_UNAUTHENTICATED`; a member of another tenant is `X_FORBIDDEN`. Functions, not actions (tier 2): the app wraps each in its own `action()` — `x g invite` writes them |
+| `defineMemberInvite({ name?, template, ttlMs })` | `{ purpose, invite, accept, revoke }`: a single-use invite keyed on (tenant, address). `accept` consumes it under the signed-in account's own address, sets `orgId`/`roles` and rotates the session. With the live link, a request signed in to no account is refused one that never verified its address and can already be signed in to: the person signs in and opens the same link. A job, a task or a script joins it and logs a warning. `revoke` kills the link and, only where this flow granted it, the membership with what was held in it (roles, permissions, scopes, their own API keys of that org) and that account's sessions; a revoke racing an accept wins. Every bad link is `X_UNAUTHENTICATED`; a member of another tenant is `X_FORBIDDEN`. Functions, not actions (tier 2): the app wraps each in its own `action()` — `x g invite` writes them |
 | `VERIFICATION_TEMPLATES` | purpose → **catalog key** (`auth.email-verify`, `auth.password-reset`), never copy: the body lives in the app's i18n catalog |
 | `DEFAULT_VERIFICATION_TTL_MS` | 24 h for `email-verify`, 1 h for `password-reset` — a reset link is a password |
 | `MailSender` | the injected port: `send(template, to, data, locale)`. `@ultimat3/mail` is tier 4 and this package is tier 2, so the app wires it |
 | `issueVerification(runtime, input)` | `{ token, expiresAt }`. The token comes back for a test or a CLI; production only ever mails it. `to?` names the recipient, and only on a purpose declared `recipient: 'explicit'` (the member invite: its identifier is tenant + address, not an address): mail goes to that `to`, never normalised, and it is required. On any other purpose, `passwordReset` and every sign-in purpose included, a `to` is `X_CONFIG_INVALID` before any row is written, so a request body spread into `issue` cannot redirect a reset link |
 | `consumeVerification(runtime, input)` | the `AuthVerification` row, or `X_UNAUTHENTICATED`. Unknown, spent, expired and mismatched are one answer. Reads only `{ store, clock }` of the runtime. An undeclared purpose on either door is `X_VERIFICATION_PURPOSE_UNKNOWN` |
+
+What a reset ends beyond the password, and what it leaves for you to end:
+[wiki](../../wiki/Auth.md#what-a-password-reset-ends-and-what-it-leaves).
 
 One live token per `(purpose, identifier)`. A wrong guess destroys nothing: the store's
 `takeVerification(purpose, identifier, tokenHash)` matches before it consumes, so an
@@ -851,7 +868,7 @@ show it beside `name`. Full table and the rule each test holds:
 | `revokeOtherSessions(runtime, userId, keep)` | every session but the caller's |
 | `revokeUserSessions(auth, userId, reason)` | one person, their current session included |
 | `revokeOrgSessions(auth, orgId, reason)` | one tenant, at 03:00, without touching another |
-| `revokeSessionsCreatedBefore(auth, at, reason)` | everything minted under a rotated secret |
+| `revokeSessionsCreatedBefore(auth, at, reason)` | everything minted under a rotated secret. Take `at` from the database (`select now()`): a session is dated by its clock, and a machine that is behind spares the newest |
 | `disableUser(auth, userId, reason)` | stamps `disabledAt`, kills the sessions **and** revokes the user's live api keys — `{ user, sessionsRevoked, apiKeysRevoked }`. Re-enabling restores neither |
 | `listOrgUsers(auth, orgId, { role })` | the quarterly access review, as safe summaries — in byte (code-point) order of `email` on both adapters, whatever the database collation |
 | `findUsersByIds(auth.adapter, ids)` | none: a read. The people a screen found elsewhere (a membership list, an audit trail), in one statement on `postgresAuthAdapter` (`where id = any($1::uuid[])`). Ordered by each id's first appearance in `ids`; an unknown id is absent, a repeated one answered once, `[]` reads nothing. More than `MAX_USERS_BY_IDS` (1000) ids, repeats counted, is `X_AUTH_USER_IDS_TOO_MANY` before any read (`As of 2026-11`) |
@@ -893,9 +910,10 @@ lowercase, nothing else. Call it before `findUserByEmail`/`createUser` in any lo
 own, and key any bucket of your own with it — `accountKey` does.
 
 Every member of the seam is required — an adapter missing one is a compile error, never a runtime
-refusal — except those `adapter.ts` declares with a `?`. Three of them have a fallback:
+refusal — except those `adapter.ts` declares with a `?`. Five of them have a fallback:
 `getSessionWithUser(id)` and `findUsersByIds(ids)` (`As of 2026-11`), and
-`findVerification(purpose, identifier, tokenHash)` (`As of 2026-12`).
+`findVerification(purpose, identifier, tokenHash)`, `replacePasswordHash(userId, expected, next)`
+and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
 `getSessionWithUser(id)` is the session and its user in ONE read,
 `{ session, user | null }` or `null`. `authenticate` uses it when present and makes the two reads
 it replaces (`getSession`, then `findUserById`) when not, so an adapter written before it still
@@ -915,6 +933,33 @@ Without the member `accept` works as before it, and its refusals tell a wrong to
 account ([wiki](../../wiki/Auth.md#member-invites)). An adapter that wraps one of ours and keeps the
 links elsewhere replaces both members: with the inherited `findVerification`, an invite that is refused
 has spent its link.
+
+The last two, and the third argument of `updateUser`, each make one step of what a race could split.
+Without them the same reads and writes run one after another, and what lands between two is not seen.
+
+| Member | What it closes |
+|---|---|
+| `replacePasswordHash` | a sign-in that stores a stronger hash writes it only over the hash it checked, so it cannot undo a reset. Never wait for a row somebody holds, answer `false`: the next sign-in stores it (`for no key update skip locked`) |
+| `removeFromOrg` | the membership ends together with the person's own API keys for that org, and for any org they were in before it |
+| `updateUser(id, patch, { orgId })` | the patch is written only while the row is in that org, else `null`: an SSO sign-in and an accepted invite each judged on it what they write |
+
+A gap here compiles, so the process says it at boot, once and in the `web` role: a `warn` line with
+`code: 'X_NOT_IMPLEMENTED'`, the `missing` members and what stays open without each. Whether `updateUser`
+honours its third argument cannot be seen from outside, so it is not in the line.
+
+**A sign-in and a reset need no member of yours, and neither waits for the other** (`As of 2026-12`). A
+sign-in writes its session, then reads the account; a reset or `disableUser` writes the account, then ends
+the sessions it finds. Each does so once its own write is committed, so whichever comes second sees the
+first. Inside a `withTransaction` that is after the outermost COMMIT, whoever opened it: the second sweep
+spares what the same transaction opened after the change, so an action may reset the password and sign the
+person in. A transaction `withTransaction` did not open cannot be seen: a `BEGIN` of your own, another
+library's. Around a reset there, call `revokeUserSessions` once it has committed. An adapter of your own
+resolves its client per call, as `postgresAuthAdapter()` does: one built over the transaction's handle can
+send nothing after the commit, and the look it owes is a logged failure.
+
+**Every read of `postgresAuthAdapter` and `postgresAuthServerStore` is the primary's** (`As of 2026-12`),
+`findUsersByIds` aside: a replica that is behind would accept the password just reset and the key just
+revoked. An adapter of your own over `@ultimat3/db` wraps its reads in `withPrimaryReads`.
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
 `org_id` index. `As of 2026-12` `x_accounts` is indexed on `user_id`, and `x_api_keys` on
@@ -1457,6 +1502,7 @@ select split_part(prefix, '_', 3), prefix, key_hash, org_id, scopes, last_used_a
 |---|---|
 | names no `userId` | nothing more — a key no user owns is cut by its scopes and its org alone |
 | names a `userId` | re-reads that user from the store. Missing or disabled is the same `X_API_KEY_INVALID` every other rejection is, on the very next use; `disableUser` also revokes the key outright |
+| names a `userId` and an `orgId` | the same refusal while that user is in ANOTHER org (`As of 2026-12`), whatever they hold there. In no org is not refused: it is how an app that keeps membership in its own table reads. Such an app passes `verifyApiKey(store, plaintext, clock, { memberOf: (owner, orgId) => … })`, which then decides alone, on every use, on the primary; only `true` is a yes, so rows or a count refuse the key. Where everybody's one org is on the row, `memberOf: (owner, orgId) => owner.orgId === orgId` refuses an owner in none too. `memberInvite.revoke`, and a sign-in that answers no org, revoke the key outright |
 
 The `env` segment is part of the credential: a key issued `dev` and presented as `ult_prod_…` is
 the same `X_API_KEY_INVALID`, so the triage label cannot be forged. `lastUsedAt` is written at most
@@ -1488,6 +1534,33 @@ export const resolveKey = apiKeyResolver(() => keys, {
 
 Without `grantsOf`, a key owned by a user who holds only roles resolves with no scopes at all.
 
+**A person in several orgs** (`As of 2026-12`): `grantsOf(owner, orgId)` is told the key's own org, and
+must answer with what the owner may do in THAT one. The row's `roles` do not say where they are held, so
+expanding them makes the viewer of one org write there because they own another. Roles in a table of your
+own are one read with the membership:
+
+```ts
+import { type ApiKeyVerifyStore, apiKeyResolver } from '@ultimat3/auth';
+import { expandRoles } from '@ultimat3/policy';
+
+declare const keys: ApiKeyVerifyStore;
+/** The roles held in that org; none for somebody who is no member. */
+declare function rolesIn(userId: string, orgId: string): Promise<readonly string[]>;
+
+export const resolveMemberKey = (token: string) => {
+  let roles: readonly string[] = [];
+  return apiKeyResolver(() => keys, {
+    memberOf: async (owner, orgId) => {
+      roles = await rolesIn(owner.id, orgId);
+      return roles.length > 0;
+    },
+    grantsOf: () => expandRoles(roles),
+  })(token);
+};
+```
+
+`memberOf` is asked first, and never for a key of no org, which so gets nothing here.
+
 ### The resolver a mount takes
 
 `apiKeyResolver(() => store)` is that last line as the `resolveToken` a bearer mount
@@ -1510,8 +1583,8 @@ export const resolveKey = apiKeyResolver(() => {
 | Presented | Answer |
 |---|---|
 | a live key | `{ actor, scopes }` — the agent actor for the key's org, and the scopes that actor carries as a `Set` |
-| malformed, unknown, wrong secret, revoked, expired, or owned by a user who is gone or disabled | `null`, all alike: the mount answers one indistinguishable 401 |
-| a store that FAILS | the throw, untouched — a database that is down is not a wrong key |
+| malformed, unknown, wrong secret, revoked, expired, or owned by a user who is gone, disabled or no longer in the key's org | `null`, all alike: the mount answers one indistinguishable 401 |
+| a store that FAILS, or a `memberOf` that does | the throw, untouched — a database that is down is not a wrong key |
 
 The store is a THUNK, read when a token is presented: a mount is declared when its module is
 evaluated, and which store serves (memory or Postgres) is often decided at boot.
@@ -1572,11 +1645,15 @@ a job boundary the class is gone and the `code` is what survives — match on th
 
 | Name | What |
 |---|---|
+| `VerifyApiKeyOptions` | `{ memberOf? }`: what `verifyApiKey` takes after the clock, and `apiKeyResolver` in its options |
+| `MfaChallengeOptions` | what `mfaChallengeRequired(auth, userId, keys?, options?)` takes last: `passwordHashes`, the hash your own first leg was proven against, and the stronger one it stored if it did. Omitted, the row is read |
+| `UserInOrg` | `{ orgId }`: the org a patch was decided for, `AuthAdapter.updateUser`'s third argument |
 | `JwtBearerCaller` | what `jwtBearerResolver` answers: `{ actor, scopes }`, structurally `ApiKeyCaller` |
 | `JwtBearerResolverOptions` | what `jwtBearerResolver` takes |
 | `WorkloadCheck` · `WorkloadTokenCheck` | `checkWorkloadToken`'s verdict: the token, or the check that refused it |
 | `PostgresTotpReplayGuard` | the `TotpReplayGuard` `postgresTotpReplayGuard` returns |
 | `PostgresTotpReplayGuardOptions` | what `postgresTotpReplayGuard` takes |
+| `verificationsPurgeTarget({ executor, retentionMs? })` · `VERIFICATION_RETENTION_MS` | the sweep of `x_verifications` (`VerificationsPurgeOptions` in, a `VerificationsPurgeTarget` out): a row goes `retentionMs` past its `expires_at`, a day by default and at least an hour, used or not, 1,000 at a time. A framework boot runs it hourly at `auth.verificationRetentionMs`. The mark that somebody joined through `defineMemberInvite` is kept until a revoke takes it |
 | `TotpReplayFactory` | `() => TotpReplayGuard`: what `installTotpReplay` takes (`@ultimat3/auth/adapter`) |
 | `PasskeyPolicy` · `PasskeyPolicyInput` · `PasskeyRelyingParty` | the `passkeys` block, resolved and as written; the `{ rpId, origins }` a verifier needs |
 | `PasskeyCredential` · `PasskeyChallengeRecord` · `PasskeyEvidence` · `PasskeyCeremony` · `PasskeyStore` | the passkey rows and the adapter slice that stores them |

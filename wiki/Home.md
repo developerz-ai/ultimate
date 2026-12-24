@@ -6,7 +6,7 @@
 bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
 ```
 
-No Docker and no service: embedded Postgres, in-process NATS, local storage, a seeded database and a dev dashboard at `/_x`. `bun run setup` is not optional: `x new` installs nothing, so without it `bun run dev` answers `x: command not found` → [Getting started](Getting-Started) · [Bare VM](Bare-VM).
+No Docker and no service: embedded Postgres, in-process NATS, local storage, a seeded database and a dev dashboard at `/_x`. `bun run setup` is not optional: `x new` installs nothing, so without it `bun run dev` only names it → [Getting started](Getting-Started) · [Bare VM](Bare-VM).
 
 **Look first: [the live demo](https://social-media.ultimate.demo.developerz.ai)**, a social network deployed from `main` on every green push. Fabricated data, every row decided by a policy. Source: [`dummy/social-media-clone/`](https://github.com/developerz-ai/ultimate/tree/main/dummy/social-media-clone).
 

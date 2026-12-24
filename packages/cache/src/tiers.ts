@@ -152,7 +152,7 @@ export interface CacheTier {
   fence?(scope: FenceScope): Promise<TierFence>;
   /**
    * Which entries this tier's bust clears, as a string a peer can compare: two tiers of one name
-   * and one `scope` hold the same keys (`redisTier`: its namespace, so per build). Only read beside
+   * and one `scope` clear the same keys (`redisTier`: its namespace, every build's). Only read beside
    * `fence`: an inbound broadcast skips a fenced tier ONLY when the sender named this same scope —
    * omitted, the tier is cleared on every inbound broadcast.
    */

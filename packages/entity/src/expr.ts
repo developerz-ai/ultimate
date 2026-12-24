@@ -14,13 +14,14 @@
 
 import { literal as sqlLiteral } from '@ultimat3/db';
 import { invariantViolated } from './errors';
+import { noLessThan, sameAs } from './expr-columns';
 import { assertPredicates, operandPaths } from './expr-connectives';
 import { check, unknownOnNull, verdictOf } from './expr-verdict';
 import { isNullish } from './is-null';
 import { DECIMAL_TEXT, numericOrder } from './numeric-compare';
 import { unportableConstruct } from './pattern-portability';
 import { refuseInvariant } from './refuse';
-import type { ColumnMap } from './types';
+import type { ColumnKind, ColumnMap } from './types';
 
 /**
  * A declared operand as SQL TEXT. The escape itself is `@ultimat3/db`'s `literal()` — tier 1 owns
@@ -49,9 +50,11 @@ export interface Expr {
   holds(row: Row): boolean;
 }
 
-interface Term {
+export interface Term {
   readonly path: readonly string[];
   readonly label: string;
+  /** The declared kind; a money part's own is its physical column's. */
+  readonly kind: ColumnKind;
   /** The column's row value is decimal TEXT (`bigint()`, `decimal()`), by its declared kind. */
   readonly decimal: boolean;
   sql(resolve: Resolve): string;
@@ -69,7 +72,8 @@ export interface ColumnExpr {
    * lookalike — `pattern-portability.ts` names the subset and why each exclusion is in it.
    */
   matches(pattern: RegExp | ((value: string) => boolean)): Expr;
-  atLeast(value: number | bigint): Expr;
+  /** A number, or another column of the row: `c.endsAt.atLeast(c.startsAt)`, both of one kind. */
+  atLeast(value: number | bigint | ColumnExpr): Expr;
   eq(value: string | number | boolean | bigint | ColumnExpr): Expr;
   isTrue(): Expr;
   /**
@@ -194,8 +198,19 @@ const finite = <T>(rule: 'atLeast' | 'eq', operand: T): T => {
   return operand;
 };
 
-const isColumnExpr = (value: unknown): value is ColumnExpr =>
-  typeof value === 'object' && value !== null && terms.has(value as ColumnExpr);
+/** The column this operand stands for, or `undefined`: a value to compare against. */
+const termOf = (operand: unknown): Term | undefined =>
+  typeof operand === 'object' && operand !== null ? terms.get(operand as ColumnExpr) : undefined;
+
+/** An object no `c` answered: a column of nothing this rule's row holds. */
+const refuseForeign = (rule: 'atLeast' | 'eq'): never =>
+  refuseInvariant(
+    rule,
+    'not a column expression',
+    rule === 'eq'
+      ? "c.total.eq(c.subtotal)   // a column of the same c — or a value: c.total.eq(0). A column of another entity cannot appear in this table's CHECK"
+      : "c.total.atLeast(c.subtotal)   // a column of the same c — or a value: c.total.atLeast(0). A column of another entity cannot appear in this table's CHECK",
+  );
 
 const expr = (term: Term): ColumnExpr => {
   const one = (
@@ -214,6 +229,7 @@ const expr = (term: Term): ColumnExpr => {
     trimmed: () =>
       expr({
         path: term.path,
+        kind: term.kind,
         decimal: term.decimal,
         label: `trimmed ${term.label}`,
         sql: (resolve) => `btrim(${term.sql(resolve)})`,
@@ -259,6 +275,9 @@ const expr = (term: Term): ColumnExpr => {
     },
 
     atLeast: (bound) => {
+      const other = termOf(bound);
+      if (other !== undefined) return noLessThan(term, other);
+      if (typeof bound === 'object') return refuseForeign('atLeast');
       finite('atLeast', bound);
       return one(
         `${term.label} must be at least ${bound}`,
@@ -270,7 +289,9 @@ const expr = (term: Term): ColumnExpr => {
     },
 
     eq: (other) => {
-      if (isColumnExpr(other)) return sameAs(term, other);
+      const column = termOf(other);
+      if (column !== undefined) return sameAs(term, column);
+      if (typeof other === 'object') return refuseForeign('eq');
       finite('eq', other);
       // `col = 1.5` is numeric equality whatever spelled the operand, and on a decimal column so is
       // `col = '1.5'` — Postgres coerces the literal. Everything else is the value itself.
@@ -318,39 +339,17 @@ const part = (term: Term, key: string): ColumnExpr =>
   expr({
     path: [...term.path, key],
     // A money part is a `number` (minor) or text (currency) — never decimal text.
+    kind: key === 'minor' ? 'integer' : 'char',
     decimal: false,
     label: `${term.label}.${key}`,
     sql: (resolve) => resolve([...term.path, key]),
     read: (row) => walk(row, [...term.path, key]),
   });
 
-const sameAs = (left: Term, other: ColumnExpr): Expr => {
-  // `??` rather than an `if`: `eq` reaches here only past `isColumnExpr(other)`, which IS
-  // `terms.has(other)`, so this refusal is unreachable and exists to narrow `right` off the map.
-  const right =
-    terms.get(other) ??
-    refuseInvariant(
-      'eq',
-      'not a column expression',
-      "c.total.eq(c.subtotal)   // a column of the same c — or compare against a value: c.total.eq(0). A column of another entity cannot appear in this table's CHECK",
-    );
-  return check(
-    [left.path, right.path],
-    `${left.label} must equal ${right.label}`,
-    (resolve) => `${left.sql(resolve)} = ${right.sql(resolve)}`,
-    // Two numeric columns are equal when their NUMBERS are: `'2' = '2.00'` across a `bigint()` and
-    // a `decimal()`, which `===` over the two row strings denied.
-    (row) => {
-      const [a, b] = [left.read(row), right.read(row)];
-      if (isNullish(a) || isNullish(b)) return null;
-      return left.decimal || right.decimal ? numericOrder(true, a, b) === 0 : a === b;
-    },
-  );
-};
-
-const columnTerm = (property: string, decimal: boolean): Term => ({
+const columnTerm = (property: string, kind: ColumnKind): Term => ({
   path: [property],
-  decimal,
+  kind,
+  decimal: DECIMAL_TEXT.has(kind),
   label: property,
   sql: (resolve) => resolve([property]),
   read: (row) => row[property],
@@ -449,7 +448,7 @@ export const invariantColumns = <C extends ColumnMap>(
           `no column "${property}"; declared columns are ${properties.join(', ')}`,
         );
       }
-      return expr(columnTerm(property, DECIMAL_TEXT.has(column.$meta.kind)));
+      return expr(columnTerm(property, column.$meta.kind));
     },
   }) as unknown as InvariantColumns<C>;
 };

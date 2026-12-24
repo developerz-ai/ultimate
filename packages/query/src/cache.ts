@@ -1,17 +1,25 @@
 /**
  * The read path: a per-request memo (`readOnce` — same query twice in one render costs one
  * execution, whether the second read follows the first or races it) and, for a query that
- * declares `cache:`, the fill through `@ultimat3/cache`'s registered tiers (`readThrough`). Every
- * read gets the memo; the ladder is the half a query opts into.
+ * declares `cache:`, the tiers under it (`readThrough`, over `cache-fill.ts`). Every read gets the
+ * memo; the ladder is the half a query opts into.
  */
 
-import type { CacheStack, CacheTag, CacheTier, MemoFlights } from '@ultimat3/cache';
-import { cacheStack, memoFlights, registeredTiers, tagKeys } from '@ultimat3/cache';
-import type { Actor, Clock, Ctx } from '@ultimat3/core';
+import type { CacheTag, MemoFlights } from '@ultimat3/cache';
+import { memoFlights, tagKeys } from '@ultimat3/cache';
+import type { Actor, Ctx } from '@ultimat3/core';
 import { assertNever, fingerprint, parentContext, tryUseContext } from '@ultimat3/core';
 import { transactionLive, transactionRevision, withPrimaryReads } from '@ultimat3/db';
 import { memoryJournal } from '@ultimat3/entity';
-import { forgetPreloaded, memoryTxOpen } from '@ultimat3/entity/internal/memory-tx';
+import {
+  answered,
+  forgetPreloaded,
+  type Moment,
+  madeHere,
+  mayFill,
+  memoryTxOpen,
+} from '@ultimat3/entity/internal/memory-tx';
+import { fill } from './cache-fill';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -229,6 +237,20 @@ function placeOf(ctx: Ctx, key: string): Place {
 const current = <T>(ctx: Ctx, run: () => Promise<T>): Promise<T> =>
   eraOf(ctx) === 0 ? run() : withPrimaryReads(run);
 
+/** How old each memoized answer is (`answered`): final once it has settled. */
+const madeAt = new WeakMap<Promise<unknown>, () => Moment>();
+
+/**
+ * A cache fill joins only what is no older than itself: its answer is stored for everyone. One made
+ * outside a fill may hold, however deep, an older one of this request's or a near tier's.
+ */
+const joinable = (flight: Promise<unknown>): boolean => {
+  const made = madeAt.get(flight);
+  return made === undefined || mayFill(made());
+};
+
+const ignored = (): void => undefined;
+
 /**
  * One execution per key per request: the first caller runs it, every caller after joins it. Inside a
  * transaction, per stretch of it with no write between, and once more when it is over (`eraOf`).
@@ -238,10 +260,19 @@ const current = <T>(ctx: Ctx, run: () => Promise<T>): Promise<T> =>
  */
 export async function readOnce<T>(ctx: Ctx, key: string, run: () => Promise<T>): Promise<T> {
   const place = placeOf(ctx, key);
-  const joined = place.memo?.get(place.key);
+  let held = place.memo?.get(place.key);
   // Already answered or already being answered: the second reader waits on the first read
   // rather than starting a competing one. Awaiting a settled promise costs a microtask.
-  if (joined !== undefined) return (await joined) as T;
+  if (held !== undefined && madeHere().order === 0) return (await held) as T;
+  // In a fill, how old an answer is, is known once it is there. One too old is waited for as well: of
+  // twenty that cannot use it, the first to read again then reads for all.
+  while (held !== undefined && madeAt.get(held)?.().order !== 0) {
+    await held.then(ignored, ignored);
+    if (joinable(held)) return (await held) as T;
+    const latest = place.memo?.get(place.key);
+    if (latest === held) break;
+    held = latest;
+  }
   return publish(ctx, place, run);
 }
 
@@ -266,35 +297,10 @@ export async function readFresh<T>(ctx: Ctx, key: string, run: () => Promise<T>)
  */
 function publish<T>(ctx: Ctx, { memo, key, inside }: Place, run: () => Promise<T>): Promise<T> {
   // Published before the first await, so a reader arriving in the same tick finds this read.
-  const flight = inside ? run() : current(ctx, run);
+  const { answer: flight, madeAt: made } = answered(() => (inside ? run() : current(ctx, run)));
+  madeAt.set(flight, made);
   memo?.publish(key, flight);
   return flight;
-}
-
-/**
- * One stack per (registry, clock) — never one per read.
- *
- * `cacheStack` owns a single-flight map, so a stack built per call joins nothing and the
- * cross-request stampede guard would be a no-op. Keyed on the clock because the stack's expiry
- * decision and the tiers' own have to agree: a tier registered with a frozen clock under a stack
- * reading the wall clock calls every entry expired, which is the shape that made the old read
- * tier undrivable by a test.
- */
-const stacks = new WeakMap<Clock, { tiers: readonly CacheTier[]; stack: CacheStack }>();
-
-const sameTiers = (a: readonly CacheTier[], b: readonly CacheTier[]): boolean =>
-  a.length === b.length && a.every((tier, index) => tier === b[index]);
-
-function stackFor(clock: Clock): CacheStack {
-  const tiers = registeredTiers();
-  const held = stacks.get(clock);
-  // Rebuilt whenever the registry changes — a boot that registers the shared tier after the first
-  // read, and `resetTiers()` between suites. Compared element-wise by identity: a tier object is
-  // registered once and never mutated, so two equal lists are the same ladder.
-  if (held !== undefined && sameTiers(held.tiers, tiers)) return held.stack;
-  const stack = cacheStack(tiers, { clock });
-  stacks.set(clock, { tiers, stack });
-  return stack;
 }
 
 /**
@@ -320,44 +326,6 @@ export function readThrough<T>(
   return readOnce(ctx, key, () =>
     placeOf(ctx, key).inside || eraOf(ctx) > 0
       ? run()
-      : fill(ctx.clock, key, { ttlMs, negativeTtlMs }, tags, run),
+      : fill(ctx, key, { ttlMs, negativeTtlMs }, tags, run),
   );
-}
-
-/** The two leases a filled entry may take: a value's, and a `null`'s when it differs. */
-interface Leases {
-  readonly ttlMs: number | null;
-  readonly negativeTtlMs: number | null;
-}
-
-/**
- * The read itself, through the tiers `@ultimat3/cache` has registered and no store of this
- * package's own. Runs once per key per request; the rest join it at the memo above.
- *
- * Everything this used to do by hand — the fence sampled before the load, `bestEffort` around
- * every tier call, the expiry — is `cacheStack`'s, which is the point: there was one read
- * cache too many, and the one that lived here was in no registry, so `invalidateTags` could not
- * reach it. A relative `ttlMs` and never an absolute expiry: the tier's own clock decides when
- * the entry dies, so a tier registered with a frozen clock is drivable end to end.
- *
- * A tagged entry promises to be current until its tag is busted, so it is read off the primary: a
- * standby that has not replayed the write behind the bust would refill it with the old row. One
- * with no tag promises its `ttlMs` and nothing else, and stays on the replica.
- */
-function fill<T>(
-  clock: Clock,
-  key: string,
-  { ttlMs, negativeTtlMs }: Leases,
-  tags: readonly CacheTag[],
-  run: () => Promise<T>,
-): Promise<T> {
-  // `null` is "the caller named none", never "never": every tier refuses a non-positive `ttlMs`
-  // and none has an immortal entry to offer, so omitting it falls to the tier's own default.
-  // `negativeTtlMs` is the stack's to apply (`ttlOptionsFor`): it alone knows the load was a null.
-  const load = tags.length === 0 ? run : () => withPrimaryReads(run);
-  return stackFor(clock).read(key, load, {
-    ...(ttlMs === null ? {} : { ttlMs }),
-    ...(negativeTtlMs === null ? {} : { negativeTtlMs }),
-    tags,
-  });
 }

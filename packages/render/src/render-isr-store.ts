@@ -58,6 +58,11 @@ export interface IsrTagFence {
   setIfCurrent(entry: IsrEntry, entities: readonly string[], sampled: string): IsrAnswer<boolean>;
 }
 
+/**
+ * What an app backs with its own storage. Nobody waits longer than 2 s for an answer, and a call that is
+ * given up on goes on: one that lands late is allowed for. Every call but `get` is made outside the
+ * request's own signal and deadline, so a store over a database keeps a page whose visitor has left.
+ */
 export interface IsrStore {
   /**
    * Present on a store that is safe to SHARE between processes under `onInvalidate: 'purge'`.

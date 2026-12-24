@@ -1,8 +1,8 @@
 // One thread. The directory is the URL: `app/messages/[id]/page.tsx` -> `/messages/:id`.
 //
-// `ssr`, `hydrate: 'never'`, 0kb — same reason as the list: the pinned
-// solid-js@2.0.0-experimental.16 publishes no DOM renderer, so `useLive` cannot run here and the
-// rows are rendered once, on the server, from the same bounded read `liveThread` declares.
+// `ssr`, `hydrate: 'never'`, 0kb: the thread and its composer work with no script. The rows are
+// rendered once, on the server, from the same bounded read `liveThread` declares; an island calling
+// `useQuery` on that live read is how they would move without a reload.
 //
 // The composer is a NATIVE form posting to the action's own HTTP projection. That is a real send
 // path with no client JS — `@ultimat3/http` parses `application/x-www-form-urlencoded`
@@ -11,16 +11,16 @@
 // lands here too, its code read once in `load`.
 
 import type { ActionAnswer } from '@ultimat3/action';
-import { useActionAnswer } from '@ultimat3/action';
-import { actorOf, useContext, uuidV7 } from '@ultimat3/core';
+import { useActionAnswer, useFormKey } from '@ultimat3/action';
+import { actorOf, useContext } from '@ultimat3/core';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { t } from '@ultimat3/i18n';
 import { defineRoute, type RouteParams } from '@ultimat3/render';
-import { Button, Icon } from '@ultimat3/ui';
+import { Button, DateTime, EmptyState, Icon } from '@ultimat3/ui';
 import { iconArrowLeft } from '@ultimat3/ui/icons/arrow-left';
 import { iconMessageSquare } from '@ultimat3/ui/icons/message-square';
 import { ActionRefusal, typedValues } from '../../../shared/ui/action-refusal';
 import { AppShell } from '../../../shared/ui/app-shell';
-import { EmptyState } from '../../../shared/ui/empty-state';
 import { type Thread, threadFor } from '../service';
 import styles from './page.module.scss';
 
@@ -37,6 +37,7 @@ export const config = defineRoute({
   load: async ({ params }): Promise<ThreadData> => ({
     thread: await threadFor(actorOf(useContext())?.id ?? null, params.id ?? ''),
     answer: useActionAnswer('sendMessage'),
+    formKey: useFormKey(),
   }),
   meta: () => ({ title: t('app.messages.thread.title'), robots: { index: false } }),
 });
@@ -45,6 +46,7 @@ export const config = defineRoute({
 interface ThreadData {
   readonly thread: Thread;
   readonly answer?: ActionAnswer | null;
+  readonly formKey?: string | null;
 }
 
 export function Page(props: {
@@ -67,7 +69,7 @@ export function Page(props: {
 
       {thread.messages.length === 0 ? (
         <EmptyState
-          glyph={iconMessageSquare}
+          icon={<Icon glyph={iconMessageSquare} />}
           title={t('app.messages.thread.empty')}
           description={t('app.messages.thread.emptyHelp')}
         />
@@ -81,9 +83,12 @@ export function Page(props: {
                     ? t('app.messages.you')
                     : (thread.namesById.get(message.authorId) ?? t('app.messages.them'))}
                 </span>
-                <time datetime={message.createdAt.toISOString()}>
-                  {stamp(message.createdAt, ctx.tz)}
-                </time>
+                <DateTime
+                  value={message.createdAt}
+                  timeZone={ctx.tz}
+                  dateStyle="medium"
+                  timeStyle="short"
+                />
               </header>
               <p class={styles.body}>{message.body}</p>
             </li>
@@ -94,8 +99,8 @@ export function Page(props: {
       <form class={styles.compose} method="post" action="/api/messages/send">
         <ActionRefusal answer={props.data.answer} />
         <input type="hidden" name="conversationId" value={conversationId} />
-        {/* One composer, one message: a double click sends this id twice (`send-message.ts`). */}
-        <input type="hidden" name="id" value={uuidV7()} />
+        {/* The page runs no script, so a double click is two requests: with the key, one message. */}
+        <input type="hidden" name={FORM_KEY_FIELD} value={props.data.formKey ?? ''} />
         <label class={styles.label} for="message-body">
           {t('app.messages.compose.label')}
         </label>
@@ -116,9 +121,3 @@ export function Page(props: {
     </AppShell>
   );
 }
-
-/** Formatted with the request's zone, passed explicitly. There is no ambient default, anywhere. */
-const stamp = (value: Date, timeZone: string): string =>
-  new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
-    value,
-  );

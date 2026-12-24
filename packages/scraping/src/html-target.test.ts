@@ -195,3 +195,35 @@ describe('unit · press, focus and accessibility offline', () => {
     ]);
   });
 });
+
+describe('unit · an address in a page is relative to its `<base href>`', () => {
+  const HTML =
+    '<base href="/shop/"><a id="next" href="orders?page=2">Next</a><iframe name="f" src="cart"></iframe><img src="a.png">';
+
+  test('a link leads where a browser would go', async () => {
+    const asked: string[] = [];
+    const target = htmlTarget({
+      driver: 'fixture',
+      lookup: (url) => {
+        asked.push(url);
+        return Promise.resolve({ url, html: HTML });
+      },
+      rules: { allowHosts: ['shop.test'] },
+      clock: frozenClock(),
+      source: 'test/fixtures',
+      start: { url: PAGE_URL, html: HTML },
+    });
+    await target.click('#next');
+    expect(asked).toEqual(['https://shop.test/shop/orders?page=2']);
+    expect(target.network.entries().map(({ url }) => url)).toContain(
+      'https://shop.test/shop/a.png',
+    );
+  });
+
+  test('and so does a frame, and with no `<base>` the page’s own address counts', async () => {
+    const framed = async (html: string) =>
+      (await targetOver({ url: PAGE_URL, html, frames: { f: '<p>inner</p>' } }).frames())[0]?.url;
+    expect(await framed(HTML)).toBe('https://shop.test/shop/cart');
+    expect(await framed('<iframe name="f" src="cart"></iframe>')).toBe('https://shop.test/cart');
+  });
+});

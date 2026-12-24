@@ -79,6 +79,14 @@ export function withPrimaryReads<T>(fn: () => T): T {
   return scope.run({ wrote: true, outer: open }, fn);
 }
 
+/**
+ * Whether a read here is sent to the primary for certain. What a reader keeps from one that was not
+ * may be a moment behind, and is no part of an answer `withPrimaryReads` is asked for.
+ */
+export function readsPrimary(): boolean {
+  return scope.get()?.wrote !== false;
+}
+
 /** The scope in flight, or `undefined` — which is every caller that never opened one. */
 export function replicaScope(): ReplicaScope | undefined {
   return scope.get();

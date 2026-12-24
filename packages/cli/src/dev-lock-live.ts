@@ -6,15 +6,39 @@ import { DevAlreadyRunningError, type DevLock, liveDevLock } from './dev-lock';
 import { reusedPid } from './dev-lock-identity';
 import { type DevServices, resolveServices } from './runtime-bindings';
 
-/** The lock of the `x dev` that wrote it and is still running; a reused pid is no holder. */
+/**
+ * The lock of the `x dev` that wrote it and is still running; a reused pid is no holder, and one
+ * that waits for a save to start again has nothing open and answers nobody.
+ */
 export async function liveDevLockChecked(stateDir: string): Promise<DevLock | undefined> {
   const lock = liveDevLock(stateDir);
-  return lock === undefined || (await reusedPid(lock)) ? undefined : lock;
+  return lock === undefined || lock.waiting === true || (await reusedPid(lock)) ? undefined : lock;
 }
 
 /** The live `x dev` holding this checkout's EMBEDDED database; an external one has no holder. */
 export async function embeddedHolder(services: DevServices): Promise<DevLock | undefined> {
   return services.db.mode === 'embedded' ? liveDevLockChecked(services.stateDir) : undefined;
+}
+
+/**
+ * `own` where nobody holds the embedded database, else `ask` of the `x dev` that does. One that
+ * claims the checkout after that look refuses `own` where the directory is opened, ahead of its
+ * first statement, so it is asked then: nothing ran.
+ */
+export async function besideDev<T>(
+  services: DevServices,
+  run: { readonly ask: (holder: DevLock) => Promise<T>; readonly own: () => Promise<T> },
+): Promise<T> {
+  const holder = await embeddedHolder(services);
+  if (holder !== undefined) return run.ask(holder);
+  try {
+    return await run.own();
+  } catch (error) {
+    const claimed =
+      error instanceof DevAlreadyRunningError ? await embeddedHolder(services) : undefined;
+    if (claimed === undefined) throw error;
+    return run.ask(claimed);
+  }
 }
 
 /**

@@ -8,9 +8,15 @@
 
 import { logger } from '@ultimat3/core';
 import type { AuthSession, AuthUser } from './adapter';
+import { sweepAfterCommit } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
-import { announceSessionEvent, endUserSessions, hasSessionListeners } from './session-events';
+import {
+  announceSessionEvent,
+  endUserSessions,
+  hasSessionListeners,
+  sweptTwice,
+} from './session-events';
 
 /**
  * Every revocation is logged before it runs, with the reason the caller gave. An incident review
@@ -54,7 +60,7 @@ export async function revokeOrgSessions(
     announced = members.map((member) => member.id);
     await announceSessionEvent({ kind: 'ended-for-org', orgId, userIds: announced });
   }
-  const deleted = await auth.adapter.deleteSessionsForOrg(orgId);
+  const deleted = await sweptTwice(() => auth.adapter.deleteSessionsForOrg(orgId));
   if (listening && deleted > 0) {
     const current = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
     // Snapshot the second read too: a listener is awaited while membership can change again.
@@ -71,6 +77,9 @@ export async function revokeOrgSessions(
  * Everything minted before an instant. The sweep that follows a rotated `SESSION_SECRET` or a
  * suspected dump: it needs no enumeration of users, so it is the one that works when the list of
  * affected accounts is exactly what is not known yet.
+ *
+ * Take `before` from the database (`select now()`). Its clock dates a session, and `new Date()` on a
+ * machine that is behind it leaves the newest ones alive.
  *
  * When the adapter can list the matching rows, each one is announced as `ended` before the delete,
  * so a push listener removes exactly the devices on those sessions and leaves live ones alone. The
@@ -92,7 +101,7 @@ export async function revokeSessionsCreatedBefore(
     await announceEnded((await list(before)).filter((session) => !named.has(session.id)));
   }
   await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
-  return await auth.adapter.deleteSessionsCreatedBefore(before);
+  return await sweptTwice(() => auth.adapter.deleteSessionsCreatedBefore(before));
 }
 
 async function announceEnded(sessions: readonly AuthSession[]): Promise<void> {
@@ -131,6 +140,7 @@ export async function disableUser(
   // No row came back: either there is no such user, or the adapter did not return the update.
   // Both mean the account is not known to be disabled, and reporting success would be a lie.
   if (user === null) throw authWriteFailed('updateUser', 'x_users');
+  sweepAfterCommit(auth.adapter, userId, null);
   const sessionsRevoked = await endUserSessions(auth.adapter, userId, null);
   let apiKeysRevoked = 0;
   for (const key of await auth.adapter.listApiKeys(userId)) {

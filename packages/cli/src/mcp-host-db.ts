@@ -1,15 +1,17 @@
 // The database behind one MCP tool call. A session lives beside `x dev` for hours and PGlite takes
-// one opener, so the embedded directory is never held between calls: the `x dev` that has it
-// answers, and with none running it is opened for the call and released with its last user.
+// one opener, so the `x dev` that has the embedded directory answers. With none running it is opened
+// here and kept a little past the call, because an agent asks again and an open costs 0.5 to 0.9 s;
+// whoever else wants it meanwhile gets it at once.
 
-import { retryMemo, UltimateError } from '@ultimat3/core';
+import { logger, renderThrowable, retryMemo, systemClock, UltimateError } from '@ultimat3/core';
 import type { DbClient } from '@ultimat3/db';
-import { ensureReadOnlyRole, readOnlyQuery } from '@ultimat3/db';
+import { ensureReadOnlyRole, pgliteDataDir, readOnlyQuery } from '@ultimat3/db';
 import type { JobDriver } from '@ultimat3/jobs';
 import type { QueryLimits, QueryRows } from '@ultimat3/mcp';
 import { McpQueryRejectedError } from '@ultimat3/mcp';
 import { loadAppRuntime } from './app-runtime';
-import { embeddedHolder } from './dev-lock-live';
+import { dataDirWanted, heldDataDir } from './dev-data-dir-lock';
+import { besideDev } from './dev-lock-live';
 import { askDoor, DOOR_MAX_ROWS, type Held, heldClient } from './dev-lock-live-read';
 import { heldJobDriver } from './jobs-driver';
 import type { DevServices, Env } from './runtime-bindings';
@@ -27,6 +29,8 @@ export interface OpenedDb {
 export interface LazyServices {
   readonly services: DevServices;
   use<T>(run: (opened: OpenedDb) => Promise<T>): Promise<T>;
+  /** `run`, a boot of this process's own over the same embedded directory, with this one closed. */
+  aside<T>(run: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -111,19 +115,34 @@ const closedHost = (): UltimateError =>
     retry: 'terminal',
   });
 
+/** How long an embedded database nobody else wants is kept after the last call that used it. */
+const IDLE_HOLD_MS = 30_000;
+/** How often a kept one is asked whether somebody waits: the wait an `x dev` has beside a session. */
+const YIELD_POLL_MS = 100;
+
 /**
  * The database boots on FIRST USE and calls in flight together share it: answering `routes.list`
  * must not pay a PGlite boot. Same resolver and same drivers as `x dev` — a dev-only second driver
  * is exactly the bug that design exists to prevent. An external database, which takes any number of
- * clients, stays open for the session. Exported as the boot seam a test drives without a server.
+ * clients, stays open for the session; the embedded one for `idleMs` past its last user, or until
+ * another opener waits or it is no longer this session's alone (`dataDirWanted`). Exported as the
+ * boot seam a test drives without a server.
  */
-export function lazyServices(input: { readonly root: string; readonly env: Env }): LazyServices {
+export function lazyServices(input: {
+  readonly root: string;
+  readonly env: Env;
+  readonly idleMs?: number;
+}): LazyServices {
   const services = resolveServices(input.root, input.env);
   const embedded = services.db.mode === 'embedded';
+  const dataDir = pgliteDataDir(services.db.url);
+  const idleMs = Number.isFinite(input.idleMs) ? Number(input.idleMs) : IDLE_HOLD_MS;
   let boot: Promise<{ readonly running: RunningServices; readonly opened: OpenedDb }> | undefined;
   let released: Promise<void> = Promise.resolve();
   let users = 0;
   let closed = false;
+  let idle: ReturnType<typeof setInterval> | undefined;
+  let steppedAside: Promise<unknown> = Promise.resolve();
 
   const start = async () => {
     // The release before this boot, whatever it answered: it reported its own failure.
@@ -135,6 +154,7 @@ export function lazyServices(input: { readonly root: string; readonly env: Env }
     return { running, opened: ownDb(running) };
   };
   const release = (): Promise<void> => {
+    clearInterval(idle);
     const last = boot;
     boot = undefined;
     // After the one before it, which reported its own failure. A boot that rejected unwound itself
@@ -144,31 +164,74 @@ export function lazyServices(input: { readonly root: string; readonly env: Env }
       .then(async () => (await last?.catch(() => undefined))?.running.stop());
     return released;
   };
+  /** Past the last user: given up at once when another opener waits, else kept `idleMs` for the next. */
+  const keepOrRelease = async (): Promise<void> => {
+    if (boot === undefined) return;
+    const wanted = idleMs === 0 || (await dataDirWanted(dataDir));
+    // Another call came, or the host closed, while that was asked.
+    if (users > 0 || boot === undefined) return;
+    if (wanted) return release();
+    const until = systemClock.monotonic() + idleMs;
+    clearInterval(idle);
+    idle = setInterval(async () => {
+      const over = systemClock.monotonic() >= until || (await dataDirWanted(dataDir));
+      // A call that came meanwhile has it, and asks again when it is done.
+      if (!over || users > 0 || boot === undefined) return;
+      await release().catch((error: unknown) => {
+        logger.warn('the embedded database did not close cleanly', {
+          cause: renderThrowable(error),
+        });
+      });
+    }, YIELD_POLL_MS);
+  };
+
+  const own = async <T>(run: (opened: OpenedDb) => Promise<T>): Promise<T> => {
+    if (closed) throw closedHost();
+    // Kept from the last call, and deleted or opened by somebody else since. The timer above sees it
+    // too, but not while this thread is busy, and a call read the deleted one then.
+    if (users === 1 && heldDataDir(dataDir)?.isUntouched() === false) void release();
+    boot ??= start();
+    // A boot that REJECTED is not an answer to keep: a Postgres that refused one connection
+    // wedged every later tool call in the session with that first error.
+    const mine = boot;
+    const { opened } = await mine.catch((error: unknown) => {
+      if (boot === mine) boot = undefined;
+      throw error;
+    });
+    return run(opened);
+  };
 
   return {
     services,
     async use<T>(run: (opened: OpenedDb) => Promise<T>): Promise<T> {
       if (closed) throw closedHost();
-      const lock = await embeddedHolder(services);
-      if (lock !== undefined) {
-        return run(await heldDb(input.root, { lock, stateDir: services.stateDir }));
+      for (let seen: unknown; seen !== steppedAside; ) {
+        seen = steppedAside;
+        await seen;
       }
-      if (closed) throw closedHost();
+      // Counted in the turn of that last look, and through the look for a holder: `aside` that found
+      // nobody then booted beside a call about to open the same directory.
       users += 1;
       try {
-        boot ??= start();
-        // A boot that REJECTED is not an answer to keep: a Postgres that refused one connection
-        // wedged every later tool call in the session with that first error.
-        const mine = boot;
-        const { opened } = await mine.catch((error: unknown) => {
-          if (boot === mine) boot = undefined;
-          throw error;
+        return await besideDev(services, {
+          ask: async (lock) => run(await heldDb(input.root, { lock, stateDir: services.stateDir })),
+          own: () => own(run),
         });
-        return await run(opened);
       } finally {
         users -= 1;
-        if (embedded && users === 0) await release();
+        if (embedded && users === 0) await keepOrRelease();
       }
+    },
+    async aside<T>(run: () => Promise<T>): Promise<T> {
+      if (!embedded) return run();
+      const booted = (async () => {
+        while (users > 0) await Bun.sleep(YIELD_POLL_MS);
+        await release();
+        return run();
+      })();
+      // A call that comes meanwhile waits, then finds what `run` started: its lock names this process.
+      steppedAside = booted.catch(() => undefined);
+      return booted;
     },
     async close(): Promise<void> {
       if (closed) return;

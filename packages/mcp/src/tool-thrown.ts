@@ -4,6 +4,7 @@
 
 import type { ErrorAudience } from '@ultimat3/core';
 import { toProblem } from '@ultimat3/http';
+import type { McpOutcome } from './audit';
 import { outcomeForCode } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { asFrameworkError, renderFrameworkError } from './framework-error';
@@ -29,11 +30,18 @@ export function thrownResponse(
   caller: McpCaller,
   audience: ErrorAudience,
   audit: McpAuditor,
+  /** What the gate that refused decided, for a code of the app's own. Default: read off the code. */
+  outcome?: McpOutcome,
 ): JsonRpcResponse {
   const framework = asFrameworkError(error);
   if (framework !== undefined) {
     audit.toolCall(
-      { tool: name, outcome: outcomeForCode(framework.code), caller, code: framework.code },
+      {
+        tool: name,
+        outcome: outcome ?? outcomeForCode(framework.code),
+        caller,
+        code: framework.code,
+      },
       { error },
     );
     const text = renderFrameworkError(framework, audience);

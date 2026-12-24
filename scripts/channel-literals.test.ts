@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: every fixture below is SOURCE TEXT — a
 // literal ${…} inside a single-quoted string is the topic-building shape under test.
 // The enforcement half of `scripts/channel-literals.ts`, run by the gate's `unit` step like every
-// `scripts/**/*.test.ts`. Written against plan 101 slice 09's `channel()` / `useChannel()` /
-// `publishRecords()` before that API lands, so every shape is a fixture rather than a tree file.
+// `scripts/**/*.test.ts`. Every shape is a fixture rather than a tree file, and every call the finding
+// tells an author to write is one `@ultimat3/realtime` exports.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import {
@@ -25,8 +25,11 @@ describe('a topic spelled outside the declaration', () => {
     expect(kinds("useChannel('posts:1', { onEvent });")).toEqual(['literal:useChannel(']);
     expect(kinds("await hub.subscribe('posts', handler);")).toEqual(['literal:subscribe(']);
     expect(kinds('client.unsubscribe("posts");')).toEqual(['literal:unsubscribe(']);
-    expect(kinds("publishRecords('posts', { id }, 'post', rows);")).toEqual([
-      'literal:publishRecords(',
+    expect(kinds("publishChannelEvent('posts', { id }, event);")).toEqual([
+      'literal:publishChannelEvent(',
+    ]);
+    expect(kinds("subscribeChannelEvents('posts', { id }, handler);")).toEqual([
+      'literal:subscribeChannelEvents(',
     ]);
   });
 
@@ -47,12 +50,24 @@ describe('a topic spelled outside the declaration', () => {
     expect(finding.fix).toContain('useChannel(decl, params)');
     expect(finding.fix).toContain('bun run channel-literals --json');
   });
+
+  test('every call the fix names is one an app can import', async () => {
+    const [site] = channelLiterals(AT, "useChannel('posts:1');");
+    const { fix } = channelFinding(site ?? expect.unreachable('no site'));
+    const [browser, server] = [
+      await import('@ultimat3/realtime'),
+      await import('@ultimat3/realtime/server'),
+    ];
+    const called = [...fix.matchAll(/([A-Za-z]+)\((?:decl|name),/g)].map((match) => match[1] ?? '');
+    expect(called).toEqual(['channel', 'useChannel', 'publishChannelEvent']);
+    expect(called.filter((name) => !(name in browser) && !(name in server))).toEqual([]);
+  });
 });
 
 describe('what passing a channel looks like, and is never reported', () => {
   test('a declaration, a call on one, or an identifier', () => {
     expect(kinds('useChannel(postChannel, { id });')).toEqual([]);
-    expect(kinds('publishRecords(feed, { orgId }, posts, rows);')).toEqual([]);
+    expect(kinds('publishChannelEvent(feed, { orgId }, event);')).toEqual([]);
     expect(kinds('const postTopic = postChannel.topic({ id });')).toEqual([]);
     expect(kinds('await ctx.posts.publish(postId(input.postId));')).toEqual([]);
   });

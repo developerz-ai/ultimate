@@ -32,11 +32,24 @@ describe('unit · columns named on the command line', () => {
   });
 
   test.each([
-    ['another tool’s type', ['name:string', 'qty:int'], 'x g resource invoice name:text qty:int'],
+    [
+      'another tool’s type, each of them',
+      ['name:string', 'qty:int'],
+      'x g resource invoice name:text qty:integer',
+    ],
     ['a misspelled type', ['name:text', 'due:dat'], 'x g resource invoice name:text due:date'],
     ['no type at all', ['number'], 'x g resource invoice number:text'],
     ['a word every object answers to', ['name:constructor'], 'x g resource invoice name:text'],
-    ['a timestamp', ['name:text', 'at:timestamp'], 'x g resource invoice name:text at:date'],
+    [
+      'an instant, which no form can read',
+      ['name:text', 'startsAt:timestamp', 'endsAt:datetime:nullable'],
+      "x g resource invoice name:text   # then add startsAt: timestamp(), endsAt: timestamp() to the slice's entity.ts by hand",
+    ],
+    [
+      'nothing but an instant',
+      ['at:timestamptz'],
+      "x g resource invoice title:text   # then add at: timestamp() to the slice's entity.ts by hand",
+    ],
     [
       'a name the generator declares',
       ['name:text', 'orgId:uuid'],
@@ -79,29 +92,21 @@ describe('unit · columns named on the command line', () => {
   ])('%s is refused with the corrected command', (_what, words, fix) => {
     const refused = refusal(() => read(...words));
     expect(refused.fix).toBe(fix);
-    // One correction at a time: the printed command is at least one step nearer, never the same.
-    expect(refused.fix).not.toBe(`x g resource invoice ${words.join(' ')}`);
+    // As a shell reads it, and accepted: no second refusal behind the first.
+    const pasted = (fix.split('   #')[0] ?? '').replaceAll("'", '').split(' ').slice(4);
+    expect(() => read(...pasted)).not.toThrow();
   });
 
-  test('following each fix ends at a command that is accepted', () => {
-    let words: readonly string[] = ['total:float', 'orgId:uuid', 'qty:int?', 'ok:bool:nullable'];
-    for (let step = 0; step < 8; step += 1) {
-      const current = words;
-      try {
-        expect(readColumns(current, 'resource', 'invoice')?.map((column) => column.name)).toEqual([
-          'title',
-          'total',
-          'qty',
-          'ok',
-        ]);
-        return;
-      } catch (error) {
-        if (!(typeof error === 'object' && error !== null && 'fix' in error)) throw error;
-        // As a shell reads it: a word not corrected yet may still be quoted.
-        words = String(error.fix).replaceAll("'", '').split(' ').slice(4);
-      }
+  test('one refusal names every word that is wrong', () => {
+    const refused = refusal(() =>
+      read('total:float', 'orgId:uuid', 'qty:int?', 'ok:bool:nullable'),
+    );
+    for (const word of ['total:float', 'orgId:uuid', 'qty:int?', 'ok:bool:nullable']) {
+      expect(refused.cause).toContain(`"${word}"`);
     }
-    expect.unreachable('the fixes never reached an accepted command');
+    expect(refused.fix).toBe(
+      'x g resource invoice title:text total:money qty:integer:nullable ok:boolean',
+    );
   });
 
   test('a corrected command keeps the flags of the run it corrects', () => {

@@ -11,6 +11,7 @@ import { classify, own } from './public-api-compat';
 import { isConsumedOnly } from './public-api-consumed';
 import type { ApiLock, ApiSnapshot } from './public-api-lock';
 import { LOCK_FORMAT } from './public-api-lock';
+import { withWidened } from './public-api-widened';
 
 export interface ApiBreak {
   readonly kind: 'changed' | 'removed';
@@ -49,7 +50,8 @@ export function diffApi(lock: ApiSnapshot, tree: ApiSnapshot): ApiDiff {
         breaks.push({ kind: 'removed', specifier, name, why: 'it is no longer exported' });
         continue;
       }
-      const change = classify(recorded, current, isConsumedOnly(specifier, name));
+      const judged = withWidened(specifier, name, recorded, current);
+      const change = classify(judged, current, isConsumedOnly(specifier, name));
       if (change.kind === 'break')
         breaks.push({ kind: 'changed', specifier, name, why: change.why });
       else if (change.kind === 'compatible') compatible.push({ specifier, name, why: change.why });

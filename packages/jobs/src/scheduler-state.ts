@@ -36,18 +36,36 @@ export interface SchedulerState {
    * result per job, in order. `undefined` when the watermark is already at or past this
    * occurrence: another dispatcher fired it, and nothing is queued.
    *
-   * It was `driver.enqueue` per job and then `markFired`. Anything between the two left the
-   * watermark behind jobs already queued, the next round fired the occurrence again, and the
-   * occurrence-scoped idempotency key absorbs that only while the first job is still LIVE.
+   * Where the two are not one write (`fireThroughDriver`), an occurrence cut between them is fired
+   * again, and each job then has to be known by an id of its own: the occurrence-scoped idempotency
+   * key absorbs a second enqueue only while the first job is still LIVE.
    */
   fire(driver: JobDriver, fire: ScheduledFire): Promise<readonly EnqueueResult[] | undefined>;
 }
 
 /**
+ * The id of the row one job of one occurrence is queued under, the same whoever fires it and however
+ * often: every driver answers an id that names a row, finished or not, `deduped`. The occurrence key
+ * alone is given up when the run ends, so an occurrence fired again after that ran again.
+ *
+ * Of what the row IS — its name, tenant and key — and never its place in the fire: the next build may
+ * list other jobs for the occurrence, and a new one in an old one's place would be taken for it, or
+ * an old one that moved run again. The order goes beside the id, as `EnqueueRequest.place`.
+ */
+function fireJobId(fire: ScheduledFire, job: EnqueueRequest): string {
+  const row = [fire.task, fire.occurrenceMs, job.name, job.tenantId ?? null, job.idempotencyKey];
+  const hash = new Bun.CryptoHasher('sha256').update(JSON.stringify(row)).digest('hex');
+  // A UUIDv7 stamped with the occurrence: the pg column is a `uuid`, and ids are read by age.
+  const at = Math.max(0, fire.occurrenceMs).toString(16).padStart(12, '0');
+  return `${at.slice(0, 8)}-${at.slice(8)}-7${hash.slice(0, 3)}-8${hash.slice(3, 6)}-${hash.slice(6, 18)}`;
+}
+
+/**
  * The fire for a store that cannot share a statement with the queue: the watermark is checked,
- * the jobs go through `driver.enqueue`, and the watermark moves last. Not atomic across a crash —
- * which is why `postgresSchedulerState` does not use it against the pg driver — but exact for the
- * memory pair, where nothing can fail between the steps and no second process exists.
+ * the jobs go through `driver.enqueue`, and the watermark moves last. Not atomic: a process that
+ * dies before the mark, or a database that refuses it, leaves the occurrence to be fired again, and
+ * `fireJobId` is what makes the second fire add no row the first one did — for as long as the queue
+ * remembers a finished row (`RedisJobDriverOptions.doneTtlMs`).
  */
 export async function fireThroughDriver(
   state: Pick<SchedulerState, 'lastFiredAt' | 'markFired'>,
@@ -57,7 +75,9 @@ export async function fireThroughDriver(
   const last = await state.lastFiredAt(fire.task);
   if (last !== undefined && last >= fire.occurrenceMs) return undefined;
   const results: EnqueueResult[] = [];
-  for (const request of fire.jobs) results.push(await driver.enqueue(request));
+  for (const [place, job] of fire.jobs.entries()) {
+    results.push(await driver.enqueue({ place, ...job, id: job.id ?? fireJobId(fire, job) }));
+  }
   await state.markFired(fire.task, fire.watermarkMs ?? fire.occurrenceMs);
   // What an operator reads as "last fired". After the watermark, so a record never names an
   // occurrence a crash would fire again.

@@ -73,7 +73,7 @@ A count reads no row, so it is not audited. Upgrading from a release that counte
 |---|---|
 | `?f.<field>=<value>` | the field's default operator (`contains` for text, `eq` otherwise) |
 | `?f.<field>.<op>=<value>` | `eq` `neq` `contains` `gt` `gte` `lt` `lte` `in` (repeat the parameter) `is-null` (`true` / `false`) — the ones the field's shape answers |
-| `?scope=<name>` | a declared scope; absent is the default; `*` is no scope at all — what a related card's link opens. A scope may not be declared as `*` |
+| `?scope=<name>` | a declared scope; absent is the default; `*` is no scope at all — what a related card's link and a home tile open. The filter bar, the paging links and the way back from a batch keep it. A scope may not be declared as `*` |
 | `?sort=<field>:<asc\|desc>` | a sortable field. A `money()` column sorts by currency, then minor (`As of 2026-11-19`): amounts compare only within a currency, so each currency is a group, and the id breaks ties; it answered 500 `X_INVARIANT_VIOLATED` before |
 | `?cursor=<signed>` | keyset position on `(sort, id)`: any number of rows sharing a sort value, and NULLs (last ascending, first descending), are reached both ways |
 
@@ -375,7 +375,8 @@ The `/_x` **dev** dashboard is a standalone page with no stylesheet pipeline, so
 | Theme | follows the OS; explicit `localStorage` choice wins; applied before first paint → [Theming](Theming) |
 | Strings | every label through `t()`. `labelKey` fields in the permission and field tables exist so no view holds a sentence. Every key a declaration derives — branding, nav, titles, fields, sections, scopes, columns, action labels (`labelKey`, absent: `admin.action.<name>`) and their input fields — is `admin.catalogKeys()`; `x verify`'s `i18n` step asks each app catalog for exactly that list (`X_CATALOG_MISSING_KEYS`) → [I18n](I18n) |
 | Timestamps | the admin refuses to render a timestamp without an IANA zone; the actor's zone comes from the session → [Timezones and dates](Timezones-And-Dates) |
-| Money columns | `{ minor, currency }` formatted with `Intl.NumberFormat`; the raw minor value on hover → [Money](Money) |
+| Money columns | `{ minor, currency }` formatted with `Intl.NumberFormat` → [Money](Money) |
+| Money in a form | typed as the list shows it, in the operator's locale (`As of 2026-12-24`): `19.99` or `25` in English, `19,99` in German, `1500` for yen, `1.234` for a dinar. It was minor units before: `25` stored 25 cents. What is stored is unchanged. Text that is no amount is a 422 with the reason at its box. A post without `<field>.scale` (a script, a test, a form opened before the upgrade) is still minor units, whole digits only |
 
 ## Render modes
 

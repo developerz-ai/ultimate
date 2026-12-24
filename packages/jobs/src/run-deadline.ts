@@ -3,6 +3,7 @@
 
 import { isUltimateError, logger, MAX_TIMER_MS, renderThrowable } from '@ultimat3/core';
 import { JobTimeoutError } from './errors';
+import { bodyOutcome } from './step-scope';
 
 /**
  * The run's deadline. It CANCELS before it rejects, and the order is the whole point: the caller
@@ -24,6 +25,13 @@ export function raceTimeout(
     let expired = false;
     const timer = setTimeout(
       () => {
+        // The body is over and its limiter is still giving the place back: the run ends as the body did.
+        // Never waited on past here: a store that does not answer would hold this worker for good.
+        const body = bodyOutcome(cancel.signal);
+        if (body !== undefined) {
+          body.then(resolve, reject);
+          return;
+        }
         expired = true;
         const failure = new JobTimeoutError({ job, timeoutMs });
         cancel.abort(failure);

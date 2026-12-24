@@ -121,7 +121,11 @@ export function spendQueryLimit(
   return spendReadLimit(queryName(target), target.rateLimit, { ...caller, surface: 'live' });
 }
 
-/** Changing the build changes the epoch, which forces reconnects to refetch: core's `APP_VERSION`. */
+/**
+ * What a cursor of `LiveQuery.resume()` was minted under: `APP_VERSION` alone, `'dev'` where none is
+ * set, as in an image that names only its `BUILD_ID`. The sync node reads no epoch: whether a page that
+ * reconnects is read anew is decided by how far back its window goes (`@ultimat3/realtime`, `cursor.ts`).
+ */
 export function liveEpoch(): string {
   return appVersion();
 }

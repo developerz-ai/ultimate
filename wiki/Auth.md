@@ -63,15 +63,68 @@ without it is read one `findUserById` per distinct id, the same answer.
 | revocation is immediate | the user row is re-read on every request, so a revoked role takes effect on the next one |
 | one statement per request | `authenticate` reads the session and its user in one join on `postgresAuthAdapter` (was two; `As of 2026-11`, `authenticate-statements.test.ts`), through the adapter's optional `getSessionWithUser(id)` → `{ session, user \| null } \| null`. An adapter without it gets `getSession` then `findUserById`, the same answer; `authAdapterConformance` holds one that has it to exactly that answer. A slid idle window adds its one write |
 | the cookie | `__Host-x_session`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, `Max-Age` |
-| brute force | per-IP, per-account and per-org buckets (`X_ACCOUNT_LOCKED`); every login failure is one indistinguishable `X_UNAUTHENTICATED`. `rateLimit: { scope: 'shared' }` makes the count one for the fleet. The org bucket (`orgMaxAttempts`, default 100 per window) can be exhausted by someone who knows about 20 of an org's addresses, locking its password sign-in — kept by decision ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md#known-gaps)) |
+| behind a read replica | who somebody is and what they may do is read on the primary (`As of 2026-12`): sign-in, sessions, second factors, passkeys, API keys and the OAuth server, wherever they are asked. So a reset or a revocation counts at once, however far behind the replica is. `findUsersByIds`, the names on a page, is the one read left to the replica |
+| brute force | per-IP, per-account and per-org buckets (`X_ACCOUNT_LOCKED`); every login failure is one indistinguishable `X_UNAUTHENTICATED`. `rateLimit: { scope: 'shared' }` makes the count one for the fleet, timed by the database's clock and no pod's (`As of 2026-12`): one an hour ahead locked an account for 75 minutes instead of 15. The org bucket (`orgMaxAttempts`, default 100 per window) can be exhausted by someone who knows about 20 of an org's addresses, locking its password sign-in — kept by decision ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md#known-gaps)) |
 
 **Signing out** is `logout(auth, token)` for the row plus `signOutHeaders()` on the response: it
 expires the session cookie and sends `Clear-Site-Data: "cache", "storage"`
 (`SIGN_OUT_CLEAR_SITE_DATA`), so the browser drops the previous principal's IndexedDB, storage,
 service worker and cached pages. Revocation at scale is `revokeUserSessions`, `revokeOrgSessions`,
 `revokeSessionsCreatedBefore` (after rotating a secret) and `disableUser`, which also revokes the
-user's live API keys. A `passwordHash` change through `updatePrivileges` ends every other session
-of that user — all of them when no session of theirs is passed, as in a reset.
+user's live API keys. Each also ends a session that an open transaction was rotating meanwhile
+(`As of 2026-12`), and a session is dated by the database's clock, so `revokeSessionsCreatedBefore` reaches
+one opened on a server whose own clock runs ahead. Take the instant from the database as well
+(`select now()`): `new Date()` on a machine that is behind leaves the newest sessions, an attacker's among
+them. A `passwordHash` change through `updatePrivileges` ends every other session of that user — all of
+them when no session of theirs is passed, as in a reset.
+
+### What a password reset ends, and what it leaves
+
+**A reset ends what the password opened** (`As of 2026-12`). Everything else is a credential of its own:
+whoever added one keeps it until you end it.
+
+| | After `updatePrivileges(auth, userId, { passwordHash })` |
+|---|---|
+| sessions, whichever way they were opened | ended. A sign-in by passkey, link or provider that was still running stands, as its own credential does |
+| a sign-in with the old password that was still running | refused, and it stores nothing: neither a session nor its hash. One with the same password as before the change goes on |
+| a second-factor step already open | ended, whichever way it was opened: the person signs in again. Rarely with no reset too, when another sign-in stored a stronger hash of the same password in between |
+| the second factor itself, and its recovery codes | kept, and asked for at the next sign-in |
+| passkeys | kept: `auth.adapter.deletePasskey(userId, id)` ends one |
+| API keys the person owns | kept: `revokeApiKey(auth.adapter, id)` ends one |
+| grants to OAuth clients (an MCP client, a partner) | kept: `oauth.revoke({ subject: userId })` on your [authorization server](#authorization-server) ends them all |
+| linked providers, Google or an SSO issuer | kept, and there is no function: `delete from x_accounts where user_id = '<id>'` |
+
+For an account somebody else got into, end those too, after the reset:
+
+```ts
+import { type Auth, type AuthorizationServer, revokeApiKey } from '@ultimat3/auth';
+
+export async function endOtherWaysIn(auth: Auth, userId: string, oauth?: AuthorizationServer) {
+  for (const { id } of await auth.adapter.listPasskeys(userId)) {
+    await auth.adapter.deletePasskey(userId, id);
+  }
+  for (const key of await auth.adapter.listApiKeys(userId)) {
+    if (key.userId === userId) await revokeApiKey(auth.adapter, key.id);
+  }
+  await oauth?.revoke({ subject: userId });
+}
+```
+
+**Neither side waits for the other** (`As of 2026-12`). A sign-in reads the account once more after its
+session is stored; a reset, and `disableUser`, end the sessions they find once the change is committed. In
+a `withTransaction` that is after the outermost commit, and a sign-in in the same transaction with the new
+password stands. The old session can still be used for a moment after that commit: milliseconds, or as long
+as one password check takes where the sign-in was the one inside the transaction. Three things are left:
+
+- A process that dies in the moment between the commit and the sweep leaves a session opened with the
+  old password while the reset was being made. A commit whose answer was lost (`X_DB_COMMIT_UNKNOWN`) is
+  the same case. Reset the password again, or call `revokeUserSessions(auth, userId, reason)`. When the
+  database does not answer, the check is tried four times and then logged as
+  `auth.session.check_after_commit_failed`, with that call as its `fix`.
+- A transaction your code opened by hand (`BEGIN`, another library's) is not seen. Around a reset there,
+  call `revokeUserSessions` after it has committed.
+- An `AuthAdapter` of your own without `replacePasswordHash` can store the old password again when a
+  sign-in with it upgrades an older hash during the reset. The `web` role says so at boot, once.
 
 **What a sign-in owns ends with it**, `As of 2026-12`. A cookie sign-in's actor carries
 `sessionId` (auth sets it on no api key's, agent's or service's actor; a constructor keeps one a
@@ -118,6 +171,7 @@ bound to its provider. An id token is verified against the provider's JWKS. An i
 | `discoverOAuthProvider` | refuses a document whose `issuer` is not the one asked for (a trailing slash aside) |
 | `emailDomains: ['corp.example']` on `oidcLogin`, `discoverOAuthProvider` or `oidcIdentityProvider` (`As of 2026-12`) | the exact domains this issuer may vouch for; list each subdomain. An address outside them is unverified, whatever the issuer says: it neither links nor creates an account. An empty list or a wildcard is `X_CONFIG_INVALID`. **State it for every issuer one customer or company runs.** Left out, an issuer you registered links to an account of the org its sign-in names (`orgId` from `toActor` or `resolveGrants`) or one it already signs in. An account outside every org, signed in by no other provider, is linked only by an issuer whose sign-in names no org: your own, first-party one (logged `auth.oauth.linked_without_email_domains`). Any other account at the address is `X_UNAUTHENTICATED`, its `fix:` naming the option. An account it makes is its own people's, and [opens to no other proof of the address](#an-account-an-issuer-made). `github` and `google` need none |
 | an account whose address was never verified (`As of 2026-12`) | never linked, by any provider, however unused it looks: [what an operator does](#an-account-whose-address-was-never-verified) |
+| a sign-in that moves an account out of its org (`As of 2026-12`) | when `resolveGrants` or `toActor` answers another `orgId` than the account has, or `null`, whatever it does not name is cleared: `roles`, `scopes` and the direct `permissions`, which it cannot name. What was held in one org is not held in the next. `null` also revokes the person's API keys that name an org, as `memberInvite.revoke` does. Logged as `auth.oauth.org_change_cleared_grants`. **Name the `roles` whenever you name the `orgId`.** An account in no org that joins its first keeps what it has, and one that stays in its org keeps what the mapping leaves out |
 | a first sign-in (`As of 2026-12`) | the user, the verified stamp and the provider account are one write: cut short, it leaves nothing and the next attempt starts over. An `AuthAdapter` of your own stores `CreateUserInput.account` and `emailVerifiedAt` in the write that creates the row |
 | a public client (`As of 2026-10-18`) | `tokenEndpointAuth: 'none'` on the provider, `discoverOAuthProvider` or `credentials`: no `<PROVIDER>_CLIENT_SECRET` is read and no `client_secret` is sent; PKCE still is. `'client_secret_basic'` sends the pair in `Authorization: Basic`. Absent: `'client_secret_post'`, unchanged |
 | `apple` | not a built-in since 26.0.0 ([#709](https://github.com/developerz-ai/ultimate/issues/709)): Apple POSTs its callback and both callback routes are GET, so it could never complete a sign-in. An app that needs it registers its own with `registerOAuthProvider` |
@@ -356,7 +410,7 @@ same option. The write half is exported too — `mfaChallengeOf`, `mfaChallengeC
 
 Mount each leg with its `meta` verbatim — `{ method: leg.method, path: leg.path, handler: (request) => leg.handle(request.raw), meta: leg.meta }`. The ACS (POST) declares `csrf: 'cookieless'` and `authenticate: () => null`: the IdP answers with an auto-submitted cross-site form, which the csrf stage refuses on any other route (`403 X_CSRF_BLOCKED`). CSRF is held there by the protocol instead — the answer must carry this browser's RelayState, checked against the HMAC-sealed state cookie, and its assertion must answer this request's ID.
 
-**SAML scope.** SP-initiated only: an AuthnRequest over HTTP-Redirect with RelayState, the response over HTTP-POST. Signed assertions are required; encrypted assertions, SHA-1 and RSA under 2,048 bits are refused; `trustEmail` is required, because SAML has no `email_verified`, and `trustEmail: true` requires `emailDomains` — an IdP's admin can assert any address, so only an address in a listed domain (exact; list each subdomain) is verified, and one outside it can neither link to an existing account nor create one (`trustEmail: true` with no domains is a type error and `X_CONFIG_INVALID` at construction); clock skew is ±60 s (`skewMs`). `parseSamlMetadata(xml)` → `{ entityId, ssoUrl, certificates }`, refused as `X_SAML_METADATA_INVALID` with no HTTP-Redirect SSO, no signing certificate, or an RSA key under 2,048 bits. Verification is in-package, no dependency ([build vs wrap](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/18-build-vs-wrap.md)). Every refusal is `X_SAML_RESPONSE_INVALID` with `meta.check`:
+**SAML scope.** SP-initiated only: an AuthnRequest over HTTP-Redirect with RelayState, the response over HTTP-POST. Signed assertions are required; encrypted assertions, SHA-1 and RSA under 2,048 bits are refused; `trustEmail` is required, because SAML has no `email_verified`, and `trustEmail: true` requires `emailDomains` — an IdP's admin can assert any address, so only an address in a listed domain (exact; list each subdomain) is verified, and one outside it can neither link to an existing account nor create one (`trustEmail: true` with no domains is a type error and `X_CONFIG_INVALID` at construction); clock skew is ±60 s (`skewMs`). **Limit:** the end an IdP sets for its session (`SessionNotOnOrAfter`) does not end yours (`As of 2026-12`): the person stays signed in for `session.absoluteTtlMs`, 30 days by default, disabled at the IdP or not. It reaches your grant seam as `identity.expiresAt`. To hold everybody to a bound, set `session: { absoluteTtlMs }`; to end one person's sessions, call `revokeUserSessions` or `disableUser` when you learn they left. `parseSamlMetadata(xml)` → `{ entityId, ssoUrl, certificates }`, refused as `X_SAML_METADATA_INVALID` with no HTTP-Redirect SSO, no signing certificate, or an RSA key under 2,048 bits. Verification is in-package, no dependency ([build vs wrap](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/18-build-vs-wrap.md)). Every refusal is `X_SAML_RESPONSE_INVALID` with `meta.check`:
 
 | Check | `meta.check` |
 |---|---|
@@ -438,9 +492,42 @@ const approved = await verifyPasskeyEvidence(evidence, { rpId: 'example.com', or
 | TOTP + recovery codes | `enrolTotp`, `saveTotpSecret`, `generateRecoveryCodes`. `enrolTotp`'s `uri` renders as a live `<a href>`: `otpauth:` is kept in `href` (only there) by the attribute writer, the one-tap setup on a phone. The secret is **sealed at rest** under the app's master key and a plaintext one is refused, never read (`X_MFA_SECRET_UNSEALED`; `x auth seal-mfa` seals rows from before); a recovery code is consumed in one statement, so it works once. A password proven with a factor outstanding is `X_MFA_REQUIRED`, whose `meta.challenge` is a sealed five-minute credential; `completeMfa(auth, challenge, code)` finishes the sign-in, meters the guess against the same lockout buckets a password guess spends, and refuses a spent code on every replica (`x_totp_steps`, installed by the boot) |
 | email verification, password reset, any other mailed credential | `defineVerificationPurpose({ name, template, ttlMs, identifier? })` → `{ issue, consume }` (`As of 2026-11`); `emailVerification` and `passwordReset` are its two built-in instances, and `issueVerification` / `consumeVerification` take any declared name. A token is consumed only when its hash matches, so a wrong guess cannot burn the victim's live link, and one purpose's token never consumes another's. A name declared twice or with no template is `X_VERIFICATION_PURPOSE_INVALID` at boot; an undeclared one at the call is `X_VERIFICATION_PURPOSE_UNKNOWN` (400). `VerificationPurpose` is `string`: a `switch` over it needs a default arm. The mail is sent through an injected `MailSender` ([Mail](Mail)). `defineVerificationPurpose({ recipient: 'explicit' })` (`As of 2026-11`) is for a purpose whose identifier is a store key, not an address (the member invite): its `issue` requires a `to`, mailed as given, never normalised. On any other purpose, `passwordReset` and every sign-in purpose included, a `to` is `X_CONFIG_INVALID` before any row is written |
 | sign-in by mailed link | `signInWithLink(auth, { purpose, identifier, token, signUp? })` (`As of 2026-11`): consumes a link issued under a purpose declared `signIn: true` (`defineVerificationPurpose`) and answers what `login()` answers. TOTP enrolled: `X_MFA_REQUIRED` with the sealed challenge and no session, finished by `completeMfa`. The link is spent first, so it is good for one attempt; a wrong token leaves it live. No account: refused, or created verified and passwordless when the call declares `signUp`. A disabled account, and one that never verified its address, are refused. Recovery requires an app-owned flow that proves the inbox, clears all credentials while disabled and atomically checks ownership before reopening, coordinated with every administrative disable. `updateUser` and `enableUser` do not supply that check. `'email-verify'`, `'password-reset'` and any declared purpose not marked `signIn: true` are not sign-in purposes (`X_CONFIG_INVALID`). A purpose keyed by more than the address (`identifier` writes the link's id beside the address, so a second link never ends a live one) declares `addressOf(key)`, the address inside the key: the inbox the link is mailed to and the account it signs in, one function for both, so a link proves the inbox it reached. Not with `recipient: 'explicit'` (`X_VERIFICATION_PURPOSE_INVALID`); an `addressOf` that answers no address is `X_CONFIG_INVALID`. A purpose with its own `identifier` and no `addressOf` stays refused; an undeclared name is `X_VERIFICATION_PURPOSE_UNKNOWN` |
-| API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `name` on issue (`As of 2026-12`) labels a key, 1 to 100 characters, and is no part of the token or the actor; `listOrgApiKeys(auth, orgId, { after?, limit? })` pages an org's keys newest first, each `active`, `revoked` or `expired`, never a hash: check your own policy first. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
+| API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, and so does an owner who is in another org than the key (`As of 2026-12`, [below](#an-api-key-ends-with-its-owners-membership)), a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `name` on issue (`As of 2026-12`) labels a key, 1 to 100 characters, and is no part of the token or the actor; `listOrgApiKeys(auth, orgId, { after?, limit? })` pages an org's keys newest first, each `active`, `revoked` or `expired`, never a hash: check your own policy first. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
 | service-to-service | `verifyWorkloadToken` reads a Kubernetes service-account token, a SPIFFE JWT-SVID or a cloud IMDS token (they are all one JWT); `actorFromService` gives a `kind: 'service'` actor. The returned `WorkloadToken` carries `raw`, the whole decoded payload, read only after every check held. mTLS is the mesh's job |
 | an external issuer's bearer (`As of 2026-11`) | `jwtBearerResolver({ keys, issuers, audience, requiredScope?, accept?, actorOf })` — `apiKeyResolver`'s twin for JWTs, the `resolveToken` a bearer mount and `defineAppMcp()` take. `keys` is a thunk read when a token arrives (no discovery at import); `accept(raw)` is the app's own claim check after the signature; `actorOf(token)` builds the actor. Every refusal — signature, issuer, audience, expiry, scope, `accept`, and a key set that cannot be read — is `null` plus one `auth.jwt_bearer.refused` log line naming the check, never a claim's value. The mount answers that `null` as `401 X_UNAUTHENTICATED` |
+
+How long an address is kept (`As of 2026-12`): a mailed link's row in `x_verifications` holds the address it was
+asked for, whether or not an account exists. It is deleted a day after the link expired, used or not
+([`auth.verificationRetentionMs`](Configuration#auth)). Opening an old link reads the same before and after: `X_UNAUTHENTICATED`, one
+answer for unknown, used, expired and replaced. One row stays: that somebody joined through a member invite, because
+`flow.revoke` removes only who has it. It goes once a revoke took it, or with `authSubjectTarget`'s erasure.
+
+### An API key ends with its owner's membership
+
+`As of 2026-12`. A key issued with a `userId` and an `orgId` acts in that org, for as long as its owner
+is in it. A role they hold in another org opens nothing there.
+
+| Your app | The key |
+|---|---|
+| keeps the org on the account (`x_users.org_id`, one per account) | refused (`X_API_KEY_INVALID`) while the account is in another org, and works again if it comes back. `memberInvite.revoke`, and a sign-in that answers `orgId: null`, end it for good, in the statement that takes the person out, with any key of an org they were in before |
+| takes a member out itself, `updatePrivileges(auth, id, { orgId: null, roles: [], permissions: [], scopes: [] })` | revoke the keys too: `listApiKeys(id)`, then `revokeApiKey` on each that names an `orgId`: that org, and any they were in before it. A key of an earlier org, refused since a single sign-on moved them on, works again the moment they are in none, because an account in no org is not refused: it is also how the next row's accounts read |
+| keeps membership in a table of its own, so a person may be in several orgs | say who is a member, and it is asked on every use, of the primary: `apiKeyResolver(() => store, { memberOf: async (owner, orgId) => … })`, or the fourth argument of `verifyApiKey`. Only `true` is a yes: rows or a count refuse the key. Without it a key works while `x_users.org_id` is null or names the key's org |
+
+**With several orgs per person, answer `grantsOf` for the key's org.** `grantsOf(owner, orgId)` is told which
+one (`As of 2026-12`), `null` for a key of none. The roles on the account do not say where they are held:
+expand them all, and the viewer of one org writes there because they own another. Roles in your own table
+are one read with the membership
+([recipe](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#verification)).
+
+**Everybody in at most one org, kept on the account? Say so, and it closes the row above too:**
+`memberOf: (owner, orgId) => owner.orgId === orgId`. Then a key is refused while its owner is in no org.
+Without it one case stays open: a key being stored by a transaction that is still open while its owner is
+removed. The removal cannot see it, so it opens with no scopes, and with those of any role the person is
+given later, by a sign-in that names no org or an invite back. After a removal that must be complete,
+list their keys once more.
+
+A key with no `userId` is the org's own: nobody's leaving ends it. Issue one for a machine that must
+outlive the person who set it up.
 
 ## Member invites
 
@@ -452,14 +539,14 @@ are the app's `policy` and the app's wrapper action.
 | Call | What the framework guarantees |
 |---|---|
 | `flow.invite(auth, mail, { orgId, email, locale, link?, data? })` | a single-use token, hashed at rest, living `ttlMs`, keyed on the **pair** (tenant, normalised address) and mailed to the address. Re-inviting the pair is the resend: it supersedes the earlier link, so one live link per pair. A blank `orgId` is `X_FORBIDDEN` before anything is written. `link` must carry `orgId`: accept needs it |
-| `flow.accept(auth, { orgId, token, userId, roles?, session? })` | the token is consumed under (that tenant, **the signed-in account's own address**), so a link aimed at another tenant or forwarded to another account finds no row and stays live for its invitee. Success sets `orgId`, replaces `roles` with what the wrapper passed (default none), clears direct `permissions`, stamps `emailVerifiedAt` (the link proved the inbox), and rotates `session` through `updatePrivileges` — set the returned `cookie`. Pass `session` whenever the caller has one: [an account that never verified](#who-accepts-an-invite-without-a-session) may need it. An unknown or disabled account gets the bad-link refusal word for word, under the flow's own purpose name, and so does **every** account when the token is not its live link (`As of 2026-12`): what is said about an account is said to the holder of its link |
-| `flow.revoke(auth, { orgId, email, reason })` | logs `auth.revocation` first and kills the pending link. It removes a membership **only one this invite flow granted** — the address joined this tenant by redeeming an invite (`orgId`, `roles`, `permissions` cleared, every session ended). A founder, a seeded admin, a member who was already in the org when they redeemed a link, or a member of another tenant is never touched: who else may be removed is the app's. A revoke racing an accept wins — the accept that loses is refused and leaves nobody joined |
+| `flow.accept(auth, { orgId, token, userId, roles?, session? })` | the token is consumed under (that tenant, **the signed-in account's own address**), so a link aimed at another tenant or forwarded to another account finds no row and stays live for its invitee. Success sets `orgId`, replaces `roles` with what the wrapper passed (default none), clears direct `permissions` and `scopes` (`scopes` `As of 2026-12`), stamps `emailVerifiedAt` (the link proved the inbox), and rotates `session` through `updatePrivileges` — set the returned `cookie`. Pass `session` whenever the caller has one: [an account that never verified](#who-accepts-an-invite-without-a-session) may need it. An unknown or disabled account gets the bad-link refusal word for word, under the flow's own purpose name, and so does **every** account when the token is not its live link (`As of 2026-12`): what is said about an account is said to the holder of its link |
+| `flow.revoke(auth, { orgId, email, reason })` | logs `auth.revocation` first and kills the pending link. It removes a membership **only one this invite flow granted** — the address joined this tenant by redeeming an invite, or by a sign-in in the same moment as it redeemed one (`orgId`, `roles`, `permissions` and `scopes` cleared, their own API keys that name an org revoked, every session ended). A founder, a seeded admin, a member who was already in the org when they redeemed a link, or a member of another tenant is never touched: who else may be removed is the app's. A revoke racing an accept wins — the accept that loses is refused and leaves nobody joined |
 
 | Refusal | Code |
 |---|---|
 | expired, already used, superseded, revoked, another tenant's, another account's, unknown or disabled account | `X_UNAUTHENTICATED` — one code and one cause for all of them, as every mailed credential: telling them apart tells a caller which address has a live invite |
 | a request with the live link, not signed in to the account, which never verified its address and can already be signed in to (`As of 2026-12`) | `X_UNAUTHENTICATED` with a cause of its own, before the consume: the link still works once the person has signed in |
-| the live link of an account that is a member of another tenant | `X_FORBIDDEN`, checked before the consume so the link survives a move. Membership is one tenant per account (`x_users.org_id`); moving is the app's own `updatePrivileges` call |
+| the live link of an account that is a member of another tenant | `X_FORBIDDEN`, checked before the consume so the link survives a move. Membership is one tenant per account (`x_users.org_id`); moving is the app's own `updatePrivileges` call. Of two links opened at once one joins and the other is this refusal (`As of 2026-12`), its link spent |
 
 Telling a live link from a wrong one before it is spent takes `findVerification(purpose, identifier,
 tokenHash)`, an optional member of `AuthAdapter` that both built-ins have. **Limit:** with an adapter

@@ -9,7 +9,9 @@
 // app, and a run from the repository root (`bun test scripts/` matches this path) otherwise found no
 // `seed` fixture and reported X_TEST_FIXTURE_UNKNOWN. One module, so the in-app run loads it once.
 import './test-setup';
+import { memberOf } from '@postly/core';
 import { db } from '@postly/db';
+import { memberId } from '@postly/domain';
 import { ctxOf, runWithContext } from '@ultimat3/core';
 import { expect, test, testNetwork } from '@ultimat3/testing';
 import { browserNetwork } from './test-setup';
@@ -42,9 +44,9 @@ test('the actor a fixture mints is the member a row names as its author', async 
     bruno: 'member:bruno',
   });
 
-  // `memberOf()` reads the member id off `actor.id` and `AppActor.id` is a `MemberId`, so an actor
-  // minted from the user id owns nothing it wrote: `mayPublish` compares it against `posts.authorId`.
-  expect(actorFor(bruno).id).toBe(String(draft['authorId']));
+  // `mayPublish` compares the seat against `posts.authorId`; the id is the account that holds it.
+  expect(memberOf(actorFor(bruno))?.memberId).toBe(memberId(draft.authorId));
+  expect(actorFor(bruno).id).toBe(String(bruno.userId));
   expect(actorFor(bruno).orgId).toBe(String(draft['orgId']));
 });
 

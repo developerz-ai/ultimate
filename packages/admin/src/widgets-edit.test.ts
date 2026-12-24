@@ -144,16 +144,16 @@ describe('number-input', () => {
 });
 
 describe('money', () => {
-  test('the box holds MINOR units and the currency rides beside it as a suffix', () => {
+  test('the box holds the amount as the locale writes it, the currency beside it as a suffix', () => {
     const node = input(edit({}, { minor: 1999, currency: 'EUR' }));
-    expect(node.props['value']).toBe('1999');
+    expect(node.props['value']).toBe('19,99');
     expect(node.props['suffix']).toBe('EUR');
-    expect(node.props['inputmode']).toBe('numeric');
+    expect(node.props['inputmode']).toBe('decimal');
   });
 
   test('an empty row falls back to the field currency, never to a blank one', () => {
-    // The row carries no money at all: without the declared currency the operator types minor
-    // units into a box that cannot say what they are.
+    // The row carries no money at all: without the declared currency the operator types an amount
+    // into a box that cannot say of what.
     expect(input(edit({ currency: 'JPY' }, null)).props['suffix']).toBe('JPY');
     expect(input(edit({}, null)).props['value']).toBe('');
   });
@@ -167,17 +167,33 @@ describe('money', () => {
       ['total', null],
     ]);
   });
+
+  test('half-typed text emits the text, which no schema takes for an amount', () => {
+    const edited = edit({}, { minor: 1999, currency: 'EUR' });
+    fire(input(edited), 'onInput', typed('1.2'));
+    fire(input(edited), 'onInput', typed('1.234,5'));
+    expect(edited.emitted).toEqual([
+      ['total', '1.2'],
+      ['total', { minor: 123_450, currency: 'EUR' }],
+    ]);
+  });
 });
 
 describe('money posts BOTH halves — a native form has no handler to assemble them', () => {
-  test('a known currency rides hidden beside the amount, under <field>.currency', () => {
-    const edited = edit({}, { minor: 1999, currency: 'EUR' });
-    const hidden = one(
-      byTag(edited.control, 'input').filter((node) => node.props['type'] === 'hidden'),
-      'the hidden currency',
-    );
-    expect(hidden.props['name']).toBe('total.currency');
-    expect(hidden.props['value']).toBe('EUR');
+  const hiddenOf = (edited: Edited): readonly unknown[] =>
+    byTag(edited.control, 'input')
+      .filter((node) => node.props['type'] === 'hidden')
+      .map((node) => [node.props['name'], node.props['value']]);
+
+  test('a known currency rides hidden beside the amount, and so does how it is written', () => {
+    expect(hiddenOf(edit({}, { minor: 1999, currency: 'EUR' }))).toEqual([
+      ['total.currency', 'EUR'],
+      ['total.scale', 'es-ES'],
+    ]);
+    expect(hiddenOf(edit({}, { minor: 2, currency: 'EUR', scale: 6 }))).toEqual([
+      ['total.currency', 'EUR'],
+      ['total.scale', 'es-ES:6'],
+    ]);
   });
 
   test('an unknown currency is ASKED for, never posted blank', () => {
@@ -189,9 +205,7 @@ describe('money posts BOTH halves — a native form has no handler to assemble t
       'the currency box',
     );
     expect(asked.props['maxlength']).toBe(3);
-    expect(
-      byTag(edited.control, 'input').filter((node) => node.props['type'] === 'hidden'),
-    ).toHaveLength(0);
+    expect(hiddenOf(edited)).toEqual([['total.scale', 'es-ES']]);
   });
 });
 

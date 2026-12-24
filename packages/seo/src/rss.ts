@@ -4,7 +4,7 @@
 
 import { type Clock, systemClock } from '@ultimat3/core';
 import { epochOf, isoOf, newestEpoch, nowEpoch, rfc822Of } from './feed-dates';
-import { absoluteUrl, cdata, escapeXml, xmlElement } from './xml';
+import { absoluteUrl, cdata, escapeXml, linkUrl, xmlElement } from './xml';
 
 export interface FeedAuthor {
   name: string;
@@ -95,17 +95,8 @@ function atomAuthor(author: FeedAuthor): string {
 const needsCreator = (author: FeedAuthor | undefined): author is FeedAuthor =>
   author !== undefined && author.email === undefined;
 
-/**
- * An address a feed names: the site's own when relative, and one of any scheme as its author wrote
- * it. `//cdn.example.com/a.png` names another host, so it takes the site's scheme and not its path —
- * `https:` for a `siteUrl` that is no URL, which every other link here joins without a throw.
- */
-const linkTo = (channel: FeedChannel, url: string): string => {
-  if (url.startsWith('//')) return `${URL.parse(channel.siteUrl)?.protocol ?? 'https:'}${url}`;
-  return /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)
-    ? url
-    : absoluteUrl(channel.siteUrl, url);
-};
+/** An address a feed names: a page of the site, or anything the author points at. */
+const linkTo = (channel: FeedChannel, url: string): string => linkUrl(channel.siteUrl, url);
 
 function rssAuthor(author: FeedAuthor): string {
   return author.email === undefined

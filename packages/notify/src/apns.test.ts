@@ -39,6 +39,36 @@ describe('unit · apnsRequest golden payloads', () => {
     });
   });
 
+  test('a collapse id Apple takes goes as it is; any other goes as its fingerprint', () => {
+    const idOf = (collapse: string): string | undefined =>
+      apnsRequest({ kind: 'alert', push: alert({ collapse }) }, TOPIC, NOW).headers[
+        'apns-collapse-id'
+      ];
+    // 64 bytes is Apple's limit, and a header carries printable ASCII alone.
+    for (const kept of ['post:p1', 'my thread', 'x'.repeat(64)]) expect(idOf(kept)).toBe(kept);
+    const uuids =
+      'comment:0191c2a4-0000-7000-8000-000000000001:0191c2a4-0000-7000-8000-000000000002';
+    const odd = [
+      'x'.repeat(65),
+      uuids,
+      'é'.repeat(33),
+      'предложение:5',
+      '通知:7',
+      '📦',
+      'a\nb',
+      ' a',
+      'a ',
+    ];
+    for (const tag of odd) {
+      const id = idOf(tag) ?? '';
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      // The same tag is the same id: a second push still replaces the first.
+      expect(idOf(tag)).toBe(id);
+      expect(new Headers({ 'apns-collapse-id': id }).get('apns-collapse-id')).toBe(id);
+    }
+    expect(new Set(odd.map(idOf)).size).toBe(odd.length);
+  });
+
   test('a collapse id and a non-urgent alert: apns-collapse-id, priority 5', () => {
     const { headers } = apnsRequest(
       { kind: 'alert', push: alert({ collapse: 'thread-42', urgent: false, ttlSeconds: 60 }) },

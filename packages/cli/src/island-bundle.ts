@@ -423,7 +423,7 @@ export async function buildIslands(
   if (files.length === 0) return islandBundle([]);
   const references = everyIsland ? undefined : await islandReferences(root, new Set(files));
   const groups = references === undefined ? [files] : groupIslands(files, groupingKeys(references));
-  const reuse = (options.reuse ?? true) && options.coverage !== true;
+  const reuse = options.reuse ?? true;
   const cache = {
     environment: reuse ? await environmentDigest(root) : '',
     compiler: reuse ? await islandCompiler() : '',
@@ -448,6 +448,7 @@ export async function buildIslands(
       persists,
       vendor: context.vendor !== undefined,
       development,
+      ...(context.coverage ? { coverageFrom: process.cwd() } : {}),
     });
     const hit = await readGroup(root, key, ...cache.digests);
     if (hit !== undefined) return hit;
@@ -493,8 +494,7 @@ export async function buildIslands(
   const [chunks, shared] = mergeBuilds(
     context.vendor === undefined ? [...built, ...shares] : await context.vendor.link(built),
   );
-  // Over the MERGED bundle: groups come from a cache or a fresh build, the runtime and the vendor
-  // from builds of their own, so this is the one place every link of the page's files is in view.
+  // Over the MERGED bundle: the one place every link of the page's files is in view.
   refuseUnboundImports([...chunks, ...shared.map((one) => ({ ...one, file: one.importers[0] }))]);
   return islandBundle(chunks, shared);
 }

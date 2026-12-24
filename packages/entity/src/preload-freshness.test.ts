@@ -212,3 +212,47 @@ describe('the end of a transaction', () => {
     expect(reads()).toBe(1);
   });
 });
+
+describe('rows gone stale are read back a few at a time', () => {
+  /** The rows a `findMany` with no limit answers. */
+  const PAGE = 50;
+  const authorAt = (n: number): string => idAt(1_000 + (n % PAGE));
+  /** Ids asked for, over every statement: each one's binds but its `limit`. */
+  const asked = (): number =>
+    client.statements
+      .filter((s) => s.text.startsWith('select') && s.text.includes('from "fresh_users"'))
+      .reduce((sum, s) => sum + s.values.length - 1, 0);
+  const widePage = async (): Promise<void> => {
+    const at = Array.from({ length: PAGE }, (_, n) => n);
+    client.on('from "fresh_posts"', {
+      rows: at.map((n) => ({ id: idAt(5_000 + n), author_id: authorAt(n) })),
+    });
+    client.on('from "fresh_users"', { rows: at.map((n) => ({ id: authorAt(n), name: 'a' })) });
+    await page();
+  };
+
+  test('two lookups and a write per iteration: never the page again on each', async () => {
+    await inJob(async () => {
+      await widePage();
+      for (let n = 0; n < PAGE; n += 1) {
+        await postgresRepo(users).findById(authorAt(n));
+        await postgresRepo(users).findById(authorAt(n + 1));
+        await postgresRepo(users).delete(idAt(9_999));
+      }
+    });
+    // The page once, then one row and at most eight per iteration. It was the page's rows squared.
+    expect(asked()).toBeLessThanOrEqual(PAGE * 10);
+  });
+
+  test('one write, then a loop over the page: three statements for its fifty rows', async () => {
+    await inJob(async () => {
+      await widePage();
+      await postgresRepo(users).findById(authorAt(0));
+      await postgresRepo(users).delete(idAt(9_999));
+      const before = reads();
+      for (let n = 0; n < PAGE; n += 1) await postgresRepo(users).findById(authorAt(n));
+      // 1, 8 and the 41 left.
+      expect(reads() - before).toBe(3);
+    });
+  });
+});

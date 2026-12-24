@@ -12,16 +12,28 @@
 import type { ActionPin } from '@ultimat3/core/page';
 import { finiteCount } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
-import type { MutationStatus, QueuedMutation, QueueState, QueueStore } from './offline-queue-store';
-import { adopted, toQueueError } from './offline-queue-store';
+import { isUnsettled, OrderedEntries } from './offline-queue-order';
+import type {
+  DrainReport,
+  MutationSender,
+  MutationStatus,
+  OfflineQueueOptions,
+  QueuedMutation,
+  QueueState,
+  QueueStore,
+} from './offline-queue-store';
+import { adopted, queuedAs, toQueueError } from './offline-queue-store';
 import { OfflineQueueAbandonedError, OfflineQueueFullError } from './page-errors';
 import type { WireError } from './sync-protocol';
 
 // The shapes and the memory store moved next door; their importers keep this path.
 export {
+  type DrainReport,
   MemoryQueueStore,
+  type MutationSender,
   type MutationStatus,
   memoryQueueStore,
+  type OfflineQueueOptions,
   type QueueChange,
   type QueuedMutation,
   type QueueState,
@@ -29,35 +41,10 @@ export {
   toQueueError,
 } from './offline-queue-store';
 
-export interface DrainReport {
-  readonly sent: number;
-  readonly collapsed: number;
-  /** Still to send. Not the queue depth: a sent mutation is unacknowledged, never unsent. */
-  readonly remaining: number;
-  readonly stoppedAt: string | null;
-}
-
-export type MutationSender = (mutation: QueuedMutation) => Promise<void>;
-
-export interface OfflineQueueOptions {
-  /**
-   * The most writes held at once. Past it a NEW key is refused (`X_OFFLINE_QUEUE_FULL`); a key
-   * already held still collapses, and nothing queued is ever dropped. Absent: no ceiling.
-   */
-  readonly maxQueued?: number | undefined;
-}
-
 export class OfflineQueue {
   readonly #store: QueueStore;
   readonly #maxQueued: number | undefined;
-  /**
-   * By key, HELD in sequence order: a key is a lookup and the queue reads in seq order with no sort.
-   * A scan per enqueue and ack plus a sort per `pending()` made a long offline session quadratic.
-   * Written through `#seat` and `#append` only, which are what keep the order true.
-   */
-  #mutations = new Map<string, QueuedMutation>();
-  /** The highest seq held: an append above it keeps the order without a sort. */
-  #tailSeq = 0;
+  readonly #mutations = new OrderedEntries();
   #nextSeq = 1;
   #collapsed = 0;
   /** The drain lane: one pass at a time, in call order. See `drain`. */
@@ -75,6 +62,8 @@ export class OfflineQueue {
   #written = 0;
   /** Keys this tab wrote OR deleted that a `reload` now reading may not see. Empty when idle. */
   readonly #unread = new Set<string>();
+  /** Keys the disk REFUSED (it is full): it still answers the copy from before, which this tab knows better. */
+  readonly #refused = new Set<string>();
   /** How many are reading: overlapping, the first to end must not forget what the next one misses. */
   #reading = 0;
 
@@ -83,7 +72,7 @@ export class OfflineQueue {
     const max = options.maxQueued;
     this.#maxQueued =
       max === undefined ? undefined : finiteCount('OfflineQueue', 'maxQueued', max, 1);
-    this.#seat(state.mutations.map((mutation) => ({ ...mutation })));
+    this.#mutations.seat(state.mutations.map((mutation) => ({ ...mutation })));
     this.#nextSeq = state.nextSeq;
   }
 
@@ -117,9 +106,11 @@ export class OfflineQueue {
       // A change of this tab's that raced the read may not be in it: seated as read, a write waited
       // unsent and a dismissed one came back. So for those keys memory stands, present or gone; one
       // another tab settled meanwhile is sent once more, under a key the server has answered.
-      const mine = this.all().filter((mutation) => this.#unread.has(mutation.key));
-      const read = state.mutations.filter((mutation) => !this.#unread.has(mutation.key));
-      this.#seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
+      const stands = ({ key }: QueuedMutation): boolean =>
+        this.#unread.has(key) || this.#refused.has(key);
+      const mine = this.all().filter(stands);
+      const read = state.mutations.filter((mutation) => !stands(mutation));
+      this.#mutations.seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
       this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
     } finally {
       this.#reading -= 1;
@@ -140,38 +131,14 @@ export class OfflineQueue {
       const state = await this.#store.load();
       if (this.#abandoned) return;
       if (this.#writing > 0 || this.#written !== started) continue;
-      this.#seat(adopted(this.#mutations.values(), state.mutations));
+      this.#mutations.seat(adopted(this.all(), state.mutations, this.#refused));
       this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
       return;
     }
   }
 
-  /** The whole queue replaced — a load, a reload, a refresh: sorted ONCE here, never on a read. */
-  #seat(mutations: readonly QueuedMutation[]): void {
-    const ordered = [...mutations].sort((a, b) => a.seq - b.seq);
-    this.#mutations = new Map(ordered.map((mutation) => [mutation.key, mutation]));
-    this.#tailSeq = ordered.at(-1)?.seq ?? 0;
-  }
-
-  /** One new entry. Its seq is the queue's newest in every path today; one that is not re-seats. */
-  #append(mutation: QueuedMutation): void {
-    if (mutation.seq > this.#tailSeq) {
-      this.#mutations.set(mutation.key, mutation);
-      this.#tailSeq = mutation.seq;
-      return;
-    }
-    this.#seat([...this.#mutations.values(), mutation]);
-  }
-
-  /** Is this the entry the queue holds for its key? Identity: a re-issued key is another entry. */
-  #holds(mutation: QueuedMutation): boolean {
-    return this.#mutations.get(mutation.key) === mutation;
-  }
-
   async #reclaimInflight(): Promise<void> {
-    const reclaimed = [...this.#mutations.values()].filter(
-      (mutation) => mutation.status === 'inflight',
-    );
+    const reclaimed = this.all().filter((mutation) => mutation.status === 'inflight');
     for (const mutation of reclaimed) mutation.status = 'pending';
     if (reclaimed.length > 0) await this.#persist(reclaimed);
   }
@@ -197,13 +164,16 @@ export class OfflineQueue {
    * anything downstream is allowed to use, and the count a UI renders as "unsynced".
    */
   pending(): readonly QueuedMutation[] {
-    return [...this.#mutations.values()].filter(
-      (mutation) => mutation.status === 'pending' || mutation.status === 'inflight',
-    );
+    return this.all().filter(isUnsettled);
+  }
+
+  /** The first of them: what every other one waits behind. No walk, so it may be asked per change. */
+  get head(): QueuedMutation | undefined {
+    return this.#mutations.head;
   }
 
   all(): readonly QueuedMutation[] {
-    return [...this.#mutations.values()];
+    return this.#mutations.all();
   }
 
   /** Forget one refused write. `false`, and nothing touched, for a key that is not one. */
@@ -252,20 +222,19 @@ export class OfflineQueue {
     // entry is dropped and this one takes a new sequence at the back of the queue.
     // By identity: `existing` IS the entry for this key, found above — no second key comparison.
     if (existing) this.#mutations.delete(existing.key);
-    const mutation: QueuedMutation = {
-      key: args.key,
-      seq: this.#nextSeq,
-      name: args.name,
-      input: args.input,
-      ...(args.http === undefined ? {} : { http: args.http }),
-      enqueuedAt: args.at ?? 0,
-      attempts: 0,
-      status: 'pending',
-      error: null,
-    };
+    const mutation = queuedAs(this.#nextSeq, args);
     this.#nextSeq += 1;
-    this.#append(mutation);
-    await this.#persist([mutation]);
+    this.#mutations.add(mutation);
+    const { faultedAt } = mutation;
+    try {
+      await this.#persist([mutation]);
+    } catch (error) {
+      // A pass has sent it meanwhile: it is taken, whatever the disk says.
+      if (mutation.faultedAt !== faultedAt) return mutation;
+      // The caller is told it was not taken, so nothing may send it.
+      if (this.#mutations.holds(mutation)) this.#mutations.delete(mutation.key);
+      throw error;
+    }
     return mutation;
   }
 
@@ -311,7 +280,7 @@ export class OfflineQueue {
     this.#epoch += 1;
     let returned = 0;
     const back: QueuedMutation[] = [];
-    for (const mutation of this.#mutations.values()) {
+    for (const mutation of this.all()) {
       if (mutation.status !== 'inflight') continue;
       mutation.status = 'pending';
       returned += 1;
@@ -335,6 +304,18 @@ export class OfflineQueue {
 
   get abandoned(): boolean {
     return this.#abandoned;
+  }
+
+  /**
+   * `mutation` goes on the wire at `at`, and until an answer settles it, it may be saved. On the disk
+   * BEFORE it leaves: a page that dies with the write on the wire leaves nothing else to say so. As
+   * `pending`, because `inflight` is this page's own word and another tab would take it for its own.
+   * A mark later than `at` was made by a clock set back since, and counts from now.
+   */
+  async leaving(mutation: QueuedMutation, at: number): Promise<void> {
+    if (mutation.faultedAt !== undefined && mutation.faultedAt <= at) return;
+    mutation.faultedAt = at;
+    await this.#persist([{ ...mutation, status: 'pending' }]);
   }
 
   /** Server acknowledged: the mutation leaves the queue and its rebase entry can be committed. */
@@ -369,12 +350,12 @@ export class OfflineQueue {
    * nothing at all.
    */
   #stillSendable(mutation: QueuedMutation): boolean {
-    return mutation.status === 'pending' && this.#holds(mutation);
+    return mutation.status === 'pending' && this.#mutations.holds(mutation);
   }
 
   /** Never sent on this connection. `inflight` is excluded: it is already on a socket. */
   #sendable(): readonly QueuedMutation[] {
-    return [...this.#mutations.values()].filter((mutation) => mutation.status === 'pending');
+    return this.all().filter((mutation) => mutation.status === 'pending');
   }
 
   /** One drain pass. Never called concurrently with itself — `drain` owns that. */
@@ -423,7 +404,7 @@ export class OfflineQueue {
       } catch (error) {
         // Settled inside `send` before it threw (the page outbox acks or fails it, then a merge may
         // raise): writing it back as `pending` would replay what the server already decided.
-        if (this.#holds(mutation) && statusOf(mutation) !== 'failed') {
+        if (this.#mutations.holds(mutation) && statusOf(mutation) !== 'failed') {
           mutation.status = 'pending';
           mutation.error = toQueueError(error);
           await this.#persist([mutation]);
@@ -438,7 +419,7 @@ export class OfflineQueue {
     }
     // Only what this pass touched AND the queue still holds: an entry the server settled during the
     // pass was already deleted by `ack`, and writing it back would resurrect it.
-    await this.#persist(touched.filter((mutation) => this.#holds(mutation)));
+    await this.#persist(touched.filter((mutation) => this.#mutations.holds(mutation)));
     return {
       sent,
       collapsed: this.#collapsed,
@@ -448,9 +429,8 @@ export class OfflineQueue {
   }
 
   async clear(): Promise<void> {
-    const keys = [...this.#mutations.keys()];
-    this.#mutations = new Map();
-    this.#tailSeq = 0;
+    const keys = this.all().map((mutation) => mutation.key);
+    this.#mutations.seat([]);
     await this.#persist([], keys);
   }
 
@@ -464,13 +444,18 @@ export class OfflineQueue {
     if (this.#abandoned) return;
     this.#writing += 1;
     this.#written += 1;
-    for (const key of [...puts.map((mutation) => mutation.key), ...deletes]) this.#unread.add(key);
+    const keys = [...puts.map((mutation) => mutation.key), ...deletes];
+    for (const key of keys) this.#unread.add(key);
     try {
       await this.#store.write({
         puts: puts.map((mutation) => ({ ...mutation })),
         deletes,
         nextSeq: this.#nextSeq,
       });
+      for (const key of keys) this.#refused.delete(key);
+    } catch (error) {
+      for (const key of keys) this.#refused.add(key);
+      throw error;
     } finally {
       this.#writing -= 1;
       this.#forgetWritten();

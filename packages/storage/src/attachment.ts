@@ -234,7 +234,9 @@ const codeOf = (error: unknown): string | undefined =>
 
 /**
  * Whether `one` may be the later of two, where the disk tells. S3 dates in whole seconds, so one
- * instant on both is an order nobody can read. It counts as later: their bytes are compared next.
+ * instant on both is an order nobody can read. It counts as later: their bytes are compared next. AWS
+ * dates an upload in parts by its START and says nowhere when it ended, so one begun before `other`
+ * and completed after it reads as the earlier, and is refused where it could have been attached.
  */
 const maybeWrittenAfter = (one: StorageObject, other: StorageObject): boolean =>
   one.lastModified !== undefined &&

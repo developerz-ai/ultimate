@@ -18,6 +18,7 @@ import type { AdminRow } from './registry';
 import { rowId } from './registry';
 import type { AdminRelatedList } from './related';
 import type { AdminResource } from './resource';
+import { rowPath } from './row-path';
 import { maskedFieldsOf } from './row-projection';
 import type { WidgetContext } from './widget-value';
 import { Widget } from './widgets';
@@ -103,7 +104,7 @@ export function AdminDetail<Row extends AdminRow>(props: AdminDetailProps<Row>):
 
   const row = props.row;
   const id = String(row[props.resource.idField] ?? '');
-  const href = `${props.basePath}${props.resource.path}/${id}`;
+  const href = rowPath(`${props.basePath}${props.resource.path}`, id);
 
   return (
     <>
@@ -167,7 +168,7 @@ export function AdminDetail<Row extends AdminRow>(props: AdminDetailProps<Row>):
                 columns={resourceColumns({
                   resource: target,
                   ctx: props.ctx,
-                  hrefOf: (rowKey) => `${base}/${rowKey}`,
+                  hrefOf: (rowKey) => rowPath(base, rowKey),
                   omit: list.related.field,
                 })}
                 rows={list.page.rows}

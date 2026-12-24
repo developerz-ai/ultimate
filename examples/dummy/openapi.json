@@ -40,6 +40,44 @@
         ],
         "type": "object"
       },
+      "AcceptInviteInput": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "orgId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "orgId",
+          "token"
+        ],
+        "type": "object"
+      },
+      "AcceptInviteOutput": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "next": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "next"
+        ],
+        "type": "object"
+      },
       "AddWebhookEndpointInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -138,8 +176,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
           "key": {
-            "maxLength": 512,
+            "maxLength": 1024,
             "minLength": 1,
             "type": "string"
           }
@@ -153,6 +196,10 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "contentType": {
+            "minLength": 1,
+            "type": "string"
+          },
           "key": {
             "minLength": 1,
             "type": "string"
@@ -165,6 +212,7 @@
         },
         "required": [
           "key",
+          "contentType",
           "size"
         ],
         "type": "object"
@@ -857,6 +905,11 @@
             "type": "string"
           },
           "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
             "maxLength": 255,
             "minLength": 1,
             "type": "string"
@@ -2169,6 +2222,43 @@
         ],
         "type": "object"
       },
+      "RevokeInviteInput": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "memberId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "orgId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orgId",
+          "memberId"
+        ],
+        "type": "object"
+      },
+      "RevokeInviteOutput": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "memberId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "memberRemoved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "memberId",
+          "memberRemoved"
+        ],
+        "type": "object"
+      },
       "RevokeRunKeyInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -2261,6 +2351,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "active": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -2333,8 +2426,15 @@
             "type": "string"
           },
           "userId": {
-            "format": "uuid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2348,6 +2448,7 @@
           "locale",
           "theme",
           "digestOptIn",
+          "active",
           "phone",
           "createdAt"
         ],
@@ -2380,6 +2481,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "active": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -2452,8 +2556,15 @@
             "type": "string"
           },
           "userId": {
-            "format": "uuid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2467,6 +2578,7 @@
           "locale",
           "theme",
           "digestOptIn",
+          "active",
           "phone",
           "createdAt"
         ],
@@ -2883,6 +2995,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "active": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -2955,8 +3070,15 @@
             "type": "string"
           },
           "userId": {
-            "format": "uuid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2970,6 +3092,7 @@
           "locale",
           "theme",
           "digestOptIn",
+          "active",
           "phone",
           "createdAt"
         ],
@@ -3323,7 +3446,7 @@
   },
   "info": {
     "title": "@postly/root",
-    "version": "0.0.1"
+    "version": "1.0.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3924,6 +4047,136 @@
           "capability": "run:read",
           "live": true,
           "tool": "liveRunEvents"
+        }
+      }
+    },
+    "/_x/query/org-members": {
+      "get": {
+        "operationId": "orgMembers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "page size; present, the response is the page envelope rather than the bare rows (1 to 500)",
+            "in": "query",
+            "name": "_first",
+            "required": false,
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the nextCursor a previous page answered; needs _first",
+            "in": "query",
+            "name": "_after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "items": {},
+                      "type": "array"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "hasMore": {
+                              "const": true
+                            },
+                            "nextCursor": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "hasMore": {
+                              "const": false
+                            },
+                            "nextCursor": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      ],
+                      "properties": {
+                        "hasMore": {
+                          "description": "whether another page follows",
+                          "type": "boolean"
+                        },
+                        "nextCursor": {
+                          "description": "the signed cursor for the next page — send it as _after; null exactly when hasMore is false",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "rows": {
+                          "items": {},
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "rows",
+                        "nextCursor",
+                        "hasMore"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "X_INPUT_INVALID or X_CURSOR_INVALID"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "policy denied"
+          }
+        },
+        "summary": "orgMembers",
+        "tags": [
+          "query"
+        ],
+        "x-ultimate": {
+          "cacheTags": [],
+          "capability": "org:invite",
+          "live": false,
+          "tool": null
         }
       }
     },
@@ -7527,6 +7780,237 @@
         }
       }
     },
+    "/api/invites/accept": {
+      "post": {
+        "operationId": "acceptInvite",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptInviteOutput"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "X_INPUT_INVALID"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "policy denied | X_FORBIDDEN",
+            "x-ultimate-errors": [
+              "X_FORBIDDEN"
+            ]
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "urn:ultimate:error:X_ORG_INVITE_REFUSED",
+                            "urn:ultimate:error:X_ORG_MEMBER_ELSEWHERE",
+                            "urn:ultimate:error:X_REPLAY_PRINCIPAL_MISMATCH"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "X_ORG_INVITE_REFUSED | X_ORG_MEMBER_ELSEWHERE | X_REPLAY_PRINCIPAL_MISMATCH",
+            "x-ultimate-errors": [
+              "X_ORG_INVITE_REFUSED",
+              "X_ORG_MEMBER_ELSEWHERE",
+              "X_REPLAY_PRINCIPAL_MISMATCH"
+            ]
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "X_BODY_INVALID"
+          }
+        },
+        "summary": "acceptInvite",
+        "tags": [
+          "invites"
+        ],
+        "x-ultimate": {
+          "capability": "invite-link",
+          "idempotent": false,
+          "invalidates": [
+            "member",
+            "org"
+          ],
+          "mcpTool": null,
+          "rateLimit": null
+        }
+      }
+    },
+    "/api/invites/revoke": {
+      "post": {
+        "operationId": "revokeInvite",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeInviteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeInviteOutput"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "X_INPUT_INVALID"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "policy denied"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "urn:ultimate:error:X_ORG_NOT_FOUND"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "X_ORG_NOT_FOUND",
+            "x-ultimate-errors": [
+              "X_ORG_NOT_FOUND"
+            ]
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "urn:ultimate:error:X_ORG_SEAT_KEPT",
+                            "urn:ultimate:error:X_REPLAY_PRINCIPAL_MISMATCH"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "X_ORG_SEAT_KEPT | X_REPLAY_PRINCIPAL_MISMATCH",
+            "x-ultimate-errors": [
+              "X_ORG_SEAT_KEPT",
+              "X_REPLAY_PRINCIPAL_MISMATCH"
+            ]
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "X_BODY_INVALID"
+          }
+        },
+        "summary": "revokeInvite",
+        "tags": [
+          "invites"
+        ],
+        "x-ultimate": {
+          "capability": "org:invite",
+          "idempotent": false,
+          "invalidates": [
+            "member",
+            "org"
+          ],
+          "mcpTool": null,
+          "rateLimit": null
+        }
+      }
+    },
     "/api/member-erasures/request": {
       "post": {
         "operationId": "requestMemberErasure",
@@ -7800,6 +8284,8 @@
                       "properties": {
                         "type": {
                           "enum": [
+                            "urn:ultimate:error:X_BILLING_SEATS_EXCEEDED",
+                            "urn:ultimate:error:X_ORG_ALREADY_A_MEMBER",
                             "urn:ultimate:error:X_REPLAY_PRINCIPAL_MISMATCH"
                           ]
                         }
@@ -7809,8 +8295,10 @@
                 }
               }
             },
-            "description": "X_REPLAY_PRINCIPAL_MISMATCH",
+            "description": "X_BILLING_SEATS_EXCEEDED | X_ORG_ALREADY_A_MEMBER | X_REPLAY_PRINCIPAL_MISMATCH",
             "x-ultimate-errors": [
+              "X_BILLING_SEATS_EXCEEDED",
+              "X_ORG_ALREADY_A_MEMBER",
               "X_REPLAY_PRINCIPAL_MISMATCH"
             ]
           },
@@ -11618,6 +12106,9 @@
     },
     {
       "name": "drafts"
+    },
+    {
+      "name": "invites"
     },
     {
       "name": "member-erasures"
