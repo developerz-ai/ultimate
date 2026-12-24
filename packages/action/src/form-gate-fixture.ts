@@ -327,12 +327,13 @@ export function formGateCases(name: string, build: () => Promise<FormStore>): vo
     });
 
     test('the record names neither what was typed nor who typed it', async () => {
-      await post(target(true), newPost({ title: 'my secret words', user: 'ada' }));
+      // Neither word can be spelt in hex, which is what a digest is: `ada` was, one run in a hundred.
+      await post(target(true), newPost({ title: 'my secret words', user: 'wynton' }));
       const key = h.reserved[0] ?? '';
       const rests = JSON.stringify([key, (await h.under.store.get(key))?.requestHash]);
       expect(key).toStartWith('["form","sendForm",');
       expect(rests).not.toContain('secret');
-      expect(rests).not.toContain('ada');
+      expect(rests).not.toContain('wynton');
     });
   });
 }
