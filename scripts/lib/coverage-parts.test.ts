@@ -14,6 +14,7 @@ import {
   COVERAGE_PER_WEIGHT,
   coverageFiles,
   foldParts,
+  judgedHere,
   ownCoverage,
   PART_MS,
   partDocument,
@@ -39,6 +40,17 @@ const weights = {
   'e.test.ts': 30,
   'f.test.ts': 40,
 };
+
+test('a cut unit is judged by the run that ran all of it, and by a shard never', () => {
+  const plans = new Map([
+    ['cli', planParts('cli', files, weights, 600)],
+    ['scripts', planParts('scripts', files, weights, 600)],
+  ]);
+  const ran = [...(plans.get('scripts') ?? []), { unit: 'cli', index: 1 }];
+  expect(judgedHere(plans, ran, false)).toEqual(['scripts']);
+  // Both parts on one shard: judged there, nothing was uploaded, and the merge missed them.
+  expect(judgedHere(plans, ran, true)).toEqual([]);
+});
 
 describe('planParts — how a unit is cut', () => {
   test('a unit under PART_MS is one part: the whole suite, every file', () => {

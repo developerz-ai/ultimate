@@ -117,6 +117,25 @@ export function planParts(
   }));
 }
 
+/**
+ * The cut units this run judges itself: those whose every part it ran. Never under `--shard`: `--merge`
+ * folds every cut unit and asks for all its parts, and both parts of a small one may land on one shard.
+ */
+export const judgedHere = (
+  plans: ReadonlyMap<string, readonly UnitPart[]>,
+  ran: readonly Pick<UnitPart, 'unit' | 'index'>[],
+  sharded: boolean,
+): readonly string[] =>
+  sharded
+    ? []
+    : [...plans]
+        .filter(([, plan]) =>
+          plan.every((part) =>
+            ran.some((one) => one.unit === part.unit && one.index === part.index),
+          ),
+        )
+        .map(([unit]) => unit);
+
 /** What a shard hands `--merge` for one part: its coverage, scoped to the unit's own source. */
 export interface PartDocument {
   readonly unit: string;

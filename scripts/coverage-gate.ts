@@ -33,6 +33,7 @@ import { flagBool, flagString, parseScriptArgs } from './lib/args';
 import type { PartDocument, UnitPart } from './lib/coverage-parts';
 import {
   foldParts,
+  judgedHere,
   ownCoverage,
   PARTS_DIR,
   partDocument,
@@ -430,18 +431,9 @@ if (import.meta.main) {
       else if (outcome.kind === 'finding') outcomes.push(outcome.finding);
       else parts.push(outcome.doc);
     }
-    // A unit whose every part ran here is judged here; one cut across shards waits for `--merge`.
-    const cut = [...plans].filter(([, plan]) =>
-      plan.every((part) => parts.some((doc) => doc.unit === part.unit && doc.index === part.index)),
-    );
-    outcomes.push(
-      ...foldAll(
-        root,
-        cut.map(([unit]) => unit),
-        parts,
-      ),
-    );
-    const left = parts.filter((doc) => !cut.some(([unit]) => unit === doc.unit));
+    const whole = judgedHere(plans, parts, flagString(args, 'shard') !== undefined);
+    outcomes.push(...foldAll(root, whole, parts));
+    const left = parts.filter((doc) => !whole.includes(doc.unit));
     if (left.length > 0) mkdirSync(join(root, PARTS_DIR), { recursive: true });
     for (const doc of left)
       await Bun.write(join(root, PARTS_DIR, partFile(doc)), JSON.stringify(doc));
