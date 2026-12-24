@@ -65,6 +65,8 @@ export function sagaFinished(label: string, harness: EndingsHarness): void {
     };
     installJobDriver({ ...driver, leases });
     let dead = false;
+    /** The body of this attempt is over, however it ended. */
+    let bodyOver = false;
     /** The next this many acks are sent by a process that is killed as it sends them. */
     const lost = { acks: 0, release: false };
     const die = (): Promise<never> => {
@@ -112,7 +114,13 @@ export function sagaFinished(label: string, harness: EndingsHarness): void {
           const said = settled.outcome === 'completed' ? ` ${String(settled.result)}` : '';
           effects.push(`told ${settled.outcome}${said}`);
         },
-        run: (args) => run(args, world),
+        run: async (args) => {
+          try {
+            return await run(args, world);
+          } finally {
+            bodyOver = true;
+          }
+        },
       }) as unknown as AnyJobHandle;
     };
     const enqueue = async (handle: AnyJobHandle): Promise<void> => {
@@ -138,12 +146,13 @@ export function sagaFinished(label: string, harness: EndingsHarness): void {
       )[0];
     /**
      * One attempt, to its end or to the instant its process dies in it; then the lease lapses. `passing`:
-     * fake time goes by, this much a turn, for as long as a real server takes to answer, and no budget
-     * of it, which is spent before a busy one has.
+     * fake time goes by, this much a turn, once the body is over and never before: a real server
+     * answers in its own time, and a clock that ran meanwhile spent the deadline of a body at work.
      */
     const attempt = async (handle: AnyJobHandle, passing = 0): Promise<string> => {
       const claimed = (await claim()) ?? expect.unreachable('a row was claimable');
       dead = false;
+      bodyOver = false;
       let outcome: string | undefined;
       const ctx = ctxOf({ role: 'worker', buildId: 'test' });
       executeJob({ driver: over, claimed, handle, ctx }).then(
@@ -155,7 +164,7 @@ export function sagaFinished(label: string, harness: EndingsHarness): void {
         },
       );
       while (outcome === undefined && !dead) {
-        await (passing === 0 ? time.flush(1) : time.advance(passing, passing));
+        await (bodyOver && passing > 0 ? time.advance(passing, passing) : time.flush(1));
       }
       await harness.elapse(driver, LEASE_MS + 60_000);
       return outcome ?? 'killed';
