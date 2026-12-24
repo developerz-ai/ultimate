@@ -6,14 +6,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { useContext } from '@ultimat3/core';
 import type { PgliteClient } from '@ultimat3/db';
 import { db, pgliteClient, raw, setDbClient, sql } from '@ultimat3/db';
-import { clearRegistry } from '@ultimat3/entity';
+import { clearRegistry, postgresRepo } from '@ultimat3/entity';
 import { t } from '@ultimat3/jobs';
 import { can } from '@ultimat3/policy';
 import { from, query } from '@ultimat3/query';
 import { registerQueries } from '@ultimat3/query/loader';
 import { defineExercise } from './define-exercise';
 import type { TenantProof } from './exercise-report';
-import { provePeople, usePeople } from './tenant-proof-users-fixture';
+import { provePeople, tpuGuestbook, usePeople } from './tenant-proof-users-fixture';
 import { testName } from './test-types';
 
 /** A cold PGlite boot, then one pass per test. */
@@ -88,16 +88,25 @@ beforeAll(async () => {
       sql: ({ q }) => from<Record<string, unknown>>(name, async () => [...(await sent(q))]),
     }),
   ];
+  /** Asked for nothing: a word the query is handed and never looks up reads as looked up unseen. */
+  const alone = (name: string, sent: () => Promise<Rows>) => [
+    name,
+    query({
+      input: t.object({}),
+      policy: can('tp:read'),
+      sql: () => from<Record<string, unknown>>(name, async () => [...(await sent())]),
+    }),
+  ];
   registerQueries(
     Object.fromEntries([
       ...NAMES.map((name) =>
         over(name, async (q) => [{ viewer: await viewer(), found: await BESIDE[name](q) }]),
       ),
-      over('tpbViewer', viewer),
-      over('tpbMembersAndPlans', async () => [
+      alone('tpbViewer', viewer),
+      alone('tpbMembersAndPlans', async () => [
         {
           members: await members(),
-          book: await db().query(sql`select signed_by from tpu_guestbook`),
+          book: (await postgresRepo(tpuGuestbook, { client: db() }).findMany({ limit: 5 })).rows,
         },
       ]),
       over('tpbEcho', async (q) => [{ viewer: me(), found: await BESIDE.tpbUsers(q) }]),
@@ -138,8 +147,10 @@ describe(testName('unit', 'tenant proof: what A’s own user does not vouch for'
         tpbNested: 'tpu_notes',
         tpbView: 'tpb_view',
         tpbFunction: 'tpb_function',
-        tpbUsers: 'x_users',
-        tpbStranger: 'x_users',
+        // Its own read of x_users, a second one: told by the list it left empty.
+        tpbUsers: 'output[0].found',
+        // It found somebody, so nothing is empty: told by the word, which is not A's.
+        tpbStranger: 'input.q',
         tpbSessions: 'x_sessions',
       }[name];
       expect('reason' in proof ? proof.reason : '').toContain(table);

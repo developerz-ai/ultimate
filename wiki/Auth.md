@@ -499,7 +499,9 @@ export async function registerAndJoin(
 
 What `x g invite` writes asks for a signed-in person already and passes the session. Outside an HTTP
 request (a job, a task, a seed, a script, a test's setup) the third row joins and logs
-`auth.member_invite.accepted_without_session`; the next major refuses it there too. An app that
+`auth.member_invite.accepted_without_session`; the next major refuses it there too. A
+websocket handler, and a context an app builds itself with `runWithContext(ctxOf({ … }), …)`, count as
+outside a request, wherever they run: check who is asking before you call `accept` there. An app that
 accepts in a job does one of two things. It accepts in the request instead, with the `session`. Or the
 request, signed in to the account, queues its own `ctx.actor.id`, and the job accepts as that person:
 `withChildContext({ actor: userActor({ id: userId }) }, () => memberInvite.accept(auth, { orgId, token,

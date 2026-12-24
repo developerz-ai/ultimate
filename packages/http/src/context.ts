@@ -14,6 +14,7 @@ import {
   parentContext,
   type Role,
   readCookie,
+  runToCompletion,
   runWithContext,
   type ServiceBag,
   type SubmissionFacts,
@@ -308,6 +309,10 @@ export const asCtx = (ctx: RequestContext): Ctx => ctx;
  * its work as `ctx.locale`, which IS. The zone is the default, since an actor's or a cookie's is
  * not in the key (`preferences.ts`). `locale` stays: bounded, keyed, and no secret.
  *
+ * The signal and the deadline are the visitor's too, and here they are those of the scope this is
+ * CALLED in: a render that is kept runs under a limit of its own (`renderKept`), so no closed tab cancels its
+ * reads, and one answered to this visitor alone runs in the request, and ends with it.
+ *
  * What `fn` writes is on `scope`: read a redirect back with `takeRedirect(scope)`, never `ctx`.
  * `scope.headers` is `ctx.headers`, so a response header set inside still reaches the response.
  */
@@ -315,14 +320,17 @@ export const withAnonymousRequest = <T>(
   ctx: RequestContext,
   url: URL,
   fn: (scope: RequestContext) => T,
-): T =>
-  runWithContext(asCtx(ctx), () => {
+): T => {
+  const { signal, deadlineAt } = tryUseContext() ?? asCtx(ctx);
+  const asNobody = (): T => {
     const tz = timeConfig().defaultZone;
     return withChildContext({ actor: anonymousActor(), tz }, () => {
       const child = useContext();
       const scope: RequestContext = {
         ...child,
         ...ctx,
+        signal: child.signal,
+        deadlineAt: child.deadlineAt ?? null,
         actor: child.actor,
         tz,
         url,
@@ -338,7 +346,11 @@ export const withAnonymousRequest = <T>(
       };
       return runWithContext(asCtx(scope), () => fn(scope));
     });
-  });
+  };
+  return runWithContext(asCtx(ctx), () =>
+    runToCompletion(asNobody, { signal, deadlineAt: deadlineAt ?? undefined }),
+  );
+};
 
 /**
  * The ambient `Ctx`, WIDENED to the request shape and not yet proven to be one. Private for that

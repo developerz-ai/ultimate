@@ -6848,6 +6848,7 @@
       "parseHashedAssetUrl": {"hash":"1783c9204cac5148","shape":{"kind":"function","head":"d6a025af","params":["473287f8"],"returns":"90c658df"}},
       "registeredStylesheets": {"hash":"31c95ac2846cb54c","shape":{"kind":"function","head":"873e92c2","params":[],"returns":"547a0110"}},
       "renderComponent": {"hash":"12e197ad9c35a851","shape":{"kind":"function","head":"1e673cd8","params":["a90108f0","0e2a9108","473287f8","?36f8ac51"],"returns":"452aa1f5"}},
+      "renderKept": {"hash":"b4bca086fd665094","shape":{"kind":"function","head":"3bef9b74","params":["473287f8","e853c3ec","12886f9d"],"returns":"328fcd5a"},"released":null},
       "renderSsr": {"hash":"192c71b7fda3bdae","shape":{"kind":"function","head":"ba5f2583","params":["a50bbd97","3eae0811","bdae1c4d"],"returns":"e98aee6a"}},
       "renderStatic": {"hash":"536ec0302af028d6","shape":{"kind":"function","head":"4895947f","params":["41156001","f5a6f15f","88b9dc88"],"returns":"a6d037f2"}},
       "renderStreamHtml": {"hash":"ff0a2a9be869e4d6","shape":{"kind":"function","head":"614df029","params":["cd4f5e74","4c217bb6"],"returns":"105ef770"}},

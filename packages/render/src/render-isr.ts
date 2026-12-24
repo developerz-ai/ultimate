@@ -20,6 +20,7 @@ import {
 } from '@ultimat3/cache';
 import { finiteCount, logger, renderThrowable, singleFlight } from '@ultimat3/core';
 import { finiteStatus } from './finite-status';
+import { renderKept } from './kept-render';
 import type { RouteDescriptor } from './registry';
 import { describePages } from './registry';
 import { timedRender } from './render-instrument';
@@ -37,7 +38,6 @@ import type {
   IsrRendered,
   IsrRenderFn,
 } from './render-isr-types';
-import { renderedForVisitor, visitorSignal } from './render-isr-visitor';
 import { contentHash } from './render-static';
 import type { RenderResult } from './route';
 
@@ -46,8 +46,8 @@ import type { RenderResult } from './route';
  * `requestTimeoutMs`, so the request that started a render has been cut off by then. Without it,
  * one `render()` that never settled pinned its path for the life of the process: a missed page
  * hung every later request, a stale one was served stale forever, and only a restart cleared it.
- * Eviction frees the PATH; the hung render is not cancellable from here, and its late result is
- * dropped if a newer regeneration has started since (`latest`).
+ * Eviction frees the PATH; the render has the same time, or the request's when that is longer
+ * (`renderKept`), and its late result is dropped if a newer one has started since (`latest`).
  */
 export const DEFAULT_ISR_REGENERATE_DEADLINE_MS = 30_000;
 
@@ -81,16 +81,13 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
   const isrDependents =
     options.isrDependents ?? ((tags: readonly CacheTag[]) => dependentsOfKind(tags, 'isr-route'));
   const buildId = options.buildId ?? 'dev';
-  const flight = singleFlight({
-    deadlineMs: finiteCount(
-      'isrController',
-      'regenerateDeadlineMs',
-      options.regenerateDeadlineMs ?? DEFAULT_ISR_REGENERATE_DEADLINE_MS,
-      1,
-    ),
-    schedule: options.schedule,
-    signal: visitorSignal,
-  });
+  const deadlineMs = finiteCount(
+    'isrController',
+    'regenerateDeadlineMs',
+    options.regenerateDeadlineMs ?? DEFAULT_ISR_REGENERATE_DEADLINE_MS,
+    1,
+  );
+  const flight = singleFlight({ deadlineMs, schedule: options.schedule });
   /**
    * The newest regeneration STARTED per path, by identity. Once a deadline can evict a flight, two
    * renders of one path can overlap, and the older one settling last would publish its HTML over
@@ -214,12 +211,11 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         // And the STORE's own fence, for a store another process writes: read before the rows are.
         const entities = entitiesOf(policy.tags);
         const reading = await store.tagFence?.sample(entities);
-        // One event per GENERATION — the requests that joined this flight are not renders.
         const rendered = renderedOf(
           await timedRender(
             'render.isr.regenerate',
             { route: descriptor?.path ?? path, path },
-            () => renderedForVisitor(() => render(path)),
+            () => renderKept(path, () => render(path), deadlineMs),
           ),
         );
         const entry: IsrEntry = {

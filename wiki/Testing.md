@@ -1366,12 +1366,31 @@ and no repository scopes a read of it. Source: `packages/testing/src/tenant-user
 
 | Table | Judged how |
 |---|---|
-| `x_users` | the actors the pass seats are one row per tenant, so A's own row is hunted: its address and its id in B's answers and effects, its digest around each B leg. A member directory with no `org_id` in its read is `X_TENANT_LEAK`, a write naming no org `X_TENANT_WRITE_CROSSED`: **a warning on 33.x, red on 34.0.0**, since 33.2.0 did not look there. The same one with `org_id` is `proven`, where that is all the query reads. A's row there vouches for that one read alone: beside a tenant's table, a view, a function, another framework table, a call out or a second read of `x_users` (a page and its `count(*)` too), the query stays `unproven`, as on 33.2.0, and the reason names what gave A nothing. A table declared `entity({ global })` is nobody's and may stand beside it. Source: `tenant-evidence.ts` |
+| `x_users` | the actors the pass seats are one row per tenant, so A's own row is hunted: its address and its id in B's answers and effects, its digest around each B leg. A member directory with no `org_id` in its read is `X_TENANT_LEAK`, a write naming no org `X_TENANT_WRITE_CROSSED`: **a warning on 33.x, red on 34.0.0**, since 33.2.0 did not look there. The same one with `org_id` is `proven`, where that is all the query reads. A's row there vouches for that one read alone, by the table below |
 | `x_users`, a job | a job acts as nobody, so no user of its org is seated: `proven`, with `unjudged` saying so |
 | `x_users`, an entry whose `input` mints a token for the actor (an invite, a signed answer) | whoever carries it is shown what it opens, so B being shown A's user is not judged: `proven`, with `unjudged` saying so |
-| `x_users`, everybody's on purpose (platform staff, a public directory) | say why in the entry: `defineExercise({ people: { globalUsers: '<why>' } })`. The read half is then `global`, where `x_users` and `entity({ global })` tables are all it reads: a tenant's table beside it is excused by nothing, and the query is `unproven`. A write to another tenant's user is still said. A blank why is `X_CONTRACT_EXERCISE_UNDECLARED` |
+| `x_users`, everybody's on purpose (platform staff, a public directory) | say why in the entry: `defineExercise({ people: { globalUsers: '<why>' } })`. The read half is then `global`, where that is all it reads (the table below): a tenant's table beside it is excused by nothing, and the query is `unproven`. A write to another tenant's user is still said. A blank why is `X_CONTRACT_EXERCISE_UNDECLARED` |
 | every other one holding somebody's rows (`x_sessions`, `x_api_keys`, `x_passkeys`, `x_notify_inbox`, `x_push_*`, `x_audit`, …) | the pass plants no row there: `proven`, with `unjudged` naming the tables |
 | counters, locks and ledgers (`x_rate_limit`, `x_idempotency`, `x_meter`, …) | nobody's rows: not asked |
+
+**What A's own `x_users` row vouches for.** It shows that one read found A. A query that shows none of
+A's seeded rows is `proven` by it, or `global` by `globalUsers`, only when everything the query did in
+its three calls is accounted for. What is not recognised is not guessed at: the query is `unproven`, as
+on 33.2.0, and the reason names it. Source: `tenant-evidence.ts`, `users-statement.ts`.
+
+| Accounted for | Anything else is `unproven` |
+|---|---|
+| a statement that reads `x_users` and nothing else: every word of it is SQL's own, one of the table's columns, or a name the statement made (`with mine as (…)`, an alias) | a table, a view, a `join`, a function that is not Postgres's own, another schema, `execute`, `set_config`; the same on any other database |
+| one read of `x_users` a call, unless `globalUsers` | a page and its `count(*)` in two statements: `count(*) over ()` in one is accounted for |
+| a repository's read of an `entity({ global })` table | the same table in hand-written SQL, which does not say whose database it is |
+| a cached value one of the three calls loaded | one cached before them, a disk asked, a call out |
+| a text of the input that is a value of A's own row and shown in A's answer: its id, address, org or role | a drawn word, a `sort`. `where org_id = $1 or email = $2` finds nothing of A's by one. Bind A's own, `input: () => ({ email: … useContext().actor.id … })`, and B is handed A's row: `X_TENANT_LEAK` |
+| an empty field on a user's own row (it holds that user's id or address) that the row has empty too, and `nextCursor: null` | any other empty list, map or `null` in A's answer, by path: `output[0].invites` |
+
+Not seen, so still `proven`: a read that leaves no event beside it, `bun:sqlite`, `Bun.file`,
+`disk().exists()` or a value held in the process, whose rows are merged into the answer; and a number or
+a date of the input is not asked about ([Known gaps](Known-Gaps)). Test such a query with two tenants of
+your own.
 
 An app no entity of which has a tenant column has no other tenant: nothing here is asked of it.
 

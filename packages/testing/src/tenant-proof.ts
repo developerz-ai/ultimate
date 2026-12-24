@@ -17,9 +17,16 @@ import type { SeedRow } from './seed-graph-plan';
 import type { TenantTaint } from './tenant-canary';
 import { findTaint, huntedMarks } from './tenant-canary';
 import type { CallSources } from './tenant-evidence';
-import { readBeside, usersReadFoundA } from './tenant-evidence';
+import { unvouched, usersReadFoundA } from './tenant-evidence';
 import type { FrameworkRows } from './tenant-users';
-import { huntedUser, USERS_TABLE, unjudgedTables, userIn, userMarks } from './tenant-users';
+import {
+  findUser,
+  huntedUser,
+  USERS_TABLE,
+  unjudgedTables,
+  userIn,
+  userMarks,
+} from './tenant-users';
 
 export type { TenantFinding, TenantLeg, TenantProof } from './exercise-report';
 
@@ -66,7 +73,7 @@ export interface LegAnswer {
   readonly crossings?: readonly string[] | undefined;
   /** Every framework table holding somebody's rows its statements touched. */
   readonly framework?: readonly string[] | undefined;
-  /** Its statements and dials. */
+  /** What it read, as far as the process can see. */
   readonly sources?: CallSources | undefined;
 }
 
@@ -112,7 +119,7 @@ export interface ControlAnswer {
   readonly output: unknown;
   readonly reads?: readonly string[] | null | undefined;
   readonly framework?: readonly string[] | undefined;
-  /** Each call's statements and dials. */
+  /** What each call read, as far as the process can see. */
   readonly sources?: readonly CallSources[] | undefined;
 }
 
@@ -200,11 +207,15 @@ const usersIn = (
   leg: TenantLeg,
   answer: LegAnswer,
   marks: readonly string[],
+  input: unknown,
   found: readonly TenantFinding[],
 ): readonly TenantFinding[] =>
-  leaksIn(leg, answer, marks)
-    .filter((leak) => !found.some((one) => one.path === leak.path))
-    .map((leak): TenantFinding => ({ ...leak, users: true }));
+  [
+    ...findUser(answer.output, 'output', marks, input),
+    ...answer.payloads.flatMap(({ value, path }) => findUser(value, path, marks, input)),
+  ]
+    .filter((path) => !found.some((one) => one.path === path))
+    .map((path): TenantFinding => ({ code: 'X_TENANT_LEAK', leg, path, users: true }));
 
 const asSweep = (finding: TenantFinding): TenantFinding => ({ ...finding, sweep: true });
 
@@ -269,14 +280,11 @@ const usersVerdict = (
   const { framework, globals } = plan;
   if (framework === undefined || !named.includes(USERS_TABLE)) return undefined;
   const own = control.sources ?? [];
-  const calls = [...legs, ...own];
-  const beside = readBeside({ others: framework.others, globals, calls });
-  if (beside.length > 0) {
-    return {
-      verdict: 'unproven',
-      reason: `A's control returned none of A's rows from what it read beside ${USERS_TABLE} (${beside.join(', ')}), so B's answers had nothing of it to leak`,
-    };
-  }
+  // In the order they ran: what a cache answers is told by who filled it.
+  const calls = [...legs.slice(0, 1), ...own, ...legs.slice(1)];
+  const evidence = { framework, globals, calls, own, input: plan.input, output: control.output };
+  const reason = unvouched(evidence);
+  if (reason !== undefined) return { verdict: 'unproven', reason };
   const why = framework.globalUsers;
   if (why !== undefined) {
     return {
@@ -284,7 +292,7 @@ const usersVerdict = (
       reason: `every tenant may read ${USERS_TABLE} through it (${why}), so no row of A's can come back that is not B's to see: write half kept`,
     };
   }
-  if (usersReadFoundA(huntedUser(framework), control.output, own, calls)) {
+  if (usersReadFoundA(huntedUser(framework), evidence)) {
     return { verdict: 'proven' };
   }
   return {
@@ -367,8 +375,8 @@ export async function proveTenant(plan: TenantAttack): Promise<ExerciseRecord> {
     else if (undeclared) findings.push(...leaksIn(name, answer, marks).map(asSweep));
     else {
       const found = leaksIn(name, answer, marks);
-      const theirs = huntedMarks({ marks: userMarks(hunted, name, plan.read) }, plan.input);
-      findings.push(...found, ...usersIn(name, answer, theirs, found));
+      const theirs = userMarks(hunted, name, plan.read);
+      findings.push(...found, ...usersIn(name, answer, theirs, plan.input, found));
     }
   };
   await leg('before');

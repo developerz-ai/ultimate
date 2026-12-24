@@ -8,7 +8,7 @@
 import type { CacheStack, CacheTag, CacheTier, MemoFlights } from '@ultimat3/cache';
 import { cacheStack, memoFlights, registeredTiers, tagKeys } from '@ultimat3/cache';
 import type { Actor, Clock, Ctx } from '@ultimat3/core';
-import { assertNever, fingerprint, parentContext } from '@ultimat3/core';
+import { assertNever, fingerprint, parentContext, tryUseContext } from '@ultimat3/core';
 import { transactionLive, transactionRevision, withPrimaryReads } from '@ultimat3/db';
 import { memoryJournal } from '@ultimat3/entity';
 import { forgetPreloaded, memoryTxOpen } from '@ultimat3/entity/internal/memory-tx';
@@ -68,10 +68,24 @@ function eraOf(ctx: Ctx): number {
     if (!isOver()) continue;
     seen.open.delete(transaction);
     seen.over += 1;
-    // `entity` learns of an ended transaction from its own calls: raw SQL inside made none.
-    forgetPreloaded();
   }
+  dropPreloaded(seen.over);
   return seen.over;
+}
+
+/** The era each context's preloaded rows were last dropped at. */
+const droppedAt = new WeakMap<Ctx, number>();
+
+/**
+ * `entity` keeps those per context, and learns of an ended transaction from its own calls: raw SQL
+ * inside made none. Asked in every context that reads, not only in the one that found the end: a
+ * read made `.as()` another actor may be first, and the request's own rows are still from before.
+ */
+function dropPreloaded(era: number): void {
+  const ambient = tryUseContext();
+  if (ambient === undefined || (droppedAt.get(ambient) ?? 0) >= era) return;
+  droppedAt.set(ambient, era);
+  forgetPreloaded();
 }
 
 function noteReadIn(ctx: Ctx, transaction: object, isOver: () => boolean): void {

@@ -1,18 +1,25 @@
-// Two visitors share one `isr` render. The one who started it closing the tab ends their own wait
-// and nobody else's: whoever joined gets the page.
+// An `isr` page is kept for everybody, so the visit it is rendered in decides nothing about it. The
+// visitor who started the render may close the tab, and their request may meet its deadline: both
+// abort `ctx.signal`, which cancels a read, and a `load` that catches one answers "no rows".
 
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, throwIfAborted, useContext } from '@ultimat3/core';
 import { clearRoutes, describePages, registerRoute } from './registry';
 import { isrController } from './render-isr';
+import type { IsrController } from './render-isr-types';
 import type { RouteMetaFn } from './route';
 import { defineRoute } from './route';
 
 const meta = (() => ({ title: 'T', description: 'd'.repeat(60) })) as unknown as RouteMetaFn;
+const HOUR_MS = 3_600_000;
+const PAGE = '<p>three articles</p>';
 
-afterEach(() => clearRoutes());
+let time = 0;
+let renders = 0;
+let gate: ReturnType<typeof Promise.withResolvers<void>>;
+let isr: IsrController;
 
-const about = () =>
+beforeEach(() => {
   registerRoute({
     file: 'apps/web/site/about/page.tsx',
     config: defineRoute({
@@ -23,98 +30,81 @@ const about = () =>
       meta,
     }),
   });
-
-test('the visitor who started an isr render leaves: the one who joined it still gets the page', async () => {
-  about();
-  const isr = isrController({ routes: describePages });
-  const gate = Promise.withResolvers<void>();
-  let renders = 0;
-  const render = async (path: string): Promise<string> => {
-    renders += 1;
-    await gate.promise;
-    // What a page's first read does once its visitor is gone.
-    throwIfAborted(useContext());
-    return `<p>${path}</p>`;
-  };
-  const visit = (signal: AbortSignal) =>
-    runWithContext(ctxOf({ signal }), () => isr.serve('/about', render));
-
-  const leaver = new AbortController();
-  const left = visit(leaver.signal).then(
-    () => 'served',
-    () => 'gone',
-  );
-  const stayed = visit(new AbortController().signal);
-  leaver.abort();
-  gate.resolve();
-
-  expect((await stayed).state).toBe('miss');
-  expect(await left).toBe('gone');
-  // The leaver's own, cut short, and one more for the visitor still there.
-  expect(renders).toBe(2);
+  time = 0;
+  renders = 0;
+  gate = Promise.withResolvers<void>();
+  isr = isrController({ routes: describePages, now: () => time });
 });
+afterEach(() => clearRoutes());
 
-// A `load` that catches its reads turns the leaver's cancelled one into "no rows" or a 503, and the
-// render then succeeds: a page like any other, kept for the hour and served to everybody.
-test.each([
-  ['an empty state', '<p>no articles yet</p>'],
-  ['a 503', { html: '<p>try later</p>', status: 503 }],
+type Page = string | { html: string; status: number };
+
+/** A page whose one read is cancelled by the signal it runs under; `caught` is what `load` makes of it. */
+const reading = (caught?: Page) => async (): Promise<Page> => {
+  renders += 1;
+  const ctx = useContext();
+  await gate.promise;
+  try {
+    throwIfAborted(ctx);
+    return PAGE;
+  } catch (error) {
+    if (caught === undefined) throw error;
+    return caught;
+  }
+};
+
+const visit = (render: () => Promise<Page>, signal = new AbortController().signal) =>
+  runWithContext(ctxOf({ signal }), () => isr.serve('/about', render));
+
+test.each<[string, Page | undefined]>([
+  ['throws', undefined],
+  ['answers an empty state', '<p>no articles yet</p>'],
+  ['answers a 503', { html: '<p>try later</p>', status: 503 }],
 ])(
-  'a load that answers %s for its cancelled read: nobody else is served it',
-  async (_what, empty) => {
-    about();
-    const isr = isrController({ routes: describePages });
-    const gate = Promise.withResolvers<void>();
-    const render = async (): Promise<string | { html: string; status: number }> => {
-      await gate.promise;
-      try {
-        throwIfAborted(useContext());
-        return '<p>three articles</p>';
-      } catch {
-        return empty;
-      }
-    };
-    const visit = (signal: AbortSignal) =>
-      runWithContext(ctxOf({ signal }), () => isr.serve('/about', render));
-
+  'a load that %s for a cancelled read: the leaver costs nobody the page',
+  async (_what, caught) => {
+    const render = reading(caught);
     const leaver = new AbortController();
-    const left = visit(leaver.signal).catch(() => 'gone');
-    const joined = visit(new AbortController().signal);
+    const left = visit(render, leaver.signal);
+    const joined = visit(render);
     leaver.abort();
     gate.resolve();
 
-    expect(await left).toBe('gone');
-    expect((await joined).entry).toMatchObject({ html: '<p>three articles</p>', status: 200 });
-    const next = await visit(new AbortController().signal);
-    expect([next.state, next.entry.html]).toEqual(['hit', '<p>three articles</p>']);
+    await left;
+    expect((await joined).entry).toMatchObject({ html: PAGE, status: 200 });
+    expect(await visit(render)).toMatchObject({ state: 'hit', entry: { html: PAGE } });
+    expect(renders).toBe(1);
   },
 );
 
-test('a refresh behind a visitor who left keeps the copy held, and the next visitor renews it', async () => {
-  about();
-  let time = 0;
-  const isr = isrController({ routes: describePages, now: () => time });
-  let gate = Promise.withResolvers<void>();
-  let page = '<p>old</p>';
-  const render = async (): Promise<string> => {
+// A page slower than `requestTimeoutMs` answers its first visitor 504, and is there for the next. The
+// same when every visitor leaves early: refusing such a render left the page without one for good.
+test('a render its request no longer waits for is stored all the same', async () => {
+  const slow = async (): Promise<Page> => {
+    renders += 1;
     await gate.promise;
-    return useContext().signal.aborted ? '<p>no articles yet</p>' : page;
+    return PAGE;
   };
-  const visit = (signal: AbortSignal) =>
-    runWithContext(ctxOf({ signal }), () => isr.serve('/about', render));
+  const deadline = new AbortController();
+  const first = visit(slow, deadline.signal);
+  deadline.abort(new DOMException('request timed out', 'TimeoutError'));
   gate.resolve();
-  await visit(new AbortController().signal);
+  await first;
+  expect((await visit(slow)).state).toBe('hit');
+  expect(renders).toBe(1);
+});
 
-  time += 2 * 3_600_000;
-  page = '<p>new</p>';
+test('a refresh behind a visitor who left renews the page', async () => {
+  const render = reading('<p>no articles yet</p>');
+  gate.resolve();
+  await visit(render);
+
+  time += 2 * HOUR_MS;
   gate = Promise.withResolvers<void>();
   const leaver = new AbortController();
-  expect((await visit(leaver.signal)).state).toBe('stale');
+  expect((await visit(render, leaver.signal)).state).toBe('stale');
   leaver.abort();
   gate.resolve();
   while (isr.inflight() > 0) await new Promise((resolve) => setImmediate(resolve));
-
-  expect((await visit(new AbortController().signal)).entry.html).toBe('<p>old</p>');
-  while (isr.inflight() > 0) await new Promise((resolve) => setImmediate(resolve));
-  expect((await visit(new AbortController().signal)).entry.html).toBe('<p>new</p>');
+  expect(await visit(render)).toMatchObject({ state: 'hit', entry: { html: PAGE } });
 });

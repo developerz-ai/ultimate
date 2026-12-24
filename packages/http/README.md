@@ -589,6 +589,7 @@ export const choosePreferences = action({
 | `url` | the one handed in: the document's address, already narrowed to its key |
 | `tz` | the app's default; `locale` stays, because it is in the key |
 | `ip`, `peer`, `clientBuildId`, `authz`, `rateLimit`, `readBody` | empty |
+| `signal`, `deadlineAt` | those of the scope it is CALLED in: inside `renderKept` (`@ultimat3/render/server`) for a document that is kept, so no closed tab cancels its reads; the request's own for one answered to this visitor alone |
 | a redirect | `setRedirect()` lands on `scope`: read it with `takeRedirect(scope)` |
 | the response headers | `scope.headers` is `ctx.headers`, so a cookie set here would leave with a page every visitor is handed: `scope.sharedDocument` is `true`, for whatever belongs to one visitor to ask first |
 | the outer `ctx` | unchanged: the pipeline still answers the identified request privately |

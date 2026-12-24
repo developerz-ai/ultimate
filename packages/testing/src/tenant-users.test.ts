@@ -18,7 +18,8 @@ const user = { id: ID, email: `${ID}@exercise.invalid`, stored: async () => 'd0'
 const declared = new Set(['posts', 'x_ledger']);
 const rows = (init: Partial<FrameworkRows> = {}): FrameworkRows => ({
   declared,
-  others: declared,
+  columns: new Set(),
+  people: new Map(),
   user,
   ...init,
 });
@@ -37,6 +38,15 @@ describe(testName('unit', 'the marks of A’s own user'), () => {
     expect(answersUser(user, { viewer: ID }, ['x_users'])).toBe(true);
     expect(answersUser(user, { mail: user.email }, [])).toBe(true);
     expect(answersUser(undefined, { mail: user.email }, ['x_users'])).toBe(false);
+  });
+
+  test('what B was handed is no find: its echo and the row look the same', () => {
+    const row = { id: ID, email: user.email };
+    // The address spells the id: only an id of its own is one, never inside the address.
+    expect(answersUser(user, row, ['x_users'], { q: user.email })).toBe(true);
+    expect(answersUser(user, { q: user.email }, ['x_users'], { q: user.email })).toBe(false);
+    expect(answersUser(user, { id: ID }, ['x_users'], { q: ID })).toBe(false);
+    expect(answersUser(user, row, ['x_users'], { q: ID })).toBe(true);
   });
 });
 

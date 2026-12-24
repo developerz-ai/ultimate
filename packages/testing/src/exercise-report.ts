@@ -9,6 +9,7 @@ import { expectedSeqScanReason, statementFingerprint } from '@ultimat3/db';
 import { captureDeterminism, installDeterminism, restoreCapturedDeterminism } from './determinism';
 import type { ExerciseDefect } from './exercise-defect';
 import { roomMail } from './exercise-room-mail';
+import { roomSources } from './exercise-room-sources';
 import type { StorageWrite } from './exercise-room-storage';
 import { roomStorage } from './exercise-room-storage';
 import type { StatementCeilingProof } from './exercise-statement-ceiling';
@@ -26,7 +27,7 @@ import {
   sealNetwork,
   unsealNetwork,
 } from './sealed-network';
-import type { CallSources, SentRead } from './tenant-evidence';
+import type { CallSources } from './tenant-evidence';
 
 /**
  * What every record's `statements` counts, stated in the report so a reader comparing it with a
@@ -253,7 +254,7 @@ export interface Observed {
   readonly reads?: readonly string[] | null;
   /** Every framework table holding somebody's rows a statement touched (`framework-tables.ts`). */
   readonly framework?: readonly string[];
-  /** Every statement and dial, for what A's own user in A's answer vouches for (`tenant-evidence.ts`). */
+  /** Every statement, dial, disk and cached value, for what A's own user in A's answer vouches for (`tenant-evidence.ts`). */
   readonly sources?: CallSources;
 }
 
@@ -304,7 +305,6 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
   const reads = new Set<string>();
   let unattributed = false;
   const framework = new Set<string>();
-  const read: SentRead[] = [];
   const sent = new Map<string, { primitives: Set<string>; scan?: string }>();
   // Every observer below returns at once unless the sender is the observed call: the bus delivers
   // synchronously in the sender's context (`instrument`), so `owns()` reads the sender's marker.
@@ -314,7 +314,6 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     if (event.attribution === undefined) unattributed = true;
     else reads.add(event.attribution.entity);
     for (const table of frameworkTablesIn(event.text)) framework.add(table);
-    read.push({ text: event.text, rows: event.rows, entity: event.attribution?.entity });
     const fingerprint = statementFingerprint(event);
     const shape = shapes.get(fingerprint) ?? { count: 0, unexpected: 0 };
     shape.count += 1;
@@ -351,6 +350,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
   });
   // A disk write: `storage.<verb>` is reported in the writer's own context, after its await.
   const objects = roomStorage(owns);
+  const sources = roomSources(owns);
 
   const begin = (name: string | undefined): object => {
     subject = name;
@@ -359,7 +359,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     reads.clear();
     unattributed = false;
     framework.clear();
-    read.length = 0;
+    sources.clear();
     rows.length = 0;
     calls.length = 0;
     pushes.length = 0;
@@ -420,7 +420,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
       shapes: tallies,
       reads: unattributed ? null : [...reads],
       framework: [...framework],
-      sources: { statements: [...read], dialled: calls.length > 0 },
+      sources: sources.seen(),
     };
     return { statements, effects, refusedHosts, payloads, ...seen };
   };
@@ -443,6 +443,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
         mail[Symbol.dispose]();
       } finally {
         objects.off();
+        sources.off();
         offPushes();
         offDials();
         offRows();

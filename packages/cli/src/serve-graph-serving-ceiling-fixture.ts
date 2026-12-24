@@ -441,7 +441,7 @@
  * `auth/src/unverified-account.ts` (who may join an account nobody proved),
  * `realtime/src/channel-principal-topics.ts` (one caller's share of a node's topics),
  * `render/src/form-element.ts` (a form field's value on a server page),
- * `render/src/render-isr-visitor.ts` (no stored page out of a leaver's cancelled reads) and
+ * `render/src/kept-render.ts` (the limit a page kept for everybody renders under) and
  * `storage/src/copy-condition.ts` (one meaning of a copy's conditions on every disk).
  */
 export const SERVING_ROLE_CEILING = 1687;

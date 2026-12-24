@@ -528,11 +528,12 @@ seeded row that moved across a B leg is `X_TENANT_WRITE_CROSSED`. Both are red i
 address or id in B's answer is `X_TENANT_LEAK`, and A's row changed by B `X_TENANT_WRITE_CROSSED`,
 each marked `users: true` on its `TenantFinding`. On 33.x those are warnings
 (`tenantProofWarnings`, not `tenantProofFindings`): 33.2.0 was green on them, and 34.0.0 makes them
-red. A's row there vouches for one read of `x_users` and nothing beside it (`tenant-evidence.ts`): a
-query that also read a tenant's table, a view, a function or `x_users` again, and showed none of A's
-seeded rows, is `unproven`, and `reason` names it. A directory every tenant may read says why in its
-entry, `globalUsers`; that excuses the read of `x_users`,
-never the write. `unproven` beside those findings is why 33.2.0 called the same read `unproven`:
+red. A's row there proves a query only when everything the query did is accounted for
+(`tenant-evidence.ts`): each statement a read of `x_users` in which every word has a place
+(`users-statement.ts`) or a repository's of a `global` entity, each text of its input a value of A's own
+row, each empty place in its answer that row's own. Anything else is `unproven`, and `reason` names it.
+A directory every tenant may read says why in its entry, `globalUsers`; that excuses the read of
+`x_users`, never the write. `unproven` beside those findings is why 33.2.0 called the same read `unproven`:
 `exercise.unprovenMax` counts it still.
 
 Absent on `off` and `refused` records. Only `crossed` is red, and not by `users: true` alone.

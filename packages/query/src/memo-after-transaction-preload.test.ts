@@ -3,7 +3,7 @@
 // raw SQL left a page's preloaded row in place, and a query over it answered the price from before.
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { ctxOf, runWithContext, useContext } from '@ultimat3/core';
+import { ctxOf, runWithContext, useContext, withChildContext } from '@ultimat3/core';
 import {
   db,
   generateMigration,
@@ -45,20 +45,30 @@ afterAll(async () => {
   await client.close();
 });
 
-test('a preloaded row is not what a query answers after a transaction of raw SQL', async () => {
-  const planOf = () => postgresRepo(plans).findById(PLAN);
-  const seen = await runWithContext(ctxOf({}), async () => {
+const planOf = () => postgresRepo(plans).findById(PLAN);
+const PRICE = raw(`select price from memopre_plans where id = '${PLAN}'`);
+
+/** The price before, in and after a transaction of raw SQL; `first` runs once it is over. */
+const around = (from: number, to: number, first: () => Promise<unknown>) =>
+  runWithContext(ctxOf({}), async () => {
+    await db().execute(raw(`update memopre_plans set price = ${String(from)}`));
     const ctx = useContext();
     // The offers read tags their plans, so the first `findById` opens a preloaded bucket.
     await postgresRepo(offers).findMany();
     const before = await readOnce(ctx, 'plan', planOf);
     const inside = await withTransaction(async () => {
-      await db().execute(raw(`update memopre_plans set price = 20 where id = '${PLAN}'`));
-      return await readOnce(ctx, 'price', () =>
-        db().query<{ price: number }>(raw(`select price from memopre_plans where id = '${PLAN}'`)),
-      );
+      await db().execute(raw(`update memopre_plans set price = ${String(to)}`));
+      return await readOnce(ctx, 'price', () => db().query<{ price: number }>(PRICE));
     });
+    await first();
     return [before?.price, inside[0]?.price, (await readOnce(ctx, 'plan', planOf))?.price];
   });
-  expect(seen).toEqual([10, 20, 20]);
+
+test('a preloaded row is not what a query answers after a transaction of raw SQL', async () => {
+  expect(await around(10, 20, () => Promise.resolve())).toEqual([10, 20, 20]);
+});
+
+test('nor when a read in a child context is the first to find the transaction over', async () => {
+  const child = () => withChildContext({}, () => readOnce(useContext(), 'other', planOf));
+  expect(await around(10, 20, child)).toEqual([10, 20, 20]);
 });

@@ -32,7 +32,9 @@ import {
 import type { IsrController } from '@ultimat3/render/server';
 import {
   contentHash,
+  DEFAULT_ISR_REGENERATE_DEADLINE_MS,
   holeSink,
+  renderKept,
   renderSsr,
   ssrHeaders,
   staticHeaders,
@@ -267,8 +269,9 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
   const isr = options.isr ?? attachedIsr({ buildId: options.buildId }).isr;
   const memo = createStaticMemo();
   // A cold static key is ONE render however many requests arrive during it: the memo alone was
-  // check-then-act, so a burst at boot ran `load` and the render once per request.
-  const firstRender = singleFlight();
+  // check-then-act, so a burst at boot ran `load` and the render once per request. Its hold on the
+  // page ends as an `isr` one's does, or a hung render would keep the page until a restart.
+  const firstRender = singleFlight({ deadlineMs: DEFAULT_ISR_REGENERATE_DEADLINE_MS });
   return routeEntries().map((registered) => ({
     method: 'GET' as const,
     path: registered.path,
@@ -289,13 +292,19 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
       const kept = key === undefined ? undefined : memo.get(key);
       if (kept !== undefined) return staticResponse(request, kept);
       let led = false;
-      const render = async (): Promise<Rendered> => {
+      const render = (): Promise<Rendered> => {
         led = true;
-        const rendered = await renderEntry(entry, request, ctx, options, isr);
-        if (key !== undefined && rendered.document !== undefined) memo.set(key, rendered.document);
-        return rendered;
+        return renderEntry(entry, request, ctx, options, isr);
       };
-      const shared = key === undefined ? await render() : await firstRender.run(key, render);
+      // Kept HERE alone, once `renderKept` has answered: a render it gave up on still ends, on a
+      // cancelled read, and one a visitor makes for themselves is cancelled with their visit.
+      const keep = async (at: string): Promise<Rendered> => {
+        const page = await renderKept(entry.path, render, DEFAULT_ISR_REGENERATE_DEADLINE_MS);
+        if (page.document !== undefined) memo.set(at, page.document);
+        return page;
+      };
+      const shared =
+        key === undefined ? await render() : await firstRender.run(key, () => keep(key));
       // Only a DOCUMENT is shared. A redirect `load` decided was its request's own, so a request
       // that joined one renders for itself rather than answer with another request's `Location`.
       const rendered = shared.document !== undefined || led ? shared : await render();

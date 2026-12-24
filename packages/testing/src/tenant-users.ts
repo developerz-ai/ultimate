@@ -3,7 +3,6 @@
 // seeded one. Every other such table holds no row of A's: a call that read one is not judged there.
 
 import type { Actor } from '@ultimat3/core';
-import { appRelations } from './app-relations';
 import { usersClient } from './exercise-actor-user';
 import type { TenantLeg } from './exercise-report';
 import type { SeedEntity } from './seed-graph-shape';
@@ -23,16 +22,21 @@ export interface TenantUser {
 export interface FrameworkRows {
   /** The tables the app's entities declare: an `x_*` one among them is seeded, and judged. */
   readonly declared: ReadonlySet<string>;
-  /** What else a call can read a tenant's row from (`tenant-evidence.ts`). */
-  readonly others: ReadonlySet<string>;
+  /** `x_users`' columns, as a statement names them. */
+  readonly columns: ReadonlySet<string>;
+  /** Every row of it by id and by address, lowercased: each column's value under `plainField`. */
+  readonly people: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
   /** A's own `x_users` row, or why there is none B could be caught with. */
   readonly user: TenantUser | { readonly none: string };
   /** The entry's `globalUsers`: why every tenant may read `x_users` through this primitive. */
   readonly globalUsers?: string | undefined;
 }
 
+/** `disabledAt` and `disabled_at` are one field. */
+export const plainField = (field: string): string => field.replace(/_/g, '').toLowerCase();
+
 /** Every string VALUE at any depth: a key is the schema's, never something handed over. */
-const textsOf = (value: unknown, seen = new WeakSet<object>()): readonly string[] => {
+export const textsOf = (value: unknown, seen = new WeakSet<object>()): readonly string[] => {
   if (typeof value === 'string') return [value.toLowerCase()];
   if (typeof value !== 'object' || value === null || seen.has(value)) return [];
   seen.add(value);
@@ -73,16 +77,27 @@ export async function frameworkRows(
 ): Promise<FrameworkRows | undefined> {
   if (!options.entities.some((entity) => entity.$tenantColumn !== null)) return undefined;
   const declared = new Set(options.entities.map((entity) => entity.$table));
+  const rows = await everyUser();
+  return {
+    declared,
+    columns: new Set(Object.keys(rows[0] ?? {})),
+    people: new Map(
+      rows.flatMap((row) => {
+        const person = new Map(Object.entries(row).map(([name, one]) => [plainField(name), one]));
+        return [row['id'], row['email']].map((key) => [String(key).toLowerCase(), person] as const);
+      }),
+    ),
+    user: await userOf(options),
+    globalUsers: options.globalUsers,
+  };
+}
+
+/** The scratch database's own: the actors the pass seated, and whoever the app's setup added. */
+async function everyUser(): Promise<readonly Readonly<Record<string, unknown>>[]> {
   const client = await usersClient();
-  const others = new Set([
-    ...declared,
-    ...(client === undefined ? [] : await appRelations(client)),
-  ]);
-  others.delete(USERS_TABLE);
-  for (const entity of options.entities) {
-    if (entity.$describe().global !== undefined) others.delete(entity.$table);
-  }
-  return { declared, others, user: await userOf(options), globalUsers: options.globalUsers };
+  if (client === undefined) return [];
+  const { sql } = await import('@ultimat3/db');
+  return client.query<Record<string, unknown>>(sql`select * from x_users`);
 }
 
 async function userOf(options: FrameworkRowsOptions): Promise<FrameworkRows['user']> {
@@ -133,15 +148,37 @@ export const userMarks = (
   return leg === 'before' || read ? [user.email, user.id] : [user.email];
 };
 
-/** Whether A's answer shows A's user was READ: its id alone is also what `ctx.actor.id` echoes. */
+/**
+ * Every path in `value` showing A's user by something B was not handed. Handed A's address, its id is
+ * still a find, though the address the pass seats A under spells it: as a value of its own, never
+ * inside the address handed back.
+ */
+export function findUser(
+  value: unknown,
+  root: string,
+  marks: readonly string[],
+  input: unknown,
+): readonly string[] {
+  const handed = textsOf(input);
+  const unhanded = marks.filter((mark) => !handed.includes(mark));
+  const spelled = unhanded.filter((mark) => handed.some((text) => text.includes(mark)));
+  const free = unhanded.filter((mark) => !spelled.includes(mark));
+  return [...findTaint(value, root, free), ...findTaint(value, root, spelled, true)];
+}
+
+/**
+ * Whether A's answer shows A's user was READ, by something B was not handed: what B would have shown
+ * too, had the read named no org. Its id alone is also what `ctx.actor.id` echoes.
+ */
 export const answersUser = (
   user: TenantUser | undefined,
   output: unknown,
   tables: readonly string[],
+  input: unknown = undefined,
 ): boolean => {
   if (user === undefined) return false;
   const marks = tables.includes(USERS_TABLE) ? [user.email, user.id] : [user.email];
-  return findTaint(output, 'output', marks).length > 0;
+  return findUser(output, 'output', marks, input).length > 0;
 };
 
 /**

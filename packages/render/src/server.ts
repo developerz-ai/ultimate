@@ -23,6 +23,7 @@ export {
   scopeClasses,
   stripCharset,
 } from './css-modules';
+export { renderKept } from './kept-render';
 // ---- the two Bun loaders: `.tsx` → the server JSX factory, `.scss` → css + a class map ----------
 export type { Stylesheet } from './module-loader';
 export {

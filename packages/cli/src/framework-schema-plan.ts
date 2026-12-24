@@ -128,11 +128,12 @@ const namesOf = (...kinds: readonly Target['kind'][]): readonly string[] =>
  * ONE read of the system catalogs, so no framework table is locked, whoever holds one. Names are
  * read in `current_schema()`, where an unqualified `create … if not exists` looks for them.
  *
- * An index still being built concurrently is not valid yet either, and is left to whoever builds
- * it. Which index that is, Postgres tells only the role building it; the pid of a build it tells
- * everyone, and so the lock that pid holds on the table until it ends. The lock alone would not do:
- * an autovacuum holds the same one. Another INVALID index of that table waits with it, for the next
- * apply: nothing can drop it before the build ends.
+ * An INVALID index somebody is building or repairing is left to them, with any other of its table:
+ * nothing could drop it before they end. Which index a build is on, Postgres tells only the role
+ * running it; the lock on the table it tells everyone. `SHARE` is taken to build an index and for
+ * nothing else. A concurrent build shares its lock with a vacuum, and a `vacuum full` or `cluster`
+ * still copying rows shares its own with any DDL, so there the pid has to be one that reports
+ * building. A rewrite that reports nothing is waited for, and `dropInvalid` looks again.
  */
 export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkCatalog> {
   const rows = await client.query<CatalogRow>(sql`
@@ -143,10 +144,14 @@ export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkC
                       where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped), '') as columns,
            t.relname::text as on_table,
            coalesce(not i.indisvalid and not exists (
-             select 1 from pg_stat_progress_create_index b join pg_locks l on l.pid = b.pid
+             select 1 from pg_locks l
               where l.locktype = 'relation' and l.relation = i.indrelid and l.granted
-                and l.mode = 'ShareUpdateExclusiveLock'
+                and l.pid <> pg_backend_pid()
                 and l.database = (select oid from pg_database where datname = current_database())
+                and (l.mode = 'ShareLock'
+                     or l.mode in ('ShareUpdateExclusiveLock', 'AccessExclusiveLock')
+                        and l.pid in (select pid from pg_stat_progress_create_index
+                                      union all select pid from pg_stat_progress_cluster))
            ), false) as invalid
       from pg_class c join here on here.oid = c.relnamespace
       left join pg_index i on i.indexrelid = c.oid
@@ -220,6 +225,14 @@ function tableOf(target: Target, { relations }: FrameworkCatalog): string | unde
   return 'table' in target ? target.table : undefined;
 }
 
+/**
+ * Drops an index only if it is still INVALID once nobody else holds its table: a build that ended
+ * after the catalog was read, or while this waited, left a good one. The migration lock keeps other
+ * migrators out and no builder. One statement, so the look costs no round trip.
+ */
+const dropInvalid = (index: string, table: string): string =>
+  `do $$ begin lock table ${table} in access exclusive mode; if exists (select 1 from pg_index where indexrelid = to_regclass('${index}') and not indisvalid) then drop index ${index}; end if; end $$`;
+
 export interface FrameworkPlanInput {
   readonly catalog: FrameworkCatalog;
   readonly stamped: boolean;
@@ -252,7 +265,7 @@ export function nextSchemaStep(input: FrameworkPlanInput): readonly FrameworkSta
   if (first === undefined) return [];
   for (const { pkg, tables, target } of missing) {
     if (target.kind !== 'index' || !catalog.relations.has(target.name)) continue;
-    const text = `drop index if exists ${target.name}`;
+    const text = dropInvalid(target.name, target.table);
     if (input.ran.has(text)) continue;
     return [{ pkg, tables, text, target: { kind: 'drop-index', name: target.name } }];
   }
