@@ -158,6 +158,6 @@ describe('two island bundles on one page', () => {
     // then as many turns again, so a second dial would have been made by now.
     await untilTurn(() => dialled.length > 0, 'the engine dialled');
     await turns(10);
-    expect(dialled).toEqual(['ws://node.test/_x/sync?build=build-1']);
+    expect(dialled).toEqual(['ws://node.test/_x/sync?build=build-1&refused=frame']);
   });
 });

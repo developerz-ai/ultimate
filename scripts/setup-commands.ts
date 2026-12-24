@@ -41,7 +41,7 @@ export const SETUP_COMMAND = 'bun run setup';
 
 /**
  * `CONTRIBUTING.md` documents THIS repository's setup — `bun run setup`, `scripts/setup.ts`, which
- * checks the Bun version, installs and writes git hooks. A different script from the scaffold's,
+ * checks the Bun version and installs. A different script from the scaffold's,
  * and holding a page about one to the other's step list is a finding on a sentence that is right.
  */
 export const skipSetupPath = (path: string): boolean => path === 'CONTRIBUTING.md';

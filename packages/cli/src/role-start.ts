@@ -50,6 +50,7 @@ import { devHooks } from './runtime-hooks';
 import { workerOptionsFor } from './runtime-jobs';
 import { reportUnservedQueues } from './runtime-jobs-unserved';
 import { startLiveFeed } from './runtime-live-feed';
+import { startRetentionFallback } from './runtime-purge-fallback';
 import { type RunningServices, releaseOrThrow } from './runtime-services';
 import { inlineScriptSources } from './script-csp';
 import { bootWarningConcernsAny } from './serve-boot-warnings';
@@ -392,6 +393,10 @@ export async function startRoles(options: StartRolesOptions): Promise<RunningRol
     // The server's own health, sampled beside the scheduler on the primary's executor.
     const pgStats = startRolePgStats(selected, options.runtime.services.db.mode, executor);
     if (pgStats !== null) started.push(pgStats);
+    // The framework tables where nobody runs the hourly job: any role, one process an hour.
+    const { jobs } = options.runtime;
+    const retention = startRetentionFallback({ roles: selected, leases: jobs.leases });
+    if (retention !== null) started.push(retention);
 
     // Last, and only after the transport it publishes to exists: a replicator started ahead of the
     // sync node would decode changes with nothing subscribed to receive them, and the slot it

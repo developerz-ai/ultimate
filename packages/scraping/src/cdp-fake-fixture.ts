@@ -64,6 +64,8 @@ export interface FakeCdpPageInit {
    */
   readonly frames?: Readonly<Record<string, FakeCdpFrameInit>>;
   readonly cookies?: readonly ScrapeCookie[];
+  /** What `setCookie()` rejects with for a cookie of this name — Chrome's `Invalid cookie fields`. */
+  readonly refuseCookie?: (name: string) => unknown;
   readonly storage?: Readonly<Record<string, string>>;
   readonly userAgent?: string;
   /** Selectors whose element is covered at its centre — what only a layout engine can see. */
@@ -357,8 +359,18 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     emitDownload: (download) => browserTarget.emitDownload(download),
     browserFetch: browserTarget.browserFetch,
     cookies: () => Promise.resolve(cookies),
+    // As a real jar does: one entry per name, domain and path, and a past `expires` removes it.
     setCookie: (...next: readonly unknown[]) => {
-      cookies = next as readonly ScrapeCookie[];
+      for (const cookie of next as readonly ScrapeCookie[]) {
+        const refused = init.refuseCookie?.(cookie.name);
+        if (refused !== undefined) return Promise.reject(refused);
+        const others = cookies.filter(
+          (held) =>
+            held.name !== cookie.name || held.domain !== cookie.domain || held.path !== cookie.path,
+        );
+        const gone = cookie.expires !== undefined && cookie.expires * 1_000 <= Date.now();
+        cookies = gone ? others : [...others, cookie];
+      }
       return Promise.resolve();
     },
     close: () => {

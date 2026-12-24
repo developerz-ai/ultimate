@@ -115,7 +115,7 @@ never runs, while the subpath retains the projection, the key and the registry a
 | `money()` | `<name>_minor bigint` + `<name>_currency char(3)` + `<name>_scale integer null` | never a float, never one implied currency. The row value is `@ultimat3/schema`'s `MoneyValue` — the same declaration `@ultimat3/money`'s `Money` is — so a decoded row goes straight to `add()`/`formatMoney()`. A writer may hand a `bigint` — `Insertable` says so on a table, `RowWrite<Row>` at a repository, and every whole-row write narrows it at its own entry, before an invariant or a statement sees it; a minor unit past ±2^53 is refused there and on read, never rounded. `scale` is the decimal exponent `minor` counts in when it is not the currency's own (`{ minor: 2, currency: 'USD', scale: 6 }` is $0.000002); NULL in the column means "the currency's own minor unit" and round-trips as an ABSENT key, never as `0` |
 | `enumerated(v)` | `text` + CHECK | a variant is a one-line migration, not `ALTER TYPE` |
 | `tz(zones)`, `locale(tags)` | `text` + CHECK, `Intl`-validated at declaration | an offset is not a time zone |
-| `text({ max })`, `integer()`, `boolean()`, `url()` | `text`/`integer`/`boolean` + CHECK | format is enforced by the database too. `url()` judges the STORED text against its CHECK (`^https?://`), so leading whitespace, a tab inside the scheme and `https:/a.b` are refused here rather than by a raw `23514` |
+| `text({ max })`, `integer()`, `boolean()`, `url()` | `text`/`integer`/`boolean` + CHECK | format is enforced by the database too. Text with a NUL is refused: Postgres cannot store one. Half a surrogate pair (an emoji cut by `slice()`) is stored as U+FFFD, as Postgres does, and logged once (`entity.text.half_character`). `url()` judges the STORED text against its CHECK (`^https?://`), so leading whitespace, a tab inside the scheme and `https:/a.b` are refused here rather than by a raw `23514` |
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·
 `.onUpdateNow()` · `.references(() => other.id, { onDelete, crossTenant })` · `.tenant()` · `.column(name)` ·
@@ -306,6 +306,8 @@ The brand is declared once, on the column, and carried by the whole chain: `RowO
 `Repo.findById/update/delete` and `Table.update/delete`, whose id parameters are `IdOf<Row>` —
 the type the entity's own `id` column declared. `IdOf` collapses to `string` for a row that
 declared no brand and for a composite key, so an unbranded entity reads exactly as it always did.
+`findById` is the `Repo`'s alone (`postgresRepo(posts).findById(id)`); on the `db` handle the same
+read is `db.posts.where({ id }).one()`.
 Nothing is checked at runtime: a brand has no witness, `$parse` still validates the uuid, and
 `type-pins.ts` is where the claim is enforced.
 
@@ -546,12 +548,17 @@ An operand is read by the column's kind, once for both drivers (`predicate-opera
 | `timestamp()` | a number | `X_INVARIANT_VIOLATED` — epoch milliseconds are no instant Postgres parses |
 | `timestamp()` | a `Date` outside years 0001–9999, or text in year `0000` | `X_INVARIANT_VIOLATED` — Postgres reads an instant as ISO text with a four-digit year. A write is refused the same way, at its entry; a row the server already holds outside the range still reads (`As of 2026-11`) |
 | `date()` | a `Date` | its UTC calendar date (`plainDateUtc`), as `$parse` writes one |
+| `date()` | ISO text, padded or not (`'2026-3-29'`), a time after it ignored | that date. Other spellings (`'03/29/2026'`) are the server's `DateStyle` to read |
 | `integer()` / `bigint()` | a fraction (`1.5`, `'1.5'`, `'1e1'`) | `X_INVARIANT_VIOLATED` — round it to the bound you mean |
+| `integer()` / `bigint()` | a whole number the column has no room for (`/orders/99999999999`) | equals no row, as text that is no uuid does; a range answers by arithmetic: `lt` every non-NULL row, `gt` none. Never `22003` (`As of 2026-12`) |
+| `integer()` / `bigint()` / `decimal()` / `boolean()` / `date()` / `text()` | what the kind cannot hold: `'abc'`, `''`, `'2026-02-30'`, a NUL | equals no row under `eq`/`in`, every row under `neq` in a read; a bulk update or delete with that `neq` is `X_WRITE_UNFILTERED`, as it excepts no row (a uuid column's too); `gt`/`gte`/`lt`/`lte` are `X_INVARIANT_VIOLATED` (`As of 2026-12`) |
+| `decimal()` · `boolean()` | a spelling Postgres parses: `'1e1'`, `'.5'` · `'true'`, `'off'`, `'0'` | the value it names, on both drivers |
 | every kind but `text()` / `char()` / `bytes()` | any `like` | `X_INVARIANT_VIOLATED` — a pattern matches text; a number is matched by range, a `uuid`, `boolean`, instant, date, `jsonb` or array by value (`As of 2026-11`) |
 | `uuid()` | any spelling Postgres parses — upper case, no hyphens, `{braces}` | the one value it names, in `eq`/`neq`/`in`, `findById` and a batched lookup |
 | `uuid()` | text that is no uuid, under `eq`/`neq`/`in` | a value no row equals: `eq`/`in` match nothing, `neq` every row; `findById` is `null`, `update`/`delete` are `X_NOT_FOUND` — never `22P02`. It is not bound, so the statement reads `1 = 0` (`As of 2026-11`) |
 | any | an `in` list of 32,768 values or more | one array parameter (`= any($1)`) on Postgres, so a list past the 65,535-bind limit answers. `bytes()`, `json()` and `arrayOf()` have no array form: past 65,535 values they are `X_INVARIANT_VIOLATED` in both drivers (`As of 2026-11`) |
-| `arrayOf()` | a list, under `eq`/`neq`/`in` | element by element, in order (`array_eq`) |
+| `arrayOf()` | a list, under `eq`/`neq`/`in` · a range | element by element, in order (`array_eq` · `array_cmp`), each by the element's kind |
+| a kind with no such operator | `contains`, `contained-by`, `overlaps`, `has-key` | `X_INVARIANT_VIOLATED` in both drivers: `contains` reads text, `json()` or an array, `contained-by` `json()` or an array, `overlaps` an array, `has-key` `json()` |
 
 ## A predicate tree: `andWhereNode`
 
@@ -938,7 +945,7 @@ await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* �
 |---|---|
 | `latestBy(group, { order, direction? })` | one row per group, ties to the primary key, groups ordered `null` last; past `MAX_LATEST_GROUPS` refused, never truncated; `orderBy()`/`limit()`/`after()` on the same chain refused. `Repo.latestBy?` is optional: without it (a hand-written repository, a custom store) paged `findMany` reads are folded — correct, never one statement. `preload(rel, { perParent: n })` reads n per parent in one `LATERAL` |
 | `countBy(col, { where })` · `aggregate({ name: { fn, column?, where? } })` | one statement on Postgres and memory; at most `MAX_MEASURES`; `sum`/`avg` decimal text, money a `MoneyValue`, never a float. A `defineDriver` store composes them from the capabilities it declares (`aggregate:countBy`, `aggregate:<fn>`): several store calls, the same answer |
-| `andWhere(col, 'contains', term)` on `text()`/`char()` | case-insensitive substring (`ilike`, the term bound and escaped). Served by a trigram index only — declare `indexes: [{ on: ['<col>'], using: 'gin', operatorClass: 'gin_trgm_ops' }]` (`trigramDeclaration(col)`); the plan sweep reports one without it |
+| `andWhere(col, 'contains', term)` on `text()`/`char()` | case-insensitive substring (`ilike`, the term bound and escaped). Served by a trigram index only — declare `indexes: [{ on: ['<col>'], using: 'gin', operatorClass: 'gin_trgm_ops' }]` (`trigramDeclaration(col)`); the plan sweep reports one without it. On a `.collate('C')` column a term with a letter past ASCII is matched as `(col collate "default") ilike`, since `C` folds ASCII alone; the index that serves it adds `expression: '<col> collate "default"'` |
 | `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is not emitted (since 32.0.0: an existing app's next `x db gen` drops it, `drop index concurrently`) and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
 | `lockKeys(keys, fn)` | `lockKey`'s tenancy and hashing per key, deduped, sorted, at most `MAX_LOCK_KEYS` (64), one transaction; `X_LOCK_UNSUPPORTED` for a repository without it |
 | `holdKey(key)` · `holdKeys(keys)` | `lockKey`'s / `lockKeys`' lock taken in the caller's open transaction, held to its root's end (or a rollback to a savepoint it was taken in): no callback, no savepoint, one statement. Outside a transaction `X_LOCK_HOLD_OUTSIDE_TX`; `X_LOCK_UNSUPPORTED` for a repository without them |
@@ -1387,7 +1394,7 @@ are EQUAL by value (`'2.50'` matches `'2.5'`, `2.5` and `'2.500'`; `'10'` matche
 a `uuid` is ordered and equated case-insensitively because Postgres compares it as a value, `\` escapes a `%` or
 a `_` inside a `like` (whose `_` is one CHARACTER, astral or not, and whose match is bounded by
 pattern × value — never a backtracking regex), a unique declared as `invariant(name, c.unique([…]))`
-is enforced by memory exactly as an index is, and `in` takes a list or nothing (a scalar matches no rows; a list carrying
+is enforced by memory exactly as an index is (a partial one under the switch below), and `in` takes a list or nothing (a scalar matches no rows; a list carrying
 a `null` also matches the NULL rows, which `col = null` never does).
 
 **A memory transaction ends as a Postgres one does**, `As of 2026-11-05` (`memory-transactor.ts`,
@@ -1400,6 +1407,19 @@ a `null` also matches the NULL rows, which `col = null` never does).
 | ended | a write after the root ended — a promise `work` forgot to await — is `X_DB_TRANSACTION_CLOSED`, as a statement on a finished Postgres transaction is |
 | locks | a row or key lock taken with no `tx` inside a memory transaction is a savepoint of it, held to the root's end |
 | observers | `entity.row` and the action's cache bust wait for the root commit, and see nothing of a rollback |
+
+**Where memory is still kinder than Postgres, one switch decides** (`As of 2026-12`,
+`memory-parity.ts`): `setMemoryParity('strict')`, once, in the test preload.
+
+| What Postgres does | `'warn'`, the default | `'strict'` |
+|---|---|---|
+| refuses a duplicate under a partial unique (`where:`, a unique invariant on a soft-deleting table) or a `lower(col)` key | both rows are stored | `X_DB_UNIQUE_VIOLATION`. The predicate is judged per row; NULL is not TRUE, so such a row is not in the index |
+| `onDelete: 'cascade'` / `'set null'` on a hard delete; no `onDelete` refuses it | the children stay as they were | the children go, or lose the key; `X_DB_FOREIGN_KEY_VIOLATION` from a key with no action, checked per level after that level's cascades. A child with two keys into one parent, one cascading, is never refused; Postgres decides it by the order the keys were created in |
+| refuses every statement after a failed one in a transaction, and its commit | the rest is kept | `X_DB_STATEMENT_FAILED` (`25P02`), then `X_DB_TRANSACTION_ABORTED`. A nested `run` or a lock's callback is a savepoint |
+
+`'warn'` writes one `log.record` line per constraint, `entity.memory.parity`, with the cause and the
+fix. The next major defaults to `'strict'`. Not judged in either: a unique on other SQL (said once per
+index), and a row whose parent does not exist, which is accepted. Prove those in a `.live.test.ts`.
 
 `memoryJournal()` answers the open memory transaction of this async chain, or `undefined` — the
 memory twin of `@ultimat3/db`'s `currentTx()`, which `@ultimat3/action`'s commit scope reads.
@@ -1626,6 +1646,7 @@ Nothing new to write: the relation is the `references()` the column already decl
 |---|---|
 | Served to | a lookup with the same scope key, the same client, and no write since — to any entity — the preload statement *is* the statement it was widened from |
 | Scope | the tenant predicate and `deleted_at is null` are in the preload statement, so a page's ids can never resolve rows outside the reader's own scope |
+| Fresh | read again after 5 s, 250 ms after a cache bust elsewhere, and at once after this request's own bust or the end of a transaction it read in — so a job may poll a row with `findById` (`As of 2026-12`). A raw `db().execute()` write is not seen: bust its tag, or read through the chain |
 | A write | drops everything preloaded, before the statement goes out: a `countedIn` trigger or an `onDelete` action rewrites rows of an entity the statement never named. The next lookup reads its own statement; the one after a write-free stretch preloads again, so a loop that writes every iteration reads each row once, never the rest of the page |
 | Held | the ids, never the rows; keyed by context identity, so it dies with the request |
 | Declines to the old statement | no request in scope, an id no page indexed, a key that resolved to nothing |
@@ -1706,7 +1727,10 @@ rather than on it, so no schema hash moves. Rules: [Policies and authz](../../wi
 **A reference stays inside its tenant.** Both ends scoped makes `references()` a composite key:
 `(org_id, post_id) -> posts (org_id, id)`, so a row naming another org's post is refused by the
 database with `X_DB_FOREIGN_KEY_VIOLATION`, the code and the text a dangling id gets. Memory refuses
-a target found under another tenant and accepts one not found, because it enforces no foreign key.
+a target found under another tenant and accepts one not found: it never asks whether a parent exists.
+A `defineDriver` store is judged the same way by the kit, over targets read in the write's own
+transaction; an upsert whose parent is in the same batch, where only the store knows if it skipped
+that row, is refused when another tenant holds the value.
 `crossTenant: '<reason>'` on the option is the stated escape; blank, or on an edge that was never
 same-tenant, is `X_INVARIANT_VIOLATED`. `x db gen` adds the `(tenant, id)` unique index the target
 needs and swaps the key online. [The wiki](../../wiki/Entities-And-Migrations.md#same-tenant-keys).

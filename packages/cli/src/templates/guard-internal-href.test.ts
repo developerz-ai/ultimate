@@ -83,4 +83,27 @@ describe('unit · shipped guard · internal-href', () => {
     });
     expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:2`, `${PAGE}:3`]);
   });
+
+  // `?.`, a nested template's `/` and an object's `}` are code: cut at the `?`, the link was judged
+  // as `/posts/${post()` and reported dead beside the route that answers it.
+  test('an interpolation is one opaque part, whatever its code holds; the query after it is cut', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': JSON.stringify({ routes: [{ url: '/' }, { url: '/posts/:id/edit' }] }),
+      [PAGE]: [
+        'export const Page = () => (',
+        '  <nav>',
+        `    <a href={\`/posts/\${post()?.id}/edit\`}>x</a>`,
+        `    <a href={\`/posts/\${post()?.id}/edit?tab=\${tab ?? 1}#top\`}>x</a>`,
+        `    <a href={\`/posts/\${ids[total / 2]}/edit\`}>x</a>`,
+        `    <a href={\`/posts/\${pick({ of: posts }).id}/edit\`}>x</a>`,
+        `    <a href={\`/posts/\${post()?.id}/edti\`}>x</a>`,
+        '  </nav>',
+        ');',
+        `export const cut = { href: \`/posts/\${post(\` };`,
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:7`, `${PAGE}:10`]);
+    expect(report.warnings[0]?.cause).toContain(`answers /posts/\${…}/edti`);
+  });
 });

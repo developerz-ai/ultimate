@@ -16,7 +16,9 @@
     "boundaries": "bun run scripts/boundaries.ts",
     "browser-transport": "bun run scripts/browser-transport.ts",
     "budget-raises": "bun run scripts/budget-raises.ts",
+    "input-growth": "bun run scripts/input-growth.ts",
     "changelog-check": "bun run scripts/changelog-check.ts",
+    "release:rehearse": "bun run scripts/release-rehearsal.ts",
     "catalog-keys": "bun run scripts/catalog-keys.ts",
     "channel-literals": "bun run scripts/channel-literals.ts",
     "claude-md-size": "bun run scripts/claude-md-size.ts",
@@ -90,8 +92,8 @@
     "log-levels": "bun run scripts/log-levels.ts",
     "sql-literal-copies": "bun run scripts/sql-literal-copies.ts",
     "trailing-slash-regex": "bun run scripts/trailing-slash-regex.ts",
-    "test": "bun run packages/cli/src/bin.ts test",
-    "test:affected": "bun run packages/cli/src/bin.ts test --affected --base origin/main --dirty",
+    "test": "ULTIMATE_TEST_PROOF=strict bun run packages/cli/src/bin.ts test",
+    "test:affected": "ULTIMATE_TEST_PROOF=strict bun run packages/cli/src/bin.ts test --affected --base origin/main --dirty",
     "typecheck": "bun run scripts/typecheck-locked.ts",
     "typecheck:clean": "tsc -b --clean",
     "tsconfig-paths": "bun run scripts/tsconfig-paths.ts",
@@ -107,12 +109,16 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite": "0.6.3",
     "@solidjs/web": "2.0.5",
     "@types/bun": "1.5.0",
-    "lefthook": "2.3.2",
     "solid-js": "2.0.5",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "@solidjs/babel-plugin": {
+      "parse5": "^8.1.1"
+    }
   },
   "engines": {
     "bun": ">=1.5.0"

@@ -27,6 +27,7 @@ import { errorCode } from './failures';
 import { httpOverFetch } from './http';
 import { launchArgs } from './launch-args';
 import { pageOverTarget } from './page-over-target';
+import type { ReceivedCookie } from './set-cookie';
 import type { ScrapeTarget } from './target';
 import { endpointLabel, hasCredentials, splitCredentials, urlSecretValues } from './url-secrets';
 import { createWedgeGuard } from './watchdog';
@@ -151,6 +152,33 @@ async function opened(
 const withWedgeSignal = (run: AbortSignal | undefined, guard: AbortSignal): AbortSignal =>
   run === undefined ? guard : AbortSignal.any([run, guard]);
 
+/** The line a cookie the browser would not keep writes, at `debug`: its name, never its value. */
+const COOKIE_REFUSED_EVENT = 'scrape.cookie.refused';
+
+/**
+ * The HTTP leg's cookies, into the browser's own jar: one call, one round trip. Chrome refuses a
+ * whole `setCookies` over one entry it will not have (a `__Host-` name that breaks its rule), and a
+ * browser reading the same response would have dropped that one alone. So a refused call is asked
+ * again one by one, and costs that cookie; a browser that is GONE is reported by the jar read which
+ * follows.
+ */
+async function keepCookies(
+  browser: CdpBrowserLike,
+  cookies: readonly ReceivedCookie[],
+  logger: Logger,
+): Promise<void> {
+  const kept = await browser.setCookie?.(...cookies).then(
+    () => true,
+    () => false,
+  );
+  if (kept !== false) return;
+  for (const cookie of cookies) {
+    await browser.setCookie?.(cookie).catch(() => {
+      logger.debug(COOKIE_REFUSED_EVENT, { cookie: cookie.name, domain: cookie.domain });
+    });
+  }
+}
+
 async function sessionOver(
   browser: CdpBrowserLike,
   init: SessionInit,
@@ -216,6 +244,7 @@ async function sessionOver(
       // Straight through to the live browser: the HTTP leg must see the cookies a login two calls
       // ago produced, and a snapshot taken at open time would be the logged-out one forever.
       session: () => target.session(),
+      storeCookies: (cookies) => keepCookies(browser, cookies, init.logger),
       robots: init.robots,
       pace: init.pace,
       signal,

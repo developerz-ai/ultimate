@@ -5,8 +5,24 @@
 
 import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
-import { Button, Card, Checkbox, Field, Input, Link, Select, Textarea } from '@ultimat3/ui';
-import { ACTION_INPUT_PREFIX, type ActionInputField, actionInputFields } from './action-input';
+import {
+  Button,
+  Card,
+  Checkbox,
+  Field,
+  Input,
+  Link,
+  Select,
+  type SelectProps,
+  Textarea,
+} from '@ultimat3/ui';
+import {
+  ACTION_INPUT_PREFIX,
+  type ActionInputField,
+  actionInputFields,
+  isThreeStateInput,
+  takesNone,
+} from './action-input';
 import { actionLabelKey } from './action-label';
 import { ConfirmationField, OPERATION_FIELD } from './actions';
 import styles from './admin.module.scss';
@@ -32,6 +48,21 @@ export interface AdminActionFormProps {
   readonly cancelHref: string;
 }
 
+/**
+ * "Nothing" where the input takes it, a prompt the browser will not submit where it does not: a
+ * native select with nothing marked submits its first option, an answer nobody gave.
+ */
+function choice(
+  field: ActionInputField,
+  value: string,
+  offered: readonly { readonly value: string; readonly label: string }[],
+): Pick<SelectProps, 'value' | 'required' | 'placeholder' | 'options'> {
+  const none = t('admin.value.empty');
+  return takesNone(field)
+    ? { value, options: [{ value: '', label: none }, ...offered] }
+    : { value, required: true, placeholder: none, options: offered };
+}
+
 function control(
   field: ActionInputField,
   value: string | undefined,
@@ -40,6 +71,18 @@ function control(
   const name = `${ACTION_INPUT_PREFIX}${field.name}`;
   switch (field.control) {
     case 'checkbox':
+      if (isThreeStateInput(field)) {
+        return (
+          <Select
+            {...shared}
+            name={name}
+            {...choice(field, value ?? '', [
+              { value: 'true', label: t('admin.value.true') },
+              { value: 'false', label: t('admin.value.false') },
+            ])}
+          />
+        );
+      }
       return (
         <Checkbox
           {...shared}
@@ -53,11 +96,11 @@ function control(
         <Select
           {...shared}
           name={name}
-          value={value ?? ''}
-          options={[
-            ...(field.required ? [] : [{ value: '', label: t('admin.value.empty') }]),
-            ...field.values.map((one) => ({ value: one, label: one })),
-          ]}
+          {...choice(
+            field,
+            value ?? '',
+            field.values.map((one) => ({ value: one, label: one })),
+          )}
         />
       );
     case 'json':
@@ -110,7 +153,7 @@ export function AdminActionForm(props: AdminActionFormProps): JSX.Element {
           return (
             <Field
               label={t(field.labelKey)}
-              required={field.required && field.control !== 'checkbox'}
+              required={!takesNone(field) && field.control !== 'checkbox'}
               error={own.length === 0 ? undefined : own.map(issueText).join(' ')}
             >
               {(shared) =>

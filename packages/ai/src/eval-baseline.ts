@@ -111,6 +111,18 @@ export function regressionsAgainst(input: {
   return found;
 }
 
+/**
+ * The recorded cases a run did not have, each with the score it was last held to. Not a regression
+ * in 33.x — a renamed case reads the same — but a gate that lost one has to say so.
+ */
+export const casesMissing = (
+  baseline: EvalBaseline,
+  cases: Readonly<Record<string, number>>,
+): readonly string[] =>
+  Object.entries(baseline.cases)
+    .filter(([name]) => !Object.hasOwn(cases, name))
+    .map(([name, was]) => `${name} (${was.toFixed(2)})`);
+
 /** `case 0.40 ← 0.95` — the two numbers a reader needs, in the order they happened. */
 export const describeRegression = (regression: Regression): string =>
   `${regression.case} ${regression.score.toFixed(2)} ← ${regression.baseline.toFixed(2)}`;

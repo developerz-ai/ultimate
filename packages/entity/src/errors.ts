@@ -71,7 +71,7 @@ export const tenancyUnscoped = (
     ? new EntityError({
         code: 'X_TENANCY_UNSCOPED',
         cause: `${entityName}.${operation}() was built without an org predicate but the entity has an orgId column, and no request context carried an actor to take the tenant from`,
-        fix: `runWithContext(ctxOf({ actor: userActor({ id, orgId }) }), fn)   // the actor's org scopes the plan — or name the tenant: ${entityName}.${operation}({ orgId }), which orgScoped(plan, orgId) is the plan-level form of`,
+        fix: `runWithContext(ctxOf({ actor: userActor({ id, orgId }) }), fn)   // the actor's org scopes the plan — or name the tenant: db.${entityName}.where({ orgId }), which orgScoped(plan, orgId) is the plan-level form of`,
       })
     : new EntityError({
         code: 'X_TENANCY_UNSCOPED',
@@ -97,7 +97,7 @@ export const crossTenantUpsert = (
   new EntityError({
     code: 'X_TENANCY_UNSCOPED',
     cause: `${entityName}.upsertAll() resolves a collision on (${on.join(', ')}), which does not include the tenant column "${tenant}" — a row stored by another tenant would match and be overwritten`,
-    fix: `${entityName}.upsertAll(rows, { onConflict: ['${tenant}', '${on.join("', '")}'] })   # or onMatch: 'nothing', which writes nothing to a row it does not own`,
+    fix: `db.${entityName}.upsertAll(rows, { onConflict: ['${tenant}', '${on.join("', '")}'] })   # or onMatch: 'nothing', which writes nothing to a row it does not own`,
   });
 
 /**

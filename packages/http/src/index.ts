@@ -83,8 +83,11 @@ export {
   routeNotFound,
   unauthenticated,
 } from './errors';
-/** A fault AFTER the response left (a streamed body's producer), recorded as `error-map` would. */
-export { reportLateFault } from './fault-report';
+/**
+ * A fault AFTER the response left (a streamed body's producer), recorded as `error-map` would — and
+ * the one test for a throw that is only the caller's hang-up, for a surface that reports its own.
+ */
+export { isCallerAbort, reportLateFault } from './fault-report';
 export type { ForwardedInput, ForwardedSplit } from './forwarded';
 export { clientAddress, forwardedElement } from './forwarded';
 export type { Authenticator, AuthenticatorOptions, AuthzDecision, ServerHooks } from './hooks';

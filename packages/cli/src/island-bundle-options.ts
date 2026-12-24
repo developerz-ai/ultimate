@@ -33,11 +33,15 @@ export interface BuildIslandsOptions {
    */
   readonly persists?: () => Promise<boolean | undefined>;
   /**
-   * Solid as ONE shared output every island imports (`island-vendor.ts`), off by default. Measured
-   * As of 2026-11-12 (Bun 1.4.4, solid-js 1.9.17): each island inlines a tree-shaken ~14 kB of
-   * Solid, the whole vendor is 48,083 B, so every Solid route of the three tracked apps grew
-   * +33,572…+38,769 B with it on; it pays only where a page renders four or more Solid islands
-   * that are built apart.
+   * `app.config.ts`'s `islands.vendorSolid`; passed, it overrides the app's. Undeclared by both, a
+   * route rendering two or more Solid islands built apart downloads Solid once, each island keeping
+   * an instance of its own, and every other route is untouched (`island-route-share.ts`). `false`
+   * bundles a copy into each island, everywhere. `true` is one vendor for the whole app,
+   * each build still calling it for its own (`island-vendor-link.ts`): every island's names in one file, so a route
+   * rendering one Solid island pays for the others' (+10,576…+15,867 B on examples/dummy, As of
+   * 2026-12-21, Bun 1.5.0, solid-js 2.0.5) and the second page visited costs only its islands. A
+   * namespace, default, dynamic or star import needs its package whole, and then each package is
+   * its own file over one shared chunk, so each namespace holds exactly its package's exports.
    */
   readonly vendorSolid?: boolean;
   /**

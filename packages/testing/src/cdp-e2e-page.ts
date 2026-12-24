@@ -13,6 +13,7 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { tabEmulation } from './cdp-e2e-emulation';
+import { committedSince, droppedReply, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
 import { keyEvents } from './cdp-key-press';
 import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
@@ -329,19 +330,37 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         sessionId,
         options.loadTimeoutMs,
       );
-      // A dropped reply is expected, so its rejection is answered rather than thrown: what the
-      // reply is still worth reading for is `errorText`, which is the ONLY place a refused
-      // navigation is named — an unreachable host loads no page and fires no load event.
-      const answered = send('Page.navigate', { url }, sessionId).then(
-        (answer) => {
-          const failed = answer.result?.['errorText'];
-          return typeof failed === 'string' && failed !== '' ? failed : undefined;
-        },
-        () => undefined,
-      );
-      const failed = await Promise.race([loaded.then(() => undefined), answered]);
-      if (failed !== undefined) {
-        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
+      // The frame's loader BEFORE the send, pipelined: what a silent budget is compared against.
+      const frame = (): Promise<unknown> =>
+        send('Page.getFrameTree', {}, sessionId).then(frameLoaderOf, () => undefined);
+      const before = frame();
+      // `cdp-e2e-navigate.ts`: what the reply is read for, and why a dropped one is no fragment.
+      const answered = send('Page.navigate', { url }, sessionId).then(navigateReply, droppedReply);
+      // `undefined` when the waiter answered first. A refusal is thrown at once: it loads nothing.
+      const raced = await Promise.race([loaded.then(() => undefined), answered]);
+      if (raced?.failed !== undefined) {
+        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: raced.failed });
+      }
+      // The reply lands BEFORE the new document commits (measured: 8-20 ms), so returning on it
+      // read the page being left. A new document and a dropped reply wait for the load; only a
+      // fragment jump, which fires none, returns at once.
+      if (raced?.kind !== 'fragment' && !(await loaded)) {
+        // No load inside the budget: the reply is the one witness left, so it is waited out too.
+        // A refusal is thrown; a named document the frame never committed is a timeout, since
+        // settling would pass on the page being left; a committed one is a slow page (`settle()`).
+        const reply = raced ?? (await answered);
+        if (reply.failed !== undefined) {
+          throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: reply.failed });
+        }
+        if (!committedSince(reply, await before, await frame())) {
+          throw (
+            reply.error ??
+            new CdpTimeoutError({
+              method: `Page.navigate to ${url}`,
+              timeoutMs: options.loadTimeoutMs,
+            })
+          );
+        }
       }
       current = url;
       await settle();
@@ -459,7 +478,16 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
     },
     async close(): Promise<void> {
       consoleCapture.stop();
-      await send('Target.closeTarget', { targetId: options.targetId });
+      // A browser that died on its own has already abandoned every call; closing the tab is still
+      // cleanup, not a second failure. The primary fault stays the test's own timeout.
+      try {
+        await send('Target.closeTarget', { targetId: options.targetId });
+      } catch (error) {
+        // Only the dead-connection refusal is cleanup. Any other browser refusal is a real fault.
+        if (!(error instanceof CdpCallFailedError) || !error.cause.includes('already closed')) {
+          throw error;
+        }
+      }
       options.audit?.closed();
     },
   };

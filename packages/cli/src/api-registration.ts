@@ -12,6 +12,8 @@ import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import { containedPath } from './generate-write';
 import type { Finding } from './output';
+import type { SourceImport } from './source-imports';
+import { bindingImports, boundBy, withImportLine } from './source-imports';
 import type { SourceList } from './source-list-edit';
 import { appendToList, maskOf, readList, readProperties } from './source-list-edit';
 import { camel } from './templates/naming';
@@ -116,9 +118,21 @@ export function insertApiList(
     .map((name) => listOf(name))
     .findLast((found) => found !== undefined);
   const after = source.indexOf('\n', (earlier ?? actions).close);
-  const candidate = `${source.slice(0, after + 1)}  ${key}: ${value},\n${source.slice(after + 1)}`;
+  // The indentation `actions` stands at, whatever that app indents by.
+  const line = source.lastIndexOf('\n', actions.open) + 1;
+  const indent = /^[ \t]*/.exec(source.slice(line))?.[0] ?? '';
+  const row = `${indent}${key}: ${value},\n`;
+  const candidate = source.slice(0, after + 1) + row + source.slice(after + 1);
   return apiListsOf(candidate)?.(key) === undefined ? undefined : candidate;
 }
+
+const importLineOf = (entry: ApiEntry): string =>
+  `import * as ${entry.binding} from '${entry.specifier}';`;
+
+const bindsNamespace = (statement: SourceImport, entry: ApiEntry): boolean =>
+  !statement.typeOnly &&
+  statement.namespace === entry.binding &&
+  statement.specifier === entry.specifier;
 
 /**
  * `source` with each entry imported and listed. The import joins the `import * as` block in sorted
@@ -134,7 +148,6 @@ export function insertApiEntries(
   let next = source;
   const skipped: ApiEntry[] = [];
   for (const entry of entries) {
-    const importLine = `import * as ${entry.binding} from '${entry.specifier}';`;
     const listOf = apiListsOf(next);
     const actions = listOf?.('actions');
     if (listOf === undefined || actions === undefined) {
@@ -158,7 +171,9 @@ export function insertApiEntries(
       }
       next = edited;
     }
-    if (!next.includes(importLine)) next = withImport(next, importLine);
+    if (!bindingImports(next).some((one) => bindsNamespace(one, entry))) {
+      next = withImport(next, entry);
+    }
   }
   return { source: next, skipped };
 }
@@ -167,40 +182,10 @@ export function insertApiEntries(
  * The import, in the `import * as` block Biome keeps sorted by specifier. Placed before the first
  * relative import whose specifier sorts after it, or after the last one.
  */
-function withImport(source: string, importLine: string): string {
-  const specifier = /from '([^']+)'/.exec(importLine)?.[1] ?? '';
-  const lines = source.split('\n');
-  const relative = lines
-    .map((line, index) => ({ line, index, from: /^import .* from '(\.[^']*)';$/.exec(line)?.[1] }))
-    .filter((row) => row.from !== undefined);
-  const before = relative.find((row) => (row.from ?? '') > specifier);
-  const at = before?.index ?? (relative.at(-1)?.index ?? -1) + 1;
-  lines.splice(at, 0, importLine);
-  return lines.join('\n');
+function withImport(source: string, entry: ApiEntry): string {
+  const relative = bindingImports(source).filter((one) => one.specifier.startsWith('.'));
+  return withImportLine(source, importLineOf(entry), relative, (from) => from > entry.specifier);
 }
-
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-
-/** Every binding an import clause declares: `* as x`, `x`, `{ a, b as c, type d }`. */
-const clauseBindings = (clause: string): readonly string[] =>
-  clause
-    .replace(/^type\s+/, '')
-    .replace(/[{}]/g, ',')
-    .split(',')
-    .map((part) =>
-      part
-        .trim()
-        .replace(/^type\s+/, '')
-        .replace(/^\*\s+as\s+/, ''),
-    )
-    .map(
-      (part) =>
-        part
-          .split(/\s+as\s+/)
-          .at(-1)
-          ?.trim() ?? '',
-    )
-    .filter((name) => IDENTIFIER.test(name));
 
 /**
  * Every top-level name the index declares, and what holds it: a namespace import by its
@@ -210,11 +195,11 @@ const clauseBindings = (clause: string): readonly string[] =>
  */
 function declaredBindings(source: string): ReadonlyMap<string, string> {
   const held = new Map<string, string>();
-  for (const found of source.matchAll(/^import\s+([^;]*?)\s+from\s+'([^']+)';/gm)) {
-    const [, clause = '', specifier = ''] = found;
-    const namespace = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(clause.trim())?.[1];
-    if (namespace !== undefined) held.set(namespace, specifier);
-    else for (const name of clauseBindings(clause)) held.set(name, `an import from ${specifier}`);
+  for (const statement of bindingImports(source)) {
+    for (const name of boundBy(statement)) {
+      const whole = name === statement.namespace && !statement.typeOnly;
+      held.set(name, whole ? statement.specifier : `an import from ${statement.specifier}`);
+    }
   }
   const declaration =
     /^(?:export\s+)?(?:declare\s+)?(?:const|let|var|function\*?|class|type|interface|enum)\s+([A-Za-z_$][\w$]*)/gm;

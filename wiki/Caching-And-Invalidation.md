@@ -210,6 +210,7 @@ Which responses carry keys, `As of 2026-10-02`:
 | an `isr` document whose route declares `revalidate.tags`, answered as a shared (`public`) response | yes — those tags through `surrogateKeys()`, on a miss, a hit and a served-stale answer |
 | an `isr` document with `revalidate.ttl` only | no — nothing purges it; `s-maxage` is its whole lease |
 | the same `isr` document answered to a **signed-in** visitor | no — the `cache-headers` stage rewrites it to `private` and strips both headers |
+| any response that sets a cookie, for anyone | no — the same rewrite to `private`, `immutable` included (`As of 2026-12`). A visitor's cookie is one visitor's |
 | `static`, `ssr`, `stream` documents; assets; action and query responses | no — none is a tagged shared response (`ssr`'s `cache` takes no `tags`; actions and queries are `no-store`) |
 | a response your own handler tags (`ctx.cache = { mode: 'public', tags }`, or `cacheHeaders()`) | whatever you pass — hand `CacheHint.tags` the output of `surrogateKeys(tags)`, which `@ultimat3/http` emits verbatim |
 

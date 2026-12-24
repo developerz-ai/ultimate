@@ -25,13 +25,20 @@ import { diffSubjects } from './diff-subjects';
 import { diffJobs, diffTasks } from './diff-work';
 import type { Manifest } from './schema';
 
-export type { ChangeKind, ManifestChange } from './diff-change';
+export type { ChangeKind, ManifestChange, PageExposure } from './diff-change';
 
 export interface ManifestDiff {
   readonly changes: readonly ManifestChange[];
   readonly breaking: readonly ManifestChange[];
   readonly additive: readonly ManifestChange[];
   readonly internal: readonly ManifestChange[];
+  /**
+   * The changes that open a page: its gate gone or loosened, or one visitor's page a shared cache
+   * may now keep. Never breaking — nothing that worked stops — and so listed apart, for a caller
+   * that has to say it louder than the additive change it is. `diffManifest` always lists them,
+   * empty or not; optional for a diff written by hand.
+   */
+  readonly exposed?: readonly ManifestChange[];
   readonly hasBreaking: boolean;
 }
 
@@ -76,6 +83,7 @@ export function diffManifest(before: Manifest, after: Manifest): ManifestDiff {
     breaking,
     additive: sorted.filter((c) => c.kind === 'additive'),
     internal: sorted.filter((c) => c.kind === 'internal'),
+    exposed: sorted.filter((c) => c.exposes !== undefined),
     hasBreaking: breaking.length > 0,
   };
 }

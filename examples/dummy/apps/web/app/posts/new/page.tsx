@@ -136,7 +136,11 @@ export const config = defineRoute({
   // 36kb → 37kb.
   // measured: 37980 B (2026-11-30; x build --target static) — why: the client router reads a modal
   // route's declared `reserve` and sizes its loading skeleton to it. Raised 37kb → 37.5kb.
-  budget: { js: '37.5kb' },
+  // measured: 43,039 B (2026-12-23; x build --target static; main built the same way: 38,019) —
+  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
+  // refused one keeps what was typed, and Back keeps an unsent draft, and the inline runtime +135
+  // B. Raised 37.5kb → 42.5kb.
+  budget: { js: '42.5kb' },
   /**
    * The org the draft is written in, and what the last submission left: `createPost` declares
    * `native`, so a refused draft lands back HERE (`refusal: () => '/posts/new'`) and this read —

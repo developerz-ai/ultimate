@@ -208,10 +208,12 @@ function labelFieldOf(
     }
     return declared;
   }
+  // Never a `sensitive` one by derivation: a label is drawn wherever the row is referenced.
+  const open = fields.filter((field) => !field.sensitive);
   for (const candidate of LABEL_CANDIDATES) {
-    if (fields.some((field) => field.name === candidate)) return candidate;
+    if (open.some((field) => field.name === candidate)) return candidate;
   }
-  const firstText = fields.find(
+  const firstText = open.find(
     (field) => (field.type === 'text' || field.type === 'textarea') && field.name !== idField,
   );
   return firstText?.name ?? idField;

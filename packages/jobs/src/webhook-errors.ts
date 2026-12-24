@@ -83,7 +83,7 @@ export class WebhookEventUnknownError extends UltimateError {
     super({
       code: 'X_WEBHOOK_EVENT_UNKNOWN',
       cause: `webhook "${input.webhook}" has no event ${input.eventId}`,
-      fix: `ctx.tx(async (tx) => { /* write the event row, then enqueue its delivery */ })   // one transaction, so webhook("${input.webhook}").event can never be asked for a row that is not committed yet`,
+      fix: `withTransaction(async () => { /* write the event row, then enqueue its delivery */ })   // from @ultimat3/db: one transaction, so webhook("${input.webhook}").event can never be asked for a row that is not committed yet`,
       meta: { eventId: input.eventId },
     });
   }

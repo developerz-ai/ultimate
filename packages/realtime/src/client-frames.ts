@@ -5,6 +5,7 @@
 
 import { UltimateError } from '@ultimat3/core/page';
 import type { ChannelBook } from './client-channels';
+import { failed } from './client-refusal';
 import { CLOSE } from './close-codes';
 import { advance } from './cursor';
 import type { Registration, RowWindows } from './live-rows';
@@ -43,6 +44,8 @@ export interface ClientFrameTarget {
   /** The node assigned this socket its own delay before closing it. */
   scheduleReconnect(afterMs: number | null): void;
   closeSocket(code: number, reason: string): void;
+  /** The node refused this socket itself, and is about to close it. */
+  refused(error: UltimateError): void;
   /** Where a refusal that names nothing this client holds is reported. */
   report(error: unknown): void;
 }
@@ -112,13 +115,15 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
       if (frame.error === null) return;
       const refusal = refusalError(frame.error);
       const registration = target.registration(frame.ref);
+      if (frame.error.code === 'X_SOCKET_UNAUTHENTICATED') {
+        target.refused(refusal);
+        return;
+      }
       if (registration === undefined) {
         if (!target.channels.refused(frame.ref, refusal)) target.report(refusal);
         return;
       }
-      registration.state = 'failed';
-      registration.error = refusal;
-      registration.notify();
+      failed(registration, refusal);
       // A refusal that states when it may succeed (a rate limit's refill) is not final.
       const after = frame.error.retryAfterSeconds;
       if (after !== undefined) target.retryLater(registration, after * 1000);

@@ -153,6 +153,9 @@ function condition(
     if (!spelledAsWritten(ref, sources)) {
       return `compares \`${shown(ref)}\`, not a capture read off the source line, where an allow row's "match" reads the source line as written (\`${shown(term)}\`)`;
     }
+    if (values.some((one) => one.trim() === '')) {
+      return `excludes an empty capture, which no allow row's "match" can name (\`${shown(term)}\`)`;
+    }
     matches = [...values];
   }
   if (globs === undefined) return `excludes by something other than a path (\`${shown(cond)}\`)`;

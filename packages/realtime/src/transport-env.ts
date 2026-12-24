@@ -120,8 +120,8 @@ const LEGACY_OFF = new Set(['0', 'false', 'off']);
 /**
  * `NATS_LEGACY_SUBJECTS`: the rolling-deploy bridge to nodes from before the bus namespace
  * (`NatsTransportOptions.legacySubjects`) — and the same switch for the Redis cache channel.
- * Unset or blank is ON through 32.x; `0`/`false`/`off` turns it off once every node of every app
- * on the bus is upgraded. Any other spelling is refused, never read as either: a typo that kept
+ * Unset or blank is ON, and stays on until this is set to `0`/`false`/`off` — which an operator
+ * does once every node of every app on the bus is upgraded; only a major can change the default. Any other spelling is refused, never read as either: a typo that kept
  * the bridge on would keep another app's old nodes audible, and one that turned it off mid-rollout
  * would drop this app's own events.
  */

@@ -129,7 +129,8 @@ describe('the HTTP status is decided in the same edit', () => {
       '--off-socket',
     ]);
     const backlog = await read(dir, STATUS_BACKLOG);
-    expect(backlog).toContain("  policy: ['X_ROLE_REDEFINED', 'X_POLICY_PROBE_ONLY'],");
+    // Whatever the real group holds today, the pin joins it at the end of the same line.
+    expect(backlog).toMatch(/^ {2}policy: \['X_ROLE_REDEFINED'.*, 'X_POLICY_PROBE_ONLY'\],$/m);
     // `time` pins nothing yet: a group is created for it, before the close.
     await mkdir(`${dir}/packages/time/src`, { recursive: true });
     await Bun.write(

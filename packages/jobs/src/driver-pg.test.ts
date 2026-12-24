@@ -26,6 +26,9 @@ import { DriverUnavailableError, JobDuplicateError } from './errors';
  */
 const LIVE_KEY_ROW: readonly unknown[] = [{ id: 'job-9', run_id: 'run-9' }];
 
+/** What a settle that landed answers. */
+const LANDED: readonly unknown[] = [{ name: 'send' }];
+
 function recordingExecutor(rows: readonly unknown[] = []): PgExecutor & {
   readonly calls: { sql: string; params: readonly unknown[] }[];
 } {
@@ -393,7 +396,7 @@ describe('pg enqueue, ack and nack', () => {
   });
 
   test('ack binds the result only when the job owes onSettled', async () => {
-    const executor = recordingExecutor();
+    const executor = recordingExecutor(LANDED);
     const driver = postgresJobDriver({ executor });
     const by = { workerId: 'w1', claim: 1, settleResult: '{"sent":1}' };
     await driver.ack('job-1', { ...by, owesSettle: true });
@@ -412,7 +415,7 @@ describe('pg enqueue, ack and nack', () => {
   });
 
   test('nack maps deadLetter, park and neither onto three states, and park burns no attempt', async () => {
-    const executor = recordingExecutor();
+    const executor = recordingExecutor(LANDED);
     const driver = postgresJobDriver({ executor });
     await driver.nack('job-1', { workerId: 'w1', claim: 1, delayMs: 1_000, error: 'smtp timeout' });
     await driver.nack('job-2', {

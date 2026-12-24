@@ -4,7 +4,14 @@
 
 import type { AuditEntry, AuditLog } from './audit';
 import { type AdminActor, type AdminAuthz, type AdminDecision, decideAll } from './authz';
-import { onlyFor, rowDiff, splitSecrets, withoutTenant, withTenant } from './crud-input';
+import {
+  clearedSecrets,
+  onlyFor,
+  rowDiff,
+  splitSecrets,
+  withoutTenant,
+  withTenant,
+} from './crud-input';
 import {
   auditedUpdate,
   auditedWrite,
@@ -27,6 +34,7 @@ import {
 import type { AdminRow } from './registry';
 import { type AdminResource, repoOf } from './resource';
 import type { AdminScope } from './resource-list';
+import { shownIssues } from './row-projection';
 import { outOfScopeDecision, writeOutsideScope } from './row-scope-write';
 import { rowVersion } from './row-version';
 import { type ValidationIssue, validateInput } from './validate';
@@ -79,6 +87,12 @@ export interface AdminUpdateOptions {
    * stale copy. Omitted (an MCP call, a script), the write is against the row as it is now.
    */
   readonly version?: string;
+  /**
+   * Sealed columns to set to NULL, by name: the edit form's "clear" box. The only way to clear one —
+   * an empty or `null` value in the patch leaves the stored secret alone. One that takes no NULL is
+   * `invalid` against its name; one the patch also gives a value takes the value.
+   */
+  readonly clear?: readonly string[];
 }
 
 export type ListResult<Row extends AdminRow> =
@@ -160,6 +174,12 @@ export function canOperate(resource: AdminResource, op: AdminOperation, ctx: Cru
 
 /** The key a required sealed column is refused with when a create names no value for it. */
 const SECRET_REQUIRED_REASON = 'admin.error.secret-required';
+
+const secretRequired = (path: string): ValidationIssue => ({
+  path,
+  message: 'a value is required: this column is sealed and has no default',
+  messageKey: SECRET_REQUIRED_REASON,
+});
 
 /**
  * The one read that logged nothing, in either direction: `audit.ts` says denied and failed attempts
@@ -252,13 +272,9 @@ export async function adminCreate<Row extends AdminRow>(
   const parsed = await validateInput(resource.entity.$schema, open);
   const unset: readonly ValidationIssue[] = resource.secretFields
     .filter((field) => field.required && !Object.hasOwn(secrets, field.name))
-    .map((field) => ({
-      path: field.name,
-      message: 'a value is required: this column is sealed and has no default',
-      messageKey: SECRET_REQUIRED_REASON,
-    }));
+    .map((field) => secretRequired(field.name));
   if (!parsed.ok || unset.length > 0) {
-    const issues = [...(parsed.ok ? [] : parsed.issues), ...unset];
+    const issues = [...(parsed.ok ? [] : shownIssues(resource, parsed.issues, open)), ...unset];
     return invalid(resource, 'create', ctx, null, issues, decision);
   }
   // `rows` narrows a write's RESULT too: a row this actor could not then read is not theirs to
@@ -311,12 +327,21 @@ export async function adminUpdate<Row extends AdminRow>(
 
   // `{ ...before }` carries no sealed value — a row's sealed properties are non-enumerable — and
   // `$schema` has no member for one, so the merged object is exactly what the schema describes.
-  const { open, secrets } = splitSecrets(
+  const { open, secrets: typed } = splitSecrets(
     resource,
     withoutTenant(resource, onlyFor(resource, 'update', patch)),
   );
-  const parsed = await validateInput(resource.entity.$schema, { ...before, ...open });
-  if (!parsed.ok) return invalid(resource, 'update', ctx, id, parsed.issues, decision);
+  const { cleared, refused } = clearedSecrets(resource, options.clear ?? [], typed);
+  const secrets = { ...typed, ...cleared };
+  const candidate = { ...before, ...open };
+  const parsed = await validateInput(resource.entity.$schema, candidate);
+  if (!parsed.ok || refused.length > 0) {
+    const issues = [
+      ...(parsed.ok ? [] : shownIssues(resource, parsed.issues, candidate)),
+      ...refused.map(secretRequired),
+    ];
+    return invalid(resource, 'update', ctx, id, issues, decision);
+  }
 
   // Write what the schema validated, not the caller's raw patch — a field the schema would
   // strip (undeclared, or normalized to a different value) must never reach the repo. Scoped
@@ -338,6 +363,8 @@ export async function adminUpdate<Row extends AdminRow>(
   // operator is about to write ("not to paid", "not to another owner") reads `input`.
   const written = decideOperation(resource, 'update', ctx, id, before, parsed.value);
   if (!written.allowed) return refuse(resource, 'update', ctx, written, id);
+  // Nothing asked for is nothing written: not even a declared lock moves, and the entry says so.
+  const idle = submittedKeys.length === 0 && Object.keys(secrets).length === 0;
   const validatedPatch: Readonly<Record<string, unknown>> = {
     ...Object.fromEntries(
       submittedKeys
@@ -354,7 +381,7 @@ export async function adminUpdate<Row extends AdminRow>(
     ctx,
     id,
     written,
-    () => repo.update(id, validatedPatch),
+    async () => (idle ? before : repo.update(id, validatedPatch)),
     (changed) => ({ entityId: id, diff: rowDiff(resource, before, changed, secrets) }),
   );
   if (!outcome.stale) return { ok: true, row: outcome.value, audit: outcome.audit };

@@ -2,13 +2,13 @@
 // primitive, so it inherits .enqueue(), the retry policy, the cancellation and the manifest row.
 // One live run per name: a second enqueue while the pass is going is the same pass.
 
-import { stripComments, UltimateError } from '@ultimat3/core';
+import { UltimateError } from '@ultimat3/core';
 import type { FeatureTarget } from './entity';
 import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
 import { PLACEHOLDER_DB_MODULE } from './scaffold-db-client';
-import { sliceFoundation, sliceTakesScaffoldRow } from './slice-foundation';
+import { declaredTables, sliceFoundation, sliceTakesScaffoldRow } from './slice-foundation';
 import { wrapImport } from './wrap';
 
 /**
@@ -205,16 +205,10 @@ unitTest('the pass writes the projection and nothing else', async ({ runJobs }) 
   expect(swept).toEqualRow({ ...stored, title: 'padded' });
 });
 
-unitTest('the projection is idempotent: a replayed page changes nothing', () => {
+unitTest('the projection is idempotent: a replayed page changes nothing', async () => {
   // At least once is the contract: an attempt cancelled between the last row and its checkpoint
   // hands this page to the next attempt. Twice through must equal once through.
-  const row: ${feature.pascal} = {
-    id: '00000000-0000-4000-8000-000000000001',
-    orgId: orgA,
-    title: '  needs normalising  ',
-    price: { minor: 1000, currency: 'USD' },
-    createdAt: new Date(0),
-  };
+  const row = await store(orgA, '  needs normalising  ');
   const once = ${name.camel}Row(row);
   expect(once.title).toBe('needs normalising');
   expect(${name.camel}Row(once)).toEqual(once);
@@ -229,12 +223,6 @@ export interface BackfillOptions extends FeatureTarget {
   /** The slice's `repo.ts` as it stands on disk, absent alongside `sliceEntity`. */
   readonly sliceRepo?: string;
 }
-
-/** Every table an `entity.ts` declares, in source order: `entity('court_closures', …)`. */
-const declaredTables = (source: string): readonly string[] =>
-  [...stripComments(source).matchAll(/\bentity\(\s*['"]([^'"]+)['"]/g)].map(
-    (match) => match[1] ?? '',
-  );
 
 /**
  * Declared beside its one thrower: `errors.ts` sits at its ceiling. The sweep this generator writes

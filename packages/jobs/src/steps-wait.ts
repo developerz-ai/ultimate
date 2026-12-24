@@ -7,12 +7,14 @@ import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { formatIssues, validateAsync } from '@ultimat3/schema';
 import { finiteDurationMs } from './clock';
 import { DriverUnavailableError, JobTimeoutError } from './errors';
+import { EventNameReservedError } from './errors-saga';
 import { JobEventInvalidError } from './errors-steps';
 import type { EventBus } from './events';
 import { eventBefore } from './events-cursor';
 import type { WaitForEventOptions } from './steps-api';
 import type { RunnerCore } from './steps-core';
 import { jsonForm } from './steps-output';
+import { isUndoMark } from './steps-owed';
 import type { StepRecord } from './steps-store';
 import type { WaitFloor } from './steps-suspension';
 import {
@@ -48,6 +50,7 @@ export function waitForEventStep(core: RunnerCore) {
     };
 
     core.claim(name);
+    if (isUndoMark(event)) throw new EventNameReservedError({ job: jobName, step: name, event });
     const existing = await core.load(name);
     if (existing?.status === 'completed') {
       core.replayed(name);

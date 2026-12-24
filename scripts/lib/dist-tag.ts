@@ -1,6 +1,6 @@
-// The npm dist-tag a version is published under — wiki/Stability.md's support row, as a rule:
-// the current major is `latest`, a release of the previous major is `maint-<major>`, a prerelease
-// is `next`. Pure; `scripts/dist-tag.ts` reads the registry and `registry-audit.ts` audits it.
+// The npm dist-tag a version is published under (wiki/Stability.md): the current major is
+// `latest`, a prerelease is `next`, and a release of any older major is `maint-<major>`, so it can
+// never move `latest`. Pure; `scripts/dist-tag.ts` reads the registry, `registry-audit.ts` audits it.
 
 import type { Finding } from './log';
 import { compareReleaseVersions } from './release-preflight';

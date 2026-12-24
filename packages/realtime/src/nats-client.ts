@@ -27,7 +27,11 @@ export interface NatsRequestOptions {
 }
 
 export interface NatsRequestManyOptions {
-  /** Collection stops at the first message this accepts, and that message is not collected. */
+  /**
+   * Collection stops at the first message this accepts, and that message is not collected. Asked
+   * of every message in order. A client whose wait runs out first RESOLVES with what arrived: a
+   * caller that needs the whole batch must have seen this accept one (`kvLast`).
+   */
   readonly until: (message: NatsMessage) => boolean;
 }
 
@@ -39,6 +43,8 @@ export interface NatsRequestManyOptions {
 export interface NatsClient {
   /** The connected server's version, as `assertServerVersion` reads it. */
   readonly version: string;
+  /** The connected server's `max_payload`, headers included; absent when the client cannot say. */
+  readonly maxPayload?: number | undefined;
   /** False while a reconnect is in flight, and forever once `close()` has run. */
   readonly connected: boolean;
   /** `headers`: what the message carries beside its payload (`HPUB`); absent is a plain `PUB`. */

@@ -34,8 +34,11 @@ const sameElement = (left: unknown, right: unknown): boolean => {
  * the element comparison is `=`, and `NULL = NULL` is unknown. Arrays only — a `jsonb` `null` is a
  * VALUE and equals itself, which is why `jsonContains` keeps `sameElement`.
  */
-const sameArrayElement = (left: unknown, right: unknown): boolean =>
-  !isNull(left) && !isNull(right) && sameElement(left, right);
+const sameArrayElement = (left: unknown, right: unknown, same: SameElement): boolean =>
+  !isNull(left) && !isNull(right) && same(left, right);
+
+/** Two present elements, equal: by the element's declared kind where the caller knows it. */
+export type SameElement = (left: unknown, right: unknown) => boolean;
 
 /**
  * `left @> right` for `jsonb`, to the letter of Postgres' definition — each clause below measured
@@ -75,16 +78,22 @@ const contains = (left: unknown, right: unknown, top: boolean): boolean => {
  * scalars of one declared type rather than arbitrary JSON. An empty right-hand side is contained
  * by every array, which is what Postgres answers.
  */
-export const arrayContains = (left: readonly unknown[], right: readonly unknown[]): boolean =>
-  right.every((item) => left.some((candidate) => sameArrayElement(candidate, item)));
+export const arrayContains = (
+  left: readonly unknown[],
+  right: readonly unknown[],
+  same: SameElement = sameElement,
+): boolean => right.every((item) => left.some((each) => sameArrayElement(each, item, same)));
 
 /**
  * `left && right`: they share at least one element. Arrays only — `jsonb` has no `&&` — and the
  * bound is the opposite way round from `@>`: an EMPTY operand overlaps nothing, where it is
  * contained by everything.
  */
-export const arrayOverlaps = (left: readonly unknown[], right: readonly unknown[]): boolean =>
-  right.some((item) => left.some((candidate) => sameArrayElement(candidate, item)));
+export const arrayOverlaps = (
+  left: readonly unknown[],
+  right: readonly unknown[],
+  same: SameElement = sameElement,
+): boolean => right.some((item) => left.some((each) => sameArrayElement(each, item, same)));
 
 /**
  * The memory half of `col ? key`. The SQL side emits the OPERATOR, schema-qualified —

@@ -17,6 +17,7 @@ import { finiteCount, readWithinLimit } from '@ultimat3/core';
 import { type DeadlineTimer, deadlineSignal, resolveDialHost } from '@ultimat3/core/outbound';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { parse } from '@ultimat3/schema';
+import { decodePage } from './charset';
 import { cookieHeaderFor } from './cookie-scope';
 import { bodyTooLarge, hostBlocked, httpFailed, redirectLoop, scrapeTimeout } from './error-throws';
 import type { RedirectHop } from './http-redirect';
@@ -30,6 +31,8 @@ import type { RobotsGate } from './robots';
 import type { ScrapeSecrets } from './secrets';
 import { redactSecrets } from './secrets';
 import type { SessionSnapshot } from './session-state';
+import type { ReceivedCookie } from './set-cookie';
+import { cookiesSetBy } from './set-cookie';
 import type { UsageMeter } from './usage';
 
 /**
@@ -107,6 +110,11 @@ export interface HttpTransportInit {
    * which is precisely the handoff this transport exists to make.
    */
   session(): Promise<SessionSnapshot>;
+  /**
+   * Keep what a response set, in the jar `session()` reads — which is then read again, so a login's
+   * redirect and the next request both send it. Absent, a `Set-Cookie` on this leg is dropped.
+   */
+  storeCookies?(cookies: readonly ReceivedCookie[]): Promise<void>;
   readonly robots?: RobotsGate | undefined;
   readonly pace?: ((signal?: AbortSignal) => Promise<void>) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -252,7 +260,7 @@ const readResponse = async (
   // Counted on BOTH branches: the bytes a refused body cost were read before the refusal.
   usage?.httpRequest('over' in capped ? capped.over : capped.bytes.length);
   if ('over' in capped) throw bodyTooLarge(url, capped.over, maxBytes);
-  const body = new TextDecoder().decode(capped.bytes);
+  const body = decodePage(capped.bytes, response.headers.get('content-type'));
   return responseOver(
     url,
     response.status,
@@ -324,7 +332,7 @@ export function httpOverFetch(init: HttpTransportInit): ScrapeHttp {
       );
       init.onActivity?.();
       let dial = await screen(url);
-      const session = await init.session();
+      let session = await init.session();
       // A platform timer and NOT `clock.sleep`: this is a deadline handed to the platform's
       // own fetch, not a wait this package performs — and under a test clock a slept deadline
       // would fire on the microtask after it was armed, cancelling every request instantly.
@@ -386,6 +394,13 @@ export function httpOverFetch(init: HttpTransportInit): ScrapeHttp {
             resourceType: 'fetch',
             at: init.clock.now().getTime(),
           });
+          // Before the next hop: a login answers `302` with the session cookie on it, and the page it
+          // leads to is what reads it. The jar decides what it keeps, so it is asked, never guessed.
+          const set = cookiesSetBy(response.headers, hop.url, init.clock.now());
+          if (set.length > 0 && init.storeCookies !== undefined) {
+            await init.storeCookies(set);
+            session = await init.session();
+          }
           const next = redirectHop(
             response.status,
             response.headers.get('location'),

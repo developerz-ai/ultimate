@@ -6,8 +6,9 @@ import type { Clock } from '@ultimat3/core';
 import { finiteCount, liveClock } from '@ultimat3/core';
 import type { BackfillLedger } from './backfill-ledger';
 import { memoryBackfillLedger } from './backfill-ledger';
+import { memoryCancel } from './cancel-memory';
 import { nowMs } from './clock';
-import { nackOutcome } from './counters';
+import { nackOutcome, talliedMs } from './counters';
 import type {
   AckOptions,
   ClaimedJob,
@@ -31,6 +32,7 @@ import {
   LEASE_LAPSED_FINAL_ATTEMPT,
   LIVE_STATES,
   nackState,
+  nackUnstarted,
   REQUEUEABLE_STATES,
   STATS_STATES,
 } from './driver';
@@ -40,6 +42,7 @@ import { memorySettleDebt } from './driver-memory-settle';
 import { signalEnqueued } from './enqueue-signal';
 import { LeaseLostError } from './errors';
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
+import { UNWINDING_STEP } from './errors-saga';
 import type { JobIntrospection } from './introspection';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { memoryTenantJobs } from './job-status-memory';
@@ -111,7 +114,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     return undefined;
   };
 
-  const enqueuing = memoryEnqueue({ jobs, clock, liveByKey });
+  const enqueuing = memoryEnqueue({ jobs, clock, liveByKey, steps });
 
   /**
    * Patch a row and stamp `updatedAt`, clearing the lease columns `SQL_ACK`/`SQL_NACK` set to `null`.
@@ -201,6 +204,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
           for (const step of all) {
             if (step === target || step.startedAt > target.startedAt) {
               await steps.del(record.runId, step.name);
+              if (step.name === UNWINDING_STEP) enqueuing.resumed(jobId);
             }
           }
         }
@@ -211,24 +215,23 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       const next = jobs.get(jobId);
       return next ?? record;
     },
-    cancel(jobId, reason) {
-      const existing = jobs.get(jobId);
-      // LIVE rows only, mirroring `SQL_CANCEL`: a job that already finished has nothing to stop.
-      // The fence was `state !== 'done'`, which let a cancel REWRITE a dead letter — the record of
-      // a failure, and its `lastError`, became the record of an operator's typo.
-      if (existing === undefined || !LIVE_STATES.has(existing.state)) {
-        return Promise.resolve(undefined);
-      }
-      // `settle`, not `update`: a cancellation RELEASES the claim, and `SQL_CANCEL` writes
-      // `visible_at = null, claimed_by = null` with the state. Left stamped, a cancelled row named
-      // the worker still holding it and carried that attempt's lease deadline — the pair
-      // `x jobs show` prints, and the pair the claim scan reads to decide a row was abandoned.
-      settle(jobId, {
-        state: 'cancelled',
-        ...(reason === undefined ? {} : { lastError: reason }),
-      });
-      return Promise.resolve(jobs.get(jobId));
-    },
+    // LIVE rows only, mirroring `SQL_CANCEL`: a finished one is how the job ended, and stays that. A
+    // run that owes an undo is turned round first (`cancel-memory.ts`), and every branch of it is a
+    // `settle`, which RELEASES the claim: left stamped, a cancelled row named the worker still
+    // holding it and carried that attempt's lease deadline.
+    cancel: (jobId, reason) =>
+      memoryCancel(
+        {
+          row: (id) => jobs.get(id),
+          settle,
+          steps,
+          now: () => nowMs(clock),
+          stopping: enqueuing.stopping,
+          ended: enqueuing.cancelled,
+        },
+        jobId,
+        reason,
+      ),
   };
 
   const driver: MemoryJobDriver = {
@@ -293,6 +296,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
         if (enqueuing.expired(record, at)) {
           settle(record.id, { state: 'failed', lastError: JOB_EXPIRED }, 'stack');
           settleDebt.settled(record.id, owes(record), 'failed');
+          enqueuing.startNext(record.id);
           operator.counters.add(record.name, 'failed', 0, at);
           const failed = jobs.get(record.id);
           if (failed !== undefined) buried.push(failed);
@@ -310,6 +314,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
           const state = claimOptions.dropExhausted?.includes(record.name) ? 'failed' : 'dead';
           settle(record.id, { state, lastError: LEASE_LAPSED_FINAL_ATTEMPT }, 'stack');
           settleDebt.settled(record.id, owes(record), state);
+          enqueuing.startNext(record.id);
           operator.counters.add(record.name, state, 0, at);
           const dead = jobs.get(record.id);
           if (dead !== undefined) buried.push(dead);
@@ -346,7 +351,8 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       if (record === undefined) return Promise.resolve(false);
       settle(jobId, { state: 'done' });
       settleDebt.settled(jobId, by, 'done');
-      operator.counters.add(record.name, 'done', by.durationMs ?? 0, nowMs(clock));
+      enqueuing.startNext(jobId);
+      operator.counters.add(record.name, 'done', talliedMs(by.durationMs), nowMs(clock));
       return Promise.resolve(true);
     },
 
@@ -372,10 +378,13 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
           : { lastErrorStack: nackOptions.stack.slice(0, MAX_ERROR_STACK_LENGTH) }),
       };
       settle(jobId, patch, nackOptions.error === undefined ? undefined : 'stack');
+      // `SQL_NACK`'s `expires_at`: spent, unless this claim was given back before any body.
+      if (!nackUnstarted(nackOptions)) enqueuing.forget(jobId);
       settleDebt.settled(jobId, nackOptions, nackState(nackOptions));
+      if (!LIVE_STATES.has(nackState(nackOptions))) enqueuing.startNext(jobId);
       const outcome = nackOutcome(nackOptions);
       if (outcome !== undefined) {
-        operator.counters.add(record.name, outcome, nackOptions.durationMs ?? 0, at);
+        operator.counters.add(record.name, outcome, talliedMs(nackOptions.durationMs), at);
       }
       return Promise.resolve(true);
     },

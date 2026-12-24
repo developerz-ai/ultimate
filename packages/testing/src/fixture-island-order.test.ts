@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 // why: Bun has no synchronous existence check for a DIRECTORY (`Bun.file().exists()` reads files only, and is async)
 import { existsSync } from 'node:fs';
 import { disposeLiveIslands } from './fixture-island';
-import { mount } from './fixture-island-fixtures.test';
+import { mount } from './fixture-island-mount-fixture';
 import { islandScratchDirs } from './island-scratch';
 import { testName } from './test-types';
 

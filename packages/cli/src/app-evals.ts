@@ -18,6 +18,7 @@ import {
   recordingBaselines,
 } from '@ultimat3/ai';
 import { loadApp } from './app-load';
+import { msg } from './messages';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 
@@ -49,6 +50,14 @@ export async function checkEvalCoverage(root: string): Promise<readonly Finding[
     return { ...findingFrom(missing), at: prompt.ref };
   });
 }
+
+/**
+ * With no `*.eval.test.ts` in the app nothing scores its evals: the baselines below are files, not
+ * measurements. A line each. A warning on `main`, since a gate verdict getting stricter waits for a
+ * major (wiki/Stability.md). Read after `checkEvalCoverage`, which loads the app.
+ */
+export const unscoredEvalWarnings = (): readonly string[] =>
+  describeEvals().map((fact) => msg('cli.verify.evalUnscored', { name: fact.name }));
 
 /**
  * Every eval must have a baseline on disk that reads back. Without this the gate asks only whether

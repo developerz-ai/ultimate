@@ -11,6 +11,7 @@ import { evictChanged, pinModule, resetReloadGraph, trackModule } from './app-re
 import type { DevState, GenerationBuilders } from './dev-rebuild';
 import { devRebuilder } from './dev-rebuild';
 import { islandBundle } from './island-bundle';
+import type { Finding } from './output';
 
 /** No file lives here: a module recorded with text reads back as changed on the next rescan. */
 const ROOT = '/x-dev-rebuild-pins-fixture';
@@ -100,5 +101,41 @@ describe('unit · x dev rebuild, stale pins', () => {
     // The process still runs the old instance of `first.ts`: a restart, not "reloaded".
     const pins = await restarts;
     expect(pins.map((pin) => pin.pinned)).toEqual([`${ROOT}/apps/web/api/first.ts`]);
+  });
+
+  // An island that stopped building: the page kept its last chunk, `/_x` held the finding, and the
+  // terminal printed nothing at all.
+  test('a save that does not build is said, once, with the file saved', async () => {
+    const said: Finding[] = [];
+    const settled = Promise.withResolvers<void>();
+    const state: DevState = {
+      manifest,
+      reloads: 0,
+      reloadFinding: undefined,
+      appFindings: [],
+      islands: islandBundle([]),
+    };
+    devRebuilder(
+      {
+        root: ROOT,
+        onFailed: (finding) => {
+          said.push(finding);
+          settled.resolve();
+        },
+      },
+      state,
+      isrController({ routes: () => [] }),
+      async () => [],
+      {
+        manifest: async () => ({ manifest, findings: [] }),
+        islands: async () => {
+          throw new UltimateError({ code: 'X_BUILD_FAILED', cause: 'c', fix: 'x build' });
+        },
+        schema: async () => [],
+      },
+    )('apps/web/app/a/a.island.tsx');
+    await settled.promise;
+    expect(said).toEqual([state.reloadFinding as Finding]);
+    expect([said[0]?.code, said[0]?.at]).toEqual(['X_BUILD_FAILED', 'apps/web/app/a/a.island.tsx']);
   });
 });

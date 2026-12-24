@@ -75,10 +75,10 @@
     },
     "offline": {
       "metaTitle": "Sin conexión — Postly",
-      "metaDescription": "No hay conexión. Postly mantiene tu feed legible y encola lo que escribas hasta que vuelva la red.",
+      "metaDescription": "No hay conexión. Postly mantiene tu feed legible y envía tus me gusta cuando vuelva la red.",
       "heading": "No tienes conexión",
-      "body": "El feed que ya habías cargado se sigue leyendo. Lo que escribas queda en cola y se envía al volver la conexión.",
-      "queue": "Lo que esté pendiente de enviar se queda en este dispositivo y sale en cuanto vuelvas a tener conexión."
+      "body": "El feed que ya habías cargado se sigue leyendo. Un me gusta se guarda y se envía al volver la conexión; una publicación o un comentario no se envía, y lo que escribiste se queda en su formulario.",
+      "queue": "Los me gusta pendientes se quedan en este dispositivo y salen en cuanto vuelvas a tener conexión."
     }
   },
   "app": {
@@ -356,6 +356,7 @@
     "policyDenied": "No tienes permiso para hacer eso.",
     "seatsExceeded": "Tu plan está lleno. Cambia de plan para añadir a otra persona.",
     "offlineQueued": "Sin conexión: se enviará cuando vuelvas a conectarte.",
+    "likeRefused": "Tu «me gusta» no se guardó. Recarga la página e inicia sesión de nuevo si te lo pide.",
     "updateAvailable": "Hay una versión nueva lista.",
     "updateAction": "Recargar",
     "ssoUnavailable": "El inicio de sesión único no está disponible ahora.",

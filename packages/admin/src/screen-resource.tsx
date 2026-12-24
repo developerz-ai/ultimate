@@ -17,6 +17,7 @@ import type { AdminApp, AdminRoute } from './admin';
 import styles from './admin.module.scss';
 import { auditCursorOf } from './audit';
 import { HISTORY_PARAM, historyCursorOf, historyCursorText } from './audit-request';
+import { posted } from './control-text';
 import {
   adminCreate,
   adminDestroy,
@@ -29,7 +30,7 @@ import {
 import { AdminDetail } from './detail';
 import { AdminFilterInvalidError } from './errors';
 import { AdminForm } from './form';
-import { decodeForm, posted } from './form-decode';
+import { drawnPrints, newRowValues, type ReadForm, readForm } from './form-decode';
 import { AdminList } from './list';
 import { type ListLocation, listHref, pageRequestOf } from './list-request';
 import { type AdminListRequest, findRow, scopeCounts } from './list-scope';
@@ -314,11 +315,19 @@ async function form(
   resource: AdminResource,
   request: AdminRouteRequest,
   mode: 'create' | 'edit',
-  values: Readonly<Record<string, unknown>>,
-  issues: readonly ValidationIssue[],
-  version: string | null,
+  /** The stored row, or a new row's defaults — never what was typed: that is `typed`. */
+  values: AdminRow,
+  issues: readonly ValidationIssue[] = [],
+  /** What a refused post typed and ticked. A first render has neither. */
+  asked: Pick<ReadForm, 'typed' | 'clear'> = { typed: new Map(), clear: [] },
 ): Promise<JSX.Element> {
+  const { typed, clear } = asked;
   const list = listHref(app.basePath, resource);
+  // The references on the page are the ones DRAWN: a refused pick's label is the picked row's.
+  const shown = {
+    ...values,
+    ...Object.fromEntries([...typed].map(([name, one]) => [name, one.text])),
+  };
   return (
     <AdminForm
       resource={resource}
@@ -327,10 +336,13 @@ async function form(
       issues={issues}
       error={null}
       // A reference input picks from its target: the option list of a small one, read once.
-      ctx={await relationsOf(app, resource, request, values, true)}
+      ctx={await relationsOf(app, resource, request, shown, true)}
       action={new URL(request.url).pathname}
       cancelHref={mode === 'create' ? list : rowHref(app, resource, idOf(request))}
-      version={version}
+      typed={typed}
+      clear={clear}
+      version={mode === 'create' ? null : rowVersion(values)}
+      drawn={mode === 'create' ? null : drawnPrints(resource, values)}
     />
   );
 }
@@ -355,11 +367,11 @@ export function createScreen(
         app,
         request,
         resource.titleKey,
-        await form(app, resource, request, 'create', {}, [], null),
+        await form(app, resource, request, 'create', newRowValues(resource)),
       );
     }
-    const input = decodeForm(resource, request.form ?? {});
-    const result = await adminCreate<AdminRow>(resource, request.ctx, input);
+    const asked = readForm(resource, request.form ?? {});
+    const result = await adminCreate<AdminRow>(resource, request.ctx, asked.input);
     if (result.ok) {
       const id = String(result.row?.[resource.idField] ?? '');
       return { kind: 'redirect', location: rowHref(app, resource, id) };
@@ -372,7 +384,7 @@ export function createScreen(
       app,
       request,
       resource.titleKey,
-      await form(app, resource, request, 'create', input, result.issues, null),
+      await form(app, resource, request, 'create', newRowValues(resource), result.issues, asked),
       422,
     );
   };
@@ -390,37 +402,32 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
         app,
         request,
         resource.titleKey,
-        await form(app, resource, request, 'edit', row, [], rowVersion(row)),
+        await form(app, resource, request, 'edit', row),
       );
     }
     const submitted = request.form ?? {};
-    // Decoded against the row as it is: an instant posted back as the minute it was drawn at is
-    // left out, not rewritten to that minute. A row that moved on since the form was rendered is
-    // refused below on its version, so "as it is" and "as it was drawn" are the same row here.
-    const input = decodeForm(resource, submitted, row ?? undefined);
+    // What the operator CHANGED: a control posted back as it was drawn is left out, whatever it
+    // holds. A row that is gone has nothing to compare with, and is answered as missing below.
+    const asked = readForm(resource, submitted, row ?? {});
     // A post with no version is not a form this admin rendered: it is refused as stale, never run
     // as an unversioned write — the version is how the form says which row it was looking at.
     const version = posted(submitted, VERSION_FIELD) ?? '';
-    const result = await adminUpdate<AdminRow>(resource, request.ctx, id, input, { version });
+    const result = await adminUpdate<AdminRow>(resource, request.ctx, id, asked.input, {
+      version,
+      clear: asked.clear,
+    });
     if (result.ok) return { kind: 'redirect', location: rowHref(app, resource, id) };
     if (result.kind === 'denied') return refused(app, request, resource.titleKey, result.decision);
     if (result.kind === 'missing') return notFound(app, resource, request);
     if (result.kind === 'stale') {
       // What they typed, over the row as it is NOW, under its current version: saving again is a
-      // decision taken with the other edit on screen, not an accident.
+      // decision taken with the other edit on screen, not an accident. What they did not touch is
+      // drawn as the other edit left it.
       return framed(
         app,
         request,
         resource.titleKey,
-        await form(
-          app,
-          resource,
-          request,
-          'edit',
-          { ...result.row, ...input },
-          [ROW_CHANGED_ISSUE],
-          result.version,
-        ),
+        await form(app, resource, request, 'edit', result.row, [ROW_CHANGED_ISSUE], asked),
         409,
       );
     }
@@ -428,15 +435,7 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
       app,
       request,
       resource.titleKey,
-      await form(
-        app,
-        resource,
-        request,
-        'edit',
-        { ...(row ?? {}), ...input },
-        result.issues,
-        version,
-      ),
+      await form(app, resource, request, 'edit', row ?? {}, result.issues, asked),
       422,
     );
   };

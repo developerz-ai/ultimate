@@ -8,19 +8,14 @@
 
 import { join } from 'node:path';
 import { buildIslands } from '@ultimat3/cli';
-import type { Frame } from '@ultimat3/realtime';
-import {
-  decode,
-  encode,
-  installRealtime,
-  PROTOCOL_VERSION,
-  resetPageRealtime,
-} from '@ultimat3/realtime';
+import { PROTOCOL_VERSION } from '@ultimat3/realtime';
 import {
   afterAll,
   beforeAll,
   describe,
   expect,
+  type LiveIslandPage,
+  liveIslandPage,
   type MountedIsland,
   mountIsland,
   renderView,
@@ -37,38 +32,8 @@ const RUN = { runId: '00000000-0000-4000-8000-0000000000b7', jobId: 'job-7' };
 /** One turn of the event loop: the transport's answer and the socket's dial are awaits deep. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-const opened: FakeSocket[] = [];
-
-/** The `WebSocket` the chunk constructs. Only what the page socket touches. */
-class FakeSocket {
-  readonly url: string;
-  readonly sent: string[] = [];
-  readonly bufferedAmount = 0;
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: ((event: { code: number }) => void) | null = null;
-
-  constructor(url: string) {
-    this.url = url;
-    opened.push(this);
-  }
-
-  send(data: string): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.onclose?.({ code: 1000 });
-  }
-
-  deliver(frame: Frame): void {
-    this.onmessage?.({ data: encode(frame) });
-  }
-
-  frames(): readonly Frame[] {
-    return this.sent.map((data) => decode(data));
-  }
-}
+/** The page every case here mounts on: the sync target, and every socket an island opened. */
+let page: LiveIslandPage;
 
 /** Every request the island made, and the one answer each path gets. */
 const calls: { readonly url: string; readonly body: unknown }[] = [];
@@ -99,7 +64,7 @@ const mountState = (id: string): Promise<MountedIsland> =>
     file: runConsoleStates.island,
     props: propsOf(id),
     shell: '<div data-role="shell">Loading</div>',
-    globals: { WebSocket: FakeSocket, fetch: serverFetch },
+    globals: { WebSocket: page.WebSocket, fetch: serverFetch },
   });
 
 let mounted: MountedIsland;
@@ -109,18 +74,12 @@ const dispose = (): void => {
 
 beforeAll(() => {
   // Where the page's socket dials. A real document names it in `<head>`; the micro-DOM has none.
-  installRealtime({
-    signal: <T>(initial: T): [() => T, (next: T) => void] => {
-      let held = initial;
-      return [() => held, (next) => (held = next)];
-    },
-    sync: { url: SYNC_URL, buildId: 'build-1' },
-  });
+  page = liveIslandPage({ url: SYNC_URL, buildId: 'build-1' });
 });
 
 afterAll(() => {
   // The page state is process-global: left behind it would be the next file's page.
-  resetPageRealtime();
+  page[Symbol.dispose]();
 });
 
 describe('the run console island, with a connection and no run', () => {
@@ -141,7 +100,7 @@ describe('the run console island, with a connection and no run', () => {
     expect(mounted.find('[data-role="shell"]')).toBeNull();
     expect(mounted.text('[id="run-start"]')).toBe('Start run');
     expect(mounted.text('[data-role="idle"]')).toBe('No run yet. Start one to watch it here.');
-    expect(opened).toHaveLength(0);
+    expect(page.sockets).toHaveLength(0);
     // Solid compiles to real DOM calls; a chunk that fell back to the classic React factory names
     // a global that is not in it.
     expect(mounted.code).not.toMatch(/\bReact\b/);
@@ -151,17 +110,17 @@ describe('the run console island, with a connection and no run', () => {
 
   test('start posts the picked connection and subscribes to the run it is answered', async () => {
     expect(mounted.fire('[id="run-start"]', 'click')).toBe(true);
-    for (let tick = 0; tick < 20 && opened.length === 0; tick += 1) await settle();
+    for (let tick = 0; tick < 20 && page.sockets.length === 0; tick += 1) await settle();
 
     expect(calls.at(-1)).toEqual({
       url: '/api/runs/start',
       body: { orgId: IDLE.orgId, connectionId: IDLE.connections[0]?.id },
     });
-    expect(opened).toHaveLength(1);
-    expect(opened[0]?.url.startsWith(SYNC_URL)).toBe(true);
-    opened[0]?.onopen?.();
+    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets[0]?.url.startsWith(SYNC_URL)).toBe(true);
+    page.sockets[0]?.open();
     await settle();
-    const subscribe = opened[0]?.frames().find((frame) => frame.type === 'subscribe');
+    const subscribe = page.sockets[0]?.frames().find((frame) => frame.type === 'subscribe');
     expect(subscribe?.type === 'subscribe' ? subscribe.target : undefined).toMatchObject({
       kind: 'query',
       qid: 'liveRunEvents',
@@ -170,9 +129,9 @@ describe('the run console island, with a connection and no run', () => {
   });
 
   test('events the node sends appear without a reload, and a prompt opens the form', async () => {
-    const subscribe = opened[0]?.frames().find((frame) => frame.type === 'subscribe');
+    const subscribe = page.sockets[0]?.frames().find((frame) => frame.type === 'subscribe');
     const sid = subscribe?.type === 'subscribe' ? subscribe.sid : '';
-    opened[0]?.deliver({
+    page.sockets[0]?.deliver({
       type: 'snapshot',
       v: PROTOCOL_VERSION,
       sid,

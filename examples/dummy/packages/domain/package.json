@@ -16,7 +16,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "33.0.0",
-    "@ultimat3/money": "33.0.0"
+    "@ultimat3/core": "33.2.0",
+    "@ultimat3/money": "33.2.0"
   }
 }

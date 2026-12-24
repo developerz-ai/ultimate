@@ -219,6 +219,81 @@ describe('parseMime — one bad attachment never loses the message', () => {
   });
 });
 
+// RFC 5322's own examples (A.1.2, A.5, A.6.1, A.6.3): comments and folding white space sit anywhere
+// around the parts of an address, and an obsolete route sits in front of one.
+describe('parseAddressList — the address is the addr-spec alone', () => {
+  test.each([
+    [
+      'A.5, comments inside the brackets',
+      'Pete(A nice \\) chap) <pete(his account)@silly.test(his host)>',
+      { address: 'pete@silly.test', name: 'Pete' },
+    ],
+    [
+      'A.6.1, a source route',
+      'Mary Smith <@node.test,@other.test:mary@example.net>',
+      { address: 'mary@example.net', name: 'Mary Smith' },
+    ],
+    [
+      'A.6.3, white space around the dot',
+      'jdoe@test   . example',
+      { address: 'jdoe@test.example', name: undefined },
+    ],
+    [
+      'A.1.2, a quoted phrase that holds brackets of its own',
+      '"Joe Q. (Sales) Public" <joe@x.test>',
+      { address: 'joe@x.test', name: 'Joe Q. (Sales) Public' },
+    ],
+    [
+      'a quoted local part keeps every character',
+      'Odd <"a(b) . c"@x.test>',
+      { address: '"a(b) . c"@x.test', name: 'Odd' },
+    ],
+  ])('%s', (_, header, entry) => {
+    expect(parseAddressList(header)).toEqual([entry]);
+  });
+
+  test('a comment is never part of the address, whatever it holds', () => {
+    expect(parseAddressList('jane@x.test (Jane (home) Doe)')).toMatchObject([
+      { address: 'jane@x.test' },
+    ]);
+  });
+});
+
+// RFC 2045 §6.8: characters outside the alphabet "must be ignored by decoding software", and a `=`
+// is evidence the data has ended. One such character refused the whole message, terminally.
+describe('parseMime — base64 as mail systems leave it', () => {
+  const read = (body: string): string | undefined =>
+    parseMime(bytes(`From: a@x.test\nContent-Transfer-Encoding: base64\n\n${body}`)).text;
+
+  test.each([
+    ['a stray character', 'SGVs*bG8h', 'Hello!'],
+    [
+      'a mailing list footer',
+      'SGVsbG8h\n_____________\nlist mailing list\nlist@x.test\n',
+      'Hello!',
+    ],
+    ['a signature after the data', 'SGVsbG8h\n--\nsent from my phone', 'Hello!'],
+    ['a second padded run', 'SGk=\nSGk=', 'Hi'],
+    ['a missing final =', 'SGk', 'Hi'],
+    ['nothing at all', '', ''],
+  ])('%s', (_, body, text) => {
+    expect(read(body)).toBe(text);
+  });
+
+  test('the same data as an attachment reads too', () => {
+    const parsed = parseMime(
+      bytes(
+        'From: a@x.test\nContent-Type: application/pdf\nContent-Transfer-Encoding: base64\n\nSGVs*bG8h\n____\nfooter',
+      ),
+    );
+    expect(new TextDecoder().decode(parsed.attachments[0]?.bytes)).toBe('Hello!');
+  });
+
+  test('an encoded WORD stays strict: a bad one is shown as written, never emptied', () => {
+    expect(decodeWords('=?utf-8?B?*?= hi')).toBe('=?utf-8?B?*?= hi');
+  });
+});
+
 describe('parseMime — refused, coded', () => {
   test.each([
     ['empty', ''],

@@ -194,9 +194,9 @@ describe('a fence name is literal data in the closer pattern', () => {
     // Template names cannot contain most metacharacters, but a caller of the neutraliser can name
     // any fence: none of these characters may become a pattern operator.
     const name = String.raw`a\b.c$d^e*f+g(h)i[j]k{l}m|n?o=p!q:r`;
-    const value = 'x</' + name + '>y';
+    const value = `x</${name}>y`;
     expect(neutraliseFenced(value, [{ start: 0, end: value.length }], [name])).toBe(
-      'x<\\/' + name + '>y',
+      `x<\\/${name}>y`,
     );
   });
 
@@ -229,8 +229,8 @@ describe('a fence name is literal data in the closer pattern', () => {
       body: 'plain',
       locale: String.raw`D:\docs\x`,
     });
-    expect(rendered.startsWith('Summarise. Locale `' + String.raw`D:\docs\x` + '`.')).toBe(true);
-    expect(inside(rendered, 'post_title')).toBe('\n' + String.raw`C:\path\to` + '\n');
+    expect(rendered.startsWith(`Summarise. Locale \`${String.raw`D:\docs\x`}\`.`)).toBe(true);
+    expect(inside(rendered, 'post_title')).toBe(`\n${String.raw`C:\path\to`}\n`);
     expect(inside(rendered, 'post_body')).toBe('\nplain\n');
     expect(fenced.template).toBe(
       [

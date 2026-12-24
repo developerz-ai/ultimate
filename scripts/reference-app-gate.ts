@@ -27,8 +27,13 @@ import {
   VERIFY_STEP_NAMES,
 } from '@ultimat3/cli';
 import { budgetReadings, widths } from '../packages/cli/src/concurrency-budget';
-import { MEMORY_BUDGET_ENV } from '../packages/cli/src/test-workers';
-import { appChildRunner, appJobs, gateWidth, sharedServices } from './lib/app-gate-schedule';
+import {
+  appChildRunner,
+  appJobs,
+  gateWidth,
+  sharedServices,
+  trackedAppChild,
+} from './lib/app-gate-schedule';
 import { selectApps } from './lib/app-select';
 import { flagString, parseScriptArgs } from './lib/args';
 import { leasePool, serviceKeys } from './lib/coverage-schedule';
@@ -438,12 +443,7 @@ if (import.meta.main) {
   console.error(
     `reference-app-gate: ${apps.length} selected, build jobs=${buildJobs}, gate jobs=${width}, availableBytes=${input.budget.availableBytes}, memory=${input.memory.source}`,
   );
-  // Non-test pools inherit the same per-app grant that appChildRunner computed for test workers.
-  const child: Runner = (cmd, { env, ...opts }) =>
-    exec(cmd, {
-      ...opts,
-      env: { ...env, ULTIMATE_APP_GATE_CHILD: '1', ULTIMATE_LANE_BYTES: env?.[MEMORY_BUDGET_ENV] },
-    });
+  const child = trackedAppChild(exec);
   const buildRun = appChildRunner(child, input.budget.availableBytes, buildJobs);
   const gateRun = appChildRunner(child, input.budget.availableBytes, width);
   const one = (): number => 1;

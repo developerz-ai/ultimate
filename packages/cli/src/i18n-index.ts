@@ -14,6 +14,8 @@ import { readCatalogLayout } from './catalog-layout';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import type { Finding } from './output';
+import type { SourceImport } from './source-imports';
+import { bindingImports } from './source-imports';
 import { CATALOG_ROOT, i18nIndex, localeEntry, localeImport } from './templates';
 import { catalogBarrel } from './templates/catalog-barrel';
 import { CATALOG_BARREL, catalogDir } from './templates/locales';
@@ -32,27 +34,26 @@ export interface IndexSync {
   readonly edited?: readonly string[];
 }
 
-/** Both spellings `localeImport` writes: `import en from '../catalogs/en.json'` (flat) and
- * `import { catalog as en } from '../catalogs/en'` (a split locale's barrel). */
-const CATALOG_IMPORT =
-  /^import (?:(\w+)|\{ catalog as (\w+) \}) from '\.\.\/catalogs\/([^'/]+?)(\.json)?';$/gm;
+/** What `localeImport` imports from: `../catalogs/en.json` (flat), `../catalogs/en` (a barrel). */
+const CATALOG_SPECIFIER = /^\.\.\/catalogs\/([^/]+?)(\.json)?$/;
 const LOCALES_OBJECT = /(locales:\s*\{)([^{}]*)(\})/;
 
 interface ImportedLocale {
   readonly locale: string;
   readonly split: boolean;
-  readonly line: string;
+  readonly statement: SourceImport;
   readonly binding: string;
 }
 
 /** The tags the index imports a catalog for, in file order, each with the form it imports. */
 const importedLocales = (source: string): readonly ImportedLocale[] =>
-  [...source.matchAll(CATALOG_IMPORT)].map((match) => ({
-    locale: match[3] ?? '',
-    split: match[4] === undefined,
-    line: match[0],
-    binding: match[1] ?? match[2] ?? '',
-  }));
+  bindingImports(source).flatMap((statement) => {
+    const match = CATALOG_SPECIFIER.exec(statement.specifier);
+    const binding =
+      statement.defaultName ?? statement.named?.find((one) => one.imported === 'catalog')?.local;
+    if (match === null || binding === undefined) return [];
+    return [{ locale: match[1] ?? '', split: match[2] === undefined, statement, binding }];
+  });
 
 /**
  * Every import whose form no longer matches the disk, rewritten in place under its own binding —
@@ -60,13 +61,14 @@ const importedLocales = (source: string): readonly ImportedLocale[] =>
  */
 function withForms(source: string, split: readonly string[]): string {
   let next = source;
-  for (const imported of importedLocales(source)) {
+  // Last first, so rewriting one statement leaves the offsets of those above it.
+  for (const imported of importedLocales(source).toReversed()) {
     const wanted = split.includes(imported.locale);
     if (wanted === imported.split) continue;
     const line = wanted
       ? `import { catalog as ${imported.binding} } from '../catalogs/${imported.locale}';`
       : `import ${imported.binding} from '../catalogs/${imported.locale}.json';`;
-    next = next.replace(imported.line, line);
+    next = `${next.slice(0, imported.statement.start)}${line}${next.slice(imported.statement.end)}`;
   }
   return next;
 }
@@ -167,9 +169,8 @@ function withLocales(
   const entries = [body, ...locales.map(localeEntry)].filter((part) => part !== '').join(', ');
   const withEntries = `${source.slice(0, object.index)}${head} ${entries} }${source.slice(object.index + whole.length)}`;
   const imports = locales.map((locale) => localeImport(locale, split.includes(locale))).join('\n');
-  const lastImport = [...withEntries.matchAll(CATALOG_IMPORT)].at(-1);
-  if (lastImport === undefined) return `${imports}\n${withEntries}`;
-  const at = lastImport.index + lastImport[0].length;
+  const at = importedLocales(withEntries).at(-1)?.statement.end;
+  if (at === undefined) return `${imports}\n${withEntries}`;
   return `${withEntries.slice(0, at)}\n${imports}${withEntries.slice(at)}`;
 }
 

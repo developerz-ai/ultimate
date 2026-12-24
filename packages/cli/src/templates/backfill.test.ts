@@ -131,6 +131,17 @@ describe('unit · x g backfill', () => {
     expect(String(source).match(/\bimport \{[^}]*\bpost\b[^}]*\} from '\.\.\/entity'/)).toBeNull();
   });
 
+  // Spelled out, it lacked `archivedAt` the day the entity gained it: the app no longer compiled.
+  test('the unit test restates no row: a column the entity gains is in the one it stored', () => {
+    const file = backfillFiles('normalize-titles', target).find((one) =>
+      one.path.endsWith('/normalize-titles.test.ts'),
+    );
+    const unit = String(file?.contents);
+    expect(unit).not.toContain('createdAt');
+    expect(unit).toContain("const row = await store(orgA, '  needs normalising  ');");
+    expect(unit).toContain('expect(normalizeTitlesRow(once)).toEqual(once);');
+  });
+
   test('the page is written one row at a time, by primary key — never an id-only upsert', () => {
     // `upsertAll(rows, { onConflict: ['id'] })` is refused on a tenant-scoped table
     // (X_TENANCY_UNSCOPED): the generated pass retried its first page for ever, and nothing ran

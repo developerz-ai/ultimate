@@ -337,3 +337,39 @@ export function mount(el: HTMLElement): void {
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The build stamps the framework it ran on into `.x/build-stats.json`, so an upgrade alone (no app
+// file moved, `bun.lock`'s mtime unchanged) reads as `framework-changed` and the budgets step
+// rebuilds. `budgets.test.ts` holds the writer to it; this holds the BUILD to it: a real
+// `prerenderSite` in an app with `@ultimat3` packages installed, then an upgrade of one of them.
+// ---------------------------------------------------------------------------------------------
+describe('x build --target static · records the installed @ultimat3 packages', () => {
+  // Versions no real install carries, so a reading from the checkout's own scope cannot pass.
+  const install = (name: string, version: string): Promise<number> =>
+    Bun.write(
+      join(root, 'node_modules', '@ultimat3', name, 'package.json'),
+      JSON.stringify({ name: `@ultimat3/${name}`, version }),
+    );
+
+  test('each package at its installed version, and an upgrade alone changes the record', async () => {
+    await install('core', '0.0.1-fixture');
+    await install('ui', '0.0.1-fixture');
+    registerRoute({ file: 'apps/web/site/page.tsx', config: staticRoute });
+
+    await prerenderSite({ root: root, out: join(root, 'static'), origin: 'https://example.test' });
+    const before = (await readBuildStats(root))?.frameworkVersions?.split(',') ?? [];
+    expect(before).toContain('@ultimat3/core@0.0.1-fixture');
+    expect(before).toContain('@ultimat3/ui@0.0.1-fixture');
+
+    await install('ui', '0.0.2-fixture');
+    await prerenderSite({ root: root, out: join(root, 'static'), origin: 'https://example.test' });
+    const after = (await readBuildStats(root))?.frameworkVersions?.split(',') ?? [];
+    // The fixture root sits under this checkout, whose own `@ultimat3` scope is legitimately
+    // recorded too; so the record is held to differ from the first by exactly the one upgrade.
+    const upgraded = before.map((entry) =>
+      entry === '@ultimat3/ui@0.0.1-fixture' ? '@ultimat3/ui@0.0.2-fixture' : entry,
+    );
+    expect(after).toEqual(upgraded);
+  });
+});

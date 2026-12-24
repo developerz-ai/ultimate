@@ -89,11 +89,6 @@ if (!(await Bun.file(localEnv).exists())) {
 if ((await copyMcpConfig(root)) === 'wrote')
   lines.push(`  wrote ${MCP_CONFIG} from ${MCP_EXAMPLE}`);
 
-if (findings.length === 0) {
-  const hooks = await run(['bunx', 'lefthook', 'install'], { cwd: root });
-  lines.push(hooks.ok ? '  git hooks installed' : '  git hooks skipped (lefthook not available)');
-}
-
 // Services are not started here: nothing in the default run needs them, and a setup that boots five
 // containers is one nobody re-runs after a pull. A busy box gets a shifted pair and its own compose project: never up the fixed ports, which
 // belong to the other run. An idle box writes nothing and keeps the shipped hint byte-for-byte.

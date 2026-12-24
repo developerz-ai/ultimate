@@ -1,7 +1,7 @@
 // `x g sign-in --password | --oidc <provider>`: the shape's files written through the one writer
 // (`writeFiles` — a second run conflicts and writes nothing), then the edits outside them: the
 // actions listed in the API index, `app.config.ts`'s `signInPath` and env keys, and — for OIDC —
-// the authenticator swap that drops `x new`'s development viewer, only over `x new`'s own bytes.
+// the authenticator swap that drops `x new`'s development viewer, only over `x new`'s own files.
 
 import { errorDocsUrl, stringField } from '@ultimat3/core';
 import { indexBindingFindings } from './api-registration';
@@ -25,6 +25,7 @@ import { reproducedFlags } from './invocation-flags';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
 import { flagBool, flagList } from './parse';
+import { onlyRestyled } from './source-layout';
 import { names, resolveLocales } from './templates';
 import { authFiles } from './templates/scaffold-auth';
 import { DEV_ACTOR_FILES, signedInAuthenticatorFiles } from './templates/sign-in-authenticator';
@@ -70,7 +71,7 @@ export interface AuthenticatorSwap {
   readonly findings: readonly Finding[];
 }
 
-/** Whether `x new`'s authenticator and development viewer are on disk exactly as it wrote them. */
+/** Whether `x new`'s authenticator and development viewer are on disk as it wrote them. */
 export async function planAuthenticatorSwap(root: string): Promise<AuthenticatorSwap> {
   const name = await appName(root);
   const scaffold = new Map(
@@ -82,7 +83,11 @@ export async function planAuthenticatorSwap(root: string): Promise<Authenticator
   const edited: string[] = [];
   for (const path of paths) {
     const now = await disk.read(path);
-    if (now !== undefined && now !== scaffold.get(path)) edited.push(path);
+    // By its program, never its bytes: an app's formatter restyles `x new`'s files on its first run.
+    const wrote = scaffold.get(path);
+    if (now !== undefined && !(typeof wrote === 'string' && onlyRestyled(now, wrote))) {
+      edited.push(path);
+    }
   }
   if (edited.length > 0) {
     return {

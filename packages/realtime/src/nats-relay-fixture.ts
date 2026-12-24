@@ -2,30 +2,43 @@
 // touching the server: the container is shared, and stopping it is not a test file's to do.
 //
 // Three breaks, because they are three different outages. `cut()` ends every relayed connection
-// the way a partition with a reset does. `hold()` is the black hole: every socket stays open and
-// accepting, and nothing is forwarded in either direction — the failure only a ping can notice.
+// the way a partition with a reset does, and what was in flight is lost. `hold()` is the silent
+// network: every socket stays open and accepting and no byte crosses — until `release()`, when the
+// held bytes arrive LATE on the same connections, because TCP retransmits and resets nothing.
 // `inject()` writes bytes the client's parser cannot frame, as if the server had sent them. A
 // `-fixture.ts` file is test material and is excluded from the package tarball.
+//
+// `release()` used to end the held connections ("the next dial is clean"). No network does that,
+// and it hid the storm `nats-lib-transport.ts` ends: a dial that timed out completed later, and
+// nobody owned its socket.
 
 import { parseNatsUrl } from './nats-client';
 
+interface Socket {
+  write(bytes: Uint8Array): number;
+  end(): void;
+}
+
 interface Leg {
   /** The far side of this connection, once it is open. */
-  peer: { write(bytes: Uint8Array): number; end(): void } | undefined;
-  /** Bytes that arrived before the far side opened. */
-  readonly early: Uint8Array[];
+  peer: Socket | undefined;
+  /** Bytes for the server that arrived before the far side opened, or while held. */
+  readonly toServer: Uint8Array[];
+  /** Bytes for the client, while held. */
+  readonly toClient: Uint8Array[];
 }
 
 export interface NatsRelay {
   readonly port: number;
-  /** End every relayed connection — both halves, no goodbye. */
+  /** Connections clients hold open through the relay right now: the sockets nobody closed. */
+  readonly open: number;
+  /** Connections accepted since the relay started. */
+  readonly accepted: number;
+  /** End every relayed connection — both halves, no goodbye. Bytes held at that moment are lost. */
   cut(): void;
   /** Go silent: sockets stay open, a new one is accepted, and no byte crosses either way. */
   hold(): void;
-  /**
-   * Forward again. The connections held meanwhile lost bytes in both directions, so they are
-   * ended — what a network does to a flow it dropped packets of — and the next dial is clean.
-   */
+  /** Forward again: every held byte arrives late, in order, on the connection it was sent on. */
   release(): void;
   /** Write `bytes` to every relayed client as if the server had sent them: a corrupt frame. */
   inject(bytes: Uint8Array): void;
@@ -38,29 +51,41 @@ export async function relayTo(
   /** Listen on this port rather than a fresh one: a relay "restarted" where the client dials. */
   listenOn = 0,
 ): Promise<NatsRelay> {
-  const clients = new Set<{ end(): void; write(bytes: Uint8Array): number }>();
+  const clients = new Map<Socket, Leg>();
   let held = false;
+  let accepted = 0;
+  const flush = (client: Socket, leg: Leg): void => {
+    if (held) return;
+    if (leg.peer !== undefined) for (const bytes of leg.toServer.splice(0)) leg.peer.write(bytes);
+    for (const bytes of leg.toClient.splice(0)) client.write(bytes);
+  };
   const listener = Bun.listen<Leg>({
     hostname: '127.0.0.1',
     port: listenOn,
     socket: {
       open(client) {
-        client.data = { peer: undefined, early: [] };
-        clients.add(client);
-        // Accepted and never answered: a black hole completes the TCP handshake too.
-        if (held) return;
+        const leg: Leg = { peer: undefined, toServer: [], toClient: [] };
+        client.data = leg;
+        clients.set(client, leg);
+        accepted += 1;
         // Not awaited: `open` is synchronous, and the server speaks first (INFO) once this lands.
-        void Bun.connect<Leg>({
+        void Bun.connect<undefined>({
           hostname: host,
           port,
           socket: {
             open(upstream) {
-              upstream.data = { peer: client, early: [] };
-              client.data.peer = upstream;
-              for (const bytes of client.data.early.splice(0)) upstream.write(bytes);
+              // The client left while this was dialling: nothing would ever end the far half.
+              if (!clients.has(client)) {
+                upstream.end();
+                return;
+              }
+              leg.peer = upstream;
+              flush(client, leg);
             },
             data(_upstream, bytes) {
-              if (!held) client.write(bytes);
+              // Copied: the runtime reuses the chunk's buffer once this handler returns.
+              leg.toClient.push(Uint8Array.from(bytes));
+              flush(client, leg);
             },
             close() {
               client.end();
@@ -72,10 +97,8 @@ export async function relayTo(
         }).catch(() => client.end());
       },
       data(client, bytes) {
-        if (held) return;
-        // Copied: the runtime reuses the chunk's buffer once this handler returns.
-        if (client.data.peer === undefined) client.data.early.push(Uint8Array.from(bytes));
-        else client.data.peer.write(bytes);
+        client.data.toServer.push(Uint8Array.from(bytes));
+        flush(client, client.data);
       },
       close(client) {
         clients.delete(client);
@@ -83,21 +106,30 @@ export async function relayTo(
       },
     },
   });
-  const cut = (): void => {
-    for (const client of [...clients]) client.end();
-  };
   return {
     port: listener.port,
-    cut,
+    get open() {
+      return clients.size;
+    },
+    get accepted() {
+      return accepted;
+    },
+    cut: () => {
+      for (const [client, leg] of [...clients]) {
+        leg.toServer.length = 0;
+        leg.toClient.length = 0;
+        client.end();
+      }
+    },
     hold: () => {
       held = true;
     },
     release: () => {
       held = false;
-      cut();
+      for (const [client, leg] of [...clients]) flush(client, leg);
     },
     inject: (bytes) => {
-      for (const client of clients) client.write(bytes);
+      for (const client of clients.keys()) client.write(bytes);
     },
     stop: () => listener.stop(true),
   };

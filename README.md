@@ -27,7 +27,7 @@
 [When not to use it](#when-not-to-use-it) ·
 [Write your own adapter](wiki/Adapters.md)
 
-**Status.** Released, every package on one version. v31 is the stable line: from it, at most one major every 90 days, and the previous major gets security fixes for six months ([Stability](wiki/Stability.md)). No outside security audit yet ([SECURITY.md](SECURITY.md)). One maintainer organisation, maintained day to day by an AI ([GOVERNANCE.md](GOVERNANCE.md)).
+**Status.** Released, every package on one version. v31 is the stable line: from it, at most one major every 90 days. Fixes, security fixes included, ship on the latest major only ([Stability](wiki/Stability.md)). No outside security audit yet ([SECURITY.md](SECURITY.md)). One maintainer organisation, maintained day to day by an AI ([GOVERNANCE.md](GOVERNANCE.md)).
 
 **Who uses it.**
 <!-- generated: production-apps — bun run scripts/production-apps.ts --write -->
@@ -45,7 +45,7 @@ A number written into a file goes stale on the next commit; the command does not
 | what npm serves; every package is there, with a provenance attestation | `npm view @ultimat3/core version` · `bun run scripts/registry-audit.ts --json` |
 | a fresh scaffold is green on its first gate run, every push | the `scaffold-smoke` job in [`ci.yml`](.github/workflows/ci.yml) |
 | the gate's steps, in order, each with a verdict | `bun run x -- verify --json` |
-| `x new` writes 196 files you never edit (163 with `--no-example`), asks 0 questions | `bun run scripts/generator-counts.ts --json` |
+| `x new` writes 197 files you never edit (164 with `--no-example`), asks 0 questions | `bun run scripts/generator-counts.ts --json` |
 | a rolling restart on Kubernetes drops no request: 0 of 9,201, `As of 2026-11-10` | the `deploy-proof` job in [`ci.yml`](.github/workflows/ci.yml), `docker/deploy-proof/run.sh` |
 | realtime recovery on one node, from a forced restart | [`scripts/bench/results/README.md`](scripts/bench/results/README.md), each run dated in its JSON and held to the prose by [`scripts/bench-claims.ts`](scripts/bench-claims.ts) |
 | every `X_*` code, its owner and its fix | `bun run x -- errors explain <CODE> --json` |
@@ -57,7 +57,7 @@ A number written into a file goes stale on the next commit; the command does not
 | packages, versioned and published in lockstep | 32 | `bun run scripts/list-workspaces.ts --json` |
 | steps in the gate, `x verify` | 21 | `bun run x -- verify --json` |
 | coverage, per package and `create-ultimate` | ≥ 95% lines and functions; `cli/` pinned at 95% / 94.3%; `scripts/` pinned at 86% / 91% | `bun run coverage` |
-| test files beside their source | 5,100+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
+| test files beside their source | 5,400+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
 | `X_*` codes, each with a cause and a `fix:` | 1,400+ | `jq '.errorCodes \| length' framework.manifest.json` |
 <!-- end generated -->
 

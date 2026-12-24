@@ -11,7 +11,7 @@ export {
 } from './agents-md';
 export type { ManifestSources } from './build';
 export { buildManifest } from './build';
-export type { ChangeKind, ManifestChange, ManifestDiff } from './diff';
+export type { ChangeKind, ManifestChange, ManifestDiff, PageExposure } from './diff';
 export { diffManifest } from './diff';
 export type { DocEntry, DocEntryKind } from './docs-scan';
 export { headerComment, scanInstalledDocs, shortName } from './docs-scan';

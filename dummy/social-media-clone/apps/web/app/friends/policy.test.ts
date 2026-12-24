@@ -40,8 +40,12 @@ test('ONLY the addressee may respond — the requester holding the grant may not
   expect(canRespondToRequest(null, request())).toBe(false);
 });
 
-test('an accepted row is not answerable again; a declined one is', () => {
-  expect(canRespondToRequest(actor(ADA), request({ status: 'accepted' }))).toBe(false);
+test('an accepted row takes the same yes again and no other answer; a declined one takes both', () => {
+  const accepted = request({ status: 'accepted' });
+  expect(canRespondToRequest(actor(ADA), accepted, 'accept')).toBe(true);
+  expect(canRespondToRequest(actor(ADA), accepted, 'decline')).toBe(false);
+  expect(canRespondToRequest(actor(ADA), accepted)).toBe(false);
+  expect(canRespondToRequest(actor(BRUNO), accepted, 'accept')).toBe(false);
   // The pair gets ONE row, so a declined row that could never be answered would be a dead end no
   // sequence of calls could leave.
   expect(canRespondToRequest(actor(ADA), request({ status: 'declined' }))).toBe(true);

@@ -35,7 +35,10 @@ export {
 } from './driver-pg-outbox-sql';
 export { SQL_ACK, SQL_NACK } from './driver-pg-settle-sql';
 
+import { cancelAgain, cancelEnd, cancelHold, cancelUndo } from './cancel-pg';
+import { NEXT_RUN_STEP } from './driver-enqueue';
 import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
+import { stopping } from './driver-pg-next-run-sql';
 
 /**
  * Scoped by NAME and TENANT as well as key, because the index is — a lookup narrower than the
@@ -45,9 +48,12 @@ import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
  * `coalesce` on both sides, matching the index expression exactly: a bare `tenant_id = $3` never
  * matches a null row, so every tenantless enqueue would fall through to the "rejected but no live
  * row holds its idempotency key" refusal instead of finding its own live job.
+ *
+ * `stopping`: a cancel turned the run round, so a request that met it is no duplicate
+ * (`SQL_ENQUEUE_AFTER_CANCEL`). One seek of the run's steps, on the branch that already deduped.
  */
 export const SQL_FIND_LIVE_BY_KEY = `
-select id, run_id from x_jobs
+select id, run_id, ${stopping('x_jobs')} as stopping from x_jobs
  where name = $1
    and idempotency_key = $2
    and coalesce(tenant_id, '') = coalesce($3::text, '')
@@ -62,13 +68,12 @@ select id, run_id from x_jobs
  * letter: `dead / "card declined"` became `cancelled / "oops wrong id"` and left the dead-letter
  * queue. A finished row is how the job ended, and stays that.
  */
-export const SQL_CANCEL = `
-update x_jobs
-   set state = 'cancelled', visible_at = null, claimed_by = null,
-       last_error = coalesce($2, last_error), updated_at = now()
- where id = $1 and state in ('ready', 'delayed', 'running', 'suspended')
-returning ${JOB_ROW_COLUMNS}
-`.trim();
+export const SQL_CANCEL = cancelEnd('id = $1', JOB_ROW_COLUMNS, '$2');
+/** The moves before it, for a running row and for a run that owes an undo: `cancel-pg.ts`. */
+export const SQL_CANCEL_HOLD = cancelHold('id = $1');
+/** `$2` the reason. */
+export const SQL_CANCEL_UNDO = cancelUndo('id = $1', JOB_ROW_COLUMNS, { reason: '$2' });
+export const SQL_CANCEL_AGAIN = cancelAgain('id = $1');
 
 /**
  * `returning id` so the caller can tell a renewal that LANDED from one that matched no row. A
@@ -362,7 +367,8 @@ select run_id, name, status, output, attempts, error,
  * `x jobs show` printed one per step. Every other statement in this file asks Postgres to do the
  * conversion; this is that rule applied to the one statement that had opted out of it.
  * Ordered by the QUALIFIED column: a bare name binds to the epoch-ms output of the same name, and
- * rows of one millisecond then tie (`driver-pg-sort-column.live.test.ts`).
+ * rows of one millisecond then tie (`driver-pg-sort-column.live.test.ts`). Never the edit waiting on
+ * the run (`NEXT_RUN_STEP`), which is the queue's record and no step of it.
  */
 export const SQL_STEP_LIST = `
 select run_id, name, status, output, attempts, error,
@@ -370,7 +376,8 @@ select run_id, name, status, output, attempts, error,
        (extract(epoch from completed_at) * 1000)::bigint as completed_at,
        (extract(epoch from wake_at)      * 1000)::bigint as wake_at,
        event, correlation_key
-  from x_job_steps where run_id = $1 order by x_job_steps.started_at
+  from x_job_steps where run_id = $1 and name <> '${NEXT_RUN_STEP}'
+ order by x_job_steps.started_at
 `.trim();
 
 /**

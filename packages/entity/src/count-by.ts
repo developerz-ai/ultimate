@@ -60,7 +60,7 @@ const notGroupable = <Row>(
     fix:
       first === undefined
         ? `x entities show ${renderFixShellArg(entity.$name, '<entity>')} --json   # this entity declares no column a count can be keyed by`
-        : `${entity.$name}.${operation}('${first}')   # group by one of: ${groupableColumns(entity).join(', ')}`,
+        : `db.${entity.$name}.${operation}('${first}')   # group by one of: ${groupableColumns(entity).join(', ')}`,
   });
 };
 
@@ -77,7 +77,7 @@ const tooManyGroups = <Row>(
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entity.$name}.${operation}('${property}') matched more than ${MAX_GROUPS} distinct values — that column is a key, not a grouping`,
-    fix: `${entity.$name}.andWhere('${property}', 'in', <values>).${operation}('${property}')   # bound the values first; a whole-table breakdown is a report, and a report is paged`,
+    fix: `db.${entity.$name}.andWhere('${property}', 'in', <values>).${operation}('${property}')   # bound the values first; a whole-table breakdown is a report, and a report is paged`,
   });
 
 /**

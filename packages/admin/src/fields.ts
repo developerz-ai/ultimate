@@ -75,6 +75,17 @@ export interface AdminField {
    * on the form — `crud-input.ts` drops the field from the other side's input.
    */
   readonly on?: 'create' | 'update';
+  /**
+   * The column takes NULL. Not `!required`: that is the form's rule, which an override may set on a
+   * column of either kind. A nullable boolean is drawn as a choice of three, a nullable sealed column
+   * with a box that clears it. Absent: it does not.
+   */
+  readonly nullable?: boolean;
+  /**
+   * The column's own kind (`integer`, `uuid`, …), whatever control draws it: a posted foreign key is
+   * read as the value its column holds. Absent on a field no column backs.
+   */
+  readonly columnKind?: string;
 }
 
 /**

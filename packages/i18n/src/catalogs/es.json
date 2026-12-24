@@ -245,6 +245,7 @@
       "edit": "Editar {entity}",
       "issues": "Revisa los campos marcados",
       "save": "Guardar",
+      "secret-clear": "Borrar el valor guardado",
       "secret-unchanged": "Déjalo vacío para conservar el valor guardado."
     },
     "group": {
@@ -746,6 +747,7 @@
     "tree": {
       "loading": "Cargando elementos…"
     },
+    "unsent": "El servidor no respondió, así que puede que esto no se haya enviado. Lo que escribiste sigue aquí. Inténtalo de nuevo en un momento.",
     "pane": {
       "resize": "Cambiar el tamaño de los paneles"
     },

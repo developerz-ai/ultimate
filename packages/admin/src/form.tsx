@@ -5,10 +5,12 @@
 
 import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
-import { Button, Card, ErrorState, Field, Link } from '@ultimat3/ui';
+import { Button, Card, Checkbox, ErrorState, Field, Link } from '@ultimat3/ui';
 import styles from './admin.module.scss';
+import { type ControlText, clearFieldOf } from './control-text';
 import { type AdminErrorParts, adminErrorFrom } from './errors';
 import type { AdminField } from './fields';
+import { clearableSecrets, DRAWN_FIELD } from './form-decode';
 import type { AdminRow } from './registry';
 import type { AdminResource } from './resource';
 import { fieldsFor } from './resource-layout';
@@ -20,7 +22,7 @@ import { Widget } from './widgets';
 export interface AdminFormProps<Row extends AdminRow> {
   readonly resource: AdminResource<Row>;
   readonly mode: 'create' | 'edit';
-  /** The stored row on a first render, the posted values on a refused one. Empty for create. */
+  /** The stored row, or a new row's defaults. What a refused post typed is `typed`. */
   readonly values: Readonly<Record<string, unknown>>;
   readonly issues: readonly ValidationIssue[];
   readonly error: AdminErrorParts | null;
@@ -34,6 +36,15 @@ export interface AdminFormProps<Row extends AdminRow> {
    * write is refused if the row moved on meanwhile. `null` for a create, which has no row.
    */
   readonly version: string | null;
+  /**
+   * An edit's `drawnPrints()` of the same row, posted back as `_drawn`: what tells a control nobody
+   * touched from one changed back, once the row has moved on.
+   */
+  readonly drawn?: string | null;
+  /** What a refused post typed, by field: drawn in the place of `values`, exactly as it was. */
+  readonly typed?: ReadonlyMap<string, ControlText>;
+  /** The sealed columns a refused edit had ticked to clear. Empty on a first render, always. */
+  readonly clear?: readonly string[];
 }
 
 const issuesFor = (issues: readonly ValidationIssue[], field: string): readonly ValidationIssue[] =>
@@ -62,8 +73,11 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
 
   const titleKey = props.mode === 'create' ? 'admin.form.create' : 'admin.form.edit';
 
+  const clearable = props.mode === 'edit' ? clearableSecrets(props.resource) : [];
+
   const input = (field: AdminField): JSX.Element => {
     const secret = field.type === 'secret';
+    const value = props.values[field.name];
     const own = issuesFor(props.issues, field.name);
     return (
       // The anchor target the issue summary links to. <Field> owns the control's own
@@ -72,8 +86,11 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
         <Field
           label={t(field.labelKey)}
           // A sealed column is required to CREATE a row and optional ever after: an empty box on
-          // an edit means "leave it as it is", because nothing can prefill it.
-          required={secret ? field.required && props.mode === 'create' : field.required}
+          // an edit means "leave it as it is", because nothing can prefill it. A column holding the
+          // empty string takes one: `required` there would refuse every save of the row.
+          required={
+            secret ? field.required && props.mode === 'create' : field.required && value !== ''
+          }
           hint={hintOf(field, secret && props.mode === 'edit')}
           error={own.length === 0 ? undefined : own.map(issueText).join(' ')}
         >
@@ -82,13 +99,24 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
               field={field}
               // A sealed column's widget takes no value by TYPE (`widget-value.ts`), so what a
               // refused post typed into it is dropped there, once, for every caller.
-              value={props.values[field.name]}
+              value={value}
+              typed={secret ? undefined : props.typed?.get(field.name)}
               ctx={props.ctx}
               mode="edit"
               control={control}
             />
           )}
         </Field>
+        {clearable.includes(field) ? (
+          // The only way to say "no value" of a secret nothing draws. Unticked unless the operator
+          // ticked it, and it names its column: two of these on one form would read the same.
+          <Checkbox
+            name={clearFieldOf(field.name)}
+            label={t('admin.form.secret-clear')}
+            description={t(field.labelKey)}
+            checked={props.clear?.includes(field.name) === true}
+          />
+        ) : null}
       </div>
     );
   };
@@ -98,6 +126,9 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
       <form class={styles['form']} method="post" action={props.action}>
         {props.version === null ? null : (
           <input type="hidden" name={VERSION_FIELD} value={props.version} />
+        )}
+        {props.drawn === null || props.drawn === undefined ? null : (
+          <input type="hidden" name={DRAWN_FIELD} value={props.drawn} />
         )}
         {props.issues.length === 0 ? null : (
           <div class="x-admin-issues" role="alert" tabindex={-1}>

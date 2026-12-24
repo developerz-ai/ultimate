@@ -99,6 +99,8 @@ export interface DevRebuildOptions {
    * finding that appeared or cleared — so the log never states one cause for another.
    */
   readonly onRestart?: (pins: readonly StalePin[], line: string) => void;
+  /** A save that does not build: the last generation keeps serving, and only this says so. */
+  readonly onFailed?: (finding: Finding) => void;
 }
 
 /**
@@ -192,7 +194,8 @@ export function devRebuilder(
       // Its pins are taken all the same — the rescan ran before the throw, and the process holds
       // what it pinned. Left in the graph they were read as the NEXT save's own (audit round 2).
       takeHeld();
-      state.reloadFinding = { ...findingFrom(error), at: file };
+      state.reloadFinding = { at: file, ...findingFrom(error, options.root) };
+      options.onFailed?.(state.reloadFinding);
     },
   );
   // A migrate or rollback applied through `/_x/db` changes no file: it asks for its generation here.

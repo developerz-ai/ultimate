@@ -5,6 +5,9 @@
 
 import { maskLiterals, stripComments } from '@ultimat3/core';
 import { holdsKey } from '../source-edit';
+import { bindingImports, boundBy, importsFrom, withImportLine } from '../source-imports';
+import { onlyRestyled } from '../source-layout';
+import { closingBracket } from '../source-list-edit';
 import { baseRuntimeTest, RUNTIME_HEADER, runtimePortLines } from './scaffold-runtime-ports';
 
 /** The plain routes a shape mounts: an import line, and the expression `routes:` takes. */
@@ -59,7 +62,6 @@ export type RuntimeSplice =
 const lineAt = (source: string, index: number): number =>
   source.slice(0, Math.max(0, index)).split('\n').length;
 
-const IMPORT = /^import\b[^;]*?from\s+'([^']+)';\n/gm;
 const specifierOf = (line: string): string => /from '([^']+)'/.exec(line)?.[1] ?? '';
 
 /**
@@ -68,15 +70,9 @@ const specifierOf = (line: string): string => /from '([^']+)'/.exec(line)?.[1] ?
  */
 function withRelativeImport(source: string, line: string, fallback: number): string {
   const specifier = specifierOf(line);
-  if (source.includes(`from '${specifier}'`)) return source;
-  const imports = [...source.matchAll(IMPORT)];
-  const later = imports.find((match) => {
-    const from = match[1] ?? '';
-    return from.startsWith('.') && from > specifier;
-  });
-  const last = imports.at(-1);
-  const at = later?.index ?? (last === undefined ? fallback : last.index + last[0].length);
-  return `${source.slice(0, at)}${line}\n${source.slice(at)}`;
+  if (importsFrom(source, specifier)) return source;
+  const isLater = (from: string) => from.startsWith('.') && from > specifier;
+  return withImportLine(source, line, bindingImports(source), isLater, fallback);
 }
 
 /** Where the comment block directly above the line at `index` starts: a doc comment stays on. */
@@ -114,7 +110,7 @@ export function spliceSignInRuntime(
   const open = declaration.index + declaration[0].length;
   let next = source;
   if (routes !== undefined) {
-    const close = masked.indexOf('\n}', open);
+    const close = closingBracket(masked, open - 1);
     const body = stripComments(source.slice(open, close === -1 ? source.length : close));
     if (holdsKey(body, 'routes')) {
       const key = /\broutes\b/.exec(body)?.index ?? 0;
@@ -132,14 +128,12 @@ export function spliceSignInRuntime(
   next = `${next.slice(0, start)}${GUARD_CALL}\n\n${next.slice(start)}`;
   next = withRelativeImport(next, GUARD_IMPORT, start);
   if (routes !== undefined) next = withRelativeImport(next, routes.importLine, start);
-  const first = [...next.matchAll(IMPORT)][0]?.index ?? start;
+  const first = bindingImports(next)[0]?.start ?? start;
   return { kind: 'spliced', source: `${next.slice(0, first)}${GUARD_WHY}\n${next.slice(first)}` };
 }
 
 const imports = (source: string, name: string): boolean =>
-  [...stripComments(source).matchAll(IMPORT)].some((match) =>
-    new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}`).test(match[0]),
-  );
+  bindingImports(source).some((one) => !one.typeOnly && boundBy(one).includes(name));
 
 /**
  * The routes assertion added to an existing `runtime.test.ts`; the password shape mounts none, so
@@ -150,7 +144,7 @@ export function spliceSignInRuntimeTest(
   source: string,
   routes: RuntimeRoutes | undefined,
 ): RuntimeSplice {
-  if (source === baseRuntimeTest()) {
+  if (onlyRestyled(source, baseRuntimeTest())) {
     return { kind: 'spliced', source: signInRuntimeTest(routes) };
   }
   if (routes === undefined || imports(source, routes.expression)) {

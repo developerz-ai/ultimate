@@ -7,6 +7,8 @@ export const cancel = 'ui.cancel';
 export const confirm = 'ui.confirm';
 export const dismiss = 'ui.dismiss';
 export const loading = 'ui.loading';
+/** A form nobody answered: the router's line beside it, carried by the document (`page-navigation.ts`). */
+export const unsent = 'ui.unsent';
 export const empty = 'ui.empty';
 // `ui.error` cannot be a leaf: `ui.error.code|cause|fix` are branches under it, and a catalog is
 // authored nested — `parseNestedCatalog` refuses a dot inside a key, so a name is a leaf or a

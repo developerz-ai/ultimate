@@ -233,11 +233,17 @@ export function keyframeMotion(files: readonly StyleFile[]): ReadonlyMap<string,
   return moves;
 }
 
-/** Every call — \`tokens.duration('fast')\`, \`cubic-bezier(…)\`, \`var(--x)\` — removed from a value. */
+/**
+ * Every call (\`tokens.easing('in-out')\`, \`calc(…)\`) blanked to as many spaces, so offsets hold.
+ * Innermost first, until none is left: nesting has no fixed depth.
+ */
 const withoutCalls = (value: string): string => {
   let out = value;
-  for (let pass = 0; pass < 4; pass += 1) out = out.replaceAll(/[\\w.-]*\\([^()]*\\)/g, ' ');
-  return out;
+  for (;;) {
+    const next = out.replaceAll(/[\\w.-]*\\([^()]*\\)/g, (call) => ' '.repeat(call.length));
+    if (next === out) return out;
+    out = next;
+  }
 };
 
 const IDENTIFIER = /^-?[a-z_][\\w-]*$/i;
@@ -247,7 +253,8 @@ const IDENTIFIER = /^-?[a-z_][\\w-]*$/i;
  * before blanking: a quoted name (\`animation: "spin" 1s\`) is a name, and only it holds the text.
  */
 function animationNames(value: string, raw: string): readonly string[] {
-  const quoted = [...value.matchAll(/'( *)'/g)].map((found) =>
+  // A quoted call argument is the call's, never a name: only quotes outside every call count.
+  const quoted = [...withoutCalls(value).matchAll(/'( *)'/g)].map((found) =>
     raw.slice((found.index ?? 0) + 1, (found.index ?? 0) + 1 + (found[1] ?? '').length),
   );
   const bare = withoutCalls(value)

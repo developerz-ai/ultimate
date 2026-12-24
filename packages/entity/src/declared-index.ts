@@ -7,6 +7,7 @@ import { EntityError, invariantViolated } from './errors';
 import type { InvariantColumns, Resolve } from './expr';
 import type { IndexInit } from './index-init';
 import { indexName } from './index-name';
+import { markPartial } from './partial-index';
 import type { ColumnMap, IndexDef } from './types';
 
 export interface DeclaredIndexContext<C extends ColumnMap> {
@@ -49,7 +50,8 @@ export const declaredIndexOf = <C extends ColumnMap>(
   if (index.where !== undefined && typeof index.where !== 'function') {
     throw whereNotCallback(name, index.on, index.where);
   }
-  const where = index.where?.(columnsExpr).toSql(resolve) ?? null;
+  const predicate = index.where?.(columnsExpr);
+  const where = predicate?.toSql(resolve) ?? null;
   if (index.where !== undefined && where === null) {
     throw invariantViolated(
       name,
@@ -81,7 +83,7 @@ export const declaredIndexOf = <C extends ColumnMap>(
     }
   }
   const keys = declaredKeyPartsOf(name, index, resolve);
-  return {
+  const definition: IndexDef = {
     name: indexName(name, table, columns, unique, index.order, where, index.using, keys),
     columns,
     unique,
@@ -97,4 +99,5 @@ export const declaredIndexOf = <C extends ColumnMap>(
     // of an index that declares none moves.
     ...keys,
   };
+  return markPartial(definition, predicate);
 };

@@ -84,7 +84,12 @@ describe('SearchableSelect under a real Solid runtime', () => {
     solid.flush();
   };
 
-  const mount = (props: Record<string, unknown>, focusSelect = false) => {
+  /** `early` is the visitor's: it gets the select between the draw and the swap that replaces it. */
+  const mount = async (
+    props: Record<string, unknown>,
+    focusSelect = false,
+    early: (select: FakeElement) => void = () => {},
+  ) => {
     setSolidRuntime(runtimeOf(solid));
     const field = new FakeElement('input');
     const form = new FakeElement('form');
@@ -111,6 +116,10 @@ describe('SearchableSelect under a real Solid runtime', () => {
       });
       // Island bootstrap flushes under its render owner, with the page still there.
       solid.runWithOwner(owner, solid.flush);
+      early(selectElement);
+      // The swap waits one microtask, for `mountOver` to put an earlier pick back.
+      await Promise.resolve();
+      solid.runWithOwner(owner, solid.flush);
     } finally {
       dom.restore();
     }
@@ -123,7 +132,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
   };
 
   test('after the effect: a combobox, focus kept on the swap, the value posted hidden', async () => {
-    const view = mount({ name: 'tz', options: ZONES, value: 'Europe/Zurich' }, true);
+    const view = await mount({ name: 'tz', options: ZONES, value: 'Europe/Zurich' }, true);
     expect(byTag(view.nodes(), 'select')).toHaveLength(0);
     expect(view.combobox().props['value']).toBe('Zürich');
     expect(view.combobox().props['name']).toBeUndefined();
@@ -133,8 +142,55 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('typing a non-option then blurring posts the previous value, never the text', () => {
-    const view = mount({ name: 'tz', options: ZONES, value: 'Europe/Berlin' });
+  test('a pick put back before the swap is chosen, posted, and heard once', async () => {
+    const heard: unknown[] = [];
+    const onChange = (value: unknown) => heard.push(value);
+    const pick =
+      (...values: string[]) =>
+      (select: FakeElement): void => {
+        Object.assign(select, { selectedOptions: values.map((value) => ({ value })) });
+        select.dispatch('change', {});
+      };
+    const one = await mount(
+      { name: 'tz', options: ZONES, value: 'Europe/Berlin', onChange },
+      false,
+      pick('America/New_York'),
+    );
+    expect(one.combobox().props['value']).toBe('New York');
+    expect(posted(one.nodes())).toEqual([['tz', 'America/New_York']]);
+    one.dispose();
+    const many = await mount(
+      { name: 'tz', options: ZONES, multiple: true, onChange },
+      false,
+      pick('Europe/Berlin', 'Europe/Zurich'),
+    );
+    expect(posted(many.nodes())).toHaveLength(2);
+    expect(heard).toEqual(['America/New_York', ['Europe/Berlin', 'Europe/Zurich']]);
+    many.dispose();
+  });
+
+  test('disposed before the swap, it never swaps', async () => {
+    setSolidRuntime(runtimeOf(solid));
+    const dom = installFakeDom(new FakeElement('div'));
+    try {
+      let output: unknown;
+      let end = (): void => {};
+      solid.createRoot((done) => {
+        end = done;
+        output = SearchableSelect({ name: 'tz', options: ZONES } as never);
+      });
+      solid.flush();
+      end();
+      await Promise.resolve();
+      solid.flush();
+      expect(byTag(nodesOf(output), 'select')).toHaveLength(1);
+    } finally {
+      dom.restore();
+    }
+  });
+
+  test('typing a non-option then blurring posts the previous value, never the text', async () => {
+    const view = await mount({ name: 'tz', options: ZONES, value: 'Europe/Berlin' });
     act(view.combobox(), 'onInput', { currentTarget: { value: 'Atlantis' } });
     expect(view.combobox().props['value']).toBe('Atlantis');
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
@@ -144,9 +200,13 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('typing, arrows and Enter pick by value; the label shows, the value posts', () => {
+  test('typing, arrows and Enter pick by value; the label shows, the value posts', async () => {
     const changes: string[] = [];
-    const view = mount({ name: 'tz', options: ZONES, onChange: (v: string) => changes.push(v) });
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      onChange: (v: string) => changes.push(v),
+    });
     act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
     expect(view.combobox().props['aria-expanded']).toBe('true');
     const active = view.combobox().props['aria-activedescendant'];
@@ -163,7 +223,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('changing an option label reranks the existing query without replacing options', () => {
+  test('changing an option label reranks the existing query without replacing options', async () => {
     const [label, setLabel] = solid.createSignal('Zurich');
     const options = [
       {
@@ -173,7 +233,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
         },
       },
     ];
-    const view = mount({ name: 'tz', options });
+    const view = await mount({ name: 'tz', options });
     act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
     expect(withAttr(view.nodes(), 'role', 'option')).toHaveLength(1);
 
@@ -183,8 +243,13 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('Tab closes without picking; Backspace on an empty query drops the newest chip', () => {
-    const view = mount({ name: 'tz', options: ZONES, multiple: true, value: ['Europe/Berlin'] });
+  test('Tab closes without picking; Backspace on an empty query drops the newest chip', async () => {
+    const view = await mount({
+      name: 'tz',
+      options: ZONES,
+      multiple: true,
+      value: ['Europe/Berlin'],
+    });
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     act(view.combobox(), 'onKeyDown', keydown('Tab'));
@@ -203,7 +268,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
   });
 
   test('form.reset restores the value the control was rendered with', async () => {
-    const view = mount({ name: 'tz', options: ZONES, value: 'Europe/Berlin' });
+    const view = await mount({ name: 'tz', options: ZONES, value: 'Europe/Berlin' });
     await Promise.resolve();
     act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
     act(view.combobox(), 'onKeyDown', keydown('Enter'));
@@ -215,7 +280,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
   });
 
   test('required with nothing chosen refuses the submit, however much was typed', async () => {
-    const view = mount({ name: 'tz', options: ZONES, required: true });
+    const view = await mount({ name: 'tz', options: ZONES, required: true });
     await Promise.resolve();
     expect(view.validity.at(-1)).not.toBe('');
     act(view.combobox(), 'onInput', { currentTarget: { value: 'Atlantis' } });
@@ -226,8 +291,8 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('an open listbox is named by the label that names the field, minting it an id if bare', () => {
-    const view = mount({ name: 'tz', options: ZONES });
+  test('an open listbox is named by the label that names the field, minting it an id if bare', async () => {
+    const view = await mount({ name: 'tz', options: ZONES });
     const label = new FakeElement('label');
     const named = new FakeElement('label', { id: 'tz-label' });
     Object.assign(view.field, { labels: [named, label] });
@@ -241,8 +306,8 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('an aria-label names the listbox itself, and no label is touched', () => {
-    const view = mount({ name: 'tz', options: ZONES, 'aria-label': 'Time zone' });
+  test('an aria-label names the listbox itself, and no label is touched', async () => {
+    const view = await mount({ name: 'tz', options: ZONES, 'aria-label': 'Time zone' });
     const label = new FakeElement('label');
     Object.assign(view.field, { labels: [label] });
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
@@ -253,9 +318,9 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
-  test('an option is named by its label alone; its description describes it', () => {
+  test('an option is named by its label alone; its description describes it', async () => {
     const options = [{ value: 'utc', label: 'UTC', description: 'Coordinated Universal Time' }];
-    const view = mount({ name: 'tz', options, 'aria-label': 'Zone' });
+    const view = await mount({ name: 'tz', options, 'aria-label': 'Zone' });
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     const option = one(withAttr(view.nodes(), 'role', 'option'), 'option');
     const label = one(withAttr(view.nodes(), 'id', String(option.props['aria-labelledby'])), 'l');
@@ -284,9 +349,9 @@ describe('SearchableSelect under a real Solid runtime', () => {
     return { options, reads };
   };
 
-  test('keystrokes reuse the reactive option snapshot for ranking', () => {
+  test('keystrokes reuse the reactive option snapshot for ranking', async () => {
     const { options, reads } = counted();
-    const view = mount({ name: 'tz', options });
+    const view = await mount({ name: 'tz', options });
     expect(reads.group).toBeGreaterThan(0);
 
     reads.group = 0;

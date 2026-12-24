@@ -7,10 +7,10 @@
 // inside the app root, and `node:path` is the only API that resolves one. `node:fs` for the exists
 // check, and the synchronous read a `replaces-pristine` file is compared through.
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { errorDocsUrl } from '@ultimat3/core';
-import { commentSafe } from './comment-safe';
 import { GenerateJsonInvalidError, ScaffoldPathEscapeError } from './errors';
+import { conflictFix } from './generate-conflict-fix';
 import { mergeJsonDeep, mergeJsonInPlace, sortJsonDeep } from './json-merge';
 import type { Finding } from './output';
 import { appendPolicy } from './policy-append';
@@ -168,53 +168,8 @@ type WritePlan =
   | { readonly kind: 'skip' }
   | { readonly kind: 'conflict'; readonly finding: Finding };
 
-/**
- * The author's rules live in a slice's `entity.ts` and `policy.ts`: `--force` as the first thing
- * offered deleted them, when an existing slice almost always means the next primitive belongs in it.
- */
-/** Files the app owns and a generator splices into, never replaces (`sign-in-runtime.ts`). */
-const APP_OWNED_SPLICED: ReadonlySet<string> = new Set([
-  'apps/web/runtime.ts',
-  'apps/web/runtime.test.ts',
-]);
-
-const conflictFix = (
-  path: string,
-  absolute: string,
-  invocation: string,
-  name: string | undefined,
-): string => {
-  const [slice, module] = path.split('/').slice(-2);
-  // An app-owned file a generator splices into (the port wiring): it already carries this
-  // generator's lines, and `--force` would replace it with the template, dropping every port and
-  // line the app added. The fix inspects it; it never overwrites it.
-  if (APP_OWNED_SPLICED.has(path)) {
-    return `git diff -- ${quoteArg(path)}   # already wired by this generator; forcing it would replace the app's own lines with the template`;
-  }
-  // The caller's own name, never `<name>`: a placeholder pasted into a shell is a redirect. With no
-  // name to hand back, the one line that needs none.
-  if (
-    slice === undefined ||
-    name === undefined ||
-    (module !== 'entity.ts' && module !== 'policy.ts')
-  )
-    return `${invocation} --force   # overwrites ${path}, or pass a different name`;
-  const into = `--feature ${quoteArg(slice)}`;
-  const named = quoteArg(name);
-  // `x g policy` on a slice that already declares this very set: an action is the wrong kind and
-  // `--force` deletes every other rule in the file. A second set under its own name APPENDS.
-  const head = /^(?<head>.*? g) policy /.exec(invocation)?.groups?.['head'];
-  if (module === 'policy.ts' && head !== undefined) {
-    return `${head} policy ${quoteArg(`${name}-admin`)} ${into}   # appends a second permission set: ${commentSafe(path)} already exports ${commentSafe(name)}'s`;
-  }
-  // A read needs the slice's table (X_FEATURE_REQUIRED), so it is offered only beside one.
-  const read = existsSync(join(dirname(absolute), 'entity.ts'))
-    ? `or x g query ${named} ${into}`
-    : `a read needs x g entity ${quoteArg(slice)} first`;
-  return `x g action ${named} ${into}   # ${read}: ${commentSafe(path)} is the author's`;
-};
-
 function planFile(
+  root: string,
   file: GeneratedFile,
   absolute: string,
   force: boolean,
@@ -252,10 +207,7 @@ function planFile(
       finding: {
         code: 'X_GENERATE_CONFLICT',
         cause: `${file.path} already exists`,
-        // The caller's own invocation, not `x g <kind>`: `x g --force` is X_CLI_UNKNOWN_COMMAND
-        // when run, and a `fix:` is copied and pasted verbatim. Same construction as
-        // `generate-kinds.ts`'s `assertSurfaceSupported`.
-        fix: conflictFix(file.path, absolute, invocation, name),
+        fix: conflictFix({ root, path: file.path, invocation, name }),
         docs: errorDocsUrl('X_GENERATE_CONFLICT'),
         at: file.path,
       },
@@ -278,7 +230,7 @@ async function planAll(
     plans.push(
       file.merge === 'json'
         ? await planJsonMerge(file, absolute)
-        : planFile(file, absolute, force, invocation, name),
+        : planFile(root, file, absolute, force, invocation, name),
     );
   }
   return plans;
@@ -323,9 +275,8 @@ export async function writeFiles(
   files: readonly GeneratedFile[],
   force: boolean,
   /**
-   * The command line that produced these files, so a conflict's `fix:` can hand it back with
-   * `--force` on the end. Optional for a caller assembling files itself; the fallback is the
-   * shape, not a runnable line, and every generator path supplies the real one.
+   * The command line that produced these files, so a conflict's `fix:` can hand it back under a
+   * free name. Optional for a caller assembling files itself; every generator path supplies it.
    */
   invocation = 'x g <kind> <name>',
   /** `planWrites`' `name`. */

@@ -6,11 +6,20 @@ import { isSelfOrigin, peerAddressClass } from '@ultimat3/core';
 import { NetworkOfflineError, NetworkRaceError, NetworkSealedError } from './errors';
 import type { MockHandler, MockRoute } from './mock-route';
 import { mockRoute, routeMatches, routeNamesHost } from './mock-route';
+import type { Made } from './network-owner';
+import {
+  madeHere,
+  warnForeignHost,
+  warnForeignLog,
+  warnForeignMock,
+  widerOf,
+} from './network-owner';
 import type { LoggedRequest } from './request-log';
 import { hasStreamBody, headersOf, isOpenEnded, readBody, requestProbe } from './request-log';
 import type { DnsVerdict } from './sealed-dns';
 import { ADDRESS_QUERIES, installDnsSeal } from './sealed-dns';
 import { installSocketSeal } from './sealed-sockets';
+import { currentOwner, type TestOwner } from './test-owner';
 
 export type FetchLike = typeof globalThis.fetch;
 
@@ -42,6 +51,23 @@ const state: SealState = {
   network: 'online',
 };
 
+/** Who registered each, beside `state` so a snapshot stays plain values and a restore keeps them. */
+const mockedBy = new WeakMap<MockRoute, Made>();
+const allowedBy = new Map<string, Made>();
+const dialledBy = new WeakMap<LoggedRequest, TestOwner>();
+
+/** Whether `host` is allowed, saying so when it was somebody else who allowed it. */
+const isOpen = (host: string): boolean => {
+  if (!state.allowed.has(host)) return false;
+  warnForeignHost(allowedBy.get(host), host);
+  return true;
+};
+
+const spelled = ({ match, method }: MockRoute): string =>
+  typeof match === 'string'
+    ? `'${method === undefined ? '' : `${method} `}${match}'`
+    : String(match);
+
 const dialListeners = new Set<(call: LoggedRequest) => void>();
 
 /**
@@ -57,6 +83,7 @@ export function onDial(listener: (call: LoggedRequest) => void): () => void {
 
 const logDial = (call: LoggedRequest): void => {
   state.log.push(call);
+  dialledBy.set(call, currentOwner());
   for (const listener of dialListeners) listener(call);
 };
 
@@ -116,7 +143,7 @@ const proxyOf = (init: RequestInit | undefined): URL | undefined => {
 
 /** A proxy on this machine (or one this test allowed) is no egress; any other is a remote dial. */
 const proxyPasses = (proxy: URL): boolean =>
-  isThisMachine(proxy.hostname) || isSelfOrigin(proxy.href) || state.allowed.has(proxy.host);
+  isThisMachine(proxy.hostname) || isSelfOrigin(proxy.href) || isOpen(proxy.host);
 
 /** The socket dials' gate: the same allow-list, offline state and record as `fetch`. No mocks — a
  *  socket test injects its transport (`connect`, `client`), it does not intercept the dial. */
@@ -134,13 +161,17 @@ const socketRefusal = (url: string, method: string): Error | undefined => {
     return new NetworkOfflineError({ url, method, mode: state.network });
   }
   if (isThisMachine(target.hostname)) return undefined;
-  if (state.allowed.has(target.host)) return undefined;
+  if (isOpen(target.host)) return undefined;
   return new NetworkSealedError({ url, method, allowed: [...state.allowed], transport: 'socket' });
 };
 
 /** A host the allow-list names, whatever port it was allowed on: a lookup carries no port. */
-const isAllowedName = (hostname: string): boolean =>
-  [...state.allowed].some((host) => safeHost(`https://${host}`)?.split(':')[0] === hostname);
+const isAllowedName = (hostname: string): boolean => {
+  const named = [...state.allowed].find(
+    (host) => safeHost(`https://${host}`)?.split(':')[0] === hostname,
+  );
+  return named !== undefined && isOpen(named);
+};
 
 /**
  * The resolver's gate, in `fetch`'s order: offline refuses every name, this machine and an allowed
@@ -198,6 +229,7 @@ export function sealNetwork(): void {
     }
     const mock = state.mocks.find((route) => routeMatches(route, call));
     if (mock !== undefined) {
+      warnForeignMock(mockedBy.get(mock), spelled(mock), `${method} ${url}`);
       const request =
         input instanceof Request && init === undefined ? input : new Request(input, init);
       // The probe left a stream out, and a mock is the one consumer that cannot lose backpressure.
@@ -213,7 +245,7 @@ export function sealNetwork(): void {
     // there is nothing to allowlist ahead of time. Without this, a socket test's only option is to
     // unseal the network wholesale, which then hides the real egress it was meant to catch.
     const host = safeHost(url);
-    const passes = isSelfOrigin(url) || (host !== undefined && state.allowed.has(host));
+    const passes = isSelfOrigin(url) || (host !== undefined && isOpen(host));
     const allowed = [...state.allowed];
     const original = state.original;
     // Judged by the PROXY too: an allowed target reached through a remote proxy is a dial to the
@@ -273,6 +305,7 @@ function safeHost(url: string): string | undefined {
 
 /** Let one host through for real. Deliberately per-host, never per-test-file or global. */
 export function allowHost(host: string): void {
+  allowedBy.set(host, widerOf(state.allowed.has(host) ? allowedBy.get(host) : undefined));
   state.allowed.add(host);
 }
 
@@ -285,7 +318,9 @@ export function mockFetch(
   match: string | RegExp,
   answer: MockHandler | readonly (Response | Error)[],
 ): void {
-  state.mocks.unshift(mockRoute(match, answer));
+  const route = mockRoute(match, answer);
+  mockedBy.set(route, madeHere());
+  state.mocks.unshift(route);
 }
 
 /** Convenience for the common case: a JSON body and a status. */
@@ -301,7 +336,10 @@ export function mockJson(match: string | RegExp, body: unknown, status = 200): v
 }
 
 /** Every dial a test attempted, in order, refused ones included — what it sent, and to whom. */
-export const requestLog = (): readonly LoggedRequest[] => [...state.log];
+export const requestLog = (): readonly LoggedRequest[] => {
+  warnForeignLog(state.log.map((call) => dialledBy.get(call)));
+  return [...state.log];
+};
 
 export function resetNetwork(): void {
   state.allowed.clear();

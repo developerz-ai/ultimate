@@ -1,21 +1,28 @@
-// The UNIT tests `x g job` / `x g task` write beside the `.job.test.ts`: the body, run by an
-// in-process worker (`runJobs`) against the in-memory queue and the in-memory driver. Split from
-// `job.ts`, which owns the declarations and the job-suite tests — an app's coverage floor counts
-// the unit suite alone, so a body only the `job` step runs is uncovered source.
+// The UNIT test `x g job` writes beside the `.job.test.ts`: the body, run by an in-process worker
+// (`runJobs`) against the in-memory queue and the in-memory driver. Split from `job.ts`, which owns
+// the declaration and the job-suite test — an app's coverage floor counts the unit suite alone, so
+// a body only the `job` step runs is uncovered source.
 
 import { sortedImports } from './imports';
 import type { NameSet } from './naming';
+import type { RowShape } from './row-shape';
+import { draftOf, rowTypeImport } from './row-shape';
+import { UNWRITTEN_RUN } from './unwritten';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const ORG = '00000000-0000-4000-8000-000000000002';
+const ZERO = "{ minor: 0, currency: 'USD' }";
 
 /** The steps one run of the tenant-scoped body may take, and which test proves each. */
 export interface JobBodyShape {
   /** The body reads `../repo` under the org its input names. */
   readonly scoped: boolean;
-  /** The slice still takes the row `x g entity` scaffolds, so a test may store one. */
-  readonly storesRow: boolean;
+  /** The row a test may store in this slice (`sliceRowShape`), absent when it can spell none. */
+  readonly row: RowShape | undefined;
+  readonly feature: NameSet;
   readonly dbModule: string;
+  /** What one run over a stored row proves. Absent: that the unwritten body says so. */
+  readonly worked?: { readonly title: string; readonly lines: string };
 }
 
 const HEADER = (
@@ -25,21 +32,29 @@ const HEADER = (
 // answers. The durable guarantees — the idempotency key, the dedupe, the retry policy — are the
 // job suite's, next door.`;
 
-const storedRowTest = (name: NameSet): string => `
-unitTest('a stored row is loaded, then processed, once each', async ({ runJobs }) => {
-  const draft = { orgId, title: 'kept', price: { minor: 0, currency: 'USD' } };
+const UNWRITTEN_WORK = {
+  title: 'a stored row is loaded, and the work nobody wrote is refused',
+  lines: UNWRITTEN_RUN,
+};
+
+const storedRowTest = (
+  name: NameSet,
+  feature: NameSet,
+  row: RowShape,
+  worked: { readonly title: string; readonly lines: string },
+): string => `
+unitTest('${worked.title}', async ({ runJobs }) => {
+  const draft = ${draftOf(row, feature, 'orgId', "'kept'", ZERO)};
   const row = await runWithContext(ctxOf({ actor: member }), () => repo.insert(draft));
   const trace = await runJobs(${name.camel}, { id: row.id, orgId });
-  expect(trace.executions.map((run) => run.outcome)).toEqual(['completed']);
-  expect(trace.executions[0]?.result).toEqual({ skipped: false });
   expect(trace.steps.load?.executions).toBe(1);
-  expect(trace.steps.process?.executions).toBe(1);
+${worked.lines}
 });
 `;
 
 const scopedBodyTest = (name: NameSet, shape: JobBodyShape): string => `${HEADER(name)}
 ${sortedImports([
-  ...(shape.storesRow
+  ...(shape.row !== undefined
     ? [
         "import { ctxOf, runWithContext } from '@ultimat3/core';",
         "import { testActor } from '@ultimat3/policy';",
@@ -47,13 +62,17 @@ ${sortedImports([
         `import { driver } from '${shape.dbModule}';`,
       ]
     : ["import { expect, unitTest } from '@ultimat3/testing';"]),
-])}${shape.storesRow ? "\nimport * as repo from '../repo';" : ''}
+])}${
+  shape.row === undefined
+    ? ''
+    : `${rowTypeImport(shape.row, shape.feature, '../entity')}\nimport * as repo from '../repo';`
+}
 import { ${name.camel} } from './${name.kebab}';
 
 const id = '${ID}';
 const orgId = '${ORG}';
 ${
-  shape.storesRow
+  shape.row !== undefined
     ? `
 // Who stores the row the job then reads: the body itself runs as the org its input names.
 const member = testActor('member', { orgId }).actor;
@@ -73,7 +92,7 @@ unitTest('an id nothing holds stops after the load: nothing is processed', async
   expect(trace.executions[0]?.result).toEqual({ skipped: true });
   expect(Object.keys(trace.steps)).toEqual(['load']);
 });
-${shape.storesRow ? storedRowTest(name) : ''}`;
+${shape.row === undefined ? '' : storedRowTest(name, shape.feature, shape.row, shape.worked ?? UNWRITTEN_WORK)}`;
 
 const neutralBodyTest = (name: NameSet): string => `${HEADER(name)}
 import { expect, unitTest } from '@ultimat3/testing';
@@ -81,41 +100,13 @@ import { ${name.camel} } from './${name.kebab}';
 
 const id = '${ID}';
 
-unitTest('one run takes its one step, once, and completes', async ({ runJobs }) => {
+unitTest('a run takes its one step, and the work nobody wrote is refused', async ({ runJobs }) => {
   const trace = await runJobs(${name.camel}, { id });
-  expect(trace.executions.map((run) => run.outcome)).toEqual(['completed']);
-  expect(trace.executions[0]?.result).toEqual({ processed: true });
   expect(Object.keys(trace.steps)).toEqual(['process']);
-  expect(trace.steps.process?.executions).toBe(1);
+${UNWRITTEN_RUN}
 });
 `;
 
 /** `<name>.test.ts` for a job: its body, in the shape the slice earns. */
 export const jobBodyTest = (name: NameSet, shape: JobBodyShape): string =>
   shape.scoped ? scopedBodyTest(name, shape) : neutralBodyTest(name);
-
-/**
- * `<name>.test.ts` for a task: firing it, which is the one thing its `enqueue` function is for.
- * The payload it declares is run to completion by the same worker, so a payload the job's own
- * input schema refuses fails here rather than at 03:00.
- */
-export const taskBodyTest = (
-  name: NameSet,
-  jobName: NameSet,
-): string => `// ${name.camel}, fired: the job it queues and the payload it queues it with, run to completion by a
-// worker in this process. The schedule — the cron and its time zone — is the job suite's, next door.
-import { expect, unitTest } from '@ultimat3/testing';
-import { ${jobName.camel} } from '../jobs/${jobName.kebab}';
-import { ${name.camel} } from './${name.kebab}';
-
-unitTest('firing it queues its one job, and that payload completes', async ({ runJobs }) => {
-  const queued = await ${name.camel}.enqueue();
-  const jobs = queued.map((result) => result.job);
-  expect(jobs).toEqual([${jobName.camel}.name]);
-  expect(await runJobs.depth(${jobName.camel})).toBe(1);
-  // A payload the job's input schema refuses fails the run, here rather than on the schedule.
-  const trace = await runJobs.drain();
-  expect(trace.executions.map((run) => run.outcome)).toEqual(['completed']);
-  expect(await runJobs.depth(${jobName.camel})).toBe(0);
-});
-`;

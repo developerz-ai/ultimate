@@ -178,3 +178,43 @@ describe('a run admitted after its claim window', () => {
     expect(row?.attempt).toBe(0);
   });
 });
+
+describe('a shed row keeps its start-by time', () => {
+  test('shed over a cap, then past its expiresAt: settled expired, never run late', async () => {
+    const clock = frozenClock('2026-12-23T00:00:00.000Z');
+    const driver = memoryJobDriver({ clock });
+    await driver.enqueue({
+      name: 'nudge',
+      queue: 'default',
+      input: {},
+      idempotencyKey: 'nudge',
+      maxAttempts: 3,
+      expiresAt: nowMs(clock) + 60_000,
+    });
+    const claim = (buried: string[] = []) =>
+      driver.claim({
+        queues: ['default'],
+        limit: 1,
+        visibilityTimeoutMs: 30_000,
+        workerId: 'w1',
+        onExhausted: (rows) => buried.push(...rows.map((row) => row.lastError ?? '')),
+      });
+    const [job] = await claim();
+    if (job === undefined) return expect.unreachable('the fresh row was claimable');
+    const admit = createAdmission({
+      driver,
+      clock,
+      limiter: concurrencyLimiter({}),
+      fleetSlots: slots({ outcome: 'wait', limit: 1, key: undefined }),
+      workerId: 'w1',
+      pollIntervalMs: 25,
+      visibilityTimeoutMs: 30_000,
+      context: () => ctxOf({ role: 'worker' }),
+    });
+    expect((await admit(job, 'default', () => [], nowMs(clock))).kind).toBe('waiting');
+    clock.advance(120_000);
+    const buried: string[] = [];
+    expect(await claim(buried)).toEqual([]);
+    expect(buried).toEqual(['expired']);
+  });
+});

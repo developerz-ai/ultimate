@@ -86,6 +86,20 @@ describe('unit · the exercise step', () => {
     expect(outcome.findings).toEqual([]);
   });
 
+  // A page whose `load` throws on every call was a green `exercise`: the child said so, nobody read it.
+  test('the child’s warnings are the step’s, on a green pass and beside a red one', async () => {
+    const root = await tree(true);
+    const line = '/posts/:id · load not exercised: X_ROUTE_LOAD_FAILED: TypeError';
+    const step = async (code: number, findings: readonly unknown[]) => {
+      const doc = { ok: code === 0, findings, data: { counts: {}, warnings: [line] } };
+      return exerciseStep.run({ root, runner: recording(code, JSON.stringify(doc)).runner });
+    };
+    const green = await step(0, []);
+    expect([green.ok, green.warnings]).toEqual([true, [line]]);
+    const red = await step(1, [UNREACHED]);
+    expect([red.ok, red.findings, red.warnings]).toEqual([false, [UNREACHED], [line]]);
+  });
+
   test('an unreached primitive is red with the child’s own finding, override and all', async () => {
     const root = await tree(true);
     const doc = { ok: false, summary: '1 unreached', findings: [UNREACHED] };

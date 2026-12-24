@@ -82,6 +82,39 @@ test('every role`s NetworkPolicy has the spec the framework chart gives it', asy
   expect(spec(chart).join('\n')).toContain('port: metrics');
 });
 
+// The migrate Job holds the schema owner's DATABASE_URL and runs as a hook, before the release's own
+// objects: its policy is a hook of a lower weight, or its first pod starts with nothing around it.
+test('the migrate Job`s NetworkPolicy is the generator`s own output, a hook ahead of the Job', async () => {
+  const file = 'migrate-networkpolicy.yaml';
+  const policy = await Bun.file(join(CHART, file)).text();
+  expect(policy).toBe(generated(file));
+  const job = await Bun.file(join(CHART, 'migrate-job.yaml')).text();
+  const of = (text: string, key: string): readonly string[] =>
+    [...text.matchAll(new RegExp(`^ {4}${RegExp.escape(key)}: (.*)$`, 'gm'))].map(
+      ([, value]) => value ?? '',
+    );
+  expect(of(policy, 'helm.sh/hook')).toEqual(of(job, 'helm.sh/hook').slice(-1));
+  for (const order of ['helm.sh/hook-weight', 'argocd.argoproj.io/sync-wave']) {
+    const before = Number(of(policy, order)[0]?.replaceAll('"', ''));
+    const after = Number(of(job, order).at(-1)?.replaceAll('"', ''));
+    expect({ order, before: before < after }).toEqual({ order, before: true });
+  }
+  // `hook-succeeded` would take the policy from a Job that outlived `--timeout`: Helm (3.19 on, and
+  // 4) deletes the hooks that succeeded once a later one fails, and leaves the Job running.
+  expect(of(policy, 'helm.sh/hook-delete-policy')).toEqual(['before-hook-creation']);
+});
+
+test('the migrate Job`s egress floor is the list both charts default', async () => {
+  const floor = /\.migrateEgress" -\}\}\n([\s\S]*?)\n\{\{- end/.exec(
+    generated('migrate-networkpolicy.yaml'),
+  )?.[1];
+  const values = Bun.YAML.parse(await Bun.file(join(CHART, '..', 'values.yaml')).text()) as {
+    networkPolicy?: { egress?: unknown };
+  };
+  expect(Bun.YAML.parse(floor ?? '')).toEqual(values.networkPolicy?.egress);
+  expect(floor).toContain('except: [169.254.0.0/16]');
+});
+
 // The framework chart's copies are `helmMonitoringFiles(names('ultimate'))`, byte for byte: one rule
 // table, so a threshold or a series moved in the generator and not in docker/helm is red here.
 test('the scrape object and the alert rules are the generator`s own output', async () => {
@@ -105,9 +138,9 @@ test('both charts default the monitoring switches the same way', async () => {
   expect(chart).toMatchObject({ serviceMonitor: { enabled: 'auto' }, alerts: { enabled: 'auto' } });
 });
 
-// Egress is closed by default in both: a scaffolded app's scraping worker must not reach the cloud
+// Egress is filtered by default in both: a scaffolded app's scraping worker must not reach the cloud
 // metadata endpoint just because it shipped on the scaffold's chart rather than the framework's.
-test('both charts default networkPolicy the same way, egress closed', async () => {
+test('both charts default networkPolicy the same way, egress filtered', async () => {
   const policy = (text: string): unknown => {
     const parsed: unknown = Bun.YAML.parse(text);
     return new Map(Object.entries(typeof parsed === 'object' && parsed ? parsed : {})).get(
@@ -120,4 +153,25 @@ test('both charts default networkPolicy the same way, egress closed', async () =
   const chart = policy(await Bun.file(join(CHART, '..', 'values.yaml')).text());
   expect(policy(String(scaffold?.contents ?? ''))).toEqual(chart);
   expect(JSON.stringify(chart)).toContain('169.254.0.0/16');
+});
+
+// The template's own comment said "defaults it CLOSED (this namespace …)" over a default that admits
+// every pod in the cluster and every private range: an operator who trusted it left both open.
+test('the scaffold`s comment on egress says what its default does', async () => {
+  const comment = generated('networkpolicy.yaml').split('*/}}')[0] ?? '';
+  const values = Bun.YAML.parse(
+    String(
+      helmFiles(names('ultimate')).find((entry) => entry.path === 'docker/helm/values.yaml')
+        ?.contents ?? '',
+    ),
+  ) as { networkPolicy?: { egress?: { to?: { namespaceSelector?: object }[] }[] } };
+  // Every pod of every namespace, on every port: the rule that makes "closed" the wrong word.
+  expect(
+    values.networkPolicy?.egress?.some(
+      (rule) => !('ports' in rule) && rule.to?.some((peer) => 'namespaceSelector' in peer),
+    ),
+  ).toBe(true);
+  expect(comment).toContain('FILTERED');
+  expect(comment).not.toContain('CLOSED');
+  expect(comment).toContain('every pod in every namespace');
 });

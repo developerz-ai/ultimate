@@ -100,3 +100,16 @@ export const CLIENT_NAVIGATION_SCOPE_HEADER = 'x-ultimate-navigation-scope';
  * that must be a real document load (nothing ran; the browser loads it once).
  */
 export const CLIENT_NAVIGATION_LOCATION_HEADER = 'x-ultimate-location';
+
+/**
+ * On the redirect a REFUSED form submission is answered with: `@ultimat3/action`'s `native`, back to
+ * the form, and `@ultimat3/http`'s sign-in wall. Nothing was taken, so the router keeps what the
+ * person typed for that form. A success carries none: its form starts empty.
+ */
+export const CLIENT_NAVIGATION_REFUSED_HEADER = 'x-ultimate-refused';
+
+/**
+ * The query parameter `@ultimat3/action` puts on a native answer's redirect: the submission's id.
+ * Said here because the router reads past it: the page after an answer is the page before it.
+ */
+export const ACTION_ANSWER_PARAM = 'x_answer';

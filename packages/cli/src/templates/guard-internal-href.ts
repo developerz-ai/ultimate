@@ -50,10 +50,42 @@ const lineOf = (text: string, index: number): number => text.slice(0, index).spl
 /** Paths the framework serves that are not pages: its tools, the API and MCP surfaces, the probes. */
 const SERVED = /^\\/(?:_x|api|mcp|\\.well-known)(?:\\/|$)|^\\/(?:healthz|readyz)$/;
 
-/** A literal internal path, minus query, fragment and locale prefix; \`undefined\` when it is none. */
+/** The balanced \`{…}\` whose opener sits at \`open\`, without its braces; \`undefined\` if unclosed. */
+function groupAt(text: string, open: number): string | undefined {
+  let depth = 0;
+  for (let index = open; index < text.length; index += 1) {
+    if (text[index] === '{') depth += 1;
+    else if (text[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(open + 1, index);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Each \`\${…}\` as one opaque \`\${…}\`: the \`?.\`, \`/\` or \`}\` inside it is code, never the path's
+ * own. The cursor only moves forward, and an unclosed one ends the walk.
+ */
+function opaque(value: string): string {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const open = value.indexOf('\${', from);
+    const code = open === -1 ? undefined : groupAt(value, open + 1);
+    if (code === undefined) return out + value.slice(from);
+    out += \`\${value.slice(from, open)}\\\${…}\`;
+    from = open + code.length + 3;
+  }
+}
+
+/**
+ * A literal internal path, minus query, fragment and locale prefix, each interpolation as \`\${…}\`;
+ * \`undefined\` when it is none.
+ */
 export function internalPath(value: string, locales: readonly string[]): string | undefined {
   if (!value.startsWith('/') || value.startsWith('//')) return undefined;
-  const path = value.split(/[?#]/, 1)[0] ?? value;
+  const path = opaque(value).split(/[?#]/, 1)[0] ?? value;
   const [, first, ...rest] = path.split('/');
   if (first !== undefined && locales.includes(first)) return \`/\${rest.join('/')}\`;
   return path;
@@ -93,19 +125,6 @@ const notAPage = (path: string, mounts: readonly string[]): boolean =>
   SERVED.test(path) ||
   /\\.[a-z0-9]+$/i.test(path.split('/').at(-1) ?? '') ||
   mounts.some((prefix) => path === prefix || path.startsWith(\`\${prefix}/\`));
-
-/** The balanced \`{…}\` whose opener sits at \`open\`, without its braces; \`undefined\` if unclosed. */
-function groupAt(text: string, open: number): string | undefined {
-  let depth = 0;
-  for (let index = open; index < text.length; index += 1) {
-    if (text[index] === '{') depth += 1;
-    else if (text[index] === '}') {
-      depth -= 1;
-      if (depth === 0) return text.slice(open + 1, index);
-    }
-  }
-  return undefined;
-}
 
 /** Every literal internal-looking link in one file, with its index. */
 export function linksIn(source: string): readonly { index: number; value: string }[] {

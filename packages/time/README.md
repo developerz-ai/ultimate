@@ -176,10 +176,10 @@ const renewal = (n: number) => addMonthsInZone(anchor, n, 'America/Bogota');
 ## Cron
 
 `parseCron` handles 5 or 6 fields, `*/n`, ranges, lists, named months and days, `@daily`
-macros, and Vixie's dom/dow OR rule. `nextCronOccurrence(expr, zone, after)` iterates the
+macros, and [Vixie's day rule](#two-day-fields). `nextCronOccurrence(expr, zone, after)` iterates the
 zone's **wall clock**, so `0 3 * * *` in `Europe/Berlin` stays at 03:00 local across a DST
-change, and a job scheduled inside the gap runs at the first existing local time instead of
-being skipped. A name is its three letters or its whole word (`mon`, `monday`) — never a prefix
+change, and a job scheduled inside the gap runs moved forward by the jump (02:30 at 03:30) instead
+of being skipped. A name is its three letters or its whole word (`mon`, `monday`) — never a prefix
 match — and a range has two ends, a step one: `marzipan`, `1-5-7` and `1/2/3` are `X_CRON_INVALID`.
 
 On a fall-back night the repeated hour is decided by what the expression names
@@ -197,6 +197,17 @@ long clock-time list is capped and the remainder counted with `andMore`, never s
 6-field expression whose seconds field says something a 5-field one cannot is **declined** with
 `X_CRON_NOT_DESCRIBABLE` rather than summarised: `CronPhrases` has no seconds vocabulary, so a
 ten-second step used to render as "every minute".
+
+### Two day fields
+
+Vixie reads each field's **first character**. `As of 2026-12` a stepped star is a star here too:
+
+| Day-of-month and day-of-week | A day matches when |
+|---|---|
+| neither begins with `*` or `?`: `0 9 1 * mon` | **either** does: the 1st, and every Monday |
+| one begins with `*` or `?`: `0 9 */2 * 1-5` | **both** do: every other day of the month, weekdays only |
+
+To ask for either beside a step, spell it as a range: `0 9 1-31/2 * mon`.
 
 ## Business days
 

@@ -161,6 +161,6 @@ describe('the cancel SQL', () => {
     // Returns the row, so the caller can tell "cancelled it" from "there was nothing to cancel" —
     // as a PROJECTION, never `returning *`: `PgExecutor` is any client, and one without a type map
     // decodes `timestamptz` as text, which `toJobRecord` turns into `NaN` for every epoch field.
-    expect(SQL_CANCEL).toContain(`returning ${JOB_ROW_COLUMNS}`);
+    expect(SQL_CANCEL).toContain(`\nselect ${JOB_ROW_COLUMNS}, `);
   });
 });

@@ -195,6 +195,7 @@ export {
   lockHeavyStatements,
   migrationLockHeavy,
 } from './migration-lock-lint';
+export type { ContractedColumn } from './not-null-contract';
 export type { PostgresStatsSampler } from './pg-stats-gauges';
 export {
   POSTGRES_STATS_INTERVAL_MS,

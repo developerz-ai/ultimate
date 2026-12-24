@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { CLIENT_NAVIGATION_REFUSED_HEADER } from '@ultimat3/core';
 import { configureLocales, resetLocaleConfig } from '@ultimat3/i18n';
 import { nextAfterSignIn, signInRedirect } from './auth-redirect';
+import { defineHttpConfig } from './config';
+import { redirect } from './response';
+import { httpServer } from './server';
 
 const browser = new Request('https://app.test/dashboard', {
   headers: { accept: 'text/html,application/xhtml+xml' },
@@ -78,6 +82,62 @@ describe('unit · what an unauthenticated browser gets', () => {
         ctx: at('/signin'),
       }),
     ).toBeUndefined();
+  });
+});
+
+// The session ended while a form was half filled: the refused POST's own URL is not a page, and
+// following it after sign-in was a GET of a POST-only route, `405 "That request didn't work"`.
+describe('unit · a refused submission goes back to the page its form was on', () => {
+  const submitted = (referer: string | null, method = 'POST', path = '/api/messages/send') =>
+    signInRedirect({
+      code: 'X_UNAUTHENTICATED',
+      signInPath: '/signin',
+      request: new Request(`https://app.test${path}`, {
+        method,
+        headers: { accept: 'text/html', ...(referer === null ? {} : { referer }) },
+      }),
+      ctx: { url: new URL(`https://app.test${path}?q=1`), method },
+    })?.location;
+
+  test.each(['POST', 'PUT', 'PATCH', 'DELETE'])('%s: the page, never the action', (method) => {
+    expect(submitted('https://app.test/messages/42?tab=all#end', method)).toBe(
+      '/signin?next=%2Fmessages%2F42%3Ftab%3Dall',
+    );
+  });
+
+  test('a form posting to its own page goes back to it', () => {
+    expect(submitted('https://app.test/unsubscribe', 'POST', '/unsubscribe')).toBe(
+      '/signin?next=%2Funsubscribe',
+    );
+  });
+
+  // The edge terminates TLS, so this process may see `http:` for the page the browser calls `https:`.
+  test('the scheme a proxy rewrote is still this site', () => {
+    expect(submitted('http://app.test/inbox')).toBe('/signin?next=%2Finbox');
+  });
+
+  test.each([
+    ['none sent', null],
+    ['another origin', 'https://evil.test/messages'],
+    ['another port', 'https://app.test:8443/messages'],
+    ['not a page', 'blob:https://app.test/6b1f'],
+    ['not a URL', '/messages'],
+    ['the sign-in page itself', 'https://app.test/signin?next=%2Fx'],
+  ])('%s: the sign-in page with nowhere to go back to', (_name, referer) => {
+    expect(submitted(referer)).toBe('/signin');
+  });
+
+  test('a path that reads as a host never leaves this origin', () => {
+    const location = submitted('https://app.test//evil.test/x') ?? '';
+    const next = new URL(location, 'https://app.test').searchParams.get('next');
+    expect(new URL(next ?? '', 'https://app.test').origin).toBe('https://app.test');
+    expect(nextAfterSignIn(next, '/dashboard')).toBe('/dashboard');
+  });
+
+  test('HEAD asks for a page, as GET does', () => {
+    expect(submitted('https://app.test/other', 'HEAD', '/account')).toBe(
+      '/signin?next=%2Faccount%3Fq%3D1',
+    );
   });
 });
 
@@ -252,4 +312,29 @@ describe('unit · where a visitor lands after signing in', () => {
   ])('a dot segment hiding a `//` (%p) falls back', (raw) => {
     expect(nextAfterSignIn(raw, '/dashboard')).toBe('/dashboard');
   });
+});
+
+// To the client router a wall and a success are both a redirect: it keeps what the person typed only
+// for an answer that says the submission was refused.
+test('unit · the wall says it refused, to a form and to a page, and a success does not', async () => {
+  const server = httpServer({
+    config: defineHttpConfig({ rateLimit: { scope: 'process' }, signInPath: '/signin' }),
+    routes: (['required', 'public'] as const).map((auth) => ({
+      method: 'POST' as const,
+      path: `/api/${auth}`,
+      meta: { name: auth, auth },
+      handler: () => redirect('/done', 303),
+    })),
+  });
+  const refused = async (path: string): Promise<unknown[]> => {
+    const response = await server.fetch(
+      new Request(`https://app.test${path}`, {
+        method: 'POST',
+        headers: { accept: 'text/html', origin: 'https://app.test' },
+      }),
+    );
+    return [response.status, response.headers.get(CLIENT_NAVIGATION_REFUSED_HEADER)];
+  };
+  expect(await refused('/api/required')).toEqual([303, '1']);
+  expect(await refused('/api/public')).toEqual([303, null]);
 });

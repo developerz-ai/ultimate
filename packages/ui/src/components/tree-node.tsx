@@ -79,7 +79,6 @@ export function TreeSelectNode(props: TreeSelectNodeProps): JSX.Element {
   const branch = (): boolean => props.state(id)?.branch === true;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the tree's one keydown handler sits on `Tree`'s root
-    // biome-ignore lint/a11y/useFocusableInteractive: it IS focusable — `tabindex` below, the roving stop; Biome reads only React's `tabIndex`, which Solid 2 refuses
     <li
       class={styles['item']}
       role="treeitem"

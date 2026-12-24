@@ -167,6 +167,24 @@ describe('the frame opens on the click', () => {
     expect(dialogOf(win)).toBeNull();
   });
 
+  test('a click between the `popstate` that closed one and its `hashchange` keeps its frame', async () => {
+    const answer = () => htmlAnswer('modal:M', modalPage('M'));
+    const { win, calls } = tab({ '/m': answer }, pageA());
+    click(win, 'to-m');
+    await settle();
+    // `hashchange` is a task of its own after `popstate`: a click fits in the gap on a slow machine.
+    const between = (): void => {
+      click(win, 'to-m');
+      win.dispatchEvent(new Event('hashchange'));
+    };
+    win.addEventListener('popstate', between, { once: true });
+    dialogOf(win)?.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await settle();
+    expect(dialogOf(win)?.open).toBe(true);
+    expect(win.location.href).toBe('https://app.test/a#/m');
+    expect(calls).toEqual(['GET /m soft', 'GET /m soft']);
+  });
+
   test('a modal that reserved a height: its skeleton holds it; one that did not, the CSS one', () => {
     const reserved = JSON.stringify({ ...JSON.parse(MODALS), reserve: { '/m/:id': '30rem' } });
     const doc = () =>

@@ -15,6 +15,13 @@ const PUBLISHERS: Readonly<Record<string, string>> = {
     'publishes wiki/ to the GitHub wiki; the gate`s doc guards read those pages on every PR',
 };
 
+/**
+ * The one ci.yml job a pull request skips: a QUESTION about a push, never a check of a tree. Its
+ * asking step was a push's alone while the job still ran on every pull request, so skipping the job
+ * there drops no check; `packages/cli/src/ci-tested.test.ts` tests the command on both.
+ */
+const PUSH_QUESTIONS: readonly string[] = ['tested'];
+
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 
@@ -71,7 +78,9 @@ describe('unit · workflows · nothing checks main alone', () => {
       else if (onPush && !onPull) pushOnly.push(name);
     }
     expect(unreadable, 'extend scripts/lib/workflow-if.ts to read these').toEqual([]);
-    expect(pushOnly).toEqual([]);
+    expect(pushOnly, 'run it on a pull request too: a check on main alone reddens main').toEqual([
+      ...PUSH_QUESTIONS,
+    ]);
   });
 
   test('deploy-proof decides a pull request off its merge commit`s first parent', async () => {

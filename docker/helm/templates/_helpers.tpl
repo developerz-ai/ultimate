@@ -42,10 +42,14 @@ Resolved in ONE place so the `kind: ServiceAccount` this chart may or may not cr
 {{- end -}}
 {{- end -}}
 
+{{/*
+Each value a string and a legal label: unquoted, a release named 2048 or on reaches the API server
+as a number or a boolean, and an image tag may be 128 characters where a label holds 63.
+*/}}
 {{- define "ultimate.labels" -}}
-app.kubernetes.io/name: {{ include "ultimate.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/version: {{ default .Chart.AppVersion .Values.image.tag | quote }}
+app.kubernetes.io/name: {{ include "ultimate.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
+app.kubernetes.io/version: {{ default .Chart.AppVersion .Values.image.tag | toString | replace "+" "_" | trunc 63 | trimAll "-_." | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 

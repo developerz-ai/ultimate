@@ -210,6 +210,35 @@ describe('dbDiagnostics', () => {
     expect(JSON.stringify(report)).toContain('postgres://***@db.internal');
   });
 
+  const reasonFor = async (detail: string): Promise<string> => {
+    const report = await dbDiagnostics({
+      client: failing(recordingClient(), 'pg_constraint', dbUnavailable(detail)),
+    });
+    return JSON.stringify(report.notValidConstraints);
+  };
+
+  test('every URL is scrubbed whole, a password with a raw @ included', async () => {
+    const reason = await reasonFor(
+      'tried postgres+ssl://app:p@ss@db.one/app, then POSTGRES://app@db.two; mail ops@corp.test',
+    );
+    expect(reason).toContain('postgres+ssl://***@db.one/app');
+    expect(reason).not.toContain('ss@db.one');
+    expect(reason).toContain('POSTGRES://***@db.two');
+    // No scheme before the `://`, or no URL at all: not a credential.
+    expect(reason).toContain('ops@corp.test');
+    expect(await reasonFor('see 42://a@b')).toContain('42://a@b');
+  });
+
+  test('a long failure text costs linear time', async () => {
+    const run = 'a'.repeat(200_000);
+    const started = performance.now();
+    for (const text of [run, `x://${run}`, 'x://'.repeat(50_000), `${'1'.repeat(200_000)}://a@`]) {
+      await reasonFor(text);
+    }
+    // The scheme-led pattern was quadratic on the first of these: 1.8 s at 32 KB of it.
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   test('int8 counters arrive as text or bigint and leave as numbers', async () => {
     const client = answering({
       pg_stat_user_indexes: [

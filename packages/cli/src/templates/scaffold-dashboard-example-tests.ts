@@ -4,6 +4,7 @@
 
 import { sortedImports } from './imports';
 import type { NameSet } from './naming';
+import { BUDGET_DECLARED } from './route';
 
 export const exampleViewTest =
   (): string => `// The numbers the dashboard shows, pinned against a fixed clock. The interesting cases are the
@@ -164,7 +165,7 @@ unitTest('the dashboard is gated, renders per request, and hydrates one island',
   expect(page.config.render).toBe('stream');
   expect(page.config.policy?.permission).toBe('dashboard:read');
   expect(page.config.offline).toBe('runtime');
-  expect(page.config.budget.js).toBe('60kb');
+${BUDGET_DECLARED}
   // What the render emitted, beside what the config declares: the theme toggle, and only it.
   expect(view.islands.map((island) => [island.moduleId, island.strategy])).toEqual([
     ['shared-theme-toggle', 'visible'],

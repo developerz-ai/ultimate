@@ -7,13 +7,17 @@ import { exerciseImportLine, memberEntry } from './action-exercise';
 import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
+import type { RowShape } from './row-shape';
+import { draftProperties, labelOf, rowTypeImport } from './row-shape';
 import { wrapImport, wrapList } from './wrap';
 
-/** The columns a caller supplies: the resource entity's, minus `id`, `orgId` and `createdAt`. */
-export const CREATE_COLUMNS = ['title', 'price'] as const;
+/** What a caller sends, as a test spells it: the draft without the org the server writes. */
+const inputOf = (shape: RowShape, feature: NameSet): string =>
+  `{ ${draftProperties(shape, feature, `'A ${feature.kebab}'`).join(', ')} }`;
 
 const createSource = (
   feature: NameSet,
+  shape: RowShape,
 ): string => `// create${feature.pascal}: inserts one ${feature.kebab} in the caller's org and returns it.
 // The input is a view of the entity's own columns, so a column added there is one edit here —
 // the list below — and never a second schema to keep in step.
@@ -29,7 +33,7 @@ import * as service from '../service';
 ${wrapList(
   '',
   `export const Create${feature.pascal}Input = ${feature.camel}.$view([`,
-  CREATE_COLUMNS.map((column) => `'${column}'`),
+  shape.columns.map((column) => `'${column.name}'`),
   ']);',
 )}
 
@@ -63,20 +67,30 @@ export const create${feature.pascal} = action({
 
 const ORG = '00000000-0000-4000-8000-000000000002';
 
+/** Without its label the input is refused, whatever else the row holds. */
+const rejectedInput = (shape: RowShape): string => {
+  const label = labelOf(shape);
+  const rest = shape.columns.filter((column) => column.name !== label && !column.nullable);
+  const first = rest[0]?.name;
+  const without = first === undefined ? '{}' : `{ ${first}: input.${first} }`;
+  return `  await expect(target.input).toRejectInput(${without});`;
+};
+
 const createUnitTest = (
   feature: NameSet,
   dbModule: string,
+  shape: RowShape,
 ): string => `// create${feature.pascal}: its declared shape, the input it refuses, and the row its handler
 // writes — against the in-memory driver, so all three belong to the \`unit\` step.
 ${sortedImports([
   "import { testActor } from '@ultimat3/policy';",
   "import { afterEach, expect, unitTest } from '@ultimat3/testing';",
   `import { driver } from '${dbModule}';`,
-])}
+])}${rowTypeImport(shape, feature, '../entity')}
 import { create${feature.pascal}, orgOf } from './create-${feature.kebab}';
 
 const target = create${feature.pascal}.named('create${feature.pascal}');
-const input = { title: 'A ${feature.kebab}', price: { minor: 1200, currency: 'USD' } };
+const input = ${inputOf(shape, feature)};
 const orgId = '${ORG}';
 
 // Holds the grant and an org: past the policy, so what answers is the handler.
@@ -96,12 +110,12 @@ unitTest('create${feature.pascal} is a declared action', () => {
 
 unitTest('create${feature.pascal} takes the columns a caller supplies', async () => {
   await expect(target.input).toAcceptInput(input);
-  await expect(target.input).toRejectInput({ price: input.price });
+${rejectedInput(shape)}
 });
 
 unitTest('the handler writes the row and answers its view', async () => {
   const created = await target.as(writer, input);
-  expect(created).toMatchObject({ title: input.title, price: input.price });
+  expect(created).toMatchObject(input);
   // The view, not the row: the tenant is the caller's context, never the client's data.
   expect(created).not.toHaveProperty('orgId');
 });
@@ -120,17 +134,18 @@ unitTest('orgOf answers the org of the actor, and refuses an actor with none', (
 
 const createContractTest = (
   feature: NameSet,
+  shape: RowShape,
   /** The line importing `apps/web/exercise.ts`'s export, relative to this test. */
   exerciseImport: string,
 ): string => `// create${feature.pascal}: the contract every action owes, and the orgless actor it denies before
 // the handler runs — the org a row is written under is the actor's, so an actor with none is refused.
 import { testActor } from '@ultimat3/policy';
 import { contractTest, expect } from '@ultimat3/testing';
-${exerciseImport}
+${exerciseImport}${rowTypeImport(shape, feature, '../entity')}
 import { create${feature.pascal} } from './create-${feature.kebab}';
 
 const target = create${feature.pascal}.named('create${feature.pascal}');
-const input = { title: 'A ${feature.kebab}', price: { minor: 1200, currency: 'USD' } };
+const input = ${inputOf(shape, feature)};
 
 // Holds the grant and belongs to no org: the denial is the predicate deciding, not the grant.
 const orgless = testActor('orgless', { permissions: ['${feature.kebab}:write'] }).actor;
@@ -163,17 +178,23 @@ export function resourceCreateFiles(
   rawName: string,
   sliceDir: string,
   dbModule: string,
+  shape: RowShape,
 ): readonly GeneratedFile[] {
   const feature = names(rawName);
   const dir = `${sliceDir}/actions`;
   return [
-    { path: `${dir}/create-${feature.kebab}.ts`, contents: createSource(feature) },
-    { path: `${dir}/create-${feature.kebab}.test.ts`, contents: createUnitTest(feature, dbModule) },
+    { path: `${dir}/create-${feature.kebab}.ts`, contents: createSource(feature, shape) },
+    {
+      path: `${dir}/create-${feature.kebab}.test.ts`,
+      contents: createUnitTest(feature, dbModule, shape),
+    },
     {
       path: `${dir}/create-${feature.kebab}.contract.test.ts`,
-      contents: createContractTest(feature, exerciseImportLine(dir)),
+      contents: createContractTest(feature, shape, exerciseImportLine(dir)),
       // A writer in one org: the create writes under the actor's org, so no input names one.
-      exercise: memberEntry(`create${feature.pascal}`, `${feature.kebab}:write`, { org: ORG }),
+      exercise: memberEntry(`create${feature.pascal}`, `${feature.kebab}:write`, {
+        org: ORG,
+      }),
     },
   ];
 }

@@ -5,7 +5,7 @@
 import { expect } from 'bun:test';
 import type { AuthAccount, AuthApiKeyRecord, AuthVerification } from '@ultimat3/auth';
 import type { AuthAdapterCheck } from './auth-adapter-conformance-support';
-import { emailOf, idOf, seedUser } from './auth-adapter-conformance-support';
+import { emailOf, idOf, refusal, seedUser } from './auth-adapter-conformance-support';
 
 const verification = (identifier: string, issuedAt: Date, tokenHash: string): AuthVerification => ({
   id: idOf('verification'),
@@ -96,6 +96,47 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
     },
   },
   {
+    // `unprovenEmail` is optional on the seam: an adapter that drops it is judged by the issuer's
+    // configuration. One that keeps it must also move and clear it, or an address proven since
+    // stays closed to its owner.
+    name: 'a linked account keeps the address its issuer never proved until a relink clears it',
+    async run({ adapter }) {
+      const [id, email] = [crypto.randomUUID(), emailOf('unproven')];
+      const account: AuthAccount = {
+        id: crypto.randomUUID(),
+        userId: id,
+        provider: 'corp',
+        providerAccountId: idOf('sub'),
+        accessToken: null,
+        refreshToken: null,
+        expiresAt: null,
+        createdAt: new Date('2026-08-09T12:00:00.000Z'),
+      };
+      const marked = { ...account, unprovenEmail: email };
+      const { createdAt } = account;
+      await adapter.createUser({
+        id,
+        email,
+        passwordHash: null,
+        orgId: null,
+        roles: [],
+        createdAt,
+        account: marked,
+      });
+      await adapter.linkAccount(marked);
+      const stored = async () => (await adapter.listAccounts(id)).map((row) => row.unprovenEmail);
+      const [kept] = await stored();
+      if (kept === undefined) return;
+      expect(kept).toBe(email);
+      expect((await adapter.findAccount('corp', account.providerAccountId))?.unprovenEmail).toBe(
+        email,
+      );
+      expect((await adapter.linkAccount(account)).unprovenEmail).toBeUndefined();
+      expect(await stored()).toEqual([undefined]);
+      expect((await adapter.linkAccount(marked)).unprovenEmail).toBe(email);
+    },
+  },
+  {
     name: 'listApiKeys answers newest first, then by id descending',
     async run({ adapter }) {
       const owner = crypto.randomUUID();
@@ -105,6 +146,52 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
       await adapter.putApiKey(apiKey(b2, owner, '2026-09-01T00:00:00.000Z'));
       // `conformance-c3-…` sorts after `conformance-b2-…`: the tie on created_at is broken by id.
       expect((await adapter.listApiKeys(owner)).map((key) => key.id)).toEqual([c3, b2, a1]);
+    },
+  },
+  {
+    // `name` and `listApiKeysByOrg` are optional on the seam: an adapter written before them is
+    // refused per call (`X_NOT_IMPLEMENTED`), so nothing here is asked of it at all.
+    name: 'an org’s keys are paged newest first, named, ended ones included, no hash and no other org',
+    async run({ adapter, clock }) {
+      if (adapter.listApiKeysByOrg === undefined) return;
+      const [org, other] = [crypto.randomUUID(), crypto.randomUUID()];
+      const at = (id: string, day: string, over: Partial<AuthApiKeyRecord> = {}) =>
+        adapter.putApiKey({
+          ...apiKey(id, crypto.randomUUID(), `2026-08-0${day}T00:00:00.000Z`),
+          orgId: org,
+          ...over,
+        });
+      const [a, b, c, d] = [idOf('a'), idOf('b'), idOf('c'), idOf('d')];
+      await at(a, '1', { name: '  CI deploys ' });
+      // Three of one instant: a page that seeks by time alone skips or repeats one of them.
+      for (const id of [c, d, b]) await at(id, '2');
+      await at(idOf('elsewhere'), '3', { orgId: other });
+      await adapter.revokeApiKey(c, clock.now());
+      const page = (after: string | null, limit = 2) =>
+        adapter.listApiKeysByOrg?.(org, { after, limit }) ??
+        expect.unreachable('the member went away between two calls');
+
+      const first = await page(null);
+      expect(first.rows.map((key) => key.id)).toEqual([d, c]);
+      expect(first.hasMore).toBe(true);
+      expect(first.rows[1]?.revokedAt?.getTime()).toBe(clock.now().getTime());
+      // Issued while somebody reads: a page already turned does not move under them.
+      await at(idOf('newer'), '4');
+      const second = await page(first.nextCursor);
+      expect(second.rows.map((key) => key.id)).toEqual([b, a]);
+      expect([second.hasMore, second.nextCursor]).toEqual([false, null]);
+      expect(second.rows[1]?.name).toBe('CI deploys');
+      expect(second.rows.every((key) => !('keyHash' in key))).toBe(true);
+      expect((await adapter.findApiKeyById(a))?.name).toBe('CI deploys');
+      const [newest] = (await page(null, 50)).rows;
+      expect(newest !== undefined && 'name' in newest).toBe(false);
+
+      // A cursor belongs to the org it was minted for, and a made-up one to nobody.
+      const foreign = adapter.listApiKeysByOrg(other, { after: first.nextCursor, limit: 2 });
+      expect(await refusal(foreign)).toStartWith('X_CURSOR_INVALID');
+      expect(await refusal(page('made-up'))).toStartWith('X_CURSOR_INVALID');
+      expect((await page(null, 4)).hasMore).toBe(true);
+      expect((await page(null, 5)).hasMore).toBe(false);
     },
   },
   {

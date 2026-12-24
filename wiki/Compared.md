@@ -35,13 +35,13 @@ and every number below is held to the committed JSON by `bun run scripts/bench-c
 
 | Figure | Measured |
 |---|---|
-| scaffold, published `create-ultimate` (32.0.0) | 2.0 s |
-| `bun run setup`, cold Bun cache | 8.7 s |
-| `node_modules` after setup | 204 MB |
-| first `bun run verify` | green in all five runs, median 34.0 s |
-| `/` under `x dev`, one client, concurrency 16 | median 1,323 req/s, p99 26.08 ms |
-| a typed read, `/_x/query/post-list` | median 1,035 req/s, p99 37.34 ms |
-| cold start to the first 2xx (`x dev`) | 1.5 s |
+| scaffold, published `create-ultimate` (33.1.3) | 2.3 s |
+| `bun run setup`, cold Bun cache | 11.6 s |
+| `node_modules` after setup | 209 MB |
+| first `bun run verify` | green in all five runs, median 42.4 s |
+| `/` under `x dev`, one client, concurrency 16 | median 956 req/s, p99 35.14 ms |
+| a typed read, `/_x/query/post-list` | median 699 req/s, p99 47.56 ms |
+| cold start to the first 2xx (`x dev`) | 2.3 s |
 
 `x dev` is the development server — every role and an embedded Postgres in one process — so these
 are a CI runner's first-hour numbers, not a production capacity claim. The previous figures came from

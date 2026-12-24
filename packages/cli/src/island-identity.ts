@@ -3,6 +3,8 @@
 // flattening every island refusal carries. Split from `island-bundle.ts`, which builds.
 
 import { renderThrowable } from '@ultimat3/core';
+import { compileFault, compileFile, compilerErrors } from './app-load-unresolved';
+import { IslandBuildFailedError } from './errors';
 
 /**
  * `sourcemap: 'external'` appends `//# debugId=<hex>` to the chunk. It is a pointer to a map this
@@ -114,6 +116,26 @@ export function describeBuildError(error: unknown): string {
     return aggregate.map((one: unknown) => renderThrowable(one)).join('; ');
   }
   return renderThrowable(error);
+}
+
+/** What a failed build knows that its error does not say. */
+interface BuildFailureContext {
+  /** The file whose text was compiled, when the compiler was handed text and not a path. */
+  readonly given?: string;
+  /** What a plugin threw for a file: Bun passes it on as a message, its place dropped. */
+  readonly thrown?: ReadonlyMap<string, unknown>;
+}
+
+/** `file`'s failed build, told where it stopped; an error already told as one is itself. */
+export function islandBuildFailed(
+  file: string,
+  error: unknown,
+  { given, thrown }: BuildFailureContext = {},
+): IslandBuildFailedError {
+  if (error instanceof IslandBuildFailedError) return error;
+  const known = compilerErrors(error).map((one) => thrown?.get(compileFile(one) ?? '') ?? one);
+  const place = compileFault({ errors: known }, given);
+  return new IslandBuildFailedError({ file, logs: describeBuildError(error), place });
 }
 
 /**

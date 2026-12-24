@@ -365,5 +365,13 @@
  * `cli/src/island-plugin-path.ts` is gone — 1.5.0's `Bun.build` takes a plugin path holding `..`.
  * raised 1837 → 1838, measured 1838 (2026-12-20, plan 101 sweep 3), then 1838 → 1839 on main: the one on
  * `SERVING_ROLE_CEILING` (`cli/src/messages-retire.ts`).
+ * raised 1839 → 1840, measured 1840 (2026-12-23): the one on `SERVING_ROLE_CEILING`.
+ * raised 1839 → 1844, measured 1844 (2026-12-23, production sweep, this change alone): the four on
+ * `SERVING_ROLE_CEILING`, and `mcp/src/failure-report.ts`, the cause an MCP failure leaves in the log
+ * and the error monitor where the caller is told a fixed sentence.
+ * raised 1845 → 1879, measured 1879 (2026-12-23, the bug-hunt round, metafile diff against main):
+ * the thirty-six on `SERVING_ROLE_CEILING`, against a figure that stood two above its measurement.
+ * raised 1879 → 1880, measured 1880 (2026-12-24): `entity/src/driver-reference-targets.ts`, on the entity
+ * barrel: which stored row a custom store's same-tenant reference is judged by.
  */
-export const WEB_ROLE_CEILING = 1839;
+export const WEB_ROLE_CEILING = 1880;

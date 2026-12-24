@@ -93,15 +93,18 @@ describe('X_MANIFEST_BREAKING says something a reader can act on', () => {
   test('a shipped app is told to raise the leading integer, not to re-commit a baseline', () => {
     const fix = new ManifestBreakingError({ changes, from: '1.4.2', to: '1.5.0' }).fix;
     // The leading integer of the COMMITTED version, plus one: `majorOf` compares nothing else.
-    expect(fix).toStartWith('bun pm pkg set version=2.0.0   # the major bump in package.json');
-    expect(fix).not.toContain('x manifest');
+    // Then the manifest, which records the version: the bump alone left `x verify` red on
+    // X_MANIFEST_DRIFT and on a stale openapi.json. After the bump and never in its place —
+    // re-committing the baseline by itself would publish the break unannounced.
+    expect(fix).toStartWith('bun pm pkg set version=2.0.0 && x manifest   # the major bump');
+    expect(fix.split('x manifest')).toHaveLength(2);
   });
 
   // A version with no recognisable major falls to the stricter branch: a guess is never the
   // permissive one, which is the same fail-closed rule `verify.ts`'s own majorOf holds to.
   test('an unparseable version gets the shipped-app instruction, never the 0.x one', () => {
-    expect(new ManifestBreakingError({ changes, from: 'next', to: 'next' }).fix).not.toContain(
-      'x manifest',
-    );
+    const fix = new ManifestBreakingError({ changes, from: 'next', to: 'next' }).fix;
+    expect(fix).toStartWith('bun pm pkg set version=');
+    expect(fix).not.toContain('0.x app');
   });
 });

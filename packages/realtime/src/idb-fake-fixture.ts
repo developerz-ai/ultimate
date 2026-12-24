@@ -114,6 +114,9 @@ function database(disk: Disk, options: FakeIdbOptions): FakeIdbConnection {
       disk.durable.set(name, new Map());
     },
     transaction(names: string | readonly string[]) {
+      if (closed) {
+        throw new DOMException('The database connection is closing.', 'InvalidStateError');
+      }
       let open = 0;
       let failed = false;
       /** This transaction's writes, replayed onto the durable copy when — and only if — it completes. */

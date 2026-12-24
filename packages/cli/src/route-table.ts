@@ -4,11 +4,13 @@
 
 import type { Route } from '@ultimat3/http';
 import type { RouteDescriptor, Surface } from '@ultimat3/render';
-import { describePages } from '@ultimat3/render';
+import { describePages, routeFor } from '@ultimat3/render';
 import { apiRoutes } from './api-routes';
 import { loadAppRuntime } from './app-runtime';
 import type { JsonValue } from './output';
 import { plainRoutes } from './plain-routes';
+import type { RouteFrom } from './route-facts';
+import { declaredValues, filesOf, routeOrigins } from './route-facts';
 
 /** One printed and one JSON row per served route: a page, a mounted page, or an API route. */
 export interface RouteRow {
@@ -19,16 +21,21 @@ export interface RouteRow {
 }
 
 /**
- * Where a route comes from. A file route names its file; a MOUNTED one names the call that
- * mounted it and every permission that gates it — there is no `page.tsx` to name, and printing the
- * package would send a reader looking for a route file inside `node_modules`.
+ * Where a route comes from, and what gates it. A file route names its file, then every other file
+ * that wrote part of its declaration; a MOUNTED one names the call that mounted it — there is no
+ * `page.tsx` to name, and printing the package would send a reader looking for a route file inside
+ * `node_modules`.
  */
-const declaredBy = (route: RouteDescriptor): string =>
-  route.mount === undefined
-    ? route.file
-    : `${route.mount.by}() · ${route.mount.permissions.join(' + ')}`;
+function declaredBy(route: RouteDescriptor, from: RouteFrom): string {
+  if (route.mount !== undefined) {
+    return `${route.mount.by}() · ${route.mount.permissions.join(' + ')}`;
+  }
+  const permission = routeFor(route.path)?.config.policy?.permission;
+  const files = [route.file, ...filesOf(from, route.file)].join(' + ');
+  return permission === undefined ? files : `${files} · ${permission}`;
+}
 
-const pageRow = (route: RouteDescriptor): RouteRow => ({
+const pageRow = (route: RouteDescriptor, from: RouteFrom = {}): RouteRow => ({
   surface: route.surface,
   path: route.path,
   cells: [
@@ -38,7 +45,7 @@ const pageRow = (route: RouteDescriptor): RouteRow => ({
     route.mode,
     route.hydrate,
     route.offline,
-    declaredBy(route),
+    declaredBy(route, from),
   ],
   json: {
     method: 'GET',
@@ -48,7 +55,14 @@ const pageRow = (route: RouteDescriptor): RouteRow => ({
     render: route.mode,
     hydrate: route.hydrate,
     offline: route.offline,
-    budget: { js: route.budgetJs },
+    budget: {
+      js: route.budgetJs,
+      ...(route.budgetParams === undefined ? {} : { params: route.budgetParams }),
+    },
+    // Every other key as registered; one the route does not declare is absent, never `null`.
+    ...declaredValues(route),
+    // Only the values the route file did not write, each with the place that did.
+    ...(Object.keys(from).length === 0 ? {} : { from }),
     // Absent on a file route, never `null`: only a mounted route has the fact.
     ...(route.mount === undefined
       ? {}
@@ -86,8 +100,23 @@ const byPath = (a: RouteRow, b: RouteRow): number =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 /** Pages first, in the page table's order; then the API, by path, so the listing diffs cleanly. */
-export function routeRows(plain: readonly Route[] = []): readonly RouteRow[] {
-  return [...describePages().map(pageRow), ...[...apiRoutes(), ...plain].map(apiRow).sort(byPath)];
+export function routeRows(
+  plain: readonly Route[] = [],
+  origins: ReadonlyMap<string, RouteFrom> = new Map(),
+): readonly RouteRow[] {
+  return [
+    ...describePages().map((route) => pageRow(route, origins.get(route.path))),
+    ...[...apiRoutes(), ...plain].map(apiRow).sort(byPath),
+  ];
+}
+
+/**
+ * The whole table of the app at `root`: `routeRows` with the app's plain routes and, for each page,
+ * the file behind every value its own file does not state. Call after `loadApp`.
+ */
+export async function appRouteRows(root: string): Promise<readonly RouteRow[]> {
+  const [plain, origins] = await Promise.all([plainAppRoutes(root), routeOrigins(root)]);
+  return routeRows(plain, origins);
 }
 
 /**
@@ -100,7 +129,7 @@ export async function plainAppRoutes(root: string): Promise<readonly Route[]> {
 
 /** Fixed-width columns so the output diffs cleanly between runs and between machines. */
 export function renderRouteTable(routes: readonly RouteDescriptor[]): readonly string[] {
-  return renderRouteRows(routes.map(pageRow));
+  return renderRouteRows(routes.map((route) => pageRow(route)));
 }
 
 export function renderRouteRows(rows: readonly RouteRow[]): readonly string[] {

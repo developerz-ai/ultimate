@@ -180,10 +180,20 @@ one tool name is `X_MCP_TOOL_DUPLICATE`, also at boot.
 Both lists take the primitives themselves, exactly as the app declared them:
 
 ```ts
-import { publishPost } from '../api/posts';
+import { action, defineApi, t } from '@ultimat3/action';
+import { defineAppMcp } from '@ultimat3/mcp';
+import { can } from '@ultimat3/policy';
 
-defineAppMcp({ name: 'postly', actions: [publishPost] });
-// X_MCP_TOOL_UNDECLARED unless publishPost declared mcp: { expose: true }
+const publishPost = action({
+  input: t.object({ postId: t.uuid }),
+  output: t.object({ id: t.uuid }),
+  policy: can('post:publish'),
+  mcp: { expose: true, description: 'Publish a draft post' }, // without it: X_MCP_TOOL_UNDECLARED
+  handle: async ({ input }) => ({ id: input.postId }),
+});
+
+defineApi({ actions: { publishPost } }); // names it; unregistered is X_ACTION_UNREGISTERED
+export const mcp = defineAppMcp({ name: 'postly', actions: [publishPost] });
 ```
 
 One adapter serves both routes, so a written-out primitive runs through the same `invoke` (or

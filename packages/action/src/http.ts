@@ -24,6 +24,7 @@ import {
 import type { Route, RouteMeta, UltimateRequest } from '@ultimat3/http';
 import { publishRateLimit, redirect, takeRedirect } from '@ultimat3/http';
 import { admitsAnonymous, policyCapability, policyPermissions } from '@ultimat3/policy';
+import { coerceQuery } from '@ultimat3/schema';
 import type { ActionRateLimit, AnyAction } from './action';
 import { withChunkSink } from './action-stream';
 import { ActionDeprecationInvalidError } from './errors';
@@ -81,7 +82,8 @@ export function toRoute(target: AnyAction): Route {
 /**
  * The same action, bound to a PAGE's URL for `POST` (`defineRoute({ post: 'unsubscribe' })`): the
  * URL's query members merged OVER the body's, so an RFC 8058 one-click `POST /baja?t=…` with
- * `List-Unsubscribe=One-Click` reaches the action as `{ t, 'List-Unsubscribe': 'One-Click' }`.
+ * `List-Unsubscribe=One-Click` reaches the action as `{ t, 'List-Unsubscribe': 'One-Click' }`. A URL
+ * is text whatever the body's type, so its values are coerced toward the input on their own.
  * The query wins a name both carry — it is the URL the server minted. Everything else is
  * `toRoute`'s: the policy, the idempotency, the redirect a handler asks for, the problem document.
  */
@@ -92,7 +94,7 @@ export function toPostBinding(target: AnyAction, path: string): Route {
     async (req) => {
       const body = await req.bodyCoerced(target.input);
       const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {};
-      return { ...fields, ...req.queryRaw() };
+      return { ...fields, ...coerceQuery(target.input, req.queryRaw()) };
     },
     'POST',
   );
@@ -160,7 +162,7 @@ function projectRoute(
     // A browser's own form, to an action that declared where it lands: a 303 and a flash, the
     // refusal included. Everything above — the policy, the idempotency, the write — is the same.
     if (def.native !== undefined && isNativeFormPost(req)) {
-      const answered = await answerNatively(req, name, def.native, call);
+      const answered = await answerNatively(req, name, def.native, call, raw);
       if (key !== null) answered.headers.set(REPLAYED_HEADER, replayed ? '1' : '0');
       return answered;
     }

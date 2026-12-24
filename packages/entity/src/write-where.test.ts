@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { text, timestamp, uuid } from './columns';
 import { entity } from './entity';
+import { AND_PROPERTY, OR_PROPERTY } from './predicate-node';
 import type { Predicate } from './tenancy';
 import {
   assertWritableChain,
@@ -69,6 +70,30 @@ describe('writeWherePlan', () => {
     expect(String((chained as { fix: string }).fix)).toContain(
       'ww_likes.where({ postId, userId }).deleteAll()',
     );
+  });
+
+  // "Sign out everywhere else" with a current id that is no uuid: every row is distinct from it.
+  test('all but one, where no row can be the one, is refused at any depth', () => {
+    const except = (value: unknown): Predicate => ({ column: 'userId', op: 'neq', value });
+    const write = (...where: Predicate[]) =>
+      writeWherePlan(likes, { postId: POST }, { where }, 'deleteWhere');
+    const thrownBy = (...where: Predicate[]): unknown => {
+      try {
+        return write(...where);
+      } catch (error) {
+        return error;
+      }
+    };
+    for (const value of ['', 'abc', 'undefined', `${POST}0`]) {
+      const inner: Predicate = { column: AND_PROPERTY, op: 'and', value: [except(value)] };
+      const nested: Predicate = { column: OR_PROPERTY, op: 'or', value: [inner, inUsers] };
+      for (const where of [[except(value)], [inUsers, except(value)], [nested]]) {
+        expect(thrownBy(...where)).toBeUltimateError('X_WRITE_UNFILTERED');
+      }
+    }
+    expect(write(except(POST)).where).toHaveLength(2);
+    // `is distinct from null` excepts the NULL rows: a filter like any other.
+    expect(write({ column: 'note', op: 'neq', value: null }).where).toHaveLength(2);
   });
 
   test('a chain predicate with an undefined value is refused, even beside one that bounds it', () => {

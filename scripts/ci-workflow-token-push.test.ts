@@ -101,8 +101,8 @@ describe('unit · a mutated copy goes red', () => {
   });
 
   test('bench.yml loses actions: write', () => {
-    expect(mutate('bench.yml', '  actions: write\n', '')).toEqual([
-      'bench.yml:bench dispatches without actions: write',
+    expect(mutate('bench.yml', '      actions: write\n', '')).toEqual([
+      'bench.yml:publish dispatches without actions: write',
     ]);
   });
 
@@ -113,6 +113,6 @@ describe('unit · a mutated copy goes red', () => {
         'gh workflow run ci.yml --ref next',
         'gh workflow run ci.yml --ref main',
       ),
-    ).toEqual(['next-sync.yml:merge pushes next and dispatches no ci.yml there']);
+    ).toEqual(['next-sync.yml:push pushes next and dispatches no ci.yml there']);
   });
 });

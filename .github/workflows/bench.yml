@@ -19,13 +19,9 @@ on:
   # the cadence; a figure wanted sooner is `gh workflow run bench.yml --ref main`.
   workflow_dispatch:
 
-# `contents: write` + `pull-requests: write`: the branch and the pull request with the new JSON;
-# `actions: write`: the ci.yml dispatch that gates that branch. No `id-token` and no new secret —
-# the job's own token is all it holds.
-permissions:
-  contents: write
-  pull-requests: write
-  actions: write
+# Nothing at the top. `bench` runs `create-ultimate@latest` and every install script under it, so its
+# token reads and no more; `publish`, which writes, runs git and gh and no package's code.
+permissions: {}
 
 concurrency:
   group: bench
@@ -37,46 +33,108 @@ jobs:
     # Five clean first hours (install, two gates each) plus ten 30 s load runs, measured locally at
     # well under the bound; without one a hung registry holds the runner for six hours.
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
+      # A schedule can fire minutes after a publish (GitHub ran the Monday cron 7.5 h late, at
+      # 2026-12-21T12:20Z, right after 33.1.3): `bun x create-ultimate@latest` then pins an `@ultimat3/cli`
+      # the registry's install metadata does not list yet, and five failed scaffolds were published as
+      # the figure. Wait, bounded, until the version resolves the way Bun's installer reads it.
+      # The version is resolved INSIDE the loop (a 503 on `latest` is one more poll, not ten empty
+      # ones) and handed to the first hour, so `latest` moving mid-job cannot swap what is measured.
+      - name: wait until the latest release resolves on the registry
+        id: registry
+        run: |
+          for _ in $(seq 1 30); do
+            # `|| v=''`: Actions runs bash -e with pipefail, so a failed fetch or parse ends the step.
+            v="$(curl -sf https://registry.npmjs.org/create-ultimate/latest | jq -r '.version // empty')" || v=''
+            if [ -n "$v" ] && curl -sfH 'Accept: application/vnd.npm.install-v1+json' \
+              https://registry.npmjs.org/@ultimat3/cli | jq -e --arg v "$v" '.versions[$v]' >/dev/null; then
+              echo "@ultimat3/cli@$v resolves"
+              echo "version=$v" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error title=Release not resolvable::create-ultimate@latest's @ultimat3/cli is not in the registry's install metadata after 10 min. fix: gh workflow run bench.yml --ref main   # once npm serves it"
+          exit 1
+
       - name: first hour, five clean runs of the published create-ultimate
-        run: bun run scripts/bench/first-hour.ts --runs 5 --out scripts/bench/results/first-hour.json
+        env:
+          VERSION: ${{ steps.registry.outputs.version }}
+        run: bun run scripts/bench/first-hour.ts --version "$VERSION" --runs 5 --out scripts/bench/results/first-hour.json
 
       # The last run's scaffold, already set up: `x dev` on embedded Postgres. `always()` here and
       # below: a red first hour is itself the figure to publish, so the JSON still reaches a pull
-      # request — and the job stays red, which is the alarm.
+      # request — and the job stays red, which is the alarm. Never past a red registry wait, though: no
+      # first hour ran, and the results file on disk is last week's, not a figure from this job.
       # The scaffold's rate limiter answers one client 429 past a 120-request burst at 2/s — correct
       # for an app, and a 429 is `X_BENCH_RUN_FAILED`, never a figure. Raised here, and only here,
       # for the `default` bucket in the app's own `configureHttp()` (`auth` and `mutation` keep the
       # shipped values; the map replaces whole), so the run measures the pipeline, not the limiter.
       - name: raise the scaffold's read bucket for the load runs
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         run: |
           APP="$(jq -r '.runs[-1].work' scripts/bench/results/first-hour.json)/firsthour"
           sed -i 's|  cors: { origins: \[\] },|  cors: { origins: [] },\n  rateLimit: { buckets: { default: { capacity: 1000000, refillPerSecond: 1000000 }, auth: { capacity: 10, refillPerSecond: 0.2 }, mutation: { capacity: 30, refillPerSecond: 1 } } },|' "$APP/apps/web/app/http.ts"
           grep -q 'capacity: 1000000' "$APP/apps/web/app/http.ts"
 
       - name: requests per second, scaffold /
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         run: |
           APP="$(jq -r '.runs[-1].work' scripts/bench/results/first-hour.json)/firsthour"
           bun run scripts/bench/http-hello.ts --url http://localhost:3000/ --seconds 30 --runs 5 \
             --start 'bunx x dev' --cwd "$APP" --out scripts/bench/results/http-hello.json
 
       - name: requests per second, a typed read through the full pipeline
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         run: |
           APP="$(jq -r '.runs[-1].work' scripts/bench/results/first-hour.json)/firsthour"
           bun run scripts/bench/http-hello.ts --url 'http://localhost:3000/_x/query/post-list?limit=10' \
             --seconds 30 --runs 5 --start 'bunx x dev' --cwd "$APP" \
             --out scripts/bench/results/http-hello-query.json
 
+      # A red registry wait uploads nothing: no figure on this disk is one this job measured.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.registry.outcome == 'success' }}
+        with:
+          name: bench-results
+          path: scripts/bench/results/*.json
+          if-no-files-found: error
+          # A re-run's figures replace the first attempt's, never sit beside them.
+          overwrite: true
+          retention-days: 7
+
+  # The figures as a pull request. `always()`: a red first hour is itself the figure to publish, and
+  # `bench` stays red beside it. With no artifact there is no diff, and nothing is opened.
+  publish:
+    needs: bench
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # `contents: write` + `pull-requests: write`: the branch and the pull request with the new JSON;
+    # `actions: write`: the ci.yml dispatch that gates that branch. No `id-token` and no new secret —
+    # the job's own token is all it holds.
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # By pattern: a name that matches nothing is an error, a pattern that does is no file.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bench-results
+          path: scripts/bench/results
+          merge-multiple: true
       - name: open a pull request with the new figures
-        if: ${{ always() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

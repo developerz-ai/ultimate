@@ -15,6 +15,21 @@ export interface ManifestChange {
   /** Dotted path into the manifest, e.g. `actions.publishPost.policy`. */
   readonly path: string;
   readonly detail: string;
+  /** Set when the change opens a page: what `ManifestDiff.exposed` is, and a gate reports. */
+  readonly exposes?: PageExposure;
+}
+
+/** A page that answers someone, or may be kept by something, the committed manifest refused. */
+export interface PageExposure {
+  readonly url: string;
+  /** Which of the page's facts opened: who it answers, or who may keep the answer. */
+  readonly fact: 'permissions' | 'cache';
+  /**
+   * The committed value and the new one. No permission at all is a public page. For `cache`, the
+   * two render modes when the page is rendered per request now and its cache stayed `shared`.
+   */
+  readonly was: readonly string[];
+  readonly now: readonly string[];
 }
 
 export function index<T>(items: readonly T[], key: (item: T) => string): Map<string, T> {

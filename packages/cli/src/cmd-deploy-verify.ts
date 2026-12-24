@@ -1,7 +1,9 @@
 // `x deploy verify`: does production serve this build, does it hold, and does a worker of this build
-// claim every queue. HTTP and Postgres only (axiom 7): pods are SAMPLED through the load balancer,
-// never enumerated, and a GitOps roll that never ran `x deploy` is checked the same way.
-// `--manifests` adds the static half: rendered probes vs what a boot serves (deploy-probes.ts).
+// claim every queue. `--manifests` adds the static half: rendered probes vs what a boot serves, and
+// the worker's preStop (`deploy-probes.ts`).
+//
+// HTTP and Postgres only (axiom 7): pods are SAMPLED through the load balancer, never enumerated,
+// and a GitOps roll that never ran `x deploy` is checked the same way.
 
 // why: Bun exposes no path-join primitive; `--manifests` is resolved against the app root.
 import { isAbsolute, join } from 'node:path';
@@ -315,7 +317,14 @@ export async function runDeployVerify(
           files: report.files,
           count: report.findings.length,
         }),
-        { data: { manifests, files: report.files, probes: report.probes } },
+        {
+          data: {
+            manifests,
+            files: report.files,
+            probes: report.probes,
+            otherImages: report.otherImages,
+          },
+        },
       )
     : await verifyLive(ctx, deps);
   return withProbeWarnings(result, report.findings);

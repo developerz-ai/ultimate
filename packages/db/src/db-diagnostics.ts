@@ -91,9 +91,13 @@ const TIMED_OUT = 'X_DB_STATEMENT_TIMEOUT';
 const GENERIC_FIX =
   'x db diagnostics --json   # re-run once the load that timed this read out passes';
 
-/** `scheme://user:password@host` → `scheme://***@host`: a reason is printed, a credential never. */
+/**
+ * `scheme://user:password@host` → `scheme://***@host`: a reason is printed, a credential never. Up to
+ * the LAST `@` of the authority, as a parser reads it, so a password holding a raw `@` leaves no
+ * tail. Anchored on `://`: led by the scheme, the match was retried from every letter of a long run.
+ */
 const scrubCredentials = (text: string): string =>
-  text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]*@/gi, '$1***@');
+  text.replace(/(?<=[a-z][a-z0-9+.-]*):\/\/[^\s/'"]*@/gi, '://***@');
 
 /**
  * Every section is one statement through `readOnlyQuery` — its own `BEGIN READ ONLY`, a 2 s

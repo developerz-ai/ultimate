@@ -3,8 +3,11 @@
 // union, a new optional property of an object literal) are compatible, and nothing else is.
 // `public-api-compat.ts` dispatches to these by shape kind.
 
+import type { Leaner } from './public-api-leaner';
+import { addedInside } from './public-api-leaner';
 import type { ApiShape, MemberCode, ParamCode } from './public-api-shape';
 import type { NarrowedCode } from './public-api-shape-kinds';
+import { memberOf } from './public-api-shape-words';
 
 export interface ApiSymbol {
   /** sha-256 (16 hex) of the normalised declaration. */
@@ -34,7 +37,8 @@ export const own = <T>(
   key: string,
 ): T | undefined => (record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined);
 
-const quoted = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(', ');
+export const quoted = (names: readonly string[]): string =>
+  names.map((name) => `\`${name}\``).join(', ');
 
 export const optional = (code: string): boolean => code.startsWith('?');
 export const bare = (code: string): string => code.replace(/^\?/, '');
@@ -51,6 +55,7 @@ export function members(
   consumedOnly = false,
   shorter: Readonly<Record<string, readonly MemberCode[]>> = {},
   narrowed: Readonly<Record<string, NarrowedCode>> = {},
+  leaner: Readonly<Record<string, Leaner>> = {},
 ): ApiChange {
   const added: string[] = [];
   const built: string[] = [];
@@ -71,6 +76,15 @@ export function members(
       if (reviewed !== undefined && (reviewed.code === was || reviewed.shorter?.includes(was))) {
         // A method's parameters are bivariant: an implementation still typed the narrower assigns.
         grown.push(`\`${name}\` takes a reviewed supertype where it took ${quoted(reviewed.of)}`);
+        continue;
+      }
+      const inside = addedInside(
+        own(leaner, name),
+        (words) => bare(memberOf(words)[1]) === bare(was),
+      );
+      if (inside !== undefined) {
+        // What the member hands a reader only gained optional members: the interface rule, one deeper.
+        grown.push(`optional ${quoted(inside)} added inside \`${name}\``);
         continue;
       }
       if (!own(shorter, name)?.includes(was)) return breaks(`${label} changed its type`);

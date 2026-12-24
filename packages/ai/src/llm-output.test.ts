@@ -90,12 +90,59 @@ describe('a non-object output is wrapped in { value } and unwrapped', () => {
   });
 });
 
+describe('prose for a string output', () => {
+  const read = (output: Parameters<typeof respondFor>[0], text: string): unknown =>
+    respondFor(output).read({
+      model: 'claude-opus-5',
+      text,
+      toolCalls: [],
+      stopReason: 'end_turn',
+      stopDetails: undefined,
+      usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      cost: { minor: 1, currency: 'USD' },
+    });
+
+  test('is the text, not a value found inside it', () => {
+    const prose = 'Set the header to:\n```json\n"hello"\n```\nand restart.';
+    expect(read(t.string, prose)).toBe(prose);
+    expect(read(t.string, '42')).toBe('42');
+  });
+
+  test('a whole JSON string is still unquoted, and a non-string output still parses', () => {
+    expect(read(t.string, '"hello"')).toBe('hello');
+    expect(read(t.number, '42')).toBe(42);
+    // A string of a declared form: the prose around it is never the answer.
+    const id = '00000000-0000-4000-8000-0000000000aa';
+    expect(read(t.uuid, `Here:\n\`\`\`\n"${id}"\n\`\`\``)).toBe(id);
+    expect(read(t.enum(['billing', 'incident']), 'It is\n```json\n"billing"\n```')).toBe('billing');
+    expect(read(t.array(t.string), 'Sure:\n```json\n["a"]\n```')).toEqual(['a']);
+  });
+});
+
 describe('parseJsonish', () => {
   test('a fenced block, a json-tagged one, and bare JSON all parse', () => {
     expect(parseJsonish('Sure!\n```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(parseJsonish('```\n[1,2]\n```')).toEqual([1, 2]);
     expect(parseJsonish('  {"a":2}  ')).toEqual({ a: 2 });
     expect(parseJsonish('no json here')).toBeUndefined();
+  });
+
+  // "Write it in Markdown" is an ordinary instruction, and its answer holds a fence INSIDE the JSON
+  // string. Cut at the first pair, a whole valid document was refused after it was paid for.
+  test('a fence inside a JSON string is part of the value, bare or fenced itself', () => {
+    const doc = { title: 'x', body: 'Run:\n```js\nfoo()\n```\nthen stop' };
+    const json = JSON.stringify(doc);
+    expect(parseJsonish(json)).toEqual(doc);
+    expect(parseJsonish(`\`\`\`json\n${json}\n\`\`\``)).toEqual(doc);
+    expect(parseJsonish(`Here it is:\n\`\`\`json\n${json}\n\`\`\`\nDone.`)).toEqual(doc);
+  });
+
+  test('the tag is matched in any case', () => {
+    expect(parseJsonish('```JSON\n{"a":4}\n```')).toEqual({ a: 4 });
+  });
+
+  test('the first block still answers when a later one is something else', () => {
+    expect(parseJsonish('```json\n{"a":5}\n```\nused as\n```js\nfoo()\n```')).toEqual({ a: 5 });
   });
 
   test('an unterminated fence reads the text, and does not backtrack over it', () => {

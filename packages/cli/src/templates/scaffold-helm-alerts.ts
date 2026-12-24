@@ -145,8 +145,8 @@ metadata:
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ include "${chart}.name" . }}
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ include "${chart}.name" . | quote }}
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
   targetLabels:
     - app.kubernetes.io/component
     - app.kubernetes.io/instance

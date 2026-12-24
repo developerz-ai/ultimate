@@ -54,9 +54,15 @@ describe('unit · shipped guard · runtime-pin', () => {
       `bun-version: '${REQUIRED_BUN}'`,
       "bun-version: '1.4.3'",
     );
+    // Every job installs its own Bun, so every line that names one is refused, whatever their number.
+    const pinned = ci
+      .split('\n')
+      .flatMap((text, index) => (text.includes('bun-version:') ? [index + 1] : []));
+    expect(pinned.length).toBeGreaterThan(1);
     const { findings } = await report(pins);
-    expect(findings.map((finding) => finding.code)).toEqual([CODE, CODE, CODE]);
-    expect(findings[0]?.at).toBe(`.github/workflows/ci.yml:${line}`);
+    expect(findings.map((finding) => `${finding.code} ${finding.at}`)).toEqual(
+      pinned.map((at) => `${CODE} .github/workflows/ci.yml:${String(at)}`),
+    );
     expect(findings[0]?.cause).toContain('1.4.3');
     expect(findings[0]?.fix).toStartWith(
       `edit .github/workflows/ci.yml:${line} — bun-version: '${REQUIRED_BUN}'`,

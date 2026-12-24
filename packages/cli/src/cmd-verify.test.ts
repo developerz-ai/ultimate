@@ -416,12 +416,15 @@ describe('unit · x verify', () => {
         );
         expect(await step?.applies?.({ ...ctx, root })).toBe(true);
         const outcome = await step?.run({ ...ctx, root });
+        // By prefix, so a step naming the module at any position still counts as reporting it.
         const at = (finding: { readonly at?: string }): boolean =>
-          finding.at === 'apps/web/app/broken/module.ts';
+          finding.at?.startsWith('apps/web/app/broken/module.ts') === true;
         expect(outcome?.findings.filter(at)).toEqual([]);
         expect(outcome?.output).toContain('see manifest');
         const owned = (await owner?.run({ ...ctx, root }))?.findings.filter(at);
         expect(owned?.length).toBe(1);
+        // The throw's own line and column: what an editor opens.
+        expect(owned?.[0]?.at).toMatch(/^apps\/web\/app\/broken\/module\.ts:1:\d+$/);
         expect(owned?.[0]?.cause).toContain('this module never imports');
       } finally {
         await rm(root, { recursive: true, force: true });

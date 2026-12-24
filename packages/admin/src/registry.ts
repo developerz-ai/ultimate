@@ -29,7 +29,7 @@ export interface AdminColumnMeta {
    * `kind: 'generated'` means the DB or the framework writes it (`id`, `createdAt`), which is
    * what makes a field read-only. A literal `.default('free')` is a starting value, not that.
    */
-  readonly default?: { readonly kind: string };
+  readonly default?: { readonly kind: string; readonly value?: unknown };
   readonly onUpdate?: { readonly kind: string };
   /**
    * A thunk, because schema modules import each other in a cycle. The admin never calls it —
@@ -60,6 +60,8 @@ export interface AdminColumn {
 export interface AdminColumnDescription {
   /** The property key on the row, which is what the admin renders and filters by. */
   readonly property: string;
+  /** The physical name. Optional only because a hand-built fixture has none. */
+  readonly column?: string;
   /** `"<entity>.<column>"` for a foreign key, else `null`. Already resolved. */
   readonly references: string | null;
 }
@@ -98,9 +100,13 @@ export interface AdminEntity {
   /**
    * The generated `tsvector` its `.searchable()` columns derive, `null` with none. Optional only
    * because a hand-built fixture has none. The admin reads the COLUMN alone: it names a full-text
-   * hit's `matchedField`, and its presence is what makes `adminRepoFor` offer `search`.
+   * hit's `matchedField`, and its presence is what makes `adminRepoFor` offer `search`. `sources`
+   * are the physical columns it is computed from.
    */
-  readonly $search?: { readonly column: string } | null;
+  readonly $search?: {
+    readonly column: string;
+    readonly sources?: readonly { readonly column: string }[];
+  } | null;
   /** Resolves foreign-key targets. See `entity-columns.ts` for what the admin takes from it. */
   $describe(): AdminEntityDescription;
 }
@@ -320,6 +326,14 @@ export interface AdminAction<Input = Readonly<Record<string, unknown>>, Output =
    * confirm only. The row's `id` is the admin's own envelope and is never a property here.
    */
   readonly input?: unknown;
+  /**
+   * What the handler answers with, as a schema — `t.object({ customer: customers.$schema })`. Read
+   * for one thing: which objects of the answer are rows of which entity, so an agent is shown each
+   * as its own resource shows it. A whole row is recognised without it; a row with columns left out
+   * (`select()`, a rest spread) of an entity other than the action's own is not. Never validated
+   * against, and nothing it leaves out is cut: pass the framework action's own `output`.
+   */
+  readonly output?: unknown;
   /**
    * Whether the action applies to THIS row. Decides the button on the detail page and on each
    * list row, and is evaluated again on the server before the handler runs — a hidden button is

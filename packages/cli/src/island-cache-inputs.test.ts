@@ -1,13 +1,14 @@
 // The environment every island group's cache key shares: whatever decides how an import resolves
 // without being a file the bundler reads — the lockfile, tsconfig `paths`, and each package
-// manifest's `exports`/`imports`, a workspace member's included.
+// manifest's `exports`/`imports`, a workspace member's included. And an input deleted as it is read.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: `node:` by necessity — Bun ships no recursive delete, and a fixture root may not exist.
-import { rm } from 'node:fs/promises';
+// why: `node:` by necessity — Bun ships no recursive delete, a fixture root may not exist, and the
+// race below needs the delete that is one system call.
+import { rm, unlink } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a directory to a file.
 import { join } from 'node:path';
-import { environmentDigest, resolutionDirs } from './island-cache-inputs';
+import { environmentDigest, inputDigester, resolutionDirs } from './island-cache-inputs';
 import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'cache-inputs'));
@@ -49,6 +50,19 @@ describe('environmentDigest', () => {
       expect(next).not.toBe(last);
       last = next;
     }
+  });
+});
+
+describe('inputDigester', () => {
+  // Fifty deletions beside fifty reads: one lands between finding the file and reading it.
+  test('a file deleted as it is read is gone, never a failed build', async () => {
+    const path = join(ROOT, 'gone.ts');
+    for (let round = 0; round < 50; round += 1) {
+      await write('gone.ts', 'x');
+      const [digest] = await Promise.all([inputDigester()(path), unlink(path)]);
+      expect(['string', 'undefined']).toContain(typeof digest);
+    }
+    expect(await inputDigester()(path)).toBeUndefined();
   });
 });
 

@@ -74,6 +74,8 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `auth-request.ts` | `authRequest()` — the two arguments an app's authenticator is handed, built for real |
 | `island-state-mount.ts` | `describeIslandState()` / `mountIslandState()` — one declared island state, mounted, with the setup and teardown a mount owes |
 | `matchers.ts` | `toBeUltimateError` `toDenyPolicy` `toEmitSteps` `toMatchOpenApi` `toBeWithinBudget` `toRejectInput` `toAcceptInput` `toEqualRow` `toBeVisible` |
+| `test-proof.ts` | `isStrictProof`, `TEST_PROOF_ENV` — whether a green test that proved nothing [is red or only says so](#a-warning-on-a-green-test) |
+| `test-warning.ts` | `testWarningsIn` — [the line a green test may print](#a-warning-on-a-green-test); `network-owner.ts` says whose a mock was |
 | `matchers-steps.ts` | `recordSteps` — behind `toEmitSteps`: the job's real arguments (a worker `ctx`, ambient too, `attempt` 1, `progress`, `runId`), a never-aborted signal per step body; `waitForEvent` is a recorded step that times out (`undefined`, or `X_JOB_TIMEOUT` when `required`); `sleep` returns at once and is no step |
 | `matcher-row.ts` | `toEqualRow` — equality over every OWN property, so a `.sealed()` column (not enumerable on a repository row) is compared; a server-only difference is named, never printed |
 | `app-assets.ts` | the app's site asset table installed into `asset()` (Sass `asset()` included) when the run's root is an app, again at every file boundary — installed by the preload, exported from nowhere |
@@ -89,6 +91,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `fixture-{clock,mail,jobs,network,statements}.ts` | the five fixtures the framework builds in-process |
 | `fixture-drivers.ts` | the five it declares but a driver must build — `page` `budget` `signIn` `deploy` `subscribe` |
 | `fixture-island.ts` | `mountIsland()` — build an island, import its chunk, run its `mount`. The BUILDER is a parameter |
+| `live-island-page.ts` | `liveIslandPage()` — the page a live island mounts on: the sync target its socket dials, and the `WebSocket` that is the test's node |
 | `fixture-island-coverage.ts` | `ISLAND_COVERAGE_ENV` — under `x verify`'s coverage run, each mounted chunk's source map is recorded so its lines count for the island's source |
 | `island-dom.ts` | the micro-DOM `mountIsland` drives: what compiled Solid touches, and nothing else |
 | `island-dom-forms.ts` | its form-control properties as the HTML spec has them: `value`, `checked`, `selected` (dirty flags), `disabled`, `readOnly` reflected; held to real Chrome by `island-dom-conformance.e2e.test.ts` over the same cases the unit suite runs |
@@ -365,7 +368,7 @@ there is no flag on the fixture and no code to silence.
 | `liveTest` | exactly what each subscriber receives | `live` |
 | `jobTest` | step sequence, retries, idempotency | `job` |
 | `e2eTest` | a browser driver; with none registered it SKIPS, and a step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
-| `evalTest` | LLM output scoring against a threshold | `eval` |
+| `evalTest` | LLM output scoring against a threshold. No cases, or a threshold or a score that is no number, judges nothing: [a warning](#a-warning-on-a-green-test), red from the next major | `eval` |
 
 Each takes an optional `{ timeoutMs }` after the body — `unitTest(name, body, { timeoutMs: 30_000 })`,
 and `test` takes the same; `evalTest` reads it off its options — handed to `bun:test` as that
@@ -618,7 +621,7 @@ is meant to FAIL it. The subject is called once per test.
 | `IdentityProvider` (auth) | `behavesLike(identityProviderConformance, () => ({ provider, callbackUrl, clock, answer, tamper }))` — the harness plays the IdP: `answer(redirect)` is a consenting user's callback params, `tamper(params)` alters their proof. Not an `ADAPTER_PORTS` row: an app holds several providers at once |
 | `ImageTransformDriver` (seo) | `behavesLike(imageTransformDriverConformance, () => ({ driver, src }))` — `src` reads as `IMAGE_CONFORMANCE_SOURCE` (64×32 PNG) |
 | `IsrStore` (render) | `behavesLike(isrStoreConformance, () => store)` — the tag-fence check runs only when `store.tagFence` exists |
-| `JobDriver` (jobs) | `behavesLike(jobDriverConformance, () => driver)` |
+| `JobDriver` (jobs) | `behavesLike(jobDriverConformance, () => driver)` — a rule added since the last major is [a warning](#a-warning-on-a-green-test) until the next |
 | `LeaseStore` (jobs) | `behavesLike(leaseStoreConformance, () => ({ store, elapse }))` — every grant needs a `fence` greater than every earlier one, takeovers included (`withLock`'s token) |
 | `MailDriver` (mail) | `behavesLike(mailDriverConformance, () => driver)` |
 | `McpConfirmationStore` (mcp) | `behavesLike(mcpConfirmationStoreConformance, () => store)` |
@@ -1047,6 +1050,26 @@ test('the counter is reactive', async () => {
 });
 ```
 
+**An island with a live hook needs a page.** `liveIslandPage()` names the sync target the socket
+dials and hands over the `WebSocket` it dials with; without it the mount is `X_SYNC_UNCONFIGURED`.
+The test is the node: `open()` the socket, read `frames()`, `deliver()` an answer.
+
+```ts
+import { buildIslands } from '@ultimat3/cli';
+import { liveIslandPage, mountIsland } from '@ultimat3/testing';
+
+using page = liveIslandPage();
+using island = await mountIsland({
+  build: buildIslands,
+  root: import.meta.dir + '/../../..',
+  file: 'apps/web/app/feed/feed.island.tsx',
+  globals: { WebSocket: page.WebSocket },
+});
+page.sockets[0]?.open();               // the client says hello and sends what it subscribed to
+```
+
+The reference app's `feed.island.test.ts` is a whole one: rows, a patch, a write made offline.
+
 **`build` is a parameter, not an import.** `buildIslands` lives in `@ultimat3/cli`, which is tier 5
 like this package, and the one declared edge between them runs `cli → testing` — so importing it
 here would be a tier violation `bun run boundaries` fails on. The app supplies it, which is one
@@ -1289,7 +1312,7 @@ on Linux, the app bundles on macOS, Chrome under `%ProgramFiles%` / `%ProgramFil
 | `E2E_BROWSER_OPEN_MS` | derived: `LAUNCH_BUDGET_MS` + the session's two setup calls + the first tab, at `DEFAULT_CDP_TIMEOUT_MS` each. THE deadline of every `beforeAll` that opens a browser — one below it is killed by Bun before the relaunch, and `X_CDP_LAUNCH_FAILED` never names the slow step |
 | `LAUNCHED_CLOSE_MS` (`@ultimat3/scraping/cdp`; was `E2E_BROWSER_CLOSE_MS`) | derived: `4 × CLOSE_GRACE_MS` — SIGTERM's grace, SIGKILL's, the group reap, the profile's removal. THE deadline of an `afterAll` that closes a browser it holds (one that releases a lease takes `E2E_BROWSER_OPEN_MS`: it may await the open). At Bun's 5 s default a close cut short by the run's end left the profile half-removed in the temp root |
 | `E2E_TAB_OPEN_MS` | derived: one more `session.newTab()` — `Target.createTarget`, then its attach |
-| `E2E_GOTO_MS` | derived: one `tab.goto()` — the navigate raced by the load event, two reads of the document, then the a11y audit's three (settle, tree, re-read): `GOTO_DEADLINES` |
+| `E2E_GOTO_MS` | derived: one `tab.goto()` — the navigate raced by the load event, one frame read when no load fired, two reads of the document, then the a11y audit's three (settle, tree, re-read): `GOTO_DEADLINES` |
 | `E2E_APP_START_MS` | derived: `startE2eApp()` at its default deadline — `x db reset`, `x db seed` and `/readyz` (wall-clock), each its whole 90 s, then a refused boot's stop |
 | `E2E_APP_STOP_MS` | derived: an e2e app's `stop()` — SIGTERM, the app's own drain at the defaults (readiness grace + `drain.deadlineMs`), then SIGKILL, then the app supervisor's two replies (`SUPERVISOR_REPLY_MS` each). Bounded: a wedged app no longer holds the hook forever |
 | `CdpLaunchAttempt` | one unanswered start, in `X_CDP_LAUNCH_FAILED`'s `meta.attempts`: `why` (`deadline` \| `closed` \| `spawn` — the binary could not be started at all), `waitedMs`, `exitCode` (`null` when killed), `stderr` (its last lines), `detail` (what the launcher saw end it: the refused dial and its endpoint, the call that timed out, the spawn error) |
@@ -1478,6 +1501,33 @@ the logger itself and a test asserting on an `info` audit line collected nothing
 pins the level at `info` for the moment core loads, restores the variable (a spawned child inherits
 what was named), and installs the filter. It is the preload's first import for that reason.
 `As of 2026-10`.
+
+## A warning on a green test
+
+A test that passes on something production would not do prints one line on stderr, once per run,
+whatever `LOG_LEVEL` is, marked `test warning: <cause> — fix: <fix>`. `testWarningsIn(output)` reads them
+back from a run's output. `As of 2026-12-23`; each is a failure from the next major.
+
+| The line says | Because |
+|---|---|
+| a mock an earlier test or test file left answered, or an `allowHost` one made let a dial out | run alone, that call is `X_TEST_NETWORK_SEALED`: the test passes on its neighbour |
+| `requestLog()` answered calls an earlier test file made | the assertion can pass on requests this file never sent |
+| an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
+| the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only |
+| the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
+| the memory mail driver kept a recipient that is not one address | a mail server refuses it for good, and the job dead-letters |
+| the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
+| `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
+| `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
+| `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
+| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+
+† `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
+too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files
+after it that never ran). The default is `warn`; the next major's is `strict`.
+
+A lower package says one by logging a warning named `fake.*` or `eval.*` (or `entity.memory.parity`) with a `cause` and a `fix`,
+under `isLocal({ fallback: 'production' })`; every other log line still follows the table above.
 
 ## One process, one registry
 

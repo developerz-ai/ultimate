@@ -9,6 +9,7 @@ import type { Auth } from './auth';
 import { normaliseEmail } from './email';
 import { authForbidden, authWriteFailed } from './errors';
 import { putMark, takeMark } from './member-invite-marks';
+import { assertNotHeld } from './oauth-link-rules';
 import { type UpdatePrivilegesResult, updatePrivileges } from './privileges';
 import type { IssuedSession } from './session';
 import { endUserSessions } from './session-events';
@@ -138,6 +139,9 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
           'the account is a member of another tenant; membership is one tenant per account',
         );
       }
+      // The link proves the inbox; only a session proves the account is the reader's. An issuer the
+      // app never proved may have made the one at this address, and still signs in to it.
+      if (accept.session?.userId !== user.id) await assertNotHeld(auth, user);
       // Keyed on THIS account's address: a link forwarded to another account finds no row.
       const key = storeKey(accept.orgId, user.email);
       await consume(key);

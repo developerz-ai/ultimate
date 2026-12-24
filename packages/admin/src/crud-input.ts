@@ -7,9 +7,7 @@ import { type AuditFieldDiff, diffRows } from './audit';
 import type { CrudCtx } from './crud';
 import type { AdminRow } from './registry';
 import type { AdminResource } from './resource';
-
-const redactedFields = (resource: AdminResource): readonly string[] =>
-  resource.fields.filter((field) => field.sensitive).map((field) => field.name);
+import { maskedInDiff } from './row-projection';
 
 export interface SplitInput {
   /** What the entity's `$schema` judges — it omits sealed columns, so they must not reach it. */
@@ -35,6 +33,35 @@ export function splitSecrets(
     else if (value !== undefined && value !== null && value !== '') secrets[key] = value;
   }
   return { open, secrets };
+}
+
+export interface ClearedSecrets {
+  /** `null` for each sealed column to clear: what the entity's own write reads as "no value". */
+  readonly cleared: Readonly<Record<string, null>>;
+  /** Named, and NOT NULL: there is no "no value" to store. */
+  readonly refused: readonly string[];
+}
+
+/**
+ * The sealed columns a caller asked to CLEAR, by name. Never read off a value: empty and `null` both
+ * mean "unchanged" in a secret's place. A new value beside the request wins — the stored one is gone
+ * either way — and a name that is no sealed column of the update side is dropped, as any other is.
+ */
+export function clearedSecrets(
+  resource: AdminResource,
+  names: readonly string[],
+  typed: Readonly<Record<string, unknown>>,
+): ClearedSecrets {
+  const asked = resource.secretFields.filter(
+    (field) =>
+      names.includes(field.name) && field.on !== 'create' && !Object.hasOwn(typed, field.name),
+  );
+  return {
+    cleared: Object.fromEntries(
+      asked.filter((field) => field.nullable === true).map((field) => [field.name, null]),
+    ),
+    refused: asked.filter((field) => field.nullable !== true).map((field) => field.name),
+  };
 }
 
 /**
@@ -89,7 +116,8 @@ export function onlyFor(
 /**
  * The audit diff of one write. A sealed column gets one entry per WRITE — that it changed, never
  * what it held — and never an entry read off a row: a repository row hides the property, but a
- * hand-written `repo:` override may not, and the diff must not be where a plaintext leaks.
+ * hand-written `repo:` override may not, and the diff must not be where a plaintext leaks. A
+ * `sensitive` or `hidden` column, and a property no column declares, changed without saying to what.
  */
 export function rowDiff(
   resource: AdminResource,
@@ -99,7 +127,7 @@ export function rowDiff(
 ): readonly AuditFieldDiff[] {
   const sealed = new Set(resource.secretFields.map((field) => field.name));
   return [
-    ...diffRows(before, after, { redact: redactedFields(resource) }).filter(
+    ...diffRows(before, after, { redact: maskedInDiff(resource, [before, after]) }).filter(
       (change) => !sealed.has(change.field),
     ),
     ...Object.keys(secrets).map((field) => ({ field, before: REDACTED, after: REDACTED })),

@@ -97,7 +97,8 @@ sidecar so `get()`/`list()` round-trip everything `put()` was handed; sidecars n
 `Content-MD5`), against the same endpoint, region and credentials — but its `get()`/`stat()` read
 through Bun's HEAD, which exposes neither, so there they are absent rather than invented. A plain
 `put()` stays on the Bun client. A metadata name must be a header token and every value printable
-ASCII (`X_INVARIANT` otherwise): S3 carries them as headers.
+ASCII (`X_INVARIANT` otherwise): S3 carries them as headers. The local and memory disks keep any
+string and warn once per field in development and test (`fake.storage.metadata`), `As of 2026-12-23`.
 
 **The local disk writes an object by rename, in an order no crash can make lie.** An object there
 is two files, so a `put()` or `copy()` stages bytes, sidecar and a *pending marker* (the new etag)

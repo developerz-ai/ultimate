@@ -43,7 +43,7 @@ config, a catalog) runs every test.
 | `root-config` · `deleted` · `unknown` · `outside` | a root file, any `app.config.ts`, a vanished module, another directory, a path outside the app | every step |
 
 **`As of 2026-11-29`** — the width is `min(cpu, memory)` read from the cgroup (CPU quota,
-`memory.max`; the machine's figures only when unlimited). On a CI runner (`mode=ci`): every core
+the lower of `memory.high` and `memory.max`; the machine's figures only when unlimited). On a CI runner (`mode=ci`): every core
 and the whole memory limit less 704 MiB. Elsewhere: cores less one for the parent, and the cgroup
 cap less 2.5 GiB up to 16 GiB (no cap: 50% of RAM up to 10 GiB) less 704 MiB. Either way over each
 suite's MEASURED p95 worker peak (1.25 GiB, 1.75 isolated, until measured), re-planned per batch against live free memory, printed up front with the limit it read
@@ -99,6 +99,17 @@ every reader sees:
 
 `--json` carries the same fact twice: `steps[].skipped` per step, and `data.skipped` as the list of
 names beside `data.failed`. `all {n} steps passed` is printed only when nothing was skipped.
+
+**A green run says what it left standing** (`As of 2026-12`): the same line ends
+`— with 1 finding(s), 2 warning(s): contract-diff, unit`, the steps that hold them. Nothing there
+fails the gate; `steps[].findings` and `steps[].warnings` are the text.
+
+**Files that never ran open the last line** (`As of 2026-12`). A `process.exit(0)` in a test, or in code
+it calls, ends `bun test` as a pass with no summary, and every file after it is skipped in silence. The
+step warns `X_TEST_FAILED` with where it stopped, what never ran and the re-run, `steps[].neverRan` is
+the count, and the verdict reads `✓ 3 test file(s) NEVER RAN to the end (unit), so this run does not
+prove them — all 21 steps passed …`. Same in every suite, `x verify merge` and `x test`. Exit 0 until the
+next major; `ULTIMATE_TEST_PROOF=strict` makes it red now.
 
 Every step that ran no check — a skip, a vanished suite, a strict refusal — is printed under the
 table as `skipped: <step> — <reason>` (`no *.e2e.test.ts file in this tree`, `found 3 test(s) and
@@ -207,7 +218,7 @@ because it was slow ([#342](https://github.com/developerz-ai/ultimate/issues/342
 | `e2e` | a real browser (raw CDP) against the app, spawned on a throwaway database when Chrome is present, including offline and SW update |
 | `eval` | prompt scores vs. their recorded baselines, and a prompt with no eval at all |
 | `drift` | schema vs migrations |
-| `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump |
+| `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump. A page that lost its gate, had it loosened or its permission changed for another, or that a shared cache may newly keep though it renders per request, is printed as `X_ROUTE_EXPOSED` and leaves the step green (`As of 2026-12`): read `ok`, never the count of `findings` |
 | `budgets` | per-route JS bytes, the global style layer every document carries (`X_STYLES_GLOBAL_MISSING`), and every route that reads live rows with no island to receive them (`X_LIVE_ROUTE_NO_ISLAND`). **Builds first** when `.x/build-stats.json` is missing, of an earlier measurement rule, or older than the newest app source, `app.config.ts` or `bun.lock` (an upgrade moves bytes with no source touched): `x build --target static --no-preflight --no-capture --out .x/verify-static`, under this step's deadline (`stepTimeoutMs.budgets`), never over a deployable `.x/static`. A failed build is the step's verdict, with the build's own findings. `As of 30.0` |
 | `manifest` | the files an agent reads: `x.manifest.json` **and `openapi.json`** freshness — the one check `x manifest --check` runs (`X_MANIFEST_MISSING` / `X_MANIFEST_DRIFT` / `X_MANIFEST_STALE`) — `.env.example`, a hand-written `AGENTS.md` that exists and is under 12kB, and `x.verify.json` naming only steps the gate runs |
 | `roadmap` | runs wherever `docs/idea/14-roadmap.md` exists — the framework repo, or an app that keeps one: every milestone carries a status marker, and a milestone marked shipped still has the artifacts its own row names. Absent in an app (an `app.config.ts` at the root): reported skipped, owed no `skip` why, never in `unrun` (`As of 2026-12`) — unless `x.verify.json`'s `steps` names `roadmap`, which makes the missing file `X_VERIFY_SUITE_VANISHED` |
@@ -488,7 +499,7 @@ x test [unit|contract|live|job|e2e|eval] [--filter path[,path…]] [--allow-empt
 
 The type rule is `x verify`'s, not a second one — so `x test contract` runs exactly what the gate's `contract` step runs. A selection that matches no files is `X_TEST_NO_FILES` (green with `--allow-empty`); an unknown type is `X_CLI_BAD_FLAG` naming the six and suggesting the nearest.
 
-**Exit codes, `As of 2026-11-19`.** `0`: at least one test ran and none failed. `1`: a test failed — `X_TEST_FAILED`, its cause naming the failing files (up to 5) and its fix rerunning the first one alone (`x test <type> --filter <file> --workers 1`; the whole reproduce line only when bun named no file; `data.reproduce` unchanged). **`1` too when every test the run selected skipped itself** (`ran 0`, `skipped N`): `bun test` exits 0 there, but nothing was checked. The summary reads `live — 0 test(s) ran: all 1 skipped themselves, so nothing was checked`; the finding is `X_TEST_FAILED`, its cause naming any unset `TEST_DATABASE_URL`, `TEST_REDIS_URL` or `TEST_NATS_URL` and its fix starting the test services, then the same selection — or, with nothing unset, a `grep -nE 'skip|needs:'` over the files. `x verify` is unaffected: its steps do not go through this verdict.
+**Exit codes, `As of 2026-11-19`.** `0`: at least one test ran and none failed. `1`: a test failed — `X_TEST_FAILED`, its cause naming the failing files (up to 5) and its fix rerunning the first one alone (`x test <type> --filter <file> --workers 1`; the whole reproduce line only when bun named no file; `data.reproduce` unchanged). **`1` too when every test the run selected skipped itself** (`ran 0`, `skipped N`): `bun test` exits 0 there, but nothing was checked. The summary reads `live — 0 test(s) ran: all 1 skipped themselves, so nothing was checked`; the finding is `X_TEST_FAILED`, its cause naming any unset `TEST_DATABASE_URL`, `TEST_REDIS_URL` or `TEST_NATS_URL` and its fix starting the test services, then the same selection — or, with nothing unset, a `grep -nE 'skip|needs:'` over the files. `x verify` is unaffected: its steps do not go through this verdict. **`0` with files that never ran**: the summary opens `N test file(s) NEVER RAN to the end`, and `ULTIMATE_TEST_PROOF=strict` makes it `1` ([why](#x-verify)).
 
 **In an app root `--affected` narrows by import closure, `As of 2026-11`** — every slice shares the `apps/web` workspace, so the workspace answer ran the whole app. The rule is `x affected`'s `data.tests`, never a second one: a test runs when its imports reach a changed file, transitively; a changed file the import graph cannot speak for (`app.config.ts`, `package.json`, a catalog, anything outside the app) runs every test; a discovered test outside the scanned globs always runs. `data.affected.tests` carries `{ app, all, reason, forcing, files: [{ path, why }] }` — `reason` is `closure: N changed file(s)` or `all: <forcing files>`, `why` is `closure`, `all` or `unmapped`. Outside an app root, `data.affected` has no `tests` and the workspace scope is unchanged.
 

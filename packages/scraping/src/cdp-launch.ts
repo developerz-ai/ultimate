@@ -117,7 +117,12 @@ export const chromeLaunchFlags = (
   // starts, and `x shot`'s browser-wide interception paused it and logged it as an off-list request
   // of the page under test (CI, 2026-10-09). A test browser runs no page it was not handed.
   '--disable-component-extensions-with-background-pages',
-  ...(allowedPorts.length === 0 ? [] : [`--explicitly-allowed-ports=${allowedPorts.join(',')}`]),
+  // Beside the ports, WebGL in software: Chrome no longer falls back to it unasked, so a page that
+  // draws with it was blank on a machine with no GPU (Chrome 159, 2026-12-23). `unsafe` is about
+  // hostile shaders, so only a launch that drives pages it serves itself asks for it.
+  ...(allowedPorts.length === 0
+    ? []
+    : [`--explicitly-allowed-ports=${allowedPorts.join(',')}`, '--enable-unsafe-swiftshader']),
   'about:blank',
 ];
 

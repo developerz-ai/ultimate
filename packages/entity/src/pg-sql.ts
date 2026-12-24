@@ -10,11 +10,12 @@ import type { EntityCore } from './entity';
 import { SOFT_DELETE_COLUMN } from './entity';
 import { searchUndeclared } from './feature-errors';
 import { microsToIso, seekAlias } from './instant';
+import { equalsNoValue } from './operand-value';
 import { operatorUnknown } from './operator';
 import { allColumns, arrayLiteral, columnsOf, physicalName } from './pg-row';
 import { inListSql, NEVER } from './pg-sql-in';
 import { orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
-import { equalsNoValue, operandFor } from './predicate-operand';
+import { operandFor, operandKind } from './predicate-operand';
 import { viaTarget } from './predicate-screen';
 import type { Predicate, QueryPlan, SortKey } from './tenancy';
 import { isTextContains, textContainsSql } from './text-contains';
@@ -91,9 +92,9 @@ const predicateSql = <Row>(entity: EntityCore<Row>, asked: Predicate): SqlFragme
     case 'eq':
       return value === null ? sql`${column} is null` : sql`${column} = ${value}`;
     case 'neq':
-      // Text that is no uuid is distinct from every row, the NULL ones included — memory's answer;
-      // bound, it was `22P02` (`predicate-operand.ts`).
-      if (equalsNoValue(kindOf(entity, predicate.column), value)) return sql`true`;
+      // A value the kind cannot hold is distinct from every row, the NULL ones included — memory's
+      // answer; bound, it was `22P02` or `22003` (`operand-value.ts`).
+      if (equalsNoValue(operandKind(entity, predicate.column), value)) return sql`true`;
       // `is distinct from` so a null on either side compares as a value, not as unknown.
       return sql`${column} is distinct from ${value}`;
     case 'in':
@@ -121,7 +122,11 @@ const predicateSql = <Row>(entity: EntityCore<Row>, asked: Predicate): SqlFragme
     // the one meaning `@>` cannot have there; on `jsonb` and arrays it stays containment.
     case 'contains':
       return isTextContains(kindOf(entity, predicate.column))
-        ? textContainsSql(column, value)
+        ? textContainsSql(
+            column,
+            value,
+            columnFor(entity.$columns, predicate.column)?.$meta.collation,
+          )
         : containmentSql(entity, predicate, 'contains');
     case 'contained-by':
       return containmentSql(entity, predicate, 'contained-by');

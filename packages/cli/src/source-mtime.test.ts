@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { newestSourceMtime } from './source-mtime';
 
 const roots: string[] = [];
@@ -50,6 +50,42 @@ describe('unit · newestSourceMtime', () => {
     const root = await tree();
     at(root, 'apps/web', 4000);
     expect(await newestSourceMtime(root)).toBe(4_000_000);
+  });
+
+  // An island's imported JSON grew to 88 KB in place, and `budgets` was green on the old 93 KB.
+  test.each([
+    'apps/web/app/map/countries.json',
+    'apps/web/app/map/map.css',
+    'apps/web/app/map/pin.svg',
+    'apps/web/public/font.woff2',
+    'packages/i18n/catalogs/en.json',
+    'packages/maps/data/tiles.txt',
+    'site/content/hello.md',
+    'tsconfig.json',
+    'package.json',
+    'apps/web/package.json',
+  ])('%s is an input of the build, edited in place', async (path) => {
+    const root = await tree();
+    await Bun.write(join(root, path), 'x\n');
+    at(root, path, 6000);
+    for (let dir = dirname(path); dir !== '.'; dir = dirname(dir)) at(root, dir, 1000);
+    expect(await newestSourceMtime(root)).toBe(6_000_000);
+  });
+
+  test('what no build reads moves nothing: installs, output, dot directories, declarations', async () => {
+    const root = await tree();
+    for (const path of [
+      'apps/web/node_modules/pkg/index.js',
+      'packages/ui/dist/index.js',
+      'apps/web/.cache/a.json',
+      'apps/web/site/types.d.ts',
+      'docs/notes.md',
+    ]) {
+      await Bun.write(join(root, path), 'x\n');
+      at(root, path, 7000);
+      for (let dir = dirname(path); dir !== '.'; dir = dirname(dir)) at(root, dir, 1000);
+    }
+    expect(await newestSourceMtime(root)).toBe(1_000_000);
   });
 
   test('app.config.ts and bun.lock count, outside every source glob', async () => {

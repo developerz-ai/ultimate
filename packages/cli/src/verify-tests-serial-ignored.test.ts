@@ -48,7 +48,15 @@ describe('unit · an unsharded serial suite runs only the discovered files', () 
     const calls: (readonly string[])[] = [];
     const runner = async (command: readonly string[], _o?: ExecOptions): Promise<ExecResult> => {
       calls.push(command);
-      return { command, ok: true, code: 0, stdout: '', stderr: '', durationMs: 1 };
+      // Counts, as every finished `bun test` prints: exit 0 without them is a run that left early.
+      return {
+        command,
+        ok: true,
+        code: 0,
+        stdout: ' 1 pass\n 0 fail\n',
+        stderr: '',
+        durationMs: 1,
+      };
     };
     const outcome = await bareTestStep('live').run({ root, runner, workers: 8 });
     expect(outcome.ok).toBe(true);

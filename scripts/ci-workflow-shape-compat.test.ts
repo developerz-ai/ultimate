@@ -4,6 +4,7 @@
 // `issues: write` held by the filing job alone. Reads the REAL workflows.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { PART_SERVICES } from './ci-gate-matrix';
 import { COMPAT_WORKFLOW, readCompatMatrix } from './compat-cells';
 import { expr, jobOf, readWorkflow, text } from './lib/ci-workflow-read';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
@@ -20,11 +21,6 @@ const cell = jobOf(compat, 'cell');
 const file = jobOf(compat, 'file');
 const matrix = readCompatMatrix(raw);
 const NOT_CANCELLED = expr('!cancelled()');
-
-/** The services and URLs `ci.yml`'s plan step hands a part, by its `needs` level. */
-const planEnv = (await readWorkflow('ci.yml')).jobs?.['tested']?.steps?.find(
-  (step) => step.id === 'plan',
-)?.env;
 
 describe('unit · compat.yml is weekly and never a gate', () => {
   test('a schedule and a manual dispatch, nothing a push or a PR starts', () => {
@@ -54,11 +50,11 @@ describe('unit · compat.yml runs the gate’s parts, as the gate splits them', 
 
   test('a part starts the services and exports the URLs its ci.yml part does', () => {
     const split = (value: unknown, by: string) => text(value).split(by).filter(Boolean);
-    expect(planEnv).toBeDefined();
     for (const part of matrix.parts) {
-      const level = part.only === 'unit' ? 'DATABASE' : 'ALL';
-      expect(part.services, part.name).toEqual(split(planEnv?.[`${level}_SERVICES`], ' '));
-      expect(part.urls, part.name).toEqual(split(planEnv?.[`${level}_URLS`], '|'));
+      const level = PART_SERVICES[part.only === 'unit' ? 'database' : 'services'];
+      expect(level).toBeDefined();
+      expect(part.services, part.name).toEqual(split(level?.services, ' '));
+      expect(part.urls, part.name).toEqual(split(level?.urls, '|'));
     }
   });
 

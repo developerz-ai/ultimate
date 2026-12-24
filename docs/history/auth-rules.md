@@ -146,3 +146,41 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 - **MFA's second leg is `completeMfa(auth, challenge, code)`** (`mfa-challenge.ts`). `X_MFA_REQUIRED`'s
   `meta.challenge` is a `seal()` value, never a bare user id; the code is reserved against the three
   buckets before it is compared; a recovery code is consumed by one conditional UPDATE. Full rule: `docs/history/auth.md`.
+
+## Installed ports are read where they are used
+
+- **Every installed port is read where it is USED, never captured by `defineAuth`** (`auth-ports.ts`,
+  31.3): `limiter`, `orgLimiter`, `orgRateLimit`, `totpReplay` are getters, rebuilt only when the
+  install changes. The boot installs after `runtime.ts` loads; a captured port was per-pod memory
+  for life. Installed at construction: judged then; not yet: judged at first use
+  (`X_AUTH_LIMITER_NOT_SHARED` there). `limiter-install.test.ts` "installed AFTER defineAuth".
+
+## A TOTP secret that decodes to zero bytes
+
+- **A TOTP secret that decodes to zero bytes is NO key**: `verifyTotp` returns the generic failure
+  (`{ ok: false, step: null }`), `totpCode` and `enrolTotp` throw `X_MFA_SECRET_INVALID`. The secret
+  never reaches `cause:`/`fix:`. No length floor beyond one byte.
+
+## Anonymous registration
+
+- **An anonymous registration is bounded, and reaped**: ≤ 10 `redirect_uris` of ≤ 2,048 chars
+  (`invalid_client_metadata`), keyed by `ipKey`; `storeClient(…, true)` mints a
+  `DYNAMIC_CLIENT_PREFIX` (`d_`) id, and `purge` deletes a `d_` client older than the idle window
+  that nothing names — never an app-registered `c_` one. Both stores run `dynamicClientPurgeCase`.
+
+## `verifyApiKey`: the env label and the touch
+
+- **`verifyApiKey` refuses an `env` segment that is not the stored prefix's, and touches
+  `lastUsedAt` at most once per `API_KEY_TOUCH_MS`** — above the seam, so both adapters agree.
+
+## `emailDomains` is what lets a registered issuer vouch for an address
+
+- **`emailDomains` is what lets a registered issuer vouch for an address** (`email-domain-trust.ts`,
+  shared with SAML). Without it (`oauth-link-rules.ts`): the org its sign-in names, or an account it
+  already signs in; one outside every org only when the sign-in names no org.
+- An account it MAKES is unstamped, and `AuthAccount.unprovenEmail` says so on the link. The stamp
+  alone could not: an app stamps a row when somebody clicks its "verify your email", and that person
+  is the address's owner, not the account's. So every door that proves an address and holds no session
+  asks `assertNotHeld`, and what the app says of the issuer today (`issuerProvenFor`) outranks the
+  record. Wiring states its domains when it is BUILT (`stateEmailDomains`): `oidcLogin` and
+  `oidcDiscovery` register their provider at the first request, too late for a process whose first sign-in is somebody else's.

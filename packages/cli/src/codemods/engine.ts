@@ -5,6 +5,7 @@
 import { renderThrowable } from '@ultimat3/core';
 import { compareVersions } from '../upgrade-plan';
 import type { Codemod, CodemodApp, CodemodSkip } from './codemod';
+import { runCodemod } from './line-endings';
 
 export interface CodemodOutcome {
   readonly id: string;
@@ -128,7 +129,7 @@ export async function runCodemods(input: {
     const before = stagedView(app, layers, new Map(), seen);
     const head = { id: codemod.id, since: codemod.since, summary: codemod.summary };
     try {
-      const result = await codemod.run(stagedView(app, layers, top, seen));
+      const result = await runCodemod(codemod, stagedView(app, layers, top, seen));
       const changed = await changedBy(top, before);
       layers.push(top);
       applied.push({ ...head, changed, skipped: result.skipped });

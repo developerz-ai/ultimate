@@ -9,6 +9,7 @@ import { moneyCursorText } from './keyset-seek';
 import type { AdminFilter, AdminListQuery, AdminRow, AdminSort } from './registry';
 import { rowId } from './registry';
 import { type AdminResource, repoOf } from './resource';
+import { maskedFieldsOf } from './row-projection';
 
 export interface AdminCursor {
   readonly field: string;
@@ -163,6 +164,10 @@ export function pageFrom<Row extends AdminRow>(
   const last = rows[rows.length - 1];
   const first = rows[0];
 
+  // Signed is not sealed: a cursor is text anyone may read, in a URL and in a tool's answer. Under a
+  // sort by a column the admin does not show it names the row alone, and `fetchPage` reads the rest.
+  const masked = maskedFieldsOf(resource).has(sort.field);
+  const value = (row: Row): string | null => (masked ? null : cursorValue(row, sort.field));
   const hasMore = backwards ? true : overflow;
   const hasPrevious = backwards ? overflow : incoming !== null;
 
@@ -173,7 +178,7 @@ export function pageFrom<Row extends AdminRow>(
       ? encodeAdminCursor(resource, {
           direction: 'after',
           field: sort.field,
-          value: cursorValue(last, sort.field),
+          value: value(last),
           id: rowId(last, resource.idField),
         })
       : null,
@@ -187,7 +192,7 @@ export function pageFrom<Row extends AdminRow>(
         ? encodeAdminCursor(resource, {
             direction: 'before',
             field: sort.field,
-            value: cursorValue(first, sort.field),
+            value: value(first),
             id: rowId(first, resource.idField),
           })
         : null,
@@ -198,6 +203,28 @@ export async function fetchPage<Row extends AdminRow>(
   resource: AdminResource<Row>,
   req: PageRequest = {},
 ): Promise<AdminPage<Row>> {
-  const fetched = await repoOf(resource).list(listQuery(resource, req));
-  return pageFrom(resource, req, fetched);
+  const asked = await positioned(resource, req);
+  const fetched = await repoOf(resource).list(asked.query);
+  return pageFrom(resource, asked.req, fetched);
+}
+
+/**
+ * The query, its position completed for a cursor that names only its row (`pageFrom`): the boundary
+ * is that row's value as it is now. A row that is gone has no position, so the answer is page one.
+ */
+async function positioned<Row extends AdminRow>(
+  resource: AdminResource<Row>,
+  req: PageRequest,
+): Promise<{ readonly query: AdminListQuery; readonly req: PageRequest }> {
+  const query = listQuery(resource, req);
+  const bound = query.after ?? query.before;
+  if (bound === undefined || !maskedFieldsOf(resource).has(bound.field)) return { query, req };
+  const row = await repoOf(resource).find(bound.id);
+  if (row === null) {
+    const { cursor: _gone, ...first } = req;
+    return { query: listQuery(resource, first), req: first };
+  }
+  const { after, before: _before, ...rest } = query;
+  const at = { ...bound, value: cursorValue(row, bound.field) };
+  return { query: { ...rest, ...(after === undefined ? { before: at } : { after: at }) }, req };
 }

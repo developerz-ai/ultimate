@@ -22,6 +22,10 @@
 *.tgz binary
 *.tar binary
 
+# Pending release notes: two branches that each add a bullet both keep it when merged locally. A
+# heading this doubles is folded by the release (`scripts/lib/changelog-pending.ts`).
+docs/changelog/unreleased.md merge=union
+
 # Generated, not authored. `linguist-generated` collapses these in GitHub diffs and keeps them out
 # of the language statistics; `-diff` stops git from producing a textual diff for them at all.
 #

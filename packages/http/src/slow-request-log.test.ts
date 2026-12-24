@@ -3,13 +3,14 @@
 // request's age is set on its context rather than slept, so the test pins the decision, not a clock.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { instrument, runWithContext, structuredLogger } from '@ultimat3/core';
-import { defineHttpConfig, type HttpConfigInput } from './config';
+import { defineHttpConfig, type HttpConfig, type HttpConfigInput } from './config';
 import { asCtx, type RequestContext, requestContext } from './context';
 import { UltimateRequest } from './request';
 import { subscribeRequestTimings } from './request-timings';
 import { textResponse } from './response';
 import { httpRouter } from './router';
-import { SLOW_REQUEST_MESSAGE } from './slow-request-log';
+import { httpServer } from './server';
+import { SLOW_REQUEST_MESSAGE, slowThresholdMs } from './slow-request-log';
 import { stageRunners } from './stages';
 
 const never = (): never => expect.unreachable('the limiter is not consulted by these stages');
@@ -110,6 +111,61 @@ describe('the slow-request line', () => {
   test('the threshold is the configured one', async () => {
     expect(slowLines(await serve(300, { slowRequestMs: 250 }))).toHaveLength(1);
     expect(slowLines(await serve(200, { slowRequestMs: 250 }))).toHaveLength(0);
+  });
+
+  test('a route with its own figure is judged by it, and every other route by the shared one', async () => {
+    // A long poll holds a request open on purpose: the one route's 0 silences it alone.
+    const longPoll = { slowRequestMsByRoute: { '/report': 0 } };
+    expect(slowLines(await serve(25_000, longPoll))).toHaveLength(0);
+    const waits = { slowRequestMsByRoute: { '/report': 30_000 } };
+    expect(slowLines(await serve(25_000, waits))).toHaveLength(0);
+    expect(slowLines(await serve(31_000, waits))[0]?.['thresholdMs']).toBe(30_000);
+    const other = { slowRequestMsByRoute: { '/events': 0 } };
+    expect(slowLines(await serve(1_200, other))).toHaveLength(1);
+  });
+
+  test("a route's own figure works with the shared line off, handler split included", async () => {
+    const [line] = slowLines(
+      await serve(600, { slowRequestMs: 0, slowRequestMsByRoute: { '/report': 500 } }),
+    );
+    expect(line?.['thresholdMs']).toBe(500);
+    expect(Number(line?.['handlerMs'])).toBeGreaterThan(0);
+  });
+
+  test('a config written by hand without the field serves, judged by the shared figure', () => {
+    const { slowRequestMsByRoute: _absent, ...byHand } = defineHttpConfig({
+      rateLimit: { scope: 'process' },
+    });
+    const config: HttpConfig = byHand;
+    expect(slowThresholdMs(config, '/report')).toBe(config.slowRequestMs);
+    expect(() => httpServer({ routes: [], role: 'web', config })).not.toThrow();
+  });
+
+  test('a figure that is not a whole number of milliseconds is refused by route', () => {
+    expect(() => defineHttpConfig({ slowRequestMsByRoute: { '/report': Number.NaN } })).toThrow(
+      "slowRequestMsByRoute['/report']",
+    );
+  });
+
+  test('a route the server does not mount is refused at construction, naming the near ones', () => {
+    const route = {
+      method: 'GET' as const,
+      path: '/v1/events',
+      meta: { name: 'events', auth: 'public' as const },
+      handler: () => textResponse('ok'),
+    };
+    const build = (path: string) =>
+      httpServer({
+        routes: [route],
+        role: 'web',
+        config: defineHttpConfig({
+          rateLimit: { scope: 'process' },
+          slowRequestMsByRoute: { [path]: 0 },
+        }),
+      });
+    expect(() => build('/v1/event')).toThrow('X_CONFIG_INVALID');
+    expect(() => build('/v1/event')).toThrow('/v1/event');
+    expect(() => build('/v1/events')).not.toThrow();
   });
 
   test('without the boot subscriber the line still carries total and the handler split', async () => {

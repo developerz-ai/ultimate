@@ -3,6 +3,7 @@
 // `cmd-dev-restart.live.test.ts`.
 
 import { describe, expect, jest, test } from 'bun:test';
+import { tempTree } from '@ultimat3/testing';
 import { DEV_SUPERVISOR_PID_ENV } from './dev-child-watch';
 import type { DevChild } from './dev-supervisor';
 import {
@@ -101,6 +102,58 @@ describe('unit · superviseDev', () => {
     expect(spawned[2]?.command.slice(1)).toEqual(['/x/bin.ts', 'dev', '--port', '1']);
     expect(spawned.every((child) => child.env[DEV_CHILD_ENV] === '1')).toBe(true);
   });
+
+  // A syntax error in `app.config.ts`, saved under a running `x dev`: the child that read it could
+  // not boot, and `x dev` ended with it, so the save that repaired the file reached nobody.
+  test('a child a save could not boot is waited out: the next save boots another', async () => {
+    const { spawned, spawn } = fakeChildren([DEV_RESTART_EXIT_CODE, 1, 1, 0]);
+    let saves = 0;
+    const nextSave = async (): Promise<boolean> => {
+      saves += 1;
+      return true;
+    };
+    const code = await superviseDev({ bin: '/x/bin.ts', argv: ['dev'], env: {}, spawn, nextSave });
+    expect([code, spawned.length, saves]).toEqual([0, 4, 2]);
+  });
+
+  test('the first boot failing, a crash code, and a root that is gone all end x dev', async () => {
+    const run = async (codes: readonly number[], again = true) => {
+      const { spawned, spawn } = fakeChildren(codes);
+      const nextSave = async (): Promise<boolean> => again;
+      const code = await superviseDev({ bin: '/b', argv: ['dev'], env: {}, spawn, nextSave });
+      return [code, spawned.length];
+    };
+    expect(await run([1, 0])).toEqual([1, 1]);
+    expect(await run([DEV_RESTART_EXIT_CODE, 137, 0])).toEqual([137, 2]);
+    expect(await run([DEV_RESTART_EXIT_CODE, 1, 0], false)).toEqual([1, 2]);
+  });
+
+  // Real processes: that a child came up is said over IPC, and only by one that did.
+  test('a restarted child that came up and then crashed is the answer, never a wait', async () => {
+    const run = async (argv: readonly string[]) => {
+      await using tree = tempTree('x-dev-supervisor-');
+      await Bun.write(
+        `${tree.path}/bin.ts`,
+        `import { childRestart } from ${JSON.stringify(`${import.meta.dir}/dev-supervisor.ts`)};
+const turn = Bun.file(import.meta.dir + '/turn');
+const first = !(await turn.exists());
+await Bun.write(turn, '1');
+if (first) process.exit(${String(DEV_RESTART_EXIT_CODE)});
+if (Bun.argv.includes('up')) childRestart(import.meta.dir, Bun.env).adopt(null);
+JSON.parse('uncaught');
+`,
+      );
+      let waits = 0;
+      const nextSave = async (): Promise<boolean> => {
+        waits += 1;
+        return false;
+      };
+      const input = { bin: `${tree.path}/bin.ts`, argv, env: Bun.env, nextSave };
+      return [await superviseDev(input), waits];
+    };
+    expect(await run(['up'])).toEqual([1, 0]);
+    expect(await run(['refused'])).toEqual([1, 1]);
+  }, 20_000);
 
   test('its signal handlers are removed once the last child exits', async () => {
     const before = process.listenerCount('SIGINT');

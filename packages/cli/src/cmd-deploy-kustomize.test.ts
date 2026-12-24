@@ -102,8 +102,8 @@ describe('unit · x deploy --method kustomize', () => {
     expect(at(base[0], 'resources')).toEqual([
       'deployments.yaml',
       'services.yaml',
-      'migrate-job.yaml',
       'networkpolicies.yaml',
+      'migrate-job.yaml',
     ]);
     expect(
       at(await byName(root, 'shop-web'), 'spec', 'template', 'spec', 'containers', 0, 'image'),
@@ -137,12 +137,17 @@ describe('unit · x deploy --method kustomize', () => {
     expect(at(result.data, 'migrateJob')).toBe(name);
     // Argo CD applies wave -1 and waits for it to be healthy (a Job: complete) before wave 0.
     expect(at(job, 'metadata', 'annotations')).toEqual({ 'argocd.argoproj.io/sync-wave': '-1' });
-    // Only the Job carries the component label the second step selects on.
-    for (const file of ['deployments.yaml', 'services.yaml', 'networkpolicies.yaml']) {
-      for (const object of await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/${file}`)) {
-        expect(at(object, 'metadata', 'labels', 'app.kubernetes.io/component')).not.toBe('migrate');
+    // The component label the second step selects on is the Job's and its NetworkPolicy's alone: the
+    // pod is fenced by the apply that starts it, and no role is submitted.
+    const labelled: string[] = [];
+    for (const file of ['deployments', 'services', 'networkpolicies', 'migrate-job']) {
+      for (const object of await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/${file}.yaml`)) {
+        if (at(object, 'metadata', 'labels', 'app.kubernetes.io/component') === 'migrate') {
+          labelled.push(String(object['kind']));
+        }
       }
     }
+    expect(labelled).toEqual(['NetworkPolicy', 'Job']);
     // The selector is the Job's own labels: it deletes that Job and nothing else.
     expect(at(job, 'metadata', 'labels')).toMatchObject({
       'app.kubernetes.io/instance': 'shop',
@@ -374,7 +379,8 @@ describe('unit · x deploy --method kustomize', () => {
       const docs: unknown = Bun.YAML.parse(built.stdout.toString());
       const all = Array.isArray(docs) ? docs : [docs];
       expect(all.map((doc) => at(doc, 'metadata', 'namespace'))).toEqual(all.map(() => 'prod'));
-      expect(all.length).toBe(10);
+      // Per role a Deployment, a Service and a NetworkPolicy; the migrate Job and its own policy.
+      expect(all.length).toBe(11);
     },
   );
 });

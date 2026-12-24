@@ -15,6 +15,7 @@ import {
 } from '@ultimat3/core';
 import { assertNoSchemaDrift, checkDrift, migrate } from '@ultimat3/db';
 import { loadAppRuntime } from './app-runtime';
+import { bootFailed } from './boot-failed';
 import { acceptCreatedTables } from './db-accept-created';
 import { type BootedHold, holdWhileBooting } from './hold';
 import { rolePorts, startMetricsEndpoint } from './metrics-endpoint';
@@ -203,8 +204,24 @@ async function serveAppBound(
  * What `apps/web/server.ts` calls. Returns for `migrate` — the process is meant to exit — and
  * holds for every other role until core's drain completes, so SIGTERM from a rolling restart takes
  * the three-phase path (stop accepting, finish in-flight, close) instead of killing a query.
+ *
+ * A boot that fails rejects, and is said first: one `fatal` line with the role, code, cause and
+ * fix (`boot-failed.ts`), which is all an entry that does not catch it prints.
  */
 export async function runRole(input: ServeOptions): Promise<StartedApp> {
+  const told = { already: false };
+  try {
+    return await startRole(input, told);
+  } catch (error) {
+    throw bootFailed(error, {
+      role: input.role ?? input.env['ROLE'] ?? 'web',
+      said: told.already,
+    });
+  }
+}
+
+/** `told.already` is set once a supervised child has said its own refusal. */
+async function startRole(input: ServeOptions, told: { already: boolean }): Promise<StartedApp> {
   // The role FIRST: a bad `ROLE` is refused before the root is read at all, so a boot that was
   // always going to fail creates nothing under it — the same order `resolveServices` is held to.
   const role = input.role ?? roleFromEnv(input.env);
@@ -265,6 +282,7 @@ export async function runRole(input: ServeOptions): Promise<StartedApp> {
     retire?.disarm();
     // Said as this child, and `fatal` for a refusal no restart can fix (`supervise-child.ts`).
     link?.refused(error);
+    told.already = link !== undefined;
     throw error;
   }
   const { app, hold } = booted;

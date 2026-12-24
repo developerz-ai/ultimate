@@ -12,28 +12,24 @@
 // to answer: `running` goes false, everything is let go, and the process asks again on a backoff.
 
 import { logger, renderThrowable, uuidV7, withSpan } from '@ultimat3/core';
-import type { AdvisoryLock } from './advisory-lock';
-import type { ChangeEvent, ChangeFeed } from './changefeed';
+import type { ChangeEvent } from './changefeed';
 import { ReplicationFailedError } from './errors';
-import type { Transport } from './fanout';
 import { encodeResync, RESYNC_SUBJECT } from './replication-resync';
+import type { Replicator, ReplicatorOptions, ReplicatorStats } from './replicator-contract';
 import { type DeadlineOutcome, withinStopDeadline } from './replicator-deadline';
-import { encodeEnvelope } from './replicator-envelope';
+import { bareEnvelope, fitEnvelope } from './replicator-fit';
 import { handOver } from './replicator-handover';
-import { heldBy, type PassHeartbeat } from './replicator-heartbeat';
+import { heldBy } from './replicator-heartbeat';
 import { busAway, fencedOut, PUBLISH_RETRY_DELAYS_MS } from './replicator-publish';
 import { connectionLost, RedialCurve } from './replicator-reconnect';
+import { RefusedChange, saySkipped } from './replicator-refusal';
 import { ResyncDebt } from './replicator-resync';
 import { changeSubject, normalize } from './replicator-subject';
-import {
-  defaultBackoff,
-  policyDelay,
-  type ReconnectBackoff,
-  type Rng,
-  type Scheduler,
-} from './thundering-herd';
+import { sayTail } from './replicator-tail';
+import { defaultBackoff, policyDelay } from './thundering-herd';
 import { unrefScheduler } from './unref-scheduler';
 
+export type { Replicator, ReplicatorOptions, ReplicatorStats } from './replicator-contract';
 // The subjects and the normalize step live next door; their importers keep this path.
 export {
   CHANGE_SUBJECT_ALL,
@@ -41,52 +37,6 @@ export {
   changeSubject,
   normalize,
 } from './replicator-subject';
-
-export interface ReplicatorOptions {
-  readonly feed: ChangeFeed;
-  readonly transport: Transport;
-  readonly lock: AdvisoryLock;
-  /** Resume position, normally the last lsn this replicator persisted. */
-  readonly from?: string;
-  readonly subjectOf?: (change: ChangeEvent) => string;
-  readonly backoff?: ReconnectBackoff;
-  readonly rng?: Rng;
-  /** The timer a restart waits on. Injected so a test proves the takeover loop without sleeping. */
-  readonly schedule?: Scheduler;
-  /** Each change handled is a pass held open on it: the role's liveness sees a wedged publish. */
-  readonly heartbeat?: PassHeartbeat;
-}
-
-export interface ReplicatorStats {
-  readonly published: number;
-  readonly skipped: number;
-  readonly outOfOrder: number;
-  /** Streams this replicator brought back after one ended on its own. */
-  readonly restarts: number;
-  /**
-   * Why this replicator is not running although nothing stopped it — the stream's own reason, the
-   * last restart's, or the change (table, lsn, how many times) the bus keeps refusing. `null`
-   * while it runs, and after a `stop()`.
-   */
-  readonly failure: string | null;
-}
-
-export interface Replicator {
-  /** `false` = another replicator holds the lock; this process must stay `/readyz` false. */
-  start(): Promise<boolean>;
-  stop(): Promise<void>;
-  /**
-   * `true` only while this process is REPLICATING: a stream is pumping under the lock, and no
-   * change is waiting on a publish the bus keeps refusing. `false` the moment the stream ends or
-   * the lock is lost, and through every restart that has yet to publish the change it owes — the
-   * one fact a readiness check has to read.
-   */
-  readonly running: boolean;
-  lastLsn(): string | null;
-  stats(): ReplicatorStats;
-  /** Delay before the next takeover attempt, jittered so N standbys do not collide. */
-  retryDelayMs(attempt: number): number;
-}
 
 /** One `begin()`: the stream and the lock grant that belong together. */
 interface Run {
@@ -96,14 +46,6 @@ interface Run {
   from?: string | undefined;
   /** The last `seq` it got onto the bus. */
   sent: number;
-}
-
-/** The change a run could not publish, kept until one goes out. */
-interface Refusal {
-  readonly table: string;
-  readonly lsn: string;
-  readonly error: string;
-  times: number;
 }
 
 export { STOP_DEADLINE_MS } from './replicator-deadline';
@@ -140,6 +82,8 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
   let endBlipWait: (() => void) | undefined;
   /** Stops listening for the lock being lost. Held only while this replicator holds the lock. */
   let unwatchLock: (() => void) | undefined;
+  /** Stops hearing the bus come back. Held from `start()` to `stop()`, whatever run is between. */
+  let unhear: (() => void) | undefined;
   const unwatch = (): void => {
     unwatchLock?.();
     unwatchLock = undefined;
@@ -153,7 +97,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
   const curve = new RedialCurve((count) => retryDelayMs(count), options.rng ?? Math.random);
   /** Counts the starts a `stop()` stopped waiting for — read by the `begin` it gave up on. */
   let givenUp = 0;
-  let refusal: Refusal | null = null;
+  const refusal = new RefusedChange();
   const resync = new ResyncDebt<Run>();
 
   const bounded = (goodbye: Promise<void>) => withinStopDeadline(schedule, goodbye);
@@ -211,6 +155,52 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       publishThroughBlip(run, RESYNC_SUBJECT, encodeResync({ producer, reason })),
     );
 
+  /**
+   * The current run's count, said with no change behind it (`replicator-tail.ts`): what this
+   * process published into a connection that was already dead, no later sequence shows on a quiet
+   * app. A `beat` is the timer's; any other says something may have been lost.
+   */
+  const said = (beat: boolean): void => {
+    const run = current;
+    if (run === undefined || run.over !== null) return;
+    const through = options.feed.position?.() ?? undefined;
+    void sayTail(options.transport, {
+      producer,
+      sent: run.sent,
+      ...(through === undefined ? {} : { through }),
+      ...(run.sent > 0 || run.from === undefined ? {} : { from: run.from }),
+      beat,
+    });
+  };
+
+  /**
+   * One change onto the bus, whole. One it has refused run after run goes out bare instead, on the
+   * framework's own subject (`subjectOf` may be what it will not take). `false`: that was refused
+   * too, by a bus that then took the count with a hole in it, so every node knows it missed one and
+   * the change is passed over. A bus that takes neither has told nobody: it is asked again.
+   */
+  const carried = async (run: Run, change: ChangeEvent): Promise<boolean> => {
+    const stamp = { seq, producer, from: seq === 1 ? run.from : undefined };
+    try {
+      if (refusal.stuck(change)) {
+        await publishThroughBlip(run, changeSubject(change), bareEnvelope(change, stamp));
+      } else {
+        const envelope = fitEnvelope(change, stamp, options.transport.maxPayloadBytes);
+        await publishThroughBlip(run, subjectOf(change), envelope);
+      }
+      return true;
+    } catch (thrown) {
+      const live = (): boolean => current === run && run.over === null;
+      const last = live() && refusal.stuck(change);
+      if (last && (await sayTail(options.transport, { producer, sent: seq }))) {
+        saySkipped(change, thrown);
+        return false;
+      }
+      refusal.refused(change, thrown, live());
+      throw thrown;
+    }
+  };
+
   const changeHandler =
     (run: Run) =>
     async (raw: ChangeEvent): Promise<void> => {
@@ -232,39 +222,19 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       }
       await withSpan('realtime.replicate', async () => {
         seq += 1;
-        try {
-          const from = seq === 1 ? run.from : undefined;
-          const envelope = encodeEnvelope(change, seq, producer, undefined, from);
-          await publishThroughBlip(run, subjectOf(change), envelope);
-        } catch (thrown) {
-          const error = renderThrowable(thrown);
-          const same = refusal !== null && refusal.lsn === change.lsn;
-          refusal = {
-            table: change.table,
-            lsn: change.lsn,
-            error,
-            times: same ? (refusal?.times ?? 0) + 1 : 1,
-          };
-          throw thrown;
-        }
+        const sent = await carried(run, change);
         lastLsn = change.lsn;
         run.sent = seq;
-        published += 1;
+        if (sent) published += 1;
+        else skipped += 1;
         // Progress: the next death waits the base delay again, and nothing is owed any more.
         curve.progress();
-        if (refusal !== null) {
-          refusal = null;
+        if (refusal.owed) {
+          refusal.clear();
           if (pumping) failure = null;
         }
       });
     };
-
-  /** What `stats().failure` says while a change keeps being refused: which one, and how often. */
-  const describeFailure = (reason: string): string =>
-    refusal === null
-      ? reason
-      : `${refusal.table} at lsn ${refusal.lsn} could not be published ` +
-        `(${refusal.times} time(s) in a row): ${refusal.error}`;
 
   const begin = async (): Promise<boolean> => {
     const givenUpAtEntry = givenUp;
@@ -311,7 +281,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       const onResume = (at: string): void => {
         run.from = at;
       };
-      const handlers = { onChange, onEnd: end, onResync, onResume };
+      const handlers = { onChange, onEnd: end, onResync, onResume, onConfirm: () => said(true) };
       await options.feed.start(from === undefined ? handlers : { from, ...handlers });
       fed = true;
       if (run.over !== null) {
@@ -336,7 +306,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
     // AFTER the feed is pumping, never before: `pumping` is what `start()` answers `true` from and
     // what `stop()` reads to decide there is anything to tear down.
     pumping = true;
-    if (refusal === null) failure = null;
+    if (!refusal.owed) failure = null;
     // Now, not on the next change: a quiet table would stay stale until its next write.
     void sayResync(run).catch((thrown: unknown) => {
       logger.warn('replicator.resync_unpublished', {
@@ -344,6 +314,9 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
         error: renderThrowable(thrown),
       });
     });
+    // Before anything follows it: the run before this one may have died with changes nobody read.
+    // Without a place to say, its first change is the gap; a recreated slot was said just above.
+    if (run.from !== undefined) said(false);
     logger.info('replicator started', { source: options.feed.source, key: options.lock.key });
     return true;
   };
@@ -375,7 +348,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
    */
   const retry = (lost: boolean): void => {
     if (stopped) return;
-    const wait = curve.next(lost && refusal === null);
+    const wait = curve.next(lost && !refusal.owed);
     cancelRetry = schedule(() => {
       cancelRetry = undefined;
       // `pumping` already: the owner called `start()` itself while this timer was armed.
@@ -387,7 +360,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
           else retry(false);
         },
         (thrown: unknown) => {
-          failure = describeFailure(renderThrowable(thrown));
+          failure = refusal.describe(renderThrowable(thrown));
           logger.warn('replicator.restart_failed', { key: options.lock.key, error: failure });
           retry(connectionLost(thrown));
         },
@@ -408,7 +381,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
    */
   const lost = (reason: string): void => {
     pumping = false;
-    failure = describeFailure(reason);
+    failure = refusal.describe(reason);
     unwatch();
     logger.error('replicator.stream_ended', { key: options.lock.key, error: failure });
     // The feed first: it must be silent before the grant it ran under is given up. Anything its
@@ -430,6 +403,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
      */
     start(): Promise<boolean> {
       stopped = false;
+      unhear ??= options.transport.onReconnect(() => said(false));
       return launch();
     },
 
@@ -438,6 +412,8 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       // early return below would leave the feed it is about to start pumping into a replicator
       // nothing intends to stop, with the advisory lock still held.
       stopped = true;
+      unhear?.();
+      unhear = undefined;
       cancelRetry?.();
       cancelRetry = undefined;
       // Bounded like every other goodbye: a dial can sit in preflight (a slot its last walsender
@@ -456,7 +432,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       }
       // An orderly stop is not a failure, whatever the last stream died of.
       failure = null;
-      refusal = null;
+      refusal.clear();
       if (!pumping) return;
       pumping = false;
       const run = current;
@@ -480,7 +456,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
     get running(): boolean {
       // Replicating, not merely connected: a stream that is up while the change it owes is still
       // being refused has published nothing, and must not read as ready between two of its deaths.
-      return pumping && refusal === null;
+      return pumping && !refusal.owed;
     },
 
     lastLsn(): string | null {

@@ -26,10 +26,14 @@ const declare = (name: string, native: boolean): AnyAction =>
 
 const loaded = async () => ({ findings: [] });
 
-async function withPage(source: string, run: (root: string) => Promise<void>): Promise<void> {
+async function withPage(
+  source: string,
+  run: (root: string) => Promise<void>,
+  file = 'app/posts/new/page.tsx',
+): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'x-native-form-'));
   try {
-    await Bun.write(join(root, 'apps/web/app/posts/new/page.tsx'), source);
+    await Bun.write(join(root, 'apps/web', file), source);
     await run(root);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -50,6 +54,36 @@ describe('nativeFormFindings', () => {
       ]);
       expect(findings[0]?.cause).toContain('page.tsx:2');
     });
+  });
+
+  // Accept and Decline lived in `friends/ui/respond-form.tsx`, and the rider read `page.tsx` alone:
+  // a person who pressed either was left on raw JSON while the gate said nothing.
+  test.each([
+    'app/friends/ui/respond-form.tsx',
+    'site/pricing/ui/contact.tsx',
+    'shared/ui/site-header.tsx',
+    'app/layout.tsx',
+  ])('a form in a component is a form on a page: %s', async (file) => {
+    const run = async (root: string): Promise<void> => {
+      const findings = await nativeFormFindings(root, loaded, () => [declare('createPost', false)]);
+      expect(findings.map((f) => [f.at, f.cause.includes(`${file}:2`)])).toEqual([
+        [`apps/web/${file}`, true],
+      ]);
+    };
+    await withPage(PAGE, run, file);
+  });
+
+  test.each([
+    'app/friends/ui/respond-form.test.tsx',
+    'app/friends/ui/respond.island.tsx',
+    'app/friends/ui/node_modules/lib/form.tsx',
+  ])('not a form a reader without scripts is shown: %s', async (file) => {
+    const run = async (root: string): Promise<void> => {
+      expect(await nativeFormFindings(root, loaded, () => [declare('createPost', false)])).toEqual(
+        [],
+      );
+    };
+    await withPage(PAGE, run, file);
   });
 
   test('an action that declares native is answered', async () => {

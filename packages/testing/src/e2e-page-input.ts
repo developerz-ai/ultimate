@@ -51,16 +51,32 @@ export async function setViewport(page: PageLike, size: TabViewport): Promise<vo
   await port.viewport?.(size);
 }
 
+/** The pages whose console the running test read for itself: what it holds is that test's to judge. */
+const judged = new WeakSet<PageLike>();
+
 /**
  * Starts the running test's console: the e2e driver calls it as each test starts, on `e2eTest` and
  * on the `{ page }` fixture alike. One round trip first, so a line the previous test printed that
  * is still in flight lands before the clear, never in this test.
  */
 export async function markConsoleStart(page: PageLike): Promise<void> {
+  judged.delete(page);
   const port = bindings.get(page);
   if (port?.clearConsole === undefined) return;
   await port.evaluate('0');
   port.clearConsole();
+}
+
+/**
+ * The errors nothing on the page caught since the running test began; none once the test has read
+ * the console itself, or on a port that keeps none. No round trip: the driver's own audit has just
+ * made one, so every line printed before the body ended is in.
+ */
+export function uncaughtErrors(page: PageLike): readonly string[] {
+  const port = bindings.get(page);
+  if (judged.has(page) || port?.clearConsole === undefined) return [];
+  const messages = port.consoleMessages?.() ?? [];
+  return messages.filter((one) => one.source === 'exception').map((one) => one.text);
 }
 
 /**
@@ -72,6 +88,7 @@ export async function consoleMessages(page: PageLike): Promise<readonly E2eConso
   const port = portOf(page, 'consoleMessages', 'consoleMessages');
   // Without a reset the log is the whole tab's, and a previous test's error would fail this one.
   portOf(page, 'consoleMessages', 'clearConsole');
+  judged.add(page);
   await port.evaluate('0');
   return port.consoleMessages?.() ?? [];
 }

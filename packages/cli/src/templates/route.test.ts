@@ -151,3 +151,33 @@ describe('unit · the generated page reads strings through the app, never past i
     expect(source).not.toContain('useT');
   });
 });
+
+describe('unit · the JS budget a generated page declares', () => {
+  // `render: 'stream'` with a param may not list prerender() paths: with no `budget.params` the
+  // build has nothing to render it at, and the 60kb it declares is compared with nothing, forever.
+  test('a [param] page names the value the build weighs it at', () => {
+    expect(contentsOf('posts/[id]', 'page.tsx')).toContain(
+      "budget: { js: '60kb', params: { id: 'id-1' } },",
+    );
+    expect(contentsOf('shop/[order-id]/[...rest]', 'page.tsx')).toContain(
+      "budget: { js: '60kb', params: { 'order-id': 'order-id-1', rest: 'rest-1' } },",
+    );
+    const site = routeFiles('blog/[slug]', { surface: 'site' });
+    expect(String(site.find((file) => file.path.endsWith('page.tsx'))?.contents)).toContain(
+      "budget: { js: '0kb', params: { slug: 'slug-1' } },",
+    );
+  });
+
+  // `budget.params` on a path with no param is X_ROUTE_MODE_INVALID.
+  test('a page with no param declares the number alone', () => {
+    expect(contentsOf('posts', 'page.tsx')).toContain("budget: { js: '60kb' },");
+  });
+
+  // X_BUDGET_EXCEEDED's fix is "set budget: { js: 'N' } in page.tsx": a generated test repeating the
+  // old number made that edit a second red gate.
+  test('the generated test holds a budget declared, never its number', () => {
+    const generated = contentsOf('posts', 'page.test.ts');
+    expect(generated).toContain('expect(page.config.budget.js).toBeDefined();');
+    expect(generated).not.toMatch(/\d+kb/);
+  });
+});

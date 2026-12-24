@@ -21,7 +21,8 @@ import {
 import { knownPermissions } from '@ultimat3/policy';
 import { describeQueries } from '@ultimat3/query';
 import type { RouteDescriptor } from '@ultimat3/render';
-import { describePages } from '@ultimat3/render';
+import { describePages, routeFor } from '@ultimat3/render';
+import { ssrHeaders } from '@ultimat3/render/server';
 import { loadApp } from './app-load';
 import { AppPackageInvalidError } from './errors';
 import type { Finding } from './output';
@@ -109,7 +110,8 @@ type UrlRoute = RouteDescriptor & { readonly surface: 'site' | 'app' | 'api' };
 /** `shared/` is a leaf, never a URL — a descriptor there is a file naming mistake, not a route. */
 const hasUrl = (route: RouteDescriptor): route is UrlRoute => route.surface !== 'shared';
 
-const routeFacts = (): readonly RouteFact[] =>
+/** Every page the app serves, as registered: a package's mounted routes beside the files'. */
+export const routeFacts = (): readonly RouteFact[] =>
   describePages()
     .filter(hasUrl)
     .map((route) => ({
@@ -121,7 +123,33 @@ const routeFacts = (): readonly RouteFact[] =>
       ...revalidateOf(route),
       surface: route.surface,
       ...budgetOf(route),
+      permissions: permissionsOf(route),
+      cache: cacheOf(route),
     }));
+
+/**
+ * Who the page answers: a mount states every permission its screen decides on, a file's guard is
+ * one. No guard is `'public'`, never an empty list — a reader must not have to infer it.
+ */
+function permissionsOf(route: RouteDescriptor): 'public' | readonly string[] {
+  const guard = routeFor(route.path)?.config.policy?.permission;
+  const asked = route.mount?.permissions ?? (guard === undefined ? [] : [guard]);
+  return asked.length === 0 ? 'public' : [...asked];
+}
+
+/**
+ * Who may keep the page, read off the header render answers with rather than the declaration: an
+ * `ssr` page that declares no `cache` is offered to a CDN unless a guard says otherwise, and only
+ * `ssrHeaders` holds that rule. A mounted route has no entry to ask it with.
+ */
+function cacheOf(route: RouteDescriptor): 'no-store' | 'private' | 'shared' {
+  if (route.mode === 'static' || route.mode === 'isr') return 'shared';
+  const entry = routeFor(route.path);
+  if (route.mode === 'stream' || entry === undefined) return route.personal ? 'no-store' : 'shared';
+  const header = ssrHeaders(entry, { buildId: '' })['cache-control'] ?? '';
+  if (/\bno-store\b/.test(header)) return 'no-store';
+  return /\bprivate\b/.test(header) ? 'private' : 'shared';
+}
 
 /** An `isr` route's invalidation and key facts — `onInvalidate` always, the other two as declared. */
 function revalidateOf(

@@ -7,6 +7,7 @@ import { startNavigation } from './navigation';
 import {
   FakeDocument,
   type FakeElement,
+  type FakeForm,
   type FakeWindow,
   fakeWindow,
   h,
@@ -32,6 +33,13 @@ export const page = (
     ]),
     h('script', {}, `hydrate(${title})`),
   ]);
+
+/** A field in `form` whose name takes the place of the form's own property, as a browser has it. */
+export const shadowed = (form: FakeForm, name: string): FakeForm => {
+  const field = h('input', { type: 'hidden', name });
+  form.append(field);
+  return Object.defineProperty(form, name, { value: field });
+};
 
 /** The router the current test started; `stopRouter()` in an `afterEach` lets it go. */
 let router: ReturnType<typeof startNavigation>;

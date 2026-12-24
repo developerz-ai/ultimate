@@ -14,7 +14,7 @@ import {
   captchaSiteKey,
   HCAPTCHA_SCRIPT_URL,
 } from '../../shared/auth-policy';
-import { ActionRefusal } from '../../shared/ui/action-refusal';
+import { ActionRefusal, typedValues } from '../../shared/ui/action-refusal';
 import { AppShell } from '../../shared/ui/app-shell';
 import { Field } from '../../shared/ui/field';
 import styles from './page.module.scss';
@@ -53,6 +53,7 @@ export interface SignInProps {
 
 export function Page(props: SignInProps) {
   const siteKey = captchaSiteKey();
+  const typed = typedValues(props.data?.answer);
   // Where the pipeline said this visitor was going before it bounced them here. `nextAfterSignIn`
   // refuses anything that is not a same-origin path — `?next=` is off the URL bar, and an
   // unchecked value makes the one page that hands out a session an open redirect.
@@ -79,6 +80,7 @@ export function Page(props: SignInProps) {
             name="handle"
             label={t('site.signin.handle')}
             autocomplete="username"
+            value={typed.handle}
             required
             maxlength={30}
           />

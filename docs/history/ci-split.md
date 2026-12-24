@@ -64,17 +64,18 @@ servers a `services:` block cannot start.
 
 | Job | Runners | What one runner does |
 |---|---|---|
-| `gate` | 6 | one part of the framework gate: `unit`, `contract` and `job` in three shards against one Postgres, `live` in two shards against every server, `static` (the six static steps beside `eval`), `e2e` (the compiler, then a browser) — as of 2026-11-09, below |
-| `verify` | 1 | `x verify merge` over the six parts — the framework gate's verdict. `release.yml` reads the whole run's conclusion, which includes it (2026-10-03) |
+| `gate` | 13 | one part of the framework gate: `unit`, `contract` and `job` in seven shards against one Postgres, `live` in three against every server, `e2e` in two, `static` (the compiler, then the static steps beside `eval`) — as of 2026-12-23, below |
+| `verify` | 1 | `x verify merge` over the parts — the framework gate's verdict. `release.yml` reads the whole run's conclusion, which includes it (2026-10-03) |
 | `reference-app-verify` | 3 | one tracked app: build, gate, ratchet — the docs site the third since 2026-11-06 (plan 101, 42-adopt-docs-site) |
 | `scaffold-smoke` | 5 | one scaffold per runner: default, `--no-example`, and one per `x new --shape` (`api`, `blog`, `dashboard` since 2026-11-06), held to `NEW_SHAPES` by `scripts/ci-workflow-shape.test.ts` |
-| `packages` | 4 + 1 | each unit tested and covered alone; `cli` cut into two weight-band parts on two shards, the other 31 units on two more; `packages (merge)` folds the parts and judges `cli` (2026-11-17, below) |
+| `packages` | 6 + 1 | each unit tested and covered alone; `cli` cut into weight-band parts, three on 2026-12-23, a shard each, the other 32 units on three more; `packages (merge)` folds the parts and judges `cli` (2026-11-17 and 2026-12-23, below) |
 | `container` | 1 | unchanged |
 | `deploy-proof` | 1 | `main`, and a pull request whose diff touches a deciding path (2026-11-19, below) |
 | `fault-drills` | 1 | `x drill` on `examples/dummy` against one Postgres: `pg-blackhole`, `worker-sigkill`, `web-sigterm` — added 2026-11-06, below |
 | `release-rehearsal` | 1 | pull requests only: on a diff touching `scripts/`, the CLI's templates, codemods or upgrade, or any `package.json`, `release.ts --bump minor --rehearse` stamps the next minor in the runner's checkout (never committed) and the version-sensitive suites run against it — a test that bakes the current version breaks here, not on the release PR (added 2026-11-15) |
 | `windows` | 1 | native Windows in PowerShell: lint, typecheck, a path-heavy unit subset, a scaffold smoke — added 2026-10-05, below |
 | `changes` | 1 | can this diff reach the six jobs that read no prose? — added 2026-11-07, below |
+| `tested` | 1 | a push only: did a green pull-request run already test this tree? Skipped on every other event since 2026-12-23, below |
 
 The pattern is the one `wiki/CI-Parallel-Gate.md` documents for an app: a matrix of parts, every
 part uploading its `--json` document, one job merging them.
@@ -423,7 +424,7 @@ Measured over runs of 2026-11-24..27: a full pull-request run was ~120 billed ru
 | `flake-hunt.yml`: two rounds per suite, not three | a third `unit` round was ~20 of ~83 a night; seven nights still shuffle fourteen orders per suite | ~27 a night |
 | the deploy workflows publish only when a shipped path changed since their last green run (`scripts/lib/ci/deploy-due.ts`) | a docs-only push rebuilt the demo image and redeployed the site | ~3 (demo) / ~1 (site) per such push |
 | `codeql.yml`, an advanced setup that ignores prose and cancels a superseded PR run | default setup ran 112 times in 3.5 days, ~7 min each, docs-only pushes too | ~7 per prose-only push or superseded PR run |
-| `lefthook.yml` pre-push runs `bun run changelog-check` | the changelog rules were among the reds; ~1 s locally | one avoided red round each |
+| `lefthook.yml` pre-push runs `bun run changelog-check` (every git hook removed 2026-12-23: each repeated a CI check; `bun run preflight` is the on-demand run) | the changelog rules were among the reds; ~1 s locally | one avoided red round each |
 
 Kept as they were: `reference-app-verify` (the docs site builds `wiki/`, and a job-level `if` cannot
 pick one row of a matrix), and the `flaky` and `release-rehearsal` due checks (folding them into
@@ -432,6 +433,89 @@ and would put both behind `changes` and move two guard tests). `scripts/lib/ci/t
 is not regenerated in this change: run 46012186539's timings flatten the four `unit` shards from
 283–295 s to 288 s each, ~7 s of wall, and put nine test files over `test-slow`'s 20 s budget with
 no stated reason — those headers come first.
+
+## Nothing waits for a matrix, and more shards, 2026-12-23
+
+Eight green pull-request runs of 2026-12-21 (50761631378, 50782406314, 50787275288, 50791024531,
+50794304962, 50800196273, 50805846086, 50817945128), from the Actions API: wall 396–489 s, mean 448.
+Every run ended in one of two merges, behind the slowest runner of a shard set:
+
+| Leg of the critical path | Seconds, range (mean) |
+|---|---|
+| queue of any job | 2–25 (8.5) |
+| `tested` + `changes`, before any other job may start | 20–46 (32) |
+| slowest `gate (unit-N)` of four | 319–387 (358); one step 204–361 (265) |
+| `gate (e2e)`, one part | 277–346 (305) |
+| slowest `packages (i/4)` | 285–405 (348); shard 2 alone 173–249 (207) |
+| `verify` / `packages (merge)`, with their queue | 22–44 / 17–51 |
+| fixed cost of a gate part | 27: checkout 4, setup 6, Postgres healthy 8 past setup, uploads |
+
+Shards were balanced (means within 7%); runners are not. The same shard ran 204 s and 361 s, so a
+count is sized for the slowest runner of the set, never for the mean.
+
+| Change | Why |
+|---|---|
+| the gate's matrix is committed rows (`scripts/ci-gate-matrix.ts --write`), not `fromJSON` of `tested`'s output | that output was the only data `tested` carried on a pull request, and every part queued behind its queue, checkout and install for it. The rows stay the plan's: `scripts/ci-workflow-shape.test.ts` is red, naming the command, when they are not `x verify plan`'s groups |
+| `tested` is skipped off a push | its question was already a push's alone; a skipped `needs` resolves at once. Named in `scripts/ci-workflow-main-only.test.ts`: a question, not a check |
+| `changes` fetches trees and its own sources, installs nothing (`bun --no-install`) | 12–20 s → ~8 s expected: checkout 5.2 → ~2.5 s, dependency restore and install 3.6 → 0 |
+| `unit` 4 → 7 shards | ~1,060 s of work a run: 265 → ~151 s a shard |
+| `e2e` 1 → 2 shards, `typecheck` to `static` | `e2e` has been shardable since `SHARDABLE_STEPS` gained it. Dealt by count (no weights): 115 / 194 s of 309 s measured on one box, six-deploys (75 s) and sign-in (39 s) in one shard |
+| `packages` 4 → 6 shards | three `cli` parts a runner each |
+| `no-cache: true` on the composite's `setup-bun` | the download is 2 s where the restore was 3.1 s, and its entries held 1.1 GB of the 10 GB cache cap |
+
+The shard count alone could not end `packages` sooner, for two reasons in how `cli`'s parts were cut
+and run, both fixed the same day:
+
+| Change | Why |
+|---|---|
+| a part of a cut unit runs on four workers (`partWorkersFor`, `scripts/lib/coverage-schedule.ts`) | its width was read from its file count (`FILES_PER_WORKER`), so `cli#1/3` — the 49 heaviest files — ran on ONE worker: 262, 348 and 361 s on a four-core runner in three runs |
+| a file costs its weight plus 0.89 s (`FILE_MS`, `scripts/lib/coverage-parts.ts`), and `PART_MS` is 1100 s of that | the three parts weighed the same (546–558 s) and cost 324, 410 and 773 core-seconds: 0.54 × weight + 0.48 s a file, within 1%. The cut moves from 49 / 244 / 999 files (325, 417, 780 core-seconds by that rule) to 109 / 487 / 696 (509, 506, 507) |
+
+Moving files between bands moves the function fold, a lower bound (2026-11-17, above). It read
+96.32% / 94.64% before, against pins of 95 / 94.3; the reading after is the first run's
+`packages (merge)`. Below the pin, the bands go back; the pin does not come down.
+
+Expected, not yet run on a runner: 4,000 draws from the eight runs' own queues, fixed costs and
+per-runner factors (the model reads the old layout as 432 s against the 448 measured). The last two
+rows also assume a part's core-seconds spread evenly over its four workers; no quiet machine has
+timed it:
+
+| Layout | Wall, mean / p90 | `verify` | `packages (merge)` | under 300 s |
+|---|---|---|---|---|
+| before | 432 / 469 | 412 | 412 | 0% |
+| the workflow alone | 389 / 464 | 267 | 389 | 0% |
+| + `cli` parts on four workers | 294 / 321 | 267 | 272 | 67% |
+| + bands cut by weight and file count | 283 / 301 | 267 | 234 | 89% |
+
+After that the ends are level: `reference-app-verify (examples/dummy)` (217–284 s) and `windows`
+(167–271 s) are the next to cut, and neither is a shard count.
+
+Runners: 31 → 36 jobs on a pull request away from the scaffold code, under the organisation's 60
+concurrent. Two runs at once are 72, so the second's last jobs queue for a runner.
+
+### `actions-cache.yml`, hourly to daily
+
+It was hourly for CodeQL's default setup, replaced by `codeql.yml` on 2026-11-27; no CodeQL entry
+is in the cache. Its last 40 runs (2026-12-16 to 12-23) freed 0.52 GB between them and 25 freed
+nothing, against 2 GB between its budget and GitHub's cap.
+
+What filled the cache was 376 of its 712 entries, 5.7 of 8.0 GB, on `refs/pull/N/merge` for 68 pull
+requests that were all closed. GitHub restores such an entry to runs of that ref alone, so nothing
+could read them again. The script now deletes them: the ref matches exactly, and GitHub, asked for
+that pull request by number, says `closed`. A state that cannot be read stops the run before the
+first delete. Expected on the first run: 2.25 GB stays.
+
+### Tokens
+
+OpenSSF Scorecard, 2026-12-22: Token-Permissions 0, Dangerous-Workflow 0, Pinned-Dependencies 9.
+`scripts/ci-workflow-permissions.test.ts` holds each rule below over every workflow.
+
+| Finding | Decision |
+|---|---|
+| top-level writes: `actions-cache.yml`, `bench.yml`, `wiki.yml` (and `issues` in `registry-audit.yml`) | fixed: `permissions: {}` at the top, the grant on the job |
+| job-level writes: `next-sync.yml`, `release-tag.yml`, `security-channel.yml` | needed, and warnings only. What was wrong beside them is fixed: a job whose token moves the repository no longer runs a dependency's install script (`bench` split in two; the advisory and prune jobs take Bun alone) |
+| "untrusted checkout": `deploy-docs-site.yml`, `deploy-social-demo.yml`, `release-tag.yml` | false positive. The check reads the `ref` and not the job's `if`: each needs a green `ci` run, started by a push or a dispatch, of this repository, on `main` (or a release line). A fork's pull request starts none of them; the test evaluates each `if` against one. The score stays 0 on all three until the ref is spelt another way, which would buy no safety |
+| `npm install -g npm@11.5.2` in `release.yml` | kept: `npm install` takes no hash, the version is exact, and that job is the publisher |
 
 ## The other workflows
 
@@ -443,12 +527,12 @@ when it became a symlink to `CLAUDE.md`. `ci.yml` runs on pushes to `main`, `nex
 | `release-tag.yml` | green `ci` push of a release commit to `main` or `release/*` at an untagged version → annotated tag, Release, `release.yml` dispatched |
 | `release.yml` | that dispatch or a **published** Release → npm via OIDC, after `check` |
 | `registry-audit.yml` | daily → a `registry-drift` issue on disagreement, retitled to the current gap, closed by the next clean run |
-| `actions-cache.yml` | hourly + dispatch → `scripts/actions-cache-prune.ts --apply`: deletes cache entries a newer one supersedes (CodeQL's ~1.1 GB overlay base per `main` push filled the 10 GB cap); one `actions-cache` issue while over the 8 GB budget, closed by the next clean run (added 2026-11-18) |
+| `actions-cache.yml` | daily (05:37 UTC; hourly until 2026-12-23, below) + dispatch → `scripts/actions-cache-prune.ts --apply`: deletes cache entries a newer one supersedes; one `actions-cache` issue while over the 8 GB budget, closed by the next clean run (added 2026-11-18, when CodeQL's ~1.1 GB overlay base per `main` push filled the 10 GB cap) |
 | `deploy-social-demo.yml` | green `ci` on `main` → the demo image, when a path the image ships changed since the last green run (2026-11-27) |
 | `deploy-docs-site.yml` | green `ci` on `main` → `dummy/docs-site`'s static build on GitHub Pages, when a path the site is built from changed since the last green run (2026-11-27); **inert** — every job skipped — until the owner sets the `DOCS_SITE_ORIGIN` repository variable (`scripts/ci-workflow-shape-docs.test.ts`) |
 | `wiki.yml` | push to `main` → the wiki |
 | `tutorial-run.yml` | weekly (Sunday 05:29 UTC, added 2026-11-19, so `scripts/health.ts`'s `tutorials-run` row reads a newest `main` run under 8 days old), push to `main` or a PR touching a tutorial, a generator, `x new`, `x db` or the CLI's messages → tutorials 1–4 fence by fence, `X_DOC_TUTORIAL_DIVERGED`; never in `ci`, never required; one concurrency group per ref (on PRs since 2026-11-19, below) |
-| `bench.yml` | weekly + dispatch → re-measured first-hour/http-hello JSON as one PR on `bench/re-measured`, replaced by the next run; never in `ci`. No `release` trigger: a Release `release-tag.yml` creates with `GITHUB_TOKEN` starts no run, so it never fired. Needs Actions allowed to create pull requests (repository and organisation Actions settings); the cost is that required reviews must come from CODEOWNERS, which the bot cannot satisfy. Both 2026-11 runs were refused the PR; a refusal now says so and prints the `gh pr create` that opens it by hand, never the approve switch as the remedy |
+| `bench.yml` | weekly + dispatch → re-measured first-hour/http-hello JSON as one PR on `bench/re-measured`, replaced by the next run; measured under a read-only token, published by a second job that runs no package's code (2026-12-23); never in `ci`. No `release` trigger: a Release `release-tag.yml` creates with `GITHUB_TOKEN` starts no run, so it never fired. Needs Actions allowed to create pull requests (repository and organisation Actions settings); the cost is that required reviews must come from CODEOWNERS, which the bot cannot satisfy. Both 2026-11 runs were refused the PR; a refusal now says so and prints the `gh pr create` that opens it by hand, never the approve switch as the remedy |
 | `workflow-lint.yml` | push or PR touching `.github/**` → zizmor 1.32.0 at `medium` and above, online audits (impostor commits, advisories) included; a deliberate finding is suppressed in place with its reason. Its own workflow so a path filter can gate it; not a required check, so the filter never leaves one pending (added 2026-11-09) |
 | `scorecard.yml` | push to `main`, weekly, a change to `main`'s rules → the OpenSSF Scorecard run, published to the Scorecard API the README badge reads (`publish_results: true`); never gates a merge (added 2026-11-10) |
 | `security-channel.yml` | daily → asks whether private vulnerability reporting is on, and opens one `security-channel` issue when it is not (added 2026-11-10) |

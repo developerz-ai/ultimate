@@ -1,10 +1,15 @@
-// CHANGELOG.md as an INDEX: `[Unreleased]`, then one `Version | Date | Summary` row per release,
-// derived from `docs/changelog/X.Y.Z.md` and never hand-kept. What the table says, how a release
-// section left in the index moves out to its own file byte for byte, and the findings when either drifts.
+// CHANGELOG.md as an INDEX: one `Version | Date | Summary` row per release, derived from
+// `docs/changelog/X.Y.Z.md` and never hand-kept, and no notes. What the table says, how a release
+// section left in the index moves out to its own file byte for byte, and the findings on drift.
 
-import { CHANGELOG_PATH } from './changelog-format';
+import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
 import { openingHighlights } from './changelog-highlights';
-import { type Changelog, type ChangelogSection, parseChangelog } from './changelog-sections';
+import {
+  type Changelog,
+  type ChangelogSection,
+  parseChangelog,
+  UNRELEASED,
+} from './changelog-sections';
 import { assembleChangelog, type ChangelogFile, fileVersion, versionFile } from './changelog-store';
 import type { Finding } from './log';
 
@@ -126,13 +131,21 @@ function fileFindings(file: ChangelogFile): readonly Finding[] {
 }
 
 /**
- * The index and the files agree: no release section left in the index, every file one release, at
+ * The index and the files agree: no notes left in the index, every file one release, at
  * least one release (zero is a reader looking in the wrong place, never a quiet changelog), and the
  * table exactly what `releaseTable` derives.
  */
 export function indexFindings(index: string, files: readonly ChangelogFile[]): readonly Finding[] {
   const findings: Finding[] = files.flatMap(fileFindings);
   for (const section of parseChangelog(index)) {
+    if (section.version === UNRELEASED) {
+      findings.push({
+        code: 'X_DOC_CHANGELOG_SECTION_INVALID',
+        cause: `${CHANGELOG_PATH}:${section.line} holds \`## ${section.heading}\`, and no rule reads a note there: pending notes live in ${UNRELEASED_PATH}`,
+        fix: `edit ${CHANGELOG_PATH}:${section.line} — move its notes under the same headings in ${UNRELEASED_PATH} and delete the section, then: bun run changelog-check --json`,
+        at: `${CHANGELOG_PATH}:${section.line}`,
+      });
+    }
     if (!SEMVER.test(section.version)) continue;
     findings.push({
       code: 'X_DOC_CHANGELOG_SECTION_INVALID',
@@ -141,7 +154,7 @@ export function indexFindings(index: string, files: readonly ChangelogFile[]): r
       at: `${CHANGELOG_PATH}:${section.line}`,
     });
   }
-  const changelog = assembleChangelog(index, files);
+  const changelog = assembleChangelog('', files);
   if (!changelog.some((section) => section.released)) {
     findings.push({
       code: 'X_DOC_CHANGELOG_SECTION_INVALID',

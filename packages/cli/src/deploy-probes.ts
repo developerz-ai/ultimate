@@ -1,15 +1,15 @@
-// The probe check of `x deploy verify --manifests`: every readiness, liveness and startup probe in
-// the rendered manifests, against the paths and ports a role's boot actually answers on. A probe on
-// a path the app never serves is a pod that never goes Ready, or one restarted in a loop.
+// The probe check of `x deploy verify --manifests`: every readiness, liveness and startup probe of
+// the app's containers (`deploy-manifests.ts`), against the paths and ports a role's boot answers
+// on. A probe on a path the app never serves is a pod that never goes Ready, or one restarted in a
+// loop. The worker's preStop rides on the same report (`deploy-prestop.ts`).
 
-// why: Bun exposes no path primitives; a directory walk yields relative names to join and report.
-import { join } from 'node:path';
 import { errorDocsUrl, isJsonObject, METRICS_PATH, renderCauseValue } from '@ultimat3/core';
-import { BadFlagError } from './errors';
+import type { ManifestDoc } from './deploy-manifests';
+import { appContainers, envValue, listAt, objectAt, readManifests } from './deploy-manifests';
+import { preStopFinding } from './deploy-prestop';
 import { msg } from './messages';
 import { DEFAULT_METRICS_PORT } from './metrics-endpoint';
 import type { CommandResult, Finding, JsonValue } from './output';
-import { posixRelative } from './posix-path';
 
 export const PROBE_CODE = 'X_DEPLOY_PROBE_PATH';
 
@@ -28,45 +28,17 @@ const HTTP_ROLES: ReadonlyMap<string, number> = new Map([
 ]);
 const DEFAULT_PORT = 3000;
 const PROBES = ['startupProbe', 'readinessProbe', 'livenessProbe'] as const;
-const WORKLOADS = ['Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob', 'ReplicaSet', 'Pod'];
 
-export interface ProbeReport {
-  readonly files: number;
+export interface ManifestFindings {
+  /** The probes judged: those of a container running the app's image. */
   readonly probes: number;
+  /** Containers on another image, left out: a zero beside `probes: 0` is a set with no workload. */
+  readonly otherImages: number;
   readonly findings: readonly Finding[];
 }
 
-const obj = (value: unknown, key: string): Record<string, unknown> => {
-  const next = isJsonObject(value) ? value[key] : undefined;
-  return isJsonObject(next) ? next : {};
-};
-const list = (value: unknown, key: string): readonly unknown[] => {
-  const next = isJsonObject(value) ? value[key] : undefined;
-  return Array.isArray(next) ? next : [];
-};
-
-/** A workload's pod spec, through a CronJob's extra level too. */
-function podSpec(doc: Record<string, unknown>): Record<string, unknown> {
-  if (doc['kind'] === 'Pod') return obj(doc, 'spec');
-  const spec = doc['kind'] === 'CronJob' ? obj(obj(doc, 'spec'), 'jobTemplate') : doc;
-  return obj(obj(obj(spec, 'spec'), 'template'), 'spec');
-}
-
-/**
- * One env value as the boot reads it: blank is unset (`roleFromEnv`, `portValue`). `null` when the
- * manifest cannot say — a `valueFrom`, or no entry while an `envFrom` Secret may carry it.
- */
-function envValue(container: unknown, name: string): string | undefined | null {
-  // The LAST entry of a name: the kubelet resolves env in order, so a later one overrides.
-  const entry = list(container, 'env').findLast(
-    (item) => isJsonObject(item) && item['name'] === name,
-  );
-  if (isJsonObject(entry)) {
-    if (!('value' in entry)) return null;
-    const value = String(entry['value'] ?? '').trim();
-    return value === '' ? undefined : value;
-  }
-  return list(container, 'envFrom').length > 0 ? null : undefined;
+export interface ProbeReport extends ManifestFindings {
+  readonly files: number;
 }
 
 /**
@@ -78,7 +50,7 @@ function listeners(container: unknown) {
   const raw = envValue(container, 'ROLE');
   const role = raw ?? 'web';
   const named = new Map<string, number>();
-  for (const port of list(container, 'ports')) {
+  for (const port of listAt(container, 'ports')) {
     if (isJsonObject(port) && typeof port['name'] === 'string') {
       named.set(port['name'], Number(port['containerPort']));
     }
@@ -98,8 +70,8 @@ function judge(
   kind: (typeof PROBES)[number],
   on: ReturnType<typeof listeners>,
 ): string | undefined {
-  const http = obj(probe, 'httpGet');
-  const tcp = obj(probe, 'tcpSocket');
+  const http = objectAt(probe, 'httpGet');
+  const tcp = objectAt(probe, 'tcpSocket');
   const raw = http['port'] ?? tcp['port'];
   if (raw === undefined) return undefined; // exec / grpc: nothing a path check can read
   const port =
@@ -126,113 +98,43 @@ function judge(
   return undefined;
 }
 
-/** The documents, a `kind: List` (or `<Kind>List`, as `kubectl get -o yaml` writes) opened up. */
-function flatten(docs: readonly unknown[]): unknown[] {
-  return docs.flatMap((doc) =>
-    isJsonObject(doc) && String(doc['kind']).endsWith('List') && Array.isArray(doc['items'])
-      ? flatten(doc['items'])
-      : [doc],
-  );
-}
-
-/** Every probe finding in one parsed YAML stream. */
-export function probeFindings(
-  docs: readonly unknown[],
-  at: string,
-): { probes: number; findings: Finding[] } {
+/** Every finding on the app's containers in a set of documents: each probe, each worker's preStop. */
+function judgeSet(docs: readonly ManifestDoc[]): ManifestFindings {
+  const { app, other } = appContainers(docs);
   let probes = 0;
   const findings: Finding[] = [];
-  for (const doc of flatten(docs)) {
-    if (!isJsonObject(doc) || !WORKLOADS.includes(String(doc['kind']))) continue;
-    const name = String(obj(doc, 'metadata')['name'] ?? '?');
-    const spec = podSpec(doc);
-    for (const container of [...list(spec, 'initContainers'), ...list(spec, 'containers')]) {
-      const on = listeners(container);
-      for (const kind of PROBES) {
-        const probe = obj(container, kind);
-        if (Object.keys(probe).length === 0) continue;
-        probes += 1;
-        const verdict = judge(probe, kind, on);
-        if (verdict === undefined) continue;
-        const cname = String(isJsonObject(container) ? container['name'] : '?');
-        findings.push({
-          code: PROBE_CODE,
-          cause: `${String(doc['kind'])}/${name} container ${cname}'s ${kind} ${verdict}`,
-          fix: `x deploy --method kustomize --image "$IMAGE" --json   # re-emits the chart's probes; in a hand-written ${at}, point ${kind} at ${kind === 'livenessProbe' ? '/healthz' : '/readyz'} on port ${on.http === undefined ? 'metrics' : 'http'}`,
-          docs: errorDocsUrl(PROBE_CODE),
-          at,
-          meta: { object: `${String(doc['kind'])}/${name}`, container: cname, probe: kind },
-        });
-      }
+  for (const container of app) {
+    const { at, name, object, spec } = container;
+    const on = listeners(spec);
+    for (const kind of PROBES) {
+      const probe = objectAt(spec, kind);
+      if (Object.keys(probe).length === 0) continue;
+      probes += 1;
+      const verdict = judge(probe, kind, on);
+      if (verdict === undefined) continue;
+      findings.push({
+        code: PROBE_CODE,
+        cause: `${object} container ${name}'s ${kind} ${verdict}`,
+        fix: `x deploy --method kustomize --image "$IMAGE" --json   # re-emits the chart's probes; in a hand-written ${at}, point ${kind} at ${kind === 'livenessProbe' ? '/healthz' : '/readyz'} on port ${on.http === undefined ? 'metrics' : 'http'}`,
+        docs: errorDocsUrl(PROBE_CODE),
+        at,
+        meta: { object, container: name, probe: kind },
+      });
     }
+    const hook = preStopFinding(container);
+    if (hook !== undefined) findings.push(hook);
   }
-  return { probes, findings };
+  return { probes, otherImages: other.length, findings };
 }
 
-/** Every `*.yaml` / `*.yml` below a directory, sorted; a path that is neither is refused. */
-async function yamlUnder(dir: string): Promise<readonly string[]> {
-  try {
-    const found = await Array.fromAsync(new Bun.Glob('**/*.{yaml,yml}').scan({ cwd: dir }));
-    return found.sort().map((file) => join(dir, file));
-  } catch {
-    throw new BadFlagError({
-      flag: 'manifests',
-      command: 'deploy verify',
-      reason: 'it names no file and no directory to read manifests from',
-      fix: 'x deploy --method kustomize --image "$IMAGE" --emit docker/kustomize --json && x deploy verify --manifests docker/kustomize --json',
-    });
-  }
-}
+/** Every finding in one parsed YAML stream. */
+export const probeFindings = (docs: readonly unknown[], at: string): ManifestFindings =>
+  judgeSet(docs.map((doc) => ({ at, doc })));
 
-const braces = (text: string): number => text.split('{{').length - 1;
-
-/** Every `{{` the parsed documents hold as data: in a string key or value. */
-function dataBraces(value: unknown): number {
-  if (typeof value === 'string') return braces(value);
-  if (Array.isArray(value)) return value.reduce<number>((sum, item) => sum + dataBraces(item), 0);
-  if (!isJsonObject(value)) return 0;
-  return Object.entries(value).reduce(
-    (sum, [key, item]) => sum + braces(key) + dataBraces(item),
-    0,
-  );
-}
-
-/**
- * A chart TEMPLATE, not a manifest: a `{{` the parse did not keep as quoted data — template
- * syntax, read by YAML as structure or comment. A rendered manifest holding `{{` in an annotation
- * accounts for every one, and is checked.
- */
-const isTemplate = (text: string, parsed: unknown): boolean => braces(text) > dataBraces(parsed);
-
-/**
- * The files under `path` (a file, or a directory walked for `*.yaml` / `*.yml`). A chart template
- * (`isTemplate`) is skipped — `helm template` it first.
- */
+/** The files under `path`, judged as ONE set: the app's image may be named in another file. */
 export async function checkProbes(path: string, root: string): Promise<ProbeReport> {
-  const files = (await Bun.file(path).exists()) ? [path] : await yamlUnder(path);
-  let probes = 0;
-  let read = 0;
-  const findings: Finding[] = [];
-  for (const file of files) {
-    const text = await Bun.file(file).text();
-    let parsed: unknown;
-    try {
-      parsed = Bun.YAML.parse(text);
-    } catch {
-      continue; // a template, or YAML a cluster would refuse too: kubectl reports that, not this
-    }
-    if (isTemplate(text, parsed)) continue;
-    read += 1;
-    // The manifest a finding names: app-relative with `/` on every OS, else the path as given.
-    const shown = posixRelative(root, file);
-    const one = probeFindings(
-      Array.isArray(parsed) ? parsed : [parsed],
-      shown.startsWith('..') ? file : shown || file,
-    );
-    probes += one.probes;
-    findings.push(...one.findings);
-  }
-  return { files: read, probes, findings };
+  const { files, docs } = await readManifests(path, root);
+  return { files, ...judgeSet(docs) };
 }
 
 /**

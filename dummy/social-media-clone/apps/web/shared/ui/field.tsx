@@ -18,6 +18,8 @@ export interface FieldProps {
   readonly maxlength?: number | undefined;
   readonly minlength?: number | undefined;
   readonly pattern?: string | undefined;
+  /** What the person typed, on a form that was refused (`typedValues`). Never a password. */
+  readonly value?: string | undefined;
   /** Already-translated. Wired to the input with `aria-describedby`, never left floating beside it. */
   readonly hint?: string | undefined;
 }
@@ -40,6 +42,7 @@ export function Field(props: FieldProps): JSX.Element {
         maxlength={props.maxlength}
         minlength={props.minlength}
         pattern={props.pattern}
+        value={props.value}
         aria-describedby={props.hint === undefined ? undefined : hintId}
       />
       {props.hint === undefined ? null : (

@@ -51,6 +51,9 @@ export const DB_MESSAGES = {
   // A diff that needs a step outside the transaction writes TWO: a line naming one hid the other.
   'cli.db.gen.writtenPair': 'migrations {id} and {followUp} generated',
   'cli.db.gen.writtenPairTables': 'migrations {id} and {followUp} generated — tables: {tables}',
+  // Conditional: this command opens no database, so it cannot know whether the table holds rows.
+  'cli.db.gen.required':
+    '  {table}.{column} becomes required — if {table} already holds rows, x db migrate stops there: first fill in the commented update in {file}',
   'cli.db.gen.editsUnchecked':
     '  applied migrations were not compared with the ledger ({reason}) — x db status --json reports an edited one',
   // Exit 1 and a migration on disk at once: the summary carries the half the exit code hides.

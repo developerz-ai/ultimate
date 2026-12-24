@@ -17,9 +17,7 @@ import {
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const log = (...sections: readonly string[]): Changelog =>
-  parseChangelog(
-    ['# Changelog', '', '## [Unreleased]', '', 'Nothing yet.', '', ...sections].join('\n'),
-  );
+  parseChangelog(['# Changelog', '', '# Unreleased', '', ...sections].join('\n'));
 const section = (heading: string): string => `## ${heading}\n\n### Highlights\n\n- one\n`;
 
 describe('unit · stability-findings · the changelog rules, together', () => {
@@ -42,7 +40,7 @@ describe('unit · stability-findings · the changelog rules, together', () => {
       [
         '# Changelog',
         '',
-        '## [Unreleased]',
+        '# Unreleased',
         '',
         '- **BREAKING — (#1) a thing goes.**',
         '',

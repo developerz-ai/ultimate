@@ -11,13 +11,14 @@ bun run verify   # x verify, the gate: green means shippable
 
 ## What it owns
 
-Commands and the `x verify` step count, `As of 2026-08`:
+Every command in the registry (`registry.ts`), `As of 2026-12`; `x help <command>` prints its flags:
 
 | Command | Does | Notes |
 |---|---|---|
-| `x new <name>` | scaffolds the monorepo | interactive-free; auth, seeded DB, example route. `--shape api\|blog\|dashboard` starts from an app shape instead ([Shapes](https://github.com/developerz-ai/ultimate/wiki/Shapes)) |
+| `x new <name>` | scaffolds the monorepo | interactive-free; auth, seeded DB, example route. `--shape api\|blog\|dashboard\|saas\|agent\|realtime\|content\|offline` starts from an app shape instead ([Shapes](https://github.com/developerz-ai/ultimate/wiki/Shapes)) |
 | `x dev` | every role in one process | embedded Postgres/events/storage, `/_x` mounted |
 | `x stop` | ends this checkout's `x dev`: the pid `.x/dev.lock` names, nothing else | returns once the next `x dev` can boot; `X_DEV_STOP_TIMEOUT` past `--timeout` |
+| `x retire [--wait] [--pid 1] [--timeout 3600s]` | what a container's `preStop` runs: the retire signal to the pid, then the wait for it to drain and exit | `X_RETIRE_TIMEOUT` past the bound ([flags](../../wiki/CLI-Reference-Ship.md#x-retire)) |
 | `x build --target docker\|binary\|static` | one artifact | `ROLE` selects behaviour at start |
 | `x build --target prebuilt` | the store a container boots from: island chunks, compiled stylesheets | a `RUN` line in the image build, never run by hand |
 | `x verify` | **the gate** | 21 named steps, each with pass/fail + duration; `budgets` runs `x build --target static` first when its stats are missing or older than the source |
@@ -25,41 +26,53 @@ Commands and the `x verify` step count, `As of 2026-08`:
 | `x exercise [<name>] [--seed n\|random] [--shard i/n]` | every action, query, job and route `load` run once on generated rows, no test written | a scratch database; `.x/exercise.json`; an `unreached` primitive is `X_CONTRACT_EXERCISE_UNREACHED` with the override to paste into `apps/web/exercise.ts` — the gate's `exercise` step. `x.verify.json` `exercise: { unprovenMax, statementsMax }` turns unproven proofs and over-ceiling calls red; absent, warning lines. Route loads land in `routes` beside `records`, their loops and seq scans as warning lines; a load's own typed-client reads are answered in process, and `defineExercise(…, { routes })` gives a page its params, query, actor or `empty` reason. A sent push is a `push` effect. `--shard i/n` runs one of n disjoint slices into `.x/exercise.<i>-of-<n>.json` |
 | `x drill [<name>] [--list] [--budget-ms n]` | the app's roles as real processes on real services, each fault played through a proxy or a signal, judged on framework contracts only | a scratch database per drill; load = anonymous site pages plus every action an anonymous POST reaches (`data.skippedWrites` names the rest and why); `X_DRILL_FAILED` per property that did not hold, `X_DRILL_SERVICE_MISSING` before anything starts. Not a gate step — CI's `fault-drills` job runs three on `examples/dummy` |
 | `x g <primitive> <name>` | scaffolds a primitive **with a passing test** | never a TODO stub |
-| `x db gen\|migrate\|rollback\|reset\|branch\|backfill` | everything DB | `rollback [--steps n]` (default 1) runs the `-- down` half of the most recently applied migration(s) and leaves the files on disk; `gen` refuses an applied migration edited since (`X_MIGRATION_CONFLICT`) before it writes — checked against the embedded ledger only (asked of a live `x dev` when one holds it): an external `DATABASE_URL` is never dialled, so there `x db migrate`'s own audit is the refusal, and an embedded ledger it cannot read is a warning line naming why, never a refusal; `branch` = copy-on-write clone + preview URL; `backfill` dry-runs unless `--write`. The schema browser is `/_x`'s db panel (`x dev`); `studio` left the registry ([Known gaps](../../wiki/Known-Gaps.md#open-by-decision)) |
-| `x mcp serve` | `@ultimat3/mcp`'s 19 dev tools, over stdio or HTTP | one catalog, one scope set, both transports |
-| `x upgrade` | one major per run: exact pins, the Bun floor, `bun install`, the gate; an `AGENTS.md` byte-identical to `CLAUDE.md` becomes a symlink to it, a different one is reported in `data.agentsMd` and left | the `--json` report names the wiki section, the guards that differ and what the gate still says ([fields](../../wiki/CLI-Reference-Tools.md#x-upgrade)); `bunx @ultimat3/cli@latest upgrade` in an app that predates it; pins with no `app.config.ts` still hop, and `data.proof` says what checked them |
+| `x db gen\|migrate\|rollback\|reset\|seed\|branch\|backfill\|diagnostics\|recount\|status` | everything DB | `rollback [--steps n]` (default 1) runs the `-- down` half of the most recently applied migration(s) and leaves the files on disk; `gen` refuses an applied migration edited since (`X_MIGRATION_CONFLICT`) before it writes — checked against the embedded ledger only (asked of a live `x dev` when one holds it): an external `DATABASE_URL` is never dialled, so there `x db migrate`'s own audit is the refusal, and an embedded ledger it cannot read is a warning line naming why, never a refusal; `branch` = copy-on-write clone + preview URL; `backfill` dry-runs unless `--write`. The schema browser is `/_x`'s db panel (`x dev`); `studio` left the registry ([Known gaps](../../wiki/Known-Gaps.md#open-by-decision)) |
+| `x mcp serve\|tools\|lock` | `@ultimat3/mcp`'s 24 dev tools, over stdio or HTTP · list them · pin a remote server's tools | one catalog, one scope set, both transports; `lock <name> --check` fails on drift (`X_MCP_REMOTE_TOOL_CHANGED`) |
+| `x upgrade [--plan] [--only <step>]` | one major per run: exact pins, the Bun floor, `bun install`, the codemods, the gate; `--plan` writes nothing and lists each breaking entry as `codemod` or `manual` with the app files that spell its names; an `AGENTS.md` byte-identical to `CLAUDE.md` becomes a symlink to it, a different one is reported in `data.agentsMd` and left | the `--json` report names the wiki section, the guards that differ and what the gate still says ([fields](../../wiki/CLI-Reference-Tools.md#x-upgrade)); `bunx @ultimat3/cli@latest upgrade` in an app that predates it; pins with no `app.config.ts` still hop, and `data.proof` says what checked them |
 | `x doctor` | environment, ports, drift, PWA prerequisites, `APP_URL` | every finding carries a fix command; probes the port `x dev` binds ([which one](../../wiki/CLI-Reference-Tools.md#x-doctor)); the framework's deploy secrets only where the machine names `staging`/`production` |
-| `x deploy` | container deploy plan | compose or helm; zero platform primitives. Compose reads `.env.production` first (`X_DEPLOY_ENV_MISSING`). Helm carries `drain.*`, `drain.workerRetireMs` as `roles.worker.retireSeconds`, and `jobs.maxInFlight` as the worker's `targetAverageValue` |
+| `x deploy` | container deploy plan | compose, helm or kustomize; zero platform primitives. `--method kustomize` writes a base and an overlay and runs nothing. Compose reads `.env.production` first (`X_DEPLOY_ENV_MISSING`). Helm carries `drain.*`, `drain.workerRetireMs` as `roles.worker.retireSeconds`, and `jobs.maxInFlight` as the worker's `targetAverageValue` |
 | `x deploy verify` | production serves this build, holds it, and a worker of it claims every queue | samples `/readyz` through the load balancer, grades `x_job_workers` when `DATABASE_URL` is set; no platform API |
 | `x manifest` / `x routes` | generated facts | `x.manifest.json`, `openapi.json`, route table |
 | `x actions` / `x queries` / `x entities` | the declaration registries | `list` and `show <name>`, straight off the registries |
 | `x tasks list\|show` | cron tasks | timezone and next run, off `registeredTasks()` |
 | `x tasks run <name>` | fire a task now | its jobs onto the app's queue (`TaskHandle.enqueue()`); under `ULTIMATE_ENV=production` only with `--production` or `ULTIMATE_TASK_RUN=<name>`, else `X_TASK_RUN_PRODUCTION` |
-| `x jobs list\|show\|retry\|cancel\|delete\|promote\|pause\|resume` | the queue | depth, dead letters, step traces, `retry --from-step`, `cancel --reason`; `list --json` pages as `rows`/`nextCursor`/`hasMore`; `drain` is planned (`X_NOT_IMPLEMENTED`) |
+| `x jobs list\|show\|retry\|cancel\|delete\|promote\|resolve-step\|pause\|resume` | the queue | depth, dead letters, step traces, `retry --from-step`, `cancel --reason`; `list --json` pages as `rows`/`nextCursor`/`hasMore`; `resolve-step --ran\|--not-ran` settles an `X_STEP_OUTCOME_UNKNOWN` |
 | `x test [type]` | one of the six test types, or all | same type rule as the gate; `--filter`, `--sample N` |
-| `x env check\|example\|init` | the typed environment `envSchema` declares; `init --production` writes `.env.production` for a compose deploy, secrets generated, never printed | and the `.env.example` rendered from it, plus the framework's deploy-required secrets (`ULTIMATE_CURSOR_SECRET`, `STORAGE_SIGNING_SECRET` unless `S3_ENDPOINT` is set), which `check` asks for wherever the boot refuses them — outside `development`/`test`. With no `ULTIMATE_ENV`/`NODE_ENV` named, a developer's shell is checked as `development` (as `x dev` runs there) and `CI` as production (the boot fails closed); a deploy's answer is `ULTIMATE_ENV=production x env check` |
+| `x env check\|example\|init` · `x env --contract [--role <role>]` | the typed environment `envSchema` declares; `--contract` prints every variable, whether it is required, who reads it and whether it is secret; `init --production` writes `.env.production` for a compose deploy, secrets generated, never printed | and the `.env.example` rendered from it, plus the framework's deploy-required secrets (`ULTIMATE_CURSOR_SECRET`, `STORAGE_SIGNING_SECRET` unless `S3_ENDPOINT` is set), which `check` asks for wherever the boot refuses them — outside `development`/`test`. With no `ULTIMATE_ENV`/`NODE_ENV` named, a developer's shell is checked as `development` (as `x dev` runs there) and `CI` as production (the boot fails closed); a deploy's answer is `ULTIMATE_ENV=production x env check` |
 | `x auth seal-mfa` | one-shot auth maintenance | seals every `x_users.mfa_secret` still in the clear; idempotent, `{ sealed, alreadySealed, skipped }` |
+| `x vapid show\|create` | the Web Push key pair: which one this app signs with, or mint and seal one | the private half never printed |
 | `x secrets show\|init\|edit\|set\|rotate` | the committed encrypted secrets | decrypted into the `envSchema` variables of the same names |
 | `x policy list\|explain <subject>` | which clause decided a permission, and why | five packages print `x policy explain` as a denial's `fix:` |
-| `x i18n check\|add\|sync` | catalogs: gaps, a new locale, key sync | all three of i18n's own error fixes name it |
+| `x i18n check\|add\|sync\|split` | catalogs: gaps, a new locale, key sync, one file per namespace | all three of i18n's own error fixes name it |
+| `x mail preview <id> [--locale] [--out]` | a mail's declared `preview`, rendered in every locale | nothing sent |
 | `x errors explain <CODE>` / `list` | the error table, programmatically | refuses an unregistered code instead of inventing one. An app's own `defineError()` code answers inside the app from the registry alone: title, HTTP status (`null`: off-socket) and the declaring `file:line` — no `cause`/`fix`, which only a throw has (`As of 2026-11-19`) |
 | `x repro <id> [--write] [--verify]` / `--list` / `--from` | a dead job or a captured 5xx as a red test in `repro/` | `--verify` answers `{ reproduced, code, fingerprint }`; a mismatch is `X_REPRO_NOT_REPRODUCED`, never a crash |
 | `x repro <id> --bundle` | the failure as one redacted `repro/bundle-<id>.json` for an issue | secrets masked, env values / hostnames / paths replaced; `bunx create-ultimate repro <file>` opens it |
 | `x docs "<question>"` | the framework docs and the wiki, offline | answered from the installed packages and the `wiki/` this tarball ships (`prepack`: `scripts/pack-cli-wiki.ts`), never the network; `x docs Upgrading#<anchor>` prints one whole section |
 | `x graph [--from a --to b]` / `x impact <file\|primitive\|entity>` | the app as one typed graph (`@ultimat3/manifest`'s `buildGraph` over the loaded app, its module graph and `.x/exercise.json`) · what an edit reaches | every edge `declared`, `import` or `observed`; a miss is `X_GRAPH_NODE_UNKNOWN` with the nearest three; `x affected` in an app root adds `data.tests` by import closure ([details](../../wiki/CLI-Reference-Tools.md#x-graph--x-impact)) |
+| `x affected [--base <ref>] [--dirty] [--paths]` | the workspaces a diff touches, and every one that depends on them | what a scoped CI run tests |
 | `x client vendor <name>` / `x client customer --out <dir>` | one OpenAPI compiler (`openapi-compile.ts`), two emitters: a vendor's document into `apps/web/clients/<name>/` (`outbound()` + `t`), or the app's published document into a client with no framework import | every generated file is stamped with its source and body hash; `drift` raises `X_CLIENT_STALE` / `X_CLIENT_EDITED` ([flags](../../wiki/CLI-Reference-Tools.md#x-client)) |
 | `x fix boundary <file>` | the minimal cut for a crossed surface boundary | prints the plan and the `git mv`; never rewrites a file |
 | `x ci [runs]` / `x ci tested` | CI triage through `gh`; `tested`: may this push reuse a green PR run of the same tree | `tested` exits 0 on every answer, `data.tested`; any doubt is `false`, a full run ([conditions](../../wiki/CLI-Reference-Tools.md#x-pr--x-ci)) |
+| `x pr review\|resolve\|reply` | a pull request's reviews, comments and inline threads | the bots that did not review are named ([details](../../wiki/CLI-Reference-Tools.md#x-pr--x-ci)) |
+| `x merge-driver install\|run` | merges what parallel branches each added to a registry file | git runs it; `setup` installs it |
 | `x token create\|list\|revoke` | MCP / API tokens in `x_api_keys` | `create --scopes a,b` prints the plaintext once and stores its hash; `list --owner <id>` carries no secret; no `grant`: a wider set is a new key ([details](../../wiki/CLI-Reference-Tools.md#x-token)) |
 | `x config show [--section <key>]` | the resolved `app.config.ts` | defaults merged by `defineConfig`; credential keys, `secret()` values and URL passwords redacted |
 | `x logs tail [--lines n] [--role <role>]` | the end of `.x/dev.log` or a role log | the `logs.tail` MCP tool's file and reader |
 | `x cache graph\|bust <tag>\|clear` | the tag graph off the manifest; a bust through the app's own tiers and bus | an in-process bus is said in the summary; a failed tier is `X_CACHE_DRIVER_UNAVAILABLE` |
 | `x explain <query> [--input <json>] [--org <id>]` | one query's statements, planned on the dev database | the `exercise` step's oracle (`sweepPlans`): an unindexed read is `X_QUERY_UNINDEXED` with the `indexes:` entry as its fix |
+| `x profile <route> [--runs n] [--top n]` | a CPU profile of rendering one route in-process, its hottest functions first | the app booted, no server |
+| `x shot <path>` · `x shot --island <name>` | a photograph of one route or one island in a declared state | both themes, seven widths with `--matrix`; `--against <png>` diffs |
+| `x design research <url>` | a reference site measured: shots, palette, type, spacing, motion, a `defineTheme()` proposal | writes a report, never app code |
+| `x kit` | writes the managed agent kit under `.claude/` | `app-*` files and `"off"` entries are never touched |
+| `x heavy status\|run -- <command>` | the machine's shared memory ledger, and any command run inside it | [Many agents](../../wiki/Many-Agents.md) |
+| `x clean [--dry-run] [--services]` | removes what test runs leave behind: templates, `.x/cache`, stale probe databases | `--services` stops this checkout's test stack too |
 | `x status [--url <origin>] [--samples n]` | the build each live worker runs, and what each origin's `/readyz` answers | a read, exit 0; `data.unrecorded` names the roles no fleet-wide record covers ([details](../../wiki/CLI-Reference-Ship.md#x-status)) |
+| `x help [<command>]` / `x version` | the usage of one command or all of them; the installed CLI's version | read off the same declarations the parser reads; `--help` and `--version` are the same two |
 
-Everything in [CLI reference](../../wiki/CLI-Reference.md)'s planned table is also in the registry
-and exits `X_NOT_IMPLEMENTED` with a `fix:` naming the closest shipped command — "not built yet"
-and "not a command" are different facts.
+`x help` and `x version` are the other two. Nothing is planned: `PLANNED_COMMANDS` and
+`PLANNED_SUBCOMMANDS` (`cmd-planned.ts`) are empty, so a name that is not here is
+`X_CLI_UNKNOWN_COMMAND`, never `X_NOT_IMPLEMENTED`.
 
 ## `x build`: who a weighed page renders as
 
@@ -185,7 +198,7 @@ failure — so a rule ships to every app before the apps are clean of it; a find
 contract fails either way. `repo-await-in-loop` ships that way. `x g guard <name>` scaffolds the
 app's own with its test.
 
-The twenty-seven shipped guards (`SHIPPED_GUARD_NAMES`) run **built in**, from the installed CLI,
+The shipped guards (`SHIPPED_GUARD_NAMES`, 39 `As of 2026-12`) run **built in**, from the installed CLI,
 never from a copy (`guards-built-in.ts`, `As of 2026-11`): `x new` writes only
 `guards/shipped.json`, `{ "severity": { "<guard>": "error" | "warning" | "off" } }`, and its
 presence is the opt-in. Absent (a legacy app), a shipped guard the app holds a copy of runs that

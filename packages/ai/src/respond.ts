@@ -3,7 +3,7 @@
 // envelope a non-object `output` is wrapped in and its unwrapping cannot drift apart.
 
 import type { StandardSchemaV1 } from '@ultimat3/schema';
-import { toWireSchema } from '@ultimat3/schema';
+import { toJsonSchema, toWireSchema } from '@ultimat3/schema';
 import type { GenerateResult } from './provider';
 import type { LlmTool } from './tools';
 
@@ -57,29 +57,58 @@ export function respondFor(output: StandardSchemaV1): Respond {
       // A model that answers in prose is a schema failure, not a crash, so it flows into the
       // repair turn. For a wrapped output the prose itself may BE the answer (`t.string`), the
       // rule `.stream()` already applies.
-      const parsed = parseJsonish(result.text);
+      const parsed = proseValue(output, result.text);
       return parsed === undefined && wrapped && result.text !== '' ? result.text : parsed;
     },
   };
 }
 
+/**
+ * What a prose answer holds for `output`. For a free string that is the text itself — unquoted when
+ * the WHOLE of it is one JSON string — because prose that merely shows a fenced `"hello"` was
+ * answered as `hello`. Anything else is the JSON in it, a string of a declared form (an enum, a
+ * uuid) included: prose around one is never the answer.
+ */
+export function proseValue(output: StandardSchemaV1, text: string): unknown {
+  if (!isFreeString(output)) return parseJsonish(text);
+  const whole = parsedJson(text);
+  return typeof whole === 'string' ? whole : text;
+}
+
+/** Read off the full projection: the wire one drops `format`, and a uuid would read as free text. */
+function isFreeString(output: StandardSchemaV1): boolean {
+  const { type, enum: values, const: only, pattern, format } = toJsonSchema(output);
+  return type === 'string' && [values, only, pattern, format].every((rule) => rule === undefined);
+}
+
 const FENCE = '```';
+const TAG = 'json';
 
 /**
- * The JSON in a prose answer: the first fenced block when there is a closed one, else the whole
- * text. Two `indexOf` scans, never a backtracking pattern: the regex this replaced re-scanned the
- * tail from every whitespace position after an unterminated fence — quadratic on model output.
+ * The JSON in a prose answer. The whole text first: a fence inside a JSON string is part of the
+ * value, and cutting there refused every answer that holds Markdown. Then the first fence to the
+ * LAST one, for the same document wrapped in a block of its own; then the first closed pair.
+ * `indexOf` scans, never a backtracking pattern: the regex this replaced re-scanned the tail from
+ * every whitespace position after an unterminated fence — quadratic on model output.
  */
 export function parseJsonish(text: string): unknown {
+  const whole = parsedJson(text);
+  if (whole !== undefined) return whole;
   const open = text.indexOf(FENCE);
   const close = open === -1 ? -1 : text.indexOf(FENCE, open + FENCE.length);
-  let body = text;
-  if (close !== -1) {
-    body = text.slice(open + FENCE.length, close);
-    if (body.startsWith('json')) body = body.slice('json'.length);
-  }
+  if (close === -1) return undefined;
+  const last = text.lastIndexOf(FENCE);
+  const outer = parsedJson(untagged(text.slice(open + FENCE.length, last)));
+  if (outer !== undefined || last === close) return outer;
+  return parsedJson(untagged(text.slice(open + FENCE.length, close)));
+}
+
+const untagged = (block: string): string =>
+  block.slice(0, TAG.length).toLowerCase() === TAG ? block.slice(TAG.length) : block;
+
+function parsedJson(text: string): unknown {
   try {
-    return JSON.parse(body.trim());
+    return JSON.parse(text.trim());
   } catch {
     return undefined;
   }

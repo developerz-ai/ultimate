@@ -155,6 +155,28 @@ describe('.stream() keeps everything llm() is for', () => {
     expect(last?.type === 'done' ? last.value : undefined).toEqual({ summary: 'caching' });
   });
 
+  test('a Markdown answer keeps its code fence, for an object output and for a string one', async () => {
+    const markdown = { summary: 'Run:\n```js\nfoo()\n```\nthen stop' };
+    const shown = 'Set the header to:\n```json\n"hello"\n```\nand restart.';
+    const answerOf = async (output: typeof Prose | typeof Structured, text: string) => {
+      const { provider } = streamer(text);
+      installAiGateway(providerGateway({ defaultModel: FIXTURE_MODEL, providers: [provider] }));
+      const action = llm({
+        input: Input,
+        output,
+        prompt: promptFor(),
+        vars: ({ input }) => ({ postId: input.postId }),
+        policy: allow(),
+      }).named(`fencedStream${seq}`);
+      const chunks = await collect(action.stream({ postId: POST_ID }, { ctx: anonymousCtx() }));
+      const last = chunks.at(-1);
+      resetAiRuntime();
+      return last?.type === 'done' ? last.value : undefined;
+    };
+    expect(await answerOf(Structured, JSON.stringify(markdown))).toEqual(markdown);
+    expect(await answerOf(Prose, shown)).toBe(shown);
+  });
+
   // The decision this file's header states: a stream cannot take a repair turn, so it says so
   // with its own code instead of reporting a repair that never happened.
   test('an answer that fails its schema is X_LLM_STREAM_INVALID, never a silent repair', async () => {

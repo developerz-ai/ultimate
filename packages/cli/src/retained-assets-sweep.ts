@@ -1,5 +1,5 @@
-// The `assets.retain` sweep: keep the newest `builds` manifests of one app-and-environment scope
-// and delete the files none of them names, fenced against a publish on another pod at the same
+// The `assets.retain` sweep: keep the newest `builds` manifests of one app-and-environment scope,
+// and any replaced within the last day, and delete the files none of them names, fenced against a publish on another pod at the same
 // moment. Run at the end of a publish.
 
 import type { RetainedScope, StoredManifest } from './retained-assets-layout';
@@ -19,6 +19,30 @@ import { deleteFenced, deleteManifestIfUnchanged } from './retained-assets-sweep
  */
 export const RETAIN_SWEEP_GRACE_MS = 10 * 60_000;
 
+/**
+ * How long a build outlives its replacement, whatever `builds` says. `builds` counts deploys, and
+ * what it protects is counted in hours: an app deploying often kept three builds for 1.1 h
+ * (production, 2026-12). A floor and not an option: files are content-addressed, so a day of
+ * deploys costs the bytes that differ, and an app that had to ask for it would find out from a tab.
+ */
+export const RETAIN_MIN_AGE_MS = 24 * 3_600_000;
+
+/**
+ * The manifests past BOTH bounds, given them newest first. A build's tabs were opened until the
+ * next one went live, so its age counts from there — never from its own publish, which for the
+ * build just replaced may be weeks ago.
+ */
+export const droppable = (
+  ordered: readonly StoredManifest[],
+  builds: number,
+  now: number,
+  minAgeMs: number,
+): readonly StoredManifest[] =>
+  ordered.filter((_, at) => {
+    const next = ordered[at - 1];
+    return at >= builds && next !== undefined && now - next.manifest.publishedAt >= minAgeMs;
+  });
+
 const urlsOf = (manifests: readonly StoredManifest[]): readonly string[] =>
   manifests.flatMap(({ manifest }) => manifest.urls);
 
@@ -35,6 +59,7 @@ export async function sweepRetained(
   scope: RetainedScope,
   builds: number,
   startedAt: number,
+  minAgeMs: number = RETAIN_MIN_AGE_MS,
 ): Promise<number> {
   const manifests = await readManifests(scope);
   if (manifests === undefined) return 0;
@@ -43,7 +68,7 @@ export async function sweepRetained(
       b.manifest.publishedAt - a.manifest.publishedAt ||
       a.manifest.buildId.localeCompare(b.manifest.buildId),
   );
-  const dropped = ordered.slice(builds);
+  const dropped = droppable(ordered, builds, startedAt, minAgeMs);
   if (dropped.length === 0) return 0;
   const droppedAt = new Map(dropped.map(({ key, manifest }) => [key, manifest.publishedAt]));
   const files = await listAll(scope.disk, filesPrefix(scope.prefix));

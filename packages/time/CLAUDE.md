@@ -150,6 +150,10 @@
   applies ONLY when day-of-month is restricted and day-of-week is not: Vixie's OR means
   `0 0 30 2 5` fires every Friday in February, so refusing it would break a working schedule.
   `MAX_STEPS` stays as the backstop for what the check cannot see.
+- **"Restricted" is Vixie's star flag, the field's FIRST character** (`dayOfMonthRestricted`,
+  `dayOfWeekRestricted`): beside a field that begins with `*` or `?`, a stepped one included, both
+  day fields must match; with no star, either. `*/2 * 1-5` read as two restrictions fired on
+  weekends. Whether a field NARROWS is its list's length, never the flag (`cron-describe.ts`).
 - **The repeated hour of a fall-back night is run through by an INTERVAL and fired once by a FIXED
   time, `As of 2026-10`.** `CronExpression.wildcardTime` — the minute or hour field spelled `*` or
   `*/n`, Vixie's test — is the whole decision. The wall-clock walk alone cannot see the hour come

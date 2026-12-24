@@ -8,11 +8,10 @@
 // `waitForEvent` is `steps-wait.ts`; compensation, `steps-unwind.ts`; both over `steps-core.ts`.
 
 import type { Clock } from '@ultimat3/core';
-import { finiteOption, isUltimateError, logger, renderThrowable } from '@ultimat3/core';
-import { expectedQueryLoop } from '@ultimat3/db';
+import { finiteOption } from '@ultimat3/core';
 import type { DurationInput } from './clock';
 import { finiteDurationMs, nowMs } from './clock';
-import { JobAbortedError, JobTimeoutError, StepDuplicateError } from './errors';
+import { type JobAbortedError, StepDuplicateError } from './errors';
 import {
   isReservedStepName,
   StepCompensateUndeclaredError,
@@ -20,18 +19,18 @@ import {
   StepOutcomeUnknownError,
   UNWINDING_STEP,
 } from './errors-saga';
-import { createRunSignal } from './run-signal';
-import { inStep } from './step-scope';
 import type { EventLookup, StepApi, StepRunOptions } from './steps-api';
 import { DEFAULT_EVENT_POLL_MS, WAKING_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
 import type { StepOutput } from './steps-output';
-import { jsonForm, stepOutputCeiling } from './steps-output';
+import { stepOutputCeiling } from './steps-output';
+import { OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
 import type { StepFence, StepRecord, StepStore } from './steps-store';
-import { isStepSuspension, StepSuspension, UnwindReached } from './steps-suspension';
-import { withStepTimeout } from './steps-timeout';
+import { StepSuspension, UnwindReached } from './steps-suspension';
+import type { UnwindOptions } from './steps-unwind';
 import { compensationStack } from './steps-unwind';
 import { waitForEventStep } from './steps-wait';
+import { stepWrites } from './steps-write';
 
 export type {
   CompensateContext,
@@ -76,6 +75,8 @@ export interface StepRunnerOptions {
   readonly unwind?: boolean;
   /** Per-step ceiling; the job-level timeout is enforced by the worker. */
   readonly stepTimeoutMs?: number;
+  /** A compensator's ceiling where no `stepTimeoutMs` is declared: the job's own `timeout`. */
+  readonly undoTimeoutMs?: number;
   /** Most JSON bytes a `step.run` output may hold (`job({ stepOutputMax })`): refused past it. */
   readonly stepOutputMaxBytes?: number;
   /**
@@ -109,7 +110,7 @@ export interface StepRunner {
    * Run this attempt's registered compensators, last-in first-out (`steps-unwind.ts`). Answers
    * the failure the run unwinds from — the one already recorded, else `failure`.
    */
-  unwind(failure: string): Promise<string>;
+  unwind(failure: string, options?: UnwindOptions): Promise<string>;
   /**
    * The run's steps as this attempt holds them — what the claim handed over or the first list
    * read, plus every write since — oldest first; `undefined` until it has read them. What a
@@ -230,56 +231,6 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     return occurrence === 1 ? base : `${base}#${occurrence}`;
   };
 
-  // The run cancelled, or this attempt over — `ended` also covers one that COMPLETED, whose
-  // `ctx.signal` stays un-aborted on purpose (`execute.ts`).
-  const cancelled = (): boolean => runSignal.aborted || options.ended?.aborted === true;
-
-  /**
-   * A cancelled run whose step result is still this attempt's to record: the worker's drain cut
-   * it short (`X_DRAINING`, `worker-drain-cutoff.ts`), the write is fenced on the claim, and the
-   * attempt has not ended. The side effect behind the record HAPPENED — refused, the next worker
-   * runs it again. The fence is what makes this safe and not the in-process signal: a row the
-   * drain has already handed back answers the write `X_JOB_LEASE_LOST` in the store.
-   */
-  const writesThrough = (): boolean =>
-    options.fence !== undefined &&
-    options.ended?.aborted !== true &&
-    isUltimateError(runSignal.reason) &&
-    runSignal.reason.code === 'X_DRAINING';
-
-  /**
-   * The statement itself, declared deliberate to the N+1 detector. One write per step IS the
-   * design this file's header states — each step completes at its own instant and its output has
-   * to be durable before the next one starts, so five steps are five `SQL_STEP_PUT`s that no
-   * batch could replace. Without the declaration `x dev` warned `X_N_PLUS_ONE_WRITE` on every
-   * job of five or more steps, a verdict against the framework's own persistence that an app
-   * could neither fix nor silence. The scope ends with the write: the hydrating `list` and the
-   * job's own statements are judged as before.
-   */
-  const persist = (record: StepRecord): Promise<void> =>
-    expectedQueryLoop(
-      'a durable step is written the instant it completes, one statement per step by design',
-      () => store.put(record, options.fence),
-    );
-
-  /**
-   * EVERY write this runner makes, and the one place the cancellation is enforced. A step result
-   * from a cancelled attempt is a write onto the attempt that replaced it: the deadline nacked
-   * this job, another worker claimed the same `runId`, and a late `put` would hand it a step it
-   * never ran — or overwrite one it did. The write is refused, and refusing it unwinds the body.
-   */
-  const put = async (record: StepRecord): Promise<void> => {
-    if (cancelled() && !writesThrough()) {
-      throw new JobAbortedError({
-        job: jobName,
-        step: record.name,
-        ...(runSignal.aborted ? {} : { ended: true }),
-      });
-    }
-    await persist(record);
-    remember(record);
-  };
-
   const now = (): number => nowMs(clock);
 
   /**
@@ -292,88 +243,30 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     return unwindMode;
   };
 
+  const writes = stepWrites({
+    runId,
+    jobName,
+    store,
+    fence: options.fence,
+    runSignal,
+    ended: options.ended,
+    stepTimeoutMs,
+    undoTimeoutMs: stepTimeoutMs ?? options.undoTimeoutMs,
+    outputCeiling,
+    now,
+    remember,
+  });
+  const { put, execute } = writes;
+
   /**
-   * One step body, run under its ceiling and recorded: `completed` before it returns, `failed` on
-   * the way out. Shared by `step.run` and by every compensator (`steps-unwind.ts`).
+   * Why a `compensates` body may start nothing more, asked with no turn of the loop before the start:
+   * the run is unwinding, or the attempt was given up on under a body that is still running — what it
+   * started then could not be recorded, so nothing would ever undo it. Any other job's step still
+   * runs there: only its write can be fenced, and running twice is what its retry already does.
    */
-  const execute = async <T>(
-    name: string,
-    existing: StepRecord | undefined,
-    fn: (signal: AbortSignal) => Promise<T> | T,
-  ): Promise<StepOutput<T>> => {
-    const startedAt = existing?.startedAt ?? now();
-    const attempts = (existing?.attempts ?? 0) + 1;
-    // The step's own ceiling, folded into the run's cancellation so the body reads ONE signal and
-    // sees whichever deadline lands first. Composed only when there is a second one to compose.
-    const deadline = new AbortController();
-    // `createRunSignal` and never `AbortSignal.any`, which is the rule this package's `CLAUDE.md`
-    // states as absolute: a composite cannot be undone, so ONE dependent signal per STEP stayed on
-    // the run's signal for the whole attempt. A `backfill()` at `batch: 1000` over 5M rows is
-    // 5,000 of them held at once, and an app whose `WorkerOptions.context()` carries a
-    // process-lifetime signal keeps them past the run. Composed only when there is a second signal
-    // to compose, and DISPOSED in the `finally` below, which is the whole reason `run-signal.ts`
-    // exists — `worker-run.ts` disposes the run's own the same way.
-    const composed =
-      stepTimeoutMs === undefined ? null : createRunSignal([runSignal, deadline.signal]);
-    const signal = composed?.signal ?? runSignal;
-    try {
-      const output = await withStepTimeout(
-        inStep(name, () => fn(signal)),
-        stepTimeoutMs,
-        deadline,
-        () =>
-          new JobTimeoutError({
-            job: jobName,
-            step: name,
-            timeoutMs: stepTimeoutMs ?? 0,
-            fix: `job({ name: '${jobName}', stepTimeout: '5m' })   # raises the ceiling; or split step.run('${name}', …) into smaller steps`,
-          }),
-      );
-      // What goes in the store is what comes back, so both attempts see one value.
-      const stored = jsonForm(output as T, { job: jobName, step: name }, outputCeiling);
-      // Persist BEFORE returning: a crash one line later must not re-run this step.
-      await put({
-        runId,
-        name,
-        status: 'completed',
-        output: stored,
-        startedAt,
-        completedAt: now(),
-        attempts,
-      });
-      return stored;
-    } catch (error) {
-      if (isStepSuspension(error)) throw error;
-      // The failure is this run's own history, so it is recorded on the way out — unless the
-      // attempt was cancelled, in which case the history is no longer ours to write.
-      if (!cancelled()) {
-        // Deliberately NOT through `put`: the caller has to see the original error, never one
-        // raised by the bookkeeping. The hydrated view is updated by hand for the same reason.
-        const failure: StepRecord = {
-          runId,
-          name,
-          status: 'failed',
-          startedAt,
-          attempts,
-          error: renderThrowable(error),
-        };
-        try {
-          await persist(failure);
-          remember(failure);
-        } catch (unwritten) {
-          logger.warn('jobs.step.failure-unrecorded', {
-            job: jobName,
-            step: name,
-            error: renderThrowable(unwritten),
-          });
-        }
-      }
-      throw error;
-    } finally {
-      // Nothing of the run's is held past the step. Idempotent, and it never aborts: a step that
-      // settled leaves its signal in whatever state it ended in.
-      composed?.dispose();
-    }
+  const halted = (name: string): UnwindReached | JobAbortedError | undefined => {
+    if (unwindMode) return new UnwindReached(name);
+    return options.compensates === true ? writes.refusal(name) : undefined;
   };
 
   const core: RunnerCore = {
@@ -387,12 +280,17 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     now,
     replayed: (name) => trace(replayed, name),
     forwardOnly: async (name) => {
-      if (await unwinding()) throw new UnwindReached(name);
+      await unwinding();
+      const why = halted(name);
+      if (why !== undefined) throw why;
     },
   };
-  const compensations = compensationStack(core, execute);
+  const compensations = compensationStack(core, writes, () => [...(hydrated?.values() ?? [])]);
 
-  async function run<T>(
+  const run: StepApi['run'] = (name, fn, runOptions) =>
+    compensations.track(() => runStep(name, fn, runOptions));
+
+  async function runStep<T>(
     name: string,
     fn: (signal: AbortSignal) => Promise<T> | T,
     runOptions: StepRunOptions<T> = {},
@@ -410,6 +308,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
             await compensate(output, { signal });
             return null;
           };
+    const owes = undo === undefined ? undefined : once ? OWES_UNDO_ONCE : OWES_UNDO;
     const existing = await load(name);
     if (existing?.status === 'completed') {
       trace(replayed, name);
@@ -431,11 +330,23 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
         status: 'started',
         startedAt: existing?.startedAt ?? now(),
         attempts: existing?.attempts ?? 0,
+        ...(owes === undefined ? {} : { event: owes }),
       });
     }
-    const output = await execute(name, once ? await load(name) : existing, fn);
-    if (undo !== undefined) compensations.done(name, undo(output));
-    return output;
+    const prior = once ? await load(name) : existing;
+    const why = halted(name);
+    if (why !== undefined) {
+      // The run was given up on while `started` was on the wire, and `fn` was never called: said, or
+      // the unwind stops to ask a person whether it was. Best effort: refused, it does ask.
+      if (once && prior !== undefined) {
+        await put({ ...prior, status: 'cleared' }).catch(() => undefined);
+      }
+      throw why;
+    }
+    return execute(name, prior, fn, {
+      owes,
+      ran: undo === undefined ? undefined : (output) => compensations.done(name, undo(output)),
+    });
   }
 
   async function sleep(a: string | DurationInput, b?: DurationInput): Promise<void> {
@@ -488,6 +399,10 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
         ? undefined
         : [...hydrated.values()].sort((a, b) => a.startedAt - b.startedAt),
     unwinding,
-    unwind: (failure) => compensations.unwind(failure),
+    unwind: (failure, unwindOptions) => {
+      // From here on a step the body has not completed is one it never starts.
+      unwindMode = true;
+      return compensations.unwind(failure, unwindOptions);
+    },
   };
 }

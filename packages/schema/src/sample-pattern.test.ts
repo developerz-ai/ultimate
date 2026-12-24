@@ -64,6 +64,48 @@ describe('patternSamples', () => {
     },
   );
 
+  // No pattern holds a calendar: `7717-51-06` met this one, and every reader of a date refused it.
+  test('a date-shaped sample is a day that exists, whoever declared the pattern', () => {
+    const exists = (day: string): boolean =>
+      day > '0001' && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
+    for (const pattern of [
+      /^\d{4}-\d{2}-\d{2}$/,
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+      /^2026-\d\d-\d\d$/,
+    ]) {
+      for (let seed = 0; seed < 200; seed += 1) {
+        const samples = accepted(pattern, seed);
+        expect(samples.length).toBeGreaterThan(0);
+        expect([seed, samples.filter((day) => !exists(day))]).toEqual([seed, []]);
+      }
+    }
+  });
+
+  test('a short month, a leap day and the year 0 are held to, where the pattern could draw either', () => {
+    const drawn = (pattern: RegExp): string[] => [
+      ...new Set(Array.from({ length: 60 }, (_, seed) => patternSamples(pattern, seed)).flat()),
+    ];
+    expect(drawn(/^2026-04-(03|31)$/)).toEqual(['2026-04-03']);
+    expect(drawn(/^(2024|2026)-02-(01|29)$/).sort()).toEqual([
+      '2024-02-01',
+      '2024-02-29',
+      '2026-02-01',
+    ]);
+    // Postgres has no year 0.
+    expect(drawn(/^[02]000-05-05$/)).toEqual(['2000-05-05']);
+  });
+
+  test('a day the calendar lacks gives way to any the pattern does take', () => {
+    for (let seed = 0; seed < 60; seed += 1) {
+      expect(patternSamples(/^2026-02-(29|28)$/, seed)).toEqual(['2026-02-28']);
+      expect(patternSamples(/^2026-(02|03)-30$/, seed)).toEqual(['2026-03-30']);
+    }
+  });
+
+  test('a day the calendar lacks is still offered where the pattern takes no other', () => {
+    expect(patternSamples(/^9999-99-99$/, 7)).toEqual(['9999-99-99']);
+  });
+
   test('a draw that crosses an anchor is never returned', () => {
     // `a^b` matches nothing; the walk can build "ab", and the judge refuses it.
     expect(patternSamples(/a^b/, 7)).toEqual([]);

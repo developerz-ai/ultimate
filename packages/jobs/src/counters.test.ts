@@ -3,7 +3,9 @@
 // and drops it past the last.
 
 import { describe, expect, test } from 'bun:test';
+import { systemClock } from '@ultimat3/core';
 import { counterBucketStart, memoryCounters, nackOutcome } from './counters';
+import { pgSettles } from './driver-pg-settle';
 import { COUNTER_TIERS } from './introspection';
 
 const by = { workerId: 'w', claim: 1 };
@@ -114,4 +116,20 @@ describe('memoryCounters', () => {
     expect(counterBucketStart(HOUR + 59 * MINUTE, HOUR)).toBe(HOUR);
     expect(counterBucketStart(FIVE - 1, FIVE)).toBe(0);
   });
+});
+
+/** One `NaN` in the sum is `null` once it is JSON, and the counters' column refuses the whole batch. */
+test('an attempt whose duration is no number is counted, and adds nothing to the total', async () => {
+  const added: number[] = [];
+  const settles = pgSettles(
+    () => ({ query: async <R>() => [{ name: 'timed' }] as unknown as readonly R[] }),
+    systemClock,
+    { add: (_job, _outcome, durationMs) => added.push(durationMs) },
+  );
+  for (const durationMs of [40.4, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(await settles.ack('j', { ...by, durationMs })).toBe(true);
+    expect(await settles.nack('j', { ...by, durationMs, delayMs: 0, deadLetter: true })).toBe(true);
+  }
+  await settles.ack('j', by);
+  expect(added).toEqual([40, 40, 0, 0, 0, 0, 0]);
 });

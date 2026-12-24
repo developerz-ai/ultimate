@@ -140,6 +140,31 @@ describe('the flags the gate reads', () => {
     expect(scheduledWeight('core')).toBe(unitWeight('core'));
   });
 
+  test('--package names one part of a cut unit, and refuses a part its plan does not hold', () => {
+    const parts = unitsFor(root, flags({ package: 'cli' }));
+    const [first = ''] = parts;
+    expect(unitsFor(root, flags({ package: first }))).toEqual([first]);
+    for (const name of [`cli#${String(parts.length + 1)}/${String(parts.length)}`, 'core#1/2']) {
+      const refused = refusal({ package: name }) as { code: string; cause: string; fix: string };
+      expect(refused.code).toBe('X_CLI_BAD_FLAG');
+      expect(refused.cause).toContain(name);
+      expect(refused.fix).toBe(
+        `bun run scripts/coverage-gate.ts --package ${name.split('#')[0] ?? ''}`,
+      );
+    }
+  });
+
+  // was: a misspelt name scheduled nothing, and nothing below its bar read as green.
+  test('--package refuses a name no unit has, whole or as a part', () => {
+    for (const name of ['nosuch', 'nosuch#1/2', 'core\ncli']) {
+      const refused = refusal({ package: name }) as { code: string; cause: string; fix: string };
+      expect(refused.code).toBe('X_CLI_BAD_FLAG');
+      expect(refused.cause).toContain('is no unit');
+      expect(refused.cause).not.toContain('\n');
+      expect(refused.fix).toBe('bun run scripts/coverage-gate.ts --all');
+    }
+  });
+
   test('--merge <dir> folds the cut units alone, and refuses to run a suite beside it', () => {
     expect(unitsFor(root, flags({ merge: '.x/coverage-parts' }))).toEqual(['cli']);
     for (const entries of [

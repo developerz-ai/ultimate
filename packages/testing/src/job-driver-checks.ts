@@ -5,15 +5,27 @@
 
 import { expect } from 'bun:test';
 import type { ClaimOptions, JobDriver, JobRecord, QueueStats } from '@ultimat3/jobs';
+import { CANCELLED_CHECKS } from './job-driver-checks-cancelled';
 import { CLAIM_ANSWER_CHECKS } from './job-driver-checks-claim';
+import { COMPENSATED_CHECKS } from './job-driver-checks-compensated';
 import { DEBOUNCE_CHECKS } from './job-driver-checks-debounce';
 import { ENQUEUE_CHECKS } from './job-driver-checks-enqueue';
 import { SETTLE_DEBT_CHECKS } from './job-driver-checks-settle';
+import { STARTED_CHECKS } from './job-driver-checks-started';
 
 export interface JobDriverCheck {
   readonly name: string;
+  /**
+   * A rule a minor added: a driver an app wrote and proved before it is told, not failed, until the
+   * next major (`test-proof.ts`). `job-driver-new-rules.test.ts` refuses a new check without it.
+   */
+  readonly addedInMinor?: true;
   run(driver: JobDriver): Promise<void>;
 }
+
+const added = (check: JobDriverCheck): JobDriverCheck => ({ ...check, addedInMinor: true });
+/** The one check of `CLAIM_ANSWER_CHECKS` that 33.2.0 added. */
+const LEASE_ORDER = 'lapsed leases are handed out by runAt, whichever lease ended first';
 
 let minted = 0;
 
@@ -178,8 +190,10 @@ export const JOB_DRIVER_CHECKS: readonly JobDriverCheck[] = [
       expect(await statsOf(driver, lapsed.queue)).toMatchObject({ failed: 1, dead: 0 });
     },
   },
-  ...CLAIM_ANSWER_CHECKS,
+  ...CLAIM_ANSWER_CHECKS.map((check) => (check.name === LEASE_ORDER ? added(check) : check)),
   ...ENQUEUE_CHECKS,
   ...DEBOUNCE_CHECKS,
   ...SETTLE_DEBT_CHECKS,
+  // 33.2.0.
+  ...[...STARTED_CHECKS, ...COMPENSATED_CHECKS, ...CANCELLED_CHECKS].map(added),
 ];

@@ -64,7 +64,7 @@ const PASSING = `bun test v1.3.14 (0d9b296a)
  4 pass
  0 fail
  9 expect() calls
-Ran 4 tests across 1 file. [12.00ms]`;
+Ran 4 tests across 2 files. [12.00ms]`;
 
 /** The stdout the runner answers with — `PASSING` unless a test says otherwise. */
 let reply = PASSING;

@@ -247,6 +247,7 @@
       "edit": "Editează {entity}",
       "issues": "Verifică câmpurile marcate",
       "save": "Salvează",
+      "secret-clear": "Șterge valoarea salvată",
       "secret-unchanged": "Lasă gol pentru a păstra valoarea salvată."
     },
     "group": {
@@ -749,6 +750,7 @@
     "tree": {
       "loading": "Se încarcă elementele…"
     },
+    "unsent": "Serverul nu a răspuns, deci este posibil ca acest formular să nu fi fost trimis. Ce ai scris este încă aici. Încearcă din nou în câteva momente.",
     "pane": {
       "resize": "Redimensionează panourile"
     },

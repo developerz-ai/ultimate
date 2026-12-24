@@ -24,6 +24,12 @@ export const REFUSALS: Readonly<Record<string, string>> = {
 export const refusalKey = (code: string): string =>
   (Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : undefined) ?? 'refusal.general';
 
+/** What the person had typed into the fields the action's `native.echo` names: a refused form's boxes. */
+export const typedValues = (
+  answer: ActionAnswer | null | undefined,
+): Readonly<Partial<Record<string, string>>> =>
+  answer?.outcome === 'refusal' ? (answer.values ?? {}) : {};
+
 /** Nothing for no answer or a success — the page it landed on IS the success. */
 export function ActionRefusal(props: {
   readonly answer: ActionAnswer | null | undefined;

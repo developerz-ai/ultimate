@@ -3,28 +3,65 @@
 // restates a URL shape. Composed over the web boot's routes by `serve-web.ts`; `x dev` never is.
 
 import type { Clock } from '@ultimat3/core';
-import { finiteCount, logger, renderThrowable, systemClock } from '@ultimat3/core';
+import {
+  failureFields,
+  finiteCount,
+  outageLog,
+  renderThrowable,
+  systemClock,
+} from '@ultimat3/core';
 import type { Route, UltimateRequest } from '@ultimat3/http';
 import { objectResponse } from '@ultimat3/http';
 import type { StorageObject } from '@ultimat3/storage';
-import type { RetainedScope } from './retained-assets-layout';
+import type { ManifestCache, RetainedScope } from './retained-assets-layout';
 import { readManifests, retainedFileKey } from './retained-assets-layout';
 
 /**
  * How often an unnamed URL may make the reader list the manifests again. A new build's pods
  * publish after this one booted, and its URLs must become readable here (a new document reaching
  * an old pod); a URL nobody ever published must not cost a listing per request.
+ *
+ * Shorter than a new pod takes from its publish to its first request: it publishes, binds, and is
+ * probed ready before a balancer sends it anyone. So a page from a new build asks this pod for a
+ * file only after a listing older than the publish has run out. At 5 s it had not, and the page
+ * drew unstyled. A refresh is one listing: a manifest already read is not read again.
  */
-export const RETAINED_REFRESH_MS = 5_000;
+export const RETAINED_REFRESH_MS = 1_000;
+/** After a listing that failed, the soonest another is asked for: a disk away is asked once a second. */
+const RETRY_MS = 1_000;
+/**
+ * The longest a URL no known build names may hold its request while the manifests are listed again.
+ * The listing goes on without it and its answer is the next request's. Under `slowRequestMs`, so a
+ * scanner's guesses are neither slow requests nor lines saying so.
+ */
+export const RETAINED_MISS_WAIT_MS = 500;
+/**
+ * The same bound while NOTHING has been read yet. Longer, because a 404 then is a guess: the file
+ * may well be retained, and the boot's own listing (`prime`) is usually already answering.
+ */
+export const RETAINED_FIRST_WAIT_MS = 5_000;
 
 /** What `serve-web.ts` hands the routes: the retained answer for a request, or none. */
 export interface RetainedAssets {
   read(request: UltimateRequest): Promise<Response | undefined>;
+  /** Read the manifests now, so a cold pod's first request finds them read. Never rejects. */
+  prime(): Promise<void>;
 }
 
 export interface RetainedAssetsOptions extends RetainedScope {
   readonly clock?: Clock | undefined;
   readonly refreshMs?: number | undefined;
+  /** Defaults to `RETAINED_MISS_WAIT_MS`. */
+  readonly missWaitMs?: number | undefined;
+}
+
+/** Resolves when `work` does, or after `ms`, whichever is first; the loser is left to finish. */
+async function atMost(work: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  await Promise.race([work, bound]).finally(() => clearTimeout(timer));
 }
 
 /** A body whose first chunk has arrived, or a throw: what was swept since `stat` is a miss. */
@@ -55,17 +92,38 @@ export function retainedAssets(options: RetainedAssetsOptions): RetainedAssets {
     'refreshMs',
     options.refreshMs ?? RETAINED_REFRESH_MS,
   );
-  let named: ReadonlySet<string> = new Set();
-  let refreshedAt = Number.NEGATIVE_INFINITY;
+  const missWaitMs = finiteCount(
+    'retainedAssets',
+    'missWaitMs',
+    options.missWaitMs ?? RETAINED_MISS_WAIT_MS,
+    1,
+  );
+  const seen: ManifestCache = new Map();
+  const outage = outageLog({ event: 'assets.retain_list_failed', level: 'warn' });
+  const unread = outageLog({ event: 'assets.retain_read_failed', level: 'warn' });
+  /** `undefined` until a listing has answered: unknown, which is not "nothing is retained". */
+  let named: ReadonlySet<string> | undefined;
+  let nextAt = Number.NEGATIVE_INFINITY;
   let refreshing: Promise<void> | undefined;
 
-  const refresh = (): Promise<void> => {
+  /**
+   * One listing at a time, whoever asks. Never rejects: a failure is said here, once. `holdMs` is
+   * how long its answer stands for a URL it does not name.
+   */
+  const refresh = (holdMs = refreshMs): Promise<void> => {
     refreshing ??= (async () => {
-      refreshedAt = clock.now().getTime();
-      const manifests = await readManifests(options);
-      // A manifest that does not parse leaves the last good set: never serve on a guess.
-      if (manifests !== undefined) {
-        named = new Set(manifests.flatMap(({ manifest }) => manifest.urls));
+      const startedAt = clock.now().getTime();
+      try {
+        const manifests = await readManifests(options, seen);
+        // A manifest that does not parse leaves the last good set: never serve on a guess.
+        if (manifests !== undefined) {
+          named = new Set(manifests.flatMap(({ manifest }) => manifest.urls));
+        }
+        nextAt = startedAt + holdMs;
+        outage.recovered();
+      } catch (error) {
+        nextAt = clock.now().getTime() + Math.min(RETRY_MS, refreshMs);
+        outage.failed(failureFields(error));
       }
     })().finally(() => {
       refreshing = undefined;
@@ -74,13 +132,18 @@ export function retainedAssets(options: RetainedAssetsOptions): RetainedAssets {
   };
 
   const isNamed = async (pathname: string): Promise<boolean> => {
-    if (named.has(pathname)) return true;
-    if (clock.now().getTime() - refreshedAt < refreshMs) return false;
-    await refresh();
-    return named.has(pathname);
+    if (named?.has(pathname) === true) return true;
+    // `nextAt` moves only once a listing has ANSWERED, so a request beside one in flight joins it:
+    // moved when it was asked for, five of six chunks wanted at once on a cold pod were 404s.
+    if (clock.now().getTime() < nextAt) return false;
+    await atMost(refresh(), named === undefined ? RETAINED_FIRST_WAIT_MS : missWaitMs);
+    return named?.has(pathname) === true;
   };
 
   return {
+    // It answers what the disk held at boot and says nothing of a build published since: no hold, so
+    // the first URL it does not name lists again.
+    prime: () => refresh(0),
     async read(request: UltimateRequest): Promise<Response | undefined> {
       const { pathname } = request;
       try {
@@ -107,10 +170,12 @@ export function retainedAssets(options: RetainedAssetsOptions): RetainedAssets {
           { cache: { mode: 'immutable' }, headers: {} },
         );
         if (!sent) body.cancel();
+        unread.recovered();
         return response;
       } catch (error) {
         // A disk that cannot answer is a miss: the route's own 404 is still true for this process.
-        logger.warn('assets.retain_read_failed', { pathname, cause: renderThrowable(error) });
+        // On failures 1, 2, 4, 8, …: a disk that is away fails every chunk of every open tab.
+        unread.failed({ pathname, cause: renderThrowable(error) });
         return undefined;
       }
     },

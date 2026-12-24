@@ -1,0 +1,89 @@
+// 33.2.0: the root package.json holds the `overrides` `x new` writes and `x doctor` asks for: each
+// advisory floor no range the framework depends on admits (`doctor-advisory-floors.ts`). The hop
+// installs again after a package.json moves, which is what re-resolves the lockfile.
+
+import { isJsonObject } from '@ultimat3/core';
+import { ADVISORY_OVERRIDES } from '../doctor-advisory-floors';
+import type { Codemod, CodemodResult } from './codemod';
+import { child, children, field, parseSource } from './filtered-write-chain-ast';
+
+const NOTHING: CodemodResult = { changed: [], skipped: [] };
+const MANIFEST = 'package.json';
+const DEPENDENCIES = ['dependencies', 'devDependencies'];
+
+const objectAt = (value: unknown, key: string): Record<string, unknown> => {
+  const found = isJsonObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+  return isJsonObject(found) ? found : {};
+};
+
+/** `overrides` with each floor the app does not already decide, or undefined when it decides all. */
+function merged(manifest: Record<string, unknown>): Record<string, unknown> | undefined {
+  const held = objectAt(manifest, 'overrides');
+  const next = { ...held };
+  let added = false;
+  for (const [under, floors] of Object.entries(ADVISORY_OVERRIDES)) {
+    for (const [name, to] of Object.entries(floors)) {
+      // The app's own word on the package, wherever it says it: a string for `under` pins it whole.
+      const decided =
+        Object.hasOwn(held, name) ||
+        Object.hasOwn(objectAt(manifest, 'resolutions'), name) ||
+        Object.hasOwn(objectAt(held, under), name) ||
+        (Object.hasOwn(held, under) && !isJsonObject(held[under]));
+      if (decided) continue;
+      next[under] = { ...objectAt(next, under), [name]: to };
+      added = true;
+    }
+  }
+  return added ? next : undefined;
+}
+
+/** `source` with its root `overrides` set, every other byte as the app wrote it. */
+async function withOverrides(source: string, value: unknown): Promise<string | undefined> {
+  // JSON is an expression: parenthesised, Babel places its keys one column to the right.
+  const program = child(await parseSource(`(${source})`, 'package.json.ts'), 'program');
+  const root = child(children(program, 'body')[0], 'expression');
+  const properties = children(root, 'properties');
+  const last = properties.at(-1);
+  if (root === undefined || last === undefined) return undefined;
+  const unit = /\n([ \t]+)"/.exec(source)?.[1] ?? '  ';
+  const text = JSON.stringify(value, null, unit).replaceAll('\n', `\n${unit}`);
+  const held = properties.find((one) => {
+    const key = child(one, 'key');
+    return key !== undefined && field(key, 'value') === 'overrides';
+  });
+  const old = child(held, 'value');
+  return old === undefined
+    ? `${source.slice(0, last.end - 1)},\n${unit}"overrides": ${text}${source.slice(last.end - 1)}`
+    : `${source.slice(0, old.start - 1)}${text}${source.slice(old.end - 1)}`;
+}
+
+export const codemod: Codemod = {
+  id: 'advisory-overrides',
+  since: '33.2.0',
+  summary: `package.json overrides hold ${Object.values(ADVISORY_OVERRIDES)
+    .flatMap((floors) => Object.entries(floors))
+    .map(([name, to]) => `${name} ${to}`)
+    .join(', ')}, the advisory floors no declared range reaches, as x new writes them`,
+  async run(app) {
+    const source = await app.read(MANIFEST);
+    if (source === undefined) return NOTHING;
+    let manifest: unknown;
+    try {
+      manifest = JSON.parse(source);
+    } catch {
+      // Not swallowed: `bun install`, the hop's own first step, refuses a manifest that does not parse.
+      return NOTHING;
+    }
+    if (!isJsonObject(manifest)) return NOTHING;
+    // The package that brings the compiler in: an app without it resolves nothing to floor.
+    if (!DEPENDENCIES.some((key) => Object.hasOwn(objectAt(manifest, key), '@ultimat3/cli'))) {
+      return NOTHING;
+    }
+    const overrides = merged(manifest);
+    if (overrides === undefined) return NOTHING;
+    const next = await withOverrides(source, overrides);
+    if (next === undefined) return NOTHING;
+    await app.write(MANIFEST, next);
+    return { changed: [MANIFEST], skipped: [] };
+  },
+};

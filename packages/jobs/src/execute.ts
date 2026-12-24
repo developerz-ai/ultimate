@@ -26,7 +26,7 @@ import { callerActor, callerServices, callerSignal, drainedBy } from './execute-
 import { reportAttemptFailure } from './execute-report';
 import type { JobExecution } from './execute-result';
 import type { UnwindSettleOptions } from './execute-unwind';
-import { unwindAndSettle } from './execute-unwind';
+import { cancelledMark, endUndeclared, unwindAndSettle } from './execute-unwind';
 import type { AnyJobHandle } from './job';
 import { createProgressReporter } from './progress';
 import { isFinalAttempt, isUnwindAttempt } from './retry';
@@ -35,11 +35,14 @@ import {
   nextRetryForError,
   rateLimitDeferralMs,
   recordedFailure,
+  unadmittedDeferralMs,
 } from './retry-classification';
 import { raceTimeout } from './run-deadline';
 import { createRunSignal } from './run-signal';
+import { reportSettleMiss } from './settle-miss';
 import { encodeSettleResult } from './settle-result';
 import { announceSettled, settledCode } from './settled';
+import { inJobRun, keptFromBody } from './step-scope';
 import type { EventLookup } from './steps';
 import { isStepSuspension, stepRunner } from './steps';
 import { isUnwindReached } from './steps-suspension';
@@ -116,6 +119,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // production construction of a runner, so a `StepRunnerOptions` field it omits is a feature
     // no `job()` can reach — which both of these were until 2026-08.
     ...(handle.stepTimeoutMs === undefined ? {} : { stepTimeoutMs: handle.stepTimeoutMs }),
+    ...(handle.timeoutMs === undefined ? {} : { undoTimeoutMs: handle.timeoutMs }),
     ...(handle.eventPollMs === undefined ? {} : { eventPollMs: handle.eventPollMs }),
     ...(handle.stepOutputMaxBytes === undefined
       ? {}
@@ -148,17 +152,12 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
   });
   /**
    * A settle that matched nothing: the row is another worker's now — this one's lease lapsed and
-   * the queue re-delivered — or it was cancelled. Logged, never thrown: theirs is the verdict.
+   * the queue re-delivered — or it was cancelled. Logged (`settle-miss.ts` says which), never
+   * thrown: theirs is the verdict. `settle` waits on the line, so no attempt ends before its own.
    */
+  let missed: Promise<void> | undefined;
   const landed = (did: boolean, settling: string): boolean => {
-    if (!did) {
-      logger.warn('jobs.settle.unowned', {
-        job: handle.name,
-        jobId: claimed.id,
-        workerId: claimed.claimedBy,
-        settling,
-      });
-    }
+    if (!did) missed = reportSettleMiss({ driver, claimed, settling });
     return did;
   };
   /** The parsed payload, once it has parsed — what `onSettled` is handed. */
@@ -170,7 +169,6 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
    * payload has parsed there is no tenant to derive, so the worker's own context stands in — and
    * a tenant-scoped read under it fails closed, which is right for a payload nobody could read.
    */
-  //
   // Outside any transaction, always: a worker started inside a transaction scope (a test, a boot
   // that ran inside one) carried it into every timer of its loop, so each body saw that
   // transaction — committed long before — as ambient, `db()` answered with it, and an enqueue from
@@ -178,12 +176,13 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
   let inRunScope = <T>(fn: () => T): T => outsideTransaction(() => runWithContext(ctx, fn));
 
   const settle = async (outcome: JobExecution): Promise<JobExecution> => {
+    await missed;
     const steps = runner.known() ?? (await driver.steps.list(claimed.runId));
     return { ...outcome, steps, replayed: runner.replayedNames() };
   };
 
   /** Everything `unwindAndSettle` needs of this attempt — built only when a run unwinds. */
-  const unwinder = (): UnwindSettleOptions => ({
+  const unwinder = (stopped?: string): UnwindSettleOptions => ({
     driver,
     claimed,
     handle,
@@ -194,7 +193,9 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     landed,
     settle,
     run: { scope: inRunScope, input: parsed },
-    drained: () => drainedBy(signal),
+    signal: callerSignal(options.ctx),
+    stopBody: () => cancel.abort(new JobAbortedError({ job: handle.name })),
+    stopped,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
 
@@ -225,7 +226,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       outsideTransaction(() =>
         runWithContext(ctx, () => withChildContext({ actor: runActor }, fn)),
       );
-    const work = inRunScope(() =>
+    const body = (): Promise<unknown> =>
       handle.run({
         input,
         step: runner.step,
@@ -238,8 +239,8 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
         progress: progress.report,
         jobId: claimed.id,
         runId: claimed.runId,
-      }),
-    );
+      });
+    const work = inRunScope(() => inJobRun(cancel.signal, body));
 
     result = await (handle.timeoutMs === undefined
       ? work
@@ -250,6 +251,8 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     if (handle.compensates && (await runner.unwinding())) {
       return await unwindAndSettle(unwinder(), undefined);
     }
+    const stopped = handle.compensates ? undefined : cancelledMark(runner);
+    if (stopped !== undefined) return await endUndeclared(unwinder(), stopped);
     completed = true;
   } catch (error) {
     // Before ANY settle: the last value a body reported is written while the row is still this
@@ -276,6 +279,8 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       });
     }
 
+    const stopped = handle.compensates || drainedBy(signal) ? undefined : cancelledMark(runner);
+    if (stopped !== undefined) return await endUndeclared(unwinder(), stopped);
     const message = renderThrowable(error);
     // The code beside the message: a caller judging the failure (`x exercise`) reads a coded
     // refusal by its code, as it reads an action's, and the message alone had lost it.
@@ -283,13 +288,23 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     const coded = thrownCode === undefined ? {} : { code: thrownCode };
     // Unwinding already: the replay stopped at its first incomplete step (`UnwindReached`) or
     // ended any other way. Never retried forward — a drain still hands the attempt back.
+    const unstarted = keptFromBody(cancel.signal, handle.name, claimed.runId);
     if (
       handle.compensates &&
       !drainedBy(signal) &&
+      // Kept out by its own `limiter`, the body never ran and nothing is registered to undo.
+      !unstarted &&
       (isUnwindReached(error) || (await runner.unwinding().catch(() => false)))
     ) {
-      return await unwindAndSettle(unwinder(), undefined);
+      return await unwindAndSettle(unwinder(message), undefined);
     }
+    // Handed back uncounted. Kept out of its body, the row keeps its `expiresAt` too.
+    const uncounted = {
+      ...by(),
+      error: failureForRow(error),
+      countsAsAttempt: false,
+      unstarted,
+    };
     if (drainedBy(signal)) {
       // The worker's drain told this body to stop, and it did. Whatever it stopped WITH is the
       // framework's doing — the reason itself back from `fetch`, `throwIfAborted`'s `X_ABORTED`,
@@ -299,15 +314,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       // not the error, because the body's error is not always the signal's reason, and an
       // attempt burned per deploy is the "always twice" draining exists to prevent. The `error`
       // is still recorded on the row: `x jobs show` should say why the last attempt ended.
-      landed(
-        await driver.nack(claimed.id, {
-          ...by(),
-          delayMs: 0,
-          error: failureForRow(error),
-          countsAsAttempt: false,
-        }),
-        'interrupted',
-      );
+      landed(await driver.nack(claimed.id, { ...uncounted, delayMs: 0 }), 'interrupted');
       // info: a rare outcome — a drain cut this attempt short and it re-runs uncounted; nothing else says why.
       logger.info('jobs.attempt.interrupted', {
         job: handle.name,
@@ -330,25 +337,18 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // A rate-limit refusal is "not yet": rescheduled for its Retry-After with the attempt
     // UNCOUNTED, like a suspension — but left in the ready bucket (no park): it is a job still
     // waiting, and it belongs in `queue_depth`. Counted, a backlog of rate-limited `llm()` jobs was
-    // dead-lettered for having waited on a bucket that was only ever going to refill.
-    const deferMs = rateLimitDeferralMs(handle.retry, claimed.attempt, error);
+    // dead-lettered for having waited. A limiter whose STORE failed, or answered too late, is the same.
+    const refusedMs = rateLimitDeferralMs(handle.retry, claimed.attempt, error);
+    const deferMs =
+      refusedMs ?? (unstarted ? unadmittedDeferralMs(handle.retry, claimed, error) : undefined);
     if (deferMs !== undefined) {
-      landed(
-        await driver.nack(claimed.id, {
-          ...by(),
-          delayMs: deferMs,
-          error: failureForRow(error),
-          countsAsAttempt: false,
-        }),
-        'retried',
-      );
-      // info: a rare outcome — a vendor deferred this attempt uncounted; the row keeps only the last error, this line keeps when.
-      logger.info('jobs.attempt.rate_limited', {
-        job: handle.name,
-        jobId: claimed.id,
-        attempt: claimed.attempt,
-        delayMs: deferMs,
-      });
+      landed(await driver.nack(claimed.id, { ...uncounted, delayMs: deferMs }), 'retried');
+      const { id: jobId, attempt } = claimed;
+      const line = { job: handle.name, jobId, attempt, delayMs: deferMs };
+      if (refusedMs === undefined) {
+        logger.warn('jobs.attempt.unadmitted', { ...line, error: message });
+        // info: a rare outcome — a vendor deferred this attempt uncounted; the row keeps only the last error, this line keeps when.
+      } else logger.info('jobs.attempt.rate_limited', line);
       return settle({
         outcome: 'retried',
         jobId: claimed.id,
@@ -376,7 +376,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     const recorded = recordedFailure(failureForRow(error), decision);
     // Failed for good, and the job undoes its steps: compensators first, the dead letter after.
     if (!decision.retry && handle.compensates) {
-      return await unwindAndSettle(unwinder(), { thrown: error, recorded, stop });
+      return await unwindAndSettle(unwinder(message), { thrown: error, recorded, stop });
     }
     const stack = failureStack(error);
     const settled = landed(

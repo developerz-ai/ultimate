@@ -27,7 +27,12 @@ import type { CliCommand, CommandContext } from './command';
 import { refuseAppliedEdits } from './db-applied-edits';
 import { runDiagnostics } from './db-diagnostics';
 import { stepFinding } from './db-finding';
-import { generateAppMigration, unrenderedJson, unrenderedLines } from './db-generate';
+import {
+  generateAppMigration,
+  requiredColumns,
+  unrenderedJson,
+  unrenderedLines,
+} from './db-generate';
 import { migratePass } from './db-migrate-pass';
 import { layTemplate } from './db-reset-template';
 import { schemaDumpLines } from './db-schema-dump';
@@ -208,6 +213,7 @@ async function generateLocked(
   const tables = generated.tables ?? [];
   // Every migration written, never the first alone: the follow-up is a file to apply too.
   const followUp = migration.followUp?.id;
+  const required = requiredColumns(migration);
   const written = (): string =>
     followUp === undefined
       ? tables.length === 0
@@ -231,7 +237,12 @@ async function generateLocked(
         : written(),
     // Exit 1 with a migration on disk: the finding has to say so, or the next move is a duplicate.
     findings: dumpFindings.map((finding) => afterWrittenMigration(finding, migration.id)),
-    lines: [...generated.files.map((file) => `  ${file}`), ...schemaDumpLines(dump), ...lost],
+    lines: [
+      ...generated.files.map((file) => `  ${file}`),
+      ...schemaDumpLines(dump),
+      ...required.map((each) => msg('cli.db.gen.required', each)),
+      ...lost,
+    ],
     data: {
       outcome: generated.outcome,
       migration: migration.id,
@@ -243,6 +254,7 @@ async function generateLocked(
       forkRepairs: generated.forkRepairs ?? 0,
       files: [...generated.files],
       schemaHash: generated.schemaHash ?? null,
+      required: required.map((each) => ({ ...each })),
       unrendered: unrenderedJson(generated.unrendered),
       schemaDump: schemaDumpJson(dump),
     },

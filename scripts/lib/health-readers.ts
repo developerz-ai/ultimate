@@ -15,8 +15,6 @@ import type { DocsOriginRead } from './health-docs-origin';
 import { docsOriginReader } from './health-docs-origin';
 import type { FlakeHuntRead } from './health-flake-hunt';
 import { flakeHuntReader } from './health-flake-hunt';
-import type { MaintLaneRead } from './health-maint';
-import { maintLaneReader } from './health-maint';
 import type { NextSyncRead } from './health-next-sync';
 import { nextSyncReader } from './health-next-sync';
 import type { ReleaseExistsRead } from './health-release';
@@ -150,7 +148,6 @@ export interface HealthReaders {
   readonly bench: () => Promise<BenchRead>;
   readonly compat: () => Promise<CompatRead>;
   readonly 'next-sync': () => Promise<NextSyncRead>;
-  readonly 'maint-lane': () => Promise<MaintLaneRead>;
   readonly 'registry-trust': () => Promise<TrustRead>;
   readonly 'private-names-secret': () => Promise<SecretRead>;
   readonly 'docs-site-origin': () => Promise<DocsOriginRead>;
@@ -283,7 +280,6 @@ export const defaultReaders = (root: string, ghRunner: GhRunner = gh): HealthRea
   bench: () => benchReader(root, ghRunner),
   compat: () => compatReader(root, ghRunner),
   'next-sync': () => nextSyncReader(root, ghRunner),
-  'maint-lane': () => maintLaneReader(root, { gh: ghRunner }),
   'registry-trust': () => trustReader(root),
   'private-names-secret': () => secretReader(root, ghRunner),
   'docs-site-origin': () => docsOriginReader(root, ghRunner),

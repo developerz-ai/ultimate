@@ -2,7 +2,13 @@
 // the host's RAM only when no cgroup binds. Both planners read this, so both sides are pinned here.
 
 import { describe, expect, test } from 'bun:test';
-import { cgroupLimitBytes, liveAvailableBytes, memoryLimit, parseBytes } from './memory-limit';
+import {
+  cgroupLimit,
+  cgroupLimitBytes,
+  liveAvailableBytes,
+  memoryLimit,
+  parseBytes,
+} from './memory-limit';
 
 const GIB = 2 ** 30;
 /** The mounts a host with both hierarchies shows: v2 unified, v1 memory under its own name. */
@@ -26,6 +32,49 @@ describe('unit · cgroup v2', () => {
     });
     expect(cgroupLimitBytes(read)).toBe(2 * GIB);
   });
+  // Past `memory.high` the kernel throttles instead of killing: a gate planned on `memory.max` crawls.
+  test('memory.high binds where it is the lower, at whichever level sets it', () => {
+    const read = (table: Record<string, string>) =>
+      cgroupLimitBytes(files({ '/proc/self/cgroup': '0::/a/b\n', ...table }));
+    const [A, B] = ['/sys/fs/cgroup/a', '/sys/fs/cgroup/a/b'];
+    expect(
+      read({ [`${B}/memory.max`]: String(8 * GIB), [`${B}/memory.high`]: String(6 * GIB) }),
+    ).toBe(6 * GIB);
+    // An ancestor's soft limit under the leaf's hard one, and a hard one under a soft one.
+    expect(
+      read({ [`${A}/memory.high`]: String(3 * GIB), [`${B}/memory.max`]: String(8 * GIB) }),
+    ).toBe(3 * GIB);
+    expect(
+      read({ [`${A}/memory.high`]: String(9 * GIB), [`${B}/memory.max`]: String(8 * GIB) }),
+    ).toBe(8 * GIB);
+    // `memory.high` alone is a limit; `max` in it is none.
+    expect(read({ [`${B}/memory.high`]: String(4 * GIB), [`${B}/memory.max`]: 'max\n' })).toBe(
+      4 * GIB,
+    );
+    expect(read({ [`${B}/memory.high`]: 'max\n', [`${B}/memory.max`]: 'max\n' })).toBeUndefined();
+  });
+  test('the limit says which file set it, on a tie the one that kills', () => {
+    const file = (max: number, high: number) =>
+      cgroupLimit(
+        files({
+          '/proc/self/cgroup': '0::/a\n',
+          '/sys/fs/cgroup/a/memory.max': String(max * GIB),
+          '/sys/fs/cgroup/a/memory.high': String(high * GIB),
+        }),
+      );
+    expect(file(8, 6)).toEqual({ bytes: 6 * GIB, file: 'memory.high' });
+    expect(file(6, 8)).toEqual({ bytes: 6 * GIB, file: 'memory.max' });
+    expect(file(6, 6)).toEqual({ bytes: 6 * GIB, file: 'memory.max' });
+    expect(memoryLimit(45 * GIB, 6 * GIB, 'memory.high')).toEqual({
+      bytes: 6 * GIB,
+      source: 'cgroup',
+      file: 'memory.high',
+    });
+    expect(memoryLimit(4 * GIB, 6 * GIB, 'memory.high')).toEqual({
+      bytes: 4 * GIB,
+      source: 'machine',
+    });
+  });
   test('`max` everywhere is unlimited', () => {
     const read = files({ '/proc/self/cgroup': '0::/a\n', '/sys/fs/cgroup/a/memory.max': 'max\n' });
     expect(cgroupLimitBytes(read)).toBeUndefined();
@@ -39,6 +88,7 @@ describe('unit · cgroup v1', () => {
       '/sys/fs/cgroup/memory/docker/abc/memory.limit_in_bytes': `${String(10 * GIB)}\n`,
     });
     expect(cgroupLimitBytes(read)).toBe(10 * GIB);
+    expect(cgroupLimit(read)?.file).toBe('memory.limit_in_bytes');
   });
   test('inside the container the namespace shows `/` and the limit is on the mount', () => {
     const read = files({
@@ -92,6 +142,16 @@ describe('unit · the memory a new worker could get now', () => {
       '/proc/meminfo': `MemAvailable: ${String(30 * 1024 * 1024)} kB\n`,
     });
     expect(liveAvailableBytes(read)).toBe(6 * GIB);
+  });
+  test('headroom is counted to memory.high when that is the lower', () => {
+    const read = files({
+      '/proc/self/cgroup': '0::/run\n',
+      '/sys/fs/cgroup/run/memory.max': String(10 * GIB),
+      '/sys/fs/cgroup/run/memory.high': String(8 * GIB),
+      '/sys/fs/cgroup/run/memory.current': String(5 * GIB),
+      '/proc/meminfo': `MemAvailable: ${String(30 * 1024 * 1024)} kB\n`,
+    });
+    expect(liveAvailableBytes(read)).toBe(3 * GIB);
   });
   test('the machine binds when it has less than the cgroup leaves', () => {
     const read = files({

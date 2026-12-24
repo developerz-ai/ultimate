@@ -9,7 +9,7 @@ import type { GitRunner } from './git-fetch';
 import { guardRefreshFindings, releaseBounds } from './guard-refresh-git';
 
 const CHANGELOG = parseChangelog(
-  '## [Unreleased]\n\nx\n\n## 31.4.2 - 2026-11-12\n\nx\n\n## 31.4.1 - 2026-11-11\n\nx\n\n## 31.4.0 - 2026-11-10\n\nx\n',
+  '# Unreleased\n\nx\n\n## 31.4.2 - 2026-11-12\n\nx\n\n## 31.4.1 - 2026-11-11\n\nx\n\n## 31.4.0 - 2026-11-10\n\nx\n',
 );
 
 const T = 'packages/cli/src/templates';
@@ -98,7 +98,7 @@ describe('releaseBounds', () => {
 // 31.22.2 was stamped and never tagged (its CI was red); 31.22.3 shipped everything in it. The
 // sections around an untagged release, newest first.
 const SKIPPED = parseChangelog(
-  '## [Unreleased]\n\nx\n\n## 31.4.4 - 2026-11-14\n\nx\n\n## 31.4.3 - 2026-11-14\n\nx\n\n## 31.4.2 - 2026-11-13\n\nx\n\n## 31.4.1 - 2026-11-12\n\nx\n\n## 31.4.0 - 2026-11-11\n\nx\n',
+  '# Unreleased\n\nx\n\n## 31.4.4 - 2026-11-14\n\nx\n\n## 31.4.3 - 2026-11-14\n\nx\n\n## 31.4.2 - 2026-11-13\n\nx\n\n## 31.4.1 - 2026-11-12\n\nx\n\n## 31.4.0 - 2026-11-11\n\nx\n',
 );
 
 describe('releaseBounds, around a release never tagged', () => {
@@ -168,7 +168,7 @@ describe('guardRefreshFindings', () => {
       'X_DOC_GUARD_REFRESH_UNSTATED',
     ]);
     expect(findings[0]?.cause).toContain('31.4.0 → 31.4.1: bare-error, raw-fetch');
-    expect(findings[1]?.cause).toContain('31.4.1 → [Unreleased]: raw-motion');
+    expect(findings[1]?.cause).toContain('31.4.1 → unreleased: raw-motion');
   });
 
   test('with the rows: green', async () => {

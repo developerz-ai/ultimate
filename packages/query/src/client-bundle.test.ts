@@ -96,8 +96,11 @@ describe('@ultimat3/query/client in a browser', () => {
   // moves by the measured growth, 16,186 + 17.
   // measured: 16,311 B (2026-12-07, Bun 1.4.4), main merged into next: next's 16,294 plus main's
   // +17 B for `reviveWireDates` above. The ceiling moves by the measured growth: 16,295 + 17.
-  test('stays under 16.4 kB minified (16,311 B as of 2026-12-07)', async () => {
+  // measured: 16,390 B (2026-12-23, Bun 1.5.0), 16,310 without this change. why: +80 B, `searchOf`
+  // names a member sent as `null` or `[]` (`_null=`, `_empty=`), where sending nothing widened the
+  // read to every row. The ceiling moves by the measured growth: 16,312 + 80.
+  test('stays under 16.4 kB minified (16,390 B as of 2026-12-23)', async () => {
     const { bytes } = await build(true);
-    expect(bytes).toBeLessThan(16_312);
+    expect(bytes).toBeLessThan(16_392);
   }, 60_000);
 });

@@ -1,10 +1,13 @@
-// The Bun floor, as a plain text edit per pin site: `engines.bun`, `.bun-version`, `packageManager`,
-// `setup-bun`, `oven/bun:` tags. Pure over one file's text. Text and not a parse, because the rest of
-// the file is the author's to the byte. A site is only ever raised; one this cannot read is listed.
+// The Bun floor, as a plain text edit per pin site: `engines.bun`, `.bun-version`, `.tool-versions`,
+// `packageManager`, `setup-bun`, `oven/bun:` tags. Pure over one file's text. Text and not a parse,
+// because the rest of the file is the author's to the byte. A site is only ever raised; one this
+// cannot read is listed.
 
 // why: Bun exposes no basename primitive.
 import { basename } from 'node:path';
 import { scaffoldDigestPatch } from './templates/bun-image';
+import { isBelow } from './upgrade-bun-order';
+import { editToolVersions } from './upgrade-bun-tool-versions';
 
 export interface BunEdit {
   readonly path: string;
@@ -37,27 +40,17 @@ const isPackageManifest = (name: string): boolean => name === 'package.json';
 export const isBunSite = (path: string): boolean => {
   const name = basename(path);
   return (
-    name === '.bun-version' || isPackageManifest(name) || YAML.test(name) || DOCKERFILE.test(name)
+    name === '.bun-version' ||
+    name === '.tool-versions' ||
+    isPackageManifest(name) ||
+    YAML.test(name) ||
+    DOCKERFILE.test(name)
   );
 };
 
 /** The version in an `engines.bun` range, or undefined for one that names none. */
 export const floorOf = (range: string | undefined): string | undefined =>
   range === undefined ? undefined : VERSION_TEXT.exec(range)?.[0];
-
-const numbers = (version: string): readonly number[] => version.split('.').map(Number);
-
-/** Below the floor, read at the version's own precision: `1.4` floats, so it reaches `1.4.4`. */
-const isBelow = (version: string, floor: string): boolean => {
-  const held = numbers(version);
-  const wanted = numbers(floor);
-  for (let at = 0; at < held.length; at += 1) {
-    const left = held[at] ?? 0;
-    const right = wanted[at] ?? 0;
-    if (left !== right) return left < right;
-  }
-  return false;
-};
 
 /** The floor at the version's precision, so `1.3-alpine` becomes `1.4-alpine` and still floats. */
 const atPrecision = (version: string, floor: string): string =>
@@ -224,6 +217,7 @@ const editLines = (path: string, source: string, floor: string): BunFileEdit => 
 export function editBunSites(path: string, source: string, floor: string): BunFileEdit {
   const name = basename(path);
   if (name === '.bun-version') return editVersionFile(path, source, floor);
+  if (name === '.tool-versions') return editToolVersions(path, source, floor);
   if (isPackageManifest(name)) return editManifest(path, source, floor);
   return editLines(path, source, floor);
 }

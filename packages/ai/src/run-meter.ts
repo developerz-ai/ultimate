@@ -8,8 +8,7 @@ import { asyncContext, isUltimateError } from '@ultimat3/core';
 import type { AgentRunUsage } from './agent-usage';
 import { addUsage } from './agent-usage';
 import type { Billed } from './billed';
-import { BILLED_META, billedCall, billedOf } from './billed';
-import { addMoney } from './cost';
+import { addBilled, BILLED_META, billedCall, billedOf } from './billed';
 import type { ModelFallback } from './model-fallback';
 import { withAttemptSink } from './model-fallback';
 import type { GenerateResult } from './provider';
@@ -54,7 +53,7 @@ export function runMeter(): RunMeter {
   const parent = meters.get();
   let nested: Billed | undefined;
   const report = (bill: Billed): void => {
-    nested = nested === undefined ? bill : sum(nested, bill);
+    nested = nested === undefined ? bill : addBilled(nested, bill);
     parent?.report(bill);
   };
   let own: AgentRunUsage | undefined;
@@ -73,7 +72,7 @@ export function runMeter(): RunMeter {
   const fellOver = (attempt: ModelFallback): void => {
     const bill = attempt.billed ?? UNSETTLED_CALL;
     if (attempt.billed === undefined) unsettled += 1;
-    else carried = carried === undefined ? bill : sum(carried, bill);
+    else carried = carried === undefined ? bill : addBilled(carried, bill);
     parent?.report(bill);
   };
 
@@ -82,13 +81,13 @@ export function runMeter(): RunMeter {
     if (billed === undefined || typeof error !== 'object' || error === null) return;
     if (counted.has(error) || reported.has(error)) return;
     counted.add(error);
-    carried = carried === undefined ? billed : sum(carried, billed);
+    carried = carried === undefined ? billed : addBilled(carried, billed);
   };
 
   const billed = (): Billed | undefined => {
     const direct = directBill();
     if (direct === undefined) return nested;
-    return nested === undefined ? direct : sum(direct, nested);
+    return nested === undefined ? direct : addBilled(direct, nested);
   };
   const directBill = (): Billed | undefined => {
     if (calls === 0 && unsettled === 0 && carried === undefined) return undefined;
@@ -101,7 +100,7 @@ export function runMeter(): RunMeter {
     if (carried === undefined) return mine;
     return own === undefined
       ? { ...carried, unsettled: carried.unsettled + unsettled }
-      : sum(mine, carried);
+      : addBilled(mine, carried);
   };
 
   return {
@@ -186,26 +185,3 @@ const UNSETTLED_CALL: Billed = {
   calls: 0,
   unsettled: 1,
 };
-
-/**
- * Two bills as one. A cost in another currency cannot be added and is left out of the sum — except
- * a zero, which carries no currency worth keeping: an unsettled call's placeholder never decides it.
- */
-function sum(a: Billed, b: Billed): Billed {
-  return {
-    usage: {
-      inputTokens: a.usage.inputTokens + b.usage.inputTokens,
-      outputTokens: a.usage.outputTokens + b.usage.outputTokens,
-      cacheReadTokens: a.usage.cacheReadTokens + b.usage.cacheReadTokens,
-      cacheWriteTokens: a.usage.cacheWriteTokens + b.usage.cacheWriteTokens,
-    },
-    cost:
-      a.cost.currency === b.cost.currency
-        ? addMoney(a.cost, b.cost)
-        : a.cost.minor === 0
-          ? b.cost
-          : a.cost,
-    calls: a.calls + b.calls,
-    unsettled: a.unsettled + b.unsettled,
-  };
-}

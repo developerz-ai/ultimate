@@ -79,7 +79,7 @@ export async function releaseDoneResult(
       `  packages  ${done.publishable.join(', ')}`,
       `  manifests ${done.manifests} rewritten (${done.published} published, the rest repinned)`,
       `  chart     ${CHART_FILE} version + appVersion -> ${version}`,
-      `  changelog [Unreleased] promoted to docs/changelog/${version}.md, its row in CHANGELOG.md, a fresh [Unreleased]`,
+      `  changelog docs/changelog/unreleased.md promoted to docs/changelog/${version}.md and reset, its row in CHANGELOG.md`,
       `  gaps      wiki/Known-Gaps.md \`main\` cells -> **${version}**`,
       `  stability ${STABILITY_PATH} next-window line from the promoted changelog`,
       // Every derived file either way, the API lock included: a dry run that listed only what it

@@ -93,7 +93,11 @@ export async function ciTested(input: {
     if (pull.headRepo !== repo) return { tested: false, condition: 'fork', pr };
     const head = await reads.commit(pull.headSha);
     if (head.tree !== pushed.tree) return { tested: false, condition: 'tree', pr };
-    const own = (await reads.runs(pull.headSha)).filter((run) => run.headRepo === repo);
+    // A run whose every job was skipped judged nothing: `x new`'s ci.yml skips the pull_request run of
+    // a same-repository branch, which its push run already gates, and that run is often the newest.
+    const own = (await reads.runs(pull.headSha)).filter(
+      (run) => run.headRepo === repo && run.conclusion !== 'skipped',
+    );
     // The newest run decides: a red run after a green one on the same head is the later verdict.
     const newest = [...own].sort((a, b) => b.id - a.id)[0];
     if (newest === undefined) return { tested: false, condition: 'run', pr };

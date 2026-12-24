@@ -129,7 +129,9 @@ names each, and which index serves instead — what `x doctor` lists from the ne
 substring match, `As of 2026-11`: `"title" ilike $1`, the term bound with `%`, `_` and `\` escaped
 — a `%` typed into a search box is a percent sign. On `jsonb` and `arrayOf()` it stays `@>`
 containment (`text-contains.ts`). Memory answers the same (both sides lower-cased; Unicode
-`toLowerCase`, so only locale-specific folds such as Turkish dotted I can differ).
+`toLowerCase`, so only locale-specific folds such as Turkish dotted I can differ). On a
+`.collate('C')` column a term with an accented letter is matched under the database's own collation,
+`As of 2026-12`: `C` folds ASCII alone, and `MÁLAGA` missed `Málaga`.
 
 Served only by a trigram index: `indexes: [{ on: ['title'], using: 'gin', operatorClass:
 'gin_trgm_ops' }]`. Nothing checks it at runtime; the `exercise` step's plan sweep reports a
@@ -297,46 +299,75 @@ export const comments = entity('comments', {
 |---|---|
 | The refusal | `X_DB_FOREIGN_KEY_VIOLATION`, the same code and text as a dangling id: no existence oracle |
 | Raw SQL | meets the same key. It is the database's, not the repo's |
-| Memory driver | refuses a target **found under another tenant**, same code. Not found stays accepted: it enforces no foreign key at all |
+| Memory driver | refuses a target **found under another tenant**, same code. Not found stays accepted. What a delete does to the children (`onDelete`) is `setMemoryParity('strict')`'s, [below](#where-the-memory-driver-is-kinder) |
 | The index behind it | a unique `(tenant, column)` on the target, one per referenced table, skipped when a total unique over those columns exists. `x db gen` declares it for you, and keeps it while a retired column's key still needs it |
 | `onDelete: 'set null'` | written `on delete set null (<column>)`, or the tenant column would go too. Needs Postgres 15+ |
 | Onto live tables | `x db gen "same-tenant keys"`: all deferred, in order — build the index, add the key `not valid`, validate, drop the old key. Writes keep landing and the old key holds until the new one validates |
 | Validate fails `X_DB_FOREIGN_KEY_VIOLATION` | rows already point across tenants, and that is the finding. Decide those rows, or state `crossTenant` on an edge that means it |
+
+### Where the memory driver is kinder
+
+Unit tests run on the memory driver. Three things Postgres does it does not do by default, and says
+once per constraint in the log (`entity.memory.parity`), `As of 2026-12`: refuse a duplicate under a
+partial unique index, act on the children of a deleted row, refuse the rest of a transaction after a
+caught failure. One switch in the test preload makes it answer as Postgres does:
+
+```ts
+import { setMemoryParity } from '@ultimat3/entity';
+
+setMemoryParity('strict'); // the default is 'warn'; the next major's is 'strict'
+```
+
+"Insert, on duplicate update" inside one transaction is the usual find: the failed insert has lost the
+transaction. Use `upsertAll`, or put the insert in a nested `transactor().run`, which is a savepoint.
+The table of cases: [`@ultimat3/entity`](https://github.com/developerz-ai/ultimate/blob/main/packages/entity/README.md#two-drivers-one-meaning).
 
 ### Locking a row or a key
 
 A read-modify-write through the handle loses updates. `db.<table>.lock` does not. `As of 2026-11-02`.
 
 ```ts
-import { database, entity, integer, type Tx, uuid } from '@ultimat3/entity';
+import { database, entity, integer, uuid } from '@ultimat3/entity';
 
 const posts = entity('posts', {
   columns: { id: uuid().primaryKey(), likeCount: integer().default(0) },
 });
 const invoices = entity('invoices', {
-  columns: { id: uuid().primaryKey(), number: integer() },
+  columns: { id: uuid().primaryKey(), year: integer(), number: integer() },
 });
 const db = database({ posts, invoices });
-declare function nextNumber(year: number, tx: Tx): Promise<number>;
 
+// The row exists: lock the row.
 export async function like(postId: string): Promise<void> {
   await db.posts.lock(postId, async (post, tx) => {
     await db.posts.update(postId, { likeCount: post.likeCount + 1 }, { tx });
   });
 }
 
-export async function nextInvoice(year: number): Promise<number> {
-  return db.invoices.lockKey(`number:${String(year)}`, async (tx) => nextNumber(year, tx));
+const nextNumber = async (year: number): Promise<number> =>
+  ((await db.invoices.where({ year }).max('number')) ?? 0) + 1;
+
+// The row does not exist yet, so there is nothing to lock: lock a key that names the series.
+// Five calls at once answer 1, 2, 3, 4, 5; without the lock, 1 five times.
+export async function issueInvoice(year: number): Promise<number> {
+  return db.invoices.lockKey(`number:${String(year)}`, async (tx) => {
+    const invoice = await db.invoices.insert({ year, number: await nextNumber(year) }, { tx });
+    return invoice.number;
+  });
 }
 
-// Both invoice series held for one renumbering, whichever order a caller names them in.
-export async function renumber(a: number, b: number): Promise<void> {
+// Two series held at once, whichever order a caller names them in.
+export async function issuePair(a: number, b: number): Promise<void> {
   await db.invoices.lockKeys([`number:${String(a)}`, `number:${String(b)}`], async (tx) => {
-    await nextNumber(a, tx);
-    await nextNumber(b, tx);
+    await db.invoices.insert({ year: a, number: await nextNumber(a) }, { tx });
+    await db.invoices.insert({ year: b, number: await nextNumber(b) }, { tx });
   });
 }
 ```
+
+Every writer of the series takes the same key, or the lock guards nothing: put the numbering in one
+function. Keep the unique index (`c.unique(['year', 'number'])`): the lock avoids the conflict, the
+index proves it.
 
 | | `lock(id, (row, tx) => R, options?)` | `lockKey(key, (tx) => R, options?)` | `lockKeys(keys, (tx) => R, options?)` |
 |---|---|---|---|
@@ -1220,10 +1251,11 @@ is the shape a table already has, `As of 2026-08`.
 | `bytes()` | `bytea` | `Uint8Array`, normalised across both drivers |
 | `arrayOf(column)` | `<element>[]` | `readonly T[]`, each member parsed by the element column. Elements: `uuid`, `text` (and `url`, `enumerated`, `tz`, `locale`), `integer`, `boolean`, `timestamp`, `decimal`, `date`, `bigint`, each optionally `.nullable()`. The row is the same on both drivers: a driver that returns an array as its text literal (`Bun.SQL` does for `uuid[]`) is read by the column's declaration |
 
-**No NUL in text.** `text()` and `url()` refuse a string carrying U+0000 (`X_INVARIANT_VIOLATED`,
-`column.format`) — the one character a Postgres `text` value cannot hold (SQLSTATE 22021), so the
-memory driver no longer stores what production answers `X_DB_STATEMENT_FAILED` for. `t.string`
-refuses it at the wire first, as a 400. `As of 2026-09-29`.
+**Text Postgres stores as written.** `text()` and `url()` refuse a string carrying U+0000
+(`X_INVARIANT_VIOLATED`, `column.format`; SQLSTATE 22021 otherwise). Half a surrogate pair,
+`title.slice(0, 80)` through an emoji, is stored as U+FFFD by both drivers and logged once per process
+(`entity.text.half_character`); from the next major it is refused too. Cut by character:
+`[...title].slice(0, 80).join('')`. `t.string` refuses both at the wire first, as a 400.
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·
 `.onUpdateNow()` · `.references(() => other.id, { onDelete })` · `.tenant()` · `.column(name)` ·
@@ -1589,6 +1621,12 @@ export const postTotals = entity('post_totals', {
 | Seeds | `x db seed --generate` and `x exercise` seed tables only — a view's rows are derived |
 | Admin, MCP | listed read-only: `list`, `detail`, `search`, and no create/edit/delete route, button or admin MCP tool. An `operations` override naming a write is `X_ADMIN_VIEW_WRITE` ([Admin dashboard](Admin-Dashboard)) |
 | Manifest | the entity's fact carries `view: { materialized }`; a table becoming a view is a **breaking** change, a view becoming a table additive |
+
+**A view carries its own tenant column.** The guard scopes a table that has one; a view over a
+tenant's table that leaves `org_id` out, or answers it under another name, is read whole by every
+tenant. `x exercise` warns `X_ENTITY_TENANT_UNDECLARED` for one, `As of 2026-12`, reading the tables
+its SQL names; the next major refuses it. Select `org_id` and declare `orgId: uuid().tenant()`, or
+say why every tenant may read it: `shared: '<why>'`.
 
 ## Read-only tables
 

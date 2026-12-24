@@ -29,6 +29,8 @@ export interface TenantJobs {
   /**
    * Cancels the row when it is live — the operator `cancel`'s write, under the same fence as
    * `status` — and answers it as it now stands: `cancelled`, or the finished state it already had.
+   * A run that completed a step with a compensator is undone first: it answers `ready`, or `running`
+   * once that has begun, and ends `cancelled` when the last undo has run.
    * No row under the fence answers nothing and writes nothing.
    */
   cancel(query: TenantJobQuery, reason?: string): Promise<JobStatusRow | undefined>;

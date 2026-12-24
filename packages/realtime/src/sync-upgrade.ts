@@ -10,19 +10,21 @@ import {
   healthzPayload,
   isSessionRefusal,
   readyzPayload,
-  reportError,
 } from '@ultimat3/core';
+import { CLOSE } from './close-codes';
 import {
   SocketAuthUnavailableError,
   SocketLimitError,
   SocketOriginRefusedError,
   SocketUnauthenticatedError,
 } from './errors';
+import { failuresOf } from './failure-report';
 import type { PrincipalSockets } from './principal-sockets';
+import type { WsLike } from './socket';
 import { principalFor } from './subscription-book';
 import type { SyncAuthenticator, SyncGrant } from './sync-auth';
 import { upgradeOrigin } from './sync-origin';
-import { toWireError } from './sync-protocol';
+import { encode, PROTOCOL_VERSION, toWireError, type WireError } from './sync-protocol';
 import type { AcceptBudget, Rng } from './thundering-herd';
 
 /**
@@ -43,6 +45,25 @@ export interface WsData {
    * Optional only for a socket a host builds without this upgrade (a test harness).
    */
   readonly clientAddress?: string | null;
+  /** The dial was refused for good and the page asked to be told: said, then closed. Never seated. */
+  readonly refusal?: WireError;
+}
+
+/**
+ * On the dial: a browser is told nothing about a refused upgrade, so a page asks for the refusal as
+ * a frame instead. Anything else that dials is answered with the status it always was.
+ */
+export const REFUSED_AS_FRAME = 'refused=frame';
+
+/** The refusal of a dial that asked for it as a frame; `false` for a socket that was admitted. */
+export function refusedAtOpen(
+  ws: { readonly data: WsData } & Pick<WsLike, 'send' | 'close'>,
+): boolean {
+  const { refusal: error, socketId: ref } = ws.data;
+  if (error === undefined) return false;
+  ws.send(encode({ type: 'ack', v: PROTOCOL_VERSION, ref, lsn: null, error }));
+  ws.close(CLOSE.policy, error.code);
+  return true;
 }
 
 /** Structural view of `Bun.serve`'s server object; keeps this module free of a Bun import. */
@@ -169,6 +190,7 @@ async function answerUpgrade(
   const refund = (): void => deps.accept.refund();
   let grant: SyncGrant | null = null;
   if (deps.authenticate) {
+    const failures = failuresOf(deps.authenticate, 'sync.authenticate');
     try {
       grant = await deps.authenticate(request);
     } catch (error) {
@@ -177,7 +199,8 @@ async function answerUpgrade(
       if (!isSessionRefusal(error)) {
         // A failure is not a denial. The token service timing out must not read to a client as
         // "you may not connect" — it is told to come back, and this node is the one that pages.
-        reportError(error, { source: 'realtime', scope: { operation: 'sync.authenticate' } });
+        // Logged too: the refusal below sends the client's operator to this node's log.
+        failures.failed(error);
         refund();
         return wireErrorResponse(
           503,
@@ -185,14 +208,24 @@ async function answerUpgrade(
         );
       }
     }
+    // It answered, whatever it answered: an outage of the token service is over.
+    failures.passed();
     // The decision, made before a socket exists: an upgrade is the cheapest thing to refuse and the
     // most expensive thing to take back.
     if (grant === null) {
       refund();
-      return wireErrorResponse(
-        401,
-        new SocketUnauthenticatedError({ reason: 'authenticate() resolved no actor' }),
-      );
+      const refused = new SocketUnauthenticatedError({
+        reason: 'authenticate() resolved no actor',
+      });
+      if (url.search.includes(REFUSED_AS_FRAME)) {
+        const data = {
+          socketId: deps.newSocketId(),
+          clientBuildId: '',
+          refusal: toWireError(refused),
+        };
+        if (server.upgrade(request, { data })) return undefined;
+      }
+      return wireErrorResponse(401, refused);
     }
   }
   // BOTH facts asked again, because `authenticate` is app code and awaiting it is awaiting a token

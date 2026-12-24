@@ -28,6 +28,7 @@ import type { RowSecurityOffFact } from './doctor-row-security';
 import { rowSecurityOffProbe, rowSecurityProbe } from './doctor-row-security';
 import type { SealedKeysFact } from './doctor-sealed';
 import { sealedKeysProbe } from './doctor-sealed';
+import { type SignInFact, signInProbe } from './doctor-sign-in';
 import { typescriptProbe } from './doctor-typescript';
 import { exec } from './exec';
 import { machineSecretFindings } from './framework-env';
@@ -133,6 +134,8 @@ export interface DoctorProbe {
   readonly mergeDriverUnset?: () => Promise<boolean>;
   /** Actions and queries no `defineApi()` lists (`doctor-api-listing.ts`). Absent: none. */
   readonly unlistedPrimitives?: () => Promise<readonly Finding[]>;
+  /** The gated pages and where a refused browser is sent (`doctor-sign-in.ts`). Absent: not judged. */
+  readonly signIn?: () => Promise<SignInFact>;
 }
 
 export function probeFor(
@@ -191,6 +194,8 @@ export function probeFor(
         : [...(await unmergedFindings(root)), ...(await catalogFileFindings(root))],
     mergeDriverUnset: async () => (root === undefined ? false : driverUnset(root, exec)),
     unlistedPrimitives: async () => (root === undefined ? [] : unlistedPrimitiveFindings(root)),
+    signIn: async () =>
+      root === undefined ? { signInPath: null, gated: undefined } : signInProbe(root),
   };
 }
 

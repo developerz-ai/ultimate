@@ -82,7 +82,6 @@ export const DEPENDENCY_ALLOWLIST: Readonly<Record<string, { readonly reason: st
   'package.json#devDependencies#@types/bun': {
     reason: 'Bun runtime type declarations for TypeScript.',
   },
-  'package.json#devDependencies#lefthook': { reason: 'The repository git-hook runner.' },
   'package.json#devDependencies#solid-js': {
     reason: 'The SolidJS runtime the UI and app surfaces render with.',
   },

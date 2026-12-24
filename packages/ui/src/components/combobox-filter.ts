@@ -56,3 +56,17 @@ export function filterOptions(
   }
   return [...prefix, ...contains].slice(0, cap);
 }
+
+/**
+ * What the no-script `<datalist>` offers: the matches, then every other option up to the cap. The
+ * browser narrows a datalist itself as the reader types, so a prefilled field listing only its own
+ * matches offered nothing once the reader cleared it to choose again.
+ */
+export function nativeSuggestions(
+  options: readonly ComboboxOption[],
+  matches: readonly ComboboxOption[],
+  limit: number = COMBOBOX_LIMIT,
+): readonly ComboboxOption[] {
+  const matched = new Set(matches);
+  return [...matches, ...options.filter((option) => !matched.has(option))].slice(0, limit);
+}

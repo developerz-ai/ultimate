@@ -16,6 +16,8 @@ import type { DriverScope } from './driver-scope';
 import { versionedWrites } from './driver-versioned-write';
 import {
   assertWrittenInScope,
+  type Beside,
+  besideUpserted,
   sameTenantProperties,
   sameTenantReferences,
 } from './driver-write-scope';
@@ -60,7 +62,7 @@ export type DriverWrites<Row> = Pick<
 
 export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> => {
   const { entity, raw } = scope;
-  const references = sameTenantReferences(entity, scope.rawFor);
+  const judgeReferences = sameTenantReferences(entity, scope.rawFor, scope.definition.name);
   /** What the store handed back, checked against the tenants the write named. */
   const returned = (op: string, written: readonly Row[], rows: readonly Row[]) =>
     assertWrittenInScope(scope.definition.name, entity, op, written, rows);
@@ -117,6 +119,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
    * compared against — the row as it stood when written, which `updateMany`'s rollback restores;
    * `cas` takes that path even with nothing to judge, so a CAS store always reports them. `rules`
    * are the invariants judged: a filtered write's are the ones its patch can move (`judged-write.ts`).
+   * `beside` is what the same call writes, when this is one of several store calls.
    */
   const patchedRows = async (
     op: string,
@@ -125,6 +128,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     options: RepoOptions | undefined,
     cas = false,
     rules: readonly Invariant<Row>[] = entity.$invariants,
+    beside?: Beside<Row>,
   ): Promise<{
     readonly written: number;
     readonly found: readonly Row[] | undefined;
@@ -132,6 +136,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     readonly results?: readonly Row[];
   }> => {
     const tx = scope.txOf(op, options);
+    const references = (rows: readonly Row[]) => judgeReferences(rows, tx, beside);
     // Nothing to judge: no read-back and no cap — one store call, as Postgres sends one statement.
     // The patch's tenant was judged by the caller; a soft-delete stamp names none.
     const movesReference = namedColumns(patch).some(([key]) =>
@@ -289,6 +294,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     const plan = scope.storePlan(op, updateWherePlan(entity, filter, patch, options, op));
     assertRowTenant(entity.$name, entity.$tenantColumn, op, patch);
     const tx = scope.txOf(op, options);
+    const references = (rows: readonly Row[]) => judgeReferences(rows, tx);
     const bound = (matched: number) => returnedBound(entity.$name, matched);
     const rules = judgedRules(entity, patch);
     // `increment(n)` is per row: the per-row path, whose results are what each won write stored.
@@ -316,8 +322,9 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       refuseAbandoned();
       const [row] = judged('insert', [values]);
       if (row === undefined) return narrowRow<Row>(entity.$columns, values);
-      await references([row]);
-      const stored = await raw.insert([row], { tx: scope.txOf('insert', options) });
+      const tx = scope.txOf('insert', options);
+      await judgeReferences([row], tx);
+      const stored = await raw.insert([row], { tx });
       const [written] = returned('insert', [row], stored);
       return written ?? row;
     },
@@ -326,12 +333,9 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       refuseAbandoned();
       const batch = judged('insertAll', given);
       if (batch.length === 0) return [];
-      await references(batch);
-      return returned(
-        'insertAll',
-        batch,
-        await raw.insert(batch, { tx: scope.txOf('insertAll', options) }),
-      );
+      const tx = scope.txOf('insertAll', options);
+      await judgeReferences(batch, tx);
+      return returned('insertAll', batch, await raw.insert(batch, { tx }));
     },
 
     async upsertAll(given, args) {
@@ -342,8 +346,9 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       const plan = upsertPlan(entity, batch, onConflict, onMatch, overwrites);
       conflictKeys(entity, plan, batch);
       judged('upsertAll', batch);
-      await references(batch);
-      const stored = (await raw.upsert?.(batch, plan, { tx: scope.txOf('upsertAll', args) })) ?? [];
+      const tx = scope.txOf('upsertAll', args);
+      await judgeReferences(batch, tx, besideUpserted(entity, plan, batch));
+      const stored = (await raw.upsert?.(batch, plan, { tx })) ?? [];
       return returned('upsertAll', batch, stored);
     },
 
@@ -421,7 +426,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
         await raw.select({ plan: match, after: undefined, limit: plan.patches.length, tx }),
       );
       const merged = judgeUpdateMany(entity, plan, found, [], (row) => rowKey(entity, row));
-      await references(merged);
+      await judgeReferences(merged, tx);
       const kind = kindOf(entity, plan.key) ?? '';
       const cell = (row: unknown) => keyOf(kind, valueAt(row, plan.key));
       const before = new Map(found.map((row) => [cell(row), row]));
@@ -436,7 +441,15 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
           const one = scope.storePlan(op, idPlan(entity, id, options, op));
           // A CAS store reports the row its won set compared against: THAT is what was overwritten,
           // so the rollback restores it — the batch's first read may predate a newer writer.
-          const { written: count, found: won } = await patchedRows(op, one, patch, options, true);
+          const { written: count, found: won } = await patchedRows(
+            op,
+            one,
+            patch,
+            options,
+            true,
+            entity.$invariants,
+            () => merged,
+          );
           if (count > 0) moved.push({ stored: won?.[0] ?? stored, result, patch });
           written += count;
         }

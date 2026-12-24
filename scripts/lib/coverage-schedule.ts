@@ -27,6 +27,18 @@ export const FILES_PER_WORKER = 200;
 export const workersFor = (testFiles: number, jobs: number): number =>
   Math.max(1, Math.min(jobs, Math.ceil(testFiles / FILES_PER_WORKER)));
 
+/** The cores of `ubuntu-latest`, which `PART_MS` is sized for: a full part is four workers' work. */
+export const PART_WORKERS = 4;
+
+/**
+ * Workers for one PART of a cut unit (`coverage-parts.ts`), capped by the runner. A part is cut by
+ * WEIGHT, so its file count says nothing about its length: `cli#1/3`, the 49 heaviest files, got
+ * one worker from `FILES_PER_WORKER` and ran 262-361 s on a four-core runner — the end of the run
+ * (docs/history/ci-split.md, 2026-12-23).
+ */
+export const partWorkersFor = (testFiles: number, jobs: number): number =>
+  Math.max(1, Math.min(jobs, Math.max(PART_WORKERS, workersFor(testFiles, jobs))));
+
 /**
  * How many cores the gate leases out at once. Each unit is already its own `bun test` process —
  * the isolation this gate exists for — so running them side by side changes nothing a suite can
@@ -96,45 +108,46 @@ export function leasePool<T, R>(
 /**
  * Core-seconds each unit cost — wall seconds × the workers it ran on, as the gate prints them
  * (`418.8s  cli … (4 workers)`) — what `--shard` deals units by; a unit cut into parts
- * (`coverage-parts.ts`) deals each part at its share. Measured ON CI 2026-11-17, run 44167916553
- * (`packages (1/3)`-`(3/3)`, ubuntu-latest, four cores, no services); `cli` grew 1221 → 1675 since
- * 2026-11-09. A drifted number only moves the balance, never a verdict; a unit missing weighs the
+ * (`coverage-parts.ts`) deals each part at its share. Measured ON CI 2026-12-21, the mean of runs
+ * 50794304962, 50805846086 and 50817945128 (`packages (1/4)`-`(4/4)`, ubuntu-latest, four cores, no
+ * services); `cli` is its three parts' sum. A drifted number only moves the balance, never a verdict; a unit missing weighs the
  * median. Refresh from a run's `packages` logs:
  * `gh api --allow-escape-sequences repos/developerz-ai/ultimate/actions/jobs/<id>/logs | grep -E 's  [a-z-]+  [0-9.]+% /'`.
  */
 export const UNIT_SECONDS: Readonly<Record<string, number>> = {
-  action: 28,
-  admin: 21,
-  ai: 7,
-  auth: 30,
-  cache: 8,
-  cli: 1675,
-  core: 57,
-  'create-ultimate': 2,
-  db: 177,
-  entity: 129,
+  action: 41,
+  admin: 17,
+  ai: 6,
+  auth: 32,
+  cache: 9,
+  cli: 1507,
+  core: 58,
+  'create-ultimate': 3,
+  db: 256,
+  effects: 3,
+  entity: 195,
   flags: 1,
-  http: 7,
+  http: 9,
   i18n: 1,
-  jobs: 184,
-  mail: 9,
-  manifest: 6,
-  mcp: 3,
+  jobs: 280,
+  mail: 11,
+  manifest: 5,
+  mcp: 5,
   money: 1,
-  notify: 5,
+  notify: 7,
   policy: 1,
   pwa: 2,
-  query: 2,
-  realtime: 74,
-  render: 8,
-  schema: 1,
-  scraping: 44,
-  scripts: 360,
+  query: 3,
+  realtime: 77,
+  render: 11,
+  schema: 2,
+  scraping: 40,
+  scripts: 370,
   seo: 2,
-  storage: 7,
-  testing: 142,
+  storage: 6,
+  testing: 286,
   time: 3,
-  ui: 10,
+  ui: 48,
 };
 
 /** What `name` weighs when shards are dealt: its measured core-seconds, or the median's. */

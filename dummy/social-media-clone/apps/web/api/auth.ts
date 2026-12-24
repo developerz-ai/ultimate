@@ -56,7 +56,8 @@ const nextInput = t.optional(t.string.max(2048));
  * JSON gets the output schema, unchanged. Same operation, two audiences, one declaration: the
  * per-request `next` is already IN the output, so `success` reads it there and the handler never
  * sniffs a header. A refusal (a wrong password, a taken handle) lands back on the form's own page —
- * the `Referer`, `?next=` intact — whose `load` reads the code (`useActionAnswer`).
+ * the `Referer`, `?next=` intact — whose `load` reads the code (`useActionAnswer`) and the fields each
+ * action's `echo` names: everything typed but the password.
  */
 const landOnNext = { success: (output: { readonly next: string }) => output.next };
 
@@ -72,7 +73,7 @@ export const createSession = action({
   // permission for yet. Every refusal below is a domain error, never an authz decision.
   policy: allow('public'),
   mcp: { expose: false },
-  native: landOnNext,
+  native: { ...landOnNext, echo: ['handle'] },
   async handle({ input, ctx }) {
     const now = new Date();
     const issued = await signIn({
@@ -97,7 +98,7 @@ export const createAccount = action({
   output: sessionOutput,
   policy: allow('public'),
   mcp: { expose: false },
-  native: landOnNext,
+  native: { ...landOnNext, echo: ['handle', 'displayName', 'email'] },
   async handle({ input, ctx }) {
     const now = new Date();
     const issued = await signUp({

@@ -101,7 +101,7 @@ const jsBudgetOf = (route: RouteFact): number | null => parseByteBudget(route.bu
 /** Which file declares a route, by URL — the loaded app's route table, read when the step runs. */
 export type RouteFileOf = (url: string) => string | undefined;
 
-const declaredFileOf: RouteFileOf = (url) =>
+export const declaredFileOf: RouteFileOf = (url) =>
   describePages().find(
     (route) => route.path === url && (route.mount === undefined || route.mount.claimed === true),
   )?.file;

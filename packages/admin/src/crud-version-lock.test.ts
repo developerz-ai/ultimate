@@ -73,6 +73,21 @@ describe('admin · an entity with a version lock', () => {
     expect(result.ok).toBe(true);
   });
 
+  test('an update that changes nothing writes nothing: the lock stands, and the entry is empty', async () => {
+    const row = await db.notes.insert({ title: 'Draft' });
+    const writes: string[] = [];
+    const watched = bound({
+      update: async (id) => {
+        writes.push(id);
+        return expect.unreachable('nothing was submitted');
+      },
+    });
+    const result = await adminUpdate(watched, ctxOf(), row.id, {});
+    expect(result).toMatchObject({ ok: true, row: { title: 'Draft', lockVersion: 0 } });
+    expect(result.audit).toMatchObject({ operation: 'update', outcome: 'allowed', diff: [] });
+    expect(writes).toEqual([]);
+  });
+
   test('a write that lost the race after the read is `stale`, audited once, theirs kept', async () => {
     const row = await db.notes.insert({ title: 'Shared' });
     const base = adminRepoFor(notes, db.notes);

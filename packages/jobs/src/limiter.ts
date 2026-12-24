@@ -46,7 +46,8 @@ const fingerprint = (limiter: JobLimiter): string =>
 export function limiter(name: string, options: LimiterOptions): JobLimiter {
   const refuse = (field: string, value: unknown, why: string): never => {
     throw new LimiterDeclarationInvalidError({
-      limiter: String(name),
+      // Never `String()`: a name that is no string has no spelling to show, and one may throw.
+      limiter: typeof name === 'string' ? name : '',
       field,
       declared: value,
       why,

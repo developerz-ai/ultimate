@@ -46,7 +46,7 @@ export function cookiePathMatches(requestPath: string, cookiePath: string): bool
  * network is readable. `localhost` is the one exception every browser makes, and a fixture host
  * that is not is simply refused the cookie rather than silently downgraded.
  */
-const trustworthy = (url: URL): boolean =>
+export const isTrustworthy = (url: URL): boolean =>
   url.protocol === 'https:' ||
   url.hostname === 'localhost' ||
   url.hostname === '127.0.0.1' ||
@@ -68,7 +68,7 @@ export function cookiesForUrl(
   } catch {
     return [];
   }
-  const secureOk = trustworthy(parsed);
+  const secureOk = isTrustworthy(parsed);
   return cookies.filter(
     (cookie) =>
       cookieDomainMatches(parsed.hostname, cookie.domain) &&
@@ -88,10 +88,15 @@ const pathLength = (path: string): number => (path === '' ? 1 : path.length);
  * order is an accident of how the browser filled it. The sort is stable, so a tie keeps jar order,
  * which is the nearest thing this jar has to §5.4's creation-time tiebreak (`ScrapeCookie` carries
  * no creation time, and CDP's cookie shape has none to carry).
+ *
+ * A NAMELESS cookie is its bare value, no `=` (RFC 6265bis §5.8.3): `Set-Cookie: =v` is legal, and a
+ * browser keeps it and sends `v`.
  */
 export function cookieHeaderFor(cookies: readonly ScrapeCookie[], url: string): string | undefined {
   const jar = [...cookiesForUrl(cookies, url)].sort(
     (left, right) => pathLength(right.path) - pathLength(left.path),
   );
-  return jar.length === 0 ? undefined : jar.map((c) => `${c.name}=${c.value}`).join('; ');
+  return jar.length === 0
+    ? undefined
+    : jar.map((c) => (c.name === '' ? c.value : `${c.name}=${c.value}`)).join('; ');
 }

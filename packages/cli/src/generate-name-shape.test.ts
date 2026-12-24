@@ -83,11 +83,50 @@ describe('unit · a plural name is refused where the plan pluralises it into a t
     expect(() => refusePluralTable(fine, 'entity', 'attempt', 'blog', nothingOnDisk)).not.toThrow();
   });
 
+  // The template names an entity's table after the ENTITY. The refusal said `postses`, a table no
+  // run writes, and its fix made a second slice, `post/`, beside the `posts/` the app has.
+  test('the first entity of a plural slice is judged on its own name, never on the slice’s', () => {
+    const gift = planned('entity', 'gift', 'posts');
+    const entity = gift.find((file) => file.path === 'apps/web/app/posts/entity.ts');
+    expect(String(entity?.contents)).toContain("entity('gifts', {");
+    expect(() => refusePluralTable(gift, 'entity', 'gift', 'posts', nothingOnDisk)).not.toThrow();
+    const refused = refusal(() =>
+      refusePluralTable(
+        planned('entity', 'gifts', 'posts'),
+        'entity',
+        'gifts',
+        'posts',
+        nothingOnDisk,
+      ),
+    );
+    expect(refused.cause).toContain('"giftses"');
+    expect(refused.fix).toBe('x g entity gift --feature posts');
+    // Everything after the name is handed back: without the columns the fix made another table.
+    const rest = ['number:text', '--feature', 'posts', '--locales', 'en'];
+    const whole = refusal(() =>
+      refusePluralTable(
+        planned('entity', 'gifts', 'posts'),
+        'entity',
+        'gifts',
+        'posts',
+        nothingOnDisk,
+        rest,
+      ),
+    );
+    expect(whole.fix).toBe('x g entity gift number:text --feature posts --locales en');
+  });
+
   test('a plural that came from --feature is fixed on --feature', () => {
     const refused = refusal(() =>
       refusePluralTable(planned('query', 'top', 'posts'), 'query', 'top', 'posts', nothingOnDisk),
     );
     expect(refused.fix).toBe('x g query top --feature post');
+    const flags = ['--feature', 'posts', '--live'];
+    const files = planned('query', 'top', 'posts');
+    const live = refusal(() =>
+      refusePluralTable(files, 'query', 'top', 'posts', nothingOnDisk, flags),
+    );
+    expect(live.fix).toBe('x g query top --feature post --live');
   });
 });
 
@@ -119,6 +158,17 @@ describe('unit · a type name the emitted code uses as a global is refused', () 
     const entity = generate({ kind: 'entity', name: 'promise' });
     expect(refusal(() => refuseShadowedTypes(entity, 'entity', 'promise')).fix).toBe(
       'x g entity promise-entity',
+    );
+  });
+
+  test('the fix hands back the columns and flags of the refused run', () => {
+    const rest = ['number:text', 'due:date:nullable', '--admin'];
+    const plan = files('promise');
+    const refused = refusal(() => refuseShadowedTypes(plan, 'resource', 'promise', rest));
+    expect(refused.fix).toBe('x g resource promise-resource number:text due:date:nullable --admin');
+    const money = generate({ kind: 'entity', name: 'money' });
+    expect(refusal(() => refuseShadowedValues(money, 'entity', 'money', rest)).fix).toBe(
+      'x g entity money-entity number:text due:date:nullable --admin',
     );
   });
 

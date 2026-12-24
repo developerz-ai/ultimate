@@ -5,6 +5,7 @@
 
 import type { Ctx } from '@ultimat3/core';
 import { ctxOf } from '@ultimat3/core';
+import { installClock } from '@ultimat3/core/adapter';
 import type { EnqueueResult, JobDriver, JobExecution, JobHandle, JobRecord } from '@ultimat3/jobs';
 import {
   captureDeterminism,
@@ -12,6 +13,7 @@ import {
   restoreCapturedDeterminism,
   seededRandom,
 } from './determinism';
+import { PRELOAD_CLOCK } from './fixture-jobs';
 import { frozenScheduler } from './frozen-scheduler';
 import type { SimDecision, SimDriver, SimOp } from './job-sim-driver';
 import { isSimFault, simDriver } from './job-sim-driver';
@@ -111,6 +113,9 @@ export async function openSimWorld(options: SimWorldOptions): Promise<SimWorld> 
   });
   const releaseDriver = adapter.installJobDriver(ambientDriver);
   const releaseBus = adapter.installEventBus(jobs.memoryEventBus());
+  // What the runtime waits out inside an attempt — the pause before an unanswered step write is asked
+  // again — is a move of the frozen instant, never a timer no pick can release.
+  const releaseClock = installClock(PRELOAD_CLOCK);
   const renewals = frozenScheduler();
   const anonymous = ctxOf({ role: 'worker' });
   const context = options.context ?? (() => anonymous);
@@ -192,6 +197,7 @@ export async function openSimWorld(options: SimWorldOptions): Promise<SimWorld> 
         await effectLog[Symbol.asyncDispose]();
       } finally {
         renewals[Symbol.dispose]();
+        releaseClock();
         releaseBus();
         releaseDriver();
         await base.close();

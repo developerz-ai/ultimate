@@ -26,8 +26,9 @@ const files = (count: number): readonly TestFile[] =>
     bytes: (count - index) * 100,
   }));
 
-const summary = (pass: number, fail: number): string =>
-  `\n ${pass} pass\n ${fail} fail\n 1 expect() calls\nRan ${pass + fail} tests across 1 file. [9.00ms]`;
+/** Bun's own, over every file it was handed: fewer is a file it never loaded. */
+const summary = (pass: number, fail: number, loaded: number): string =>
+  `\n ${pass} pass\n ${fail} fail\n 1 expect() calls\nRan ${pass + fail} tests across ${loaded} files. [9.00ms]`;
 
 function testRunner(fails: boolean): {
   runner: Runner;
@@ -39,11 +40,12 @@ function testRunner(fails: boolean): {
   }[] = [];
   const runner: Runner = async (command, options) => {
     seen.push({ command, env: options.env });
+    const loaded = filesIn(command).length;
     const result: ExecResult = {
       command,
       code: fails ? 1 : 0,
       ok: !fails,
-      stdout: fails ? `assertion diff${summary(0, 1)}` : summary(2, 0),
+      stdout: fails ? `assertion diff${summary(0, 1, loaded)}` : summary(2, 0, loaded),
       stderr: '',
       durationMs: 11,
     };
@@ -89,6 +91,42 @@ describe('runParallel', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  // The gate printed `unit run exited 1 across 4 worker(s) (1188 file(s))` and a fix that ran all of
+  // them again; `x test` named the file over the same output.
+  test('a red run names the failing file, reruns it alone, and drops the stray caret', async () => {
+    const stdout = [
+      'f1.test.ts:',
+      `${' '.repeat(60_119)}^`,
+      'error: expect(received).toBe(expected)',
+      '(fail) adds up [1.00ms]',
+      'f2.test.ts:',
+      '(pass) is fine [1.00ms]',
+      summary(1, 1, 2),
+    ].join('\n');
+    const outcome = await runParallel({
+      root: '/app',
+      runner: async (command) => ({
+        command,
+        code: 1,
+        ok: false,
+        stdout,
+        stderr: '',
+        durationMs: 1,
+      }),
+      files: files(3),
+      workers: 2,
+      type: 'unit',
+    });
+    const [finding] = outcome.findings;
+    expect(finding?.cause).toEndWith('; failing: f1.test.ts');
+    expect(finding?.fix).toContain('f1.test.ts');
+    expect(finding?.fix).not.toContain('f2.test.ts');
+    expect(outcome.output).toContain('error: expect(received).toBe(expected)');
+    expect(outcome.output?.length).toBeLessThan(stdout.length - 60_000);
+    // Counted from what Bun printed, never from the cut text.
+    expect(outcome.tests).toEqual({ ran: 2, skipped: 0 });
   });
 
   test('one run carries every selected file, at the asked width', async () => {

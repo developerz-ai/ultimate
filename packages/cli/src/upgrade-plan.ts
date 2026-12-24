@@ -1,6 +1,7 @@
 // `x upgrade`'s decision, pure: the pins an app holds and the versions npm publishes in, the one hop
 // a run may make and the wiki section that walks it out. One major per run, so a red gate is that
-// hop's. No I/O: `cmd-upgrade.ts` reads, this decides, and every refusal is thrown from here.
+// hop's; `planWalk` lists the hops after it, for `--plan` alone. No I/O: `cmd-upgrade.ts` reads, this
+// decides, and every refusal is thrown from here.
 
 import { UltimateError } from '@ultimat3/core';
 import { quoteArg } from './shell-quote';
@@ -165,6 +166,19 @@ const tooWide = (cause: string, target: string | undefined): UltimateError =>
     fix: target === undefined ? 'x upgrade --json' : `x upgrade --to ${quoteArg(target)} --json`,
   });
 
+/** The furthest a run may take this set: its lowest pins' next major, else where it already is. */
+const furthestHop = (low: string, high: string, released: readonly string[]): string =>
+  low === high ? (nextMajorNewest(low, released) ?? low) : lowestHop(low, high, released);
+
+function requireReleased(to: string, released: readonly string[]): void {
+  if (released.includes(to)) return;
+  throw new UltimateError({
+    code: 'X_UPGRADE_VERSION_UNPUBLISHED',
+    cause: `--to ${to} is not a release npm publishes for @ultimat3/cli`,
+    fix: 'bun pm view @ultimat3/cli versions --json   # then: x upgrade --to <one of them> --json',
+  });
+}
+
 /** The refusals of an asked-for target; a target that passes is a legal hop. */
 function checkTarget(input: {
   readonly to: string;
@@ -173,17 +187,11 @@ function checkTarget(input: {
   readonly released: readonly string[];
 }): void {
   const { to, low, high, released } = input;
-  if (!released.includes(to)) {
-    throw new UltimateError({
-      code: 'X_UPGRADE_VERSION_UNPUBLISHED',
-      cause: `--to ${to} is not a release npm publishes for @ultimat3/cli`,
-      fix: 'bun pm view @ultimat3/cli versions --json   # then: x upgrade --to <one of them> --json',
-    });
-  }
+  requireReleased(to, released);
   // A mixed set has one way out, so every refusal over it names that way: its lowest pins, one
   // major further. Never the highest pin's version: that skipped every walkthrough between.
   const mixed = low !== high;
-  const step = mixed ? lowestHop(low, high, released) : (nextMajorNewest(low, released) ?? low);
+  const step = furthestHop(low, high, released);
   const way = mixed ? step : bareTarget(low, released);
   if (mixed && compareVersions(to, low) <= 0) {
     throw tooWide(`--to ${to} moves none of the lowest pins, at ${low}`, way);
@@ -200,6 +208,17 @@ function checkTarget(input: {
   }
 }
 
+/** The releases among npm's versions, oldest first: a prerelease is no hop's target. */
+const releasesOf = (versions: readonly string[]): readonly string[] =>
+  versions.filter((version) => releaseOf(version) !== undefined).sort(compareVersions);
+
+/** The versions the pins hold, oldest first, and the two ends of them. */
+function heldVersions(pins: readonly UpgradePin[]) {
+  const distinct = [...new Set(readVersions(pins))].sort(compareVersions);
+  const low = distinct[0] ?? '0.0.0';
+  return { distinct, low, high: distinct.at(-1) ?? low };
+}
+
 /** The one hop this run may make, or the refusal saying why it may not. */
 export function planHop(input: {
   readonly pins: readonly UpgradePin[];
@@ -207,11 +226,8 @@ export function planHop(input: {
   readonly to?: string;
 }): UpgradeHop {
   const { pins, to } = input;
-  const distinct = [...new Set(readVersions(pins))].sort(compareVersions);
-  const low = distinct[0] ?? '0.0.0';
-  const high = distinct.at(-1) ?? low;
-  const released = input.versions.filter((version) => releaseOf(version) !== undefined);
-  released.sort(compareVersions);
+  const { distinct, low, high } = heldVersions(pins);
+  const released = releasesOf(input.versions);
 
   if (to === undefined && distinct.length > 1) {
     // The stragglers, not the first few: `^19.4.0` nineteen times says nothing about the one `^19.3.1`.
@@ -239,4 +255,30 @@ export function planHop(input: {
     // The lowest pins are the ones that cross: theirs is the walkthrough this hop needs.
     section: majorOf(target) > majorOf(low) ? sectionFor(majorOf(target)) : null,
   };
+}
+
+/**
+ * The hops from these pins to `to`, one major each and in order: what `x upgrade --plan --to` reads
+ * ahead. A run still makes one alone (`planHop` refuses a wider `--to`), so each major has its gate.
+ */
+export function planWalk(input: {
+  readonly pins: readonly UpgradePin[];
+  readonly versions: readonly string[];
+  readonly to?: string;
+}): readonly UpgradeHop[] {
+  const { to, versions } = input;
+  if (to === undefined) return [planHop(input)];
+  const released = releasesOf(versions);
+  requireReleased(to, released);
+  const hops: UpgradeHop[] = [];
+  let pins = input.pins;
+  // Each step raises the lowest pin, and `to` is a release, so the last step reaches its major.
+  for (;;) {
+    const { low, high } = heldVersions(pins);
+    const step = furthestHop(low, high, released);
+    const target: string = majorOf(to) > majorOf(step) ? step : to;
+    hops.push(planHop({ pins, versions, to: target }));
+    if (target === to) return hops;
+    pins = pins.map((pin) => (pinMoves(pin.spec, target) ? { ...pin, spec: target } : pin));
+  }
 }

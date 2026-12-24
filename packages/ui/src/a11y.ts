@@ -227,11 +227,16 @@ export function rovingTabindex(
     // held it whenever the active element was not one of the group's items.
     if (next === start || next < 0) return;
     event.preventDefault();
-    for (const [index, item] of items.entries()) {
-      item.tabIndex = index === next ? 0 : -1;
-    }
-    items[next]?.focus();
+    focusRoving(items, next);
   };
+}
+
+/** Moves a roving group to `next`: the one tab stop and the focus together, never one alone. */
+export function focusRoving(items: readonly HTMLElement[], next: number): void {
+  for (const [index, item] of items.entries()) {
+    item.tabIndex = index === next ? 0 : -1;
+  }
+  items[next]?.focus();
 }
 
 export type Politeness = 'polite' | 'assertive';

@@ -9,7 +9,8 @@ import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shap
 import { type GeneratedMigration, generateMigration, snapshotOf } from './generate';
 import type { SchemaDescription } from './introspect';
 import { lockHeavyStatements } from './migration-lock-lint';
-import { notNullCheckName } from './not-null-contract';
+import { contractScanned, notNullCheckName } from './not-null-contract';
+import { ungeneratableStatements } from './ungeneratable';
 
 const column = (
   name: string,
@@ -82,6 +83,49 @@ describe('a NOT NULL column added with no default', () => {
   test('the contract tells a reader with NULL rows what to run, and no line is a bare note', () => {
     expect(migration.up).not.toContain('-- backfill');
     expect(migration.followUp?.up).toContain('then x db migrate');
+    // The statement itself, between the CHECK that stops new NULLs and the scan of the old ones.
+    expect(migration.followUp?.up).toMatch(
+      /not valid;\n-- .*\n-- update "posts" set "summary" = <value> where "summary" is null;\nalter table "posts" validate/,
+    );
+  });
+
+  test('says which columns it makes required, so x db gen can warn; a new table owes none', () => {
+    expect(migration.required).toEqual([{ table: 'posts', column: 'summary' }]);
+    expect(gen(posts(REQUIRED), { tables: [] }).required).toBeUndefined();
+    expect(gen(posts(column('teaser')), snapshotOf([posts()])).required).toBeUndefined();
+  });
+
+  test('its scan is read back from the step, and nothing else is', () => {
+    const script = migration.followUp?.up ?? '';
+    const scan = `alter table "posts" validate constraint "${notNullCheckName('posts', 'summary')}";`;
+    expect(contractScanned(script, scan)).toEqual({ table: 'posts', column: 'summary' });
+    expect(contractScanned(script, 'alter table "posts" validate constraint "mine";')).toBe(
+      undefined,
+    );
+    expect(contractScanned('', scan)).toBeUndefined();
+    const odd = gen(
+      { ...posts(column('a$b', { notNull: true })), table: 'x' },
+      snapshotOf([{ ...posts(), table: 'x' }]),
+    ).followUp?.up;
+    const line = odd?.split('\n').find((each) => each.includes(' validate constraint '));
+    expect(contractScanned(odd ?? '', line ?? '')).toEqual({ table: 'x', column: 'a$b' });
+  });
+
+  test('its backfill, filled in where the comment stands, is not SQL a squash would lose', () => {
+    const filled = (line: string): string =>
+      (migration.followUp?.up ?? '').replace(/^-- update .*$/m, line);
+    const asked = `update "posts" set "summary" = coalesce("title", 'n/a') where "summary" is null;`;
+    expect(ungeneratableStatements(filled(asked))).toEqual([]);
+    expect(lockHeavyStatements(filled(asked))).toEqual([]);
+    // Any other write is still the author's to declare: another column, another table, more rows.
+    for (const line of [
+      `update "posts" set "title" = 'x' where "title" is null;`,
+      `update "other" set "summary" = 'x' where "summary" is null;`,
+      `update "posts" set "summary" = 'x';`,
+      `delete from "posts" where "summary" is null;`,
+    ]) {
+      expect(ungeneratableStatements(filled(line)), line).toHaveLength(1);
+    }
   });
 
   test('neither file is X_MIGRATION_LOCK_HEAVY: the set not null follows its validated check', () => {

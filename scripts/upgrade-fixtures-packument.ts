@@ -100,8 +100,8 @@ export const nextMinor = (version: string): string | undefined => {
 };
 
 /**
- * The release HEAD ships as: the next MAJOR when `[Unreleased]` holds a `BREAKING —` entry — the
- * major lane, `next`, where every codemod of the major is registered `since` `<major>.0.0` and a
+ * The release HEAD ships as: the next MAJOR while a `BREAKING —` entry is pending — the major lane,
+ * `next`, where every codemod of the major is registered `since` `<major>.0.0` and a
  * hop to the next minor ran none of them — else the next minor.
  */
 export const nextRelease = (version: string, breaking: boolean): string | undefined => {

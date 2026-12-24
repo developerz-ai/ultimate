@@ -36,7 +36,7 @@ export const codemod: Codemod = {
       { ...floor, steps: steps.filter((step) => step !== 'e2e') },
       { e2e: e2eExcuse(plan) },
     );
-    await app.write(VERIFY_FLOOR_FILE, renderFloor(next));
+    await app.write(VERIFY_FLOOR_FILE, await renderFloor(app, next));
     return { changed: [VERIFY_FLOOR_FILE], skipped: [] };
   },
 };

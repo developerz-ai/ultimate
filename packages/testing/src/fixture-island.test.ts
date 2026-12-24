@@ -21,7 +21,7 @@ import {
   POSTING_ISLAND,
   ROOT,
   STYLED_ISLAND,
-} from './fixture-island-fixtures.test';
+} from './fixture-island-mount-fixture';
 import { testName } from './test-types';
 
 describe(testName('unit', 'the island fixture mounts a compiled island'), () => {

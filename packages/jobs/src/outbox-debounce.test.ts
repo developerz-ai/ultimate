@@ -175,3 +175,59 @@ describe('a debounced row the relay publishes twice', () => {
     expect(await claim()).toEqual([]);
   });
 });
+
+describe('a debounce says whether its job compensates, read off the declaration', () => {
+  const requests: EnqueueRequest[] = [];
+  const recording = (): JobDriver => ({
+    ...driver,
+    enqueue: (request) => {
+      requests.push(request);
+      return driver.enqueue(request);
+    },
+  });
+  const saga = () =>
+    job<Ping>({
+      tenant: 'none',
+      name: 'saga',
+      queue: 'pings',
+      input: passthrough,
+      idempotencyKey: ({ n }) => `saga:${n}`,
+      retry: { attempts: 1, jitter: 'none' },
+      compensates: true,
+      run: () => Promise.resolve(),
+    });
+
+  beforeEach(() => {
+    requests.length = 0;
+  });
+
+  test('sent directly: only a debounce of a job that does carries it', async () => {
+    const checkout = saga();
+    setJobsFacade(outboxJobsFacade({ store, driver: recording(), clock }, () => undefined));
+    await checkout.enqueue({ n: 1 }, { onConflict: 'replace' });
+    await checkout.enqueue({ n: 2 });
+    await ping.enqueue({ n: 3 }, { onConflict: 'replace' });
+    expect(requests.map((request) => request.compensates)).toEqual([true, undefined, undefined]);
+  });
+
+  test('published by the relay: the registry answers, and an unknown job is taken to', async () => {
+    const checkout = saga();
+    await inTx(async () => {
+      await checkout.enqueue({ n: 1 }, { onConflict: 'replace' });
+      await ping.enqueue({ n: 2 }, { onConflict: 'replace' });
+      await ping.enqueue({ n: 3 }, { expiresAt: clock.now().getTime() + 60_000 });
+    });
+    const relay = outboxRelay({ store, driver: recording(), clock, drainOnShutdown: false });
+    expect(await relay.tick()).toBe(3);
+    // This process declares no such job any more: the safe reading, never a run cut short.
+    await inTx(() => checkout.enqueue({ n: 4 }, { onConflict: 'replace' }));
+    resetJobs();
+    expect(await relay.tick()).toBe(1);
+    expect(requests.map((request) => request.compensates)).toEqual([
+      true,
+      undefined,
+      undefined,
+      true,
+    ]);
+  });
+});

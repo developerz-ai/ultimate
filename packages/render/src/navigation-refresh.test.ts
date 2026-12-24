@@ -8,12 +8,14 @@ import {
   currentRouter,
   type Handler,
   page,
+  shadowed,
   stopRouter,
   tab,
 } from './navigation-controller-fixture';
 import {
   FakeDocument,
   type FakeElement,
+  type FakeForm,
   h,
   htmlAnswer,
   routerHead,
@@ -61,6 +63,27 @@ describe('refresh()', () => {
     expect(doc.activeElement?.getAttribute('name')).toBe('note');
     expect(doc.activeElement?.connected).toBe(true);
   });
+
+  test.each([
+    ['no id of its own', {}],
+    ['its own id', { id: 'edit' }],
+  ])(
+    'a form with a field named `id`, and %s, is still the one focus was in',
+    async (_name, attrs) => {
+      const body = () => [
+        h('form', {}, [h('input', { name: 'note' })]),
+        shadowed(h('form', attrs, [h('input', { name: 'note', class: 'mine' })]) as FakeForm, 'id'),
+      ];
+      const { doc } = tab(
+        { '/a': () => htmlAnswer('page:rows', page('A', {}, body())) },
+        page('A', {}, body()),
+      );
+      doc.querySelector('input[class="mine"]')?.focus();
+      await refresh();
+      expect(doc.activeElement?.className).toBe('mine');
+      expect(doc.activeElement?.connected).toBe(true);
+    },
+  );
 
   test('a control with neither is found by its row, its tag and its place in the row', async () => {
     const rows = () => [

@@ -1,7 +1,10 @@
 // A content-addressed disk cache for one Sass compilation: keyed by the compiler, the file and its
-// source, and valid only while every file that compilation READ still hashes the same. Sass has no
-// cache across compilations, so every `.module.scss` re-parses `@ultimat3/ui/tokens` — measured on
-// one adopter's app (140 modules), 3.7 s wall and 12 s CPU of `x manifest --check`'s 6.5 s wall.
+// source, and valid only while every load still RESOLVES to the file it did and that file hashes the
+// same.
+//
+// Sass has no cache across compilations, so every `.module.scss` re-parses
+// `@ultimat3/ui/tokens`: on one adopter's app (140 modules), 3.7 s wall and 12 s CPU of
+// `x manifest --check`'s 6.5 s wall.
 
 // why: `compileStylesheet` is synchronous — Bun's loader `onLoad` path calls it inline — and Bun
 // ships no synchronous file read, write or rename; `node:fs` is the only sync file API.
@@ -19,7 +22,7 @@ import { appStatePath } from '@ultimat3/core';
 export const SASS_CACHE_DIR = join('.x', 'cache', 'sass');
 
 /** Bumped when the entry shape changes, so an old entry is a miss and never a misread. */
-const ENTRY_VERSION = 2;
+const ENTRY_VERSION = 3;
 
 /** `undefined`: the default dir under the app root. `null`: off. A string: that directory. */
 let configured: string | null | undefined;
@@ -56,7 +59,20 @@ export interface SassOutput {
    * edited font under an unchanged sheet would otherwise be served at its old hash.
    */
   readonly assets?: readonly (readonly [string, string])[];
+  /** Every load an importer answered, so a hit can ask again (`Resolution`). */
+  readonly resolved?: readonly Resolution[];
 }
+
+/**
+ * `[specifier, directory asked from, file answered]`, `null` for one left to Sass. The file's bytes
+ * are not enough: an isolated install links `@ultimat3/ui` to `.bun/@ultimat3+ui@<version>/` and
+ * keeps the version before it, so after an upgrade every file the old compile read is still there,
+ * unchanged, and the old CSS was served until `.x/cache` was deleted by hand.
+ */
+export type Resolution = readonly [specifier: string, from: string, path: string | null];
+
+/** Where a load resolves NOW: the importer's own rule, never a copy of it. */
+export type Resolve = (specifier: string, from: string) => string | null;
 
 interface Entry {
   readonly v: number;
@@ -64,6 +80,7 @@ interface Entry {
   /** `[absolute path, sha256 of its bytes]` for every file the compilation read. */
   readonly loaded: readonly (readonly [string, string])[];
   readonly assets: readonly (readonly [string, string])[];
+  readonly resolved: readonly Resolution[];
 }
 
 /**
@@ -108,6 +125,15 @@ const isEntry = (value: unknown): value is Entry => {
         pair.length === 2 &&
         typeof pair[0] === 'string' &&
         typeof pair[1] === 'string',
+    ) &&
+    Array.isArray(entry['resolved']) &&
+    entry['resolved'].every(
+      (load: unknown) =>
+        Array.isArray(load) &&
+        load.length === 3 &&
+        typeof load[0] === 'string' &&
+        typeof load[1] === 'string' &&
+        (load[2] === null || typeof load[2] === 'string'),
     )
   );
 };
@@ -115,8 +141,15 @@ const isEntry = (value: unknown): value is Entry => {
 /** Answers whether every `[path, url]` an entry baked in still resolves to that url. */
 export type AssetCheck = (assets: readonly (readonly [string, string])[]) => boolean;
 
-/** A hit only when every file the stored compilation read is byte-identical today. */
-const readHit = (file: string, assetsValid: AssetCheck): SassOutput | undefined => {
+/**
+ * A hit only when every load resolves to the file it did, and every file the stored compilation
+ * read is byte-identical today. Resolution first: the bytes of a file nobody loads any more agree.
+ */
+const readHit = (
+  file: string,
+  assetsValid: AssetCheck,
+  resolve: Resolve,
+): SassOutput | undefined => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8'));
@@ -124,6 +157,7 @@ const readHit = (file: string, assetsValid: AssetCheck): SassOutput | undefined 
     return undefined;
   }
   if (!isEntry(parsed)) return undefined;
+  if (!parsed.resolved.every(([url, from, path]) => resolve(url, from) === path)) return undefined;
   if (!parsed.loaded.every(([path, digest]) => digestOf(path) === digest)) return undefined;
   if (parsed.assets.length > 0 && !assetsValid(parsed.assets)) return undefined;
   return { css: parsed.css, loaded: parsed.loaded.map(([path]) => path), assets: parsed.assets };
@@ -142,7 +176,13 @@ const store = (dir: string, file: string, output: SassOutput): void => {
     loaded.push([path, digestOf(path)]);
   }
   if (loaded.some(([, digest]) => digest === undefined)) return;
-  const entry = { v: ENTRY_VERSION, css: output.css, loaded, assets: output.assets ?? [] };
+  const entry = {
+    v: ENTRY_VERSION,
+    css: output.css,
+    loaded,
+    assets: output.assets ?? [],
+    resolved: output.resolved ?? [],
+  };
   try {
     mkdirSync(dir, { recursive: true });
     const temporary = `${file}.${process.pid}.${Bun.nanoseconds()}.tmp`;
@@ -164,11 +204,12 @@ export function cachedSassCompile(
   key: string,
   compile: () => SassOutput,
   assetsValid: AssetCheck = () => false,
+  resolve: Resolve = () => null,
 ): SassOutput {
   const dir = cacheDir();
   if (dir === null) return counted(compile);
   const file = join(dir, `${sha256(key)}.json`);
-  const hit = readHit(file, assetsValid);
+  const hit = readHit(file, assetsValid, resolve);
   if (hit !== undefined) return hit;
   const output = counted(compile);
   store(dir, file, output);

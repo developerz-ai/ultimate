@@ -76,7 +76,7 @@ async function fixture(): Promise<string> {
   await Bun.write(`${dir}/packages/alpha/src/shape.ts`, SHAPE);
   await Bun.write(`${dir}/packages/alpha/src/sub.ts`, SUB);
   await Bun.write(`${dir}/packages/alpha/src/glyphs/star.ts`, 'export const star = [1, 2];\n');
-  await Bun.write(`${dir}/CHANGELOG.md`, '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n');
+  await Bun.write(`${dir}/docs/changelog/unreleased.md`, '# Unreleased\n');
   await Bun.write(`${dir}/docs/changelog/1.0.0.md`, '## 1.0.0 - 2026-11-13\n\n### Added\n\n- x\n');
   return dir;
 }
@@ -134,7 +134,7 @@ async function changeAfter(
 }
 
 const unreleased = (dir: string, entry: string): Promise<number> =>
-  Bun.write(`${dir}/CHANGELOG.md`, `# Changelog\n\n## [Unreleased]\n\n### Changed\n\n${entry}\n`);
+  Bun.write(`${dir}/docs/changelog/unreleased.md`, `# Unreleased\n\n### Changed\n\n${entry}\n`);
 
 describe('public API lock · the surface is read', () => {
   test('the main entry, the subpath and each wildcard file are entries, followed to their source', async () => {
@@ -198,7 +198,7 @@ describe('public API lock · what is a break', () => {
 
   // Declared is not shipped: --write keeps the release as the baseline, so the declaration is
   // what excuses the break until the bump, and reverting the change before then breaks nothing.
-  test('the same change declared under [Unreleased] is no finding; reverting it is none either', async () => {
+  test('the same change declared in unreleased.md is no finding; reverting it is none either', async () => {
     const dir = await locked();
     await edit(dir, 'sub.ts', 'render(width: number', 'render(width: string');
     await unreleased(dir, '- **BREAKING —** (#1) `render` takes the width as a string.');
@@ -212,7 +212,7 @@ describe('public API lock · what is a break', () => {
     const reverted = await scan(dir);
     expect(reverted.findings).toEqual([]);
     expect(reverted.diff.breaks).toEqual([]);
-    await unreleased(dir, 'Nothing yet.');
+    await unreleased(dir, '- a change with no break.');
     expect((await scan(dir)).findings).toEqual([]);
   });
 

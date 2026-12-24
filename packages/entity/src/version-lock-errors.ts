@@ -21,7 +21,7 @@ export const entityStale = (
   new EntityError({
     code: 'X_ENTITY_STALE',
     cause: `${entityName} ${id} was written with ${property} ${renderCauseValue(expected)}, and the stored row is at ${renderCauseValue(stored)} — another write landed after this one read the row`,
-    fix: `const fresh = await db.${entityName}.findById(id)   # re-read, re-apply the change, and send fresh.${property} back with the patch`,
+    fix: `const fresh = await db.${entityName}.where({ id }).one()   # re-read, re-apply the change, and send fresh.${property} back with the patch`,
   });
 
 /** `updateMany`'s form: one statement, so the rows it skipped are counted rather than named. */
@@ -34,7 +34,7 @@ export const entityStaleBatch = (
   new EntityError({
     code: 'X_ENTITY_STALE',
     cause: `${entityName}.updateMany() named a ${property} for ${of} rows, and ${stale} of them are stored past it — another write landed after the batch was read; nothing was written`,
-    fix: `const fresh = await db.${entityName}.where({ id: ids }).all()   # re-read the batch, rebuild each patch with its row's ${property}, then updateMany again`,
+    fix: `const fresh = await db.${entityName}.andWhere('id', 'in', ids).all()   # re-read the batch, rebuild each patch with its row's ${property}, then updateMany again`,
   });
 
 /** The entity declared a lock, and this write's shape cannot honour it. */

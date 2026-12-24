@@ -176,20 +176,20 @@ describe('resume', () => {
     // The order is deliberate — checkpointing first would report a page nobody wrote, and a lost
     // page is unrecoverable where a repeated one is the handler's problem.
     const inner = memoryStepStore();
-    let dropped = false;
+    // Out for the whole first pass: one refused write is written again (`steps-lost-answer.test.ts`).
+    let out = true;
+    const LOST = new TypeError('checkpoint lost');
     const losesOneCheckpoint: StepStore = {
       ...inner,
       put: async (record) => {
-        if (record.name === 'batch:1' && !dropped) {
-          dropped = true;
-          throw new Error('checkpoint lost');
-        }
+        if (record.name === 'batch:1' && out) throw LOST;
         await inner.put(record);
       },
     };
     const pass = harness({ batch: 3, store: losesOneCheckpoint });
 
     await expect(pass.run()).rejects.toThrow('checkpoint lost');
+    out = false;
     const report = await pass.run();
 
     // `batch:1` twice, everything else once: the retry found no record of the page the first

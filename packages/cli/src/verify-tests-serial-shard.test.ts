@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { ExecOptions, ExecResult } from './exec';
 import { filesIn } from './test-shards';
 import { corpusHash } from './verify-shard';
-import type { VerifyContext, VerifyStep } from './verify-step';
+import type { StepOutcome, VerifyContext, VerifyStep } from './verify-step';
 import { resetTestDiscovery, TEST_STEPS } from './verify-tests';
 
 let root = '';
@@ -90,5 +90,29 @@ describe('unit · a serial suite splits by file across runners', () => {
     expect(calls.length).toBe(1);
     expect(outcome.shard).toBeUndefined();
     expect(filesIn(calls[0] ?? [])).toEqual(LIVE);
+  });
+
+  test('a red serial suite names the file that failed and reruns it alone', async () => {
+    const red = (stdout: string): Promise<StepOutcome> =>
+      live().run({
+        root,
+        workers: 8,
+        runner: async (command) => ({
+          command,
+          ok: false,
+          code: 1,
+          stdout,
+          stderr: '',
+          durationMs: 1,
+        }),
+      });
+    const [named] = (await red(`${LIVE[1]}:\n(fail) reads a row [1.00ms]\n`)).findings;
+    expect(named?.code).toBe('X_TEST_FAILED');
+    expect(named?.cause).toEndWith(`; failing: ${LIVE[1]}`);
+    expect(named?.fix).toContain(`${LIVE[1]}`);
+    expect(named?.fix).not.toContain(`${LIVE[0]}`);
+    // Bun named no file (it died first): the whole command is the only honest rerun.
+    const [unnamed] = (await red('bun: command not found\n')).findings;
+    for (const file of LIVE) expect(unnamed?.fix).toContain(file);
   });
 });

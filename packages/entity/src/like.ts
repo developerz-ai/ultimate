@@ -9,12 +9,19 @@ import { EntityError } from './errors';
  * The pattern itself is never echoed: a filter value is app data, and this cause is rendered into
  * a log line.
  */
-const danglingEscape = (entityName: string): EntityError =>
+export const danglingEscape = (entityName: string): EntityError =>
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}: a like pattern ends with a backslash, which is the escape character — Postgres answers that pattern with 22025 (LIKE pattern must not end with escape character)`,
     fix: "andWhere('<column>', 'like', 'a\\\\\\\\')   // double it: that pattern matches one literal backslash, and 'a\\\\%b' a literal %",
   });
+
+/** Whether the pattern's last backslash escapes nothing: an odd run of them at the end. */
+export const endsInEscape = (pattern: string): boolean => {
+  let at = pattern.length;
+  while (at > 0 && pattern[at - 1] === '\\') at -= 1;
+  return (pattern.length - at) % 2 === 1;
+};
 
 const ONE = Symbol('_');
 const MANY = Symbol('%');

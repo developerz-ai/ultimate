@@ -74,7 +74,7 @@ describe('introspectSchema · the real embedded database', () => {
       await client.execute(sql`create table introspect_ext_owned (id int primary key)`);
       await client.execute(sql`create view introspect_report as select 1 as one`);
       // The exact row `create extension` writes for a relation it owns. Written by hand because
-      // PGlite ships no contrib extension that installs a relation, and the row — not the command
+      // PGlite ships no contrib extension that installs a TABLE, and the row — not the command
       // that produced it — is what `nonAppRelations()` reads. `plpgsql` is the extension every
       // database already has, so it needs no install of its own.
       await client.execute(sql`

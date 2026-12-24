@@ -4,7 +4,10 @@
 // are this diff's, so a teammate's red in a shared checkout is printed beside the verdict.
 
 import { rerunPaths } from './lib/ci/rerun-changed';
+import { unitOfName } from './lib/coverage-parts';
+import { UNIT_TIMEOUT_MS } from './lib/coverage-schedule';
 import type { Finding } from './lib/log';
+import { DEFAULT_RUN_TIMEOUT_MS, LONG_RUN_TIMEOUT_MS } from './lib/run';
 
 /** The ratchets cheap enough to run on every preflight: seconds each, whole tree. */
 export const PREFLIGHT_RATCHETS = [
@@ -94,7 +97,17 @@ export interface PreflightStep {
   readonly kind: 'script' | 'test';
   /** The heavy steps run one at a time, after the cheap ones. */
   readonly heavy: boolean;
+  /**
+   * When the step is killed. Past every deadline INSIDE it: the inner one names the suite, the file
+   * and the last test, and an outer kill that comes first leaves only a step's name.
+   */
+  readonly timeoutMs: number;
+  /** The cut unit this step measures one part of; judged on the fold, after its last part. */
+  readonly partOf?: string;
 }
+
+/** What a step gets past the deadline inside it, to start, end what it killed and print. */
+const OUTLASTS_MS = DEFAULT_RUN_TIMEOUT_MS;
 
 /** The unit a path belongs to: `packages/<unit>/…` for a gated package, `scripts/…`, or none. */
 export function unitOfPath(path: string, units: readonly string[]): string | undefined {
@@ -125,23 +138,27 @@ export function preflightSteps(input: {
   readonly touched: readonly string[];
   readonly moved: readonly string[];
   readonly rerun?: RerunTargets;
+  /** The touched units as coverage runs them (`scheduledNames`): a cut unit is one name a part. */
+  readonly scheduled?: readonly string[];
 }): readonly PreflightStep[] {
-  const ratchets = PREFLIGHT_RATCHETS.map(
-    (name): PreflightStep => ({
-      name,
-      command: ['bun', 'run', `scripts/${name}.ts`, '--json'],
-      kind: 'script',
-      heavy: name === 'test-typecheck-gate',
-    }),
-  );
-  const coverage = input.touched.map(
-    (unit): PreflightStep => ({
-      name: `coverage ${unit}`,
-      command: ['bun', 'run', 'scripts/coverage-gate.ts', '--package', unit, '--json'],
+  const ratchets = PREFLIGHT_RATCHETS.map((name): PreflightStep => {
+    const command = ['bun', 'run', `scripts/${name}.ts`, '--json'];
+    // The compiler this one starts has the long deadline (`lib/test-typecheck.ts`).
+    return name === 'test-typecheck-gate'
+      ? { name, command, kind: 'script', heavy: true, timeoutMs: LONG_RUN_TIMEOUT_MS + OUTLASTS_MS }
+      : { name, command, kind: 'script', heavy: false, timeoutMs: DEFAULT_RUN_TIMEOUT_MS };
+  });
+  const coverage = (input.scheduled ?? input.touched).map((name): PreflightStep => {
+    const unit = unitOfName(name);
+    return {
+      name: `coverage ${name}`,
+      command: ['bun', 'run', 'scripts/coverage-gate.ts', '--package', name, '--json'],
       kind: 'script',
       heavy: true,
-    }),
-  );
+      timeoutMs: UNIT_TIMEOUT_MS + OUTLASTS_MS,
+      ...(unit === name ? {} : { partOf: unit }),
+    };
+  });
   const graph: readonly PreflightStep[] =
     input.moved.length === 0
       ? []
@@ -151,6 +168,7 @@ export function preflightSteps(input: {
             command: ['bun', 'test', SERVE_GRAPH_TEST],
             kind: 'test',
             heavy: true,
+            timeoutMs: LONG_RUN_TIMEOUT_MS,
           },
         ];
   const paths = input.rerun?.paths ?? [];
@@ -164,6 +182,7 @@ export function preflightSteps(input: {
             command: ['bun', 'test', '--rerun-each', String(PREFLIGHT_RERUN_EACH), ...paths],
             kind: 'test',
             heavy: true,
+            timeoutMs: LONG_RUN_TIMEOUT_MS,
           },
         ];
   return [...ratchets, ...coverage, ...rerun, ...graph];

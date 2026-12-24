@@ -65,6 +65,7 @@ function parseShape(value: unknown): ApiShape | undefined {
   if (kind === 'function' && strings(params) && typeof returns === 'string') {
     return { kind: 'function', head, params: [...params], returns };
   }
+  if (kind === 'number') return { kind, head };
   if (kind === 'literals' && strings(values)) return { kind, head, values: [...values] };
   if (kind === 'class' && members !== undefined && (ctor === undefined || strings(ctor))) {
     return { kind, head, members, ...(ctor === undefined ? {} : { ctor: [...ctor] }) };
@@ -138,6 +139,8 @@ function shapeBody(shape: ApiShape): unknown {
       return { kind: shape.kind, head: shape.head, params: shape.params, returns: shape.returns };
     case 'literals':
       return { kind: shape.kind, head: shape.head, values: shape.values };
+    case 'number':
+      return { kind: shape.kind, head: shape.head };
     case 'class':
       return {
         kind: shape.kind,

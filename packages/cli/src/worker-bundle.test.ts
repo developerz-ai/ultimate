@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
+import { isUltimateError } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { processRoot } from './process-root-fixture';
 import { SYNC_PATH, SYNC_PROXY_PATTERN } from './sync-url';
@@ -76,6 +77,19 @@ describe('buildSyncWorker', () => {
     expect(error instanceof Error && 'cause' in error ? String(error.cause) : '').toContain(
       'the sync worker',
     );
+  });
+
+  // Pins the Known-Gaps row: a red test here is a gap that closed, and the row goes with it.
+  test('known gap: a framework script that will not compile is refused with no line of it', async () => {
+    await Bun.write(ENTRY, 'const fine = 1;\nexport const = ;\n');
+    const error = await buildSyncWorker(ROOT, { entry: ENTRY }).catch((caught: unknown) => caught);
+
+    expect(error).toBeUltimateError('X_BUILD_FAILED');
+    if (!isUltimateError(error)) return expect.unreachable('not an UltimateError');
+    // An island's refusal carries `meta.place`: the file, the line and the column.
+    expect(error.meta?.['place']).toBeUndefined();
+    expect(error.cause).not.toMatch(/:\d+:\d+/);
+    expect(error.fix).toStartWith('bun build --target browser --format iife ');
   });
 });
 

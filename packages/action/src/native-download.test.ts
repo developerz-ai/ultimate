@@ -4,13 +4,14 @@
 
 import { describe, expect, test } from 'bun:test';
 import { defineError, userActor } from '@ultimat3/core';
+import { ACTION_ANSWER_PARAM } from '@ultimat3/core/page';
 import type { HttpConfig } from '@ultimat3/http';
 import { defineHttpConfig, httpServer, setRedirect } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
 import { action } from './action';
-import { ACTION_ANSWER_COOKIE, ACTION_ANSWER_PARAM } from './action-answer';
+import { ACTION_ANSWER_COOKIE } from './action-answer';
 import { toRoute } from './http';
 import type { NativeDownload } from './native-download';
 import { downloadResponse, NATIVE_DOWNLOAD_MAX_BYTES, safeDownloadName } from './native-download';

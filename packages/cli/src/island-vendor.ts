@@ -1,191 +1,212 @@
-// Solid as ONE output beside the islands: `vendor-solid.<contentHash>.js`, re-exporting `solid-js`
-// and `@solidjs/web` whole, once per `buildIslands` call. Every island resolves
-// them to it as an external, so three islands built apart download one Solid. Its bytes move with
-// a Solid install, never an island edit, so no island's change re-names the file the rest import.
+// Solid as shared output beside the islands: `vendor-solid.<contentHash>.js`, re-exporting the
+// `solid-js` and `@solidjs/web` names the islands import (`island-vendor-imports.ts`), once per
+// `buildIslands`, so islands built apart download one Solid, not one each (#1773). A package an
+// island needs whole (a namespace) is its own entry over one shared chunk.
 
 // why: Bun ships no path API; the vendor's URL is basePath joined to its file name.
 import { posix } from 'node:path';
-import { contentHash } from '@ultimat3/render/server';
 import type { BunPlugin } from 'bun';
 import { IslandBuildFailedError } from './errors';
 import type { IslandChunk, SharedChunk } from './island-bundle';
-import { inputFiles } from './island-cache-inputs';
 import { describeBuildError, stableChunk, stripDebugId } from './island-identity';
+import type { BuiltOutput } from './island-link';
+import { linkOutputs, sharedChunkName } from './island-link';
 import { frameworkDedupePlugins } from './island-package-dedupe';
 import { nodeEnv, solidDedupePlugin } from './island-solid-dedupe';
+import type { VendorEntry, VendorNeeds, VendorPackage } from './island-vendor-imports';
+import { vendorEntries } from './island-vendor-imports';
 
-/**
- * The specifiers the vendor answers. A subpath (`solid-js/internal`, `@solidjs/web/storage`) stays
- * bundled into the island that asks: rare, and each imports the package root, which then resolves
- * here. Solid 2 has no `solid-js/store` or `solid-js/web`: the store is in `solid-js` itself.
- */
-export const VENDOR_SPECIFIER = /^(?:solid-js|@solidjs\/web)$/;
+export { VENDOR_SPECIFIER } from './island-vendor-imports';
 
-/**
- * The vendor entry. `@solidjs/web` re-exports `For`, `Show`, `Loading` and the rest of the flow
- * components from `solid-js`: the same binding through both stars, which ESM resolves to the one
- * export rather than dropping it as ambiguous. `DEV` is named explicitly because it is `solid-js`'s
- * alone and an island reading it must link whatever either star does.
- */
-const VENDOR_SOURCE = [
-  `export * from 'solid-js';`,
-  `export * from '@solidjs/web';`,
-  `export { DEV } from 'solid-js';`,
-  '',
-].join('\n');
-
-const ENTRY = 'ultimate:vendor-solid';
+const ENTRY = /^ultimate:vendor-solid\/(.+)$/;
 const NAMESPACE = 'ultimate-vendor-solid';
 
 /**
- * `vendor-solid.<identity>.js` — the dot, as `page-runtime.<identity>.js` has it: a module id is
- * `[a-z0-9-]` only, so no island entry (`<moduleId>-<identity>.js`) can be served at this name.
+ * `vendor-solid.<identity>.js` / `vendor-solid-web.<identity>.js` — the dot, as
+ * `page-runtime.<identity>.js` has it: a module id is `[a-z0-9-]` only, so no island entry
+ * (`<moduleId>-<identity>.js`) can be served at this name.
  */
-const VENDOR_FILE = /^vendor-solid\.[0-9a-z]+\.js$/;
+const VENDOR_FILE = /^vendor-solid(?:-web)?\.[0-9a-z]+\.js$/;
 
-/** Whether `url` (any base path) is the Solid vendor chunk — the one predicate, never a prefix. */
+/** Whether `url` (any base path) is a Solid vendor entry — the one predicate, never a prefix. */
 export function isVendorChunk(url: string): boolean {
   return VENDOR_FILE.test(posix.basename(url));
 }
 
-export interface VendorChunk {
+/** One served file of the vendor. */
+export interface VendorFile {
   readonly url: string;
-  /** `./vendor-solid.<identity>.js`: what an island's code imports, resolved beside it. */
-  readonly specifier: string;
   readonly code: string;
   readonly bytes: number;
-  /** Every file the vendor's build read, absolute (`inputFiles`): what a cached group rehashes. */
-  readonly inputs: readonly string[];
+  /** Its own URL and every vendor file it imports, transitively: what loading it costs. */
+  readonly loads: readonly string[];
 }
 
-/** The vendor a build's islands import — built at most once per `buildIslands` call. */
-export type Vendors = () => Promise<VendorChunk>;
+export interface VendorChunk {
+  /** `./vendor-solid.<identity>.js`: what `pkg`'s placeholder becomes, resolved beside it. */
+  specifierOf(pkg: VendorPackage): string;
+  /** Every file served: the entries, then any chunk they share. */
+  readonly files: readonly VendorFile[];
+}
+
+/** The vendor for what a build's islands import — each distinct layout built once per call. */
+export type Vendors = (needs: VendorNeeds) => Promise<VendorChunk>;
 
 export function vendorBuilder(root: string, basePath: string, development = false): Vendors {
-  let built: Promise<VendorChunk> | undefined;
-  return () => {
-    built ??= buildVendor(root, basePath, development);
-    return built;
+  const built = new Map<string, Promise<VendorChunk>>();
+  return (needs) => {
+    const entries = vendorEntries(needs);
+    const key = JSON.stringify(entries);
+    let one = built.get(key);
+    if (one === undefined) {
+      one = buildVendor(root, basePath, entries, development);
+      built.set(key, one);
+    }
+    return one;
   };
 }
+
+const failed = (logs: string): IslandBuildFailedError =>
+  new IslandBuildFailedError({ file: 'solid-js', logs });
 
 async function buildVendor(
   root: string,
   basePath: string,
+  entries: readonly VendorEntry[],
   development: boolean,
 ): Promise<VendorChunk> {
   let built: Awaited<ReturnType<typeof Bun.build>>;
   try {
     built = await Bun.build({
-      entrypoints: [ENTRY],
+      entrypoints: entries.map((entry) => `ultimate:vendor-solid/${entry.name}`),
       root,
       target: 'browser',
       format: 'esm',
       minify: true,
+      // Two entries share the implementation as a chunk: one Solid, two namespaces.
+      splitting: entries.length > 1,
+      naming: { entry: '[name].[ext]', chunk: 'chunk-[hash].[ext]' },
       // The app's one Solid copy (`island-solid-dedupe.ts`) — the copy every island was built
       // against before this file existed — under the same build `island-bundle.ts` defines.
       plugins: [
-        vendorEntryPlugin(),
+        vendorEntryPlugin(entries),
         solidDedupePlugin(root, development),
         ...frameworkDedupePlugins(root),
       ],
       define: { 'process.env.NODE_ENV': nodeEnv(development) },
-      metafile: true,
     });
   } catch (error) {
-    throw new IslandBuildFailedError({ file: 'solid-js', logs: describeBuildError(error) });
+    throw failed(describeBuildError(error));
   }
-  const output = built.outputs.find((artifact) => artifact.kind === 'entry-point');
-  if (!built.success || output === undefined) {
-    throw new IslandBuildFailedError({
-      file: 'solid-js',
-      logs: built.logs.map((log) => String(log)).join('; '),
-    });
+  if (!built.success) throw failed(built.logs.map((log) => String(log)).join('; '));
+  const outputs: BuiltOutput[] = [];
+  for (const artifact of built.outputs) {
+    if (artifact.kind !== 'entry-point' && artifact.kind !== 'chunk') continue;
+    const path = posix.basename(artifact.path);
+    const entry = entries.find((one) => `${one.name}.js` === path);
+    if (artifact.kind === 'entry-point' && entry === undefined) {
+      throw failed(`the vendor build emitted ${path}, which is none of its entries`);
+    }
+    const code = stripDebugId(await artifact.text());
+    outputs.push({ path, ...(entry === undefined ? {} : { file: entry.name }), code });
   }
   // Named by its bytes (#1075), as every island output is: `immutable` is a promise about them.
-  const code = stripDebugId(await output.text());
-  const identity = contentHash(code);
-  const name = `vendor-solid.${identity}.js`;
-  const url = `${basePath}/${name}`;
+  const linked = linkOutputs(outputs);
+  const urlOf = (one: (typeof linked)[number]): string =>
+    one.file === undefined
+      ? `${basePath}/${sharedChunkName(one.identity)}`
+      : `${basePath}/${one.file}.${one.identity}.js`;
+  const byName = new Map(linked.map((one) => [posix.basename(urlOf(one)), one]));
+  const loadsOf = (start: (typeof linked)[number]): readonly string[] => {
+    const seen = new Set<string>([urlOf(start)]);
+    const walk = (names: readonly string[]): void => {
+      for (const name of names) {
+        const next = byName.get(name);
+        // An entry importing the other entry would be renamed as a chunk by `linkOutputs`: refused
+        // by name rather than served as an import of a file nothing serves.
+        if (next === undefined)
+          throw failed(`a vendor file imports ${name}, which it never emitted`);
+        if (seen.has(urlOf(next))) continue;
+        seen.add(urlOf(next));
+        walk(next.imports);
+      }
+    };
+    walk(start.imports);
+    return [...seen].sort();
+  };
+  const files = linked
+    .map((one) => ({ url: urlOf(one), loads: loadsOf(one), one }))
+    .map(({ url, loads, one }) => ({ url, loads, ...stableChunk(url, one.identity, one.code) }));
+  const specifiers = new Map<VendorPackage, string>();
+  for (const one of linked) {
+    const entry = entries.find((candidate) => candidate.name === one.file);
+    for (const pkg of entry?.packages ?? []) specifiers.set(pkg, `./${posix.basename(urlOf(one))}`);
+  }
   return {
-    url,
-    specifier: `./${name}`,
-    ...stableChunk(url, identity, code),
-    inputs: await inputFiles(Object.keys(built.metafile?.inputs ?? {})),
+    // Every package a placeholder names is one some entry answers: `vendorEntries` gives each
+    // imported package an entry, and `linkVendor` asks only for packages it found imported.
+    specifierOf: (pkg) => specifiers.get(pkg) ?? '',
+    files,
   };
 }
 
-function vendorEntryPlugin(): BunPlugin {
+function vendorEntryPlugin(entries: readonly VendorEntry[]): BunPlugin {
   return {
     name: 'ultimate-vendor-solid-entry',
     setup(build) {
-      build.onResolve({ filter: /^ultimate:vendor-solid$/ }, () => ({
-        path: 'entry',
+      build.onResolve({ filter: ENTRY }, (args) => ({
+        path: args.path.replace(ENTRY, '$1'),
         namespace: NAMESPACE,
       }));
-      build.onLoad({ filter: /.*/, namespace: NAMESPACE }, () => ({
-        contents: VENDOR_SOURCE,
+      build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
+        contents: entries.find((entry) => entry.name === args.path)?.source ?? '',
         loader: 'js',
       }));
     },
   };
 }
 
-/**
- * The island-side half: every vendored specifier, from any file of the island's graph, is the
- * vendor's relative URL, left external. Installed FIRST, ahead of the Solid dedupe, so no Solid
- * file is ever read into an island chunk.
- */
-export function vendorExternalPlugin(vendor: VendorChunk): BunPlugin {
-  return {
-    name: 'ultimate-vendor-solid-external',
-    setup(build) {
-      build.onResolve({ filter: VENDOR_SPECIFIER }, () => ({
-        path: vendor.specifier,
-        external: true,
-      }));
-    },
-  };
-}
-
-/** Whether `code` imports the vendor — statically or by `import()`. */
-function importsVendor(code: string, vendor: VendorChunk): boolean {
-  return new Bun.Transpiler({ loader: 'js' })
-    .scan(code)
-    .imports.some((one) => one.path === vendor.specifier);
+/** The vendor entries `code` imports — statically or by `import()` — by their relative names. */
+function vendorImports(code: string, vendor: VendorChunk): readonly string[] {
+  const paths = new Set(
+    new Bun.Transpiler({ loader: 'js' }).scan(code).imports.map((one) => one.path),
+  );
+  return vendor.files
+    .filter((file) => paths.has(`./${posix.basename(file.url)}`))
+    .flatMap((file) => file.loads);
 }
 
 /**
- * Every entry whose own code or a shared chunk it loads imports the vendor names it among its
- * `imports`, so a precache, a preload and a budget count it — once, by URL.
+ * Every entry whose own code or a shared chunk it loads imports the vendor names what that costs
+ * among its `imports`, so a precache, a preload and a budget count it — once, by URL.
  */
 export function loadingVendor(
   chunks: readonly IslandChunk[],
   shared: readonly SharedChunk[],
-  vendor: VendorChunk | undefined,
+  vendor: VendorChunk,
 ): readonly IslandChunk[] {
-  if (vendor === undefined) return chunks;
-  const sharedLoads = new Set(
-    shared.filter((one) => importsVendor(one.code, vendor)).map((one) => one.url),
-  );
-  return chunks.map((chunk) =>
-    importsVendor(chunk.code, vendor) || chunk.imports.some((url) => sharedLoads.has(url))
-      ? { ...chunk, imports: [...new Set([...chunk.imports, vendor.url])].sort() }
-      : chunk,
-  );
+  const sharedLoads = new Map(shared.map((one) => [one.url, vendorImports(one.code, vendor)]));
+  return chunks.map((chunk) => {
+    const loads = [
+      ...vendorImports(chunk.code, vendor),
+      ...chunk.imports.flatMap((url) => sharedLoads.get(url) ?? []),
+    ];
+    return loads.length === 0
+      ? chunk
+      : { ...chunk, imports: [...new Set([...chunk.imports, ...loads])].sort() };
+  });
 }
 
-/** The vendor as the bundle's shared asset, with the islands that load it; none, no asset. */
+/** The vendor's files as the bundle's shared assets, each with the islands that load it. */
 export function vendorShared(
-  vendor: VendorChunk | undefined,
+  vendor: VendorChunk,
   chunks: readonly IslandChunk[],
 ): readonly SharedChunk[] {
-  if (vendor === undefined) return [];
-  const importers = chunks
-    .filter((chunk) => chunk.imports.includes(vendor.url))
-    .map((chunk) => chunk.file)
-    .sort();
-  if (importers.length === 0) return [];
-  const { url, code, bytes } = vendor;
-  return [{ url, code, bytes, importers, sources: [] }];
+  return vendor.files.flatMap(({ url, code, bytes }) => {
+    const importers = chunks
+      .filter((chunk) => chunk.imports.includes(url))
+      .map((chunk) => chunk.file)
+      .sort();
+    return importers.length === 0 ? [] : [{ url, code, bytes, importers, sources: [] }];
+  });
 }

@@ -4,12 +4,22 @@
 
 // Every specifier naming one, anywhere in the repository, follows: relative ones recomputed, alias
 // ones its importer's tsconfig resolves made relative, the kit's own too. A load it cannot
-// follow (computed, an unresolved alias, a `.module(…)` not Bun's mock) or a config path: it stays.
+// follow (computed, an unresolved alias, a `.module(…)` not Bun's mock), a config path, or a kit that
+// finds its files from its own directory (`import.meta.dir`): it stays.
 
 import { TESTING_KIT as KIT, testingKitHome } from '../testing-kit-home';
 import { resolveAlias } from './alias-resolve';
 import type { Codemod, CodemodApp, CodemodSkip } from './codemod';
-import { type AstNode, applyEdits, parseSource, type TextEdit } from './filtered-write-chain-ast';
+import {
+  type AstNode,
+  applyEdits,
+  child,
+  identifier,
+  memberName,
+  parseSource,
+  type TextEdit,
+  walk,
+} from './filtered-write-chain-ast';
 import {
   isRelative,
   quoted,
@@ -24,8 +34,8 @@ import {
 const KIT_TAIL = /^(.*?)app\/([^/]+)\/testing\/(.+)$/s;
 /** Every source in the repository — a root `test/setup.ts` imports a kit as well as an app's. */
 const SOURCES = '**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}';
-/** Where a path alias can point into a kit without a source file spelling `testing`. */
-const CONFIGS = '**/{tsconfig*,jsconfig*,package}.json';
+/** Where a path can name a kit with no source file spelling `testing`: an alias, a script, a preload. */
+const CONFIGS = '**/{tsconfig*.json,jsconfig*.json,package.json,bunfig.toml}';
 /** A dependency, or a dot directory (`.git`, `.x` build output): never the app's own source. */
 const outside = (path: string): boolean => /(?:^|\/)(?:node_modules|\.[^/]*)\//.test(path);
 
@@ -42,6 +52,33 @@ interface Scanned {
   readonly named: readonly Named[] | undefined;
   /** Each load no codemod can follow: a computed path, or a `.module(…)` not provably Bun's mock. */
   readonly unfollowed: readonly { readonly node: AstNode; readonly why: string }[];
+  /** A kit's own use of the directory it stands in: moved, it would look for its files elsewhere. */
+  readonly anchor?: AstNode;
+}
+
+/** What `import.meta` answers whatever directory the module stands in. */
+const PLACELESS = new Set(['env', 'hot', 'main', 'resolve']);
+
+/**
+ * Where a source reads its own location: `import.meta.dir`, `.path`, a bare `import.meta`,
+ * `__dirname`. Never `new URL('./x', import.meta.url)`, a module specifier `specifiersOf` follows.
+ */
+function anchorOf(ast: AstNode): AstNode | undefined {
+  const above = new Map<AstNode, AstNode | undefined>();
+  let found: AstNode | undefined;
+  walk(ast, ({ node, parent, key }) => {
+    above.set(node, parent);
+    if (found !== undefined) return;
+    const name = identifier(node);
+    if ((name === '__dirname' || name === '__filename') && key !== 'property') found = node;
+    if (node.type !== 'MetaProperty' || identifier(child(node, 'meta')) !== 'import') return;
+    const asked = key === 'object' ? memberName(parent) : undefined;
+    if (asked !== undefined && PLACELESS.has(asked)) return;
+    const user = parent === undefined ? undefined : above.get(parent);
+    const url = user?.type === 'NewExpression' && identifier(child(user, 'callee')) === 'URL';
+    if (asked !== 'url' || !url) found = parent;
+  });
+  return found;
 }
 
 const dropExt = (path: string): string => path.replace(/\.[cm]?[jt]sx?$/, '');
@@ -89,7 +126,8 @@ async function scan(app: CodemodApp, kits: ReadonlyMap<string, string>): Promise
         why: "hands a path to a .module(…) no 'bun:test' import binds",
       })),
     ];
-    files.push({ path, source, named, unfollowed });
+    const anchor = kits.has(path) ? anchorOf(ast) : undefined;
+    files.push({ path, source, named, unfollowed, ...(anchor === undefined ? {} : { anchor }) });
   }
   return files;
 }
@@ -107,7 +145,7 @@ async function blockers(app: CodemodApp, kits: ReadonlyMap<string, string>, file
     for (const kit of kits.keys()) {
       const [, , domain] = KIT.exec(kit) ?? [];
       if (text?.includes(`app/${domain}/testing`)) {
-        blocked.set(kit, `${config} maps a module path into its directory`);
+        blocked.set(kit, `${config} names a path in its directory`);
       }
     }
   }
@@ -131,6 +169,10 @@ async function blockers(app: CodemodApp, kits: ReadonlyMap<string, string>, file
       for (const kit of unresolvedKits(spec.value, kits)) {
         blocked.set(kit, `'${spec.value}' in ${file.path} resolves through no tsconfig here`);
       }
+    }
+    if (file.anchor !== undefined) {
+      const line = lineOf(file.source, file.anchor.start);
+      blocked.set(file.path, `line ${line} finds files from the directory it stands in`);
     }
     // Every scanned file is a kit or names `testing`: a load it cannot follow may be a kit.
     const [load] = file.unfollowed;
@@ -186,7 +228,7 @@ export const codemod: Codemod = {
         await app.write(file.path, next);
         changed.push(file.path);
       } else {
-        await app.write(to, next);
+        await app.write(to, next, file.path);
         await app.remove(file.path);
         changed.push(file.path, to);
       }

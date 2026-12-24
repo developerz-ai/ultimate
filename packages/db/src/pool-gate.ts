@@ -31,6 +31,11 @@ export interface PoolGate {
   handOverWaiting(): void;
   /** Reject everyone still queued. Slots already held are untouched. */
   refuseWaiting(reason: DbError): void;
+  /**
+   * Resolves once no slot is held: every statement settled, every pin came back. It says nothing
+   * about later arrivals, so it is asked of a pool nobody can enter any more (`drainReplacedPool`).
+   */
+  emptied(): Promise<void>;
 }
 
 /** What `takeSlot` needs of a pool: the gate that admits to it and the counter that reports it. */
@@ -113,6 +118,7 @@ export function poolGate(max: number, schedule: Scheduler = unrefSchedule): Pool
   let out = 0;
   // A Set: FIFO by insertion, and a waiter past its deadline leaves from the middle in O(1).
   const waiting = new Set<Waiter>();
+  let onEmpty: (() => void)[] = [];
 
   return {
     enter(acquireTimeoutMs, exit) {
@@ -150,6 +156,10 @@ export function poolGate(max: number, schedule: Scheduler = unrefSchedule): Pool
       const next = waiting.values().next();
       if (next.done === true) {
         out = Math.max(0, out - 1);
+        if (out > 0) return;
+        const told = onEmpty;
+        onEmpty = [];
+        for (const tell of told) tell();
         return;
       }
       // Handed over: `out` does not move, the slot changes hands.
@@ -170,6 +180,12 @@ export function poolGate(max: number, schedule: Scheduler = unrefSchedule): Pool
         waiter.refuse(reason);
       }
       waiting.clear();
+    },
+    emptied() {
+      if (out === 0) return Promise.resolve();
+      return new Promise((resolve) => {
+        onEmpty.push(resolve);
+      });
     },
   };
 }

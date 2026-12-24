@@ -70,6 +70,18 @@ describe('unit · the exercise file edit', () => {
     );
   });
 
+  test('an import of the value `type` under another name is kept', () => {
+    const source =
+      "import { type as kind } from '@ultimat3/core';\nimport { defineExercise } from '@ultimat3/testing';\nexport const exercise = defineExercise({});\n";
+    const edit = editExerciseFile(source, [
+      { name: 'one', value: '{}', imports: [{ name: 'userActor', from: '@ultimat3/core' }] },
+    ]);
+    expect(edit.kind).toBe('edited');
+    expect('source' in edit ? edit.source : '').toContain(
+      "import { type as kind, userActor } from '@ultimat3/core';",
+    );
+  });
+
   test('an object over several lines, under an indent, gains its last row at that indent', () => {
     const source = [
       "import { userActor } from '@ultimat3/core';",

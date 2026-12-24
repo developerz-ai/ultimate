@@ -17,16 +17,14 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const log = (unreleased: string, ...sections: readonly string[]): Changelog =>
-  parseChangelog(
-    ['# Changelog', '', '## [Unreleased]', '', unreleased, '', ...sections].join('\n'),
-  );
+  parseChangelog(['# Changelog', '', '# Unreleased', '', unreleased, '', ...sections].join('\n'));
 const HIGHLIGHTED =
   '## 30.0.0 - 2026-11-10\n\n### Highlights\n\n- one\n- two\n\n### Added\n\n- x\n';
 // The window opens at v31 (wiki/Stability.md, the 2026-11-09 ruling): v30 starts no clock.
 const V31 = '## 31.0.0 - 2026-11-10\n\n### Highlights\n\n- one\n\n### Removed\n\n- x\n';
 
 describe('unit · changelog-highlights · every release from 30.0.0 opens with Highlights', () => {
-  test('a highlighted section passes; a section below 30 is exempt; [Unreleased] is exempt', () => {
+  test('a highlighted section passes; a section below 30 is exempt; the pending notes are exempt', () => {
     expect(
       highlightFindings(log('### Added\n\n- y', HIGHLIGHTED, '## 29.4.0 - 2026-10-31\n\n- z\n')),
     ).toEqual([]);

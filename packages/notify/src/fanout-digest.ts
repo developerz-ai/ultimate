@@ -8,8 +8,10 @@ import type { StepOutput } from '@ultimat3/jobs';
 import { attemptDelivery } from './attempt';
 import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
+import type { EventGate } from './fanout-gate';
+import { allowedBy, eventGate } from './fanout-gate';
 import type { Walk } from './fanout-walk';
-import { chunksOf } from './fanout-walk';
+import { chunksOf, countStep, NOBODY } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { ResolvedDelivery } from './plan';
 import { notifyStores, requireDigest } from './stores';
@@ -18,11 +20,18 @@ export interface DigestFlush<Params> {
   readonly walk: Walk<Params>;
   readonly channel: NotifyChannel<Params>;
   readonly delivery: ResolvedDelivery<Params>;
-  readonly allowed: readonly Recipient[];
+  readonly wants: EventGate<Params>;
+}
+
+/** One recipient's window this run owns, emptied into its `digest-drain:` step. */
+interface Drained {
+  readonly recipient: Recipient;
+  readonly endsAt: number;
+  readonly batch: StepOutput<readonly NotifyEvent<unknown>[]>;
 }
 
 export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<void> {
-  const { walk, channel, delivery, allowed } = input;
+  const { walk, channel, delivery, wants } = input;
   const { plan, event, ctx, runId, step, tally } = walk;
   const windowMs = delivery.digestMs ?? 0;
   const digest = requireDigest(plan.name);
@@ -34,74 +43,111 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
     group,
   });
 
-  // ONE STEP PER APPEND, and the step store is the fence: a completed append is never redone, so
-  // the same event never lands in a digest twice. NOT chunked (`NOTIFY_CHUNK_SIZE`) for that reason:
-  // a chunk step re-runs whole. One step for the whole pass re-ran every append
-  // when any one failed, and the window a re-run append had joined may already have been drained
-  // and deleted by its owner — nothing in the store remembered it, so the event went out again in
-  // a second digest. The appender id is the store's own defence behind the step: an append whose
-  // write committed but whose answer was lost, or a run whose step history is gone, gets back the
-  // window it already landed in — `opened` included — for as long as that window exists.
-  // Each owner's OWN window end: two recipients' windows need not close together, and the drain
-  // takes the window it names.
-  const opened: { owned: { readonly id: string; readonly endsAt: number }[]; endsAt: number } = {
-    owned: [],
-    endsAt: 0,
-  };
-  for (const recipient of allowed) {
-    const bucket = await step.run(`digest:${channel.name}:${recipient.id}`, () =>
-      digest.append({
-        slot: slotFor(recipient.id),
-        event,
-        windowMs,
-        now: ctx.now(),
-        appender: `${runId}:${recipient.id}`,
-      }),
-    );
-    if (!bucket.opened) continue;
-    opened.owned.push({ id: recipient.id, endsAt: bucket.endsAt });
-    opened.endsAt = Math.max(opened.endsAt, bucket.endsAt);
-  }
-
-  tally.digested += allowed.length - opened.owned.length;
-  if (opened.owned.length === 0) return;
-
-  const remaining = opened.endsAt - ctx.now().getTime();
-  if (remaining > 0) await step.sleep(`digest-wait:${channel.name}`, remaining);
-
-  const byId = new Map(allowed.map((recipient) => [recipient.id, recipient]));
+  // The windows this run opened, by recipient: each owner's OWN window end, because two recipients'
+  // windows need not close together and the drain takes the window it names.
+  const owned = new Map<string, number>();
+  let lastEndsAt = 0;
   let index = 0;
-  for (const chunk of chunksOf(opened.owned)) {
+  for (const chunk of chunksOf(walk.audience)) {
+    // Who is appended is decided ONCE and checkpointed. Read again on a retry, somebody who opted
+    // in meanwhile opened a window whose send chunk had already gone out: drained, never sent.
+    const appended = await step.run(
+      `digest-allowed:${channel.name}:chunk-${String(index)}`,
+      async () => {
+        if (!(await wants(event))) return { skipped: chunk.length, suppressed: 0, ids: [] };
+        const allowed = await allowedBy(walk, channel.name, chunk);
+        return {
+          skipped: 0,
+          suppressed: chunk.length - allowed.length,
+          ids: allowed.map((recipient) => recipient.id),
+        };
+      },
+    );
+    index += 1;
+    countStep(tally, { ...NOBODY, skipped: appended.skipped, suppressed: appended.suppressed });
+    // ONE STEP PER APPEND, and the step store is the fence: a completed append is never redone, so
+    // the same event never lands in a digest twice. NOT chunked (`NOTIFY_CHUNK_SIZE`) for that
+    // reason: a chunk step re-runs whole. One step for the whole pass re-ran every append
+    // when any one failed, and the window a re-run append had joined may already have been drained
+    // and deleted by its owner — nothing in the store remembered it, so the event went out again in
+    // a second digest. The appender id is the store's own defence behind the step: an append whose
+    // write committed but whose answer was lost, or a run whose step history is gone, gets back the
+    // window it already landed in — `opened` included — for as long as that window exists.
+    for (const id of appended.ids) {
+      const bucket = await step.run(`digest:${channel.name}:${id}`, () =>
+        digest.append({
+          slot: slotFor(id),
+          event,
+          windowMs,
+          now: ctx.now(),
+          appender: `${runId}:${id}`,
+        }),
+      );
+      if (!bucket.opened) {
+        tally.digested += 1;
+        continue;
+      }
+      owned.set(id, bucket.endsAt);
+      lastEndsAt = Math.max(lastEndsAt, bucket.endsAt);
+    }
+  }
+  if (owned.size === 0) return;
+
+  const remaining = lastEndsAt - ctx.now().getTime();
+  if (remaining > 0) await step.sleep(`digest-wait:${channel.name}`, remaining);
+  // Asked again now the window has closed. The run usually parked above and came back as another
+  // pass, with a gate of its own; one still in the pass that appended would read its old answer.
+  const stillWants = eventGate(walk, delivery);
+
+  index = 0;
+  for (const chunk of chunksOf(walk.audience)) {
+    // Named by the chunk's place in the frozen AUDIENCE, exactly as `deliver:<channel>:chunk-<n>`.
+    // Over the owners still allowed, one opt-out before a retry moved everybody up a place: the
+    // first of chunk 1 landed in chunk 0, already checkpointed as sent, with their window emptied.
+    // `audience-<n>`, never the `chunk-<n>` 33.1 counted over the owners alone: a worker of either
+    // version retrying the other's run would read a place as sent that held somebody else.
+    const name = `digest-send:${channel.name}:audience-${String(index)}`;
+    index += 1;
     // Drain stays ONE STEP PER WINDOW: a drain empties its window, and a process killed between a
     // drain and its checkpoint loses that batch (`DigestStore.drain`'s seam). A chunked drain would
     // widen that loss from one batch to five hundred. Its result is checkpointed, so a retry of
     // the send below replays each batch from the step store rather than from an emptied window.
-    const drained: {
-      readonly recipient: Recipient;
-      readonly endsAt: number;
-      readonly batch: StepOutput<readonly NotifyEvent<unknown>[]>;
-    }[] = [];
-    for (const { id, endsAt } of chunk) {
-      const recipient = byId.get(id);
-      if (recipient === undefined) continue;
-      const batch = await step.run(`digest-drain:${channel.name}:${id}`, () =>
-        digest.drain(slotFor(id), endsAt),
+    // Every owner's, opted out since or not: a window left behind is drained by their NEXT digest.
+    const drained: Drained[] = [];
+    for (const recipient of chunk) {
+      const endsAt = owned.get(recipient.id);
+      if (endsAt === undefined) continue;
+      const batch = await step.run(`digest-drain:${channel.name}:${recipient.id}`, () =>
+        digest.drain(slotFor(recipient.id), endsAt),
       );
       if (batch.length > 0) drained.push({ recipient, endsAt, batch });
     }
-    // Named by the chunk's place in `opened.owned`, which the append steps' checkpointed answers
-    // decide — stable across a replay.
-    const name = `digest-send:${channel.name}:chunk-${String(index)}`;
-    index += 1;
     if (drained.length === 0) continue;
     // ONE send step per chunk. Safe where a chunked APPEND is not: a re-run send is fenced per
     // recipient by the ledger claim below, so a chunk that failed part-way re-sends nobody it
     // already reached (counted `replayed`), exactly as `deliver:<channel>:chunk-<n>`.
     const counts = await step.run(name, async (signal) => {
-      const answer = { delivered: 0, replayed: 0 };
+      const people = drained.map((entry) => entry.recipient);
+      const allowed = new Set(await allowedBy(walk, channel.name, people));
+      const answer = {
+        delivered: 0,
+        replayed: 0,
+        skipped: 0,
+        suppressed: people.length - allowed.size,
+      };
       for (const { recipient, endsAt, batch } of drained) {
-        const events = rehydrate(batch, plan.parseParams);
-        const newest = events[events.length - 1] ?? event;
+        if (!allowed.has(recipient)) continue;
+        // Per EVENT, because the window holds other runs' events too: asked about this run's alone,
+        // one stale event dropped every event that had joined it.
+        const events: NotifyEvent<Params>[] = [];
+        for (const entry of rehydrate(batch, plan.parseParams)) {
+          if (await stillWants(entry)) events.push(entry);
+        }
+        const newest = events.at(-1);
+        if (newest === undefined) {
+          answer.skipped += 1;
+          continue;
+        }
         const sent = await attemptDelivery(
           {
             ledger: notifyStores().ledger,
@@ -129,8 +175,7 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
       }
       return answer;
     });
-    tally.delivered += counts.delivered;
-    tally.replayed += counts.replayed;
+    countStep(tally, counts);
   }
 }
 

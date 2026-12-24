@@ -11,6 +11,7 @@ import {
   stringField,
   UltimateError,
 } from '@ultimat3/core';
+import { embeddedDev } from './migrate-dev-fix';
 import { IDLE_IN_TRANSACTION_FIX, poolerOptionsRefusedFix } from './pooler-fix';
 import { type DbSqlStateCode, SQLSTATE, sqlState, sqlStateCode } from './sqlstate';
 
@@ -348,7 +349,7 @@ export const driverError = (statement: string, sourceError: unknown): DbError =>
       state === SQLSTATE.idleInTransactionTimeout
         ? IDLE_IN_TRANSACTION_FIX
         : code === 'X_DB_STATEMENT_FAILED' || !Object.hasOwn(SQLSTATE_FIXES, code)
-          ? `psql "$DATABASE_URL" -c "<the statement in cause>"   # SQLSTATE ${state} is the server's verdict on it: fix the SQL or the data it names, not the connection`
+          ? statementFailedFix(state)
           : SQLSTATE_FIXES[code].replace('{constraint}', () => constraint ?? UNNAMED_CONSTRAINT),
     meta: {
       sqlState: state,
@@ -358,6 +359,12 @@ export const driverError = (statement: string, sourceError: unknown): DbError =>
     sourceError,
   });
 };
+
+/** The embedded development database has no URL to hand psql, so its line names no psql. */
+const statementFailedFix = (state: string): string =>
+  embeddedDev()
+    ? `x errors explain X_DB_STATEMENT_FAILED --json   # SQLSTATE ${state} is the server's verdict on the statement in the cause: fix that SQL, or the rows it names, where it is written`
+    : `psql "$DATABASE_URL" -c "<the statement in cause>"   # SQLSTATE ${state} is the server's verdict on it: fix the SQL or the data it names, not the connection`;
 
 /**
  * `close()` gave up waiting for the pool. TERMINAL, and deliberately not retryable: the pool is

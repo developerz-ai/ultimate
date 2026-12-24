@@ -5,7 +5,8 @@
 // goes through here, so budgets and accounting cannot be bypassed by a stray fetch.
 
 import type { Breaker, Random, RetryPolicy } from '@ultimat3/core';
-import { finiteCount, finiteOption, logger, renderThrowable, systemClock } from '@ultimat3/core';
+import { finiteCount, finiteOption, logger, renderThrowable } from '@ultimat3/core';
+import { systemClock } from '@ultimat3/core/adapter';
 import type { Money } from '@ultimat3/money';
 import type { BudgetKeys, BudgetLimits, BudgetReservation, BudgetStore } from './budget';
 import {
@@ -19,10 +20,19 @@ import type { GatewayBreakerOption } from './gateway-providers';
 import {
   admittedProvider,
   attemptProviders,
+  DEFAULT_STATED_WAIT_MS,
   providerBreakers,
   streamVerdict,
 } from './gateway-providers';
-import { abortedBy, ceilingOf, freeOf, promptCacheKey, settleFailure } from './gateway-settle';
+import {
+  attemptBills,
+  ceilingOf,
+  failedBill,
+  freeOf,
+  isCacheable,
+  promptCacheKey,
+  settleFailure,
+} from './gateway-settle';
 import { generateOverModels, modelChain, streamOverModels } from './model-fallback';
 import { resolveModel } from './model-resolve';
 import type { ModelId } from './models';
@@ -64,7 +74,9 @@ export interface ProviderGatewayInput {
   readonly cache?: GatewayCache;
   /**
    * Core's `RetryPolicy`, read per provider: `attempts` each, `base`/`max`/`curve`/`factor`/`jitter`
-   * for the wait, and `timeBudgetMs` across the whole call, every provider included.
+   * for the wait, and `timeBudgetMs` across the whole call, every provider included. A host's own
+   * `Retry-After` is waited instead of the curve, up to `max` (a minute under the default policy)
+   * and inside the caller's deadline; one that asks for longer is not asked again in this call.
    */
   readonly retry?: RetryPolicy;
   readonly defaultModel?: ModelId;
@@ -129,7 +141,7 @@ export function providerGateway(input: ProviderGatewayInput): Gateway {
 class GatewayImpl implements Gateway {
   private readonly config: ProviderGatewayInput;
   private readonly retry: RetryPolicy;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly sleep: (ms: number, signal?: AbortSignal | undefined) => Promise<void>;
   /** Left `undefined` rather than defaulted, so `backoffDelay` owns the one fallback to `Math.random`. */
   private readonly random: Random | undefined;
   private readonly gateOf: (provider: Provider) => Breaker | undefined;
@@ -158,7 +170,7 @@ class GatewayImpl implements Gateway {
     // Screened here, under the config's own key, rather than by the ledger `callLedger` builds:
     // that refused on the first CALL and named `the AI budget`, not the `gateway` to edit.
     if (config.budget !== undefined) assertFiniteLimits(config.budget, 'gateway', 'budget.');
-    this.sleep = config.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.sleep = config.sleep ?? ((ms, signal) => systemClock.sleep(ms, signal));
     this.random = config.random;
     this.gateOf = providerBreakers(config.breaker);
     const clock = config.clock;
@@ -223,12 +235,8 @@ class GatewayImpl implements Gateway {
   ): Promise<GenerateResult> {
     const model = resolveModel('gateway', resolved.model);
     const cacheKey = promptCacheKey(resolved);
-    const cached = await this.config.cache?.get(cacheKey);
-    if (cached !== undefined) {
-      // A cache hit costs nothing, so it is deliberately NOT debited from the budget, and says so:
-      // carrying the stored figures, a meter summing the run billed it a second time.
-      return freeOf(JSON.parse(cached) as GenerateResult);
-    }
+    const cached = await this.recall(cacheKey);
+    if (cached !== undefined) return cached;
 
     // Reserve against the ESTIMATE before spending anything — tokens AND money, since a
     // cheap-in-tokens call on an expensive model is still a cost cap the app declared.
@@ -241,6 +249,7 @@ class GatewayImpl implements Gateway {
       estimateSpend(resolved, this.marksPromptCache(model)),
     );
 
+    const bills = attemptBills();
     let result: GenerateResult;
     try {
       result = await attemptProviders({
@@ -250,24 +259,28 @@ class GatewayImpl implements Gateway {
         sleep: this.sleep,
         random: this.random,
         gateOf: this.gateOf,
-        call: (provider) => provider.generate(resolved),
+        call: (provider) => bills.run(resolved, (attempt) => provider.generate(attempt)),
         startedAt,
         monotonic: this.monotonic,
+        // An app that wrote a policy chose its `max`; the default one never meant to refuse a wait
+        // a host asked for.
+        statedMaxMs: this.config.retry === undefined ? DEFAULT_STATED_WAIT_MS : this.retry.max,
         continuing,
+        signal: resolved.signal,
       });
     } catch (error) {
       // A call that never landed must not go on holding its reservation — and one that DID land
       // and still failed (`billedOf`: the provider answered with something unusable) is recorded
-      // as what it cost. Releasing it told the ledger a billed call was free.
-      // An abort after the request left the process is billed its prompt, never released.
-      const sentBill = abortedBy(resolved, error) ? sentBillOf(resolved) : undefined;
-      await settleFailure(ledger, reservation, error, sentBill);
+      // as what it cost. Releasing it told the ledger a billed call was free. So is a long answer,
+      // streamed underneath, that was cut: every attempt's bill is counted, not the last one's.
+      await settleFailure(ledger, reservation, undefined, bills.failed());
       throw error;
     }
     // The provider was PAID by now. Nothing below may turn that answer into a failure: a ledger
     // that cannot book it gives the reservation back and says so, and the answer is returned.
     try {
-      await ledger?.record(result.usage, result.costExact ?? result.cost, reservation);
+      const { usage, cost } = bills.with(result);
+      await ledger?.record(usage, cost, reservation);
     } catch (error) {
       await ledger?.release(reservation).catch(() => undefined);
       logger.warn('ai.budget.record_failed', {
@@ -276,9 +289,26 @@ class GatewayImpl implements Gateway {
       });
     }
     // A refusal is not an answer, so it is not cached. Storing one would keep serving a decision
-    // the classifier might not make twice, long after the prompt that provoked it was fixed.
-    if (result.stopReason !== 'refusal') await this.remember(cacheKey, result);
+    // the classifier might not make twice, long after the prompt that provoked it was fixed. An
+    // empty turn is the same case: cached, every later caller read a blank the model said once.
+    if (isCacheable(result)) await this.remember(cacheKey, result);
     return result;
+  }
+
+  /**
+   * The cached answer, or `undefined`. A cache that is away, or an entry nothing can read, is a
+   * MISS, logged: caching is optional, so its outage costs a model call and never the answer.
+   */
+  private async recall(cacheKey: string): Promise<GenerateResult | undefined> {
+    try {
+      const cached = await this.config.cache?.get(cacheKey);
+      // A hit costs nothing, so it is deliberately NOT debited from the budget, and says so:
+      // carrying the stored figures, a meter summing the run billed it a second time.
+      return cached === undefined ? undefined : freeOf(JSON.parse(cached) as GenerateResult);
+    } catch (error) {
+      logger.warn('ai.cache.read_failed', { cacheKey, error: renderThrowable(error) });
+      return undefined;
+    }
   }
 
   /**
@@ -300,7 +330,12 @@ class GatewayImpl implements Gateway {
     const startedAt = this.monotonic();
     const budget = this.retry.timeBudgetMs;
     const spent = (): boolean => budget !== undefined && this.monotonic() - startedAt > budget;
-    yield* streamOverModels(chain, (model) => this.streamModel({ ...resolved, model }), spent);
+    yield* streamOverModels(
+      chain,
+      (model) => this.streamModel({ ...resolved, model }),
+      spent,
+      resolved.signal,
+    );
   }
 
   private async *streamModel(resolved: GenerateRequest): AsyncIterable<StreamChunk> {
@@ -371,10 +406,7 @@ class GatewayImpl implements Gateway {
       // An abort before the first frame, once the request was sent, is billed its prompt.
       if (!settled) {
         settled = true;
-        const running = recordAttempted
-          ? undefined
-          : (streamBillOf(resolved) ??
-            (abortedBy(resolved, error) ? sentBillOf(resolved) : undefined));
+        const running = recordAttempted ? undefined : failedBill(resolved, error);
         await settleFailure(ledger, reservation, error, running);
       }
       throw error;

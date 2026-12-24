@@ -21,12 +21,13 @@ import { devCertificate } from './dev-tls-cache';
 import { holdUntilShutdown } from './hold';
 import { msg } from './messages';
 import type { CommandResult } from './output';
+import { renderFinding } from './output';
 import { flagString } from './parse';
 import { selectRoles } from './role-start';
 import { describeServices, reportedUrls, resolveServices } from './runtime-bindings';
 import { liveFeedLabel } from './runtime-live-feed';
 import { cdnLabel, describeCdn, describeMail, mailLabel } from './runtime-services';
-import { writeLine } from './write-line';
+import { writeErrorLine, writeLine } from './write-line';
 
 // The boot moved to `dev-boot.ts`; its names stay importable from here, where every caller and the
 // package barrel already reach them.
@@ -86,6 +87,8 @@ export const devCommand: CliCommand = {
       onReload: (file, durationMs) => {
         if (!ctx.args.json) writeLine(msg('cli.dev.hmr', { file, ms: durationMs }));
       },
+      // Fd 2 under `--json` too: fd 1 is that reader's one document, already written.
+      onFailed: (finding) => writeErrorLine(renderFinding(finding)),
       // Supervised, a save this process cannot serve is a drain and an exit for a fresh child.
       ...restart.options,
     }).catch((error: unknown) => {

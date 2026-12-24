@@ -9,6 +9,8 @@
 
 import type { LogFields, Logger } from '@ultimat3/core';
 import { logger } from '@ultimat3/core';
+import type { Thrown } from './failure-report';
+import { callerLeft, causeFields } from './failure-report';
 import type { McpCaller } from './registry';
 
 /** What happened to one `tools/call`. The three security outcomes, plus the two that are not. */
@@ -138,6 +140,15 @@ export interface McpResourceAuditEntry {
   readonly code?: string;
 }
 
+/** Core's code for a request its own caller ended, as HTTP answers one (499). */
+const CALLER_LEFT = 'X_ABORTED';
+
+/** The entry of a call its caller hung up on: an uncoded throw, named, so it reads as no bug. */
+export const asCallerLeft = <E extends { readonly code?: string }>(entry: E): E => ({
+  ...entry,
+  code: CALLER_LEFT,
+});
+
 /**
  * Severity per outcome. Every refusal a prober can drive is `warn` so one alert rule covers
  * the whole enumeration surface; `invalid-args` is a well-behaved client misreading a schema,
@@ -156,7 +167,10 @@ const LEVEL: ReadonlyMap<McpOutcome, 'info' | 'warn' | 'error'> = new Map([
 ]);
 // An outcome is a closed union, so the `Map` is total; `?? 'error'` is the type's witness, not a
 // reachable branch — a `Map` rather than a literal because the key is data (`proto-index`).
-const levelOf = (outcome: McpOutcome): 'info' | 'warn' | 'error' => LEVEL.get(outcome) ?? 'error';
+const levelOf = (outcome: McpOutcome, thrown: Thrown | undefined): 'info' | 'warn' | 'error' =>
+  // The caller hung up: nothing failed here, so no alert is owed. Read off the throw and never off
+  // `X_ABORTED`: a tool past a deadline of its own carries that code too, and did fail.
+  thrown !== undefined && callerLeft(thrown.error) ? 'info' : (LEVEL.get(outcome) ?? 'error');
 
 /**
  * Audit one call. `log` is a parameter so a test can read the line it produced; production
@@ -165,12 +179,20 @@ const levelOf = (outcome: McpOutcome): 'info' | 'warn' | 'error' => LEVEL.get(ou
  *
  * Deliberately NOT logged: the call's arguments and anything the tool loaded. A denial reason
  * that names `post p_42 in org o_9` is a row leak wearing an audit line's clothes.
+ *
+ * `thrown` is the one exception, and only on a `failed` outcome: the caller was answered with a
+ * fixed sentence that says the details are in this log, so this line is where they are.
  */
-export function auditToolCall(entry: McpAuditEntry, log: Logger = logger): void {
+export function auditToolCall(
+  entry: McpAuditEntry,
+  log: Logger = logger,
+  thrown?: Thrown | undefined,
+): void {
   // `<subsystem>.<event>.<outcome>`, matching every other structured line in the framework,
   // so `x logs --json | grep mcp.tool-call.hidden` is the whole enumeration alert.
-  log[levelOf(entry.outcome)](`mcp.tool-call.${entry.outcome}`, {
+  log[levelOf(entry.outcome, thrown)](`mcp.tool-call.${entry.outcome}`, {
     tool: entry.tool,
+    ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),
   });
 }
@@ -191,9 +213,14 @@ export function auditToolCall(entry: McpAuditEntry, log: Logger = logger): void 
  * `resources/list` is deliberately NOT audited, exactly as `tools/list` is not — it is answered
  * pre-filtered, so it reveals only what the caller could already see.
  */
-export function auditResourceRead(entry: McpResourceAuditEntry, log: Logger = logger): void {
-  log[levelOf(entry.outcome)](`mcp.resource-read.${entry.outcome}`, {
+export function auditResourceRead(
+  entry: McpResourceAuditEntry,
+  log: Logger = logger,
+  thrown?: Thrown | undefined,
+): void {
+  log[levelOf(entry.outcome, thrown)](`mcp.resource-read.${entry.outcome}`, {
     resource: entry.uri,
+    ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),
   });
 }

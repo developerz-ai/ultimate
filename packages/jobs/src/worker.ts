@@ -24,6 +24,7 @@ import { concurrencyLimiter } from './limits';
 import { JOB_OUTCOME_LABELS } from './metrics';
 import { tickStreak } from './tick-streak';
 import { type ClaimAsk, createAdmission } from './worker-admit';
+import { createWorkerChores } from './worker-chores';
 import { type ClaimAnswer, createClaimSweep } from './worker-claim-sweep';
 import { armWorkerCutoff, type DrainCutoff } from './worker-drain-cutoff';
 import { assertConcurrencyEnforceable, createFleetSlots } from './worker-fleet-slots';
@@ -31,7 +32,6 @@ import { createHeldRuns } from './worker-held';
 import { type ClaimLoop, createClaimLoop, fillsAsk } from './worker-loop';
 import { resolveWorkerTimings } from './worker-options';
 import { createProcessCap } from './worker-process-cap';
-import { createQueueDepthPublisher } from './worker-queue-depth';
 import type { WorkerRegistration } from './worker-registry';
 import { reportUnregisteredQueues, startWorkerRegistry } from './worker-registry';
 import { runClaimedJob } from './worker-run';
@@ -107,7 +107,7 @@ export function jobWorker(options: WorkerOptions): Worker {
   let stopping: Promise<void> | undefined;
   const tally = createWorkerTally();
   let registration: WorkerRegistration | undefined;
-  const publishQueueDepth = createQueueDepthPublisher({
+  const chores = createWorkerChores({
     driver: options.driver,
     clock: options.clock,
     workerId,
@@ -144,7 +144,7 @@ export function jobWorker(options: WorkerOptions): Worker {
    * made a pool as slow as its slowest member, and every OTHER queue idle behind it.
    */
   const claimRound = async (): Promise<readonly Promise<JobExecution>[]> => {
-    await publishQueueDepth();
+    await chores();
     const started: Promise<JobExecution>[] = [];
     let found = false;
     let full = false; // an ask whose every row STARTED: a backlog (`worker-loop.ts`)
@@ -196,7 +196,7 @@ export function jobWorker(options: WorkerOptions): Worker {
           const releaseSlot = async (): Promise<void> => {
             if (slotReleased) return;
             slotReleased = true;
-            await fleetSlots.release(job.id);
+            await fleetSlots.release(job.id, job.claim);
           };
           const running = runClaimed(job, askedAt, admission.refusal)
             .then((execution) => {
@@ -327,7 +327,7 @@ export function jobWorker(options: WorkerOptions): Worker {
     state = 'draining';
     loop.stop();
     void registration?.draining(); // the row says so NOW: a scaler stops counting what it holds
-    publishQueueDepth.retractDemand(); // the loop just stopped: nothing would refresh this gauge
+    chores.retractDemand(); // the loop just stopped: nothing would refresh this gauge
     if (shutdown === undefined) return;
     budget.bind(shutdown.deadlineAt);
     if (cutoff !== undefined) return;

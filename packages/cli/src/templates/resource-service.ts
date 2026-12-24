@@ -4,6 +4,9 @@
 
 import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
+import type { RowShape } from './row-shape';
+import { draftOf, labelOf, rowTypeImport } from './row-shape';
+import { wrapImport } from './wrap';
 
 const serviceSource = (
   feature: NameSet,
@@ -34,6 +37,16 @@ export async function require${feature.pascal}(id: string): Promise<Row> {
   if (row === undefined) throw new ${feature.pascal}NotFoundError({ id });
   return row;
 }
+
+/**
+ * Takes a row off the list and answers it. Archiving one twice is not a failure: the second call
+ * answers the row as the first left it, with the instant it was really archived.
+ */
+export async function archive(id: string, at: Date): Promise<Row> {
+  const row = await repo.archive(id, at);
+  if (row === undefined) throw new ${feature.pascal}NotFoundError({ id });
+  return row;
+}
 `;
 
 /** The feature's own code, spelled once: the class throws it and the test matches on it. */
@@ -43,6 +56,7 @@ const notFoundCode = (feature: NameSet): string =>
 const serviceTest = (
   feature: NameSet,
   dbModule: string,
+  shape: RowShape,
 ): string => `// The ${feature.kebab} service against the in-memory driver, and its failure, pinned: a code an
 // agent can match on, a cause naming the row, and a fix that is an instruction.
 ${sortedImports([
@@ -50,13 +64,13 @@ ${sortedImports([
   "import { testActor } from '@ultimat3/policy';",
   "import { afterEach, expect, unitTest } from '@ultimat3/testing';",
   `import { driver } from '${dbModule}';`,
-])}
+])}${rowTypeImport(shape, feature, './entity')}
 import { ${feature.pascal}NotFoundError } from './errors';
-import { create, require${feature.pascal} } from './service';
+${wrapImport(['archive', 'create', `require${feature.pascal}`], './service')}
 
 const orgId = '00000000-0000-4000-8000-000000000002';
 const absent = '00000000-0000-4000-8000-0000000000ff';
-const draft = { orgId, title: 'First', price: { minor: 1200, currency: 'USD' } };
+const draft = ${draftOf(shape, feature, 'orgId', "'First'")};
 
 /** What a request is to the repo underneath: an actor, whose org every statement runs under. */
 const inOrg = <T>(run: () => Promise<T>): Promise<T> =>
@@ -76,7 +90,7 @@ unitTest('${feature.pascal}NotFoundError carries a code, a cause and a fix', () 
 
 unitTest('create stores the row and the lookup answers it', async () => {
   const created = await inOrg(() => create(draft));
-  expect(created.title).toBe('First');
+  expect(created.${labelOf(shape)}).toBe('First');
   // \`toEqualRow\`, never \`toEqual\`: a \`.sealed()\` column is a non-enumerable property of a row.
   expect(await inOrg(() => require${feature.pascal}(created.id))).toEqualRow(created);
 });
@@ -86,6 +100,14 @@ unitTest('the lookup refuses an id nothing holds', async () => {
   const refused = await lookup.catch((error: unknown) => error);
   expect(refused).toBeUltimateError('${notFoundCode(feature)}');
 });
+
+unitTest('archive answers the row, and a second one keeps the first instant', async () => {
+  const { id } = await inOrg(() => create(draft));
+  const at = new Date('2026-01-02T00:00:00.000Z');
+  expect((await inOrg(() => archive(id, at))).archivedAt).toEqual(at);
+  const later = new Date('2026-01-03T00:00:00.000Z');
+  expect((await inOrg(() => archive(id, later))).archivedAt).toEqual(at);
+});
 `;
 
 /** `service.ts` and the test that covers it. `dbModule` is where the test resets the driver. */
@@ -93,7 +115,8 @@ export const serviceFiles = (
   feature: NameSet,
   dir: string,
   dbModule: string,
+  shape: RowShape,
 ): readonly GeneratedFile[] => [
   { path: `${dir}/service.ts`, contents: serviceSource(feature) },
-  { path: `${dir}/service.test.ts`, contents: serviceTest(feature, dbModule) },
+  { path: `${dir}/service.test.ts`, contents: serviceTest(feature, dbModule, shape) },
 ];

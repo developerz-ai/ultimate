@@ -3,7 +3,7 @@
 // every one of those places — there is no second place to get it wrong.
 
 import type { JSX } from '@solidjs/web';
-import { safeUrl } from '@ultimat3/core';
+import { REDACTED, safeUrl } from '@ultimat3/core';
 import { isMiss, registeredLocales, t } from '@ultimat3/i18n';
 import {
   Badge,
@@ -16,8 +16,14 @@ import {
   Select,
   Textarea,
 } from '@ultimat3/ui';
+import {
+  type ControlText,
+  controlText,
+  currencyFieldOf,
+  isThreeState,
+  scaleFieldOf,
+} from './control-text';
 import type { AdminField } from './fields';
-import { currencyFieldOf, datetimeInputValue } from './form-decode';
 import { type WidgetContext, type WidgetProps, widgetProps } from './widget-value';
 
 export interface WidgetInput {
@@ -29,6 +35,11 @@ export interface WidgetInput {
   /** Id and description wiring from the surrounding `<Field>`, when there is one. */
   readonly control?: FieldControl;
   readonly onInput?: (field: string, value: unknown) => void;
+  /**
+   * What a refused post carried for this control: drawn again exactly as it was typed, over the
+   * stored `value`. A typed amount that is no number has no `value` spelling to be drawn from.
+   */
+  readonly typed?: ControlText | undefined;
 }
 
 const emit = (input: WidgetInput, value: unknown): void => {
@@ -104,6 +115,7 @@ function readView(props: WidgetProps, field: AdminField, ctx: WidgetContext): JS
         />
       );
     case 'checkbox':
+      if (props.unset === true) return <span>{t('admin.value.empty')}</span>;
       return <span>{t(props.value ? 'admin.value.true' : 'admin.value.false')}</span>;
     case 'select':
       // A value from a closed set is a state, and a state reads as a badge. Only an enum: a
@@ -140,20 +152,54 @@ function readView(props: WidgetProps, field: AdminField, ctx: WidgetContext): JS
   }
 }
 
-function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
+interface Choice {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
+ * A select's options over the value it holds. A native select with nothing marked submits its FIRST
+ * option, so a value the list does not carry was replaced by one nobody chose. "None" is an option
+ * where the field may be empty and an unsubmittable prompt where it may not; a held value the list
+ * no longer offers is one more option, as itself.
+ */
+function choices(
+  field: AdminField,
+  held: string,
+  offered: readonly Choice[],
+): { readonly value: string; readonly placeholder?: string; readonly options: readonly Choice[] } {
+  const none = t('admin.value.empty');
+  return {
+    value: held,
+    ...(field.required && held === '' ? { placeholder: none } : {}),
+    options: [
+      ...(field.required ? [] : [{ value: '', label: none }]),
+      ...offered,
+      ...stray(held, held, offered),
+    ],
+  };
+}
+
+/** The held value as an option of its own, when the offered ones do not include it. */
+const stray = (held: string, label: string, offered: readonly Choice[]): readonly Choice[] =>
+  held === '' || offered.some((one) => one.value === held) ? [] : [{ value: held, label }];
+
+function editView(props: WidgetProps, input: WidgetInput, drawn: ControlText): JSX.Element {
   const disabled = input.field.readOnly;
   const shared = wiring(input.control);
+  const held = drawn.text;
+  const area = (): JSX.Element => (
+    <Textarea
+      {...shared}
+      name={props.field}
+      value={held}
+      disabled={disabled}
+      onInput={(event) => emit(input, event.currentTarget.value)}
+    />
+  );
   switch (props.widget) {
     case 'textarea':
-      return (
-        <Textarea
-          {...shared}
-          name={props.field}
-          value={props.value}
-          disabled={disabled}
-          onInput={(event) => emit(input, event.currentTarget.value)}
-        />
-      );
+      return area();
     case 'number-input':
       // `inputmode` on a text field, never `type="number"`: a locale decimal separator has to
       // survive the round trip, and the entity's schema is what decides it is a number.
@@ -162,7 +208,7 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
           {...shared}
           name={props.field}
           inputmode="decimal"
-          value={props.value === null ? '' : String(props.value)}
+          value={held}
           disabled={disabled}
           onInput={(event) => {
             const next = event.currentTarget.value;
@@ -174,6 +220,7 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
       // Minor units, not a decimal: turning "12,34" into cents is currency- and locale-aware
       // work owned by @ultimat3/money, and the design system has no money input to host it.
       const currency = props.value?.currency ?? input.field.currency ?? '';
+      const scale = props.value?.scale;
       // The other half of the value, posted beside the amount: a known currency rides hidden, an
       // unknown one is asked for — money is always both.
       return [
@@ -181,33 +228,58 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
           {...shared}
           name={props.field}
           inputmode="numeric"
-          value={props.value === null ? '' : String(props.value.minor)}
-          suffix={currency}
+          value={held}
+          // An amount stored at a scale of its own is typed at it, and the box says which.
+          suffix={scale === undefined ? currency : `${currency} ×10^-${String(scale)}`}
           disabled={disabled}
           onInput={(event) => {
             const next = event.currentTarget.value;
-            emit(input, next === '' ? null : { minor: Number(next), currency });
+            const at = scale === undefined ? {} : { scale };
+            emit(input, next === '' ? null : { minor: Number(next), currency, ...at });
           }}
         />,
         currency === '' ? (
           <Input
             name={currencyFieldOf(props.field)}
             maxlength={3}
+            value={drawn.currency ?? ''}
             placeholder={t('admin.value.currency')}
             disabled={disabled}
           />
         ) : (
           <input type="hidden" name={currencyFieldOf(props.field)} value={currency} />
         ),
+        scale === undefined ? null : (
+          <input type="hidden" name={scaleFieldOf(props.field)} value={String(scale)} />
+        ),
       ];
     }
     case 'checkbox':
+      if (isThreeState(input.field)) {
+        return (
+          <Select
+            {...shared}
+            name={props.field}
+            disabled={disabled}
+            {...choices(input.field, held, [
+              { value: 'true', label: t('admin.value.true') },
+              { value: 'false', label: t('admin.value.false') },
+            ])}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              emit(input, next === '' ? null : next === 'true');
+            }}
+          />
+        );
+      }
       return (
         <Checkbox
           {...shared}
+          // On a box `required` means "must be ticked": a NOT NULL boolean could not be saved false.
+          required={undefined}
           label={t(input.field.labelKey)}
           name={props.field}
-          checked={props.value}
+          checked={held === 'true'}
           disabled={disabled}
           onChange={(event) => emit(input, event.currentTarget.checked)}
         />
@@ -217,12 +289,12 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
         <Select
           {...shared}
           name={props.field}
-          value={props.value ?? ''}
           disabled={disabled}
-          options={props.options.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          }))}
+          {...choices(
+            input.field,
+            held,
+            props.options.map((option) => ({ value: option.value, label: t(option.labelKey) })),
+          )}
           onChange={(event) => emit(input, event.currentTarget.value)}
         />
       );
@@ -234,7 +306,7 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
           {...shared}
           name={props.field}
           type={props.precision === 'date' ? 'date' : 'datetime-local'}
-          value={props.value === null ? '' : datetimeInputValue(props.value, props.precision)}
+          value={held}
           suffix={props.precision === 'date' ? undefined : 'UTC'}
           disabled={disabled}
           onInput={(event) => emit(input, event.currentTarget.value)}
@@ -245,9 +317,12 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
         <Select
           {...shared}
           name={props.field}
-          value={props.value ?? ''}
           disabled={disabled}
-          options={ianaZones().map((zone) => ({ value: zone, label: zone }))}
+          {...choices(
+            input.field,
+            held,
+            ianaZones().map((zone) => ({ value: zone, label: zone })),
+          )}
           onChange={(event) => emit(input, event.currentTarget.value)}
         />
       );
@@ -256,9 +331,12 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
         <Select
           {...shared}
           name={props.field}
-          value={props.value ?? ''}
           disabled={disabled}
-          options={locales().map((locale) => ({ value: locale, label: locale }))}
+          {...choices(
+            input.field,
+            held,
+            locales().map((locale) => ({ value: locale, label: locale })),
+          )}
           onChange={(event) => emit(input, event.currentTarget.value)}
         />
       );
@@ -268,7 +346,7 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
           {...shared}
           class="x-admin-json"
           name={props.field}
-          value={props.value}
+          value={held}
           disabled={disabled}
           onInput={(event) => emit(input, event.currentTarget.value)}
         />
@@ -277,15 +355,18 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
       // A small target is a `<select>` of its rows, by label. A large one is the id in a text
       // box, with its label and the target's lookup beside it — both work with scripting off.
       if (props.options !== null) {
+        const offered = props.options.map((one) => ({ value: one.id, label: one.label }));
         return (
           <Select
             {...shared}
             name={props.field}
-            value={props.value ?? ''}
+            value={held}
             disabled={disabled}
             options={[
               { value: '', label: t('admin.value.empty') },
-              ...props.options.map((option) => ({ value: option.id, label: option.label })),
+              ...offered,
+              // The row in hand may point at one this operator may not see, or one since deleted.
+              ...stray(held, props.label ?? held, offered),
             ]}
             onChange={(event) => emit(input, event.currentTarget.value)}
           />
@@ -295,7 +376,7 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
         <Input
           {...shared}
           name={props.field}
-          value={props.value ?? ''}
+          value={held}
           disabled={disabled}
           suffix={props.label ?? undefined}
           onInput={(event) => emit(input, event.currentTarget.value)}
@@ -311,11 +392,13 @@ function editView(props: WidgetProps, input: WidgetInput): JSX.Element {
       // of the operator's own. Empty on an edit means "unchanged" (`form-decode.ts`).
       return <Input {...shared} name={props.field} type="password" autocomplete="new-password" />;
     default:
+      // A one-line box drops the line breaks of the value it is given, and posts it without them.
+      if (held.includes('\n')) return area();
       return (
         <Input
           {...shared}
           name={props.field}
-          value={String(props.value ?? '')}
+          value={held}
           disabled={disabled}
           onInput={(event) => emit(input, event.currentTarget.value)}
         />
@@ -345,6 +428,16 @@ function locales(): readonly string[] {
 }
 
 export function Widget(input: WidgetInput): JSX.Element {
-  const props = widgetProps(input.field, input.value, input.ctx);
-  return input.mode === 'read' ? readView(props, input.field, input.ctx) : editView(props, input);
+  const { field, typed } = input;
+  // A `sensitive` field is a mark wherever it is read, a declared list column included. A sealed one
+  // has a view of its own, which says so.
+  if (input.mode === 'read' && field.sensitive && field.widget !== 'secret-input') {
+    return <span>{REDACTED}</span>;
+  }
+  // A typed reference is a row of its own: its label is that row's, not the stored one's.
+  const value = typed !== undefined && field.widget === 'reference' ? typed.text : input.value;
+  const props = widgetProps(field, value, input.ctx);
+  return input.mode === 'read'
+    ? readView(props, field, input.ctx)
+    : editView(props, input, typed ?? controlText(field, props));
 }

@@ -2,7 +2,7 @@
 // number of writes still to send may have moved. The reference app counted its own island's queued
 // writes by hand off `useMutation`'s `undefined` and cleared on `online` (owner decision 19).
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { rescope, UltimateError } from '@ultimat3/core';
 import { memoryLocalStore } from './local-store-idb';
 import type { OutboxEntry } from './page-outbox';
@@ -65,6 +65,37 @@ describe('the outbox tells its listeners when its count moves', () => {
     seen.length = 0;
     rescope('u2');
     expect(seen).toEqual([0]);
+  });
+
+  test('a listener that throws refuses no write and silences no other: it is thrown on its own', async () => {
+    const { outbox, seen } = setup(async () => ({ ok: true }));
+    await outbox.ready;
+    seen.length = 0;
+    const broken = new UltimateError({ code: 'X_INVARIANT', cause: 'a badge threw', fix: 'none' });
+    const loud = outbox.subscribe(() => {
+      throw broken;
+    });
+    const heard: number[] = [];
+    outbox.subscribe(() => heard.push(outbox.size));
+    const thrown: unknown[] = [];
+    const later = globalThis.queueMicrotask;
+    const tasks = spyOn(globalThis, 'queueMicrotask').mockImplementation((task) =>
+      later(() => {
+        try {
+          task();
+        } catch (error) {
+          thrown.push(error);
+        }
+      }),
+    );
+    try {
+      await outbox.enqueue(like(1));
+    } finally {
+      tasks.mockRestore();
+      loud();
+    }
+    expect([seen, heard]).toEqual([[1], [1]]);
+    expect(thrown).toEqual([broken]);
   });
 
   test('a released listener hears nothing more', async () => {

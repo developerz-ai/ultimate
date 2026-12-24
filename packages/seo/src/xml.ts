@@ -55,10 +55,22 @@ export function attributes(attrs: Readonly<Record<string, string>>): string {
  * this builds every `<loc>` (`sitemap.ts`) and every canonical (`meta.ts`), so stripping it made a
  * trailing-slash site publish URLs that redirect. Only the bare-root join — `''` or `'/'` — has
  * nothing to keep, and it collapses to the base.
+ *
+ * What comes back is a URL: a space, a quote or raw UTF-8 in the path is escaped (`urlEscaped`).
  */
 export function absoluteUrl(baseUrl: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
+  if (/^https?:\/\//.test(path)) return urlEscaped(path);
   const base = trimTrailingSlashes(baseUrl);
   const rest = path.replace(/^\/+/, '');
-  return rest === '' ? base : `${base}/${rest}`;
+  return rest === '' ? base : urlEscaped(`${base}/${rest}`);
 }
+
+/** A character RFC 3986 gives no URL: anything outside printable ASCII, and the eight it leaves out. */
+const NOT_IN_A_URL = /[^\x21-\x7E]|["<>\\^`{|}]/;
+
+/**
+ * As the WHATWG serialiser writes it, `%20` left as it is — and only when something needs it: one that
+ * is already a URL comes back byte for byte, never re-spelled (a default port, a dot segment).
+ */
+const urlEscaped = (url: string): string =>
+  NOT_IN_A_URL.test(url) ? (URL.parse(url)?.href ?? url) : url;

@@ -3,6 +3,7 @@
 
 import { GENERATORS } from './generate-kinds';
 import type { CommandSpec } from './parse';
+import { COLUMN_TYPES } from './templates/row-shape';
 
 export const generateSpec: CommandSpec = {
   name: 'g',
@@ -13,7 +14,7 @@ export const generateSpec: CommandSpec = {
   // describes is exactly the second source of truth axiom 2 forbids.
   // `sign-in`, `invite` and the two chart generators take no `<name>`, so each is spelled in its
   // own clause.
-  usage: `x g ${GENERATORS.filter((kind) => kind !== 'sign-in' && kind !== 'invite' && !kind.startsWith('chart-')).join('|')} <name> [--feature f] · x g sign-in --password|--oidc <provider> · x g invite · x g chart-alerts|chart-dashboard [--print]`,
+  usage: `x g ${GENERATORS.filter((kind) => kind !== 'sign-in' && kind !== 'invite' && !kind.startsWith('chart-')).join('|')} <name> [--feature f] · x g resource|entity <name> <column>:<type>[:nullable] … (${COLUMN_TYPES.join('|')}) · x g sign-in --password|--oidc <provider> · x g invite · x g chart-alerts|chart-dashboard [--print]`,
   // Declared from the SAME constant `readKind` validates against: without it `fix-command.ts`
   // has no set to judge the word after `x g`, and two shipped `@ultimat3/admin` fix lines said
   // `x g migration` — a generator that has never existed — straight through the `errors` gate.

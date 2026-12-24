@@ -18,6 +18,7 @@ import type { AdminRow } from './registry';
 import { rowId } from './registry';
 import type { AdminRelatedList } from './related';
 import type { AdminResource } from './resource';
+import { maskedFieldsOf } from './row-projection';
 import type { WidgetContext } from './widget-value';
 import { Widget } from './widgets';
 
@@ -56,24 +57,14 @@ export const operationLabel = (entry: AuditEntry): string =>
     ? t(`admin.action.${entry.operation}`)
     : t(`admin.operation.${entry.operation}`);
 
-/**
- * The fields a diff never shows a value of: a `sensitive` field and a sealed column. The log is
- * written redacted (`crud-input.ts`), and the view masks again, so an entry written by an app's own
- * log, or before a field was marked, still draws no plaintext.
- */
-export const maskedFieldsOf = (
-  resource: Pick<AdminResource, 'fields' | 'secretFields'>,
-): ReadonlySet<string> =>
-  new Set(
-    [...resource.fields, ...resource.secretFields]
-      .filter((field) => field.sensitive)
-      .map((field) => field.name),
-  );
-
 const shown = (masked: ReadonlySet<string>, field: string, value: unknown): string =>
   value === undefined ? '' : masked.has(field) ? REDACTED : valueText(value);
 
-/** One entry's diff: field, before struck out, after inserted. Masked fields say only that. */
+/**
+ * One entry's diff: field, before struck out, after inserted. Masked fields say only that. The log
+ * is written redacted (`crud-input.ts`), and the view masks again (`maskedFieldsOf`), so an entry
+ * written by an app's own log, or before a field was marked, still draws no plaintext.
+ */
 export function AuditDiff(props: {
   readonly diff: readonly AuditFieldDiff[];
   readonly masked: ReadonlySet<string>;

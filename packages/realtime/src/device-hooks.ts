@@ -4,9 +4,10 @@
 // holding sockets still yields their close events, from whichever node leads the next pass.
 
 import type { Actor, Ctx } from '@ultimat3/core';
-import { ctxOf, reportError, runWithContext } from '@ultimat3/core';
+import { ctxOf, runWithContext } from '@ultimat3/core';
 import { actorOfRecord, type DeviceLedger, type DeviceRecord, recordActor } from './device-ledger';
 import type { DeviceWsData } from './device-upgrade';
+import { reportFailure } from './failure-report';
 
 /** Who a socket belongs to — what `onFrame`, `onOpen` and `onClose` read. */
 export interface DeviceInfo {
@@ -142,7 +143,7 @@ export class DeviceHooks {
     try {
       await work;
     } catch (error) {
-      reportError(error, { source: 'realtime', scope: { operation } });
+      reportFailure(error, operation);
     }
   }
 }

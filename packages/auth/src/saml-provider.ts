@@ -4,6 +4,7 @@
 // and reads one profile out of it.
 
 import { isJsonObject, timingSafeEqual } from '@ultimat3/core';
+import { isTrustedAddress } from './email-domain-trust';
 import {
   type IdentityProvider,
   type IdentityRedirect,
@@ -13,7 +14,7 @@ import {
 import { assertFiniteAuthCount } from './policy-numbers';
 import type { SamlAssertion } from './saml-assertion';
 import { NAMEID_EMAIL } from './saml-dom';
-import { isTrustedAddress, type SamlEmailTrust, samlTrustedDomains } from './saml-email-trust';
+import { type SamlEmailTrust, samlTrustedDomains } from './saml-email-trust';
 import { samlResponseInvalid } from './saml-errors';
 import { type SamlIdpMetadata, samlMetadataKeys } from './saml-metadata';
 import { samlAuthnRequest } from './saml-request';

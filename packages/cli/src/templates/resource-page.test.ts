@@ -6,8 +6,9 @@ import { describe, expect, test } from 'bun:test';
 import { MEASURE_PAGE, nextSteps } from '../cmd-generate';
 import { names } from './naming';
 import { RESOURCE_PAGE_BUDGET, resourcePageFiles } from './resource-page';
+import type { RowShape } from './row-shape';
 
-const pageOf = (name: string, shell: boolean): string => {
+const pageOf = (name: string, shell: boolean, row?: RowShape): string => {
   const feature = names(name);
   const files = resourcePageFiles({
     feature,
@@ -16,6 +17,7 @@ const pageOf = (name: string, shell: boolean): string => {
     shell,
     dbModule: '@acme/db',
     catalogModule: '@acme/i18n',
+    ...(row === undefined ? {} : { row }),
   });
   return String(files.find((file) => file.path.endsWith('/page.tsx'))?.contents);
 };
@@ -44,6 +46,23 @@ describe('unit · the resource page', () => {
     expect(page).toContain(`budget: { js: '${RESOURCE_PAGE_BUDGET}' },`);
     // The budget names its measurement, in the form `bun run budget-raises` reads.
     expect(page).toMatch(/\/\/ measured: [\d,]+ B .*\n.*why:/);
+  });
+
+  test('a calendar date is printed for the reader, in a zone the page names', () => {
+    const page = pageOf('widget', true, {
+      columns: [
+        { name: 'label', type: 'text', nullable: false },
+        { name: 'due', type: 'date', nullable: false },
+        { name: 'sent', type: 'date', nullable: true },
+      ],
+      archivable: false,
+    });
+    expect(page).toContain('cell: (row) => <DateTime value={row.due} format={calendarDate} />,');
+    expect(page).toContain('row.sent === null ? null : <DateTime value={row.sent}');
+    expect(page).toContain("{ dateStyle: 'medium', timeZone: 'UTC' }");
+    expect(page).toContain('  DateTime,\n  type DateTimeFormatter,\n');
+    // A slice with no date column carries none of it.
+    expect(pageOf('widget', true)).not.toContain('DateTime');
   });
 
   test('the read lives in a thunk of a <Hole>, on stream, and nothing is left in load', () => {

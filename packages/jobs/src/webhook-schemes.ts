@@ -46,7 +46,7 @@ export const schemeInvalid = (scheme: WebhookScheme, inbound: WebhookInbound, re
     fix:
       scheme === 'standardWebhooks'
         ? "standardWebhooks({ secret: process.env.VENDOR_WEBHOOK_SECRET ?? '' }) — the endpoint's whsec_ signing secret, re-read from the sender dashboard"
-        : 'hmacSignature({ header, secret, algorithm, encoding, prefix }) — compare header, algorithm, encoding, prefix and signedContent with the vendor docs, and re-read the secret from the vendor dashboard',
+        : 'hmacSignature({ header, secret, algorithm, encoding, prefix }) — compare header, algorithm, encoding, prefix and signedFrame with the vendor docs, and re-read the secret from the vendor dashboard',
   });
 
 const stale = (

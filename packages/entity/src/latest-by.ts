@@ -172,7 +172,7 @@ export const assertGroupBound = <Row>(
   if (spec.keys !== undefined || groups <= MAX_LATEST_GROUPS) return;
   throw refused(
     entity.$name,
-    `${entity.$name}.latestBy('${spec.group}') matched more than ${MAX_LATEST_GROUPS} groups — bound the chain first: ${entity.$name}.andWhere('${spec.group}', 'in', <values>).latestBy('${spec.group}', { order })`,
+    `${entity.$name}.latestBy('${spec.group}') matched more than ${MAX_LATEST_GROUPS} groups — bound the chain first: db.${entity.$name}.andWhere('${spec.group}', 'in', <values>).latestBy('${spec.group}', { order })`,
     `andWhere('${spec.group}', 'in', <values>).latestBy('${spec.group}', { order })   # bound the groups first, or page them with inBatches()`,
   );
 };

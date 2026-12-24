@@ -16,7 +16,7 @@ import { postgresJobDriver } from './driver-pg';
 import { SQL_JOBS_TABLE } from './driver-pg-sql';
 import { job, resetJobs } from './job';
 import { limiter, resetLimiters } from './limiter';
-import { limiterGate } from './limiter-gate';
+import { limiterGate, limiterLeaseKey } from './limiter-gate';
 import { jobWorker } from './worker';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -163,6 +163,25 @@ describe.skipIf(!hasPostgres)('live · postgres · a named limiter across replic
       RATE.windowMs - CLOCK_SLACK_MS,
     );
     expect(refusals).toBeGreaterThan(0);
+  }, 30_000);
+
+  // Every start reaches for the lowest free slot at the same instant, over sixteen connections: all
+  // but one lose each round. None of them found the budget spent.
+  test('forty starts at once on a nearly empty daily budget all run', async () => {
+    const vendor = limiter('vendor-burst', { rate: { limit: 1_000, windowMs: 86_400_000 } });
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: 40 }, (_, n) => {
+        const driver = drivers[n % drivers.length] as JobDriver;
+        // A gate each: one worker process each, as far as the budget can tell.
+        const gate = limiterGate(vendor, {
+          leases: () => ({ store: driver.leases, driver: driver.name }),
+        });
+        return gate.run('burst', `run-${n}`, async () => 'ran');
+      }),
+    );
+    const refused = outcomes.filter((one) => one.status === 'rejected').map((one) => one.reason);
+    expect(refused).toEqual([]);
+    expect(await drivers[0]?.leases?.held(limiterLeaseKey('vendor-burst', 'rate'))).toBe(40);
   }, 30_000);
 
   // Rate only: both workers share this process's one gate, so its in-heap concurrency count would

@@ -23,6 +23,7 @@ export const POLICY_ERROR_CODES = [
   'X_POLICY_CLAUSE_EMPTY',
   'X_POLICY_SURFACE_UNKNOWN',
   'X_ROLE_REDEFINED',
+  'X_POLICY_PREDICATE_NON_ANSWER',
 ] as const;
 
 export type PolicyErrorCode = (typeof POLICY_ERROR_CODES)[number];
@@ -34,6 +35,7 @@ export const POLICY_ERROR_TITLES: Readonly<Record<PolicyErrorCode, string>> = {
   X_POLICY_CLAUSE_EMPTY: 'a policy combinator was built with no clauses',
   X_POLICY_SURFACE_UNKNOWN: 'enforce() was handed a surface no adapter answers to',
   X_ROLE_REDEFINED: 'two modules define the same role differently',
+  X_POLICY_PREDICATE_NON_ANSWER: 'a policy predicate returned neither a boolean nor a decision',
 };
 
 // This package OWNS X_FORBIDDEN — http, auth, ai, realtime and every other surface adapter throw
@@ -68,6 +70,7 @@ registerErrorCodes(
  */
 const POLICY_ERROR_RETRY = Object.freeze<Record<PolicyErrorCode, ErrorRetry>>({
   X_FORBIDDEN: 'terminal',
+  X_POLICY_PREDICATE_NON_ANSWER: 'terminal',
   X_POLICY_MISSING: 'terminal',
   X_PERMISSION_UNKNOWN: 'terminal',
   X_POLICY_CLAUSE_EMPTY: 'terminal',
@@ -187,16 +190,33 @@ export const roleRedefined = (role: string, first: string, second: string): Poli
 const jsString = (value: string): string =>
   value.includes("'") ? JSON.stringify(value) : `'${value}'`;
 
+/**
+ * The declared name `permission` misspells. Another verb of its own resource, or a resource one
+ * letter in four away: `runs:read` and `banks:read` are three edits apart only because they share
+ * `:read`, and a rule about somebody else's records is the worst thing this fix could paste.
+ */
+function misspelt(permission: string, known: readonly string[]): string | undefined {
+  const [resource = ''] = permission.split(':');
+  const siblings = known.filter((one) => one.startsWith(`${resource}:`));
+  const edits = Math.max(1, Math.floor(resource.length / 4));
+  return nearestName(permission, siblings) ?? nearestName(permission, known, edits);
+}
+
+/**
+ * The check runs where a rule is written, so a slice that asks for another slice's permission is
+ * red or green by which of the two loaded first. The cause says the set is a moment's, and the fix
+ * names the edit that ends it: an import, which is an order.
+ */
 export const permissionUnknown = (permission: string, known: readonly string[]): PolicyError => {
-  const nearest = nearestName(permission, known);
+  const nearest = misspelt(permission, known);
   return new PolicyError({
     code: 'X_PERMISSION_UNKNOWN',
     // The COUNT, never the set: an app with 200 permissions would bury the fix line under names
     // nobody asked for, and `x policy list --json` is one command away.
-    cause: `"${permission}" is not in the permission set (${known.length} known)`,
+    cause: `"${permission}" is not in the permission set (${known.length} known, from the modules loaded so far)`,
     fix:
       nearest === undefined
-        ? `definePermissions([${jsString(permission)}])   // if it is genuinely new: a second call merges — otherwise x policy list --json shows the ${known.length} already declared`
+        ? `definePermissions([${jsString(permission)}])   // if it is genuinely new: a second call merges. When another slice declares it, import that module here instead, so it loads first; x policy list --json shows every one the app declares`
         : `can(${jsString(nearest)})   // the nearest declared permission, wherever ${jsString(permission)} is written — or, if it is genuinely new: definePermissions([${jsString(permission)}])`,
   });
 };

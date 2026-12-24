@@ -172,14 +172,14 @@ const assertEstimable = <Row>(entity: EntityCore<Row>, plan: QueryPlan): void =>
     throw new EntityError({
       code: 'X_APPROXIMATE_COUNT_FILTERED',
       cause: `${entity.$name}.approximateCount() is a whole-TABLE estimate and ${entity.$name} is scoped by ${entity.$tenantColumn} — the planner holds one number for every tenant together`,
-      fix: `${entity.$name}.count()   # the exact answer, scoped to the acting actor's tenant as every other read is`,
+      fix: `db.${entity.$name}.count()   # the exact answer, scoped to the acting actor's tenant as every other read is`,
     });
   }
   if (entity.$softDelete) {
     throw new EntityError({
       code: 'X_APPROXIMATE_COUNT_FILTERED',
       cause: `${entity.$name}.approximateCount() is a whole-TABLE estimate and ${entity.$name} soft-deletes — the planner counts the deletedAt rows every read of it hides`,
-      fix: `${entity.$name}.count()   # the exact answer, which leaves the soft-deleted rows out as every other read does`,
+      fix: `db.${entity.$name}.count()   # the exact answer, which leaves the soft-deleted rows out as every other read does`,
     });
   }
   if (plan.where.length === 0) return;
@@ -187,7 +187,7 @@ const assertEstimable = <Row>(entity: EntityCore<Row>, plan: QueryPlan): void =>
   throw new EntityError({
     code: 'X_APPROXIMATE_COUNT_FILTERED',
     cause: `${entity.$name}.approximateCount() carries ${plan.where.length} predicate(s) (${named}) — the planner estimates the TABLE and knows nothing about them`,
-    fix: `${entity.$name}.count()   # the exact answer for a filtered chain; approximateCount() answers for the whole table only`,
+    fix: `db.${entity.$name}.count()   # the exact answer for a filtered chain; approximateCount() answers for the whole table only`,
   });
 };
 

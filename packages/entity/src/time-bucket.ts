@@ -140,7 +140,7 @@ export const seriesFrom = <Row>(
     throw seriesInvalid(
       entity.$name,
       `more than ${MAX_GROUPS} ${plan.unit} buckets matched — that is a report, not a chart`,
-      `${entity.$name}.andWhere('${plan.on}', 'gte', <from>).series({ on: '${plan.on}', unit: '${plan.unit}', … })   # bound the range, or a wider unit`,
+      `db.${entity.$name}.andWhere('${plan.on}', 'gte', <from>).series({ on: '${plan.on}', unit: '${plan.unit}', … })   # bound the range, or a wider unit`,
     );
   }
   return [...points].sort((left, right) => left.bucket.getTime() - right.bucket.getTime());

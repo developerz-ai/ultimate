@@ -4,7 +4,7 @@
 // account in production — and a recovery code read and written in two steps.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AuthAdapter } from '@ultimat3/auth';
+import type { AuthAdapter, CreateUserInput } from '@ultimat3/auth';
 import { AUTH_TABLES, memoryAuthAdapter, postgresAuthAdapter } from '@ultimat3/auth';
 import { frozenClock } from '@ultimat3/core';
 import { pgliteClient, raw } from '@ultimat3/db';
@@ -92,6 +92,22 @@ const joinsNobody = (): AuthAdapterSubject =>
     },
   }));
 
+/** The row in one write and its account in another: a taken account leaves the row behind. */
+const linksAfterwards = (): AuthAdapterSubject =>
+  overriding((real) => ({
+    createUser: async ({ account, ...row }: CreateUserInput) => {
+      const user = await real.createUser(row);
+      if (account !== undefined) await real.linkAccount(account);
+      return user;
+    },
+  }));
+
+/** An adapter written before `CreateUserInput.account`: the contract lets it drop the field. */
+const dropsAccount = (): AuthAdapterSubject =>
+  overriding((real) => ({
+    createUser: ({ account: _dropped, ...row }: CreateUserInput) => real.createUser(row),
+  }));
+
 const check = (name: string) => {
   const found = AUTH_ADAPTER_CHECKS.find((each) => each.name.startsWith(name));
   if (found === undefined) return expect.unreachable(`no conformance check named ${name}`);
@@ -109,6 +125,13 @@ describe(testName('unit', 'an adapter that breaks the contract fails conformance
     const race = check('10 concurrent redemptions');
     await expect(race.run(checkThenConsume())).rejects.toThrow();
     await race.run(memory());
+  });
+
+  test('a user and its provider account written one after the other', async () => {
+    const one = check('createUser stores the account');
+    await expect(one.run(linksAfterwards())).rejects.toThrow();
+    await one.run(memory());
+    await one.run(dropsAccount());
   });
 
   test('a joined session read that disagrees with its two reads', async () => {

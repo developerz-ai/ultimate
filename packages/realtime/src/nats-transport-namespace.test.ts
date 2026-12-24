@@ -301,3 +301,54 @@ describe('the bridge, when the client drops headers', () => {
     await close();
   });
 });
+
+// The replicator cuts an envelope to `maxPayloadBytes`; the bridge's bare copy is longer than what
+// it was handed by the mark and the header, so the limit it announces leaves them room.
+describe('the payload limit a transport announces', () => {
+  const LIMIT = 1_024;
+  /** A server's `max_payload` counts the header block with the payload. */
+  const wireBytes = (message: NatsMessage): number => {
+    const app = message.header(BUS_APP_HEADER);
+    const header = app === undefined ? 0 : `NATS/1.0\r\n${BUS_APP_HEADER}: ${app}\r\n\r\n`.length;
+    return header + message.payload.byteLength;
+  };
+  const limited =
+    (broker: FakeNatsBroker): NatsConnect =>
+    async (options) =>
+      new Proxy(await fakeNatsConnect(broker)(options), {
+        get: (client, key) => {
+          if (key === 'maxPayload') return LIMIT;
+          const value: unknown = Reflect.get(client, key, client);
+          return typeof value === 'function' ? value.bind(client) : value;
+        },
+      });
+
+  test('a payload of exactly that size fits the server twice: scoped, and marked for an old node', async () => {
+    const { node, legacy, broker, close } = bus();
+    const wire: NatsMessage[] = [];
+    legacy().subscribe('>', (message) => wire.push(message));
+    const publisher = node('shop', { connect: limited(broker) });
+    expect(publisher.maxPayloadBytes).toBeUndefined();
+    await publisher.connect();
+    const room = publisher.maxPayloadBytes ?? 0;
+    expect(room).toBeGreaterThan(LIMIT / 2);
+
+    await publisher.publish('x.change.posts.org-1', `["${'a'.repeat(room - 4)}"]`);
+    await settle();
+
+    expect(wire.map((message) => message.subject).sort()).toEqual([
+      scopedSubject('shop', 'x.change.posts.org-1'),
+      'x.change.posts.org-1',
+    ]);
+    expect(wire.filter((message) => wireBytes(message) > LIMIT)).toEqual([]);
+    await close();
+  });
+
+  test('without the bridge there is one copy, and the whole of the server`s limit', async () => {
+    const { node, broker, close } = bus({ legacySubjects: false });
+    const publisher = node('shop', { connect: limited(broker) });
+    await publisher.connect();
+    expect(publisher.maxPayloadBytes).toBe(LIMIT);
+    await close();
+  });
+});

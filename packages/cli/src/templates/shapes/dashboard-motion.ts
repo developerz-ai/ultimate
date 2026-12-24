@@ -6,6 +6,7 @@
 // of the motion scale; under reduced motion each call finishes at once (`motionTiming`).
 
 import type { GeneratedFile } from '../naming';
+import { DASHBOARD_BUDGET_BLOCK } from '../scaffold-dashboard-shared';
 import type { ShapeEdit } from './overlay';
 
 const DIR = 'apps/web/app/dashboard';
@@ -25,6 +26,14 @@ export const MOTION_KEYS = {
 } as const;
 
 /** The page's two edits: declare the island above `defineRoute`, and place it under the header. */
+/** Two islands, so another weight, with the same room as `DASHBOARD_BUDGET_BLOCK` keeps. */
+export const DASHBOARD_MOTION_BUDGET_BLOCK = `  // Two islands hydrate, the theme toggle and the motion panel; the rest is server markup.
+  // measured: 84,677 B (2026-12-23; x build --target static) — why: the chunk both load 64,180
+  // (Solid 2's and the ui runtime), the motion 13,080 (Presence, stagger, inView, layout), the
+  // toggle 6,327, inline 1,090. Each keeps what a visitor typed, picked or focused before it
+  // mounted. The ~3 kB above it is room for a Bun or framework update.
+  budget: { js: '86kb' },`;
+
 export const dashboardMotionEdits = (): readonly ShapeEdit[] => [
   {
     path: PAGE,
@@ -51,19 +60,7 @@ const MotionPanel = island({
         </MotionPanel>
 `,
   },
-  // Measured, never guessed: the theme toggle's island is 35,964 B and this one 40,875 B under
-  // Bun 1.4.4 (Solid, the ui runtime slot, Button, Presence, stagger, inView and layout), and the
-  // two share no chunk, so the route loads 76,839 B. The base scaffold's 60kb held one island.
-  {
-    path: PAGE,
-    find: "  budget: { js: '60kb' },",
-    replace: "  budget: { js: '78kb' },",
-  },
-  {
-    path: `${DIR}/page.test.ts`,
-    find: "expect(page.config.budget.js).toBe('60kb');",
-    replace: "expect(page.config.budget.js).toBe('78kb');",
-  },
+  { path: PAGE, find: DASHBOARD_BUDGET_BLOCK, replace: DASHBOARD_MOTION_BUDGET_BLOCK },
   // The render emits the motion island beside the theme toggle: the test names both.
   {
     path: `${DIR}/page.test.ts`,

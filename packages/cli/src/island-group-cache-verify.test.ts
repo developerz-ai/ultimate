@@ -1,14 +1,15 @@
 // What a cache entry must prove before it is served, and how entries are written and swept —
 // against entries on disk, without a build: the key, the stamps, the integrity of what a hit
-// serves, a write raced by an edit, a write that fails half-way, and entries nobody reads.
+// serves, a write raced by an edit or an install, one that fails half-way, entries nobody reads.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: `node:` by necessity — Bun ships no recursive delete, directory listing, mkdir or utimes.
-import { mkdir, readdir, rm, utimes } from 'node:fs/promises';
+// why: `node:` by necessity — Bun ships no recursive delete, directory listing, mkdir, rename,
+// symlink or utimes.
+import { lutimes, mkdir, readdir, rename, rm, symlink, utimes } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a directory to a file.
 import { join } from 'node:path';
 import type { IslandChunk } from './island-bundle';
-import { inputDigester, listingDigester } from './island-cache-inputs';
+import { inputDigester, listingDigester, packageDigester } from './island-cache-inputs';
 import type { GroupOutput } from './island-group-cache';
 import {
   groupKey,
@@ -40,6 +41,7 @@ const output = (over: Partial<GroupOutput> = {}): GroupOutput => ({
   chunks: [chunk('export const a=1;')],
   shared: [],
   inputs: [ISLAND, SHEET],
+  packages: [],
   stylesheets: [SHEET],
   ...over,
 });
@@ -113,6 +115,7 @@ describe('readGroup refuses an entry that cannot prove what it serves', () => {
     ['imports not a list of strings', (one: Record<string, unknown>) => (one['imports'] = [1])],
     ['bytes not a count', (one: Record<string, unknown>) => (one['bytes'] = '12')],
     ['an unknown realtime kind', (one: Record<string, unknown>) => (one['realtime'] = 'maybe')],
+    ['routes not a list', (one: Record<string, unknown>) => (one['routes'] = 5)],
   ])('a chunk with valid code but %s', async (_, edit) => {
     await writeGroup(ROOT, key, output(), later(), inputDigester());
     await tamper((entry) => {
@@ -183,6 +186,62 @@ describe('writeGroup', () => {
     await mkdir(join(entryFile(), 'occupied'), { recursive: true });
     await expect(writeGroup(ROOT, key, output(), later(), inputDigester())).rejects.toThrow();
     expect((await readdir(CACHE)).filter((name) => name !== `${key}.json`)).toEqual([]);
+  });
+});
+
+// A linked install: `node_modules/chart` is a link, and only what it points at is written.
+describe('a package an install touched while the build ran', () => {
+  const LINK = join(ROOT, 'node_modules/chart');
+  const STORED = join(ROOT, 'node_modules/.bun/chart@1.0.0/node_modules/chart');
+  const MANIFEST = join(STORED, 'package.json');
+  const chart = { from: join(ROOT, 'apps/web/site'), name: 'chart' };
+  const manifest = (version: string): string => JSON.stringify({ name: 'chart', version });
+  const old = new Date(Date.UTC(2026, 0, 1));
+
+  beforeEach(async () => {
+    await Bun.write(MANIFEST, manifest('1.0.0'));
+    await symlink(STORED, LINK, 'dir');
+    await utimes(MANIFEST, old, old);
+    await utimes(STORED, old, old);
+    await lutimes(LINK, old, old);
+  });
+  const written = async (): Promise<boolean> => {
+    const now = later() - 10_000;
+    await writeGroup(ROOT, key, output({ packages: [chart] }), now, inputDigester());
+    return Bun.file(entryFile()).exists();
+  };
+
+  test('one nothing touched is kept — the baseline the refusals below depart from', async () => {
+    expect(await written()).toBe(true);
+  });
+
+  // The bundle holds the old bytes: an entry stamped with the manifest found after them would be
+  // served by every later build.
+  test('its manifest written over: nothing is recorded', async () => {
+    await Bun.write(MANIFEST, manifest('2.0.0'));
+    expect(await written()).toBe(false);
+  });
+
+  test('its manifest replaced by one as old as the package cache holds: nothing is recorded', async () => {
+    const cached = join(ROOT, 'cached.json');
+    await Bun.write(cached, manifest('2.0.0'));
+    await utimes(cached, old, old);
+    await rename(cached, MANIFEST);
+    expect(await written()).toBe(false);
+  });
+
+  test('its link gone between two reads of it: moved, never a failed build', async () => {
+    // A pipe holds the reader between finding the package and asking when it moved: the shell's
+    // open answers only once the read of the manifest has begun.
+    await rm(MANIFEST);
+    const script = 'mkfifo "$1" && echo ready && exec 3>"$1" && rm "$2" && echo "{}" >&3';
+    const shell = Bun.spawn(['sh', '-c', script, 'sh', MANIFEST, LINK], {
+      stdout: 'pipe',
+      timeout: 4_000,
+    });
+    await shell.stdout.getReader().read();
+    const { movedAt } = await packageDigester()(chart);
+    expect([await shell.exited, movedAt]).toEqual([0, Number.POSITIVE_INFINITY]);
   });
 });
 

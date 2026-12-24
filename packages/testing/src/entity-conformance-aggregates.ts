@@ -185,7 +185,7 @@ const countBy: readonly EntityDriverCheck[] = [
       // No scope at all: the column is judged first, so the author is told about the column.
       const unscoped = await refusal(() => repo.countBy('createdAt'));
       expect(unscoped[2]).toBe(
-        "ec_a_likes.countBy('id')   # group by one of: id, orgId, postId, reaction, count",
+        "db.ec_a_likes.countBy('id')   # group by one of: id, orgId, postId, reaction, count",
       );
       const nothing = await refusal(() => driver.repo(ungroupable).countBy('at'));
       expect(nothing[2]).toBe(

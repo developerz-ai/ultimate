@@ -2,7 +2,8 @@
 // by the HTTP projection and read once by the next page. The redirect and cookie name carry the
 // submission id, so concurrent tabs read their own answers. Both halves share one wire shape here.
 
-import { readCookies } from '@ultimat3/core';
+import { isJsonObject, isRedactedKey, readCookies } from '@ultimat3/core';
+import { ACTION_ANSWER_PARAM } from '@ultimat3/core/page';
 import {
   deleteCookie,
   hasRequest,
@@ -21,9 +22,6 @@ import { actionName } from './invoke';
  * answer through `useActionAnswer`, never by name.
  */
 export const ACTION_ANSWER_COOKIE = 'x_action_answer';
-
-/** The query parameter a native answer's redirect carries: the submission's id. */
-export const ACTION_ANSWER_PARAM = 'x_answer';
 
 /**
  * The shape of a submission id: 12 base64url characters. Minted from 72 random bits, so a page
@@ -106,7 +104,36 @@ export type ActionAnswer =
       readonly issues: readonly ActionAnswerIssue[];
       /** `true` when issues were dropped to keep the cookie under its size. */
       readonly truncated: boolean;
+      /**
+       * What the person typed into the fields `native.echo` names, for the page to put back: a
+       * browser with no script throws the form away with the page it leaves. Text as it was sent,
+       * never validated; a field too long for the flash is absent.
+       */
+      readonly values?: Readonly<Record<string, string>>;
     };
+
+const textAt = (fields: unknown, name: string): string | undefined => {
+  const value = isJsonObject(fields) && Object.hasOwn(fields, name) ? fields[name] : undefined;
+  return typeof value === 'string' && value !== '' ? value : undefined;
+};
+
+/**
+ * The submitted text of the fields `echo` names — a string each, and never one whose name core's
+ * redaction table knows for a credential (`password`, `token`, …), whoever listed it. `form` is the
+ * body before the schema read it: where `submitted` holds a number or a date, the text it came as.
+ */
+export function echoedValues(
+  submitted: unknown,
+  echo: readonly string[],
+  form?: unknown,
+): Readonly<Record<string, string>> {
+  const out: [string, string][] = [];
+  for (const name of echo) {
+    const value = textAt(submitted, name) ?? textAt(form, name);
+    if (value !== undefined && !isRedactedKey(name)) out.push([name, value]);
+  }
+  return Object.fromEntries(out);
+}
 
 /** The issues a refusal carries, read member by member off whatever the error held. */
 export function answerIssues(issues: unknown): readonly ActionAnswerIssue[] {
@@ -131,6 +158,22 @@ export function fitAnswer(answer: ActionAnswer): ActionAnswer {
     issues = issues.slice(0, -1);
   }
   return { ...answer, issues, truncated: true };
+}
+
+/** `answer` with each of `values` that still fits, in the order the action lists them. */
+export function withValues(
+  answer: ActionAnswer,
+  values: Readonly<Record<string, string>>,
+): ActionAnswer {
+  if (answer.outcome === 'success') return answer;
+  // The reason first, whole: what was typed takes the room it leaves.
+  let out = fitAnswer(answer);
+  for (const [name, value] of Object.entries(values)) {
+    if (out.outcome === 'success') break;
+    const next = { ...out, values: { ...out.values, [name]: value } };
+    if (encodedLength(next) <= MAX_ENCODED) out = next;
+  }
+  return out;
 }
 
 const FLASH_NAME = new RegExp(`^${ACTION_ANSWER_COOKIE}_[A-Za-z0-9_-]{12}$`);
@@ -181,7 +224,13 @@ export function parseActionAnswer(raw: string | null): ActionAnswer | null {
     return null;
   }
   const issues = answerIssues(Reflect.get(value, 'issues'));
-  return { action, outcome, code, issues, truncated: Reflect.get(value, 'truncated') === true };
+  const truncated = Reflect.get(value, 'truncated') === true;
+  const held: unknown = Reflect.get(value, 'values');
+  const values = isJsonObject(held)
+    ? Object.entries(held).filter((one): one is [string, string] => typeof one[1] === 'string')
+    : [];
+  const answer = { action, outcome, code, issues, truncated } as const;
+  return values.length === 0 ? answer : { ...answer, values: Object.fromEntries(values) };
 }
 
 /**

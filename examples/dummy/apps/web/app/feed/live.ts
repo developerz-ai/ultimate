@@ -10,6 +10,9 @@
  * The rows are RECORDS: the node names their type on the snapshot, so each is the page store's
  * `posts:<id>` — the same object `/posts/{id}`'s islands read and a like there moves.
  *
+ * `live: true` restates the declaration, and `x verify`'s `manifest` step holds the two together: a
+ * ref that says otherwise, or names a query nobody declares, is `X_QUERY_REF_DRIFT` at its line.
+ *
  * A rename is still a compile error, which is the whole reason the name is typed rather than
  * written as a bare string: `keyof Api['queries']` is the registry `defineApi` built, and `Api` is
  * imported as a TYPE, so no module edge exists.

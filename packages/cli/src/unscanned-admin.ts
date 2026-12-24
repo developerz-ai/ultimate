@@ -5,7 +5,7 @@
 
 import { renderFixShellArg, stripComments } from '@ultimat3/core';
 import { describePages } from '@ultimat3/render';
-import { ADMIN_FILE } from './admin-registration';
+import { ADMIN_FILE } from './admin-file';
 import type { Finding } from './output';
 import { hasPathSegment } from './path-segments';
 import { isTest } from './source-files';

@@ -54,8 +54,8 @@ async function findingsWith(files: Readonly<Record<string, string>>): Promise<re
 
 const codes = (findings: readonly Finding[]): readonly string[] => findings.map((f) => f.code);
 
-/** Every guard the framework ships, spelled out: a fortieth arriving unannounced fails here. */
-const THIRTY_NINE: readonly string[] = [
+/** Every guard the framework ships, spelled out: a forty-first arriving unannounced fails here. */
+const FORTY: readonly string[] = [
   'animated-layout-property',
   'animated-layout-script',
   'bare-error',
@@ -89,6 +89,7 @@ const THIRTY_NINE: readonly string[] = [
   'runtime-pin',
   'semantic-interactive',
   'state-colour',
+  'unawaited-enqueue',
   'unbounded-fanout',
   'undeclared-custom-property',
   'undeclared-env',
@@ -101,7 +102,7 @@ describe('unit · x new · the guards it ships', () => {
   // Built in, never copied: `x new` writes no guard, only the file that opts the app into them —
   // so a fix to a shipped guard reaches the app on its next install, with no hand edit.
   test('guards/ holds no copy of a shipped guard, only guards/shipped.json', () => {
-    expect(SHIPPED_GUARD_NAMES).toEqual([...THIRTY_NINE]);
+    expect(SHIPPED_GUARD_NAMES).toEqual([...FORTY]);
     expect(scaffoldGuardFiles().map((file) => file.path)).toEqual(['guards/shipped.json']);
   });
 
@@ -115,6 +116,7 @@ describe('unit · x new · the guards it ships', () => {
         'animated-layout-script': 'error',
         'legacy-jsx-attribute': 'error',
         'raw-motion-script': 'error',
+        'unawaited-enqueue': 'error',
       },
     });
     for (const name of Object.keys(JSON.parse(String(text)).severity)) {

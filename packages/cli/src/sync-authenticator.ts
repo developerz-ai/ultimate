@@ -6,9 +6,10 @@
 // Realtime was single-tenant by wiring, not by design.
 
 import type { Actor, Clock } from '@ultimat3/core';
-import { finiteCount, systemClock } from '@ultimat3/core';
+import { finiteCount, runWithContext, systemClock } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
 import {
+  asCtx,
   configuredAuthenticator,
   configuredCredentialTtlMs,
   defineHttpConfig,
@@ -122,7 +123,12 @@ export function syncAuthenticator(
       config,
       requestHeaders: credential.headers,
     });
-    const actor: Actor | null = await authenticate(new UltimateRequest(request, ctx), ctx);
+    // Inside the context, as the HTTP pipeline runs the same resolver: one that reads its session
+    // through a repo calls `useContext()`. Only handed over, it raised `X_NO_CONTEXT` on every
+    // upgrade, and the node read that as a token service that is down (503, for good).
+    const actor: Actor | null = await runWithContext(asCtx(ctx), () =>
+      authenticate(new UltimateRequest(request, ctx), ctx),
+    );
     if (actor === null) return null;
     return {
       // The window is measured from the answer, not from the upgrade: a refreshed grant that

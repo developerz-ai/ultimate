@@ -116,14 +116,15 @@ export async function postState(read: () => Promise<readonly Post[]>): Promise<P
 
 export const config = defineRoute({
   // Per request, by id: no build holds an id to render it at, and \`stream\` would need a
-  // \`prerender()\` list of every row. \`ssr\` with a param is reported unweighable, never a finding.
+  // \`prerender()\` list of every row. \`budget.params\` is the id the build weighs the page at: no
+  // such post, so it is the not-found state that is weighed.
   render: 'ssr',
   hydrate: 'visible',
   offline: 'runtime',
   policy: { permission: 'post:read' satisfies KnownPermission },
-  // The dashboard's own figure: this page hydrates the same one island, the shell's theme toggle,
-  // and the post itself is server markup.
-  budget: { js: '60kb' },
+  // No island: the post is server markup, and the theme toggle is the dashboard's alone. This is
+  // the figure \`x g route\` gives an app/ page, room for the first island it gains.
+  budget: { js: '60kb', params: { id: '00000000-0000-4000-8000-000000000001' } },
   load: ({ params }) => postState(() => postById({ id: params.id ?? '' })),
   meta: ({ t }) => ({
     title: t('app.post.detail'),

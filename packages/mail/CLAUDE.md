@@ -140,6 +140,8 @@
   enforced by the provider. That asymmetry is a transport DIFFERENCE and is pinned as one.
   `mailMessageIdToken` is a one-way digest of `mailIdempotencyKey`, never the key itself: the key
   holds the recipient list, bcc included, and a `Message-ID` is visible to all of them.
+- **A private root is `smtpMailDriver({ ca })`**, never verification off; unset, the dial is
+  unchanged. Real STARTTLS + AUTH: `mail-driver-conformance-smtp.live.test.ts` (testing), Mailpit.
 - **`mailDriverConformance` (`@ultimat3/testing/conformance`) asks every driver one contract.**
   memory and log in `mail-driver-conformance.test.ts`; smtp, resend and ses run for real over fake
   wires in `mail-driver-conformance-transports.test.ts`, which also pins the wire facts the port

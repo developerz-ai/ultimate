@@ -9,7 +9,7 @@ import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
 import { Button } from '@ultimat3/ui';
 import { captchaSiteKey, HCAPTCHA_SCRIPT_URL, MIN_PASSWORD_LENGTH } from '../../shared/auth-policy';
-import { ActionRefusal } from '../../shared/ui/action-refusal';
+import { ActionRefusal, typedValues } from '../../shared/ui/action-refusal';
 import { AppShell } from '../../shared/ui/app-shell';
 import { Field } from '../../shared/ui/field';
 import styles from './page.module.scss';
@@ -46,6 +46,7 @@ export function Page(props: SignUpProps) {
   // account instead of signing in, and must still land where they were going.
   const next = nextAfterSignIn(props.query[NEXT_PARAM], '/dashboard');
   const siteKey = captchaSiteKey();
+  const typed = typedValues(props.data?.answer);
 
   return (
     <AppShell url={props.url}>
@@ -64,6 +65,7 @@ export function Page(props: SignUpProps) {
             name="handle"
             label={t('site.signup.handle')}
             autocomplete="username"
+            value={typed.handle}
             required
             maxlength={30}
             pattern="[A-Za-z0-9_]+"
@@ -74,6 +76,7 @@ export function Page(props: SignUpProps) {
             name="displayName"
             label={t('site.signup.displayName')}
             autocomplete="name"
+            value={typed.displayName}
             required
             maxlength={80}
           />
@@ -83,6 +86,7 @@ export function Page(props: SignUpProps) {
             label={t('site.signup.email')}
             type="email"
             autocomplete="email"
+            value={typed.email}
             required
           />
           <Field

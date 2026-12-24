@@ -41,9 +41,8 @@ const DEV_ORIGIN_EXPR = `process.env.APP_URL?.trim() || \`http://localhost:\${pr
 
 const oidcSource = (
   provider: string,
-): string => `// Sign-in through ${provider}, an OpenID Connect issuer. \`oidcLogin\` is the mechanism: discovery on
-// the FIRST sign-in (never at import — an IdP that is down costs a sign-in, not a deploy), PKCE, the
-// sealed handshake, the id-token checks and the session. This file is the wiring, and \`toActor\`.
+): string => `// Sign-in through ${provider}: the wiring, and \`toActor\`. \`oidcLogin\` is the mechanism: discovery on the
+// FIRST sign-in (an IdP that is down costs a sign-in, not a deploy), PKCE, the checks, the session.
 import { type OAuthGrants, oidcLogin } from '@ultimat3/auth';
 import { isLocal } from '@ultimat3/core';
 import { appAuth } from './auth';
@@ -69,7 +68,8 @@ export const devIdp =
     ? (await import('@ultimat3/auth/oidc-dev')).oidcDevIdp({ origin: DEV_ORIGIN })
     : undefined;
 
-/** The client is \`${oidcEnvPrefix(provider)}_CLIENT_ID\` / \`_CLIENT_SECRET\`, read per request. */
+/** The client is \`${oidcEnvPrefix(provider)}_CLIENT_ID\` / \`_CLIENT_SECRET\`, read per request. One company's
+ * issuer: \`emailDomains: devIdp ? undefined : ['corp.example']\`, or its admin may assert any address. */
 export const oidc = oidcLogin(appAuth, {
   id: OIDC_PROVIDER,
   issuer,

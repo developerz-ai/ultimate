@@ -95,28 +95,32 @@ export function ChartFrame(props: ChartFrameProps): JSX.Element {
 function chartTableNode(table: ChartTable): JSX.Element {
   const [corner = '', ...heads] = table.head;
   return (
-    <table class={styles['hidden']}>
-      <caption>{table.caption}</caption>
-      <thead>
-        <tr>
-          {/* An empty corner is a <td>: a header cell with no text names nothing. */}
-          {corner === '' ? <td /> : <th scope="col">{corner}</th>}
-          {heads.map((head) => (
-            <th scope="col">{head}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {table.rows.map((row) => (
+    // Hidden by a box around it: a table is never narrower than its caption, whatever width it is
+    // given, and on a phone the one nobody sees scrolled the page sideways.
+    <div class={styles['hidden']}>
+      <table>
+        <caption>{table.caption}</caption>
+        <thead>
           <tr>
-            <th scope="row">{row.key}</th>
-            {row.cells.map((cell) => (
-              <td>{cell}</td>
+            {/* An empty corner is a <td>: a header cell with no text names nothing. */}
+            {corner === '' ? <td /> : <th scope="col">{corner}</th>}
+            {heads.map((head) => (
+              <th scope="col">{head}</th>
             ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {table.rows.map((row) => (
+            <tr>
+              <th scope="row">{row.key}</th>
+              {row.cells.map((cell) => (
+                <td>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

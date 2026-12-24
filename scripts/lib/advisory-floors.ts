@@ -3,6 +3,7 @@
 // dependency declares — and the smallest raised floor that admits none. Pure: the registry and the
 // advisory database arrive as a `World`, so the decision is pinned by fixtures, never the network.
 
+import type { LockPackages } from '../../packages/cli/src/advisory-lock';
 import type { AcknowledgedAdvisory } from './advisory-acknowledged';
 import { ScriptError } from './script-error';
 
@@ -70,6 +71,8 @@ export interface Acknowledgements {
   readonly today: string;
   /** The ledger's text, so a finding's `edit` names the row's line; absent, line 1. */
   readonly source?: string;
+  /** This repository's `bun.lock`, the floor a row stands on; `undefined` when it did not read. */
+  readonly lock: LockPackages | undefined;
 }
 
 /** Does `row` speak for `exposure` of `declaration`? */
@@ -87,6 +90,10 @@ export const covers = (
 export const ACK_MAX_DAYS = 90;
 
 const DAY_MS = 86_400_000;
+
+/** The last day a row written on `today` may name: `ACK_MAX_DAYS` out, `YYYY-MM-DD`. */
+export const lastAckDay = (today: string): string =>
+  new Date(Date.parse(`${today}T00:00:00Z`) + ACK_MAX_DAYS * DAY_MS).toISOString().slice(0, 10);
 
 /** A `YYYY-MM-DD` that is a real calendar day, as UTC milliseconds; else `undefined`. */
 const utcDay = (text: string): number | undefined => {
@@ -143,7 +150,7 @@ const RAISABLE = /^([~^]?)(\d+)\.(\d+)\.(\d+)$/;
 
 const stable = (version: string): boolean => /^\d+\.\d+\.\d+$/.test(version);
 
-const ascending = (versions: readonly string[]): string[] =>
+export const ascending = (versions: readonly string[]): string[] =>
   versions.filter(stable).sort((a, b) => Bun.semver.order(a, b));
 
 /** Every advisory a version of `name` lets in — its own, and each dependency's through its range. */

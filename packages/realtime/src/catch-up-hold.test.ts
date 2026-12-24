@@ -84,7 +84,12 @@ async function harness() {
       if (timer.ms === DEFAULT_AWAIT_SERVER_MS && !timer.cancelled) timer.fire();
     }
   };
-  return { book, store, digest, painted, read, readRows, bound, timers };
+  /** A read that answers what is gone, as the node lists it: keys by record type. */
+  const readRemoved = async (...keys: string[]): Promise<void> => {
+    answer({ removed: { posts: keys } });
+    await turn();
+  };
+  return { book, store, digest, painted, read, readRows, readRemoved, bound, timers };
 }
 
 describe('a catch-up read that answers before the write it holds is echoed', () => {
@@ -194,6 +199,23 @@ describe('a row moved by another reader while the read is held', () => {
     store.settle(WRITE, new Set(['posts:p1']));
 
     expect(store.synced('posts', 'p1')?.['likes']).toBe(2);
+  });
+});
+
+describe('a removal the held read carries', () => {
+  test('takes the row nothing touched, and spares one written since', async () => {
+    const { store, readRemoved } = await harness();
+    store.merge('posts', 'gone', { id: 'gone', likes: 3 });
+    store.merge('posts', 'back', { id: 'back', likes: 4 });
+    await readRemoved('gone', 'back');
+    // Held: the write in flight is not answered yet.
+    expect(store.synced('posts', 'gone')).toEqual({ id: 'gone', likes: 3 });
+    // Another reader hears of `back` after the read was made: it was created again.
+    store.merge('posts', 'back', { likes: 5 });
+    store.settle(WRITE, new Set());
+
+    expect(store.synced('posts', 'gone')).toBeUndefined();
+    expect(store.synced('posts', 'back')).toEqual({ id: 'back', likes: 5 });
   });
 });
 

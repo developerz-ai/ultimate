@@ -1,10 +1,10 @@
-// Where the changelog LIVES, read as one list: `CHANGELOG.md` is the index and holds `[Unreleased]`,
-// each pending change's note is a `.changes/*.md` fragment folded into it, and each release's notes
-// are `docs/changelog/X.Y.Z.md`. Every rule reads `loadChangelog`, so no rule can read one place
-// while the release writes the other.
+// Where the changelog LIVES, read as one list: pending notes are `docs/changelog/unreleased.md`,
+// each release's are `docs/changelog/X.Y.Z.md`, and `CHANGELOG.md` is the index, never read for a
+// note. Every rule reads `loadChangelog`, so no rule can read one place while the release writes the
+// other.
 
-import { CHANGELOG_PATH } from './changelog-format';
-import { type Fragment, foldFragments, readFragments } from './changelog-fragments';
+import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
+import { stillPending } from './changelog-pending';
 import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
 import { toPosix } from './posix-path';
 
@@ -39,34 +39,37 @@ export function newestFirst(a: string, b: string): number {
 }
 
 /**
- * Pure: the index's `[Unreleased]`, then every version file's sections, newest first — the shape
- * one CHANGELOG.md used to parse to, each section naming the file and line it is read from.
+ * Pure: the notes of `unreleased` no release file holds yet, then every version file's sections,
+ * newest first, each section naming the file and line it is read from.
  */
-export function assembleChangelog(index: string, files: readonly ChangelogFile[]): Changelog {
-  const unreleased = parseChangelog(index, CHANGELOG_PATH).filter(
+export function assembleChangelog(unreleased: string, files: readonly ChangelogFile[]): Changelog {
+  const notes = stillPending(
+    unreleased,
+    files.map((file) => file.text),
+  );
+  const pending = parseChangelog(notes, UNRELEASED_PATH).filter(
     (section) => section.version === UNRELEASED,
   );
   const released = [...files]
     .sort((a, b) => newestFirst(a.path, b.path))
     .flatMap((file) => parseChangelog(file.text, file.path));
-  return [...unreleased, ...released];
+  return [...pending, ...released];
 }
 
 export interface ChangelogRead {
-  /** CHANGELOG.md with every fragment folded into `[Unreleased]`: what every rule reads. */
+  /** CHANGELOG.md, empty when absent. */
   readonly index: string;
-  /** CHANGELOG.md as it is on disk (empty when absent): what a script that rewrites it starts from. */
-  readonly raw: string;
-  readonly fragments: readonly Fragment[];
+  /** `docs/changelog/unreleased.md`, empty when absent. */
+  readonly unreleased: string;
   readonly files: readonly ChangelogFile[];
 }
 
-/** The index (folded and on disk), the fragments and every `docs/changelog/*.md`, from disk. */
+/** The index, the pending notes and every release file, from disk. */
 export async function readChangelogFiles(root: string): Promise<ChangelogRead> {
-  const raw = await Bun.file(`${root}/${CHANGELOG_PATH}`)
-    .text()
-    .catch(() => '');
-  const fragments = await readFragments(root);
+  const text = (path: string): Promise<string> =>
+    Bun.file(`${root}/${path}`)
+      .text()
+      .catch(() => '');
   const files: ChangelogFile[] = [];
   const scanned = (() => {
     try {
@@ -78,18 +81,18 @@ export async function readChangelogFiles(root: string): Promise<ChangelogRead> {
   })();
   for (const name of scanned) {
     const path = `${CHANGELOG_DIR}/${toPosix(name)}`;
+    if (path === UNRELEASED_PATH) continue;
     files.push({ path, text: await Bun.file(`${root}/${path}`).text() });
   }
   return {
-    index: foldFragments(raw, fragments),
-    raw,
-    fragments,
+    index: await text(CHANGELOG_PATH),
+    unreleased: await text(UNRELEASED_PATH),
     files: files.sort((a, b) => newestFirst(a.path, b.path)),
   };
 }
 
 /** Every changelog section in the repository at `root`, newest first. */
 export async function loadChangelog(root: string): Promise<Changelog> {
-  const { index, files } = await readChangelogFiles(root);
-  return assembleChangelog(index, files);
+  const { unreleased, files } = await readChangelogFiles(root);
+  return assembleChangelog(unreleased, files);
 }

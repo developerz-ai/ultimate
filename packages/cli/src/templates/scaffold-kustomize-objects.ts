@@ -1,11 +1,13 @@
 // The objects `x deploy --method kustomize` writes, as plain values: the same Deployments,
-// Services, migrate Job, NetworkPolicies, Ingress and autoscalers `docker/helm/templates/` renders,
-// projected from the one `DeployFacts`. `scaffold-kustomize-parity.test.ts` holds the two equal.
+// Services, migrate Job, Ingress and autoscalers `docker/helm/templates/` renders, projected from
+// the one `DeployFacts` (the NetworkPolicies are `scaffold-kustomize-fences.ts`).
+// `scaffold-kustomize-parity.test.ts` holds the two equal.
 
 import type { JsonValue } from '../output';
 import type { DeployFacts, RoleFacts } from './scaffold-kustomize-facts';
+import { labelValue } from './scaffold-kustomize-facts';
 
-type Json = { readonly [key: string]: JsonValue };
+export type Json = { readonly [key: string]: JsonValue };
 
 /**
  * The worker retire's preStop, the chart's exact command (`_helpers.tpl`): SIGUSR2 to PID 1, then
@@ -18,19 +20,19 @@ export const workerPreStop = (retireSeconds: number): readonly string[] => [
 ];
 
 const labels = (facts: DeployFacts, component?: string): Json => ({
-  'app.kubernetes.io/name': facts.chart.name,
+  'app.kubernetes.io/name': labelValue(facts.chart.name),
   'app.kubernetes.io/instance': facts.release,
   'app.kubernetes.io/version': facts.version,
   'app.kubernetes.io/managed-by': 'kustomize',
   ...(component === undefined ? {} : { 'app.kubernetes.io/component': component }),
 });
 
-const selector = (facts: DeployFacts, role: string): Json => ({
+export const selector = (facts: DeployFacts, role: string): Json => ({
   'app.kubernetes.io/instance': facts.release,
   'app.kubernetes.io/component': role,
 });
 
-const meta = (facts: DeployFacts, name: string, component?: string): Json => ({
+export const meta = (facts: DeployFacts, name: string, component?: string): Json => ({
   name,
   labels: labels(facts, component),
 });
@@ -214,33 +216,6 @@ export function migrateJob(facts: DeployFacts): Json | undefined {
           volumes: tmpVolume(facts),
         },
       },
-    },
-  };
-}
-
-const nonEmpty = (value: JsonValue | undefined): boolean =>
-  Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null;
-
-export function networkPolicy(facts: DeployFacts, role: RoleFacts): Json | undefined {
-  const policy = facts.networkPolicy;
-  if (policy === undefined) return undefined;
-  const rule = (port: string, from: JsonValue | undefined): Json => ({
-    ports: [{ port, protocol: 'TCP' }],
-    ...(nonEmpty(from) ? { from: from ?? null } : {}),
-  });
-  const egress = policy['egress'];
-  return {
-    apiVersion: 'networking.k8s.io/v1',
-    kind: 'NetworkPolicy',
-    metadata: meta(facts, `${facts.fullname}-${role.name}`, role.name),
-    spec: {
-      podSelector: { matchLabels: selector(facts, role.name) },
-      policyTypes: nonEmpty(egress) ? ['Ingress', 'Egress'] : ['Ingress'],
-      ingress: [
-        ...(role.port === undefined ? [] : [rule('http', policy['httpFrom'])]),
-        rule('metrics', policy['metricsFrom']),
-      ],
-      ...(nonEmpty(egress) ? { egress: egress ?? null } : {}),
     },
   };
 }

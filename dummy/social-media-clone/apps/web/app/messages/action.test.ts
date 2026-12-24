@@ -42,7 +42,7 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
 // At boot `defineApi` stamps the same name onto the same object.
 const target = sendMessage.named('sendMessage');
 
-const call = (actor: Actor | null, input: { conversationId: string; body: string }) =>
+const call = (actor: Actor | null, input: { conversationId: string; body: string; id?: string }) =>
   target(input, { ctx: ctxOf({ actor: actor ?? undefined }), actor, surface: 'http' });
 
 unitTest('a non-participant is refused, even holding message:send', async () => {
@@ -92,4 +92,23 @@ unitTest('a participant sends, and every OTHER participant gets one notification
   expect(inbox[0]?.kind).toBe('message');
   // The author does not notify themselves — the row set is "everyone but me", not "everyone".
   expect((await db.notifications.where({ userId: ADA }).limit(10).all()).length).toBe(0);
+});
+
+unitTest('one composer, pressed twice, is one message and one notification', async () => {
+  await seeded;
+  const id = '01990000-0000-7000-8000-000000000001';
+  const sends = [1, 2].map(() => call(member(BRUNO), { conversationId: ROOM, body: 'once', id }));
+  const [first, second] = await Promise.all(sends);
+  expect([first?.id, second?.id]).toEqual([id, id]);
+  expect((await repo.threadPage(ROOM)).filter((one) => one.body === 'once')).toHaveLength(1);
+  expect((await db.notifications.where({ subjectId: id }).limit(10).all()).length).toBe(1);
+  // Back brings the composer back with its spent id: other words are another message, and nobody
+  // else's id is a way to read, or to lose, a line.
+  for (const [who, body] of [
+    [BRUNO, 'other words'],
+    [ADA, 'once'],
+  ] as const) {
+    const sent = await call(member(who), { conversationId: ROOM, body, id });
+    expect([sent.id === id, sent.authorId, sent.body]).toEqual([false, who, body]);
+  }
 });

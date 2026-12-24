@@ -11,6 +11,7 @@ import {
   renderThrowable,
 } from '@ultimat3/core';
 import { outboundResponse } from '@ultimat3/core/outbound';
+import { isTrustedAddress } from './email-domain-trust';
 import { idTokenEmailVerified, isVerifiedFlag } from './id-token';
 import type { OAuthProviderId } from './oauth';
 import { oauthExchangeFailed, restartAt } from './oauth-errors';
@@ -20,7 +21,7 @@ import {
   type OAuthTokens,
   providerDetail,
 } from './oauth-exchange';
-import { providerFor } from './oauth-registry';
+import { oauthEmailDomains, providerFor } from './oauth-registry';
 import { assertFiniteAuthCount } from './policy-numbers';
 
 /** Named in the refusal above the one `fetch` this file makes. */
@@ -37,9 +38,17 @@ export interface OAuthProfile {
   /** Only a provider-asserted verification counts. Defaults to false, never to true. */
   readonly emailVerified: boolean;
   readonly name: string | null;
+  /**
+   * The domains the app said this provider may vouch for (`emailDomains`), when it said so: past
+   * it, `emailVerified` is true only inside them. Absent on a provider the app registered, the
+   * address links to no account another org or another provider answers for.
+   */
+  readonly emailDomains?: readonly string[] | undefined;
 }
 
 export interface OAuthProfileOptions {
+  /** This call's `emailDomains`, over the ones the provider was registered with. */
+  readonly emailDomains?: readonly string[] | undefined;
   readonly fetch?: OAuthFetch | undefined;
   readonly timeoutMs?: number | undefined;
 }
@@ -263,6 +272,23 @@ export async function readOAuthProfile(
   provider: OAuthProviderId,
   tokens: OAuthTokens,
   options: OAuthProfileOptions = {},
+): Promise<OAuthProfileRead> {
+  const read = await readClaimed(provider, tokens, options);
+  const stated = options.emailDomains ?? providerFor(provider).emailDomains;
+  if (stated === undefined) return read;
+  const emailDomains = oauthEmailDomains(provider, stated);
+  const { email, emailVerified } = read.profile;
+  // Narrows what the provider verified, never widens it: an issuer that says an address of its own
+  // domain is unverified (an open sign-up on a company's IdP) is believed.
+  const vouched = emailVerified && email !== null && isTrustedAddress(email, new Set(emailDomains));
+  return { ...read, profile: { ...read.profile, emailVerified: vouched, emailDomains } };
+}
+
+/** The identity as the provider put it, before `emailDomains` is applied. */
+async function readClaimed(
+  provider: OAuthProviderId,
+  tokens: OAuthTokens,
+  options: OAuthProfileOptions,
 ): Promise<OAuthProfileRead> {
   const claims = tokens.claims;
   if (claims === null) return await fromUserInfo(provider, tokens, options);

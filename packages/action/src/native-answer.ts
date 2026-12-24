@@ -3,11 +3,19 @@
 // output as a small text file (`native-download.ts`). Read by the HTTP projection alone —
 // the same action answers `fetch`, the typed client, MCP and `.job()` exactly as it always did.
 
+import { CLIENT_NAVIGATION_REFUSED_HEADER } from '@ultimat3/core';
 import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
 import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
 import type { AnyAction } from './action';
 import type { ActionAnswer, ActionAnswerIssue } from './action-answer';
-import { answerIssues, newSubmissionId, withSubmission, writeActionAnswer } from './action-answer';
+import {
+  answerIssues,
+  echoedValues,
+  newSubmissionId,
+  withSubmission,
+  withValues,
+  writeActionAnswer,
+} from './action-answer';
 import { defOf } from './invoke';
 import type { NativeDownload } from './native-download';
 import { downloadResponse } from './native-download';
@@ -41,6 +49,13 @@ export interface NativeAnswer<TOutput> {
    * offers to save something it shows once. `undefined` lands on `success(output)` as without it.
    */
   readonly download?: (output: TOutput) => NativeDownload | undefined;
+  /**
+   * The fields a refused form gets back, by name: `useActionAnswer(…).values` holds the text the
+   * person sent for them, and the page puts it in its boxes. Named one by one because it travels in
+   * the flash cookie (this site's, `HttpOnly`, read once, a minute at most); a credential's name is
+   * never sent back, listed or not. With the client router on the page its own form is filled as it was.
+   */
+  readonly echo?: readonly string[];
 }
 
 /** The schema-erased view `AnyActionDef` holds; method syntax keeps the parameter bivariant. */
@@ -48,6 +63,7 @@ export interface AnyNativeAnswer {
   success(output: unknown): string;
   refusal?(refusal: ActionRefusal): string;
   download?(output: unknown): NativeDownload | undefined;
+  readonly echo?: readonly string[];
 }
 
 const FORM_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data'];
@@ -118,6 +134,8 @@ export async function answerNatively(
   name: string,
   native: AnyNativeAnswer,
   call: () => Promise<unknown>,
+  /** The input the route read: the form's text coerced toward the schema, the URL's values with it. */
+  submitted: unknown,
 ): Promise<Response> {
   const id = newSubmissionId();
   let output: unknown;
@@ -143,13 +161,14 @@ export async function answerNatively(
     });
     const to = chosen === undefined ? formPage(req) : landing(chosen, req.url);
     if (to === undefined) throw error;
-    return answered(to, id, 303, {
-      action: name,
-      outcome: 'refusal',
-      code: facts.code,
-      issues,
-      truncated: false,
-    });
+    const refusal = withValues(
+      { action: name, outcome: 'refusal', code: facts.code, issues, truncated: false },
+      // The form again as its text, cached since the route read it: `3` was typed as `3`, or `03`.
+      echoedValues(submitted, native.echo ?? [], await req.bodyRaw()),
+    );
+    const response = answered(to, id, 303, refusal);
+    response.headers.set(CLIENT_NAVIGATION_REFUSED_HEADER, '1');
+    return response;
   }
   const asked = takeRedirect(req.ctx);
   const success = { action: name, outcome: 'success' } as const;

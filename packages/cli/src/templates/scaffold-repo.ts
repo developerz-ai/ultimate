@@ -7,6 +7,7 @@
 
 import { ENV_EXAMPLE_PATH } from '@ultimat3/core';
 import { REQUIRED_BUN } from '../app-root';
+import { ADVISORY_OVERRIDES } from '../doctor-advisory-floors';
 import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import type { GeneratedFile, NameSet } from './naming';
 import { titleCase } from './naming';
@@ -72,6 +73,8 @@ export const SOLID_VERSION = '2.0.5';
 // production boot with X_APP_PACKAGE_INVALID. Every `@ultimat3/*` is pinned EXACT — what `x upgrade`
 // writes and `x doctor` holds an app to (`X_FRAMEWORK_PIN_RANGE`): a caret let `bun update` move the
 // framework without the hop's codemods. `doctor-pins.test.ts` holds every shape to it.
+// `overrides` holds the advisory floors no range the framework depends on admits, from the table
+// `x doctor` reads: without it a fresh app's first `bun audit` names an advisory it cannot update past.
 const rootPackage = (app: NameSet, version: string): string => `{
   "name": "${app.kebab}",
   "version": "0.1.0",
@@ -125,6 +128,7 @@ const rootPackage = (app: NameSet, version: string): string => `{
     "@ultimat3/ui": "${version}",
     "solid-js": "${SOLID_VERSION}"
   },
+  "overrides": ${JSON.stringify(ADVISORY_OVERRIDES, null, 2).replaceAll('\n', '\n  ')},
   "engines": {
     "bun": ">=${REQUIRED_BUN}"
   }
@@ -287,7 +291,9 @@ defineMeasurementActor(async () => {
 // reads as a dimension (`tokens.text('lg')` → unit `lg`), so both misfire on the framework's own
 // idiom. `noDefaultExport`: a default-exported action registered under the name "default" — the
 // export is the name the API, the manifest and the MCP tool carry. `types/scss.d.ts`'s ambient class
-// map is the one default export, and the override names that file alone.
+// map is the one default export, and the override names that file alone. `noFloatingPromises` (still
+// "nursery" in 2.6) is the rule this repo holds itself to: a promise nobody awaits. It follows types
+// declared in the app only, so a package's call (`job.enqueue()`) is the `unawaited-enqueue` guard's.
 const biome = (): string => `{
   "$schema": "https://biomejs.dev/schemas/${BIOME_VERSION}/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
@@ -308,6 +314,7 @@ const biome = (): string => `{
   "linter": {
     "rules": {
       "preset": "recommended",
+      "nursery": { "noFloatingPromises": "error" },
       "suspicious": { "noExplicitAny": "error" },
       "correctness": { "noUnusedVariables": "error", "noUnusedImports": "error" },
       "style": { "useNodejsImportProtocol": "error", "noDefaultExport": "error" }
@@ -385,7 +392,7 @@ const envDevelopment =
 DATABASE_URL=
 NATS_URL=
 PORT=3000
-SESSION_SECRET=dev-only-not-a-real-secret
+SESSION_SECRET=dev-only-not-a-real-secret-never-deploy-it
 ROLE=web
 `;
 

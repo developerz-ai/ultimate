@@ -2,6 +2,7 @@
 // import this FIRST, before anything that loads `@ultimat3/core`.
 //
 //   LOG_LEVEL unset            a green run prints the reporter and nothing else: every line is dropped
+//                              but a `fake.*` or `eval.*` warning, which `test-warning.ts` prints
 //   LOG_LEVEL=info (or lower)  the escape hatch — `LOG_LEVEL=info bun test <file>` prints them
 //   LOG_LEVEL=warn (or higher) the terminal shows that level and above
 //
@@ -15,6 +16,8 @@
 // installs its own with `installLogSink` and calls the release it returns. Never `process.stdout`.
 
 import type { LogLevel } from '@ultimat3/core';
+// Imports nothing, so core still loads under the pin below.
+import { forwardWarning } from './test-warning';
 
 /** The levels above `info`, least severe first: the ones a named `LOG_LEVEL` must not cost a sink. */
 const ABOVE_INFO = ['warn', 'error', 'fatal', 'silent'] as const satisfies readonly LogLevel[];
@@ -45,12 +48,13 @@ if (routing.lines === 'filtered') Bun.env['LOG_LEVEL'] = 'info';
 const { installLogSink } = await import('@ultimat3/core');
 
 if (routing.lines === 'dropped') {
-  installLogSink(() => undefined);
+  installLogSink((line, level) => forwardWarning(line, level));
 } else if (routing.lines === 'filtered') {
   Bun.env['LOG_LEVEL'] = routing.from;
   const shown = new Set<LogLevel>(ABOVE_INFO.slice(ABOVE_INFO.indexOf(routing.from)));
   // Core's own split: `error` and above to stderr, the rest to stdout.
   installLogSink((line, level) => {
     if (shown.has(level)) (level === 'warn' ? process.stdout : process.stderr).write(`${line}\n`);
+    else forwardWarning(line, level);
   });
 }

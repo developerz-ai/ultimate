@@ -192,6 +192,10 @@ describe('unit · a prompt with no eval fails the gate', () => {
   });
 });
 
+/** The COVERED fixture's own findings: the registries are process-wide, the other fixtures' too. */
+const forCovered = (findings: readonly { readonly at?: string }[]) =>
+  findings.filter((finding) => finding.at === 'summarize');
+
 // A `defineEval` proves a prompt is named, never that anything measured it. The COVERED fixture
 // declares one and records nothing, which is exactly the state the gate has to call red.
 describe('unit · an eval with no baseline gates on nothing', () => {
@@ -219,6 +223,27 @@ describe('unit · an eval with no baseline gates on nothing', () => {
       const findings = forSummarize(await checkEvalBaselines(COVERED));
       expect(findings).toHaveLength(1);
       expect(findings[0]).toMatchObject({ code: 'X_EVAL_BASELINE_INVALID' });
+    } finally {
+      await rm(COVERED_BASELINE, { force: true });
+    }
+  });
+});
+
+// A scorer that always answers 0 beside a baseline of 0.95 was `✓ eval`: with no `*.eval.test.ts`
+// there is no suite to run, and a recorded baseline is a file, never a measurement.
+describe('unit · an eval no test file scores', () => {
+  test('is a warning naming it, on a step that stays green', async () => {
+    await Bun.write(COVERED_BASELINE, RECORDED);
+    try {
+      await checkEvalBaselines(COVERED);
+      const step = TEST_STEPS.find((candidate) => candidate.name === 'eval');
+      const runner = async () => expect.unreachable('there is no eval suite to spawn');
+      const outcome = await step?.run({ root: COVERED, runner });
+      const about = (outcome?.warnings ?? []).filter((line) => line.includes('"summarize"'));
+      expect(about).toHaveLength(1);
+      expect(about[0]).toContain('no *.eval.test.ts');
+      expect(about[0]).toContain('x test eval');
+      expect(forCovered(outcome?.findings ?? [])).toEqual([]);
     } finally {
       await rm(COVERED_BASELINE, { force: true });
     }

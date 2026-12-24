@@ -118,6 +118,26 @@ describe('unit · codemod guard-fork-converge', () => {
     }
   });
 
+  // An empty "match" is refused by the gate (X_GUARD_ALLOW_INVALID), and searching a line for ''
+  // never ended: the hop hung on the first line of token characters alone, a bare `//`.
+  test('an exclusion on an empty capture keeps the fork, with a bare // in the file it names', async () => {
+    const loop = /\n( *)for \(const match of [^;\n]*\.matchAll\([^\n]*\{\n/.exec(
+      FROZEN_SHIPPED_MOTION_ADAPTER,
+    );
+    const at = (loop?.index ?? 0) + (loop?.[0].length ?? 0);
+    expect(at).toBeGreaterThan(0);
+    const skip =
+      "if (file.path === 'packages/renderer/src/scene.ts' && match[2] === '') continue;\n";
+    const fork = `${FROZEN_SHIPPED_MOTION_ADAPTER.slice(0, at)}${skip}${FROZEN_SHIPPED_MOTION_ADAPTER.slice(at)}`;
+    const app = castle(fork, { 'packages/renderer/src/scene.ts': 'const a = 1\n//\n' });
+    const before = { ...app.files };
+    const result = await converge(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map((skipped) => skipped.path)).toEqual([FORK]);
+    expect(result.skipped[0]?.reason).toContain('excludes an empty capture');
+    expect(app.files).toEqual(before);
+  });
+
   test('a directory prefix becomes a ** glob; comments and the summary are not the rule', () => {
     const fork = FROZEN_SHIPPED_MOTION_ADAPTER.replace(
       '    const text = blankScript(file.source);\n',

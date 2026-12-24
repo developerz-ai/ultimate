@@ -67,6 +67,13 @@ export const JSX_PRELUDE_SPECIFIER = 'ultimate:render-jsx';
 export const preludeSpecifier = (entry: string | undefined): string =>
   entry === undefined ? RENDER_PACKAGE : JSX_PRELUDE_SPECIFIER;
 
+/**
+ * The same choice as `transpiler` below, as the pragmas Bun's own loader reads: classic runtime,
+ * this package's factory, whatever the app's `tsconfig.json` says. Separate comments, because Bun
+ * reads one pragma per comment.
+ */
+const JSX_PRAGMA = `/** @jsxRuntime classic *//** @jsx ${JSX_FACTORY} *//** @jsxFrag ${JSX_FRAGMENT} */`;
+
 /** No newline: the prelude shares line 1 with the file's own first line, so stack traces still point at it. */
 const jsxPrelude = (factory: string): string =>
   `import { h as ${JSX_FACTORY}, Fragment as ${JSX_FRAGMENT} } from ${JSON.stringify(factory)};`;
@@ -265,9 +272,23 @@ export function transformTsx(
   source: string,
   factory: string = preludeSpecifier(RENDER_ENTRY),
 ): string {
-  // No newline between: the prelude shares line 1 with the file's own first line, so every stack
-  // trace and every reported error still points at the line the author wrote.
+  // Generated text with no source map: its lines are its own (`serverTsxSource` keeps the author's).
   return jsxPrelude(factory) + transpiler.transformSync(source);
+}
+
+/**
+ * `.tsx` source → the SOURCE, with the factory's import and pragmas ahead of it on line 1: what a
+ * loader hands Bun with `loader: 'tsx'`. Bun then compiles the author's text itself, so a parse
+ * error names the file and a stack line is the line in the editor. Compiled here instead
+ * (`transformTsx`), the module Bun sees is generated code with no source map: a parse error came
+ * from `input.tsx`, and every stack line of a page, its `load` included, was off by the comments,
+ * blank lines and types above it.
+ */
+export function serverTsxSource(
+  source: string,
+  factory: string = preludeSpecifier(RENDER_ENTRY),
+): string {
+  return JSX_PRAGMA + jsxPrelude(factory) + source;
 }
 
 /**
@@ -339,8 +360,8 @@ export function installRenderLoader(): void {
       // Bun's own loader, which compiles JSX to `React.createElement`: every reloaded page then
       // died on its first render with `__xh is not defined`.
       build.onLoad({ filter: /\.tsx(?:\?[^/]*)?$/ }, async ({ path }: OnLoadArgs) => ({
-        contents: transformTsx(await Bun.file(withoutQuery(path)).text()),
-        loader: 'js',
+        contents: serverTsxSource(await Bun.file(withoutQuery(path)).text()),
+        loader: 'tsx',
       }));
 
       build.onLoad({ filter: /\.(?:s?css)$/ }, async ({ path }: OnLoadArgs) => {

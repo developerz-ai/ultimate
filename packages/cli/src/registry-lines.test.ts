@@ -46,9 +46,14 @@ describe('unit · x new writes every registry one entry per line', () => {
     );
   });
 
-  test('the bare app opens its two empty object registries', () => {
-    expect(planned(EXERCISE, false)).toContain(`defineExercise({\n  ${REGISTRY_LINE_COMMENT}\n});`);
+  test('the bare app opens its empty handle, and its exercise file is a row per entry already', () => {
     expect(planned(CLIENT, false)).toContain(`const entities = {\n  ${REGISTRY_LINE_COMMENT}\n};`);
+    // It names the health action, so Biome keeps its rows apart with no comment to hold them.
+    expect(planned(EXERCISE, false)).toMatch(/defineExercise\(\{\n {2}health: \{ .+ \},\n\}\);/);
+    // An app that emptied it gets the opened shape the next entry is one line in.
+    expect(withRegistryLines(EXERCISE, 'export const exercise = defineExercise({});\n')).toBe(
+      `export const exercise = defineExercise({\n  ${REGISTRY_LINE_COMMENT}\n});\n`,
+    );
   });
 
   test('every shape still applies its edits and ends in the same shape', () => {
@@ -104,6 +109,23 @@ describe('unit · withRegistryLines over an existing app', () => {
     const source = `const r = defineRoles({\n  admin: {\n    grants: [\n      'a:b', // kept\n      'c:d',\n    ],\n  },\n});\n`;
     expect(withRegistryLines(ROLES, source)).toBe(
       `const r = defineRoles({\n  admin: {\n    grants: [\n      ${REGISTRY_LINE_COMMENT}\n      'a:b', // kept\n      'c:d',\n    ],\n  },\n});\n`,
+    );
+  });
+
+  test('what is inserted stands at the indentation of the file it goes into', () => {
+    const tabs = 'export const api = defineApi({\n\tactions: [health],\n\tqueries: [],\n});\n';
+    expect(withRegistryLines(API, tabs)).toBe(
+      [
+        'export const api = defineApi({',
+        ...['actions', 'queries', 'jobs', 'tasks'].flatMap((key) => [
+          `\t${key}: [`,
+          `\t\t${REGISTRY_LINE_COMMENT}`,
+          ...(key === 'actions' ? ['\t\thealth,'] : []),
+          '\t],',
+        ]),
+        '});',
+        '',
+      ].join('\n'),
     );
   });
 

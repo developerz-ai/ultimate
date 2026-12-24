@@ -30,6 +30,9 @@ const API_LISTS = ['actions', 'queries', 'jobs', 'tasks'] as const;
 const indentAt = (source: string, at: number): string =>
   /^[ \t]*/.exec(source.slice(source.lastIndexOf('\n', at) + 1))?.[0] ?? '';
 
+/** One indent level as the file writes it: an app that indents by tabs lints by them. */
+const stepOf = (source: string): string => (/^\t/m.test(source) ? '\t' : '  ');
+
 const startsItsLine = (source: string, at: number): boolean =>
   source.slice(source.lastIndexOf('\n', at - 1) + 1, at).trim() === '';
 
@@ -44,7 +47,8 @@ export function listWithLines(source: string, open: number): string {
   const span = source.slice(list.open, list.close + 1);
   if (span.includes(REGISTRY_LINE_COMMENT)) return source;
   const indent = indentAt(source, open);
-  const comment = `${indent}  ${REGISTRY_LINE_COMMENT}`;
+  const inner = indent + stepOf(source);
+  const comment = `${inner}${REGISTRY_LINE_COMMENT}`;
   if (span.includes('\n')) {
     const lineEnd = source.indexOf('\n', open);
     const opensAlone = source.slice(open + 1, lineEnd).trim() === '';
@@ -54,7 +58,7 @@ export function listWithLines(source: string, open: number): string {
     return `${source.slice(0, lineEnd + 1)}${comment}\n${source.slice(lineEnd + 1)}`;
   }
   if (stripComments(source).slice(list.open, list.close + 1) !== span) return source;
-  const rows = list.entries.map((entry) => `${indent}  ${entry.text},\n`).join('');
+  const rows = list.entries.map((entry) => `${inner}${entry.text},\n`).join('');
   const bracket = source[list.close] as string;
   const body = `${source[open] as string}\n${comment}\n${rows}${indent}${bracket}`;
   return `${source.slice(0, open)}${body}${source.slice(list.close + 1)}`;

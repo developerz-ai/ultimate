@@ -33,7 +33,8 @@
 // everywhere since major 32; the SCRIPT halves of two stylesheet rules, `raw-motion-script` and
 // `animated-layout-script`, are report-only by their own declaration, and `x new` writes their
 // `"error"` rows into `guards/shipped.json` (`STRICT_FROM_NEW`). So is one about SOLID 2:
-// `legacy-jsx-attribute`, a camelCase DOM attribute Solid 2 no longer maps, on a native tag.
+// `legacy-jsx-attribute`, a camelCase DOM attribute Solid 2 no longer maps, on a native tag. And one
+// about JOBS: `unawaited-enqueue`, an `.enqueue()` whose promise nobody holds.
 
 import { SHIPPED_GUARD_NAMES as NAMES, type ShippedGuardName } from '../guards-shipped-names';
 import { animatedLayoutPropertyGuardFiles } from './guard-animated-layout-property';
@@ -69,6 +70,7 @@ import { repoUnboundedGuardFiles } from './guard-repo-unbounded';
 import { runtimePinGuardFiles } from './guard-runtime-pin';
 import { semanticInteractiveGuardFiles } from './guard-semantic-interactive';
 import { stateColourGuardFiles } from './guard-state-colour';
+import { unawaitedEnqueueGuardFiles } from './guard-unawaited-enqueue';
 import { unboundedFanoutGuardFiles } from './guard-unbounded-fanout';
 import { undeclaredCustomPropertyGuardFiles } from './guard-undeclared-custom-property';
 import { undeclaredEnvGuardFiles } from './guard-undeclared-env';
@@ -117,6 +119,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'runtime-pin': runtimePinGuardFiles,
   'semantic-interactive': semanticInteractiveGuardFiles,
   'state-colour': stateColourGuardFiles,
+  'unawaited-enqueue': unawaitedEnqueueGuardFiles,
   'unbounded-fanout': unboundedFanoutGuardFiles,
   'undeclared-custom-property': undeclaredCustomPropertyGuardFiles,
   'undeclared-env': undeclaredEnvGuardFiles,
@@ -133,6 +136,7 @@ const STRICT_FROM_NEW: readonly ShippedGuardName[] = [
   'animated-layout-script',
   'legacy-jsx-attribute',
   'raw-motion-script',
+  'unawaited-enqueue',
 ];
 
 /** The names, in the order every list of them is shown. */

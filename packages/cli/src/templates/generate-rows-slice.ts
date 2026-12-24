@@ -2,11 +2,11 @@
 // (`db.<plural>`, its `title` and `price`) through storage, so a slice whose entity is shaped
 // otherwise is refused before a file is planned, and the test helpers are spelled once.
 
-import { stripComments, UltimateError } from '@ultimat3/core';
+import { UltimateError } from '@ultimat3/core';
 import type { FeatureTarget } from './entity';
 import { sortedImports } from './imports';
 import type { NameSet } from './naming';
-import { sliceTakesScaffoldRow } from './slice-foundation';
+import { declaredTables, sliceTakesScaffoldRow } from './slice-foundation';
 import { wrapImport } from './wrap';
 
 /** The slice's files as `x g` read them off the disk: absent when the feature has none yet. */
@@ -33,12 +33,6 @@ export class RowsSliceEntityError extends UltimateError {
     });
   }
 }
-
-/** Every table an `entity.ts` declares, in source order. */
-const declaredTables = (source: string): readonly string[] =>
-  [...stripComments(source).matchAll(/\bentity\(\s*['"]([^'"]+)['"]/g)].map(
-    (match) => match[1] ?? '',
-  );
 
 /** Refuses a slice whose entity is not the scaffolded row; a slice with none gets it planted. */
 export function assertScaffoldRow(kind: string, name: NameSet, target: RowsOptions): void {

@@ -11,7 +11,7 @@ may decide: [GOVERNANCE.md](GOVERNANCE.md). Conduct: [CODE_OF_CONDUCT.md](CODE_O
 ## 🚀 Setup
 
 ```sh
-bun run setup    # bun version check, install, .env.development.local, git hooks
+bun run setup    # bun version check, install, .env.development.local
 bun run verify   # the gate: 21 steps, one command, no --only and no --skip. Green = shippable
 ```
 
@@ -166,7 +166,8 @@ Types: `feat` `fix` `perf` `refactor` `docs` `test` `chore` `ci`. A `!` after th
 breaking change, which for this repo means a major, a `BREAKING —` changelog line and a section in
 `wiki/Upgrading.md` ([cutting a major](docs/architecture/19-cutting-a-major.md)).
 
-Branch from `main`, keep the PR to one change, fill in the checklist in the PR template — including
+Branch from `main`, keep the PR to one change, add its line to `docs/changelog/unreleased.md` when a
+user sees it, fill in the checklist in the PR template — including
 the error-code table for any new `X_*` code.
 
 ## 🧭 Where things live

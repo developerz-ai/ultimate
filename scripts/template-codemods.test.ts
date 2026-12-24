@@ -135,7 +135,7 @@ const fakeGit =
 const SAME = { 'bare:README.md': 'same' };
 
 const CHANGELOG = parseChangelog(
-  '## [Unreleased]\n\nx\n\n## 31.27.0 - 2026-11-14\n\nx\n\n## 31.26.0 - 2026-11-13\n\nx\n',
+  '# Unreleased\n\nx\n\n## 31.27.0 - 2026-11-14\n\nx\n\n## 31.26.0 - 2026-11-13\n\nx\n',
 );
 
 describe('unit · template-codemods, a clone that cannot answer', () => {

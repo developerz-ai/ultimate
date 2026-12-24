@@ -61,8 +61,6 @@ export const healthyReaders = (now: string = new Date().toISOString()): HealthRe
     'next-sync': async () => ({
       runs: [{ conclusion: 'success', status: 'completed', createdAt: now }],
     }),
-    // No superseded major in an empty changelog: no window is owed a lane.
-    'maint-lane': async () => ({ changelog: [], branches: [], distTags: {} }),
     'registry-trust': async () => ({ otp: true, doc: { ok: true } }),
     'private-names-secret': async () => ({
       kind: 'listed',

@@ -1,6 +1,7 @@
 // When two index declarations are ONE index. Split out of `entity.ts` at the 500-line ceiling: a
 // foreign key already indexes its column, and naming it again in `indexes` is not two indexes.
 
+import { samePartial } from './partial-index';
 import type { IndexDef } from './types';
 
 /**
@@ -51,6 +52,6 @@ export function distinctIndexes(declared: readonly IndexDef[]): readonly IndexDe
       // `undefined` means no duplicate asked, so `index` itself asked nothing either.
       return ask === undefined || ask === index.concurrently
         ? index
-        : { ...index, concurrently: ask };
+        : samePartial(index, { ...index, concurrently: ask });
     });
 }

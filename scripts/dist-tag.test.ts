@@ -1,6 +1,6 @@
-// Which npm dist-tag a release publishes under (wiki/Stability.md's support row): the current
-// major's release is `latest`, a patch to the previous major is `maint-<major>`, a prerelease is
-// `next`. The registry is a fixture, so a maintenance publish is proven to leave `latest` alone.
+// Which npm dist-tag a release publishes under (wiki/Stability.md): the current major's release is
+// `latest`, a release of an older major is `maint-<major>`, a prerelease is `next`. The registry is
+// a fixture, so an older major's publish is proven to leave `latest` alone.
 
 import { describe, expect, test } from 'bun:test';
 import { distTagFor, distTagResult, servingTag } from './dist-tag';
@@ -39,7 +39,7 @@ describe('unit · dist-tag · the tag a version publishes under', () => {
 });
 
 describe('unit · dist-tag · read against the registry', () => {
-  test('a dry-run maintenance publish leaves dist-tags.latest unchanged', async () => {
+  test("an older major's publish leaves dist-tags.latest unchanged", async () => {
     const result = await distTagResult('29.4.1', registry('30.2.0'));
     expect(result.ok).toBe(true);
     expect(result.data).toEqual({ version: '29.4.1', latest: '30.2.0', tag: 'maint-29' });

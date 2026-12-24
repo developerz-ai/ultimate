@@ -259,13 +259,11 @@ describe('unit · a commented entity set is added to, and every comment survives
     expect(insertHandleEntries(source, [WIDGET]).source).toBe(source);
   });
 
-  test('a set this cannot add a line to safely is refused: the entry comes back as missing', () => {
-    // An entry whose value spans rows and closes on a row shaped like an entry.
-    const odd = COMMENTED.replace('  posts: post,', '  posts: wrap({\n    zebra: post,\n  }),');
+  test('a value that spans rows is one entry: the new one lands after it, never inside', () => {
+    const wrapped = '  posts: wrap({\n    zebra: post,\n  }),';
+    const odd = COMMENTED.replace('  posts: post,', wrapped);
     const { source, missing } = insertHandleEntries(odd, [WIDGET]);
-    // The line edit would have put `widgets` INSIDE `wrap({ … })`; read back, that is not the
-    // set plus one entry, so nothing is written and the finding names the two lines.
-    expect(missing).toEqual([WIDGET]);
-    expect(source).toBe(odd);
+    expect(missing).toEqual([]);
+    expect(source).toContain(`${wrapped}\n  widgets: widget,\n};`);
   });
 });

@@ -6,7 +6,7 @@
 // "who was let in" is the half an audit actually needs.
 import { type Ctx, DEFAULT_ENVIRONMENT, tryResolveEnvironment } from '@ultimat3/core';
 import { decisionObserved, emitDecision } from './decisions';
-import type { Policy, PolicyDecision, TraceEntry } from './policy';
+import { decisionOf, type Policy, type PolicyDecision, type TraceEntry } from './policy';
 import type { Actor } from './roles';
 import type { Surface } from './surfaces';
 
@@ -69,7 +69,8 @@ export const evaluate = <I, R = unknown>(
 ): PolicyEvaluation => {
   const trace: TraceEntry[] = [];
   const wanted = options?.trace ?? traceByDefault();
-  const decision = policy.run(
+  const decision = decisionOf(
+    policy,
     {
       input: args.input,
       actor: args.actor,

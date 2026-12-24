@@ -1,7 +1,6 @@
-// Single responsibility: a `DbClient` that records instead of connecting. Every test in this
-// package — and every app test that wants to assert "the action wrote one row" — runs against it
-// via `setDbClient()`. Recording the exact text and values is what makes migration, transaction
-// and drift behaviour assertable with no database and no Docker.
+// Single responsibility: a `DbClient` that records instead of connecting — a TEST double. It pins
+// what was SENT (text, values, order); it executes nothing, so whether Postgres accepts the SQL is
+// a question for `pgliteClient()` (issue #1781). Exported from `@ultimat3/db` and kept there.
 
 import type { DbClient } from './client';
 import type { SqlFragment } from './sql';
@@ -49,6 +48,15 @@ const DEFAULT_STUBS: readonly Stub[] = [
   { match: /pg_try_advisory_lock/, response: { rows: [{ locked: true }] } },
 ];
 
+/**
+ * A `DbClient` that records every statement and answers from canned stubs.
+ *
+ * @remarks **Test-only.** It checks SQL TEXT, not SQL: a statement Postgres would refuse, or would
+ * answer differently from the stub, passes. Use it to pin what is sent — the order, the bound
+ * values, that nothing was sent — and run any case whose verdict depends on what the database
+ * answers on `pgliteClient()` (a real Postgres in-process). Never an app's runtime client: it
+ * persists nothing. Exported for app tests; that export is stable, not an invitation.
+ */
 export function recordingClient(): RecordingClient {
   const statements: RecordedStatement[] = [];
   const stubs: Stub[] = [...DEFAULT_STUBS];

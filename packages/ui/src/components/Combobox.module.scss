@@ -7,12 +7,19 @@
 
 .control {
   @include t.control;
+  // The listbox hangs from it.
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: t.space(2);
 
   &:focus-within {
     border-color: t.role('accent');
+
+    // Where the palette is the reader's, a border's colour says nothing; an outline is drawn.
+    @media (forced-colors: active) {
+      outline: t.stroke(thick) solid;
+    }
   }
 }
 

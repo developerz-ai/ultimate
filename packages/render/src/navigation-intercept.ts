@@ -11,11 +11,12 @@ import { modalAddress } from './navigation-modal-rules';
 import type { PressTracker } from './navigation-press';
 import { formVerdict, linkVerdict, NAVIGATION_PREFETCH_DELAY_MS } from './navigation-rules';
 import type { ScrollKeeper } from './navigation-scroll';
+import { submissions } from './navigation-submit';
 
 /** What a listener may start: a soft visit, a POST, or a Back that the page on screen answers. */
 type Navigate = (
   url: string,
-  options?: { method?: 'POST'; body?: BodyInit; history?: 'none' },
+  options?: { method?: 'POST'; body?: BodyInit; page?: string; history?: 'none' },
 ) => Promise<void>;
 
 /**
@@ -38,9 +39,16 @@ export function interceptNavigation(
   prefetch: (url: string) => void,
   /** A Back/Forward landed: the router's own Back is no longer traversing. */
   popped: () => void,
-  reconcile: () => void,
+  reconcile: (late?: Event) => void,
+  /** A form's POST is leaving: what was typed into it is kept (`navigation-draft.ts`). */
+  keep: (form: HTMLFormElement, url: string) => void,
+  /** The tab was handed to the browser, which is loading a document over the page on screen. */
+  left: () => boolean,
+  /** Where the document on screen stands: `rendered`, or a refused POST's form. */
+  place: () => string,
 ): Interception {
   const doc = win.document;
+  const [take, free, lend, freeAll] = submissions(win);
   /** The pending prefetch of a hover, cancelled by anything that navigates. */
   let intent: number | undefined;
   const cancelIntent = (): void => win.clearTimeout(intent);
@@ -61,17 +69,28 @@ export function interceptNavigation(
     if (verdict.kind !== 'soft') return;
     event.preventDefault();
     // A link to the page beneath an open modal (its Cancel) closes the modal: nothing is fetched.
-    if (modal.address !== undefined && withoutFragment(verdict.url) === rendered()) modal.close();
+    if (modal.address !== undefined && withoutFragment(verdict.url) === place()) modal.close();
     else void navigate(verdict.url);
   };
 
   const onSubmit = (event: SubmitEvent): void => {
     const form = event.target;
-    // An untrusted tab (`answerMovesTab`) leaves every form to the browser.
-    if (!(form instanceof HTMLFormElement) || untrusted()) return;
+    if (!(form instanceof HTMLFormElement)) return;
     const { facts, fields } = submitFacts(win, form, event.submitter, event.defaultPrevented);
     const verdict = formVerdict(facts);
-    if (verdict.kind === 'native') return;
+    // An untrusted tab (`answerMovesTab`) leaves every form to the browser.
+    const browsers = verdict.kind === 'native' || untrusted();
+    // A write in THIS tab, whoever sends it: one that opens another tab leaves the page as it is.
+    const writes =
+      facts.method === 'post' && !facts.defaultPrevented && /^(_self)?$/.test(facts.target);
+    if (writes && !take(form)) {
+      event.preventDefault();
+      return;
+    }
+    if (browsers) {
+      if (writes) lend(form);
+      return;
+    }
     event.preventDefault();
     if (verdict.kind === 'get') {
       void navigate(verdict.url);
@@ -81,7 +100,15 @@ export function interceptNavigation(
       verdict.encoding === 'multipart'
         ? fields
         : new URLSearchParams(facts.fields.map(([name, value]) => [name, value]));
-    void navigate(verdict.url, { method: 'POST', body });
+    // The address on screen, not `rendered()`: a refusal shown in place is the ACTION's document at
+    // the form's address, and the form it drew is submitted from there. No fragment: `''` drops it.
+    const page = new URL(modal.address ?? '', win.location.href).href;
+    keep(form, page);
+    // Until the page its redirect names is on screen, not until the redirect: the form is still
+    // there to press while that page is on its way.
+    void navigate(verdict.url, { method: 'POST', body, page }).finally(() =>
+      (left() ? lend : free)(form),
+    );
   };
 
   const onIntent = (event: Event): void => {
@@ -110,7 +137,7 @@ export function interceptNavigation(
     const same =
       entry !== undefined
         ? wanted === rendered()
-        : new URL(url).pathname === new URL(rendered()).pathname;
+        : new URL(url).pathname === new URL(place()).pathname;
     if (!same) {
       void navigate(url, { history: 'none' });
       return;
@@ -149,6 +176,7 @@ export function interceptNavigation(
   return [
     cancelIntent,
     () => {
+      freeAll();
       for (const [target, type, listener, options] of listeners) {
         target.removeEventListener(type, listener, options);
       }

@@ -9,13 +9,14 @@
 import { classifyThrown } from '@ultimat3/core';
 import type { JobRunArgs } from '@ultimat3/jobs';
 import { attemptDelivery } from './attempt';
-import type { NotifyChannel } from './channel';
+import type { BulkNotifyChannel, NotifyChannel } from './channel';
 import { isBulkChannel } from './channel';
 import { NotifyFanoutTooWideError } from './errors';
 import { flushDigest } from './fanout-digest';
+import { allowedBy, eventGate } from './fanout-gate';
 import { settledPool } from './fanout-pool';
-import type { Tally, Walk } from './fanout-walk';
-import { chunksOf, countSend, NOTIFY_DELIVERY_WIDTH } from './fanout-walk';
+import type { StepCounts, Tally, Walk } from './fanout-walk';
+import { chunksOf, countStep, NOBODY, NOTIFY_DELIVERY_WIDTH, sendCounts } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { NotifyPayload, NotifyPlan, NotifyReport, ResolvedDelivery } from './plan';
 import { notifyStores } from './stores';
@@ -85,75 +86,81 @@ async function deliverOne<Params>(
   walk: Walk<Params>,
   delivery: ResolvedDelivery<Params>,
 ): Promise<void> {
-  const { event, ctx, tally } = walk;
-  // AFTER the sleep above, which is `noticed`'s documented order and the half most hand-rolled
-  // versions get wrong: a five-minute delay whose condition went false in minute three must send
-  // nothing. Evaluating before the wait would decide on a world that no longer exists.
-  if (delivery.when !== undefined && !(await delivery.when({ event, ctx }))) {
-    tally.skipped += walk.audience.length;
-    return;
-  }
-  if (delivery.unless !== undefined && (await delivery.unless({ event, ctx }))) {
-    tally.skipped += walk.audience.length;
-    return;
-  }
+  const { event, tally, step } = walk;
+  const { channel } = delivery;
+  const wants = eventGate(walk, delivery);
 
-  const channel = delivery.channel;
-  if (delivery.digestMs !== undefined || isBulkChannel(channel)) {
-    const allowed: Recipient[] = [];
-    for (const chunk of chunksOf(walk.audience))
-      allowed.push(...(await allowedBy(walk, channel.name, chunk)));
-    if (allowed.length === 0) return;
-    if (delivery.digestMs !== undefined) {
-      // `notifier()` refused a digest on a bulk channel at declaration, so this narrowing cannot
-      // fail at run time — it is here because the type system cannot read that refusal.
-      if (isBulkChannel(channel)) return;
-      await flushDigest({ walk, channel: channel as NotifyChannel<Params>, delivery, allowed });
-      return;
-    }
-    if (!isBulkChannel(channel)) return;
-    const claim = {
-      notifier: walk.plan.name,
-      key: event.key,
-      // ONE row for the audience: a bulk send is one thing, and half of it is not a state this
-      // package can represent.
-      recipient: null,
-      channel: channel.name,
-    };
-    const sent = await walk.step.run(`deliver:${channel.name}`, (signal) =>
-      attemptDelivery(
-        {
-          ledger: notifyStores().ledger,
-          claim,
-          notifier: walk.plan.name,
-          channel: channel.name,
-          recipients: allowed.length,
-          ctx,
-          send: (abort) =>
-            channel.deliver({ ctx, recipients: allowed, event, batch: [event], signal: abort }),
-        },
-        signal,
-      ),
+  if (isBulkChannel(channel)) {
+    // `notifier()` refused a digest on a bulk channel at declaration, so there is none to look for.
+    const counts = await step.run(`deliver:${channel.name}`, async (signal) =>
+      (await wants(event))
+        ? deliverBulk(walk, channel, signal)
+        : { ...NOBODY, skipped: walk.audience.length },
     );
-    countSend(tally, sent);
+    // A boolean is what this step answered before it held its own gates: a run parked across the
+    // upgrade replays one.
+    countStep(tally, typeof counts === 'boolean' ? sendCounts(counts) : counts);
     return;
   }
 
   const one = channel as NotifyChannel<Params>;
+  if (delivery.digestMs !== undefined) {
+    await flushDigest({ walk, channel: one, delivery, wants });
+    return;
+  }
+
   let index = 0;
   for (const chunk of chunksOf(walk.audience)) {
     // Named by the chunk's place in the audience the `open` step froze — never by who in it was
     // ALLOWED, which is re-read on a retry: a name over the allowed list would replay a stored
     // chunk for a different set of people. Each chunk is ONE step: a retry re-runs the chunk, and
     // the ledger answers `sent` for every recipient it already reached (counted `replayed`).
-    const name = `deliver:${channel.name}:chunk-${String(index)}`;
+    const name = `deliver:${one.name}:chunk-${String(index)}`;
     index += 1;
-    const allowed = await allowedBy(walk, channel.name, chunk);
-    if (allowed.length === 0) continue;
-    const counts = await walk.step.run(name, (signal) => deliverChunk(walk, one, allowed, signal));
-    tally.delivered += counts.delivered;
-    tally.replayed += counts.replayed;
+    const counts = await step.run(name, async (signal): Promise<StepCounts> => {
+      if (!(await wants(event))) return { ...NOBODY, skipped: chunk.length };
+      const allowed = await allowedBy(walk, one.name, chunk);
+      const sent = await deliverChunk(walk, one, allowed, signal);
+      return { ...sent, suppressed: chunk.length - allowed.length };
+    });
+    countStep(tally, counts);
   }
+}
+
+/** ONE send for the whole audience, whoever in it the preferences allow. */
+async function deliverBulk<Params>(
+  walk: Walk<Params>,
+  channel: BulkNotifyChannel<Params>,
+  signal: AbortSignal,
+): Promise<StepCounts> {
+  const { event, ctx } = walk;
+  const allowed: Recipient[] = [];
+  for (const chunk of chunksOf(walk.audience)) {
+    allowed.push(...(await allowedBy(walk, channel.name, chunk)));
+  }
+  const suppressed = walk.audience.length - allowed.length;
+  if (allowed.length === 0) return { ...NOBODY, suppressed };
+  const sent = await attemptDelivery(
+    {
+      ledger: notifyStores().ledger,
+      claim: {
+        notifier: walk.plan.name,
+        key: event.key,
+        // ONE row for the audience: a bulk send is one thing, and half of it is not a state this
+        // package can represent.
+        recipient: null,
+        channel: channel.name,
+      },
+      notifier: walk.plan.name,
+      channel: channel.name,
+      recipients: allowed.length,
+      ctx,
+      send: (abort) =>
+        channel.deliver({ ctx, recipients: allowed, event, batch: [event], signal: abort }),
+    },
+    signal,
+  );
+  return { ...sendCounts(sent), suppressed };
 }
 
 /**
@@ -168,7 +175,7 @@ async function deliverChunk<Params>(
   channel: NotifyChannel<Params>,
   allowed: readonly Recipient[],
   signal: AbortSignal,
-): Promise<{ delivered: number; replayed: number }> {
+): Promise<StepCounts> {
   const { event, ctx } = walk;
   const outcomes = await settledPool(
     allowed,
@@ -213,31 +220,4 @@ async function deliverChunk<Params>(
     throw failures.find((error) => classifyThrown(error) !== 'terminal') ?? failures[0];
   }
   return answer;
-}
-
-/**
- * The preference gate, ONE read per chunk and channel — deliberately NOT inside a durable step. It
- * is a read, so replaying it costs a query rather than a row, and re-asking on a retry is the more
- * correct answer anyway: somebody who opted out during a five-minute `wait` should not receive the
- * mail the first attempt had already decided to send. The answer is intersected with the chunk:
- * an id the store invents reaches nobody.
- */
-async function allowedBy<Params>(
-  walk: Walk<Params>,
-  channel: string,
-  chunk: readonly Recipient[],
-): Promise<readonly Recipient[]> {
-  const { preferences } = notifyStores();
-  const ids = new Set(
-    await preferences.allowsMany({
-      recipients: chunk,
-      notifier: walk.plan.name,
-      channel,
-      event: walk.event,
-      ctx: walk.ctx,
-    }),
-  );
-  const allowed = chunk.filter((recipient) => ids.has(recipient.id));
-  walk.tally.suppressed += chunk.length - allowed.length;
-  return allowed;
 }

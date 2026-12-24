@@ -22,7 +22,7 @@
 #     docker/docker-compose.test.yml up postgres`.
 #
 # Every published port binds loopback (127.0.0.1; `postgres-tls` adds 127.0.0.2) — the credentials
-# are in this file. The host ports are deliberately off the defaults (15xxx/16xxx/19xxx): a fresh
+# are in this file. The host ports are deliberately off the defaults (11xxx/14xxx-16xxx/19xxx): a fresh
 # checkout must bring this stack up beside an active run that already holds 5432, 6379, 9000 and
 # the other defaults. Container-side ports stay at their defaults; only the host side moves.
 
@@ -88,7 +88,7 @@ services:
   # just wrote and the real server reads it on its first start: `samenet`, the compose network only.
   postgres:
     <<: *postgres
-    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     entrypoint:
       - sh
       - -c
@@ -96,7 +96,14 @@ services:
         echo 'echo "host replication all samenet scram-sha-256" >> "$$PGDATA/pg_hba.conf"'
         > /docker-entrypoint-initdb.d/replication.sh && exec docker-entrypoint.sh "$$@"
       - postgres
-    command: ['postgres']
+    # pgvector 1.0 flipped hnsw.iterative_scan's default from off to strict_order. The recall suite
+    # asserts a search leaves the pinned session reading its default ('off'), so hold the old
+    # default here rather than let the image's new one leak through. This is a server argument, not
+    # an initdb one: the setting needs the extension loaded, which happens after initdb.
+    command:
+      - postgres
+      - -c
+      - hnsw.iterative_scan=off
     ports: ['127.0.0.1:15432:5432']
 
   # A PHYSICAL standby of `postgres`, streaming, for the suites that pause its replay
@@ -107,7 +114,7 @@ services:
   # standby that may be gone. The cluster is a subdirectory, which `pg_basebackup` creates 0700.
   postgres-standby:
     <<: *silent
-    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     depends_on:
       postgres:
         condition: service_healthy
@@ -278,7 +285,7 @@ services:
   # this server and not the four it was measured against: docs/history/test-services.md.
   s3:
     <<: *silent
-    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
     environment:
       VGW_BACKEND: posix
       VGW_BACKEND_ARG: /data
@@ -293,6 +300,31 @@ services:
     ports: ['127.0.0.1:19000:9000']
     healthcheck:
       test: ['CMD', 'nc', '-z', '127.0.0.1', '9000']
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # The SMTP server `mail-driver-conformance-smtp.live.test.ts` drives over STARTTLS and AUTH — a
+  # real one, because the driver's own tests only ever meet a server written beside it (#1778).
+  # STARTTLS is REQUIRED and AUTH is only advertised once it has run, so a send that lands proved
+  # both. The certificate is Mailpit's own self-signed one (`sans:`), minted at start, so the
+  # service mounts no volume; the suite reads it off the handshake and trusts exactly that. The
+  # message store is the tmpfs; the web UI and its API are published nowhere.
+  mailpit:
+    <<: *silent
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_SMTP_TLS_CERT: sans:localhost,127.0.0.1
+      MP_SMTP_TLS_KEY: sans:localhost,127.0.0.1
+      MP_SMTP_REQUIRE_STARTTLS: 'true'
+      MP_SMTP_AUTH: ultimate:ultimate-smtp
+      MP_DISABLE_VERSION_CHECK: 'true'
+      MP_QUIET: 'true'
+    tmpfs: [/data]
+    ports: ['127.0.0.1:11025:1025']
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
       interval: 1s
       timeout: 3s
       retries: 30

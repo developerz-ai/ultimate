@@ -4,6 +4,7 @@
 import type { Ctx } from '@ultimat3/core';
 import { emptyClauseList } from './errors';
 import { actorHas } from './grant-index';
+import { isNonAnswer, nonAnswerDenial } from './non-answer';
 import {
   assertPermission,
   type KnownPermission,
@@ -127,15 +128,32 @@ export const isDecision = (value: unknown): value is PolicyDecision => {
  * `true` allows. Everything that is not `true` and not a decision DENIES: a predicate is typed
  * `boolean | PolicyDecision`, but a JS caller, an `as` and a forgotten `return` all hand back
  * something else, and passing it through made `decision.allowed` a bare `TypeError` out of `run`.
+ * That denial is marked (`non-answer.ts`), because no combinator may invert it.
  */
 const asDecision = (result: unknown, label: string): PolicyDecision => {
   if (result === true) return ALLOWED;
   if (isDecision(result)) return result;
-  return denied(
-    result === false
-      ? `${label} predicate returned false`
-      : `${label} predicate returned neither a boolean nor a decision`,
+  if (result === false) return denied(`${label} predicate returned false`);
+  return nonAnswerDenial(
+    label,
+    result,
+    `${label} predicate returned neither a boolean nor a decision`,
   );
+};
+
+/**
+ * One policy's decision, held to the shape. `Policy` is an interface, so an app may hand over a
+ * `run` this package never built: a Promise or `{ allowed: 'yes' }` out of it is no decision either.
+ */
+export const decisionOf = <I, R>(
+  policy: Policy<I, R>,
+  args: PolicyArgs<I, R>,
+  recorder: Recorder | undefined,
+  depth?: number,
+): PolicyDecision => {
+  const decision: unknown = policy.run(args, recorder, depth);
+  if (isDecision(decision)) return decision;
+  return nonAnswerDenial(policy.label, decision, `${policy.label} run() returned no decision`);
 };
 
 /** Which predicate a permission clause carries — and so what it may read. */
@@ -211,7 +229,9 @@ const permissionClause = <I, R>(
       // Read into a PLAIN decision here: a returned object's `allowed`, `reason` or `code` may be a
       // getter, and one that throws must land in this catch, not in `record()` below it.
       const read = asDecision(clause.predicate(actorArgs(gated.actor, args.ctx)), label);
-      decision = read.allowed ? ALLOWED : denied(read.reason, read.code);
+      if (read.allowed) decision = ALLOWED;
+      // Kept as it is: a copy would lose the mark, and `not()` would invert it.
+      else decision = isNonAnswer(read) ? read : denied(read.reason, read.code);
     } catch {
       // Not swallowed: undecided, so the full evaluation runs the predicate again and its throw
       // propagates THERE — only if that evaluation reaches this clause. Throwing here would turn
@@ -343,28 +363,46 @@ export const and = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Polic
     policies,
     (args, recorder, depth) => {
       for (const policy of policies) {
-        const decision = policy.run(args, recorder, depth);
+        const decision = decisionOf(policy, args, recorder, depth);
         if (!decision.allowed) return decision;
       }
       return ALLOWED;
     },
     // Any clause that denies whatever the input is denies the conjunction whatever the input is —
-    // even past an undecided clause to its left, whose own verdict could only add a denial.
+    // even past an undecided clause to its left, whose own verdict could only add a denial. Except a
+    // non-answer: `not()` inverts the "no" that clause may give and never this, so which of the two
+    // the conjunction reports waits for the full evaluation.
     (args, recorder, depth) => {
       let undecided = false;
       for (const policy of policies) {
         const decision = preInputRun(policy, args, recorder, depth);
         if (decision === undefined) undecided = true;
-        else if (!decision.allowed) return decision;
+        else if (!decision.allowed)
+          return undecided && isNonAnswer(decision) ? undefined : decision;
       }
       return undecided ? undefined : ALLOWED;
     },
   );
 };
 
+/** A denial that states no fact about this actor's grants, so `not()` must not read it as a "no". */
+const undecidable = (decision: PolicyDecision): boolean =>
+  !decision.allowed && (decision.code === 'X_UNAUTHENTICATED' || isNonAnswer(decision));
+
+/**
+ * The denial a disjunction reports: the LAST one, unless an earlier clause was `undecidable` — that
+ * one is kept, and `X_UNAUTHENTICATED` over a predicate that gave no answer.
+ */
+const reportedDenial = (held: PolicyDecision, next: PolicyDecision): PolicyDecision => {
+  if (!undecidable(held)) return next;
+  if (!undecidable(next)) return held;
+  return isNonAnswer(next) ? held : next;
+};
+
 /**
  * First allowance wins; if none allow, the LAST denial is reported — **except** that a denial
- * carrying `X_UNAUTHENTICATED` outranks one that does not.
+ * carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, outranks one that
+ * does not.
  *
  * That exception is what makes `not()`'s rule below true of a TREE rather than only of a direct
  * `can()` child. `not(or(can('order:internal'), deny('read-only mode')))` allowed `actor: null`:
@@ -386,21 +424,18 @@ export const or = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Policy
     `or(${policies.map((policy) => policy.label).join(', ')})`,
     policies,
     (args, recorder, depth) => {
-      let last: PolicyDecision = denied('no clause allowed this actor');
-      let unauthenticated: PolicyDecision | undefined;
+      let denial: PolicyDecision = denied('no clause allowed this actor');
       for (const policy of policies) {
-        const decision = policy.run(args, recorder, depth);
+        const decision = decisionOf(policy, args, recorder, depth);
         if (decision.allowed) return ALLOWED;
-        if (decision.code === 'X_UNAUTHENTICATED') unauthenticated = decision;
-        last = decision;
+        denial = reportedDenial(denial, decision);
       }
-      return unauthenticated ?? last;
+      return denial;
     },
     // Decided only when some clause allows, or every clause denies; one undecided clause could
     // still allow, so the disjunction waits for the input.
     (args, recorder, depth) => {
-      let last: PolicyDecision = denied('no clause allowed this actor');
-      let unauthenticated: PolicyDecision | undefined;
+      let denial: PolicyDecision = denied('no clause allowed this actor');
       let undecided = false;
       for (const policy of policies) {
         const decision = preInputRun(policy, args, recorder, depth);
@@ -409,11 +444,9 @@ export const or = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Policy
           continue;
         }
         if (decision.allowed) return ALLOWED;
-        if (decision.code === 'X_UNAUTHENTICATED') unauthenticated = decision;
-        last = decision;
+        denial = reportedDenial(denial, decision);
       }
-      if (undecided) return undefined;
-      return unauthenticated ?? last;
+      return undecided ? undefined : denial;
     },
   );
 };
@@ -426,18 +459,20 @@ export const or = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Policy
  * everyone who is not internal, anonymous callers first*. That is how a "public unless internal"
  * route becomes a public internal route: the mistake is invisible in `and(can(…), not(can(…)))`
  * because the first clause carries the authentication, and it ships the moment someone simplifies.
+ *
+ * A predicate that gave no answer (a Promise, a forgotten `return`, `1`) is propagated for the same
+ * reason: `not(can('post:read', async ({ row }) => row.banned))` let every banned actor in.
  */
 export const not = <I, R = unknown>(policy: Policy<I, R>): Policy<I, R> => {
   const invert = (decision: PolicyDecision): PolicyDecision => {
     if (decision.allowed) return denied(`not(${policy.label}) — inner clause allowed`);
-    if (decision.code === 'X_UNAUTHENTICATED') return decision;
-    return ALLOWED;
+    return undecidable(decision) ? decision : ALLOWED;
   };
   return combined(
     'not',
     `not(${policy.label})`,
     [policy],
-    (args, recorder, depth) => invert(policy.run(args, recorder, depth)),
+    (args, recorder, depth) => invert(decisionOf(policy, args, recorder, depth)),
     (args, recorder, depth) => {
       const decision = preInputRun(policy, args, recorder, depth);
       return decision === undefined ? undefined : invert(decision);

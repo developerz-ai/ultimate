@@ -46,6 +46,17 @@ export interface RouteFact {
   readonly budget?: { readonly js?: string };
   /** Which surface the route lives in — `site` may never import from `app`. */
   readonly surface?: 'site' | 'app' | 'api';
+  /**
+   * Every permission the page asks for, the coarse gate first — `'public'` when it asks for none,
+   * and is served to everyone. Written for every route, so absent means the file is older than the
+   * field and says nothing: never read it as public.
+   */
+  readonly permissions?: 'public' | readonly string[];
+  /**
+   * Who may keep the page: nobody, the visitor's own browser, or a shared cache (a CDN) that answers
+   * other visitors with it. Written for every route, as `permissions` is.
+   */
+  readonly cache?: 'no-store' | 'private' | 'shared';
 }
 
 /** One scope of an admin list: a tab, by name. */

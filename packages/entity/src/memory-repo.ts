@@ -28,6 +28,7 @@ import {
 import { judgedRules } from './judged-write';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
+import { memoryDeletes } from './memory-delete';
 import { memoryJournal } from './memory-journal';
 import { memoryLatestBy } from './memory-latest-by';
 import { memoryLifecycle } from './memory-lifecycle';
@@ -38,7 +39,7 @@ import { type MemoryTables, memoryTable, sameTenantJudge } from './memory-same-t
 import { afterCursor } from './memory-seek';
 import { StoredRows, uniqueIndex, uniqueViolation } from './memory-unique';
 import { judgeUpdate, mergedRow } from './memory-update';
-import { memoryUpsertAll } from './memory-upsert';
+import { type BatchJudged, memoryUpsertAll } from './memory-upsert';
 import { registerMemoryScan, resolveMemoryVias } from './memory-via';
 import { assertPageBytes } from './page-bytes';
 import type { RowUpdate } from './patch-increment';
@@ -92,6 +93,7 @@ export const memoryRepo = <Row>(
   /** The trigger half: history and counters, after every stored change (`memory-lifecycle.ts`). */
   const changed = memoryLifecycle(entity as EntityCore, tables);
   const judgeReferences = sameTenantJudge(entity, tables);
+  const removeAll = memoryDeletes({ entity, tables, rows, storeKey, changed });
   const locks = memoryLocks();
   /** The stamp a soft delete writes: `deletedAt`, and a searchable entity's version advanced. */
   const softDeletion = () =>
@@ -155,8 +157,8 @@ export const memoryRepo = <Row>(
     options: RepoOptions | undefined,
     operation: string,
     from?: string,
-    /** `insertAll` judged every unique key of its batch already, against one index. */
-    uniquesJudged = false,
+    /** What the caller judged for its whole batch: alone, a row stored before its parent is refused. */
+    judged: BatchJudged = {},
     /** A filtered write's: an app-only rule reading no column its patch sets is not judged. */
     rules: readonly Invariant<Row>[] = entity.$invariants,
   ): Row => {
@@ -170,10 +172,10 @@ export const memoryRepo = <Row>(
     // out of this tenant is refused by the same call that refuses an insert into another one.
     assertRowTenant(entity.$name, entity.$tenantColumn, operation, row);
     assertInvariants(entity.$name, rules, row);
-    judgeReferences(row);
+    if (judged.references !== true) judgeReferences(row);
     const key = storeKey(row);
     if (key !== from && rows.has(key)) throw uniqueViolation(entity, `${entity.$table}_pkey`);
-    const clash = uniquesJudged ? undefined : rows.clash(row, from);
+    const clash = judged.uniques === true ? undefined : rows.clash(row, from);
     if (clash !== undefined) throw uniqueViolation(entity, clash);
     const moved = from !== undefined && from !== key ? rows.get(from) : undefined;
     const previous = rows.get(key);
@@ -253,12 +255,12 @@ export const memoryRepo = <Row>(
     // which refuses as one. A row this batch refuses used to leave the rows before it stored:
     // the write was a loop, and the loop stopped half way through.
     const merged = judgeUpdate(entity, found, patch, untouched(found), storeKey, op, rules);
-    for (const row of merged) judgeReferences(row);
+    for (const row of merged) judgeReferences(row, merged);
     // Judged whole, yet each row still meets the rows stored as it lands: one refused undoes the
     // rows before it, as `deleteWhere`'s loop does and as Postgres rolls its statement back.
     const written = undoingBatch(options?.tx, (tx) =>
       merged.map((row, at) =>
-        write(row, { ...options, tx }, op, storeKey(found[at]), false, rules),
+        write(row, { ...options, tx }, op, storeKey(found[at]), { references: true }, rules),
       ),
     );
     if (written.length <= MAX_ASSERTED_ROWS) writtenRowsSink()?.(written);
@@ -334,7 +336,8 @@ export const memoryRepo = <Row>(
         if (clash !== undefined) throw uniqueViolation(entity, clash);
         taken.add(row);
       }
-      return batch.map((row) => write(row, options, 'insertAll', undefined, true));
+      const judged = { uniques: true, references: true } as const;
+      return batch.map((row) => write(row, options, 'insertAll', undefined, judged));
     }),
 
     upsertAll: writing(async (given, args) =>
@@ -363,20 +366,10 @@ export const memoryRepo = <Row>(
         if (entity.$softDelete) {
           const stamp = softDeletion();
           const rules = judgedRules(entity, stamp);
-          write(
-            mergedRow(entity, current, stamp),
-            options,
-            'delete',
-            storeKey(current),
-            false,
-            rules,
-          );
+          write(mergedRow(entity, current, stamp), options, 'delete', storeKey(current), {}, rules);
           return;
         }
-        const key = storeKey(current);
-        (options?.tx ?? memoryJournal())?.onRollback(() => rows.set(key, current));
-        rows.delete(key);
-        changed(current, undefined, options?.tx ?? memoryJournal());
+        removeAll([current], options?.tx);
       });
     }),
 
@@ -391,19 +384,14 @@ export const memoryRepo = <Row>(
       const stamp = softDeletion();
       const rules = judgedRules(entity, stamp);
       if (entity.$softDelete && rules.some(isAppOnly)) assertedBound(doomed.length, 'deleteWhere');
-      undoingBatch(options?.tx, (tx) => {
-        for (const row of doomed) {
-          if (entity.$softDelete) {
+      if (entity.$softDelete) {
+        undoingBatch(options?.tx, (tx) => {
+          for (const row of doomed) {
             const at = storeKey(row);
-            write(mergedRow(entity, row, stamp), { tx }, 'deleteWhere', at, false, rules);
-            continue;
+            write(mergedRow(entity, row, stamp), { tx }, 'deleteWhere', at, {}, rules);
           }
-          const key = storeKey(row);
-          tx.onRollback(() => rows.set(key, row));
-          rows.delete(key);
-          changed(row, undefined, tx);
-        }
-      });
+        });
+      } else removeAll(doomed, options?.tx);
       // Past the judged bound the rows are not handed over, as Postgres's `counted` decides.
       if (doomed.length <= MAX_ASSERTED_ROWS) writtenRowsSink()?.(doomed);
       return doomed.length;
@@ -431,11 +419,13 @@ export const memoryRepo = <Row>(
         return row !== undefined && visibleTo({})(row) && matchesPlan(plan.scope, row) ? [row] : [];
       });
       const merged = judgeUpdateMany(entity, plan, found, untouched(found), storeKey);
-      for (const row of merged) judgeReferences(row);
+      for (const row of merged) judgeReferences(row, merged);
       // A batch whose END state is unique can still meet a stored value part way — `c` takes `b`'s
       // slug before `b` lets it go — and Postgres refuses that statement whole: so is this loop.
       const written = undoingBatch(options?.tx, (tx) =>
-        merged.map((row, at) => write(row, { ...options, tx }, 'updateMany', storeKey(found[at]))),
+        merged.map((row, at) =>
+          write(row, { ...options, tx }, 'updateMany', storeKey(found[at]), { references: true }),
+        ),
       );
       if (written.length <= MAX_ASSERTED_ROWS) writtenRowsSink()?.(written);
       return written.length;

@@ -64,6 +64,13 @@ describe('every UI_KEYS entry is resolved by something', () => {
    * component should be rendering it.
    */
   const APP_FACING: readonly string[] = ['cancel', 'confirm', 'menu', 'more'];
+  /**
+   * Keys the page DOCUMENT resolves for the client router, which has no translator of its own: the
+   * word reaches it in a `<meta>`. Each names the file that resolves it, and that file is read.
+   */
+  const DOCUMENT_FACING: Readonly<Record<string, string>> = {
+    unsent: '../../cli/src/page-navigation.ts',
+  };
 
   test('a key nothing calls ui.t() with is dead, unless it is declared app-facing', async () => {
     const files = [...new Bun.Glob('**/*.{ts,tsx}').scanSync({ cwd: import.meta.dir })].filter(
@@ -78,9 +85,18 @@ describe('every UI_KEYS entry is resolved by something', () => {
       sources.flatMap((text) => [...text.matchAll(/UI_KEYS\.(\w+)/g)].map((m) => m[1] ?? '')),
     );
     const unresolved = Object.keys(UI_KEYS).filter(
-      (name) => !resolved.has(name) && !APP_FACING.includes(name),
+      (name) =>
+        !resolved.has(name) && !APP_FACING.includes(name) && !Object.hasOwn(DOCUMENT_FACING, name),
     );
     expect(unresolved).toEqual([]);
+  });
+
+  test('a document-facing key is resolved by the file it names', async () => {
+    const keys = new Map<string, string>(Object.entries(UI_KEYS));
+    for (const [name, file] of Object.entries(DOCUMENT_FACING)) {
+      const source = await Bun.file(`${import.meta.dir}/${file}`).text();
+      expect(source).toContain(`t('${String(keys.get(name))}')`);
+    }
   });
 
   test('an app-facing key is still a real entry in the table', () => {

@@ -28,6 +28,12 @@ export interface PoolListeners {
   ): Promise<DbSubscription>;
   /** The pool behind every session is gone: establish each again on the current one. */
   redial(): void;
+  /**
+   * The pool behind every session is being replaced and still answers: establish each on the current
+   * one, and end the old session only then. Left on, it would deliver every payload a second time
+   * for as long as the replaced pool has work to finish.
+   */
+  move(): void;
   /** `close()` ended every session, and the client is done with them. */
   drop(): void;
 }
@@ -37,6 +43,8 @@ interface Held {
   readonly onNotify: (payload: string) => void;
   readonly onListening: (() => void) | undefined;
   session: Session | undefined;
+  /** The session `move` is leaving, still delivering until the new one is established. */
+  leaving: Session | undefined;
   /** Moved by each redial: a dial the next retirement overtook is nobody's. */
   dial: number;
   cancelRetry: () => void;
@@ -86,6 +94,9 @@ export function poolListeners(
         }
         entry.session = session;
         entry.refusals.passed();
+        const { leaving } = entry;
+        entry.leaving = undefined;
+        if (leaving !== undefined) void end(leaving);
       },
       (error: unknown) => {
         if (overtaken()) return;
@@ -110,6 +121,7 @@ export function poolListeners(
         onNotify,
         onListening,
         session: undefined,
+        leaving: undefined,
         dial: 0,
         cancelRetry: () => undefined,
         ended: false,
@@ -142,7 +154,9 @@ export function poolListeners(
             entry.ended = true;
             entry.cancelRetry();
             held.delete(entry);
-            if (entry.session !== undefined) await end(entry.session);
+            for (const session of [entry.session, entry.leaving]) {
+              if (session !== undefined) await end(session);
+            }
           })();
           return ended;
         },
@@ -150,6 +164,12 @@ export function poolListeners(
     },
     redial() {
       for (const entry of held) redialOne(entry, 1);
+    },
+    move() {
+      for (const entry of held) {
+        entry.leaving ??= entry.session;
+        redialOne(entry, 1);
+      }
     },
     drop() {
       for (const entry of held) {

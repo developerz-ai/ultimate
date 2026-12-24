@@ -28,9 +28,9 @@ const GOOD_CHANGELOG = `# Changelog
 
 Preamble.
 
-## [Unreleased]
+# Unreleased
 
-Nothing yet.
+- a pending fix.
 
 ## 2.0.0 - 2026-08-17
 
@@ -95,12 +95,12 @@ describe('parsing', () => {
   });
 
   test('the derived total counts RELEASED sections only', () => {
-    // A whole-file sum agrees with the page only while [Unreleased] is empty, so every PR that
+    // A whole-file sum agrees with the page only while nothing is pending, so every PR that
     // landed a breaking change turned this red and the repair was a number the next release
     // invalidates — the release PROMOTES the section, it does not append one, so the total is
     // unchanged by a release and must be unchanged by the work leading to it.
     const pending = GOOD_CHANGELOG.replace(
-      'Nothing yet.',
+      '- a pending fix.',
       '- **BREAKING — a third thing moved.** Do the third edit.',
     );
     expect(kinds(pending, GOOD_UPGRADING)).not.toContain('total');
@@ -122,23 +122,23 @@ describe('parsing', () => {
 // checked by nobody until the release, and a release is the one moment nobody reads it.
 describe('the unreleased summary row', () => {
   const PENDING = GOOD_CHANGELOG.replace(
-    'Nothing yet.',
+    '- a pending fix.',
     '- **BREAKING — a third thing moved.** Do the third edit.\n- **BREAKING — a fourth.** Edit.',
   );
   const withRow = (claimed: number): string =>
     GOOD_UPGRADING.replace(
       '| 1.x → 2.0.0 | **2** | the',
-      `| 2.x → 3.0.0 | **${claimed}** so far, and **unreleased** | the \`2.x → 3.0.0\` section below. Its entries sit under \`[Unreleased]\` in \`CHANGELOG.md\` until the tag |\n| 1.x → 2.0.0 | **2** | the`,
+      `| 2.x → 3.0.0 | **${claimed}** so far, and **unreleased** | the \`2.x → 3.0.0\` section below. Its entries sit in \`docs/changelog/unreleased.md\` until the tag |\n| 1.x → 2.0.0 | **2** | the`,
     );
 
-  test('is recognised by the [Unreleased] it names, and is neither a major nor the total', () => {
+  test('is recognised by the unreleased section it names, and is neither a major nor the total', () => {
     const rows = parseMigrationTable(withRow(2));
     expect(rows.map((row) => row.unreleased)).toEqual([true, false, false]);
     expect(rows[0]?.target).toBeUndefined();
     expect(rows[0]?.aggregate).toBe(false);
   });
 
-  test('a count that matches [Unreleased]`s own BREAKING entries is silent', () => {
+  test('a count that matches unreleased.md`s own BREAKING entries is silent', () => {
     expect(kinds(PENDING, withRow(2))).toEqual([]);
   });
 
@@ -155,7 +155,7 @@ describe('the unreleased summary row', () => {
     const gaps = check({ changelog: PENDING, upgrading: withRow(1) });
     expect(gaps.map((gap) => gap.kind)).toEqual(['count']);
     expect(gaps[0]?.at).toBe(`${UPGRADING_PATH}:5`);
-    expect(gaps[0]?.detail).toContain('[Unreleased]');
+    expect(gaps[0]?.detail).toContain('docs/changelog/unreleased.md holds');
   });
 });
 
@@ -182,23 +182,23 @@ describe('the rules, each proved against the fixture that breaks it', () => {
     expect(kinds(hollow, GOOD_UPGRADING)).toContain('empty');
   });
 
-  test('[Unreleased] is empty on purpose and is never reported as hollow', () => {
-    expect(kinds(GOOD_CHANGELOG.replace('Nothing yet.\n', ''), GOOD_UPGRADING)).not.toContain(
+  test('unreleased.md is empty on purpose and is never reported as hollow', () => {
+    expect(kinds(GOOD_CHANGELOG.replace('- a pending fix.\n', ''), GOOD_UPGRADING)).not.toContain(
       'empty',
     );
   });
 
-  // The shape `promoteUnreleased` writes when `[Unreleased]` is empty: a section whose body is only
+  // The shape `promoteUnreleased` writes when `unreleased.md` is empty: a section whose body is only
   // the auto-generated `### Commits` block, with no human-written release notes above it. A
   // released section that opens its body with `### Commits` instead of `### Added`/`### Fixed`/...
-  // is the release shipping with no notes of its own. `[Unreleased]` itself is exempted — the
+  // is the release shipping with no notes of its own. `unreleased.md` itself is exempted — the
   // commit block is the only thing that should ever sit there until notes are written.
   test('a released section whose body is only `### Commits`', () => {
     const onlyCommits = GOOD_CHANGELOG.replace('First release.\n', '### Commits');
     expect(kinds(onlyCommits, GOOD_UPGRADING)).toContain('commits-only');
   });
 
-  // The shape `promoteUnreleased` actually writes when `[Unreleased]` is empty (`commitBlock`):
+  // The shape `promoteUnreleased` actually writes when `unreleased.md` is empty (`commitBlock`):
   // `### Commits`, a blank line, then the subject bullets. The bare fixture above is also matched by
   // an exact-equality read of the body, so this one is what holds the rule to "starts with".
   test('a released section whose body opens with `### Commits` and its subject bullets', () => {
@@ -209,17 +209,17 @@ describe('the rules, each proved against the fixture that breaks it', () => {
     expect(kinds(generated, GOOD_UPGRADING)).toContain('commits-only');
   });
 
-  // The stated exemption: under [Unreleased] the commit block is the only thing that should ever
+  // The stated exemption: in unreleased.md the commit block is the only thing that should ever
   // sit there until the notes are written, so it must not read as a shipped section saying nothing.
-  test('the same block under [Unreleased] is exempt', () => {
-    const pending = GOOD_CHANGELOG.replace('Nothing yet.', '### Commits');
+  test('the same block in unreleased.md is exempt', () => {
+    const pending = GOOD_CHANGELOG.replace('- a pending fix.', '### Commits');
     expect(kinds(pending, GOOD_UPGRADING)).not.toContain('commits-only');
   });
 
-  // 6.0.0 exactly: the migration under [Unreleased] at the moment the tag was pushed.
-  test('a BREAKING entry left under [Unreleased] at a tagged commit', () => {
+  // 6.0.0 exactly: the migration still pending at the moment the tag was pushed.
+  test('a BREAKING entry left in unreleased.md at a tagged commit', () => {
     const stranded = GOOD_CHANGELOG.replace(
-      'Nothing yet.',
+      '- a pending fix.',
       '- **BREAKING — the migration.** Do the edit.',
     );
     expect(kinds(stranded, GOOD_UPGRADING, '2.0.0')).toContain('unreleased-breaking');
@@ -313,7 +313,7 @@ describe('findings', () => {
       changelog: GOOD_CHANGELOG.replace(
         '## 1.0.0 - 2026-08-10',
         '## 2.0.0\n\n- generated\n\n## 1.0.0 - 2026-08-10',
-      ).replace('Nothing yet.', '- **BREAKING — stranded.** edit'),
+      ).replace('- a pending fix.', '- **BREAKING — stranded.** edit'),
       upgrading: GOOD_UPGRADING.replace('**2** | the', '**4** | the'),
       taggedVersion: '2.0.0',
     });
@@ -422,7 +422,7 @@ describe('the committed changelog and wiki/Upgrading.md', () => {
     const upgrading = await Bun.file(`${root}/wiki/Upgrading.md`).text();
     // The real tag, never a literal. Hardcoding one asserts the tree must be RELEASABLE at every
     // commit, which forbids the ordinary state of development: a `BREAKING —` entry accumulating
-    // under [Unreleased] between releases. That is the entry's correct home until a release
+    // in unreleased.md between releases. That is the entry's correct home until a release
     // promotes it, and a rule that refuses it would push every breaking change out the day it
     // landed — the opposite of what promotion is for.
     expect(
@@ -449,7 +449,7 @@ describe('the committed changelog and wiki/Upgrading.md', () => {
 
   test('a changelog with no released section is refused, never read as clean', () => {
     const gaps = check({
-      changelog: '## [Unreleased]\n\nNothing yet.\n',
+      changelog: '# Unreleased\n',
       upgrading: GOOD_UPGRADING,
     });
     expect(gaps.map((gap) => gap.kind)).toContain('no-releases');
@@ -469,7 +469,7 @@ describe('the committed changelog and wiki/Upgrading.md', () => {
     const upgrading = await Bun.file(`${root}/wiki/Upgrading.md`).text();
     const stranded = changelog.find((section) => !section.released)?.breaking ?? 0;
     const gaps = checkChangelog({ changelog, upgrading, taggedVersion: '99.0.0' });
-    // Non-vacuous in both directions: when [Unreleased] holds a breaking entry the tagged reading
+    // Non-vacuous in both directions: when unreleased.md holds a breaking entry the tagged reading
     // must refuse it, and when it holds none the tagged reading must be as clean as the untagged
     // one. Either way this test reads the real file, so it cannot pass by describing a fixture.
     if (stranded > 0) expect(gaps.map((gap) => gap.kind)).toContain('unreleased-breaking');

@@ -73,6 +73,17 @@ export const GATE_MESSAGES = {
   'cli.verify.notAGateRun': 'NOT A GATE RUN — {summary}',
   'cli.verify.pass': 'all {count} steps passed in {ms}ms',
   'cli.verify.fail': '{failed} of {count} steps failed',
+  // A list of no step: nothing passed, so the line may not say that all of them did.
+  'cli.verify.noStep': 'no step ran, so nothing was checked',
+  // A green run whose steps still have something to read: the last line says so, and where.
+  'cli.verify.noted': '{summary} — with {notes}: {names}',
+  'cli.verify.noteFindings': '{count} finding(s)',
+  'cli.verify.noteWarnings': '{count} warning(s)',
+  // `x verify --changed` reads commits. Said in the summary, since the files left out are often
+  // the very edit the run was meant to check.
+  'cli.verify.changedUncommitted':
+    '{summary} — {count} uncommitted file(s) not counted: add --dirty',
+  'cli.verify.changedUncommittedFiles': 'uncommitted, not counted: {files}',
   'cli.verify.plan':
     'the gate in {parts} part(s) over {steps} steps — the CI matrix is data.matrix',
   // The budgets step built before it weighed (`verify-budgets-build.ts`): which stats state made it.
@@ -88,6 +99,10 @@ export const GATE_MESSAGES = {
   // The `errors` step's own coverage, in `output`: a scan without a parser reads most fix lines
   // and not all of them, and a step that reports findings alone claims a completeness it lacks.
   // `contract-diff`'s baseline whenever it is not HEAD's file (`verify-contract-diff.ts`).
+  'cli.verify.contract.head': 'baseline: {file} at HEAD',
+  'cli.verify.contract.previous': 'baseline: {file} at the commit before HEAD, the last one pushed',
+  'cli.verify.contract.previousUnfetched':
+    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=1`',
   'cli.verify.contract.mergeBase': 'baseline: {file} at the merge base with {ref}',
   'cli.verify.contract.baseTip':
     'baseline: {file} at {ref} — a shallow checkout reaches no merge base with it',
@@ -97,6 +112,9 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.noCommit': 'no commit yet: no published {file} to break',
   'cli.verify.contract.uncommitted': '{file} is not committed at {rev}: nothing published to break',
   'cli.verify.contract.notManifest': '{file} at {rev} is not a manifest: no baseline',
+  // The `eval` step over evals no `*.eval.test.ts` scores (`app-evals.ts`).
+  'cli.verify.evalUnscored':
+    'eval "{name}" is scored by nothing: the app has no *.eval.test.ts, so only its recorded baseline was checked — fix: add an .eval.test.ts beside it that awaits its .assert(gateway), then: x test eval',
   // A step standing down while the app's load is red (`load-findings.ts`).
   'cli.verify.loadBlocked': 'skipped: load failed (see {owner})',
   'cli.verify.fixCoverage': 'checked {checked} fix line(s), could not read {unreadable}',
@@ -136,7 +154,7 @@ export const GATE_MESSAGES = {
   'cli.plan.sharedBudget':
     'shared budget {available} bytes available ({source} {total} MiB; reserve {reserve} MiB); standalone pool ceilings: workers {workers}, bundler {bundler}, compiler {compiler}, app gates {appGates}',
   'cli.plan.overlapAllocation': 'overlap allocation: {lanes}',
-  'cli.plan.budgetSourceCgroup': 'cgroup memory.max',
+  'cli.plan.budgetSourceCgroup': 'cgroup {file}',
   'cli.plan.budgetSourceMachine': 'host RAM',
   // The last peak line breaks the whole-tree reading down by the phase and overlapping pools that
   // were live at that instant. Pool figures partition descendant RSS; active step names carry no byte counts.

@@ -5,12 +5,14 @@
 import { isUltimateError } from '@ultimat3/core';
 import { expectedQueryLoop } from '@ultimat3/db';
 import type { AdminActor } from './authz';
+import { searchSourcesOf } from './entity-columns';
 import { rowWhere } from './list-scope';
 import type { AdminFilter, AdminRepo, AdminRow } from './registry';
 import { rowId } from './registry';
 import { labelOf } from './relations';
 import { type AdminResource, repoOf } from './resource';
 import { rowPath } from './row-path';
+import { maskedFieldsOf } from './row-projection';
 
 /** Per resource, and per field within it. Search is a jump box, not a report. */
 const MAX_FIELDS_PER_RESOURCE = 3;
@@ -24,6 +26,19 @@ export interface AdminSearchHit {
   readonly matchedField: string;
   /** Mount-relative link to the detail page. */
   readonly href: string;
+}
+
+/**
+ * The vector's column, when a match against it says nothing of a value the admin does not show. One
+ * built over a `sensitive` or `hidden` column answers "is this the value?" for whoever asks, so the
+ * box then reads the resource's own search fields alone. A source is let in by `searchable: true`.
+ */
+function vectorColumn(resource: AdminResource): string | undefined {
+  const masked = maskedFieldsOf(resource);
+  const leaks = searchSourcesOf(resource.entity).some(
+    (name) => masked.has(name) && !resource.searchFields.some((field) => field.name === name),
+  );
+  return leaks ? undefined : resource.entity.$search?.column;
 }
 
 /**
@@ -91,7 +106,7 @@ export async function searchResource(
   return expectedQueryLoop(
     'admin search runs one indexed lookup per text field, which beats one unindexed OR',
     async () => {
-      const vector = resource.entity.$search?.column;
+      const vector = vectorColumn(resource);
       if (vector !== undefined) {
         if (take(await vectorRows(resource, repo, visible, term, limit), vector)) return hits;
       }

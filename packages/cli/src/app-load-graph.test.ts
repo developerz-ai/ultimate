@@ -20,6 +20,7 @@ import { clearStylesheets, renderComponent, stylesFor } from '@ultimat3/render/s
 import { loadApp } from './app-load';
 import { enableReloadTracking, takeStalePins } from './app-reload-graph';
 import { resetRegistries } from './cmd-dev-fixture';
+import { collapseFindings } from './output-findings';
 import { processRoot } from './process-root-fixture';
 
 // Under `packages/cli/` for the reason `.dev-fixture` is: the page imports `@ultimat3/render`,
@@ -206,9 +207,17 @@ describe('unit · a rescan re-evaluates what a page imports, not only the page',
   });
 
   test('a component that will not parse is a finding, the last good page stays, the fix is served', async () => {
-    await Bun.write(app.card, 'export function Card( {');
+    const broken = 'export function Card( {';
+    const at = `apps/web/app/hello/card.tsx:1:${String(broken.length)}`;
+    await Bun.write(app.card, broken);
     const loaded = await loadApp(app.root);
-    expect(loaded.findings.map((finding) => finding.at)).toContain('apps/web/app/hello/card.tsx');
+    // One finding per module that went down, the page's naming the page: `x dev` answers it there.
+    expect(loaded.findings.map((one) => [one.at, one.meta?.['module']])).toEqual([
+      [at, undefined],
+      [at, 'apps/web/app/hello/page.tsx'],
+    ]);
+    // And one line for the reader: it is one place to edit.
+    expect(collapseFindings(loaded.findings).map((one) => one.at)).toEqual([at]);
     expect(await rendered()).toContain('one first');
     await Bun.write(app.card, card('four'));
     await rescan();

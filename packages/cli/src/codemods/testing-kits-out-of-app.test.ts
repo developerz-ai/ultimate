@@ -261,6 +261,47 @@ describe('codemod · testing-kits-out-of-app', () => {
     expect(kept.files).toEqual(shadowed);
   });
 
+  test('a bunfig preload naming a kit, or a script running one, keeps it', async () => {
+    for (const [config, text] of [
+      ['apps/web/bunfig.toml', '[test]\npreload = ["./app/board/testing/board.fixture.ts"]\n'],
+      [
+        'package.json',
+        '{ "scripts": { "kit": "bun apps/web/app/board/testing/board.fixture.ts" } }\n',
+      ],
+    ] as const) {
+      const files = { [KIT]: 'export {};\n', [config]: text };
+      const app = memoryCodemodApp({ ...files });
+      const result = await codemod.run(app);
+      expect([config, result.changed]).toEqual([config, []]);
+      expect(result.skipped[0]?.reason).toContain(`${config} names a path in its directory`);
+      expect(app.files).toEqual(files);
+    }
+  });
+
+  // The files beside a kit stay where they are: moved, `join(import.meta.dir, 'avatar.png')` misses.
+  test('a kit reading its own directory stays, and its siblings still move', async () => {
+    for (const own of [
+      "import { join } from 'node:path';\nexport const png = () => Bun.file(join(import.meta.dir, 'a.png'));\n",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the input is source text
+      'export const png = () => Bun.file(`${import.meta.dirname}/a.png`);\n',
+      "export const png = () => Bun.file(__dirname + '/a.png');\n",
+      'export const here = import.meta.url;\n',
+      'const { dir } = import.meta;\nexport const here = dir;\n',
+    ]) {
+      const cell = 'apps/web/app/board/testing/cell.ts';
+      const app = memoryCodemodApp({ [KIT]: own, [cell]: 'export const cell = 1;\n' });
+      const result = await codemod.run(app);
+      expect([own, result.skipped.map((skip) => skip.path)]).toEqual([own, [KIT]]);
+      expect(result.skipped[0]?.reason).toContain('the directory it stands in');
+      expect(app.files[KIT]).toBe(own);
+      expect(app.files['apps/web/testing/board/cell.ts']).toBeDefined();
+    }
+    const placeless = 'if (import.meta.main) console.log(import.meta.env.HOME);\n';
+    const moved = memoryCodemodApp({ [KIT]: placeless });
+    expect((await codemod.run(moved)).skipped).toEqual([]);
+    expect(moved.files[MOVED]).toBe(placeless);
+  });
+
   test('a root importer outside apps/ and packages/ still loads the kit after the move', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kits-'));
     try {

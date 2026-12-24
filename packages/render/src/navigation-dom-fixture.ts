@@ -228,7 +228,7 @@ export class FakeElement extends EventTarget {
     }
     return false;
   }
-  private descendants(): FakeElement[] {
+  protected descendants(): FakeElement[] {
     return this.children.flatMap((child) => [child, ...child.descendants()]);
   }
   querySelectorAll(selector: string): FakeElement[] {
@@ -246,6 +246,10 @@ export class FakeElement extends EventTarget {
   focus(): void {
     this.ownerDocument.activeElement = this;
   }
+  scrolledTo = 0;
+  scrollIntoView(): void {
+    this.scrolledTo += 1;
+  }
   click(): void {
     this.clicks += 1;
   }
@@ -254,6 +258,10 @@ export class FakeElement extends EventTarget {
 /** A form the router's `instanceof HTMLFormElement` accepts once installed as that global. */
 export class FakeForm extends FakeElement {
   fields: [string, string | File][] = [];
+  /** Its controls, in document order; what they submit is `fields`. */
+  get elements(): FakeElement[] {
+    return this.descendants().filter((el) => /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName));
+  }
 }
 
 export class FakeDocument extends EventTarget {
@@ -307,7 +315,10 @@ export class FakeDocument extends EventTarget {
     return this.underPointer;
   }
   getElementById(id: string): FakeElement | null {
-    return this.documentElement.querySelectorAll('[id]').find((el) => el.id === id) ?? null;
+    return (
+      this.documentElement.querySelectorAll('[id]').find((el) => el.getAttribute('id') === id) ??
+      null
+    );
   }
   querySelector(selector: string): FakeElement | null {
     return this.documentElement.querySelector(selector);
@@ -358,6 +369,7 @@ export class FakeWindow extends EventTarget {
   navigator: { connection?: { saveData?: boolean; effectiveType?: string } } = {};
   readonly DOMParser = true;
   readonly BroadcastChannel = true;
+  readonly navigation = new EventTarget();
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   __xNavigation?: unknown;
 

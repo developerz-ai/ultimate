@@ -3,6 +3,7 @@
 // `<html>bad gateway</html>` escaped as a bare SyntaxError with no code and no fix.
 
 import { readWithinLimit, renderThrowable } from '@ultimat3/core';
+import { type DetailScreen, unkeyedDetail } from './error-body';
 import { AiTransportError } from './errors';
 
 /**
@@ -13,7 +14,11 @@ import { AiTransportError } from './errors';
 export const ANSWER_BODY_MAX_BYTES = 32 * 1024 * 1024;
 
 /** The parsed body, `unknown` — the wire's parser decides whether it is an answer. */
-export async function readAnswerBody(response: Response, provider: string): Promise<unknown> {
+export async function readAnswerBody(
+  response: Response,
+  provider: string,
+  screen: DetailScreen = unkeyedDetail,
+): Promise<unknown> {
   const read = await readWithinLimit(response.body, ANSWER_BODY_MAX_BYTES);
   if ('over' in read) {
     throw new AiTransportError({
@@ -28,7 +33,8 @@ export async function readAnswerBody(response: Response, provider: string): Prom
     throw new AiTransportError({
       provider,
       status: response.status,
-      detail: `the response body is not valid JSON: ${renderThrowable(error)}`,
+      // The parser quotes the token it stopped at.
+      detail: screen(`the response body is not valid JSON: ${renderThrowable(error)}`),
     });
   }
 }

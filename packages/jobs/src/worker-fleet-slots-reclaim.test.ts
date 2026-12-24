@@ -60,6 +60,23 @@ function fixture() {
 }
 
 describe('the same job held twice by one worker', () => {
+  // The worker stalled past its lease, so the first claim's slot lapsed and the second took its row.
+  for (const first of [1, 2]) {
+    test(`claim ${first} settling first gives back its own slot, never the other claim's`, async () => {
+      const { leases, slots, key } = fixture();
+      await slots.acquire(claimed(1));
+      const [stale] = await leases.holders(key);
+      await leases.release({ key, slot: 0, holder: stale ?? '' });
+      await slots.acquire(claimed(2));
+      const [live] = await leases.holders(key);
+      expect([live === stale, await leases.held(key)]).toEqual([false, 1]);
+      await slots.release('job-1', first);
+      expect(await leases.held(key)).toBe(first === 1 ? 1 : 0);
+      await slots.release('job-1', 3 - first);
+      expect(await leases.held(key)).toBe(0);
+    });
+  }
+
   test('both slots are handed back: nothing is left to expire on its TTL', async () => {
     const { leases, slots, key } = fixture();
     expect((await slots.acquire(claimed(1))).outcome).toBe('granted');

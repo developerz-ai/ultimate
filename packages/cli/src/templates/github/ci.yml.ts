@@ -1,7 +1,9 @@
-// The CI half of what `x new` writes: the gate workflow, cut into parallel parts by
-// `x verify plan` and folded back by `x verify merge`, and the image workflow (`image.yml.ts`)
-// that publishes only what that gate passed; `ci-schedule.ts` is its weekly run. Every command it runs is one of the app's own scripts
-// — `bun run setup`, `bun run verify …` — never a restatement of the gate's steps (axiom 1).
+// The CI half of what `x new` writes: the gate workflow, cut into parallel parts by `x verify plan`
+// and folded back by `x verify merge`. Every command is one of the app's own scripts — `bun run
+// setup`, `bun run verify …` — never a restatement of the gate's steps (axiom 1).
+//
+// Beside it: `image.yml.ts` publishes only what that gate passed, `ci-schedule.ts` is its weekly
+// run, `ci-scope.ts` how much of it one commit owes.
 
 import { REQUIRED_BUN } from '../../app-root';
 import { DEFAULT_PLAN_PARTS } from '../../verify-plan';
@@ -9,6 +11,14 @@ import type { GeneratedFile, NameSet } from '../naming';
 import { TEST_COMPOSE_PATH, TEST_ENV_PATH } from '../scaffold-test-services';
 import { CACHE, CHECKOUT, DOWNLOAD_ARTIFACT, UPLOAD_ARTIFACT } from './actions';
 import { ALARM_JOB, CONCURRENCY_GROUP, PLAN_CONDITION, scheduleTrigger } from './ci-schedule';
+import {
+  GATE_CONDITION,
+  NO_PART_STEP,
+  proseJob,
+  SCOPE_PERMISSIONS,
+  SCOPE_STEP,
+  VERDICT_CONDITION,
+} from './ci-scope';
 import { DEPENDABOT_PATH, dependabot } from './dependabot.yml';
 import { IMAGE_WORKFLOW_PATH, imageWorkflow } from './image.yml';
 import { RUNS_ON } from './runner';
@@ -49,6 +59,13 @@ const SETUP_STEPS = `      - uses: ${CHECKOUT}
           path: ~/.bun/install/cache
           key: bun-\${{ runner.os }}-\${{ hashFiles('bun.lock') }}
           restore-keys: bun-\${{ runner.os }}-`;
+
+/**
+ * The install of a job that runs no `bun run setup` (which is frozen on a runner too). Frozen,
+ * because Bun 1.5 rewrites a stale lockfile under `CI=true` and exits 0: the gate then passed a tree
+ * the image build, frozen, refused.
+ */
+const INSTALL = '      - run: bun install --frozen-lockfile';
 
 const ci = (app: NameSet): string => `name: ${CI_WORKFLOW_NAME}
 
@@ -92,19 +109,21 @@ jobs:
 ${PLAN_CONDITION}    # A free GitHub-hosted runner unless the repository variable \`CI_RUNNER\` names another label.
     runs-on: ${RUNS_ON}
     timeout-minutes: 5
-    outputs:
+${SCOPE_PERMISSIONS}    outputs:
       matrix: \${{ steps.plan.outputs.matrix }}
+      scope: \${{ steps.scope.outputs.scope }}
+      base: \${{ steps.scope.outputs.base }}
     steps:
 ${SETUP_STEPS}
-      - run: bun install
+${INSTALL}
       - id: plan
         run: echo "matrix=$(${PLAN_COMMAND} | jq -c '.data.matrix')" >> "$GITHUB_OUTPUT"
-
+${SCOPE_STEP}
   # One part of the gate per runner: \`x verify --only <steps> [--shard i/n]\`, its document kept.
   gate:
     name: gate (\${{ matrix.part }})
     needs: plan
-    runs-on: ${RUNS_ON}
+${GATE_CONDITION}    runs-on: ${RUNS_ON}
     # A bound on a HANG, not on cost: a step that never returns holds a runner until GitHub's
     # six-hour default expires, and the failure is invisible for all six of them.
     timeout-minutes: 20
@@ -152,18 +171,16 @@ ${SETUP_STEPS}
           # The verdict reads it in this run only: kept GitHub's 90 days, every push's parts
           # pile up until the org's artifact storage quota stops CI from running at all.
           retention-days: 1
-
+${proseJob(SETUP_STEPS)}
   # THE VERDICT: \`x verify merge\` is green only when the parts are provably the whole gate — every
   # step from exactly one part, every shard of a split over one corpus, each part green. It runs
   # when a part is red (\`!cancelled()\`), because a skipped verdict reads as no verdict.
   verify:
-    needs: [plan, gate]
-    if: \${{ !cancelled() && needs.plan.result == 'success' }}
-    runs-on: ${RUNS_ON}
+${VERDICT_CONDITION}    runs-on: ${RUNS_ON}
     timeout-minutes: 5
     steps:
-${SETUP_STEPS}
-      - run: bun install
+${NO_PART_STEP}${SETUP_STEPS}
+${INSTALL}
       - uses: ${DOWNLOAD_ARTIFACT}
         with:
           pattern: verify-part-*

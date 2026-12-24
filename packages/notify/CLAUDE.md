@@ -54,8 +54,11 @@ A job body runs **before** its checkpoint lands, so both layers are load-bearing
    once per chunk (`PreferenceStore.allowsMany`, required since 31.0.0): 10k recipients is 20 reads
    and 20 step rows a channel, not 20k (`fanout-chunks.test.ts`). Inside a chunk,
    `NOTIFY_DELIVERY_WIDTH` (16) recipients are in flight; a failed one is thrown only after its
-   neighbours were tried (first retryable failure wins). A digest reads preferences per
-   chunk and sends per chunk (`digest-send:<channel>:chunk-<n>`, ledger-fenced the same way), but
+   neighbours were tried (first retryable failure wins). **`if`, `unless` and preferences are asked
+   INSIDE the step** (`fanout-gate.ts`), never in the body around it: the body replays from the top
+   after a later `wait`, and an answer no step holds is taken again then. A digest checkpoints who is
+   appended per chunk (`digest-allowed:<channel>:chunk-<n>`), asks again at the send and sends per
+   chunk (`digest-send:<channel>:audience-<n>`, ledger-fenced the same way), but
    its `digest:` append and `digest-drain:` steps stay ONE PER RECIPIENT: a chunked append re-runs
    appends whose joined window may be drained by then (below), and a chunked drain widens the
    drain seam's loss from one batch to 500.
@@ -111,7 +114,8 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 |---|---|
 | `notifier.ts` | the declaration, and the `job()` it builds |
 | `plan.ts` | the declaration types, and the resolved plan every duration is normalised into |
-| `fanout.ts` | the run body: audience, wait order, gates, delivery |
+| `fanout.ts` | the run body: audience, wait order, delivery |
+| `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences |
 | `fanout-digest.ts` · `fanout-walk.ts` | the digest branch, and the state both halves share |
 | `attempt.ts` | claim → send → settle, once |
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |

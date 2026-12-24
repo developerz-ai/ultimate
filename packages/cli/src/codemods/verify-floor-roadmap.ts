@@ -40,7 +40,7 @@ export const codemod: Codemod = {
       return { changed: [], skipped: [] };
     }
     const { roadmap: _dropped, ...skip } = floor['skip'];
-    await app.write(VERIFY_FLOOR_FILE, renderFloor({ ...floor, skip }));
+    await app.write(VERIFY_FLOOR_FILE, await renderFloor(app, { ...floor, skip }));
     return { changed: [VERIFY_FLOOR_FILE], skipped: [] };
   },
 };

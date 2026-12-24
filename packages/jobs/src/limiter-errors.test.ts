@@ -1,8 +1,11 @@
 // A limiter refusal's `fix:` is the edit for the limit that refused, pasteable as written: the
 // declaration with that member raised and every other member kept. The why lives in the cause.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { isUltimateError, type UltimateError } from '@ultimat3/core';
+import { type JobLimiter, limiter, resetLimiters } from './limiter';
 import { LimiterRefusedError, LimiterUnenforceableError } from './limiter-errors';
+import { withLimiter } from './limiter-spend';
 
 const declared = { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 };
 
@@ -64,6 +67,45 @@ describe('LimiterRefusedError', () => {
       'await job.enqueue(input, { runAt: Date.now() + 2000 });',
     );
     expect(atCeiling('job').fix).toContain('ceiling of 1000');
+  });
+});
+
+describe('LimiterDeclarationInvalidError', () => {
+  afterEach(() => resetLimiters());
+
+  const refusalOf = (run: () => unknown): UltimateError => {
+    try {
+      run();
+    } catch (error) {
+      if (isUltimateError(error)) return error;
+      throw error;
+    }
+    return expect.unreachable('the declaration was accepted');
+  };
+
+  // The name is what was refused, so quoting it back handed the author the same refusal — and one
+  // holding a quote was not even a call.
+  for (const name of ["Vendor's API", 'Vendor_API', '', '...', 'x'.repeat(200), 7, null]) {
+    test(`the fix for a limiter named ${JSON.stringify(name)?.slice(0, 20)} runs as pasted`, () => {
+      const { fix } = refusalOf(() => limiter(name as string, { concurrency: 1 }));
+      const call = /limiter\(.*?\}\)/.exec(fix)?.[0] ?? '';
+      const pasted = new Function('limiter', `return ${call}`)(limiter) as JobLimiter;
+      expect(pasted.kind).toBe('limiter');
+    });
+  }
+
+  test('a valid name is kept: only the numbers were refused', () => {
+    const { fix } = refusalOf(() => limiter('vendor.api', { concurrency: 0 }));
+    expect(fix).toContain("limiter('vendor.api', {");
+  });
+
+  test('withLimiter refuses a look-alike whose name cannot be a string, with the code', async () => {
+    for (const name of [Object.create(null), Symbol('vendor'), { toString: () => 'secret' }]) {
+      const refused = withLimiter({ name } as never, () => 1);
+      await expect(refused).rejects.toBeUltimateError('X_JOB_DECLARATION_INVALID');
+      const cause = await refused.catch((error: UltimateError) => error.cause);
+      expect(cause).not.toContain('secret');
+    }
   });
 });
 

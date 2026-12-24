@@ -5,9 +5,9 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { DbClient } from '@ultimat3/db';
-import { pgliteClient, sql } from '@ultimat3/db';
-import { ensureSchema } from './framework-schema-apply';
-import { STAMP_RELATION } from './framework-schema-stamp';
+import { pgliteClient, raw, sql } from '@ultimat3/db';
+import { applyLockedSchema, ensureSchema } from './framework-schema-apply';
+import { nextStamp, STAMP_RELATION } from './framework-schema-stamp';
 
 describe('unit · ensureSchema', () => {
   // A WASM compile plus an initdb, against bun's 5s default — a hang detector, not a budget.
@@ -52,6 +52,35 @@ describe('unit · ensureSchema', () => {
       };
       await ensureSchema(recording);
       expect(written).toEqual([]);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'another build stamping over this one is not corrected again: one stamp per apply',
+    async () => {
+      await ensureSchema(client);
+      const other = nextStamp(null, { version: '99.0.0', schema: 'bbbbbbbbbbbbbbbb' });
+      const overwrite = raw(`comment on table ${STAMP_RELATION} is '${other}'`);
+      await client.execute(overwrite);
+      let stamps = 0;
+      // The other migrator answers every stamp of ours with its own, as one still running would.
+      const contested: DbClient = {
+        one: (fragment) => client.one(fragment),
+        execute: (fragment) => client.execute(fragment),
+        query: async (fragment) => {
+          if (stamps > 0) await client.execute(overwrite);
+          return client.query(fragment);
+        },
+        reserve: async () => {
+          stamps += 1;
+          if (stamps > 5) expect.unreachable('the apply goes on correcting the stamp');
+          return client.reserve();
+        },
+      } as DbClient;
+      await applyLockedSchema(contested);
+      // One transaction for the function another build may have replaced, one for the stamp.
+      expect(stamps).toBeLessThanOrEqual(2);
     },
     PGLITE_BOOT_MS,
   );

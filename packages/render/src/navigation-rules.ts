@@ -30,10 +30,18 @@ export const NAVIGATE_EVENT = 'ultimate:navigate';
 export const NAVIGATED_EVENT = 'ultimate:navigated';
 /**
  * Dispatched on `document`, cancelable, when a navigation could not complete: `detail: { url,
- * method, reason }`. Default action: a GET load of the page the visitor is on — a POST is never
- * sent twice, and after a failed one only the server knows whether it landed.
+ * method, reason }`. Default action: a POST the server never answered keeps the page, and its form
+ * says so (`NAVIGATION_UNSENT_META`); any other failure is a GET load of the page the visitor is on.
+ * A POST is never sent twice: after a failed one only the server knows whether it landed.
  */
 export const NAVIGATION_ERROR_EVENT = 'ultimate:navigation-error';
+/**
+ * `<meta name="ultimate-navigation-unsent">` — what a form says, in the page's locale, when the
+ * server never answered its POST. A document without it is loaded again instead, as it always was.
+ */
+export const NAVIGATION_UNSENT_META = 'ultimate-navigation-unsent';
+/** On the `role="alert"` line that says so, at the end of the form. */
+export const NAVIGATION_UNSENT_ATTRIBUTE = 'data-x-unsent';
 
 /** How long a prefetched or visited document answers a navigation to the same URL. */
 export const NAVIGATION_CACHE_TTL_MS = 30_000;

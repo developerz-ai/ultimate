@@ -7,6 +7,7 @@
 // `destructive.ts` is — statements in, statements out.
 
 import { PARTITION_FUNCTION } from './generate-partition';
+import { isContractBackfill } from './not-null-contract';
 import { ROW_SECURITY_POLICY } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { statementExcerpt } from './statement-excerpt';
@@ -158,10 +159,13 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   },
 ];
 
+/** A statement past its leading comments. */
+const withoutComments = (statement: string): string =>
+  statement.replace(/^(?:\s*--[^\n]*(?:\n|$)|\s*\/\*[\s\S]*?\*\/)*/, '').trim();
+
 /** The first `"…"` identifier after any leading comments, unescaped; `undefined` when none. */
 const firstIdentifier = (statement: string): string | undefined => {
-  const code = statement.replace(/^(?:\s*--[^\n]*(?:\n|$)|\s*\/\*[\s\S]*?\*\/)*/, '');
-  const found = /"((?:[^"]|"")*)"/.exec(code)?.[1];
+  const found = /"((?:[^"]|"")*)"/.exec(withoutComments(statement))?.[1];
   return found?.replaceAll('""', '"');
 };
 
@@ -187,6 +191,8 @@ export function ungeneratableStatements(up: string): readonly string[] {
     const generated = (form: GeneratableForm): boolean =>
       form.pattern.test(bare) && (form.identifier === undefined || form.identifier === named);
     if (GENERATABLE_FORMS.some(generated)) continue;
+    // The one line `x db gen` writes as a comment for the author to fill in.
+    if (isContractBackfill(up, withoutComments(statement))) continue;
     found.push(statementExcerpt(statement));
   }
   return found;

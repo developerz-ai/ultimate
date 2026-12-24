@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-// Enforce, as a gate rule, that the changelog's sections are well-formed — `[Unreleased]` in the
-// CHANGELOG.md index, one `docs/changelog/<version>.md` per release (`lib/changelog-index.ts`) — that
+// Enforce, as a gate rule, that the changelog's sections are well-formed — pending notes in
+// `docs/changelog/unreleased.md` (`lib/changelog-pending.ts`), one `docs/changelog/<version>.md` per
+// release, CHANGELOG.md the index (`lib/changelog-index.ts`) — that
 // every migration count in wiki/Upgrading.md is read out of that major's OWN section, that each
 // `BREAKING —` line names its Upgrading row one-to-one (`lib/changelog-pairing.ts`), and that each
 // shipped guard template a release changed is named there with `x upgrade` (`lib/guard-refresh-*`),
 // that a note retiring a workaround names its row (`changelog-check-workarounds.ts`), and that a
-// pull request changing shipped source adds an `[Unreleased]` line (`lib/changelog-unreleased.ts`).
+// pull request changing shipped source adds a pending note (`lib/changelog-unreleased.ts`).
 //
 // The gap this closes is at commit 8fe7c56d — `git show 8fe7c56d:CHANGELOG.md`. That is
 // `release: 6.0.0`, the release script's OWN output: seven `BREAKING —` entries still under
@@ -28,11 +29,12 @@
 //   is empty, so it moved on every PR that landed a breaking change and moved BACK when the release
 //   promoted the section. Corrected 2026-08-26, after it failed exactly that way.
 // - Since the split (31.3.0) the grep reads `docs/changelog/*.md`, which holds released sections
-//   only, so the awk is gone: `[Unreleased]` stays in the CHANGELOG.md index and is never counted.
+//   only, so the awk is gone. The pending notes are `unreleased.md` beside them, so the grep reads
+//   `docs/changelog/[0-9]*.md` and never counts one.
 // - The total is SMALLER than the entries that page walks: docs/changelog/ keeps 11.0.0 onwards
 //   (`git show v10.0.0:CHANGELOG.md` has the rest) and the page keeps every major's row. The oldest
 //   release file is the retention boundary (`retentionBoundary`); no count is asked for below it.
-// - At a TAGGED commit `[Unreleased]` holds no `BREAKING —` line
+// - At a TAGGED commit `unreleased.md` holds no `BREAKING —` line
 //   (X_DOC_CHANGELOG_UNRELEASED_BREAKING): the release promotes the section, never appends one.
 // - One row's count: `grep -cE '^(- \*\*|### )BREAKING —' docs/changelog/<version>.md`.
 // - Both directions are compared: each row against its OWN section, the total against the file.
@@ -42,10 +44,10 @@
 import { SUPERSEDED_WORKAROUNDS } from '../packages/cli/src/superseded';
 import { workaroundFinding, workaroundGaps } from './changelog-check-workarounds';
 import { parseScriptArgs } from './lib/args';
-import { CHANGELOG_PATH, UPGRADING_PATH } from './lib/changelog-format';
-import { fragmentFindings } from './lib/changelog-fragments';
+import { CHANGELOG_PATH, UNRELEASED_PATH, UPGRADING_PATH } from './lib/changelog-format';
 import { indexFindings } from './lib/changelog-index';
 import { checkPairing, pairingFinding } from './lib/changelog-pairing';
+import { pendingFindings } from './lib/changelog-pending';
 import type { Changelog, ChangelogSection } from './lib/changelog-sections';
 import {
   FIRST_MIGRATABLE_MAJOR,
@@ -56,11 +58,12 @@ import {
   retentionBoundary,
   UNRELEASED,
 } from './lib/changelog-sections';
-import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
+import { assembleChangelog, loadChangelog, readChangelogFiles } from './lib/changelog-store';
 import { unreleasedCheck } from './lib/changelog-unreleased-git';
 import { guardRefreshFindings } from './lib/guard-refresh-git';
 import type { Finding } from './lib/log';
 import { renderFinding, report } from './lib/log';
+import { toPosix } from './lib/posix-path';
 import { repoRoot, run } from './lib/run';
 import { siteAt } from './lib/site-at';
 import { stabilityChangelogFindings, todayUtc } from './lib/stability-findings';
@@ -90,7 +93,7 @@ export type ChangelogGapKind =
   // quiet on an empty list, so this is the one finding that says the list is empty.
   | 'no-releases'
   // A released section whose body is only the auto-generated `### Commits` block — `promoteUnreleased`
-  // writes THAT shape when `[Unreleased]` has no human-written notes, so a section whose body starts
+  // writes THAT shape when `unreleased.md` has no human-written notes, so a section whose body starts
   // with `### Commits` is the file saying "this release shipped with no release notes of its own".
   // One kind, separate from `empty`, because the edit (write the notes above the block) is not the
   // edit `empty` names (delete or merge) — the kind is what picks the `fix:` line.
@@ -155,11 +158,11 @@ export function checkChangelog(input: ChangelogInput): readonly ChangelogGap[] {
     });
   }
 
-  // The shape `promoteUnreleased` writes when `[Unreleased]` is empty: the section's body holds only
+  // The shape `promoteUnreleased` writes when `unreleased.md` is empty: the section's body holds only
   // the auto-generated `### Commits` block, with no human-written release notes above it. A
   // section whose body STARTS with `### Commits` is one, because legitimate release notes start with
   // their own subheading (`### Added`, `### Fixed`, ...). Reported once per affected section so each
-  // editing step has its own finding; iterating released sections only — `[Unreleased]` is the
+  // editing step has its own finding; iterating released sections only — `unreleased.md` is the
   // place where the commit block is allowed to be the whole body, because its notes are not yet
   // written.
   for (const section of sections) {
@@ -177,8 +180,8 @@ export function checkChangelog(input: ChangelogInput): readonly ChangelogGap[] {
   if (input.taggedVersion !== undefined && stranded > 0) {
     gaps.push({
       kind: 'unreleased-breaking',
-      at: `${CHANGELOG_PATH}:${unreleased?.line ?? 1}`,
-      detail: `${stranded} \`BREAKING —\` ${stranded === 1 ? 'entry sits' : 'entries sit'} under [Unreleased] at tag ${input.taggedVersion}, so the migration is not in ${input.taggedVersion}'s own section`,
+      at: `${UNRELEASED_PATH}:${unreleased?.line ?? 1}`,
+      detail: `${stranded} \`BREAKING —\` ${stranded === 1 ? 'entry sits' : 'entries sit'} in ${UNRELEASED_PATH} at tag ${input.taggedVersion}, so the migration is not in ${input.taggedVersion}'s own section`,
     });
   }
 
@@ -218,14 +221,14 @@ export function checkChangelog(input: ChangelogInput): readonly ChangelogGap[] {
   }
 
   // The in-flight major's row: skipped until 2026-09-22, so "**10** so far" was checked by nobody
-  // until the release. Its section IS [Unreleased], and it must say what that section holds now.
+  // until the release. Its section IS `unreleased.md`, and it must say what that file holds now.
   const pending = byVersion.get(UNRELEASED)?.breaking ?? 0;
   for (const row of rows.filter((candidate) => candidate.unreleased)) {
     if (row.claimed === pending) continue;
     gaps.push({
       kind: 'count',
       at: `${UPGRADING_PATH}:${row.line}`,
-      detail: `claims ${row.claimed} breaking entries so far; [Unreleased] in ${CHANGELOG_PATH} holds ${pending}`,
+      detail: `claims ${row.claimed} breaking entries so far; ${UNRELEASED_PATH} holds ${pending}`,
     });
   }
 
@@ -271,7 +274,7 @@ export function checkChangelog(input: ChangelogInput): readonly ChangelogGap[] {
 
   const derived = parseDerivedTotal(input.upgrading);
   // RELEASED sections only, which is what the row it backs says: "every major section CHANGELOG.md
-  // still carries". Summing [Unreleased] with them made the number move on every PR that landed a
+  // still carries". Summing the pending notes with them made the number move on every PR that landed a
   // breaking change and move BACK when the release promoted the section, so the doc could only be
   // right between merges — and the edit it demanded was to a number that the next release invalidates.
   const releasedTotal = sections.reduce(
@@ -326,7 +329,7 @@ export function changelogFinding(gap: ChangelogGap): Finding {
       // `--dry-run` writes NOTHING (release.ts, `if (!dryRun)`), so naming it here handed the
       // reader a command that validates the promotion and does not perform it. Axiom 4 at the one
       // point it is read: state the edit, and say which command performs it and which only checks.
-      fix: "grep -n '^## \\[Unreleased\\]' CHANGELOG.md   # move the BREAKING entries below it into the docs/changelog/ file of the tagged release the cause names, then: bun run scripts/changelog-check.ts --json — never --bump major, which cuts the NEXT major",
+      fix: "grep -n 'BREAKING' docs/changelog/unreleased.md   # move those entries into the docs/changelog/ file of the tagged release the cause names, then: bun run scripts/changelog-check.ts --json — never --bump major, which cuts the NEXT major",
       at: gap.at,
     };
   }
@@ -375,7 +378,7 @@ export function changelogFinding(gap: ChangelogGap): Finding {
   };
 }
 
-/** The tag on THIS commit, when there is one — the only moment [Unreleased] must be migration-free. */
+/** The tag on THIS commit, when there is one — the only moment `unreleased.md` must be migration-free. */
 export async function taggedVersion(root: string): Promise<string | undefined> {
   const tags = await run(['git', 'tag', '--points-at', 'HEAD'], { cwd: root });
   if (!tags.ok) return undefined;
@@ -386,9 +389,8 @@ export async function taggedVersion(root: string): Promise<string | undefined> {
 }
 
 export async function changelogGaps(root: string): Promise<readonly ChangelogGap[]> {
-  const { index, files } = await readChangelogFiles(root);
   return checkChangelog({
-    changelog: assembleChangelog(index, files),
+    changelog: await loadChangelog(root),
     upgrading: await Bun.file(`${root}/${UPGRADING_PATH}`).text(),
     taggedVersion: await taggedVersion(root),
   });
@@ -400,14 +402,14 @@ export async function changelogGaps(root: string): Promise<readonly ChangelogGap
  * (`lib/changelog-pairing.ts`), and the unreleased-claim rule.
  */
 export const changelogFindings = async (root: string): Promise<readonly Finding[]> => {
-  const { index, files, fragments } = await readChangelogFiles(root);
-  const changelog = assembleChangelog(index, files);
+  const { index, unreleased, files } = await readChangelogFiles(root);
+  const changelog = assembleChangelog(unreleased, files);
   const upgrading = await Bun.file(`${root}/${UPGRADING_PATH}`).text();
   // Each file read ONCE, and every rule handed the same sections: two reads could see two versions.
   return [
     ...indexFindings(index, files),
-    // A fragment the fold cannot read never reaches [Unreleased]: refused, not skipped.
-    ...fragmentFindings(fragments),
+    ...pendingFindings(unreleased),
+    ...strayNotes(root),
     ...checkChangelog({ changelog, upgrading, taggedVersion: await taggedVersion(root) }).map(
       changelogFinding,
     ),
@@ -420,10 +422,26 @@ export const changelogFindings = async (root: string): Promise<readonly Finding[
     ...workaroundGaps(changelog, SUPERSEDED_WORKAROUNDS).map(workaroundFinding),
     // wiki/Stability.md's changelog rules: the major window, Highlights, no break on main.
     ...stabilityChangelogFindings(changelog, Bun.env, todayUtc()),
-    // Shipped source with no new [Unreleased] line — refused on a pull request in CI only.
+    // Shipped source with no new pending note — refused on a pull request in CI only.
     ...(await blockingUnreleased(root)),
   ];
 };
+
+/** A note in `.changes/`, where an older branch may still add one: nothing reads that folder. */
+export function strayNotes(root: string): readonly Finding[] {
+  const names = [...new Bun.Glob('.changes/*').scanSync({ cwd: root, dot: true, onlyFiles: false })]
+    .map(toPosix)
+    .sort();
+  if (names.length === 0) return [];
+  return [
+    {
+      code: 'X_DOC_CHANGELOG_SECTION_INVALID',
+      cause: `${names.join(', ')}: nothing reads .changes/, so a note there would never reach a release`,
+      fix: `cat .changes/*   # put each bullet under the same heading in docs/changelog/unreleased.md, then: git rm -r .changes && ${RERUN}`,
+      at: names[0] ?? '.changes',
+    },
+  ];
+}
 
 /** The unreleased-entry finding when it blocks: a pull request in CI (`GITHUB_BASE_REF`). */
 const blockingUnreleased = async (root: string): Promise<readonly Finding[]> => {

@@ -133,6 +133,29 @@ describe('checkbox', () => {
   });
 });
 
+describe('a value a reader is not told', () => {
+  test('a NULL boolean is no answer, never "No"', () => {
+    for (const unknown of [null, undefined]) {
+      const shown = html({ widget: 'checkbox', type: 'boolean', nullable: true }, unknown);
+      expect(shown).toContain('EMPTY(probe)');
+      expect(shown).not.toContain('NO(probe)');
+    }
+  });
+
+  test('a sensitive field is a mark, whatever its widget would have drawn', () => {
+    for (const [widget, value] of [
+      ['text-input', 'CANARY'],
+      ['json-editor', { a: 'CANARY' }],
+      ['reference', 'CANARY'],
+      ['upload', 'CANARY'],
+    ] as const) {
+      const shown = html({ widget, type: 'text', sensitive: true }, value);
+      expect(shown).toContain('[redacted]');
+      expect(shown).not.toContain('CANARY');
+    }
+  });
+});
+
 describe('select', () => {
   test('the option label is keyed under the FIELD, so two enums never share a translation', () => {
     const out = html({ widget: 'select', type: 'enum', values: ['draft', 'live'] }, 'live');

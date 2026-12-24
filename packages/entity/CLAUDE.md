@@ -14,19 +14,20 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 
 ## Do not regress — two drivers, one meaning
 
-- **`repo.ts` is the contract** (`Repo`, `FindManyArgs`, `Transactor`); `memory-repo.ts` is
-  `memoryRepo()`.
+- **`repo.ts` is the contract** (`Repo`, `FindManyArgs`, `Transactor`).
 - **Two drivers, one meaning.** `memoryDriver()` and `postgresDriver()` share `plan.ts`, `cursor.ts`
   and the `Repo` contract. Every bulk or read feature is proved by `entityDriverConformance`
   (`@ultimat3/testing/conformance`) and, where only a server shows it, a
   `pg-driver-<feature>.live.test.ts`.
 - **`entityDriverConformance` runs every write on memory, PGlite, a server and a `defineDriver`
-  store**: `undefined` is ABSENT (only `null` clears); memory refuses duplicate non-partial uniques. †
-- **`min`/`max` over a `timestamptz` crosses as epoch ms** (the suite; under four session zones, `entity-driver-conformance-pglite.test.ts`). A whole
-  row read under a non-UTC session still fails on PGlite — recorded, not fixed.
-- **Text order is the database's collation; memory's is code point, which is `C`** (`byCodePoint`) — a
-  linguistic production collation orders differently, by decision (the suite checks it on PGlite only); never `collate "C"` in generated SQL (defeats the
-  index). Create the database with `LC_COLLATE=C` when byte order must hold.
+  store**: `undefined` is ABSENT (only `null` clears). †
+- **Memory is never kinder than Postgres in silence** (`memory-parity.ts`): partial uniques, `onDelete`
+  and 25P02 after a failure warn once, and answer as Postgres under `setMemoryParity('strict')`, the
+  default on `next`. `memory-parity.test.ts` plays one script on both; a new gap joins that switch.
+- **`min`/`max` over a `timestamptz` crosses as epoch ms** (`entity-driver-conformance-pglite.test.ts`). A whole
+  row read under a non-UTC session still fails on PGlite.
+- **Text order is the database's collation; memory's is code point, which is `C`** (`byCodePoint`), by
+  decision; never `collate "C"` in generated SQL (defeats the index).
 - **Money's write shape is wider than its row shape** (`MoneyInput` takes a `bigint`; `MoneyValue`
   holds a `number`); `RowWrite<Row>` types `insert`/`insertAll`/`upsertAll`; `narrowRow` (`columns.ts`)
   narrows at each write method's ENTRY, before `$assert`/`upsertPlan`. `pg-money-write.live.test.ts`,
@@ -34,8 +35,8 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **A numeric key has one spelling** (`keyOf`): batches, conflict targets and memory's uniques. **A null test on a whole money property reads `<p>.minor`; any other predicate on it, or an unknown operator, is refused at plan time (`predicate-screen.ts`).** Why: `docs/history/entity.md` (31.0.0).
 - **A PREDICATE's meaning is decided by the column's KIND** (`memory-match.ts`; `compareByKind` /
   `sameValueOfKind` exported for query); ONE numeric comparison, `numericOrder`; `LIKE` never a regex. †
-- **An operand Postgres would refuse is decided in `operandFor`, never bound** (`As of 2026-11`): text
-  that is no uuid equals no row (`equalsNoValue`, `uuid-text.ts`); `like` is text/char/bytea only; an
+- **An operand Postgres would refuse is decided in `operandFor`, never bound** (`As of 2026-11`): what
+  the kind cannot hold equals no row (`operand-value.ts`); `like` and containment by kind; an
   instant crosses in years 0001–9999 (writes too, `instant-range.ts` — never on read); an `in` list
   ≥ `IN_LIST_AS_ARRAY_FROM` is one array bind (`pg-sql-in.ts`). `readByIds` isolates a class-22 id.
 - **`avg` is `averageSql`** — `averageDecimalText`'s integer arithmetic; never `round(avg())`.
@@ -56,7 +57,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **A point lookup batches itself** (`coalesce.ts`): one microtask's `findById`s are one `in`;
   no caller left unsettled. †
 - **A page batches the loop it causes** (`jit-preload.ts`): served only under the SAME `scopeKey`,
-  dropped by any write; off only via `postgresDriver({ jitPreload: false })`. †
+  dropped by any write, a bust, a transaction's end or age (`preload-freshness.ts`). †
 - **`preload(name, { max })` shares `batch-read.ts`, keeps no request cache and is BOUNDED**
   (`preload-ceiling.ts`: default `MAX_PRELOADED_ROWS`, refused past it, never truncated). Tenancy is CARRIED only between
   entities scoped by a same-named column (`X_TENANCY_UNSCOPED`). Full rule: `docs/history/entity.md`.

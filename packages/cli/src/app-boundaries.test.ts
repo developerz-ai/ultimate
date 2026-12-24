@@ -216,11 +216,11 @@ describe('unit · app boundaries', () => {
   // Measured on the unfixed helper: `x g query site   # then call it from the route`.
   test('a surface-root route asks for a name — it never proposes the surface as a resource', () => {
     const findings = checkImportRules([
-      file('apps/web/site/page.tsx', "import { db } from '@acme/db';"),
+      file('apps/web/app/page.tsx', "import { db } from '@acme/db';"),
     ]);
     expect(findings[0]?.code).toBe('X_BOUNDARY_ROUTE_TO_DB');
     expect(findings[0]?.fix).toBe(
-      'x g resource <name>   # then call it from apps/web/site/page.tsx',
+      'x g resource <name>   # then call it from apps/web/app/page.tsx',
     );
     for (const surface of SURFACES) {
       expect(findings[0]?.fix).not.toContain(`x g resource ${surface} `);
@@ -245,7 +245,12 @@ describe('unit · app boundaries', () => {
     for (const surface of SURFACES) {
       const path = `apps/web/${surface}/page.tsx`;
       const findings = checkImportRules([file(path, "import { db } from '@acme/db';")]);
-      expect(findings[0]?.fix).toBe(`x g resource <name>   # then call it from ${path}`);
+      // `site/` may import no slice, so a generated one is no fix there (`…-site-read.test.ts`).
+      expect(findings[0]?.fix).toStartWith(
+        surface === 'site'
+          ? `edit ${path} — import the read from './service'`
+          : `x g resource <name>   # then call it from ${path}`,
+      );
     }
   });
 

@@ -97,7 +97,7 @@ describe('unit · release-due-rule · not due', () => {
     expect(RELEASE_SUBJECT.test('chore: release notes wording')).toBe(false);
   });
 
-  test('a BREAKING — line under [Unreleased] holds it for a maintainer, as a major', () => {
+  test('a pending BREAKING — line holds it for a maintainer, as a major', () => {
     const decision = releaseDue(
       input({ unreleased: '### Changed\n\n- **BREAKING — (#1) a thing goes.** detail' }),
     );
@@ -167,7 +167,7 @@ describe('unit · release-due-rule · not due', () => {
 
 describe('unit · release-due-rule · the bump', () => {
   // `### Changed` alone is a patch: 20.1.2 and 20.2.1 shipped one as a patch release.
-  test('### Added under [Unreleased] is minor; ### Changed or ### Fixed alone is patch', () => {
+  test('a pending ### Added is minor; ### Changed or ### Fixed alone is patch', () => {
     expect(releaseDue(input({ unreleased: '### Added\n\n- x' })).next).toBe('1.3.0');
     expect(releaseDue(input({ unreleased: '### Changed\n\n- x' })).next).toBe('1.2.4');
     expect(releaseDue(input({ unreleased: '### Changed\n\n- x\n\n### Added\n\n- y' })).next).toBe(
@@ -183,7 +183,7 @@ describe('unit · release-due-rule · the bump', () => {
 });
 
 describe('unit · release-due-rule · what the changelog owes', () => {
-  test('a Dependabot-only window with an empty [Unreleased] asks for a ### Changed line', () => {
+  test('a Dependabot-only window with nothing pending asks for a ### Changed line', () => {
     const decision = releaseDue(
       input({
         unreleased: '',
@@ -213,14 +213,14 @@ describe('unit · release-due-rule · what the changelog owes', () => {
     expect(decision.notes).toEqual([]);
   });
 
-  test('an empty [Unreleased] over a human window asks for the notes, as a patch', () => {
+  test('nothing pending over a human window asks for the notes, as a patch', () => {
     const decision = releaseDue(input({ unreleased: '' }));
     expect(decision.notes.join('\n')).toContain('empty');
     expect(decision.notes.join('\n')).not.toContain('Dependabot');
     expect(decision.bump).toBe('patch');
   });
 
-  test('a written [Unreleased] owes nothing', () => {
+  test('a written note owes nothing', () => {
     expect(releaseDue(input({ commits: [commit({ author: DEPENDABOT })] })).notes).toEqual([]);
   });
 });

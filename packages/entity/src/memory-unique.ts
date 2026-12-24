@@ -1,15 +1,19 @@
 // Single responsibility: the uniqueness Postgres enforces, enforced by the in-memory driver too —
-// the primary key and every non-partial unique, an index or an invariant (`unique-constraints.ts`). Memory silently REPLACED a row on a
-// duplicate key and ignored `unique()` entirely, so a signup race that is a 409 in production was
-// a quiet overwrite under `x dev` and in every app test.
+// the primary key and every unique this process can judge, an index or an invariant
+// (`unique-constraints.ts`).
+//
+// Memory silently REPLACED a row on a duplicate key and ignored
+// `unique()` entirely, so a signup race that is a 409 in production was a quiet overwrite under
+// `x dev` and in every app test.
 
 import { keyOf } from './batch-read';
 import { columnName } from './column';
 import { entityUniqueViolation } from './driver-errors';
 import type { EntityCore } from './entity';
+import { isStrictParity, noteDivergence, STRICT_HINT } from './memory-parity';
 import { bindValues } from './pg-row';
 import type { RowPatch } from './types';
-import { uniqueConstraints } from './unique-constraints';
+import { type EnforcedUnique, enforcedUniques, unreadableUniques } from './unique-constraints';
 
 /**
  * The refusal Postgres answers `23505` with: `X_DB_UNIQUE_VIOLATION` carrying `23505`, through
@@ -39,20 +43,79 @@ const kindsOf = <Row>(entity: EntityCore<Row>): ReadonlyMap<string, string> =>
       .map(([property, column]) => [columnName(property, column.$meta), column.$meta.kind]),
   );
 
-/** Each unique constraint's key for a row, in declaration order; `undefined` where a part is NULL. */
+/** `lower()` as the column folds it: a `C` collation folds ASCII alone, and leaves `É` as it is. */
+const lowered = (value: unknown, ascii: boolean): unknown => {
+  if (typeof value !== 'string') return value;
+  return ascii ? value.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : value.toLowerCase();
+};
+
+/** The physical columns collated `C`. */
+const collatedC = <Row>(entity: EntityCore<Row>): ReadonlySet<string> =>
+  new Set(
+    Object.entries(entity.$columns)
+      .filter(([, column]) => column.$meta.collation === 'C')
+      .map(([property, column]) => columnName(property, column.$meta)),
+  );
+
+/**
+ * Each unique constraint's key for a row, in declaration order; `undefined` where a part is NULL and
+ * where a partial index does not hold the row.
+ */
 const keysOf = <Row>(entity: EntityCore<Row>) => {
-  const unique = uniqueConstraints(entity);
+  const unique = enforcedUniques(entity);
   const kinds = kindsOf(entity);
+  const ascii = collatedC(entity);
   return {
     unique,
     keys: (row: Row): readonly (string | undefined)[] => {
       const bound = bindValues(entity, row as unknown as RowPatch<Row>);
       return unique.map((index) => {
-        const parts = index.columns.map((name) => cellOf(kinds.get(name), bound.get(name)));
+        if (index.holds?.(row) === false) return undefined;
+        const parts = index.columns.map((name) => {
+          const value = bound.get(name);
+          return cellOf(kinds.get(name), index.lower ? lowered(value, ascii.has(name)) : value);
+        });
         return parts.some((part) => part === undefined) ? undefined : JSON.stringify(parts);
       });
     },
   };
+};
+
+/**
+ * The first constraint, in declaration order, `collides` answers for that REFUSES the write. One
+ * this driver let through before `memory-parity.ts` refuses only when strict, and is told of once
+ * otherwise: the rows stay stored, and Postgres would have refused the second.
+ */
+const refusing = <Row>(
+  entity: EntityCore<Row>,
+  unique: readonly EnforcedUnique[],
+  collides: (i: number) => boolean,
+): string | undefined => {
+  for (const [i, constraint] of unique.entries()) {
+    if (!collides(i)) continue;
+    if (constraint.parity !== true || isStrictParity()) return constraint.name();
+    noteDivergence({
+      code: 'X_DB_UNIQUE_VIOLATION',
+      entity: entity.$name,
+      subject: constraint.name(),
+      cause: `two rows of "${entity.$table}" hold one key of the unique index "${constraint.name()}" (${constraint.columns.join(', ')}), and the memory driver stored both: Postgres refuses the second with 23505`,
+      fix: STRICT_HINT,
+    });
+  }
+  return undefined;
+};
+
+/** Said on a table's first row, once per index: this driver cannot tell a duplicate under it. */
+const noteUnreadable = <Row>(entity: EntityCore<Row>): void => {
+  for (const index of unreadableUniques(entity)) {
+    noteDivergence({
+      code: 'X_DB_UNIQUE_VIOLATION',
+      entity: entity.$name,
+      subject: index.name,
+      cause: `the unique index "${index.name}" on "${entity.$table}" is keyed by SQL the memory driver does not evaluate (${index.expression ?? index.where ?? ''}), so a duplicate Postgres refuses is stored here and no unit test can show it`,
+      fix: `bunx x test live   # prove the conflict on Postgres, in a .live.test.ts for ${entity.$name}`,
+    });
+  }
 };
 
 /** One constraint's keys, counted: a seed or a trigger's raw write may hold one key twice. */
@@ -95,10 +158,11 @@ export function uniqueIndex<Row>(
     clash(row) {
       if (unique.length === 0) return undefined;
       const mine = keys(row);
-      const at = mine.findIndex(
-        (key, i) => holds(taken, i, key) > 0 || (under?.holds(i, key) ?? false),
+      return refusing(
+        entity,
+        unique,
+        (i) => holds(taken, i, mine[i]) > 0 || (under?.holds(i, mine[i]) ?? false),
       );
-      return at === -1 ? undefined : unique[at]?.name();
     },
     add(row) {
       if (unique.length > 0) move(taken, keys(row), 1);
@@ -109,14 +173,15 @@ export function uniqueIndex<Row>(
 }
 
 /**
- * The memory driver's table: a `Map` from store key to row that keeps every non-partial unique's
- * keys as rows come and go. Every way a row moves — a write, a delete, a trigger's raw write, an
+ * The memory driver's table: a `Map` from store key to row that keeps every unique's keys as rows
+ * come and go. Every way a row moves — a write, a delete, a trigger's raw write, an
  * undo run by a rollback, a reset — is a `set`, `delete` or `clear` on this map, so the index
  * cannot miss one. Rebuilt per write, it made N single inserts cost N² (1,100 rows: ~14 s).
  *
  * A row's keys are recorded as it lands and removed by that record, so removal never rebinds.
  */
 export class StoredRows<Row> extends Map<string, Row> {
+  readonly #entity: EntityCore<Row>;
   readonly #unique;
   readonly #keys;
   readonly #taken: Taken[];
@@ -125,12 +190,14 @@ export class StoredRows<Row> extends Map<string, Row> {
   constructor(entity: EntityCore<Row>) {
     super();
     const { unique, keys } = keysOf(entity);
+    this.#entity = entity;
     this.#unique = unique;
     this.#keys = keys;
     this.#taken = unique.map(() => new Map());
   }
 
   override set(key: string, row: Row): this {
+    if (this.size === 0) noteUnreadable(this.#entity);
     if (this.#unique.length > 0) {
       this.#release(key);
       const keys = this.#keys(row);
@@ -158,17 +225,18 @@ export class StoredRows<Row> extends Map<string, Row> {
 
   /**
    * The first constraint, in declaration order, `row` collides on among the stored rows — the row
-   * stored under `from` excepted: it is the one `row` replaces. Partial uniques are not in the list:
-   * their predicate is SQL this driver cannot evaluate, and a guess would refuse rows Postgres
-   * accepts — the one direction that must never happen.
+   * stored under `from` excepted: it is the one `row` replaces. A partial unique holds only the rows
+   * its predicate is TRUE of, and one this process cannot read is not in the list: a guess would
+   * refuse rows Postgres accepts — the one direction that must never happen.
    */
   clash(row: Row, from?: string): string | undefined {
     if (this.#unique.length === 0) return undefined;
     const own = from === undefined ? undefined : this.#held.get(from);
-    const at = this.#keys(row).findIndex(
-      (key, i) => holds(this.#taken, i, key) - (key !== undefined && own?.[i] === key ? 1 : 0) > 0,
-    );
-    return at === -1 ? undefined : this.#unique[at]?.name();
+    const mine = this.#keys(row);
+    return refusing(this.#entity, this.#unique, (i) => {
+      const key = mine[i];
+      return holds(this.#taken, i, key) - (key !== undefined && own?.[i] === key ? 1 : 0) > 0;
+    });
   }
 
   #release(key: string): void {

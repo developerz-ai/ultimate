@@ -161,6 +161,12 @@ describe('parseCron refuses a day that no selected month has', () => {
     expect(isValidCron('0 0 30 2 mon-fri')).toBe(true);
   });
 
+  test('beside a stepped weekday star both must match, so an impossible day is refused', () => {
+    // `*/2` begins with a star: Vixie ANDs the two fields, and February has no 30th to match.
+    expect(codeOf(() => parseCron('0 0 30 2 */2'))).toBe('X_CRON_INVALID');
+    expect(isValidCron('0 0 30 1 */2')).toBe(true);
+  });
+
   test('an unrestricted day-of-month is never impossible', () => {
     expect(isValidCron('0 0 * 2 *')).toBe(true);
     expect(isValidCron('0 0 ? 2 5')).toBe(true);

@@ -28,13 +28,18 @@ const APP = join(ROOT, 'app');
 /** OUTSIDE the app, so the dependency's own `node_modules` is the one its real path finds. */
 const DEP = join(ROOT, 'dep-real');
 
+/** The symlinked dependency's private copy: a second runtime when dedupe is off. */
 const MARKER = 'SECOND_SOLID_COPY';
+/** The app's own copy: a controlled literal that survives any bundler, unlike a library symbol. */
+const APP_MARKER = 'APP_SOLID_COPY';
 
-/** A `solid-js` that is not solid-js: a marker is all the assertion needs. */
+/** A `solid-js` that is not solid-js: a signal tuple whose accessor answers its marker. */
 const FAKE_SOLID_MANIFEST = JSON.stringify({
   name: 'solid-js',
   type: 'module',
   exports: {
+    // resolveAppSolid resolves `<name>/package.json`, so the app-side copy must export that subpath.
+    './package.json': './package.json',
     '.': { browser: { import: './index.js' }, default: './index.js' },
     './internal': { browser: { import: './internal.js' }, default: './internal.js' },
   },
@@ -45,21 +50,29 @@ const FAKE_SOLID_MANIFEST = JSON.stringify({
  * raw, so escape all three before splicing the value into the fake module's source text.
  */
 const fakeSolidSource = (marker: string): string =>
-  `export const createSignal = () => ${JSON.stringify(marker)
+  `export const createSignal = () => [() => ${JSON.stringify(marker)
     .replaceAll('<', '\\u003c')
     .replaceAll('\u2028', '\\u2028')
-    .replaceAll('\u2029', '\\u2029')};\n`;
+    .replaceAll('\u2029', '\\u2029')}, () => undefined];\n`;
 
 async function writeFixture(): Promise<void> {
   await rm(ROOT, { recursive: true, force: true });
-  await mkdir(join(APP, 'node_modules'), { recursive: true });
+  await mkdir(join(APP, 'node_modules', 'solid-js'), { recursive: true });
   await mkdir(join(DEP, 'node_modules', 'solid-js'), { recursive: true });
   await Bun.write(join(APP, 'package.json'), JSON.stringify({ name: 'solid-dedupe-fixture' }));
+  // The app's own solid-js. The plugin finds it through its exported package.json and aliases every
+  // Solid specifier here; its marker is a controlled literal, stable across every Bun build.
+  await Bun.write(join(APP, 'node_modules', 'solid-js', 'package.json'), FAKE_SOLID_MANIFEST);
+  await Bun.write(join(APP, 'node_modules', 'solid-js', 'index.js'), fakeSolidSource(APP_MARKER));
+  await Bun.write(
+    join(APP, 'node_modules', 'solid-js', 'internal.js'),
+    'export const render = () => 0;\n',
+  );
   // The dependency: a plain module that imports solid-js, as every `@ultimat3/ui` component does
   // once the JSX transform has run on it.
   await Bun.write(
     join(DEP, 'helper.ts'),
-    "import { createSignal } from 'solid-js';\nexport const helper = (): unknown => createSignal(0);\n",
+    "import { createSignal } from 'solid-js';\nexport const helper = (): unknown => createSignal(0)[0]();\n",
   );
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'package.json'), FAKE_SOLID_MANIFEST);
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'index.js'), fakeSolidSource(MARKER));
@@ -176,15 +189,19 @@ describe('unit · the exports walk', () => {
 
 describe('the island bundler ships one solid-js', () => {
   test('the app’s copy wins over the symlinked dependency’s own, through the real pipeline', async () => {
+    // Named first: if a Bun build stops honouring the exported `./package.json` the plugin resolves
+    // nothing and this line says so, instead of a chunk diff over a 40 kB minified runtime.
+    const appSolid = await resolveAppSolid(APP);
+    expect(appSolid?.dir).toBe(join(APP, 'node_modules', 'solid-js'));
     const bundle = await buildIslands(APP);
     const chunk = bundle.chunks.find((one) => one.file.endsWith('dup.island.tsx'));
     expect(chunk).toBeDefined();
-    // The marker is the dependency's private copy: present, and the chunk carries two runtimes.
+    // The marker is the dependency's private copy: with dedupe it must be absent.
     expect(chunk?.code).not.toContain(MARKER);
-    // And the app's copy IS there: real solid-js's signal core keeps this property name, minified
-    // or tree-shaken to one `createSignal`, and the fake never spells it. Not `NoHydrateContext`:
-    // Bun 1.5 shakes that context out of a chunk that hydrates nothing.
-    expect(chunk?.code).toContain('loadingValue');
+    // The app's copy IS there. Its marker is a controlled string literal carried by the resolved
+    // module, so it survives any bundler's tree-shaking. A real solid-js internal symbol such as
+    // `NoHydrateContext` was tree-shaken differently on the canary build and gave a false red.
+    expect(chunk?.code).toContain(APP_MARKER);
   });
 
   test('without the plugin the same graph carries the second copy, which is the defect', async () => {
@@ -210,5 +227,8 @@ describe('the island bundler ships one solid-js', () => {
     expect(built.success).toBe(true);
     const code = await (built.outputs[0] as Bun.BuildArtifact).text();
     expect(code).not.toContain(MARKER);
+    // The cut keeps the app's copy rather than dropping both: an alias to an empty module would
+    // satisfy the line above and ship an island with no runtime at all.
+    expect(code).toContain(APP_MARKER);
   });
 });

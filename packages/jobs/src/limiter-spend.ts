@@ -30,8 +30,9 @@ export async function withLimiter<T>(
 ): Promise<T> {
   // A look-alike reaches no declaration check, so `concurrency: 0` would refuse every call forever.
   if (!isLimiter(limiter)) {
+    const name: unknown = (limiter as { name?: unknown } | null | undefined)?.name;
     throw new LimiterDeclarationInvalidError({
-      limiter: String((limiter as { name?: unknown } | null)?.name ?? ''),
+      limiter: typeof name === 'string' ? name : '',
       field: 'the value handed to withLimiter',
       declared: limiter,
       why: 'which limiter() did not build',

@@ -33,7 +33,7 @@ export const codemod: Codemod = {
     if (suite === undefined || suite.includes(AFTER)) return { changed: [], skipped: [] };
     if (!suite.includes(BEFORE)) {
       // The offline shape's own suite, edited: the click is the author's to move.
-      return suite.includes("'[data-x-island] form button'")
+      return /['"]\[data-x-island\] form button['"]/.test(suite)
         ? {
             changed: [],
             skipped: [

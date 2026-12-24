@@ -192,6 +192,11 @@ export async function kvGet(
  * outright with `413 Too Many Results`, which the old loop skipped as a marker and returned an
  * EMPTY set. The bucket keeps one message per subject (`max_msgs_per_subject: 1`), so walking every
  * message under the filter IS the last value per key. A page shorter than `batch` is the last.
+ *
+ * WHOLE OR REFUSED: every page must have been ended by the server's own terminator. A client whose
+ * wait ran out answers what arrived (`requestMany`), so a connection that dropped under the read
+ * was a room with nobody in it, and the sweep announced a `leave` for every live member. Checked
+ * here and not in the client: `connect` is injectable, and this is the one reader of a set.
  */
 export async function kvLast(
   client: NatsClient,
@@ -204,8 +209,12 @@ export async function kvLast(
   let from = 1;
   for (;;) {
     const body = { seq: from, next_by_subj: kvSubject(bucket, filter), batch };
+    let ended = false;
     const replies = await client.requestMany(subject, encoder.encode(JSON.stringify(body)), {
-      until: (message) => message.status === STATUS_EOB || message.status === STATUS_NOT_FOUND,
+      until: (message) => {
+        ended = message.status === STATUS_EOB || message.status === STATUS_NOT_FOUND;
+        return ended;
+      },
     });
     let last = 0;
     let read = 0;
@@ -223,6 +232,12 @@ export async function kvLast(
       if (Number.isSafeInteger(seq) && seq > last) last = seq;
       const record = recordOf(reply, bucket);
       if (record) byKey.set(record.key, record);
+    }
+    if (!ended) {
+      throw new TransportUnavailableError({
+        transport: 'nats',
+        reason: `${subject} went silent after ${read} message(s) with no end of batch, so the set read was incomplete`,
+      });
     }
     if (read < batch || last === 0) return [...byKey.values()];
     from = last + 1;

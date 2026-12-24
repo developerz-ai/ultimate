@@ -49,15 +49,23 @@ function entries(value: string): string[] {
 }
 
 /**
- * Comments (nested, `\` escapes) replaced by a space, in one pass. No regex in this file may
- * retry from every position of a sender's header: `(?:[^()\\]|\\.)*` over `(\(\(…` was quadratic.
+ * Comments (nested, `\` escapes) replaced by a space, in one pass; a `(` inside quotes opens none. No
+ * regex in this file may retry from every position of a sender's header: `(?:[^()\\]|\\.)*` over
+ * `(\(\(…` was quadratic.
  */
 function stripComments(text: string): string {
   let out = '';
   let depth = 0;
+  let quoted = false;
   for (let at = 0; at < text.length; at += 1) {
     const char = text.charAt(at);
-    if (char === '\\' && depth > 0) at += 1;
+    if (char === '\\') {
+      if (depth === 0) out += char + text.charAt(at + 1);
+      at += 1;
+    } else if (char === '"' && depth === 0) {
+      quoted = !quoted;
+      out += char;
+    } else if (quoted) out += char;
     else if (char === '(') depth += 1;
     else if (char === ')' && depth > 0) {
       depth -= 1;
@@ -107,6 +115,22 @@ function groupColon(text: string): number {
   return -1;
 }
 
+/**
+ * The addr-spec alone: no comment, none of the folding white space RFC 5322 §4.4 allows around its
+ * dots and `@`, and no obsolete source route (`@a.test,@b.test:`) in front. A quoted local part is
+ * kept character for character.
+ */
+function addrSpec(text: string): string {
+  let address = stripComments(text).trim();
+  const colon = address.startsWith('@') ? address.indexOf(':') : -1;
+  if (colon !== -1) address = address.slice(colon + 1).trim();
+  if (address.includes('"')) return address;
+  return address
+    .split(/([.@])/)
+    .map((part) => part.trim())
+    .join('');
+}
+
 /** `phrase <addr-spec> (comment)?` by index, never by backtracking regex. */
 function angleForm(
   text: string,
@@ -119,7 +143,7 @@ function angleForm(
   if (address.includes('>')) return undefined;
   const tail = text.slice(close + 1).trim();
   if (tail !== '' && !(tail.startsWith('(') && tail.endsWith(')'))) return undefined;
-  return { phrase: text.slice(0, open), address: address.trim() };
+  return { phrase: text.slice(0, open), address: addrSpec(address) };
 }
 
 function one(entry: string): InboundAddress | undefined {
@@ -137,7 +161,7 @@ function one(entry: string): InboundAddress | undefined {
   // A bare addr-spec, perhaps with a trailing comment as its name (`jane@x.test (Jane)`).
   const quoted = firstComment(text);
   const comment = quoted === undefined ? undefined : decodeWords(quoted).trim();
-  const address = stripComments(text).trim();
+  const address = addrSpec(text);
   if (address === '') return undefined;
   return { address, name: comment === undefined || comment === '' ? undefined : comment };
 }

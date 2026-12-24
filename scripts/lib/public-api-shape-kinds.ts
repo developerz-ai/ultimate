@@ -3,6 +3,8 @@
 // a class (members and constructor), overloads, and every other declaration as its own text plus
 // the shapes of the local types it names — so a change confined to one local is judged by that local.
 
+import type { Leaner } from './public-api-leaner';
+import { leanerMember } from './public-api-leaner';
 import type { MemberCode, ParamCode } from './public-api-shape-words';
 import {
   closing,
@@ -42,6 +44,8 @@ export type ApiShape =
       readonly shorter?: Readonly<Record<string, readonly MemberCode[]>>;
       /** Each method's code with its reviewed supertypes narrowed back. The tree's side only. */
       readonly narrowed?: Readonly<Record<string, NarrowedCode>>;
+      /** Each property's type with the optional members inside it. The tree's side only. */
+      readonly leaner?: Readonly<Record<string, Leaner>>;
       /**
        * What its `extends` ancestors declare, member → code and the parent's name. The tree's side
        * only: never written to the lock, read to tell a re-declared member from a new one.
@@ -100,11 +104,18 @@ export type ApiShape =
       readonly shorter?: Readonly<Record<string, readonly MemberCode[]>>;
     }
   | {
+      /** `const X = 32`: its name alone — callers read a number, and a new value is still one. */
+      readonly kind: 'number';
+      readonly head: string;
+    }
+  | {
       /** Anything else: judged by its own text, and by the shapes of the locals it names. */
       readonly kind: 'declaration';
       readonly keyword: string;
       readonly head: string;
       readonly locals?: Readonly<Record<string, LocalShape>>;
+      /** A `type`'s own text with the optional members inside it. The tree's side only. */
+      readonly leaner?: Leaner;
       /**
        * A `namespace` (`import * as X` re-exported): each export's name and the digest of its text.
        * A module object is only read, so an export added to it is compatible, not a changed text.
@@ -259,6 +270,27 @@ export function shorterOf(
   }
   const methods = [...shorter].filter(([, codes]) => codes.length > 0);
   return methods.length === 0 ? undefined : Object.fromEntries(methods);
+}
+
+/** Each once-declared PROPERTY of a body whose type holds an optional member that may be new. */
+export function leanerIn(body: readonly string[]): Readonly<Record<string, Leaner>> | undefined {
+  const seen = new Map<string, Leaner | undefined>();
+  for (const member of splitAt(body, ';')) {
+    const [key] = memberOf(member);
+    seen.set(key, seen.has(key) || key.startsWith('#') ? undefined : leanerMember(member));
+  }
+  const held = [...seen].filter((entry): entry is [string, Leaner] => entry[1] !== undefined);
+  return held.length === 0 ? undefined : Object.fromEntries(held);
+}
+
+/** `const X = 32`, `= 0.5`, `= -7`: a number literal, as `tsc` writes a const read off its value. */
+const NUMBER = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/;
+
+export function numberOf(words: readonly string[]): ApiShape | undefined {
+  if (words[0] !== 'const' || words[2] !== '=' || !NUMBER.test(words.slice(3).join(''))) {
+    return undefined;
+  }
+  return { kind: 'number', head: shortDigest(`const ${words[1] ?? ''} = <number>`) };
 }
 
 /** A method's `name ( … ) : R` with its reviewed supertypes narrowed; property syntax never. */

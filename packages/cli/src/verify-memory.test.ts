@@ -10,8 +10,11 @@ import { join } from 'node:path';
 import type { PoolInput } from './concurrency-budget';
 import * as concurrency from './concurrency-budget';
 import { memoryBudget, widths } from './concurrency-budget';
+import { LINT_PEAK_MB, MANIFEST_PEAK_MB, REPO_E2E_PEAK_MB } from './heavy-weights';
 import { msg } from './messages';
-import { gateMemoryPlan, peakReport, sharedBudgetLine } from './verify-memory';
+import { ISOLATED_WORKER_BYTES, PARENT_RESERVE_BYTES } from './test-workers';
+import { gateMemoryPlan, overlapAllocations, peakReport, sharedBudgetLine } from './verify-memory';
+import { VERIFY_STEP_NAMES } from './verify-step';
 
 const GIB = 1024 ** 3;
 const ENV: Readonly<Record<string, string | undefined>> = {
@@ -32,6 +35,9 @@ describe('startup memory plan', () => {
     const line = sharedBudgetLine(reading);
     expect(line).toContain(`${reading.budget.availableBytes} bytes available`);
     expect(line).toContain('cgroup memory.max 8192 MiB');
+    // Named by the file that set it: one planned on `memory.high` is throttled, never killed.
+    const memory = { ...reading.memory, file: 'memory.high' as const };
+    expect(sharedBudgetLine({ ...reading, memory })).toContain('cgroup memory.high 8192 MiB');
     const sizes = widths(reading);
     expect(line).toContain(`workers ${sizes.testWorkers}, bundler ${sizes.bundler}`);
     expect(line).toContain(`compiler ${sizes.compiler}, app gates ${sizes.appGates}`);
@@ -84,6 +90,63 @@ describe('startup memory plan', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+// CI, `As of 2026-12-21`: `e2e` at this repository's root peaked at 6,361-7,630 MiB over 34 runs
+// where the plan booked 3,072 (one app's figure), `manifest` at 3,566-3,859 of compiler where it
+// booked 1,536. Beside `live` in a 10 GB cap that is 12 GB of work planned as 8.
+describe('overlapped steps never add up past the memory limit', () => {
+  const MIB = 2 ** 20;
+  const MEASURED: Readonly<Record<string, number>> = {
+    e2e: REPO_E2E_PEAK_MB * MIB,
+    manifest: MANIFEST_PEAK_MB * MIB,
+    lint: LINT_PEAK_MB * MIB,
+  };
+  const reading = (gib: number, source: 'cgroup' | 'machine', env = {}): PoolInput => {
+    const memory = { bytes: gib * GIB, source };
+    return {
+      env,
+      cpu: { cpus: 16, source: 'machine' },
+      memory,
+      budget: memoryBudget(env, 16, memory, source === 'cgroup' ? 128 * GIB : memory.bytes),
+    };
+  };
+  const planned = async (input: PoolInput): Promise<readonly string[]> => [
+    ...(await overlapAllocations(VERIFY_STEP_NAMES, input, '/nonexistent', true)).keys(),
+  ];
+
+  for (const [mode, env] of [
+    ['a CI runner', { GITLAB_CI: 'true' }],
+    ['a shared box', {}],
+  ] as const) {
+    test(`${mode}: at every cap, what runs together fits it at its measured peak`, async () => {
+      for (let gib = 2; gib <= 40; gib += 1) {
+        const steps = await planned(reading(gib, 'cgroup', env));
+        const together =
+          PARENT_RESERVE_BYTES +
+          (steps.includes('live') ? ISOLATED_WORKER_BYTES : 0) +
+          steps.reduce((sum, name) => sum + (MEASURED[name] ?? 0), 0);
+        expect({ gib, over: steps.length > 0 && together > gib * GIB }).toEqual({
+          gib,
+          over: false,
+        });
+      }
+    });
+  }
+
+  test('a cap with the room still overlaps, and one without runs e2e in its turn', async () => {
+    // 7.5 GB of e2e, 1.75 of live and the parent's 1: 10 GB is a quarter short, 12 has the room.
+    expect(await planned(reading(12, 'cgroup'))).toContain('e2e');
+    expect(await planned(reading(10, 'cgroup'))).not.toContain('e2e');
+    expect(await planned(reading(8, 'cgroup'))).not.toContain('e2e');
+    // The room e2e would have taken goes to what does fit.
+    expect(await planned(reading(8, 'cgroup'))).toContain('lint');
+  });
+
+  test('a host with no cap and RAM to spare keeps the overlap it had', async () => {
+    const steps = await planned(reading(64, 'machine'));
+    for (const name of ['live', 'e2e', 'lint', 'boundaries']) expect(steps).toContain(name);
   });
 });
 

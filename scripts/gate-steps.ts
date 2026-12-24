@@ -65,7 +65,6 @@ export const skipStepPath = (path: string): boolean =>
   path.startsWith('docs/plans/') ||
   path.startsWith('docs/changelog/') ||
   path === 'CHANGELOG.md' ||
-  path.startsWith('.changes/') ||
   /\.test\.tsx?$/.test(path);
 
 /** A line pinning an OLDER release states that release's count — "1.0.0 shipped 17 steps". */
@@ -88,6 +87,15 @@ const GATE_CONTEXT =
  */
 const SUBSET_SPANS =
   /\bpinned(?:\s+red)?\s+on\s+\d+\s+steps?\b|\b\d+\s+steps?\s+(?:pinned|skipped)\b/gi;
+
+/**
+ * A workflow row's `only:` is the steps ONE part runs — `x verify --only`'s argument, a selection by
+ * definition, never a claim to be the gate. The static part holds the first step and the last one,
+ * which is all `enumeratesGate` asks. That every step is in some part is `partGaps`' question
+ * (`scripts/ci-workflow-shape.test.ts`), over these very rows.
+ */
+const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+const PART_STEPS = /^\s*only:\s/;
 
 const WORD_NUMBERS: Readonly<Record<string, number>> = Object.assign(Object.create(null), {
   fifteen: 15,
@@ -322,6 +330,7 @@ export function checkGateSteps(input: StepInput): readonly StepGap[] {
         }
       }
 
+      if (WORKFLOW.test(page.path) && PART_STEPS.test(line)) continue;
       if (!enumeratesGate(line, input.steps)) continue;
       claims += 1;
       listed.add(at);

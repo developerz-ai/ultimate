@@ -41,11 +41,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   window, a one-statement take; a live lockout is never rewritten. †
 - **`installAuthLimiters` (`@ultimat3/auth/adapter`) is the HOST's install point and takes a
   FACTORY**: `config.limiter` → installed factory → `memoryAuthLimiter`. †
-- **Every installed port is read where it is USED, never captured by `defineAuth`** (`auth-ports.ts`,
-  31.3): `limiter`, `orgLimiter`, `orgRateLimit`, `totpReplay` are getters, rebuilt only when the
-  install changes. The boot installs after `runtime.ts` loads; a captured port was per-pod memory
-  for life. Installed at construction: judged then; not yet: judged at first use
-  (`X_AUTH_LIMITER_NOT_SHARED` there). `limiter-install.test.ts` "installed AFTER defineAuth".
+- **Every installed port is read where it is USED, never captured by `defineAuth`**
+  (`auth-ports.ts`): the boot installs after `runtime.ts` loads. †
 - **`normaliseEmail` is the ONE normalisation, ABOVE the `AuthAdapter` seam**: trim + lowercase,
   never a `+tag` or gmail dot; no adapter folds case. †
 - **`json.ts` owns `isRecord` and `decodeJwtSegment`; no second copy.** An array is not a record.
@@ -96,7 +93,13 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `X_SET_COOKIE_HAND_BUILT`); `cookie-golden.test.ts` pins the bytes.
 - A token endpoint's HTTP 200 is not success — read `error`.
 - Link by address only when the provider **and** the local account both verified it
-  (`link: 'verified-email'`, default; `'never'` is the only other value).
+  (`link: 'verified-email'`, default; `'never'` is the only other value). **An unverified account is
+  never linked, however unused it looks**: sessions and passkeys are deleted, so their absence proves
+  nothing. Only an identity already linked heals one; operator steps: `wiki/Auth.md`.
+- **A first provider sign-in is ONE write** (`CreateUserInput.account` + `emailVerifiedAt`).
+- **`emailDomains` is what lets a registered issuer vouch for an address** (`email-domain-trust.ts`,
+  shared with SAML). Without it (`oauth-link-rules.ts`) **an account it made
+  opens to no other proof of the address**: a new door calls `assertNotHeld`. †
 - **One sign-in route implementation** (`identity-provider-route-core.ts`) at
   `/auth/sso/:provider[/callback]` (the callback movable only by `callbackPath`); failure is coded JSON, success a 303 to `successPath`. †
 - **A built-in callback hands `X_MFA_REQUIRED` on by `mfaPath` only**: 303 + the challenge in
@@ -104,9 +107,9 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `readMfaChallenge`, `clearMfaChallengeCookie`, `MFA_CHALLENGE_COOKIE` — all public). Never a URL, body or log
   line. No `mfaPath` → 401 with the `mfaPath` fix; a non-local path is `X_CONFIG_INVALID`.
 - **`oidcLogin(auth, { issuer, toActor })` composes `oauthLogin`, never a second flow** (`oidc-*.ts`):
-  discovery lazy + single-flight + forgotten on failure, key set = one `providerJwks` client,
-  `toActor` IS `resolveGrants`. Nothing fetched at import; empty issuer = `X_CONFIG_INVALID` on
-  `assertConfigured()` and each leg. `oidcDevIdp()` (`@ultimat3/auth/oidc-dev`, off the barrel) throws outside `isLocal({ fallback: 'production' })`.
+  discovery lazy + single-flight, failures back off to `OIDC_DISCOVERY_COOLDOWN_MS`, one `providerJwks`,
+  `toActor` IS `resolveGrants`. Nothing fetched at import; empty issuer or blank `clientId` =
+  `X_CONFIG_INVALID` on `assertConfigured()` and each leg. `oidcDevIdp()` (`@ultimat3/auth/oidc-dev`, off the barrel) throws outside `isLocal({ fallback: 'production' })`.
 - Refresh is **not implemented**, so the framework **stores no provider token**: `accountFor`
   (`oauth-login.ts`) writes `accessToken: null, refreshToken: null`. The columns and `AuthAccount`
   fields stay; an app that stores tokens implements `linkAccount` itself.
@@ -133,14 +136,15 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   (`authAdapterConformance` pins both adapters). †
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
-- Every `AuthAdapter` member is REQUIRED — a missing one is a compile error at `defineAuth`, and
-  no caller in this package refuses at runtime with `X_NOT_IMPLEMENTED` — except the optional
-  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members, and
-  `listSessionsCreatedBefore`, without which `revokeSessionsCreatedBefore` announces no `ended`.
+- Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
+  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members;
+  `listSessionsCreatedBefore` (without it no `ended` is announced); `renamePasskey` and
+  `listApiKeysByOrg`, whose one caller refuses.
+- **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
+  selected. A key's `name` is no part of token, hash or actor (`display-name.ts`).
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
   matched; `disableUser` revokes their keys. †
-- **`verifyApiKey` refuses an `env` segment that is not the stored prefix's, and touches
-  `lastUsedAt` at most once per `API_KEY_TOUCH_MS`** — above the seam, so both adapters agree.
+- **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †
 - **An authorization code is checked on `getCode`, spent by `takeCode` only after client, PKCE,
   redirect and resource held**; replay revocation needs the verifier. `pollDevice` takes the
   `clientId` and stamps nothing for another client's poll.
@@ -159,9 +163,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `seal()` value. †
 - **`mfa.required` is the literal `false`, and `defineAuth` refuses a `true`** (`X_CONFIG_INVALID`).
   `mfa.issuer` is read by `enrolTotp(auth, { account })`.
-- **A TOTP secret that decodes to zero bytes is NO key**: `verifyTotp` returns the generic failure
-  (`{ ok: false, step: null }`), `totpCode` and `enrolTotp` throw `X_MFA_SECRET_INVALID`. The secret
-  never reaches `cause:`/`fix:`. No length floor beyond one byte.
+- **A TOTP secret that decodes to zero bytes is NO key** (`X_MFA_SECRET_INVALID`), and the secret
+  never reaches `cause:`/`fix:`. †
 - **`TotpReplayGuard` is one atomic `claim(subject, step, at): Promise<boolean>`**; a rejection is no verdict. Full rule: `docs/history/auth.md`.
 - **`memoryTotpReplayGuard`'s table is bounded and the eviction ORDER is the guarantee.** Full rule: `docs/history/auth.md`.
 - **Passkeys are verified by hand** (`passkey-*.ts`, `cbor.ts`, `cose-key.ts`): UV required, exact
@@ -169,10 +172,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **Every client registration is screened in `storeClient`**, the route's and `registerClient`'s
   alike: a list value that is empty or holds whitespace is `X_AUTH_CLIENT_INVALID` (the Postgres
   store space-joins each list). The route answers RFC 7591 JSON first.
-- **An anonymous registration is bounded, and reaped**: ≤ 10 `redirect_uris` of ≤ 2,048 chars
-  (`invalid_client_metadata`), keyed by `ipKey`; `storeClient(…, true)` mints a
-  `DYNAMIC_CLIENT_PREFIX` (`d_`) id, and `purge` deletes a `d_` client older than the idle window
-  that nothing names — never an app-registered `c_` one. Both stores run `dynamicClientPurgeCase`.
+- **An anonymous registration is bounded, and reaped**: `purge` deletes an idle `d_` client nothing
+  names, never an app-registered `c_` one. †
 - **SAML = `samlIdentityProvider`**, no dependency: assertion signature required, one assertion,
   metadata keys only, replay via `auth.totpReplay`, `trustEmail: true` needs `emailDomains`.
 
@@ -218,7 +219,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `*-fixture.ts` | test-only, off `index.ts`: `id-token-` (the string-input JWT builder), `auth-` (KDF params, password, `AuthError` catcher for `auth*.test.ts`), `oauth-login-` (adapter, clock, profile) |
 | `oauth-profile.ts` | claims or userinfo → one `OAuthProfile`; `userinfoBody`, the one userinfo reader |
 | `oauth-grant-context.ts` | `resolveGrants`' second argument: tokens, every id-token claim, a lazy subject-checked `userinfo()` |
-| `oauth-login.ts` | profile → account link → session. `completeOAuthLogin` is the entry point |
+| `oauth-login.ts` / `oauth-link-rules.ts` | profile → account link → session (`completeOAuthLogin`); what an issuer with no `emailDomains` may link |
+| `email-domain-trust.ts` | `emailDomains`: screened once, for OIDC and SAML |
 | `errors.ts` | the codes this package owns and borrows, their titles, the one `registerErrorCodes()` call, `AuthError`, and every non-OAuth factory |
 | `oauth-errors.ts` | the OAuth refusals more than one OAuth module raises, and `restartAt`. A refusal with one thrower lives beside it; declares no code and registers nothing |
 | `oauth-route.ts` | `oauthLogin(auth)`, the OAuth policy over the sign-in route core |

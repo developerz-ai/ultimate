@@ -35,12 +35,12 @@ import { floorRequires, skippedSuiteFinding } from './verify-floor';
 import { foldSkipReasons, readPartSkipReasons } from './verify-merge-skips';
 import type { PartStep } from './verify-part-step';
 import { readPartStep } from './verify-part-step';
-import { verifySummary } from './verify-run';
 import { corpusHash } from './verify-shard';
 import { judgeSkips } from './verify-skip-ceiling';
 import { ranNothingReason, skipLines } from './verify-skip-reason';
 import { GATE_COMMAND, VERIFY_STEP_NAMES } from './verify-step';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
+import { verifySummary } from './verify-summary';
 
 /**
  * A part handed to `x verify merge` that is not an `x verify --json` document. `command` is the
@@ -382,6 +382,7 @@ function mergeStep(
   const warnings = [
     ...new Set([...steps.flatMap((step) => step.warnings ?? []), ...skips.warnings, ...staleWhy]),
   ];
+  const neverRan = steps.reduce((sum, step) => sum + (step.neverRan ?? 0), 0);
   const skipped =
     sharded.length > 0
       ? nothingRan && !required && strict.length === 0
@@ -401,6 +402,7 @@ function mergeStep(
     findings,
     ...(output.length === 0 ? {} : { output }),
     ...(warnings.length === 0 ? {} : { warnings }),
+    ...(neverRan === 0 ? {} : { neverRan }),
     ...(tests === undefined ? {} : { tests }),
   };
 }

@@ -2,7 +2,7 @@
 // a Bun hardlinked install of an already-cached version does — is skipped by `tsc -b` and caught
 // by the invocation `typecheckArgs` chooses for a root with no references.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 // why: Bun ships no `Bun.*` equivalent for either — `mkdtemp`/`rm` own the throwaway root, and
 // `utimes` is the only way to hand a file the old mtime a hardlinked install carries.
 import { mkdtemp, rm, utimes } from 'node:fs/promises';
@@ -11,8 +11,10 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { exec } from './exec';
-import { TSC_BUILDERS } from './heavy-weights';
-import { typecheckArgs, usesProjectReferences } from './verify-typecheck';
+import { TSC_BUILDERS, TYPECHECK_BUILD_PEAK_MB, typecheckPeakMb } from './heavy-weights';
+import * as memoryLimit from './memory-limit';
+import { PARENT_RESERVE_BYTES } from './test-workers';
+import { typecheckArgs, typecheckStep, usesProjectReferences } from './verify-typecheck';
 
 const TSC = join(import.meta.dir, '../../../node_modules/.bin/tsc');
 const OLD = new Date('2020-01-01T00:00:00Z');
@@ -59,6 +61,67 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  // A 4 GB cap OOM-killed `--builders 2` (exit 137, 4,251 MB uncapped): the build is only as wide
+  // as the memory this process may use.
+  describe('the build is as wide as its memory', () => {
+    const GIB = 2 ** 30;
+    const widthOf = (argv: readonly string[]) => argv.slice(2, argv.indexOf('--pretty'));
+    const withReferences = async (run: (root: string) => Promise<void>): Promise<void> => {
+      const root = await mkdtemp(join(tmpdir(), 'x-typecheck-width-'));
+      try {
+        await Bun.write(join(root, 'tsconfig.json'), '{ "references": [] }');
+        await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
+        await run(root);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    };
+
+    test('each width fits its bytes, and the peak it is charged at', async () => {
+      await withReferences(async (root) => {
+        const at = (bytes?: number) => typecheckArgs(root, 'tsc', bytes);
+        const full = ['--builders', String(TSC_BUILDERS)];
+        expect(widthOf(await at())).toEqual(full);
+        expect(widthOf(await at(64 * GIB))).toEqual(full);
+        expect(widthOf(await at(TYPECHECK_BUILD_PEAK_MB * 2 ** 20))).toEqual(full);
+        for (const gib of [4, 3.5, 3, 2.5]) {
+          const argv = await at(gib * GIB);
+          expect(typecheckPeakMb(argv)).toBeLessThanOrEqual(gib * 1024);
+          expect(typecheckPeakMb(argv)).toBeLessThan(TYPECHECK_BUILD_PEAK_MB);
+        }
+        expect(widthOf(await at(4 * GIB))).toEqual(['--builders', '1']);
+        // Nothing fits: the narrowest there is, never a refusal and never the widest.
+        expect(widthOf(await at(GIB))).toEqual(['--builders', '1', '--checkers', '1']);
+      });
+    });
+
+    test('the step runs the width its own limit holds, the parent kept out of it', async () => {
+      const limit = spyOn(memoryLimit, 'detectMemoryLimit');
+      try {
+        await withReferences(async (root) => {
+          const ran: (readonly string[])[] = [];
+          const step = async (bytes: number): Promise<readonly string[]> => {
+            limit.mockReturnValue({ bytes, source: 'cgroup' });
+            await typecheckStep({
+              root,
+              env: { NODE_ENV: 'test' },
+              runner: async (command) => {
+                ran.push(command);
+                return { command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 0 };
+              },
+            });
+            return widthOf((ran.at(-1) ?? []).slice(1));
+          };
+          const fits = TYPECHECK_BUILD_PEAK_MB * 2 ** 20 + PARENT_RESERVE_BYTES;
+          expect(await step(fits)).toEqual(['--builders', String(TSC_BUILDERS)]);
+          expect(await step(fits - 1)).toEqual(['--builders', '1']);
+        });
+      } finally {
+        limit.mockRestore();
+      }
+    });
   });
 
   test('a back-dated dependency change is red under the chosen invocation', async () => {

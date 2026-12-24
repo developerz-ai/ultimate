@@ -177,6 +177,7 @@ export {
   sessionKeyFor,
   storageSessionStore,
 } from './session-state';
+export type { ReceivedCookie } from './set-cookie';
 export type {
   AxNode,
   CaptureOptions,

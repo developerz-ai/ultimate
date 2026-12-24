@@ -18,7 +18,8 @@ redeploy of the older image.** Each row below names the code or the chart line t
 | a rollback over a destroyed column refuses before anything serves | `X_MIGRATION_ROLLBACK_DESTRUCTIVE` in the older image's migrate | shipped, from the release after the one that recorded the bit |
 | in-flight work drains on SIGTERM; abandoned work exits 70 | `@ultimat3/core`'s drain, `DRAIN_TIMEOUT_EXIT_CODE` | shipped |
 | a worker stops claiming before SIGTERM and finishes every held job that ends within the retire bound, on any orchestrator; one still running at the bound gets the SIGTERM and its drain budget | the chart's worker preStop (`roles.worker.retireSeconds`); elsewhere `x retire --wait --timeout` ([below](#retiring-a-worker-from-any-orchestrator)) | shipped `As of 2026-12` |
-| every probe a manifest declares is one the boot answers | `x deploy verify --manifests` — warnings only (`X_DEPLOY_PROBE_PATH`): [`01-kubernetes.md`](./01-kubernetes.md#check-the-probes-before-you-apply) | shipped `As of 2026-12`, report-only |
+| every probe a manifest declares on the app's image is one the boot answers | `x deploy verify --manifests` — warnings only (`X_DEPLOY_PROBE_PATH`): [`01-kubernetes.md`](./01-kubernetes.md#check-the-probes-before-you-apply) | shipped `As of 2026-12`, report-only |
+| a worker's `preStop` is the framework's, never an inline signal of its own | the same command — warnings only (`X_DEPLOY_PRESTOP_INLINE`) | shipped `As of 2026-12`, report-only |
 | each role's environment holds every key the boot refuses without | `x env --contract` lists them ([below](#what-each-role-reads)); the boot's own refusal (`X_ENV_MISSING`, `X_CURSOR_SECRET_DEV`) is what enforces it | shipped `As of 2026-12` |
 | every failure the running fleet can show raises an alert that links its runbook | `docker/helm/templates/alert-rules.yaml`, `runbook_url` per rule; `scripts/chart-alerts.test.ts` refuses a rule whose anchor is not a heading in [`06-runbooks.md`](./06-runbooks.md) | shipped; a failure that fails the deploy command itself raises none — [the failure table](#failures-their-alert-and-their-runbook) |
 
@@ -34,7 +35,7 @@ What `ROLE=migrate` does, in order (`runMigrations`, `packages/cli/src/serve.ts`
 
 | Step | Refuses with |
 |---|---|
-| the framework tables, one transaction under the migration advisory lock, then the build's stamp on `x_jobs` | `X_FRAMEWORK_SCHEMA_FAILED` |
+| the framework tables under the migration advisory lock, one transaction per table with a 500 ms lock wait and retries, no table lock when nothing is missing; then the build's stamp on `x_jobs` | `X_FRAMEWORK_SCHEMA_FAILED` |
 | the app's migrations through the ledger, under the same lock (60 s wait, `MIGRATION_LOCK_WAIT_MS`) | `X_MIGRATE_CONCURRENT`, `X_DB_LOCK_TIMEOUT`, `X_MIGRATION_CONFLICT`, `X_MIGRATION_ROLLBACK_DESTRUCTIVE` |
 | the live schema against the ledger just written | `X_DB_DRIFT` — exits non-zero, so the deploy does not roll on |
 
@@ -91,6 +92,8 @@ stop-first while they publish a host port ([README](./README.md#the-ladder)).
 
 **Before a worker's SIGTERM, run `x retire --wait` inside its container: the worker stops claiming
 and exits once its held jobs finish — within `--timeout`, the SIGTERM then finds nothing to cut.**
+A container running more than one process (`ULTIMATE_PROCESSES`) retires every child and exits once
+the last is done: no child is cut at the drain budget before the SIGTERM.
 A bounded attempt, not a promise: exit 0 says the pid is gone, and a job still running at
 `--timeout` is `X_RETIRE_TIMEOUT`, then the SIGTERM's drain budget, then cut. `As of 2026-12`
 (`packages/cli/src/cmd-retire.ts`; the worker's side is `packages/cli/src/serve-retire.ts`).
@@ -119,8 +122,8 @@ bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --timeout 3600s --json
 
 | Orchestrator | Where it goes |
 |---|---|
-| Kubernetes, the shipped chart or the emitted kustomize tree | already there: the worker's `preStop` is an inline `bun -e` loop doing the same (SIGUSR2 to PID 1, re-sent every 5 s, ended at `roles.worker.retireSeconds`), which ends silently at the bound rather than exiting 1. The chart moves to `x retire` in a later major, not before |
-| Kubernetes, hand-written manifests | `lifecycle.preStop.exec.command` on the worker container, `--timeout` = the retire seconds added to `terminationGracePeriodSeconds` |
+| Kubernetes, the shipped chart or the emitted kustomize tree | already there: the worker's `preStop` is an inline `bun -e` loop doing the same (SIGUSR2 to PID 1, re-sent every 5 s, ended at `roles.worker.retireSeconds`), which ends silently at the bound rather than exiting 1. The chart moves to `x retire` in a later major, not before: the loop needs only `bun` in the image, `x retire` needs the CLI at that path and 32.2.0 or later, so an older image a rollback re-emits, or one built another way, would lose its retire |
+| Kubernetes, hand-written manifests | `lifecycle.preStop.exec.command` on the worker container, `--timeout` = the retire seconds added to `terminationGracePeriodSeconds`. `x deploy verify --manifests` warns while it is an inline signal instead |
 | Compose, or any runtime with no hook | run it yourself before the stop: `docker compose exec worker bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --json`, then `docker compose stop worker` |
 
 ## What each role reads

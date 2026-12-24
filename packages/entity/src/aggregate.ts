@@ -63,10 +63,10 @@ export const notAggregatable = (
         : `${entityName}.${fn}('${property}') — a ${kind} column has no ${fn} both drivers can answer the same way`,
     fix:
       fn === 'avg' && kind === 'money'
-        ? `${entityName}.sum('${property}') and ${entityName}.count() — divide at the call site, where the rounding is a decision somebody made`
+        ? `db.${entityName}.sum('${property}') and db.${entityName}.count() — divide at the call site, where the rounding is a decision somebody made`
         : candidates.length === 0
           ? `x entities show ${renderFixShellArg(entityName, '<entity>')} --json   # this entity declares no column ${fn} can be applied to`
-          : `${entityName}.${fn}('${candidates[0]}')   # ${fn} takes one of: ${candidates.join(', ')}`,
+          : `db.${entityName}.${fn}('${candidates[0]}')   # ${fn} takes one of: ${candidates.join(', ')}`,
   });
 
 /** One amount is one currency at one scale. Two of either have no common unit. */
@@ -100,13 +100,13 @@ export const mixedCurrency = (
     return new EntityError({
       code: 'X_AGGREGATE_MIXED_CURRENCY',
       cause: `${entityName}.${fn}('${property}') covers ${scales.length} scales of ${only} (${scales.join(', ')}) — one minor unit is a different amount at each, so they have no common unit`,
-      fix: `${entityName}.inBatches(1000)   # for await (const rows of …): fold row.${property} at ONE scale in the app — the scale is not a part a predicate can name`,
+      fix: `db.${entityName}.inBatches(1000)   # for await (const rows of …): fold row.${property} at ONE scale in the app — the scale is not a part a predicate can name`,
     });
   }
   return new EntityError({
     code: 'X_AGGREGATE_MIXED_CURRENCY',
     cause: `${entityName}.${fn}('${property}') covers ${currencies.length} currencies (${currencies.join(', ')}) — they have no common unit`,
-    fix: `${entityName}.andWhere('${property}.currency', 'eq', '${only}').${fn}('${property}')   # one currency per call, or countBy('${property}.currency') first`,
+    fix: `db.${entityName}.andWhere('${property}.currency', 'eq', '${only}').${fn}('${property}')   # one currency per call, or countBy('${property}.currency') first`,
   });
 };
 
@@ -238,6 +238,6 @@ export const aggregateMinor = <Row>(
   throw new EntityError({
     code: 'X_AGGREGATE_UNSUPPORTED',
     cause: `${entity.$name}.${fn}('${property}') is ${total} minor units, past ±2^53 — no JS number holds it and MoneyValue.minor is one`,
-    fix: `${entity.$name}.andWhere(…).${fn}('${property}')   # narrow the rows, or read the total as text with a hand-written statement`,
+    fix: `db.${entity.$name}.andWhere(…).${fn}('${property}')   # narrow the rows, or read the total as text with a hand-written statement`,
   });
 };

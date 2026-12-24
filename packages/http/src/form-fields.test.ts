@@ -2,6 +2,7 @@
 // schema as a query route coerces a query string, and leave a JSON body's types the caller's own.
 
 import { describe, expect, test } from 'bun:test';
+import type { Schema } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
 import { defineHttpConfig } from './config';
 import { requestContext } from './context';
@@ -103,5 +104,103 @@ describe('a field-path name fills a nested object input', () => {
     expect(Object.getOwnPropertyDescriptor(route, '__proto__')?.value).toBe('x');
     expect(route['mode']).toBe('cloud');
     expect(({} as Record<string, unknown>)['x']).toBeUndefined();
+  });
+});
+
+// A browser posts every empty control as `name=`: to an OPTIONAL member that is the box left
+// blank, and as `''` it was refused by every schema but `t.string.min(0)`.
+describe('an empty box is no value', () => {
+  const read = async (shape: Schema<unknown>, body: string) =>
+    ((await post(body, URLENCODED).body(t.object({ a: shape, z: t.string }))) as { a?: unknown }).a;
+  const sent = async (shape: Schema<unknown>, body: string) => {
+    const fields = (await post(body, URLENCODED).bodyCoerced(
+      t.object({ a: shape, z: t.string }),
+    )) as object;
+    return Object.hasOwn(fields, 'a') ? (fields as { a: unknown }).a : 'absent';
+  };
+
+  test.each([
+    ['text', t.string.optional()],
+    ['a number', t.number.int().optional()],
+    ['a date', t.date.optional()],
+    ['a select', t.enum(['x', 'y']).optional()],
+    ['an email', t.email.optional()],
+    [
+      'a pattern',
+      t.string
+        .min(0)
+        .pattern(/^[a-z]{2}$/)
+        .optional(),
+    ],
+    ['a list', t.array(t.string).optional()],
+    ['a union', t.union(t.uuid, t.number).optional()],
+  ])('%s left blank is absent', async (_name, shape) => {
+    expect(await sent(shape, 'a=&z=1')).toBe('absent');
+    expect(await read(shape, 'a=&z=1')).toBeUndefined();
+  });
+
+  test('a list of blank boxes is absent, one with an answer keeps every box', async () => {
+    const list = t.array(t.string).optional();
+    expect(await sent(list, 'a=&a=&z=1')).toBe('absent');
+    expect(await sent(list, 'a=&a=x&z=1')).toEqual(['', 'x']);
+  });
+
+  test('a default stands in for the blank', async () => {
+    expect(await read(t.number.int().default(7), 'a=&z=1')).toBe(7);
+  });
+
+  test('a member that takes null is null: clearing the box clears the value', async () => {
+    expect(await read(t.string.nullable(), 'a=&z=1')).toBeNull();
+    expect(await read(t.string.nullable().optional(), 'a=&z=1')).toBeNull();
+    expect(await read(t.date.nullable().default(null), 'a=&z=1')).toBeNull();
+    // Not sent at all is still absent: the form drew no such box.
+    expect(await sent(t.string.nullable().optional(), 'z=1')).toBe('absent');
+  });
+
+  test('a member an empty text answers keeps its answer', async () => {
+    expect(await sent(t.string.min(0).optional(), 'a=&z=1')).toBe('');
+    expect(await sent(t.string.min(0).nullable(), 'a=&z=1')).toBe('');
+    expect(await sent(t.string.min(0).pattern(/^\d*$/).optional(), 'a=&z=1')).toBe('');
+    expect(await sent(t.union(t.number, t.string.min(0)).optional(), 'a=&z=1')).toBe('');
+    expect(await sent(t.array(t.string.min(0)).optional(), 'a=&z=1')).toEqual(['']);
+    // `''` spells `false`, as in a query string.
+    expect(await sent(t.boolean.optional(), 'a=&z=1')).toBe(false);
+    expect(await sent(t.boolean.default(true), 'a=&z=1')).toBe(false);
+  });
+
+  test('a REQUIRED member left blank is still refused, against its own name', async () => {
+    for (const shape of [t.string, t.number.int(), t.date, t.enum(['x'])]) {
+      const refused = await read(shape, 'a=&z=1').catch((error: unknown) => error);
+      if (!(refused instanceof HttpError)) return expect.unreachable('a blank required member');
+      expect(refused.code).toBe('X_BODY_INVALID');
+    }
+  });
+
+  test('an optional group left blank is absent; one with any answer is judged whole', async () => {
+    const group = t
+      .object({ street: t.string, unit: t.string.optional(), geo: t.object({ lat: t.number }) })
+      .optional();
+    expect(await sent(group, 'a.street=&a.unit=&a.geo.lat=&z=1')).toBe('absent');
+    expect(await sent(group, 'a.street=Elm&a.unit=&a.geo.lat=1&z=1')).toEqual({
+      street: 'Elm',
+      geo: { lat: 1 },
+    });
+    expect(await sent(group, 'a.street=&a.unit=3&a.geo.lat=&z=1')).toEqual({
+      street: '',
+      unit: '3',
+      geo: { lat: '' },
+    });
+    // A name the group never declared is validation's to refuse, blank or not.
+    expect(await sent(group, 'a.ghost=&z=1')).toEqual({ ghost: '' });
+  });
+
+  test('multipart takes the same rule, and a JSON blank stays the caller’s own', async () => {
+    const form = new FormData();
+    form.set('a', '');
+    form.set('z', '1');
+    const shape = t.object({ a: t.string.optional(), z: t.string });
+    expect(await post(form).body(shape)).toEqual({ z: '1' });
+    const json = post(JSON.stringify({ a: '', z: '1' }), { 'content-type': 'application/json' });
+    expect(await json.bodyCoerced(shape)).toEqual({ a: '', z: '1' });
   });
 });

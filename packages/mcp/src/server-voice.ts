@@ -7,6 +7,7 @@ import type { ErrorAudience } from '@ultimat3/core';
 import { renderCauseValue } from '@ultimat3/core';
 import { formatIssues } from '@ultimat3/schema';
 import type { McpProtocolError } from './errors';
+import { narrowed } from './failure-report';
 import type { McpCatalogDetail } from './meta-catalog-render';
 import { McpSurfaceInvalidError } from './meta-errors';
 import type { McpSurfaceOption } from './meta-surface';
@@ -35,9 +36,10 @@ export function instructionsFor(
   let text: unknown;
   try {
     text = typeof instructions === 'function' ? instructions(caller) : instructions;
-  } catch {
+  } catch (error) {
     // The handshake is the one call every client makes; advice that failed to render must not
     // take the connection down with it.
+    if (typeof instructions === 'function') narrowed('instructions', instructions, error);
     return undefined;
   }
   return typeof text === 'string' && text.trim() !== '' ? text : undefined;

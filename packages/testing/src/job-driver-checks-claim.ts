@@ -129,4 +129,44 @@ export const CLAIM_ANSWER_CHECKS: readonly JobDriverCheck[] = [
       ]);
     },
   },
+  {
+    name: 'lapsed leases are handed out by runAt, whichever lease ended first',
+    async run(driver) {
+      const at = scope();
+      const crashed = async (runAt: number): Promise<string> => {
+        const { id } = await driver.enqueue({
+          name: at.name,
+          queue: at.queue,
+          input: {},
+          idempotencyKey: `due-${runAt}`,
+          maxAttempts: 9,
+          runAt,
+        });
+        // The earliest row waiting is the one just sent; its worker dies with it, the lease over.
+        const [row] = await driver.claim({
+          queues: [at.queue],
+          limit: 1,
+          visibilityTimeoutMs: 0,
+          workerId: 'w-gone',
+        });
+        expect(row?.id).toBe(id);
+        return id;
+      };
+      const third = await crashed(3);
+      const second = await crashed(2);
+      const first = await crashed(1);
+      // Fewer free slots than lapsed rows: which ones wait is the order's to say.
+      const order: string[] = [];
+      for (let slot = 0; slot < 3; slot += 1) {
+        const rows = await driver.claim({
+          queues: [at.queue],
+          limit: 1,
+          visibilityTimeoutMs: 30_000,
+          workerId: 'w-next',
+        });
+        order.push(...rows.map((row) => row.id));
+      }
+      expect(order).toEqual([first, second, third]);
+    },
+  },
 ];

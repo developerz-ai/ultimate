@@ -60,6 +60,60 @@ function manualTimers(): { schedule: Scheduler; fire(): void; armed(): number } 
 
 const turn = (): Promise<void> => Bun.sleep(0);
 
+describe('poolListeners across a pool a larger one replaces', () => {
+  test('the old session ends once the new one is established, not before', async () => {
+    const first = fakePool();
+    const second = fakePool();
+    let current = first;
+    const listeners = poolListeners(() => current);
+    const subscription = await listeners.listen('x_jobs_wake', () => undefined);
+
+    const dialled = Promise.withResolvers<void>();
+    second.gate = dialled.promise;
+    current = second;
+    listeners.move();
+    await turn();
+    expect(first.unlistens).toBe(0);
+
+    dialled.resolve();
+    await turn();
+    expect(second.channels).toEqual(['x_jobs_wake']);
+    expect(first.unlistens).toBe(1);
+
+    await subscription.unlisten();
+    expect([first.unlistens, second.unlistens]).toEqual([1, 1]);
+  });
+
+  test('two moves before a dial lands still end the first session, once', async () => {
+    const pools = [fakePool(), fakePool(), fakePool()] as const;
+    let current: FakePool = pools[0];
+    const listeners = poolListeners(() => current);
+    await listeners.listen('x_jobs_wake', () => undefined);
+    const dialled = Promise.withResolvers<void>();
+    pools[1].gate = dialled.promise;
+    current = pools[1];
+    listeners.move();
+    current = pools[2];
+    listeners.move();
+    dialled.resolve();
+    await turn();
+    expect(pools.map((pool) => pool.unlistens)).toEqual([1, 1, 0]);
+  });
+
+  test('unsubscribed while moving: both sessions end', async () => {
+    const first = fakePool();
+    const second = fakePool();
+    second.refuse = true;
+    let current = first;
+    const listeners = poolListeners(() => current, manualTimers().schedule);
+    const subscription = await listeners.listen('x_jobs_wake', () => undefined);
+    current = second;
+    listeners.move();
+    await subscription.unlisten();
+    expect(first.unlistens).toBe(1);
+  });
+});
+
 describe('poolListeners across a retired pool', () => {
   test('every session is established again on the new pool, and says so', async () => {
     const first = fakePool();

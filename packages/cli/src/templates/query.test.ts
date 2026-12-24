@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { entityFiles } from './entity';
 import { queryFiles } from './query';
 import { resourceFiles } from './resource';
+import { COLUMN_TYPES } from './row-shape';
 
 const target = { surfaceDir: 'apps/web/app', feature: 'invoice', dbModule: '@ledger/db' } as const;
 
@@ -94,6 +95,33 @@ describe('unit · x g query answers the slice’s view, never the whole row', ()
       'expect(Object.keys(row).sort()).toEqual([...InvoiceView.$keys].sort());',
     );
     expect(spec).toContain("expect(row).not.toHaveProperty('orgId');");
+  });
+});
+
+describe('unit · x g query filters its SQL exactly when the repo’s own list does', () => {
+  const archivable = entityFiles('invoice', { ...target, archivable: true });
+  const sliceEntity = textAt(archivable, '/entity.ts');
+  const repo = textAt(archivable, '/repo.ts');
+  const FILTER = '.where({ archivedAt: null })';
+  const read = (sliceRepo: string): string =>
+    textAt(
+      queryFiles('invoice-search', { ...target, sliceEntity, sliceRepo }),
+      '/queries/invoice-search.ts',
+    );
+
+  test('a list that reads the rows nobody archived, and the SQL that says so', () => {
+    expect(repo).toContain(FILTER);
+    expect(read(repo)).toContain(FILTER);
+  });
+
+  test('a list that reads every row, beside an archive() that writes the column', () => {
+    const everyRow = repo.replace(FILTER, '');
+    expect(everyRow).toContain('archivedAt: at');
+    expect(read(everyRow)).not.toContain(FILTER);
+  });
+
+  test('a list this cannot see into is taken to filter, as the scaffold’s does', () => {
+    expect(read(`${repo.replace('function list(', 'function rows(')}`)).toContain(FILTER);
   });
 });
 
@@ -189,6 +217,36 @@ describe('unit · x g query stores rows when the slice still takes the scaffold 
       expect(spec).not.toContain('../repo');
       expect(spec).toContain('an org with no rows reads empty');
     }
+  });
+
+  // The stored-row cases read `row.<label>`: every pair of columns a slice can be given either has
+  // one, or stores no row at all.
+  test('a slice whose rows a test stores always has a column to name them by', () => {
+    const kinds = COLUMN_TYPES.flatMap((type) =>
+      [false, true].map((nullable) => ({ type, nullable })),
+    );
+    let stored = 0;
+    for (const first of kinds) {
+      for (const second of kinds) {
+        const columns = [
+          { name: 'number', ...first },
+          { name: 'title', ...second },
+        ];
+        const files = entityFiles('invoice', { ...target, columns });
+        const slice = {
+          ...target,
+          sliceEntity: textAt(files, '/entity.ts'),
+          sliceRepo: textAt(files, '/repo.ts'),
+        };
+        const texts = [false, true].flatMap((live) =>
+          queryFiles('invoice-search', { ...slice, live }).map((file) => String(file.contents)),
+        );
+        if (texts.some((text) => text.includes('repo.insert(draft)'))) stored += 1;
+        expect(texts.filter((text) => /\brow\.undefined\b/.test(text))).toEqual([]);
+      }
+    }
+    // One of the two is a required text: 12 + 12 - 1 pairs.
+    expect(stored).toBe(23);
   });
 
   test('x g resource hands its own entity to its live query', () => {

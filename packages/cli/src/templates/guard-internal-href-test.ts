@@ -39,6 +39,8 @@ unitTest('a link a route or the server answers passes, whatever its spelling', (
     '<a href="/es/home?tab=a#top">x</a>',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: JSX source text, never evaluated here
     '<a href={\`/projects/\${slug}\`}>x</a>',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: JSX source text, never evaluated here
+    '<a href={\`/projects/\${project()?.slug}?tab=a\`}>x</a>',
     "const links = [{ href: '/projects/acme', label }];",
     '<a href="https://example.com/x">x</a>',
     '<a href="#main">x</a>',

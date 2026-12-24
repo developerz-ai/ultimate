@@ -197,6 +197,8 @@ describe('unit · x manifest', () => {
         hydrate: 'never',
         revalidateTags: [],
         surface: 'site',
+        permissions: 'public',
+        cache: 'shared',
         budget: { js: '0kb' },
       },
     ]);

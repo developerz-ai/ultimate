@@ -155,6 +155,23 @@ describe('unit · one control per filter shape', () => {
   });
 });
 
+describe('unit · a filter the control has no option for', () => {
+  test('is drawn as itself, so submitting the bar does not drop it and widen the list', () => {
+    // A row this operator may not see, or one since deleted: the URL still filters by it.
+    const nodes = bar(
+      { filters: [{ field: 'buyerId', op: 'eq', value: 'b_gone' }] },
+      { optionsFor: () => [{ id: 'b_1', label: 'Acme' }] },
+    );
+    const select = byComponent(nodes, 'Select').find((node) => node.props['name'] === 'f.buyerId');
+    expect(select?.props['value']).toBe('b_gone');
+    expect(select?.props['options']).toEqual([
+      { value: '', label: 'Any(probe)' },
+      { value: 'b_1', label: 'Acme' },
+      { value: 'b_gone', label: 'b_gone' },
+    ]);
+  });
+});
+
 describe('unit · the form carries the whole list state', () => {
   test('scope and sort ride hidden, and so does a filter no control writes', () => {
     const nodes = bar({

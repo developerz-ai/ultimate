@@ -5,6 +5,7 @@
 import { invokeAdminAction } from './action-gate';
 import { invokeRowAction } from './action-row';
 import type { AdminApp } from './admin';
+import { shownAnswer } from './answer-projection';
 import { batchPlan, runAdminBatch } from './batch';
 import { batchEnqueue } from './batch-job';
 import {
@@ -20,6 +21,8 @@ import { AdminFilterInvalidError } from './errors';
 import { type AskedFilter, checkedFilter } from './list-filters';
 import { type AdminMcpTool, adminMcpTools } from './mcp-tools';
 import type { AdminAction, AdminRow } from './registry';
+import type { AdminResource } from './resource';
+import { shownRow } from './row-projection';
 import { adminSearch } from './search';
 import type { ValidationIssue } from './validate';
 
@@ -39,13 +42,9 @@ const num = (input: McpInput, key: string): number | undefined => {
   return typeof value === 'number' ? value : undefined;
 };
 
-const withoutKeys = (input: McpInput, keys: readonly string[]): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (!keys.includes(key)) out[key] = value;
-  }
-  return out;
-};
+/** `Object.fromEntries`, never `out[key] = value`: an argument may be named `__proto__`. */
+const withoutKeys = (input: McpInput, keys: readonly string[]): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(input).filter(([key]) => !keys.includes(key)));
 
 /** The `where` argument as a list of asked filters; anything else in it is refused by name. */
 const askedFilters = (where: unknown): readonly AskedFilter[] => {
@@ -151,7 +150,14 @@ async function dispatch(
             // The agent must echo the token, exactly as the UI makes an operator type it.
             confirmation,
           });
-    if (result.ok) return { ok: true, data: result.value };
+    if (result.ok) {
+      const { resources } = app;
+      const own = owner ?? resources.find((resource) => resource.name === action.entity);
+      return {
+        ok: true,
+        data: shownAnswer(result.value, { resources, own, output: action.output }),
+      };
+    }
     if (result.kind === 'not-applicable') {
       return { ok: false, error: result.error.code, reason: result.error.cause };
     }
@@ -175,7 +181,13 @@ async function dispatch(
           filters: askedFilters(input['where']).map((asked) => checkedFilter(resource, asked)),
         });
         return result.ok
-          ? { ok: true, data: result.page }
+          ? {
+              ok: true,
+              data: {
+                ...result.page,
+                rows: result.page.rows.map((row) => shownRow(resource, row)),
+              },
+            }
           : { ok: false, error: 'X_ADMIN_DENIED', reason: result.decision.reason };
       } catch (error) {
         if (!(error instanceof AdminFilterInvalidError)) throw error;
@@ -183,15 +195,17 @@ async function dispatch(
       }
     }
     case 'read':
-      return crudResult(await adminDetail(resource, ctx, str(input, 'id')));
+      return crudResult(resource, await adminDetail(resource, ctx, str(input, 'id')));
     case 'create':
-      return crudResult(await adminCreate(resource, ctx, input));
+      return crudResult(resource, await adminCreate(resource, ctx, input));
     case 'update':
       return crudResult(
+        resource,
         await adminUpdate(resource, ctx, str(input, 'id'), withoutKeys(input, ['id'])),
       );
     case 'delete':
       return crudResult(
+        resource,
         await adminDestroy(resource, ctx, str(input, 'id'), str(input, 'confirmation')),
       );
   }
@@ -204,8 +218,10 @@ const invalidIssues = (issues: readonly ValidationIssue[]): AdminToolResult => (
   reason: JSON.stringify(issues),
 });
 
-function crudResult(result: CrudResult<AdminRow>): AdminToolResult {
-  if (result.ok) return { ok: true, data: result.row };
+function crudResult(resource: AdminResource, result: CrudResult<AdminRow>): AdminToolResult {
+  if (result.ok) {
+    return { ok: true, data: result.row === null ? null : shownRow(resource, result.row) };
+  }
   if (result.kind === 'denied') {
     return { ok: false, error: 'X_ADMIN_DENIED', reason: result.decision.reason };
   }

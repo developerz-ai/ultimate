@@ -301,8 +301,8 @@ admin's own projection. `/_x/jobs` draws the same overview component over the de
 transaction as the write (`AuditLog.atomic`) — a CRUD write, an action's handler, a `matching`
 set and a queued batch's enqueues alike, so an entry that cannot be written rolls the work back
 and the log holds one `failed` entry — and reads it back by keyset. An allowed READ is not
-written unless `reads: true` — a refused one always is. Sealed and `sensitive` values reach the
-table only as `[redacted]` — `@ultimat3/core`'s `REDACTED`, the logger's marker too. `memoryAuditLog()` is a ring that forgets at every restart. The
+written unless `reads: true` — a refused one always is. Sealed, `sensitive` and `hidden` values
+reach the table only as `[redacted]` — `@ultimat3/core`'s `REDACTED`, the logger's marker too. `memoryAuditLog()` is a ring that forgets at every restart. The
 table is applied at boot with every other framework table (`@ultimat3/cli`'s `FRAMEWORK_SCHEMA`),
 from the leaf module `@ultimat3/admin/schema` (`SQL_ADMIN_AUDIT_TABLE`, `ADMIN_AUDIT_TABLE`) —
 no migration, no screen loaded to install it. That subpath is their one import path: 25.0.0 took
@@ -329,7 +329,31 @@ read (`?org=` too: the tenant is the actor's) is `X_ADMIN_FILTER_INVALID`, a 400
 take `outcome`, `since` and `until` (`AuditQuery`). An app's own log should too: the screen
 re-checks every entry it returns with `auditEntryMatches`, so a log that ignores a field draws
 a short page, never another tenant's or another outcome's entry. A diff on either screen
-masks a `sensitive` or sealed field's value, whatever the stored entry holds.
+masks a `sensitive`, `hidden` or sealed field's value, whatever the stored entry holds.
+
+### `sensitive` and `hidden`
+
+`As of 2026-12`. Declared on `resources.<entity>.fields.<name>`, applied by one file
+(`row-projection.ts`) on every way out. `sensitive`: the column is there and its value is
+`[redacted]`, `null` included. `hidden`: the column is not there. Neither closes the write path by
+itself: a `sensitive` field is in no form and no MCP argument list, and a direct `adminUpdate` still
+writes it; a `hidden` one is dropped from any input.
+
+| Way out | `sensitive` | `hidden`, sealed |
+|---|---|---|
+| list, detail | off by default, `[redacted]` when named in `listFields` | absent |
+| MCP `list` · `read` · `create` · `update` | `[redacted]` | absent, and so is a property no column declares |
+| an action's answer over MCP: every row at any depth, by the entity it belongs to | `[redacted]` | absent |
+| label, picker, search hit | the row's id | refused as `labelField` |
+| list cursor under a sort by it | the row's id, no value | the row's id, no value |
+| a schema's refusal of the stored value | the column's name, never the message | the same |
+| audit diff | `[redacted]` | `[redacted]` |
+
+App code is handed the row itself: a `columns:` renderer and an action's `when` read both kinds,
+sealed columns alone dropped. A row is known by its columns, so PART of one (`{ id, ssn }`) of
+another entity, or from an action with no `entity`, is cut only when the action's `output` names the
+schema it answers with. The whole table: [Admin
+dashboard](https://github.com/developerz-ai/ultimate/wiki/Admin-Dashboard#sensitive-and-hidden-columns).
 
 ### A sealed column
 
@@ -525,7 +549,9 @@ shape already is, written down once so two apps do not invent two layouts. `x g 
 | A button an actor cannot press is never rendered, and the call is refused by the same decision | `action-gate.ts` |
 | Destructive operations re-confirm (`<entity>:<id>`) and are always audited | `permissions.ts`, `crud.ts` |
 | Every mutation and every denial is on the audit log, with a before/after diff | `audit.ts` |
-| An edit carries the row's version (`_version`); a row changed since the form was drawn is a 409, never overwritten. An instant posted back as drawn is left out of the patch | `row-version.ts`, `form-decode.ts` |
+| An edit carries the row's version (`_version`); a row changed since the form was drawn is a 409, never overwritten | `row-version.ts` |
+| A control posted back as it was drawn is left out of the patch: `null`, `''`, a multi-line text, a scaled amount and an instant's seconds survive a save of another field | `control-text.ts`, `form-decode.ts` |
+| A value leaves only as the resource shows it: `sensitive` is `[redacted]`, `hidden` and sealed are absent | `row-projection.ts` |
 | Branding aliases tokens only — `accent: '#7c3aed'` is a compile error | `theme.ts` |
 
 Reads are audited too, and on both branches: `adminDetail` keys its entry on the row,

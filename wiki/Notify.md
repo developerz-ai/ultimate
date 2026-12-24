@@ -81,7 +81,7 @@ message disappears is your decision ([Configuration](Configuration)).
 - Two attempts at once: one sends. The other raises `X_NOTIFY_DELIVERY_HELD` and retries past the
   holder's `reclaimAfterMs` (5 minutes by default), so a crashed attempt's recipient is still sent to
   and a late `settle` moves nothing.
-- Entries fire in `wait` order; `if` / `unless` run **after** the wait, on the attempt that delivers.
+- Entries fire in `wait` order; `if`, `unless` and preferences are asked **after** the wait, inside the step that delivers. A finished step keeps its answer; a failed one asks again on its retry, so somebody who opted out in between gets nothing. A digest asks when an event joins the window and again when it closes. `As of 2026-12`
 
 Codes: `X_NOTIFY_CHANNELS_EMPTY`, `X_NOTIFY_CHANNEL_DUPLICATE`, `X_NOTIFY_DIGEST_UNSUPPORTED`,
 `X_NOTIFY_FANOUT_TOO_WIDE` (default cap 500 recipients), `X_NOTIFY_STORE_MISSING`,

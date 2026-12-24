@@ -190,6 +190,45 @@ describe('unit · codemod on-mount', () => {
     expect(app.files).toEqual(files);
   });
 
+  // `onSettled` is two columns longer, and a hop runs no formatter: past the width, `x verify`'s
+  // lint refuses the file the codemod wrote.
+  test('an import the longer name takes past the width is laid out one name per line', async () => {
+    const biome = '{ "formatter": { "indentStyle": "space", "lineWidth": 100 } }';
+    const path = 'apps/web/app/w.tsx';
+    const names = ['createEffect', 'createMemo', 'createSignal', 'For', 'on', 'onMount', 'Show'];
+    const call = '\nonMount(() => {\n  go();\n});\n';
+    const line = (all: readonly string[], tail = '') =>
+      `import { ${all.join(', ')} } from 'solid-js';${tail}\n`;
+    const wide = [...names, 'untrack'];
+    expect(line(wide).trimEnd()).toHaveLength(99);
+    const { app, result } = await run({ 'biome.json': biome, [path]: `${line(wide)}${call}` });
+    expect(result).toEqual({ changed: [path], skipped: [] });
+    const settled = wide.map((name) => (name === 'onMount' ? 'onSettled' : name));
+    expect(app.files[path]).toBe(
+      `import {\n${settled.map((name) => `  ${name},\n`).join('')}} from 'solid-js';\n${call.replace('onMount', 'onSettled')}`,
+    );
+    // One that still fits is renamed where it stands; one holding a comment cannot be reprinted.
+    const narrow = await run({ 'biome.json': biome, [path]: `${line(names)}${call}` });
+    expect(narrow.app.files[path]).toStartWith(line(names).replace('onMount', 'onSettled'));
+    const noted = `import /* solid */ { ${names.join(', ')} } from 'solid-js';${call}`;
+    const held = await run({ 'biome.json': biome, [path]: noted });
+    expect(held.result.changed).toEqual([]);
+    expect(held.result.skipped[0]?.reason).toContain("pass the formatter's 100 columns");
+    expect(held.app.files[path]).toBe(noted);
+  });
+
+  test('a call whose line the longer name takes past the width is reported, not overflowed', async () => {
+    const source = `import { onMount } from 'solid-js';\nonMount(function ${'n'.repeat(59)}() {\n  go();\n});\n`;
+    const path = 'apps/web/app/x.tsx';
+    const { app, result } = await run({ [path]: source });
+    expect(source.split('\n')[1]).toHaveLength(80);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toBe(
+      notice(2, "renamed, its line would pass the formatter's 80 columns"),
+    );
+    expect(app.files[path]).toBe(source);
+  });
+
   test('a file that does not parse is reported and never edited', async () => {
     const source = "import { onMount } from 'solid-js';\nonMount(() => {\n  go();\n";
     const { app, result } = await run({ 'apps/web/app/h.tsx': source });

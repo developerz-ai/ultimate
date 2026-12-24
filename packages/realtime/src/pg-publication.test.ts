@@ -14,6 +14,12 @@ interface Script {
   readonly members?: readonly string[];
   /** A statement starting with this prefix answers a server error. */
   readonly refuse?: string;
+  /** Tables the stream carries under an ancestor's name (`publish_via_partition_root`). */
+  readonly remapped?: readonly string[];
+  /** `publish_via_partition_root`, and what lies below a table the ALTER would add. */
+  readonly viaRoot?: { readonly below: readonly string[] };
+  /** The server's `server_version_num`. */
+  readonly version?: string;
   /** Partitions below an entity that reach no WAL: `[name, 'u']` UNLOGGED, `[name, 'x']` foreign. */
   readonly unpublishable?: readonly (readonly [string, 'u' | 'x'])[];
 }
@@ -36,6 +42,7 @@ const scripted = (script: Script) => {
       if (sql.includes('pg_publication_tables')) {
         return Promise.resolve([
           ...(script.members ?? []).map((name) => [name]),
+          ...(script.remapped ?? []).map((name) => [name, 't']),
           ...(script.unpublishable ?? []).map(([name, kind]) => [name, kind]),
         ]);
       }
@@ -43,8 +50,14 @@ const scripted = (script: Script) => {
       if (sql.includes('pg_partition_tree') && sql.includes("'u'")) {
         return Promise.resolve((script.unpublishable ?? []).map(([name, kind]) => [name, kind]));
       }
+      if (sql.includes('pg_partition_tree')) {
+        return Promise.resolve((script.viaRoot?.below ?? []).map((name) => [name]));
+      }
       if (sql.includes('pg_publication')) {
-        return Promise.resolve(script.members === undefined ? [] : [['1']]);
+        const root = script.viaRoot === undefined ? 'f' : 't';
+        return Promise.resolve(
+          script.members === undefined ? [] : [[script.version ?? '170000', root]],
+        );
       }
       if (sql === 'SELECT current_user') return Promise.resolve([['app']]);
       return Promise.resolve([]);
@@ -202,5 +215,58 @@ describe('ensurePublication', () => {
     )) as ReplicationFailedError;
     expect(error.fix).toContain('ALTER TABLE p_2026 SET LOGGED;');
     expect(connection.sent.some((sql) => sql.startsWith('CREATE PUBLICATION'))).toBe(false);
+  });
+});
+
+// Under `publish_via_partition_root` a partition's changes arrive under its ancestor's name: an
+// entity over that partition would wait for changes that never come, so the boot refuses instead.
+describe('a publication that publishes via the partition root', () => {
+  const entities = new Set(['events', 'events_2026']);
+
+  test('an entity it already sends under an ancestor is refused, with the setting to change', async () => {
+    const connection = scripted({
+      members: ['events'],
+      remapped: ['events_2026'],
+      viaRoot: { below: [] },
+    });
+    const refused = (await failure(
+      ensurePublication(connection, 'x_changes', entities),
+    )) as ReplicationFailedError;
+    expect(refused.code).toBe('X_REPLICATION_FAILED');
+    expect(refused.cause).toContain('so events_2026 reach the stream under an ancestor');
+    expect(refused.fix).toStartWith(
+      'ALTER PUBLICATION x_changes SET (publish_via_partition_root = false);',
+    );
+    expect(connection.sent.some((sql) => sql.startsWith('ALTER'))).toBe(false);
+  });
+
+  test('a parent whose ADD would rename an entity already in the stream is refused before the ALTER', async () => {
+    const connection = scripted({
+      members: ['events_2026'],
+      viaRoot: { below: ['events_2026', 'events_2025'] },
+    });
+    const refused = (await failure(
+      ensurePublication(connection, 'x_changes', entities),
+    )) as ReplicationFailedError;
+    expect(refused.cause).toContain('so events_2026 reach the stream');
+    expect(refused.cause).not.toContain('events_2025');
+    expect(connection.sent.some((sql) => sql.startsWith('ALTER'))).toBe(false);
+  });
+
+  test('a table with no entity below it is added as anywhere else', async () => {
+    const connection = scripted({ members: ['posts'], viaRoot: { below: ['events_2026'] } });
+    const outcome = await ensurePublication(connection, 'x_changes', new Set(['posts', 'events']));
+    expect(connection.sent).toContain('ALTER PUBLICATION x_changes ADD TABLE events');
+    expect(outcome).toEqual({ created: false, added: ['events'] });
+  });
+
+  // The catalog of schema scopes arrived in Postgres 15: read below it, the query itself fails.
+  test.each([
+    ['140011', false],
+    ['150000', true],
+  ])('server %s: a schema scope is read: %p', async (version, read) => {
+    const connection = scripted({ members: ['posts'], version });
+    await ensurePublication(connection, 'x_changes', new Set(['posts']));
+    expect(connection.sent.some((sql) => sql.includes('pg_publication_namespace'))).toBe(read);
   });
 });

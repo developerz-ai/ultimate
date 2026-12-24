@@ -7,9 +7,10 @@
 // app uses, so the opening does not create a second path.
 
 import { renderCauseValue, renderFixLiteral } from '@ultimat3/core';
+import { isTrustedAddress, trustedEmailDomains } from './email-domain-trust';
 import { AuthError } from './errors';
 import type { OAuthProvider } from './oauth';
-import { BUILTIN_OAUTH_PROVIDERS } from './oauth-builtins';
+import { BUILTIN_OAUTH_PROVIDER_IDS, BUILTIN_OAUTH_PROVIDERS } from './oauth-builtins';
 import { oauthProviderUnknown } from './oauth-errors';
 
 /**
@@ -25,6 +26,20 @@ export const oauthProviderDuplicate = (provider: string): AuthError =>
     meta: { provider },
   });
 
+/** An OpenID Connect issuer's `emailDomains`, screened and lower-cased: `X_CONFIG_INVALID`. */
+export const oauthEmailDomains = (
+  provider: string,
+  domains: readonly string[],
+): readonly string[] =>
+  Object.freeze([
+    ...trustedEmailDomains({
+      call: 'the OpenID Connect issuer',
+      provider,
+      domains,
+      fix: "oidcLogin(auth, { issuer, emailDomains: ['corp.example'] })   // the exact domains this issuer owns, or leave the option out",
+    }),
+  ]);
+
 const registry = new Map<string, OAuthProvider>();
 
 /**
@@ -37,6 +52,9 @@ const seal = (provider: OAuthProvider): OAuthProvider =>
     ...provider,
     issuers: Object.freeze([...provider.issuers]),
     scopes: Object.freeze([...provider.scopes]),
+    ...(provider.emailDomains === undefined
+      ? {}
+      : { emailDomains: oauthEmailDomains(provider.id, provider.emailDomains) }),
   });
 
 /**
@@ -80,6 +98,34 @@ export function oauthProviderIds(): readonly string[] {
   return [...registry.keys()];
 }
 
+/**
+ * What a sign-in's own wiring says of an issuer's domains, over what it was registered with. Said
+ * when the wiring is BUILT, never at its first sign-in: an account another issuer made is judged by
+ * a process that may not have discovered that issuer yet. A wiring that names no domains says the id
+ * is an issuer's and takes back nothing another one named, as a registration keeps its own.
+ */
+const stated = new Map<string, readonly string[] | undefined>();
+
+export function stateEmailDomains(id: string, domains: readonly string[] | undefined): void {
+  if (domains === undefined && stated.has(id)) return;
+  // As written: a bad list is refused where the wiring screens it, and vouches for nothing here.
+  stated.set(
+    id,
+    domains?.map((domain) => domain.trim().toLowerCase()),
+  );
+}
+
+/**
+ * Whether the issuer `id` is proven for `email`: a built-in for any, one the app registered only
+ * inside its `emailDomains`. `undefined` for a provider this process was never told of, a SAML one
+ * included: its statement is made in its own configuration, before a profile exists.
+ */
+export function issuerProvenFor(id: string, email: string): boolean | undefined {
+  if (BUILTIN_OAUTH_PROVIDER_IDS.includes(id)) return true;
+  if (!stated.has(id) && !registry.has(id)) return undefined;
+  return isTrustedAddress(email, new Set(stated.get(id) ?? registry.get(id)?.emailDomains ?? []));
+}
+
 /** Test-only: every registered provider, the built-ins included — a copy, never the live map. */
 export function registeredOAuthProviders(): readonly OAuthProvider[] {
   return [...registry.values()];
@@ -92,5 +138,6 @@ export function registeredOAuthProviders(): readonly OAuthProvider[] {
  */
 export function restoreOAuthProviders(providers: readonly OAuthProvider[]): void {
   registry.clear();
+  stated.clear();
   for (const provider of providers) registry.set(provider.id, seal(provider));
 }

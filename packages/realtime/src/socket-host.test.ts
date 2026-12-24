@@ -162,6 +162,26 @@ describe('rehosting', () => {
     expect(made).toHaveLength(1);
   });
 
+  test('the socket it hands out is the inner one: bytes waiting, frames, and the close code', () => {
+    const { made, make } = silentHosts();
+    const host = rehosting(make, { openTimeoutMs: 30_000, schedule: manual().schedule });
+    expect(host.kind).toBe('worker');
+    const socket = host.socket({ url: 'ws://x/_x/sync', buildId: 'b1' });
+    const inner = made[0]?.sockets[0];
+    if (inner === undefined) return expect.unreachable('the host made no socket');
+    const closed: number[] = [];
+    socket.onClose((code) => closed.push(code));
+    inner.open();
+    inner.bufferedAmount = 512;
+    expect(socket.bufferedAmount).toBe(512);
+    socket.send('frame');
+    expect(inner.sent).toEqual(['frame']);
+    socket.close(4001);
+    expect(closed).toEqual([4001]);
+    // A close the page asked for is no dead host: nothing is re-made.
+    expect(made).toHaveLength(1);
+  });
+
   test('rehost() on demand says bye to the old host and builds a new one', () => {
     const { made, make } = silentHosts();
     const host = rehosting(make, { openTimeoutMs: 30_000, schedule: manual().schedule });

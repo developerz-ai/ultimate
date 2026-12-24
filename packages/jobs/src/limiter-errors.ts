@@ -7,6 +7,17 @@ import { MAX_LIMITER_CONCURRENCY, MAX_LIMITER_RATE } from './limiter-bounds';
 import type { RateLimit } from './limits';
 
 /**
+ * A name `limiter()` accepts, as close to the refused one as its alphabet allows: quoted back as
+ * written, the fix earned the same refusal — or was no call at all, when the name held a quote.
+ */
+const acceptedName = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+/, '')
+    .slice(0, 100) || 'vendor';
+
+/**
  * `limiter(name, { … })` written with a member no worker can honour, or a second declaration of
  * one name with different numbers — two answers to "what is the budget" on one set of lease rows.
  * `X_JOB_DECLARATION_INVALID`, as `concurrency: 0` on a job is: the same repair, an edit.
@@ -16,7 +27,7 @@ export class LimiterDeclarationInvalidError extends UltimateError {
     super({
       code: 'X_JOB_DECLARATION_INVALID',
       cause: `limiter "${input.limiter}" declares ${input.field} ${renderCauseValue(input.declared)}, ${input.why}`,
-      fix: `export const budget = limiter('${input.limiter}', { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 }); — once, at module scope, whole numbers of at least 1, either member or both; import that value into every job({ limiter }) that spends it`,
+      fix: `export const budget = limiter('${acceptedName(input.limiter)}', { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 }); — once, at module scope, whole numbers of at least 1, either member or both; import that value into every job({ limiter }) that spends it`,
       meta: { limiter: input.limiter, field: input.field },
     });
   }
@@ -73,15 +84,20 @@ const refusalFix = (input: {
   retryAfterSeconds: number;
   spender?: LimiterSpender;
   declared?: LimiterDeclared;
+  contended?: boolean;
 }): string => {
   const member = input.refusal === 'rate' ? 'rate' : 'concurrency';
   const declared = input.declared ?? {};
+  const contended = input.contended === true;
   const ceiling = atCeiling(input.refusal, declared);
-  if (ceiling === undefined) {
+  if (ceiling === undefined && !contended) {
     return `${raisedDeclaration(input.limiter, input.refusal, declared)}   // where limiter "${input.limiter}" is declared: more ${member}`;
   }
   const ms = Math.ceil(input.retryAfterSeconds * 1_000);
-  const note = `   // limiter "${input.limiter}" is at its ${member} ceiling of ${ceiling}: no raise exists, defer the work`;
+  const why = contended
+    ? `has ${member} left: a raise changes nothing`
+    : `is at its ${member} ceiling of ${ceiling}: no raise exists, defer the work`;
+  const note = `   // limiter "${input.limiter}" ${why}`;
   return input.spender === 'call'
     ? `await Bun.sleep(${ms});${note}, then call again`
     : `await job.enqueue(input, { runAt: Date.now() + ${ms} });${note} — enqueue fewer runs per window`;
@@ -102,6 +118,8 @@ export class LimiterRefusedError extends UltimateError {
     retryAfterSeconds: number;
     spender?: LimiterSpender;
     declared?: LimiterDeclared;
+    /** The budget has room, and every slot of it this start reached for went to another one. */
+    contended?: boolean;
   }) {
     const what =
       input.refusal === 'rate'
@@ -109,8 +127,9 @@ export class LimiterRefusedError extends UltimateError {
         : 'already holds its concurrency in running jobs';
     super({
       code: 'X_RATE_LIMITED',
-      cause:
-        input.spender === 'call'
+      cause: input.contended
+        ? `${spenderOf(input.spender, input.job)} spends limiter "${input.limiter}", which has room left across the fleet, and other starts took every slot this one reached for; ${input.spender === 'call' ? `nothing ran — call again in ${input.retryAfterSeconds}s (meta.retryAfterSeconds)` : `the run is deferred ${input.retryAfterSeconds}s with its attempt uncounted`}`
+        : input.spender === 'call'
           ? `${spenderOf('call', input.job)} spends limiter "${input.limiter}", which ${what} across the fleet; nothing ran — check again in ${input.retryAfterSeconds}s (meta.retryAfterSeconds), when it may still be spent, or move the call into a job({ limiter }) whose run waits for the budget`
           : `job "${input.job}" spends limiter "${input.limiter}", which ${what} across the fleet; the run is deferred ${input.retryAfterSeconds}s with its attempt uncounted, and waits for the budget unless it is raised`,
       fix: refusalFix(input),

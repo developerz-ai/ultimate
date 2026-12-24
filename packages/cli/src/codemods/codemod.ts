@@ -2,14 +2,21 @@
 // app it can read and write but never touch directly — so the engine can dry-run, report and diff.
 // Every migration is one `codemods/<id>.ts` exporting `const codemod: Codemod`; `index.ts` lists them.
 
-/** The app a codemod sees. Paths are app-root relative, posix separators. */
+/**
+ * The app a codemod sees. Paths are app-root relative, posix separators. The engine hands it LF text,
+ * JSON in two spaces, and keeps each file's own line ending, BOM and JSON indentation
+ * (`line-endings.ts`): a codemod handles none of them.
+ */
 export interface CodemodApp {
   readonly root: string;
   read(path: string): Promise<string | undefined>;
-  write(path: string, source: string): Promise<void>;
+  /** `like`: the file a new `path` was moved from, whose line ending and BOM it keeps. */
+  write(path: string, source: string, like?: string): Promise<void>;
   remove(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   glob(pattern: string): Promise<readonly string[]>;
+  /** `source` as a write at `path` would store it: what a byte budget is counted on. */
+  stored?(path: string, source: string): Promise<string>;
 }
 
 /** A file a codemod would not overwrite (app-edited, unrecognised), with the change it wanted. */

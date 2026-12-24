@@ -54,7 +54,11 @@ const hasMigration = (): boolean => {
   return existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.sql'));
 };
 
-await bun('install');
+// A runner installs what is committed or stops: Bun 1.5 rewrites a stale bun.lock there and exits 0,
+// and the image build, frozen too, is then the first to refuse it. On a laptop a package.json that
+// moved is the work in progress, and this is the install that records it.
+const onCi = !['', '0', 'false'].includes(process.env.CI ?? '');
+await bun('install', ...(onCi ? ['--frozen-lockfile'] : []));
 // Merge drivers live in .git/config, which no clone inherits. Outside a git checkout this is a no-op.
 await x('merge-driver', 'install');
 ensureFile('.env.development.local', PER_BOX);

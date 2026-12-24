@@ -6,16 +6,20 @@ Framework packages version in **lockstep** — a release bumps every package to 
 
 Semver applies from 1.0.0. A breaking change to a documented API needs a major — [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading) says what "documented API" covers. From 23.0.0 on, each `BREAKING —` line names its migration as `(#N)` straight after the dash — row N of that major's `Entry by entry` table in Upgrading — and `bun run changelog-check` refuses a line without one (`X_DOC_MIGRATION_UNPAIRED`).
 
-**Majors 1 through 30 were the pre-stability line**: shipped from 2026-08 under semver, often weeks apart, each with its edit in [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading). v31 started the stability cadence of one major every 90 days (`X_RELEASE_MAJOR_WINDOW`), breaking changes wait on `next` (`X_BREAKING_ON_MAIN`), and the previous major gets security fixes for six months — [Stability](https://github.com/developerz-ai/ultimate/wiki/Stability).
+**Majors 1 through 30 were the pre-stability line**: shipped from 2026-08 under semver, often weeks apart, each with its edit in [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading). v31 started the stability cadence of one major every 90 days (`X_RELEASE_MAJOR_WINDOW`), breaking changes wait on `next` (`X_BREAKING_ON_MAIN`), and fixes, security fixes included, ship on the latest major only — [Stability](https://github.com/developerz-ai/ultimate/wiki/Stability).
 
-## [Unreleased]
-
-Pending notes are the files in `.changes/`, one per change.
+Not released yet: [`docs/changelog/unreleased.md`](docs/changelog/unreleased.md).
 
 ## Releases
 
 | Version | Date | Summary |
 |---|---|---|
+| [33.2.0](docs/changelog/33.2.0.md) | 2026-12-24 | **Set `emailDomains` on every company sign-in you registered (OpenID Connect).** Without it, a first sign-in is refused when its address belongs to an account of another organisation or another provider. |
+| [33.1.4](docs/changelog/33.1.4.md) | 2026-12-23 | **Upgrade if your app takes uploads or shows Markdown a visitor wrote.** A crafted upload, mail attachment or Markdown text of tens of kilobytes could hold the process for seconds. Each is now read once. |
+| [33.1.3](docs/changelog/33.1.3.md) | 2026-12-21 | `@ultimat3/testing`: `tab.goto()` in e2e tests waits for the new page to load, so a check right after it reads the new page, not the one being left. A navigation that never commits fails with `X_CDP_TIMEOUT` instead of passing on the old page. |
+| [33.1.2](docs/changelog/33.1.2.md) | 2026-12-21 | `@ultimat3/testing`: closing a browser test's tab after the browser has already died no longer throws a second error that hides the test's own failure. |
+| [33.1.1](docs/changelog/33.1.1.md) | 2026-12-21 | `@ultimat3/ui`'s colour tokens compile on Sass 2: `role($name, $alpha)` hands `rgb()` its alpha as a number. |
+| [33.1.0](docs/changelog/33.1.0.md) | 2026-12-21 | `x upgrade` run from an app in a subfolder edits only that app's own Bun pins. Pins it inherits are listed, never written, and a symlink pointing outside the checkout is never opened. |
 | [33.0.0](docs/changelog/33.0.0.md) | 2026-12-20 | Bun 1.5.0 is the floor: CI, the release job, the framework image and every scaffold run it, and `x` refuses Bun 1.4.x. |
 | [32.2.1](docs/changelog/32.2.1.md) | 2026-12-20 | The `vendored-guards` codemod moves every import of a guard copy it renames, and reports a guard that imports a copy it deleted. An app with interdependent vendored guards no longer upgrades into a red typecheck. |
 | [32.2.0](docs/changelog/32.2.0.md) | 2026-12-20 | `x upgrade --plan --json` previews every breaking entry a hop carries, marked codemod or manual. Four new codemods ship: `filtered-write-chain`, `all-bounded`, `on-mount` and `dependabot-group`. |

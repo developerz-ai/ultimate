@@ -35,7 +35,6 @@ const grown = (source: string): string => {
 const FULL_ROW_LITERALS = new Set([
   'apps/web/app/invoice/entity.test.ts',
   'apps/web/app/invoice/ui.test.ts',
-  'apps/web/app/invoice/backfills/reindex-invoices.test.ts',
 ]);
 
 describe('contract · generated code survives an added column and relation', () => {

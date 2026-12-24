@@ -66,6 +66,17 @@ describe('chromeLaunchFlags', () => {
     expect(CHROME_RESTRICTED_PORTS.every((port) => port >= 1024)).toBe(true);
   });
 
+  // Measured on Chrome 159 with no GPU: `getContext('webgl')` is null without the flag. A scrape
+  // loads somebody else's shaders and never gets it.
+  test('WebGL is drawn in software for a launch that serves its own pages, and for no other', () => {
+    const own = chromeLaunchFlags('/tmp/profile', 'pipe', false, CHROME_RESTRICTED_PORTS);
+    expect(own).toContain('--enable-unsafe-swiftshader');
+    expect(chromeLaunchFlags('/tmp/profile')).not.toContain('--enable-unsafe-swiftshader');
+    expect(chromeLaunchFlags('/tmp/profile', 'pipe', true)).not.toContain(
+      '--enable-unsafe-swiftshader',
+    );
+  });
+
   test('the profile never asks the OS keyring for its cookie key', () => {
     // Measured on this repo's Linux box, a throwaway profile, a plain `Page.navigate` to a local
     // server: without `--password-store=basic` the FIRST navigation of every launch stalled 7-25 s

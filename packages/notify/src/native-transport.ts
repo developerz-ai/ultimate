@@ -27,7 +27,8 @@ export const platformFetch: OutboundFetch = (url, init) =>
 
 /**
  * APNs speaks HTTP/2 only; an HTTP/1.1 request is a malformed response. Bun's `fetch` negotiates it
- * when asked, so the transport asks on every APNs hop.
+ * over ALPN when asked, so the transport asks on every APNs hop — measured against a real h2
+ * listener by `native-transport-h2.test.ts`, which sees HTTP/1.1 when the option is dropped.
  */
 export const http2 =
   (base: OutboundFetch): OutboundFetch =>

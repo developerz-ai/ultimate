@@ -3,9 +3,9 @@
 // not a `defineAdmin({ … })` is refused with the two lines rather than guessed at.
 
 import { describe, expect, test } from 'bun:test';
+import { ADMIN_FILE } from './admin-file';
 import type { AdminResourceEntry } from './admin-registration';
 import {
-  ADMIN_FILE,
   adminResourceUnwiredFinding,
   insertAdminResources,
   withAdminResources,

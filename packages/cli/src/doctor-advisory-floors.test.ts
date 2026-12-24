@@ -13,6 +13,8 @@ import {
   staleTransitiveFloors,
 } from './doctor-advisory-floors';
 
+const PLUGIN = '@solidjs/babel-plugin';
+
 const roots: string[] = [];
 afterAll(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
@@ -56,6 +58,12 @@ describe('unit · the transitive packages x upgrade refreshes', () => {
     expect(await staleTransitiveFloors(nested)).toEqual(['immutable']);
     expect(await staleTransitiveFloors(await app(undefined))).toEqual([]);
   });
+
+  // `bun update parse5` exits 0 with nothing changed: `^7.1.2` has no patched release to move to.
+  test('never names a package only an override floors', async () => {
+    const root = await app(lock({ [PLUGIN]: `${PLUGIN}@2.0.4`, parse5: 'parse5@7.3.0' }));
+    expect(await staleTransitiveFloors(root)).toEqual([]);
+  });
 });
 
 describe('unit · x doctor advisory floors', () => {
@@ -94,6 +102,48 @@ describe('unit · x doctor advisory floors', () => {
     expect(findings[1]?.fix).toBe('bun update source-map-js immutable');
     expect(findings[0]?.fix).toBe('bun add --exact solid-js@1.9.18');
     expect(findings[0]?.at).toBe('bun.lock');
+  });
+
+  // Bun 1.5.0 refuses the whole `bun update a b` when one name is not in bun.lock, so a fix naming
+  // every transitive floor exits 1 in an app that resolves only one of them.
+  test('a transitive fix names only what this lockfile holds below its floor', async () => {
+    const root = await app(lock({ immutable: 'immutable@5.1.7', semver: 'semver@6.3.2' }));
+    expect((await advisoryFloorFindings(root)).map((f) => f.fix)).toEqual(['bun update immutable']);
+  });
+
+  test('semver is judged on the line the framework brings, never on 5.x or 7.x', async () => {
+    const root = await app(
+      lock({
+        semver: 'semver@7.5.0',
+        'old-tool/semver': 'semver@5.7.3',
+        '@babel/core/semver': 'semver@6.3.1',
+      }),
+    );
+    const findings = await advisoryFloorFindings(root);
+    expect(findings.map((f) => f.cause)).toEqual([expect.stringContaining('semver 6.3.1')]);
+    expect(findings[0]?.fix).toBe('bun update semver');
+  });
+
+  test('a floor past the declared range is an override, scoped to its one dependent', async () => {
+    const root = await app(lock({ [PLUGIN]: `${PLUGIN}@2.0.4`, parse5: 'parse5@7.3.0' }));
+    const findings = await advisoryFloorFindings(root);
+    expect(findings.map((f) => f.cause)).toEqual([
+      expect.stringContaining(`parse5 7.3.0 under ${PLUGIN}, below 8.1.1`),
+    ]);
+    expect(findings[0]?.fix).toBe(
+      `bun pm pkg set 'overrides[${PLUGIN}][parse5]=^8.1.1' && bun install`,
+    );
+  });
+
+  test("the app's own parse5 7 beside the overridden copy is not the framework's to judge", async () => {
+    const root = await app(
+      lock({
+        [PLUGIN]: `${PLUGIN}@2.0.4`,
+        [`${PLUGIN}/parse5`]: 'parse5@8.1.1',
+        parse5: 'parse5@7.3.0',
+      }),
+    );
+    expect(await advisoryFloorFindings(root)).toEqual([]);
   });
 
   test('a git or tarball head is no version to order: skipped, never a crash of x doctor', async () => {

@@ -48,8 +48,12 @@ describe('a lease that lapses on the final attempt is buried by the claim, in bo
     expect(isFinalAttempt({ attempts: 3 }, 3)).toBe(true);
     expect(isFinalAttempt({ attempts: 3 }, 2)).toBe(false);
     expect(SQL_CLAIM).toContain('attempt >= max_attempts as exhausted');
-    // Only a row the pick LOCKED is touched, and its `exhausted` alone decides buried or claimed.
-    expect(SQL_CLAIM).toContain('where j.id = p.id\n');
+    // Only a row the pick LOCKED is touched, and its `exhausted` alone decides buried or claimed;
+    // one to bury that an edit waits on is left to `SQL_BURY_NEXT`.
+    expect(SQL_CLAIM).toContain('where j.id = p.id and not p.followed\n');
+    expect(SQL_CLAIM).toContain(
+      'exhausted and debounced_id is not null and debounced_id <> id as followed\n',
+    );
     expect(SQL_CLAIM).toContain("set state            = case when not p.exhausted then 'running'");
     expect(SQL_CLAIM).toContain('attempt          = j.attempt + (not p.exhausted)::int');
     expect(SQL_CLAIM).toContain('for update skip locked');

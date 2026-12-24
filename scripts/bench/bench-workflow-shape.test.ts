@@ -8,22 +8,33 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from '../lib/run';
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 interface Step {
+  readonly id?: string;
   readonly name?: string;
   readonly if?: string;
   readonly run?: string;
+  readonly uses?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly with?: Readonly<Record<string, unknown>>;
+}
+
+interface Job {
+  readonly needs?: string;
+  readonly if?: string;
+  readonly permissions?: Readonly<Record<string, string>>;
+  readonly steps?: readonly Step[];
 }
 
 interface Workflow {
   readonly on?: Readonly<Record<string, unknown>>;
-  readonly permissions?: Readonly<Record<string, string>>;
-  readonly jobs?: Readonly<Record<string, { readonly steps?: readonly Step[] }>>;
+  readonly jobs?: Readonly<Record<string, Job>>;
 }
 
 const workflow = Bun.YAML.parse(
   await Bun.file(`${repoRoot()}/.github/workflows/bench.yml`).text(),
 ) as Workflow;
 const steps = workflow.jobs?.['bench']?.steps ?? [];
-const pr = steps.find((step) => step.run?.includes('gh pr create'));
+const publish = workflow.jobs?.['publish'];
+const pr = publish?.steps?.find((step) => step.run?.includes('gh pr create'));
 /** The step's shell without its comment lines: asked of the code, never the prose. */
 const prShell = (pr?.run ?? '')
   .split('\n')
@@ -40,11 +51,19 @@ describe('unit · bench.yml fires on triggers that can fire', () => {
 
   // was: "the job token writes only the branch and the pull request"
   test('the job token writes the branch, the pull request, and the dispatch that gives it CI', () => {
-    expect(workflow.permissions).toEqual({
+    expect(publish?.permissions).toEqual({
       actions: 'write',
       contents: 'write',
       'pull-requests': 'write',
     });
+  });
+
+  // The first hour installs whatever npm serves as `create-ultimate@latest`, scripts and all.
+  test('the job that runs the published packages reads only; the one that writes runs none', () => {
+    expect(workflow.jobs?.['bench']?.permissions).toEqual({ contents: 'read' });
+    // Commands, not the prose of the pull request it writes.
+    expect(prShell).not.toMatch(/^\s*(?:bun|bunx|npm|npx)\b/m);
+    expect(JSON.stringify(publish)).not.toContain('setup');
   });
 });
 
@@ -67,7 +86,7 @@ describe('unit · a new measurement supersedes the last one', () => {
 
 describe('unit · a refused pull request names what it needs and what that costs', () => {
   test('gh pr create is guarded, and its failure prints the exact fix and fails the run', () => {
-    expect(pr?.if).toBe(`\${{ always() }}`);
+    expect(pr?.if).toBeUndefined();
     expect(prShell).toContain('if ! gh pr create');
     expect(prShell).toContain('::error::');
     expect(prShell).toContain('needs GitHub Actions allowed to create pull requests');
@@ -78,5 +97,55 @@ describe('unit · a refused pull request names what it needs and what that costs
     expect(prShell).not.toContain('can_approve_pull_request_reviews');
     expect(prShell).toContain('exit 1');
     expect(prShell).not.toContain('|| true');
+  });
+});
+
+describe('unit · a first hour measures a release the registry already serves', () => {
+  const registry = steps.find((step) => step.id === 'registry');
+  const firstHour = steps.find((step) => step.run?.includes('scripts/bench/first-hour.ts'));
+
+  test('the wait comes before the first hour and hands it the version it checked', () => {
+    const waitAt = steps.indexOf(registry as Step);
+    const firstHourAt = steps.indexOf(firstHour as Step);
+    expect(waitAt).toBeGreaterThanOrEqual(0);
+    expect(firstHourAt).toBeGreaterThanOrEqual(0);
+    expect(waitAt).toBeLessThan(firstHourAt);
+    expect(registry?.run).toContain('application/vnd.npm.install-v1+json');
+    // bash -e with pipefail: a lookup that fails must be one more poll, never the step's end.
+    expect(registry?.run).toMatch(/v="\$\(curl [^\n]*\)" \|\| v=''/);
+    expect(registry?.run).toContain('>> "$GITHUB_OUTPUT"');
+    expect(firstHour?.env?.['VERSION']).toBe(`\${{ steps.registry.outputs.version }}`);
+    expect(firstHour?.run).toContain('--version "$VERSION"');
+  });
+
+  // The figures cross jobs as one artifact: uploaded by a red first hour too, and by nothing when
+  // the registry wait was red, so `publish` finds no file, no diff, and opens nothing.
+  test('the results reach the publishing job, red first hour or not', () => {
+    const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    const download = publish?.steps?.find((step) =>
+      step.uses?.startsWith('actions/download-artifact@'),
+    );
+    expect(steps.indexOf(upload as Step)).toBe(steps.length - 1);
+    expect(upload?.with).toMatchObject({
+      name: 'bench-results',
+      path: 'scripts/bench/results/*.json',
+      overwrite: true,
+    });
+    expect(download?.with).toEqual({
+      pattern: 'bench-results',
+      path: 'scripts/bench/results',
+      'merge-multiple': true,
+    });
+    expect(publish?.needs).toBe('bench');
+    expect(publish?.if).toBe(`\${{ always() }}`);
+    expect(prShell).toMatch(/^if git diff --quiet -- scripts\/bench\/results; then exit 0; fi/);
+  });
+
+  test('no always() step runs past a red wait, on a results file this job did not write', () => {
+    const always = steps.filter((step) => step.if?.includes('always()'));
+    expect(always.length).toBeGreaterThan(0);
+    for (const step of always) {
+      expect(step.if).toBe(`\${{ always() && steps.registry.outcome == 'success' }}`);
+    }
   });
 });

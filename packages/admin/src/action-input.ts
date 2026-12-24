@@ -3,7 +3,7 @@
 // one IR OpenAPI, MCP and HTTP coercion read — and never writes a second description of it.
 
 import { coerceNode, requiredKeys, type SchemaNode, tryIntrospect } from '@ultimat3/schema';
-import { posted } from './form-decode';
+import { posted } from './control-text';
 import type { AdminAction } from './registry';
 
 /** A posted action input is `input.<property>`: the envelope's own names can never collide. */
@@ -64,6 +64,17 @@ export function actionInputFields(
   }));
 }
 
+/** The input takes "nothing": it is optional, has a default, or its schema admits `null`. */
+export const takesNone = (field: ActionInputField): boolean =>
+  !field.required || field.node.nullable === true;
+
+/**
+ * A boolean that may also be nothing is a choice of three. A box has two answers, and an unticked
+ * one said `false` for an input the operator never answered — over its own default included.
+ */
+export const isThreeStateInput = (field: ActionInputField): boolean =>
+  field.control === 'checkbox' && takesNone(field);
+
 const LOCAL_MINUTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
 const jsonOf = (raw: string): unknown => {
@@ -78,7 +89,8 @@ const jsonOf = (raw: string): unknown => {
 /**
  * The posted form → the input the action's schema judges. Converts and never validates: a value
  * that will not convert is passed through as typed, so the schema refuses it in its own words
- * against the field that carried it. An empty box of an optional field is absent, never `''`.
+ * against the field that carried it. An empty box of an optional field is absent, never `''`; of a
+ * required one that admits `null`, it is `null`.
  */
 export function decodeActionInput(
   action: Pick<AdminAction, 'name' | 'input'>,
@@ -88,12 +100,18 @@ export function decodeActionInput(
   for (const field of actionInputFields(action)) {
     const raw = posted(form, `${ACTION_INPUT_PREFIX}${field.name}`);
     // An unchecked box posts nothing at all, so absence IS the answer for a checkbox.
-    if (field.control === 'checkbox') {
+    if (field.control === 'checkbox' && !isThreeStateInput(field)) {
       out[field.name] = raw !== undefined && raw !== 'false';
       continue;
     }
     if (raw === undefined || raw === '') {
-      if (field.required && field.control === 'text') out[field.name] = '';
+      if (!field.required) continue;
+      if (field.node.nullable === true) out[field.name] = null;
+      else if (field.control === 'text') out[field.name] = '';
+      continue;
+    }
+    if (field.control === 'checkbox') {
+      out[field.name] = raw !== 'false';
       continue;
     }
     if (field.control === 'json') out[field.name] = jsonOf(raw);
