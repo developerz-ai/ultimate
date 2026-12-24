@@ -1,7 +1,7 @@
 // The pure half of `DiffView`: rows from either input, folded at `maxLines`; the side-by-side
 // pairing; a row's text cut into marked and unmarked segments; and where each change run starts.
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { type DiffRow, foldRows, lineDiff } from '../content/line-diff';
 import { parseUnifiedPatch } from '../content/unified-patch';
 

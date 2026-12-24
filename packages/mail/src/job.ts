@@ -9,6 +9,7 @@ import type { MailMessage, SendResult } from './driver';
 import { addressRefusal } from './envelope-address';
 import { assertHeaderSafe } from './header-safety';
 import { mailIdempotencyKey } from './idempotency';
+import { EVERY_ADDRESS, warnNotMailbox } from './recipient-shape';
 
 /**
  * A recipient by the rule the SMTP envelope applies (`addressRefusal`), never `t.email`: the
@@ -58,6 +59,7 @@ export const sendMailJob: JobHandle<MailMessage> = job<MailMessage>({
     // a queue row is not necessarily one this process rendered — `mailMessageSchema` proves the
     // SHAPE of a payload and says nothing about a break inside a string it accepted.
     assertHeaderSafe(input);
+    warnNotMailbox(input, EVERY_ADDRESS);
     // A step, so a worker that dies after the provider accepted the message and before the ack
     // replays the recorded result instead of sending the mail a second time (the exercise pass's
     // crash proof found the double send: `X_JOB_CRASH_DIVERGED`).

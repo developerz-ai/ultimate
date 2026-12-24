@@ -116,6 +116,12 @@ export interface RequestContext extends Ctx {
    * as a contract violation that only shows up on the first unauthenticated request.
    */
   actor: Actor;
+  /**
+   * Who the request's credential names NOW: the authenticator the `auth` stage asked, asked again,
+   * where `actor` is what it said then. For one that acts after a write that may have moved its own
+   * caller (another org). Set by the `auth` stage; absent where nothing authenticates.
+   */
+  readActor?: (() => Promise<Actor>) | undefined;
   locale: string;
   /**
    * The locale a leading `/<locale>/` segment named, set by the `context` stage before the route
@@ -151,6 +157,12 @@ export interface RequestContext extends Ctx {
    * refuse in one. Absent, as a key, for every call that is not a browser's own native form post.
    */
   submission?: SubmissionFacts;
+  /**
+   * `true` while a SHARED document renders (`withAnonymousRequest`: `isr`, `static`), absent
+   * otherwise. For what belongs to one visitor and so has no place in it: `headers` is still this
+   * response's own, and a cookie set there would leave with a page every later visitor is handed.
+   */
+  readonly sharedDocument?: true;
   /**
    * The request body's exact bytes, through `UltimateRequest`'s one capped, cached read — set by
    * its constructor, so there is still one reader and one limit. A slot and not the request: the
@@ -321,6 +333,8 @@ export const withAnonymousRequest = <T>(
         authz: undefined,
         rateLimit: undefined,
         readBody: undefined,
+        readActor: undefined,
+        sharedDocument: true,
       };
       return runWithContext(asCtx(scope), () => fn(scope));
     });

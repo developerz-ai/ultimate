@@ -3,7 +3,14 @@
 // size-capped, metered per caller, cached oldest-first — and proving a confidential one's secret.
 // The secret is hashed at rest and compared hash to hash in constant time, never with `===`.
 
-import { isJsonObject, logger, stringField, timingSafeEqual } from '@ultimat3/core';
+import {
+  classifyThrown,
+  isJsonObject,
+  logger,
+  runToCompletion,
+  stringField,
+  timingSafeEqual,
+} from '@ultimat3/core';
 import { outbound } from '@ultimat3/core/outbound';
 import type { ResolvedAuthServerConfig } from './authorization-server-config';
 import { type ClientListField, clientInvalid } from './authorization-server-errors';
@@ -19,6 +26,14 @@ import { randomToken, sha256Hex } from './tokens';
 /** A metadata document is a few hundred bytes; 5 KiB is RFC 7591 metadata with room to spare. */
 export const CLIENT_METADATA_MAX_BYTES = 5 * 1024;
 const CLIENT_METADATA_TTL_MS = 5 * 60 * 1000;
+/** No fetch this soon after one that failed: long enough to rate an outage, short enough to heal. */
+const CLIENT_METADATA_COOLDOWN_MS = 30 * 1000;
+/**
+ * How long past its TTL the last document read still names its client while its host cannot be read.
+ * `invalid_client` tells a client to forget its registration, which its host's outage is no reason
+ * for. Past it, unknown: a document may have been withdrawn meanwhile, and nothing here can tell.
+ */
+const CLIENT_METADATA_STALE_IF_ERROR_MS = 60 * 60 * 1000;
 const CLIENT_METADATA_CACHE_MAX = 1_000;
 /**
  * One attempt: a document that failed is an unknown client NOW, and the person on the consent page
@@ -85,62 +100,103 @@ export interface ClientDirectory {
   find(clientId: string, callerKey?: string): Promise<AuthServerClient | null>;
 }
 
+interface HeldClient {
+  readonly client: AuthServerClient | null;
+  /** When the document it came from was read. A read that failed since does not move it. */
+  readonly readAtMs: number;
+  /** No fetch before this. */
+  readonly untilMs: number;
+}
+
 export function clientDirectory(config: ResolvedAuthServerConfig): ClientDirectory {
-  const cache = new Map<string, { client: AuthServerClient | null; untilMs: number }>();
+  const cache = new Map<string, HeldClient>();
   /** Misses in flight, by client id: concurrent reads of one uncached document share one GET. */
   const inflight = new Map<string, Promise<AuthServerClient | null>>();
-  function fetchShared(clientId: string, callerKey: string | undefined) {
-    const nowMs = config.clock.now().getTime();
-    const hit = cache.get(clientId);
-    if (hit !== undefined && hit.untilMs > nowMs) return Promise.resolve(hit.client);
-    const joined = inflight.get(clientId);
-    if (joined !== undefined) return joined;
-    const started = fetchDocument(clientId, callerKey).finally(() => inflight.delete(clientId));
-    inflight.set(clientId, started);
-    return started;
-  }
-  async function fetchDocument(
+  const now = (): number => config.clock.now().getTime();
+
+  function fetchShared(
     clientId: string,
     callerKey: string | undefined,
   ): Promise<AuthServerClient | null> {
-    const nowMs = config.clock.now().getTime();
     const hit = cache.get(clientId);
-    if (hit !== undefined && hit.untilMs > nowMs) return hit.client;
+    if (hit !== undefined && hit.untilMs > now()) return Promise.resolve(hit.client);
+    const joined = inflight.get(clientId);
+    // A shared read rejects for its own caller alone, its spent bucket or its hang-up before the
+    // fetch began, so whoever joined it asks again on their own account. The slot is free by then.
+    if (joined !== undefined) return joined.catch(() => fetchShared(clientId, callerKey));
+    const started = fetchMetered(clientId, callerKey).finally(() => inflight.delete(clientId));
+    inflight.set(clientId, started);
+    return started;
+  }
+
+  async function fetchMetered(
+    clientId: string,
+    callerKey: string | undefined,
+  ): Promise<AuthServerClient | null> {
     // The caller's network, never its address: a /64 is one subscriber's (as `login` keys).
     const bucket = callerKey === undefined ? UNKEYED_CALLER : ipKey(callerKey);
     await config.limiter.reserve(`oauth-client-metadata:${bucket}`);
-    let client: AuthServerClient | null = null;
+    const client = await readDocument(clientId);
+    const nowMs = now();
+    if (client !== undefined) {
+      return hold(clientId, { client, readAtMs: nowMs, untilMs: nowMs + CLIENT_METADATA_TTL_MS });
+    }
+    const held = cache.get(clientId);
+    const untilMs = nowMs + CLIENT_METADATA_COOLDOWN_MS;
+    const keptUntilMs =
+      (held?.readAtMs ?? nowMs) + CLIENT_METADATA_TTL_MS + CLIENT_METADATA_STALE_IF_ERROR_MS;
+    return hold(
+      clientId,
+      held !== undefined && nowMs < keptUntilMs
+        ? { ...held, untilMs }
+        : { client: null, readAtMs: nowMs, untilMs },
+    );
+  }
+
+  /**
+   * The client its document names, `null` where the host answered with none, `undefined` where the
+   * host could not be read, which says nothing about the client. To its end whatever the first caller
+   * does (`deadlineMs` bounds it): one person closing the consent page must not end everybody's read.
+   */
+  async function readDocument(clientId: string): Promise<AuthServerClient | null | undefined> {
     try {
-      const answer = await outbound(
-        {
-          url: clientId,
-          vendor: 'oauth-client-metadata',
-          dial: 'public',
-          deadlineMs: 5_000,
-          maxBytes: CLIENT_METADATA_MAX_BYTES,
-          redirect: 'error',
-          headers: { accept: 'application/json' },
-          retry: ONE_ATTEMPT,
-        },
-        { fetch: config.fetch, resolve: config.resolveHost },
+      const answer = await runToCompletion(() =>
+        outbound(
+          {
+            url: clientId,
+            vendor: 'oauth-client-metadata',
+            dial: 'public',
+            deadlineMs: 5_000,
+            maxBytes: CLIENT_METADATA_MAX_BYTES,
+            redirect: 'error',
+            headers: { accept: 'application/json' },
+            retry: ONE_ATTEMPT,
+          },
+          { fetch: config.fetch, resolve: config.resolveHost },
+        ),
       );
-      client =
-        answer.status === 200
-          ? clientFromDocument(clientId, JSON.parse(answer.text()), config.clock.now())
-          : null;
+      return answer.status === 200
+        ? clientFromDocument(clientId, JSON.parse(answer.text()), config.clock.now())
+        : null;
     } catch (error) {
       // An unreachable, oversized or private-address document is an unknown client: the consent
       // page shows the refusal and nothing redirects. The code, never the message — it names a host.
       const code = stringField(error, 'code');
       logger.warn('auth.server.client_metadata_unreadable', code === undefined ? {} : { code });
+      const retry = classifyThrown(error);
+      return retry === 'retryable' || retry === 'retry-after' ? undefined : null;
     }
+  }
+
+  function hold(clientId: string, held: HeldClient): AuthServerClient | null {
     // Oldest first: a Map iterates in insertion order, so re-inserting keeps the order honest.
     cache.delete(clientId);
     const oldest = cache.keys().next();
     if (cache.size >= CLIENT_METADATA_CACHE_MAX && oldest.done !== true) cache.delete(oldest.value);
-    cache.set(clientId, { client, untilMs: nowMs + CLIENT_METADATA_TTL_MS });
-    return client;
+    cache.set(clientId, held);
+    return held.client;
   }
+
   return {
     find: (clientId, callerKey) =>
       isMetadataClientId(clientId)

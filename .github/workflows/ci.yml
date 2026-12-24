@@ -34,11 +34,9 @@ name: ci
 
 on:
   push:
-    # `next` holds the breaks that wait for the major window (wiki/Stability.md). `release/<major>.x`
-    # is an older major's line: no fix ships there, and release-tag.yml, which holds any release of
-    # one off `latest`, starts only on this workflow's verdict. Never `release/*`: a bump branch's
-    # push would run it and release-tag.yml would tag it.
-    branches: [main, next, 'release/[0-9]+.x']
+    # `next` holds the breaks that wait for the major window (wiki/Stability.md). No `release/*`: only
+    # the latest major is released, from main, so no other branch's push is a release's verdict.
+    branches: [main, next]
   pull_request:
   workflow_dispatch:
   # The weekly full run on main (Monday): every job a `schedule` run is eligible for (not the
@@ -371,27 +369,27 @@ jobs:
   # verdict: a narrowed run says NOT A GATE RUN on its own summary line. `verify`, below, is.
   #
   # THE PARTS are `x verify plan`'s groups, each cut into the shards its measured seconds need
-  # (`GROUP_SHARDS`, scripts/ci-gate-matrix.ts). Measured over eight green pull-request runs of
-  # 2026-12-21, one runner's step time; the table and the runs: docs/history/ci-split.md.
+  # (`GROUP_SHARDS`, scripts/ci-gate-matrix.ts). Measured over eleven green runs of 2026-12-23 and
+  # 24, one runner's step time; the table and the runs: docs/history/ci-split.md.
   #
-  #   unit-N    `unit`, `contract`, `job`: ~1,060 s of four-core work, ~151 s on each of seven. A
-  #             shard is dealt on the COMMITTED per-file wall ms in
-  #             `scripts/lib/ci/test-weights.json` (`--shard i/n --timings <it>`): every file,
-  #             heaviest first (ties by path), to the lightest shard so far; a file the weights do
-  #             not know costs their median. A pure function of (sorted files, weights, n), so 2/7
-  #             is the same files on every runner and locally with the same flags. Runners differ
-  #             more than shards do: a unit step ran 204-361 s across those runs, so the count
-  #             is sized for the slowest runner of seven, not for the mean. Refresh the weights with
-  #             the command in `scripts/test-weights.ts`'s header; stale ones cost balance, never a
-  #             verdict.
+  #   unit-N    `unit`, `contract`, `job`: ~1,150 s of four-core work, ~164 s on each of seven. A
+  #             shard is dealt on the COMMITTED per-file wall ms its row names (`timings`;
+  #             `--shard i/n --timings <it>`): every file, heaviest first (ties by path), to the
+  #             lightest shard so far; a file the weights do not know costs their median. A pure
+  #             function of (sorted files, weights, n), so 2/7 is the same files on every runner
+  #             and locally with the same flags. Runners differ more than shards do, by up to a
+  #             third off the mean, so the count is sized for the slowest runner of seven. Refresh
+  #             the weights with the command in `scripts/test-weights.ts`'s header; stale ones cost
+  #             balance, never a verdict.
   #   live-N    every suite that needs more than one Postgres, ~120 s a shard. Every service in
   #             each: which shard a suite lands on is the deal's, so
   #             `scripts/lib/test-service-coverage.ts` holds EVERY part running `live` to the whole
   #             service set. One process per runner; its files have no weights, so the deal is by
   #             count.
-  #   e2e-N     the browser suites, ~240 s in one process and so two runners since 2026-12-23. The
-  #             suites stay serial INSIDE a shard — one browser, one set of ports per machine — and
-  #             a runner is a machine of its own (`SHARDABLE_STEPS`).
+  #   e2e-N     the browser suites, ~310 s in one process and so two runners since 2026-12-23,
+  #             dealt since 2026-12-24 on weights of their own (`E2E_WEIGHTS_FILE`): by count the two
+  #             ran 86 and 223 s. The suites stay serial INSIDE a shard — one browser, one set of
+  #             ports per machine — and a runner is a machine of its own (`SHARDABLE_STEPS`).
   #   static    everything a shard may not name (`X_VERIFY_SHARD_INVALID`): `typecheck` alone and
   #             first, because `tsc -b` writes (~20 s), then the six whole-tree scans BESIDE `eval`,
   #             the first serial suite listed (`verify-run.ts`) — the slowest of them, ~45 s, and
@@ -453,72 +451,84 @@ jobs:
           - part: unit-1
             only: unit,contract,job
             shard: 1/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: unit-2
             only: unit,contract,job
             shard: 2/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: unit-3
             only: unit,contract,job
             shard: 3/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: unit-4
             only: unit,contract,job
             shard: 4/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: unit-5
             only: unit,contract,job
             shard: 5/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: unit-6
             only: unit,contract,job
             shard: 6/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: unit-7
             only: unit,contract,job
             shard: 7/7
+            timings: scripts/lib/ci/test-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: live-1
             only: live
             shard: 1/3
+            timings: scripts/lib/ci/test-weights.json
             needs: services
             services: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
             urls: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
           - part: live-2
             only: live
             shard: 2/3
+            timings: scripts/lib/ci/test-weights.json
             needs: services
             services: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
             urls: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
           - part: live-3
             only: live
             shard: 3/3
+            timings: scripts/lib/ci/test-weights.json
             needs: services
             services: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
             urls: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
           - part: e2e-1
             only: e2e
             shard: 1/2
+            timings: scripts/lib/ci/e2e-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
           - part: e2e-2
             only: e2e
             shard: 2/2
+            timings: scripts/lib/ci/e2e-weights.json
             needs: database
             services: postgres
             urls: TEST_DATABASE_URL
@@ -585,7 +595,7 @@ jobs:
       # sorted order and waited on whichever slow file (`scripts/*` sorts last) started late.
       # Modelled on unit-2's 1289 files and their measured durations: 18 batches at 3 workers lose
       # ~46 s to those tails, ~5 s longest-first. ORDER only: which files a SHARD holds is dealt on
-      # the committed `scripts/lib/ci/test-weights.json` (`--timings`, below), never on this cache,
+      # the committed weights the row names (`--timings`, below), never on this cache,
       # so a stale or missing entry here costs time, never a verdict, and the key never matches —
       # the newest `test-timings-*` is always the one restored.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -607,11 +617,12 @@ jobs:
       #
       # Written under $RUNNER_TEMP, never in the checkout: the file is open and EMPTY while the
       # part's own steps run, and `lint` (biome walks the tree) failed the `live` part on it once.
-      - name: x verify --only ${{ matrix.only }} ${{ matrix.shard && format('--shard {0} --timings scripts/lib/ci/test-weights.json', matrix.shard) || '' }}
+      - name: x verify --only ${{ matrix.only }} ${{ matrix.shard && format('--shard {0} --timings {1}', matrix.shard, matrix.timings) || '' }}
         env:
           PART: ${{ matrix.part }}
           ONLY: ${{ matrix.only }}
           SHARD: ${{ matrix.shard }}
+          TIMINGS: ${{ matrix.timings }}
           # The private adopter names and repositories `scripts/private-names.ts` refuses, handed only
           # to the part that runs `boundaries`. Secrets, so no committed file holds either list; a
           # fork's PR reads them empty and skips. The REQUIRED flag, set on that part on a push to
@@ -625,7 +636,7 @@ jobs:
           mkdir -p "$parts"
           doc="$parts/${PART}.attempt-${GITHUB_RUN_ATTEMPT}.json"
           status=0
-          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings scripts/lib/ci/test-weights.json} --json \
+          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} --json \
             > "$doc" || status=$?
           echo "the part's document: $(wc -c < "$doc") bytes, uploaded as verify-part-${PART}-attempt-${GITHUB_RUN_ATTEMPT}"
           table="$(jq -r '
@@ -666,7 +677,8 @@ jobs:
           # `.x/` is a dot-directory, and upload-artifact skips those unless told (v4.4 onwards).
           include-hidden-files: true
           if-no-files-found: ignore
-          retention-days: 1
+          # As long as the part's document: the weights are the median of the last ten or so runs.
+          retention-days: 7
 
   # THE VERDICT. Green here means shippable, and this is the only job that says so: it folds every
   # part back into one gate result with `x verify merge`, which is green only when the parts are
@@ -1555,10 +1567,10 @@ jobs:
   # own source, and `packages (merge)` below folds every part and judges the unit against the same
   # bar. The cut follows the suite as it grows; nobody edits a number.
   #
-  # SIX shards since 2026-12-23: on four, three held a `cli` part beside other units and the slowest
-  # shard ran 285-405 s in eight green pull-request runs (docs/history/ci-split.md). Six give each
-  # of the three `cli` parts a runner of its own and split the other 32 units over three. Same
-  # units, same bars — only who runs them moved.
+  # EIGHT shards since 2026-12-24. On six, `cli#1/3` was cut on weights five weeks old and ended the
+  # run: 230-371 s, against 160 for the lightest shard, in eleven green runs
+  # (docs/history/ci-split.md). On fresh weights `cli` is four parts of ~140 s, a runner each, and
+  # the other 32 units are the other four. Same units, same bars — only who runs them moved.
   #
   # No unit's coverage runs its e2e suites, 2026-11-09
   # (`E2E_PATH_GLOBS`, the e2e step's own definition). They run in `gate (e2e-N)` already, and drive
@@ -1580,7 +1592,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+        shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

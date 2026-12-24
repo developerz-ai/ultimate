@@ -19,6 +19,12 @@ export const EVENT_STREAM = 'text/event-stream';
  */
 export const HEARTBEAT_MS = 2_000;
 
+/**
+ * Encoded bytes made ahead of the reader: enough that a model's tokens never wait on a round trip, and
+ * all that one client which stops reading can hold here. Past it the handler waits at its `yield`.
+ */
+export const STREAM_BUFFER_BYTES = 64 * 1024;
+
 /** True for a request that lists `text/event-stream` in its `accept`. */
 export function wantsEventStream(accept: string | null): boolean {
   if (accept === null) return false;
@@ -63,10 +69,44 @@ export async function streamAnswer(
   const requestId = ctx.requestId;
   // The client leaving cancels the body; that aborts this signal, added to the request's own.
   const left = new AbortController();
-  let out: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
+  /** The handler's wait at its `yield`: ended by a read that makes room, or by the stream's end. */
+  let room = Promise.withResolvers<void>();
+  const letOn = (): void => {
+    room.resolve();
+    room = Promise.withResolvers();
+  };
+  const end = (): void => {
+    closed = true;
+    clearInterval(timer);
+    letOn();
+  };
+  // Before the run: `start` hands `out` over at once, and a chunk made at once has where to go.
+  let out!: ReadableStreamDefaultController<Uint8Array>;
+  const source: UnderlyingDefaultSource<Uint8Array> = {
+    start(controller) {
+      out = controller;
+    },
+    // Asked for once a read has left the buffer under its mark.
+    pull: letOn,
+    cancel() {
+      end();
+      left.abort();
+    },
+  };
+  const body = new ReadableStream(source, {
+    highWaterMark: STREAM_BUFFER_BYTES,
+    size: (bytes) => bytes?.byteLength ?? 0,
+  });
   const send = (bytes: Uint8Array): void => {
-    if (!closed) out?.enqueue(bytes);
+    if (!closed) out.enqueue(bytes);
+  };
+  /** Bytes the reader has yet to take. */
+  const unread = (): number => {
+    const free = out.desiredSize;
+    // `null` is a stream that failed: nothing in it will be taken, so nothing waits for that.
+    return free === null ? 0 : STREAM_BUFFER_BYTES - free;
   };
   let begin: () => void = () => undefined;
   const started = new Promise<typeof STARTED>((resolve) => {
@@ -75,7 +115,10 @@ export async function streamAnswer(
   const sink: ChunkSink = {
     owner,
     start: () => begin(),
-    push: (chunk) => send(sseFrame('chunk', chunk, cappedWireDates(chunk, ctx))),
+    push: (chunk) => {
+      send(sseFrame('chunk', chunk, cappedWireDates(chunk, ctx)));
+      return closed || unread() < STREAM_BUFFER_BYTES ? undefined : room.promise;
+    },
   };
   // The handler's own scope: its signal is the request's and `left`'s, composed.
   let scope: Ctx = ctx;
@@ -86,37 +129,27 @@ export async function streamAnswer(
   // Settled without starting is a refusal — thrown here, before any byte — or a replayed answer,
   // which streams as a lone `done`.
   await Promise.race([started, settled]);
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      out = controller;
-      timer = setInterval(() => send(encoder.encode(': keep-alive\n\n')), heartbeatMs);
-      const finish = (bytes: Uint8Array): void => {
-        clearInterval(timer);
-        send(bytes);
-        if (!closed) {
-          closed = true;
-          controller.close();
-        }
-      };
-      settled.then(
-        (output) => finish(sseFrame('done', output, cappedWireDates(output, ctx))),
-        (error: unknown) => {
-          // A fault after the first byte never reaches the pipeline's `error-map` stage — the 200
-          // has gone — so the request's late-fault report records it (the monitor, the app's
-          // `onError`, the log line, once). It tells the reader cancelling, or the caller hanging
-          // up, from a failure by `scope`'s signal, and records nothing for those.
-          reportLateFault(error, scope);
-          finish(sseFrame('error', toProblem(error, { requestId })));
-        },
-      );
+  timer = setInterval(() => {
+    // Only on a line gone quiet: behind bytes nobody has taken, one more keeps nothing alive.
+    if (unread() === 0) send(encoder.encode(': keep-alive\n\n'));
+  }, heartbeatMs);
+  const finish = (bytes: Uint8Array): void => {
+    if (closed) return;
+    send(bytes);
+    end();
+    out.close();
+  };
+  settled.then(
+    (output) => finish(sseFrame('done', output, cappedWireDates(output, ctx))),
+    (error: unknown) => {
+      // A fault after the first byte never reaches the pipeline's `error-map` stage — the 200
+      // has gone — so the request's late-fault report records it (the monitor, the app's
+      // `onError`, the log line, once). It tells the reader cancelling, or the caller hanging
+      // up, from a failure by `scope`'s signal, and records nothing for those.
+      reportLateFault(error, scope);
+      finish(sseFrame('error', toProblem(error, { requestId })));
     },
-    cancel() {
-      closed = true;
-      clearInterval(timer);
-      left.abort();
-    },
-  });
+  );
   return new Response(body, {
     status: 200,
     headers: {

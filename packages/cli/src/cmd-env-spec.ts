@@ -2,7 +2,7 @@
 // read it without loading `cmd-env.ts`, which `registry.ts` imports only when the command runs.
 
 import { APP_CONFIG_FILE } from '@ultimat3/core';
-import { ENV_SCHEMA_EXPORT } from './app-env';
+import { ENV_SCHEMA_EXPORT } from './app-env-export';
 import type { CommandSpec } from './parse';
 
 export const envSpec: CommandSpec = {

@@ -77,6 +77,7 @@ describe('FRAMEWORK_PROBLEM_META', () => {
 
   test('only the reviewed rows exist: nothing else a framework package throws carries meta', () => {
     expect([...FRAMEWORK_PROBLEM_META.keys()].sort()).toEqual([
+      'X_IDEMPOTENCY_CONFLICT',
       'X_MCP_USER_CONFIRMATION_REQUIRED',
       'X_MCP_WRONG_TOOL',
       'X_METER_EXCEEDED',

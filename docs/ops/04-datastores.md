@@ -112,14 +112,15 @@ ceiling**, not after: an autoscaler that scales `web` to 30 asks for 600 connect
 |---|---|
 | the pool | `DATABASE_REPLICA_URL` on every role that reads. Unset is one pool and the client is byte-identical to what it always was |
 | the pool size | **the replica inherits the role's profile and `DATABASE_POOL_MAX`.** Redo the arithmetic above against **two** servers — a 3 `web` / 2 `sync` fleet reserves `60 + 20` on the primary *and* the same on the standby, so `max_connections` is a number each host needs |
-| the scope | `withReplicaReads(fn)` in the app. Nothing routes without it, so setting the URL alone changes no traffic |
+| the scope | nothing to do: with the URL set, the boot opens it around every request, so **setting the URL moves the plain reads of every request** (`packages/cli/src/runtime-replica.ts`). A job or a script reads the primary unless it calls `withReplicaReads(fn)` itself |
 
 | Failure | What happens |
 |---|---|
 | the standby refuses a statement (`25006`) | re-run on the primary — exactly-once, because only plain reads are routed there and a refused statement never executed. Latency, never an error |
 | the standby is down | the first three reads pay a doubled round trip, then the breaker parks it for **10 seconds** and every read goes to the primary. It re-tries after the cooldown |
 | the URL points at a **writable** node | the safety net is gone. `25006` is what catches a statement the classifier could not vouch for; against a writable node a misroute becomes a write on the wrong server, silently. Point it at a standby or do not set it |
-| replication lag | closed twice. Inside a request, by SCOPE: one write pins the rest of the scope to the primary. ACROSS requests, by position (`As of 2026-11`): a request that wrote answers with the primary's `pg_current_wal_lsn()` as a `__Host-x-pos` cookie and an `x-ultimate-position` header (30 s); the next request carrying either reads the standby only once its `pg_last_wal_replay_lsn()` (cached per process for 50 ms) has passed it. Behind, unknown or forged: the primary. Write, redirect, read shows the row |
+| a visitor who leaves mid-read | cancelled on the replica, never run again on the primary, never counted against the replica (`As of 2026-12`) |
+| replication lag | closed three times. Inside a request, by SCOPE: one write pins the rest of the scope to the primary. ACROSS requests, by position (`As of 2026-11`): a request that wrote answers with the primary's `pg_current_wal_insert_lsn()` as a `__Host-x-pos` cookie and an `x-ultimate-position` header (30 s); the next request carrying either reads the standby only once its `pg_last_wal_replay_lsn()` (cached per process for 50 ms) has passed it. Behind, unknown or forged: the primary. Write, redirect, read shows the row. What is KEPT past a request, a cache entry or an `isr` page on a tag, is read from the primary: one read per miss (`As of 2026-12`) |
 | a bounded read (`query({ timeoutMs })`) | always the primary: it runs in a read-only transaction, and a transaction is pinned there |
 
 Watch `client.stats` (`replica`, `primary`, `fallbacks`, `parked`) and the `db.replica_fallback`

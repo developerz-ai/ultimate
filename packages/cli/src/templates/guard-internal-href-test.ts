@@ -56,6 +56,15 @@ unitTest('a link a route or the server answers passes, whatever its spelling', (
   }
 });
 
+unitTest('a value may hold a slash, so only the text around it is judged', () => {
+  const bank = (path: string) => answers('/banks/:country/:slug', path);
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: JSX source text, never evaluated here
+  expect(bank('/banks/\${…}')).toBe(true);
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: JSX source text, never evaluated here
+  expect(bank('/bankz/\${…}')).toBe(false);
+  expect(bank('/banks/fr')).toBe(false);
+});
+
 unitTest('the helpers: locale prefix, patterns, the manifest read', () => {
   expect(internalPath('/es', ['es'])).toBe('/');
   expect(internalPath('//cdn.example.com/x', [])).toBeUndefined();

@@ -18,6 +18,10 @@ export const FRAMEWORK_PROBLEM_META: ReadonlyMap<string, readonly string[]> = ne
   // `retryAfterSeconds` (already the `Retry-After` header) and not the counter's subject, which
   // names a tenant (`meter-problem.test.ts` pins the producer's keys).
   ['X_METER_EXCEEDED', Object.freeze(['meter', 'limit', 'resetsAt'])],
+  // `@ultimat3/action`'s `IdempotencyConflictError`: `in-flight` clears by itself, and
+  // `payload-mismatch` never does, so a client that sends a write again must stop at the second. The
+  // code and the status are one for both (`idempotency-lease.test.ts` reads it off the wire).
+  ['X_IDEMPOTENCY_CONFLICT', Object.freeze(['reason'])],
   // `@ultimat3/mcp`'s two refusals whose whole job is to tell the caller what to send next
   // (`meta-errors.ts`): the call to retry, echoed back. Every value is the caller's OWN input
   // (the address it named, the tool it called, the tool to use, and the call it sent) and

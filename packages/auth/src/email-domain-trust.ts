@@ -37,8 +37,11 @@ export function trustedEmailDomains(statement: EmailDomainsStatement): ReadonlyS
   return new Set(domains);
 }
 
-/** Whether `email`'s domain is one the provider owns. Only what follows the LAST `@` is a domain. */
+/**
+ * Whether `email`'s domain is one the provider owns. Only what follows the LAST `@` is a domain. An
+ * address with a space around it is not the one without, which `normaliseEmail` would make of it.
+ */
 export function isTrustedAddress(email: string, domains: ReadonlySet<string>): boolean {
   const at = email.lastIndexOf('@');
-  return at > 0 && domains.has(email.slice(at + 1).toLowerCase());
+  return at > 0 && email === email.trim() && domains.has(email.slice(at + 1).toLowerCase());
 }

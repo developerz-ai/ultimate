@@ -130,6 +130,8 @@ export type {
 } from './exercise';
 export { exerciseAction } from './exercise';
 export type { ContractExercise, ExerciseDeclarations } from './exercise-declarations';
+/** One submission per rendered form: the hidden field, and the key `load` mints for it. */
+export { FORM_KEY_FIELD, useFormKey } from './form-key';
 export type { OpenApiOperation } from './http';
 export { toOpenApiOperation, toPostBinding, toRoute } from './http';
 /** `http: { path }` on an action pins its URL; the app's `pathStyle` derives every other one. */

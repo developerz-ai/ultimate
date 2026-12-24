@@ -2,14 +2,14 @@
 
 ## Supported versions
 
-Framework packages move in lockstep, so "supported version" is one number covering all 31 — the 31 `@ultimat3/*` packages and the unscoped `create-ultimate`. Re-derive the list with `bun run scripts/release-workflow.ts --json`.
+Framework packages move in lockstep, so "supported version" is one number covering all of them: every `@ultimat3/*` package and the unscoped `create-ultimate`. Re-derive the list with `bun run scripts/release-workflow.ts --json`.
 
 | Version | Supported | npm dist-tag |
 |---|---|---|
 | the latest major — `npm view @ultimat3/core version` | ✅ every fix, security fixes included | `latest` |
 | every older major | ❌ no fixes: upgrade — see [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading) | |
 
-**Fixes, security fixes included, ship on the latest major only.** An app on an older one upgrades (`x upgrade`, one major per run), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last releases of 32.x, 31.x and 30.x.
+**Fixes, security fixes included, ship on the latest major only.** An app on an older one upgrades (`x upgrade`, one major per run), and an advisory names the latest version as the patch. The last releases of older majors are final: 32.2.3, 31.63.4 and 30.9.2.
 
 A fix ships as a patch to every package in one release, on the [same lockstep rule as any other release](PUBLISHING.md); there are no per-package security branches. A fix that cannot be non-breaking may ship a major inside the 90-day window ([Stability](https://github.com/developerz-ai/ultimate/wiki/Stability)) under its advisory id: `bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx`. Report against the latest major.
 

@@ -171,15 +171,22 @@ export async function withDeclaredErrors<T>(
   }
 }
 
+/** Text that ends a sentence: its stop, and any quote or bracket closed after it. */
+const SENTENCE_END = /[.!?…。！？]["'”’)\]`]*$/;
+
 /**
  * A tool's description, ending with the refusals its declaration lists — so an agent plans around
  * a refusal before it calls. One sentence for `@ultimat3/mcp`'s tool and `@ultimat3/ai`'s, which
- * the tier table keeps apart (`scripts/ai-mcp-tool-parity.test.ts`). Unchanged without a list.
+ * the tier table keeps apart (`scripts/ai-mcp-tool-parity.test.ts`). Unchanged without a list. The
+ * list is a sentence of its own: a description that ended none is given its full stop first.
  */
 export function describeDeclaredErrors(
   description: string,
   errors: readonly string[] | undefined,
 ): string {
   if (errors === undefined || errors.length === 0) return description;
-  return `${description} Declared refusals: ${errors.join(', ')}.`;
+  const refusals = `Declared refusals: ${errors.join(', ')}.`;
+  const lead = description.trimEnd();
+  if (lead === '') return refusals;
+  return `${lead}${SENTENCE_END.test(lead) ? '' : '.'} ${refusals}`;
 }

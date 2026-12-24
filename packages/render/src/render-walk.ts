@@ -7,6 +7,7 @@
 import { escapeHtml } from '@ultimat3/core';
 import { JSX_NODE } from '@ultimat3/core/render-node';
 import { PrerenderFailedError } from './errors';
+import { formElement, marksOption, type SelectState } from './form-element';
 import type { HoleNode } from './hole';
 import { isHoleNode } from './hole';
 import {
@@ -37,6 +38,11 @@ function assertDepth(depth: number): void {
     `component tree exceeded ${MAX_DEPTH} levels, so it renders itself`,
     'remove the self-reference from the component that renders its own tag',
   );
+}
+
+/** What the walk carries down: the render's own options, and the `<select>` it is inside. */
+interface Walk extends RenderHtmlOptions {
+  readonly select?: SelectState;
 }
 
 /** What a subtree renders to: the string while it stayed synchronous, a promise once it awaited. */
@@ -101,7 +107,7 @@ const noop = (): void => undefined;
  * already started unobserved, so each is marked handled before the throw goes on: the old
  * `Promise.all` observed every sibling, and an unhandled rejection kills a Bun process.
  */
-export function renderAlone(value: unknown, depth: number, walk: RenderHtmlOptions): Rendered {
+export function renderAlone(value: unknown, depth: number, walk: Walk): Rendered {
   const out: Buffer = { html: '', tail: '', appends: 0, parts: undefined };
   try {
     emit(value, depth, walk, out);
@@ -123,7 +129,7 @@ function slot(out: Buffer, pending: Promise<string>): void {
  * A thunk is called, not stringified: Solid's reactive reads are accessors (`count()`), and a
  * `children` prop is routinely a function — evaluating it once is exactly the server's job.
  */
-function emit(value: unknown, depth: number, walk: RenderHtmlOptions, out: Buffer): void {
+function emit(value: unknown, depth: number, walk: Walk, out: Buffer): void {
   assertDepth(depth);
   if (value === null || value === undefined || value === false || value === true) return;
   if (typeof value === 'string') {
@@ -179,26 +185,67 @@ function emit(value: unknown, depth: number, walk: RenderHtmlOptions, out: Buffe
  * `<head>` renderers and the streaming reveal chunks are already-serialized HTML, and re-escaping
  * them would print the tags. Nothing else in the walk trusts a string.
  */
-function emitNode(node: JsxNode, depth: number, walk: RenderHtmlOptions, out: Buffer): void {
+function emitNode(node: JsxNode, depth: number, walk: Walk, out: Buffer): void {
   const { type, props } = node;
   if (typeof type !== 'string') {
     emit(type(props), depth + 1, walk, out);
     return;
   }
-  write(out, `<${type}${renderAttributes(props)}>`);
+  const form = formElement(type, props);
+  if (type === 'option' && walk.select !== undefined) {
+    emitOption(form?.attributes ?? props, walk.select, depth, walk, out);
+    return;
+  }
+  write(out, `<${type}${renderAttributes(form?.attributes ?? props)}>`);
   if (VOID_ELEMENTS.has(type)) return;
-  const raw = (props as { innerHTML?: unknown }).innerHTML;
-  if (raw === undefined || raw === null) {
-    const children = (props as { children?: unknown }).children;
-    const text = type === 'script' || type === 'style' ? rawText(children, depth + 1) : undefined;
-    if (text === undefined) emit(children, depth + 1, walk, out);
-    else if (typeof text !== 'string') emit(text.resolved, depth + 1, walk, out);
-    else {
-      const json = type === 'script' && carriesJson((props as { type?: unknown }).type);
-      write(out, json ? escapeJsonContent(text) : escapeRawTextContent(text));
-    }
-  } else write(out, String(raw));
+  if (form?.text !== undefined) write(out, form.text);
+  else {
+    const inside = form?.select === undefined ? walk : { ...walk, select: form.select };
+    emitContent(type, props, depth, inside, out);
+  }
   write(out, `</${type}>`);
+}
+
+/** What the element holds: `textContent` and `innerText` are its children, given as text. */
+const contentOf = (props: JsxProps): unknown =>
+  // biome-ignore lint/performance/useDomNodeTextContent: a JSX prop's name, and no DOM node is read.
+  props['textContent'] ?? props['innerText'] ?? props['children'];
+
+function emitContent(type: string, props: JsxProps, depth: number, walk: Walk, out: Buffer): void {
+  const raw = (props as { innerHTML?: unknown }).innerHTML;
+  if (raw !== undefined && raw !== null) {
+    write(out, String(raw));
+    return;
+  }
+  const content = contentOf(props);
+  const text = type === 'script' || type === 'style' ? rawText(content, depth + 1) : undefined;
+  if (text === undefined) emit(content, depth + 1, walk, out);
+  else if (typeof text !== 'string') emit(text.resolved, depth + 1, walk, out);
+  else {
+    const json = type === 'script' && carriesJson((props as { type?: unknown }).type);
+    write(out, json ? escapeJsonContent(text) : escapeRawTextContent(text));
+  }
+}
+
+/** An `<option>` of a `<select value>`: named by its `value`, or by its label where it has none. */
+function emitOption(
+  props: JsxProps,
+  select: SelectState,
+  depth: number,
+  walk: Walk,
+  out: Buffer,
+): void {
+  const { value, selected, innerHTML } = props;
+  const own = selected !== undefined && selected !== null && selected !== false;
+  if (own) select.decided = true;
+  // Only where the label IS the value: read before the tag is written, and its thunks run once.
+  const label = (value ?? innerHTML ?? null) === null ? rawText(contentOf(props), depth + 1) : null;
+  const named = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim() : value;
+  const marked = own || marksOption(select, named);
+  write(out, `<option${renderAttributes(marked ? { ...props, selected: true } : props)}>`);
+  if (label === null) emitContent('option', props, depth, walk, out);
+  else emit(typeof label === 'string' ? label : label.resolved, depth + 1, walk, out);
+  write(out, '</option>');
 }
 
 /**
@@ -233,7 +280,7 @@ function rawText(value: unknown, depth: number): string | { readonly resolved: u
  * client module: the specifier is data, so there is no import to follow and the static page's
  * bundle graph never grows. The props script travels inside the wrapper.
  */
-function emitIsland(node: IslandNode, depth: number, walk: RenderHtmlOptions, out: Buffer): void {
+function emitIsland(node: IslandNode, depth: number, walk: Walk, out: Buffer): void {
   const collector = walk.islands;
   if (collector === undefined) throw islandWithoutCollector(node.spec);
   const directive = collector.record(node.spec, node.props);
@@ -275,9 +322,12 @@ function observeEagerPromises(value: unknown, seen: Set<object>): void {
  * the set of pending holes is fixed at the first flush (`renderStreamHtml`). `resolve` is a thunk,
  * so `children` start inside `start()`, in the request's async context, after the shell is out.
  */
-function emitHole(node: HoleNode, depth: number, walk: RenderHtmlOptions, out: Buffer): void {
+function emitHole(node: HoleNode, depth: number, walk: Walk, out: Buffer): void {
   const sink = walk.holes;
-  const inner: RenderHtmlOptions = walk.islands === undefined ? {} : { islands: walk.islands };
+  const inner: Walk = {
+    ...(walk.islands === undefined ? {} : { islands: walk.islands }),
+    ...(walk.select === undefined ? {} : { select: walk.select }),
+  };
   const { children, error, fallback } = node.props;
   if (sink === undefined) {
     emit(children, depth + 1, inner, out);

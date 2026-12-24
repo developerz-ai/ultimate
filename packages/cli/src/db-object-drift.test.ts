@@ -9,9 +9,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
+import { installLogSink } from '@ultimat3/core';
 import { raw } from '@ultimat3/db';
 import { type CatalogDescription, emptyCatalog } from '@ultimat3/db/schema-dump';
-import { frameworkStorageDrift, liveObjectDrift } from './db-object-drift';
+import { frameworkIndexDrift, frameworkStorageDrift, liveObjectDrift } from './db-object-drift';
 import { resolveServices } from './runtime-bindings';
 import { startQueue } from './runtime-queue';
 
@@ -83,6 +84,32 @@ describe('liveObjectDrift · a real embedded dev database', () => {
       } finally {
         await queue.stop();
       }
+    },
+    BOOT_MS,
+  );
+
+  test(
+    'a framework index somebody dropped is a warning that names it and the command, never a finding',
+    async () => {
+      const queue = await startQueue(resolveServices(root, env), undefined, env);
+      try {
+        expect(await frameworkIndexDrift(queue.db)).toEqual([]);
+        await queue.db.execute(raw('alter index x_accounts_user_id_idx rename to by_hand'));
+      } finally {
+        await queue.stop();
+      }
+      const lines: string[] = [];
+      const restore = installLogSink((line) => lines.push(line));
+      try {
+        const found = await liveObjectDrift(root, env, emptyCatalog());
+        expect(found.filter((difference) => difference.table.startsWith('x_'))).toEqual([]);
+      } finally {
+        restore();
+      }
+      const said = lines.filter((line) => line.includes('x_accounts_user_id_idx'));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('"level":"warn"');
+      expect(said[0]).toContain('x db migrate');
     },
     BOOT_MS,
   );

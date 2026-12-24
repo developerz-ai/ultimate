@@ -317,7 +317,9 @@ per new group fleet-wide (`xmax = 0`). Install it beside any other reporter with
 `chainErrorReporters`. Stores: `postgresErrorGroupsStore()`, `memoryErrorGroupsStore()`;
 retention `errorGroupsPurgeTarget(store, { olderThanMs })`. The screens are the barrel's:
 `pages: errorGroupsPages({ store, navGroup? })` mounts `/admin/errors` behind `errors:read`
-(`ERRORS_READ`).
+(`ERRORS_READ`). **The groups are the whole deployment's**: a group records no tenant, so whoever
+holds `errors:read` reads every org's errors. Grant it to the operators of the system, never to an
+org's own admin role.
 
 `/admin/audit` is the whole trail, 100 entries per page, newest first, behind one native GET form:
 `?entity=`, `?actor=`, `?outcome=`, `?since=`, `?until=` (an instant with an offset or `Z`, a
@@ -531,7 +533,7 @@ shape already is, written down once so two apps do not invent two layouts. `x g 
 | field type + widget | `$meta.kind`, refined by `values` (select) and `references` (reference) |
 | one line vs prose | `text({ max })` has a length; `text()` does not |
 | read-only | a **generated** default (`uuid()`, `defaultNow()`, `onUpdateNow()`) or a key column |
-| filters, sort | `$meta.index` / `unique` / `primaryKey` — never an unindexed column, except the label (the list's search box); a `money()` column sorts by currency, then minor (amounts compare only within a currency) |
+| filters, sort | `$meta.index` / `unique` / `primaryKey`, and the column an `entity({ indexes })` entry opens with — the one after the tenant when it opens with that (`As of 2026-12`; a btree or a `gin_trgm_ops` one, not a partial index or an expression) — never an unindexed column, never a `sensitive` or `hidden` one, except the label (the list's search box); a `money()` column sorts by currency, then minor (amounts compare only within a currency) |
 | row address | `$primaryKey[0]`, composite keys included |
 | validation | `$schema`, the entity's own Standard Schema |
 | write-only | `.sealed()` — in `secretFields`, and in no list a reader iterates |

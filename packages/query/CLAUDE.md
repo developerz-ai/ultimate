@@ -4,7 +4,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 
 ## Boundary
 
-- May import: `core`, `schema` (t0), `cache`, `i18n`, `time` (t1), `entity`, `policy`, `http` (t2).
+- May import: `core`, `schema` (t0), `cache`, `db`, `i18n`, `time` (t1), `entity`, `policy`, `http` (t2).
 - Never import: `action`, `jobs`, `realtime` (sideways), or any tier 4-5 package.
 - Reads only. A query that writes is an `action` in the wrong file.
 
@@ -276,16 +276,15 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
   defaults.
-- **A fill is FENCED, by `@ultimat3/cache`'s fence inside `cacheStack.read`** — never a second
-  one here (`cache-fence.test.ts`).
-- **This package owns NO cache store**: a `cache:` read fills
-  `cacheStack(registeredTiers(), { clock })`. Never reintroduce a store, never call
-  `tier.invalidateTags()` here. A tier refusal degrades the cache, never the read.
-- **The read path reads NO clock** — it hands the stack a relative `ttlMs` (`read-tier.test.ts`).
-- **A process that registered no tier reads uncached** — correct, and slower.
-- **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs on
-  every call before the memo. Moving the memo above it would be an authz bypass.
-- **`fresh: true` skips the memo on the way in and publishes to it on the way out.**
+- **A fill is FENCED inside `cacheStack.read`**, never a second time here (`cache-fence.test.ts`).
+- **This package owns NO cache store**: a `cache:` read fills `cacheStack(registeredTiers(), { clock })`,
+  uncached with none registered. Never call `tier.invalidateTags()` here.
+- **The read path reads NO clock**: a relative `ttlMs` (`read-tier.test.ts`).
+- **In an open transaction: no tier, and the memo keyed by db's `transactionRevision()`** (`cache-transaction.test.ts`).
+- **A tagged fill reads the primary** (`withPrimaryReads`), an untagged one the replica.
+- **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs first,
+  on every call. The memo above it would be an authz bypass.
+- **`fresh: true` skips the memo on the way in, publishes on the way out.**
 
 ## Commands
 

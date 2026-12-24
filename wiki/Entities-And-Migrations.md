@@ -8,7 +8,7 @@ An `entity` is a table + its domain type + its invariants. The single source of 
 | Owns | column types, defaults, invariants, tenant column |
 | Never | business logic, I/O, HTTP awareness, policy decisions |
 
-One `entity()` call per table, in `packages/db/src/schema/<name>.ts`; a feature's own `entity.ts` holds only that feature's view schemas. Migrations sit beside the entities in `packages/db/migrations/` as plain SQL. Neither holds **any business logic**. Reads and writes go through `@ultimat3/entity`'s own `postgresDriver()`, which compiles a query plan to parameterised SQL — no ORM in the request path ([`pg-driver.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/entity/src/pg-driver.ts)).
+One `entity()` call per table: in the feature's own `entity.ts`, where `x g entity` writes it, or in `packages/db/src/schema/<name>.ts` for tables several features share, as the reference app does. Migrations sit beside the entities in `packages/db/migrations/` as plain SQL. Neither holds **any business logic**. Reads and writes go through `@ultimat3/entity`'s own `postgresDriver()`, which compiles a query plan to parameterised SQL — no ORM in the request path ([`pg-driver.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/entity/src/pg-driver.ts)).
 
 ## Six projections
 
@@ -19,7 +19,7 @@ One `entity()` call per table, in `packages/db/src/schema/<name>.ts`; a feature'
 | Migration | `packages/db/migrations/*.sql` | `x db migrate`, `ROLE=migrate` |
 | Repo type | the feature's `repo.ts` signature | `ctx.<service>` inside `handle` |
 | Admin screen | `apps/admin/` | operators, and the admin app's MCP surface |
-| Seed factory | `seed(name)` fixtures | all six test types |
+| Test factory | `defineFactory(posts, { defaults })` from `@ultimat3/testing` | all six test types |
 
 One inferred chain, no hand-typed link:
 
@@ -75,10 +75,17 @@ The entity name is the first argument. Everything else is the init object:
 | `global` | `'<why every tenant reads the same rows>'` — for an entity with no tenant column that references none (a plan catalog), `As of 2026-11-14`. A query reading only global entities is the tenant proof's `global` verdict, not `unproven`; projected on `$describe().global`. Blank is `X_ENTITY_TENANT_UNDECLARED`; beside a tenant column, or beside `shared`, `X_INVARIANT_VIOLATED`. See [Policies and authz](Policies-And-Authz#the-dynamic-tenant-proof) |
 | `scan` | `'<why it stays small>'` — a bounded table (`'a closed catalog of 8 rows'`) the `exercise` step's plan sweep may see read whole. Without it a sequential scan of it is `X_QUERY_UNINDEXED`; blank is `X_INVARIANT_VIOLATED`. See [Testing](Testing#the-plan-and-scale-sweeps) |
 | `invariants` | `(c) => [invariant(name, expr), …]` — named predicates enforced on write, projected to a CHECK or UNIQUE constraint where expressible. `c` is typed from `columns`, so a typo is a compile error |
-| `indexes` | composite and partial indexes; a single unique or indexed column declares it on the column instead. On a table that already exists `x db gen` builds it with `create index concurrently` by default (`As of 2026-11`), in a migration of its own, outside a transaction; `concurrently: false` is the plain build, marked `-- lock-heavy: true` ([Indexes built concurrently](Migrations-And-Backfills#indexes-built-concurrently--expand--contract)). Key parts — `expression`, `orders`, `include`, `operatorClass` — under [Index key parts](#index-key-parts) |
+| `indexes` | composite and partial indexes; a single unique column says `.unique()` instead, and `.references()` and `.tenant()` bring their own. On a table that already exists `x db gen` builds it with `create index concurrently` by default (`As of 2026-11`), in a migration of its own, outside a transaction; `concurrently: false` is the plain build, marked `-- lock-heavy: true` ([Indexes built concurrently](Migrations-And-Backfills#indexes-built-concurrently--expand--contract)). Key parts — `expression`, `orders`, `include`, `operatorClass` — under [Index key parts](#index-key-parts) |
 | `version` | the optimistic-lock column, `As of 2026-11`: `update(id)` must carry it and fails `X_ENTITY_STALE` (409) when it moved. See [An optimistic lock](#an-optimistic-lock--version) |
 | `primaryKey` | composite keys only — a single key is `.primaryKey()` on the column |
 | `tags` | extra cache tags this entity participates in, beyond its own `entity:<name>` |
+| `view` · `readOnly` | a relation Postgres derives, a table the app never writes: [Views](#views), [Read-only tables](#read-only-tables) |
+| `retain` · `history` | [Lifecycle](#lifecycle-retention-history-counters) |
+| `appendOnly` | `true`: rows are written once and never changed or removed, refused by the repository and by a trigger `x db gen` writes (`X_ENTITY_APPEND_ONLY`) |
+| `partitionBy` | `{ column, interval, ahead?, retain? }`: range partitions on a date in the primary key. Never beside `retain` |
+| `retired` | physical columns the previous release still reads: the first half of a two-release column drop, below |
+| `persist` | `true` keeps this entity's records on the browser's disk: [Realtime](Realtime) |
+| `search` | `{ column?, language? }`, when the search column is not `search_tsv` or the language not `'english'`. Which columns are searched is `.searchable()` on the columns |
 
 Presence of a `deletedAt` column is what makes an entity soft-deletable — not a flag.
 
@@ -116,7 +123,7 @@ export const users = entity('users', {
 | `include` | `INCLUDE` payload columns, the entity's own properties. btree only, never empty |
 | `operatorClass` | `'gin_trgm_ops'` on every key; needs `using: 'gin'`. `x db gen` writes `create extension if not exists pg_trgm` in the migration that first builds one |
 
-A column's own non-unique index (`.references()`, `.index()`) that the primary key, another total
+A column's own non-unique index (`.references()`, `.tenant()`; there is no `.index()`: write one in `indexes:`) that the primary key, another total
 btree index or a unique invariant already leads with is **not emitted**: every write would pay for
 it twice. Since 32.0.0 it is left out of `$describe()`, so an existing app's next `x db gen` drops
 the one its table still holds (`drop index concurrently`). One the author also wrote in `indexes:`
@@ -218,7 +225,7 @@ Every projection is a method on the entity — `posts.$view(['id', 'title'])`, n
 | `$cacheTag` | `entity:<name>` | the string `@ultimat3/cache` invalidates by |
 | `$tagFor(id)` | `entity:<name>:<id>` | row-level invalidation for live queries |
 | `$tenantColumn` | the tenant column's property key, or `null` | presence is what turns tenancy on — resolution order under **Tenant column rule** below |
-| `$name` `$table` `$columns` `$primaryKey` `$indexes` `$invariants` `$tags` `$softDelete` | the declaration, lifted | readable. `$table` is `$name` verbatim — the first argument to `entity()` is the physical table name, never pluralised or snake-cased for you |
+| `$name` `$table` `$columns` `$primaryKey` `$indexes` `$invariants` `$tags` `$softDelete` | the declaration, lifted | readable. `$table` is `table:` when the entity declares one, else `$name` verbatim — never pluralised or snake-cased for you |
 
 `entity` is the one primitive whose surface is `$`-prefixed, and the type says why: `type Entity<Row, C> = EntityCore<Row, C> & C` — the entity **is** its columns. `posts.title` is a column reference, so an unprefixed member would make `view`, `name` or `tenant` an illegal column name; with the sigil, a column called `name` and the entity's own name coexist as `posts.name` and `posts.$name`. `action`, `query` and `job` carry no sigil because nothing is merged into them. Reaching for `posts.view([…])` after reading [Actions](Actions) does not typecheck — there is no such member, only `$view`, and there is no free `view(entity, keys)` to import either. Nothing is hidden the way an action's `handle` is: an entity has no body to protect, so the whole declaration reads back, and the sigil protects the column namespace instead. Registration is not a second step — `entity()` registers itself as it is declared, which is why a duplicate name is `X_ENTITY_DUPLICATE` at import rather than a silent last-one-wins.
 
@@ -229,9 +236,11 @@ Every projection is a method on the entity — `posts.$view(['id', 'title'])`, n
 Every multi-tenant entity declares `tenant`. Every query against it is tenant-scoped or it fails:
 
 ```
-X_TENANCY_UNSCOPED: query is not scoped to a tenant
-  cause: select on "posts" has no predicate on tenant column "orgId"
-  fix:   query through posts repo (ctx.posts.*) — it applies the tenant scope from ctx.actor
+X_TENANCY_UNSCOPED: a tenant-scoped query has no org predicate
+  cause: posts.findMany() was built without an org predicate but the entity has an orgId column, and
+         no request context carried an actor to take the tenant from
+  fix:   runWithContext(ctxOf({ actor: userActor({ id, orgId }) }), fn)   // the actor's org scopes the
+         plan — or name the tenant: db.posts.where({ orgId }), …
 ```
 
 Which column that is, in order — first match wins:
@@ -255,7 +264,7 @@ Removing the key is a real option, not a hedge: inference (steps 2–4) still ap
 
 | Consequence | Detail |
 |---|---|
-| Repo methods | inject the tenant predicate from `ctx.actor.orgId`; a raw `db.*` call in a service is a boundary error |
+| Repo methods | inject the tenant predicate from `ctx.actor.orgId`. A route that imports the database is `X_BOUNDARY_ROUTE_TO_DB` |
 | Cache keys | framework-generated from the query name, its parsed input and its tags — never hand-built. The tenant reaches the key through the **input**, so a `cache:` read must take it there ([Caching and invalidation](Caching-And-Invalidation)) |
 | Live queries | the tenant predicate is part of the matcher, not a post-filter |
 | Vector search | tenant + policy filters applied **in SQL**, so similarity search cannot leak across tenants |
@@ -468,17 +477,26 @@ through the typed handle. `As of 2026-10`.
 ```ts
 // apps/web/app/widget/repo.ts — as `x g entity widget` writes it
 import { db } from '@myapp/db';
-import type { Widget } from './entity';
+import type { Insertable } from '@ultimat3/entity';
+import type { Widget, widget } from './entity';
+
+export type NewWidget = Insertable<typeof widget.$columns>;
 
 export async function byId(id: string): Promise<Widget | undefined> {
   return (await db.widgets.where({ id }).one()) ?? undefined;
 }
 
-export async function list(limit = 50): Promise<readonly Widget[]> {
-  return db.widgets.orderBy('createdAt', 'desc').limit(limit).all();
+export type ListSort = 'createdAt' | 'title';
+
+export async function list(
+  limit = 50,
+  sort: ListSort = 'createdAt',
+  dir: 'asc' | 'desc' = 'desc',
+): Promise<readonly Widget[]> {
+  return db.widgets.orderBy(sort, dir).limit(limit).all();
 }
 
-export async function insert(row: Omit<Widget, 'id' | 'createdAt'>): Promise<Widget> {
+export async function insert(row: NewWidget): Promise<Widget> {
   return db.widgets.insert(row);
 }
 ```
@@ -518,7 +536,7 @@ export const db = database(entities, { driver });
 | Enforced by | What fails |
 |---|---|
 | `tsc` | `db.widgets` exists only when `widget` is in the set; a renamed column is an error in the repo |
-| `guards/repo-raw-sql.ts` — `X_REPO_RAW_SQL`, `boundaries` step | a `sql` literal in a `repo.ts` or a `repo-<part>.ts` the handle can express; the `fix:` is the handle call |
+| the `repo-raw-sql` guard — `X_REPO_RAW_SQL`, `boundaries` step | a `sql` literal in a `repo.ts` or a `repo-<part>.ts` the handle can express; the `fix:` is the handle call |
 | `X_DB_HANDLE_UNREGISTERED` — `x g entity`, `x g resource` | a `client.ts` with no `const <set> = { … }` passed to `database()`, or an `index.ts` that does not export the handle; the `fix:` is the lines to add |
 
 ### Paging a raw join
@@ -1259,6 +1277,7 @@ is the shape a table already has, `As of 2026-08`.
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·
 `.onUpdateNow()` · `.references(() => other.id, { onDelete })` · `.tenant()` · `.column(name)` ·
+`.searchable(weight?)` on `text()` · `.personalData(kind)` ·
 `.sealed()` on `text()` — [Sealed columns](#sealed-columns) · `.collate('C')` on `text()` — [below](#code-point-collation).
 
 ### Code-point collation
@@ -1492,16 +1511,15 @@ vocabulary cannot express, said precisely rather than approximated:
 | a `numeric` money column with no currency column beside it | `money()` is an amount **and** a currency by construction, and a single implied currency is the bug it exists to prevent. Declare it `decimal()` and keep the currency where the app already keeps it, or add the column |
 | a Postgres `enum` TYPE | `enumerated()` emits a CHECK, never `CREATE TYPE`, so a column of a real `pg_enum` type has no declaration. `text()` reads and writes it correctly today; what is missing is the DDL and the closed set |
 | a composite type, a range, `hstore` | no builder, and no way to spell one |
-| a live query over a renamed column | `@ultimat3/realtime` rebuilds a row from the physical names alone (it holds no dependency on this package) and would deliver `ghLogin` where the repository says `githubLogin`. Renamed columns are safe everywhere else |
 | `x db gen` over an adopted table | the generator would emit `create table` for a table that exists. Baselining an existing schema is its own command and is not built |
 
 ## Invariants
 
 | Rule | Behavior |
 |---|---|
-| Named | `inv('published-post-has-title', …)` — the name is the error text and the test name |
+| Named | `invariant('published_post_has_title', …)` — the name is in the error and names the CHECK |
 | Enforced on write | via the repo and, where expressible, a Postgres CHECK generated into the migration |
-| Violation | throws `X_INVARIANT_VIOLATED` with the invariant name and the offending row id |
+| Violation | throws `X_INVARIANT_VIOLATED` naming the entity and the first failing invariant, with every failing rule's message |
 | Not authz | an invariant is about data shape. Permission belongs in [Policies and authz](Policies-And-Authz) |
 | Duplicate entity | two entities on one table name is `X_ENTITY_DUPLICATE` — rename or merge |
 
@@ -1524,20 +1542,7 @@ Rule: `.search(term)` on a chain asks the INSTALLED `SearchIndex` — one search
 
 ## Embeddings
 
-```ts
-embed: { field: 'body', model: 'text-embedding-3-large' },
-```
-
-| Piece | What is generated |
-|---|---|
-| Column | a pgvector column sized from the model, in the same Postgres — no second datastore |
-| Index | **HNSW**, created by the generated migration |
-| Backfill | a `job` with steps: resumable, rate-limited per tenant, safe to re-run (at-least-once) |
-| Re-embed | content-hash change enqueues a job; unchanged text is never re-embedded |
-| Exact cache | embeddings cached by content hash + model in cache tier 3 |
-| Search | one hybrid `query` fusing pgvector cosine + Postgres FTS with Reciprocal Rank Fusion; weights are config |
-
-More in [MCP and AI](MCP-And-AI).
+Not an entity field: there is no `embed:` option. Vectors live in their own pgvector table in the same Postgres, written by `indexDocument()` and read by `retrieve()`, from `@ultimat3/ai`: [Vectors and hybrid search](MCP-And-AI#vectors-and-hybrid-search).
 
 ## Lifecycle: retention, history, counters
 
@@ -1651,9 +1656,9 @@ of 2026-11:
 | Generate | `x db gen "add publish_at"` | diffs entities vs migrations, writes a named, ordered migration + its `down` |
 | Apply (dev) | `x db migrate` | runs pending migrations against the dev DB; live queries resubscribe |
 | Check | `x db migrate --json` | the live schema against the ledger it just wrote; exits non-zero on a difference |
-| Inspect | `x dev`, then the `/_x` **Schema** panel | tables, columns, indexes, FKs, generated SQL |
+| Inspect | `x dev`, then the `/_x` **DB** panel | what each table holds, whether the schema matches the migrations, and a read-only SQL box; the whole schema as SQL is `packages/db/schema/` |
 | Pre-deploy | `ROLE=migrate` container | run-once hook, same image; waits on the session-pinned migration lock while another version's migration is in flight, then applies. The wait is bounded at 60s (`As of 2026-08`) — past that it exits non-zero with `X_MIGRATE_CONCURRENT` instead of hanging the rollout |
-| Test template | automatic | migrate + seed once into `myapp_test_tpl`, then clone per worker |
+| Test template | automatic | migrate + seed once into `ultimate_test_template`, then clone per worker |
 
 Prod ordering is fixed: `ROLE=migrate` completes, then `web` / `sync` / `worker` / `scheduler` roll. A generated migration is forward-compatible with the previous release, so a rolling restart never serves a request against a schema it cannot read: a column drop takes two releases through `retired: ['<c>']` (refused otherwise, `X_MIGRATION_ROLLING_UNSAFE`), and a key or CHECK on a live table is added without stopping writes → [Migrations And Backfills](Migrations-And-Backfills). See [Deployment](Deployment).
 
@@ -1720,10 +1725,8 @@ generator's diff base in the entity's vocabulary. Layout, the engine rule and li
 
 ### What the catalog diff compares
 
-Thirteen `DriftKind` values, `As of 2026-10-02` — the executable list is `DriftKind` in
+The executable list is `DriftKind` in
 [`packages/db/src/drift-findings.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/db/src/drift-findings.ts).
-Twelve are raised by the snapshot comparison in the table below; the thirteenth, `unexpected-object`,
-by the schema-dump comparison ([Migrations and backfills](Migrations-And-Backfills#the-schema-dump)).
 **For indexes, CHECKs and foreign keys only the declared side is judged**: a live index or foreign
 key no snapshot names is not drift, because Postgres creates an index for every primary key and
 every unique constraint and an index a DBA added is a planner decision. **The primary key is the
@@ -1740,6 +1743,13 @@ reverse, is `changed-primary-key`.
 | `changed-index` | the index is there and one of **four** facts about it differs: its column list, its uniqueness, its **direction**, or whether it is **partial**. The last two are new `As of 2026-08-19` — a `desc` index rebuilt ascending served a feed's newest page off the wrong end, and a partial index recreated as a total one silently widened the constraint, and both read `ok: true`. `asc` is normalised to `null` first, because Postgres stores an ascending index as not-descending. The predicate's **text** is deliberately never compared → [Known gaps](Known-Gaps) |
 | `missing-foreign-key` | no key points those columns at that table. Matched on **where the key points**, never on its name: a hand-written `constraint fk_posts_org` is the same constraint as a generated `posts_org_id_fkey` |
 | `changed-foreign-key` | new `As of 2026-08-19`. The key points where it was declared to point and one side's `on delete` rule is not the other's. Reported apart from `missing-foreign-key` because it is a different repair — the constraint is there, and what changed is what happens to the child rows. Its `fix:` is the **pair** as one `psql "$DATABASE_URL" -c '…'` command, not `x db migrate`: a rule cannot be altered in place, `add constraint` alone is `42710` on a name already taken, and no `x db gen` diff emits either statement. Both sides go through one normalisation, so the catalog's `c` and a snapshot's `cascade` agree, and Postgres' `a` (`no action`) on every undeclared key reads as no rule |
+| `not-valid-constraint` | the catalog holds a declared constraint `NOT VALID`: a deferred `validate` never finished, so rows older than it were never checked |
+| `missing-append-only-trigger` | an `appendOnly` table lost the trigger that refuses raw `UPDATE` and `DELETE`. Its own code, `X_APPEND_ONLY_TRIGGER_MISSING` |
+| `missing-lifecycle-trigger` | a history or counter trigger a migration installed is missing or disabled. Its own code, `X_LIFECYCLE_TRIGGER_MISSING` |
+| `retain-partitioned` | the entity declares `retain` and the catalog holds the table partitioned: detach old partitions in a `task` instead |
+| `missing-row-security` · `unexpected-row-security` | a tenant table's policy and `database.rowSecurity` disagree ([Policies and authz](Policies-And-Authz)). Their own code, `X_DB_ROW_SECURITY_DRIFT` |
+| `unexpected-object` | the live database holds a trigger, function, view, type or sequence that replaying the migrations does not create ([The schema dump](Migrations-And-Backfills#the-schema-dump)) |
+| `changed-table-storage` | a framework table's persistence or fillfactor is not what it declares ([Deployment](Deployment)) |
 
 As of 2026-11-07 the `missing-column`, `missing-table`, `missing-index`, `changed-index` and `missing-foreign-key` findings carry one `psql "$DATABASE_URL" -c '…'` repair built from the snapshot (a `psql` session when no name can be written), never `x db migrate`: the migration declaring it is already in the ledger, so re-running the migrator applies nothing. Run the repair, then `x db migrate` re-checks.
 
@@ -1805,7 +1815,7 @@ x db branch create feat-new-billing --json
 | Listing | `x db branch list` — name, location, created-at, size, over either database. **Managed branches only**: external, a database carrying `createBranch()`'s marker comment (`listBranches()` is that read); embedded, a `pgdata-<name>` directory under the state dir (`listPgliteBranches()`, in the CLI). A branch cloned by the pre-1.2.x `psql` path carries no marker and is invisible → [Known gaps](Known-Gaps). `created-at` and `size` read `unknown` where nothing recorded one — always the size on the embedded side, since measuring it is a full directory walk | **shipped** |
 | Teardown | `x db branch delete <name>`. It may only delete what `list` shows, and that guard lives in the **CLI** (`runDelete`): the shared database this session is connected to carries no marker, so it is not in the set, and there is no `--force` to get it wrong with. `@ultimat3/db`'s `dropBranch()` is the statement underneath, not the same operation — it takes the **database** name (`<source>_branch_<slug>`), reads no marker, and will drop any database but the current one. Its `force: true` means "terminate other sessions first", which the CLI always passes; it is not an override of the guard | **shipped** |
 | Reaping | `reapBranches({ maxAgeMs })` drops **branches of this database only**, `As of 2026-08-19`. The marker is `ultimate:branch:<base>:<iso>` and `BranchInfo` carries `base`; a branch whose base is not `current_database()` is skipped, and so is a pre-3.x marker that records no base at all. A `createdAt` that is not finite, or that does not round-trip through `toISOString()`, is also skipped — a truncated comment used to read as an infinitely old branch and be dropped on the next sweep whatever `maxAgeMs` said | **shipped** |
-| Build + scoped MCP socket | a preview container started with its own `BUILD_ID` gets its own service-worker cache namespaces (`cacheNamespace(buildId, …)`, `packages/pwa/src/service-worker.ts:201`); `x mcp serve --transport http --port <n>` with `DATABASE_URL` naming the branch is that branch's MCP host | **not planned** as one command; both halves are an env var on what ships |
+| Build + scoped MCP socket | a preview container started with its own `BUILD_ID` gets its own service-worker cache namespaces (`cacheNamespace(buildId, …)`, `packages/pwa/src/service-worker.ts`); `x mcp serve --transport http --port <n>` with `DATABASE_URL` naming the branch is that branch's MCP host | **not planned** as one command; both halves are an env var on what ships |
 
 The same clone mechanism powers test parallelism: each worker gets its own `ultimate_test_template_w<N>` cloned from the migrated template `ultimate_test_template`, typically 100–400ms. Never mock the database — clone it.
 

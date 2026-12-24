@@ -3,7 +3,7 @@
  * Pure string work: it never reads a catalog and never resolves a locale.
  */
 
-import { cachedFormatter, canonicalLocale } from '@ultimat3/core';
+import { cachedFormatter, canonicalLocale } from '@ultimat3/core/page';
 
 export type InterpolationValue = string | number | boolean;
 export type InterpolationVars = Record<string, InterpolationValue>;

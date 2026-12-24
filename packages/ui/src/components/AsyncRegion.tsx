@@ -9,7 +9,7 @@
 // screen for the person in front of it, who should never read a shell command.
 
 import type { JSX } from '@solidjs/web';
-import { type AsyncState, finiteCount } from '@ultimat3/core';
+import { type AsyncState, finiteCount } from '@ultimat3/core/page';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './AsyncRegion.module.scss';

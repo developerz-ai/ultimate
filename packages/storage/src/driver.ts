@@ -125,6 +125,12 @@ export interface SignedUrlOptions {
 export interface CopyOptions {
   /** The source's `etag` as this disk reported it. */
   readonly ifMatch?: string | undefined;
+  /**
+   * Copy only onto a key that holds nothing; one that does is `X_STORAGE_OBJECT_CHANGED`, untouched.
+   * Of two calls at once one lands: s3 decides it (`If-None-Match: *`), a local disk only among the
+   * calls of one process. A driver that ignores it overwrites, as a copy without it does.
+   */
+  readonly ifAbsent?: boolean | undefined;
 }
 
 export interface StorageDriver {
@@ -191,7 +197,8 @@ export interface StorageDriver {
    * Bytes from one key to another without them passing through this process. Idempotent in the
    * destination and non-destructive in the source: the caller deletes the source afterwards if
    * it wanted a move. `X_STORAGE_NOT_FOUND` when `from` is absent. `ifMatch` copies only that
-   * revision: any other is `X_STORAGE_OBJECT_CHANGED` and writes nothing.
+   * revision: any other is `X_STORAGE_OBJECT_CHANGED` and writes nothing. A key copied onto itself
+   * answers the object as it is, on every disk.
    */
   copy(from: string, to: string, options?: CopyOptions): Promise<StorageObject>;
   /**
@@ -246,6 +253,10 @@ export interface StorageDriver {
 }
 
 export const DEFAULT_CONTENT_TYPE = 'application/octet-stream';
+
+/** The type a write is stored under. `''` is what a browser's `File` says of one it does not know. */
+export const contentTypeOf = (options: Pick<PutOptions, 'contentType'> | undefined): string =>
+  options?.contentType || DEFAULT_CONTENT_TYPE;
 export const DEFAULT_LIST_LIMIT = 1000;
 
 /**

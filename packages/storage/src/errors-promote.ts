@@ -44,3 +44,12 @@ export const objectChanged = (key: string, expected: string, actual: string): St
     fix: `promoteAttachment({ disk, key: ${renderFixLiteral(key, "'<pending key>'")}, orgId, target, policy }) once the upload has finished: it reads the object again`,
     meta: { key, expected, actual },
   });
+
+/** `copy(…, { ifAbsent: true })` onto a key that holds an object, or that another write just took. */
+export const destinationTaken = (key: string): StorageError =>
+  new StorageError({
+    code: 'X_STORAGE_OBJECT_CHANGED',
+    cause: `"${key}" already holds an object, and the copy asked for a key that holds none`,
+    fix: `await disk.stat(${renderFixLiteral(key, "'<key>'")})   # the object there now; copy without ifAbsent to replace it`,
+    meta: { key },
+  });

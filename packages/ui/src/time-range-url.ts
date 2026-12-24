@@ -2,7 +2,7 @@
 // explicit IANA zone — read leniently and written as hrefs. It composes `listUrl`, so "keep every
 // other parameter, drop the cursor" is that module's one rule. Pure: no DOM, no router, no clock.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import {
   assertTimeZone,
   fromIso,

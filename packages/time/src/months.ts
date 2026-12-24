@@ -3,7 +3,7 @@
  * target month's last day, and the zoned one does it on the LOCAL date — never UTC month math.
  */
 
-import { renderCauseValue, renderFixLiteral } from '@ultimat3/core';
+import { renderCauseValue, renderFixLiteral } from '@ultimat3/core/page';
 import { TimeError } from './errors';
 import { type Instant, instant } from './instant';
 import { daysInMonth, type PlainDate, plainDateOf, plainDateParts } from './plain-date';

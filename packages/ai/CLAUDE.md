@@ -71,14 +71,14 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `agent-{per-run,run-limits,models}.ts` | one run's `offerTools()`/`model()`/`limits()`, narrow only; `costPerRun`; `models` |
 | `agent-compact{,-def,-measure,-request,-text}.ts` | trigger, cut; option, event; head; ratio; summary request, text if long |
 | `agent-send.ts` / `context-overflow.ts` / `agent-checkpoint.ts` | a turn sent, an overflow compacted once; `X_AI_CONTEXT_OVERFLOW`'s phrases; `onCheckpoint` |
-| `agent-continue.ts` / `agent-session.ts` / `agent-turn.ts` | the transcript handle and its screen; `.run()` / `.continue()` and their session; one turn's report and refusals |
-| `agent-transcript.ts` | what one turn leaves in the transcript: the assistant replay, the tool results, the correction |
+| `agent-continue.ts` / `agent-session.ts` / `agent-turn.ts` | the transcript handle and its screen; the `.run()` / `.continue()` session; one turn's report and refusals |
+| `agent-transcript.ts` / `thinking-blocks.ts` | one turn in the transcript; its thinking, and when that goes back |
 | `agent-facts.ts` | `describeAgents()` — the agent registry, and the row a manifest WOULD publish (its consumer has to be `cli`, tier 5) |
 | `agent-job.ts` | `agentJob()` — an agent as a real `JobHandle`, composed from `job()` |
 | `hive.ts` | `hive()` — one action fanned out over many inputs, declared as an `action` |
 | `hive-result.ts` | `HiveMember` / `HiveResult`, and the SCHEMA built from the member's own `output` |
 | `hive-errors.ts` | the `X_HIVE_*` class; its code and title stay in `error-codes.ts` |
-| `redaction.ts` | the one gate between `vars()` and the provider: a `Secret` never reaches a prompt |
+| `redaction.ts` | the `Secret` gate between `vars()` and the provider |
 | `eval-errors.ts` | the six `X_EVAL_*` classes; their codes and titles stay in `error-codes.ts` |
 | `error-codes.ts` | the codes this package owns, their titles and the one `registerErrorCodes` call (`new-error-code --package ai` writes here); `errors.ts` holds the core classes |
 | `llm-cache.ts` | the semantic cache half of `llm()`: what a declaration may partition on, and the store it reaches |
@@ -231,8 +231,7 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   - `onTurn` reports facts only (also an `agent.turn` span event); a throw from it fails the run.
     Streams per turn on its route (`stream: AgentChunk`). No semantic cache.
   - Every replayed `tool_use` is answered by a `tool_result` in the very next message
-    (`agent-transcript.ts`); an unaccepted `respond` comes back as an `is_error` `tool_result`
-    ("superseded").
+    (`agent-transcript.ts`); an unaccepted `respond` comes back as an `is_error` `tool_result`.
   - A tool result is rendered totally (`'null'` for `undefined`; a non-JSON result reported as such,
     never as a failure); the throw is read with `stringField`.
   - **A 5xx code's cause reaches the model only when core's `hasPublicCause` allows it**, else
@@ -249,8 +248,9 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   never truncated (`X_AGENT_CONTEXT_EXHAUSTED`). Full rule: `docs/history/ai.md`.
 - **A summary request too long for its writer goes as TEXT** (`agent-compact-request.ts`,
   `agent-compact-text.ts`): oldest tool results clipped to `SUMMARY_CLIP_CHARS` (2,000, head +
-  tail), then left out; a turn is never dropped. Reported on `AgentCompaction`: `summaryInput`
-  (`'messages' | 'text'`), `clipped`, `omitted`.
+  tail), then left out; a turn is never dropped.
+- **Thinking goes back whole or not at all**, beside `content`, only to the model, system and tools
+  it was written under; compaction drops the kept turns'.
 - **`hive()` is a fan-out action** (`PRIMITIVE_FACTORIES`): `HiveResult` is a SCHEMA from the
   member's `output`; a member's throw goes through `discloseFailure`; the hive never names an actor.
   Full rule: `docs/history/ai.md`.

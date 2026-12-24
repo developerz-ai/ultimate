@@ -18,7 +18,7 @@ import {
   tagsIntersect,
   unregisterDependent,
 } from '@ultimat3/cache';
-import { finiteCount, logger, renderThrowable, singleFlight } from '@ultimat3/core';
+import { finiteCount, logger, renderThrowable, singleFlight, tryUseContext } from '@ultimat3/core';
 import { finiteStatus } from './finite-status';
 import type { RouteDescriptor } from './registry';
 import { describePages } from './registry';
@@ -88,6 +88,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
       1,
     ),
     schedule: options.schedule,
+    signal: () => tryUseContext()?.signal,
   });
   /**
    * The newest regeneration STARTED per path, by identity. Once a deadline can evict a flight, two

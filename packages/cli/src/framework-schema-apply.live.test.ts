@@ -6,7 +6,7 @@
 // database.
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
+import { installLogSink, probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import type { PostgresClient } from '@ultimat3/db';
 import { dbExecutor, postgresClient, raw } from '@ultimat3/db';
 import { postgresJobDriver } from '@ultimat3/jobs';
@@ -81,6 +81,18 @@ const relations = async (): Promise<readonly string[]> =>
       ),
     )
   ).map((row) => row.name);
+
+/** One index as the catalog holds it, or `undefined` when there is none of that name. */
+const indexOf = async (
+  name: string,
+): Promise<{ readonly valid: boolean; readonly definition: string } | undefined> =>
+  (
+    await db().query<{ readonly valid: boolean; readonly definition: string }>(
+      raw(
+        `select indisvalid as valid, pg_get_indexdef(indexrelid) as definition from pg_index where indexrelid = to_regclass('${name}')`,
+      ),
+    )
+  )[0];
 
 const codeOf = (error: unknown): string => {
   const { errno, code } = error as { readonly errno?: string; readonly code?: string };
@@ -231,6 +243,107 @@ describeLive('live · the framework schema apply beside a working fleet', () => 
       );
       expect(rows[0]).toEqual({ fill: 'fillfactor=80', fn: 'x_meter_key_counted' });
       expect(await db().query(raw('select claimed_by from x_outbox'))).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'an index that takes longer to build than this role may run a statement is built all the same',
+    async () => {
+      await db().execute(raw('drop index x_accounts_user_id_idx'));
+      // Every `create index` takes a second, standing in for a table that is large.
+      await db().execute(
+        raw(
+          'create function slow_build() returns event_trigger language plpgsql as $$ begin perform pg_sleep(1); end $$',
+        ),
+      );
+      await db().execute(
+        raw(
+          "create event trigger slow_build on ddl_command_start when tag in ('CREATE INDEX') execute function slow_build()",
+        ),
+      );
+      const hurried = postgresClient({ url: probeUrl(), profile: { statementTimeoutMs: 200 } });
+      try {
+        await applyLockedSchema(hurried);
+        // Lifted for the step alone: what this client sends next is bounded as it was.
+        const after = await hurried.execute(raw('select pg_sleep(1)')).catch(codeOf);
+        expect(after).toBe('X_DB_STATEMENT_TIMEOUT');
+      } finally {
+        await hurried.close();
+      }
+      expect(await indexOf('x_accounts_user_id_idx')).toMatchObject({ valid: true });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'an index a failed concurrent build left INVALID is dropped and built again, and said',
+    async () => {
+      const declared = await indexOf('x_accounts_user_id_idx');
+      await db().execute(raw('drop index x_accounts_user_id_idx'));
+      await db().execute(
+        raw("insert into x_users (id, email) values (gen_random_uuid(), 'ada@example.test')"),
+      );
+      await db().execute(
+        raw(
+          "insert into x_accounts (id, user_id, provider, provider_account_id) select gen_random_uuid(), id, 'p', '1' from x_users",
+        ),
+      );
+      const failed = await db()
+        .execute(
+          raw(
+            'create index concurrently x_accounts_user_id_idx on x_accounts ((1 / (length(provider) - 1)))',
+          ),
+        )
+        .then(
+          () => 'built',
+          () => 'failed',
+        );
+      expect(failed).toBe('failed');
+      expect(await indexOf('x_accounts_user_id_idx')).toMatchObject({ valid: false });
+
+      const lines: string[] = [];
+      const restore = installLogSink((line) => lines.push(line));
+      try {
+        await applyLockedSchema(db());
+      } finally {
+        restore();
+      }
+      expect(await indexOf('x_accounts_user_id_idx')).toEqual(declared);
+      expect(lines.filter((line) => line.includes('x_accounts_user_id_idx'))).toHaveLength(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'an index somebody is still building concurrently is left to them',
+    async () => {
+      await db().execute(raw('drop index x_accounts_user_id_idx'));
+      const writer = await session();
+      const operator = await session();
+      let building: Promise<unknown> = Promise.resolve();
+      try {
+        // An open write holds the concurrent build in its first wait, the index made and INVALID.
+        await writer.run('begin');
+        await writer.run('lock table x_accounts in row exclusive mode');
+        // `then`, or the driver never sends it: its query runs once somebody waits for it.
+        building = operator
+          .run('create index concurrently x_accounts_user_id_idx on x_accounts (user_id)')
+          .then(() => undefined);
+        const deadline = performance.now() + 10_000;
+        while ((await indexOf('x_accounts_user_id_idx')) === undefined) {
+          expect(performance.now()).toBeLessThan(deadline);
+          await Bun.sleep(20); // real-clock: a build inside Postgres, which no fake timer moves
+        }
+        await applyLockedSchema(db(), { retries: 0 });
+        await writer.run('commit');
+        await building;
+      } finally {
+        await writer.end();
+        await building.catch(() => undefined);
+        await operator.end();
+      }
+      expect(await indexOf('x_accounts_user_id_idx')).toMatchObject({ valid: true });
     },
     TIMEOUT_MS,
   );

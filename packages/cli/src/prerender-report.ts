@@ -31,7 +31,8 @@ export interface PrerenderReport {
    */
   readonly skipped: readonly SkippedRoute[];
   /**
-   * Routes whose budget this build could not weigh, with the reason. `X_BUDGET_UNMEASURED` is what
+   * Routes whose budget this build could not weigh, or weighed in a state that is not the page's
+   * (`prerender-weigh.ts`), with the reason. `X_BUDGET_UNMEASURED` is what
    * the gate then reports for each; this is the half that says WHY, which a per-route finding read
    * off a stats file cannot know.
    */

@@ -3,16 +3,17 @@
 // token minted for X has no row under Y to match: cross-tenant redemption is a miss in the store,
 // not a check a caller can forget. Who may invite, seat limits and the roles offered are the app's.
 
-import { logger } from '@ultimat3/core';
+import { logger, tryUseContext } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import type { Auth } from './auth';
 import { normaliseEmail } from './email';
-import { authForbidden, authWriteFailed } from './errors';
+import { AuthError, authForbidden, authWriteFailed } from './errors';
 import { putMark, takeMark } from './member-invite-marks';
 import { assertNotHeld } from './oauth-link-rules';
 import { type UpdatePrivilegesResult, updatePrivileges } from './privileges';
 import type { IssuedSession } from './session';
 import { endUserSessions } from './session-events';
+import { unverifiedWithWayIn } from './unverified-account';
 import {
   defineVerificationPurpose,
   type IssuedVerification,
@@ -45,7 +46,11 @@ export interface AcceptInviteInput {
   readonly userId: string;
   /** What the app's wrapper decided this invite grants. Replaces the account's roles; default none. */
   readonly roles?: readonly string[] | undefined;
-  /** The caller's own session, rotated because membership is a privilege change. */
+  /**
+   * The caller's own session, rotated because membership is a privilege change. An account that never
+   * verified its address and can already be signed in to joins only with it, or in a request whose
+   * own actor is that account.
+   */
   readonly session?: IssuedSession['session'] | undefined;
 }
 
@@ -79,6 +84,38 @@ const tenantOf = (orgId: string): string => {
   if (orgId.trim() !== '') return orgId;
   throw authForbidden('member invite', 'it names no tenant, so accepting it would join nothing');
 };
+
+/** Before the consume, so the link is still good once the person has signed in. */
+const inviteNeedsSession = (): AuthError =>
+  new AuthError({
+    code: 'X_UNAUTHENTICATED',
+    cause:
+      'the account at the invited address never verified it and can already be signed in to, so an invite joins it only for somebody signed in to that account',
+    fix: 'memberInvite.accept(auth, { orgId, token, userId, session })   // the session of the person once signed in to that account, by password or after a password reset; an app that registers the account on its invite page signs it in first. The link is not spent',
+    callerFix:
+      'Sign in to the account at this address, or reset its password and then sign in, and open the invite link again. The link is still valid.',
+  });
+
+/** Whether the request in flight is authenticated as `user`: a bearer token's says so with no session. */
+const askedBy = (user: AuthUser): boolean => {
+  const actor = tryUseContext()?.actor;
+  return actor?.kind === 'user' && actor.id === user.id;
+};
+
+/**
+ * Refused in every request. Outside one — a seed, a script, a test's setup — no visitor is asking,
+ * and an app's own code that joined such an account yesterday is told, not stopped, until `next`.
+ */
+async function assertNoOtherWayIn(auth: Auth, user: AuthUser): Promise<void> {
+  if (!(await unverifiedWithWayIn(auth, user))) return;
+  const refusal = inviteNeedsSession();
+  if (tryUseContext() !== undefined) throw refusal;
+  logger.warn('auth.member_invite.accepted_without_session', {
+    userId: user.id,
+    cause: refusal.cause,
+    fix: refusal.fix,
+  });
+}
 
 /**
  * The sender accept's runtime carries: `consumeVerification` reads the store and the clock and
@@ -141,7 +178,11 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
       }
       // The link proves the inbox; only a session proves the account is the reader's. An issuer the
       // app never proved may have made the one at this address, and still signs in to it.
-      if (accept.session?.userId !== user.id) await assertNotHeld(auth, user);
+      if (accept.session?.userId !== user.id) {
+        await assertNotHeld(auth, user);
+        // Nor may a password somebody set there, or any other way in, gain what this invite grants.
+        if (user.orgId !== accept.orgId && !askedBy(user)) await assertNoOtherWayIn(auth, user);
+      }
       // Keyed on THIS account's address: a link forwarded to another account finds no row.
       const key = storeKey(accept.orgId, user.email);
       await consume(key);

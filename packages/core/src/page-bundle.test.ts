@@ -109,13 +109,14 @@ describe('reading the retained set off the banners', () => {
  * module counts — except `error-docs.ts` (the one URL builder, 3 lines, no table) and
  * `error-brand.ts`, the one symbol `UltimateError` brands with: a leaf that
  * declares `Symbol.for('ultimate.error')` and imports nothing, split out of `errors.ts` so exactly
- * this edge carries no table.
+ * this edge carries no table. `iso-date.ts` is the other leaf: the one rule for a date string.
  */
 const isTitlesTable = (module: string): boolean =>
   module === 'core/src/core-error-codes.ts' ||
   module === 'core/src/schema-error-codes.ts' ||
   (module.startsWith('schema/src/') &&
     module !== 'schema/src/error-brand.ts' &&
+    module !== 'schema/src/iso-date.ts' &&
     module !== 'schema/src/error-docs.ts');
 
 const THROWING_PAGE =
@@ -259,12 +260,19 @@ describe('the browser path to the page seam', () => {
   // measured: 37,055 B (2026-11-18, Bun 1.4.4), 36,872 without this change. why: +183 B, a queued
   // write's binding: `CLIENT_REPLAY_SCOPE_HEADER`, `principalScopeName` and `isSessionRefusalCode`,
   // which the outbox reads here so a replay names its owner. The next whole kilobyte above it.
-  test('the whole entry reaches no titles table and stays under 37 kB (37,055 B as of 2026-11-18)', async () => {
+  //
+  // measured: 40,488 B (2026-12-24, Bun 1.5.0), 37,785 without this change. why: +2,703 B, the ten
+  // names `@ultimat3/ui`, money, time and i18n format with: `DEFAULT_LOCALE`, `assertLocale`,
+  // `cachedFormatter`, `canonicalLocale`, `isIsoDateTime`, `Direction`, `directionOf`,
+  // `localizePath`, `safeUrl`, `renderFixLiteral`. Read off the barrel instead, they put 5 kB of
+  // titles in every island that shows a price or a date. An island pays for the ones it imports
+  // (33 to 543 B each). The next whole kilobyte above the measurement.
+  test('the whole entry reaches no titles table and stays under 40 kB (40,488 B as of 2026-12-24)', async () => {
     const whole = "import * as page from '@ultimat3/core/page';\nglobalThis.probe = page;\n";
     const { modules } = await build('whole', '', false, whole);
     expect(modules.filter(isTitlesTable)).toEqual([]);
     const { bytes } = await build('whole-min', '', true, whole);
-    expect(bytes).toBeLessThan(37_888);
+    expect(bytes).toBeLessThan(40_960);
   }, 60_000);
 
   // The barrel PARSES every module it names before shaking; a static `node:zlib` import in

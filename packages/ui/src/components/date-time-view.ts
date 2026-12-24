@@ -2,7 +2,7 @@
 // needs: the machine-readable ISO instant for `<time datetime>` and the human
 // string formatted in the injected zone + locale.
 
-import { isIsoDateTime } from '@ultimat3/core';
+import { isIsoDateTime } from '@ultimat3/core/page';
 import {
   type DateTimeStyle,
   type FormatDateTimeOptions,

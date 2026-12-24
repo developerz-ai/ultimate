@@ -219,4 +219,23 @@ describe('describeDeclaredErrors', () => {
     expect(describeDeclaredErrors('Refund an order.', [])).toBe('Refund an order.');
     expect(describeDeclaredErrors('Refund an order.', undefined)).toBe('Refund an order.');
   });
+
+  // Written without its full stop, the description ran straight into the list as one sentence.
+  test('a description that ends no sentence is given its full stop, and one that does keeps its own', () => {
+    const ended = (text: string) => describeDeclaredErrors(text, ['X_A']);
+    expect(ended('Refund an order')).toBe('Refund an order. Declared refusals: X_A.');
+    expect(ended('Refund an order \n')).toBe('Refund an order. Declared refusals: X_A.');
+    expect(ended('Refund (in cents)')).toBe('Refund (in cents). Declared refusals: X_A.');
+    for (const whole of [
+      'Refund it.',
+      'Refund it?',
+      'Refund it!',
+      'Refund it…',
+      'Say "refund."',
+      '返金する。',
+    ]) {
+      expect(ended(whole)).toBe(`${whole} Declared refusals: X_A.`);
+    }
+    expect(ended('')).toBe('Declared refusals: X_A.');
+  });
 });

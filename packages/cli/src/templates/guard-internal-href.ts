@@ -21,7 +21,8 @@ const source =
 // \`x.manifest.json\`, generated from the route files themselves, so a renamed page reports every
 // link to its old path. Read: JSX \`href="…"\`, \`href={'…'}\`, \`href={\`…\`}\` and an object's
 // \`href: '…'\`, in the rendered surfaces and every package's src; a locale prefix the manifest
-// lists is stripped, \`\${…}\` in a path answers a \`:param\`. Not a page, never read: the framework's
+// lists is stripped. A \`\${…}\` is a value nobody can read here, and it may hold a slash: a link is
+// reported only when no value would make it a route's. Not a page, never read: the framework's
 // \`/_x\`, \`/api\`, \`/mcp\`, the probes, \`/.well-known\`, an API mount's prefix, and a path naming a
 // file (\`/robots.txt\`). No \`x.manifest.json\`: nothing to judge against, so nothing is reported.
 // REPORT ONLY (\`severity: 'warning'\`): listed, never red.
@@ -45,8 +46,6 @@ export interface Registry {
 }
 
 ${TS_BLANK_SOURCE}
-const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
-
 /** Paths the framework serves that are not pages: its tools, the API and MCP surfaces, the probes. */
 const SERVED = /^\\/(?:_x|api|mcp|\\.well-known)(?:\\/|$)|^\\/(?:healthz|readyz)$/;
 
@@ -63,6 +62,10 @@ function groupAt(text: string, open: number): string | undefined {
   return undefined;
 }
 
+/** What \`opaque\` leaves of an interpolation: text no reader of the source knows. */
+// biome-ignore lint/suspicious/noTemplateCurlyInString: the text itself, never evaluated here
+const VALUE = '\${…}';
+
 /**
  * Each \`\${…}\` as one opaque \`\${…}\`: the \`?.\`, \`/\` or \`}\` inside it is code, never the path's
  * own. The cursor only moves forward, and an unclosed one ends the walk.
@@ -74,7 +77,7 @@ function opaque(value: string): string {
     const open = value.indexOf('\${', from);
     const code = open === -1 ? undefined : groupAt(value, open + 1);
     if (code === undefined) return out + value.slice(from);
-    out += \`\${value.slice(from, open)}\\\${…}\`;
+    out += value.slice(from, open) + VALUE;
     from = open + code.length + 3;
   }
 }
@@ -91,33 +94,42 @@ export function internalPath(value: string, locales: readonly string[]): string 
   return path;
 }
 
+/** Whether a pattern's segment may be a text this test accepts: a \`:param\` is any text. */
+const may = (segment: string | undefined, accepts: (text: string) => boolean): boolean =>
+  segment !== undefined && (segment.startsWith(':') || accepts(segment));
+
 /**
- * Whether a route pattern (\`/posts/:id\`) answers a path. \`\${…}\` in a path is a param. A last
- * \`*rest\` segment answers zero or more segments, as \`compilePattern\` in \`@ultimat3/render\` does.
+ * Whether a route pattern (\`/posts/:id\`) may answer a path. A last \`*rest\` segment answers zero or
+ * more segments, as \`compilePattern\` in \`@ultimat3/render\` does. A value fills one segment or
+ * several, the literal around it kept: \`/banks/\${key}\` is \`/banks/:country/:slug\` when the key
+ * holds a slash, and \`/projetcs-\${slug}\` is never \`/home\`.
  */
 export function answers(pattern: string, path: string): boolean {
   const all = pattern.split('/').filter(Boolean);
   const catchAll = all.at(-1)?.startsWith('*') === true;
   const want = catchAll ? all.slice(0, -1) : all;
   const have = path.split('/').filter(Boolean);
-  if (catchAll ? have.length < want.length : want.length !== have.length) return false;
-  return want.every((segment, index) => segmentAnswers(segment, have[index] ?? ''));
-}
-
-const escapeRegex = (text: string): string => text.replaceAll(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
-
-/**
- * One pattern segment against one link segment. \`\${…}\` stands for any text, but only there: the
- * literal around it stays, so \`projetcs-\${slug}\` never answers \`home\`.
- */
-function segmentAnswers(segment: string, own: string): boolean {
-  if (segment.startsWith(':') || segment === own) return true;
-  if (!own.includes('\${')) return false;
-  const shape = own
-    .split(/\\$\\{[^}]*\\}/)
-    .map(escapeRegex)
-    .join('.*');
-  return new RegExp(\`^\${shape}$\`).test(segment);
+  // Every place in the pattern the link may have reached, one link segment at a time.
+  let reached: ReadonlySet<number> = new Set([0]);
+  for (const [index, own] of have.entries()) {
+    const next = new Set<number>();
+    const [head = '', ...rest] = own.split(VALUE);
+    const tail = rest.at(-1);
+    for (const at of reached) {
+      if (at === want.length) {
+        // Past the pattern: a catch-all takes the rest, and a value that ends a link may be empty.
+        if (catchAll || (own === VALUE && index === have.length - 1)) next.add(at);
+      } else if (tail === undefined) {
+        if (may(want[at], (text) => text === own)) next.add(at + 1);
+      } else if (may(want[at], (text) => text.startsWith(head))) {
+        for (let end = at; end < want.length; end += 1) {
+          if (may(want[end], (text) => text.endsWith(tail))) next.add(end + 1);
+        }
+      }
+    }
+    reached = next;
+  }
+  return reached.has(want.length);
 }
 
 /** Whether a path is something the server answers that is not a page in the registry. */
@@ -126,41 +138,51 @@ const notAPage = (path: string, mounts: readonly string[]): boolean =>
   /\\.[a-z0-9]+$/i.test(path.split('/').at(-1) ?? '') ||
   mounts.some((prefix) => path === prefix || path.startsWith(\`\${prefix}/\`));
 
-/** Every literal internal-looking link in one file, with its index. */
+/**
+ * JSX \`href="/x"\`, \`href={'/x'}\`, a template in braces, and an object a component renders
+ * as a link, \`{ href: '/x', label }\`. The string must BE the value: \`'/posts/' + id\` renders \`/posts/7\`, never
+ * \`/posts/\`. One pattern with no run past the next quote, so an unclosed one costs its own line.
+ */
+const LINK =
+  /(?<![\\w-])href\\s*=\\s*(?:"([^"\\n]*)"(?!\\s*\\+)|'([^'\\n]*)'(?!\\s*\\+)|\\{\\s*(['"\`])([^'"\`]*)\\3\\s*\\})|(?<![\\w$.-])href\\s*:\\s*(['"\`])([^'"\`\\n]*)\\5(?=\\s*(?:[,})\\];]|$))/g;
+
+/** Every literal internal-looking link in one file, with its index, in file order. */
 export function linksIn(source: string): readonly { index: number; value: string }[] {
-  const text = blankScript(source);
-  const out: { index: number; value: string }[] = [];
-  // JSX: \`href="/x"\`, \`href={'/x'}\`, \`href={\`/x/\${id}\`}\`.
-  for (const match of text.matchAll(/(?<![\\w-])href\\s*=\\s*/g)) {
-    const start = match.index + match[0].length;
-    const opener = text[start];
-    const value =
-      opener === '"' || opener === "'"
-        ? text.slice(start + 1, text.indexOf(opener, start + 1))
-        : opener === '{'
-          ? /^\\s*(['"\`])([^'"\`]*)\\1\\s*$/.exec(groupAt(text, start) ?? '')?.[2]
-          : undefined;
-    if (value !== undefined) out.push({ index: match.index, value });
-  }
-  // An object a component renders as a link: \`{ href: '/x', label }\`. The string must BE the value:
-  // \`{ href: '/posts/' + id }\` renders \`/posts/7\`, never \`/posts/\`.
-  for (const match of text.matchAll(
-    /(?<![\\w$.-])href\\s*:\\s*(['"\`])([^'"\`\\n]*)\\1(?=\\s*(?:[,})\\];]|$))/g,
-  )) {
-    out.push({ index: match.index, value: match[2] ?? '' });
-  }
-  return out;
+  return [...blankScript(source).matchAll(LINK)].map((match) => ({
+    index: match.index,
+    value: match[1] ?? match[2] ?? match[4] ?? match[6] ?? '',
+  }));
+}
+
+/** Whether some route answers \`path\`, once per path: a list of links repeats few of them. */
+function answeredIn({ routes, locales }: Registry): (path: string) => boolean {
+  const judged = new Map<string, boolean>();
+  return (path) => {
+    let verdict = judged.get(path);
+    if (verdict === undefined) {
+      // \`/\${locale}/home\`: where the app has locales, a value may be the prefix \`internalPath\` strips.
+      const bare = path.slice(VALUE.length + 1);
+      const prefixed = locales.length > 0 && path.startsWith(\`/\${VALUE}/\`);
+      verdict = routes.some((route) => answers(route, path) || (prefixed && answers(route, bare)));
+      judged.set(path, verdict);
+    }
+    return verdict;
+  };
 }
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
 export function deadLinks(files: readonly ScriptFile[], registry: Registry): readonly Finding[] {
   const findings: Finding[] = [];
+  const answered = answeredIn(registry);
   for (const file of files) {
+    let line = 1;
+    let counted = 0;
     for (const { index, value } of linksIn(file.source)) {
       const path = internalPath(value, registry.locales);
-      if (path === undefined || notAPage(path, registry.mounts)) continue;
-      if (registry.routes.some((route) => answers(route, path))) continue;
-      const at = \`\${file.path}:\${lineOf(file.source, index)}\`;
+      if (path === undefined || notAPage(path, registry.mounts) || answered(path)) continue;
+      // The links come in file order, so the lines are counted once, forwards.
+      for (; counted < index; counted += 1) if (file.source[counted] === '\\n') line += 1;
+      const at = \`\${file.path}:\${line}\`;
       findings.push({
         code: CODE,
         cause: \`\${at} links "\${value}", and no route in x.manifest.json answers \${path} — the reader clicks into a 404\`,

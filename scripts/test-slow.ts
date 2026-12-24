@@ -127,7 +127,7 @@ const staleFinding = (path: string, ms: number, line: number): Finding => ({
 const unscannedFinding = (problem: string): Finding => ({
   code: 'X_TEST_SLOW_UNSCANNED',
   cause: `${TEST_WEIGHTS_FILE} read no weight — ${problem} — so no test file was held to the ${seconds(SLOW_TEST_BUDGET_MS)} budget, and that reads exactly like a tree where none is slow`,
-  fix: "gh run download <run-id> -p 'verify-part-unit-*' -p 'test-timings-*' -D .x/ci-run/<run-id> && bun run scripts/test-weights.ts .x/ci-run/<run-id>   # <run-id>: a green run on main",
+  fix: "gh run download <run-id> -p 'verify-part-unit-*' -p 'test-timings-*' -D .x/ci-run/<run-id> && bun run scripts/test-weights.ts .x/ci-run/*   # <run-id>: each of the last ten or so green runs, one download a run",
   at: TEST_WEIGHTS_FILE,
 });
 

@@ -3,10 +3,10 @@
 // replaced whole; each values.yaml line moves where it stands as `x new` wrote it.
 
 import { isJsonObject } from '@ultimat3/core';
-import { CHART_FILE, VALUES_FILE } from '../generate-chart-alerts';
+import { VALUES_FILE } from '../generate-chart-alerts';
 import { names } from '../templates/naming';
 import { helmMonitoringFiles } from '../templates/scaffold-helm-alerts';
-import { chartName } from './chart-dashboard';
+import { chartOf } from './chart-dashboard';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
 import type { SnippetEdit } from './engine-edits';
@@ -132,8 +132,8 @@ export const codemod: Codemod = {
   since: '31.18.0',
   summary: `${RULES} gains the burn-rate rules, ${VALUES_FILE} alerts.objective and the measured memory requests`,
   async run(app) {
-    const chart = chartName((await readText(app, CHART_FILE))?.text ?? '');
-    if (chart === undefined) return { changed: [], skipped: [] };
-    return mergeResults([await rules(app, chart), await values(app)]);
+    const found = await chartOf(app, RULES);
+    if ('left' in found) return found.left;
+    return mergeResults([await rules(app, found.name), await values(app)]);
   },
 };

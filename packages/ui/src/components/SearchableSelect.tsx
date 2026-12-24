@@ -4,7 +4,7 @@
 // hidden inputs carry the chosen values, so a half-typed name cannot reach the server.
 
 import type { JSX } from '@solidjs/web';
-import { finiteCount, finiteOption } from '@ultimat3/core';
+import { finiteCount, finiteOption } from '@ultimat3/core/page';
 import { ariaBool, labelIds, useId } from '../a11y';
 import { cx } from '../cx';
 import { DEBOUNCE_DEFAULT_MS, debounce } from '../debounce';

@@ -80,7 +80,8 @@ own is not memoized and evicts nothing.
 ctx it calls straight through. An async `fn` hands every concurrent caller one promise, and a
 rejection is dropped so the next call retries. Each wrapper owns its key space, and its entries
 count against the same 8 MiB. The value is held by reference (it never leaves the request), not
-through the codec below.
+through the codec below. It cannot see a transaction: called inside one for a row that transaction
+writes, it keeps the value for the request after a rollback.
 
 ```ts
 import { memoPerRequest } from '@ultimat3/cache';
@@ -99,21 +100,27 @@ export function renamed(id: string): void {
 **`.forget(...args)` drops one entry.** It takes the call's own arguments, so the key is still
 derived in one place, and gives the entry's bytes back to the bound. A no-op outside a ctx.
 
-**Cached values: JSON + `Date` + `bigint` + `Map` + `Set` — the same shape from every tier.**
+**Cached values: JSON + `Date`, `bigint`, `Map`, `Set`, bytes, `URL` — the same shape from every tier.**
 Every tier (the memo and the LRU included) stores the value as text through one codec
 (`value-codec.ts`) and decodes a fresh copy on each hit, so:
 
 | You write | Every tier answers |
 |---|---|
-| a `Date`, a `bigint`, a `Map`, a `Set` (at any depth) | the same type back |
-| a plain object, array, string, number, boolean, `null` | JSON semantics: `NaN`/`Infinity` → `null`, `undefined` members dropped |
-| a class instance | a plain object — its prototype is not stored |
+| a `Date`, a `bigint`, a `Map`, a `Set`, a `URL` (at any depth) | the same type back |
+| a `Uint8Array`, a `Buffer`, any other typed array, an `ArrayBuffer`, a `DataView` | the same type back, a copy of the bytes it covered |
+| a number, `NaN`, `±Infinity` and `-0` included; `undefined` in an array | the same value back |
+| a plain object, array, string, boolean, `null` | JSON semantics: a member that is `undefined` or a function is dropped |
+| a class instance | a plain object — its prototype is not stored; one with a `toJSON` is what that returned |
+| an `Error`, a `RegExp`, a `Promise`, a `Blob`… | a plain object without its content, and one `cache.value.lossy` warning per kind (`X_CACHE_VALUE_UNENCODABLE`); the next major refuses the write |
 | a cycle, a `toJSON` that throws, nesting past `MAX_CACHE_VALUE_DEPTH` (512), a `bigint` past `MAX_CACHE_BIGINT_DIGITS` (4096 chars) | `X_CACHE_VALUE_UNENCODABLE`, at the write — a value is stored and readable, or refused |
 
 A hit is never the object that was written, nor the one another reader got: mutating it changes
 nothing in the cache. An app key spelled `$x` (or `$$x`…) is escaped on the way in. The stored text
 is `x1:` + JSON; only marked text is revived, so a Redis entry written as plain JSON before the
-codec reads back exactly as stored — never revived, never renamed.
+codec reads back exactly as stored — never revived, never renamed. A text holding bytes, a `URL`, a
+number JSON has no text for or `undefined` in an array is `x2:` instead: a pod on 33.2.0 or older
+sharing the store reads it as a miss and loads the real value, and its own entries are read as they
+always were.
 
 **`ttlMs` is positive and finite, in every tier.** Omit it for the tier's default; anything else
 is `X_CACHE_TTL_INVALID`. There is no "never expires" and no "do not cache" — `0` used to mean the

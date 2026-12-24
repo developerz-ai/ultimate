@@ -2,7 +2,7 @@
 // CURRENCY format's separators and grouping, the plain-number ones, the digits, the minus signs,
 // the code and every symbol, and whether accounting wraps a negative in parentheses. No table here.
 
-import { cachedFormatter } from '@ultimat3/core';
+import { cachedFormatter } from '@ultimat3/core/page';
 
 /** One way a locale separates an amount: its decimal mark, its group mark, its grouping. */
 export interface SeparatorSet {

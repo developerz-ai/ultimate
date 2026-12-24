@@ -8,7 +8,7 @@ import {
   renderCauseValue,
   renderFixLiteral,
   UltimateError,
-} from '@ultimat3/core';
+} from '@ultimat3/core/page';
 import { isCurrencyCode, MAX_MONEY_SCALE } from '@ultimat3/schema';
 
 export const MONEY_ERROR_CODES = [

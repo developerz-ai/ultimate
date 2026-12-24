@@ -95,6 +95,13 @@ export interface SchemaNode {
    * the reason `discriminant` is: a refined string must still read as a string everywhere.
    */
   readonly refinements?: readonly SchemaRefinement[] | undefined;
+  /**
+   * What a sample is drawn from in this node's place (`./sample`), where the node says less than its
+   * parser holds: an entity's `decimal()` publishes a bare string and its `json(schema)` nothing,
+   * and a value drawn from either was refused every time. Set by whoever builds both the node and
+   * the parser, never published: the contract stays what it was.
+   */
+  readonly sampledAs?: SchemaNode | undefined;
 }
 
 export function isSchemaNode(value: unknown): value is SchemaNode {

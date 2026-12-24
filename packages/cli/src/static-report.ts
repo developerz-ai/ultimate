@@ -66,7 +66,11 @@ export type UnmeasuredRoute = {
   readonly path: string;
   readonly reason: string;
   /**
-   * The throwable's own `code`, `cause` and `fix` when the render failed with an `UltimateError`
+   * `X_BUDGET_UNMEASURED` beside a row in the stats: a render that answered, but not with the page a
+   * visitor opens — its not-found state, or without an island that takes it over its budget
+   * (`prerender-weigh.ts`). A warning of the `budgets` step, never its finding.
+   *
+   * Else the throwable's own `code`, `cause` and `fix` when the render failed with an `UltimateError`
    * — absent for a bare `TypeError`. Carried so the `budgets` step can report a failure that IS
    * an instruction under its own code rather than under `X_BUDGET_UNMEASURED`: an island handed
    * props over `ISLAND_PROPS_MAX_BYTES` throws `X_ISLAND_PROPS_INVALID` naming the prop and its
@@ -104,7 +108,8 @@ export type StaticReport = {
   readonly emitted: readonly EmittedPage[];
   readonly skipped: readonly SkippedRoute[];
   /**
-   * Every budgeted route this build could not weigh, with the reason. `X_BUDGET_UNMEASURED`'s own
+   * Every budgeted route this build could not weigh, or weighed in a state that is not the page's,
+   * with the reason. `X_BUDGET_UNMEASURED`'s own
    * `fix:` cites this list by name — `x build --target static --json # its "unmeasured" list says
    * why` — and until it was written here the list existed only on the in-process `PrerenderReport`
    * and reached no `x` command's output at all: `cmd-build.ts` discards a successful subprocess's

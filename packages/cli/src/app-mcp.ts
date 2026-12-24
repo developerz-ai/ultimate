@@ -14,7 +14,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun exposes no path-join primitive; each candidate is joined to root.
 import { join } from 'node:path';
-import { isJsonObject, logger, peerAddressClass } from '@ultimat3/core';
+import { isJsonObject, logger, peerAddressClass, renderThrowable } from '@ultimat3/core';
 import type { Route } from '@ultimat3/http';
 import { callerLocality, jsonResponse, originListed, selfOrigin } from '@ultimat3/http';
 import {
@@ -104,6 +104,28 @@ interface MountFile {
 }
 
 /**
+ * One mount file's exports, or `undefined` when it does not load. Every caller has scanned the app
+ * first, and the scan's finding names the module, line and all: `x dev` serves on beside it, a
+ * container role and the gate stop on it. Rethrown here it was one bare message with no file, and
+ * it ended an `x dev` that was about to say which module broke.
+ */
+async function loadedMount(
+  root: string,
+  file: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return (await import(join(root, file))) as Record<string, unknown>;
+  } catch (error) {
+    logger.warn('app mcp file not mounted: a module it needs did not load', {
+      file,
+      cause: renderThrowable(error),
+      fix: 'x manifest --json   # names the module and its line; x dev mounts this file once it loads',
+    });
+    return undefined;
+  }
+}
+
+/**
  * The routes to mount, or the reason there are none. Pure over the filesystem it is pointed at;
  * `mountAppMcp` below is the one place the warning becomes a log line.
  *
@@ -124,14 +146,21 @@ export async function appMcpMount(root: string): Promise<AppMcpMount> {
   if (!(await exposed(root))) return NOTHING;
   const files = await candidates(root);
   const mounted: MountFile[] = [];
+  let unloaded = false;
   for (const file of files) {
-    const module = (await import(join(root, file))) as Record<string, unknown>;
+    const module = await loadedMount(root, file);
+    if (module === undefined) {
+      unloaded = true;
+      continue;
+    }
     const endpoints = endpointsOf(module[APP_MCP_EXPORT]);
     if (endpoints === undefined) continue;
     for (const endpoint of endpoints) assertIncludeCurrent(endpoint, file);
     mounted.push({ file, endpoints });
   }
   if (mounted.length === 0) {
+    // A file that did not load may be the one that exports `mcp`: nobody can say it is missing.
+    if (unloaded) return NOTHING;
     return {
       ...NOTHING,
       warning: new McpAppUnmountedError({

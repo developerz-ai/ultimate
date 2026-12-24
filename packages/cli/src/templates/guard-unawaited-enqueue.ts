@@ -2,12 +2,20 @@
 // (`noFloatingPromises`) reads only types declared in the app — a call through a package's type is
 // invisible to it (measured on 2.6.10) — and every job handle's type is `@ultimat3/jobs`'.
 
+import { PRIMITIVE_FACTORIES } from '@ultimat3/core';
 import { guardCode } from './guard';
+import { TS_BLANK_SOURCE } from './guard-raw-motion-ts-scan';
+import { unawaitedEnqueueTest } from './guard-unawaited-enqueue-test';
 import type { GeneratedFile } from './naming';
 
 /** Derived from the guard's name, never a literal: an `X_*` literal here is a FRAMEWORK code. */
 const NAME = 'unawaited-enqueue';
 const CODE = guardCode(NAME);
+
+const JOB_FACTORIES = PRIMITIVE_FACTORIES.filter((entry) => entry.kind === 'job');
+/** `job` and `task`, and every factory over `job`: written INTO the rule from core's own list. */
+const factoryNames = ['job', 'task', ...JOB_FACTORIES.map((entry) => entry.factory)].sort();
+const factoryPackages = [...new Set(JOB_FACTORIES.map((entry) => entry.pkg.split('/')[1]))].sort();
 
 const source =
   (): string => `// unawaited-enqueue: a job's \`.enqueue()\` is awaited, or its promise is handed to something that is.
@@ -20,8 +28,11 @@ const source =
 // The caller is told it worked. Biome's \`noFloatingPromises\` cannot say so: it follows no type out
 // of the app, and a job handle's is a package's.
 // Read: a statement that IS a \`<handle>.enqueue(…)\` call, anywhere under apps/ and packages/ but a
-// test. Not read: a call returned, assigned, passed on, or an arrow's whole body — its promise has
-// a holder. Admitted: \`void\`, which says it on the line, and a \`// why:\` on it or the line above.
+// test, when the handle is a job: made by \`job()\` or a factory over it, the app's own included,
+// typed as a job handle, imported from the framework, or reached through \`.jobs.\`. Not read: any
+// other \`enqueue()\` (a web stream's controller, a queue of the app's own), and a call returned,
+// assigned, passed on, or an arrow's whole body — its promise has a holder. Admitted: \`void\`,
+// which says it on the line, and a \`// why:\` on it or the line above.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
@@ -34,6 +45,7 @@ export interface SourceFile {
   readonly source: string;
 }
 
+${TS_BLANK_SOURCE}
 /**
  * \`handle.enqueue(\` or \`api.jobs.handle.enqueue(\` where a statement can start. A \`)\` before it is
  * an \`if (…)\`'s, with the call its one statement.
@@ -41,43 +53,143 @@ export interface SourceFile {
 const STATEMENT = /(^|[;{})]|\\belse\\b)(\\s*)((?:[A-Za-z_$][\\w$]*\\s*\\??\\.\\s*)+)enqueue\\s*\\(/g;
 const WHY = /\\/\\/\\s*why:/;
 
-/** Comments and string bodies blanked IN PLACE, so a line number still points at the source. */
-const blank = (text: string): string =>
-  text
-    .replaceAll(/\\/\\*[\\s\\S]*?\\*\\//g, (match) => match.replaceAll(/[^\\n]/g, ' '))
-    .replaceAll(/(?<![:\\w])\\/\\/[^\\n]*/g, (match) => ' '.repeat(match.length))
-    .replaceAll(/'(?:[^'\\\\\\n]|\\\\.)*'|"(?:[^"\\\\\\n]|\\\\.)*"|\`(?:[^\`\\\\]|\\\\.)*\`/g, (match) =>
-      match.replaceAll(/[^\\n]/g, ' '),
-    );
+/** What makes a job, and the packages it is imported from. */
+const FACTORIES: ReadonlySet<string> = new Set([
+${factoryNames.map((name) => `  '${name}',`).join('\n')}
+]);
+const FACTORY_IMPORT =
+  /\\bimport\\s*\\{([^{}]*)\\}\\s*from\\s*['"]@ultimat3\\/(?:${factoryPackages.join('|')})['"]/g;
+const FRAMEWORK_IMPORT = /\\bimport\\s*\\{([^{}]*)\\}\\s*from\\s*['"]@ultimat3\\//g;
 
-/** What follows the call's closing \`)\`: \`.then(…)\` or \`.catch(…)\` is a holder. */
-const afterCall = (text: string, open: number): string => {
-  let depth = 0;
-  for (let index = open; index < text.length; index += 1) {
-    const char = text[index];
-    if (char === '(' || char === '[' || char === '{') depth += 1;
-    if (char === ')' || char === ']' || char === '}') depth -= 1;
-    if (depth === 0) return text.slice(index + 1, index + 40).trimStart();
+/** \`{ a, b as c }\`: each imported name and the one this file calls it by. */
+const importsOf = (source: string, clause: RegExp): readonly { name: string; local: string }[] =>
+  [...source.matchAll(clause)].flatMap((match) =>
+    (match[1] ?? '').split(',').flatMap((entry) => {
+      const [name = '', local = name] = entry.trim().split(/\\s+as\\s+/);
+      return name === '' ? [] : [{ name, local }];
+    }),
+  );
+
+/** The types a job's handle is written as. */
+const HANDLES: ReadonlySet<string> = new Set([
+  'AnyJobHandle',
+  'ConsumerHandle',
+  'CronJob',
+  'JobHandle',
+  'TaskHandle',
+]);
+
+/**
+ * In file order: a top-level declaration, a call or a type a value of it is written with, any
+ * other name with its type, and a name given another (\`a as b\`).
+ */
+const PART =
+  /^(?:export\\s+)?(?:async\\s+)?(?:const|function)\\s+(?<declared>[\\w$]+)|(?:=>?|\\breturn|:)\\s*(?<call>[\\w$]+)\\s*[<(]|(?<![\\w$])(?<typed>[\\w$]+)\\??\\s*:\\s*(?<type>[A-Z][\\w$]*)|(?<![\\w$])(?<from>[\\w$]+)\\s+as\\s+(?<alias>[\\w$]+)\\s*[,}]/gm;
+
+/** The index's own word for "a job": no name in a source file is spelled so. */
+const JOB = 'a job';
+/** How far a name is followed: the app's factory, that one's own, an alias. Bounded, so it ends. */
+const HOPS = 4;
+
+/** What each name in the app is made from: a job, or the names its declaration calls. */
+function originsOf(files: readonly SourceFile[]): ReadonlyMap<string, ReadonlySet<string>> {
+  const origins = new Map<string, Set<string>>();
+  const add = (name: string, origin: string): void => {
+    const known = origins.get(name);
+    if (known === undefined) origins.set(name, new Set([origin]));
+    else known.add(origin);
+  };
+  for (const file of files) {
+    const factories = new Set(
+      importsOf(file.source, FACTORY_IMPORT)
+        .filter(({ name }) => FACTORIES.has(name))
+        .map(({ local }) => local),
+    );
+    let declared: string | undefined;
+    for (const { groups = {} } of blankScript(file.source, true).matchAll(PART)) {
+      const { declared: top, call, typed, type = '', from, alias } = groups;
+      if (top !== undefined) declared = top;
+      else if (typed !== undefined) {
+        if (HANDLES.has(type)) add(typed, JOB);
+      } else if (from !== undefined && alias !== undefined) add(alias, from);
+      else if (call !== undefined && declared !== undefined) {
+        add(declared, factories.has(call) || HANDLES.has(call) ? JOB : call);
+      }
+    }
   }
-  return '';
-};
+  return origins;
+}
+
+/** Whether \`name\` is a job, or is made from one within \`HOPS\` names. */
+function isJob(name: string, origins: ReadonlyMap<string, ReadonlySet<string>>): boolean {
+  const seen = new Set([name]);
+  let level: readonly string[] = [name];
+  for (let hop = 0; hop < HOPS && level.length > 0; hop += 1) {
+    const next = new Set(level.flatMap((one) => [...(origins.get(one) ?? [])]));
+    if (next.has(JOB)) return true;
+    level = [...next].filter((one) => !seen.has(one));
+    for (const one of level) seen.add(one);
+  }
+  return false;
+}
+
+/** Where each bracket closes, in ONE pass: a scan per call reads an unclosed file once per call. */
+function closersOf(text: string): ReadonlyMap<number, number> {
+  const open: number[] = [];
+  const closers = new Map<number, number>();
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '(' || char === '[' || char === '{') open.push(index);
+    else if (char === ')' || char === ']' || char === '}') {
+      const from = open.pop();
+      if (from !== undefined) closers.set(from, index);
+    }
+  }
+  return closers;
+}
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
 export function unawaitedEnqueues(files: readonly SourceFile[]): readonly Finding[] {
   const findings: Finding[] = [];
+  // Read off the whole app, and only once a statement asks: most apps drop no enqueue at all.
+  let origins: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  const judged = new Map<string, boolean>();
+  const jobNamed = (name: string): boolean => {
+    let verdict = judged.get(name);
+    if (verdict === undefined) {
+      origins ??= originsOf(files);
+      verdict = isJob(name, origins);
+      judged.set(name, verdict);
+    }
+    return verdict;
+  };
   for (const file of files) {
-    const lines = file.source.split('\\n');
-    const text = blank(file.source);
+    if (!file.source.includes('enqueue')) continue;
+    const text = blankScript(file.source, true);
+    // Each line asked once: a minified file is one long line, and every call in it asks about it.
+    const admitted = file.source.split('\\n').map((one) => WHY.test(one));
+    const framework = new Set(importsOf(file.source, FRAMEWORK_IMPORT).map(({ local }) => local));
+    let closers: ReadonlyMap<number, number> | undefined;
+    let line = 1;
+    let counted = 0;
     for (const match of text.matchAll(STATEMENT)) {
-      if (/^\\??\\.\\s*(?:then|catch)\\b/.test(afterCall(text, match.index + match[0].length - 1))) {
-        continue;
-      }
       const handle = (match[3] ?? '').replaceAll(/\\s+/g, '').replace(/\\??\\.$/, '');
-      // The super-call and a class's own method are not a job's.
-      if (handle === 'super' || handle === 'this') continue;
+      const names = handle.split(/\\??\\./);
+      const job =
+        framework.has(names[0] ?? '') ||
+        // \`ctx.jobs\`, \`api.jobs.sendReceipt\`, \`jobs.sendReceipt\`; a lone \`jobs\` is any array's name.
+        (names.length > 1 && names.includes('jobs')) ||
+        names.some(jobNamed);
+      if (!job) continue;
+      closers ??= closersOf(text);
+      // \`.then(…)\` or \`.catch(…)\` after the call's closing \`)\` is a holder.
+      const close = closers.get(match.index + match[0].length - 1);
+      const after = close === undefined ? '' : text.slice(close + 1, close + 40).trimStart();
+      if (/^\\??\\.\\s*(?:then|catch)\\b/.test(after)) continue;
+      // The matches come in file order, so the lines are counted once, forwards.
       const start = match.index + (match[1] ?? '').length + (match[2] ?? '').length;
-      const line = text.slice(0, start).split('\\n').length;
-      if (WHY.test(lines[line - 1] ?? '') || WHY.test(lines[line - 2] ?? '')) continue;
+      for (; counted < start; counted += 1) if (text[counted] === '\\n') line += 1;
+      if (admitted[line - 1] === true || admitted[line - 2] === true) continue;
       const at = \`\${file.path}:\${line}\`;
       findings.push({
         code: CODE,
@@ -109,64 +221,8 @@ export const guard: Guard = {
 };
 `;
 
-const test =
-  (): string => `// The rule, driven directly. Failure case first: a guard whose rule silently stopped matching is
-// a green gate over the convention it was written to enforce.
-
-import { expect, unitTest } from '@ultimat3/testing';
-import { readsFile, unawaitedEnqueues } from './unawaited-enqueue';
-
-const found = (source: string) =>
-  unawaitedEnqueues([{ path: 'apps/web/app/order/service.ts', source }]);
-
-unitTest('an enqueue nobody awaits is refused at its line, by its handle', () => {
-  const findings = found('const id = one;\\n  sendReceipt.enqueue({ id });\\n');
-  expect(findings).toHaveLength(1);
-  expect(findings[0]?.code).toBe('${CODE}');
-  expect(findings[0]?.at).toBe('apps/web/app/order/service.ts:2');
-  expect(findings[0]?.fix).toStartWith('await sendReceipt.enqueue(…)');
-});
-
-unitTest('a handle reached through a facade, an if and an else are the same statement', () => {
-  expect(found('{ api.jobs.sendReceipt.enqueue({ id }); }')[0]?.cause).toContain('api.jobs');
-  expect(found('if (paid) sendReceipt.enqueue({ id });')).toHaveLength(1);
-  expect(found('if (paid) return; else sendReceipt.enqueue({ id });')).toHaveLength(1);
-  expect(found('if (paid) {\\n  sendReceipt.enqueue({\\n    id,\\n  });\\n}')[0]?.at).toEndWith(':2');
-});
-
-unitTest('a promise something holds is not refused', () => {
-  for (const held of [
-    'await sendReceipt.enqueue({ id });',
-    'const run = await sendReceipt.enqueue({ id });',
-    'const run = sendReceipt.enqueue({ id });',
-    'return sendReceipt.enqueue({ id });',
-    'const later = () => sendReceipt.enqueue({ id });',
-    'await Promise.all([sendReceipt.enqueue({ id }), ship.enqueue({ id })]);',
-    'sendReceipt.enqueue({ id }).catch(report);',
-  ]) {
-    expect(found(held)).toEqual([]);
-  }
-});
-
-unitTest('void and a why: are the two ways to say it is meant', () => {
-  expect(found('void sendReceipt.enqueue({ id });')).toEqual([]);
-  expect(found('// why: a lost ping is a lost ping\\nping.enqueue({ id });')).toEqual([]);
-});
-
-unitTest('a comment, a string and an unfinished file are not code', () => {
-  expect(found('// sendReceipt.enqueue({ id });')).toEqual([]);
-  expect(found("const s = 'x; sendReceipt.enqueue({ id });';")).toEqual([]);
-  expect(found('sendReceipt.enqueue({ id: [')).toHaveLength(1);
-});
-
-unitTest('every source file is read but a test', () => {
-  expect(readsFile('apps/web/app/order/service.ts')).toBe(true);
-  expect(readsFile('apps/web/app/order/service.test.ts')).toBe(false);
-});
-`;
-
 /** `guards/unawaited-enqueue.ts` and its test. */
 export const unawaitedEnqueueGuardFiles = (): readonly GeneratedFile[] => [
   { path: `guards/${NAME}.ts`, contents: source() },
-  { path: `guards/${NAME}.test.ts`, contents: test() },
+  { path: `guards/${NAME}.test.ts`, contents: unawaitedEnqueueTest(CODE) },
 ];

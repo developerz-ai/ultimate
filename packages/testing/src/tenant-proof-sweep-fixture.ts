@@ -1,6 +1,7 @@
 // Three nightly sweeps on `tenant-proof-fixture.ts`'s memory app, all `tenant: 'none'`: one hands
 // every org's rows on under a DECLARED `crossTenant()` and is a sweep, one hands them on with no
 // scope and is a leak, one purges every org's old rows, named by no id: no tenant's crossing.
+// Exported so a rerun of the test file, which loads them in a hook, keeps their names.
 
 import { serviceActor, withChildContext } from '@ultimat3/core';
 import { CROSS_TENANT_SCOPE, crossTenant } from '@ultimat3/entity';
@@ -11,7 +12,7 @@ const nightly = t.object({ night: t.string });
 const once = { ...DEFAULT_RETRY, attempts: 1 };
 
 /** `sendDigest`'s shape: a minted sweeper, a written reason, every org's rows in the answer. */
-job({
+export const tpVaultSweep = job({
   name: 'tpVaultSweep',
   tenant: 'none',
   input: nightly,
@@ -29,7 +30,7 @@ job({
 });
 
 /** The same sweep with no declaration: the tenantless child lets it past the guard unannounced. */
-job({
+export const tpFileSweep = job({
   name: 'tpFileSweep',
   tenant: 'none',
   input: nightly,
@@ -45,7 +46,7 @@ job({
  * A nightly cleanup across every org: its input is an instant, no id, so whoever enqueues it the
  * run is the same one — and deletes A's rows exactly as it deletes B's.
  */
-job({
+export const tpFilePurge = job({
   name: 'tpFilePurge',
   tenant: 'none',
   input: t.object({ occurrenceMs: t.number }),

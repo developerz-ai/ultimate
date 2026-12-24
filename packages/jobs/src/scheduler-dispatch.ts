@@ -6,6 +6,7 @@ import { logger, renderThrowable } from '@ultimat3/core';
 import type { JobDriver } from './driver';
 import { signalEnqueued } from './enqueue-signal';
 import { instrumentedFire } from './job-instrument';
+import { warnUnregistered } from './job-unregistered';
 import { enqueuedAttempts } from './retry';
 import type { SchedulerState } from './scheduler-state';
 import type { TaskHandle, TaskJobResult } from './task';
@@ -37,7 +38,8 @@ export async function dispatchOccurrence(
 ): Promise<DispatchedOccurrence | undefined> {
   // The occurrence, not `at`: a catch-up dispatch runs long after the instant it fires for,
   // and the payload has to describe the occurrence the email/report claims to be about.
-  const requests = handle.entries(occurrenceMs).map(([handleForJob, input], entry) => {
+  const entries = handle.entries(occurrenceMs);
+  const requests = entries.map(([handleForJob, input], entry) => {
     let tenantId: string | undefined;
     try {
       // The facade's refusal, at the one enqueue that does not go through it: an empty key.
@@ -72,6 +74,7 @@ export async function dispatchOccurrence(
     };
   });
   target.firing(handle.name);
+  for (const [handleForJob] of entries) warnUnregistered(handleForJob, target);
   // Jobs and watermark in ONE step (`SchedulerState.fire`). `undefined` is an occurrence some
   // other dispatcher already fired: nothing was queued, and nothing is reported as dispatched.
   // Under the fire's producer span, which stamps each request's `traceparent` (`job-instrument.ts`).

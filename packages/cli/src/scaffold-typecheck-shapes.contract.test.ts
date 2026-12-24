@@ -1,5 +1,6 @@
 // The scaffold drift gate's `x new --shape <shape>` part: each overlay over the scaffold it starts
 // from, compiled by the real `tsc`. A file of its own so its compiles run beside the other parts.
+// slow: one real tsc over a whole scaffold per shape, one at a time (eight at once ran a 16 GB runner out of memory).
 
 import { describe, expect, test } from 'bun:test';
 import {

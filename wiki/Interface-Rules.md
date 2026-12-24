@@ -63,7 +63,7 @@ receiving the shipped guard's fixes; a row keeps the rule and states where it do
 | `dialog-light-dismiss` | a raw `<dialog>` that does not close on Esc and an outside click (`closedby="any"`, or a commented opt-out), or whose own box carries the padding a backdrop-click fallback would read as outside |
 | `fixture-in-image` | a file the production image ships value-importing a devDependency or a test file |
 | `image-excluded-import` | a file the production image ships importing a path `docker/Dockerfile.dockerignore` drops |
-| `internal-href` | a literal internal link to a route `x.manifest.json` does not register |
+| `internal-href` | a literal internal link to a route `x.manifest.json` does not register; a `${…}` stands for any text, slashes included, so only a link no value could make right is listed |
 | `motion-reduced` | a moved box, a scroll-driven animation or `@view-transition` outside `(prefers-reduced-motion: no-preference)` |
 | `state-colour` | a state rule that repaints a coloured base's background without stating the text colour |
 

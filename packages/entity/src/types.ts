@@ -96,7 +96,7 @@ export type CountedIn =
  * on a bigint, so returning a row with a money column from an action crashed the response, and
  * `t.money` — the schema node that becomes the OpenAPI contract — rejected the framework's own row.
  */
-import type { MoneyValue, StandardSchemaV1 } from '@ultimat3/schema';
+import type { MoneyValue, SchemaNode, StandardSchemaV1 } from '@ultimat3/schema';
 import type { StateMachine, TransitionTable } from './state-machine';
 
 export type { MoneyValue };
@@ -209,6 +209,8 @@ export interface ColumnMeta {
    * than guess. Not on `$describe()`: the DDL is `jsonb` whatever it holds, so no hash moves.
    */
   readonly schema?: StandardSchemaV1<unknown, unknown>;
+  /** Drawn from where the published node says less than `$parse` holds. Not on `$describe()`. */
+  readonly sampledAs?: SchemaNode;
 }
 
 /** What `.sealed(options)` declared, resolved. */

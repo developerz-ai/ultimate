@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "f8d819cf9e14bac8",
+  "buildId": "f7dcad3d2f9d5e4f",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -6665,7 +6665,8 @@
           "path": "/connections",
           "filters": [
             "label",
-            "id"
+            "id",
+            "createdAt"
           ],
           "sorts": [
             "id",
@@ -6896,7 +6897,8 @@
             "title",
             "id",
             "authorId",
-            "status"
+            "status",
+            "createdAt"
           ],
           "sorts": [
             "id",
@@ -6965,7 +6967,8 @@
             "message",
             "id",
             "runId",
-            "kind"
+            "kind",
+            "at"
           ],
           "sorts": [
             "id",
@@ -7014,7 +7017,8 @@
             "jobId",
             "id",
             "connectionId",
-            "status"
+            "status",
+            "startedAt"
           ],
           "sorts": [
             "id",

@@ -71,6 +71,7 @@ import type { JobIntrospection } from './introspection';
 import { COUNTER_BUCKET_MS } from './introspection';
 import { pgTenantJobs } from './job-status-pg';
 import type { HeldLease, LeaseStore } from './leases';
+import { noQueueFix } from './no-queue';
 import type { StepStore } from './steps';
 
 /** How often `enqueue` sends its insert before it calls a refusal an index fault, not a race. */
@@ -89,7 +90,7 @@ function resolveExecutor(injected: PgExecutor | undefined): PgExecutor {
     // be "not configured". An executor is injected by the boot or the driver has none.
     cause:
       'postgresJobDriver() was called with no executor, and this driver has no ambient fallback',
-    fix: 'DATABASE_URL=<postgres url> x db migrate   # then x dev, with DATABASE_URL in .env so the boot builds the executor — or hand this process a queue with no database: export const runtime = { jobs: memoryJobDriver() } in apps/<app>/runtime.ts',
+    fix: noQueueFix(),
   });
 }
 

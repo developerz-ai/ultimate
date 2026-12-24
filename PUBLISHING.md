@@ -369,7 +369,7 @@ release section written into it, or a table row out of step with its file, is
 a row). A release with nothing pending and no commit since the previous tag is **refused** under the
 same code, never published as an empty section.
 
-**The major window** ([`wiki/Stability.md`](wiki/Stability.md)): from v30, at most one major per 90
+**The major window** ([`wiki/Stability.md`](wiki/Stability.md)): at most one major per 90
 days, counted between the dated `## X.0.0` headings. `--bump major` (or `--version X.0.0`) inside it
 is refused before a file moves (`X_RELEASE_MAJOR_WINDOW`), `--check` refuses it again before a tag,
 and the gate refuses a dated section that broke it. A break waits on `next`; the only exception is
@@ -389,23 +389,17 @@ an id with no row, or a row naming another release is `X_DOC_WORKAROUND_UNTABLED
 
 **Branches and dist-tags.** `main` ships minors and patches under `latest`; `next` holds the breaks
 and is gated on push; `next-sync.yml` merges `main` into it weekly (a conflict or a workflow-file change
-opens one issue with the push command, closed by the next clean run). Fixes, security fixes included,
-ship on the latest major only ([`SECURITY.md`](SECURITY.md)), so a superseded major keeps no branch
-and gets no patch: 32.2.3, 31.63.4 and 30.9.2 are the last of 32.x, 31.x and 30.x.
+opens one issue with the push command, closed by the next clean run).
 
-**The release workflows never move `latest` to an older major**, on npm or on GitHub. No such release
-is planned; the guards stay for the one somebody cuts anyway:
+**Only the latest major is released, and only from `main`.** Every fix, security fixes included, lands
+there; to get one, an app upgrades ([`SECURITY.md`](SECURITY.md)). What refuses the rest:
 
-| Guard | What it holds | Proven by |
+| Refused | By | Proven by |
 |---|---|---|
-| `scripts/dist-tag.ts`, in `release.yml`'s `check` job | the tag of every `npm publish`, read against npm's `latest`: `latest` for the current major, `maint-<major>` for an older one, `next` for a prerelease. No answer from the registry is no publish | `scripts/dist-tag.test.ts`, `scripts/release-workflow-shape.test.ts` |
-| `release-tag.yml`, before a tag exists | a version from `release/<major>.x` that is not a patch of that major, or that would not publish under `maint-<major>`, is refused. `workflow_run` runs `main`'s copy, so a line cut from an old tag meets it whatever scripts it carries | `scripts/release-tag-workflow-shape.test.ts` |
-| `release-tag.yml`, creating the Release | `--latest` is true for a release from `main` and false for any other | `scripts/release-tag-release-step.test.ts` |
-| `scripts/release.ts` | on `release/<major>.x` anything but a patch of that major (`X_RELEASE_LANE_PATCH_ONLY`), and a bump on any other `release/*` branch (`X_RELEASE_BRANCH_NAME`) | `scripts/release.test.ts` |
-| `scripts/registry-audit.ts` | a tree on an older major is audited against `maint-<major>`, so no fix line it prints moves `latest` back | `scripts/registry-audit-maint.test.ts` |
-
-`ci.yml` and `release-tag.yml` start on `release/[0-9]+.x` because the second and third guards sit
-behind that trigger.
+| a bump on a `release/*` branch (`X_RELEASE_BRANCH_NAME`), or to an older major than `origin/main` is at (`X_RELEASE_VERSION_INVALID`) | `scripts/release.ts`, before a file moves | `scripts/lib/release-preflight.test.ts` |
+| a tag or a GitHub Release from any other branch | `release-tag.yml` starts on `main` alone | `scripts/release-tag-workflow-shape.test.ts` |
+| publishing a tag whose commit is not on `main` (a prerelease: `main` or `next`) | `release.yml`'s `check` job | `scripts/release-lane-main-only.test.ts` |
+| publishing a version older than npm's `latest`, an older major included (`X_RELEASE_VERSION_INVALID`); no answer from the registry is no publish | `scripts/dist-tag.ts`, in the same job, which otherwise names the tag: `latest`, or `next` for a prerelease | `scripts/dist-tag.test.ts` |
 
 0. **On a major only:** `wiki/Upgrading.md` already carries a `## <previous major>.x → <new major>`
    section, written when the first breaking change landed — releasing it is deleting `unreleased`
@@ -440,15 +434,15 @@ behind that trigger.
    run published nothing. Read the state, never this paragraph:
    `bun run scripts/release.ts --check <version> --json`.
 
-   **It refuses three things before it writes anything**, `As of 2026-11-10`: a working tree with
+   **It refuses four things before it writes anything**, `As of 2026-12-24`: a working tree with
    changes in it (`X_RELEASE_TREE_DIRTY` — the release commit would carry them; the cause lists the
    paths), a version that does not move forward (`X_RELEASE_VERSION_INVALID` — `--version` at or
    below the current one, or `--version` and `--bump` together, where one used to win silently),
-   and a `release/*` branch that is not a `release/<major>.x` line (`X_RELEASE_BRANCH_NAME`).
+   a version of an older major than `origin/main` is at (the same code), and any `release/*` branch
+   (`X_RELEASE_BRANCH_NAME`).
 2. Commit on a branch named **`chore/release-X.Y.Z`**, open the `chore: release X.Y.Z` PR and merge
-   it. Never `release/X.Y.Z`: the 31.1.0 bump branch was, and `v31.1.0` was tagged on the PR head
-   instead of `main`'s merge commit (#1054); `ci.yml` and `release-tag.yml` now run on
-   `release/[0-9]+.x` only. **That is the whole
+   it. Never `release/X.Y.Z`: `scripts/release.ts` refuses it, because a bump branch named so was once
+   tagged on the PR head instead of `main`'s merge commit (#1054). **That is the whole
    release**, `As of 2026-10`, for a maintainer and `developerz-ai[bot]` alike — no hand tag, no
    `gh release create`. When ci.yml concludes `success` on the push of the **release commit** to
    `main` — its subject matches `scripts/lib/release-subject.ts`, so no later commit (a Dependabot
@@ -471,7 +465,8 @@ behind that trigger.
    at the existing tag. The manual equivalent stays legal: **Actions → release → Run workflow** with
    the tag selected and the version typed in.
 4. The workflow's **`check` job** runs first, with no environment and no `id-token`: the ref must
-   be `refs/tags/v*`, the tree must be stamped at the tag's version (`release.ts --check`), and
+   be `refs/tags/v*`, the tree must be stamped at the tag's version (`release.ts --check`), the commit
+   must be on `main`, the version must not be older than npm's `latest`, and
    ci.yml's whole run — the merged gate and every app, scaffold, package and container job beside
    it — must have concluded `success` on the tagged commit: read, never re-run, waiting up to 20
    minutes for a run still in flight. That run is a run of everything: ci.yml's `tested` job,
@@ -603,16 +598,16 @@ published is the signal; `bun run scripts/registry-audit.ts --json` names each g
 | `publishConfig.access: public` + `provenance: true` | every package.json |
 | a real `LICENSE` per package, tests excluded from `files` | enforced by the `package-shape` step |
 | `concurrency.cancel-in-progress: false` | an npm publish cannot be undone |
-| `release-tag.yml` on ci.yml's green push run of the release commit to `main` or a `release/<major>.x` branch (`release/[0-9]+.x`) | merging the release PR is the release, and only the release commit is tagged: a read-only `prepare` job, then a `cut` job with no checkout and no install — an annotated tag, a Release from the changelog section with `--verify-tag`, a dispatch of this workflow — held by `scripts/release-tag-workflow-shape.test.ts` |
+| `release-tag.yml` on ci.yml's green push run of the release commit to `main`, and to no other branch | merging the release PR is the release, and only the release commit is tagged: a read-only `prepare` job, then a `cut` job with no checkout and no install — an annotated tag, a Release from the changelog section with `--verify-tag`, a dispatch of this workflow — held by `scripts/release-tag-workflow-shape.test.ts` |
 | `scripts/release.ts --check <version>` in the `check` job | the tag and the manifests must be the same version, and a major is inside its window — see below |
-| `npm publish --tag "$DIST_TAG"`, the tag from `scripts/dist-tag.ts` in the `check` job | a release of an older major never moves `latest`; held by `scripts/release-workflow-shape.test.ts` |
+| `npm publish --tag "$DIST_TAG"`, the tag from `scripts/dist-tag.ts` in the `check` job | a version older than npm's `latest` is refused before the publish job starts; held by `scripts/release-lane-main-only.test.ts` |
 | ci.yml's whole run `success` on the tagged commit | nothing reaches the registry unverified: the framework gate (`verify`, the merge of every `gate` part) AND every tracked app, scaffold, per-package coverage bar and container build of the same run. It read the `verify` job alone until 2026-10, so a tag with a red app gate published. The workflow used to re-run `verify` itself with no services: the 21.0.0 run executed 10 of 342 live tests |
 | a package already on npm at the version is skipped | a failed publish is resumable (`gh run rerun <run-id> --failed`) |
 
 ### Why `--check` is a separate gate from `verify`
 
-The lockstep rule compares the 30 packages **to each other**, so 30 manifests all reading `1.2.0`
-pass `verify` while the tag says `v1.10.1` — and every publish then dies `EPUBLISHCONFLICT` on a
+The lockstep rule compares the packages **to each other**, so every manifest reading `1.2.0`
+passes `verify` while the tag says `v1.10.1` — and every publish then dies `EPUBLISHCONFLICT` on a
 version already on the registry, one package at a time, halfway through a release. `--check` anchors
 the comparison to the version read off the tag.
 
@@ -678,5 +673,5 @@ rather than reading the past: `bun run scripts/registry-audit.ts --json`.
   being true.
 - A wiki row that says "fixed in <version>" means fixed in a release you can install; an "on 1.2.0,
   do X" column beside one is for readers still pinned to 1.x.
-- Every major so far was a correctness sweep and none shipped a codemod, so each `BREAKING —` entry
-  names its own manual edit ([`wiki/Upgrading.md`](wiki/Upgrading.md)).
+- `x upgrade` applies the codemods a major ships and lists what is left; each `BREAKING —` entry
+  names its own edit ([`wiki/Upgrading.md`](wiki/Upgrading.md)).

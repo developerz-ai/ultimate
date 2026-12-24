@@ -436,8 +436,13 @@
  * (`driver-enqueue.ts`, `driver-pg-{next-run-sql,settle,stranded}.ts`, `worker-chores.ts`), the
  * steps a run still owes (`steps-{owed,write}.ts`, `settle-miss.ts`), `limiter-grant.ts`. And
  * `policy/src/non-answer.ts`, a rule that answered neither yes nor no.
+ * raised 1067 → 1075, measured 1075 (2026-12-24, the issue sweep, new files named against main): eight.
+ * action ×5: one submission per rendered form (`form-{gate,key,wait}.ts`, `landing-secret.ts`) and the
+ * lease that ends a killed run's key (`idempotency-lease.ts`). `db/src/transaction-revision.ts`, which
+ * stretch of a transaction a read belongs to. jobs ×2: a job no index registered
+ * (`job-unregistered.ts`), and what a process with no queue is told (`no-queue.ts`).
  */
-export const MIGRATE_CEILING = 1067;
+export const MIGRATE_CEILING = 1075;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

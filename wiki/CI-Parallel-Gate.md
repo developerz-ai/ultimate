@@ -121,11 +121,13 @@ This repository's own `ci.yml` commits the rows instead, `As of 2026-12-23`: a j
 matrix is a job every part waits on, 20-46 s before the first test. `bun run scripts/ci-gate-matrix.ts
 --write` takes the plan's groups and `needs`, cuts each into the shards its measured time asks for
 (seven unit, three live, two e2e), puts `typecheck` with `static` and names each row's test services;
-`scripts/ci-workflow-shape.test.ts` is red while the rows are not its answer. Every shard passes `--timings scripts/lib/ci/test-weights.json`, the per-file
-wall ms of one green run's unit parts, written by `bun run scripts/test-weights.ts <artifacts-dir>`
-(the download command is its header) and held canonical by
-`scripts/lib/ci/test-weights.test.ts`. As of 2026-11-16, from run 43903381662's own timings: three
-round-robin shards 378/343/207 s, three weighted 309 each, four weighted 232 each.
+`scripts/ci-workflow-shape.test.ts` is red while the rows are not its answer. Every shard passes `--timings <weights>`, the file its row
+names: `scripts/lib/ci/test-weights.json`, each file's median wall ms over the last ten or so green
+runs, written by `bun run scripts/test-weights.ts <artifacts-dir>…` (one directory a run; the download
+command is its header) and held canonical by `scripts/lib/ci/test-weights.test.ts`;
+`scripts/lib/ci/e2e-weights.json` for the two `e2e` shards, which no CI part times. `As of 2026-12-24`
+seven weighted `unit` shards are predicted at 146-152 s each, and two `e2e` shards at 155 s where a
+split by count ran 86 and 223 s.
 
 ### How much of the gate a commit owes
 

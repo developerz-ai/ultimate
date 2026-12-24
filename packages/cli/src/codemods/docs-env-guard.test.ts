@@ -18,13 +18,14 @@ describe('unit · codemod · docs-env-guard', () => {
     expect((await codemod.run(app)).changed).toEqual([]);
   });
 
-  test('an app that already names the guard, or reworded the table, is left alone', async () => {
+  test('an app that names the guard is left alone; one that reworded the table is told the row', async () => {
     const own = memoryCodemodApp({ [CLAUDE]: '| Config | mine | `undeclared-env` |\n' });
-    expect((await codemod.run(own)).changed).toEqual([]);
+    expect(await codemod.run(own)).toEqual({ changed: [], skipped: [] });
     const reworded = memoryCodemodApp({ [CLAUDE]: '# mine\n' });
     const result = await codemod.run(reworded);
     expect(result.changed).toEqual([]);
-    expect(result.skipped).toEqual([]);
+    expect(result.skipped.map((one) => one.path)).toEqual([CLAUDE]);
+    expect(result.skipped[0]?.diff).toContain(`+${ENVIRONMENT_ROW}`);
     expect(reworded.files[CLAUDE]).toBe('# mine\n');
   });
 });

@@ -2,9 +2,11 @@
 // answer rejects with a planted `X_DB_UNAVAILABLE`, and every call reaches the one shared driver.
 
 import { describe, expect, test } from 'bun:test';
+import { structuredLogger } from '@ultimat3/core';
+import { dbUnavailable } from '@ultimat3/db';
 import { memoryJobDriver } from '@ultimat3/jobs';
 import type { SimDecision, SimOp } from './job-sim-driver';
-import { isSimFault, SEND_AND_ANSWER, simDriver } from './job-sim-driver';
+import { isSimFault, isSimFaultLine, SEND_AND_ANSWER, simDriver } from './job-sim-driver';
 
 const request = (name: string, key: string) => ({
   name,
@@ -41,6 +43,36 @@ const rejection = async (promise: Promise<unknown>): Promise<unknown> => {
   }
   return expect.unreachable('the call resolved; a fault was expected');
 };
+
+describe('isSimFaultLine', () => {
+  /** The line core's logger writes for `error`: as text, and as the coded object. */
+  const linesOf = (error: unknown): readonly string[] => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    log.error('jobs.worker.settle-failed', { error: String(error) });
+    log.error('audit.sink.failed', { error });
+    log.error('nested', { line: lines[0] });
+    return lines;
+  };
+
+  test('a killed worker’s line and a lost answer’s are the pass’s own, however quoted', async () => {
+    for (const after of ['kill', 'lose'] as const) {
+      const { hooks } = recording({ enqueue: { before: 'send', after } });
+      const view = simDriver(memoryJobDriver(), hooks).viewFor('w1');
+      const error = await rejection(view.enqueue(request('a', 'k1')));
+      expect(linesOf(error).map(isSimFaultLine)).toEqual([true, true, true]);
+    }
+  });
+
+  test('a real unreachable database, and a line naming a worker, are not', () => {
+    expect(linesOf(dbUnavailable('connect ECONNREFUSED')).map(isSimFaultLine)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(isSimFaultLine('{"msg":"simulated worker \\"w1\\" started"}')).toBe(false);
+  });
+});
 
 describe('simDriver', () => {
   test('every queue and step call reaches the shared driver, each op named', async () => {

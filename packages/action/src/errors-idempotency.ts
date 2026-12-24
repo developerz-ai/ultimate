@@ -26,6 +26,8 @@ export class IdempotencyConflictError extends UltimateError {
         reason === 'payload-mismatch'
           ? '{ idempotencyKey: crypto.randomUUID() }   // a fresh Idempotency-Key per payload: this one already names a different request'
           : '{ idempotencyKey }   // resend with the SAME Idempotency-Key once the first one settles — a fresh crypto.randomUUID() here would run the mutation twice',
+      // On the wire too (`problem-meta-framework.ts`): one of the two clears by itself.
+      meta: { reason },
     });
   }
 }

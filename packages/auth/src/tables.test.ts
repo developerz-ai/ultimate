@@ -4,7 +4,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { pgliteClient, raw } from '@ultimat3/db';
-import { AUTH_TABLES } from './tables';
+import { AUTH_TABLES, SQL_AUTH_SERVER_TABLES } from './tables';
 
 const PGLITE_BOOT_MS = 30_000;
 const client = pgliteClient();
@@ -28,7 +28,14 @@ const columnsOf = async (table: string): Promise<readonly string[]> =>
     )
   ).map((row) => row.column_name);
 
-describe('AUTH_TABLES upgrades an older x_users in place', () => {
+const indexesOf = async (table: string): Promise<readonly string[]> =>
+  (
+    await client.query<{ indexdef: string }>(
+      raw(`select indexdef from pg_indexes where tablename = '${table}'`),
+    )
+  ).map((row) => row.indexdef);
+
+describe('AUTH_TABLES upgrades an older table in place', () => {
   test(
     'a 1.2 users table gains scopes and external_id, and a second boot changes nothing',
     async () => {
@@ -48,4 +55,52 @@ describe('AUTH_TABLES upgrades an older x_users in place', () => {
     },
     PGLITE_BOOT_MS,
   );
+
+  test('x_accounts and x_api_keys as 33.2 made them gain the index each growing read needs', async () => {
+    for (const table of ['x_accounts', 'x_api_keys']) {
+      await client.execute(raw(`drop table if exists ${table}`));
+    }
+    await client.execute(
+      raw(`create table x_accounts (
+        id uuid primary key, user_id uuid not null references x_users (id) on delete cascade,
+        provider text not null, provider_account_id text not null, access_token text,
+        refresh_token text, expires_at timestamptz, created_at timestamptz not null default now(),
+        unproven_email text, unique (provider, provider_account_id))`),
+    );
+    await client.execute(
+      raw(`create table x_api_keys (
+        id text primary key, prefix text not null unique, key_hash text not null, user_id uuid,
+        org_id uuid, scopes text[] not null default '{}', last_used_at timestamptz,
+        expires_at timestamptz, revoked_at timestamptz,
+        created_at timestamptz not null default now(), name text)`),
+    );
+    await apply(AUTH_TABLES);
+    expect(await indexesOf('x_api_keys')).toContain(
+      'CREATE INDEX x_api_keys_user_id_idx ON public.x_api_keys USING btree (user_id) WHERE (user_id IS NOT NULL)',
+    );
+    expect(await indexesOf('x_accounts')).toContain(
+      'CREATE INDEX x_accounts_user_id_idx ON public.x_accounts USING btree (user_id)',
+    );
+    expect(await indexesOf('x_api_keys')).toContain(
+      'CREATE INDEX x_api_keys_org_id_created_at_idx ON public.x_api_keys USING btree (org_id, created_at DESC, id COLLATE "C" DESC)',
+    );
+  });
+});
+
+describe('deleting a row another auth table references', () => {
+  // Postgres looks up every referencing row on a delete, and indexes no foreign key by itself.
+  test('finds what refers to it in an index, unless the table is swept', async () => {
+    await apply([...AUTH_TABLES, SQL_AUTH_SERVER_TABLES]);
+    const scanned = await client.query<{ reference: string }>(
+      raw(`select c.conrelid::regclass || '.' || a.attname as reference
+             from pg_constraint c
+             join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+            where c.contype = 'f' and not exists (
+              select 1 from pg_index i
+               where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1])
+            order by 1`),
+    );
+    // Every challenge issued deletes the expired ones first, so it holds minutes of them.
+    expect(scanned.map((row) => row.reference)).toEqual(['x_passkey_challenges.user_id']);
+  });
 });

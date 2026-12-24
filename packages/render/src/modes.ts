@@ -193,13 +193,14 @@ export function assertModeInvariants(config: RouteShape, ctx: ModeCheckContext):
   // stored and compared by nothing that had a measurement — a false green — so a key the type no
   // longer declares, arriving by a cast or from plain JS, is refused rather than carried.
   for (const key of Object.keys(config.budget)) {
-    if (key === 'js' || key === 'params') continue;
+    if (key === 'js' || key === 'params' || key === 'query') continue;
     throw new RouteModeInvalidError(
       `${ctx.file} declares budget.${key}, which nothing in the framework measures — only budget.js is weighed (x verify's budgets step). In ${ctx.file}, delete ${key}: the whole budget is the js key`,
       "budget: { js: '10kb' }",
     );
   }
   assertBudgetParams(config, ctx);
+  assertBudgetQuery(config, ctx);
 
   // `budget` is always on the descriptor; `budget.js` is the field that stays optional,
   // and its absence is the failure — site/ is 0kb until a route says otherwise, in bytes.
@@ -267,6 +268,42 @@ function assertBudgetParams(config: RouteShape, ctx: ModeCheckContext): void {
       `budget: { js: '${js}' }   // in ${ctx.file}: delete params and keep prerender — or delete prerender and keep params`,
     );
   }
+}
+
+/**
+ * `budget.query` is what a weighing asks with, so it must be a query this route's `load` is given:
+ * a `static` page is one file whatever follows the `?`, and an `isr` page sees only what
+ * `revalidate.query` lists. Anything else would weigh a page no visitor is served.
+ */
+function assertBudgetQuery(config: RouteShape, ctx: ModeCheckContext): void {
+  const given: unknown = config.budget.query;
+  if (given === undefined) return;
+  const js = config.budget.js ?? '…';
+  const drop = `budget: { js: '${js}' }   // in ${ctx.file}: delete query, keep js`;
+  const entries =
+    typeof given === 'object' && given !== null && !Array.isArray(given)
+      ? Object.entries(given)
+      : [];
+  if (entries.length === 0 || entries.some(([, value]) => typeof value !== 'string')) {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares budget.query that is not one string for each parameter the build should ask with`,
+      `budget: { js: '${js}', query: { <name>: '<value>' } }   // in ${ctx.file}`,
+    );
+  }
+  if (config.render === 'static') {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares budget.query with render: 'static', whose one file is served whatever the query`,
+      drop,
+    );
+  }
+  if (config.render !== 'isr') return;
+  const seen = config.revalidate?.query ?? [];
+  const unseen = entries.map(([name]) => name).filter((name) => !seen.includes(name));
+  if (unseen.length === 0) return;
+  throw new RouteModeInvalidError(
+    `${ctx.file} declares budget.query ${unseen.join(', ')}, which revalidate.query does not list: an isr page is never given it`,
+    `revalidate: { query: [${[...seen, ...unseen].map((name) => `'${name}'`).join(', ')}] }   // in ${ctx.file}, beside its ttl or tags — or delete it from budget.query`,
+  );
 }
 
 /** Default hydration timing per surface — `site/` ships nothing unless asked. */

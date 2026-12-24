@@ -290,7 +290,9 @@ describe('withAnonymousRequest', () => {
         expect(useRequestHeader(name)).toBeNull();
       }
       expect([...scope.requestHeaders.keys()]).toEqual([]);
+      expect(useRequestContext().sharedDocument).toBe(true);
     });
+    expect(ctx.sharedDocument).toBeUndefined();
     // The pipeline still knows who asked: it answers her privately.
     expect(ctx.actor).toBe(ALICE);
     expect(ctx.requestHeaders.get('cookie')).toBe('session=abc');

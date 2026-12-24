@@ -1,123 +1,55 @@
-// What `island-contain.ts` leaves open, asserted as it is today: the pins of the Known-Gaps row on
+// What `island-contain.ts` leaves open, asserted as it is today: the pin of the Known-Gaps row on
 // island errors. A red test here is a gap that closed: delete the row with it.
 
-import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 // why: Bun ships no recursive delete; `rm(…, { force: true })` removes a root that may not exist.
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a directory to a file.
 import { join } from 'node:path';
-import type { MountedIsland } from '@ultimat3/testing';
 import { mountIsland } from '@ultimat3/testing';
-import type { IslandBundle } from './island-bundle';
 import { buildIslands, writeIslands } from './island-bundle';
 import { clearIslandChunkCache } from './island-identity';
 import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'contain-gaps'));
-const PAGE = 'apps/web/app/post/page.tsx';
+const FILE = 'apps/web/app/post/alone.island.tsx';
 
-const FAILS = `
-import { createEffect, createRoot, createSignal } from 'solid-js';
+/** The one island of its app: built alone, on a Solid of its own, with no plugin in between. */
+const ALONE = `
+import { createEffect, createSignal } from 'solid-js';
 import { render } from '@solidjs/web';
-export function mount(el: HTMLElement, { at }: { at: string }) {
+export function mount(el: HTMLElement) {
   const [step, setStep] = createSignal(0);
-  const boom = (now: number) => { if (now === 1) throw new TypeError(at); };
-  if (at === 'outside') createRoot(() => { createEffect(() => step(), boom); });
-  render(() => {
-    if (at === 'compute') createEffect(() => { boom(step()); return 0; }, () => {});
-    return <p>{step()}</p>;
+  return render(() => {
+    createEffect(() => { if (step() === 1) throw new TypeError('compute'); }, () => {});
+    return <button onClick={() => setStep(step() + 1)}>{step()}</button>;
   }, el);
+}
+`;
+
+/** Two islands of one page that write their own DOM: a group, and no `render` in it. */
+const BARE = `
+import { createEffect, createRoot, createSignal } from 'solid-js';
+export function mount(el: HTMLElement) {
+  const [step, setStep] = createSignal(0);
+  createRoot(() => {
+    createEffect(() => step(), (now) => {
+      if (now === 9) throw new TypeError('bare');
+      el.textContent = String(now);
+    });
+  });
   return setStep;
 }
 `;
-const NEIGHBOUR = `
-import { createSignal } from 'solid-js';
-import { render } from '@solidjs/web';
-export function mount(el: HTMLElement) {
-  const [count, setCount] = createSignal(0);
-  render(() => <b>{count()}</b>, el);
-  return setCount;
-}
-`;
 
-type Set = (value: number) => void;
-
-let bundle: IslandBundle;
-let page: MountedIsland | undefined;
-let run = 0;
-const reported: string[] = [];
-const uncaught: string[] = [];
 const nativeMicrotask = globalThis.queueMicrotask;
 const logged = spyOn(console, 'error').mockImplementation(() => {});
-
-/** One turn of the event loop: every microtask Solid's flush and a report are queued on. */
-const settled = (): Promise<void> => Bun.sleep(0);
-
-/** Both islands on one document; the failing one's error reached, then its neighbour written. */
-async function failBeside(at: 'outside' | 'compute'): Promise<string | null> {
-  page = await mountIsland({
-    build: async () => bundle,
-    root: ROOT,
-    file: 'apps/web/app/post/neighbour.island.tsx',
-    globals: {
-      reportError: (error: Error) => reported.push(error.message),
-      // The browser's `error` event, which `clientErrors` also hears: a throw out of Solid's flush.
-      queueMicrotask: (task: () => void) =>
-        nativeMicrotask(() => {
-          try {
-            task();
-          } catch (error) {
-            uncaught.push(error instanceof Error ? error.message : 'not an Error');
-          }
-        }),
-    },
-  });
-  const out = join(ROOT, 'out', String(run++));
-  await writeIslands(bundle, out);
-  const resolve = bundle.resolverFor(PAGE);
-  const mount = async (name: string, el: HTMLElement): Promise<Set> => {
-    const chunk = (await import(join(out, resolve(`./${name}.island.tsx`).slice(1)))) as {
-      mount: (el: HTMLElement, props: object) => Set;
-    };
-    return chunk.mount(el, { at });
-  };
-  const other = document.createElement('div');
-  const go = await mount('fails', document.createElement('div'));
-  const set = await mount('neighbour', other);
-  await settled();
-  set(1);
-  await settled();
-  expect(other.textContent).toBe('1');
-  go(1);
-  await settled();
-  set(2);
-  await settled();
-  return other.textContent;
-}
 
 beforeAll(async () => {
   clearIslandChunkCache();
   await rm(ROOT, { recursive: true, force: true });
-  const write = (path: string, source: string) => Bun.write(join(ROOT, path), source);
-  await write('package.json', JSON.stringify({ name: 'contain-gaps-fixture' }));
-  await write('apps/web/app/post/fails.island.tsx', FAILS);
-  await write('apps/web/app/post/neighbour.island.tsx', NEIGHBOUR);
-  await write(
-    PAGE,
-    ['fails', 'neighbour'].map((name) => `island({ src: './${name}.island.tsx' });\n`).join(''),
-  );
-  bundle = await buildIslands(ROOT, { reuse: false });
-}, 60_000);
-
-beforeEach(() => {
-  reported.length = 0;
-  uncaught.length = 0;
-  logged.mockClear();
-});
-
-afterEach(() => {
-  page?.[Symbol.dispose]();
-  page = undefined;
+  await Bun.write(join(ROOT, 'package.json'), JSON.stringify({ name: 'contain-gaps-fixture' }));
+  await Bun.write(join(ROOT, FILE), ALONE);
 });
 
 afterAll(async () => {
@@ -126,14 +58,67 @@ afterAll(async () => {
   await rm(ROOT, { recursive: true, force: true });
 });
 
-test('known gap: an effect rooted outside render stops every island of its group', async () => {
-  // Reported, unlike the case below: what is lost is the neighbour, which stays at its last value.
-  expect(await failBeside('outside')).toBe('1');
-  expect([...uncaught, ...reported]).toContain('outside');
-});
-
 test('known gap: a throw in an effect`s compute function reaches the console and no reporter', async () => {
-  expect(await failBeside('compute')).toBe('2');
-  expect([...uncaught, ...reported]).toEqual([]);
+  const reported: string[] = [];
+  using page = await mountIsland({
+    build: (root) => buildIslands(root, { reuse: false }),
+    root: ROOT,
+    file: FILE,
+    globals: { reportError: (error: Error) => reported.push(error.message) },
+  });
+  for (const shown of ['1', '2']) {
+    page.fire('button', 'click');
+    await Bun.sleep(0);
+    // The island itself goes on: what is lost is the report.
+    expect(page.text('button')).toBe(shown);
+  }
+  expect(reported).toEqual([]);
   expect(logged.mock.calls.flat().map(String).join(' ')).toContain('compute');
-});
+}, 60_000);
+
+test('known gap: in a group that draws nothing with render, an ownerless root stops every island', async () => {
+  const root = join(ROOT, 'bare');
+  const PAGE = 'apps/web/app/post/page.tsx';
+  await Bun.write(join(root, 'package.json'), JSON.stringify({ name: 'contain-bare-gap' }));
+  await Bun.write(join(root, 'apps/web/app/post/one.island.tsx'), BARE);
+  await Bun.write(join(root, 'apps/web/app/post/two.island.tsx'), BARE);
+  await Bun.write(
+    join(root, PAGE),
+    "island({ src: './one.island.tsx' });\nisland({ src: './two.island.tsx' });\n",
+  );
+  const bundle = await buildIslands(root, { reuse: false });
+  const reported: string[] = [];
+  // Installs the document and the globals; its own mount is not looked at.
+  using _page = await mountIsland({
+    build: async () => bundle,
+    root,
+    file: 'apps/web/app/post/one.island.tsx',
+    globals: {
+      reportError: (error: Error) => reported.push(error.message),
+      // Solid's flush throws what halted it, which a browser hands to the same `error` event.
+      queueMicrotask: (task: () => void) =>
+        nativeMicrotask(() => {
+          try {
+            task();
+          } catch {}
+        }),
+    },
+  });
+  const out = join(ROOT, 'out', crypto.randomUUID());
+  await writeIslands(bundle, out);
+  const open = async (name: string, el: HTMLElement): Promise<(to: number) => void> => {
+    const url = bundle.resolverFor(PAGE)(`./${name}.island.tsx`).slice(1);
+    return ((await import(join(out, url))) as { mount: (el: HTMLElement) => () => void }).mount(el);
+  };
+  const other = document.createElement('div');
+  const fail = await open('one', document.createElement('div'));
+  const set = await open('two', other);
+  set(1);
+  await Bun.sleep(0);
+  expect(other.textContent).toBe('1');
+  fail(9);
+  await Bun.sleep(0);
+  set(2);
+  await Bun.sleep(0);
+  expect([other.textContent, reported]).toEqual(['1', ['bare']]);
+}, 60_000);

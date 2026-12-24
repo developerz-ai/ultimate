@@ -2,7 +2,7 @@
 // locale, 6 rows always so the box never jumps, the arrow step (flipped by `dir`, skipping what is
 // disabled), and the one day holding the tab stop. Pure, over `@ultimat3/time`'s plain dates.
 
-import { cachedFormatter } from '@ultimat3/core';
+import { cachedFormatter } from '@ultimat3/core/page';
 import {
   addPlainDays,
   addPlainMonths,

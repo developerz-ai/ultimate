@@ -6,7 +6,7 @@
 bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
 ```
 
-No Docker and no service: embedded Postgres, in-process NATS, local storage, a seeded database and a dev dashboard at `/_x`. `bun run setup` is not optional: `x new` installs nothing, so `x dev` straight after `cd` stops on `X_BUILD_FAILED` naming `bun install` → [Getting started](Getting-Started) · [Bare VM](Bare-VM).
+No Docker and no service: embedded Postgres, in-process NATS, local storage, a seeded database and a dev dashboard at `/_x`. `bun run setup` is not optional: `x new` installs nothing, so without it `bun run dev` answers `x: command not found` → [Getting started](Getting-Started) · [Bare VM](Bare-VM).
 
 **Look first: [the live demo](https://social-media.ultimate.demo.developerz.ai)**, a social network deployed from `main` on every green push. Fabricated data, every row decided by a policy. Source: [`dummy/social-media-clone/`](https://github.com/developerz-ai/ultimate/tree/main/dummy/social-media-clone).
 
@@ -53,7 +53,7 @@ Those facts are repeated on several pages because the wiki is plain markdown wit
 
 ## Tutorials
 
-Follow in order. Each page states what it was executed against in its own first line — tutorial 1 its own measurement. `As of 2026-11-03`, 2–4 were re-run by hand, whole, in the app tutorial 1 leaves, and 5 with Docker up to the point a real host is needed. `scripts/tutorial-run.ts` (workflow `tutorial-run.yml`, on `main` and weekly since 2026-11-19) runs 1–4 in order and never 5; it has not yet run green. A workaround for a gap fixed since has been removed rather than left to mislead.
+Follow in order. Each page states what it was executed against in its own first line — tutorial 1 its own measurement. `As of 2026-11-03`, 2–4 were re-run by hand, whole, in the app tutorial 1 leaves, and 5 with Docker up to the point a real host is needed. `scripts/tutorial-run.ts` (workflow `tutorial-run.yml`, on `main` and weekly since 2026-11-19) runs 1–4 in order and never 5, and is green, `As of 2026-12-24` (`gh run list --workflow tutorial-run.yml --branch main`). A workaround for a gap fixed since has been removed rather than left to mislead.
 
 | Page | You end with |
 |---|---|
@@ -129,7 +129,7 @@ Follow in order. Each page states what it was executed against in its own first 
 | [Observability](Observability) | counters, gauges, histograms, process and pool gauges, `MetricExporter`, the Prometheus body, `/metrics` on its own port, and what the chart still cannot reach |
 | [Known gaps](Known-Gaps) | every defect and unfinished seam in the published release, named |
 | [Upgrading](Upgrading) | one section per major with every manual edit, the newest first, each as a checklist, version skew — and how `x upgrade` walks them, one major per run |
-| [Stability](Stability) | what semver covers and what it does not, one major per 90 days from v30, which major gets fixes, deprecation, the security exception |
+| [Stability](Stability) | what semver covers and what it does not, at most one major per 90 days, which major gets fixes, deprecation, the security exception |
 | [Troubleshooting](Troubleshooting) | symptom → cause → fix |
 | [FAQ](FAQ) | why Bun only, why no GraphQL, is it production ready |
 | [Contributing](Contributing) | a pointer: `CONTRIBUTING.md` is the one contributor guide |

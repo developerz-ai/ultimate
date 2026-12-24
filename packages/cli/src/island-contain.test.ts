@@ -26,7 +26,12 @@ const Boom = () => boom('component');
 export function mount(el: HTMLElement, { at }: { at: string }) {
   const [step, setStep] = createSignal(0);
   const bad = (site: string) => at === site && step() === 1;
+  if (at === 'root made in mount') {
+    createRoot(() => { createEffect(() => step(), (now) => { if (now === 1) boom(at); }); });
+  }
+  if (at === 'effect made in mount') createEffect(() => step(), (now) => { if (now === 1) boom(at); });
   const stop = render(() => {
+    if (at === 'compute') createEffect(() => { if (step() === 1) boom(at); }, () => {});
     if (at === 'first component') boom(at);
     if (at === 'effect') createEffect(() => step(), (now) => { if (now === 1) boom(at); });
     if (at === 'first effect') createEffect(() => step(), () => { boom(at); });
@@ -58,6 +63,44 @@ export function mount(el: HTMLElement) {
   return { set: setCount, stop, runs: () => runs };
 }
 `;
+/**
+ * What a root made outside any component still owes its code: Solid's own `createRoot`, one read of
+ * it per line of `log`. `take(1)` throws under an error boundary the root holds itself.
+ */
+const KEEPER = `
+import {
+  createEffect, createErrorBoundary, createMemo, createRoot, createSignal, onCleanup,
+} from 'solid-js';
+export function mount(_el: HTMLElement, { first }: { first: boolean }) {
+  const log: string[] = [];
+  const [step, take] = createSignal(0);
+  const boom = (at: string): never => { throw new TypeError(at); };
+  const { dispose, write } = createRoot((dispose) => {
+    if (first) boom('first root');
+    log.push('ran');
+    const [value, write] = createSignal(1);
+    createEffect(() => value(), (now) => { log.push('saw ' + now); });
+    const shown = createErrorBoundary(() => {
+      createRoot(() => { createEffect(() => step(), (now) => { if (now === 1) boom('taken'); }); });
+      return 'fine';
+    }, (error) => 'took ' + (error() as Error).message);
+    createEffect(() => shown(), (now) => { log.push(now); });
+    onCleanup(() => { log.push('cleaned'); });
+    return { dispose, write };
+  });
+  const [note, say] = createSignal('');
+  createRoot(() => {
+    createEffect(() => step(), (now) => { if (now === 3) boom('held'); });
+    createEffect(() => note(), (now) => { if (now) log.push(now); });
+  });
+  createRoot(() => {
+    const failed = createMemo(() => (step() === 2 ? boom('read twice') : 0));
+    createEffect(() => failed(), () => {});
+    createEffect(() => failed(), () => {});
+  });
+  return { log, take, dispose, write, say };
+}
+`;
 const PICKER = `
 import { render } from '@solidjs/web';
 import { picked } from './picked';
@@ -78,11 +121,18 @@ interface Picker {
   readonly pick: (to: string) => void;
 }
 
+interface Keeper {
+  readonly log: readonly string[];
+  readonly take: (step: number) => void;
+  readonly dispose: () => void;
+  readonly write: (value: number) => void;
+  readonly say: (note: string) => void;
+}
+
 /** Installs the document every host below is made from; its own island is not looked at. */
 let page: MountedIsland | undefined;
 let bundle: IslandBundle;
 let reported: string[] = [];
-let run = 0;
 
 /** One turn of the event loop: every microtask Solid's flush and a report are queued on. */
 const settled = (): Promise<void> => Bun.sleep(0);
@@ -95,16 +145,17 @@ const host = (): HTMLElement => {
 };
 
 /** The page's islands as one document runs them: fresh module instances per call. */
-async function openPage() {
+async function openPage(built: IslandBundle = bundle) {
   page = await mountIsland({
-    build: async () => bundle,
+    build: async () => built,
     root: ROOT,
     file: 'apps/web/app/post/picker.island.tsx',
     globals: { reportError: (error: Error) => reported.push(error.message) },
   });
-  const out = join(ROOT, 'out', String(run++));
-  await writeIslands(bundle, out);
-  const resolve = bundle.resolverFor(PAGE);
+  // Never a path already imported, a repeated run of this file included: a module is cached by it.
+  const out = join(ROOT, 'out', crypto.randomUUID());
+  await writeIslands(built, out);
+  const resolve = built.resolverFor(PAGE);
   return async <T>(name: string, el: HTMLElement, props = {}): Promise<T> => {
     const url = resolve(`./${name}.island.tsx`);
     const island = (await import(join(out, url.slice(1)))) as {
@@ -126,9 +177,10 @@ beforeAll(async () => {
   await write('apps/web/app/post/fails.island.tsx', FAILS);
   await write('apps/web/app/post/neighbour.island.tsx', NEIGHBOUR);
   await write('apps/web/app/post/picker.island.tsx', PICKER);
+  await write('apps/web/app/post/keeper.island.tsx', KEEPER);
   await write(
     PAGE,
-    ['fails', 'neighbour', 'picker']
+    ['fails', 'neighbour', 'picker', 'keeper']
       .map((name) => `island({ src: './${name}.island.tsx' });\n`)
       .join(''),
   );
@@ -150,29 +202,35 @@ afterAll(async () => {
 });
 
 describe('an uncaught error in one island of a route group', () => {
-  test.each(['effect', 'expression', 'component', 'async', 'inner root'])(
-    'on update, in the %s: is reported once, and the others keep updating',
-    async (at) => {
-      const mount = await openPage();
-      const [failing, other] = [host(), host()];
-      const { go } = await mount<Failing>('fails', failing, { at });
-      const { set } = await mount<Neighbour>('neighbour', other);
-      await settled();
-      set(1);
-      await settled();
-      go(1);
-      await settled();
-      set(2);
-      await settled();
-      expect(other.textContent).toBe('server 2:none');
-      expect(reported).toEqual([at]);
-      expect(failing.textContent).toStartWith('server ');
-      // And the island itself draws the next value it can.
-      go(2);
-      await settled();
-      expect(failing.textContent).toStartWith('server 2');
-    },
-  );
+  test.each([
+    'effect',
+    'compute',
+    'expression',
+    'component',
+    'async',
+    'inner root',
+    'root made in mount',
+    'effect made in mount',
+  ])('on update, in the %s: is reported once, and the others keep updating', async (at) => {
+    const mount = await openPage();
+    const [failing, other] = [host(), host()];
+    const { go } = await mount<Failing>('fails', failing, { at });
+    const { set } = await mount<Neighbour>('neighbour', other);
+    await settled();
+    set(1);
+    await settled();
+    go(1);
+    await settled();
+    set(2);
+    await settled();
+    expect(other.textContent).toBe('server 2:none');
+    expect(reported).toEqual([at]);
+    expect(failing.textContent).toStartWith('server ');
+    // And the island itself draws the next value it can.
+    go(2);
+    await settled();
+    expect(failing.textContent).toStartWith('server 2');
+  });
 
   test.each(['first component', 'first expression', 'first effect'])(
     'on mount, in the %s: mount throws it, and what the island had is put back',
@@ -188,6 +246,75 @@ describe('an uncaught error in one island of a route group', () => {
       expect(other.textContent).toBe('server 1:none');
     },
   );
+});
+
+// Both builds: Solid's development one also refuses what the production one lets pass in silence.
+describe.each(['production', 'development'])('a root made outside a component, %s', (mode) => {
+  let built: IslandBundle;
+  beforeAll(async () => {
+    built =
+      mode === 'production'
+        ? bundle
+        : await buildIslands(ROOT, { reuse: false, development: true });
+  }, 60_000);
+
+  test('runs once, answers its value, and is disposed by its own hand', async () => {
+    const mount = await openPage(built);
+    const { log, write, dispose } = await mount<Keeper>('keeper', host(), { first: false });
+    await settled();
+    write(2);
+    await settled();
+    expect(log).toEqual(['ran', 'saw 1', 'fine', 'saw 2']);
+    dispose();
+    write(3);
+    await settled();
+    expect(log).toEqual(['ran', 'saw 1', 'fine', 'saw 2', 'cleaned']);
+    expect(reported).toEqual([]);
+  });
+
+  test('an error boundary of its own comes first', async () => {
+    const mount = await openPage(built);
+    const { log, take } = await mount<Keeper>('keeper', host(), { first: false });
+    await settled();
+    take(1);
+    await settled();
+    expect(log.at(-1)).toBe('took taken');
+    expect(reported).toEqual([]);
+  });
+
+  test('one failed read two effects share is reported once', async () => {
+    const mount = await openPage(built);
+    const { take } = await mount<Keeper>('keeper', host(), { first: false });
+    await settled();
+    take(2);
+    await settled();
+    expect(reported).toEqual(['read twice']);
+  });
+
+  test('one failing effect holds the rest of its root until it can run again, and no other', async () => {
+    const mount = await openPage(built);
+    const { log, take, say, write } = await mount<Keeper>('keeper', host(), { first: false });
+    await settled();
+    take(3);
+    await settled();
+    say('late');
+    write(2);
+    await settled();
+    expect([log.at(-1), reported]).toEqual(['saw 2', ['held']]);
+    take(4);
+    await settled();
+    expect(log.at(-1)).toBe('late');
+  });
+
+  test('its own code throwing is thrown to whoever made it', async () => {
+    const mount = await openPage(built);
+    const other = host();
+    const { set } = await mount<Neighbour>('neighbour', other);
+    await expect(mount<Keeper>('keeper', host(), { first: true })).rejects.toThrow('first root');
+    set(1);
+    await settled();
+    expect([other.textContent, reported]).toEqual(['server 1:none', []]);
+  });
 });
 
 describe('what containing them leaves as it was', () => {

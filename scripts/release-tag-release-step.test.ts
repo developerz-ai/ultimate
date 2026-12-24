@@ -1,5 +1,5 @@
-// What release-tag.yml's `cut` job tells GitHub, RUN and not grepped: which Release is marked
-// latest. `gh` is a stub on PATH that prints its arguments, so the step's own shell decides.
+// What release-tag.yml's `cut` job tells GitHub, RUN and not grepped: the Release it makes, and what
+// it prints when GitHub refuses. `gh` is a stub on PATH that prints its arguments, so the step's own shell decides.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp, chmod or recursive remove.
@@ -50,21 +50,17 @@ describe.skipIf(process.platform === 'win32')(
   () => {
     const release = step('GitHub Release from the tag');
 
-    test('latest is what the branch says: main and nothing else', () => {
-      expect(release.env?.['LATEST']).toContain("workflow_run.head_branch == 'main' }}");
-    });
-
-    test('a release from main is marked latest', () => {
-      const { code, out } = run(release, { VERSION: '33.2.0', LATEST: 'true' });
-      expect(out).toContain('<v33.2.0>');
-      expect(out).toContain('<--latest=true>');
+    test('it is marked latest, on the tag that already exists', () => {
+      const { code, out } = run(release, { VERSION: '33.2.0' });
+      expect(out).toContain('<v33.2.0><--verify-tag>');
+      expect(out).toContain('<--latest>');
       expect(code).toBe(0);
     });
 
-    test('a patch of an older line is not, and neither is the command a failure prints', () => {
-      const { code, out } = run(release, { VERSION: '32.2.2', LATEST: 'false', GH_EXIT: '1' });
-      expect(out).toContain('<--latest=false>');
-      expect(out).toContain('--title v32.2.2 --latest=false --notes-file notes.md');
+    test('a failure is red and prints the whole command that finishes the cut', () => {
+      const { code, out } = run(release, { VERSION: '33.2.0', GH_EXIT: '1' });
+      expect(out).toContain('--title v33.2.0 --latest --notes-file notes.md');
+      expect(out).toContain('gh workflow run release.yml --ref v33.2.0 -f version=33.2.0');
       expect(code).toBe(1);
     });
   },

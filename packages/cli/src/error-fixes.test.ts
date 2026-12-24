@@ -187,6 +187,45 @@ describe('unit · scanScopeFixes', () => {
     });
     expect((await scanScopeFixes(scope)).get('X_TEAPOT')?.[0]?.fix).toBe('x g island <value>');
   });
+
+  // `x errors explain` asks for one code, and lexing the whole framework for it was 80 % of the run.
+  test('asked for one code, answers its sites as the whole index does, and no other code', async () => {
+    const scope = await scopeWith({
+      'render/src/a.ts':
+        "const HOT = 'X_TEAPOT';\nthrow x({ code: HOT, fix: 'x a' });\nthrow x({ code: 'X_CUP', fix: 'x b' });",
+      'render/src/b.ts': "export const TEA_FIXES = { X_TEAPOT: 'x c' };",
+      'render/src/c.ts': "throw x({ code: 'X_TEAPOT_COLD', fix: 'x d' });",
+    });
+    const whole = await scanScopeFixes(scope);
+    expect(whole.get('X_TEAPOT')).toHaveLength(2);
+    expect([...(await scanScopeFixes(scope, 'X_TEAPOT'))]).toEqual([
+      ['X_TEAPOT', whole.get('X_TEAPOT') ?? []],
+    ]);
+    expect([...(await scanScopeFixes(scope, 'X_ABSENT'))]).toEqual([]);
+  });
+});
+
+// One process may explain a code and then list them all (an MCP host, this suite): a one-code read
+// kept as THE index would report every other code as raised nowhere.
+describe('unit · loadCodeFixes for one code', () => {
+  test(
+    'reads that code, keeps the ones read before it, and never stands in for the whole index',
+    async () => {
+      resetCodeFixes();
+      const one = await loadCodeFixes('X_DB_DRIFT');
+      expect([...one.keys()]).toEqual(['X_DB_DRIFT']);
+      expect(codeFixScan()).toBe('read');
+      await loadCodeFixes('X_UNAUTHENTICATED');
+      expect([...codeFixes().keys()].sort()).toEqual(['X_DB_DRIFT', 'X_UNAUTHENTICATED']);
+      const whole = await loadCodeFixes();
+      expect(whole.size).toBeGreaterThan(300);
+      expect(whole.get('X_DB_DRIFT')).toEqual(one.get('X_DB_DRIFT'));
+      // Loaded whole, a one-code ask is answered from it.
+      expect(await loadCodeFixes('X_DB_DRIFT')).toBe(whole);
+      expect(codeFixes()).toBe(whole);
+    },
+    REPO_SCAN_MS,
+  );
 });
 
 describe('unit · errors.explain projects the throw site', () => {

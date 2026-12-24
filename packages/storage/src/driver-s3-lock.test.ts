@@ -93,7 +93,7 @@ describe('put() with headers the Bun client cannot send', () => {
     const { fake, driver } = disk();
     await driver.put(KEY, bytesOf('x'), { contentType: 'text/plain' });
     expect(fake.signedCalls).toHaveLength(0);
-    expect(fake.store.get(KEY)?.type).toBe('text/plain');
+    expect(fake.store.get(KEY)?.type).toBe('text/plain;charset=utf-8');
   });
 
   test('an STS session token is sent and signed', async () => {

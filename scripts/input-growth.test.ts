@@ -1,6 +1,7 @@
 // The enforcement half of `scripts/input-growth.ts`: this file IS the build error. Every reader of
 // a stranger's text in the real tree is timed here, one test each, and the two versions that
 // shipped quadratic are timed beside them, so the check that let nothing through still can.
+// slow: each reader is timed at the largest input it accepts, over every shape; that time is the assertion.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { INPUT_ROWS, inputGrowthResult, sweepRow, tableFindings } from './input-growth';

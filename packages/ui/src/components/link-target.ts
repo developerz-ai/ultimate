@@ -5,7 +5,7 @@
 // `javascript:` used to pass through `href={props.href}` untouched AND read as internal (the test
 // was `/^https?:\/\//`), so it also lost `rel="noopener"`.
 
-import { safeUrl } from '@ultimat3/core';
+import { safeUrl } from '@ultimat3/core/page';
 
 export interface LinkTarget {
   /** `undefined` means emit no `href` at all: an inert anchor beats a live unchecked one. */

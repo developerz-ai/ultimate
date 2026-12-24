@@ -123,9 +123,11 @@ Tier 1. Tagged caching + THE invalidation graph.
   skew between pods; never score by the bare expiry. Changing the layout bumps the segment (`t2`)
   rather than migrating.
 - **Every tier stores codec TEXT, never the caller's object** (`value-codec.ts`: JSON + tagged
-  `Date`/`bigint`/`Map`/`Set`, app `$x` keys escaped). One shape whichever tier hit, no shared
+  `Date`/`bigint`/`Map`/`Set`/bytes/`URL`/`NaN`…, app `$x` keys escaped). One shape whichever tier hit, no shared
   mutable reference; a cycle, depth > 512 or a bigint > 4096 chars is `X_CACHE_VALUE_UNENCODABLE`
-  at the write. Only `x1:`-marked text is revived; unmarked (pre-codec) is plain `JSON.parse`.
+  at the write. Only marked text is revived; unmarked (pre-codec) is plain `JSON.parse`. `x1:` is the
+  first four tags, byte for byte; any later tag writes `x2:`, a miss to an older pod. A new tag takes a
+  new mark. A built-in no tag carries (`Error`, `RegExp`) warns once per kind (`cache.value.lossy`).
 - **`CacheTier.set` REJECTS, never throws synchronously** — `lruTier`/`memoTier` are
   `async` for that alone.
 - **A bust has no script.** `readBucket` pages `ZSCAN … COUNT 1000` — never a score/offset

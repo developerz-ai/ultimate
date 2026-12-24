@@ -47,6 +47,12 @@ export function copyObjectAnswer(
 ): Response {
   const found = sourceOf(fake, headers, headers['x-amz-copy-source-if-match']);
   if (found instanceof Response) return found;
+  if (found.from === key) {
+    return xmlError('InvalidRequest', 'trying to copy an object to itself', 400);
+  }
+  if (headers['if-none-match'] === '*' && fake.store.has(key)) {
+    return xmlError('PreconditionFailed', 'At least one precondition failed', 412);
+  }
   fake.store.set(key, { ...found.entry, bytes: found.entry.bytes.slice() });
   const recorded = fake.headersOf.get(found.from);
   if (recorded === undefined) fake.headersOf.delete(key);

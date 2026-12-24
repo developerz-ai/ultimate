@@ -3,12 +3,13 @@
 // registries one entry per line, the spread `api/index.ts` with a test that loads it. Additive: a
 // list or a setup this cannot restate is left alone and reported; it only keeps merging by hand.
 
-import { isJsonObject, stringField } from '@ultimat3/core';
 import { API_INDEX } from '../app-root';
-import { REGISTRY_FILES, withRegistryLines } from '../registry-lines';
+import { REGISTRY_FILES, REGISTRY_LINE_COMMENT, withRegistryLines } from '../registry-lines';
 import { BIN_SCRIPTS } from '../templates/scaffold-bin';
 import { MERGE_ATTRIBUTES, ROOT_GITATTRIBUTES_PATH } from '../templates/scaffold-gitattributes';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
+import { unrestated } from './merge-drivers-lists';
+import { setupScript } from './setup-script';
 
 /** `x new`'s install line: bare until 33.2.0, frozen on a runner since (`ci-frozen-install.ts`). */
 const INSTALL_ANCHOR = /^await bun\('install'.*\);\n/m;
@@ -49,34 +50,18 @@ unitTest('every listed primitive is registered under its export name', () => {
 /** The index declares `api`, so the generic test has something to import; else it is reported. */
 const EXPORTS_API = /^export const api = defineApi\(/m;
 
-/** `scripts.setup` from the app's package.json, when it declares one. */
-const setupCommand = (manifest: string | undefined): string | undefined => {
-  if (manifest === undefined) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(manifest);
-  } catch {
-    return undefined;
-  }
-  const scripts = isJsonObject(parsed) ? parsed['scripts'] : undefined;
-  return isJsonObject(scripts) ? stringField(scripts, 'setup') : undefined;
-};
-
 /**
  * A setup that is not `bin/setup.ts` (a bash `bin/setup`, a Makefile) is never edited — a shell
  * script has no anchor this can trust — but it is always reported, naming the file `bun run setup`
  * runs when the app holds it, else `package.json`, unless that file already installs the drivers.
  */
 async function foreignSetup(app: CodemodApp): Promise<CodemodSkip | undefined> {
-  const command = setupCommand(await app.read('package.json'));
-  for (const token of command?.split(/\s+/) ?? []) {
-    const path = token.replace(/^\.\//, '');
-    const held = path === '' ? undefined : await app.read(path);
-    if (held === undefined) continue;
-    if (held.includes('merge-driver install')) return undefined;
+  const script = await setupScript(app);
+  if (script?.text.includes('merge-driver install') === true) return undefined;
+  if (script !== undefined) {
     return {
-      path,
-      reason: `bun run setup runs ${path}, not ${BIN_SCRIPTS.setup}; add the line ${SHELL_INSTALL_STEP} after its install step`,
+      path: script.path,
+      reason: `bun run setup runs ${script.path}, not ${BIN_SCRIPTS.setup}; add the line ${SHELL_INSTALL_STEP} after its install step`,
     };
   }
   return {
@@ -128,6 +113,14 @@ export const codemod: Codemod = {
     }
     for (const path of REGISTRY_FILES) {
       await edit(app, path, (held) => withRegistryLines(path, held), changed);
+      const held = await app.read(path);
+      const left = held === undefined ? undefined : unrestated(path, held);
+      if (left !== undefined) {
+        skipped.push({
+          path,
+          reason: `${left}, so two branches that each add an entry there still conflict: put each entry on a line of its own under ${REGISTRY_LINE_COMMENT}`,
+        });
+      }
     }
     if (changed.includes(API_INDEX) && !(await app.exists(API_INDEX_TEST))) {
       if (EXPORTS_API.test((await app.read(API_INDEX)) ?? '')) {

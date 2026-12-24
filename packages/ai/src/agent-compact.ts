@@ -35,6 +35,7 @@ import type {
 } from './provider';
 import { estimateInputTokens, estimateTextTokens, isTruncated } from './provider';
 import { runMeter } from './run-meter';
+import { withoutThinking } from './thinking-blocks';
 
 export { COMPACTED_MARK, SUMMARY_INSTRUCTION } from './agent-compact-request';
 
@@ -224,7 +225,12 @@ export function compactor(input: CompactorInput): Compactor {
       );
     }
     if (summary === '') return failed('the summary call answered no text', summarised, result);
-    const compacted = [compactedHead(split.head, split.older, summarised, summary), ...split.kept];
+    // The kept turns' thinking was written after the turns the summary replaces: sent back, it is
+    // refused as another conversation's. All of it goes, never part (`./thinking-blocks`).
+    const compacted = [
+      compactedHead(split.head, split.older, summarised, summary),
+      ...withoutThinking(split.kept),
+    ];
     const after = measured({ ...base, messages: compacted });
     if (after >= before) {
       return failed('the summary was no shorter than the turns it replaced', summarised, result);

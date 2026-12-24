@@ -12,6 +12,7 @@ import { ambientTraceparent, directRequest, stagedRecord } from './enqueue-recor
 import { signalEnqueued, signalStaged } from './enqueue-signal';
 import { JobEnqueueBatchTooLargeError, OutboxNoTxError } from './errors';
 import type { JobHandle } from './job';
+import { warnUnregistered } from './job-unregistered';
 import type { EnqueueOptions, OutboxDeps, OutboxRecord, OutboxStore } from './outbox';
 import { refuseEnqueueTenant } from './tenant';
 
@@ -92,6 +93,7 @@ export async function enqueueMany<I>(
     }
     const requests = rows.map((row) => directRequest(handle, row.input, options, row.facts));
     const results: EnqueueResult[] = [];
+    warnUnregistered(handle, deps);
     for (const chunk of chunked(requests)) {
       // Before EVERY chunk: a direct write is one no transaction guard sees, and a scope abandoned
       // while chunk 3 was in flight must not start chunks 4 to 10.
@@ -103,6 +105,7 @@ export async function enqueueMany<I>(
   }
 
   const records = rows.map((row) => stagedRecord(handle, row.input, options, row.facts));
+  warnUnregistered(handle, deps);
   for (const chunk of chunked(records)) await stageAll(deps.store, tx, chunk);
   signalStaged();
   // As `enqueue` answers a staged row: the ids are the jobs' to be, and only the publish knows

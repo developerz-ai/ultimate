@@ -50,6 +50,31 @@ describe('samlIdentityProvider: complete', () => {
     expect(identity.claims['sessionIndex']).toBe('s-1');
   });
 
+  test('XML white space around a name is dropped; any other space is part of the name', async () => {
+    const idOf = async (nameId: string) => {
+      const login = await (await samlHarness()).begin();
+      return (await login.complete(await login.xml({ nameId }))).profile.providerAccountId;
+    };
+    expect(await idOf('\n  u-1001\t')).toBe('u-1001');
+    for (const other of ['u-1001\u00a0', '\u3000u-1001', '\ufeffu-1001', 'u-1001\u2028']) {
+      expect(await idOf(other)).toBe(other);
+    }
+  });
+
+  test('an address with a space of its own around it vouches for nobody else', async () => {
+    const profileOf = async (email: string) => {
+      const login = await (await samlHarness()).begin();
+      return (await login.complete(await login.xml({ email }))).profile;
+    };
+    expect(await profileOf(' ada@corp.example\n')).toMatchObject({
+      email: 'ada@corp.example',
+      emailVerified: true,
+    });
+    for (const other of ['\u00a0ada@corp.example', 'ada@corp.example\u00a0']) {
+      expect(await profileOf(other)).toMatchObject({ email: other, emailVerified: false });
+    }
+  });
+
   test('a response signed on both levels is accepted', async () => {
     const login = await (await samlHarness()).begin();
     expect(await refusalOf(login.complete(await login.xml({ signResponse: true })))).toBe(

@@ -21,6 +21,28 @@ const PROOF = t.optional(
     seed: t.optional(t.object({ entity: t.string, table: t.string, cause: t.string })),
   }),
 );
+/** The tenant proof's also carries what crossed: a leak the floor counts is named with its fix. */
+const TENANT = t.optional(
+  t.object({
+    verdict: t.string,
+    reason: t.optional(t.string),
+    unproven: t.optional(t.string),
+    unjudged: t.optional(t.string),
+    findings: t.optional(
+      t.array(
+        t.object({
+          code: t.string,
+          leg: t.string,
+          path: t.optional(t.string),
+          table: t.optional(t.string),
+          id: t.optional(t.string),
+          sweep: t.optional(t.boolean),
+          users: t.optional(t.boolean),
+        }),
+      ),
+    ),
+  }),
+);
 const CEILING = t.optional(
   t.object({
     verdict: t.string,
@@ -37,7 +59,7 @@ const REPORT = t.object({
       kind: t.string,
       name: t.string,
       outcome: t.string,
-      tenant: PROOF,
+      tenant: TENANT,
       crash: PROOF,
       scale: PROOF,
       statementCeiling: CEILING,

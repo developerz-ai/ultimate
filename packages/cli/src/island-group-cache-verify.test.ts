@@ -2,7 +2,7 @@
 // against entries on disk, without a build: the key, the stamps, the integrity of what a hit
 // serves, a write raced by an edit or an install, one that fails half-way, entries nobody reads.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 // why: `node:` by necessity — Bun ships no recursive delete, directory listing, mkdir, rename,
 // symlink or utimes.
 import { lutimes, mkdir, readdir, rename, rm, symlink, utimes } from 'node:fs/promises';
@@ -267,6 +267,18 @@ describe('sweepGroupCache', () => {
 
     await sweepGroupCache(ROOT, now);
     expect((await readdir(CACHE)).sort()).toEqual([`${key}.json`]);
+  });
+
+  test('an entry read under a test’s frozen clock is still alive at the next process’s sweep', async () => {
+    await writeGroup(ROOT, key, output(), later(), inputDigester());
+    setSystemTime(new Date(Date.UTC(2026, 0, 1)));
+    try {
+      expect(await readGroup(ROOT, key, inputDigester())).toBeDefined();
+    } finally {
+      setSystemTime();
+    }
+    await sweepGroupCache(ROOT, performance.timeOrigin + performance.now());
+    expect(await readdir(CACHE)).toEqual([`${key}.json`]);
   });
 });
 

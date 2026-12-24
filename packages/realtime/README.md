@@ -111,7 +111,7 @@ class — stay on `.`.
 | wire | `.` | `PROTOCOL_VERSION` (3), `encode`, `decode`, `Frame` |
 | the node | `./server` | `syncNode` / `listenSyncNode` (`sync` role) |
 | a socket's identity | `./server` | `SyncAuthenticator`, `SyncGrant`, `GrantBook`, `sweepGrants`, `DEFAULT_REAUTH_INTERVAL_MS` |
-| hooks | `.` | `useQuery` (and `pollEvery` for its `poll`), `useRecord`, `useRecords` (by key, or a whole type: `RecordSelection`), `useRecordChanges`, `useMutation`, `useMutationQueue`, `useOutbox`, `useConnection`, `useChannel`, `usePresence`, `hasPageSocket`, `installRealtime`, `resetPageRealtime` (tests) |
+| hooks | `.` | `useQuery` (and `pollEvery` for its `poll`), `useRecord`, `useRecords` (by key, or a whole type: `RecordSelection`), `useRecordChanges`, `useMutation`, `useMutationQueue`, `useOutbox`, `useRefusedWrites` (type `RefusedWrite`), `useConnection`, `useChannel`, `usePresence`, `hasPageSocket`, `installRealtime`, `resetPageRealtime` (tests) |
 | channel records, no replicator | `./server` | `recordPublisher` — an app's committed rows as channel `records`, sequenced per producer ([below](#channel-records-with-no-replicator)) |
 | channels | `.` | `channel`, `channelRef`, `ChannelHandle`, `topic`, `readPresence`, the channel frame types; `registeredChannels`, and `clearChannels` / `restoreChannels(snapshot)` (tests — `@ultimat3/testing`'s file boundary restores the snapshot) |
 | first paint | `.` | `holdFirstPaint`, `FIRST_PAINT_HOLD_MS` (1 s) — what the island bootstrap awaits before `mount`, for an island that reads the store or the outbox: the boot's restore and the open outbox, capped (#506). An island taking only `useChannel` / `usePresence` / `useConnection` never awaits it and is never hidden, nor is one taking `useQuery` / `useRecord` in an app that declares no `persist: true` entity |
@@ -301,6 +301,7 @@ import {
   useQuery,
   useRecord,
   useRecords,
+  useRefusedWrites,
 } from '@ultimat3/realtime';
 
 declare const orgId: string;
@@ -327,6 +328,7 @@ const like = useMutation(LIKE_POST);                                // await lik
 const connection = useConnection();                                 // .offline .online .reconnectAt .updateAvailable
 const writes = useMutationQueue();                                  // .pending .failed
 const outbox = useOutbox();                                         // .size — queued, not yet sent
+const refused = useRefusedWrites();                                 // .writes, .dismiss(key) — refused on replay
 const feedChannel = useChannel(orgFeed, { orgId }, { onEvent });   // records → the store; events → onEvent
 const room = usePresence(orgFeed, { orgId });                      // the channel's roster
 ```
@@ -336,7 +338,10 @@ const room = usePresence(orgFeed, { orgId });                      // the channe
 same engine runs in-page. Writes that find no network go to the page's outbox — overlay kept — and
 replay over HTTP, under their original idempotency keys, when the socket comes back; `useOutbox().size`
 counts them until the server takes each one, so an island's "sent when you reconnect" notice reads
-the queue itself. The outbox is
+the queue itself. A replay the server refuses for good leaves the queue and is `useRefusedWrites()`'s,
+input and error, until dismissed; `mayHaveLanded: true` on one says the server failed on it and it may
+have been saved first. An answer that may pass keeps its place (`outbox-verdict.ts`), and one still
+running on the server is asked about again by a timer (`outbox-ask-again.ts`). The outbox is
 the page boot's (`@ultimat3/realtime/boot`): an island only reads it off the page. On a page the
 CLI renders no boot for (no scope tag, so nothing on it persists) the island's runtime chunk opens
 no outbox, and such a write is refused like any other — rejected, overlay taken back — never held
@@ -480,11 +485,13 @@ wire.
 | changes queued in one live window's lane | 1,024 (`DEFAULT_MAX_LANE_DEPTH`) | `new LiveQueryRegistry({ maxLaneDepth })` | nothing refused: the change is shed for that window, which is staled and re-read by the next queued change; counted as `registry.changesShed` |
 | how long one entry's SHARED snapshot read may hold its slot | 30s | `new LiveQueryRegistry({ readDeadlineMs })` | `X_TIMEOUT`, to that read's caller AND every subscriber joined to it |
 | channel topics per socket | 64 | `new ChannelHub({ maxTopicsPerSocket })` | `X_SUBSCRIPTION_LIMIT` |
+| distinct channel topics per actor (anonymous: per network), across its sockets | 2,048 (`DEFAULT_MAX_TOPICS_PER_ACTOR`) | `new ChannelHub({ maxTopicsPerActor })` | `X_SUBSCRIPTION_LIMIT` |
 | distinct channel topics per node | 10,000 | `new ChannelHub({ maxTopicsPerNode })` | `X_SUBSCRIPTION_LIMIT` |
 | outbound bytes buffered on one socket | 1 MiB | `syncNode({ maxBufferedBytes })` | the frame is dropped and `send` answers `false` |
 | dropped frames before that socket is closed | 32 | `syncNode({ maxDroppedFrames })` | close `1013` (`overloaded`), reason `backpressure` |
 | time one socket may route no frame | 120s | `syncNode({ idleTimeoutMs })` | close `4001` (`idle`), reason `idle timeout` |
 | time one grant's `refresh()` may hold the re-auth pass | 10s (10 000 ms) | `syncNode({ grantRefreshDeadlineMs })` | reported and skipped: the grant stays expired and is asked again next pass |
+| time a renewed socket's channels and live queries may go without one being re-decided | the same 10s | the same option | reported, and that socket is closed `1008`: it dials again and every seat is decided afresh |
 | retained patch bytes per node | 64 MiB | `new RingChangeBuffer({ maxBytes, maxBytesPerQuery })` | eviction, then a re-snapshot on resume |
 | array lengths and `input` nesting in a frame | `FRAME_LIMITS` | none — a hard ceiling | `X_PROTOCOL_VERSION` |
 

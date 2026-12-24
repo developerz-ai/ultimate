@@ -3,7 +3,7 @@
 // index, so a streaming body keeps every finished block's node and only the open one redraws.
 
 import type { JSX } from '@solidjs/web';
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { headingIds } from '../content/heading-slug';
 import type { Language } from '../content/highlight';
 import { parseMarkdown } from '../content/markdown-parse';

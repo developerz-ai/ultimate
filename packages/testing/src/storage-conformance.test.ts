@@ -107,6 +107,18 @@ describe(testName('unit', 'a disk that breaks the contract fails conformance'), 
     await screen.run({ disk: memory() });
   });
 
+  test('a copy that refuses its own key', async () => {
+    const inner = memory();
+    const refusing: StorageDriverLike = {
+      ...inner,
+      copy: async (from, to, options) =>
+        from === to ? expect.unreachable('InvalidRequest') : inner.copy(from, to, options),
+    };
+    const self = check('a key copied onto itself');
+    await expect(self.run({ disk: refusing })).rejects.toThrow();
+    await self.run({ disk: memory() });
+  });
+
   test('a streamRange that skips the key check', async () => {
     const inner = memory();
     const unsafe: StorageDriverLike = {

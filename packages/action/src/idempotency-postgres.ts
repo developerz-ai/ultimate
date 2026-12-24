@@ -41,6 +41,10 @@ create index if not exists x_idempotency_created_at_idx on x_idempotency (create
 alter table x_idempotency add column if not exists tx_bound boolean not null default false;
 
 alter table x_idempotency add column if not exists redacted boolean not null default false;
+
+alter table x_idempotency add column if not exists lease_ms bigint;
+
+alter table x_idempotency add column if not exists settled_at timestamptz;
 `;
 
 /**
@@ -56,8 +60,8 @@ alter table x_idempotency add column if not exists redacted boolean not null def
  * row, and re-running the second is the double charge.
  */
 export const SQL_IDEMPOTENCY_RESERVE = `
-insert into x_idempotency (key, id, request_hash, status, tx_bound)
-values ($1, $2, $3, 'in-flight', $5)
+insert into x_idempotency (key, id, request_hash, status, tx_bound, lease_ms)
+values ($1, $2, $3, 'in-flight', $5, $7)
 on conflict (key) do update
    set id           = excluded.id,
        request_hash = excluded.request_hash,
@@ -66,6 +70,8 @@ on conflict (key) do update
        failure      = null,
        redacted     = false,
        tx_bound     = excluded.tx_bound,
+       lease_ms     = excluded.lease_ms,
+       settled_at   = null,
        created_at   = now()
  where x_idempotency.created_at < now() - make_interval(secs => $4::double precision)
     or (x_idempotency.status = 'in-flight'
@@ -75,9 +81,19 @@ returning key, id, request_hash, status, value, failure, redacted,
           (extract(epoch from created_at) * 1000)::bigint as created_at
 `;
 
+/**
+ * Whether a row's run is lost. The lease is the run's own, a LENGTH from `created_at` and never an
+ * end beside it: a pod of the release before this one reclaims a row without knowing the column, and
+ * the lease then starts again with the row. A row it reserved has none, and is never lost.
+ */
+const LEASE_OVER = `status = 'in-flight'
+         and created_at + lease_ms * interval '1 millisecond' < now()`;
+
 export const SQL_IDEMPOTENCY_GET = `
 select key, id, request_hash, status, value, failure, redacted,
-       (extract(epoch from created_at) * 1000)::bigint as created_at
+       (extract(epoch from created_at) * 1000)::bigint as created_at,
+       (${LEASE_OVER}) as lapsed,
+       (extract(epoch from now() - settled_at) * 1000)::bigint as settled_ms
   from x_idempotency
  where key = $1
    and created_at >= now() - make_interval(secs => $2::double precision)
@@ -97,7 +113,7 @@ select key, id, request_hash, status, value, failure, redacted,
  */
 export const SQL_IDEMPOTENCY_SETTLE = `
 update x_idempotency set status = 'settled', value = $2::jsonb, failure = null,
-       redacted = $4::boolean
+       redacted = $4::boolean, settled_at = clock_timestamp()
  where key = $1 and id = $3::uuid and status = 'in-flight'
 returning key
 `;
@@ -106,6 +122,15 @@ export const SQL_IDEMPOTENCY_FAIL = `
 update x_idempotency set status = 'failed', value = null, failure = $2::jsonb,
        redacted = false
  where key = $1 and id = $3::uuid and status = 'in-flight'
+returning key
+`;
+
+/** The age and the id judged and the record taken in one statement: nobody's clock but this one's. */
+export const SQL_IDEMPOTENCY_END_LOST = `
+update x_idempotency set status = 'failed', value = null, failure = $2::jsonb,
+       redacted = false
+ where key = $1 and id = $3::uuid
+   and ${LEASE_OVER}
 returning key
 `;
 
@@ -128,6 +153,8 @@ interface IdempotencyRow {
   readonly redacted?: boolean | undefined;
   /** `bigint`, which every Postgres client hands back as a string. */
   readonly created_at: number | string;
+  readonly lapsed?: boolean | null | undefined;
+  readonly settled_ms?: number | string | null | undefined;
 }
 
 export interface PostgresIdempotencyStoreOptions {
@@ -232,7 +259,9 @@ export function postgresIdempotencyStore(
     keepsRedaction: true,
     windowMs,
 
-    async reserve(key, requestHash): Promise<IdempotencyReservation> {
+    async reserve(key, requestHash, leaseMs): Promise<IdempotencyReservation> {
+      // Never past the window, which frees the row anyway: an interval has an end, a ceiling may not.
+      const lease = leaseMs === undefined ? null : Math.min(Math.ceil(leaseMs), windowMs);
       // A bounded loop, not a `while (true)`: the only way the insert and the read can both come
       // back empty is a concurrent `release`/`purgeExpired` deleting the row between them, and a
       // caller losing that race twice is a store nobody should keep retrying against.
@@ -247,6 +276,7 @@ export function postgresIdempotencyStore(
           windowSecs,
           boundTx() !== undefined,
           reclaimSecs(),
+          lease,
         ]);
         const row = claimed[0];
         if (row !== undefined) return { record: toRecord(row), created: true };
@@ -294,6 +324,11 @@ export function postgresIdempotencyStore(
         reservationId,
       ]);
       fenced(rows, key, reservationId, 'fail');
+    },
+
+    async endLost(key, failure, reservationId): Promise<boolean> {
+      const params = [key, JSON.stringify(failure), reservationId];
+      return (await exec.query(SQL_IDEMPOTENCY_END_LOST, params)).length > 0;
     },
 
     // Fenced, and silent when it matches nothing: a release is a pre-handler cleanup, so a record
@@ -354,6 +389,8 @@ function toRecord(row: IdempotencyRow): IdempotencyRecord {
     ...(failure === undefined ? {} : { failure }),
     ...(row.redacted === true ? { redacted: true } : {}),
     createdAt: Number(row.created_at),
+    ...(row.lapsed === true ? { lapsed: true } : {}),
+    ...(row.settled_ms == null ? {} : { settledMs: Number(row.settled_ms) }),
   };
 }
 

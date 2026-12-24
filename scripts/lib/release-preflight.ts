@@ -1,12 +1,11 @@
 // What `scripts/release.ts` refuses before it rewrites a single file: a working tree with changes
-// in it, a `release/*` branch that is not `release/<major>.x`, and a version that does not move
-// forward. Plus the one tag command it prints, so every tag this repo tells a reader to cut is
-// annotated. Pure — release.ts does the one `git status` and the one `git branch --show-current`.
+// in it, a `release/*` branch, a version of an older major than main's, and a version that does not
+// move forward. Plus the one tag command it prints, so every tag this repo tells a reader to cut is
+// annotated. Pure — release.ts does the git reads.
 
 import { renderFixShellArg } from '@ultimat3/core';
 import { UNRELEASED_PATH } from './changelog-format';
 import type { Finding } from './log';
-import { maintenanceMajor } from './release-lane';
 
 /** How many dirty paths a refusal names before it summarises the rest. */
 export const DIRTY_PATHS_SHOWN = 12;
@@ -59,36 +58,44 @@ export function treeDirtyFindings(
   ];
 }
 
-/**
- * GitHub's branch filter for exactly `release/<major>.x` (`+` is one-or-more of the preceding
- * character, `.` is literal). `release-tag.yml` and `ci.yml` carry it verbatim, held there by
- * `scripts/release-tag-workflow-shape.test.ts`; `maintenanceMajor` (`release-lane.ts`) is the same
- * rule locally.
- */
-export const MAINTENANCE_BRANCH_GLOB = 'release/[0-9]+.x';
+/** The one sentence every refusal of an older major, or of another branch, carries. */
+export const ONLY_LATEST_MAJOR = 'only the latest major is released; land the fix on main';
 
 /**
- * A bump branch named `release/X.Y.Z` is refused. `release/*` reads as an older major's line to a
- * human, and was one to the workflows until #1054: ci.yml ran on the bump branch's push and
- * release-tag.yml tagged v31.1.0 on the PR head, off main's history. `undefined` or `''` is a
- * detached HEAD (CI's checkout), which names no branch to refuse.
+ * Every bump on a `release/*` branch is refused: a release is cut from main and nowhere else.
+ * `release/31.1.0`, a bump branch, was read as an older major's line and tagged on the PR head, off
+ * main's history (#1054), and a branch so named can never be deleted (the `release/*` ruleset).
+ * `undefined` or `''` is a detached HEAD (CI's checkout), which names no branch to refuse.
  */
 export function branchNameFindings(
   branch: string | undefined,
   version: string,
 ): readonly Finding[] {
-  if (
-    branch === undefined ||
-    !branch.startsWith('release/') ||
-    maintenanceMajor(branch) !== undefined
-  ) {
-    return [];
-  }
+  if (branch === undefined || !branch.startsWith('release/')) return [];
   return [
     {
       code: 'X_RELEASE_BRANCH_NAME',
-      cause: `the bump is on branch ${JSON.stringify(branch)}; \`release/*\` names an older major's line (\`release/<major>.x\`), and a bump branch named like one is tagged off main's history`,
-      fix: `git switch -c ${renderFixShellArg(bumpBranch(version), 'chore/release-<version>')}   # then rerun the bump there; a bump PR's branch is chore/release-<version>`,
+      cause: `the bump is on branch ${JSON.stringify(branch)}, and no release is cut from a \`release/*\` branch: ${ONLY_LATEST_MAJOR}`,
+      fix: `git switch main && git switch -c ${renderFixShellArg(bumpBranch(version), 'chore/release-<version>')}   # then rerun the bump there; a bump PR's branch is chore/release-<version>`,
+      at: 'scripts/release.ts',
+    },
+  ];
+}
+
+const majorOf = (version: string): number => numbers(version)[0] ?? 0;
+
+/**
+ * A bump of a tree older than main's major, whatever its branch is called: an older tag checked out
+ * to patch. `main` is the version origin's main stamps; `undefined`, a clone that has not fetched it,
+ * refuses nothing here, and `scripts/dist-tag.ts` asks npm the same question before a publish.
+ */
+export function olderMajorFindings(version: string, main: string | undefined): readonly Finding[] {
+  if (main === undefined || majorOf(version) >= majorOf(main)) return [];
+  return [
+    {
+      code: 'X_RELEASE_VERSION_INVALID',
+      cause: `${version} is of an older major than ${main}, which main is at: ${ONLY_LATEST_MAJOR}`,
+      fix: 'git switch main && bun run scripts/release.ts --bump patch --dry-run --json   # the release that carries the fix',
       at: 'scripts/release.ts',
     },
   ];

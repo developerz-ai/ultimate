@@ -49,7 +49,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `verify-drift-owner.ts` | `drift`: an `app.config.ts` under `apps/`/`packages/` is `X_APP_ROOT_NESTED`: one app (image, migration owner) per repo |
 | `verify-exercise.ts` / `cmd-exercise.ts` / `exercise-*.ts` | `exercise`: `x exercise --json` as a child, red on its findings |
 | `verify-floor.ts` | `x.verify.json`: a floor step that ran zero tests is `X_VERIFY_SUITE_VANISHED` |
-| `verify-strict.ts` / `verify-skip-reason.ts` / `verify-guard-baseline.ts` / `verify-merge-skips.ts` | `strict` + `skip` (`X_VERIFY_STRICT_UNRUN`), each zero-check step's reason, per-guard `guardBaseline` † |
+| `verify-{strict,skip-reason,guard-baseline,merge-skips}.ts` | `strict` + `skip` (`X_VERIFY_STRICT_UNRUN`), each zero-check step's reason, per-guard `guardBaseline` † |
 | `verify-live.ts` / `verify-services.ts` | `live`: nothing answering → the gate starts `docker/docker-compose.test.yml`; can't → `X_TEST_SERVICES_UNAVAILABLE`, red if floored and none ran, else a warning |
 | `verify-e2e.ts` / `doctor-browser.ts` | `e2e` floored with no Chrome is `X_VERIFY_E2E_BROWSER_MISSING`; `x doctor` reports the browser |
 | `coverage-remap.ts` / `coverage-island.ts` / `island-bundle-options.ts` | a coverage build credits island chunk lines to their sources via the chunk's source map |
@@ -59,7 +59,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `verify-contract-diff.ts` | `contract-diff`: baseline `x.manifest.json` at HEAD, in CI at the merge base † |
 | `verify-factories.ts` | `unit` lints `<app>/packages/db/factories.ts` (`X_TEST_FACTORY_INVALID`) |
 | `verify-seeds.ts` / `verify-seeds-probe.ts` | `unit` runs the seeds in a child on `x exercise`'s scratch database; an uncoded throw is `X_SEED_FAILED` † |
-| `boundary-findings.ts` / `app-boundaries.ts` / `boundary-cuts.ts` / `package-boundaries.ts` | surface + layer rules (across app workspaces too), `X_BOUNDARY_PACKAGE_TO_APP`; a `fix:` is the concrete cut † |
+| `boundary-{findings,cuts}.ts` / `app-boundaries*.ts` / `package-boundaries.ts` | surface + layer rules, across app workspaces too; `-route-files`: a page no scan reads; a `fix:` is the cut † |
 | `app-transport.ts` / `browser-{transport,import-chain,barrel-cut}.ts` / `transport-*.ts` / `binding-names.ts` / `import-closure.ts` / `server-barrels.ts` | `boundaries`: one browser transport; a server barrel below an island is cut at its first hop † |
 | `guards.ts` / `guard-sources.ts` | an app's `guards/*.ts`, run on `boundaries`; ONE shared walk (`GuardSources`) † |
 | `guards-built-in.ts` / `guards-built-in-refusal.ts` | shipped guards run from the installed CLI, never a copy; `guards/shipped.json` is the opt-in and the severities; `x g guard <shipped>` is `X_GUARD_BUILT_IN` |
@@ -73,14 +73,14 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `unscanned-admin.ts` | `manifest`: a `defineAdmin()` outside the app scan (`apps/*/src/`) is `X_ADMIN_UNSCANNED` |
 | `tool-gate-names.ts` · `verify-mcp-mount.ts` | `manifest`: a gate on no tool · `expose` and no `POST /mcp` |
 | `verify-role-load.ts` / `verify-role-load-probe.ts` | `manifest`: what a worker never registers (`X_ROLE_LOAD_INCOMPLETE`) † |
-| `async-pages.ts` / `live-routes.ts` / `budgets.ts` / `budgets-measure.ts` / `budgets-unmeasured.ts` | `budgets` riders: async `Page` with no `load`, unimported live read, bytes per route, unweighed routes † |
+| `async-pages.ts` / `live-routes.ts` / `budgets{,-measure,-unmeasured}.ts` | `budgets` riders: async `Page` with no `load`, unimported live read, bytes per route, unweighed routes † |
 | `budgets-freshness.ts` / `verify-budgets-build.ts` | stale or missing stats: the step builds first (`x build --target static`) † |
 | `app-agents-md.ts` / `app-env.ts` / `app-openapi.ts` / `app-manifest.ts` | `manifest` and `contract-diff` ‡ |
-| `schema-drift.ts` / `drift.ts` / `drift-replica-identity.ts` / `db-destructive.ts` / `db-ungeneratable.ts` | `drift`: snapshot vs declarations, the source hash, the header markers ‡ |
+| `schema-drift{,-rule}.ts` / `drift{,-replica-identity}.ts` / `db-{destructive,ungeneratable}.ts` | `drift`: snapshot vs declarations (`-rule`: a lost rule's fix), the source hash, header markers ‡ |
 | `db-rolling.ts` / `doctor-rolling.ts` | `drift`'s rolling rail (`X_MIGRATION_ROLLING_UNSAFE`) † |
 | `redundant-indexes.ts` / `doctor-redundant-indexes.ts` | covered indexes (never described, so a plain `gen` drops one a snapshot holds): `x doctor` lists them |
-| `schema-dump-drift.ts` | also the dump-vs-newest-snapshot rail, no database (`X_DB_DRIFT`) ‡ |
-| `i18n-registration.ts` / `i18n-audit.ts` / `admin-catalog-keys.ts` | `i18n`; a mounted admin's keys come from `AdminApp.catalogKeys()` (`X_CATALOG_MISSING_KEYS`) † |
+| `schema-dump-drift*.ts` | the dump vs the newest snapshot, no database (`X_DB_DRIFT`); an undeclared index's fix ‡ |
+| `i18n-registration{,-keys}.ts` / `i18n-audit.ts` / `admin-catalog-keys.ts` | `i18n`: absent, placeholder and misspelt keys; a mounted admin's from `AdminApp.catalogKeys()` † |
 | `error-unthrown.ts` / `unthrown-codes.ts` | host check: a registered code nothing throws is listed in `UNTHROWN_CODES`; stale is `X_ERROR_CODE_UNTHROWN_STALE` † |
 | `lint-findings.ts` | `lint`: `biome check --reporter=json` as one finding per diagnostic |
 | `i18n-app-key-shapes.ts` | every shape whose literal is a catalog key; `i18n-app-key-shapes.test.ts` reads `blocks`, so a new block reds until listed |
@@ -160,12 +160,12 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `page-navigation.ts` | the client router for `navigation.client` surfaces, built once for every target † |
 | `page-speculation.ts` | Speculation Rules for documents without the router (`navigation.speculation`) ‡ † |
 | `static-document.ts` | a served `static` page: `304` on `If-None-Match`; container keeps the document (never `x dev`) † |
-| `island-{bundle,groups,route-*,contain,outputs,build-pool,group-cache,cache-inputs,store,sources,runtime}.ts` / `island-vendor*.ts` / `island-realtime*.ts` / `solid-loader.ts` | islands, named by their final bytes: one `Bun.build` per route group, cached in `.x/cache/islands/` † |
+| `island-{bundle,groups,route-*,contain,contain-names,outputs,build-pool,group-cache,cache-inputs,store,sources,runtime}.ts` / `island-vendor*.ts` / `island-realtime*.ts` / `solid-loader.ts` | islands, named by their final bytes: one `Bun.build` per route group, cached in `.x/cache/islands/` † |
 | `local-cli.ts` / `local-cli-handoff.ts` | a global `x` hands over to the app's own CLI † |
 | `serve-prebuilt.ts` / `serve-prebuilt-paths.ts` | the image's prebuilt store; a boot that built anything logs `X_IMAGE_NOT_PREBUILT` † |
 | `dev-*.ts` | `x dev` only: dashboard sources, traces, the N+1 ledger, watcher, reload, lock, port |
 | `cmd-stop.ts` / `cmd-stop-spec.ts` | `x stop`: the lock's pid only, SIGTERM, wait; a reused pid's lock is cleared, unsignalled; `X_DEV_STOP_TIMEOUT` † |
-| `dev-lock-live.ts` / `db-{migrate,rollback}-pass.ts` / `dev-db-*.ts` | beside a live `x dev` on the embedded database, `x db migrate\|rollback` run in it (`POST /_x/db/…`); other writes refuse † |
+| `dev-lock-live*.ts` / `db-{migrate,rollback}-pass.ts` / `dev-db-*.ts` | beside a live embedded `x dev`: migrate, rollback and reads (`-read`) run in it (`/_x/db`); `startDb` refuses the rest † |
 | `dev-dashboard-guard.ts` / `loopback-host.ts` | `/_x`: loopback `Host` (`X_DEV_HOST_REFUSED`) and peer (`X_DEV_PEER_REFUSED`) † |
 | `dev-host.ts` / `dev-tls*.ts` | `x dev --host`, `--tls` † |
 | `doctor-pooler.ts` / `runtime-statement-bound.ts` | the statement bound and a pooler's refusal, one finding, one boot line † |
@@ -175,7 +175,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | File | Job |
 |---|---|
 | `cmd-build.ts` / `image-prepare.ts` | `x build`: static gate first; `prebuilt` is the Dockerfile's own `RUN` † |
-| `prerender.ts` / `measure-scope.ts` / `static-report.ts` / `static-*.ts` | the static export; weigh-only renders as `measurementActor()` † |
+| `prerender{,-weigh}.ts` / `measure-scope.ts` / `static-*.ts` | the static export; weigh-only renders as `measurementActor()`, `-weigh`: was that the page † |
 | `sw-artifacts.ts` / `pwa-artifacts.ts` / `favicon.ts` | the service worker, the web manifest, `/favicon.ico` |
 | `cmd-db.ts` / `migrations.ts` / `db-*.ts` (generate, branch, seed, backfill, subscribes, accept-created) | one migration engine for `x db` and `ROLE=migrate` † |
 | `cmd-db-rollback.ts` / `db-rollback-consent.ts` / `db-applied-edits.ts` | `x db rollback`: on a named deploy, or an external non-loopback database, every id named in `ROLLBACK_ALLOW_DESTRUCTIVE`; `gen` refuses an edited applied migration |

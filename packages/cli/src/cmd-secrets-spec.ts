@@ -1,7 +1,7 @@
 // `x secrets`'s declaration, apart from its body: the parser, `x help` and the `errors` step
 // read it without loading `cmd-secrets.ts`, which `registry.ts` imports only when the command runs.
 
-import { ENV_SCHEMA_EXPORT } from './app-env';
+import { ENV_SCHEMA_EXPORT } from './app-env-export';
 import type { CommandSpec } from './parse';
 
 export const SECRETS_SUBCOMMANDS = ['show', 'init', 'edit', 'set', 'rotate'] as const;

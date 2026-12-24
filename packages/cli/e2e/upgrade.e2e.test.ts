@@ -19,6 +19,8 @@ import { tempTree } from '@ultimat3/testing';
 import type { ExecResult } from '../src/exec';
 import { exec, execOutput } from '../src/exec';
 import { LOCAL_CLI_BIN } from '../src/local-cli';
+import type { ScaffoldServices } from './scaffold-services-fixture';
+import { SERVICES_STOP_MS, scaffoldServices } from './scaffold-services-fixture';
 
 /** A real release, published forever, from before `x upgrade` existed. */
 const FROM = '29.4.0';
@@ -48,6 +50,7 @@ let tree: TempTree | undefined;
 let work = '';
 let app = '';
 let registry: ReturnType<typeof Bun.spawn> | undefined;
+let services: ScaffoldServices | undefined;
 let env: Record<string, string | undefined> = {};
 
 const must = async (result: Promise<ExecResult>): Promise<ExecResult> => {
@@ -100,13 +103,22 @@ describe.skipIf(!required && !npmAnswers())('x upgrade, one real hop', () => {
   // ~49k entries. Measured: 0.7–1.3 s on a local NVMe, 5.46 s on the ubuntu runner under
   // `--coverage` (ci run 42392549959, attempt 1), which bun's 5 s hook default failed as a timeout
   // though nothing was wrong. A minute is ten times the slowest measured, not a guess.
-  // The tree ends the registry it tracks, waits for it, and only then removes everything.
-  afterAll(() => tree?.dispose(), 60_000);
+  // The tree ends the registry it tracks, waits for it, and only then removes everything. The hop's
+  // gate started the app's own Postgres, Redis, NATS and S3: they go first, while the config that
+  // names them is still there, and a stop that failed still removes the tree.
+  afterAll(async () => {
+    try {
+      await services?.stop(app);
+    } finally {
+      await tree?.dispose();
+    }
+  }, 60_000 + SERVICES_STOP_MS);
 
   beforeAll(async () => {
     tree = tempTree('ultimate-upgrade-e2e-');
     work = realpathSync(tree.path);
     app = join(work, 'hopper');
+    services = scaffoldServices('hopper');
     registry = tree.track(
       Bun.spawn(
         [
@@ -147,6 +159,7 @@ describe.skipIf(!required && !npmAnswers())('x upgrade, one real hop', () => {
     // that would still be writing under `work` when the tree is removed.
     env = {
       ...tree.gitEnv,
+      ...services.env,
       NPM_CONFIG_REGISTRY: url,
       BUN_INSTALL_CACHE_DIR: join(work, 'bun-cache'),
       TMPDIR: work,
@@ -230,9 +243,14 @@ describe.skipIf(!required && !npmAnswers())('x upgrade, one real hop', () => {
 
     // The gate really ran, and a scaffold one hop on is green. `budgets` alone may be red: nothing in
     // this hop has built, and that step's finding names the build.
-    expect(report.data.verify.failed.filter((step: string) => step !== 'budgets')).toEqual([]);
+    // The findings are the message: `["typecheck"]` alone sent its reader to run the hop again.
+    const { failed, findings } = report.data.verify;
+    expect(
+      failed.filter((step: string) => step !== 'budgets'),
+      JSON.stringify(findings, null, 2),
+    ).toEqual([]);
     expect(report.data.verify.summary.length).toBeGreaterThan(0);
-    for (const finding of report.data.verify.findings) {
+    for (const finding of findings) {
       expect(finding.code).toStartWith('X_');
       expect(finding.fix.length).toBeGreaterThan(0);
     }

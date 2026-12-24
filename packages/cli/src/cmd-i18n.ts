@@ -23,14 +23,16 @@ import { auditApp, resolveDefaultLocale, scanSource, seedCatalog, syncCatalog } 
 import { syncI18nIndex } from './i18n-index';
 import { localeParityFindings } from './i18n-locale-parity';
 import { writeNewLocale } from './i18n-new-locale';
+import { checkRegistration, unanswered } from './i18n-registration';
 import {
-  checkRegistration,
   isLoudMiss,
   loudMiss,
+  type MisspeltKey,
   missingKeyFindings,
-  unanswered,
+  misspeltFinding,
+  misspeltKeys,
   withPlaceholdersMissing,
-} from './i18n-registration';
+} from './i18n-registration-keys';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
 import { quoteArg } from './shell-quote';
@@ -112,7 +114,13 @@ async function runCheck(root: string): Promise<CommandResult> {
   const parityLocales = new Set(parity.map((finding) => finding.meta?.['locale'])).size;
 
   const findings: Finding[] = [
-    ...missingKeyFindings(report, layout),
+    ...missingKeyFindings({
+      root,
+      report,
+      catalogs,
+      layout,
+      from: resolveDefaultLocale(registration.defaultLocale, catalogs),
+    }),
     ...registration.findings,
     ...parity,
   ];
@@ -247,19 +255,23 @@ async function runAdd(root: string, ctx: CommandContext): Promise<CommandResult>
  * through the same two functions the check reads it through: `auditCatalogs` rather than
  * `missingFrom`, because a `pl` catalog defining `items_many` and no bare `items` is complete and a
  * plain key diff would seed a placeholder over it, then `withPlaceholdersMissing` so "missing"
- * means here exactly what it means to the gate.
+ * means here exactly what it means to the gate. A misspelling is handed back unwritten: with it in
+ * the catalog the bad call type-checks, and `tsc` was the one check that had caught it.
  */
 async function untranslatedKeys(
   root: string,
   catalogs: Readonly<Record<string, Catalog>>,
   locale: string,
-): Promise<readonly string[]> {
+): Promise<{ readonly keys: readonly string[]; readonly misspelt: readonly MisspeltKey[] }> {
   const extraction = await scanSource(root);
   // `reference` as `auditApp` passes it: an app whose default is not `en` is told to sync its default
   // over a key `en` holds alone, and this list is all that command can add.
   const audit = auditCatalogs({ extraction, catalogs, reference: DEFAULT_LOCALE });
   const report = withPlaceholdersMissing(audit, catalogs);
-  return report.locales.find((audit) => audit.locale === locale)?.missing ?? [];
+  const misspelt = misspeltKeys(report, catalogs);
+  const slips = new Set(misspelt.map(({ usage }) => usage.key));
+  const missing = report.locales.find((audit) => audit.locale === locale)?.missing ?? [];
+  return { keys: missing.filter((key) => !slips.has(key)), misspelt };
 }
 
 const placeholderCatalog = (keys: readonly string[]): Catalog =>
@@ -330,11 +342,12 @@ async function runSync(root: string, ctx: CommandContext): Promise<CommandResult
   // The admin's keys first, so a value the default locale already carries for one (copied, marked)
   // wins over a label read off the key.
   const admin = await adminCatalog(locale, seeded);
+  const owed = seeded ? await untranslatedKeys(root, catalogs, locale) : undefined;
   const source = {
     ...admin,
-    ...(seeded
-      ? placeholderCatalog(await untranslatedKeys(root, catalogs, locale))
-      : seedCatalog(catalogs[from] ?? {})),
+    ...(owed === undefined
+      ? seedCatalog(catalogs[from ?? ''] ?? {})
+      : placeholderCatalog(owed.keys)),
   };
   const { merged, added } = syncCatalog(target, source);
   // Into the locale's own form: a split locale's key lands in its namespace file, created if new.
@@ -351,7 +364,8 @@ async function runSync(root: string, ctx: CommandContext): Promise<CommandResult
 
   const total = catalogKeys(merged).length;
   // Same as `runAdd`: the merge landed, and a finding still fails the run.
-  const findings = [...indexFindings, ...app.findings];
+  const slips = (owed?.misspelt ?? []).map((slip) => misspeltFinding(slip, locale, layout));
+  const findings = [...slips, ...indexFindings, ...app.findings];
   return {
     ok: findings.length === 0,
     command: 'i18n',

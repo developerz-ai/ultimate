@@ -1,7 +1,7 @@
 // The committed per-file test weights ci.yml's gate shards are dealt on (`x verify --shard i/n
-// --timings <file>`): read from one CI run's artifacts, kept only where a part measured the file
-// itself, rendered canonically, and the shard loads they predict. The writer is
-// `scripts/test-weights.ts`; the dealer is `shardFiles` (packages/cli/src/verify-shard.ts).
+// --timings <file>`): read from CI runs' artifacts, kept only where a part measured the file
+// itself, the median of the runs, rendered canonically, and the shard loads they predict. The
+// writer is `scripts/test-weights.ts`; the dealer is `shardFiles` (packages/cli/src/verify-shard.ts).
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
@@ -10,6 +10,17 @@ import { shardFiles } from '../../../packages/cli/src/verify-shard';
 
 /** Repo-relative: the file every gate shard passes to `--timings`, and the slow-test guard reads. */
 export const WEIGHTS_FILE = 'scripts/lib/ci/test-weights.json';
+
+/**
+ * The browser suites' own weights, in Bun's `--timings` format. Apart from `WEIGHTS_FILE`, because
+ * no CI part records an `e2e` file's time (one serial `bun test`, no `--timings`), so the writer
+ * would drop them. Measured in one local run, 2026-12-24, each half then scaled to the seconds its
+ * CI shard took (86.4 and 223.0, the mean of twelve green runs): a two-way deal needs the ratio of
+ * the files, and the scale keeps it the runner's. Refresh, with Chrome and the test Postgres:
+ *   bun test --timeout=60000 --timings=scripts/lib/ci/e2e-weights.json --update-timings \
+ *     $(git ls-files packages | grep -E '\.e2e\.test\.tsx?$')
+ */
+export const E2E_WEIGHTS_FILE = 'scripts/lib/ci/e2e-weights.json';
 
 /** The committed document. `files` is repo-relative test path → integer wall ms on a CI runner. */
 export interface TestWeights {
@@ -62,6 +73,28 @@ export function freshWeights(parts: readonly MeasuredPart[]): Record<string, num
     }
   }
   return files;
+}
+
+/**
+ * Each file's median over `runs`, over the runs that measured it. One run is one draw of seven
+ * runners, and a runner is up to a third off the mean (docs/history/ci-split.md, 2026-12-24): the
+ * median is what a deal can stand on.
+ */
+export function medianWeights(
+  runs: readonly Readonly<Record<string, number>>[],
+): Record<string, number> {
+  const seen = new Map<string, number[]>();
+  for (const run of runs) {
+    for (const [file, ms] of Object.entries(run)) seen.set(file, [...(seen.get(file) ?? []), ms]);
+  }
+  return Object.fromEntries(
+    [...seen].map(([file, all]) => {
+      const sorted = all.sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      const [low, high] = [sorted[sorted.length % 2 === 0 ? mid - 1 : mid], sorted[mid]];
+      return [file, Math.round(((low ?? 0) + (high ?? 0)) / 2)];
+    }),
+  );
 }
 
 /** The one spelling of the file: sorted keys, two-space JSON, a trailing newline. */

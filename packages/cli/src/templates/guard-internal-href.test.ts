@@ -106,4 +106,71 @@ describe('unit · shipped guard · internal-href', () => {
     expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:7`, `${PAGE}:10`]);
     expect(report.warnings[0]?.cause).toContain(`answers /posts/\${…}/edti`);
   });
+
+  // #1868: `row.key` is `fr/bnp`, so `/banks/${row.key}` is the two-segment page. Only the text
+  // around a value is known: how many segments the value fills is not.
+  test('a value may hold a slash: its link is dead only when no number of segments would answer', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': JSON.stringify({
+        routes: [
+          { url: '/' },
+          { url: '/banks/:country/:slug' },
+          { url: '/banks/:country/:slug/edit' },
+          { url: '/reports/monthly/:id' },
+        ],
+      }),
+      [PAGE]: [
+        'export const links = (row: Row, id: string) => [',
+        `  { href: \`/banks/\${row.key}\` },`,
+        `  { href: \`/banks/\${row.key}/edit\` },`,
+        `  { href: \`/banks/\${row.key}?tab=fees\` },`,
+        `  { href: \`/reports/\${row.period}/\${id}\` },`,
+        `  { href: \`/\${row.path}\` },`,
+        '  // Dead whatever the value holds: nothing under it, or nothing ending so.',
+        `  { href: \`/bankz/\${row.key}\` },`,
+        `  { href: \`/banks/\${row.key}/edit/history\` },`,
+        `  { href: \`/reports/yearly/\${id}\` },`,
+        "  { href: '/banks/fr' },",
+        '];',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([
+      `${PAGE}:8`,
+      `${PAGE}:9`,
+      `${PAGE}:10`,
+      `${PAGE}:11`,
+    ]);
+  });
+
+  test('a value where the locale goes is the prefix; a string added to is no whole link', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': JSON.stringify({
+        routes: [{ url: '/about' }],
+        locales: ['en', 'es'],
+      }),
+      [PAGE]: [
+        'export const links = (locale: string, id: string) => [',
+        `  { href: \`/\${locale}/about\` },`,
+        `  { href: \`/\${locale}/abuot\` },`,
+        '];',
+        "const href = '/posts/' + id;",
+        "location.href = '/gone';",
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:3`, `${PAGE}:6`]);
+  });
+
+  // #1775: one shipped scanner that never ended hung the whole gate.
+  test('a large page, no quote or brace of it closed, is read in one pass', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': MANIFEST,
+      [PAGE]: 'href={`/a'.repeat(20_000),
+      'apps/web/site/quotes/page.tsx': 'href="/a \n'.repeat(20_000),
+      'apps/web/site/values/page.tsx': `const x = { href: \`${'/${a'.repeat(20_000)}\` };`,
+      'apps/web/site/links/page.tsx': '<a href="/gone">x</a>\n'.repeat(20_000),
+    });
+    expect(report.warnings.length).toBeGreaterThanOrEqual(20_000);
+  }, 10_000);
 });

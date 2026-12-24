@@ -3,7 +3,7 @@
  * JPY renders without decimals and KWD with three, without a per-locale special case.
  */
 
-import { assertLocale, cachedFormatter } from '@ultimat3/core';
+import { assertLocale, cachedFormatter } from '@ultimat3/core/page';
 import { exponentOf } from './currency';
 import { fractionDigitsInvalid } from './errors';
 import { type Money, toDecimalString } from './money';

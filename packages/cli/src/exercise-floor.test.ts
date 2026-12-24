@@ -4,7 +4,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { ExerciseRecord } from '@ultimat3/testing';
 import { fixProblem } from './error-contract';
-import { judgeUnproven, readExerciseFloor, unprovenTally } from './exercise-floor';
+import {
+  judgeUnproven,
+  readExerciseFloor,
+  unjudgedWarnings,
+  unprovenTally,
+} from './exercise-floor';
 import { floorProblemFindings, parseVerifyFloor } from './verify-floor';
 
 const reached = (name: string, over: Partial<ExerciseRecord> = {}): ExerciseRecord =>
@@ -23,6 +28,37 @@ const unproven = (name: string): ExerciseRecord =>
 
 const ALL_UNPROVEN = [unproven('feed'), unproven('search'), unproven('inbox')];
 
+const unjudged = (name: string): ExerciseRecord =>
+  reached(name, {
+    kind: 'action',
+    tenant: {
+      verdict: 'proven',
+      unjudged: "x_sessions: the pass plants no row of A's there",
+    },
+  });
+
+describe('unit · unjudgedWarnings', () => {
+  test('a primitive the tenant proof could not judge is named, never counted proven or red', () => {
+    const records = [unjudged('signOut'), reached('ok', { tenant: { verdict: 'proven' } })];
+    const [line, ...more] = unjudgedWarnings(records);
+    expect(more).toEqual([]);
+    expect(line).toContain('did not judge 1 primitive(s)');
+    expect(line).toContain('action signOut');
+    expect(line).toContain('x_sessions');
+    // Outside the ratio: an app holding `unprovenMax: 0` stays green on it.
+    expect(unprovenTally(records).unproven).toEqual([]);
+    expect(judgeUnproven(records, { unprovenMax: 0 })).toEqual({ findings: [], warnings: [] });
+  });
+
+  test('three are named and the rest counted; none is no line', () => {
+    const [line] = unjudgedWarnings(['a', 'b', 'c', 'd', 'e'].map(unjudged));
+    expect(line).toContain('action c');
+    expect(line).not.toContain('action d');
+    expect(line).toContain('and 2 more');
+    expect(unjudgedWarnings([reached('ok'), unproven('feed')])).toEqual([]);
+  });
+});
+
 describe('unit · unprovenTally', () => {
   test('counts reached records any proof could not ask, over the reached only', () => {
     const tally = unprovenTally([
@@ -39,6 +75,28 @@ describe('unit · unprovenTally', () => {
       'job charge',
     ]);
     expect(tally.figure).toBe(0.75);
+  });
+
+  /** B shown A's `x_users` row; `was` is what 33.2.0 said of the same call. */
+  const leaking = (name: string, was: 'unproven' | 'proven'): ExerciseRecord =>
+    reached(name, {
+      tenant: {
+        verdict: 'crossed',
+        findings: [{ code: 'X_TENANT_LEAK', leg: 'before', path: 'output[0].email', users: true }],
+        ...(was === 'unproven' ? { unproven: "A's control returned none of A's rows" } : {}),
+      },
+    });
+
+  test('a leak by x_users counts exactly where 33.2.0 said unproven, and the red names it first', () => {
+    const records = [unproven('feed'), leaking('people', 'unproven'), leaking('staff', 'proven')];
+    expect(unprovenTally(records).unproven.map((one) => one.name)).toEqual([
+      'query feed',
+      'query people',
+    ]);
+    const [red] = judgeUnproven(records, { unprovenMax: 0 }).findings;
+    expect(red?.cause).toMatch(/allows 0: LEAK X_TENANT_LEAK query people\b.*, query feed \(/);
+    expect(red?.fix).toStartWith('x exercise people --json');
+    expect(judgeUnproven([leaking('staff', 'proven')], { unprovenMax: 0 }).findings).toEqual([]);
   });
 
   test('a global or public tenant verdict is a proof taken, never counted unproven', () => {

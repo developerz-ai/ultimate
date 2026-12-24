@@ -261,6 +261,7 @@ export type {
   ScriptedTurn,
 } from './scripted-provider';
 export { AiScriptExhaustedError, scriptedProvider } from './scripted-provider';
+export type { AiThinking, AiThinkingBlock } from './thinking-blocks';
 export type {
   AgentTool,
   JsonSchema,

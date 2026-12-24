@@ -7,9 +7,7 @@ import { join } from 'node:path';
 import {
   ctxOf,
   DEFAULT_ENVIRONMENT,
-  isUltimateError,
   localizePath,
-  renderThrowable,
   runWithContext,
   tryResolveEnvironment,
 } from '@ultimat3/core';
@@ -40,6 +38,7 @@ import { collectSeoReads } from './prerender-seo-reads';
 import type { ServedMeasure } from './prerender-served';
 import { servedMeasure } from './prerender-served';
 import { clientVitalsStaticWarning, vitalsBuild } from './prerender-vitals';
+import { notWeighed, weighRoute } from './prerender-weigh';
 import { loadPwaArtifacts, writePwaIcons } from './pwa-artifacts';
 import { routeDocument, servedDocument } from './runtime-render';
 import { writeSiteAssets } from './site-assets';
@@ -333,39 +332,28 @@ export async function prerenderSite(options: PrerenderOptions): Promise<Prerende
             unmeasured.push(plan.unmeasured);
             continue;
           }
-          let row: RouteStats | undefined;
-          for (const { path, params } of plan.paths) {
-            const data = { url: new URL(path, origin).href, params };
-            const as = await served();
-            const html = await withAppUrl(origin, () =>
-              measure.run(() =>
-                servedDocument(entry, data, measure.actor, {
-                  ...documentOptions,
-                  ...as.document,
-                  buildId,
-                }),
+          const as = await served();
+          const weighed = await weighRoute({
+            entry,
+            paths: plan.paths,
+            islands,
+            render: (asked, { path, params }) =>
+              withAppUrl(origin, () =>
+                measure.run(() =>
+                  servedDocument(
+                    asked,
+                    { url: new URL(path, origin).href, params },
+                    measure.actor,
+                    { ...documentOptions, ...as.document, buildId },
+                  ),
+                ),
               ),
-            );
-            const measured = await measureDocumentJs(html, options.out, as.measure);
-            if (row !== undefined && measured.jsBytes <= row.jsBytes) continue;
-            row = routeStatsRow(entry.path, measured, heaviestSource(islands, measured.entries));
-          }
-          if (row !== undefined) routes.push(row);
-        } catch (error) {
-          // `renderThrowable`, never `String(error)`: this is a caught unknown, and a hostile
-          // `toString` here would take the whole build down instead of one route's measurement.
-          // A framework error rides along with its code, cause and fix: `checkBudgets` reports
-          // `X_ISLAND_PROPS_INVALID` under its own name, because that sentence — the island, the
-          // prop, its bytes — is the finding, and `X_BUDGET_UNMEASURED` pointing at this list was
-          // a second command between the author and it.
-          unmeasured.push({
-            path: entry.path,
-            reason: renderThrowable(error),
-            ...(isUltimateError(error)
-              ? { code: error.code, cause: error.cause, fix: error.fix }
-              : {}),
-            actor: measurementActorLabel(measure.actor),
+            measure: (html) => measureDocumentJs(html, options.out, as.measure),
           });
+          routes.push(...weighed.rows);
+          unmeasured.push(...weighed.unmeasured);
+        } catch (error) {
+          unmeasured.push(notWeighed(entry, error, measurementActorLabel(measure.actor)));
         }
         continue;
       }

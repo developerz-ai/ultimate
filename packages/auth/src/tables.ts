@@ -79,6 +79,10 @@ create index if not exists x_sessions_user_id_idx on x_sessions (user_id);
 create index if not exists x_sessions_absolute_expires_at_idx on x_sessions (absolute_expires_at);
 create index if not exists x_sessions_created_at_idx on x_sessions (created_at)`;
 
+// `user_id` is indexed for `assertNotHeld`, which reads an account's links at every door that proves
+// an address. An index here also reaches a table made before it: the apply runs each statement whose
+// object is missing, by name. NOT concurrently, on the rule `x_jobs_ended_idx` states: the apply is a
+// transaction, so writes to the table wait for the one build.
 const X_ACCOUNTS_TABLE = `create table if not exists x_accounts (
   id                    uuid primary key,
   user_id               uuid not null references x_users (id) on delete cascade,
@@ -91,7 +95,8 @@ const X_ACCOUNTS_TABLE = `create table if not exists x_accounts (
   expires_at            timestamptz,
   created_at            timestamptz not null default now(),
   unique (provider, provider_account_id)
-)`;
+);
+create index if not exists x_accounts_user_id_idx on x_accounts (user_id)`;
 
 /** `AuthAccount.unprovenEmail`, on `X_USERS_UPGRADE`'s rule: additive and nullable. */
 const X_ACCOUNTS_UPGRADE = 'alter table x_accounts add column if not exists unproven_email text';
@@ -108,6 +113,9 @@ const X_VERIFICATIONS_TABLE = `create table if not exists x_verifications (
   unique (purpose, identifier)
 )`;
 
+// The first index is `listApiKeysByOrg`'s order, term by term, its `id collate "C"` tiebreak included:
+// a page is a range of the index, wherever in the list it starts. The second is what ending a person's
+// keys, and erasing the person, looks them up by; partial, since an org's own key names no user.
 const X_API_KEYS_TABLE = `create table if not exists x_api_keys (
   id                    text primary key,
   prefix                text not null unique,
@@ -119,7 +127,11 @@ const X_API_KEYS_TABLE = `create table if not exists x_api_keys (
   expires_at            timestamptz,
   revoked_at            timestamptz,
   created_at            timestamptz not null default now()
-)`;
+);
+create index if not exists x_api_keys_org_id_created_at_idx
+  on x_api_keys (org_id, created_at desc, id collate "C" desc);
+create index if not exists x_api_keys_user_id_idx on x_api_keys (user_id)
+  where user_id is not null`;
 
 /** What `x_api_keys` gained with key names, on `X_USERS_UPGRADE`'s rule: additive and nullable. */
 const X_API_KEYS_UPGRADE = 'alter table x_api_keys add column if not exists name text';
@@ -145,6 +157,8 @@ create index if not exists x_passkeys_user_id_idx on x_passkeys (user_id)`;
  */
 const X_PASSKEYS_UPGRADE = 'alter table x_passkeys add column if not exists label text';
 
+// No index on `user_id`, though it is a foreign key: every challenge issued deletes the expired ones
+// first (`passkey-postgres.ts`), so a user's delete reads minutes of rows.
 const X_PASSKEY_CHALLENGES_TABLE = `create table if not exists x_passkey_challenges (
   id                    text primary key,
   ceremony              text not null,
@@ -169,7 +183,8 @@ const X_PASSKEY_EVIDENCE_TABLE = `create table if not exists x_passkey_evidence 
   algorithm             integer not null,
   created_at            timestamptz not null default now()
 );
-create index if not exists x_passkey_evidence_digest_idx on x_passkey_evidence (digest)`;
+create index if not exists x_passkey_evidence_digest_idx on x_passkey_evidence (digest);
+create index if not exists x_passkey_evidence_user_id_idx on x_passkey_evidence (user_id)`;
 
 /** Ordered by foreign-key dependency — run them top to bottom. */
 export const AUTH_TABLES: readonly string[] = Object.freeze([

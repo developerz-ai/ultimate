@@ -30,7 +30,7 @@ const PAGE = 'the wiki/Error-Codes*.md pages';
  * Agreeing one lowers this by one in the same diff; `X_DOC_FIX_DISAGREES_PIN_STALE` says when.
  * lowered 17 → 16, measured 16 (2026-11-19, r9 sweep 3): a row the docs pass brought into agreement.
  */
-export const DISAGREEMENT_PIN = 16;
+export const DISAGREEMENT_PIN = 14;
 
 /** One site's registered fix; `undefined` when the site builds it at run time. */
 export interface RegisteredFix {

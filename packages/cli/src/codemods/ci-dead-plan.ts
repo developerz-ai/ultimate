@@ -15,7 +15,14 @@ export const DEAD_PLAN_NOTE = `    # GitHub reports a skipped required check as 
 
 /** Each job of the workflow: its two-space key, then everything up to the next one. */
 const JOBS = /^ {2}[A-Za-z_][\w-]*:[ \t]*\n(?:(?: {3,}[^\n]*)?\n)*/gm;
+/** The command itself, never a comment that names it. */
+const MERGES = /^[^#\n]*verify merge/m;
 const CONDITION = /^ {4}if: [^\n]*\n/m;
+const NEEDS = /^ {4}needs:/m;
+/** A verdict that asks another job to have passed, in any spelling: that job red, it is skipped. */
+const ASKS_A_PASS = /\bneeds\.[\w-]+\.result\s*==\s*'success'/;
+/** With no status function GitHub adds `success()`, which skips the job whatever the rest says. */
+const RUNS_AFTER_FAILURE = /(?:!cancelled|always)\(\)/;
 
 export const codemod: Codemod = {
   id: 'ci-dead-plan',
@@ -24,12 +31,16 @@ export const codemod: Codemod = {
   async run(app) {
     const text = await app.read(CI_WORKFLOW_PATH);
     if (text === undefined) return NOTHING;
+    let read = false;
     let unread = false;
     const next = text.replace(JOBS, (job) => {
-      const condition = CONDITION.exec(job)?.[0];
-      if (!job.includes('verify merge') || condition?.includes(PASSED) !== true) return job;
-      // With no status function GitHub adds `success()`, which skips the job whatever this says.
-      if (!/(?:!cancelled|always)\(\)/.test(condition) || condition.includes('||')) {
+      if (!MERGES.test(job)) return job;
+      read = true;
+      const condition = CONDITION.exec(job)?.[0] ?? '';
+      const runs = RUNS_AFTER_FAILURE.test(condition);
+      // No other job's end decides it, or it runs after any of them already.
+      if (!ASKS_A_PASS.test(condition) && (runs || !NEEDS.test(job))) return job;
+      if (!runs || condition.includes('||') || !condition.includes(PASSED)) {
         unread = true;
         return job;
       }
@@ -38,8 +49,10 @@ export const codemod: Codemod = {
         () => `${DEAD_PLAN_NOTE}${condition.replace(PASSED, () => NOT_SKIPPED)}`,
       );
     });
-    if (unread) {
-      const reason = `the job that merges the gate's parts is skipped when the plan job fails, and GitHub counts a skipped required check as passed; its condition is the app's own, so write it by hand: if: \${{ !cancelled() && ${NOT_SKIPPED} }}`;
+    // Merged in a job this could not find (another indentation, one line): nothing is known of it.
+    const hidden = !read && MERGES.test(text);
+    if (unread || hidden) {
+      const reason = `the job that merges the gate's parts ${hidden ? 'is laid out in a way this does not read, and it may be' : 'is'} skipped when the plan job fails, and GitHub counts a skipped required check as passed; its condition is the app's own, so write it by hand: if: \${{ !cancelled() && ${NOT_SKIPPED} }}`;
       return { changed: [], skipped: [{ path: CI_WORKFLOW_PATH, reason }] };
     }
     if (next === text) return NOTHING;

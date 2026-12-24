@@ -287,7 +287,7 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Deploy recipes](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Deploy-Recipes.md): per host — Compose, the chart, Fly.io, Render, Railway, Heroku, bare VM — the build source, port, health path, release command and services, each marked executed or not.
 - [Observability](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Observability.md): counters, gauges, histograms, process and pool gauges, `MetricExporter`, the Prometheus body, `/metrics` on its own port, and what the chart still cannot reach.
 - [Upgrading](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Upgrading.md): one section per major with every manual edit, the newest first, each as a checklist, version skew — and how `x upgrade` walks them, one major per run.
-- [Stability](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Stability.md): what semver covers and what it does not, one major per 90 days from v30, which major gets fixes, deprecation, the security exception.
+- [Stability](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Stability.md): what semver covers and what it does not, at most one major per 90 days, which major gets fixes, deprecation, the security exception.
 - [Troubleshooting](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Troubleshooting.md): symptom → cause → fix.
 - [Known gaps](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Known-Gaps.md): every defect and unfinished seam in the published release, named.
 - [FAQ](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/FAQ.md): why Bun only, why no GraphQL, is it production ready.

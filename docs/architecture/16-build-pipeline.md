@@ -112,13 +112,20 @@ Both halves of the config stay as they are, and each now means one thing:
   - The vendor is fitted to the route, so an edit to one page's island never moves another page's
     bytes. The price is a vendor per distinct set of names; `vendorSolid: true` is the other trade.
   - Loaded by `import()` only when an app has two Solid groups, so no role's graph carries it.
-- **An uncaught error stays in its island** (`island-contain.ts`, `As of 2026-12-23`). A group is one
+- **An uncaught error stays in its island** (`island-contain.ts`, `As of 2026-12-24`). A group is one
   build on one Solid, by contract: module state in its shared chunk is one per page
   ([`21-client-data-layer.md`](./21-client-data-layer.md)), and a Solid per island would cut every
-  signal there. So a group's `@solidjs/web` is answered by a module whose `render` puts an error
-  boundary at the root: a first-pass error is thrown to the caller, a later one goes to
-  `reportError` while the island keeps its last nodes. 5,928 B once per group on `/posts/:id`; an
-  island built alone is untouched. Not covered: an effect rooted outside `render`.
+  signal there. So a module of the build's own answers both Solid packages for a group:
+  - `render` puts an error boundary at the root: a first-pass error is thrown to the caller, a later
+    one goes to `reportError` while the island keeps its last nodes.
+  - `createEffect` gets an error arm that reports a compute function's throw, which Solid only logs.
+  - A `createRoot` made with no owner hangs under a boundary of its own, in a group that renders: one
+    that does not would pay 6.7 kB for it.
+  - It re-exports the names the group's modules import and no other (`island-contain-names.ts`): Bun
+    keeps every name of an external import, so a full list put all of Solid in the shared vendor.
+  - Cost, once per group: 5,928 B on `/posts/:id`, and up to 361 B more when its islands make effects
+    and roots. An island built alone is untouched, so there a compute function's throw is still only
+    logged.
 - **A group's output is reused while its inputs are unchanged** (`packages/cli/src/island-group-cache.ts`,
   `As of 2026-11-10`): `.x/cache/islands/<key>.json`, the key the group, its splitting, the
   framework and Bun versions, the environment (`bun.lock`, each root/`apps/*` `package.json` and

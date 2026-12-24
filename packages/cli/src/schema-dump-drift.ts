@@ -25,6 +25,12 @@ import { MIGRATIONS_DIR, readMigrations } from './migrations';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { appEntities, type DeclaredEntities } from './schema-drift';
+import {
+  constraintIndexes,
+  type DumpedIndex,
+  dumpedIndexes,
+  undeclaredIndex,
+} from './schema-dump-drift-index';
 import { quoteArg } from './shell-quote';
 import { viewColumnFindings } from './view-drift';
 
@@ -149,39 +155,6 @@ export async function checkSchemaDump(
   ];
 }
 
-/** One `CREATE [UNIQUE] INDEX name ON [ONLY] schema.table` of `pg_get_indexdef`, quoted only when it must be. */
-const DUMP_INDEX =
-  /^CREATE (?:UNIQUE )?INDEX (?:"((?:[^"]|"")+)"|(\S+)) ON (?:ONLY )?(?:"(?:[^"]|"")+"|[^\s."]+)\.(?:"((?:[^"]|"")+)"|(\S+)) /gm;
-
-const unquoted = (quoted: string | undefined, bare: string | undefined): string =>
-  quoted === undefined ? (bare ?? '') : quoted.replaceAll('""', '"');
-
-interface DumpedIndex {
-  readonly name: string;
-  readonly table: string;
-  readonly path: string;
-}
-
-/** The app's own: `framework/` holds the tables the framework's migrations own, which it declares. */
-const dumpedIndexes = (committed: readonly SchemaDumpFile[]): readonly DumpedIndex[] =>
-  committed
-    .filter((file) => file.path.startsWith('05_indexes/'))
-    .flatMap((file) =>
-      [...file.content.matchAll(DUMP_INDEX)].map((match) => ({
-        name: unquoted(match[1], match[2]),
-        table: unquoted(match[3], match[4]),
-        path: file.path,
-      })),
-    );
-
-const undeclaredIndex = (index: DumpedIndex): Finding => ({
-  code: 'X_DB_INDEX_UNDECLARED',
-  cause: `the schema dump holds index "${index.name}" on table "${index.table}", which neither the newest migration snapshot nor any entity declares: every write maintains an index nothing asked for`,
-  fix: `DROP INDEX CONCURRENTLY IF EXISTS "${index.name}";   # a hand-written migration of its own under ${MIGRATIONS_DIR} with -- transaction: false. Meant to keep it: declare it in the "${index.table}" entity's indexes: [...], then x db gen "<change>"`,
-  docs: errorDocsUrl('X_DB_INDEX_UNDECLARED'),
-  at: `${SCHEMA_DUMP_DIR}/${index.path}`,
-});
-
 /**
  * The dump's own indexes against the newest snapshot and the entities. The replay cannot see this
  * one either: a generated migration that records an index as renamed without dropping the old name
@@ -199,14 +172,23 @@ export async function undeclaredIndexFindings(
   const recorded = new Set(
     (snapshot?.tables ?? []).flatMap((table) => table.indexes.map((one) => one.name)),
   );
-  const unexplained = dumpedIndexes(await readSchemaDump(root)).filter(
-    (index) => !recorded.has(index.name),
-  );
-  if (unexplained.length === 0) return [];
+  const dump = await readSchemaDump(root);
+  const dumped = dumpedIndexes(dump);
+  if (dumped.every((index) => recorded.has(index.name))) return [];
   const entities = await declared(root);
   if (entities === undefined) return [];
   const named = new Set(entities.flatMap((entity) => entity.indexes.map((one) => one.name)));
-  return unexplained.filter((index) => !named.has(index.name)).map(undeclaredIndex);
+  const stays = (index: DumpedIndex): boolean => recorded.has(index.name) || named.has(index.name);
+  const keepers = [...dumped.filter(stays), ...constraintIndexes(dump)];
+  return dumped
+    .filter((index) => !stays(index))
+    .map((index) =>
+      undeclaredIndex(
+        index,
+        entities.find((one) => one.table === index.table),
+        keepers,
+      ),
+    );
 }
 
 /**

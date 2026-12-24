@@ -16,7 +16,7 @@ export const DOCTOR_FIXES = {
   X_DB_ROW_SECURITY_OFF:
     'database: { rowSecurity: true }   # in defineConfig, app.config.ts; then: x db gen "row security" --json && x db migrate --json && x doctor --json',
   X_DB_INDEX_UNDECLARED:
-    'x verify --only drift --json   # each X_DB_INDEX_UNDECLARED warning names the index: its DROP INDEX CONCURRENTLY IF EXISTS "<name>"; goes in a new hand-written migration (-- transaction: false), or declare it in the entity\'s indexes: [...] and x db gen "<change>"',
+    'x verify --only drift --json   # each X_DB_INDEX_UNDECLARED warning names the index and its own fix: a unique one is a rule, so add the indexes: [...] entry it prints to the entity, then x db gen "<change>"; a plain one, or a copy, is its DROP INDEX CONCURRENTLY IF EXISTS "<name>"; in a new hand-written migration (-- transaction: false)',
   X_SHIPPED_GUARD_MISSING:
     "x doctor --json   # each X_SHIPPED_GUARD_MISSING warning's fix is the command that writes its guard, then x verify --only boundaries --json",
   X_SUPERSEDED_WORKAROUND:

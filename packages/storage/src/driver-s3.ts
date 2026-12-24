@@ -14,10 +14,12 @@ import {
   renderFixShellArg,
   systemClock,
 } from '@ultimat3/core';
+import { copiedOntoItself } from './copy-condition';
 import {
   assertListOptions,
   assertPutOptions,
   type CopyOptions,
+  contentTypeOf,
   DEFAULT_CONTENT_TYPE,
   type ListOptions,
   type PutOptions,
@@ -41,7 +43,7 @@ import { s3SignedUrl } from './driver-s3-presign';
 import { putS3Stream } from './driver-s3-put-stream';
 import { readS3Range } from './driver-s3-range';
 import { regionMismatch } from './driver-s3-region';
-import { settleLostPut } from './driver-s3-settle';
+import { bunTypeOf, settleLostPut } from './driver-s3-settle';
 import type { S3FetchLike, S3Refusal } from './driver-s3-signed';
 import { streamS3Pinned } from './driver-s3-stream';
 import {
@@ -251,8 +253,8 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
       }
       await conn()
         .file(safe)
-        .write(bytes, { type: putOptions?.contentType ?? DEFAULT_CONTENT_TYPE })
-        .catch(lostPut(safe, bytes, putOptions));
+        .write(bytes, { type: contentTypeOf(putOptions) })
+        .catch(lostPut(safe, bytes, { ...putOptions, contentType: bunTypeOf(putOptions) }));
       return statObject(safe);
     },
 
@@ -363,18 +365,21 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     async copy(from: string, to: string, copyOptions?: CopyOptions): Promise<StorageObject> {
       const source = assertSafeKey(from);
       const destination = assertSafeKey(to);
-      const ifMatch = copyOptions?.ifMatch;
       const found = await statOf(source);
       if (found === undefined) throw objectNotFound(diskName, source);
-      const expected = ifMatch ?? found.etag;
+      // S3 refuses a key copied onto itself (`InvalidRequest`); there is nothing to send.
+      if (source === destination) return copiedOntoItself(found, copyOptions);
+      const { ifMatch, ifAbsent } = copyOptions ?? {};
       await copyS3(
         options,
-        { source, destination, ifMatch, size: found.size, stat: statOf },
+        { source, destination, ifMatch, ifAbsent, found, stat: statOf },
         (refusal) => {
           if (refusal.statusCode === 404 && refusal.code !== 'NoSuchUpload') {
             throw objectNotFound(diskName, source);
           }
-          if (refusal.statusCode === 412) throw objectChanged(source, expected, 'another');
+          if (refusal.statusCode === 412) {
+            throw objectChanged(source, ifMatch ?? found.etag, 'another');
+          }
           return refusedWrite(destination)(refusal);
         },
       ).catch(refusedWrite(destination));

@@ -224,6 +224,7 @@ its own islands import, and a form of each island that loads it. Measured (Bun 1
 | bell + a counter | 70,227 / 28,597 B | 36,131 / 15,004 B | 34,096 / 13,593 B |
 | bell + a `<For>` list | 75,279 / 30,610 B | 41,227 / 17,052 B | 34,052 / 13,558 B |
 | bell + a `createStore` list | 99,262 / 39,312 B | 65,612 / 25,915 B | 33,650 / 13,397 B |
+| bell + two counters of one route group | 76,234 / 31,396 B | 41,934 / 17,587 B | 34,300 / 13,809 B |
 
 | Rule | |
 |---|---|
@@ -248,26 +249,34 @@ and adds one request. An `islands.vendorSolid` that is not a boolean is `X_CONFI
 
 ## An error stays in its island
 
-`As of 2026-12-23`. Solid stops its whole reactive system on an error no boundary takes. Islands
+`As of 2026-12-24`. Solid stops its whole reactive system on an error no boundary takes. Islands
 rendered on exactly the same routes run on one Solid, so one island's bug used to freeze the others
-until a reload. The build now puts a boundary at each `render` root of such a group:
+until a reload. The build now puts a boundary at each `render` root of such a group, and at each
+root made outside a component:
 
 | The island throws | Result |
 |---|---|
 | on its first render | `mount` throws, as always: `mountOver` puts the server's markup back, the root is marked `data-x-failed` |
 | later: an effect's body, a JSX expression, a component, an async read | the island keeps its last good markup and draws again on the next value it can; the error goes to `reportError`, so `clientErrors` reports it once |
+| in the function an effect reads its signals with (the first argument of `createEffect`) | that run of the effect is skipped, the island goes on, and `clientErrors` reports it once. Solid alone writes it to the console and nowhere else, and an `<Errored>` never sees it |
+| in an effect made outside `render`: a `createRoot` in a shared module, or straight in `mount` | reported once. The rest of that root's effects wait until what threw reads a value it can take |
 | in an event handler | an ordinary uncaught error, as always |
 
 The page's other islands keep working in every row. No code to write, and an `<Errored>` of your own
-still comes first. Cost: 5,928 B (2,380 B gzip) once per group, measured on the reference app's
-`/posts/:id` (three islands); a page with one island carries none of it.
+still comes first where Solid gives it the error. An effect with an error arm (`{ effect, error }`)
+keeps it. Cost: 5,928 B (2,380 B gzip) once per group, measured on the reference app's
+`/posts/:id` (three islands), and up to 361 B more when its islands make effects and roots of their
+own. A group none of whose islands calls Solid's `render` pays for no boundary and has none: an error
+in a `createRoot` there still stops the group.
 
-What a group still shares, because its islands are one Solid:
+**A page with one island carries none of it.** That island has a Solid to itself, so it stops nobody
+else. What it does not get is the third row's report: there a throw in an effect's first function
+still reaches the console only ([known gap](Known-Gaps#open)). Keep that function to signal reads
+and do what can throw in the second one.
 
-| | |
-|---|---|
-| An effect made outside `render` (a `createRoot` in a shared module, or straight in `mount`) | belongs to no island root: an error in its body still stops the group. Make it inside the component |
-| A signal written in the same tick as the write that sends another island's read pending | waits for that read. Every other write goes through |
+What a group still shares, because its islands are one Solid: a signal written in the same tick as
+the write that sends another island's read pending waits for that read. Every other write goes
+through.
 
 ## Island mounts that never leave a blank box
 

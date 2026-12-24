@@ -26,6 +26,10 @@ const keyParts = (key: Readonly<Record<string, unknown>>): readonly string[] =>
     typeof part === 'string' && part.length >= MIN_TAINT_ID_LENGTH ? [part.toLowerCase()] : [],
   );
 
+/** Every key part of every row the graph wrote, whoever's: a value handed over that is one is no secret. */
+export const seededKeys = (graph: SeedGraph): readonly string[] =>
+  graph.canaries.flatMap((canary) => Object.values(canary.key).map(String));
+
 /**
  * The taint of `tenant`: canaries of its rows that carry one in some column, and its key parts —
  * minus any key part a row outside the instance also has (a composite key naming a shared `plans`
@@ -71,7 +75,7 @@ const stringsOf = (value: unknown, into: string[] = [], seen = new WeakSet<objec
  * B was handed A's ids on purpose, so an echo of one (`{ id: input.postId, ok: false }`) proves
  * nothing; an id B was NOT handed, or any canary, proves the handler read A's row.
  */
-export function huntedMarks(taint: TenantTaint, input: unknown): readonly string[] {
+export function huntedMarks(taint: Pick<TenantTaint, 'marks'>, input: unknown): readonly string[] {
   const handed = stringsOf(input);
   return taint.marks.filter((mark) => !handed.some((text) => text.includes(mark)));
 }

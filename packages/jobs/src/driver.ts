@@ -9,7 +9,7 @@
 // for real. Swapping the driver is `jobs: other` in `apps/<app>/runtime.ts` and ZERO job-code
 // change, and that is what the interface buys.
 
-import { assert, finiteCount, finiteOption } from '@ultimat3/core';
+import { assert, finiteCount, finiteOption, logger } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
 import type { BackfillLedger } from './backfill-ledger';
 import type { EnqueueRequest, EnqueueResult } from './driver-enqueue';
@@ -18,6 +18,7 @@ import { ClaimQueuesEmptyError } from './errors';
 import type { JobIntrospection, JobProgress } from './introspection';
 import type { TenantJobs } from './job-status-port';
 import type { LeaseStore } from './leases';
+import { IN_PROCESS_QUEUE, queueMustLast } from './no-queue';
 import type { StepRecord, StepStore } from './steps';
 
 /**
@@ -249,6 +250,11 @@ export interface HeartbeatOptions {
 
 export interface JobDriver {
   readonly name: string;
+  /**
+   * `false` on a queue only THIS process reads, as the memory driver's: a job no `defineApi()` named
+   * still runs there, so its enqueue is not warned of (`job-unregistered.ts`). Absent is stored.
+   */
+  readonly stored?: boolean;
   /** Step persistence lives with the queue: one store, one transaction boundary. */
   readonly steps: StepStore;
   enqueue(request: EnqueueRequest): Promise<EnqueueResult>;
@@ -356,6 +362,10 @@ const slot = adapterSlot<JobDriver | undefined>(() => undefined);
  * One instance per process, never a config key.
  */
 export function installJobDriver(driver: JobDriver): () => void {
+  // Accepted in 33.x, and said: every role's boot comes through here, and nothing else would.
+  if (driver.stored === false && queueMustLast()) {
+    logger.warn('jobs.driver.in-process', { driver: driver.name, ...IN_PROCESS_QUEUE });
+  }
   return slot.install(driver);
 }
 

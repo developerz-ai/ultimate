@@ -14,9 +14,11 @@ import {
 } from '@ultimat3/core';
 import type { SendResult } from './driver';
 import { envelopeRecipients, type MailDriver, type MailMessage, resultFor } from './driver';
+import { addressRefusal } from './envelope-address';
 import { sendFailed } from './errors';
 import { mailMessageIdToken } from './idempotency';
 import { addressDomain, buildMimeMessage } from './mime';
+import { isMailbox, warnNotMailbox, warnSender } from './recipient-shape';
 import { type RetainMimeOptions, resolveRetainMime, withRetainedMime } from './retain-mime';
 import {
   type SmtpConnector,
@@ -165,6 +167,7 @@ export function smtpMailDriver(options: SmtpDriverOptions): MailDriver {
       fix: "smtpMailDriver({ url, from: 'App <no-reply@yourdomain.test>' })   // an address the SMTP server will relay for; selectMailDriver(env) reads MAIL_FROM",
     });
   }
+  if (addressRefusal(options.from) === undefined && !isMailbox(options.from)) warnSender();
   const connect = options.connect ?? bunSmtpStream;
   // Refused where `poolSize` already is. The deadline reaches `setTimeout(fn, timeoutMs)` in the
   // conversation and in the socket, and `setTimeout(fn, NaN)` is `setTimeout(fn, 0)` — so a
@@ -259,6 +262,7 @@ export function smtpMailDriver(options: SmtpDriverOptions): MailDriver {
     }
     // Past the try on purpose: the server took the message, so nothing from here on may be
     // reported as a send failure — a retry of an accepted send is a second email.
+    warnNotMailbox(message);
     return withRetainedMime(retain, resultFor('smtp', message, messageId), message.mailId, data);
   }
 }

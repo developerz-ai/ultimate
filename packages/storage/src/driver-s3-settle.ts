@@ -4,7 +4,7 @@
 // What neither can settle is `X_STORAGE_WRITE_OUTCOME_UNKNOWN`, never a refusal the disk did not make.
 
 import { isUltimateError, stringField } from '@ultimat3/core';
-import { DEFAULT_CONTENT_TYPE, type PutOptions } from './driver';
+import { contentTypeOf, type PutOptions } from './driver';
 import { abortS3Upload, type S3UploadTarget } from './driver-s3-multipart';
 import { writeOutcomeUnknown } from './errors-stream';
 
@@ -19,7 +19,8 @@ export interface SentObject {
   readonly size: number;
   /** The etag the provider gives exactly these bytes, unquoted; `undefined` when it cannot be known. */
   readonly etag: string | undefined;
-  readonly contentType: string;
+  /** Absent where the write did not say it: a Complete, whose Create did. */
+  readonly contentType?: string | undefined;
   /**
    * The write set something a HEAD does not read back (metadata, cache-control, a lock). Then a
    * match proves only the bytes, which an overwrite of the same bytes matches already: unknown.
@@ -42,13 +43,21 @@ export const sentObject = (
 ): SentObject => ({
   size,
   etag,
-  contentType: attributes?.contentType ?? DEFAULT_CONTENT_TYPE,
+  contentType: contentTypeOf(attributes),
   unverifiable:
     attributes?.metadata !== undefined ||
     attributes?.cacheControl !== undefined ||
     attributes?.retention !== undefined ||
     attributes?.legalHold !== undefined,
 });
+
+/**
+ * The type `Bun.S3Client` sends for the one it is handed: `text/plain;charset=utf-8` for `text/plain`,
+ * lower case for any. That charset is what a browser reads the object by, so it is stored, and a
+ * lost PUT is looked for under it. `Bun.file` spells a type the same way and opens nothing here.
+ */
+export const bunTypeOf = (attributes: SentAttributes | undefined): string =>
+  Bun.file('/', { type: contentTypeOf(attributes) }).type;
 
 const unquoted = (etag: string): string => etag.replace(/^W\//, '').replaceAll('"', '');
 
@@ -85,16 +94,30 @@ async function holds(stat: S3Stat, key: string, sent: SentObject): Promise<boole
   return (
     found.size === sent.size &&
     unquoted(found.etag) === sent.etag &&
-    found.contentType === sent.contentType
+    (sent.contentType === undefined || found.contentType === sent.contentType)
   );
 }
 
 /**
+ * What `Bun.S3Client` calls its own dead connections, under the `S3Error` name it gives a provider's
+ * refusal (measured, Bun 1.5.0). A refused connection is one of them: Bun sends a PUT again when a
+ * kept-alive connection dies unanswered, so the last attempt's failure does not speak for the first.
+ */
+const NO_ANSWER: ReadonlySet<string> = new Set([
+  'ConnectionClosed',
+  'ConnectionRefused',
+  'DNSResolveFailed',
+  'Malformed_HTTP_Response',
+  'Timeout',
+]);
+
+/**
  * Whether a failed write is the provider ANSWERING (a refusal, already coded or Bun's `S3Error`) or
- * the answer lost on the wire, after which the object may be stored.
+ * no answer at all, after which the object may be stored.
  */
 export const isAnswered = (error: unknown): boolean =>
-  isUltimateError(error) || stringField(error, 'name') === 'S3Error';
+  isUltimateError(error) ||
+  (stringField(error, 'name') === 'S3Error' && !NO_ANSWER.has(stringField(error, 'code') ?? ''));
 
 /**
  * The `.catch` for a single PUT: a provider answer goes to `refused`, a lost one is settled, so
@@ -125,7 +148,7 @@ export async function settlePut(
   sent: SentObject,
 ): Promise<void> {
   if ((await holds(stat, input.key, sent)) === true) return;
-  throw writeOutcomeUnknown(input.driver, input.key, input.lost);
+  throw writeOutcomeUnknown(input.driver, input.key, input.lost, sent);
 }
 
 /**
@@ -146,5 +169,5 @@ export async function settleComplete(
   if (refusal !== 'unanswered' && refusal.statusCode === 404) {
     if ((await holds(stat, target.key, sent)) === true) return;
   }
-  throw writeOutcomeUnknown(target.driver, target.key, lost);
+  throw writeOutcomeUnknown(target.driver, target.key, lost, sent);
 }

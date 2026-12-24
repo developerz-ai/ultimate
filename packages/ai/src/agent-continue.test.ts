@@ -111,8 +111,10 @@ describe('.continue() resumes the loop', () => {
       JSON.stringify(message).includes('cache_control'),
     );
     expect(marked).toEqual([false, false, false, true, true]);
-    expect(JSON.stringify(body.messages.slice(0, 3))).toBe(
-      JSON.stringify(first.transcript.messages.slice(0, 3)),
+    // The prompt stays the block it was sent as; every message after it is the transcript's bytes.
+    expect(body.messages[0]?.content).toEqual([{ type: 'text', text: 'Write about tides.' }]);
+    expect(JSON.stringify(body.messages.slice(1, 3))).toBe(
+      JSON.stringify(first.transcript.messages.slice(1, 3)),
     );
   });
 

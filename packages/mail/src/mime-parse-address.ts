@@ -75,12 +75,27 @@ function stripComments(text: string): string {
   return out;
 }
 
-/** The first top-level comment's text, or `undefined`. */
+/** The first top-level comment's text, nested ones and `\` escapes read, or `undefined`. */
 function firstComment(text: string): string | undefined {
-  const open = text.indexOf('(');
-  if (open < 0) return undefined;
-  const close = text.indexOf(')', open);
-  return close < 0 ? undefined : text.slice(open + 1, close);
+  let out = '';
+  let depth = 0;
+  let quoted = false;
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text.charAt(at);
+    if (char === '\\') {
+      if (depth > 0) out += text.charAt(at + 1);
+      at += 1;
+    } else if (depth === 0) {
+      if (char === '"') quoted = !quoted;
+      else if (char === '(' && !quoted) depth = 1;
+    } else {
+      if (char === '(') depth += 1;
+      else if (char === ')') depth -= 1;
+      if (depth === 0) return out;
+      out += char;
+    }
+  }
+  return undefined;
 }
 
 const unquote = (text: string): string => {

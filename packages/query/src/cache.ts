@@ -9,6 +9,9 @@ import type { CacheStack, CacheTag, CacheTier, MemoFlights } from '@ultimat3/cac
 import { cacheStack, memoFlights, registeredTiers, tagKeys } from '@ultimat3/cache';
 import type { Actor, Clock, Ctx } from '@ultimat3/core';
 import { assertNever, fingerprint } from '@ultimat3/core';
+import { transactionRevision, withPrimaryReads } from '@ultimat3/db';
+import { memoryJournal } from '@ultimat3/entity';
+import { memoryTxOpen } from '@ultimat3/entity/internal/memory-tx';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -125,19 +128,40 @@ export function cacheKeyFor(
   return `query:${name}:${authority}:${fingerprint(input)}:${tagKeys(tags).join(',')}`;
 }
 
+/** The memory store's transaction, which an app's unit tests open where production opens a real one. */
+function inMemoryTransaction(): boolean {
+  const tx = memoryJournal();
+  return tx !== undefined && memoryTxOpen(tx);
+}
+
 /**
- * One execution per key per request: the first caller runs it, every caller after joins it.
+ * Where the memo keeps a read. Inside a transaction, under that stretch of it (`transactionRevision`):
+ * its rows may be rolled back, so nothing after it may be answered by them, and a read made before a
+ * write or a lock in it is not the answer after. `undefined` is "keep nothing": the memory
+ * transaction counts no writes, and a read there costs no statement.
+ */
+function memoSlot(key: string): string | undefined {
+  const revision = transactionRevision();
+  if (revision !== undefined) return `${key}\u0000tx:${String(revision)}`;
+  return inMemoryTransaction() ? undefined : key;
+}
+
+/**
+ * One execution per key per request: the first caller runs it, every caller after joins it. Inside a
+ * transaction, per stretch of it with no write between (`memoSlot`).
  *
  * This is the layer a query gets whether or not it declares `cache:` — an uncached read asked
  * once per row of a list is the N+1 the memo exists to collapse.
  */
 export async function readOnce<T>(ctx: Ctx, key: string, run: () => Promise<T>): Promise<T> {
+  const slot = memoSlot(key);
+  if (slot === undefined) return await run();
   const memo = requestMemo(ctx);
-  const joined = memo.get(key);
+  const joined = memo.get(slot);
   // Already answered or already being answered: the second reader waits on the first read
   // rather than starting a competing one. Awaiting a settled promise costs a microtask.
   if (joined !== undefined) return (await joined) as T;
-  return publish(memo, key, run);
+  return publish(memo, slot, run);
 }
 
 /**
@@ -151,7 +175,8 @@ export async function readOnce<T>(ctx: Ctx, key: string, run: () => Promise<T>):
  */
 export async function readFresh<T>(ctx: Ctx, key: string, run: () => Promise<T>): Promise<T> {
   // `async`, so a `run` that throws synchronously rejects like every other failed read.
-  return await publish(requestMemo(ctx), key, run);
+  const slot = memoSlot(key);
+  return await (slot === undefined ? run() : publish(requestMemo(ctx), slot, run));
 }
 
 /**
@@ -197,6 +222,10 @@ function stackFor(clock: Clock): CacheStack {
  *
  * `tags` is what the written entry is dropped by; an entry stored without them is reachable
  * only by its key and can therefore only expire.
+ *
+ * Inside an open transaction there is no ladder: the source answers, on the transaction's own
+ * connection. What it reads is uncommitted, so a tier would serve it to everyone and keep it past a
+ * rollback; and what a tier holds is from before the transaction's own writes.
  */
 export function readThrough<T>(
   ctx: Ctx,
@@ -206,7 +235,11 @@ export function readThrough<T>(
   tags: readonly CacheTag[] = [],
   negativeTtlMs: number | null = null,
 ): Promise<T> {
-  return readOnce(ctx, key, () => fill(ctx.clock, key, { ttlMs, negativeTtlMs }, tags, run));
+  return readOnce(ctx, key, () =>
+    transactionRevision() !== undefined || inMemoryTransaction()
+      ? run()
+      : fill(ctx.clock, key, { ttlMs, negativeTtlMs }, tags, run),
+  );
 }
 
 /** The two leases a filled entry may take: a value's, and a `null`'s when it differs. */
@@ -224,6 +257,10 @@ interface Leases {
  * cache too many, and the one that lived here was in no registry, so `invalidateTags` could not
  * reach it. A relative `ttlMs` and never an absolute expiry: the tier's own clock decides when
  * the entry dies, so a tier registered with a frozen clock is drivable end to end.
+ *
+ * A tagged entry promises to be current until its tag is busted, so it is read off the primary: a
+ * standby that has not replayed the write behind the bust would refill it with the old row. One
+ * with no tag promises its `ttlMs` and nothing else, and stays on the replica.
  */
 function fill<T>(
   clock: Clock,
@@ -235,7 +272,8 @@ function fill<T>(
   // `null` is "the caller named none", never "never": every tier refuses a non-positive `ttlMs`
   // and none has an immortal entry to offer, so omitting it falls to the tier's own default.
   // `negativeTtlMs` is the stack's to apply (`ttlOptionsFor`): it alone knows the load was a null.
-  return stackFor(clock).read(key, run, {
+  const load = tags.length === 0 ? run : () => withPrimaryReads(run);
+  return stackFor(clock).read(key, load, {
     ...(ttlMs === null ? {} : { ttlMs }),
     ...(negativeTtlMs === null ? {} : { negativeTtlMs }),
     tags,

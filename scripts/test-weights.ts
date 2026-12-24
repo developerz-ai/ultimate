@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // Writes `scripts/lib/ci/test-weights.json` — the per-file wall ms ci.yml's gate shards are dealt
-// on — from one CI run's artifacts, and prints the shard loads the new weights predict against
-// round-robin. Refresh after a green run on main:
+// on — from CI runs' artifacts, each file's median over them, and prints the shard loads the new
+// weights predict against round-robin. Refresh from the last ten or so green runs, one directory
+// each (artifacts are kept 7 days), never from one: a runner is up to a third off the mean.
 //
 //   gh run download <run-id> -p 'verify-part-unit-*' -p 'test-timings-*' -D .x/ci-run/<run-id>
-//   bun run scripts/test-weights.ts .x/ci-run/<run-id> [--out <file>] [--json]
+//   bun run scripts/test-weights.ts .x/ci-run/* [--out <file>] [--json]
 //
 // `--out` writes elsewhere (a preview, a test); the default is the committed `WEIGHTS_FILE`.
 
@@ -14,6 +15,7 @@ import { flagString, parseScriptArgs } from './lib/args';
 import {
   corpusOf,
   freshWeights,
+  medianWeights,
   predictedLoads,
   readMeasuredParts,
   renderWeights,
@@ -35,13 +37,19 @@ if (import.meta.main) {
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
-        cause: `${SCRIPT} reads one artifacts directory, --out and --json only, and was given --${unknown.join(', --')}`,
+        cause: `${SCRIPT} reads artifact directories, one per CI run, --out and --json only, and was given --${unknown.join(', --')}`,
         fix: FIX,
       }),
   });
-  const dir = args.positionals[0];
-  const read = dir === undefined ? { parts: [], unpaired: [] } : await readMeasuredParts(dir);
-  const files = freshWeights(read.parts);
+  const root = repoRoot();
+  const dirs = args.positionals;
+  const runs = await Promise.all(dirs.map(readMeasuredParts));
+  const unpaired = runs.flatMap((run) => run.unpaired);
+  const files = medianWeights(runs.map((run) => freshWeights(run.parts)));
+  // An older run timed files the tree has since dropped or renamed; no deal can hand one out.
+  for (const file of Object.keys(files)) {
+    if (!(await Bun.file(join(root, file)).exists())) delete files[file];
+  }
   if (Object.keys(files).length === 0) {
     report(
       {
@@ -51,7 +59,7 @@ if (import.meta.main) {
         findings: [
           {
             code: 'X_CORPUS_UNSCANNED',
-            cause: `${dir ?? 'no directory given'} holds no test-timings-<part>-attempt-<n> artifact paired with its verify-part document, so no file was measured${read.unpaired.length === 0 ? '' : ` (unpaired: ${read.unpaired.join(', ')})`}`,
+            cause: `${dirs.join(', ') || 'no directory given'}: no test-timings-<part>-attempt-<n> artifact paired with its verify-part document, so no file was measured${unpaired.length === 0 ? '' : ` (unpaired: ${unpaired.join(', ')})`}`,
             fix: FIX,
           },
         ],
@@ -59,12 +67,14 @@ if (import.meta.main) {
       args.json,
     );
   }
-  const source = `ci run ${basename(dir as string)}`;
-  const out = flagString(args, 'out') ?? join(repoRoot(), WEIGHTS_FILE);
+  const ids = dirs.map((dir) => basename(dir)).join(', ');
+  const source = dirs.length === 1 ? `ci run ${ids}` : `the median of ci runs ${ids}`;
+  const out = flagString(args, 'out') ?? join(root, WEIGHTS_FILE);
   await Bun.write(out, renderWeights({ measuredAt: new Date().toISOString(), source, files }));
-  // Each step's corpus, from the parts themselves, dealt as the next run will deal it.
-  const corpus = corpusOf(read.parts);
-  const shards = new Set(read.parts.map((p) => p.part)).size;
+  // Each step's corpus, from the last run's parts, dealt as the next run will deal it.
+  const parts = runs.at(-1)?.parts ?? [];
+  const corpus = corpusOf(parts);
+  const shards = new Set(parts.map((p) => p.part)).size;
   const predicted = [shards, shards + 1].map((total) => ({
     shards: total,
     roundRobinSeconds: wall(predictedLoads(corpus, files, total, false)),
@@ -74,10 +84,10 @@ if (import.meta.main) {
     {
       ok: true,
       script: SCRIPT,
-      summary: `${out}: ${String(Object.keys(files).length)} file(s) from ${String(read.parts.length)} part(s) of ${source}`,
+      summary: `${out}: ${String(Object.keys(files).length)} file(s), ${source}`,
       data: { file: out, source, files: Object.keys(files).length, predicted },
       lines: [
-        ...read.unpaired.map((name) => `skipped ${name}: no verify-part document beside it`),
+        ...unpaired.map((name) => `skipped ${name}: no verify-part document beside it`),
         ...predicted.map(
           (row) =>
             `${String(row.shards)} shards, s at 4 workers: round-robin ${row.roundRobinSeconds.join(' ')} · weighted ${row.weightedSeconds.join(' ')}`,

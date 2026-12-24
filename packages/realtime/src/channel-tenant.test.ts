@@ -3,8 +3,9 @@
 // comparison — so every refusal below is the mechanism's, not the rule's.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type Actor, userActor } from '@ultimat3/core';
+import { type Actor, installLogSink, userActor } from '@ultimat3/core';
 import { clearRegistry, entity, text, uuid } from '@ultimat3/entity';
+import { allow } from '@ultimat3/policy';
 import type { QueryPolicy } from '@ultimat3/query';
 import type { ChangeEvent } from './changefeed';
 import { ChannelHub } from './channel';
@@ -276,5 +277,98 @@ describe('a records channel keyed by a non-tenant param', () => {
     await joinRoom(orphan.socket);
     hub.deliverChange(change('channel_tenant_messages', 'insert', message(ORG_B), '1', ORG_B));
     expect(keysSeen(orphan.ws)).toEqual([]);
+  });
+});
+
+// Presence and events only: no entity is listed, so nothing named the tenant and the policy alone
+// decided. 33.x still grants the seat (a refusal would break an app that means it) and says so once.
+describe('an events-only channel keyed by the tenant column', () => {
+  const holdsRead: QueryPolicy = { ...anyReader, kind: 'permission' };
+  const ownOrg: QueryPolicy = {
+    ...holdsRead,
+    run: ({ actor, input }) =>
+      actor?.orgId === (input as { orgId: string }).orgId
+        ? { allowed: true }
+        : { allowed: false, reason: 'another org', code: 'X_FORBIDDEN' },
+  };
+  let named = 0;
+
+  /** Joins a fresh events-only channel as `actor`, `times` over; the tenant lines it logged. */
+  async function warned(
+    policy: QueryPolicy,
+    actor: Actor | null,
+    { param = 'orgId', times = 1 }: { param?: string; times?: number } = {},
+  ): Promise<{ joined: boolean; lines: readonly Record<string, unknown>[] }> {
+    named += 1;
+    const live = channel(`tenant-events-${named}`, { params: [param], policy, events: true });
+    const own = new ChannelHub({ transport: new InProcessTransport(), sockets, channels: [live] });
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    let joined = true;
+    try {
+      for (let n = 0; n < times; n += 1) {
+        const ws = new FakeWs();
+        const socket = new SyncSocket({ ws, clientBuildId: 'b', serverBuildId: 'b', actor });
+        sockets.add(socket);
+        await own
+          .subscribeChannel(socket, {
+            kind: 'channel',
+            channel: live.name,
+            params: { [param]: ORG_B },
+          })
+          .catch((error: unknown) => {
+            if (!(error instanceof TopicForbiddenError)) throw error;
+            joined = false;
+          });
+      }
+    } finally {
+      release();
+    }
+    return {
+      joined,
+      lines: lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line['msg'] === 'channel.tenant_unchecked'),
+    };
+  }
+
+  const alice = userActor({ id: 'alice', orgId: ORG_A });
+
+  test('a seat granted on another org is said once per channel, naming the param and the edit', async () => {
+    const { joined, lines } = await warned(holdsRead, alice, { times: 3 });
+    expect(joined).toBe(true);
+    expect(lines).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        channel: `tenant-events-${named}`,
+        param: 'orgId',
+        cause: expect.stringContaining('X_TENANCY_ACTOR_MISMATCH'),
+        fix: expect.stringContaining('actor.orgId === input.orgId'),
+      }),
+    ]);
+  });
+
+  test('an actor of no org is one more way in, and is said too', async () => {
+    const { lines } = await warned(holdsRead, userActor({ id: 'orphan' }));
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.['cause'])).toContain('X_TENANCY_ACTOR_ORG_REQUIRED');
+  });
+
+  test('quiet for the org’s own member, for a policy that compares the org, and for a public one', async () => {
+    expect(await warned(holdsRead, userActor({ id: 'bob', orgId: ORG_B }))).toEqual({
+      joined: true,
+      lines: [],
+    });
+    expect(await warned(ownOrg, alice)).toEqual({ joined: false, lines: [] });
+    // `allow('public')`: whose stream this is was decided out loud, by whoever wrote it.
+    expect(await warned(allow('public'), alice)).toEqual({ joined: true, lines: [] });
+    expect(await warned(allow('public'), null)).toEqual({ joined: true, lines: [] });
+  });
+
+  test('quiet for a param no entity calls its tenant', async () => {
+    expect(await warned(holdsRead, alice, { param: 'roomId' })).toEqual({
+      joined: true,
+      lines: [],
+    });
   });
 });

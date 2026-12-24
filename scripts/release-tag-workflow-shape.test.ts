@@ -3,13 +3,9 @@
 // hands the publish to release.yml by dispatch. Reads the REAL workflow — each assertion is one a
 // quiet edit to it would otherwise break with nothing red.
 
-import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { chmod, mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp or chmod.
-// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
-import { tmpdir } from 'node:os';
-import { join } from 'node:path'; // why: Bun ships no path API.
-import { MAINTENANCE_BRANCH_GLOB } from './lib/release-preflight';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { evaluateIf } from './lib/workflow-if';
 
 const RELEASE_TAG_WORKFLOW = '.github/workflows/release-tag.yml';
 const CI_WORKFLOW = '.github/workflows/ci.yml';
@@ -61,75 +57,78 @@ const runsOf = (name: string): string =>
     .map((step) => step.run ?? '')
     .join('\n');
 const prepare = runsOf('prepare');
-/** Stub `bun` and `jq` for the lane step's run, in a temp dir the maint block removes. */
-const bin = await mkdtemp(join(tmpdir(), 'release-tag-lane-'));
 const cut = runsOf('cut');
 /** Where in `shell` the first occurrence of `needle` is, -1 when absent. */
 const at = (shell: string, needle: string): number => shell.indexOf(needle);
 
 describe('unit · release-tag.yml starts only on a green push run of a release commit', () => {
-  // `release/<major>.x` stays so that a release of an older major meets the lane step below, which
-  // keeps it off `latest`; no fix ships there (SECURITY.md). `next` is not here: it releases nothing.
-  // Never `release/*`: the 31.1.0 bump branch was `release/31.1.0`, ci.yml ran on its push, and
-  // v31.1.0 was tagged on the PR head instead of main's merge commit (#1054).
-  test('workflow_run of ci, completed, on main or a release/<major>.x branch — and no other trigger', () => {
+  // Only the latest major is released, and `workflow_run` runs main's copy of this file, so this
+  // filter holds an older major's `release/32.x`, whose own ci.yml still runs on its push. It is
+  // also what holds a bump branch: `release/31.1.0` got v31.1.0 tagged on the PR head (#1054).
+  test('workflow_run of ci, completed, on main — no other branch and no other trigger', () => {
     expect(Object.keys(workflow.on ?? {})).toEqual(['workflow_run']);
     expect(workflow.on?.workflow_run?.workflows).toEqual(['ci']);
     expect(workflow.on?.workflow_run?.types).toEqual(['completed']);
-    expect(workflow.on?.workflow_run?.branches).toEqual(['main', MAINTENANCE_BRANCH_GLOB]);
+    expect(workflow.on?.workflow_run?.branches).toEqual(['main']);
   });
 
-  // The other half: an older line's push must still run ci.yml, or release-tag.yml never fires
-  // for its release commit; and no broader `release/*` may, or a bump branch's push runs it too.
-  test('ci.yml is gated on push to main, next and release/<major>.x — never release/*', () => {
-    expect(ci.on?.push?.branches).toEqual(['main', 'next', MAINTENANCE_BRANCH_GLOB]);
+  test('ci.yml is gated on push to main and next, and nothing else', () => {
+    expect(ci.on?.push?.branches).toEqual(['main', 'next']);
   });
 
-  // Every workflow, not a list of three: a `release/*` filter added to a new workflow tomorrow
-  // runs on a bump branch's push exactly as ci.yml's did. Any branch filter naming `release/`
-  // names it as MAINTENANCE_BRANCH_GLOB and nothing else.
-  test('no workflow filters on a release/ branch other than release/<major>.x', async () => {
+  // Every workflow, not a list of two, and every filter MATCHED, not read for a prefix: `**` or
+  // `*/*.x` would run on an older line's push, or a bump branch's, exactly as ci.yml's did.
+  test('no workflow runs on the push of a release/ branch', async () => {
     const dir = `${repoRoot()}/.github/workflows`;
     const offenders: string[] = [];
-    let named = 0;
+    let read = 0;
     for (const file of new Bun.Glob('*.{yml,yaml}').scanSync(dir)) {
       const parsed = Bun.YAML.parse(await Bun.file(`${dir}/${file}`).text()) as {
-        readonly on?: unknown;
+        readonly on?: Readonly<Record<string, { readonly branches?: unknown } | null>>;
       };
-      const events = typeof parsed.on === 'object' && parsed.on !== null ? parsed.on : {};
-      for (const [event, body] of Object.entries(events)) {
-        const filters =
-          typeof body === 'object' && body !== null
-            ? [
-                (body as { branches?: unknown }).branches,
-                (body as { 'branches-ignore'?: unknown })['branches-ignore'],
-              ]
-            : [];
-        for (const branch of filters.flatMap((list) => (Array.isArray(list) ? list : []))) {
-          if (typeof branch !== 'string' || !branch.startsWith('release/')) continue;
-          named += 1;
-          if (branch !== MAINTENANCE_BRANCH_GLOB) offenders.push(`${file} on.${event}: ${branch}`);
+      for (const event of ['push', 'workflow_run']) {
+        const branches = parsed.on?.[event]?.branches;
+        for (const filter of Array.isArray(branches) ? branches.map(String) : []) {
+          read += 1;
+          for (const branch of ['release/32.x', 'release/31.1.0']) {
+            // `release/[0-9]+.x` is GitHub's `+`, which Bun's glob does not know: named is enough.
+            if (filter.startsWith('release') || new Bun.Glob(filter).match(branch)) {
+              offenders.push(`${file} on.${event}: ${filter}`);
+            }
+          }
         }
       }
     }
     expect(offenders).toEqual([]);
-    // release-tag.yml and ci.yml: a scan that found none proves nothing.
-    expect(named).toBeGreaterThanOrEqual(2);
+    // main in at least ci, release-tag, both deploys, wiki and workflow-lint.
+    expect(read).toBeGreaterThan(5);
   });
 
   test('prepare requires success, a push, main, this repository and a release subject', () => {
     const guard = job('prepare').if ?? '';
-    expect(guard).toContain("github.event.workflow_run.conclusion == 'success'");
-    expect(guard).toContain("github.event.workflow_run.event == 'push'");
-    expect(guard).toContain(
-      "(github.event.workflow_run.head_branch == 'main' || (startsWith(github.event.workflow_run.head_branch, 'release/') && endsWith(github.event.workflow_run.head_branch, '.x')))",
-    );
-    expect(guard).toContain(
-      'github.event.workflow_run.head_repository.full_name == github.repository',
-    );
+    const run = {
+      'github.repository': 'owner/repo',
+      'github.event.workflow_run.conclusion': 'success',
+      'github.event.workflow_run.event': 'push',
+      'github.event.workflow_run.head_branch': 'main',
+      'github.event.workflow_run.head_repository.full_name': 'owner/repo',
+    };
+    // `startsWith` answers true: the subject's own rule is the step below.
+    const starts = (over: Readonly<Record<string, string>>) =>
+      evaluateIf(guard.replace(/\bstartsWith\([^()]*\)/g, 'true'), { ...run, ...over });
     expect(guard).toContain(
       "startsWith(github.event.workflow_run.head_commit.message, 'chore: release ')",
     );
+    expect(starts({})).toBe(true);
+    for (const over of [
+      { 'github.event.workflow_run.conclusion': 'failure' },
+      { 'github.event.workflow_run.event': 'pull_request' },
+      { 'github.event.workflow_run.head_branch': 'release/32.x' },
+      { 'github.event.workflow_run.head_branch': 'next' },
+      { 'github.event.workflow_run.head_repository.full_name': 'fork/repo' },
+    ]) {
+      expect([over, starts(over)]).toEqual([over, false]);
+    }
   });
 
   // A later green commit — a Dependabot merge whose CI finished first — is not the release its
@@ -241,135 +240,4 @@ describe('unit · release-tag.yml cuts the release the one way this repo cuts it
     // Order: dispatch must precede close, so a dispatch failure leaves the ask open.
     expect(at(cut, 'gh workflow run release.yml')).toBeLessThan(at(cut, 'gh issue close'));
   });
-});
-
-// The older major's own check, RUN, not grepped: main's copy of this file is the one every
-// line meets (workflow_run reads the default branch's), while release.yml runs from the tag and a
-// line cut from an old tag carries that tag's scripts. `bun` and `jq` are stubs on PATH answering
-// the tag scripts/dist-tag.ts would; the step's own shell decides. Two cases run the real script and
-// the real jq, with only the registry's answer stubbed, so the step's jq filter is exercised too.
-describe('unit · maint · release-tag.yml refuses an older major that is not a maint-<major> patch', () => {
-  const lane = stepsOf('prepare').find((step) => step.id === 'lane');
-
-  afterAll(() => rm(bin, { recursive: true, force: true }));
-
-  const runLane = async (branch: string, version: string, tag: string) => {
-    await Bun.write(join(bin, 'bun'), '#!/usr/bin/env bash\necho "{}"\n');
-    await Bun.write(join(bin, 'jq'), '#!/usr/bin/env bash\ncat >/dev/null\necho "$FAKE_TAG"\n');
-    await chmod(join(bin, 'bun'), 0o755);
-    await chmod(join(bin, 'jq'), 0o755);
-    const child = Bun.spawnSync(['bash', '-c', lane?.run ?? 'exit 99'], {
-      env: {
-        PATH: `${bin}:${process.env['PATH'] ?? ''}`,
-        BRANCH: branch,
-        VERSION: version,
-        FAKE_TAG: tag,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      // A shell with two stubs and no network: seconds would be generous.
-      timeout: 30_000,
-    });
-    return { code: child.exitCode, out: `${child.stdout.toString()}${child.stderr.toString()}` };
-  };
-
-  test('maint: it runs before anything irreversible, for a release/<major>.x branch only', () => {
-    expect(lane?.if).toBe(
-      "steps.release.outputs.cut == 'true' && github.event.workflow_run.head_branch != 'main'",
-    );
-    expect(String(lane?.env?.['BRANCH'])).toContain('workflow_run.head_branch');
-    expect(String(lane?.env?.['VERSION'])).toContain('steps.release.outputs.version');
-    const ids = stepsOf('prepare').map((step) => step.id);
-    expect(ids).toContain('release');
-    expect(ids).toContain('lane');
-    expect(ids).toContain('notes');
-    expect(ids.indexOf('lane')).toBeGreaterThan(ids.indexOf('release'));
-    expect(ids.indexOf('lane')).toBeLessThan(ids.indexOf('notes'));
-  });
-
-  test.skipIf(process.platform === 'win32')(
-    'maint: a 30.x patch from release/30.x that earns maint-30 passes',
-    async () => {
-      const { code, out } = await runLane('release/30.x', '30.9.1', 'maint-30');
-      expect(out).toContain('maint-30');
-      expect(code).toBe(0);
-    },
-  );
-
-  test.skipIf(process.platform === 'win32')(
-    'maint: the same patch earning latest is refused — an older major never moves latest',
-    async () => {
-      const { code, out } = await runLane('release/30.x', '30.9.1', 'latest');
-      expect(code).toBe(1);
-      expect(out).toContain('never moves latest');
-    },
-  );
-
-  /**
-   * The lane step over the REAL `scripts/dist-tag.ts --json` and the REAL `jq`: only `fetch` is
-   * replaced, by a preload answering the registry's `latest`, so the step's own `.data.tag` filter
-   * meets the document the script prints. The stubs above would pass a filter reading nothing.
-   */
-  const runLaneReal = async (version: string, latest: string) => {
-    const real = join(bin, 'real');
-    const preload = join(real, 'registry.ts');
-    // The answer is DATA in a file the preload reads, never text spliced into its code.
-    const answer = join(real, 'registry.json');
-    await Bun.write(answer, JSON.stringify({ 'dist-tags': { latest } }));
-    await Bun.write(
-      preload,
-      "const body = await Bun.file(Bun.env['FAKE_REGISTRY'] ?? '').text();\nglobalThis.fetch = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;\n",
-    );
-    // `bun run X` becomes `bun run --preload <registry> X`: the flag must follow `run`.
-    await Bun.write(
-      join(real, 'bun'),
-      '#!/usr/bin/env bash\n[ "$1" = run ] && shift\nexec "$REAL_BUN" run --preload "$REAL_PRELOAD" "$@"\n',
-    );
-    await chmod(join(real, 'bun'), 0o755);
-    const child = Bun.spawnSync(['bash', '-c', lane?.run ?? 'exit 99'], {
-      cwd: repoRoot(),
-      env: {
-        PATH: `${real}:${process.env['PATH'] ?? ''}`,
-        BRANCH: 'release/30.x',
-        VERSION: version,
-        REAL_BUN: process.execPath,
-        REAL_PRELOAD: preload,
-        FAKE_REGISTRY: answer,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 60_000,
-    });
-    return { code: child.exitCode, out: `${child.stdout.toString()}${child.stderr.toString()}` };
-  };
-
-  test.skipIf(process.platform === 'win32' || Bun.which('jq') === null)(
-    'maint: the real dist-tag document, through the real jq, earns maint-30 for a 30.x patch',
-    async () => {
-      const { code, out } = await runLaneReal('30.9.1', '31.30.0');
-      expect(out).toContain('ok: 30.9.1 from release/30.x publishes under maint-30');
-      expect(code).toBe(0);
-    },
-  );
-
-  test.skipIf(process.platform === 'win32' || Bun.which('jq') === null)(
-    'maint: the real document naming latest is refused through the real jq',
-    async () => {
-      // 30.x is the newest major on the registry: the patch would move latest.
-      const { code, out } = await runLaneReal('30.9.1', '30.9.0');
-      expect(out).toContain("would publish under 'latest', not maint-30");
-      expect(code).toBe(1);
-    },
-  );
-
-  test.skipIf(process.platform === 'win32')(
-    'maint: a minor, a major, or another major on release/30.x is refused before the tag',
-    async () => {
-      for (const version of ['30.10.0', '31.0.0', '31.0.1']) {
-        const { code, out } = await runLane('release/30.x', version, 'maint-30');
-        expect(code).toBe(1);
-        expect(out).toContain(`${version} is not a patch of 30.x`);
-      }
-    },
-  );
 });

@@ -6,7 +6,7 @@ import { numeric } from '@ultimat3/schema';
 import { type Environment, tryResolveEnvironment } from './environment';
 import { describeValue, renderFixShellArg } from './error-render';
 import { EnvMissingError } from './errors';
-import { isRedactedKey, REDACTED, redactKeys } from './logger';
+import { isRedactedKey, logger, REDACTED, redactKeys } from './logger';
 import { type Role, resolveRole } from './roles';
 import { redactUrlPassword } from './url-userinfo';
 
@@ -121,6 +121,12 @@ export interface EnvIssue {
 export interface EnvCheckReport {
   readonly ok: boolean;
   readonly issues: readonly EnvIssue[];
+  /**
+   * Required strings this process boots with and cannot use: only whitespace, or the `<value>` a
+   * fix line prints. Beside the verdict, so `ok` stays true; absent when there are none.
+   * `received` is never set.
+   */
+  readonly warnings?: readonly EnvIssue[];
   readonly values: Readonly<Record<string, unknown>>;
 }
 
@@ -206,6 +212,17 @@ function parseValue(decl: EnvVarDecl, raw: string): { ok: true; value: unknown }
   }
 }
 
+/** What a generated fix prints where the operator's value goes. */
+const VALUE_PLACEHOLDER = '<value>';
+
+/** What to set instead, when `raw` is a string no app can use; `undefined` when it is a value. */
+function unusable(raw: string): string | undefined {
+  if (raw.trim() === '') return 'a string that is not blank';
+  // The fix below pasted as it stands: the next boot found a string and said nothing.
+  if (raw === VALUE_PLACEHOLDER) return `your own value where a fix line prints ${raw}`;
+  return undefined;
+}
+
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
 /**
@@ -261,7 +278,7 @@ function generatedFix(
     if (invalid.length === 0) return undefined;
     return `${findLines(invalid.map((issue) => issue.key))}   # each line to correct: ${malformed}`;
   }
-  const lines = missing.map((issue) => `'${keyArg(issue.key)}=<value>'`);
+  const lines = missing.map((issue) => `'${keyArg(issue.key)}=${VALUE_PLACEHOLDER}'`);
   const write = lines.length === 1 ? `echo ${lines[0]}` : `printf '%s\\n' ${lines.join(' ')}`;
   const expected = missing.map((issue) => `${issue.key}: ${issue.expected}`).join('; ');
   const also =
@@ -271,12 +288,16 @@ function generatedFix(
   return `${write} >> ${envFileFor(source)}   # ${expected}${also}`;
 }
 
+const malformedFix = (key: string, decl: EnvVarDecl, expected: string): string =>
+  decl.fix ?? `${findLines([key])}   # the line to set to ${expected}`;
+
 /** Validate without throwing — this is what `x env check --json` prints. */
 export function checkEnv(schema: EnvSchema, options?: EnvOptions): EnvCheckReport {
   const source = options?.env ?? (process.env as Record<string, string | undefined>);
   const role = options?.role ?? resolveRole({ env: source });
   const environment = tryResolveEnvironment({ env: source });
   const issues: EnvIssue[] = [];
+  const warnings: EnvIssue[] = [];
   const values: Record<string, unknown> = {};
 
   for (const [key, decl] of Object.entries(schema)) {
@@ -294,7 +315,7 @@ export function checkEnv(schema: EnvSchema, options?: EnvOptions): EnvCheckRepor
           received: undefined,
           fix:
             decl.fix ??
-            `echo '${keyArg(key)}=<value>' >> ${envFileFor(source)}   # <value>: ${expectation(decl)}`,
+            `echo '${keyArg(key)}=${VALUE_PLACEHOLDER}' >> ${envFileFor(source)}   # ${VALUE_PLACEHOLDER}: ${expectation(decl)}`,
         });
       } else {
         values[key] = undefined;
@@ -304,6 +325,16 @@ export function checkEnv(schema: EnvSchema, options?: EnvOptions): EnvCheckRepor
     const parsed = parseValue(decl, raw);
     if (parsed.ok) {
       values[key] = parsed.value;
+      const expected = decl.type === 'string' ? unusable(raw) : undefined;
+      if (expected !== undefined && requiredForRole(decl, role, environment)) {
+        warnings.push({
+          key,
+          reason: 'invalid',
+          expected,
+          received: undefined,
+          fix: malformedFix(key, decl, expected),
+        });
+      }
       continue;
     }
     issues.push({
@@ -311,18 +342,47 @@ export function checkEnv(schema: EnvSchema, options?: EnvOptions): EnvCheckRepor
       reason: 'invalid',
       expected: expectation(decl),
       received: decl.secret === true ? '***' : raw,
-      fix: decl.fix ?? `${findLines([key])}   # the line to set to ${expectation(decl)}`,
+      fix: malformedFix(key, decl, expectation(decl)),
     });
   }
 
-  return { ok: issues.length === 0, issues, values };
+  return {
+    ok: issues.length === 0,
+    issues,
+    ...(warnings.length === 0 ? {} : { warnings }),
+    values,
+  };
+}
+
+/** Keys already warned about in this process: a second `defineEnv` repeats none of them. */
+const WARNED = new Set<string>();
+
+/** Test seam: forget what this process warned about. Production never forgets. */
+export const resetEnvWarnings = (): void => {
+  WARNED.clear();
+};
+
+/** ONE line for every unusable value of a boot, by name and never by content. */
+function warnUnusable(schema: EnvSchema, warnings: readonly EnvIssue[], source: EnvSource): void {
+  const fresh = warnings.filter((issue) => !WARNED.has(issue.key));
+  if (fresh.length === 0) return;
+  for (const { key } of fresh) WARNED.add(key);
+  const named = fresh.map((issue) => `${issue.key} (expected ${issue.expected})`).join(', ');
+  logger.warn('env.unusable', {
+    code: EnvMissingError.code,
+    cause: `required and set, but to nothing the app can use: ${named} — the app boots, and the first call that reads one fails; the next major refuses the boot`,
+    fix: fixFor(schema, fresh, source),
+    keys: fresh.map((issue) => issue.key),
+  });
 }
 
 /**
  * Validate the process environment against `schema` and return a frozen typed object.
- * Throws `X_ENV_MISSING` listing EVERY offending key at once.
+ * Throws `X_ENV_MISSING` listing EVERY offending key at once. A required string that is only
+ * whitespace boots with one warning naming it.
  */
 export function defineEnv<const S extends EnvSchema>(schema: S, options?: EnvOptions): Env<S> {
+  const source = options?.env ?? (process.env as EnvSource);
   const report = checkEnv(schema, options);
 
   if (options?.redact !== false) {
@@ -331,6 +391,9 @@ export function defineEnv<const S extends EnvSchema>(schema: S, options?: EnvOpt
       .map(([key]) => key);
     if (secrets.length > 0) redactKeys(secrets);
   }
+
+  // Before the refusal: a boot stopped by another key names these too, so one edit repairs both.
+  warnUnusable(schema, report.warnings ?? [], source);
 
   if (!report.ok) {
     // The SHAPE of a rejected value, never its content. `secret: true` masks by declaration
@@ -352,11 +415,7 @@ export function defineEnv<const S extends EnvSchema>(schema: S, options?: EnvOpt
       .join('; ');
     throw new EnvMissingError({
       cause,
-      fix: fixFor(
-        schema,
-        report.issues,
-        options?.env ?? (process.env as Record<string, string | undefined>),
-      ),
+      fix: fixFor(schema, report.issues, source),
       meta: { issues: described },
     });
   }

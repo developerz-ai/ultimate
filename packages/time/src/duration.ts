@@ -3,7 +3,7 @@
  * `step.sleep('3d')` in @ultimat3/jobs and every `retry.backoff` value comes through here.
  */
 
-import { assertLocale, finiteOption } from '@ultimat3/core';
+import { assertLocale, finiteOption } from '@ultimat3/core/page';
 import { durationInvalid, scheduleInvalid } from './errors';
 
 export const MS = 1;

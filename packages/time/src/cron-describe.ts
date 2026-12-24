@@ -4,7 +4,7 @@
  * ship English to every locale that forgot the argument — so injection is mandatory, not opt-in.
  */
 
-import { assertLocale, cachedFormatter } from '@ultimat3/core';
+import { assertLocale, cachedFormatter } from '@ultimat3/core/page';
 import { type CronExpression, parseCronOnce } from './cron-parse';
 import { cronNotDescribable } from './errors';
 

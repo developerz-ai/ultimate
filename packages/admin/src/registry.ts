@@ -19,7 +19,10 @@ export interface AdminColumnMeta {
   readonly notNull: boolean;
   readonly primaryKey: boolean;
   readonly unique: boolean;
-  /** Indexed columns become the list filters — a filter with no index is a table scan. */
+  /**
+   * The column's own index (`.references()`, `.tenant()`). Indexed columns become the list filters —
+   * a filter with no index is a table scan. One `entity({ indexes })` declares is in `$indexes`.
+   */
   readonly index: boolean;
   /** Declared max length. A bounded string is one line; an unbounded one is prose. */
   readonly length?: number;
@@ -66,7 +69,20 @@ export interface AdminColumnDescription {
   readonly references: string | null;
 }
 
-/** The plain-data projection of an entity. The admin reads it for FK targets only. */
+/** One index the entity holds, as `entity-columns.ts` judges whether it serves a filter. */
+export interface AdminEntityIndex {
+  /** Physical names, in key order. */
+  readonly columns: readonly string[];
+  /** A partial index's predicate: it holds some of the rows, so it answers no general filter. */
+  readonly where?: string;
+  /** The key is this expression, not the columns it reads. */
+  readonly expression?: string;
+  /** The access method; absent is a btree. */
+  readonly using?: string;
+  readonly operatorClass?: string;
+}
+
+/** The plain-data projection of an entity. The admin reads it for FK targets and column names. */
 export interface AdminEntityDescription {
   readonly columns: readonly AdminColumnDescription[];
 }
@@ -77,6 +93,11 @@ export interface AdminEntity {
    * by the first, which is the only column a single-id URL and an `AdminRepo` can carry. */
   readonly $primaryKey: readonly string[];
   readonly $columns: Readonly<Record<string, AdminColumn>>;
+  /**
+   * Every index the entity holds, `entity({ indexes })`'s own included. Optional only because a
+   * hand-built fixture has none: a column one of them opens with is a filter and a sort key.
+   */
+  readonly $indexes?: readonly AdminEntityIndex[];
   /** The Standard Schema the entity validates with; forms hand input straight to it. */
   readonly $schema: unknown;
   /**

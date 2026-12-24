@@ -93,6 +93,18 @@ export interface RunningQueue {
 }
 
 /**
+ * Asked by the client at the moment it opens the directory, ahead of the first byte: PGlite takes
+ * one opener and no lock of its own, and a second one lost every row (2026-12-24). Here, and not at
+ * each caller, so no command can forget; one that can do better beside `x dev` asks first. Loaded
+ * on the embedded path alone: `dev-*` is no container's.
+ */
+async function refuseSecondOpener(stateDir: string): Promise<void> {
+  const { liveDevLockChecked, refuseBesideDev } = await import('./dev-lock-live');
+  // The holder boots through here too, over the lock it took first.
+  if ((await liveDevLockChecked(stateDir))?.pid !== process.pid) await refuseBesideDev(stateDir);
+}
+
+/**
  * The boot's own client, and the AMBIENT one, which are deliberately not always the same object.
  *
  * `setDbClient` receives the replicated pair when `DATABASE_REPLICA_URL` names a standby, so an
@@ -147,7 +159,10 @@ export function startDb(
         // app that replayed in the gate and failed in `x dev` was the two disagreeing.
         pgliteClient({
           dataDir: pgliteDataDir(binding.url),
-          extensions: () => appExtensions(services.root),
+          extensions: async () => {
+            await refuseSecondOpener(services.stateDir);
+            return appExtensions(services.root);
+          },
         })
       : postgresClient({ url: tls(binding.url), profile, env });
   let attached: ReturnType<typeof attachReplica>;

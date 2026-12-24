@@ -2,7 +2,14 @@
 // printed line is held to it.
 
 import { describe, expect, test } from 'bun:test';
-import { matchesSummary, summaryLines, tutorialSteps } from './tutorial-steps';
+import {
+  applyEdit,
+  matchesSummary,
+  readEdit,
+  summaryLines,
+  tutorialSteps,
+  unnamedFences,
+} from './tutorial-steps';
 
 const PAGE = [
   '# T',
@@ -52,6 +59,67 @@ describe('tutorialSteps', () => {
   test('a no-run marker with no reason is not a marker: the reason is the point', () => {
     const page = '<!-- no-run: -->\n```bash\nbunx x dev\n```';
     expect(tutorialSteps('wiki/T.md', page)[0]?.skip).toBeUndefined();
+  });
+});
+
+describe('the fences beside a command', () => {
+  test('a json fence right after a command is its whole answer; after anything else it is prose', () => {
+    const page =
+      '```bash\ncurl a\n```\nIt answers:\n```json\n{"id":"…"}\n```\n```bash\ncurl b\n```\n```ts\nx\n```\n```json\n{}\n```';
+    expect(tutorialSteps('wiki/T.md', page).map((step) => step.answer)).toEqual([
+      '{"id":"…"}',
+      undefined,
+    ]);
+  });
+
+  test('a diff fence is a step of its own, in page order, naming the file it edits', () => {
+    const page =
+      '```bash\nx g\n```\n```diff\n--- a/app/a.ts\n+++ b/app/a.ts\n@@\n-one\n+two\n```\n```text\n✓ not its output\n```';
+    const [, step] = tutorialSteps('wiki/T.md', page);
+    expect(step?.command).toBe('edit app/a.ts');
+    expect(step?.edit).toEqual({ file: 'app/a.ts', hunks: [{ from: ['one'], to: ['two'] }] });
+    expect(step?.expected).toEqual([]);
+  });
+
+  test('a fence that names no language is reported by its line: nothing runs it', () => {
+    expect(unnamedFences('```bash\na\n```\n\n```\nbunx x dev\n```')).toEqual([5]);
+  });
+});
+
+describe('applyEdit', () => {
+  const edit = readEdit(
+    [
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@',
+      "-import { gone } from 'x';",
+      '@@',
+      ' keep',
+      '-old',
+      '+new',
+      '+newer',
+    ].join('\n'),
+  );
+
+  test('every hunk, in order: a line deleted whole, a line replaced under its context', () => {
+    expect(applyEdit("import { gone } from 'x';\ntop\nkeep\nold\nend\n", edit)).toEqual({
+      text: 'top\nkeep\nnew\nnewer\nend\n',
+    });
+  });
+
+  test('a line the file does not hold stops it, by name — a prefix of one is not that line', () => {
+    expect(applyEdit("import { gone } from 'x';\nkeep\nolder\n", edit)).toEqual({
+      stoppedAt: 'old',
+    });
+  });
+
+  test('lines found twice say nothing about which one the page means', () => {
+    const twice = readEdit('+++ b/a.ts\n@@\n-same\n+other');
+    expect(applyEdit('same\nsame\n', twice)).toEqual({ stoppedAt: 'same' });
+  });
+
+  test('a fence with no header names no file', () => {
+    expect(readEdit('-a\n+b').file).toBe('');
   });
 });
 

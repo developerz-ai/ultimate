@@ -7,6 +7,7 @@
 
 import { type AddressRefusal, addressInvalid, type EnvelopeAddressField } from './errors';
 import { addressSpec, hasNonAsciiAddrSpec } from './mime';
+import { isMailbox, warnEnvelopeAddress } from './recipient-shape';
 
 /**
  * Every character that can restructure the command line: C0 controls (CR and LF above all), DEL,
@@ -53,6 +54,7 @@ function specRefusal(spec: string): AddressRefusal | undefined {
 export function assertEnvelopeAddress(field: EnvelopeAddressField, address: string): void {
   const refusal = specRefusal(address);
   if (refusal !== undefined) throw addressInvalid(field, refusal);
+  if (!isMailbox(address)) warnEnvelopeAddress(field);
 }
 
 /**

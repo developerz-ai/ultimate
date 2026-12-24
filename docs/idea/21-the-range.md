@@ -44,8 +44,8 @@ bun run dev
 
 **`bun run setup` is not optional.** `bunx create-ultimate myapp && cd myapp && x dev` was the form every
 entry page carried until 2026-08-23, and it does not work: `x new` writes files and installs nothing,
-so the app has no `node_modules`, no `x` binary of its own, and `x dev` stops at `X_BUILD_FAILED` —
-*"Could not resolve `@ultimat3/ui`. Maybe you need to `bun install`?"* (measured). The scaffold's own
+so the app has no `node_modules` and no `x` of its own, and `bun run dev` answers
+`x: command not found` (measured `As of 2026-12-24`). The scaffold's own
 `README.md` and the `next:` line `x new` prints have always said `bun install` first, which is what
 makes this a documentation defect rather than a code one. Re-derive with
 `grep -rn 'cd myapp && x dev' --include='*.md' .`

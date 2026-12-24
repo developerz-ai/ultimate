@@ -6,7 +6,7 @@
 // caller's action button in the bar. With `onChange` the boxes are controlled and call back.
 
 import type { JSX } from '@solidjs/web';
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

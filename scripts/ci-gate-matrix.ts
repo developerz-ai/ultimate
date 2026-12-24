@@ -13,6 +13,7 @@ import { SHARDABLE_STEPS } from '../packages/cli/src/verify-shard';
 import type { VerifyStepName } from '../packages/cli/src/verify-step';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { flagBool, parseScriptArgs } from './lib/args';
+import { E2E_WEIGHTS_FILE, WEIGHTS_FILE } from './lib/ci/test-weights';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
 import { ScriptError } from './lib/script-error';
@@ -22,8 +23,8 @@ export const CI_WORKFLOW = '.github/workflows/ci.yml';
 export const WRITE_MATRIX = 'bun run scripts/ci-gate-matrix.ts --write';
 
 /**
- * Runners per group, from the seconds the parts printed (docs/history/ci-split.md, 2026-12-23):
- * `unit` with `contract` and `job` is ~1,060 s of four-core work, `e2e` ~240 s in one process,
+ * Runners per group, from the seconds the parts printed (docs/history/ci-split.md, 2026-12-24):
+ * `unit` with `contract` and `job` is ~1,150 s of four-core work, `e2e` ~310 s in one process,
  * `live` ~360 s. A group the plan adds and this table does not name runs whole, on one runner.
  */
 export const GROUP_SHARDS: Readonly<Record<string, number>> = { unit: 7, live: 3, e2e: 2 };
@@ -72,11 +73,15 @@ export function gateParts(shards: Readonly<Record<string, number>> = GROUP_SHARD
 /** One matrix row, every value a string, as the workflow's `include:` holds it. */
 export type GateRow = Readonly<Record<string, string>>;
 
+/** The weights a shard is dealt on: `e2e` has its own, every other split step CI's timings. */
+const weightsOf = (only: readonly VerifyStepName[]): string =>
+  only.includes('e2e') ? E2E_WEIGHTS_FILE : WEIGHTS_FILE;
+
 export const gateRows = (parts: readonly PlanPart[] = gateParts()): GateRow[] =>
   parts.map(({ part, only, shard, needs }) => ({
     part,
     only: only.join(','),
-    ...(shard === undefined ? {} : { shard }),
+    ...(shard === undefined ? {} : { shard, timings: weightsOf(only) }),
     needs,
     ...PART_SERVICES[needs],
   }));

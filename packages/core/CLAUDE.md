@@ -70,7 +70,7 @@ top-level `UltimateError` use in `error-codes.ts`.
 | which rungs a cache ladder has | `cache-vocabulary.ts` (`CACHE_TIERS`) | `@ultimat3/cache`'s read order, imported (no `TIER_ORDER` alias). `isr` is a `RenderMode`, never a tier |
 | which build of the APP this is | `app-version.ts` (`APP_VERSION`) | one reader, `dev` by default |
 | which build this PROCESS serves | `build-id.ts` (`installBuildId`, `./adapter`; `installedBuildId`) | the boot's one resolver installs it; `ctxOf`, health and the exercise route read it; `'dev'` unbooted. Core never reads `BUILD_ID` |
-| the values | `env.ts` | `checkEnv().values` holds REAL secrets — printing goes through `maskedEnvValues()` |
+| the values | `env.ts` | `checkEnv().values` holds REAL secrets — printing goes through `maskedEnvValues()`. A required string that is blank or `<value>` is a warning (`checkEnv().warnings`, one log line per boot), an issue on `next` |
 | `.env.example` | `env-example.ts` | a projection of the schema, never hand-maintained |
 | loading `.env` | **Bun**, not us | `envFileCandidates()` documents the measured order; there is no `.env.staging` |
 | how long to wait, and whether to wait at all | `backoff.ts` + `retry-loop.ts` + `retry.ts` | one curve, one loop, one executor that meets the caller's signal and deadline; `jitter` REQUIRED on a retry policy; `attempt` is 1-based † |

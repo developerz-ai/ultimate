@@ -694,6 +694,21 @@ round trip. A rejection is evicted — a failed read is not the request's answer
 | request memo (`readOnce`) | **every** query, `cache:` or not | the request — a `Ctx`'s identity is the key; at most `MEMO_MAX_BYTES` (8 MiB) per ctx, oldest evicted (a job attempt reading page after page) |
 | tag-keyed tier (`readThrough`) | a query that declares `cache:` | `ttlMs`, or until an `invalidates` fan-out drops the tag |
 
+**Inside an open transaction no tier is read or written** (`As of 2026-12`). The source answers, on the
+transaction's own connection: an entry cached before would hide the write just made, and what the
+read sees may be rolled back, so storing it served every visitor a row that never existed. The memo
+keeps such a read under `@ultimat3/db`'s `transactionRevision()`: asked twice with no write between,
+it is one statement; after a write, a lock or a rollback it is read again. An entry a transaction
+invalidates is dropped once the root commits, and is left alone by a rollback. A read that wants the
+cache is made before the transaction opens. The memory transaction an app's tests run in: the same,
+with no memo.
+
+**With a read replica, an entry on a tag is filled from the primary** (`As of 2026-12`). It is kept
+until its tag is busted, and a standby that has not replayed the write behind the bust would refill
+it with the old row for the whole lease. The cost is one primary read per miss: 300 visitors on
+three cold keys are three. An entry with no tag promises its `ttlMs` alone and is filled from the
+replica, as is every read that is not cached.
+
 **`requestMemo(ctx)` returns `MemoFlights`** (`@ultimat3/cache`), not a `Map` — `get`, `has`,
 `publish`, `bytes` over `memoFlights(ctx, 'query')`, the one per-ctx memo store. A caller that wrote
 `requestMemo(ctx).set(…)`/`.delete(…)` no longer compiles: publish with `readFresh(ctx, key, run)`,

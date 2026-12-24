@@ -4,7 +4,7 @@
  * and in KWD (3 digits). As of 2026-08.
  */
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { isCurrencyCode, isMoneyScale, MAX_MONEY_SCALE } from '@ultimat3/schema';
 import { currencyDeclarationInvalid, currencyRedefined, currencyUnknown } from './errors';
 

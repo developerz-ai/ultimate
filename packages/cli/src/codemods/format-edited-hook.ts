@@ -35,7 +35,10 @@ const HOOK: SnippetEdit = {
   ),
 };
 
-/** The read-only commands added to the allowlist alongside: the app's own list wins if edited. */
+/** Text that still runs `bunx biome`, whatever is around it: an unrelated npm package's name. */
+const runsBunxBiome = (text: string): boolean => /\bbunx biome\b/.test(text);
+
+/** The read-only commands added to the allowlist alongside: an edited list is the app's, listed. */
 const ALLOWED: SnippetEdit = {
   from: lines('      "Bash(bunx x docs:*)",', '      "Bash(bunx x env check:*)",'),
   to: lines(
@@ -52,6 +55,7 @@ const ALLOWED: SnippetEdit = {
     ].map((command) => `      "Bash(bunx x ${command}:*)",`),
   ),
   optional: true,
+  owes: (text) => text.includes('"allow"') && !text.includes('Bash(bunx x impact:*)'),
 };
 
 const README_EDITS: readonly SnippetEdit[] = [
@@ -98,16 +102,19 @@ const BIOME_ALLOW: SnippetEdit = {
   from: '      "Bash(bunx biome check:*)",',
   to: '      "Bash(bunx @biomejs/biome check:*)",',
   optional: true,
+  owes: (text) => text.includes('Bash(bunx biome'),
 };
 const README_BIOME: SnippetEdit = {
   from: `One \`PostToolUse\` hook, \`${HOOK_PATH}\`: \`bunx biome check --write\` on the file that was just`,
   to: `One \`PostToolUse\` hook, \`${HOOK_PATH}\`: the installed \`biome check --write\` on the file that was just`,
   optional: true,
+  owes: runsBunxBiome,
 };
 const LINT_LINE: SnippetEdit = {
   from: '`bunx biome check --write <paths>`',
   to: '`bunx @biomejs/biome check --write <paths>`',
   optional: true,
+  owes: runsBunxBiome,
 };
 const DOCS = [
   '.claude/agents/data.md',

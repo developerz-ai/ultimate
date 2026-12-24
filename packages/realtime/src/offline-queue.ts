@@ -10,9 +10,10 @@
 //      `ack`/`fail` frame settles it, or a lost connection returns it to the queue.
 
 import type { ActionPin } from '@ultimat3/core/page';
-import { finiteCount, renderThrowable, stringField } from '@ultimat3/core/page';
+import { finiteCount } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
 import type { MutationStatus, QueuedMutation, QueueState, QueueStore } from './offline-queue-store';
+import { toQueueError } from './offline-queue-store';
 import { OfflineQueueAbandonedError, OfflineQueueFullError } from './page-errors';
 import type { WireError } from './sync-protocol';
 
@@ -25,6 +26,7 @@ export {
   type QueuedMutation,
   type QueueState,
   type QueueStore,
+  toQueueError,
 } from './offline-queue-store';
 
 export interface DrainReport {
@@ -71,6 +73,8 @@ export class OfflineQueue {
   /** Durable writes in progress, and every one ever started: what a `refresh` must not race. */
   #writing = 0;
   #written = 0;
+  /** Keys this tab put since its last read that no write of its own raced: maybe not in the next. */
+  readonly #unread = new Set<string>();
 
   private constructor(store: QueueStore, state: QueueState, options: OfflineQueueOptions) {
     this.#store = store;
@@ -105,8 +109,17 @@ export class OfflineQueue {
    */
   async reload(): Promise<void> {
     if (this.#abandoned) return;
+    const started = this.#written;
     const state = await this.#store.load();
-    this.#seat(state.mutations.map((mutation) => ({ ...mutation })));
+    // A write of this tab's that raced the read may not be in it: seated as read, it fell out of
+    // memory and waited, unsent, for the next trigger. So this tab's own entry stands; one another
+    // tab settled meanwhile is sent once more, under a key the server has already answered.
+    const raced = this.#writing > 0 || this.#written !== started;
+    const mine = raced ? this.all().filter((mutation) => this.#unread.has(mutation.key)) : [];
+    if (!raced) this.#unread.clear();
+    const kept = new Set(mine.map((mutation) => mutation.key));
+    const read = state.mutations.filter((mutation) => !kept.has(mutation.key));
+    this.#seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
     this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
     await this.#reclaimInflight();
   }
@@ -123,6 +136,7 @@ export class OfflineQueue {
       const state = await this.#store.load();
       if (this.#abandoned) return;
       if (this.#writing > 0 || this.#written !== started) continue;
+      this.#unread.clear();
       this.#adopt(state);
       return;
     }
@@ -205,6 +219,14 @@ export class OfflineQueue {
 
   all(): readonly QueuedMutation[] {
     return [...this.#mutations.values()];
+  }
+
+  /** Forget one refused write. `false`, and nothing touched, for a key that is not one. */
+  async dismiss(key: string): Promise<boolean> {
+    if (this.find(key)?.status !== 'failed') return false;
+    this.#mutations.delete(key);
+    await this.#persist([], [key]);
+    return true;
   }
 
   async enqueue(args: {
@@ -457,6 +479,8 @@ export class OfflineQueue {
     if (this.#abandoned) return;
     this.#writing += 1;
     this.#written += 1;
+    for (const mutation of puts) this.#unread.add(mutation.key);
+    for (const key of deletes) this.#unread.delete(key);
     try {
       await this.#store.write({
         puts: puts.map((mutation) => ({ ...mutation })),
@@ -472,19 +496,4 @@ export class OfflineQueue {
 /** Read through a call: `send` awaited in between, and the compiler still narrows to `inflight`. */
 function statusOf(mutation: QueuedMutation): MutationStatus {
   return mutation.status;
-}
-
-/** A thrown value as the queue records it — `code`, `cause`, `fix`, never a throw of its own. */
-export function toQueueError(error: unknown): WireError {
-  return {
-    // `stringField`, not `shape?.code`: the sender is a transport the app supplied, so the probe
-    // for "did it throw a coded error" is itself a property read on an app value. A getter that
-    // throws escaped `drain`'s catch through the probe rather than the render — the same contract
-    // break one line earlier than the one the comment below records.
-    code: stringField(error, 'code') ?? 'X_TRANSPORT_UNAVAILABLE',
-    // Whatever the sender threw. `String()` here escaped `drain`'s own catch, so the queue's
-    // stop-at-the-first-failure contract broke on the failure it exists to record.
-    cause: stringField(error, 'cause') ?? renderThrowable(error),
-    fix: stringField(error, 'fix') ?? 'the queue retries on the next reconnect',
-  };
 }

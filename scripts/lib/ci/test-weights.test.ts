@@ -10,12 +10,14 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { mergeParts } from '../../../packages/cli/src/verify-merge';
-import { shardFiles } from '../../../packages/cli/src/verify-shard';
-import { jobOf, readWorkflow, text } from '../ci-workflow-read';
+import { readTimings, shardFiles } from '../../../packages/cli/src/verify-shard';
+import { expr, jobOf, planRows, readWorkflow, text } from '../ci-workflow-read';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from '../run';
 import {
+  E2E_WEIGHTS_FILE,
   freshWeights,
   type MeasuredPart,
+  medianWeights,
   parseWeights,
   predictedLoads,
   readMeasuredParts,
@@ -58,6 +60,17 @@ describe('unit · test weights · the writer keeps what each part measured itsel
       }),
     ]);
     expect(weights).toEqual({ 'a.test.ts': 5 });
+  });
+
+  test('several runs give each file its median, over the runs that measured it', () => {
+    expect(
+      medianWeights([
+        { 'a.test.ts': 90, 'b.test.ts': 10 },
+        { 'a.test.ts': 10, 'b.test.ts': 21 },
+        { 'a.test.ts': 30, 'new.test.ts': 7 },
+      ]),
+    ).toEqual({ 'a.test.ts': 30, 'b.test.ts': 16, 'new.test.ts': 7 });
+    expect(medianWeights([])).toEqual({});
   });
 
   test('the rendered file is canonical: sorted keys, integer ms, one trailing newline', () => {
@@ -124,13 +137,36 @@ describe('unit · test weights · the committed file and ci.yml', () => {
     expect(raw).toBe(renderWeights(parsed));
   });
 
-  test('every gate shard splits on the committed weights, and its step title says so', async () => {
-    const gate = jobOf(await readWorkflow('ci.yml'), 'gate');
+  test('every gate shard splits on committed weights that name its files, and its step title says so', async () => {
+    const ci = await readWorkflow('ci.yml');
+    const sharded = (await planRows(ci)).filter((row) => text(row['shard']) !== '');
+    expect(sharded.length).toBeGreaterThan(1);
+    for (const row of sharded) {
+      const own = text(row['only']) === 'e2e' ? E2E_WEIGHTS_FILE : WEIGHTS_FILE;
+      expect([row['part'], row['timings']]).toEqual([row['part'], own]);
+    }
+    const gate = jobOf(ci, 'gate');
     const run = (gate.steps ?? []).find((step) =>
       text(step.run).includes('scripts/verify.ts --only'),
     );
-    expect(text(run?.run)).toContain(`\${SHARD:+--shard "$SHARD" --timings ${WEIGHTS_FILE}}`);
-    expect(text(run?.name)).toContain(`--timings ${WEIGHTS_FILE}`);
+    expect(text(run?.run)).toContain(`\${SHARD:+--shard "$SHARD" --timings "$TIMINGS"}`);
+    expect(run?.env?.['TIMINGS']).toBe(expr('matrix.timings'));
+    expect(text(run?.name)).toContain(
+      "format('--shard {0} --timings {1}', matrix.shard, matrix.timings)",
+    );
+  });
+
+  // The deal is only as good as the files it knows: one count-dealt split of `e2e` ran 86 s and 223 s.
+  test(`${E2E_WEIGHTS_FILE} times the browser suites, and its two shards are level`, async () => {
+    const weights = await readTimings(join(root, E2E_WEIGHTS_FILE));
+    const files = [
+      ...new Bun.Glob('packages/**/*.e2e.test.{ts,tsx}').scanSync({ cwd: root }),
+    ].filter((file) => !file.includes('node_modules'));
+    const unknown = files.filter((file) => !Object.hasOwn(weights, file));
+    // A new suite weighs the median until the next measurement; a file full of strangers is stale.
+    expect(unknown.length / files.length).toBeLessThan(0.2);
+    const [one = 0, two = 0] = predictedLoads({ e2e: files }, weights, 2, true);
+    expect(Math.max(one, two) / Math.min(one, two)).toBeLessThan(1.15);
   });
 });
 

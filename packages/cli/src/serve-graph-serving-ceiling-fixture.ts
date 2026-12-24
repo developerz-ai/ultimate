@@ -437,5 +437,10 @@
  * `storage/src/metadata-header.ts`.
  * raised 1673 → 1674, measured 1674 (2026-12-24): `entity/src/driver-reference-targets.ts`, on the entity
  * barrel: which stored row a custom store's same-tenant reference is judged by.
+ * raised 1674 → 1686, measured 1686 (2026-12-24, the issue sweep): the eight on `MIGRATE_CEILING`, and
+ * `auth/src/unverified-account.ts` (who may join an account nobody proved),
+ * `realtime/src/channel-principal-topics.ts` (one caller's share of a node's topics),
+ * `render/src/form-element.ts` (a form field's value on a server page) and
+ * `storage/src/copy-condition.ts` (one meaning of a copy's conditions on every disk).
  */
-export const SERVING_ROLE_CEILING = 1674;
+export const SERVING_ROLE_CEILING = 1686;

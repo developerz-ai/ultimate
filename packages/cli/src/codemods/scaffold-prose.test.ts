@@ -54,10 +54,11 @@ describe('unit · the scaffold prose and config codemods, 31.20.0 → 31.28.0', 
     ).toEqual([]);
   });
 
-  test('a workflow the app rewrote is reported with the diff; reworded prose is left silently', async () => {
+  test('a workflow the app rewrote, and a brief that lacks the rows, are each reported with the diff', async () => {
     const files = before();
     files['.github/workflows/ci.yml'] = 'name: mine\n';
     files['CLAUDE.md'] = '# mine\n';
+    delete files['AGENTS.md'];
     const app = memoryCodemodApp(files);
     const report = await runCodemods({
       app,
@@ -66,8 +67,11 @@ describe('unit · the scaffold prose and config codemods, 31.20.0 → 31.28.0', 
       to: '31.28.0',
       dryRun: false,
     });
-    expect(report.applied.flatMap((one) => one.skipped.map((skip) => skip.path))).toEqual([
-      '.github/workflows/ci.yml',
+    const left = report.applied.flatMap((one) => one.skipped.map((skip) => [one.id, skip.path]));
+    expect(left).toEqual([
+      ['docs-gate-prose', 'CLAUDE.md'],
+      ['ci-e2e-browser', '.github/workflows/ci.yml'],
+      ['docs-shipped-guards', 'CLAUDE.md'],
     ]);
     expect(app.files['CLAUDE.md']).toBe('# mine\n');
   });

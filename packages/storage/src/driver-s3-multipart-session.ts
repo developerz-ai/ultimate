@@ -10,6 +10,7 @@ import {
   listS3Parts,
   listS3Uploads,
 } from './driver-s3-multipart';
+import { isAnswered, multipartEtagOf, settlePut } from './driver-s3-settle';
 import type { S3Refusal, S3WireOptions } from './driver-s3-signed';
 import { objectNotFound } from './errors';
 import { partsInvalid, uploadUnknown } from './errors-multipart';
@@ -65,7 +66,18 @@ export function s3Multipart(input: S3MultipartInput): MultipartCapability {
 
     async complete(key, uploadId, parts): Promise<StorageObject> {
       const safe = assertSafeKey(key);
-      await completeS3Upload(target(safe, uploadId), uploadId, parts);
+      await completeS3Upload(target(safe, uploadId), uploadId, parts).catch((lost: unknown) => {
+        if (isAnswered(lost)) throw lost;
+        // Settled by a look and never by an abort: were it still open, its parts are the sender's.
+        const etag = multipartEtagOf(parts.map((part) => part.etag));
+        const size = parts.reduce((sum, part) => sum + part.size, 0);
+        const { name, stat } = driver;
+        return settlePut(
+          stat,
+          { driver: name, key: safe, lost },
+          { size, etag, unverifiable: false },
+        );
+      });
       const object = await driver.stat(safe);
       if (object === undefined) throw objectNotFound(driver.name, safe);
       return object;

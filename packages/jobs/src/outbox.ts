@@ -37,6 +37,8 @@ import { DriverUnavailableError, OutboxNoTxError } from './errors';
 import type { JobHandle } from './job';
 import type { EnqueueManyOptions } from './job-enqueue-many';
 import { enqueueMany } from './job-enqueue-many';
+import { warnUnregistered } from './job-unregistered';
+import { noQueueFix } from './no-queue';
 import { resolveClaimLeaseMs } from './outbox-lease';
 import { refuseEnqueueTenant } from './tenant';
 
@@ -333,6 +335,7 @@ export async function enqueueInTx<I>(
     at: nowMs(deps.clock),
     trace: options.traceparent ?? ambientTraceparent(),
   });
+  warnUnregistered(handle, deps);
   await deps.store.stage(tx, record);
   // Wakes a relay in THIS process that has backed off; a relay elsewhere polls on its own.
   signalStaged();
@@ -388,6 +391,7 @@ export function outboxJobsFacade(deps: OutboxDeps, currentTx: () => Tx | undefin
         });
         // A debounce of a job that undoes its steps waits for the run it meets, never cuts it short.
         const waits = request.onConflict === 'replace' && handle.compensates;
+        warnUnregistered(handle, deps);
         const result = await deps.driver.enqueue(
           waits ? { ...request, compensates: true } : request,
         );
@@ -445,7 +449,7 @@ export function jobsFacade(): JobsFacade {
           throw new DriverUnavailableError({
             driver: 'none',
             cause: 'no queue driver is installed in this process',
-            fix: 'memoryJobDriver()   # jobs: in apps/<app>/runtime.ts — or enqueue from a process the boot started (x dev, or the serve entry), which builds postgresJobDriver() over DATABASE_URL',
+            fix: noQueueFix(),
           });
         }
         return installed;

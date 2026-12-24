@@ -21,6 +21,7 @@ import { requireAppRoot } from './app-root';
 import { explainSpec } from './cmd-explain-spec';
 import type { CliCommand, CommandContext } from './command';
 import { registeredEntityCores } from './db-seed-generate';
+import { refuseEmbeddedWriteBesideDev } from './dev-lock-live';
 import { BadFlagError, DeclarationUnknownError, MissingPositionalError } from './errors';
 import { captureStatements } from './explain-capture';
 import { readsAsProduction } from './mcp-db-target';
@@ -38,8 +39,13 @@ export interface OpenPlanDb {
 
 export type OpenDb = (root: string, ctx: CommandContext) => Promise<OpenPlanDb>;
 
-/** `openAppQueue` installs the ambient `db()` the query's repositories read through. */
+/**
+ * `openAppQueue` installs the ambient `db()` the query's repositories read through. Refused beside
+ * an `x dev` holding the embedded database: a plan is judged under settings of its own transaction,
+ * which the holder's read door does not give.
+ */
 const openDevDb: OpenDb = async (root, ctx) => {
+  await refuseEmbeddedWriteBesideDev(root, ctx.env, ['explain', ...ctx.args.positionals]);
   const queue = await openAppQueue(root, ctx.env);
   return { db: queue.db, close: () => queue.stop() };
 };

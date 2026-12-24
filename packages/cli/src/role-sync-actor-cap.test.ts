@@ -12,7 +12,7 @@ import {
   type WsLike,
 } from '@ultimat3/realtime/server';
 import type { StartRolesOptions } from './role-start';
-import { registerLiveQueries, syncNodeCaps } from './role-sync';
+import { channelHubCaps, registerLiveQueries, syncNodeCaps } from './role-sync';
 import { REALTIME_DEFAULTS } from './runtime-realtime';
 
 const ws: WsLike = {
@@ -82,5 +82,15 @@ describe('unit · the sync role hands realtime.maxSocketsPerActor to its node', 
     expect(syncNodeCaps(REALTIME_DEFAULTS)).toEqual({});
     expect(syncNodeCaps(undefined)).toEqual({});
     expect(REALTIME_DEFAULTS.maxSocketsPerActor).toBeUndefined();
+  });
+
+  test('a raised socket cap raises the topic cap with it, and never lowers the default', () => {
+    expect(channelHubCaps({ ...REALTIME_DEFAULTS, maxSocketsPerActor: 100 })).toEqual({
+      maxTopicsPerActor: 6_400,
+    });
+    expect(channelHubCaps({ ...REALTIME_DEFAULTS, maxSocketsPerActor: 3 })).toEqual({
+      maxTopicsPerActor: 2_048,
+    });
+    expect(channelHubCaps(undefined)).toEqual({});
   });
 });

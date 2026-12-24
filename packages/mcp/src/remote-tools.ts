@@ -8,7 +8,7 @@
 import type { Action } from '@ultimat3/action';
 import { action } from '@ultimat3/action';
 import type { Clock } from '@ultimat3/core';
-import { finiteCount, systemClock, throwIfAborted } from '@ultimat3/core';
+import { cutText, finiteCount, systemClock, throwIfAborted } from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import type { KnownPermission } from '@ultimat3/policy';
 import { can } from '@ultimat3/policy';
@@ -211,7 +211,9 @@ export function delimit(source: string, text: string, max: number): string {
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   const keep = Math.max(1, Math.floor((max - 40) / 2));
-  return `${text.slice(0, keep)}\n…[${String(text.length - keep * 2)} characters cut]…\n${text.slice(-keep)}`;
+  const head = cutText(text, keep);
+  const tail = cutText(text, keep, 'end');
+  return `${head}\n…[${String(text.length - head.length - tail.length)} characters cut]…\n${tail}`;
 }
 
 /** `shared`, or the caller's own abort — whichever settles first; the shared promise runs on. */

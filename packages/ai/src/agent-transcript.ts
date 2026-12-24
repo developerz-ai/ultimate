@@ -5,6 +5,7 @@
  * next message — and a rule split across two call sites is a rule one of them will miss.
  */
 
+import { cutText } from '@ultimat3/core';
 import type { AiContentBlock, AiMessage, GenerateResult } from './provider';
 import { RESPOND } from './respond';
 import type { LlmToolCall, LlmToolResult } from './tools';
@@ -15,6 +16,8 @@ import type { LlmToolCall, LlmToolResult } from './tools';
  * because it has no `tool_result` to follow them with, and the API demands one.
  */
 export function assistantTurn(result: GenerateResult): AiMessage {
+  // A turn with thinking goes back as it was said, block for block (`./thinking-blocks`).
+  if (result.turn !== undefined) return result.turn;
   const blocks: AiContentBlock[] = [];
   // Whitespace-only counts as empty: the Messages API refuses a blank text block either way.
   if (result.text.trim() !== '') blocks.push({ type: 'text', text: result.text });
@@ -127,5 +130,6 @@ function rejections(calls: readonly LlmToolCall[], text: string): readonly AiCon
 /** Truncation says so. A silently shortened tool result is a model reasoning over half a table. */
 function truncate(text: string, chars: number): string {
   if (text.length <= chars) return text;
-  return `${text.slice(0, chars)}\n[truncated: ${text.length - chars} more characters]`;
+  const kept = cutText(text, chars);
+  return `${kept}\n[truncated: ${text.length - kept.length} more characters]`;
 }

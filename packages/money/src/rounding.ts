@@ -3,7 +3,7 @@
  * whichever one `Math.round` happens to implement is not an answer.
  */
 
-import { assertCoded } from '@ultimat3/core';
+import { assertCoded } from '@ultimat3/core/page';
 import { MAX_MONEY_SCALE } from '@ultimat3/schema';
 import { digitsInvalid, notRoundable } from './errors';
 import { factorFraction } from './factor';

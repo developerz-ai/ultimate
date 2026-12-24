@@ -232,6 +232,14 @@ object `enqueue()` routes through after boot, not a renamed copy of it. Hand not
 job keeps the positional name `job()` gave it: `anonymous-job-2` on the queue row, in
 `x.manifest.json` and in every dead-letter trace, appearing in no source file.
 
+An enqueue under that name warns, once per job: `X_JOB_UNREGISTERED`, naming the file that declares
+the job and the import that registers it. The usual cause is a script that imports one job and never
+the app's API index. The row is stored, a worker in another process finds no job by that name, parks
+it for 30 s and claims it again, for good. Every door that stores a row warns: `enqueue` (staged,
+direct or delayed), `enqueueMany`, `as`, a task's `enqueue()` and its scheduled fire. A driver that
+says `stored: false`, as `memoryJobDriver()` does, is silent: its worker shares this process's
+registry, so the job runs. That is a unit test's case. A custom in-process driver says it too.
+
 A definition that sets `name:` keeps it. A job name is the durable queue key that queued,
 retrying and dead-lettered rows already carry, so renaming an export must never move where they
 are delivered — `@ultimat3/mail`'s `mail.send` relies on exactly that.
@@ -261,7 +269,11 @@ the job and the entry index. The next tick owes the same occurrence and logs it 
 declaration or the data is repaired — then that tick queues every entry. Never a partial fire.
 
 With no facade installed, `enqueue` publishes straight to `jobDriver()`; with none of those
-either, it is `X_DRIVER_UNAVAILABLE` at the call, not a silently dropped job.
+either, it is `X_DRIVER_UNAVAILABLE` at the call, not a silently dropped job. In a test, give the
+file a queue: `beforeAll(() => swapAdapter('jobs', memoryJobDriver()))` (`@ultimat3/testing`). Never
+put a memory queue in `runtime.ts` for it: that is the app's own queue, and a restart empties it.
+Outside development and test, `installJobDriver` logs `jobs.driver.in-process` for a driver that says
+`stored: false`; the next major refuses it.
 
 ## `idempotencyKey` is required by the type
 
@@ -897,6 +909,7 @@ exports/<orgId>/<exportId>/manifest.json
 | `maxPartBytes` is a heap bound, not a file-size preference | one page is encoded whole before it is written; `X_EXPORT_PART_TOO_LARGE` names the `batch` to lower |
 | a `row()` key `columns` does not carry is REFUSED | both encoders would drop it in silence, and `row: (r) => ({ ...r })` picks up every column the entity gains from the next migration on |
 | csv cells leading `=`, `+`, `-`, `@`, TAB or CR are neutralised | Excel, Sheets and LibreOffice EVALUATE them, so a user-named record is code execution in the reviewer's spreadsheet. Strings only — a negative number stays a number |
+| csv: `null` is an empty cell, `''` is `""` | what `importRows()` reads back as `null` and as `''`. A `null` in a ONE-column csv is a blank line, which every csv reader skips: the pass logs `jobs.export.blank_line` once; use `format: 'ndjson'` |
 | the manifest COUNTS parts, never lists them | `exportPartKey(prefix, i, format)` rebuilds every key, and a list is the one thing in the pass that would grow with the export |
 | `tenant: 'none'` gets no cross-tenant escape | `backfill()` does (`backfill-scope.ts`) because its lazy chain leaves an author nothing to wrap. An export does not, and the difference is the direction of the data: a sweep rewrites rows under audit, an export writes every tenant's rows into one downloadable object |
 | `rate` has no default, unlike a backfill's | a backfill competes for WRITE capacity on rows the app is still serving; an export is a bounded read somebody is usually waiting for. Declare it for an export big enough to matter to the pool |
@@ -1054,6 +1067,7 @@ export const deliver = webhook({
   event: ({ eventId }) => db.events.byId(eventId),
   ledger: memoryWebhookLedger(), // dev only — a bounded ring in one heap; a fleet: postgresWebhookLedger({ executor })
   disableAfter: 10,
+  timeout: '10s', // one attempt, and the request inside it: a silent receiver holds a worker slot no longer
 });
 
 // The fan-out is yours, because the subscription table is yours.
@@ -1105,7 +1119,9 @@ re-exports (`X_HELPER_COPY`). Same argument `timing-safe-equal.ts` makes for its
 field. Drain the queue before deploying the new declaration, or re-enqueue what dead-letters with its
 org: `x jobs list --state dead --name partner.webhooks --json`, then `deliver.enqueue({ endpointId, eventId, orgId })` for each.
 
-**Set `timeout` below the drain budget.** A webhook has no timeout unless you declare one, and a
+**Set `timeout`, below the drain budget.** A webhook has none unless you declare one, and says so at its
+first delivery (`webhook.no_timeout`): an endpoint that accepts and never answers holds a worker slot
+for about five minutes per attempt, and the next major gives `timeout` a default. A
 POST on the wire when SIGTERM lands runs until the receiver answers. With a `timeout`, a drained
 request is still torn down at the attempt's deadline — where `executeJob` hands the job on — and
 writes no ledger row. Without one, the only bound is `configureLifecycle({ deadlineMs })`, 25 s by
@@ -2301,7 +2317,7 @@ FOR a user takes that user's id in its input and re-authorises it in the body.
 | `X_JOB_TIMEOUT` | job or required `waitForEvent` exceeded its timeout |
 | `X_JOB_MAX_ATTEMPTS` | retries exhausted, job dead-lettered |
 | `X_OUTBOX_NO_TX` | enqueue outside a transaction with `mode: 'required'` |
-| `X_DRIVER_UNAVAILABLE` | no `DATABASE_URL` / executor for the pg driver, or a `step.waitForEvent` on a bus that says it keeps events nowhere but its own heap (`stored: false`) outside development and test |
+| `X_DRIVER_UNAVAILABLE` | no queue driver in this process, no `DATABASE_URL` / executor for the pg driver, or a `step.waitForEvent` on a bus that says it keeps events nowhere but its own heap (`stored: false`) outside development and test |
 | `X_ABORTED` | a cancelled attempt tried to write a step — core's code, not a second name for it |
 | `X_JOB_LEASE_LOST` | the job was cancelled, or its lease lapsed and the queue re-delivered it, while this worker was still running it |
 | `X_JOB_SLOT_LOST` | the fleet `concurrency` slot this run held was taken by another worker — a different row on a different clock from the lease above |

@@ -61,15 +61,27 @@ export const uploadSizeUndeclared = (key: string, size: unknown): StorageError =
   });
 
 /**
- * A write sent whose answer was lost, and nothing could settle what it did. Never `putFailed`: that
- * says the key is as it was, and the object may be the one sent. `X_DB_COMMIT_UNKNOWN`'s idea.
+ * A write that got no answer, and nothing could settle what it did. Never `putFailed`: that says the
+ * key is as it was, and the object may be the one sent. `X_DB_COMMIT_UNKNOWN`'s idea. `sent` is what
+ * the caller compares a later `stat()` with, before it writes again over what may be a newer object.
  */
-export const writeOutcomeUnknown = (disk: string, key: string, lost: unknown): StorageError => {
+export const writeOutcomeUnknown = (
+  disk: string,
+  key: string,
+  lost: unknown,
+  sent: { readonly size: number; readonly etag: string | undefined },
+): StorageError => {
   const reason = renderThrowable(lost);
   return new StorageError({
     code: 'X_STORAGE_WRITE_OUTCOME_UNKNOWN',
-    cause: `the write of "${key}" on the ${disk} disk was sent and its answer lost (${reason}), and neither a stat nor an abort could say whether it landed`,
-    fix: `await disk.stat(${keyArg(key)})   # the size and etag now at the key; the same as what was sent means it landed`,
-    meta: { disk, key, reason },
+    cause: `the write of "${key}" on the ${disk} disk got no answer (${reason}), and what is at the key now does not say whether it landed`,
+    fix: `await disk.stat(${keyArg(key)})   # meta.sentSize and meta.sentEtag there: it landed. Nothing there, or your older object: write it again. Anything else is a newer write, leave it`,
+    meta: {
+      disk,
+      key,
+      reason,
+      sentSize: sent.size,
+      ...(sent.etag === undefined ? {} : { sentEtag: sent.etag }),
+    },
   });
 };

@@ -45,7 +45,7 @@ A rule marked `†` has its full text in [`docs/history/storage-rules.md`](../..
 | `grant-multipart.ts` / `upload-client-multipart.ts` / `accept-part.ts` / `multipart-staged.ts` | uploads in parts: server calls, browser, local part PUT, local/memory sessions |
 | `expire.ts` | `expireObjects`, `abortStaleUploads`, `objectPurgeTarget` |
 | `driver-local-stream.ts` / `driver-s3-sse.ts` / `errors-stream.ts` | the staged local stream; `serverSideEncryption` as s3's signed-PUT headers; the stream codes |
-| `driver-s3-settle.ts` | a lost Complete/PUT answer, settled by a stat (size + S3's etag of the bytes sent: MD5, or MD5-of-part-MD5s `-N`), then for multipart by an abort (204 = was open, nothing stored; 404 = completed, stat again). Neither settles: `X_STORAGE_WRITE_OUTCOME_UNKNOWN`, never `X_STORAGE_PUT_FAILED`. Plain `put()` settles the same way (`settleLostPut`); `isAnswered` (coded, or Bun's `S3Error`) is what counts as the provider answering |
+| `driver-s3-settle.ts` | a lost Complete/PUT answer, settled by a stat (size + S3's etag of the bytes sent: MD5, or MD5-of-part-MD5s `-N`), then for multipart by an abort (204 = was open, nothing stored; 404 = completed, stat again). Neither settles: `X_STORAGE_WRITE_OUTCOME_UNKNOWN`, never `X_STORAGE_PUT_FAILED`. Plain `put()` settles the same way (`settleLostPut`); `isAnswered` (coded, or Bun's `S3Error` unless its code is a dead connection's, `NO_ANSWER`) is what counts as the provider answering. Never resend: Bun already may. A plain PUT is looked for under `bunTypeOf`, the type as Bun stores it |
 | `range.ts` | `get(key, { range })`: screen + `servedRange` (`errors-range.ts`); s3's one-GET read is `driver-s3-range.ts` |
 | `driver-local.ts` | dev default over `Bun.file`, `.meta/` sidecars; listing is `driver-local-list.ts` (`Bun.Glob`, cursor, `listFailed`), removal `driver-local-remove.ts` (a refused unlink vs one already gone) |
 | `driver-local-write.ts` | the local WRITE: staged under `.meta/.tmp/`, renamed marker → sidecar → bytes, `X_STORAGE_KEY_CONFLICT` / `X_STORAGE_PUT_FAILED`, the per-key queue |
@@ -54,11 +54,12 @@ A rule marked `†` has its full text in [`docs/history/storage-rules.md`](../..
 | `signing-secret.ts` | `DEV_SIGNING_SECRET`, `usesDevStorageSecret`, `resolveSigningSecret` |
 | `driver-memory-conflict.ts` | `claim()`'s conflict rule over keys |
 | `driver-memory.ts` | `memoryStorageDriver()` — a test's disk over a `Map`: `localDriver`'s contract and refusals, `objects()` for an assertion about the bucket. `driver-memory.test.ts` runs each claim on BOTH disks. Signs through `resolveSigningSecret` (`signing-secret.ts`), the one rule both share |
+| `metadata-header.ts` | which metadata s3 can carry: s3 refuses the rest, local and memory warn, as 34.0.0 refuses on all three (`METADATA`, the fixture both majors read) |
 | `driver-s3.ts` | the s3 disk: Bun where it can, the signed wire where it cannot |
 | `driver-s3-client.ts` | `S3*Like` + `buildClient`, lazy (import never opens a socket) |
 | `driver-s3-signed.ts` | signed requests: Bun's addressing restated, `requireEnv`, `fetch`, refusal as `S3Error` fields |
 | `driver-s3-lock.ts` | the signed PUT's headers; `?retention` / `?legal-hold` |
-| `driver-s3-copy.ts` | `copy(…, { ifMatch })`: a signed CopyObject |
+| `driver-s3-copy.ts` / `copy-condition.ts` | `copy(…, { ifMatch, ifAbsent })`: a signed CopyObject; what every disk asks of the two keys, `copy(key, key)` included |
 | `object-lock.ts` | lock types, the `put()` screen, `isLocked`, the local/memory refusals |
 | `driver-s3-region.ts` | a provider's wrong-region refusal → `X_CONFIG_INVALID` whose fix names `S3_REGION` |
 | `path.ts` | key validation + `META_DIR` + `scopedKey`/`isWithinOrg`/`isTenantScoped` tenant boundary |
@@ -136,6 +137,7 @@ Gotchas:
 - **The upload route streams** (`accept-stream.ts`). Keys refuse `:`, a trailing `.`, Win32 device names; `contentType`/`cacheControl` are `HEADER_VALUE` on every disk.
 - **`promoteAttachment` sniffs a head window** (`validateStoredHead`, 64 KiB), then ties it to the
   copy: `ifMatch`, then size and etag. Never refuse on etag alone: SSE-KMS mints one per copy.
+- **One confirm moves the file**: the copy is `ifAbsent`, and a call that was overtaken, or whose own copy got no answer, is `X_STORAGE_ALREADY_PROMOTED` (`holdsUpload`), never a 404 and never the object: a second "mover" deletes the first one's file.
 - **`/media`'s variant key names its source's revision and format.** No `revision`: the old key.
 - **`delete()` is idempotent for an ABSENT key and for nothing else** — a swallowed refusal made
   `sweepOrphans` certify an erasure that never happened. s3 classifies structurally (`NoSuchKey`/

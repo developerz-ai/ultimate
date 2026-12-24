@@ -3,3 +3,5 @@
 CREATE INDEX x_audit_actor_at_idx ON public.x_audit USING btree (actor_id, at DESC);
 
 CREATE INDEX x_audit_at_idx ON public.x_audit USING btree (at DESC);
+
+CREATE INDEX x_audit_on_behalf_of_idx ON public.x_audit USING btree (on_behalf_of_id) WHERE (on_behalf_of_id IS NOT NULL);

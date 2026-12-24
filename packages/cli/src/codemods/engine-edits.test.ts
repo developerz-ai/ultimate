@@ -179,6 +179,47 @@ describe('unit · codemod edits, optional prose', () => {
   });
 });
 
+describe('unit · codemod edits, optional prose that carries a fact', () => {
+  const ROW = {
+    from: '| Env | read `process.env` |',
+    to: '| Env | declared in `envSchema` | `undeclared-env` |',
+    optional: true,
+    owes: (text: string) => !text.includes('undeclared-env'),
+  };
+
+  test('reworded, and the fact nowhere in it: listed with the row, and nothing written', async () => {
+    const app = memoryCodemodApp({ 'a.md': '# mine\n' });
+    const { changed, skipped } = await editSnippets(app, 'a.md', [ROW]);
+    expect([changed, app.files['a.md']]).toEqual([[], '# mine\n']);
+    expect(skipped.map((one) => one.path)).toEqual(['a.md']);
+    expect(skipped[0]?.reason).toContain('| Env | read `process.env` |');
+    expect(skipped[0]?.diff).toContain(`+${ROW.to}`);
+  });
+
+  test('said already in the app’s own words, or in the template’s: nothing listed', async () => {
+    for (const text of ['Env: guarded by undeclared-env.\n', `${ROW.to}\n`]) {
+      const app = memoryCodemodApp({ 'a.md': text });
+      expect(await editSnippets(app, 'a.md', [ROW])).toEqual({ changed: [], skipped: [] });
+    }
+  });
+
+  test('beside an edit that lands: the file is changed, and only the lacking row listed', async () => {
+    const app = memoryCodemodApp({ 'a.ts': OLD });
+    const { changed, skipped } = await editSnippets(app, 'a.ts', [...EDITS, ROW]);
+    expect([changed, app.files['a.ts']]).toEqual([['a.ts'], NEW]);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]?.diff).not.toContain(EDITS[0]?.to);
+  });
+
+  test('a fact an earlier edit of the same run writes is not listed as lacking', async () => {
+    const first = { from: 'old row', to: ROW.from, optional: true };
+    const app = memoryCodemodApp({ 'a.md': 'old row\n' });
+    const result = await editSnippets(app, 'a.md', [first, ROW]);
+    expect(result).toEqual({ changed: ['a.md'], skipped: [] });
+    expect(app.files['a.md']).toBe(`${ROW.to}\n`);
+  });
+});
+
 describe('unit · codemod edits, a file the template added', () => {
   test('absent: written; present, whatever it holds: the app’s, left alone', async () => {
     const app = memoryCodemodApp({ 'kept.ts': 'mine\n' });

@@ -17,19 +17,6 @@ import { runCodemods } from './engine';
 import { APP_SHAPES, appFor, MOVED, offline, shaped } from './every-codemod-fixture';
 import { CODEMODS } from './index';
 
-interface Gap {
-  readonly shapes: readonly string[];
-  readonly why: string;
-}
-
-/** What stays wrong, by codemod and shape, with why. A row whose shape came right is red too. */
-const GAPS: Readonly<Record<string, Gap>> = {
-  'theme-toggle-mount-over': {
-    shapes: ['behind a condition', 'with tabs', 'with double quotes'],
-    why: 'by its rule: a toggle that is not x new’s text is the app’s, and works as it stands',
-  },
-};
-
 type Files = Readonly<Record<string, string>>;
 
 interface Case {
@@ -216,9 +203,7 @@ describe('unit · every codemod, over an app written another way', () => {
       const problems = mine.flatMap((one) =>
         (wrong.get(one.dir) ?? ['never judged']).map((what) => `${one.shape} — ${what}`),
       );
-      const gap = GAPS[id]?.shapes ?? [];
-      expect(problems.filter((what) => !gap.some((name) => what.startsWith(name)))).toEqual([]);
-      expect(gap.filter((name) => !problems.some((what) => what.startsWith(name)))).toEqual([]);
+      expect(problems).toEqual([]);
     },
   );
 });

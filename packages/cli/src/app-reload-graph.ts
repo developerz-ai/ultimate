@@ -24,6 +24,7 @@
 
 // why: Bun ships no path API; the app root is compared as an absolute path.
 import { resolve } from 'node:path';
+import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { registeredStylesheets } from '@ultimat3/render/server';
 import { resolvedImports } from './module-imports';
 import { hasPathSegment, isPathUnder } from './path-segments';
@@ -86,6 +87,19 @@ export function resetReloadGraph(): void {
 /** Marks a module that defines a primitive: never evicted, and the closure stops at it. */
 export function pinModule(absolute: string): void {
   pinned.add(absolute);
+}
+
+/**
+ * The app's config, which no module of the app need import: the route table, the head tags and the
+ * roles were built from it at boot. Tracked with what it imports and pinned, so a save that reaches
+ * it is a restart; untracked, the save was reported as "reloaded" and nothing it said was applied.
+ */
+export async function pinConfig(root: string): Promise<void> {
+  const path = resolve(root, APP_CONFIG_FILE);
+  const source = await readText(path);
+  if (source === null) return;
+  await trackModule(path, source, root);
+  pinModule(path);
 }
 
 const SCRIPT = /\.(?:[cm]?[jt]sx?)$/;

@@ -138,11 +138,13 @@ export const errorsCommand: CliCommand = {
   // `async` is load-bearing: a synchronous throw would escape every caller that awaits the
   // promise this signature promises, including the dispatcher's own error path.
   async run(ctx: CommandContext): Promise<CommandResult> {
-    // Both loads, always, and before either subcommand branches: the catalog is which codes exist
-    // and the fix index is what each one instructs. `x errors list` answering 397 codes with the
-    // fallback line would be a complete-looking table of shrugs.
-    const [catalog] = await Promise.all([loadErrorCatalog(), loadCodeFixes()]);
-    if (ctx.args.subcommand === 'list') return listAll(catalog, ctx.reader);
+    // Both loads, always: the catalog is which codes exist and the fix index is what each one
+    // instructs. `x errors list` answering 397 codes with the fallback line would be a
+    // complete-looking table of shrugs, so it reads every code's sites; `explain` reads its one.
+    if (ctx.args.subcommand === 'list') {
+      const [catalog] = await Promise.all([loadErrorCatalog(), loadCodeFixes()]);
+      return listAll(catalog, ctx.reader);
+    }
     const code = ctx.args.positionals[0];
     if (code === undefined) {
       // Not a `BadFlagError`: naming `--code` invented a flag that does not exist, so an agent
@@ -154,6 +156,7 @@ export const errorsCommand: CliCommand = {
         example: 'x errors list --json',
       });
     }
+    await Promise.all([loadErrorCatalog(), loadCodeFixes(code)]);
     // `--recent`: what THIS app has seen of the code — groups and the bundles `x repro` replays.
     if (flagBool(ctx.args, 'recent')) {
       return withRecent(ctx, code, await explainOne(code, ctx.cwd, ctx.reader));

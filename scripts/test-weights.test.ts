@@ -12,6 +12,11 @@ import { parseWeights, renderWeights } from './lib/ci/test-weights';
 
 const SCRIPT = join(import.meta.dir, 'test-weights.ts');
 
+/** Three test files of this tree, in path order. */
+const A = 'scripts/dist-tag.test.ts';
+const B = 'scripts/release.test.ts';
+const C = 'scripts/test-weights.test.ts';
+
 const run = async (args: readonly string[]) => {
   const child = Bun.spawn(['bun', SCRIPT, ...args, '--json'], {
     stdout: 'pipe',
@@ -32,31 +37,38 @@ const withDir = async (body: (dir: string) => Promise<void>) => {
 };
 
 describe('unit · scripts/test-weights.ts', () => {
-  test('two parts` artifacts: each keeps what it ran, written canonical, loads predicted', () =>
+  test('two runs` artifacts: each file its median, a file the tree lost dropped, loads predicted', () =>
     withDir(async (dir) => {
-      const part = async (name: string, files: readonly string[], ms: Record<string, number>) => {
-        await mkdir(join(dir, `verify-part-${name}-attempt-1`), { recursive: true });
+      const part = async (
+        [ci, name]: readonly [run: string, part: string],
+        files: readonly string[],
+        ms: Record<string, number>,
+      ) => {
+        const at = join(dir, ci);
         await Bun.write(
-          join(dir, `verify-part-${name}-attempt-1`, `${name}.attempt-1.json`),
+          join(at, `verify-part-${name}-attempt-1`, `${name}.attempt-1.json`),
           JSON.stringify({ steps: [{ name: 'unit', shard: { files } }] }),
         );
-        await mkdir(join(dir, `test-timings-${name}-attempt-1`), { recursive: true });
         await Bun.write(
-          join(dir, `test-timings-${name}-attempt-1`, 'test-timings.json'),
+          join(at, `test-timings-${name}-attempt-1`, 'test-timings.json'),
           JSON.stringify({ version: 1, files: ms }),
         );
       };
-      await part('unit-1', ['a.test.ts'], { 'a.test.ts': 4000, 'b.test.ts': 1 });
-      await part('unit-2', ['b.test.ts', 'c.test.ts'], { 'b.test.ts': 8000, 'c.test.ts': 4000 });
+      // Files this tree holds: the script drops any it does not, as `gone` is.
+      const gone = 'scripts/no-such-file.test.ts';
+      await part(['100', 'unit-1'], [A, gone], { [A]: 2000, [gone]: 9000 });
+      await part(['200', 'unit-1'], [A], { [A]: 6000, [B]: 1 });
+      await part(['200', 'unit-2'], [B, C], { [B]: 8000, [C]: 4000 });
       const out = join(dir, 'weights.json');
-      const { code, doc } = await run([dir, '--out', out]);
+      const { code, doc } = await run([join(dir, '100'), join(dir, '200'), '--out', out]);
       expect(code).toBe(0);
       const raw = await Bun.file(out).text();
       const weights = parseWeights(JSON.parse(raw));
       if (typeof weights === 'string') return expect.unreachable(weights);
-      expect(weights.files).toEqual({ 'a.test.ts': 4000, 'b.test.ts': 8000, 'c.test.ts': 4000 });
+      expect(weights.files).toEqual({ [A]: 4000, [B]: 8000, [C]: 4000 });
+      expect(weights.source).toBe('the median of ci runs 100, 200');
       expect(raw).toBe(renderWeights(weights));
-      // Two shards: round-robin deals a+c | b = 2 s | 2 s at four workers; weighted, b | a+c too.
+      // Two shards: round-robin deals A+C | B = 2 s | 2 s at four workers; weighted, the same.
       expect((doc['data'] as { predicted: unknown }).predicted).toEqual([
         { shards: 2, roundRobinSeconds: [2, 2], weightedSeconds: [2, 2] },
         { shards: 3, roundRobinSeconds: [1, 2, 1], weightedSeconds: [2, 1, 1] },

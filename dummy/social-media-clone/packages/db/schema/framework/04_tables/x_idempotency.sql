@@ -10,5 +10,7 @@ create table "x_idempotency" (
   "created_at" timestamp with time zone default now() not null,
   "tx_bound" boolean default false not null,
   "redacted" boolean default false not null,
+  "lease_ms" bigint,
+  "settled_at" timestamp with time zone,
   constraint "x_idempotency_pkey" PRIMARY KEY (key)
 );

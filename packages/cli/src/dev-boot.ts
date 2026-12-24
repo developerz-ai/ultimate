@@ -12,7 +12,7 @@ import { asCtx, subscribeRequestTimings } from '@ultimat3/http';
 import { loadSignInPath } from './app-auth';
 import { loadAppConfig } from './app-config-load';
 import type { StalePin } from './app-reload-graph';
-import { enableReloadTracking } from './app-reload-graph';
+import { enableReloadTracking, pinConfig } from './app-reload-graph';
 import { loadAppRuntime } from './app-runtime';
 import { pgliteOpens, startOverUnopenable } from './dev-boot-data-dir';
 import type { DevDashboardInput, DevStatus } from './dev-dashboard';
@@ -122,6 +122,7 @@ export async function startDev(options: StartDevOptions): Promise<DevServer> {
   // Before the first scan: the watcher's rescans evict a saved module AND everything importing it,
   // and that needs the import graph recorded as each module is first loaded (`app-reload-graph.ts`).
   enableReloadTracking(true);
+  await pinConfig(options.root);
   // The declaration lands on `process.env`; the env this boot passes on must carry it too, or every
   // service resolved from `options.env` still reads no `ULTIMATE_ENV`.
   const env = needsDevEnvironmentDeclaration(options.env)

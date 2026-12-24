@@ -51,7 +51,7 @@ export function anthropicPrompt(request: GenerateRequest, marked: boolean): Anth
     messages: messages.map((message, index) =>
       (index === tail && markTail) || (index === tail - 1 && markPrevious)
         ? { role: message.role, content: markedContent(message.content) }
-        : plain(message),
+        : steady(message),
     ),
   };
 }
@@ -60,6 +60,16 @@ const plain = (message: AiMessage): WireMessage => ({
   role: message.role,
   content: message.content,
 });
+
+/**
+ * An unmarked message of a marked request: a string as the one text block it was, or will be, when
+ * it is the tail and carries the mark. The mark moves every turn; what the model read must not, or
+ * the thinking written after it is refused (`./thinking-blocks`).
+ */
+const steady = (message: AiMessage): WireMessage =>
+  typeof message.content === 'string' && !blank(message.content)
+    ? { role: message.role, content: [{ type: 'text', text: message.content }] }
+    : plain(message);
 
 /** The stable block first and the only one marked; an empty part is dropped, never sent. */
 function systemOf(

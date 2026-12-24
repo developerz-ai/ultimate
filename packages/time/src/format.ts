@@ -4,7 +4,7 @@
  * because "the server's timezone" is never the answer to "what time is it for the user".
  */
 
-import { assertLocale, cachedFormatter } from '@ultimat3/core';
+import { assertLocale, cachedFormatter } from '@ultimat3/core/page';
 import { differenceMs, type Instant } from './instant';
 import { daysBetween, isoDateInZone } from './zoned';
 import { assertTimeZone, type TimeZone } from './zones';

@@ -426,7 +426,7 @@ export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search
 
 ## Budgets
 
-Per route: `budget.js`, in bytes, and `budget.params`, the values a route with path params is weighed at. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.
+Per route: `budget.js`, in bytes, and what a weighing is served: `budget.params`, the values a route with path params is weighed at, and `budget.query`, the query it is opened with. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.
 
 **`budget.js` counts raw minified bytes on disk — uncompressed**, `As of 2026-09-05`: what the
 browser parses and executes, never the gzip or brotli size it transfers. A 350 kB library is 350 kB
@@ -435,6 +435,18 @@ bandwidth. `measureDocumentJs` in `packages/cli/src/budgets-measure.ts` is the o
 `X_BUDGET_EXCEEDED` line says `(minified, uncompressed)` so the unit is never inferred.
 
 **`budget.params`, `As of 2026-11`.** A route with path params is weighed at the paths its `prerender()` lists. One that cannot list any (`render: 'ssr'` or `'stream'` on `app/`, where `prerender` is `X_ROUTE_MODE_INVALID`) was never weighed, so its budget was never checked: give the build one value per param, `budget: { js: '60kb', params: { slug: 'x' } }`. `x build --target static` renders the route there in memory as the measurement actor and throws the page away; nothing is written, served or listed in a sitemap. Exactly one non-empty string for each param the path names, and not beside `prerender` (`X_ROUTE_MODE_INVALID`). Without it such a route is reported unweighable, and the report names this edit.
+
+**`budget.query`, `As of 2026-12`.** What only a query shows is weighed when the budget names the query: `budget: { js: '60kb', query: { edit: '1' } }` renders the route at `?edit=1`, beside `params`, beside `prerender()`, or alone. One non-empty record of strings; measurement only, as `params` is. Refused where the page is never given it (`X_ROUTE_MODE_INVALID`): on a `static` route, and for a parameter an `isr` route does not list in `revalidate.query`.
+
+**A page that needs a stored row** is weighed on one: the build applies the app's migrations and its `dev` seeds to a database of its own, and reads it as the [measurement actor](Configuration#budgets). So `params` names a row a seed writes; `seedId('<label>')` is the same id on every machine. Any other id opens the page in its not-found state, and that weight is not the page's:
+
+| The render | What the build and the `budgets` step say |
+|---|---|
+| `load` answered `withStatus(404, …)`, or any 4xx or 5xx, at every path weighed | the row is kept, and `X_BUDGET_UNMEASURED` is printed as a warning: the budget is not proven, with the edit that names a real row |
+| `load` threw `X_NOT_FOUND` | not weighed; the finding carries the same edit |
+| an island the page declares is not in the document, and with it the page would pass its budget | the row is kept, and the warning names the island and both weights |
+| that island is absent, and the page holds its budget with it too | nothing |
+| the page draws its not-found state and answers 200 | nothing: no build can tell it from the page. Answer `withStatus(404, …)` |
 
 | Check | Source of truth |
 |---|---|

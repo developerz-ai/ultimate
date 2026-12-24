@@ -19,27 +19,24 @@ import { E2E_PATH_GLOBS } from '../../packages/cli/src/verify-tests';
 import type { Finding } from './log';
 
 /**
- * Core-seconds a file costs under coverage: a share of its weight, and a fixed cost for the fresh
- * global and module graph every file is given. Fitted to `cli`'s three parts on CI, 2026-12-21: they
- * weighed the same (558, 546 and 552 s) over 49, 236 and 987 files and cost 324, 410 and 773
- * core-seconds, which these two answer within 1% (`coverage-parts.test.ts` holds the arithmetic).
+ * Core-seconds a part costs under coverage, per second of its weight: `cli`'s three parts over
+ * eleven green runs of 2026-12-23 and 24 (`coverage-parts.test.ts` holds the arithmetic). The
+ * weights are each file's wall ms with its isolation in them, so a file adds nothing of its own;
+ * the per-file cost this once carried was the price of weights five weeks stale, 365 files of
+ * `cli` unknown to them (docs/history/ci-split.md, 2026-12-24).
  */
-export const COVERAGE_COST = { perWeight: 0.54, perFile: 0.48 } as const;
-
-/** The per-file cost in the weights' own milliseconds: what each file adds to its band. */
-export const FILE_MS = Math.round((COVERAGE_COST.perFile / COVERAGE_COST.perWeight) * 1000);
+export const COVERAGE_PER_WEIGHT = 1.28;
 
 /**
- * Milliseconds one part may carry: the committed `scripts/lib/ci/test-weights.json`'s units (the
- * gate's `unit` step on a CI runner, no coverage), plus `FILE_MS` a file. A unit over it is cut into
- * `ceil(cost / PART_MS)` parts, each a `bun test` of its own on its own `packages` runner, so the
+ * Milliseconds of weight one part may carry: the committed `scripts/lib/ci/test-weights.json`'s
+ * units (the gate's `unit` step on a CI runner, no coverage). A unit over it is cut into
+ * `ceil(weight / PART_MS)` parts, each a `bun test` of its own on its own `packages` runner, so the
  * cut follows the suite as it grows and no one edits a number to keep up.
  *
- * 1100 s, ~594 core-seconds by `COVERAGE_COST`: ~150 s on the four workers a part leases, and
- * ~210 s on the slowest runner measured. It was 800 s of weight alone, which let 987 light files
- * share one part and take twice what the 49 heaviest did.
+ * 525 s, ~670 core-seconds under coverage: ~168 s on the four workers a part leases, and under the
+ * five-minute target with the job around it on the slowest runner measured (1.41x the mean).
  */
-export const PART_MS = 1_100_000;
+export const PART_MS = 525_000;
 
 /** Where a shard leaves the parts it measured for `--merge`, root-relative. */
 export const PARTS_DIR = '.x/coverage-parts';
@@ -65,8 +62,8 @@ const E2E = E2E_PATH_GLOBS.map((glob) => new Bun.Glob(glob));
 export const coverageFiles = (found: readonly string[]): readonly string[] =>
   found.filter((file) => !E2E.some((glob) => glob.match(file))).sort();
 
-/** What a file costs: its measured ms, or the median of the unit's measured files. */
-function costs(files: readonly string[], weights: Readonly<Record<string, number>>) {
+/** What a file weighs: its measured ms, or the median of the unit's measured files. */
+function weigher(files: readonly string[], weights: Readonly<Record<string, number>>) {
   const known = files
     .map((file) => (Object.hasOwn(weights, file) ? weights[file] : undefined))
     .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
@@ -80,8 +77,7 @@ function costs(files: readonly string[], weights: Readonly<Record<string, number
 
 /**
  * A unit's test files cut into parts by WEIGHT BAND: heaviest first, part 1 filled to its share of
- * the total cost, then part 2, and so on — so the last part is the many light files, and a file's
- * cost is its weight plus `fileMs`, or that part would run the longest. Not
+ * the total, then part 2, and so on, so the last part is the many light files. Not
  * longest-processing-time, which balances as well and mixes every band into every part.
  *
  * The band is what keeps the folded function count honest. Bun's lcov counts a file's functions
@@ -96,21 +92,19 @@ export function planParts(
   files: readonly string[],
   weights: Readonly<Record<string, number>>,
   partMs: number = PART_MS,
-  fileMs: number = FILE_MS,
 ): readonly UnitPart[] {
   const sorted = [...new Set(files)].sort();
-  const weightOf = costs(sorted, weights);
-  const cost = (file: string): number => weightOf(file) + fileMs;
-  const total = sorted.reduce((sum, file) => sum + cost(file), 0);
+  const weightOf = weigher(sorted, weights);
+  const total = sorted.reduce((sum, file) => sum + weightOf(file), 0);
   const count = Math.max(1, Math.ceil(total / partMs));
   const bands: string[][] = Array.from({ length: count }, () => []);
-  // A stable sort over the sorted list: equal costs keep path order, so one tree cuts one way.
-  const order = [...sorted].sort((a, b) => cost(b) - cost(a));
+  // A stable sort over the sorted list: equal weights keep path order, so one tree cuts one way.
+  const order = [...sorted].sort((a, b) => weightOf(b) - weightOf(a));
   let band = 0;
   let filled = 0;
   for (const file of order) {
     (bands[band] as string[]).push(file);
-    filled += cost(file);
+    filled += weightOf(file);
     if (band < count - 1 && filled >= (total * (band + 1)) / count) band += 1;
   }
   // A file heavier than a share fills a band and more, so the last bands can be left empty.

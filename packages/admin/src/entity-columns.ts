@@ -8,7 +8,7 @@
 import { isUltimateError } from '@ultimat3/core';
 import { SchemaUnsupportedError, toWireSchema, type WireJsonSchema } from '@ultimat3/schema';
 import { AdminFieldUnsupportedError } from './errors';
-import type { AdminColumnMeta, AdminEntity } from './registry';
+import type { AdminColumnMeta, AdminEntity, AdminEntityIndex } from './registry';
 
 export interface AdminColumnReference {
   /** The entity the value points at. */
@@ -26,6 +26,7 @@ export interface AdminColumnFacts {
   readonly nullable: boolean;
   readonly primaryKey: boolean;
   readonly unique: boolean;
+  /** An index serves a filter on it: the column's own, or one `entity({ indexes })` declares. */
   readonly index: boolean;
   /** Written by the DB or the framework (`id`, `createdAt`): read-only in every form. */
   readonly generated: boolean;
@@ -91,9 +92,36 @@ const valueSchemaOf = (meta: AdminColumnMeta): WireJsonSchema | undefined => {
   return meta.kind === 'array' ? { type: 'array' } : declaredSchema(meta.schema);
 };
 
+/** A btree, or the trigram gin a text filter's `contains` runs on. No other answers a comparison. */
+const servesFilters = (index: AdminEntityIndex): boolean =>
+  index.where === undefined &&
+  index.expression === undefined &&
+  (index.using === undefined ||
+    index.using === 'btree' ||
+    (index.using === 'gin' && index.operatorClass === 'gin_trgm_ops'));
+
+/**
+ * The properties an index of the entity can be read by: the column it opens with — or the one after
+ * the tenant, since the handle scopes every admin read by the tenant first.
+ */
+const indexedOf = (entity: AdminEntity): ReadonlySet<string> => {
+  const property = new Map(
+    entity.$describe().columns.map((column) => [column.column ?? column.property, column.property]),
+  );
+  const out = new Set<string>();
+  for (const index of entity.$indexes ?? []) {
+    if (!servesFilters(index)) continue;
+    const keys = index.columns.map((column) => property.get(column) ?? column);
+    const key = keys[0] === entity.$tenantColumn ? keys[1] : keys[0];
+    if (key !== undefined) out.add(key);
+  }
+  return out;
+};
+
 const factsFor = (
   name: string,
   meta: AdminColumnMeta,
+  indexed: boolean,
   primaryKey: boolean,
   references: AdminColumnReference | undefined,
 ): AdminColumnFacts => {
@@ -104,7 +132,7 @@ const factsFor = (
     nullable: !meta.notNull,
     primaryKey,
     unique: meta.unique,
-    index: meta.index,
+    index: meta.index || indexed,
     // A value the writer never supplies. `.default('free')` is a starting value the operator
     // may still change, so it stays writable — only a generated one is read-only.
     generated: meta.default?.kind === 'generated' || meta.onUpdate !== undefined,
@@ -119,10 +147,17 @@ const factsFor = (
 const factsOf = (entity: AdminEntity, sealed: boolean): readonly AdminColumnFacts[] => {
   const references = referencesOf(entity);
   const keys = new Set(entity.$primaryKey);
+  const indexed = indexedOf(entity);
   return Object.entries(entity.$columns)
     .filter(([, column]) => (column.$meta.sealed !== undefined) === sealed)
     .map(([name, column]) =>
-      factsFor(name, column.$meta, column.$meta.primaryKey || keys.has(name), references.get(name)),
+      factsFor(
+        name,
+        column.$meta,
+        indexed.has(name),
+        column.$meta.primaryKey || keys.has(name),
+        references.get(name),
+      ),
     );
 };
 

@@ -94,9 +94,11 @@ function project(input: EncodePageInput, record: ExportRecord): readonly ExportV
  */
 const guardFormula = (value: string): string => (FORMULA_LEAD.test(value) ? `'${value}` : value);
 
+/** `null` is nothing and `''` is `""`: how `parseCsvRecord` tells them apart when it reads them back. */
 const csvCell = (value: ExportValue): string => {
   if (value === null) return '';
   if (typeof value !== 'string') return String(value);
+  if (value === '') return '""';
   const guarded = guardFormula(value);
   return NEEDS_QUOTE.test(guarded) ? `"${guarded.split('"').join('""')}"` : guarded;
 };
@@ -104,6 +106,16 @@ const csvCell = (value: ExportValue): string => {
 /** The csv header line, exported so the manifest and the first part cannot spell it differently. */
 export const csvHeader = (columns: readonly string[]): string =>
   `${columns.map((column) => csvCell(column)).join(',')}\n`;
+
+/**
+ * Does the page hold a row that csv cannot spell: a lone `null` in a one-column file? It is written as a
+ * blank line, and every csv reader, `importRows` among them, skips those.
+ */
+export const hasBlankLine = (input: EncodePageInput): boolean => {
+  const [only, ...others] = input.columns;
+  if (input.format !== 'csv' || only === undefined || others.length > 0) return false;
+  return input.records.some((record) => record[only] === null);
+};
 
 /**
  * The page's bytes. Every line ends in a newline in both formats, so `cat part-0000 part-0001` is

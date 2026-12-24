@@ -189,6 +189,8 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | File | Owns |
 |---|---|
 | `job.ts` | the `job()` primitive + registry + the handle's fluent surface + `registerJob` |
+| `job-unregistered.ts` | `X_JOB_UNREGISTERED` wherever a row is stored, once a job, but on `stored: false` |
+| `no-queue.ts` | the fix for no queue: never a memory one |
 | `tenant.ts` | what tenant a run acts under: `JobTenant`, the declaration's backstop, the actor `executeJob` installs |
 | `backfill.ts` | `backfill()` over `job()`: the declaration, its checksum and its input |
 | `backfill-*.ts` | one pass + cursor checkpoints, cross-tenant scope, the ledger, the registry, the gate, pending, rate, the `inspectBackfills` projection, `X_BACKFILL_*` † |
@@ -224,7 +226,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `retry-classification.ts` | what the thrown error says, and the stop reason |
 | `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` |
 | `execute-unwind.ts` / `execute-ctx.ts` | a saga failed for good; caller ctx |
-| `execute-report.ts` | a failed attempt's visibility: a dead letter to the tracker, a retry to `jobs_retried_total` (tracker only under `retry.report: 'every-attempt'`) |
+| `execute-report.ts` | a failed attempt's visibility: dead letter to the tracker, retry to `jobs_retried_total` |
 | `execute.ts` (+`-result.ts`) / `run-deadline.ts` | `executeJob`: one claimed job run and settled; its deadline: cancel, then fail |
 | `heartbeat.ts` / `job-lease.ts` | one claimed job's lease: the renewal interval and the loss it reports; `args.lease`, the body's view of it |
 | `renewal-timer.ts` | the renewal interval and its `stopped()` latch |
@@ -271,9 +273,8 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `import.ts` / `import-pass.ts` | `importRows()`: the declaration; one pass, its byte-offset checkpoints, the error report |
 | `import-format.ts` / `-source.ts` / `-errors.ts` | record boundaries on bytes; the `ImportSource` seam; the `X_IMPORT_*` classes |
 | `driver-redis-refusal.ts` | `typedRefusals`: a send refused for want of a connection → `X_DRIVER_UNAVAILABLE` |
-| `driver-redis-eval.ts` | `evalCached`: a script by SHA-1, `EVAL` on `NOSCRIPT` |
 | `driver-memory-enqueue.ts` / `driver-pg-enqueue-sql.ts` | the memory driver's enqueue, expiry and backlog; `SQL_ENQUEUE`, `SQL_ENQUEUE_REPLACE`, `SQL_BACKLOG` |
-| `enqueue-backlog.ts` | `job({ maxPending })`'s refusal at enqueue, `JobBacklogFullError` (`X_JOB_BACKLOG_FULL`, 429); the per-transaction ledger of staged keys |
+| `enqueue-backlog.ts` | `job({ maxPending })`'s refusal (`X_JOB_BACKLOG_FULL`, 429); the per-transaction ledger of staged keys |
 | `subject*.ts` | `subjectExport`/`subjectErase`; reach only via DELETED tables (README) |
 | `gdpr-*.ts` | `.personalData()` coverage (thrown by `plannedSubject`, listed by `x exercise`); the erase's audit record |
 | `ledger*.ts` | `ledger()`: balanced per currency, ONE step; a key is one posting per tenant, re-used with other lines `X_LEDGER_POSTING_CONFLICT` |

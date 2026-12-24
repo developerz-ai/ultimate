@@ -11,6 +11,7 @@
 import { join } from 'node:path';
 import { SEMVER } from '@ultimat3/cli';
 import { renderFixShellArg } from '../packages/core/src/error-render';
+import { isJsonObject } from '../packages/core/src/json-object';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
@@ -23,8 +24,7 @@ import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { bumpWindowFindings, majorWindowFindings, outsideWindowResult } from './lib/major-window';
 import { promoteUnreleased, releaseDate } from './lib/release-changelog';
-import { laneFindings, laneOf } from './lib/release-lane';
-import { branchNameFindings, treeDirtyFindings } from './lib/release-preflight';
+import { branchNameFindings, olderMajorFindings, treeDirtyFindings } from './lib/release-preflight';
 import { releaseInvocation, repinFrameworkDeps, setOwnVersion } from './lib/release-text';
 import { badFlagFinding, isBump, RELEASE_FLAGS, readReleaseVersion } from './lib/release-version';
 import {
@@ -47,7 +47,6 @@ import { type ReleaseDone, releaseDoneResult } from './release-done';
 import { unlessRehearsed } from './release-rehearse';
 
 export { bumpWindowFindings } from './lib/major-window';
-export { laneFindings, laneOf, maintenanceMajor } from './lib/release-lane';
 // The ask query lives with the other release subjects (`lib/release-subject.ts`), one definition
 // for one query; re-exported here so this script stays the one module its callers import it from.
 export { askIssueArgs, askLookupFailedLine, parseAskIssues } from './lib/release-subject';
@@ -120,6 +119,17 @@ async function checkResult(
     findings,
     data: { check, packages: input.packages },
   };
+}
+
+/** The `version` of a manifest git printed, or `undefined` when the text is not one. */
+function stampedVersion(manifest: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(manifest);
+    const version = isJsonObject(parsed) ? parsed['version'] : undefined;
+    return typeof version === 'string' && SEMVER.test(version) ? version : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A workspace left behind by the last release: reported, and realigned by this one. */
@@ -199,24 +209,23 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     });
   }
 
-  // Under `--dry-run` too. `release/*` names an older major's line, and both workflows run on
-  // `release/<major>.x`: a bump branch named like one is how v31.1.0 got tagged off main (#1054).
-  // A detached HEAD prints nothing and names no branch; a git that could not run refuses nothing.
-  // On a `release/<major>.x` line a bump wider than a patch of it could take npm's `latest`.
+  // Under `--dry-run` too: a release is cut from main and nowhere else. A detached HEAD prints
+  // nothing and names no branch; a git that could not answer refuses nothing here, and release.yml
+  // asks both questions again, of the tag, before anything is published.
   const branch = await run(['git', 'branch', '--show-current'], { cwd: root });
-  const branchName = branch.ok ? branch.output.trim() : undefined;
-  const upstream = await run(['git', 'rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: root });
-  const line = laneOf(branchName, upstream.ok ? upstream.output.trim() : undefined);
-  const lane = laneFindings({ branch: line, current, version });
-  const misnamed = [...branchNameFindings(branchName, version), ...lane];
-  if (misnamed.length > 0) {
-    return refusal(
-      lane.length > 0
-        ? `refusing to release: ${line} is an older major's line`
-        : "refusing to release: the branch is named like an older major's line",
-      misnamed,
-      { version, current, dryRun },
-    );
+  const mainCore = await run(['git', 'show', 'origin/main:packages/core/package.json'], {
+    cwd: root,
+  });
+  const elsewhere = [
+    ...branchNameFindings(branch.ok ? branch.output.trim() : undefined, version),
+    ...olderMajorFindings(version, mainCore.ok ? stampedVersion(mainCore.output) : undefined),
+  ];
+  if (elsewhere.length > 0) {
+    return refusal('refusing to release: a release is cut from main and nowhere else', elsewhere, {
+      version,
+      current,
+      dryRun,
+    });
   }
 
   // Bounded by the PREVIOUS tag, so a subject that shipped in an earlier release cannot appear

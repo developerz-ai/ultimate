@@ -116,6 +116,21 @@ describe('unit · withUnprovenFloor', () => {
     expect(outcome.warnings).toEqual([expect.stringContaining('lower it to')]);
   });
 
+  test('a leak the floor counts is named off the report, with its fix, not as a percentage', async () => {
+    const root = await appRoot({ exercise: { unprovenMax: 0 } });
+    const users = { code: 'X_TENANT_LEAK', leg: 'before', path: 'output[0].email', users: true };
+    const tenant = { verdict: 'crossed', findings: [users], unproven: 'only its x_users row' };
+    const people = { kind: 'query', name: 'people', outcome: 'reached', tenant };
+    const outcome = await withUnprovenFloor(writingStep({ seed: 1, records: [people] })).run(
+      ctxOf(root),
+    );
+    expect(outcome.ok).toBe(false);
+    expect(outcome.findings.map((one) => one.code)).toEqual(['X_EXERCISE_UNPROVEN_ABOVE_FLOOR']);
+    expect(outcome.findings[0]?.cause).toContain('LEAK X_TENANT_LEAK query people');
+    expect(outcome.findings[0]?.cause).toContain('output[0].email');
+    expect(outcome.findings[0]?.fix).toStartWith('x exercise people --json');
+  });
+
   test('a report the run did not rewrite is not this run’s: it is not judged', async () => {
     const root = await appRoot({ steps: ['exercise'], exercise: { unprovenMax: 0 } });
     await Bun.write(join(root, EXERCISE_REPORT_FILE), JSON.stringify(REPORT));

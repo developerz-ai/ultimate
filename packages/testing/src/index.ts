@@ -374,6 +374,8 @@ export type {
   CrashRerun,
 } from './job-crash-proof';
 export { crashProof } from './job-crash-proof';
+// The log lines the crash proof provokes itself: `x exercise` folds them into one.
+export { isSimFaultLine } from './job-sim-driver';
 export type { SimEffect } from './job-sim-effects';
 export { crashEffectPlace, JobCrashDivergedError, JobCrashUnboundedError } from './job-sim-errors';
 export type { JobFaultKind } from './job-sim-schedule';
@@ -540,7 +542,11 @@ export {
 // The tenant proof's dynamic legs (plan 101 / 40): B with A's ids, A, B again. The report builders
 // are what `x exercise` prints; `tenancy:cross` is `@ultimat3/entity`'s `CROSS_TENANT_SCOPE`.
 export type { TenantProofFinding } from './tenant-proof-report';
-export { tenantFindingLines, tenantProofFindings } from './tenant-proof-report';
+export {
+  tenantFindingLines,
+  tenantProofFindings,
+  tenantProofWarnings,
+} from './tenant-proof-report';
 // `x exercise` is a test process too: it hands itself the same key, judged by the same rule.
 export { isStrictProof, TEST_PROOF_ENV } from './test-proof';
 export { testSealKeyEnv } from './test-seal-key';

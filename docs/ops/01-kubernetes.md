@@ -253,7 +253,8 @@ that, never on the rate:
 | `nats transport outages` (`outages`, `windowMs`, `longestMs`, `eventLoopLagMs`) | `warn` | all | a window's drops (`outages` counts the one already said), written only when it held more than that one, at most once a minute while they keep coming: one flapping connection is one line a minute, never one per drop |
 | `nats transport dropped under event-loop lag` (`eventLoopLagMs`, `thresholdMs`) | `warn` | all | a drop while the loop's lag (the larger of the last 10 s p99 and a stall still in progress) was over 1 s: a correlation, not the cause — a network drop during a stall writes the same line. The server's log decides: `Slow Consumer` on the connection `ultimate/<app>/<role>/<host>/<pid>` means the app stopped reading its socket — profile the app, not NATS |
 | `cache.invalidate.partial` (`failures`, `errors`) | `warn` | publishers | a bust cleared this replica and could not reach the others. `cache.invalidate.partial recovered` (`tier`, `after`) ends it |
-| `live.bus_reconnected` (`desynced`, `channelGaps`) | `warn` | `sync` | the bus is back: that many windows and topics were told to re-read |
+| `live.bus_reconnected` (`desynced`, `channelGaps`) | `warn` | `sync` | the bus is back: that many live subscriptions and channel members owe a re-read |
+| `live.change_gap` (`desynced`, `channelGaps`) | `info` when both are 0, else `warn` | `sync` | a producer's sequence skipped: that many live subscriptions and channel members owe a re-read. Both 0 is what a rolling deploy writes when a `sync` pod starts before the new replicator: nobody was there to miss it |
 | `ultimate bus` (`bus: nats(up)`) | `info` | all | the connection landed |
 
 A server that **accepts the socket and then goes silent** (a dead conntrack entry, a blackholing

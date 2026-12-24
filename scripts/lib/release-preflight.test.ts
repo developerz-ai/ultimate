@@ -9,7 +9,8 @@ import {
   compareReleaseVersions,
   DIRTY_PATHS_SHOWN,
   dirtyPaths,
-  MAINTENANCE_BRANCH_GLOB,
+  ONLY_LATEST_MAJOR,
+  olderMajorFindings,
   treeDirtyFindings,
 } from './release-preflight';
 
@@ -76,36 +77,37 @@ describe('unit · a release refuses a working tree with changes in it', () => {
   });
 });
 
-describe('unit · a bump never runs on a release/* branch other than release/<major>.x', () => {
-  // release-tag.yml and ci.yml run on `release/<major>.x`, so a bump branch named `release/31.1.0`
-  // got CI on push and v31.1.0 was tagged on the PR head instead of main's merge commit (#1054).
-  test('release/31.1.0 is refused, and the fix switches to chore/release-<version>', () => {
-    const [finding, ...rest] = branchNameFindings('release/31.1.0', '31.1.0');
-    expect(rest).toEqual([]);
-    expect(finding?.code).toBe('X_RELEASE_BRANCH_NAME');
-    expect(finding?.cause).toContain('release/31.1.0');
-    expect(finding?.fix).toStartWith('git switch -c chore/release-31.1.0');
-  });
-
-  test('any other release/* name is refused too', () => {
-    for (const branch of ['release/31', 'release/31.x.1', 'release/x', 'release/31.1.x']) {
-      expect(branchNameFindings(branch, '31.1.0').map((f) => f.code)).toEqual([
-        'X_RELEASE_BRANCH_NAME',
-      ]);
+describe('unit · a bump never runs on a release/* branch', () => {
+  // `release/31.1.0` was read as an older major's line: CI ran on its push and v31.1.0 was tagged on
+  // the PR head instead of main's merge commit (#1054).
+  test('every release/* name is refused, and the fix is a bump branch cut from main', () => {
+    for (const branch of ['release/31.1.0', 'release/31.x', 'release/7.x', 'release/x']) {
+      const [finding, ...rest] = branchNameFindings(branch, '31.1.0');
+      expect(rest).toEqual([]);
+      expect(finding?.code).toBe('X_RELEASE_BRANCH_NAME');
+      expect(finding?.cause).toContain(`"${branch}"`);
+      expect(finding?.cause).toContain(ONLY_LATEST_MAJOR);
+      expect(finding?.fix).toStartWith('git switch main && git switch -c chore/release-31.1.0');
     }
   });
 
-  test('release/<major>.x, a chore/release-* branch, main and a detached HEAD are allowed', () => {
-    for (const branch of ['release/31.x', 'release/7.x', 'chore/release-31.1.0', 'main', '']) {
+  test('a chore/release-* branch, main, next and a detached HEAD are allowed', () => {
+    for (const branch of ['chore/release-31.1.0', 'main', 'next', '', undefined]) {
       expect(branchNameFindings(branch, '31.1.0')).toEqual([]);
     }
-    expect(branchNameFindings(undefined, '31.1.0')).toEqual([]);
   });
+});
 
-  // The workflows' glob and this predicate are one rule: release-tag-workflow-shape.test.ts holds
-  // the YAML to MAINTENANCE_BRANCH_GLOB, and this holds the glob's meaning to the predicate.
-  test('MAINTENANCE_BRANCH_GLOB is the GitHub filter for exactly release/<major>.x', () => {
-    expect(MAINTENANCE_BRANCH_GLOB).toBe('release/[0-9]+.x');
+describe('unit · a bump of an older major than main is refused', () => {
+  test('an older major is; the same one, the next one and an unread main are not', () => {
+    const codes = (version: string, main: string | undefined) =>
+      olderMajorFindings(version, main).map((finding) => finding.code);
+    expect(codes('32.2.4', '33.2.0')).toEqual(['X_RELEASE_VERSION_INVALID']);
+    expect(codes('9.9.9', '10.0.0')).toEqual(['X_RELEASE_VERSION_INVALID']);
+    expect(codes('33.2.1', '33.2.0')).toEqual([]);
+    expect(codes('34.0.0', '33.2.0')).toEqual([]);
+    expect(codes('34.0.0-next.1', '33.2.0')).toEqual([]);
+    expect(codes('32.2.4', undefined)).toEqual([]);
   });
 });
 

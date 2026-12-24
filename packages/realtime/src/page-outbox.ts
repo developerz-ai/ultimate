@@ -8,35 +8,44 @@
 import type { ClientScope, UltimateError } from '@ultimat3/core/page';
 import {
   CLIENT_REPLAY_SCOPE_HEADER,
-  classifyThrown,
   clientTransport,
   finiteCount,
-  isSessionRefusalCode,
   isUltimateError,
   OUTBOX_DRAIN_MESSAGE,
   onRescope,
   pageClient,
   renderThrowable,
-  stringField,
 } from '@ultimat3/core/page';
 import type { LocalStore } from './local-store-idb';
 import { pageLocalStore, scopeKey } from './local-store-idb';
 import type { DrainReport, QueuedMutation, QueueState, QueueStore } from './offline-queue';
 import { memoryQueueStore, OfflineQueue, toQueueError } from './offline-queue';
+import { askAgain } from './outbox-ask-again';
+import { exclusive } from './outbox-lock';
 import {
   knownOffline,
   OUTBOX_KEY,
   type OutboxEntry,
   type OutboxHandle,
   type OutboxHost,
+  type RefusalKeeper,
 } from './outbox-slot';
 import { type OutboxTabs, type OutboxTabsWindow, outboxTabs } from './outbox-tabs';
+import {
+  isStillRunning,
+  markSettled,
+  ownerIsAbsent,
+  REPLAYED,
+  refusedWrites,
+  verdictOn,
+} from './outbox-verdict';
 import { LocalStoreUnavailableError, OfflineQueueAbandonedError } from './page-errors';
 import { peekPageRealtime } from './page-store';
 import { mutationWire } from './pinned-wire';
 import { carriedBy } from './record-store';
+import { type Rng, type Scheduler, timeoutScheduler } from './thundering-herd';
 
-export type { OutboxEntry } from './outbox-slot';
+export type { OutboxEntry, RefusedWrite } from './outbox-slot';
 
 export interface PageOutbox extends OutboxHandle {
   enqueue(entry: OutboxEntry): Promise<void>;
@@ -81,8 +90,13 @@ export interface OutboxOptions {
    * to announce this tab's own changes. `pageOutbox` passes a `BroadcastChannel`; none, no sync.
    */
   readonly tabs?: ((heard: (scope: string | null) => void) => OutboxTabs) | undefined;
-  /** Where a disk that refused the queue is said, by code. Default `console.warn`. */
+  /** Where a refused write, or a disk that refused the queue, is said. Default `console.warn`. */
   readonly warn?: ((error: UltimateError) => void) | undefined;
+  /** Epoch ms, what a fault's patience is measured on (`outbox-verdict.ts`). Default `Date.now`. */
+  readonly now?: (() => number) | undefined;
+  /** How the wait on a write still running on the server is armed. `pageOutbox`'s is a real timer. */
+  readonly schedule?: Scheduler | undefined;
+  readonly rng?: Rng | undefined;
   /**
    * The most writes queued at once, on every queue this outbox opens. Past it a NEW write is
    * refused (`X_OFFLINE_QUEUE_FULL`) and nothing queued is dropped. Absent: no ceiling.
@@ -102,19 +116,6 @@ interface Held {
   readonly scope: string | undefined;
   /** A signed-in principal's: only such a queue can have its session go missing. */
   readonly signedIn: boolean;
-}
-
-/** `@ultimat3/action`'s refusal of a replay under a session that is not the queue's owner. */
-const NOT_THE_OWNER = 'X_REPLAY_PRINCIPAL_MISMATCH';
-
-/**
- * The server said who is asking, and it is not who queued this: says nothing about the write, so
- * it stays queued for its owner. Never `fail`: that would drop a write nobody refused.
- */
-function ownerIsAbsent(error: unknown, signedIn: boolean): boolean {
-  const code = stringField(error, 'code');
-  if (code === undefined) return false;
-  return code === NOT_THE_OWNER || (signedIn && isSessionRefusalCode(code));
 }
 
 export function localOutbox(options: OutboxOptions): PageOutbox {
@@ -140,6 +141,13 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
    */
   let epoch = 0;
   const warn = options.warn ?? ((error: UltimateError): void => console.warn(error));
+  const now = options.now ?? ((): number => Date.now());
+  const asks = askAgain({
+    schedule: options.schedule,
+    now,
+    rng: options.rng ?? Math.random,
+    replay: () => void self.replay().catch(() => undefined),
+  });
   /** Re-read the durable queue (read-only) and tell this tab's listeners what it holds now. */
   const refreshHeld = async (): Promise<void> => {
     const now = held;
@@ -218,21 +226,28 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
         const { key, name, input, http } = mutation;
         await send({ key, name, input, ...(http === undefined ? {} : { http }) }, carried, scope);
       } catch (error) {
-        const kind = classifyThrown(error);
         const absent = ownerIsAbsent(error, signedIn);
         if (absent && !queue.abandoned && isUltimateError(error)) warn(error);
+        const verdict = absent || queue.abandoned ? 'wait' : verdictOn(mutation, error, now());
         // The network, a server asking to be asked again, or a session that is not this queue's
         // owner: stays queued, and the pass stops so nothing behind it overtakes it. So does a
         // queue whose principal left mid-send.
-        if (absent || kind === 'retryable' || kind === 'retry-after' || queue.abandoned) {
+        if (verdict === 'wait') {
+          if (!absent && !queue.abandoned && isStillRunning(error)) asks.stillRunning(mutation.key);
           throw error;
         }
-        // Anything else is the server's decision about this write — kept for the UI, never resent.
-        await queue.fail(mutation.key, toQueueError(error));
-        notify();
-        announce(scope);
-        overlays()?.drop(mutation.key);
-        return;
+        if (verdict === 'refused') {
+          // The server's decision about this write: out of the way, never resent, kept with its
+          // input and its error until the page dismisses it. What is behind it goes on in order:
+          // a write that needed this one is the server's to refuse, and is reported the same way.
+          await queue.fail(mutation.key, toQueueError(error));
+          countRefusal();
+          if (isUltimateError(error)) warn(error);
+          notify();
+          announce(scope);
+          overlays()?.drop(mutation.key);
+          return;
+        }
       }
       // The principal changed while this was on the wire: its store and its twins are already
       // gone, and what is on the page now is somebody else's.
@@ -258,6 +273,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     // sends nothing more and writes nothing back.
     held?.queue.abandon();
     held = undefined;
+    asks.disarm();
     epoch += 1;
     notify();
     // The single-flight slot is the principal's too: left set, the next principal's trigger JOINED
@@ -278,7 +294,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     });
   });
 
-  const self: PageOutbox = {
+  const self: PageOutbox & RefusalKeeper = {
     enqueue: async (entry) => {
       // WHOSE queue is decided now, before anything is awaited: resolved after the flush below,
       // a write issued under one principal and parked there was queued — and sent — as the next.
@@ -306,6 +322,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
         again = true;
         return running;
       }
+      asks.disarm();
       const pass = (async (): Promise<DrainReport> => {
         const now = await current();
         if (now === undefined) return EMPTY;
@@ -349,6 +366,13 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
         input,
         ...(http === undefined ? {} : { http }),
       })),
+    refused: () => refusedWrites(held?.queue.all() ?? []),
+    dismiss: async (key) => {
+      const mine = await current();
+      if (mine === undefined || !(await mine.queue.dismiss(key))) return;
+      notify();
+      announce(mine.scope);
+    },
     refresh: async () => {
       await current();
       await refreshHeld();
@@ -376,57 +400,22 @@ function queueStore(local: LocalStore, scope: string | undefined): QueueStore {
   };
 }
 
-/** The slice of the Web Locks API a drain needs. */
-interface LockManagerLike {
-  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+/** `useMutationQueue().failed`: a refused write counts there whichever way it was sent. */
+function countRefusal(): void {
+  const writes = peekPageRealtime()?.writes;
+  if (writes === undefined) return;
+  writes.failed += 1;
+  for (const listener of writes.listeners) listener();
 }
 
-/**
- * `work` under the browser's Web Lock named `name`, so two tabs of one user never drain one outbox
- * at once — they would each send the head of the queue. With no `navigator.locks` the same
- * exclusion is kept inside this realm, on a chain held on `globalThis` (every island bundle carries
- * its own copy of this module): tabs cannot be excluded there, but two outboxes in one page can.
- */
-function exclusive<T>(name: string, work: () => Promise<T>): Promise<T> {
-  const navigator: unknown = Reflect.get(globalThis, 'navigator');
-  const locks: unknown =
-    typeof navigator === 'object' && navigator !== null
-      ? Reflect.get(navigator, 'locks')
-      : undefined;
-  if (
-    typeof locks === 'object' &&
-    locks !== null &&
-    typeof Reflect.get(locks, 'request') === 'function'
-  ) {
-    return (locks as LockManagerLike).request(name, work);
-  }
-  const host = globalThis as LockHost;
-  const chains = host[LOCAL_LOCKS] ?? new Map<string, Promise<unknown>>();
-  if (host[LOCAL_LOCKS] === undefined) {
-    Object.defineProperty(host, LOCAL_LOCKS, { value: chains, configurable: true });
-  }
-  const ahead = chains.get(name) ?? Promise.resolve();
-  const turn = ahead.then(work, work);
-  const tail = turn.then(
-    () => undefined,
-    () => undefined,
-  );
-  chains.set(name, tail);
-  void tail.then(() => {
-    if (chains.get(name) === tail) chains.delete(name);
-  });
-  return turn;
-}
-
-const LOCAL_LOCKS: unique symbol = Symbol.for('ultimate.outbox-locks');
-type LockHost = { [LOCAL_LOCKS]?: Map<string, Promise<unknown>> };
 async function sendOverHttp(
   entry: OutboxEntry,
   carried: Set<string>,
   scope: string | undefined,
 ): Promise<unknown> {
   const wire = mutationWire(entry.name, entry.input, entry.http);
-  return await clientTransport({
+  let final = false;
+  const answered = clientTransport({
     method: wire.method,
     url: wire.url,
     body: wire.body,
@@ -434,7 +423,16 @@ async function sendOverHttp(
     // The cookie is whoever signed in last, in any tab; this says who the write is for.
     ...(scope === undefined ? {} : { headers: { [CLIENT_REPLAY_SCOPE_HEADER]: scope } }),
     onEnvelope: (envelope) => carriedBy(envelope, carried),
+    onResponse: (response) => {
+      final = !response.ok && response.headers.get(REPLAYED) === '1';
+    },
   });
+  try {
+    return await answered;
+  } catch (error) {
+    if (final) markSettled(error);
+    throw error;
+  }
 }
 
 /**
@@ -454,7 +452,12 @@ export function pageOutbox(
     beforeEnqueue: options.beforeEnqueue,
     maxQueued: options.maxQueued,
     // Every tab of this user shares the durable queue; each re-reads it when another changes it.
-    ...(browser ? { tabs: (heard) => outboxTabs(globalThis as OutboxTabsWindow, heard) } : {}),
+    ...(browser
+      ? {
+          schedule: timeoutScheduler,
+          tabs: (heard) => outboxTabs(globalThis as OutboxTabsWindow, heard),
+        }
+      : {}),
   });
   Object.defineProperty(host, OUTBOX_KEY, { value: outbox, configurable: true });
   if (browser) {

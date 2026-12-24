@@ -1,8 +1,9 @@
-// The major-32 lift of a shipped guard from report-only to gating, one body for every guard that
-// moves: a `warning` row goes; a shipped vendored copy goes with its tests unless one holds the
-// app's own cases or another file imports it (all kept, reported once); an edited copy loses only
-// its `warning` severity (`guards-lift-severity.ts`). An `error` or `off` row is the app's and stays.
+// The major-32 lift of a shipped guard from report-only to gating, one body for all that move: a
+// `warning` row goes, a shipped copy goes with its tests, an edited copy loses only its `warning`
+// (`guards-lift-severity.ts`). Kept and reported: a copy with the app's own cases or an importer,
+// and a rows file that does not parse. An `error` or `off` row is the app's and stays.
 
+import { isJsonObject } from '@ultimat3/core';
 import {
   parseShippedConfig,
   SHIPPED_GUARD_CONFIG,
@@ -32,7 +33,11 @@ async function dropWarningRows(
     ([name, row]) => !(row === 'warning' && guards.some((guard) => guard === name)),
   );
   if (kept.length === Object.keys(parsed.severity).length) return undefined;
-  return printJson({ [SHIPPED_SEVERITY_FIELD]: Object.fromEntries(kept) }, await appLineWidth(app));
+  // Parsed above, so this cannot throw; every other key (`allow`) is the app's and rides through.
+  const payload: unknown = JSON.parse(text ?? '');
+  const held = isJsonObject(payload) ? payload : {};
+  const next = { ...held, [SHIPPED_SEVERITY_FIELD]: Object.fromEntries(kept) };
+  return printJson(next, await appLineWidth(app));
 }
 
 /** Whether a companion test is one a release wrote, so it holds no case of the app's. */
@@ -75,8 +80,14 @@ export const liftToError =
     const changed: string[] = [];
     const skipped: CodemodResult['skipped'] = [];
     const shippedConfig = await app.read(SHIPPED_GUARD_CONFIG);
-    const builtInsGate =
-      shippedConfig !== undefined && parseShippedConfig(shippedConfig).problems.length === 0;
+    const problems = shippedConfig === undefined ? [] : parseShippedConfig(shippedConfig).problems;
+    if (problems.length > 0) {
+      skipped.push({
+        path: SHIPPED_GUARD_CONFIG,
+        reason: `${SHIPPED_GUARD_CONFIG} does not parse (${problems.join('; ')}), so a "warning" row for ${guards.join(', ')} was not looked for: fix it, then x upgrade again`,
+      });
+    }
+    const builtInsGate = shippedConfig !== undefined && problems.length === 0;
     const rows = await dropWarningRows(app, guards);
     if (rows !== undefined) {
       await app.write(SHIPPED_GUARD_CONFIG, rows);

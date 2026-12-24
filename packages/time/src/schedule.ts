@@ -3,7 +3,7 @@
  * are built from. Local means the *recipient's* local, and it survives DST.
  */
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { scheduleInvalid, timezoneInvalid } from './errors';
 import type { Instant } from './instant';
 import { fromZoned, toZoned } from './zoned';

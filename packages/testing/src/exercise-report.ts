@@ -12,6 +12,7 @@ import { roomMail } from './exercise-room-mail';
 import type { StorageWrite } from './exercise-room-storage';
 import { roomStorage } from './exercise-room-storage';
 import type { StatementCeilingProof } from './exercise-statement-ceiling';
+import { frameworkTablesIn } from './framework-tables';
 import { routeMatches } from './mock-route';
 import type { PlanProof, SentStatement } from './plan-sweep';
 import type { LoggedRequest } from './request-log';
@@ -77,18 +78,36 @@ export interface TenantFinding {
    * `crossTenant()` scope — its fix is that scope, never a repository scoped to an actor it lacks.
    */
   readonly sweep?: true;
+  /**
+   * Only A's own `x_users` row shows it, which no repository scopes: the fix is a predicate on the
+   * org. A warning on 33.x (`tenantProofWarnings`), red on 34.0.0.
+   */
+  readonly users?: true;
 }
 
 /** The tenant proof's verdict on one primitive: B attacked A's rows twice, around A's own call. */
 export type TenantProof =
-  | { readonly verdict: 'proven' }
+  /**
+   * `unjudged`: clean where the proof could look, and it read a framework table (`x_sessions`) the
+   * pass holds no row of A's in, each named with why. A warning, outside `unprovenMax`. A field and
+   * no verdict of its own on 33.x: a new member would stop an app's exhaustive `switch` compiling.
+   */
+  | { readonly verdict: 'proven'; readonly unjudged?: string }
   /** The policy admits anonymous: read half skipped, write half kept and clean. */
   | { readonly verdict: 'public'; readonly reason: string }
   /** A read touching only `entity({ global })` entities: no row of A's to miss, write half kept. */
   | { readonly verdict: 'global'; readonly reason: string }
   /** A's positive control was not reached, so B's clean answer proves nothing. */
   | { readonly verdict: 'unproven'; readonly reason: string }
-  | { readonly verdict: 'crossed'; readonly findings: readonly TenantFinding[] };
+  /**
+   * `unproven`: every finding is A's own `x_users` row, and without it A's answer held none of A's
+   * rows. 33.2.0 called that `unproven`, so `exercise.unprovenMax` still counts it on 33.x.
+   */
+  | {
+      readonly verdict: 'crossed';
+      readonly findings: readonly TenantFinding[];
+      readonly unproven?: string;
+    };
 
 /** One effect a run killed at `boundary` made a different number of times than a clean run. */
 export interface CrashFinding {
@@ -231,6 +250,8 @@ export interface Observed {
    * hand-written SQL reads tables nobody can name. Optional: a merged or hand-built one may omit it.
    */
   readonly reads?: readonly string[] | null;
+  /** Every framework table holding somebody's rows a statement touched (`framework-tables.ts`). */
+  readonly framework?: readonly string[];
 }
 
 /** What `observe` hands back: what the call did, and its value or what it threw. */
@@ -279,6 +300,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
   const shapes = new Map<string, { count: number; unexpected: number; expected?: string }>();
   const reads = new Set<string>();
   let unattributed = false;
+  const framework = new Set<string>();
   const sent = new Map<string, { primitives: Set<string>; scan?: string }>();
   // Every observer below returns at once unless the sender is the observed call: the bus delivers
   // synchronously in the sender's context (`instrument`), so `owns()` reads the sender's marker.
@@ -287,6 +309,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     statements += 1;
     if (event.attribution === undefined) unattributed = true;
     else reads.add(event.attribution.entity);
+    for (const table of frameworkTablesIn(event.text)) framework.add(table);
     const fingerprint = statementFingerprint(event);
     const shape = shapes.get(fingerprint) ?? { count: 0, unexpected: 0 };
     shape.count += 1;
@@ -330,6 +353,7 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     shapes.clear();
     reads.clear();
     unattributed = false;
+    framework.clear();
     rows.length = 0;
     calls.length = 0;
     pushes.length = 0;
@@ -387,7 +411,8 @@ export async function openExerciseRoom(): Promise<ExerciseRoom> {
     subject = undefined;
     const tallies = [...shapes].map(([fingerprint, shape]) => ({ fingerprint, ...shape }));
     const read = unattributed ? null : [...reads];
-    return { statements, effects, refusedHosts, payloads, shapes: tallies, reads: read };
+    const seen = { shapes: tallies, reads: read, framework: [...framework] };
+    return { statements, effects, refusedHosts, payloads, ...seen };
   };
 
   return {

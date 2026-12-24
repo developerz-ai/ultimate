@@ -4,6 +4,7 @@
 
 import type { ActionPin } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
+import type { WireError } from './sync-protocol';
 
 export interface OutboxEntry {
   /** The idempotency key the write was first attempted under — the SAME key on every replay. */
@@ -18,8 +19,30 @@ export interface OutboxEntry {
   readonly http?: ActionPin | undefined;
 }
 
-/** What a hook asks of the outbox the boot opened: queue a write, list them, replay them. */
-export interface OutboxHandle {
+/** A queued write the server refused for good: what the user made, and why it was not taken. */
+export interface RefusedWrite extends OutboxEntry {
+  readonly error: WireError;
+  /**
+   * The server FAILED on it rather than said no, and it may have been saved first: the process was
+   * killed, or it threw after its commit. Have the person look before they send it again, or it is
+   * there twice. `error.cause` does not say so: production masks the cause of a 5xx.
+   */
+  readonly mayHaveLanded?: true;
+}
+
+/** The refused half of an outbox. The framework's own always has it. */
+export interface RefusalKeeper {
+  /** The writes a replay was refused for good, in queue order: kept on disk until dismissed. */
+  refused(): readonly RefusedWrite[];
+  /** Forget one refused write: the page has shown it, or sent it again as a new one. */
+  dismiss(key: string): Promise<void>;
+}
+
+/**
+ * What a hook asks of the outbox the boot opened: queue a write, list them, replay them. The
+ * refused half is optional here: an app's own double, written before it existed, still fits.
+ */
+export interface OutboxHandle extends Partial<RefusalKeeper> {
   enqueue(entry: OutboxEntry): Promise<void>;
   replay(): Promise<unknown>;
   pending(): readonly OutboxEntry[];

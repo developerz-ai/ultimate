@@ -3,7 +3,7 @@
  * how a closure becomes holidays: `holidays: [...fixed, ...plainDateRange(from, to)]`, one list.
  */
 
-import { renderCauseValue, renderFixLiteral } from '@ultimat3/core';
+import { renderCauseValue, renderFixLiteral } from '@ultimat3/core/page';
 import { TimeError } from './errors';
 import { addPlainDays, type PlainDate, plainDate, plainDaysBetween } from './plain-date';
 

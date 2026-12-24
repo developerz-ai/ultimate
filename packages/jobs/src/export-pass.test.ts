@@ -7,7 +7,7 @@
 //      never the dataset. The interleaving assertion below fails on any rewrite that buffers.
 
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { type Ctx, ctxOf, isUltimateError } from '@ultimat3/core';
+import { type Ctx, ctxOf, installLogSink, isUltimateError } from '@ultimat3/core';
 import { entity, memoryRepo, tableFor, text, uuid } from '@ultimat3/entity';
 import { t } from '@ultimat3/schema';
 import { JobAbortedError } from './errors';
@@ -242,5 +242,62 @@ describe('a pass that is killed', () => {
     expect(one.text(1)).toBe(first);
     const all = [0, 1, 2].map((index) => one.text(index)).join('');
     expect(all.split('\n').filter((line) => line !== '')).toHaveLength(SEED.length + 1);
+  });
+});
+
+describe('a row a one-column csv cannot spell', () => {
+  /** The `jobs.export.blank_line` lines a whole pass over `SEED`, a page per two rows, leaves. */
+  const said = async (format: 'csv' | 'ndjson', value: string | null) => {
+    sequence += 1;
+    const handle = exportRows<Row, { readonly orgId: string }>({
+      name: `blank-${sequence}`,
+      input: t.object({ orgId: t.string }),
+      tenant: 'none',
+      prefix: ({ orgId }) => `exports/${orgId}`,
+      source: () => tableFor(rows, memoryRepo(rows, SEED)).where({ orgId: ORG }),
+      format,
+      columns: ['title'],
+      row: () => ({ title: value }),
+      sink: () => memoryExportSink(),
+      batch: 2,
+      retry: { attempts: 1 },
+    });
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    const { step } = stepRunner({ runId: RUN_ID, jobName: handle.name, store: memoryStepStore() });
+    try {
+      await handle.run({
+        input: { orgId: ORG },
+        step,
+        ctx,
+        attempt: 1,
+        finalAttempt: true,
+        progress: () => undefined,
+        jobId: `job-${sequence}`,
+        runId: RUN_ID,
+      });
+    } finally {
+      release();
+    }
+    return lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line['msg'] === 'jobs.export.blank_line');
+  };
+
+  test('is said once for the whole run, naming the export and the format that has a null', async () => {
+    expect(await said('csv', null)).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        export: `blank-${sequence}`,
+        part: 0,
+        cause: expect.stringContaining('skips it'),
+        fix: expect.stringMatching(/^format: 'ndjson'/),
+      }),
+    ]);
+  });
+
+  test('and is no news for an empty string or an ndjson file', async () => {
+    expect(await said('csv', '')).toEqual([]);
+    expect(await said('ndjson', null)).toEqual([]);
   });
 });

@@ -117,13 +117,13 @@ export class ChannelLogs {
    * as a fact rather than as rows (`live-replicator.ts`).
    */
   invalidate(table?: string): number {
-    let announced = 0;
+    let owing = 0;
     for (const [topic, open] of [...this.#byTopic]) {
       if (open.target.channel.records.length === 0) continue;
       if (table !== undefined && !carriesTable(open.target.channel, table)) continue;
-      announced += this.#reopen(topic, open.target);
+      owing += this.#reopen(topic, open.target);
     }
-    return announced;
+    return owing;
   }
 
   /** A new epoch for one topic — nothing in the old ring may be replayed — and a gap to each member. */

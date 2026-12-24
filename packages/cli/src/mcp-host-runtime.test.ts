@@ -5,22 +5,13 @@ import { afterAll, expect, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { ambientClock } from '@ultimat3/core';
+import { resolveQueryLimits } from '@ultimat3/mcp';
 import { tempTrees } from '@ultimat3/testing';
-import type { Runner } from './exec';
-import { lazyServices } from './mcp-host';
+import { lazyServices } from './mcp-host-db';
 
 // Under this package's ignored `.x/fixtures/`: a child resolves `@ultimat3/*` from the workspace.
 const trees = tempTrees({ inPackage: join(import.meta.dir, '..') });
 afterAll(() => trees.dispose());
-
-const noRunner: Runner = async (command) => ({
-  command,
-  code: 0,
-  ok: true,
-  stdout: '',
-  stderr: '',
-  durationMs: 0,
-});
 
 test("the lazy boot honours runtime.ts: its clock while running, the system's after", async () => {
   // Inside this package, so the fixture's `@ultimat3/core` import resolves.
@@ -30,10 +21,30 @@ test("the lazy boot honours runtime.ts: its clock while running, the system's af
     join(root, 'apps/web/runtime.ts'),
     "import { frozenClock } from '@ultimat3/core';\nexport const runtime = { clock: frozenClock('2031-01-02T03:04:05Z') };\n",
   );
-  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' }, runner: noRunner });
+  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' } });
+  const holderOfPgdata = join(root, '.x/pgdata/postmaster.pid');
   try {
-    await lazy.running();
-    expect(ambientClock().now().toISOString()).toBe('2031-01-02T03:04:05.000Z');
+    // Two at once share one boot; the clock is the app's until the last of them is answered.
+    const seen = await Promise.all(
+      [1, 2].map(() =>
+        lazy.use(async () => [
+          ambientClock().now().toISOString(),
+          await Bun.file(holderOfPgdata).exists(),
+        ]),
+      ),
+    );
+    expect(seen).toEqual([
+      ['2031-01-02T03:04:05.000Z', true],
+      ['2031-01-02T03:04:05.000Z', true],
+    ]);
+    // Released with the call, not at the end of the session: an `x dev` started now is the only
+    // opener. A held one lost its rows (2026-12-24).
+    expect(ambientClock().now().getUTCFullYear()).not.toBe(2031);
+    expect(await Bun.file(holderOfPgdata).exists()).toBe(false);
+    // And opened again for the next call.
+    const limits = resolveQueryLimits(1);
+    const { rows } = await lazy.use(({ read }) => read('select 1 as one', limits));
+    expect(rows).toEqual([[1]]);
   } finally {
     await lazy.close();
   }

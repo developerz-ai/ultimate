@@ -1,5 +1,5 @@
 // When a shared browser opens and when it closes — over fake browsers, so the count of opens and
-// closes is the assertion. The real Chrome under it is `packages/cli/e2e/client-navigation-*`.
+// closes is the assertion. A real Chrome that died between two suites: `cdp-browser-lease.e2e.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import { CdpLaunchFailedError } from '@ultimat3/scraping/cdp';
@@ -8,12 +8,13 @@ import { E2E_BROWSER_OPEN_MS } from './cdp-browser';
 import type { RunEndHook } from './cdp-browser-lease';
 import { createE2eBrowserLeases } from './cdp-browser-lease';
 
-/** A browser that counts its closes; nothing else of it is touched here. */
+/** A browser that is alive and counts its closes; nothing else of it is touched here. */
 const counted = () => {
   const tally = { opened: 0, closed: 0 };
   const open = async (): Promise<E2eBrowser> => {
     tally.opened += 1;
     return {
+      page: { evaluate: async () => 1 },
       close: async () => {
         tally.closed += 1;
       },
