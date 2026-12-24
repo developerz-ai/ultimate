@@ -1,7 +1,9 @@
 // How the policy of an action, a query or a channel moved: who passed before, and is any of them
-// refused now. The flat `permissions` list says which grants a policy names and not what joins
-// them, so `or(a, b)` and `and(a, b)` read the same there (#1878). The label says it: `and(…)` and
-// `or(…)` over permissions, as `@ultimat3/policy` writes them. A label holding anything else is not
+// refused now.
+//
+// The flat `permissions` list says which grants a policy names and not what joins them, so
+// `or(a, b)` and `and(a, b)` read the same there (#1878). The label says it: `and(…)` and `or(…)`
+// over permissions, as `@ultimat3/policy` writes them. A label holding anything else is not
 // judged, and the flat lists are compared instead, which over-reports.
 
 import type { ManifestChange } from './diff-change';
