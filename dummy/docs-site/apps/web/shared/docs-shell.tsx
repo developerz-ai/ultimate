@@ -43,7 +43,8 @@ export function DocsShell(props: DocsShellProps): JSX.Element {
       </header>
       <main class={styles.main}>{props.children}</main>
       <footer id={FOOTER_ANCHOR.slice(1)} class={styles.footer}>
-        {t('docs.footer', { version: frameworkVersion() })}
+        {t('docs.footer', { version: frameworkVersion() })}{' '}
+        <a href="https://www.developerz.ai">{t('docs.maintainer')}</a>
       </footer>
     </div>
   );
