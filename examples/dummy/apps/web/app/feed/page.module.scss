@@ -3,6 +3,8 @@
 .header {
   align-items: center;
   display: flex;
+  // The title, the count and the button do not fit one line on a phone.
+  flex-wrap: wrap;
   gap: var(--space-4);
   justify-content: space-between;
   margin-block-end: var(--space-6);

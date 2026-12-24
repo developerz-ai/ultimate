@@ -119,12 +119,26 @@ describe('isRetryable', () => {
   test.each([
     'ETIMEDOUT',
     'ECONNRESET',
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'ENETUNREACH',
+    'EHOSTUNREACH',
+    'EPROTO',
     'ConnectionRefused',
     'ConnectionClosed',
     'FailedToOpenSocket',
   ])('a transport %s is retried on its code', (code) => {
     expect(isRetryable({ code })).toBe(true);
   });
+
+  // A certificate that does not prove the host is not an outage to route around, and a local policy
+  // that forbids the address says the same on the next try.
+  test.each(['DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID', 'EACCES'])(
+    'a transport %s is not',
+    (code) => {
+      expect(isRetryable({ code })).toBe(false);
+    },
+  );
 
   test('an unreadable value fails closed rather than throwing inside the catch block', () => {
     const hostile = new Proxy(

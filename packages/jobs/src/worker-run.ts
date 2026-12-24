@@ -129,6 +129,7 @@ export async function runClaimedJob(options: RunClaimedOptions): Promise<JobExec
       delayMs: 30_000,
       error: `no job registered as "${claimed.name}"`,
       countsAsAttempt: false,
+      unstarted: true,
       park: true,
     });
     return unknownJob(claimed);
@@ -142,7 +143,11 @@ export async function runClaimedJob(options: RunClaimedOptions): Promise<JobExec
   let started = false;
   const handedBack = async (error: unknown): Promise<never> => {
     if (!started) {
-      await handBack(driver, [claimed], { delayMs: options.pollIntervalMs, workerId });
+      await handBack(driver, [claimed], {
+        delayMs: options.pollIntervalMs,
+        workerId,
+        unstarted: true,
+      });
     }
     throw error;
   };

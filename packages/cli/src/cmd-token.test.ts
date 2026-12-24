@@ -141,6 +141,20 @@ describe('unit · x token list and revoke', () => {
     expect(rendered).not.toContain('keyHash');
   });
 
+  test('a name given at issue is what tells one key of an owner from another', async () => {
+    const { command } = fixture();
+    const root = appRoot();
+    const issue = (...argv: string[]) =>
+      command.run(ctxFor(root, ['token', 'create', '--scopes', 'a:b', '--user', 'u1', ...argv]));
+    await issue('--name', 'deploy bot');
+    await issue();
+    const listed = await command.run(ctxFor(root, ['token', 'list', '--owner', 'u1']));
+    const names = (listed.data as { keys: { name: string | null }[] }).keys.map((key) => key.name);
+    expect(new Set(names)).toEqual(new Set(['deploy bot', null]));
+    expect(renderHuman(listed)).toContain('deploy bot');
+    expect(renderHuman(listed)).toContain('(no name)');
+  });
+
   test('list without --owner is refused with the flag that answers it', async () => {
     const { command } = fixture();
     await expect(command.run(ctxFor(appRoot(), ['token', 'list']))).rejects.toBeUltimateError(

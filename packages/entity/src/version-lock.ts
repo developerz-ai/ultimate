@@ -63,7 +63,7 @@ const expectedOf = (entityName: string, property: string, value: unknown, op: st
   throw versionMisused(
     entityName,
     `${op}() named ${property} as ${value === null ? 'null' : typeof value}, and a version is the integer the row was read with`,
-    `${entityName}.${op}(id, { …patch, ${property}: row.${property} })   # the integer from the row this change was decided on`,
+    `db.${entityName}.update(id, { ...patch, ${property}: row.${property} })   # the integer from the row this change was decided on; updateMany() takes the same patch per row`,
   );
 };
 
@@ -84,7 +84,7 @@ export const assertVersionedUpdate = (
     throw versionMisused(
       entity.$name,
       `${op}() names no ${property}, and ${entity.$name} declares version: '${property}' — the write cannot tell whether the row moved since it was read`,
-      `${entity.$name}.update(id, { …patch, ${property}: row.${property} })   # carry the version from the read; a mutator takes it as input`,
+      `db.${entity.$name}.update(id, { ...patch, ${property}: row.${property} })   # carry the version from the read; a mutator takes it as input`,
     );
   }
   return expectedOf(entity.$name, property, value, op);
@@ -105,7 +105,7 @@ export const assertUnversionedPatch = (
   throw versionMisused(
     entity.$name,
     `${op}() sets ${property}, which every write of ${entity.$name} increments itself`,
-    `${entity.$name}.where({ id, ${property}: row.${property} }).updateAll(patchWithout${capital(property)})   # the version goes in the filter`,
+    `db.${entity.$name}.where({ id, ${property}: row.${property} }).updateAll(patchWithout${capital(property)})   # the version goes in the filter`,
   );
 };
 
@@ -124,7 +124,7 @@ export const assertVersionedUpsert = (
   throw versionMisused(
     entity.$name,
     `upsertAll() would overwrite stored rows without reading their ${property}, and ${entity.$name} declares version: '${property}'`,
-    `${entity.$name}.upsertAll(rows, { onConflict, onMatch: 'nothing' })   # then update(id, { …patch, ${property} }) each row that already existed`,
+    `db.${entity.$name}.upsertAll(rows, { onConflict, onMatch: 'nothing' })   # then update(id, { ...patch, ${property} }) each row that already existed`,
   );
 };
 

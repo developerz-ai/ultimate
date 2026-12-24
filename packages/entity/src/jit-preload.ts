@@ -11,8 +11,9 @@
 //
 // The scope guard is a security boundary, not a tuning knob. A preloaded row is served only to a
 // lookup with the same scope key, the same client and no write since — to ANY entity, because the
-// database rewrites rows the statement never named — anything else reads the statement it always
-// read.
+// database rewrites rows the statement never named — and only while it is fresh
+// (`preload-freshness.ts`: another process writes too). Anything else reads the statement it
+// always read.
 
 import type { Ctx } from '@ultimat3/core';
 import { tryUseContext } from '@ultimat3/core';
@@ -27,6 +28,13 @@ import {
 } from './batch-read';
 import { columnFor } from './column';
 import type { EntityCore } from './entity';
+import {
+  isFresh,
+  type Opened,
+  openedNow,
+  type TransactionTrail,
+  transactionEnded,
+} from './preload-freshness';
 
 /** The rows one page's worth of foreign keys resolved to, under one scope. */
 interface Bucket {
@@ -34,11 +42,13 @@ interface Bucket {
   readonly client: DbClient;
   /** The store's writes when the bucket was opened. A later write makes every row of it stale. */
   readonly generation: number;
+  /** When it was opened: age, and sooner a cache bust since, makes it stale too. */
+  readonly opened: Opened;
   /** Never rejects: a failure is an `Answer`, so an id nobody asks for cannot go unhandled. */
   readonly rows: Map<string, Promise<Answer>>;
 }
 
-interface Store {
+interface Store extends TransactionTrail {
   /** `[targetEntity, targetProperty]` -> id key -> every id the page carried for that key. */
   readonly siblings: Map<string, Map<string, readonly unknown[]>>;
   /** Scope key -> the rows preloaded under it. */
@@ -62,7 +72,12 @@ const storeFor = (ctx: Ctx): Store => {
   const key: object = ctx;
   const existing = requests.get(key);
   if (existing !== undefined) return existing;
-  const created: Store = { siblings: new Map(), preloaded: new Map(), writes: 0 };
+  const created: Store = {
+    siblings: new Map(),
+    preloaded: new Map(),
+    writes: 0,
+    inTransaction: false,
+  };
   requests.set(key, created);
   return created;
 };
@@ -133,6 +148,7 @@ export const tagSiblings = <Row>(entity: EntityCore<Row>, rows: readonly Row[]):
   const references = entity.$references();
   if (references.length === 0) return;
   const store = storeFor(ctx);
+  settleTransaction(store);
   for (const reference of references) {
     // The declaring column's own kind: a foreign key mirrors the key it points at, and a value is
     // filed here exactly as `findById` will spell it when it comes looking.
@@ -171,7 +187,16 @@ export const forgetPreloaded = (): void => {
   store.writes += 1;
 };
 
-/** The bucket this lookup may be served from: one opened on this client with no write since. */
+/** A transaction that ended counts as a write: see `transactionEnded`. */
+const settleTransaction = (store: Store): void => {
+  if (transactionEnded(store)) store.writes += 1;
+};
+
+/** No write by this request since, and still fresh by `preload-freshness.ts`. */
+const isCurrent = (store: Store, bucket: Bucket): boolean =>
+  bucket.generation === store.writes && isFresh(bucket.opened);
+
+/** The bucket this lookup may be served from: a current one, opened on this client. */
 const usableBucket = <Row>(
   store: Store,
   read: PointRead<Row>,
@@ -179,12 +204,13 @@ const usableBucket = <Row>(
 ): Bucket | undefined => {
   const open = store.preloaded.get(scope);
   if (open === undefined) return undefined;
-  return open.client === read.client && open.generation === store.writes ? open : undefined;
+  return open.client === read.client && isCurrent(store, open) ? open : undefined;
 };
 
 const emptyBucket = <Row>(store: Store, read: PointRead<Row>): Bucket => ({
   client: read.client,
   generation: store.writes,
+  opened: openedNow(forgetPreloaded),
   rows: new Map<string, Promise<Answer>>(),
 });
 
@@ -279,6 +305,7 @@ export const preloadedFindById = <Row>(
 ): Promise<Row | null> | undefined => {
   const store = requests.get(ctx);
   if (store === undefined) return undefined;
+  settleTransaction(store);
   const filedAt = keyOf(read.key.kind, id);
   const bucket = usableBucket(store, read, scope);
   const already = bucket?.rows.get(filedAt);
@@ -286,8 +313,8 @@ export const preloadedFindById = <Row>(
   const ids = store.siblings.get(siblingKey(read.entity.$name, read.key.property))?.get(filedAt);
   if (ids === undefined) return undefined;
   const stale = store.preloaded.get(scope);
-  if (bucket === undefined && stale !== undefined && stale.generation !== store.writes) {
-    // A write since this scope last preloaded. Declined, not re-preloaded: a loop that writes on
+  if (bucket === undefined && stale !== undefined && !isCurrent(store, stale)) {
+    // Stale since this scope last preloaded. Declined, not re-preloaded: a loop that writes on
     // every iteration would otherwise re-read the rest of the page each time — the page's rows
     // squared. The empty bucket lets the first lookup after a write-free stretch preload again.
     store.preloaded.set(scope, emptyBucket(store, read));

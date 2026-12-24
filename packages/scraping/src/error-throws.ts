@@ -331,7 +331,7 @@ export const secretExposed = (artifact: string, url: string): ScrapeError =>
   new ScrapeError({
     code: 'X_SCRAPE_SECRET_EXPOSED',
     cause: `a ${artifact} of ${url} was requested after a secret was typed into this page, and pixels cannot be redacted afterwards`,
-    fix: 'artifact.html()   // instead — page HTML is redacted by value and password fields are blanked — or take the capture before the secret is typed',
+    fix: 'await page.html()   // instead — page HTML is redacted by value and password fields are blanked — or take the capture before the secret is typed',
     meta: { artifact, url },
   });
 

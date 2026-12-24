@@ -4,7 +4,9 @@
 
 import { logger, renderThrowable } from '@ultimat3/core';
 import { nowMs } from './clock';
+import type { EnqueueRequest } from './driver';
 import { publishRequest } from './enqueue-record';
+import { getJob } from './job';
 import type { OutboxDeps, OutboxRecord } from './outbox';
 
 /**
@@ -13,6 +15,18 @@ import type { OutboxDeps, OutboxRecord } from './outbox';
  */
 const alone = (record: OutboxRecord): boolean =>
   record.onConflict === 'replace' || record.expiresAt !== undefined;
+
+/**
+ * A row published alone, saying whether its job compensates (`EnqueueRequest.compensates`). Asked of
+ * the declaration HERE and not staged: how a run is ended is the job's to say as it now stands. One
+ * this process does not declare is taken to: a debounce that waits too long is late, where one that
+ * cuts a compensating run short leaves a charge neither shipped nor refunded.
+ */
+const requestAlone = (record: OutboxRecord): EnqueueRequest => {
+  const request = publishRequest(record);
+  const waits = record.onConflict === 'replace' && (getJob(record.job)?.compensates ?? true);
+  return waits ? { ...request, compensates: true } : request;
+};
 
 /**
  * A run of rows in TWO statements — `driver.enqueueMany`, then `store.markPublishedMany` — where the
@@ -75,7 +89,7 @@ export async function publishClaimed(
       try {
         // The ids the staging enqueue ANSWERED. Published under them, a repeat of this publish
         // — a crash before the mark below — meets the job this one made rather than adding one.
-        await deps.driver.enqueue(publishRequest(record));
+        await deps.driver.enqueue(requestAlone(record));
         // The claim's own token goes back with the mark. Without it a relay whose lease lapsed
         // mid-stall retires a row the relay that reclaimed it has not published yet.
         await deps.store.markPublished(record.id, nowMs(deps.clock), record.claimedBy);

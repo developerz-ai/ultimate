@@ -255,6 +255,21 @@ export class TransportUnavailableError extends RealtimeError {
 }
 
 /**
+ * A message over the server's `max_payload`: refused for what it is, by a bus that is up. The code is
+ * the one this refusal has always carried; `busAway` tells them apart, because waiting for the bus
+ * and sending the same bytes again never ends.
+ */
+export class TransportPayloadError extends RealtimeError {
+  constructor(args: { transport: string; subject: string; bytes: number; limit: number }) {
+    super({
+      code: 'X_TRANSPORT_UNAVAILABLE',
+      cause: `transport "${args.transport}" takes at most ${args.limit} bytes in one message (the server's max_payload), and the one for ${args.subject} is ${args.bytes}`,
+      fix: 'await publishChannelEvent(channel, params, { id })   # the id, and the reader fetches the rest; or raise max_payload in the NATS server config',
+    });
+  }
+}
+
+/**
  * A `sync` node that can hear no change: a real database, the in-process bus, and no replicator in
  * this process. A replicator in another process publishes into ITS in-process bus, so every live
  * query and channel here is silent, with no error on either side. Refused at boot, where the

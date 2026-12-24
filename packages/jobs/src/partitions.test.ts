@@ -3,12 +3,13 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ctxOf, userActor } from '@ultimat3/core';
-import { clearRegistry, entity, uuid } from '@ultimat3/entity';
+import { clearRegistry, entity, timestamp, uuid } from '@ultimat3/entity';
 import type { ClaimedJob } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import type { AnyJobHandle } from './job';
 import { getJob, resetJobs } from './job';
+import type { PartitionsInput } from './partitions';
 import { DEFAULT_PARTITIONS_CRON, partitionedEntities, partitions } from './partitions';
 import { getTask, resetTasks } from './task';
 
@@ -17,6 +18,26 @@ afterEach(() => {
   resetTasks();
   clearRegistry();
 });
+
+/** One run of `maintain` for `input`, through a memory queue. */
+async function runOnce(maintain: AnyJobHandle, input: PartitionsInput) {
+  const driver = memoryJobDriver();
+  await driver.enqueue({
+    name: maintain.name,
+    queue: maintain.queue,
+    input,
+    idempotencyKey: maintain.name,
+    maxAttempts: 1,
+  });
+  const [claimed] = await driver.claim({
+    queues: [maintain.queue],
+    limit: 1,
+    visibilityTimeoutMs: 30_000,
+    workerId: 'w1',
+  });
+  const ctx = ctxOf({ role: 'worker', actor: userActor({ id: 'worker-1' }) });
+  return executeJob({ driver, claimed: claimed as ClaimedJob, handle: maintain, ctx });
+}
 
 describe('partitions()', () => {
   test('a job and its daily UTC schedule, both registered under the declared name', () => {
@@ -34,27 +55,26 @@ describe('partitions()', () => {
     entity('pt_plain', { columns: { id: uuid().primaryKey() } });
     expect(partitionedEntities()).toEqual([]);
     const maintain = partitions({ name: 'pt.partitions' }) as AnyJobHandle;
-    const driver = memoryJobDriver();
-    await driver.enqueue({
-      name: maintain.name,
-      queue: maintain.queue,
-      input: {},
-      idempotencyKey: maintain.name,
-      maxAttempts: 1,
+    expect((await runOnce(maintain, {})).result).toEqual({ tables: [] });
+  });
+
+  test('a partitioned entity is among them, beside a plain one that is not', () => {
+    entity('pt_plain', { columns: { id: uuid().primaryKey() } });
+    entity('pt_events', {
+      columns: { id: uuid(), at: timestamp() },
+      primaryKey: ['id', 'at'],
+      partitionBy: { column: 'at', interval: 'month', ahead: 1, retain: { after: '20d' } },
     });
-    const [claimed] = await driver.claim({
-      queues: [maintain.queue],
-      limit: 1,
-      visibilityTimeoutMs: 30_000,
-      workerId: 'w1',
+    expect(partitionedEntities().map((described) => described.table)).toEqual(['pt_events']);
+  });
+
+  test('a `from` that is no instant fails the run naming it, before any table is read', async () => {
+    const maintain = partitions({ name: 'pt.from' }) as AnyJobHandle;
+    const refused = await runOnce(maintain, { from: 'last spring' });
+    expect(refused.outcome).not.toBe('done');
+    expect(String(refused.error)).toContain('from "last spring" is no ISO instant');
+    expect((await runOnce(maintain, { from: '2025-01-01T00:00:00.000Z' })).result).toEqual({
+      tables: [],
     });
-    const ctx = ctxOf({ role: 'worker', actor: userActor({ id: 'worker-1' }) });
-    const execution = await executeJob({
-      driver,
-      claimed: claimed as ClaimedJob,
-      handle: maintain,
-      ctx,
-    });
-    expect(execution.result).toEqual({ tables: [] });
   });
 });

@@ -1,8 +1,7 @@
-// `x g job`/`x g task` read one fact from the app's disk before assuming the tenant-scoped shape:
-// whether the feature's OWN `entity.ts` declares a real tenant column and its `repo.ts` actually
-// exports `byId`/`list`. Measured in dz-showcase's `links` feature — no `orgId`, no `byId` or
-// `list` in `repo.ts` — where `x g task purgeOrphans --feature links` produced a job that
-// called `repo.byId`/`repo.listByOrg` (the pair's name then) and did not compile.
+// `x g job` reads one fact from the app's disk before assuming the tenant-scoped shape: whether the
+// feature's OWN `entity.ts` declares a real tenant column and its `repo.ts` actually exports
+// `byId`. Measured in an adopter's `links` feature — no `orgId`, no `byId` in `repo.ts` — where
+// the generated job called `repo.byId` and did not compile.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun has no API for a temporary directory or a symlink, and loading a generated file for
@@ -12,11 +11,13 @@ import { tmpdir } from 'node:os'; // why: same — no Bun native answers the pla
 import { join } from 'node:path'; // why: same — the sandbox's paths are joined, never concatenated.
 import { INVOICE_ENTITY } from '../scaffold-fixture';
 import { sandboxPath, workspaceRoot } from '../scaffold-typecheck-fixture';
-import { isTenantScopedSlice, jobFiles, taskFiles } from './job';
+import { cronJobFiles } from './generate-cron-job';
+import { isTenantScopedSlice, jobFiles } from './job';
+import { taskFiles } from './task';
 
 const target = { surfaceDir: 'apps/web/app', feature: 'links' } as const;
 
-/** dz-showcase's `links/entity.ts`, reduced to the shape that matters: no `tenant:` at all. */
+/** That adopter's `links/entity.ts`, reduced to the shape that matters: no `tenant:` at all. */
 const LINKS_ENTITY = `import { entity, text, uuid } from '@ultimat3/entity';
 
 export const link = entity('links', {
@@ -68,9 +69,9 @@ describe('unit · isTenantScopedSlice reads what the feature actually has', () =
     expect(isTenantScopedSlice(entity, LINKS_REPO)).toBe(false);
   });
 
-  test('a tenant-scoped entity with the real repo pair is scoped', () => {
+  test('a tenant-scoped entity whose repo reads by id is scoped', () => {
     const entity = `tenant: 'orgId'\n${LINKS_ENTITY}`;
-    const repo = `export async function byId(id: string) {}\nexport async function list(limit = 50) {}\n`;
+    const repo = 'export async function byId(id: string) {}\n';
     expect(isTenantScopedSlice(entity, repo)).toBe(true);
   });
 
@@ -91,9 +92,8 @@ describe('unit · x g job emits the tenant-scoped shape only where the slice ear
     expect(source).toContain('input: t.object({ id: t.uuid, orgId: t.uuid })');
     expect(source).toContain('tenant: (input) => input.orgId');
     expect(source).toContain('repo.byId(input.id)');
-    // No org argument: the typed handle scopes the read to the org the job runs as.
-    expect(source).toContain('repo.list(1)');
-    expect(source).not.toContain('listByOrg');
+    // The work is the author's: a read whose rows were dropped completed, and did nothing.
+    expect(source).not.toContain('repo.list(');
   });
 
   test('a feature with no tenant column gets the neutral job — no repo, no orgId', () => {
@@ -128,28 +128,53 @@ describe('unit · x g job emits the tenant-scoped shape only where the slice ear
   });
 });
 
-describe('unit · x g task composes the same decision as x g job', () => {
-  test('a neutral task enqueues its job with no orgId in the payload', () => {
-    const files = taskFiles('purge-orphans', {
-      ...target,
-      sliceEntity: LINKS_ENTITY,
-      sliceRepo: LINKS_REPO,
-    });
-    const source = sourceOf(files, 'tasks/purge-orphans.ts');
-    expect(source).not.toContain('orgId');
-    expect(source).toContain("{ id: '00000000-0000-4000-8000-000000000001' }");
-    const job = sourceOf(files, 'jobs/purge-orphans-job.ts');
-    expect(job).toContain("tenant: 'none'");
-  });
+describe('unit · x g task fires its job for the occurrence, never for a placeholder', () => {
+  const slices = [
+    { ...target, sliceEntity: LINKS_ENTITY, sliceRepo: LINKS_REPO },
+    { surfaceDir: 'apps/web/app', feature: 'invoice', sliceEntity: INVOICE_ENTITY },
+    target,
+  ] as const;
 
-  test('a tenant-scoped task keeps the orgId payload', () => {
-    const files = taskFiles('nightly-sweep', {
-      surfaceDir: 'apps/web/app',
-      feature: 'invoice',
-      sliceEntity: INVOICE_ENTITY,
-    });
-    const source = sourceOf(files, 'tasks/nightly-sweep.ts');
-    expect(source).toContain('orgId');
+  // `{ id: '0000…0001', orgId: '0000…0002' }`: a row nothing holds, so every tick loaded nothing,
+  // answered `skipped: true` and completed, in a green gate.
+  test('the payload is the occurrence, in whatever slice it lands', () => {
+    for (const slice of slices) {
+      const files = taskFiles('nightly-sweep', slice);
+      const source = sourceOf(files, 'tasks/nightly-sweep.ts');
+      expect(source).toContain('const at = new Date(occurrenceMs).toISOString();');
+      expect(source).toContain('return [[nightlySweepJob, { at }]];');
+      const job = sourceOf(files, 'jobs/nightly-sweep-job.ts');
+      expect(job).toContain('input: t.object({ at: t.string })');
+      expect(job).toContain("tenant: 'none'");
+      for (const file of files) expect(String(file.contents)).not.toContain('0000-4000-8000');
+      // A schedule reads no slice, so it lays none under an app that has none.
+      expect(files.some((file) => /\/(entity|repo|policy)\.ts$/.test(file.path))).toBe(false);
+    }
+  });
+});
+
+describe('unit · a generated body nobody wrote refuses by name', () => {
+  test('the throw names the file to edit, in every job generator', () => {
+    const bodies = [
+      ...jobFiles('purge-orphans', target),
+      ...taskFiles('nightly', target),
+      ...cronJobFiles('digest', target),
+    ].filter((file) => /\/jobs\/[a-z-]+\.ts$/.test(file.path));
+    expect(bodies.map((file) => file.path)).toEqual([
+      'apps/web/app/links/jobs/purge-orphans.ts',
+      'apps/web/app/links/jobs/nightly-job.ts',
+      'apps/web/app/links/jobs/digest.ts',
+    ]);
+    for (const file of bodies) {
+      expect(String(file.contents)).toContain('throw new NotImplementedError({');
+      expect(String(file.contents)).toContain(`edit ${file.path} — replace this throw`);
+    }
+    // `x exercise` runs every job: one with no body is declared off by the name the app knows it by.
+    expect(bodies.map((file) => ('exercise' in file ? file.exercise?.name : undefined))).toEqual([
+      'purgeOrphans',
+      'nightlyJob',
+      'digest',
+    ]);
   });
 });
 
@@ -245,6 +270,7 @@ describe('unit · the job body test stores a row only in a slice whose row it ca
     const unit = unitOf(jobFiles('purge-orphans', target), 'purge-orphans');
     expect(unit).toContain('await runJobs(purgeOrphans, { id })');
     expect(unit).toContain("toEqual(['process'])");
+    expect(unit).toContain("toBe('X_NOT_IMPLEMENTED')");
     expect(unit).not.toContain('orgId');
   });
 });

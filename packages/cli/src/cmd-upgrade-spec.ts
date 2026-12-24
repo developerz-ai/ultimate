@@ -61,7 +61,7 @@ export const upgradeSpec: CommandSpec = {
       type: 'boolean',
       subcommands: ['run'],
       summary:
-        "a dry run plus data.plan: every breaking entry of the hop's walkthrough, each marked codemod (the one carrying it) or manual (the hand step), with the app's tracked files that spell its names",
+        "a dry run plus data.plan: every breaking entry of the hop's walkthrough, each marked codemod (the one carrying it) or manual (the hand step), with the app's tracked files that spell its names; with --to several majors ahead, every hop to it in order (data.plan.hops), while a run still takes one major",
     },
   ],
 };

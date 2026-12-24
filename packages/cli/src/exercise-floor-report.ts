@@ -84,7 +84,8 @@ export function withUnprovenFloor(step: VerifyStep): VerifyStep {
       const verdict = exerciseFloorVerdict(records, (await readVerifyFloor(ctx.root))?.exercise);
       const own = outcome.findings.filter((finding) => !FLOOR_CODES.has(finding.code));
       const onlyFloor = !outcome.ok && outcome.findings.length > 0 && own.length === 0;
-      const warnings = [...(outcome.warnings ?? []), ...verdict.warnings];
+      // The child judged the same floor and says the same lines: each once.
+      const warnings = [...new Set([...(outcome.warnings ?? []), ...verdict.warnings])];
       return {
         ...outcome,
         ok: (outcome.ok || onlyFloor) && verdict.findings.length === 0,

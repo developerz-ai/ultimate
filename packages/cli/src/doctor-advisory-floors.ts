@@ -3,27 +3,40 @@
 // A warning and never the verdict (`X_BREAKING_ON_MAIN`); `scripts/advisory-floors.ts` is the
 // framework-side half that raises the ranges it can.
 
-// why: Bun exposes no path-join primitive; Bun.file takes one already joined.
-import { join } from 'node:path';
 import { errorDocsUrl } from '@ultimat3/core';
+import type { LockPackages } from './advisory-lock';
+import { lockPackages, overrideCommand, resolvedUnder, resolvedVersions } from './advisory-lock';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 
 export const ADVISORY_FLOOR_UNMET = 'X_ADVISORY_FLOOR_UNMET';
 
-export interface AdvisoryFloor {
+interface FloorFacts {
   readonly name: string;
   /** The lowest version every listed advisory left behind. */
   readonly floor: string;
+  /** The first version the advisories name, where an older line is unaffected or patched apart. */
+  readonly from?: string;
   readonly advisories: readonly string[];
-  /** How it reaches an app: a range the app declares itself, or one a framework dependency does. */
-  readonly via: 'app' | 'transitive';
 }
 
 /**
- * As of 2026-11-15. `solid-js` is the app's own pin (`@ultimat3/ui` peers `^1.9.18`: the first
- * release asking for seroval `~1.6.11`); the other two arrive through `sass`, whose ranges admit
- * the patched versions, so a lockfile refresh is the whole fix and no `overrides` is needed.
+ * How a floored package reaches an app, which is what floors it: a range the app declares itself,
+ * one a framework dependency does and whose patched release it admits (`bun update`), or one that
+ * `under` declares and that stops short of the floor (`overrides`).
+ */
+export type AdvisoryFloor = FloorFacts &
+  ({ readonly via: 'app' | 'transitive' } | { readonly via: 'override'; readonly under: string });
+
+type OverrideFloor = Extract<AdvisoryFloor, { via: 'override' }>;
+
+/**
+ * As of 2026-12-23. `solid-js` is the app's own pin (`@ultimat3/ui` peered `^1.9.18`: the first
+ * release asking for seroval `~1.6.11`). `source-map-js` and `immutable` arrive through `sass`,
+ * `semver` through the Solid compiler's Babel, and each range admits the patched release.
+ *
+ * `parse5` is declared by `@solidjs/babel-plugin` at `^7.1.2`, patched only in 8.1.1, and loaded by
+ * nothing: the plugin bundles its own copy (SECURITY.md), so the override moves no code.
  */
 export const ADVISORY_FLOORS: readonly AdvisoryFloor[] = [
   {
@@ -44,58 +57,70 @@ export const ADVISORY_FLOORS: readonly AdvisoryFloor[] = [
     advisories: ['GHSA-xvcm-6775-5m9r', 'GHSA-v56q-mh7h-f735'],
     via: 'transitive',
   },
+  {
+    name: 'semver',
+    floor: '6.3.2',
+    // The 5.x and 7.x lines are patched apart, at 5.7.3 and 7.8.6, and neither is the framework's.
+    from: '6.0.0',
+    advisories: ['GHSA-rfgr-cjwv-66j6'],
+    via: 'transitive',
+  },
+  {
+    name: 'parse5',
+    floor: '8.1.1',
+    from: '7.0.0',
+    advisories: ['GHSA-wp8c-jm64-5g84'],
+    via: 'override',
+    under: '@solidjs/babel-plugin',
+  },
 ];
 
 /** The floor the codemod raises an app's `solid-js` to. */
 export const SOLID_FLOOR = ADVISORY_FLOORS[0]?.floor ?? '1.9.18';
 
-/** A registry release: what `Bun.semver.order` can compare. */
-const RELEASE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/;
+const isOverride = (row: AdvisoryFloor): row is OverrideFloor => row.via === 'override';
 
-/** Every version `bun.lock` resolves for `name`, nested `parent/name` entries included. */
-function resolvedVersions(packages: Readonly<Record<string, unknown>>, name: string): string[] {
-  return Object.entries(packages).flatMap(([key, entry]) => {
-    if (key !== name && !key.endsWith(`/${name}`)) return [];
-    const head = Array.isArray(entry) ? entry[0] : undefined;
-    return typeof head === 'string' && head.startsWith(`${name}@`)
-      ? [head.slice(name.length + 1)]
-      : [];
-  });
-}
+/** The root manifest's `overrides` that hold every floor no declared range admits; `x new` writes it. */
+export const ADVISORY_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> =
+  ADVISORY_FLOORS.filter(isOverride).reduce<Record<string, Record<string, string>>>((all, row) => {
+    all[row.under] = { ...all[row.under], [row.name]: `^${row.floor}` };
+    return all;
+  }, {});
 
-async function lockPackages(root: string): Promise<Readonly<Record<string, unknown>> | undefined> {
-  const file = Bun.file(join(root, 'bun.lock'));
-  if (!(await file.exists())) return undefined;
-  try {
-    const parsed: unknown = Bun.JSONC.parse(await file.text());
-    const packages =
-      typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'packages') : undefined;
-    return typeof packages === 'object' && packages !== null
-      ? (packages as Record<string, unknown>)
-      : undefined;
-  } catch {
-    // Not swallowed: an unparsable lockfile is `bun install`'s to refuse, loudly, on the next run.
-    return undefined;
+/** The one command that brings `rows` to their floors: rows of one `via`, each under its floor. */
+export function floorFix(rows: readonly AdvisoryFloor[]): string {
+  const [first] = rows;
+  if (first?.via === 'app') {
+    return ['bun', 'add', '--exact', ...rows.map((r) => quoteArg(`${r.name}@${r.floor}`))].join(
+      ' ',
+    );
   }
+  const overrides = rows.filter(isOverride);
+  return overrides.length > 0
+    ? overrideCommand(overrides.map((r) => ({ name: r.name, under: r.under, to: `^${r.floor}` })))
+    : ['bun', 'update', ...rows.map((r) => quoteArg(r.name))].join(' ');
 }
 
-/** What `bun.lock` resolves for this row below its floor, lowest first. */
-function versionsBelow(
-  packages: Readonly<Record<string, unknown>>,
-  row: AdvisoryFloor,
-): readonly string[] {
-  // A git, tarball or `file:` head is no release on npm's line, so no advisory range reads it:
-  // skipped rather than ordered, because `Bun.semver.order` throws on it and would take every
-  // other `x doctor` check down with this warning.
-  return resolvedVersions(packages, row.name)
-    .filter((version) => RELEASE.test(version))
+/**
+ * What `bun.lock` resolves for this row below its floor, lowest first. An override row reads the
+ * copy its dependent loads: the app's own `parse5` 7 is not the framework's to judge, nor would
+ * the scoped override move it.
+ */
+function versionsBelow(packages: LockPackages, row: AdvisoryFloor): readonly string[] {
+  const from = row.from;
+  const resolved = isOverride(row)
+    ? resolvedUnder(packages, row.under, row.name)
+    : resolvedVersions(packages, row.name);
+  return resolved
     .filter((version) => Bun.semver.order(version, row.floor) < 0)
+    .filter((version) => from === undefined || Bun.semver.order(version, from) >= 0)
     .sort((a, b) => Bun.semver.order(a, b));
 }
 
 /**
  * The transitive packages `bun.lock` holds under a floor: `bun install` honours the lockfile, so
  * `x upgrade` names these to `bun update`, and an upgraded app is not left to `x doctor`'s warning.
+ * Never an override row: `bun update` cannot reach that floor.
  */
 export async function staleTransitiveFloors(
   root: string,
@@ -115,21 +140,19 @@ export async function advisoryFloorFindings(
 ): Promise<readonly Finding[]> {
   const packages = await lockPackages(root);
   if (packages === undefined) return [];
-  const transitive = floors.filter((f) => f.via === 'transitive').map((f) => quoteArg(f.name));
-  return floors.flatMap((row) => {
+  const unmet = floors.flatMap((row) => {
     const lowest = versionsBelow(packages, row)[0];
-    if (lowest === undefined) return [];
-    return [
-      {
-        code: ADVISORY_FLOOR_UNMET,
-        cause: `bun.lock resolves ${row.name} ${lowest}, below ${row.floor}, the first release past ${row.advisories.join(', ')}`,
-        fix:
-          row.via === 'app'
-            ? ['bun', 'add', '--exact', `${quoteArg(row.name)}@${row.floor}`].join(' ')
-            : ['bun', 'update', ...transitive].join(' '),
-        docs: errorDocsUrl(ADVISORY_FLOOR_UNMET),
-        at: 'bun.lock',
-      },
-    ];
+    return lowest === undefined ? [] : [{ row, lowest }];
   });
+  return unmet.map(({ row, lowest }) => ({
+    code: ADVISORY_FLOOR_UNMET,
+    cause: `bun.lock resolves ${row.name} ${lowest}${isOverride(row) ? ` under ${row.under}` : ''}, below ${row.floor}, the first release past ${row.advisories.join(', ')}`,
+    // Only what this lockfile holds below its floor: `bun update` refuses the whole command when
+    // one name it is given is not in bun.lock, and an app without `semver` 6 is an ordinary app.
+    fix: floorFix(
+      row.via === 'app' ? [row] : unmet.flatMap((u) => (u.row.via === row.via ? [u.row] : [])),
+    ),
+    docs: errorDocsUrl(ADVISORY_FLOOR_UNMET),
+    at: 'bun.lock',
+  }));
 }

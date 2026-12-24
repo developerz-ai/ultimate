@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Gather the facts for the weekly release judgement: commits since the last `v*` tag that change a
-// file a published package packs, read against [Unreleased] and a settle window. Fetches
+// file a published package packs, read against the pending notes and a settle window. Fetches
 // origin/main's tip when this checkout lacks it. Its `due` is a count, not a verdict: the release-due
 // checkup decides (.dz/briefs/release-due.md), and never a major on its own judgement.
 //

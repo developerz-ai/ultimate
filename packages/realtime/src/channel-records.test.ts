@@ -41,6 +41,43 @@ const change = (over: Partial<ChangeEvent>): ChangeEvent => ({
 
 const row = (orgId: string, name = 'n') => ({ id: 'a1', orgId, name });
 
+describe('a column that holds more than a topic can', () => {
+  const byName = channel('accounts-by-name', {
+    params: ['name'],
+    catchUp: { name: 'accounts' },
+    policy: OPEN_POLICY,
+    records: [accounts],
+  });
+  const text = (length: number) => row('o1', 'a'.repeat(length));
+
+  test('skips the one channel named by it: the others of the table still get the change', () => {
+    const channels = [byName, feed];
+    const topics = (length: number) =>
+      updatesFor(channels, change({ after: text(length) })).map(({ topic }) => topic.slice(0, 20));
+    expect(topics(5)).toEqual(['accounts-by-name.aaa', 'accounts.o1']);
+    expect(topics(2_100)).toEqual(['accounts.o1']);
+  });
+
+  test('at the length `topic()` refuses, and not a character before it', () => {
+    const most = 2_048 - 'accounts-by-name.'.length;
+    expect(byName.paramsOf(text(most))).toEqual({ name: 'a'.repeat(most) });
+    expect(byName.topic({ name: 'a'.repeat(most) })).toHaveLength(2_048);
+    expect(byName.paramsOf(text(most + 1))).toBeNull();
+  });
+
+  test('a row that grows past it leaves the topic it was on', () => {
+    const [left, ...rest] = updatesFor(
+      [byName],
+      change({ op: 'update', before: text(5), after: text(2_100) }),
+    );
+    expect([left?.topic, left?.remove, rest]).toEqual([
+      'accounts-by-name.aaaaa',
+      [{ type: 'channel_records_account', key: 'a1' }],
+      [],
+    ] as never);
+  });
+});
+
 describe('updatesFor()', () => {
   test('an insert adopts the row on the topic its params name, typed and keyed', () => {
     const [update, ...rest] = updatesFor([feed], change({ after: row('o1') }));

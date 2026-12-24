@@ -8,6 +8,8 @@
 // half way. Imports from provider.ts are types only — the dependency runs one way.
 
 import { renderThrowable } from '@ultimat3/core';
+import type { DetailScreen, InBandError } from './error-body';
+import { inBandErrorOf, unkeyedDetail } from './error-body';
 import { AiTransportError } from './errors';
 import type { StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
 import type { SseFrame } from './sse';
@@ -103,8 +105,10 @@ const ERROR_STATUS: ReadonlyMap<string, number> = new Map(
   Object.entries({
     invalid_request_error: 400,
     authentication_error: 401,
+    billing_error: 402,
     permission_error: 403,
     not_found_error: 404,
+    conflict_error: 409,
     request_too_large: 413,
     rate_limit_error: 429,
     api_error: 500,
@@ -120,10 +124,13 @@ const ERROR_STATUS: ReadonlyMap<string, number> = new Map(
  * on either transport, and one copy of the mapping is what keeps the gateway's retry decision the
  * same on both. The twin of `openai-wire.ts`'s.
  */
-export function throwInBandError(payload: Record<string, unknown>): void {
-  const error = asRecord(payload['error']);
+export function throwInBandError(
+  payload: Record<string, unknown>,
+  screen: DetailScreen = unkeyedDetail,
+): void {
+  const error = inBandErrorOf(payload);
   if (error === undefined) return;
-  throw inBandFailure(error);
+  throw inBandFailure(error, screen);
 }
 
 /**
@@ -169,6 +176,11 @@ export class MessageStream {
   private started = false;
   /** Characters of text, thinking and tool arguments streamed — output `usage` has not counted yet. */
   private streamedChars = 0;
+  private readonly screen: DetailScreen;
+
+  constructor(screen: DetailScreen = unkeyedDetail) {
+    this.screen = screen;
+  }
 
   /** Chunks this frame produced, in order. Unknown events yield nothing — the API adds them. */
   push(frame: SseFrame): readonly StreamChunk[] {
@@ -193,6 +205,11 @@ export class MessageStream {
       default:
         return [];
     }
+  }
+
+  /** True once `message_stop` arrived: nothing follows it, whether or not the socket closes. */
+  stopSeen(): boolean {
+    return this.stopped;
   }
 
   /**
@@ -238,7 +255,7 @@ export class MessageStream {
     } catch (error) {
       throw new AiTransportError({
         provider: 'anthropic',
-        detail: `unreadable "${frame.event}" frame: ${renderThrowable(error)}`,
+        detail: this.screen(`unreadable "${frame.event}" frame: ${renderThrowable(error)}`),
       });
     }
     const record = asRecord(parsed);
@@ -247,7 +264,7 @@ export class MessageStream {
       // `SyntaxError` in shipped source carries no code, no cause and no fix.
       throw new AiTransportError({
         provider: 'anthropic',
-        detail: `unreadable "${frame.event}" frame: frame data is not an object`,
+        detail: this.screen(`unreadable "${frame.event}" frame: frame data is not an object`),
       });
     }
     return record;
@@ -343,17 +360,18 @@ export class MessageStream {
    * the report. A body has no such signal, which is why `throwInBandError` reads the object first.
    */
   private onError(payload: Record<string, unknown>): never {
-    throw inBandFailure(asRecord(payload['error']) ?? {});
+    throw inBandFailure(inBandErrorOf(payload), this.screen);
   }
 }
 
-function inBandFailure(error: Record<string, unknown>): AiTransportError {
-  const type = typeof error['type'] === 'string' ? error['type'] : 'api_error';
-  const message = typeof error['message'] === 'string' ? error['message'] : type;
+function inBandFailure(error: InBandError | undefined, screen: DetailScreen): AiTransportError {
+  const named = error?.fields['type'];
+  const type = typeof named === 'string' ? named : 'api_error';
   return new AiTransportError({
     provider: 'anthropic',
-    status: ERROR_STATUS.get(type),
-    detail: message,
+    // The status it states, as `openai-wire.ts` reads it, else the one its type implies.
+    status: error?.status ?? ERROR_STATUS.get(type),
+    detail: screen(error?.message ?? type),
   });
 }
 

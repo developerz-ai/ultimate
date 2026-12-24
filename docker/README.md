@@ -43,7 +43,7 @@ cleanly.
 
 | File | For |
 |---|---|
-| `Dockerfile` | the framework's **CLI** image: multi-stage → distroless, non-root, 189MB, one binary, no shell. Not an app image |
+| `Dockerfile` | the framework's **CLI** image: multi-stage → distroless, non-root, 184MB on Bun 1.4, one binary, no shell. Not an app image |
 | `docker-compose.dev.yml` | optional local Postgres + NATS + an S3 gateway (Versity), each on a volume |
 | `docker-compose.test.yml` | what the suites measure against: two Postgres servers, Redis, NATS and the same S3 gateway — in RAM, without fsync, silent. CI starts it; so does a laptop |
 | `test-services.env` | the `TEST_*_URL` each of those services is found at. The one place they are written |
@@ -186,12 +186,12 @@ CPU is a lagging proxy for all three serving roles and scales the wrong one at t
 | `runtime` | `distroless/cc-debian13:nonroot` + the binary. No Bun, no npm, no shell |
 
 `cc` rather than `base`: a Bun single-file executable links against `libstdc++`. **`debian13`, and
-the digit is load-bearing** — it must be the same Debian as the build stage (`oven/bun:1.4-slim`,
-trixie). The build stage was `oven/bun:1.3-alpine` until 2026-08, so the binary asked for
+the digit is load-bearing** — it must be the same Debian as the build stage (`oven/bun:1.5-slim`,
+trixie, `As of 2026-12-23`). The build stage was `oven/bun:1.3-alpine` until 2026-08, so the binary asked for
 `ld-musl-x86_64.so.1` on a glibc-only runtime and *every container this image started* died with
 `exec /app/x: no such file or directory`. The runtime stage now ends in
 `RUN ["/app/x", "--version"]` — exec form, because distroless has no shell — so that class of
 failure is a red build rather than a red pod.
 
-`As of 2026-08`, linux/amd64: `/app/x` is 104MB (`--compile` bakes in the Bun runtime) and the image
-is 189MB (`docker images`). The "roughly 80MB" this file claimed was never true of any build.
+`As of 2026-08-20`, linux/amd64, Bun 1.4: `/app/x` is 92MB (`--compile` bakes in the Bun runtime) and
+the image is 184MB (`docker images`); on Bun 1.3 they were 104MB and 189MB. Not re-measured on 1.5.

@@ -4,9 +4,11 @@
 
 import { fingerprint, finiteCount } from '@ultimat3/core';
 import type { Billed } from './billed';
-import { billedOf } from './billed';
+import { addBilled, billedCall, billedOf } from './billed';
 import type { BudgetLedger, BudgetReservation } from './budget';
+import { bookableCost } from './cost';
 import type { GenerateRequest, GenerateResult } from './provider';
+import { sentBillOf, streamBillOf } from './stream-bill';
 import { ZERO_USAGE } from './wire';
 
 /**
@@ -29,6 +31,54 @@ export function abortedBy(request: GenerateRequest, error: unknown): boolean {
   if (request.signal?.aborted === true) return true;
   return error instanceof Error && error.name === 'AbortError';
 }
+
+/**
+ * What a call that threw was billed: its own bill, else what the wire reported before it stopped —
+ * a streamed answer cut half way, whoever drained it — else, aborted once sent, its prompt.
+ */
+export const failedBill = (request: GenerateRequest, error: unknown): Billed | undefined =>
+  billedOf(error) ??
+  streamBillOf(request) ??
+  (abortedBy(request, error) ? sentBillOf(request) : undefined);
+
+/** The bills of one call's failed attempts, summed: each was paid, whatever the next one did. */
+export interface AttemptBills {
+  /** Run one attempt on a request object of its own — the running bill is keyed on that object. */
+  run(
+    request: GenerateRequest,
+    call: (attempt: GenerateRequest) => Promise<GenerateResult>,
+  ): Promise<GenerateResult>;
+  /** What the attempts that threw were billed; `undefined` when none of them was. */
+  failed(): Billed | undefined;
+  /** `result`'s bill with theirs on top: what the ledger records for the whole call. */
+  with(result: GenerateResult): Pick<Billed, 'usage' | 'cost'>;
+}
+
+export function attemptBills(): AttemptBills {
+  let failed: Billed | undefined;
+  return {
+    async run(request, call) {
+      const attempt = { ...request };
+      try {
+        return await call(attempt);
+      } catch (error) {
+        const bill = failedBill(attempt, error);
+        if (bill !== undefined) failed = failed === undefined ? bill : addBilled(failed, bill);
+        throw error;
+      }
+    },
+    failed: () => failed,
+    with(result) {
+      const cost = result.costExact ?? result.cost;
+      if (failed === undefined) return { usage: result.usage, cost };
+      return addBilled(billedCall(result.usage, bookableCost(cost)), failed);
+    },
+  };
+}
+
+/** Whether an answer is worth serving again: a refusal is not one, nor is a turn that said nothing. */
+export const isCacheable = (result: GenerateResult): boolean =>
+  result.stopReason !== 'refusal' && (result.text.trim() !== '' || result.toolCalls.length > 0);
 
 /** The stored answer as a hit delivers it: no token spent, no money, in the currency it named. */
 export const freeOf = (stored: GenerateResult): GenerateResult => ({

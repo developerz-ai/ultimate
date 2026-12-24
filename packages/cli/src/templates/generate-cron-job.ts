@@ -5,13 +5,16 @@
 import type { FeatureTarget } from './entity';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
+import { UNWRITTEN_IMPORT, UNWRITTEN_RUN, unwritten, unwrittenExercise } from './unwritten';
 
 const source = (
   name: NameSet,
+  file: string,
 ): string => `// ${name.camel}: a job and the task that fires it, from one declaration. \`cronJob()\` is a factory
 // over job() and task(), so \`${name.camel}.schedule\` is a task like any other, named
 // \`${name.kebab}.schedule\`. List this module in apps/web/api/index.ts's \`jobs:\` to register it.
 
+${UNWRITTEN_IMPORT}
 import { cronJob } from '@ultimat3/jobs';
 
 export const ${name.camel} = cronJob({
@@ -26,11 +29,13 @@ export const ${name.camel} = cronJob({
   // reading whichever org a worker last held.
   tenant: 'none',
   retry: { attempts: 3, backoff: 'exponential' },
-  async run({ step, ctx }) {
+  async run({ step }) {
     // One durable step per unit of work: a retry replays the finished ones from storage, so put
     // each write in its own \`step.run\` under a stable name.
-    const ranAt = await step.run('run', () => ctx.now().toISOString());
-    return { ranAt };
+    await step.run('process', async () => {
+${unwritten('      ', name, file)}
+    });
+    return { processed: true };
   },
 });
 `;
@@ -65,16 +70,16 @@ jobTest('${name.camel} enqueues once, and dedupes a second run while one is live
 
 const unitSuite = (
   name: NameSet,
-): string => `// ${name.camel}'s BODY, run by a worker in this process against the in-memory queue: one
-// occurrence completes, and its one step runs once.
+): string => `// ${name.camel}'s BODY, run by a worker in this process against the in-memory queue: which steps one
+// occurrence takes, and how it ends.
 
 import { expect, unitTest } from '@ultimat3/testing';
 import { ${name.camel} } from './${name.kebab}';
 
-unitTest('one occurrence runs its step once and completes', async ({ runJobs }) => {
+unitTest('a run takes its one step, and the work nobody wrote is refused', async ({ runJobs }) => {
   const trace = await runJobs(${name.camel}, {});
-  expect(trace.executions.map((run) => run.outcome)).toEqual(['completed']);
-  expect(trace.steps.run?.executions).toBe(1);
+  expect(Object.keys(trace.steps)).toEqual(['process']);
+${UNWRITTEN_RUN}
 });
 `;
 
@@ -82,8 +87,10 @@ unitTest('one occurrence runs its step once and completes', async ({ runJobs }) 
 export function cronJobFiles(rawName: string, target: FeatureTarget): readonly GeneratedFile[] {
   const name = names(rawName);
   const dir = `${target.surfaceDir}/${target.feature}/jobs`;
+  const file = `${dir}/${name.kebab}.ts`;
   return [
-    { path: `${dir}/${name.kebab}.ts`, contents: source(name) },
+    // By its pinned name, which is what `x exercise` calls it.
+    { path: file, contents: source(name, file), exercise: unwrittenExercise(name.kebab) },
     { path: `${dir}/${name.kebab}.job.test.ts`, contents: jobSuite(name) },
     { path: `${dir}/${name.kebab}.test.ts`, contents: unitSuite(name) },
   ];

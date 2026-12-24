@@ -5,12 +5,20 @@ Four tiers. **One invalidation graph, not three.**
 `bun add @ultimat3/cache` · guide: [Caching And Invalidation](https://github.com/developerz-ai/ultimate/wiki/Caching-And-Invalidation)
 
 ```ts
+import { action, t } from '@ultimat3/action';
 import { tag } from '@ultimat3/cache';
+import { can } from '@ultimat3/policy';
 
-cache: { invalidates: [tag.post, tag.feed] }
+export const renamePost = action({
+  input: t.object({ postId: t.uuid, title: t.string }),
+  output: t.object({ id: t.uuid, title: t.string }),
+  policy: can('post:write'),
+  cache: { invalidates: [tag.post, tag.feed] },
+  handle: async ({ input }) => ({ id: input.postId, title: input.title }), // the app's own write
+});
 ```
 
-That declaration on an `action` reaches the request memo, the in-process LRU, Redis, every
+`cache.invalidates` on an `action` reaches the request memo, the in-process LRU, Redis, every
 ISR route that rendered a post, and the CDN surrogate keys — in one hop, through one
 function. Manual cache invalidation is the single worst thing you can ask an agent to do,
 so the framework removes the decision: tag your writes, never your reads.
@@ -178,7 +186,13 @@ generations its tags watch before `load()`, and re-reads them after the tier's `
 
 Cost, `As of 2026-10`: one pipelined round trip before each `load()` and one after the `SET` (one
 `GET` for a collection tag, two for a row tag), two `SET`s per busted tag. Plain commands, no
-script. Tag busts only — `stack.drop(key)` and `stack.write(key)` still fence this process alone.
+script. Tag busts only — a `stack.drop(key)` or `stack.write(key)` fences other fills in this process
+alone.
+
+**A `stack.write()` is fenced the same way** (`As of 2026-12`). A tag bust, a `drop` or a later write
+of the key that lands while its `set` is on the wire wins: the written value is taken back from every
+tier, and the next read asks the origin. The near tiers are written before Redis is asked anything;
+the two generation reads above are its cost too.
 
 **A tier that refuses a `set` during a fill has the key deleted in that tier.** The refusal is
 absorbed (below), so without the `del` the tier keeps answering with the value the fill was
@@ -330,9 +344,9 @@ declare const postId: string;
 const report = await invalidateTags([tag('post', postId)]);
 ```
 
-One function. It returns the report below, which is also what the `/_x` cache panel renders — and
-what `x cache bust --json` will print once it ships; that command is planned and exits
-`X_NOT_IMPLEMENTED` today.
+One function. It returns the report below, which is also what the `/_x` cache panel renders and what
+`x cache bust <tag> --json` prints: that command boots the app's own tiers and makes this call.
+`x cache graph` prints each tag's writers, readers and routes; `x cache clear` busts every tag.
 
 ```json
 {
@@ -597,13 +611,36 @@ vector above every opposed one. The lookup SKIPS such a record: it misses, rathe
 one question with another's entry. Every comparison against `NaN` is false, so a record that
 reached the floor unchecked would have passed it, at any floor — `0` included.
 
+## Every export
+
+`src/index.ts`, explicit; `./adapter` is a cut of it. As of 2026-12.
+
+| Module | Exports |
+|---|---|
+| tags (`tags.ts`) | `tag` · `CacheTag` · `CacheTagRegistry` · `TagFactory` · `declareTags(names)` · `knownTags()` · `assertKnownTags(tags)` · `serializeTag` (`post:1`) · `serializeTags` · `parseTag(wire)` · `tagKeys` · `tagMatches(requested, owned)` · `tagsIntersect` |
+| the stack (`tiers.ts`) | `cacheStack(tiers, options?)` · `CacheStack` (`read`, `write`, `drop`, `tiers`) · `CacheStackOptions` (`loadDeadlineMs`, `clock`, `schedule`) · `CacheTier` · `CacheEntry` · `CacheSetOptions` (`ttlMs`, `negativeTtlMs`, `tags`) · `TierName` · `TierLabel` · `TierInvalidation` · `sortTiers` · `isExpired` · `nowMs(clock)` · `assertTtl` · `TtlScope` · `TtlJitter` · `Rng` · `DEFAULT_LOAD_DEADLINE_MS` (30,000) · `DEFAULT_TTL_JITTER_FRACTION` (0.05) |
+| request memo (`memo*.ts`) | `memoTier()` · `memoPerRequest(fn, key)` · `MemoizedPerRequest` · `memoFlights(ctx, name)` · `MemoFlights` · `MEMO_MAX_BYTES` (8 MiB) |
+| LRU (`lru.ts`) | `lruTier(options?)` · `LruOptions` · `LruCache` · `estimateBytes(value)` |
+| Redis (`redis.ts`, `redis-pubsub.ts`) | `redisTier(options?)` · `RedisTierOptions` · `RedisLike` · `namespaceFor(prefix, buildId)` · `usesDefaultRedisClient(tier)` · `redisPubSub` · `redisPubSubAt(url)` · `cacheBusConnectionName()` · `InvalidationBus` · `InvalidationSubscription` · `RedisPubSubOptions` · `RedisPublisherLike` · `RedisSubscriberLike` · `PubSubListener` |
+| CDN (`cdn.ts`, `purge-*.ts`) | `cdnTier(options?)` · `CdnTierOptions` · `cacheHeaders` · `CacheHeaderOptions` · `surrogateKeys` · `PurgeDriver` · the three drivers under [CDN](#cdn) with `FastlyPurgeOptions`, `CloudflarePurgeOptions`, `CLOUDFLARE_API_URL` · `isNoopPurgeDriver` · `selectPurgeDriver(env)` → `PurgeSelection` (`{ driver, detail }`) · `PurgeEnvironment` · `PurgeFetch` |
+| invalidate (`invalidate.ts`) | `invalidateTags(tags)` · `invalidateWireTags(wire)` · `InvalidationReport` · `receiveInvalidationBroadcast` · `registerInvalidationBroadcast` · `InvalidationBroadcast` · `SharedTierScopes` · `flushProcessTiers(source)` · `purgeEdgeAgain(wire)` (the `cdn` tier alone) · `registerRevalidator` · `Revalidator` · `TagRevalidator` · `EVERY_TAG` · `FLUSH_ALL_TAG` (`'*'`) · `registerTier` · `registeredTiers()` · `resetTiers()` · `isolateTiers()` |
+| the graph (`graph.ts`) | `registerDependent(tags, dependent)` · `unregisterDependent` · `dependentsOf(tags)` · `dependentsOfKind(tags, kind)` · `CacheDependent` (`{ kind, id }`) · `DependentKind` (`cache-key`, `isr-route`, `cdn-path`, `live-query`) · `resetGraph()` · `isolateGraph()` |
+| fences (`fence.ts`, `tier-fence.ts`) | `sampleFence(scope)` · `CacheFence` · `FenceScope` · `markInvalidated(scope)` · `markAllInvalidated()` · `TierFence` · `FenceVerdict` (`valid`, `busted`, `unprovable`) |
+| semantic (`semantic.ts`) | `memorySemanticCache(options?)` · `SemanticCache` · `SemanticCacheOptions` (`threshold`, `maxEntries`, `defaultTtlMs`, `clock`) · `SemanticHit` · `SemanticRememberOptions` · `Embedding` |
+| guards for a tier's author (`tier-bounds.ts`, `tier-failures.ts`) | `assertFiniteCapacity` · `assertFiniteDurationMs` · `assertFiniteSimilarityFloor` (each `X_CACHE_LIMIT_INVALID`) · `bestEffort` · `TierOperation` |
+| events, core's (`@ultimat3/core`) | `CacheInvalidateEvent` · `CacheLookupEvent` · `CacheTierFailureEvent`, as types |
+| errors (`errors.ts`) | `CacheErrorCode` and the four classes [below](#error-classes) |
+| test seams | `isolateDeclaredTags()` · `resetDeclaredTags()`, with the `isolate*`/`reset*` pairs above |
+
 ## Errors
 
 | Code | Cause |
 |---|---|
 | `X_CACHE_DRIVER_UNAVAILABLE` | a Redis command missed its deadline, or the tier is parked after one; a purge driver built without its token; or a batch size that is not a positive integer |
 | `X_CACHE_JITTER_INVALID` | a tier's `jitterFraction` outside `[0, 1)` |
+| `X_CACHE_LIMIT_INVALID` | a byte or entry ceiling, a timeout or a similarity floor that is not a usable number |
 | `X_CACHE_PURGE_FAILED` | the CDN refused a purge, or a key it would split on whitespace |
+| `X_CACHE_PURGE_PARTIAL` | a warning, logged once at boot: a CDN token is set without its zone or service id |
 | `X_CACHE_TAG_UNKNOWN` | a tag no entity declared — usually a typo |
 | `X_CACHE_TOO_LARGE` | one entry exceeds a tier's whole byte budget |
 | `X_CACHE_TTL_INVALID` | a `ttlMs` that is not a positive, finite number of milliseconds |

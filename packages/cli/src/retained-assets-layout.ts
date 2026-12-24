@@ -3,7 +3,7 @@
 // publish, the sweep and the read each import this; none imports another's file for it.
 
 import { isUltimateError } from '@ultimat3/core';
-import type { StorageDriver, StorageListEntry, StorageRead } from '@ultimat3/storage';
+import type { StorageDriver, StorageListEntry } from '@ultimat3/storage';
 
 /** Outside `org/`, so `/_storage` and `/media` refuse it (`assertReadableKey`): served only here. */
 export const RETAINED_ASSET_PREFIX = 'x-build-assets';
@@ -85,26 +85,51 @@ export interface StoredManifest {
   readonly manifest: BuildManifest;
 }
 
+/** What a reader already read, by key: the manifest and the etag the listing gave it. */
+export type ManifestCache = Map<
+  string,
+  { readonly etag: string; readonly manifest: BuildManifest }
+>;
+
 /**
  * Every manifest of the scope, or `undefined` when one does not parse: what it names is unknown,
- * so a caller deciding what to delete or to serve must not guess.
+ * so a caller deciding what to delete or to serve must not guess. Read side by side, in listing
+ * order. With `seen`, one whose etag has not moved is not read again, so a refresh costs a listing
+ * — and a listing that carries no etag (`''`) is never trusted to say so.
  */
 export async function readManifests(
   scope: RetainedScope,
+  seen?: ManifestCache | undefined,
 ): Promise<readonly StoredManifest[] | undefined> {
-  const manifests: StoredManifest[] = [];
-  for (const entry of await listAll(scope.disk, manifestsPrefix(scope.prefix))) {
-    let read: StorageRead;
+  const entries = await listAll(scope.disk, manifestsPrefix(scope.prefix));
+  const read = new Map<string, BuildManifest>();
+  let unreadable = false;
+  await inBatches(entries, async ({ key, etag }) => {
+    const held = seen?.get(key);
+    if (held !== undefined && etag !== '' && held.etag === etag) {
+      read.set(key, held.manifest);
+      return;
+    }
+    let bytes: Uint8Array;
     try {
-      read = await scope.disk.get(entry.key);
+      bytes = (await scope.disk.get(key)).bytes;
     } catch (error) {
       // Deleted by another pod's sweep between the listing and the read: no longer a manifest.
-      if (isUltimateError(error) && error.code === 'X_STORAGE_NOT_FOUND') continue;
+      if (isUltimateError(error) && error.code === 'X_STORAGE_NOT_FOUND') return;
       throw error;
     }
-    const manifest = parseManifest(read.bytes);
-    if (manifest === undefined) return undefined;
-    manifests.push({ key: entry.key, manifest });
+    const manifest = parseManifest(bytes);
+    if (manifest === undefined) unreadable = true;
+    else read.set(key, manifest);
+  });
+  if (unreadable) return undefined;
+  const manifests: StoredManifest[] = [];
+  seen?.clear();
+  for (const { key, etag } of entries) {
+    const manifest = read.get(key);
+    if (manifest === undefined) continue;
+    seen?.set(key, { etag, manifest });
+    manifests.push({ key, manifest });
   }
   return manifests;
 }

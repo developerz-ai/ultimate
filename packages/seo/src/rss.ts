@@ -95,6 +95,18 @@ function atomAuthor(author: FeedAuthor): string {
 const needsCreator = (author: FeedAuthor | undefined): author is FeedAuthor =>
   author !== undefined && author.email === undefined;
 
+/**
+ * An address a feed names: the site's own when relative, and one of any scheme as its author wrote
+ * it. `//cdn.example.com/a.png` names another host, so it takes the site's scheme and not its path —
+ * `https:` for a `siteUrl` that is no URL, which every other link here joins without a throw.
+ */
+const linkTo = (channel: FeedChannel, url: string): string => {
+  if (url.startsWith('//')) return `${URL.parse(channel.siteUrl)?.protocol ?? 'https:'}${url}`;
+  return /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)
+    ? url
+    : absoluteUrl(channel.siteUrl, url);
+};
+
 function rssAuthor(author: FeedAuthor): string {
   return author.email === undefined
     ? xmlElement('dc:creator', author.name)
@@ -115,7 +127,7 @@ function buildRss(channel: FeedChannel, items: readonly DatedItem[], updated: nu
     .map(({ item, published }) => {
       const parts = [
         xmlElement('title', item.title),
-        xmlElement('link', item.url),
+        xmlElement('link', linkTo(channel, item.url)),
         `      <guid isPermaLink="false">${escapeXml(item.id)}</guid>`,
       ];
       if (published !== undefined) parts.push(xmlElement('pubDate', rfc822Of(published)));
@@ -126,7 +138,7 @@ function buildRss(channel: FeedChannel, items: readonly DatedItem[], updated: nu
       }
       for (const tag of item.tags ?? []) parts.push(xmlElement('category', tag));
       if (item.image !== undefined) {
-        const url = escapeXml(absoluteUrl(channel.siteUrl, item.image));
+        const url = escapeXml(linkTo(channel, item.image));
         parts.push(`      <media:content url="${url}" medium="image"/>`);
       }
       return `    <item>\n${parts.map((line) => (line.startsWith('      ') ? line : `      ${line}`)).join('\n')}\n    </item>`;
@@ -159,7 +171,7 @@ function buildAtom(channel: FeedChannel, items: readonly DatedItem[], updated: n
     .map(({ item, published, updated: itemUpdated }) => {
       const parts = [
         `      ${xmlElement('title', item.title)}`,
-        `      <link href="${escapeXml(item.url)}"/>`,
+        `      <link href="${escapeXml(linkTo(channel, item.url))}"/>`,
         `      ${xmlElement('id', item.id)}`,
         // Atom requires <updated> on every entry, so an entry with no usable date of its own
         // carries the feed's — the one instant in the document that is always real.
@@ -177,7 +189,7 @@ function buildAtom(channel: FeedChannel, items: readonly DatedItem[], updated: n
         parts.push(`      <category term="${escapeXml(tag)}"/>`);
       }
       if (item.image !== undefined) {
-        const href = escapeXml(absoluteUrl(channel.siteUrl, item.image));
+        const href = escapeXml(linkTo(channel, item.image));
         parts.push(`      <link rel="enclosure" href="${href}"/>`);
       }
       return `    <entry>\n${parts.join('\n')}\n    </entry>`;
@@ -198,9 +210,7 @@ function buildAtom(channel: FeedChannel, items: readonly DatedItem[], updated: n
       // by the JSON builder alone, so an Atom feed with authorless entries was not a valid one.
       channel.author === undefined ? '' : `  ${atomAuthor(channel.author)}`,
       channel.copyright === undefined ? '' : `  ${xmlElement('rights', channel.copyright)}`,
-      channel.icon === undefined
-        ? ''
-        : `  ${xmlElement('icon', absoluteUrl(channel.siteUrl, channel.icon))}`,
+      channel.icon === undefined ? '' : `  ${xmlElement('icon', linkTo(channel, channel.icon))}`,
       entries,
       '</feed>',
       '',
@@ -220,15 +230,15 @@ function buildJsonFeed(channel: FeedChannel, items: readonly DatedItem[]): strin
       home_page_url: channel.siteUrl,
       feed_url: absoluteUrl(channel.siteUrl, channel.feedUrl),
       language: channel.language,
-      icon: channel.icon,
+      icon: channel.icon === undefined ? undefined : linkTo(channel, channel.icon),
       authors: channel.author === undefined ? undefined : [channel.author],
       items: items.map(({ item, published, updated }) => ({
         id: item.id,
-        url: item.url,
+        url: linkTo(channel, item.url),
         title: item.title,
         summary: item.summary,
         content_html: item.contentHtml,
-        image: item.image,
+        image: item.image === undefined ? undefined : linkTo(channel, item.image),
         date_published: published === undefined ? undefined : isoOf(published),
         date_modified: updated === undefined ? undefined : isoOf(updated),
         tags: item.tags,

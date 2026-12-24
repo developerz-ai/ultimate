@@ -41,7 +41,9 @@ Tier 1. Tagged caching + THE invalidation graph.
   samples before `load()` and asks AFTER the tier's `set`. `busted` withdraws the whole fill,
   `unprovable` (Redis unreachable, past `FENCE_PROOF_WINDOW_MS`, an unsampled joiner tag) skips
   that tier only. Plain `SET`/`GET`, never a script — so `redis-fence.test.ts` proves it on the
-  fake. Tags only; `drop`/`write` by key still fence one process.
+  fake. Tags only; `drop`/`write` by key still fence one process. **`stack.write` takes both fences
+  itself** (`write-race.test.ts`): `fill` re-asks after the LAST rung, and awaits the fleet sample only at
+  the tier that has one.
 - **A refused `set` in `fill` is followed by a `del` in that tier.** `LruCache.set` called
   directly still leaves the entry it refused to replace.
 - One graph. `graph.ts` exports functions over module state and **no constructor**; no second registry.

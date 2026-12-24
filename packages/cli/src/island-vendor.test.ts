@@ -1,5 +1,5 @@
 // Solid as one shared output, against real `Bun.build`s of two islands no route renders together:
-// with `vendorSolid` both import `vendor-solid.<hash>.js` and neither inlines Solid; off (the
+// with `vendorSolid` both load `vendor-solid.<hash>.js` and neither inlines Solid; off (the
 // default) each is self-contained, byte for byte what it was.
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -102,11 +102,16 @@ describe('vendorSolid', () => {
     expect(plain?.imports).toEqual([]);
   });
 
-  test('the vendor re-exports exactly the Solid names the islands import, and nothing else', () => {
+  test('the vendor answers exactly the Solid names the islands import, and nothing else', async () => {
     const vendor = on.shared.find((one) => isVendorChunk(one.url));
-    const scanned = new Bun.Transpiler({ loader: 'js' }).scan(vendor?.code ?? '');
+    const path = join(ROOT, 'out', 'vendor.js');
+    await Bun.write(path, vendor?.code ?? '');
+    const { default: solidOf } = (await import(path)) as { default: (key: string) => object };
     // Tree-shaken to the islands' union (#1773): a whole-package vendor was 180 kB on Solid 2.
-    expect([...scanned.exports].sort()).toEqual(['createSignal', 'render']);
+    expect(Object.keys(solidOf('group')).sort()).toEqual(['createSignal', 'render']);
+    // One download, a Solid per group that asks: what one island throws halts no other.
+    expect(solidOf('group')).toBe(solidOf('group'));
+    expect(solidOf('another')).not.toBe(solidOf('group'));
   });
 
   test('off by default: each island carries its own tree-shaken Solid and no vendor ships', () => {

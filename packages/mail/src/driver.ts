@@ -15,6 +15,7 @@ import {
 import { adapterSlot } from '@ultimat3/core/adapter';
 import { driverUnavailable, mailCredentialMissing } from './errors';
 import { mailIdempotencyKey, mailMessageIdToken } from './idempotency';
+import { recipientWarnings } from './recipient-shape';
 import type { RetainedMime } from './retain-mime';
 
 /** The rendered envelope. Everything a transport needs; nothing it does not. */
@@ -64,14 +65,16 @@ export interface MailDriver {
 /**
  * RFC 8058 one-click unsubscribe. Gmail and Yahoo require it for bulk senders and
  * reward it for transactional ones, so it is computed here rather than per driver. The `-Post`
- * line is a promise that a POST to the URL unsubscribes, so `unsubscribeOneClick: false` omits it.
+ * line is a promise that a POST to the URL unsubscribes, so `unsubscribeOneClick: false` omits it —
+ * and so does any address but an `https:` one: RFC 8058 §3.1 defines no other to POST to.
  */
 export function messageHeaders(message: MailMessage): Readonly<Record<string, string>> {
   const headers: Record<string, string> = { 'Auto-Submitted': 'auto-generated' };
   if (message.replyTo !== undefined) headers['Reply-To'] = message.replyTo;
   if (message.unsubscribeUrl !== undefined) {
-    headers['List-Unsubscribe'] = `<${unsubscribeTarget(message.unsubscribeUrl)}>`;
-    if (message.unsubscribeOneClick !== false) {
+    const target = unsubscribeTarget(message.unsubscribeUrl);
+    headers['List-Unsubscribe'] = `<${target}>`;
+    if (message.unsubscribeOneClick !== false && /^https:/i.test(target)) {
       headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
     }
   }
@@ -151,11 +154,13 @@ export interface MemoryMailDriverOptions {
  */
 export function memoryMailDriver(options: MemoryMailDriverOptions = {}): MemoryMailDriver {
   const sent: SentMail[] = [];
+  const warnRecipients = recipientWarnings();
   return {
     name: 'memory',
     sent,
     send(message: MailMessage): Promise<SendResult> {
       const result = resultFor('memory', message, `mem_${nanoid(12)}`);
+      warnRecipients(message.mailId, result.accepted);
       sent.push({ at: (options.clock ?? liveClock).now(), message, result });
       return Promise.resolve(result);
     },

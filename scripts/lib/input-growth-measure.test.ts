@@ -1,0 +1,188 @@
+// The verdict, on readers whose cost is counted rather than timed: the clock is the reader's own
+// step count, so each case is exact and the same on every machine.
+
+import { describe, expect, test } from 'bun:test';
+import { cpuClockOf, measureGrowth, type Shape, threadCpu } from './input-growth-measure';
+
+const STEPS_PER_MS = 100_000;
+const LIMIT = 1_048_576;
+
+const runs: Shape = { label: 'a × n', build: (n) => 'a'.repeat(Math.max(1, Math.ceil(n))) };
+
+/** A reader that costs `cost(length)` steps, and the longest text it was handed. */
+function counted(cost: (length: number, text: string) => number) {
+  let steps = 0;
+  let longest = 0;
+  return {
+    run: (text: string): void => {
+      longest = Math.max(longest, text.length);
+      steps += cost(text.length, text);
+    },
+    clock: () => steps / STEPS_PER_MS,
+    longest: () => longest,
+  };
+}
+
+const found = async (cost: (length: number, text: string) => number, limit = LIMIT) => {
+  const { run, clock } = counted(cost);
+  return (await measureGrowth(run, [runs], { limit, clock })).found;
+};
+
+describe('what is a finding', () => {
+  test('a reader that costs the square of its input, with the size and the ratio', async () => {
+    const [growth] = await found((n) => n * n);
+    expect(growth?.shape).toBe(runs);
+    expect(growth?.ratio).toBeWithin(200, 320); // 256, between two lengths rounded to whole characters
+    // The least of five readings, each a little over the size it is reported at.
+    const whole = (growth?.size ?? 0) ** 2 / STEPS_PER_MS;
+    expect((growth?.ms ?? 0) / whole).toBeWithin(1, 1.2);
+  });
+
+  test('n^1.5, what a table padded to its widest row costs', async () => {
+    expect(await found((n) => 20 * n ** 1.5)).toHaveLength(1);
+  });
+
+  test('a square that is a fifth of the linear work at 4,000 characters', async () => {
+    // `indexOf` in a loop: nothing at 1,000 characters, all of it at a million.
+    expect(await found((n) => 20 * n + (n * n) / 1000)).toHaveLength(1);
+  });
+
+  test('a reader that remembers the texts it has read', async () => {
+    const read = new Set<string>();
+    const cost = (n: number, text: string): number => {
+      if (read.has(text)) return 0;
+      read.add(text);
+      return n * n;
+    };
+    expect(await found(cost)).toHaveLength(1);
+  });
+
+  test('one found behind a pause that has nothing to do with the input', async () => {
+    let call = 0;
+    const cost = (n: number): number => {
+      call += 1;
+      return n * n + (call % 7 === 0 ? 5 * STEPS_PER_MS : 0);
+    };
+    expect(await found(cost)).toHaveLength(1);
+  });
+});
+
+describe('what is not', () => {
+  test.each([
+    ['linear work', (n: number) => 20 * n],
+    ['n log n, a sort', (n: number) => 20 * n * Math.log2(n + 1)],
+    ['a fixed cost per call', () => 3 * STEPS_PER_MS],
+  ])('%s', async (_name, cost) => {
+    expect(await found(cost)).toEqual([]);
+  });
+
+  test('a step: a buffer outgrown costs once, however large', async () => {
+    expect(await found((n) => 20 * n + (n > 20_000 ? 50 * STEPS_PER_MS : 0))).toEqual([]);
+  });
+
+  test('a table that pads its rows until it stops at a cap', async () => {
+    // Steep and a millisecond at 231 characters, linear from 400 on: nobody waits for it.
+    expect(await found((n) => 700 * Math.min(n, 400) ** 1.5 + 20 * n)).toEqual([]);
+  });
+
+  test('a cache left at the longest text there is, which no longer one can settle', async () => {
+    expect(await found((n) => 20 * n + (n > 20_000 ? 4 * STEPS_PER_MS : 0), 32_768)).toEqual([]);
+  });
+
+  test.each([3, 7, 9, 11, 42, 99, 1234, 5555])(
+    'a linear reader on a machine that makes one reading in eight 200 times dearer, seed %d',
+    async (from) => {
+      let seed = from;
+      const cost = (n: number): number => {
+        seed = (seed * 48_271) % 2_147_483_647; // Lehmer's: exact in a double.
+        return 20 * n * (seed > 1_879_048_192 ? 200 : 1);
+      };
+      const { run, clock } = counted(cost);
+      const shapes = Array.from({ length: 40 }, (_, at) => ({ ...runs, label: String(at) }));
+      expect((await measureGrowth(run, shapes, { limit: LIMIT, clock })).found).toEqual([]);
+    },
+  );
+});
+
+describe('how far it reads', () => {
+  test('a cost that doubles per character is found before it is unpayable', async () => {
+    const { run, clock, longest } = counted((n) => 2 ** n);
+    const { found: slow } = await measureGrowth(run, [runs], { limit: LIMIT, clock });
+    expect(slow).toHaveLength(1);
+    expect(longest()).toBeLessThan(35);
+  });
+
+  test('and one the engine gives up on after a second, then answers at once', async () => {
+    // From half a millisecond at 16 characters straight to the end of the engine's patience at 22.
+    let gaveUp = false;
+    const cost = (n: number): number => {
+      if (gaveUp) return n;
+      const steps = 4 ** (n - 8);
+      gaveUp = steps > 1000 * STEPS_PER_MS;
+      return Math.min(steps, 1200 * STEPS_PER_MS);
+    };
+    expect(await found(cost)).toHaveLength(1);
+  });
+
+  test('and so is one that doubles per twelve', async () => {
+    const { run, clock, longest } = counted((n) => 2 ** (n / 12));
+    const { found: slow } = await measureGrowth(run, [runs], { limit: LIMIT, clock });
+    expect(slow).toHaveLength(1);
+    expect(longest() / 12).toBeLessThan(35);
+  });
+
+  test('never past the longest text the reader is handed', async () => {
+    const { run, clock, longest } = counted((n) => n * n);
+    const { found: slow } = await measureGrowth(run, [runs], { limit: 200, clock });
+    expect(slow).toEqual([]);
+    expect(longest()).toBe(200);
+  });
+
+  test('a reader proven slow on three shapes is not read on the other thousand', async () => {
+    let calls = 0;
+    const { run, clock } = counted((n) => {
+      calls += 1;
+      return n * n * n;
+    });
+    const shapes = Array.from({ length: 1000 }, (_, at) => ({ ...runs, label: String(at) }));
+    const { found: slow } = await measureGrowth(run, shapes, { limit: LIMIT, clock });
+    expect(slow).toHaveLength(3);
+    expect(calls).toBeLessThan(1000);
+  });
+
+  test('a refusal is timed like an answer', async () => {
+    const { run, clock } = counted((n) => n * n);
+    const refuses = (text: string): unknown => {
+      run(text);
+      return JSON.parse('no'); // Throws, as a reader does on a text it cannot take.
+    };
+    expect((await measureGrowth(refuses, [runs], { limit: LIMIT, clock })).found).toHaveLength(1);
+  });
+
+  test('a promise is timed to its end', async () => {
+    const { run, clock } = counted((n) => n * n);
+    const later = async (text: string): Promise<void> => {
+      await Promise.resolve();
+      run(text);
+    };
+    expect((await measureGrowth(later, [runs], { limit: LIMIT, clock })).found).toHaveLength(1);
+  });
+});
+
+// Each platform's clock where it runs, and the one Windows gets everywhere: its own counter moves
+// 15.6 ms at a time, so every reading of a short text was 0 there and no ratio could be taken.
+test.each([
+  ['this platform’s', threadCpu],
+  ['Windows’', cpuClockOf('win32')],
+])(
+  '%s real clock never reads work as nothing, though a kernel adds it up in ticks',
+  (_name, clock) => {
+    const readings = Array.from({ length: 50 }, () => {
+      const from = clock();
+      let sum = 0;
+      for (let at = 0; at < 50_000; at += 1) sum = (sum * 31 + at) | 0;
+      return sum === 1 ? 0 : clock() - from;
+    });
+    expect(Math.min(...readings)).toBeGreaterThan(0);
+  },
+);

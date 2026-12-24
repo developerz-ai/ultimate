@@ -19,6 +19,7 @@ import {
 import { type CodedErrorInit, UltimateError } from './errors';
 import { traceId } from './ids';
 import { logger, redactFields } from './logger';
+import { outageLog } from './outage-log';
 import { redactedValue } from './redact-values';
 import { sentryFrames } from './sentry-frames';
 import { frameworkVersion } from './version';
@@ -264,10 +265,14 @@ type EnvelopeSend = (init: RequestInit) => void;
  */
 function envelopeSender(send: typeof globalThis.fetch, url: string): EnvelopeSend {
   const warned = new Set<number>();
+  // A monitor that is away is one fact, not a line per event it misses.
+  const outage = outageLog({ event: 'error reporter delivery failed', level: 'warn' });
   let pausedUntil = Number.NEGATIVE_INFINITY;
   const answered = (answer: unknown): void => {
     // A real `fetch` resolves a `Response`; anything else is a stub with nothing to read.
     if (!(answer instanceof Response)) return;
+    // Any answer is the monitor reached again; a refusal has a line of its own below.
+    outage.recovered({ url });
     void answer.body?.cancel().catch(() => undefined);
     if (answer.ok) return;
     let retryAfterSeconds: number | undefined;
@@ -292,7 +297,7 @@ function envelopeSender(send: typeof globalThis.fetch, url: string): EnvelopeSen
     void send(url, init)
       .then(answered)
       .catch((failure: unknown) => {
-        logger.warn('error reporter delivery failed', {
+        outage.failed({
           url,
           // `renderThrowable`: this is the handler that keeps a monitor outage from becoming a
           // second failure, so rendering the rejection may not raise one of its own.

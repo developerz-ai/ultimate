@@ -3,13 +3,13 @@
 // end), expiry and the per-actor cap. A refused upgrade never costs a websocket.
 
 import type { Actor, Clock } from '@ultimat3/core';
-import { reportError } from '@ultimat3/core';
 import {
   deviceAuthUnavailable,
   deviceOriginRefused,
   deviceSocketLimit,
   deviceUnauthenticated,
 } from './device-errors';
+import { failuresOf } from './failure-report';
 import type { PrincipalSockets } from './principal-sockets';
 import { toWireError } from './sync-protocol';
 import type { AcceptBudget, Rng, Scheduler } from './thundering-herd';
@@ -153,6 +153,7 @@ async function decide(
 ): Promise<DeviceGrant | Response> {
   deps.parked.count += 1;
   let cancel: () => void = () => undefined;
+  const failures = failuresOf(deps.resolveToken, 'device.resolve_token');
   try {
     const deadline = new Promise<'deadline'>((resolve) => {
       cancel = deps.schedule(() => resolve('deadline'), deps.authDeadlineMs);
@@ -164,6 +165,7 @@ async function decide(
         deviceAuthUnavailable(`no answer within ${deps.authDeadlineMs}ms`),
       );
     }
+    failures.passed();
     if (grant === null) {
       return refusal(
         401,
@@ -187,7 +189,8 @@ async function decide(
     }
     return grant;
   } catch (error) {
-    reportError(error, { source: 'realtime', scope: { operation: 'device.resolve_token' } });
+    // Logged too: the refusal below sends the device's operator to this node's log.
+    failures.failed(error);
     return refusal(SHED_STATUS, deviceAuthUnavailable('see the node log for the cause'));
   } finally {
     cancel();

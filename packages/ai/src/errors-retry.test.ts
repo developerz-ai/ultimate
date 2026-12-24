@@ -44,10 +44,10 @@ describe('a provider that could not answer is retryable', () => {
     );
   });
 
-  test('retryable, not retry-after: nothing in this package carries a stated delay', () => {
+  test('retryable, not retry-after, when the host named no wait', () => {
     // `statedDelayMs` and `@ultimat3/http`'s `retryAfterOf` read ONE spelling —
-    // `meta.retryAfterSeconds` — and neither provider parses the `Retry-After` header off a 429, so
-    // no ai error has ever carried it. `retry-after` would name a time nobody supplied.
+    // `meta.retryAfterSeconds`. Without a `Retry-After` header there is none to read, and
+    // `retry-after` would name a time nobody supplied (`gateway-retry-after.test.ts` owns the rest).
     const rateLimited = new AiTransportError({ provider: 'p', status: 429, detail: 'slow down' });
     expect(rendered(rateLimited)).toBe('retryable');
     expect(rateLimited.meta?.['retryAfterSeconds']).toBeUndefined();

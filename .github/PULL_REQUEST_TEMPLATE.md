@@ -5,9 +5,8 @@
 ## Checklist
 
 - [ ] `x verify` is green (`bun run scripts/verify.ts --json` at the repo root)
-- [ ] **A changelog fragment** for a change a user sees: `.changes/<issue>-<slug>.md`, one
-      `### Fixed` (or `Added`, `Changed`, …) line, a blank line, then its bullets — never an edit to
-      `CHANGELOG.md` ([PUBLISHING.md](../PUBLISHING.md#ongoing-releases-automated))
+- [ ] **A changelog line** for a change a user sees: a bullet under `### Fixed` (or `Added`,
+      `Changed`, …) in `docs/changelog/unreleased.md` ([PUBLISHING.md](../PUBLISHING.md#ongoing-releases-automated))
 - [ ] **Tier boundaries respected** — `bun run scripts/boundaries.ts` passes; no new sideways or
       upward import, and any new entry in `scripts/lib/tiers.ts` says why in the table
 - [ ] **Tests added** next to the source as `<file>.test.ts`, and they would catch a real

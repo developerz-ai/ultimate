@@ -90,9 +90,11 @@ describe('the map-wide read client', () => {
 
     await read({ orgId: ORG_ID, limit: 20, tags: ['a', 'b'], cursor: null, after: undefined });
 
-    // `cursor: null` and `after: undefined` carry no value a schema could read, so they are not
-    // sent — an absent key and an empty one are different inputs, and this URL is a cache key.
-    expect(seen.url).toBe(`https://app.test/_x/query/feed?limit=20&orgId=${ORG_ID}&tags=a&tags=b`);
+    // `after: undefined` is not sent, `cursor: null` is named: an absent key and a null one are
+    // different inputs, and this URL is a cache key.
+    expect(seen.url).toBe(
+      `https://app.test/_x/query/feed?_null=cursor&limit=20&orgId=${ORG_ID}&tags=a&tags=b`,
+    );
   });
 
   test('a Date is sent as its ISO instant, never JSON-quoted', async () => {

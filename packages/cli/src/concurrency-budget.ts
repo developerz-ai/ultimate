@@ -11,8 +11,9 @@ import { totalmem } from 'node:os';
 import { asyncContext } from '@ultimat3/core';
 import type { CpuLimit } from './cpu-limit';
 import { detectCpuLimit } from './cpu-limit';
+import { CHECK_COMPILER_PEAK_MB } from './heavy-weights';
 import type { MemoryLimit } from './memory-limit';
-import { cgroupLimitBytes, parseBytes } from './memory-limit';
+import { cgroupLimit, cgroupLimitBytes, parseBytes } from './memory-limit';
 import {
   CGROUP_BUDGET_CAP_BYTES,
   MEMORY_BUDGET_ENV,
@@ -35,11 +36,11 @@ export function budgetReadings(env: BudgetEnv = Bun.env, cpus?: number): PoolInp
     cpus === undefined
       ? detectCpuLimit()
       : { cpus: Math.max(1, Math.trunc(cpus)), source: 'machine' as const };
-  const cap = cgroupLimitBytes();
+  const cap = cgroupLimit();
   const host = totalmem();
   const memory: MemoryLimit =
-    cap !== undefined && Number.isFinite(cap) && cap < host
-      ? { bytes: cap, source: 'cgroup' }
+    cap !== undefined && Number.isFinite(cap.bytes) && cap.bytes < host
+      ? { ...cap, source: 'cgroup' }
       : { bytes: host, source: 'machine' };
   return { env, cpu, memory, budget: memoryBudget(env, cpu.cpus, memory, host) };
 }
@@ -51,8 +52,8 @@ export const COMPILER_THREADS = 4;
 export const POOL_UNIT_BYTES = {
   // One island `Bun.build` with its plugin graphs, measured on the reference app's group builds.
   bundler: 768 * 1024 * 1024,
-  // One `tsc` compile, including the program's AST and its lib graph.
-  compiler: 1.5 * 1024 * 1024 * 1024,
+  // One host-check `tsc`, at its measured peak (`heavy-weights.ts`).
+  compiler: CHECK_COMPILER_PEAK_MB * 1024 * 1024,
   // One tracked app built and verified by the app gate (a build tree and its browser process).
   appGate: 8 * 1024 * 1024 * 1024,
 } as const;

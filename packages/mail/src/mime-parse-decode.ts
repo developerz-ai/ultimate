@@ -23,6 +23,25 @@ export function bytesOf(binary: string): Uint8Array {
 }
 
 const BASE64_BODY = /^[A-Za-z0-9+/]*={0,2}$/;
+const FOREIGN = /[^A-Za-z0-9+/=]/g;
+
+/**
+ * A body's base64, as RFC 2045 §6.8 has it read: characters outside the alphabet are ignored, and a
+ * `=` says the data has ended. So does a line of nothing BUT foreign characters — the rule a mailing
+ * list draws above its footer, whose words are letters of the alphabet and would decode as data.
+ */
+function base64Data(body: string): string {
+  let data = '';
+  for (const line of body.split('\n')) {
+    const kept = line.replace(FOREIGN, '');
+    if (kept === '' && line.trim() !== '') break;
+    const padding = kept.indexOf('=');
+    data += padding === -1 ? kept : kept.slice(0, padding);
+    if (padding !== -1) break;
+  }
+  if (data === '' && body.trim() !== '') throw inboundMalformed('base64');
+  return data;
+}
 
 function base64(binary: string): Uint8Array {
   const compact = binary.replace(/[\t\n\r ]/g, '');
@@ -82,7 +101,7 @@ function quotedPrintable(binary: string): Uint8Array {
 /** A part's body, decoded by its declared Content-Transfer-Encoding (absent is 7bit). */
 export function decodeTransfer(body: string, encoding: string | undefined): Uint8Array {
   const label = (encoding ?? '7bit').trim().toLowerCase();
-  if (label === 'base64') return base64(body);
+  if (label === 'base64') return base64(base64Data(body));
   if (label === 'quoted-printable') return quotedPrintable(body);
   if (label === '7bit' || label === '8bit' || label === 'binary') return bytesOf(body);
   throw inboundMalformed('transfer-encoding');

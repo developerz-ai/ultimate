@@ -87,6 +87,7 @@ export {
   type ClaimAdminRouteOptions,
   claimAdminRoute,
 } from './claim-route';
+export { type ControlText, posted } from './control-text';
 export {
   type AdminUpdateOptions,
   adminCreate,
@@ -143,7 +144,6 @@ export {
   sortable,
 } from './fields';
 export { AdminForm, type AdminFormProps } from './form';
-export { posted } from './form-decode';
 export { JOB_MANAGE, JOB_READ } from './jobs/job-actions';
 export { jobRowScope } from './jobs/job-resources';
 export { AdminLayout, type AdminLayoutProps, adminActorLabel } from './layout';

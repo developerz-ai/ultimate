@@ -1,20 +1,21 @@
 #!/usr/bin/env bun
-// Enforce, at a release commit or while `[Unreleased]` is empty, that no current page still says
+// Enforce, at a release commit or while no note is pending, that no current page still says
 // the work it describes is unreleased: `As of Unreleased`, "not yet tagged", a claim about what the
 // next major does, or a `main` cell on `wiki/Known-Gaps.md`. Each is true the day it is written and
 // false the day the release ships; `lib/unreleased-claims.ts` catches the ones naming a version,
 // and these name none, so nothing re-read them — 11 Known-Gaps `main` rows and one `As of
 // Unreleased` outlived their release on 2026-11-02.
 //
-// WHEN: between releases every phrase is allowed — it is true. The rule bites when `CHANGELOG.md`'s
-// `[Unreleased]` holds nothing, or HEAD carries a `v*` tag: then everything the tree describes has
-// shipped. `release.ts --bump` rewrites each Known-Gaps `main` cell to the version in the same step
+// WHEN: between releases every phrase is allowed — it is true. The rule bites when
+// `docs/changelog/unreleased.md` holds nothing, or HEAD carries a `v*` tag: then everything the tree
+// describes has shipped. `release.ts --bump` rewrites each Known-Gaps `main` cell to the version in the same step
 // that promotes the section (`rewriteMainCells`), so only prose is left to edit by hand.
 //
 //   bun run scripts/doc-unreleased.ts [--json]
 
-import { CHANGELOG_PATH, taggedVersion } from './changelog-check';
+import { taggedVersion } from './changelog-check';
 import { parseScriptArgs } from './lib/args';
+import { UNRELEASED_PATH } from './lib/changelog-format';
 import { type Changelog, UNRELEASED } from './lib/changelog-sections';
 import { loadChangelog } from './lib/changelog-store';
 import type { Finding } from './lib/log';
@@ -79,7 +80,7 @@ export function unreleasedPhrases(path: string, text: string): readonly Unreleas
   return found;
 }
 
-/** Whether everything the tree describes has shipped: a tagged HEAD, or an empty `[Unreleased]`. */
+/** Whether everything the tree describes has shipped: a tagged HEAD, or nothing pending. */
 export function atRelease(changelog: Changelog, tagged: string | undefined): boolean {
   if (tagged !== undefined) return true;
   const pending = changelog.find((section) => section.version === UNRELEASED);
@@ -101,7 +102,7 @@ export function checkUnreleasedPhrases(input: UnreleasedInput): readonly Finding
       const at = `${hit.path}:${String(hit.line)}`;
       return {
         code: 'X_DOC_UNRELEASED_STALE',
-        cause: `${at} says "${hit.phrase}", and ${CHANGELOG_PATH}'s [Unreleased] is empty or HEAD is tagged — what it calls unreleased has shipped`,
+        cause: `${at} says "${hit.phrase}", and ${UNRELEASED_PATH} is empty or HEAD is tagged — what it calls unreleased has shipped`,
         fix: `bun run scripts/doc-unreleased.ts --json   # then edit ${at} to name the version from CHANGELOG.md; a Known-Gaps \`main\` cell is what bun run scripts/release.ts --bump rewrites at release`,
         at,
       };
@@ -141,14 +142,13 @@ async function currentPages(root: string): Promise<UnreleasedInput['pages']> {
 }
 
 export async function docUnreleasedFindings(root: string): Promise<readonly Finding[]> {
-  const log = Bun.file(`${root}/${CHANGELOG_PATH}`);
-  if (!(await log.exists())) {
+  if (!(await Bun.file(`${root}/${UNRELEASED_PATH}`).exists())) {
     return [
       {
         code: 'X_CORPUS_UNSCANNED',
-        cause: `${CHANGELOG_PATH} is missing, so ${SCRIPT} cannot tell whether the tree is at a release`,
-        fix: `bun run scripts/doc-unreleased.ts --json   # run it from the repository root, where ${CHANGELOG_PATH} is`,
-        at: CHANGELOG_PATH,
+        cause: `${UNRELEASED_PATH} is missing, so ${SCRIPT} cannot tell whether the tree is at a release`,
+        fix: `bun run scripts/doc-unreleased.ts --json   # run it from the repository root, where ${UNRELEASED_PATH} is`,
+        at: UNRELEASED_PATH,
       },
     ];
   }

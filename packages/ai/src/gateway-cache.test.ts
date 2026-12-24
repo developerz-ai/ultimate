@@ -1,11 +1,13 @@
-// Single responsibility: the gateway's response cache key, and what a cache that fails to WRITE
-// costs. The key named tools by name only — every `llm()` tool is `respond` — so an answer shaped
-// for an old output schema was served after a schema change; and a throwing `set` after a paid,
-// recorded call turned the answer into a failure the caller retried and paid for twice.
+// Single responsibility: the gateway's response cache key, what a cache that fails to READ or WRITE
+// costs, and which answers are worth keeping. The key named tools by name only — every `llm()` tool
+// is `respond` — so an answer shaped for an old output schema was served after a schema change; and
+// a throwing `set` after a paid, recorded call turned the answer into a failure the caller retried
+// and paid for twice.
 
 import { describe, expect, test } from 'bun:test';
 import { memoryBudgetStore } from './budget';
 import { echoProvider } from './echo-provider';
+import type { GatewayCache } from './gateway';
 import { promptCacheKey, providerGateway } from './gateway';
 import { useFixtureModels } from './model-fixture';
 import type { GenerateRequest } from './provider';
@@ -162,5 +164,64 @@ describe('a cache hit', () => {
     expect(store.spent('org:acme')).toBe(spent);
     expect(meter.total()?.usage).toEqual(once?.usage ?? miss.usage);
     expect(meter.total()?.cost).toEqual(once?.cost ?? miss.cost);
+  });
+});
+
+/** A provider answering `texts` in turn, the last for ever after, over the cache given. */
+const answering = (texts: readonly string[], cache: GatewayCache) => {
+  const echo = echoProvider();
+  let calls = 0;
+  const gateway = providerGateway({
+    providers: [
+      {
+        name: 'scripted',
+        models: echo.models,
+        async generate(request) {
+          const text = texts[Math.min(calls, texts.length - 1)] ?? '';
+          calls += 1;
+          return { ...(await echo.generate(request)), text, toolCalls: [] };
+        },
+        stream: (request) => echo.stream(request),
+      },
+    ],
+    cache,
+  });
+  return { ask: async () => (await gateway.generate(base)).text, calls: () => calls };
+};
+
+describe('a cache that cannot answer', () => {
+  // Handed TO the subject, never this test's verdict.
+  const down = (): Promise<string> => Promise.reject(new TypeError('redis: connection refused'));
+  const broken: readonly (readonly [string, GatewayCache['get']])[] = [
+    ['is away', down],
+    ['holds an entry cut half way', () => '{"text":"stal'],
+    ['holds an entry that is no answer', () => 'null'],
+  ];
+  test.each(broken)(
+    'one that %s is a miss: the model is asked, the call answers',
+    async (_, get) => {
+      const written: string[] = [];
+      const { ask, calls } = answering(['fresh'], { get, set: (key) => void written.push(key) });
+      expect(await ask()).toBe('fresh');
+      expect(calls()).toBe(1);
+      expect(written).toEqual([promptCacheKey(base)]);
+    },
+  );
+});
+
+describe('an answer that says nothing', () => {
+  test('is not kept: the next caller asks again, and a real answer is', async () => {
+    const entries = new Map<string, string>();
+    const { ask, calls } = answering(['', ' \n', 'real'], {
+      get: (key) => entries.get(key),
+      set: (key, value) => void entries.set(key, value),
+    });
+    expect([await ask(), await ask(), await ask(), await ask()]).toEqual([
+      '',
+      ' \n',
+      'real',
+      'real',
+    ]);
+    expect(calls()).toBe(3);
   });
 });

@@ -53,6 +53,8 @@ tmp:
 #                metadata endpoint, which hands any pod the node's credentials, and link-local),
 #                fe80::/10, AWS's fd00:ec2::254 or its NAT64 spelling 64:ff9b::a9fe:a9fe.
 #                A list you set REPLACES it whole; `egress: []` turns filtering OFF.
+#                The migrate Job alone keeps these rules and adds yours, so a list narrowed to a
+#                pooler never cuts it off its server (templates/migrate-networkpolicy.yaml).
 #                Recommended hardening, once you know your backends' addresses: replace the
 #                cluster-pods rule with `- to: [{ podSelector: {} }]` (this namespace only), add
 #                10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16 to the IPv4 except and

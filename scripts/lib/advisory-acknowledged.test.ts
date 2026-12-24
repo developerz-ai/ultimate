@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { ADVISORY_FLOORS, floorFix } from '../../packages/cli/src/doctor-advisory-floors';
 import { readPinTables } from '../finished-reads';
 import { ADVISORY_ACKNOWLEDGED } from './advisory-acknowledged';
+import { NO_PATCH } from './advisory-floors-lock';
 import { SCRIPT_PIN_TABLES, scriptTableRows } from './pin-tables';
 
 // The ledger is read by string comparison against a `YYYY-MM-DD` day, so a row's shape is the
@@ -16,8 +18,13 @@ describe('ADVISORY_ACKNOWLEDGED', () => {
       expect(row.advisories.length).toBeGreaterThan(0);
       for (const id of row.advisories) expect(id).toMatch(/^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/);
       expect(row.reason.trim()).not.toBe('');
-      // The app's fix updates exactly the packages the advisories are in.
-      expect(row.appFix).toBe(['bun', 'update', ...row.via].join(' '));
+      // An acknowledged advisory is one the framework's ranges leave to the app, so `x doctor` names
+      // each one, and the row's command is the one it prints: exactly the packages it is in.
+      if (row.appFix !== NO_PATCH) {
+        const floors = row.via.flatMap((name) => ADVISORY_FLOORS.filter((f) => f.name === name));
+        expect(floors.flatMap((f) => f.advisories).toSorted()).toEqual(row.advisories.toSorted());
+        expect(row.appFix).toBe(floorFix(floors));
+      }
       const manifest: unknown = await Bun.file(`${import.meta.dir}/../../${row.manifest}`).json();
       expect(manifest).toMatchObject({ dependencies: { [row.dependency]: expect.any(String) } });
     },

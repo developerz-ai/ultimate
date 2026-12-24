@@ -96,7 +96,7 @@ describe('the rule', () => {
     expect(unstatedGuards(RELEASED, page)).toEqual(['raw-fetch']);
   });
 
-  test('[Unreleased] accepts any version past the latest tag — the one the bump will cut', () => {
+  test('unreleased accepts any version past the latest tag — the one the bump will cut', () => {
     expect(unstatedGuards(PENDING, '| **31.4.2**: `x g guard native-confirm --force` |')).toEqual(
       [],
     );
@@ -122,9 +122,9 @@ describe('the finding', () => {
     expect(finding.fix).toContain('bun run changelog-check --json');
   });
 
-  test('for [Unreleased] the diff is against the working tree', () => {
+  test('for unreleased the diff is against the working tree', () => {
     const finding = guardRefreshFinding({ change: PENDING, missing: ['native-confirm'] });
-    expect(finding.cause).toContain('31.4.1 → [Unreleased]');
+    expect(finding.cause).toContain('31.4.1 → unreleased');
     expect(finding.fix).toStartWith('git diff --name-only v31.4.1 -- ');
   });
 });

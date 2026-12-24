@@ -386,6 +386,9 @@ export type {
   SimulationState,
 } from './job-simulate';
 export { JOB_SIM_SEED_ENV, simulateJobs } from './job-simulate';
+// The page a live island's test mounts it on: a sync target and the `WebSocket` it dials.
+export type { LiveIslandPage, LiveIslandPageOptions, PageSocket } from './live-island-page';
+export { liveIslandPage } from './live-island-page';
 export type { LiveConnection, LiveNodeHandle, LiveNodeOptions } from './live-node';
 export { liveNode } from './live-node';
 // The store a mutator's `local()` half writes into under test — the Map every app hand-rolled.
@@ -539,6 +542,7 @@ export {
 export type { TenantProofFinding } from './tenant-proof-report';
 export { tenantFindingLines, tenantProofFindings } from './tenant-proof-report';
 // `x exercise` is a test process too: it hands itself the same key, judged by the same rule.
+export { isStrictProof, TEST_PROOF_ENV } from './test-proof';
 export { testSealKeyEnv } from './test-seal-key';
 export type {
   E2eBody,
@@ -568,3 +572,4 @@ export {
 } from './test-types';
 export type { TestService } from './test-types-services';
 export { TEST_SERVICE_ENV, TEST_SERVICES_START } from './test-types-services';
+export { testWarningsIn } from './test-warning';

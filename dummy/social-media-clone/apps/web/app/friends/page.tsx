@@ -7,10 +7,13 @@
 // The five lists are the route's `load`, resolved once per render inside the request's context —
 // which is what lets it read the signed-in viewer — and handed to the page as `data`.
 
+import type { ActionAnswer } from '@ultimat3/action';
+import { useActionAnswer } from '@ultimat3/action';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
 import { Stack, Text } from '@ultimat3/ui';
 import { currentViewer } from '../../shared/actor';
+import { ActionRefusal } from '../../shared/ui/action-refusal';
 import { AppShell } from '../../shared/ui/app-shell';
 import { PageHeading } from '../../shared/ui/page-heading';
 import styles from './page.module.scss';
@@ -32,9 +35,13 @@ export const config = defineRoute({
   // `null` for no viewer. Unreachable through HTTP — `friend:read` denies an anonymous caller
   // before the render — but a loader is not the place to assert that: an empty screen beats a
   // thrown TypeError.
-  load: async (): Promise<{ readonly screen: FriendsScreen | null }> => {
+  load: async (): Promise<FriendsData> => {
     const viewer = currentViewer();
-    return { screen: viewer === null ? null : await friendsScreen(viewer.id) };
+    return {
+      screen: viewer === null ? null : await friendsScreen(viewer.id),
+      // What the last answer to a request, or the last unblock, was refused with.
+      answer: useActionAnswer(),
+    };
   },
   meta: () => ({
     title: t('app.friends.title'),
@@ -44,10 +51,12 @@ export const config = defineRoute({
   }),
 });
 
-export function Page(props: {
-  readonly data: { readonly screen: FriendsScreen | null };
-  readonly url?: string | undefined;
-}) {
+interface FriendsData {
+  readonly screen: FriendsScreen | null;
+  readonly answer?: ActionAnswer | null;
+}
+
+export function Page(props: { readonly data: FriendsData; readonly url?: string | undefined }) {
   const { screen } = props.data;
   if (screen === null) {
     return (
@@ -66,6 +75,7 @@ export function Page(props: {
         title={t('app.friends.title')}
         lede={t('app.friends.description')}
       />
+      <ActionRefusal answer={props.data.answer} />
       <Stack gap={8} class={styles.sections}>
         <EdgeList
           title={t('app.friends.incoming.title')}

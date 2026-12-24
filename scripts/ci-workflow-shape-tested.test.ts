@@ -108,7 +108,9 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
   test('tested waits on nothing, and exposes the command`s answer as its output', () => {
     const tested = job('tested');
     expect(needsOf(tested)).toEqual([]);
-    expect(tested.if).toBeUndefined();
+    // Skipped off a push, and a skipped `needs` resolves at once: on a pull request no part waits
+    // on a runner for an answer only a push asks (`ci-workflow-shape-critical-path.test.ts`).
+    expect(tested.if).toBe("github.event_name == 'push'");
     expect(record(record(tested)['outputs'])['tested']).toBe(expr('steps.tested.outputs.tested'));
     expect(tested.permissions).toEqual({
       contents: 'read',
@@ -124,20 +126,13 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
   // Only a push asks, and never a release commit: release.yml reads ci.yml's whole run, so the
   // commit it publishes from must be a run of everything. A release commit is RELEASE_SUBJECT's,
   // read by the very command release-tag.yml's `subject` step runs — never a prefix of it.
-  // The checkout, the install and the gate's `plan` run on EVERY event: `gate` reads its matrix
-  // from that step (`ci-workflow-shape.test.ts` holds them unconditioned). Every other step asks.
-  test('every step of tested past the plan is a push`s, and the ask is behind RELEASE_SUBJECT', async () => {
+  // The job's own `if` is a push's, so no step repeats it.
+  test('tested is a push`s job, and the ask is behind RELEASE_SUBJECT', async () => {
     const steps = job('tested').steps ?? [];
-    const plan = steps.findIndex((step) => step.id === 'plan');
-    expect(plan).toBeGreaterThanOrEqual(0);
-    expect(steps.slice(0, plan).map((step) => text(step.uses).split('@')[0])).toEqual([
+    expect(steps.slice(0, 2).map((step) => text(step.uses).split('@')[0])).toEqual([
       'actions/checkout',
       './.github/actions/setup',
     ]);
-    expect(steps.length).toBeGreaterThan(plan + 1);
-    for (const step of steps.slice(plan + 1)) {
-      expect(text(step.if)).toContain("github.event_name == 'push'");
-    }
     const subject = steps.find((step) => step.id === 'subject');
     const releaseTag = await readWorkflow('release-tag.yml');
     const theirs = (jobOf(releaseTag, 'prepare').steps ?? []).find((step) => step.id === 'subject');
@@ -145,7 +140,7 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
     expect(text(subject?.run).trim()).toBe(text(theirs?.run).trim());
     expect(subject?.env?.['MESSAGE']).toBe(expr('github.event.head_commit.message'));
     const ask = steps.find((step) => step.id === 'tested');
-    expect(ask?.if).toBe("github.event_name == 'push' && steps.subject.outputs.release == 'false'");
+    expect(ask?.if).toBe("steps.subject.outputs.release == 'false'");
     const subjectAt = steps.indexOf(subject ?? {});
     expect(subjectAt).toBeGreaterThanOrEqual(0);
     expect(subjectAt).toBeLessThan(steps.indexOf(ask ?? {}));

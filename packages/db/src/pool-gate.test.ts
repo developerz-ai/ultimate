@@ -37,6 +37,25 @@ function exitOn(
 }
 
 describe('poolGate', () => {
+  test('emptied() resolves with the last slot given back, and at once when none is out', async () => {
+    const gate = poolGate(2);
+    await gate.emptied();
+    void gate.enter(250);
+    void gate.enter(250);
+    let empty = false;
+    const both = [gate.emptied(), gate.emptied()].map((one) =>
+      one.then(() => {
+        empty = true;
+      }),
+    );
+    gate.leave();
+    await Promise.resolve();
+    expect(empty).toBe(false);
+    gate.leave();
+    await Promise.all(both);
+    expect(empty).toBe(true);
+  });
+
   test('under the ceiling nobody waits, and no timer is armed', () => {
     const timers = manualTimers();
     const gate = poolGate(2, timers.schedule);

@@ -153,9 +153,14 @@ update x_outbox
  * so a lapsed claimant stamping a row the current one has not published yet drops that job with
  * nothing to notice. `published_at is null` makes the stamp first-writer-wins rather than a
  * rewrite of an audit timestamp.
+ *
+ * The input goes with the mark. The job row holds it from here, and the two are swept on windows
+ * of their own: kept, a week of payloads outlived the jobs an app had said to forget in two days
+ * (60,301 of 87,093 published rows, production 2026-12-23). Nothing reads it again — a claim takes
+ * unpublished rows only. JSON `null`, because the column is `not null`.
  */
 export const SQL_OUTBOX_MARK_PUBLISHED = `
-update x_outbox set published_at = to_timestamp($2 / 1000.0)
+update x_outbox set published_at = to_timestamp($2 / 1000.0), input = 'null'::jsonb
  where id = $1 and published_at is null and claimed_by = $3
 `.trim();
 
@@ -164,7 +169,7 @@ update x_outbox set published_at = to_timestamp($2 / 1000.0)
  * lapsed claimant's batch mark retires none of the rows a newer claimant now holds.
  */
 export const SQL_OUTBOX_MARK_PUBLISHED_MANY = `
-update x_outbox set published_at = to_timestamp($2 / 1000.0)
+update x_outbox set published_at = to_timestamp($2 / 1000.0), input = 'null'::jsonb
  where id = any($1::uuid[]) and published_at is null and claimed_by = $3
 `.trim();
 

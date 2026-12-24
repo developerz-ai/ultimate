@@ -150,6 +150,23 @@ export interface NewMessage {
 export const insertMessage = (message: NewMessage): Promise<Message> => db.messages.insert(message);
 
 /**
+ * The message under an id the composer minted, written once however often it is sent. `null`: that
+ * id is taken already — `messageById` says by what. Decided by the primary key in one statement, so
+ * two requests a moment apart cannot both write.
+ */
+export const insertMessageOnce = async (
+  message: NewMessage & { readonly id: string },
+): Promise<Message | null> => {
+  const [written] = await db.messages.upsertAll([message], {
+    onConflict: ['id'],
+    onMatch: 'nothing',
+  });
+  return written ?? null;
+};
+
+export const messageById = (id: string): Promise<Message | null> => db.messages.where({ id }).one();
+
+/**
  * Adding someone who is already in the thread is a no-op, not a collision: `onMatch: 'nothing'`
  * rather than `update`, because the stored row carries `joinedAt` and `lastReadAt` and re-adding a
  * member must not move either — it would mark a read thread unread. The composite key is why this

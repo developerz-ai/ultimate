@@ -23,6 +23,8 @@ import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import { GUARD_BASELINE_FIELD } from '../verify-guard-baseline';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
+import { appLineWidth } from './filtered-write-chain-ast';
+import { printJson } from './json-layout';
 
 /** The severity line a report-only guard carries; stripped, two copies differing only there match. */
 const SEVERITY_LINE = /^\s*severity:\s*'warning',\s*\n/gm;
@@ -85,7 +87,7 @@ const moveBaselines = async (
   if (Object.keys(baseline).every((key) => !renamed.has(key))) return false;
   await app.write(
     VERIFY_FLOOR_FILE,
-    `${JSON.stringify({ ...floor, [GUARD_BASELINE_FIELD]: moved }, null, 2)}\n`,
+    printJson({ ...floor, [GUARD_BASELINE_FIELD]: moved }, await appLineWidth(app)),
   );
   return true;
 };
@@ -190,12 +192,12 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
     }
     const next = await freeName(app, name);
     const nextPath = `guards/${next}${path.endsWith('.tsx') ? '.tsx' : '.ts'}`;
-    await app.write(nextPath, copy);
+    await app.write(nextPath, copy, path);
     await app.remove(path);
     changed.push(path, nextPath);
     if (test !== undefined) {
       const nextTest = `guards/${next}.test.ts`;
-      await app.write(nextTest, test);
+      await app.write(nextTest, test, testPath);
       await app.remove(testPath);
       changed.push(testPath, nextTest);
     }
@@ -221,14 +223,13 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
       SHIPPED_GUARD_CONFIG,
       // The rows this run owns are the severities; an `allow` the app wrote rides through whole,
       // as written: a row the gate cannot read stays for X_GUARD_ALLOW_INVALID to name.
-      `${JSON.stringify(
+      printJson(
         {
           [SHIPPED_SEVERITY_FIELD]: severity,
           ...(allow === undefined ? {} : { [SHIPPED_ALLOW_FIELD]: allow }),
         },
-        null,
-        2,
-      )}\n`,
+        await appLineWidth(app),
+      ),
     );
     changed.push(SHIPPED_GUARD_CONFIG);
   }

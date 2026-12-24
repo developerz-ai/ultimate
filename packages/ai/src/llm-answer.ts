@@ -17,7 +17,7 @@ import { moreCapableThan } from './models';
 import type { PromptVars } from './prompt';
 import type { GenerateRequest, GenerateResult } from './provider';
 import { isTruncated } from './provider';
-import { parseJsonish } from './respond';
+import { proseValue } from './respond';
 import type { RunMeter } from './run-meter';
 
 /**
@@ -78,7 +78,7 @@ export async function streamedAnswer<
   // Prose, and its JSON parse when it has one. Both, because a stream carries no `respond` tool
   // to tell them apart: `output: t.string` is satisfied by the text itself, and an object schema
   // by what the text parses to — trying only one of the two makes a legal declaration unusable.
-  const parsed = await accept(output, parseJsonish(result.text));
+  const parsed = await accept(output, proseValue(output, result.text));
   if (parsed !== undefined) return parsed.value;
   const fallback = await validateAsync(output, result.text);
   if (fallback.issues === undefined) return fallback.value;

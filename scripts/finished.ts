@@ -19,25 +19,22 @@ import { pinsRow } from './finished-pins';
 import { readGatedApps, readPinTables, readTrackers } from './finished-reads';
 import { KNOWN_GAPS_PAGE, PLANNED_FILE, plannedRow, stubRow } from './finished-repo';
 import type { FinishedRow, FinishedRowId, Runner } from './finished-rule';
-import { FINISHED_ROW_IDS, stringField, unverdicted } from './finished-rule';
+import { FINISHED_ROW_IDS, unverdicted } from './finished-rule';
 import { parseScriptArgs } from './lib/args';
 import { shippedSources } from './lib/corpus';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
-import { GH_TIMEOUT_MS, gh } from './lib/release-due-gh';
-import { repoRoot, run } from './lib/run';
+import { gh } from './lib/release-due-gh';
+import { repoRoot } from './lib/run';
 import { ScriptError } from './lib/script-error';
 
 const SCRIPT = 'finished';
 
-/** What the GitHub and npm rows run, and the clock: a test answers each from a fixture. */
+/** What the GitHub rows run, and the clock: a test answers each from a fixture. */
 export interface FinishedSeams {
   readonly gh?: Runner;
-  readonly npm?: Runner;
   readonly nowMs?: number;
 }
-
-const npm: Runner = (args, cwd) => run(['npm', ...args], { cwd, timeoutMs: GH_TIMEOUT_MS });
 
 const text = async (root: string, path: string): Promise<string> => {
   const file = Bun.file(`${root}/${path}`);
@@ -65,13 +62,7 @@ export async function finishedRows(
     'no-exemption-debt': async () => pinsRow(await readPinTables(root)),
     'tests-deterministic': () => flakeRow(root, ghRun, nowMs),
     'range-tested': () => compatRow(root, ghRun, nowMs),
-    'lanes-exist': async () => {
-      const core: unknown = await Bun.file(`${root}/packages/core/package.json`).json();
-      return lanesRow(stringField(core, 'version') ?? '', root, {
-        gh: ghRun,
-        npm: seams.npm ?? npm,
-      });
-    },
+    'lanes-exist': () => lanesRow(root, ghRun),
     'one-ledger': async () => ledgerRow(await readTrackers(root), knownGaps),
     'loop-closed': () => loopRow(root, ghRun),
   };

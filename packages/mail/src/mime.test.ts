@@ -13,6 +13,8 @@ import {
   quotedPrintable,
   rfc5322Date,
 } from './mime';
+import { parseAddressList } from './mime-parse-address';
+import { decodeWords } from './mime-parse-headers';
 
 function baseMessage(overrides: Partial<MailMessage> = {}): MailMessage {
   return {
@@ -291,11 +293,94 @@ describe('foldHeaderLine', () => {
     expect(folded.includes('\r\n')).toBe(false);
   });
 
+  test('a first token past 78 does not stop the rest from folding', () => {
+    const value = `${'a'.repeat(90)} ${'word '.repeat(30)}end`;
+    const lines = foldHeaderLine('Subject', value).split('\r\n');
+    expect(lines[0]).toBe(`Subject: ${'a'.repeat(90)}`);
+    for (const line of lines.slice(1)) expect(line.length).toBeLessThanOrEqual(78);
+    expect(lines.join('')).toBe(`Subject: ${value}`);
+  });
+
+  test('a value of a megabyte folds in one pass, with or without a long first token', () => {
+    // Each line copied what was left of the value: 2.2 s here, and past 2 MB the process died.
+    for (const first of ['x'.repeat(90), 'word']) {
+      const value = `${first}${' word'.repeat(200_000)}`;
+      const started = performance.now();
+      const folded = foldHeaderLine('Subject', value);
+      expect(performance.now() - started).toBeLessThan(500);
+      expect(folded.replace(/\r\n/g, '') === `Subject: ${value}`).toBe(true);
+    }
+  });
+
   test('a run of spaces inside a value survives folding', () => {
     const value = `${'word '.repeat(20)}two  spaces`;
     const folded = foldHeaderLine('Subject', value);
 
     expect(folded.split('\r\n').length).toBeGreaterThan(1);
     expect(folded.replace(/\r\n/g, '')).toBe(`Subject: ${value}`);
+  });
+});
+
+// RFC 2047 §2 allows a line holding an encoded word 76 characters; RFC 5322 §2.1.1 stops every line
+// at 998, where a server refuses the message or cuts it. The first word did not fit beside its
+// header's name, and nothing after it was folded: 308 Japanese characters were one line of 1,513.
+describe('a subject no line may hold', () => {
+  const subjectLines = (subject: string): readonly string[] => {
+    const head =
+      buildMimeMessage(baseMessage({ subject }), baseOptions()).split('\r\n\r\n')[0] ?? '';
+    const lines = head.split('\r\n');
+    const from = lines.findIndex((line) => line.startsWith('Subject: '));
+    const after = lines.findIndex((line, index) => index > from && !line.startsWith(' '));
+    return lines.slice(from, after);
+  };
+  /** What a mail client shows: the space between two encoded words is not part of the text. */
+  const read = (lines: readonly string[]): string =>
+    decodeWords(lines.join('').slice('Subject: '.length));
+
+  test.each([
+    ['Cyrillic', 'Ваш заказ отправлен и будет доставлен завтра '.repeat(2).trim()],
+    ['Japanese', 'ご注文の発送が完了しました。'.repeat(22)],
+    ['emoji', '🎉'.repeat(30)],
+  ])('%s folds under 76 a line and reads back whole', (_, subject) => {
+    const lines = subjectLines(subject);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(76);
+    expect(read(lines)).toBe(subject);
+  });
+
+  test('ASCII with nowhere to fold is encoded rather than sent past 998', () => {
+    const subject = `ref ${'x'.repeat(1_200)}`;
+    const lines = subjectLines(subject);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(76);
+    expect(read(lines)).toBe(subject);
+  });
+
+  test('an ordinary subject is sent as written', () => {
+    expect(subjectLines('Welcome aboard')).toEqual(['Subject: Welcome aboard']);
+    const long = `ref ${'x'.repeat(200)}`;
+    expect(subjectLines(long).join('')).toBe(`Subject: ${long}`);
+  });
+
+  test.each([
+    ['plain', 'x'.repeat(1_200)],
+    ['quoted for its comma', `Doe, ${'x'.repeat(1_200)}`],
+    ['past the limit only once its quotes are escaped', `${'"'.repeat(600)}, Doe`],
+  ])('an ASCII display name with nowhere to fold is encoded: %s', (_, name) => {
+    const built = buildMimeMessage(baseMessage({ replyTo: `${name} <a@x.test>` }), baseOptions());
+    const head = built.split('\r\n\r\n')[0] ?? '';
+    for (const line of head.split('\r\n')) expect(line.length).toBeLessThanOrEqual(76);
+    expect(
+      parseAddressList(/^Reply-To: (.*(?:\r\n .*)*)/m.exec(head)?.[1]?.replace(/\r\n/g, '')),
+    ).toEqual([{ address: 'a@x.test', name }]);
+  });
+
+  test('a long display name folds the same way', () => {
+    const name = 'Отдел обслуживания клиентов и доставки заказов';
+    const built = buildMimeMessage(baseMessage({ replyTo: `${name} <a@x.test>` }), baseOptions());
+    const head = built.split('\r\n\r\n')[0] ?? '';
+    for (const line of head.split('\r\n')) expect(line.length).toBeLessThanOrEqual(76);
+    expect(
+      parseAddressList(/^Reply-To: (.*(?:\r\n .*)*)/m.exec(head)?.[1]?.replace(/\r\n/g, '')),
+    ).toEqual([{ address: 'a@x.test', name }]);
   });
 });

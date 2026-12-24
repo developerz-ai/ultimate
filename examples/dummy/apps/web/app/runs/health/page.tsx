@@ -110,7 +110,12 @@ export const config = defineRoute({
   // measured: 113,790 B (2026-12-08; x build --target static; was 90,322) — why: Solid 2
   // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +23,468 B here. A
   // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 89kb → 111.5kb.
-  budget: { js: '111.5kb' },
+  // measured: 121,095 B (2026-12-23; x build --target static; main built the same way: 113,849) —
+  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
+  // refused one keeps what was typed, and Back keeps an unsent draft; the health island +2,226 B,
+  // which keeps what was typed, picked or focused before it mounted (`mountOver`), and the inline
+  // runtime +135 B. Raised 111.5kb → 119kb.
+  budget: { js: '119kb' },
   load: async ({ url }): Promise<RunHealthData> => {
     // The kill switch first: switched off, the page does not exist and neither read is sent.
     assertCoded(

@@ -8,6 +8,7 @@ import type { BackfillProgress } from './backfill-inspect';
 import { backfillForRun } from './backfill-inspect';
 import type { WhenBusy } from './concurrency';
 import type { JobDriver, JobRecord, QueueStats } from './driver';
+import { LIVE_STATES } from './driver';
 import { CancelUnsupportedError, JobNotCancellableError } from './errors';
 import { requireIntrospection } from './inspect-unsupported';
 import type { JobFilter, JobProgress } from './introspection';
@@ -245,7 +246,10 @@ export async function cancelJob(
   const record = await introspect.cancel(jobId, reason);
   if (record === undefined) {
     const current = await introspect.job(jobId);
-    throw new JobNotCancellableError({ jobId, state: current?.state ?? 'missing' });
+    // Live and untouched is a run already undoing its steps: it is stopping, and ends by itself.
+    if (current === undefined || !LIVE_STATES.has(current.state)) {
+      throw new JobNotCancellableError({ jobId, state: current?.state ?? 'missing' });
+    }
   }
   return inspectJob(driver, jobId);
 }

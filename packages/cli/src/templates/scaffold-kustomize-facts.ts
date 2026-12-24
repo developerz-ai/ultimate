@@ -98,10 +98,12 @@ export function applySets(
 
 /**
  * `value` as a Kubernetes label value: cut to 63 characters, then trimmed to an alphanumeric at
- * each end. A tag is `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so nothing else needs replacing.
+ * each end. A tag holds no other character, but an untagged image is labelled with the chart's
+ * `appVersion`, whose semver `+build` a label refuses: `_`, as helm's own charts write it.
  */
 export const labelValue = (value: string): string =>
   value
+    .replace(/[^A-Za-z0-9_.-]/g, '_')
     .slice(0, 63)
     .replace(/^[^A-Za-z0-9]+/, '')
     .replace(/[^A-Za-z0-9]+$/, '');

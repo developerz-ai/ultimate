@@ -81,6 +81,36 @@ describe('unit · x g action into a feature with no entity writes no entity', ()
   });
 });
 
+// It answered the row it had read, or its own input: every generated test passed, and an action
+// that did nothing answered 200.
+describe('unit · a body nobody wrote refuses, naming the file to write it in', () => {
+  const shapes = {
+    'no entity': { surfaceDir: 'apps/web/app', feature: 'fleet' },
+    'a row to look up': target,
+    'an errors.ts with no lookup error': { ...target, sliceErrors: FLEET_ERRORS },
+  } as const;
+  for (const [shape, options] of Object.entries(shapes)) {
+    test.each([
+      ['action', false],
+      ['mutator', true],
+    ] as const)(`${shape}: x g %s`, (_kind, mutator) => {
+      const files = actionFiles('ping-fleet', { ...options, mutator });
+      const source = sourceOf(files, 'actions/ping-fleet.ts');
+      expect(source).toContain("import { NotImplementedError } from '@ultimat3/core';");
+      expect(source).toContain('throw new NotImplementedError({');
+      expect(source).toContain(
+        'edit apps/web/app/fleet/actions/ping-fleet.ts — replace this throw',
+      );
+      // Nothing is answered, so nothing reads as done.
+      expect(source).not.toMatch(/^ +return /m);
+      const entry = files.flatMap((file) => ('exercise' in file ? [file.exercise] : []))[0];
+      expect(entry?.value).toStartWith("{\n  off: 'no body yet: delete this line");
+      // The actor it would run as stays beside it: one deleted line turns the exercise on.
+      expect(entry?.value).toContain("permissions: ['fleet:write'],");
+    });
+  }
+});
+
 describe('unit · x g action throws the feature error only where the slice declares it', () => {
   test('a slice with no errors.ts yet gets one, and the action throws from it', () => {
     const files = actionFiles('ping-fleet', target);
@@ -111,7 +141,7 @@ describe('unit · x g action throws the feature error only where the slice decla
       );
       expect(source).not.toContain("'../errors'");
       expect(source).not.toContain("'../repo'");
-      expect(source).not.toContain('throw new');
+      expect(source).not.toContain('throw new Fleet');
       // The comment says what the slice is missing, by the name the author would declare.
       expect(source).toContain('declares no FleetNotFoundError');
       expect(source).toContain(`= ${kind}({`);
@@ -169,6 +199,8 @@ describe('unit · x g action throws the feature error only where the slice decla
   });
 });
 
+const FOUND = 'its row is read once, and the work nobody wrote is refused';
+
 describe('unit · the unit test x g action writes runs the handler, in the shape the slice earns', () => {
   const unitOf = (name: string, options: Parameters<typeof actionFiles>[1]): string => {
     const file = actionFiles(name, options).find((one) => one.path.endsWith(`/${name}.test.ts`));
@@ -179,25 +211,25 @@ describe('unit · the unit test x g action writes runs the handler, in the shape
   };
   const invoice = { surfaceDir: 'apps/web/app', feature: 'invoice', dbModule: '@acme/db' } as const;
 
-  test('no entity: the grant refusal first, then what the handler answers — and no store', () => {
+  test('no entity: the grant refusal first, then the unwritten work’s — and no store', () => {
     const unit = unitOf('ping', { surfaceDir: 'apps/web/app', feature: 'ping' });
     expect(unit).toContain("toBeUltimateError('X_FORBIDDEN')");
     expect(unit).toContain('an actor without the grant');
-    expect(unit).toContain('expect(await target.as(writer, input)).toEqual({ id });');
+    expect(unit).toContain("expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');");
     expect(unit.indexOf('an actor without the grant')).toBeLessThan(
-      unit.indexOf('the handler answers a writer in the org'),
+      unit.indexOf('the handler refuses a writer in the org until its work is written'),
     );
     expect(unit).not.toContain('driver');
     expect(unit).not.toContain('repo');
   });
 
-  test('the scaffold entity: the missing row first, then the row it found', () => {
+  test('the scaffold entity: the missing row first, then the row it found and did nothing to', () => {
     const unit = unitOf('send-invoice', { ...invoice, sliceEntity: INVOICE_ENTITY });
     expect(unit).toContain("toBeUltimateError('X_INVOICE_NOT_FOUND')");
-    expect(unit).toContain('the handler answers the row it found');
+    expect(unit).toContain(FOUND);
     expect(unit).toContain('the handler refuses an id nothing holds');
     expect(unit.indexOf('the handler refuses an id nothing holds')).toBeLessThan(
-      unit.indexOf('the handler answers the row it found'),
+      unit.indexOf(FOUND),
     );
     expect(unit).toContain('repo.insert(draft)');
     expect(unit).toContain("import { driver } from '@acme/db';");
@@ -219,7 +251,7 @@ describe('unit · the unit test x g action writes runs the handler, in the shape
       sliceErrors: HANDWRITTEN_ERRORS,
     });
     expect(unit).not.toContain('NOT_FOUND');
-    expect(unit).toContain('expect(await target.as(writer, input)).toEqual({ id });');
+    expect(unit).toContain("expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');");
   });
 
   test('a mutator runs its local twin against the client store, twice, and its server half', () => {
@@ -229,7 +261,7 @@ describe('unit · the unit test x g action writes runs the handler, in the shape
     // Twice: a rebase replays the queued write, and a twin that climbs per replay is the defect.
     expect(unit.match(/target\.local\(store\.tx, input\);/g)).toHaveLength(3);
     expect(unit).toContain('the local twin invents no row the store never held');
-    expect(unit).toContain("toEqual({ id, title: 'a title' });");
+    expect(unit).toContain("expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');");
     // An action carries no client half, so its test imports no client store.
     expect(unitOf('ping', { surfaceDir: 'apps/web/app', feature: 'ping' })).not.toContain(
       'memoryLocalTx',

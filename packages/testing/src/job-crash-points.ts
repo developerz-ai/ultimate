@@ -2,8 +2,13 @@
 // code, not one per row: each boundary shape is killed at its first and its last occurrence, so the
 // proof costs what the job's code has, never what the database holds. Pure: labels in, indexes out.
 
-/** Kill points one mode of a proof may cost; past it the proof refuses, `X_JOB_CRASH_UNBOUNDED`. */
-export const CRASH_POINT_BOUND = 32;
+/**
+ * Kill points one mode of a proof may cost; past it the proof refuses, `X_JOB_CRASH_UNBOUNDED`. There
+ * to stop a proof that grows with the ROWS, and high enough for a job that grows with the schema: a
+ * subject's erase and export take a step per table, and at 32 an app of 42 tables went unproven. 125
+ * points cost 1.2 s, 251 over both modes of a compensating job 3.9 s (2026-12-23, a loaded box).
+ */
+export const CRASH_POINT_BOUND = 128;
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 /** A ULID, a hex digest, a cuid: eight or more letters and digits with a digit among them. */

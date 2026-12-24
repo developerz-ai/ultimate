@@ -34,6 +34,7 @@ import { liveRateLimitStore } from './rate-limit-installed';
 import { jsonResponse } from './response';
 import { describeRoutes, httpRouter, type Route } from './router';
 import { serverWebSockets, type WebSocketOption } from './server-websocket';
+import { assertSlowRoutesMounted } from './slow-request-log';
 
 /**
  * Beside its one caller rather than in `errors.ts`, which is at the 500-line ceiling — the
@@ -170,6 +171,7 @@ const buildServer = (options: ServerOptions): ServerHandle => {
   // the pipeline's second pass changes nothing. `handle.config` is the merged one for the same
   // reason: `server.config.rateLimit.buckets` has to be what the limiter runs on.
   const config = withRouteBuckets(options.config ?? defineHttpConfig(), table.routes);
+  assertSlowRoutesMounted(config, table.routes);
   // The INSTALLED store — the one actions and queries spend their declared `rateLimit:` from —
   // read on every request (`liveRateLimitStore`), so a route's bucket and a primitive's count in
   // one place, and a store installed after this server was built is the one it spends from.

@@ -1,8 +1,8 @@
 // The boot DDL against a real server, with a second session holding a transaction open on `x_jobs`
 // (plan 101, s1-con #5). Before: every role boot ran `alter table … add column if not exists`
 // (ACCESS EXCLUSIVE) with `lock_timeout` 0, queued behind that transaction, and every enqueue in
-// the fleet queued behind the boot. Now `ROLE=migrate` applies under the migration lock with a
-// bounded `lock_timeout`, and a serving role runs no DDL at all.
+// the fleet queued behind the boot. Now `ROLE=migrate` applies only what is missing, under the
+// migration lock with a short `lock_timeout`, and a serving role runs no DDL at all.
 //
 // Skips unless `TEST_DATABASE_URL` is set — never `DATABASE_URL`: this file creates and drops a
 // database.
@@ -173,21 +173,53 @@ const elapsed = async (run: () => Promise<unknown>): Promise<{ ms: number; error
 
 describeLive('live · the framework schema beside an open transaction', () => {
   test(
-    'apply gives up within its lock_timeout instead of queueing behind the transaction',
+    'a current schema is applied beside the transaction: there is no DDL to queue behind it',
     async () => {
       const db = client as PostgresClient;
       await applyLockedSchema(db);
       const release = await holdOpenTransaction();
       try {
         const { ms, error } = await elapsed(() => applyLockedSchema(db));
-        expect((error as { code?: string } | undefined)?.code).toBe('X_FRAMEWORK_SCHEMA_FAILED');
-        // The lock wait, not the role's statement_timeout (10 s) — the unbounded wait ended there.
-        expect((error as { cause?: string }).cause).toContain('X_DB_LOCK_TIMEOUT');
-        // 3 s is the migrate pool's lock_timeout; unbounded, this waited for the transaction.
-        expect(ms).toBeLessThan(8_000);
+        expect(error).toBeUndefined();
+        expect(ms).toBeLessThan(2_000);
       } finally {
         await release();
       }
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'missing DDL gives up its short lock wait, tries again, and is refused once out of retries',
+    async () => {
+      const db = client as PostgresClient;
+      await applyLockedSchema(db);
+      await db.execute(raw('alter table x_jobs drop column progress'));
+      const release = await holdOpenTransaction();
+      const waits: number[] = [];
+      try {
+        const { ms, error } = await elapsed(() =>
+          applyLockedSchema(db, {
+            retries: 2,
+            sleep: (waitMs) => {
+              waits.push(waitMs);
+              return Promise.resolve();
+            },
+          }),
+        );
+        expect((error as { code?: string } | undefined)?.code).toBe('X_FRAMEWORK_SCHEMA_FAILED');
+        // The lock wait, not the role's statement_timeout (10 s) — the unbounded wait ended there.
+        expect((error as { cause?: string }).cause).toContain('X_DB_LOCK_TIMEOUT');
+        // Three waits of 500 ms: every enqueue queues behind each, so none may be long.
+        expect(ms).toBeLessThan(4_000);
+        expect(waits).toHaveLength(2);
+        expect(waits.every((waitMs) => waitMs > 0)).toBe(true);
+      } finally {
+        await release();
+      }
+      // The transaction gone, the same command finishes the job.
+      await applyLockedSchema(db);
+      expect(await db.query(raw('select progress from x_jobs'))).toEqual([]);
     },
     TIMEOUT_MS,
   );

@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
-import type { AuthUser } from './adapter';
+import type { AuthUser, CreateUserInput } from './adapter';
 import { type Auth, defineAuth } from './auth';
 import { MemoryAuthAdapter } from './memory-adapter';
 import { totpCode, totpStep } from './mfa';
@@ -22,11 +22,15 @@ beforeEach(() => {
 });
 
 /**
- * Accepts the new row and loses every patch — the shape of an `AuthAdapter` whose `updateUser`
- * does not return what it wrote. `emailVerifiedAt` is not in `CreateUserInput`, so this is the
+ * Accepts the new row, drops its `emailVerifiedAt` (an adapter written before the field) and loses
+ * every patch — the shape of an `AuthAdapter` whose `updateUser` does not return what it wrote. The
  * one path where a lost patch would leave a signed-in user that no later login can link.
  */
 class StampLosingAdapter extends MemoryAuthAdapter {
+  override async createUser(input: CreateUserInput): Promise<AuthUser> {
+    const { emailVerifiedAt: _stamp, account: _account, ...known } = input;
+    return await super.createUser(known);
+  }
   override async updateUser(): Promise<AuthUser | null> {
     return null;
   }

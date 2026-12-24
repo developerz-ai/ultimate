@@ -25,7 +25,8 @@ import { getJob, memoryStepStore, resetJobs, resetTasks, stepRunner } from '@ult
 import { postgresDeliveryLedger, postgresDigestStore, postgresInboxStore } from '@ultimat3/notify';
 import { installNotifyStores, resetNotifyStores } from '@ultimat3/notify/adapter';
 import { resolveServices } from './runtime-bindings';
-import { PURGE_JOB_NAME } from './runtime-purge';
+import { PURGE_JOB_NAME, SWEEP_LEASE_KEY } from './runtime-purge';
+import { startRetentionFallback } from './runtime-purge-fallback';
 import type { RunningServices } from './runtime-services';
 import { startServices } from './runtime-services';
 
@@ -210,6 +211,7 @@ describeLive('live · postgres · what the boot installs for auth and retention'
         'x_rate_limit',
         'x_auth',
         'x_totp_steps',
+        'x_sessions',
         'x_notify_deliveries',
         'x_notify_inbox',
         'x_notify_digests',
@@ -369,6 +371,79 @@ describeLive('live · postgres · what the boot installs for auth and retention'
       } finally {
         resetNotifyStores();
       }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  // A session past its own absolute expiry is refused with or without its row, and nothing deleted
+  // the row: two months of addresses and user agents in production, 2026-12.
+  test(
+    'x_sessions shrinks: a row a week past its expiry goes, a live and a just-expired one stay',
+    async () => {
+      await boot();
+      const now = systemClock.now().getTime();
+      const user = crypto.randomUUID();
+      await on(probeUrl(), `insert into x_users (id, email) values ('${user}', 'a@example.test')`);
+      for (const [id, days] of [
+        ['live', 1],
+        ['just-expired', -1],
+        ['old', -8],
+        ['older', -60],
+      ] as const) {
+        await on(
+          probeUrl(),
+          `insert into x_sessions (id, user_id, token_hash, absolute_expires_at, ip)
+           values ('${id}', '${user}', 'h', to_timestamp(${now + days * 86_400_000} / 1000.0), '203.0.113.9')`,
+        );
+      }
+
+      const report = await runSweep();
+
+      expect(report.swept.find((sweep) => sweep.name === 'x_sessions')?.removed).toBe(2);
+      const kept = await on<{ readonly id: string }>(
+        probeUrl(),
+        'select id from x_sessions order by id',
+      );
+      expect(kept.map((row) => row.id)).toEqual(['just-expired', 'live']);
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  // A web-only deployment: no worker claims the job and no scheduler fires it. The same tables,
+  // through the queue's real lease rows, by one replica of two.
+  test(
+    'two web replicas and no worker: one of them sweeps, over the leases the queue keeps',
+    async () => {
+      const started = await boot();
+      await on(
+        probeUrl(),
+        `insert into x_job_events (id, name, payload, published_at, expires_at)
+         values (gen_random_uuid(), 'e', '{}', now() - interval '2 hours', now() - interval '1 hour')`,
+      );
+      const asked: (() => void)[] = [];
+      const bothAgain = Promise.withResolvers<void>();
+      const replicas = [0, 1].map(() =>
+        startRetentionFallback({
+          roles: ['web'],
+          leases: started.jobs.leases,
+          schedule: (_ms, run) => {
+            asked.push(run);
+            // Two at the start and two after: each replica's first pass, or refusal, is over.
+            if (asked.length === 4) bothAgain.resolve();
+            return () => undefined;
+          },
+        }),
+      );
+      for (const ask of asked.slice()) ask();
+      await bothAgain.promise;
+      for (const stop of replicas) await stop?.();
+
+      expect(await countIn('x_job_events')).toBe(0);
+      const leases = await on<{ readonly lease_key: string }>(
+        probeUrl(),
+        'select lease_key from x_job_leases',
+      );
+      expect(leases).toEqual([{ lease_key: SWEEP_LEASE_KEY }]);
     },
     BOOT_TIMEOUT_MS,
   );

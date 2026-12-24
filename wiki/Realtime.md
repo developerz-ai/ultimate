@@ -198,6 +198,14 @@ holds **ids**; the rows come from the page's one `RecordStore`, so a write to a 
 any path re-renders every list showing it. A non-live query uses the same hook: drop `live`, and
 name its entity (`{ name, entity: 'post' }`) so its rows are store records too.
 
+**A session the sync node refuses reaches the page** (`As of 2026-12`). After 30 seconds of refused
+dials (at least three) every live read and channel is `failed` with `X_SOCKET_UNAUTHENTICATED`, said
+once in the console, in place of a skeleton for ever: render the `failed` state with a sign-in link.
+One opened later reads the same. The page goes on dialling, every 2 to 4 seconds, so a session that
+comes back heals all of them with no tab switch and no reload. A shorter refusal, a token in the
+middle of a refresh, shows nothing. A node that is away or draining is retried the same way and
+never `failed`. A refused **origin** is not reported this way ([known gap](Known-Gaps#open)).
+
 **Two limits, `As of 2026-09-22`.** `x build` sees realtime only in the island's **own** graph. An
 island that reaches it through a package, rather than importing it, calls
 `installRealtime({ signal: createSignal, cleanup: onCleanup })` in `mount` itself, or throws
@@ -369,8 +377,9 @@ A `catchUp` passed as the query itself must decide with the channel's own `polic
 read is served with the channel params as input, so a wider rule answers what the subscribe
 refuses — or `channel()` throws `X_CHANNEL_CATCHUP_POLICY_MISMATCH` at load.
 The reference app's idiom is `examples/dummy/apps/web/app/posts/channel-ref.ts` beside `channels.ts`. The catch-up
-query's name is written by hand on the ref, like a `QueryRef`'s; `x build` emitting refs is
-plan-101 DX ledger #21.
+query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_DRIFT` covers a
+`useQuery` ref ([the read hook](Queries-And-Live-Queries#the-read-hook-precisely)), not a channel's
+`catchUp`.
 
 | Fact | Rule |
 |---|---|
@@ -464,6 +473,25 @@ With `NATS_URL` set every role holds a connection, and only two cannot work with
 | `/readyz?deep=1` | 503 — the reading a monitor alerts on |
 | the log | the boot line `{"msg":"ultimate started",…,"bus":"nats(connecting)"}` (`nats(up)` when it already is, `in-process` with no NATS); `{"msg":"ultimate bus","bus":"nats(up)"}` when the dial lands, and again after every recovery. Everything else is [one outage, said rarely](#what-an-outage-logs) |
 
+**A value larger than the bus accepts holds nothing back** (`As of 2026-12`). Over the server's own
+`max_payload` (1 MiB unless you raised it) a changed **row** goes out without its largest values, every
+node reads the affected windows again, and the replicator logs `realtime.change_oversized` once per
+table with the columns. A channel event or a presence value is refused to its caller with the size:
+publish an id and let the page re-read.
+
+**No row, tenant or table stops the feed** (`As of 2026-12`). Whatever one change holds, the changes
+behind it go out:
+
+| The change | What the replicator does | What a page sees |
+|---|---|---|
+| its tenant id, or its table, is longer than 256 characters | names it by a fixed-size digest in the bus subject; the envelope carries it whole, and that is what a node reads | the change |
+| it holds a value its entity refuses: `infinity` in a timestamp, an enum value the code no longer names | sends its key and its tenant, and logs `realtime.change_unread` once per table | that tenant's lists of the table are read again; each reads the same row, so its own error is there |
+| the bus is up and refuses it every time it is offered | sends it with no row, then tells every node that one is missing and passes over it: `realtime.change_skipped`, once per table, with the table and the size | every list is read again |
+| the bus is away, or takes nothing at all | waits, `/readyz` false: no node could be told | the change, once the bus is back |
+
+A column used as a channel param may hold more than the 2,048 characters a topic can: that row is on
+no topic of **that** channel, which nobody could have joined, and on every other channel as usual.
+
 ### A bus outage, seen from an open page
 
 A page that is open when NATS goes away keeps its socket: the `sync` node does not close it, and nothing is reloaded. What the page reads, `As of 2026-10`:
@@ -504,6 +532,7 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
 | cache / ISR invalidation (`x.cache.invalidate`, sent by `@ultimat3/cli`) | `x.app.<app>.x.cache.invalidate` — on NATS, and on the Redis pub/sub channel when the cache bus is Redis (`REDIS_URL`, no NATS) |
 | presence (`NATS_KV_BUCKET`, default `x_presence`) | key `<app>.<room>.<member>` |
 
+- `<orgId>`, for a consumer or a permission of your own (`As of 2026-12`): an id of letters, digits, `_`, `-` and single dots inside it is spelled as it is; any other is `_b64_` and its base64url (`acme:eu` is `_b64_YWNtZTpldQ`), a change with no tenant is `_`, and a part over 256 characters is `~` and a 43-character digest. No two ids share a spelling. The framework's nodes never read it: they subscribe to `x.change.>` and take the tenant from the message's `orgId`. In code: `` `_b64_${encodeToken(id)}` ``, `encodeToken` from `@ultimat3/realtime/server`.
 - `<app>`: the boot passes `app.config.ts`'s `name` (`selectBus({ app })`, `startCacheTiers({ app })`), so every role of one app resolves the same one whatever `OTEL_SERVICE_NAME` says per role. Bare `selectTransport(env)` / `new NatsTransport()` with no `app` take the installed service name, fixed at first use. Each UTF-8 byte outside `[A-Za-z0-9_-]` becomes `=XX` (`=` included; empty is `=`): reversible, so `shop.eu` (`shop=2Eeu`) and `shop_eu` are two namespaces. Before, both were `shop_eu`.
 - **The namespace prevents accidental crosstalk only. It is not an authorization boundary.** Any client holding the shared credentials can publish or subscribe to `x.app.<another-app>.>` and read another app's presence keys. Isolation against such a client needs one of:
 
@@ -515,7 +544,7 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
   While `NATS_LEGACY_SUBJECTS` is on, apps on **one account** share the bare subjects by design, so per-app subject permissions hold only once it is `0` on every role. An account per app is unaffected: bare subjects never cross accounts.
 - The job queue's wake is Postgres `LISTEN/NOTIFY`, never NATS: not scoped here.
 
-**A rolling deploy loses no bridged message: `legacySubjects` bridges old and new nodes of one app**, on by default through 32.x. Presence is not bridged (below).
+**A rolling deploy loses no bridged message: `legacySubjects` bridges old and new nodes of one app**. `As of 2026-12` it is on by default and stays on until you set `NATS_LEGACY_SUBJECTS=0`; only a [major](Stability) can change the default. Presence is not bridged (below).
 
 | Publisher → subscriber | Heard through |
 |---|---|
@@ -530,7 +559,7 @@ Until every node of every app on the account is upgraded, a new node still hears
 
 | `NATS_LEGACY_SUBJECTS` | Means |
 |---|---|
-| unset, blank, `1`, `true`, `on` (any case) | the bridge is on: the 32.x default |
+| unset, blank, `1`, `true`, `on` (any case) | the bridge is on: the default |
 | `0`, `false`, `off` (any case) | off: scoped subjects only |
 | anything else | `X_TRANSPORT_PROTOCOL` at boot, on every rung — the value is never guessed |
 
@@ -737,7 +766,7 @@ What it is **not**: a multi-node result — neither run crossed NATS, so this is
 
 The last row was a defect the suite found: a bus reconnect or a replicator resync marked every window and repaired it only on the next change the node heard, so a quiet query showed its pre-outage rows until a write or the idle sweep (`idleTimeoutMs / 4`, 30 s by default). Both now repair at once (`sync-bus-handlers.ts`, `sync-bus-repair.test.ts`). A gap seen on a message needed no change: that message's delivery reaches every stale window.
 
-Delivery is at most once on the bus and exactly once to the page: a lost bus message is a gap the node detects (`SeqGapDetector`, or the reconnect itself) and answers with a snapshot, and a patch at or below the cursor is refused by the window's lsn guard. The "kill" is in-process — listener stopped with its sockets, node stopped, bus closed, no drain — which is what a `SIGKILL` leaves the page and the bus to find. **Still targets, not results:** cross-node fanout throughput and per-node socket capacity; nothing here measures a rate.
+Delivery is at most once on the bus and exactly once to the page: a lost bus message is a gap the node detects (`SeqGapDetector`, the producer's own count on `x.change.-tail`, or the reconnect itself) and answers with a snapshot, and a patch at or below the cursor is refused by the window's lsn guard. The "kill" is in-process — listener stopped with its sockets, node stopped, bus closed, no drain — which is what a `SIGKILL` leaves the page and the bus to find. **Still targets, not results:** cross-node fanout throughput and per-node socket capacity; nothing here measures a rate.
 
 ## `sync` drain
 

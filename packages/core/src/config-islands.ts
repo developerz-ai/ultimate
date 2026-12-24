@@ -18,14 +18,17 @@ import { describeValue } from './error-render';
  * it on only where cross-page caching of shared code is worth it, and weigh the routes with
  * `x verify`.
  *
- * `vendorSolid: true` builds Solid once, as `/islands/vendor-solid.<hash>.js`, and every island
- * imports it instead of inlining its own copy. OFF BY DEFAULT, measured As of 2026-11-12 (Bun
- * 1.4.4, solid-js 1.9.17): the vendor is 48,083 B (17,388 B gzip) where an island inlines a
- * tree-shaken ~14 kB, so it pays only on a route rendering four or more Solid islands built apart.
+ * `vendorSolid` left out, a route rendering two or more Solid islands built apart downloads Solid
+ * once and every other route is byte for byte what it was (`island-route-share.ts`). `false` is a
+ * copy per island on every route. `true` is one `/islands/vendor-solid.<hash>.js` for the whole
+ * app: cheaper from the second page on, dearer on a page with one island.
  */
 export interface IslandsConfig {
   readonly sharedChunks: boolean;
+  /** `false` when no layer said, too: `vendorSolidAuto` tells that from the app's own `false`. */
   readonly vendorSolid: boolean;
+  /** Set when no layer said `vendorSolid`: the build decides per route. Never written by an app. */
+  readonly vendorSolidAuto?: true;
 }
 
 export interface IslandsSection {
@@ -41,17 +44,30 @@ export interface IslandsSectionInput {
     | undefined;
 }
 
+/** An app's own section, or a resolved one merged again, whose `vendorSolid` may be nobody's word. */
+interface IslandsLayer {
+  readonly islands?:
+    | (NonNullable<IslandsSectionInput['islands']> &
+        Partial<Pick<IslandsConfig, 'vendorSolidAuto'>>)
+    | undefined;
+}
+
 /** The last layer that said it wins, as every scalar does. */
-export function mergeIslands(layers: readonly IslandsSectionInput[]): IslandsSection {
+export function mergeIslands(layers: readonly IslandsLayer[]): IslandsSection {
   let sharedChunks = false;
-  let vendorSolid = false;
+  let vendorSolid: boolean | undefined;
   for (const layer of layers) {
     const said = layer.islands?.sharedChunks;
     if (said !== undefined) sharedChunks = said;
     const vendor = layer.islands?.vendorSolid;
-    if (vendor !== undefined) vendorSolid = vendor;
+    if (vendor !== undefined && layer.islands?.vendorSolidAuto !== true) vendorSolid = vendor;
   }
-  return { islands: { sharedChunks, vendorSolid } };
+  return {
+    islands:
+      vendorSolid === undefined
+        ? { sharedChunks, vendorSolid: false, vendorSolidAuto: true }
+        : { sharedChunks, vendorSolid },
+  };
 }
 
 /** Appends every refusal the section earns to `issues`, `config.ts`' one list. */

@@ -25,7 +25,7 @@ const badBatchSize = (entityName: string, size: number): EntityError =>
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.inBatches(${String(size)}) — a batch is a whole number of rows, at least one and at most ${MAX_PAGE_SIZE}`,
-    fix: `${entityName}.inBatches(500)   # the rows one statement reads`,
+    fix: `db.${entityName}.inBatches(500)   # the rows one statement reads`,
   });
 
 /**
@@ -37,7 +37,7 @@ const limitedBatches = (entityName: string, limit: number, size: number): Entity
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.limit(${limit}).inBatches(${size}) — limit() bounds one page, inBatches() reads every page`,
-    fix: `${entityName}.inBatches(${limit})   # drop the limit(): the batch size is the page size`,
+    fix: `db.${entityName}.inBatches(${limit})   # drop the limit(): the batch size is the page size`,
   });
 
 /**

@@ -18,6 +18,7 @@ const clock = frozenClock(NOW.getTime());
 const client = pgliteClient();
 const ADA = '00000000-0000-7000-8000-000000000c01';
 const GRACE = '00000000-0000-7000-8000-000000000c02';
+const ORG = '00000000-0000-7000-8000-000000000d01';
 
 beforeAll(async () => {
   for (const entry of AUTH_TABLES) {
@@ -87,6 +88,61 @@ describe.each(ADAPTERS)('%s', (_name, make) => {
     expect(verified.emailVerifiedAt).toEqual(NOW);
     expect((await adapter.findUserByEmail('lin@example.com'))?.emailVerifiedAt).toEqual(NOW);
     expect((await adapter.findUserById(ADA))?.emailVerifiedAt).toBeNull();
+  });
+
+  test('a user created from a provider identity lands with its account, or not at all', async () => {
+    const adapter = await make();
+    const linId = '00000000-0000-7000-8000-000000000c03';
+    const account = {
+      id: '00000000-0000-7000-8000-000000000ca1',
+      userId: linId,
+      provider: 'corp',
+      providerAccountId: 'subject-1',
+      accessToken: null,
+      refreshToken: null,
+      expiresAt: null,
+      createdAt: NOW,
+    };
+    const lin = {
+      id: linId,
+      email: 'lin@example.com',
+      passwordHash: null,
+      orgId: ORG,
+      roles: ['member'],
+      emailVerifiedAt: NOW,
+      createdAt: NOW,
+      account,
+    };
+    const created = await adapter.createUser(lin);
+    expect([created.id, created.orgId, created.roles, created.emailVerifiedAt]).toEqual([
+      linId,
+      ORG,
+      ['member'],
+      NOW,
+    ]);
+    expect((await adapter.findAccount('corp', 'subject-1'))?.userId).toBe(linId);
+
+    // The same identity creating a second user: refused, and no user row stays behind.
+    const again = adapter.createUser({
+      ...lin,
+      id: '00000000-0000-7000-8000-000000000c04',
+      email: 'lin-again@example.com',
+      account: { ...account, id: '00000000-0000-7000-8000-000000000ca2' },
+    });
+    await expect(again).rejects.toThrow(/provider_account_id/);
+    expect(await adapter.findUserByEmail('lin-again@example.com')).toBeNull();
+    // A user the table refuses takes its account with it.
+    const taken = adapter.createUser({
+      ...lin,
+      id: '00000000-0000-7000-8000-000000000c05',
+      account: {
+        ...account,
+        id: '00000000-0000-7000-8000-000000000ca3',
+        providerAccountId: 'subject-2',
+      },
+    });
+    await expect(taken).rejects.toThrow(/same email/);
+    expect(await adapter.findAccount('corp', 'subject-2')).toBeNull();
   });
 
   test('the second factor: enumerate, compare-and-set, count unsealed, consume once', async () => {

@@ -209,6 +209,20 @@ export const cacheControl = (hint: CacheHint): string => {
 };
 
 const VARY_SEPARATOR = /,\s*/;
+/** Names a scan of a list is quicker for than a `Set` is; past it the scan is the square of them. */
+const VARY_SCAN_MAX = 16;
+
+/** Each name once, in the order first given. */
+function distinctNames(header: string): string[] {
+  const names = header.split(VARY_SEPARATOR);
+  // A list scan for the handful `Vary` really names: this runs twice on every response, and the Set
+  // with its two spreads was 7% of a trivial GET.
+  const once =
+    names.length > VARY_SCAN_MAX
+      ? [...new Set(names)]
+      : names.filter((name, at) => names.indexOf(name) === at);
+  return once.filter((name) => name !== '');
+}
 
 /**
  * Adds to the cache key without ever replacing it. `Vary` is a set, and two stages contribute to
@@ -219,16 +233,10 @@ const VARY_SEPARATOR = /,\s*/;
 export const addVary = (response: Response, values: readonly string[]): Response => {
   if (values.length === 0) return response;
   const existing = response.headers.get('vary');
-  // A list scan, not a `Set`: `Vary` names a handful of dimensions, and this runs twice on every
-  // response — the Set and its two spreads were 7% of a trivial GET. Written only when it changed.
-  const merged: string[] = [];
-  if (existing !== null) {
-    for (const value of existing.split(VARY_SEPARATOR)) {
-      if (value !== '' && !merged.includes(value)) merged.push(value);
-    }
-  }
+  const merged = existing === null ? [] : distinctNames(existing);
   for (const value of values) if (!merged.includes(value)) merged.push(value);
   const joined = merged.join(', ');
+  // Written only when it changed.
   if (joined !== existing) response.headers.set('vary', joined);
   return response;
 };

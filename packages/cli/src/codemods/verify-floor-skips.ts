@@ -9,6 +9,8 @@ import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import type { Codemod, CodemodApp } from './codemod';
 import type { E2eSuitePlan } from './e2e-suite';
 import { e2eSuitePlan, NO_STATIC_PAGE_WHY } from './e2e-suite';
+import { appLineWidth } from './filtered-write-chain-ast';
+import { printJson } from './json-layout';
 
 export type Floor = Record<string, unknown>;
 
@@ -57,7 +59,9 @@ export function withSkip(floor: Floor, skip: Readonly<Record<string, string>>): 
   return out;
 }
 
-export const renderFloor = (floor: Floor): string => `${JSON.stringify(floor, null, 2)}\n`;
+/** The floor as `app`'s formatter lays it out. */
+export const renderFloor = async (app: CodemodApp, floor: Floor): Promise<string> =>
+  printJson(floor, await appLineWidth(app));
 
 export const codemod: Codemod = {
   id: 'verify-floor-skips',
@@ -89,7 +93,7 @@ export const codemod: Codemod = {
     );
     const next = Object.keys(add).length === 0 ? floor : withSkip(floor, add);
     if (Object.keys(add).length === 0) return { changed: [], skipped: [] };
-    await app.write(VERIFY_FLOOR_FILE, renderFloor(next));
+    await app.write(VERIFY_FLOOR_FILE, await renderFloor(app, next));
     return { changed: [VERIFY_FLOOR_FILE], skipped: [] };
   },
 };

@@ -169,6 +169,8 @@ export interface StepOutcome {
   readonly output?: string;
   /** Advice that does not fail the step; carried on a pass too (`StepResult.warnings`). */
   readonly warnings?: readonly string[];
+  /** Test files that never ran to their end (`StepResult.neverRan`). */
+  readonly neverRan?: number;
   /**
    * Processes this step actually used. `1` is a step that ran serially, and a reader has to be
    * able to tell "serial because nothing could isolate it" from "parallel and fast" without

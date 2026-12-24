@@ -125,12 +125,16 @@ export function AdminFilterBar(props: AdminFilterBarProps): JSX.Element | null {
         const entity = field.relation?.entity ?? '';
         const options = props.ctx.optionsFor?.(entity) ?? null;
         if (options !== null) {
+          const offered = options.map((one) => ({ value: one.id, label: one.label }));
+          // The URL may filter by a row this operator is not offered. Left out, no option is marked,
+          // and submitting the bar for ANY other filter drops this one and widens the list.
+          const known = value === '' || offered.some((one) => one.value === value);
           return (
             <Select
               {...wiring(own)}
               name={name}
               value={value}
-              options={[any, ...options.map((one) => ({ value: one.id, label: one.label }))]}
+              options={[any, ...offered, ...(known ? [] : [{ value, label: value }])]}
             />
           );
         }

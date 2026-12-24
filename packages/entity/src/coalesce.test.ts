@@ -224,8 +224,8 @@ describe('findById coalescing', () => {
   });
 
   test('an id the server refuses fails its own caller, and the rest are read again', async () => {
-    // A key no pre-check knows is bad (`bigint` text the column cannot hold): the statement is
-    // refused whole with a class 22 state, so the ids are re-sent in halves until the one stands
+    // A key no pre-check knows is bad (grouped digits, a literal only Postgres 16+ parses): the
+    // statement is refused whole with a class 22 state, so the ids are re-sent in halves until the one stands
     // alone. Every other caller gets its row, as the single statement it did not share would have.
     const counters = entity('coalesce_test_counters', {
       columns: { id: bigint().primaryKey(), label: text({ max: 8 }) },
@@ -234,7 +234,7 @@ describe('findById coalescing', () => {
     const query = (statement: { readonly values: readonly unknown[] }): Promise<unknown[]> => {
       const ids = statement.values.slice(0, -1);
       sent.push(ids);
-      return ids.includes('abc')
+      return ids.includes('1_000')
         ? Promise.reject(
             Object.assign(new RangeError('22P02'), { code: '22P02', severity: 'ERROR' }),
           )
@@ -243,7 +243,7 @@ describe('findById coalescing', () => {
     const unreached = (): Promise<never> => Promise.reject(new Error('a point read sends query'));
     const refusing = { query, one: unreached, execute: unreached } as unknown as DbClient;
     const pinned = postgresRepo(counters, { client: refusing });
-    const ids = ['1', '2', 'abc', '4', '5'];
+    const ids = ['1', '2', '1_000', '4', '5'];
     const settled = await runWithContext(ctxOf({}), () =>
       settledWithin(
         ids.map((id) => pinned.findById(id)),

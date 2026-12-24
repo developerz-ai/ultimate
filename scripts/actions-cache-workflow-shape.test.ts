@@ -1,5 +1,5 @@
 // The shape of `.github/workflows/actions-cache.yml` that keeps the prune real: it applies, it runs
-// often enough to outpace CodeQL's saves, and a red prune reaches the alarm. Reads the REAL workflow.
+// every day, and a red prune reaches the alarm. Reads the REAL workflow.
 
 import { describe, expect, test } from 'bun:test';
 import { BOT_ALARMS } from './lib/health-bot-issues';
@@ -14,8 +14,12 @@ interface Step {
 
 interface Workflow {
   readonly on?: { readonly schedule?: readonly { readonly cron: string }[] };
-  readonly permissions?: Readonly<Record<string, string>>;
-  readonly jobs?: Readonly<Record<string, { readonly steps?: readonly Step[] }>>;
+  readonly jobs?: Readonly<
+    Record<
+      string,
+      { readonly permissions?: Readonly<Record<string, string>>; readonly steps?: readonly Step[] }
+    >
+  >;
 }
 
 const workflow = Bun.YAML.parse(
@@ -24,13 +28,18 @@ const workflow = Bun.YAML.parse(
 const steps = workflow.jobs?.['prune']?.steps ?? [];
 const prune = steps.find((step) => step.id === 'prune');
 
-describe('unit · actions-cache.yml prunes hourly and raises its alarm', () => {
-  test('hourly, holding only what deleting and the alarm need', () => {
-    expect(workflow.on?.schedule?.[0]?.cron).toMatch(/^\d+ \* \* \* \*$/);
-    expect(workflow.permissions).toEqual({
+describe('unit · actions-cache.yml prunes daily and raises its alarm', () => {
+  // Hourly was for CodeQL's ~1.1 GB per push, gone with its default setup; the header holds the
+  // forty runs that decided it. Daily keeps the 2 GB between the budget and GitHub's cap unspent.
+  test('daily, holding only what deleting and the alarm need', () => {
+    expect(workflow.on?.schedule?.map((one) => one.cron)).toEqual([
+      expect.stringMatching(/^\d+ \d+ \* \* \*$/),
+    ]);
+    expect(workflow.jobs?.['prune']?.permissions).toEqual({
       actions: 'write',
       contents: 'read',
       issues: 'write',
+      'pull-requests': 'read',
     });
   });
 

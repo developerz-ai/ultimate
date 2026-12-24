@@ -27,8 +27,10 @@ import { testServicesFiles } from './scaffold-test-services';
  * default to 13,455 B and `saas` to 13,730 B. Then +160 B (33.1.0): the native-attributes row
  * naming `legacy-jsx-attribute` (154 B, gated in a new app, so not `reported`) took the default to
  * 13,595 B and `saas` to 13,870 B.
+ * Then +97 B: the jobs row naming `unawaited-enqueue` took the default to 13,692 B and `saas` to
+ * 13,967 B.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_900;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_000;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -60,6 +62,7 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Data | routes call actions and queries; only \`repo.ts\` touches the database | \`X_BOUNDARY_ROUTE_TO_DB\` |
 | Repos | a \`repo.ts\` reads through the typed handle, never a \`sql\` literal it can express; reported, not refused: an \`await\` per loop turn outside \`expectedQueryLoop('<why>', fn)\`, a bare \`.all()\` (it stops at 50 rows: say \`.limit(n)\`) | \`repo-raw-sql\`, \`repo-await-in-loop\`, \`repo-unbounded\` |
 | Fan-out | a database call per element of a list runs through \`mapBounded(rows, fn, { width })\` from \`@ultimat3/core\` — never \`Promise.all(rows.map(async …))\`, one statement per row at once; a \`// why:\` on the line admits a list bounded where it is built | \`unbounded-fanout\` |
+| Jobs | a job's \`.enqueue()\` is awaited, so a refused one is never lost | \`unawaited-enqueue\` |
 | Vendors | a server \`fetch(\` carries a \`signal\` in its own options — better, it is \`outbound()\` from \`@ultimat3/core/outbound\`: a deadline, the caller's signal, safe-only retry | \`raw-fetch\` |
 | Runtime | every Bun pin — \`packageManager\`, \`.bun-version\`, CI's \`bun-version:\`, the image's \`FROM oven/bun:\` — names the version \`engines.bun\` declares, and an image builds on a digest | \`runtime-pin\` |
 | Env | declared in \`envSchema\` | \`undeclared-env\` |
@@ -222,7 +225,9 @@ has run (\`x merge-driver install\`). After the merge run \`bunx x manifest\`. A
 | \`apps/web/mcp.ts\` | the app's own \`POST /mcp\`: exposed actions, behind a bearer token |
 | \`.github/workflows/ci.yml\` | on push and pull request: \`bun run verify plan\` cuts the gate into parts, each runner runs \`bun run setup\` then its \`bun run verify --only …\`, and \`bun run verify merge\` folds them into the one verdict |
 | \`.github/workflows/ci.yml\`, weekly | the same gate on the default branch, so a quiet repository still learns the world moved; a red run keeps one issue open until the next green one |
+| \`.github/workflows/ci.yml\`, on a push | a tree a green run already proved (its pull request, a revert) is not gated twice; Markdown alone in the root, \`docs/\` or \`wiki/\` runs the steps that read it. A re-run, the weekly run and any doubt run the whole gate |
 | \`.github/workflows/image.yml\` | after a green \`ci\` on the default branch: \`docker/Dockerfile\` to \`ghcr.io\`, tagged \`sha-<7>\`, always on \`ubuntu-latest\` (bash and Docker). \`ci.yml\` runs on \`vars.CI_RUNNER\`, default \`ubuntu-latest\` |
+| another registry | \`gh variable set IMAGE_REGISTRY\` (its host), \`IMAGE_REPOSITORY\` and \`IMAGE_REGISTRY_USERNAME\`, then \`gh secret set IMAGE_REGISTRY_PASSWORD\`. Unset: \`ghcr.io\` with the job's own token |
 `;
 
 /** The dev stack's Compose project, as `docker/docker-compose.dev.yml` names it. */

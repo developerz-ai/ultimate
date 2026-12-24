@@ -182,6 +182,28 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
   );
 
   test(
+    'a click made the moment one closes opens the next: the browser’s late word about the hash is not a close',
+    async () => {
+      await start();
+      await openNew();
+      // Chrome fires `popstate`, and `hashchange` in a task of its own after it. A person, a script or
+      // a slow machine fits a click between the two; this listener does so every time.
+      await read(`(() => {
+        window.__order = [];
+        addEventListener('popstate', () => { __order.push('click'); document.getElementById('new').click(); }, { once: true });
+        addEventListener('hashchange', () => __order.push('hashchange'), { once: true });
+      })()`);
+      await pressEscape();
+      await waitFor('window.__order.length === 2', 'both events');
+      expect(await read('window.__order')).toEqual(['click', 'hashchange']);
+      await opened('New run');
+      expect(await at()).toBe('/runs#/runs/new');
+      expect(count('GET /runs/new soft')).toBe(2);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     'Escape closes it: the hash goes, the title and focus come back, nothing is fetched',
     async () => {
       await start();

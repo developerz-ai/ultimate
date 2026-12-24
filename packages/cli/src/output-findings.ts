@@ -89,6 +89,15 @@ const keyOf = (finding: Finding): string =>
   [finding.code, finding.cause, finding.fix].join('\u0000');
 
 /**
+ * Where one report came from: the module whose load failed, when the finding is told at the file
+ * that broke it (`app-load.ts`), or a group of three pages read as one file named three times.
+ */
+const reportedFrom = (finding: Finding): string | undefined => {
+  const module = finding.meta?.['module'];
+  return typeof module === 'string' ? module : finding.at;
+};
+
+/**
  * One finding per code + cause + fix, with how many reported it and where. A broken `$view` throws
  * from every module importing its entity: 3 findings on one load, 29 on a larger app, one repair.
  * The fix is in the key because a rule whose cause is generic names the file in its fix, and those
@@ -105,7 +114,7 @@ export function collapseFindings(findings: readonly Finding[]): readonly Finding
   return [...groups.values()].map((group) => {
     const first = group[0] as Finding;
     if (group.length === 1) return first;
-    const reportedAt = group.flatMap((one) => (one.at === undefined ? [] : [one.at]));
+    const reportedAt = group.flatMap((one) => reportedFrom(one) ?? []);
     const meta: { [key: string]: JsonValue } = { ...first.meta, count: group.length };
     if (reportedAt.length > 0) meta['reportedAt'] = reportedAt;
     return { ...first, meta };
@@ -132,6 +141,21 @@ export interface ReaderOptions {
 /** One fix line outside a finding: a pointer on stderr, or `x errors explain`'s answer. */
 export const fixForReader = (fix: string, reader: ReaderOptions = {}): string =>
   reader.bunxRunner === true ? runnableFix(fix) : fix;
+
+/** Where a warning's instruction starts: a warning is one line, `<code> <cause> — fix: <fix>`. */
+const WARNING_FIX = ' — fix: ';
+
+/**
+ * A step's warning, its fix spelt as a finding's is: `x` is on nobody's PATH in an app, and the line
+ * said so of every finding and of no warning. Only what follows the marker: the cause before it is
+ * prose that may say `x`.
+ */
+export const warningForReader = (warning: string, reader: ReaderOptions): string => {
+  const at = warning.lastIndexOf(WARNING_FIX);
+  if (at === -1) return warning;
+  const from = at + WARNING_FIX.length;
+  return warning.slice(0, from) + fixForReader(warning.slice(from), reader);
+};
 
 /** A finding read out of a CI log is fenced text and is never turned into an instruction. */
 const withRunnableFix = (finding: Finding): Finding => {

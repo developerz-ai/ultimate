@@ -91,7 +91,7 @@ const noConflictTarget = (entityName: string): EntityError =>
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.upsertAll() named no onConflict columns — a collision is judged against a unique constraint, never against "any"`,
-    fix: `${entityName}.upsertAll(rows, { onConflict: ['<column>'] })   # the columns of the unique index a duplicate lands on`,
+    fix: `db.${entityName}.upsertAll(rows, { onConflict: ['<column>'] })   # the columns of the unique index a duplicate lands on`,
   });
 
 const nothingToSet = (
@@ -102,7 +102,7 @@ const nothingToSet = (
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.upsertAll() would write nothing on a collision: every column in the batch is one a collision never moves (${spared.join(', ')})`,
-    fix: `${entityName}.upsertAll(rows, { onConflict: ['${on.join("', '")}'], onMatch: 'nothing' })   # keep the stored row`,
+    fix: `db.${entityName}.upsertAll(rows, { onConflict: ['${on.join("', '")}'], onMatch: 'nothing' })   # keep the stored row`,
   });
 
 const collidesWithItself = (
@@ -113,7 +113,7 @@ const collidesWithItself = (
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.upsertAll() row ${position + 1} repeats a value of (${on.join(', ')}) already in the batch — one statement cannot update the same row twice`,
-    fix: `${entityName}.upsertAll(rows, { onConflict: ['${on.join("', '")}'], onMatch: 'nothing' })   # or dedupe rows on (${on.join(', ')}) before the call`,
+    fix: `db.${entityName}.upsertAll(rows, { onConflict: ['${on.join("', '")}'], onMatch: 'nothing' })   # or dedupe rows on (${on.join(', ')}) before the call`,
   });
 
 const noSuchConstraint = (
@@ -131,7 +131,7 @@ const unevenBatch = (entityName: string, position: number, missing: string): Ent
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.upsertAll() row ${position + 1} does not name "${missing}", which other rows of the batch do — under onMatch: 'update' a column one row omits would be overwritten with that column's default, not left alone`,
-    fix: `${entityName}.upsertAll(rows.map((row) => ({ ...row, ${missing}: <value> })), args)   # every row of an updating batch names the same columns`,
+    fix: `db.${entityName}.upsertAll(rows.map((row) => ({ ...row, ${missing}: <value> })), args)   # every row of an updating batch names the same columns`,
   });
 
 /**

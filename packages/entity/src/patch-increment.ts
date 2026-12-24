@@ -70,14 +70,14 @@ export const assertIncrementable = (name: string, property: string, meta: Column
     throw new EntityError({
       code: 'X_INVARIANT_VIOLATED',
       cause: `${name}.${property}: increment() would move a ${meta.primaryKey ? 'primary key' : 'tenant'} column, which says where the row lives`,
-      fix: `${name}.where(filter).updateAll({ ${property}: <the new value> })   # increment() moves a NOT NULL integer() counter, never a key or the tenant`,
+      fix: `db.${name}.where(filter).updateAll({ ${property}: <the new value> })   # increment() moves a NOT NULL integer() counter, never a key or the tenant`,
     });
   }
   if (meta.kind !== 'integer') {
     throw new EntityError({
       code: 'X_INVARIANT_VIOLATED',
       cause: `${name}.${property}: increment() moves only an integer() column, and ${property} is ${meta.kind}`,
-      fix: `${name}.where(filter).updateAll({ ${property}: <the new value> })   # set the value itself; increment() is for an integer() counter`,
+      fix: `db.${name}.where(filter).updateAll({ ${property}: <the new value> })   # set the value itself; increment() is for an integer() counter`,
     });
   }
   if (!meta.notNull) {
@@ -99,6 +99,6 @@ export const assertNoIncrement = (name: string, op: string, patch: unknown): voi
   throw new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${name}.${op}() carries increment() on ${property}, and ${op}() writes plain values only`,
-    fix: `${name}.where({ id }).updateAll({ ${property}: increment(1) })   # one atomic write per row; or compute the value and pass it to ${op}()`,
+    fix: `db.${name}.where({ id }).updateAll({ ${property}: increment(1) })   # one atomic write per row; or compute the value and pass it to ${op}()`,
   });
 };

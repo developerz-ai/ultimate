@@ -6,6 +6,13 @@ import { describe, expect, test } from 'bun:test';
 import { nearestName } from './nearest-name';
 
 describe('unit · nearestName', () => {
+  test('a caller may ask for a closer match, and never for a looser one', () => {
+    expect(nearestName('runs', ['banks'])).toBe('banks');
+    expect(nearestName('runs', ['banks'], 1)).toBeUndefined();
+    expect(nearestName('run', ['runs'], 1)).toBe('runs');
+    expect(nearestName('zzzz', ['migrate'], 99)).toBeUndefined();
+  });
+
   test('one transposition, one insertion and one deletion all resolve', () => {
     expect(nearestName('migarte', ['migrate', 'gen', 'reset'])).toBe('migrate');
     expect(nearestName('migratee', ['migrate', 'gen'])).toBe('migrate');

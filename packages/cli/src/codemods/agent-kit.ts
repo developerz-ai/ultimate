@@ -11,6 +11,7 @@ import { claudeFiles } from '../templates/scaffold-claude';
 import { appName } from './agents-dev-mcp';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
+import { lineEndingView } from './line-endings';
 
 /** Each old file, and the managed file that now answers the same question. */
 const sameText = (a: string, b: string): boolean =>
@@ -69,7 +70,11 @@ async function run(
     }
     const target = await freePath(app, path);
     const stem = path.slice(path.lastIndexOf('/') + 1, -'.md'.length);
-    await app.write(target, path.startsWith('.claude/agents/') ? renamedAgent(held, stem) : held);
+    await app.write(
+      target,
+      path.startsWith('.claude/agents/') ? renamedAgent(held, stem) : held,
+      path,
+    );
     await app.remove(path);
     changed.push(path, target);
     skipped.push({
@@ -124,7 +129,8 @@ export const agentKitCodemod = (
   since: '31.53.0',
   summary:
     'the agent kit is managed (x kit): unedited .claude/commands and .claude/agents deleted, an edited one kept as app-<name>.md',
-  run: (app) => run(app, forms),
+  // `x kit` runs it outside the engine, which would hand it LF text itself.
+  run: (app) => run(lineEndingView(app), forms),
 });
 
 export const codemod: Codemod = agentKitCodemod();

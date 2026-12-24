@@ -9,8 +9,10 @@ import {
   breaker,
   isRetryableStatus,
   isUltimateError,
+  jitterStatedDelay,
   renderThrowable,
   settleWith,
+  statedDelayMs,
   stringField,
   systemClock,
   tryUseContext,
@@ -20,7 +22,11 @@ import type { ModelFallbackClass } from './model-fallback';
 import { transportFallbackClass } from './model-fallback';
 import type { ModelId } from './models';
 import type { GenerateResult, Provider } from './provider';
-import { TIMEOUT_TRANSPORT_CODE, UNAVAILABLE_TRANSPORT_CODES } from './transport-codes';
+import {
+  isIdleTimeout,
+  TIMEOUT_TRANSPORT_CODE,
+  UNAVAILABLE_TRANSPORT_CODES,
+} from './transport-codes';
 
 /**
  * `providerGateway({ breaker })`: the breaker each provider sits behind, by a function of the
@@ -31,6 +37,13 @@ export type GatewayBreakerOption = ((provider: Provider) => Breaker) | 'off';
 
 /** Five consecutive exhausted passes open a provider for thirty seconds. */
 export const DEFAULT_GATEWAY_BREAKER = Object.freeze({ failures: 5, cooldownMs: 30_000 });
+
+/**
+ * The longest `Retry-After` the default policy waits out. A minute covers the refill a rate limit
+ * names; `DEFAULT_GATEWAY_RETRY.max` caps a computed backoff, and read as this one it would refuse
+ * most of them. An app's own `retry.max` is the cap it declared, for a stated wait too.
+ */
+export const DEFAULT_STATED_WAIT_MS = 60_000;
 
 /** The one code `attempt` may collect into. Every other coded refusal is the caller's answer. */
 const PROVIDER_UNAVAILABLE = 'X_AI_PROVIDER_UNAVAILABLE';
@@ -51,6 +64,10 @@ export function backoffMs(policy: RetryPolicy, attempt: number, random?: Random)
     random,
   });
 }
+
+/** The wait a host named, by core's one rule: a floor, its spread on top — bare under `jitter: 'none'`. */
+const statedWaitMs = (policy: RetryPolicy, askedMs: number, random?: Random): number =>
+  policy.jitter === 'none' ? askedMs : jitterStatedDelay(askedMs, policy.max, random);
 
 /**
  * Retryable = the request was well formed and the provider was momentarily unable. A 400 is
@@ -101,7 +118,8 @@ export interface AttemptInput {
   readonly model: ModelId;
   readonly candidates: readonly Provider[];
   readonly retry: RetryPolicy;
-  readonly sleep: (ms: number) => Promise<void>;
+  /** Handed the request's signal, so a caller that goes away ends the wait. */
+  readonly sleep: (ms: number, signal?: AbortSignal | undefined) => Promise<void>;
   readonly random: Random | undefined;
   readonly gateOf: (provider: Provider) => Breaker | undefined;
   readonly call: (provider: Provider) => Promise<GenerateResult>;
@@ -109,13 +127,35 @@ export interface AttemptInput {
   readonly startedAt?: number;
   /** The clock `startedAt` was read from; `systemClock` absent. */
   readonly monotonic?: () => number;
+  /** The longest `Retry-After` waited out on one host; `retry.max` absent. */
+  readonly statedMaxMs?: number;
   /** A later model of a chain: the budget is checked before its FIRST call too. */
   readonly continuing?: boolean;
+  /** The request's own signal: whose timeout a `TimeoutError` was (`isIdleTimeout`). */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** What the ambient request has left, in ms: `Infinity` with no context or no deadline. */
+function ambientLeftMs(): number {
+  const ctx = tryUseContext();
+  if (ctx === undefined || ctx.deadlineAt === null) return Number.POSITIVE_INFINITY;
+  return ctx.deadlineAt - ctx.now().getTime();
+}
+
+/**
+ * The delay every host asked named, in seconds, soonest first — or `undefined` when one of them
+ * named none, and may answer sooner. What the exhausted error tells a job's retry and an HTTP client.
+ */
+function soonestStated(stated: readonly (number | undefined)[]): number | undefined {
+  const named = stated.filter((ms): ms is number => ms !== undefined);
+  if (named.length === 0 || named.length !== stated.length) return undefined;
+  return Math.ceil(Math.min(...named) / 1_000);
 }
 
 /**
  * Try every provider that serves the model, retrying each on a retryable failure with full-jitter
- * backoff, skipping one whose breaker is open — no call, no sleep. This loop falls back across
+ * backoff — or after the wait the host itself named — skipping one whose breaker is open: no call,
+ * no sleep. This loop falls back across
  * PROVIDERS serving one model, never across models: a model swap is only ever the request's own
  * declared `fallbackModels` (`./model-fallback`), which this loop's thrown verdict feeds. The
  * provider that answered is stamped onto the result.
@@ -131,11 +171,14 @@ export async function attemptProviders(input: AttemptInput): Promise<GenerateRes
     if (reason === undefined) classed = false;
     else fallback ??= reason;
   };
+  /** The wait each provider asked for in its last failure, in the order they were tried. */
+  const stated: (number | undefined)[] = [];
   const unavailable = (): AiProviderUnavailableError =>
     new AiProviderUnavailableError({
       model,
       attempts: failures,
       fallback: classed ? fallback : undefined,
+      retryAfterSeconds: soonestStated(stated),
     });
   // Read once, and only compared when a budget is set: core's `retryLoop` rule — a wait that would
   // end past `timeBudgetMs` is never started, across every provider (and model) of this call.
@@ -143,6 +186,15 @@ export async function attemptProviders(input: AttemptInput): Promise<GenerateRes
   const startedAt = input.startedAt ?? monotonic();
   const overruns = (delayMs: number): boolean =>
     retry.timeBudgetMs !== undefined && monotonic() - startedAt + delayMs > retry.timeBudgetMs;
+  /** The caller's own time: what is left of the budget, or of the request it runs under. */
+  const leftMs = (): number =>
+    Math.min(
+      retry.timeBudgetMs === undefined
+        ? Number.POSITIVE_INFINITY
+        : startedAt + retry.timeBudgetMs - monotonic(),
+      ambientLeftMs(),
+    );
+  const statedMaxMs = input.statedMaxMs ?? retry.max;
   // Calls this loop made. The very first call of a whole call always goes out; every later one —
   // the next provider, the next model's first — is checked against the budget first, exactly as a
   // wait is: a budget spent by the last attempt is spent, whoever would be asked next.
@@ -157,6 +209,7 @@ export async function attemptProviders(input: AttemptInput): Promise<GenerateRes
   for (const provider of input.candidates) {
     const gate = input.gateOf(provider);
     const ticket = gate?.admit();
+    stated.push(undefined);
     if (gate !== undefined && ticket === undefined) {
       failures.push(`${provider.name}: breaker open`);
       classify('unavailable');
@@ -189,6 +242,11 @@ export async function attemptProviders(input: AttemptInput): Promise<GenerateRes
         // `renderThrowable`: this line becomes a `cause`, and a renderer that throws would replace
         // the coded refusal with a `TypeError`. It bounds a provider's 1 MB body too.
         failures.push(`${provider.name}#${attempt}: ${renderThrowable(error)}`);
+        if (isIdleTimeout(error, input.signal)) {
+          classify('timeout');
+          exhausted(gate, ticket);
+          break;
+        }
         classify(transportFallbackClass(error));
         if (!isRetryable(error)) {
           // A 400 is the provider answering: it is up, and a 400 never opens its breaker.
@@ -199,14 +257,30 @@ export async function attemptProviders(input: AttemptInput): Promise<GenerateRes
           exhausted(gate, ticket);
           break;
         }
-        const delayMs = backoffMs(retry, attempt, input.random);
-        if (overruns(delayMs)) {
+        const asked = statedDelayMs(error);
+        stated[stated.length - 1] = asked;
+        const left = leftMs();
+        if (asked !== undefined && asked > Math.min(statedMaxMs, left)) {
+          // Asked sooner it refuses again, and the caller has no time for later: this host is left
+          // at once, its class kept. No time was spent, so the next provider, and model, is asked.
+          exhausted(gate, ticket);
+          break;
+        }
+        const delayMs =
+          asked === undefined
+            ? backoffMs(retry, attempt, input.random)
+            : Math.min(left, statedWaitMs(retry, asked, input.random));
+        if (asked === undefined && overruns(delayMs)) {
           exhausted(gate, ticket);
           // The call's time is spent: the next model would only spend more of it.
           classed = false;
           throw unavailable();
         }
-        await input.sleep(delayMs);
+        await input.sleep(delayMs, input.signal).catch((stopped: unknown) => {
+          // The caller went away mid-wait: the next call is refused by the same signal, and reported
+          // as every aborted call is. Any other rejection is the injected sleep's own.
+          if (input.signal?.aborted !== true) throw stopped;
+        });
       }
     }
   }

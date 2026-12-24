@@ -12,8 +12,11 @@
 import { readFileSync } from 'node:fs';
 // why: Bun ships no path primitive.
 import { dirname, join, resolve } from 'node:path';
-import { TSC_BUILDERS } from './heavy-weights';
+import { typecheckWidthFlags } from './heavy-weights';
+import type { MemoryLimit } from './memory-limit';
+import { detectMemoryLimit } from './memory-limit';
 import type { Finding } from './output';
+import { PARENT_RESERVE_BYTES } from './test-workers';
 import { checkRootReferences } from './tsconfig-references';
 import { incompleteReferenceFindings } from './typecheck-references';
 import { readVerifyFloor } from './verify-floor';
@@ -62,18 +65,30 @@ export function typescriptMajor(root: string): number | undefined {
   }
 }
 
-export async function typecheckArgs(root: string, bin: string): Promise<readonly string[]> {
-  // `-b` builds projects concurrently, a whole program each: bounded to `TSC_BUILDERS`, its peak.
-  // Only where the flag is known to exist — `tsc` from an installed TypeScript 7 or later. A
-  // `typecheckBin` of another name, or a TypeScript 5 `tsc` (which refuses `--builders` before it
-  // checks anything), runs exactly as written.
+export async function typecheckArgs(
+  root: string,
+  bin: string,
+  bytes: number = Number.POSITIVE_INFINITY,
+): Promise<readonly string[]> {
+  // `-b` builds projects concurrently, a whole program each: as many as `bytes` holds. Only where
+  // the flag is known to exist — `tsc` from an installed TypeScript 7 or later. A `typecheckBin` of
+  // another name, or a TypeScript 5 `tsc` (which refuses `--builders` before it checks anything),
+  // runs exactly as written.
   const major = bin === FRAMEWORK_TSC ? typescriptMajor(root) : undefined;
   const builders =
-    major !== undefined && major >= BUILDERS_SINCE_MAJOR
-      ? ['--builders', String(TSC_BUILDERS)]
-      : [];
+    major !== undefined && major >= BUILDERS_SINCE_MAJOR ? typecheckWidthFlags(bytes) : [];
   const mode = (await usesProjectReferences(root)) ? ['-b', ...builders] : ['-p', '.'];
   return [bin, ...mode, '--pretty', 'false'];
+}
+
+/** The argv this gate's step runs and its startup plan prints, from the limit less the parent. */
+export async function plannedTypecheck(
+  root: string,
+  limit: MemoryLimit = detectMemoryLimit(),
+): Promise<readonly string[]> {
+  const floor = await readVerifyFloor(root);
+  const bin = floor?.typecheckBin ?? FRAMEWORK_TSC;
+  return typecheckArgs(root, bin, limit.bytes - PARENT_RESERVE_BYTES);
 }
 
 /** `apps/web/a.ts(3,7): error TS2322: …`, each line of `tsc --pretty false` that names a place. */
@@ -116,8 +131,7 @@ export function typecheckFinding(output: string, explained = false): Omit<Findin
  * any other error stays `X_TYPECHECK_FAILED`.
  */
 export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
-  const floor = await readVerifyFloor(ctx.root);
-  const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? FRAMEWORK_TSC);
+  const argv = await plannedTypecheck(ctx.root);
   return runTypecheck(ctx, argv, async (tsc) => {
     const result = await tsc();
     const incomplete = result.ok

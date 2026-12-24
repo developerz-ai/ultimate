@@ -62,11 +62,26 @@ names no actor while the rows are scoped to one.
 feature:
 
 ```ts
-import { queryClient } from '@ultimat3/query';
-import type { Api } from '../api';                 // a TYPE, so no module-graph edge
+import { can } from '@ultimat3/policy';
+import { from, query, queryClient, t } from '@ultimat3/query';
 
-export const queries = queryClient<Api['queries']>({ baseUrl });
-const [post] = await queries.publicPost({ slug }); // typed input, typed rows
+type Post = { readonly id: string; readonly slug: string };
+declare const posts: readonly Post[];
+
+const publicPost = query({
+  input: t.object({ slug: t.string }),
+  policy: can('post:read'),
+  sql: ({ slug }) => from<Post>('posts', posts).where({ slug }).limit(1),
+});
+
+// In an app: `import type { Api } from '../api'`, a TYPE, so no module-graph edge.
+interface Api {
+  readonly queries: { readonly publicPost: typeof publicPost };
+}
+
+export const queries = queryClient<Api['queries']>({ baseUrl: '' });
+const [post] = await queries.publicPost({ slug: 'hello' }); // typed input, typed rows
+console.log(post?.id);
 ```
 
 Both spellings run `queryClientMethodFor`, so a read has one URL however it is addressed.
@@ -454,6 +469,27 @@ the filter, order, seek and cut over what comes back, so ignoring the argument i
 but a provider that honours `limit` must honour `after`, `order` and `filters` too
 (`pagination-window.test.ts`; the reference app's `org-posts.ts` is the worked push-down).
 
+### The input as a search string
+
+`searchOf` (`search-string.ts`) writes it, for the typed client and a minted download URL alike;
+`searchInputOf` (`input-shape.ts`) reads it back. Keys sorted, a `Date` as its ISO instant, an array
+as a repeated key. Five keys are the framework's own, and an input member of that name is
+`X_QUERY_INPUT_UNENCODABLE` at `query()`:
+
+| Key | Carries |
+|---|---|
+| `_null` | the name of a member sent as `null`, one entry per member. `As of 2026-12` |
+| `_empty` | the name of a member sent as `[]`, one entry per member. `As of 2026-12` |
+| `_first` · `_after` | the page controls, below |
+| `_token` | a download's signed grant ([`download:`](#download--a-file-at-a-short-lived-signed-url)) |
+
+`{ assignee: null, state: 'open', teams: [] }` is `?_null=assignee&state=open&_empty=teams`. Until
+2026-12 the client sent nothing for either, so `{ teams: [] }` on an optional member read as "no
+filter" and answered every team's rows. A member named under one of the two and also sent as a value
+is **400** `X_INPUT_INVALID`. A server from before the two keys refuses them the same way: during a
+rolling deploy such a read fails, it is never answered wider. A required array nobody sent still
+reads as `[]`; an optional or defaulted one keeps the schema's own answer for absence.
+
 ### The same page over HTTP — `?_first=` and `?_after=`
 
 The route reads two controls off the search string BEFORE the schema sees it, and with either
@@ -478,7 +514,7 @@ GET /_x/query/live-feed?orgId=…                       → [ …rows ]   (uncha
 | Rule | Why it is that way |
 |---|---|
 | the keys are `_first` and `_after`, not `first` and `after` | the search string is ALSO the input, and an input member named `first` was legal on every release before this one — a listing's page-size field is the natural name for it. Reserving the bare names would have refused every such declaration at `query()`, in a minor. The underscore is the framework's own mark, as `/_x/` is |
-| a declaration naming either is refused at `query()` | `X_QUERY_INPUT_UNENCODABLE`, in the declaring file: the route strips the key before the schema runs, so the field could never be filled |
+| a declaration naming a [reserved key](#the-input-as-a-search-string) is refused at `query()` | `X_QUERY_INPUT_UNENCODABLE`, in the declaring file: the route strips the key before the schema runs, so the field could never be filled |
 | `_first` outside 1–500 (`MAX_WIRE_PAGE_SIZE`), not a whole number, or `_after` without `_first` | **400** `X_INPUT_INVALID` with the read's own fix line — judged at the wire (`page-controls.ts`), because `paginate` asserts the same bound as `X_INVARIANT`, which is a 500 blaming the server for a number the caller typed |
 | `query({ maxPage: 2000 })` | raises THIS read's wire bound, up to `MAX_PAGE_SIZE` (10,000); `openapi.json`'s `maximum` follows it. `As of 31.0.0`: the wire took 10,000 for every read, and 10,000 rows × a per-address budget (the demo's 120/s) is a table dump per second from one caller. A server `read.page()` keeps `MAX_PAGE_SIZE`. Not a whole number from 1 to 10,000: `X_QUERY_MAX_PAGE_INVALID` at `query()` |
 | a cursor that is not this read's | **400** `X_CURSOR_INVALID` — `decodeCursor` is the one judge of a cursor; the route checks only that `_after` is one non-empty string |
@@ -677,7 +713,18 @@ the write moved past. Invalidation drops tier entries, not memo entries.
 ## `rateLimit:` — the read half, and it is enforced
 
 ```ts
-rateLimit: { limit: 3, windowMs: 600_000 },   // 3 held, one back every three and a bit minutes
+import { can } from '@ultimat3/policy';
+import { from, query, t } from '@ultimat3/query';
+
+type Total = { readonly orgId: string; readonly orders: number };
+declare const totals: readonly Total[];
+
+export const orderTotals = query({
+  input: t.object({ orgId: t.uuid }),
+  policy: can('order:report'),
+  rateLimit: { limit: 3, windowMs: 600_000 }, // 3 held, one back every three and a bit minutes
+  sql: ({ orgId }) => from<Total>('order_totals', totals).where({ orgId }),
+});
 ```
 
 Symmetric with an action's, and for a reason: without it **every** `GET /_x/query/*` fell to the
@@ -713,7 +760,22 @@ and on the MCP tool's description. Checked where it is lifted (`facade.ts`): sor
 ## `deprecated:` — a compat window, not a version
 
 ```ts
-deprecated: { since: '2026-08-01T00:00:00Z', sunset: '2026-12-31T23:59:59Z', replacedBy: 'searchOrders' },
+import { can } from '@ultimat3/policy';
+import { from, query, t } from '@ultimat3/query';
+
+type Order = { readonly id: string; readonly ref: string };
+declare const orders: readonly Order[];
+
+export const findOrders = query({
+  input: t.object({ ref: t.string }),
+  policy: can('order:read'),
+  deprecated: {
+    since: '2026-08-01T00:00:00Z',
+    sunset: '2027-06-30T23:59:59Z',
+    replacedBy: 'searchOrders',
+  },
+  sql: ({ ref }) => from<Order>('orders', orders).where({ ref }).limit(20),
+});
 ```
 
 `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) on every answer, a

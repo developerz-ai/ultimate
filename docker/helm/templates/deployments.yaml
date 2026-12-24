@@ -26,7 +26,7 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
       app.kubernetes.io/component: {{ $role }}
   {{/*
   The replicator is Recreate, never a rolling update: one pod per database holds the replication

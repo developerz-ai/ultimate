@@ -5,8 +5,14 @@
 
 import { TEST_TYPES } from '@ultimat3/testing';
 import type { PoolInput } from './concurrency-budget';
-import { budgetReadings, laneAllowances, POOL_UNIT_BYTES, widths } from './concurrency-budget';
-import { E2E_LANE_PEAK_MB, LINT_PEAK_MB } from './heavy-weights';
+import { budgetReadings, laneAllowances, widths } from './concurrency-budget';
+import {
+  E2E_LANE_PEAK_MB,
+  GATE_PARENT_PEAK_MB,
+  LINT_PEAK_MB,
+  MANIFEST_PEAK_MB,
+  REPO_E2E_PEAK_MB,
+} from './heavy-weights';
 import { msg } from './messages';
 import type { PeakAttribution } from './process-tree';
 import { readProcessTable, watchTreeLabelled } from './process-tree';
@@ -18,6 +24,7 @@ import { BESIDE_SERIAL_SUITES, SERIAL_SUITES } from './verify-run';
 import { inCi } from './verify-skip-ceiling';
 import type { VerifyStepName } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
+import { plannedTypecheck } from './verify-typecheck';
 import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /** How often the gate's tree is read for its peak. One read is a `/proc` walk, ~5 ms. */
@@ -43,11 +50,10 @@ export function sharedBudgetLine(reading: PoolInput, workers?: number | 'none'):
     available: String(budget.availableBytes),
     total: mib(reading.memory.bytes),
     reserve: mib(budget.reserveBytes),
-    source: msg(
+    source:
       reading.memory.source === 'cgroup'
-        ? 'cli.plan.budgetSourceCgroup'
-        : 'cli.plan.budgetSourceMachine',
-    ),
+        ? msg('cli.plan.budgetSourceCgroup', { file: reading.memory.file ?? 'memory.max' })
+        : msg('cli.plan.budgetSourceMachine'),
     workers: String(workers ?? sizes.testWorkers),
     bundler: String(sizes.bundler),
     compiler: String(sizes.compiler),
@@ -55,7 +61,30 @@ export function sharedBudgetLine(reading: PoolInput, workers?: number | 'none'):
   });
 }
 
-/** Map every admitted step to its allowance. Serial suite steps reuse one lane, not one per suite. */
+const MIB = 2 ** 20;
+
+/** What an in-process check books of the run's share: its place in the overlap, not its peak. */
+const CHECK_BOOKING_BYTES = 1536 * MIB;
+
+/**
+ * What a step beside `live` really holds at its peak, over the gate's parent. The in-process checks
+ * are inside `GATE_PARENT_PEAK_MB`. Read where `e2e` overlaps, so its repository figure, never an
+ * app's.
+ */
+const OVERLAP_PEAK_MB: ReadonlyMap<VerifyStepName, number> = new Map([
+  ['e2e', REPO_E2E_PEAK_MB],
+  ['lint', LINT_PEAK_MB],
+  ['manifest', MANIFEST_PEAK_MB],
+]);
+
+/**
+ * Map every admitted step to its allowance. Serial suite steps reuse one lane, not one per suite.
+ *
+ * Two sums, both kept. The bookings fit the run's SHARE, which is a courtesy to the machine; the
+ * measured peaks fit the LIMIT, past which the kernel kills. The second was missing: `e2e` books
+ * 3 GB and its processes sum to 7.6, so an 8 GB cap could plan past itself. A host with RAM to spare is bound by
+ * the first sum alone, exactly as before. A step left out runs in its turn.
+ */
 export async function overlapAllocations(
   selected: readonly VerifyStepName[],
   reading: PoolInput,
@@ -75,18 +104,22 @@ export async function overlapAllocations(
     serial.map((name) => suiteWorkerBytes(reading.env, suiteKey(root, name, isolate))),
   );
   const costs = [Math.max(...serialCosts)];
+  let peakBytes = GATE_PARENT_PEAK_MB * MIB + Math.max(...serialCosts);
   const admitted: VerifyStepName[] = [];
   for (const name of grouped.sort((a, b) => Number(b === 'e2e') - Number(a === 'e2e'))) {
     if (costs.length >= reading.cpu.cpus) break;
     const cost =
       name === 'e2e'
-        ? E2E_LANE_PEAK_MB * 2 ** 20
+        ? E2E_LANE_PEAK_MB * MIB
         : name === 'lint'
-          ? LINT_PEAK_MB * 2 ** 20
-          : POOL_UNIT_BYTES.compiler;
+          ? LINT_PEAK_MB * MIB
+          : CHECK_BOOKING_BYTES;
     const allowances = laneAllowances(reading.budget.availableBytes, [...costs, cost]);
     const serialBytes = allowances[0];
     if (serialBytes === undefined) continue;
+    const withStep = peakBytes + (OVERLAP_PEAK_MB.get(name) ?? 0) * MIB;
+    if (withStep > reading.memory.bytes) continue;
+    peakBytes = withStep;
     costs.push(cost);
     admitted.push(name);
     for (const suite of serial) lanes.set(suite, serialBytes);
@@ -95,7 +128,7 @@ export async function overlapAllocations(
   return lanes;
 }
 
-/** The limit line, the shared budget with every pool width, then one line per parallel suite. */
+/** The limit, the shared budget with every pool width, the compiler's, then each parallel suite. */
 export async function gateMemoryPlan(input: {
   readonly root: string;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -146,6 +179,9 @@ export async function gateMemoryPlan(input: {
     mode: planMode(input.env),
     shareBytes: shareBytes(reading.memory, input.env),
   };
+  const compiler = selected.includes('typecheck')
+    ? [await plannedTypecheck(input.root, reading.memory)]
+    : [];
   const workers = plans.length === 0 ? 'none' : Math.max(...plans.map((plan) => plan.workers));
   return {
     lines: [
@@ -154,6 +190,9 @@ export async function gateMemoryPlan(input: {
       msg('cli.plan.overlapAllocation', {
         lanes: [...allocation].join(', ') || msg('cli.verify.peakEmpty'),
       }),
+      ...compiler.map((argv) =>
+        msg('cli.verify.suitePlan', { suite: 'typecheck', reason: argv.join(' ') }),
+      ),
       ...suites.map((type, at) =>
         msg('cli.verify.suitePlan', { suite: type, reason: plans[at]?.reason ?? '' }),
       ),

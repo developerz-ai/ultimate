@@ -131,6 +131,23 @@ describe('unit · x ci tested · a push whose tree a green PR run already tested
     }
   });
 
+  // `x new`'s ci.yml: the push run gates the branch, and the pull_request run beside it, every job
+  // skipped, concludes `skipped`. Read as the newest verdict, it made this answer false forever.
+  test('a run that skipped every job is no verdict: the run it stood beside decides', async () => {
+    const skipped = { ...(green.runs[0] as TestedRun), id: 42, conclusion: 'skipped' as const };
+    expect(await ask({ ...green, runs: [...green.runs, skipped] })).toEqual({
+      tested: true,
+      condition: 'tested',
+      pr: 972,
+      run: 41,
+    });
+    expect(await ask({ ...green, runs: [skipped] })).toEqual({
+      tested: false,
+      condition: 'run',
+      pr: 972,
+    });
+  });
+
   test('the newest run on the head decides: a later red run vetoes an earlier green one', async () => {
     const vetoed = {
       ...green,

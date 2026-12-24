@@ -6,6 +6,7 @@
 import { afterEach, beforeEach } from 'bun:test';
 import { onFileBoundary } from './file-boundary';
 import { TestScopeUninstalledError } from './stub-errors';
+import { enterTest, leaveTest } from './test-owner';
 
 /** Puts one double back. Synchronous: a file boundary cannot await, and no installer needs to. */
 export type Undo = () => void;
@@ -90,7 +91,11 @@ export function installTestScope(): void {
   installed = true;
   beforeEach(() => {
     inTest = true;
+    enterTest();
   });
-  afterEach(endTestScope);
+  afterEach(() => {
+    leaveTest();
+    endTestScope();
+  });
   onFileBoundary(endFileScope);
 }

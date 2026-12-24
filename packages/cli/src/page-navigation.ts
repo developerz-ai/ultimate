@@ -179,8 +179,9 @@ export const surfaceKey = (head: NavigationDocumentHead, surface: string): strin
   `${head.app}:${surface}`;
 
 /**
- * The head for one document, or `undefined` when its surface did not opt in. With `t`, and modal
- * routes on the surface, it names them and the frame's two words in the document's own locale
+ * The head for one document, or `undefined` when its surface did not opt in. With `t` it carries what
+ * a form says when the server never answered it (`ui.unsent`), and, with modal routes on the
+ * surface, it names them and the frame's two words in the document's own locale
  * (the framework catalog's `ui.close` and `ui.loading`, which an app may override), and the
  * loading-frame height of each modal that reserved one.
  */
@@ -194,6 +195,7 @@ export function navigationHeadFor(
     surface: surfaceKey(head, surface),
     buildId: head.buildId,
     scriptUrl: head.scriptUrl,
+    ...(t === undefined ? {} : { unsent: t('ui.unsent') }),
   };
   const routes = head.modalRoutes?.get(surface) ?? [];
   if (t === undefined || routes.length === 0) return base;

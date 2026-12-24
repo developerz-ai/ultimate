@@ -13,6 +13,7 @@ import {
   CLIENT_BUILD_META,
   CLIENT_NAVIGATION_HEADER,
   CLIENT_NAVIGATION_LOCATION_HEADER,
+  CLIENT_NAVIGATION_REFUSED_HEADER,
   CLIENT_NAVIGATION_SCOPE_HEADER,
   CLIENT_NAVIGATION_SURFACE_HEADER,
   CLIENT_SCOPE_META,
@@ -27,6 +28,8 @@ export interface Answer {
   readonly opaqueRedirect: boolean;
   /** `x-ultimate-location`, resolved against the requested URL. */
   readonly location: string | null;
+  /** The submission was refused, whatever page the redirect names (`navigation-draft.ts`). */
+  readonly refused: boolean;
   readonly contentType: string;
   readonly build: string | null;
   readonly html: string | null;
@@ -93,6 +96,7 @@ export function fetchDocument(
         status: response.status,
         opaqueRedirect,
         location: location === null ? null : new URL(location, url).href,
+        refused: response.headers.has(CLIENT_NAVIGATION_REFUSED_HEADER),
         contentType,
         build: response.headers.get(CLIENT_BUILD_META),
         html: page.html,

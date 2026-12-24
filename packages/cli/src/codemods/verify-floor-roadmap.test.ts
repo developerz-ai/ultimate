@@ -4,8 +4,9 @@ import { memoryCodemodApp } from './codemod';
 import { codemod, ROADMAP_WHY_31_27 } from './verify-floor-roadmap';
 
 const FLOOR = 'x.verify.json';
+/** One key a line and a short list on its own, which is the layout the app's Biome accepts. */
 const floor = (skip: Record<string, string>): string =>
-  `${JSON.stringify({ steps: ['unit'], skip, strict: true }, null, 2)}\n`;
+  `{\n  "steps": ["unit"],\n  "skip": ${JSON.stringify(skip, null, 2).replaceAll('\n', '\n  ')},\n  "strict": true\n}\n`;
 
 describe('unit · verify-floor-roadmap codemod', () => {
   test("the scaffold's roadmap why goes, as x new now writes the floor, and once", async () => {

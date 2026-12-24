@@ -27,6 +27,8 @@ export interface AttachedPort {
   open: boolean;
   /** It has asked before: a later `open` is the tab's own retry, not a page arriving. */
   asked: boolean;
+  /** Its `hello` waits for the node's first word on this socket. */
+  unanswered: boolean;
   lastSeen: number;
   /** Channel topics this port wants. */
   readonly topics: Set<string>;

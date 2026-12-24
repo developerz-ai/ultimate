@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { REGISTRY_LINE_COMMENT } from '../registry-lines';
 import { MERGE_ATTRIBUTES } from '../templates/scaffold-gitattributes';
+import { FROZEN_SETUP_EDIT } from './ci-frozen-install';
 import { memoryCodemodApp } from './codemod';
 import {
   API_INDEX_TEST,
@@ -48,6 +49,16 @@ describe('unit · merge-drivers codemod', () => {
     const target = app();
     await codemod.run(target);
     expect(await codemod.run(target)).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('the install line 33.2.0 froze on a runner is followed too', async () => {
+    const frozen = SETUP.replace(FROZEN_SETUP_EDIT.from, FROZEN_SETUP_EDIT.to);
+    expect(frozen).not.toBe(SETUP);
+    const target = app({ 'bin/setup.ts': frozen });
+    expect((await codemod.run(target)).skipped).toEqual([]);
+    expect(target.files['bin/setup.ts']).toBe(
+      `${FROZEN_SETUP_EDIT.to}${INSTALL_STEP}await x('db', 'seed');\n`,
+    );
   });
 
   test('a rewritten setup script is reported, never guessed at', async () => {

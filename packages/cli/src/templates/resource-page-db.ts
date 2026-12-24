@@ -3,6 +3,7 @@
 
 import { sortedImports } from './imports';
 import type { ResourcePageOptions } from './resource-page';
+import { draftOf, labelOf, rowTypeImport, shapeOf } from './row-shape';
 
 /** The org the rows belong to — the same one `page.test.ts` writes under. */
 const ORG = '00000000-0000-4000-8000-000000000002';
@@ -16,6 +17,7 @@ const ORG = '00000000-0000-4000-8000-000000000002';
 export const pageDbTest = (options: ResourcePageOptions): string => {
   const { feature } = options;
   const path = feature.pluralKebab;
+  const shape = options.row ?? shapeOf({});
   return `// /${path} against the app's migrated database: the read's SQL path, where page.test.ts is the
 // in-memory one. The same rows, sorted and paged by link, come back in the same order.
 ${sortedImports([
@@ -26,7 +28,7 @@ ${sortedImports([
   "import {\n  afterAll,\n  beforeAll,\n  expect,\n  renderRoute,\n  reusableDatabase,\n  unitTest,\n} from '@ultimat3/testing';",
 ])}
 // The app's API, as boot loads it: \`defineApi\` names the query the page reads.
-import '../../api';
+import '../../api';${rowTypeImport(shape, feature, `../${feature.kebab}/entity`)}
 import * as repo from '../${feature.kebab}/repo';
 import * as page from './page';
 
@@ -48,7 +50,7 @@ const member = testActor('member', { orgId, permissions: [read] }).actor;
 const clock = frozenClock('2026-01-01T00:00:00.000Z');
 
 const store = (title: string) => {
-  const draft = { orgId, title, price: { minor: 1200, currency: 'USD' } };
+  const draft = ${draftOf(shape, feature, 'orgId', 'title')};
   return runWithContext(ctxOf({ actor: member, clock }), () => repo.insert(draft));
 };
 
@@ -69,7 +71,7 @@ unitTest('Postgres sorts and pages the list as the memory read does', async () =
   expect(newest.text.indexOf('gamma')).toBeLessThan(newest.text.indexOf('beta'));
 
   // By title, two to a page: the first two titles, then the third through the cursor.
-  const sorted = \`\${url}?sort=title&dir=asc&limit=2\`;
+  const sorted = \`\${url}?sort=${labelOf(shape)}&dir=asc&limit=2\`;
   const first = await renderRoute(page, { url: sorted, actor: member });
   expect(first.text.indexOf('alpha')).toBeLessThan(first.text.indexOf('beta'));
   expect(first.text).not.toContain('gamma');

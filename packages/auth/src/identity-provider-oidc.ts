@@ -27,6 +27,7 @@ import {
 } from './oauth-exchange';
 import { oauthGrantContext } from './oauth-grant-context';
 import { readOAuthProfile } from './oauth-profile';
+import { oauthEmailDomains, stateEmailDomains } from './oauth-registry';
 
 export interface OidcIdentityProviderConfig {
   /** A registered `OAuthProvider` id (`registerOAuthProvider`, or a built-in). */
@@ -37,6 +38,8 @@ export interface OidcIdentityProviderConfig {
   readonly fetch?: OAuthFetch | undefined;
   readonly timeoutMs?: number | undefined;
   readonly idTokenKeys?: IdTokenKeys | undefined;
+  /** The domains this issuer may vouch for. Default: the ones it was registered with. */
+  readonly emailDomains?: readonly string[] | undefined;
 }
 
 const FIELDS = ['state', 'nonce', 'verifier', 'redirectUri', 'authorizeUrl'] as const;
@@ -90,6 +93,10 @@ export function decodeOidcState(provider: OAuthProviderId, state: string): Store
 export function oidcIdentityProvider(config: OidcIdentityProviderConfig): IdentityProvider {
   const id = config.provider;
   const credentials = (): OAuthClientCredentials => config.credentials ?? oauthCredentials(id);
+  // At construction, as `samlIdentityProvider` screens the same option.
+  const emailDomains =
+    config.emailDomains === undefined ? undefined : oauthEmailDomains(id, config.emailDomains);
+  if (emailDomains !== undefined) stateEmailDomains(id, emailDomains);
   const provider: IdentityProvider = {
     id,
     protocol: 'oidc',
@@ -140,7 +147,8 @@ export function oidcIdentityProvider(config: OidcIdentityProviderConfig): Identi
         ...options,
         keys: config.idTokenKeys,
       });
-      const { profile, userinfo } = await readOAuthProfile(id, tokens, options);
+      const read = { ...options, emailDomains };
+      const { profile, userinfo } = await readOAuthProfile(id, tokens, read);
       const oauth = oauthGrantContext(profile, tokens, options, userinfo);
       return { profile, expiresAt: tokens.expiresAt, claims: oauth.idTokenClaims ?? {}, oauth };
     },

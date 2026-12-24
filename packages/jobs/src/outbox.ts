@@ -368,13 +368,16 @@ export function outboxJobsFacade(deps: OutboxDeps, currentTx: () => Tx | undefin
         }
         const runId = namedRunId(handle.name, options.runId);
         const trace = options.traceparent ?? ambientTraceparent();
+        const request = directRequest(handle, input, options, {
+          idempotencyKey: handle.idempotencyKeyFor(input),
+          at: nowMs(deps.clock),
+          trace,
+          ...(runId === undefined ? {} : { runId }),
+        });
+        // A debounce of a job that undoes its steps waits for the run it meets, never cuts it short.
+        const waits = request.onConflict === 'replace' && handle.compensates;
         const result = await deps.driver.enqueue(
-          directRequest(handle, input, options, {
-            idempotencyKey: handle.idempotencyKeyFor(input),
-            at: nowMs(deps.clock),
-            trace,
-            ...(runId === undefined ? {} : { runId }),
-          }),
+          waits ? { ...request, compensates: true } : request,
         );
         // A worker in this process that has backed off starts its next pass now.
         signalEnqueued(options.queue ?? handle.queue);

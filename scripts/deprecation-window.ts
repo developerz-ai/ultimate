@@ -107,7 +107,7 @@ export async function deprecationWindowFindings(
   options: WindowOptions = {},
 ): Promise<readonly Finding[]> {
   const changelog = await loadChangelog(root);
-  // The security exception, as for the major window: recorded under [Unreleased] or the release.
+  // The security exception, as for the major window: recorded with the pending notes or the release.
   if (recordedException(changelog, 'unreleased') !== undefined) return [];
   const base = await baseTag(root, changelog, options.probe ?? remoteTagProbe(root));
   if ('inert' in base) return [];

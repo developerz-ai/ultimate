@@ -4,6 +4,7 @@
 // Split off `driver-pg-sql.ts` at its size ceiling; the settles are re-exported from it.
 
 import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
+import { NO_NEXT_RUN, startNextRun } from './driver-pg-next-run-sql';
 
 /**
  * `and state = 'running'`, `and claimed_by = $2` and `and claims = $3` are all FENCES, not
@@ -24,13 +25,32 @@ import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
  *
  * $1 id, $2 worker, $3 the claim, $4 the job declares `onSettled`, $5 the result's JSON text.
  */
-export const SQL_ACK = `
-update x_jobs
+const ACK = `update x_jobs
    set state = 'done', visible_at = null, claimed_by = null, updated_at = now(),
        settle_owed = $4::boolean, settle_result = case when $4::boolean then $5::text end
- where id = $1 and state = 'running' and claimed_by = $2 and claims = $3::int
+ where id = $1 and state = 'running' and claimed_by = $2 and claims = $3::int`;
+
+/**
+ * An ending of a run an edit waits on (`EnqueueRequest.compensates`): the same update, and the edit
+ * started in the same write. A statement of its own, because its CTEs are planned on every call and
+ * almost no run has a follower: the plain one REFUSES a row that has, and the driver then sends this
+ * (`driver-pg-settle.ts`). So no caller has to know which it needs, and none can end the row bare.
+ */
+const endingWithNext = (update: string): string => `
+with ended as (
+  ${update}
+  returning id, name, tenant_id, idempotency_key, run_id, state, debounced_id
+), ${startNextRun('ended')}
+select e.name, (select count(woke) from started_next)::int as woken from ended e
+`;
+
+export const SQL_ACK = `
+${ACK}
+   and ${NO_NEXT_RUN}
 returning name
 `.trim();
+
+export const SQL_ACK_NEXT = endingWithNext(ACK).trim();
 
 /**
  * The same three fences. The caller counts only a settle `nackOutcome` names: a shed, a
@@ -38,13 +58,17 @@ returning name
  *
  * The hook is owed only by a nack that ENDS the run: a retry, a suspension and a shed owe nothing.
  *
- * $1 id, $2 state, $3 counts-as-attempt, $4 delay ms, $5 error, $6 worker, $7 stack, $8 the claim,
+ * `expires_at` is a start-by time, so any nack whose body may have run SPENDS it. `attempt` cannot
+ * say so to the next claim: this statement takes it back to 0 for a drain, a deferral and a sleep.
+ *
+ * $1 id, $2 state, $3 counts-as-attempt (null: uncounted, and no body was entered under this claim
+ * — `nackUnstarted` — which alone keeps `expires_at`), $4 delay ms, $5 error, $6 worker, $7 stack, $8 the claim,
  * $9 the job declares `onSettled`.
  */
-export const SQL_NACK = `
-update x_jobs
+const NACK = `update x_jobs
    set state      = $2,
        attempt    = case when $3::boolean then attempt else greatest(attempt - 1, 0) end,
+       expires_at = case when $3::boolean is null then expires_at end,
        run_at     = now() + ($4::bigint * interval '1 millisecond'),
        visible_at = null,
        claimed_by = null,
@@ -53,9 +77,16 @@ update x_jobs
        updated_at = now(),
        settle_owed = $9::boolean and $2::text in ('dead', 'failed'),
        settle_result = null
- where id = $1 and state = 'running' and claimed_by = $6 and claims = $8::int
+ where id = $1 and state = 'running' and claimed_by = $6 and claims = $8::int`;
+
+/** Only a nack that ENDS the run is refused for its follower: a retry leaves both as they are. */
+export const SQL_NACK = `
+${NACK}
+   and ($2::text not in ('dead', 'failed') or ${NO_NEXT_RUN})
 returning name
 `.trim();
+
+export const SQL_NACK_NEXT = endingWithNext(NACK).trim();
 
 /**
  * The hook of one settlement returned: its debt is paid. Fenced on the claim the settle was made

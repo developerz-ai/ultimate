@@ -97,6 +97,33 @@ describe('unit · x g query answers the slice’s view, never the whole row', ()
   });
 });
 
+describe('unit · x g query filters its SQL exactly when the repo’s own list does', () => {
+  const archivable = entityFiles('invoice', { ...target, archivable: true });
+  const sliceEntity = textAt(archivable, '/entity.ts');
+  const repo = textAt(archivable, '/repo.ts');
+  const FILTER = '.where({ archivedAt: null })';
+  const read = (sliceRepo: string): string =>
+    textAt(
+      queryFiles('invoice-search', { ...target, sliceEntity, sliceRepo }),
+      '/queries/invoice-search.ts',
+    );
+
+  test('a list that reads the rows nobody archived, and the SQL that says so', () => {
+    expect(repo).toContain(FILTER);
+    expect(read(repo)).toContain(FILTER);
+  });
+
+  test('a list that reads every row, beside an archive() that writes the column', () => {
+    const everyRow = repo.replace(FILTER, '');
+    expect(everyRow).toContain('archivedAt: at');
+    expect(read(everyRow)).not.toContain(FILTER);
+  });
+
+  test('a list this cannot see into is taken to filter, as the scaffold’s does', () => {
+    expect(read(`${repo.replace('function list(', 'function rows(')}`)).toContain(FILTER);
+  });
+});
+
 describe('unit · x g query orders its SQL and its in-memory read the same way', () => {
   for (const live of [false, true]) {
     test(`${live ? 'live' : 'one-shot'}: the first sort key and its direction are the repo's own`, () => {

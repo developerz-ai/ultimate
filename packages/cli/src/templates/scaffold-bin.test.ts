@@ -142,6 +142,53 @@ describe.skipIf(process.platform === 'win32')('unit · bin/setup.ts, executed', 
     expect(readFileSync(join(root, '.env.development.local'), 'utf8')).toBe('SECRET=mine\n');
   });
 
+  /** An app whose lock was written before its last dependency edit: a local package, so no network. */
+  const staleLock = (): { readonly root: string; readonly lock: string } => {
+    const root = appRoot();
+    const manifest = (dependencies: Record<string, string>): void =>
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify({ name: 'bin-probe', private: true, dependencies }),
+      );
+    for (const name of ['one', 'two']) {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+    }
+    manifest({ one: 'file:./one' });
+    const installed = Bun.spawnSync([process.execPath, 'install'], { cwd: root, timeout: 60_000 });
+    expect(installed.exitCode).toBe(0);
+    manifest({ one: 'file:./one', two: 'file:./two' });
+    return { root, lock: readFileSync(join(root, 'bun.lock'), 'utf8') };
+  };
+
+  // Bun 1.5.0 rewrites a stale lockfile and exits 0 with CI=true: the gate was green on a tree whose
+  // image build (`--frozen-lockfile`) then refused it, on the default branch.
+  test('on CI a stale lockfile stops setup, and is not rewritten', () => {
+    for (const CI of ['true', '1']) {
+      const { root, lock } = staleLock();
+      const run = runScript(root, BIN_SCRIPTS.setup, [], { CI });
+      expect(run.code).not.toBe(0);
+      expect(run.calls).toEqual([]);
+      expect(readFileSync(join(root, 'bun.lock'), 'utf8')).toBe(lock);
+    }
+  });
+
+  test('on a laptop the same edit is the work in progress: installed, and the lock follows it', () => {
+    for (const CI of ['', 'false', '0']) {
+      const { root } = staleLock();
+      expect(runScript(root, BIN_SCRIPTS.setup, [], { CI }).code).toBe(0);
+      expect(readFileSync(join(root, 'bun.lock'), 'utf8')).toContain('two');
+    }
+  });
+
+  // `x new` writes no lockfile: the first `bun run setup` makes it, wherever it runs.
+  test('with no lockfile yet, setup installs on CI too', () => {
+    const root = appRoot();
+    expect(existsSync(join(root, 'bun.lock'))).toBe(false);
+    expect(runScript(root, BIN_SCRIPTS.setup, [], { CI: 'true' }).code).toBe(0);
+    expect(existsSync(join(root, 'installed.txt'))).toBe(true);
+  });
+
   test('a red step stops setup with its exit code', () => {
     const root = appRoot();
     const run = runScript(root, BIN_SCRIPTS.setup, [], { X_FAIL_ON: 'db', X_EXIT: '5' });

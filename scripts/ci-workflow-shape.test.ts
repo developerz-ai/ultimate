@@ -5,10 +5,10 @@
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { NEW_SHAPES } from '../packages/cli/src/new-shapes';
-import { planMatrix, verifyPlan } from '../packages/cli/src/verify-plan';
 import { BESIDE_SERIAL_SUITES } from '../packages/cli/src/verify-run';
 import { SHARDABLE_STEPS } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
+import { gateRows, WRITE_MATRIX } from './ci-gate-matrix';
 import { SCAFFOLD_ROWS } from './lib/ci/scaffold-matrix';
 import type { GatePart } from './lib/ci-parts';
 import { partGaps, scriptCalls, shardSetGaps } from './lib/ci-parts';
@@ -36,8 +36,6 @@ const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? v
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 
-// The matrix is what the `tested` job's plan step writes, so the rows are READ BY RUNNING IT.
-const planStep = (job('tested').steps ?? []).find((step) => step.id === 'plan');
 const rows = await planRows(ci);
 
 const parts: readonly GatePart[] = rows.map((row) => ({
@@ -249,31 +247,25 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
   });
 });
 
-describe('unit · ci.yml · the gate matrix is `x verify plan`, never typed here', () => {
-  // `gate` already waits on `tested`, so the plan rides there: no runner and no wait of its own.
-  const tested = job('tested');
-
-  test('the gate reads the tested job`s plan through fromJSON', () => {
-    const matrix: unknown = job('gate').strategy?.matrix;
-    expect(matrix).toBe(expr('fromJSON(needs.tested.outputs.matrix)'));
-    expect(record(record(tested)['outputs'])['matrix']).toBe(expr('steps.plan.outputs.matrix'));
-    expect(text(planStep?.run)).toContain('bun run x -- verify plan --parts "$PARTS"');
-    // A pull request needs the plan too: the checkout, the install and the plan run on every event.
-    const upToPlan = (tested.steps ?? []).slice(0, (tested.steps ?? []).indexOf(planStep ?? {}));
-    const uses = upToPlan.map((step) => text(step.uses).split('@')[0]);
-    expect(uses).toEqual(['actions/checkout', './.github/actions/setup']);
-    expect([...upToPlan, planStep].filter((step) => step?.if !== undefined)).toEqual([]);
+describe('unit · ci.yml · the gate matrix is `x verify plan``s groups, written, never typed', () => {
+  // A step added to `VERIFY_STEP_NAMES` moves the generator's answer, so it is red here until the
+  // rows are rewritten — and `x verify merge` is red for a step no part ran.
+  test('the committed rows are the generator`s answer, services and URLs included', () => {
+    expect(rows, `stale rows: ${WRITE_MATRIX}`).toEqual(gateRows());
   });
 
-  test('the rows are the plan, each with the test services its level of need names', () => {
-    const plan = planMatrix(verifyPlan(Number(planStep?.env?.['PARTS'])));
-    expect(rows.map(({ services, urls, ...row }) => row)).toEqual(plan.include.map(record));
-    const given = (row: Readonly<Record<string, unknown>>): string =>
-      `${text(row['needs'])}: ${text(row['services'])} ${text(row['urls'])}`;
-    expect([...new Set(rows.map(given))].filter((one) => !one.startsWith('services'))).toEqual([
-      'database: postgres TEST_DATABASE_URL',
-      'none:  ',
-    ]);
+  // The matrix was the output of a job until 2026-12-23, and every part queued behind that job's
+  // own queue, checkout and install: 20-46 s of every pull request, for rows a commit can hold.
+  test('no part waits for a job to print the matrix: the rows are in the file', () => {
+    expect(Object.keys(job('gate').strategy?.matrix ?? {})).toEqual(['include']);
+    expect(JSON.stringify(job('gate').strategy)).not.toContain('fromJSON');
+  });
+
+  test('e2e is split across runners, and the compiler rides the static part', () => {
+    const e2e = parts.filter((part) => part.only.includes('e2e'));
+    expect(e2e.length).toBeGreaterThan(1);
+    for (const part of e2e) expect(part.only).toEqual(['e2e']);
+    expect(parts.find((part) => part.only.includes('lint'))?.only).toContain('typecheck');
   });
 });
 

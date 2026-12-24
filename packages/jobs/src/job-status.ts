@@ -88,7 +88,8 @@ export async function jobStatusFor(
 
 /**
  * Cancel the tenant's own job when it is still live, and answer it as it now stands — `cancelled`,
- * or the finished state it had already reached (read `state`, never assume). Another tenant's job
+ * or the finished state it had already reached (read `state`, never assume), or `ready`/`running`
+ * for a run whose completed steps are being undone first: it ends `cancelled`. Another tenant's job
  * is a no-op answering `undefined`, as a missing one is: never a refusal that says it exists.
  */
 export async function cancelJobFor(

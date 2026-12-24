@@ -10,18 +10,23 @@ import {
   logger,
   renderThrowable,
   reportError,
+  runToCompletion,
 } from '@ultimat3/core';
+import { endCancelled } from './cancel-end';
 import { nowMs } from './clock';
 import type { ClaimedJob, JobDriver, SettleBy } from './driver';
-import { LEASE_LAPSED_FINAL_ATTEMPT } from './driver';
+import { claimOf, LEASE_LAPSED_FINAL_ATTEMPT } from './driver';
+import { COMPENSATE_PREFIX, JobCompensationFailedError, UNWINDING_STEP } from './errors-saga';
+import { drainedBy } from './execute-ctx';
 import type { JobExecution, JobOutcome } from './execute-result';
 import type { AnyJobHandle } from './job';
 import { backoffDelayMs, isFinalUnwindAttempt } from './retry';
 import type { JobStopReason } from './retry-classification';
-import { failureForRow } from './retry-classification';
+import { failureForRow, rateLimitDeferralMs } from './retry-classification';
 import type { AnnounceOptions } from './settled';
 import { announceSettled, settledCode } from './settled';
 import type { StepRunner } from './steps';
+import { owedUndos, type UnwindMark, unwindMark } from './steps-owed';
 
 /** What the attempt that failed for good knows about its own failure. Absent: already unwinding. */
 export interface UnwindFailure {
@@ -46,11 +51,18 @@ export interface UnwindSettleOptions {
   readonly settle: (execution: JobExecution) => Promise<JobExecution>;
   /** The body's scope and parsed payload, for `onSettled`. */
   readonly run: AnnounceOptions['run'];
-  /** The worker's drain ended this attempt — the compensator's failure is not its own. */
-  readonly drained: () => boolean;
+  /**
+   * What ends the compensators early: the caller's signal, so a drain or a lost lease — and never
+   * the job's own deadline, which has already passed when it is what ended the run.
+   */
+  readonly signal: AbortSignal;
+  /** Cancel the body: whatever it left in flight is told to stop before anything is undone. */
+  readonly stopBody: () => void;
+  /** What ended the body on THIS attempt, for a step it never got back to. */
+  readonly stopped: string | undefined;
 }
 
-type Ending = Pick<JobExecution, 'error' | 'code' | 'resumeAt' | 'stopReason'>;
+type Ending = Pick<JobExecution, 'error' | 'code' | 'resumeAt' | 'stopReason' | 'cancelled'>;
 
 /** The execution's `code`, when the thrown value carried one. */
 const codeOf = (thrown: unknown): Pick<JobExecution, 'code'> => {
@@ -89,6 +101,44 @@ function endings(options: UnwindSettleOptions) {
   };
 }
 
+/** A cancel turned this run round (`cancel-pg.ts`), as far as the attempt has read its steps. */
+export const cancelledMark = (runner: StepRunner): UnwindMark | undefined => {
+  const mark = unwindMark(runner.known()?.find((step) => step.name === UNWINDING_STEP));
+  return mark?.cancelled === true ? mark : undefined;
+};
+
+/**
+ * A cancelled run whose job no longer declares `compensates`: a release dropped it while the run was
+ * owed an undo, and there is no compensator left to call. It ends as what it is, cancelled. Each step
+ * still owed gets the record its undo would have had, saying why there was none — that is what lets
+ * the store end the row — and the log names them, because somebody may have money to give back.
+ */
+export async function endUndeclared(
+  options: UnwindSettleOptions,
+  mark: UnwindMark,
+): Promise<JobExecution> {
+  const { driver, claimed, handle, runner, landed } = options;
+  const owed = owedUndos(runner.known() ?? []);
+  const at = nowMs(options.clock);
+  for (const step of owed) {
+    await driver.steps.put(
+      {
+        runId: claimed.runId,
+        name: `${COMPENSATE_PREFIX}${step}`,
+        status: 'completed',
+        output: { undone: false, reason: 'the job no longer declares compensates' },
+        startedAt: at,
+        completedAt: at,
+        attempts: 1,
+      },
+      { job: handle.name, jobId: claimed.id, ...claimOf(claimed) },
+    );
+  }
+  landed(await endCancelled(driver, claimed), 'cancelled');
+  logger.warn('jobs.unwind.undeclared', { job: handle.name, jobId: claimed.id, notUndone: owed });
+  return endings(options).finish('interrupted', { error: mark.error, cancelled: true });
+}
+
 /** An unknown `once` step stops the unwind on any attempt: only a person can answer it. */
 const isUnknownOutcome = (thrown: unknown): boolean =>
   isUltimateError(thrown) &&
@@ -104,18 +154,46 @@ export async function unwindAndSettle(
   const policy = handle.retry;
   const keep = policy.deadLetter ?? true;
   const settledAs = keep ? 'dead-lettered' : 'dropped';
+  const { signal, stopped } = options;
   let original: string;
   try {
-    // A crash on the final attempt left no failure to read: the claim re-offered the row.
-    original = await runner.unwind(failure?.recorded ?? LEASE_LAPSED_FINAL_ATTEMPT);
+    options.stopBody();
+    // In the body's own scope — a refund writes as the job's tenant, as its charge did — on a signal
+    // of its own: the ambient one is the run's, and a run past its deadline has it aborted.
+    original = await (options.run?.scope ?? ((fn) => fn()))(() =>
+      runToCompletion(
+        () =>
+          // A crash on the final attempt left no failure to read: the claim re-offered the row.
+          runner.unwind(failure?.recorded ?? LEASE_LAPSED_FINAL_ATTEMPT, {
+            signal,
+            ...(stopped === undefined ? {} : { stopped }),
+          }),
+        { signal },
+      ),
+    );
   } catch (thrown) {
     const message = renderThrowable(thrown);
-    if (options.drained()) {
+    if (drainedBy(signal)) {
       landed(
         await driver.nack(claimed.id, { ...by(), delayMs: 0, countsAsAttempt: false }),
         'interrupted',
       );
       return finish('interrupted', { error: message });
+    }
+    // "Not yet", as it is on the way forward: counted, a refund a full budget turned away three
+    // times was dead-lettered, and nobody was refunded.
+    const raised = thrown instanceof JobCompensationFailedError ? thrown.raised : undefined;
+    const deferMs = rateLimitDeferralMs(policy, claimed.attempt, raised);
+    if (deferMs !== undefined) {
+      landed(
+        await driver.nack(claimed.id, { ...by(), delayMs: deferMs, countsAsAttempt: false }),
+        'retried',
+      );
+      return finish('retried', {
+        error: message,
+        ...codeOf(raised),
+        resumeAt: nowMs(options.clock) + deferMs,
+      });
     }
     if (!isUnknownOutcome(thrown) && !isFinalUnwindAttempt(policy, claimed.attempt)) {
       const delayMs = backoffDelayMs(policy, claimed.attempt);
@@ -162,6 +240,17 @@ export async function unwindAndSettle(
     });
     if (settled) await announce(settledAs, recorded, settledCode(thrown));
     return finish(settledAs, { error: message, ...codeOf(thrown), stopReason: 'terminal' });
+  }
+
+  if (cancelledMark(runner) !== undefined) {
+    landed(await endCancelled(driver, claimed), 'cancelled');
+    // info: a rare outcome — the run was cancelled, and this is every step it had completed undone.
+    logger.info('jobs.unwind.cancelled', {
+      job: handle.name,
+      jobId: claimed.id,
+      attempt: claimed.attempt,
+    });
+    return finish('interrupted', { error: original, cancelled: true });
   }
 
   const stack = failure === undefined ? undefined : failureStack(failure.thrown);

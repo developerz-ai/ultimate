@@ -2,7 +2,7 @@
 // them sits in memory, and it must not cost one outbound request per token either.
 
 import { afterAll, describe, expect, spyOn, test } from 'bun:test';
-import { frozenClock, logger } from '@ultimat3/core';
+import { ctxOf, frozenClock, logger, runWithContext } from '@ultimat3/core';
 import { AuthError } from './errors';
 import {
   DEFAULT_JWKS_TTL_MS,
@@ -223,5 +223,33 @@ describe('a known key through an IdP outage', () => {
   test('the two numbers are the ones this client promises', () => {
     expect(JWKS_STALE_IF_ERROR_MS).toBe(60 * 60 * 1000);
     expect(JWKS_FAILURE_COOLDOWN_MS).toBe(30 * 1000);
+  });
+});
+
+describe('a refresh several callers share', () => {
+  test('outlives the request that started it: a hang-up fails nobody and starts no cooldown', async () => {
+    const clock = frozenClock(new Date('2026-08-16T12:00:00.000Z'));
+    const keys = [await publicJwk('live')];
+    const hangup = new AbortController();
+    let calls = 0;
+    const client = jwksClient({
+      provider: 'google',
+      jwksUri: 'https://issuer.example/jwks',
+      clock,
+      fetch: async (_url, init) => {
+        calls += 1;
+        hangup.abort();
+        await new Promise((resolve) => setImmediate(resolve));
+        init.signal?.throwIfAborted();
+        return Response.json({ keys });
+      },
+    });
+    const first = runWithContext(ctxOf({ signal: hangup.signal }), () =>
+      client.keyFor('live', 'ES256'),
+    );
+    const joined = client.keyFor('live', 'ES256');
+    expect(await codeOf(first)).toBe('did-not-throw');
+    expect(await codeOf(joined)).toBe('did-not-throw');
+    expect(calls).toBe(1);
   });
 });

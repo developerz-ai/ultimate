@@ -14,7 +14,7 @@ import {
 } from '@ultimat3/core';
 import type { BuildManifest, RetainedScope } from './retained-assets-layout';
 import { inBatches, manifestKey, retainedFileKey } from './retained-assets-layout';
-import { sweepRetained } from './retained-assets-sweep';
+import { RETAIN_MIN_AGE_MS, sweepRetained } from './retained-assets-sweep';
 
 /**
  * How long a publish may hold the pod out of readiness. Past it the pod serves without having
@@ -40,8 +40,10 @@ export interface PublishBuildAssetsInput extends RetainedScope {
   /** As `defineStorage` named it — in every log line, so the operator knows which bucket. */
   readonly diskName: string;
   readonly buildId: string;
-  /** `assets.retain.builds`: how many builds' manifests, newest first, the sweep keeps. */
+  /** `assets.retain.builds`: how many builds' manifests, newest first, the sweep keeps at least. */
   readonly builds: number;
+  /** Defaults to `RETAIN_MIN_AGE_MS`: how long a replaced build stays past `builds`. */
+  readonly minAgeMs?: number | undefined;
   readonly assets: readonly BuildAsset[];
   readonly clock?: Clock | undefined;
   readonly log?: RetainLog | undefined;
@@ -100,12 +102,17 @@ export async function publishBuildAssets(input: PublishBuildAssetsInput): Promis
     input.deadlineMs ?? RETAIN_PUBLISH_DEADLINE_MS,
     1,
   );
+  const minAgeMs = finiteCount(
+    'publishBuildAssets',
+    'minAgeMs',
+    input.minAgeMs ?? RETAIN_MIN_AGE_MS,
+  );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new PublishDeadlineError(ms)), ms);
   });
   try {
-    return await Promise.race([publish(input, log), deadline]);
+    return await Promise.race([publish({ ...input, minAgeMs }, log), deadline]);
   } catch (error) {
     const failed = new AssetRetainFailedError({
       disk: input.diskName,
@@ -166,6 +173,6 @@ async function publish(input: PublishBuildAssetsInput, log: RetainLog): Promise<
   // this build found present: asked again now that the manifest protects it from the next sweep.
   await inBatches(kept, ensure);
   if (present) return { outcome: 'present', put, skipped: [...skipped].sort(), swept: 0 };
-  const swept = await sweepRetained({ disk, prefix }, input.builds, now);
+  const swept = await sweepRetained({ disk, prefix }, input.builds, now, input.minAgeMs);
   return { outcome: 'published', put, skipped: [...skipped].sort(), swept };
 }

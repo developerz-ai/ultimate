@@ -9,7 +9,9 @@ import type { Clock, Logger } from '@ultimat3/core';
 import { addressNetwork, logger, stringField, systemClock } from '@ultimat3/core';
 import type { RequestFacts as McpRequestFacts } from '@ultimat3/http';
 import type { McpAuditEntry, McpResourceAuditEntry } from './audit';
-import { auditResourceRead, auditToolCall } from './audit';
+import { asCallerLeft, auditResourceRead, auditToolCall } from './audit';
+import type { Thrown } from './failure-report';
+import { callerLeft, reportServerFault } from './failure-report';
 
 /** Why the transport refused before a caller existed. The 429 is `throttled` whichever came first. */
 /** `origin-refused`: a cross-origin `Origin`, refused 403 before the token is read. */
@@ -39,9 +41,13 @@ export type McpAuditEvent =
  */
 export type McpAuditHook = (event: McpAuditEvent) => void | Promise<void>;
 
+/**
+ * `thrown` is what a `failed` call threw: its cause goes on the log line and, when it is this
+ * server's fault, to the error monitor. Never on the event `onAudit` is handed — a decision, not data.
+ */
 export interface McpAuditor {
-  toolCall(entry: McpAuditEntry): void;
-  resourceRead(entry: McpResourceAuditEntry): void;
+  toolCall(entry: McpAuditEntry, thrown?: Thrown): void;
+  resourceRead(entry: McpResourceAuditEntry, thrown?: Thrown): void;
   authRefused(reason: McpAuthRefusal, status: number, facts: McpRequestFacts): void;
 }
 
@@ -53,17 +59,36 @@ export interface McpAuditorInput {
   readonly log?: Logger | undefined;
 }
 
+/** A caller's hang-up arrives as an uncoded throw: named, so it reads as one and not as a bug. */
+const named = <E extends { readonly code?: string }>(entry: E, thrown: Thrown | undefined): E =>
+  thrown !== undefined && callerLeft(thrown.error) ? asCallerLeft(entry) : entry;
+
 export function mcpAuditor(input: McpAuditorInput = {}): McpAuditor {
   const log = input.log ?? logger;
   const clock = input.clock ?? systemClock;
   const hook = input.onAudit;
   return {
-    toolCall(entry) {
-      auditToolCall(entry, log);
+    toolCall(said, thrown) {
+      const entry = named(said, thrown);
+      auditToolCall(entry, log, thrown);
+      if (thrown !== undefined && entry.outcome === 'failed') {
+        const { caller, code, tool } = entry;
+        reportServerFault(thrown, { method: 'tools/call', caller, code, subject: { tool } });
+      }
       if (hook !== undefined) deliver(hook, { kind: 'tool-call', at: clock.now(), ...entry }, log);
     },
-    resourceRead(entry) {
-      auditResourceRead(entry, log);
+    resourceRead(said, thrown) {
+      const entry = named(said, thrown);
+      auditResourceRead(entry, log, thrown);
+      if (thrown !== undefined && entry.outcome === 'failed') {
+        const { caller, code, uri: resource } = entry;
+        reportServerFault(thrown, {
+          method: 'resources/read',
+          caller,
+          code,
+          subject: { resource },
+        });
+      }
       if (hook !== undefined) {
         deliver(hook, { kind: 'resource-read', at: clock.now(), ...entry }, log);
       }

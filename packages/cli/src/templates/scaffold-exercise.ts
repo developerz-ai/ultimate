@@ -1,4 +1,4 @@
-// `apps/web/exercise.ts`: the app's overrides for `x exercise`, empty. Written by `x new` so the
+// `apps/web/exercise.ts`: the app's overrides for `x exercise`, one of its own. Written by `x new` so the
 // file every `X_CONTRACT_EXERCISE_UNREACHED` fix names exists before the first line is pasted in.
 
 import type { GeneratedFile } from './naming';
@@ -11,7 +11,9 @@ const exercise =
 // \`target.contract({ exercise })\`, handed this file's export.
 import { defineExercise } from '@ultimat3/testing';
 
-export const exercise = defineExercise({});
+export const exercise = defineExercise({
+  health: { empty: 'answers that the process is up, and reads nothing' },
+});
 `;
 
 // The import IS the check: `defineExercise` refuses a blank `off` as the module loads, so a reason

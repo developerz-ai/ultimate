@@ -1,11 +1,13 @@
-// Whether a feature's `entity.ts` makes the next `x g entity --feature` a SIBLING
-// (`entity-<name>.ts`), decided conservatively on what the file READABLY declares.
+// Whether what a slice holds makes the next `x g entity` a SIBLING (`entity-<name>.ts` and
+// `repo-<name>.ts`), its own modules left as they are.
 //
-// Decided on what the file READABLY declares, and conservatively: the sibling path skips the
+// Decided on what `entity.ts` READABLY declares, and conservatively: the sibling path skips the
 // conflict on `entity.ts`, so taking the same table for "another one" — because it is spelled as a
 // template literal, or held in a constant — wrote a second module for one table where the run
 // should have refused.
 
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
 import { endOfLiteral, maskLiterals, QUOTES } from '@ultimat3/core';
 import { names } from './templates/naming';
 
@@ -33,4 +35,25 @@ export function declaresOnlyOtherEntities(source: string, name: string): boolean
     const value = source.slice(at + 1, end - 1);
     return !value.includes('${') && !value.includes('\\') && value !== table;
   });
+}
+
+/** A `repo.ts` reading its slice's `entity.ts`: with that file gone, it wants it back. */
+const READS_ENTITY = /\bfrom\s*['"]\.\/entity(?:\.ts)?['"]/;
+
+/**
+ * Whether `x g entity <name>` lands beside what the slice at `dir` holds. `featured`: a `--feature`
+ * named the slice; without one, an `entity.ts` there is the same entity generated twice.
+ *
+ * A `repo.ts` with no `entity.ts` is the author's too — it reads its data some other way — and the
+ * ordinary path would write its own over it, so the run could only be refused.
+ */
+export async function landsBeside(dir: string, name: string, featured: boolean): Promise<boolean> {
+  const read = async (file: string): Promise<string | undefined> => {
+    const held = Bun.file(join(dir, file));
+    return (await held.exists()) ? held.text() : undefined;
+  };
+  const entity = await read('entity.ts');
+  if (entity !== undefined) return featured && declaresOnlyOtherEntities(entity, name);
+  const repo = await read('repo.ts');
+  return repo !== undefined && !READS_ENTITY.test(repo);
 }

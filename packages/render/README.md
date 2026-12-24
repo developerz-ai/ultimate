@@ -633,7 +633,7 @@ export function release(dropped: readonly Node[]): void {
 }
 ```
 
-**`mountOver(el, draw)`** (`island-mount.ts`, `As of 2026-11`) is how an island's `mount` replaces
+**`mountOver(el, draw)`** (`island-mount.ts`) is how an island's `mount` replaces
 its server markup: it clears `el`, calls `draw(el)` and answers the disposer `draw` returned. A
 draw that THROWS puts the server's nodes back — the same nodes, in order, the half-rendered tree
 taken out — and rethrows, so the runtime still marks the root `data-x-failed` and
@@ -641,7 +641,25 @@ taken out — and rethrows, so the runtime still marks the root `data-x-failed` 
 `x g island` / `x new` island is written as
 `return mountOver(el, (root) => render(() => <Island {...props} />, root));`; an older app's
 islands are found by the shipped guard `x g guard island-mount-clears` (`X_ISLAND_MOUNT_CLEARS`).
-167 B minified. Framework-neutral: the draw is the caller's, so this package takes no `solid-js`.
+2,404 B minified. Framework-neutral: the draw is the caller's, so this package takes
+no `solid-js`.
+
+**What the visitor did before the mount goes into the live copy** (`As of 2026-12`): text, a pick, a
+tick, focus and caret, an open popover, a `<details>` they are in, a scroll. The copy is found by
+`id`, else by a `name` only it has, else by its place among its equals; none found, nothing is
+restored, never another field.
+
+| The visitor | The island hears |
+|---|---|
+| typed or picked | `input`, then one `change`: at once, or on leaving a field still focused |
+| ticked | one `click` |
+| touched nothing, or the browser restored an old value on Back or a reload | nothing; the island's own value stands |
+
+The proof of an edit is a trusted `input` or `change`, marked on the field by the hydration runtime
+from the moment it runs; text typed before that is lost.
+
+Never carried: a password, a hidden or file input, a disabled or read-only field, a pick the island no
+longer offers, a `contenteditable`.
 
 ## Error classes
 

@@ -281,6 +281,72 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     expect(outcome.output).toContain('git fetch --no-tags origin release');
   });
 
+  // A removed action beside its regenerated manifest, committed: HEAD was compared with itself, on a
+  // laptop and on every CI that is not GitHub's pull request, and nothing said so.
+  const PLACES = [
+    ['a laptop', {}],
+    ['GitLab', { CI: 'true', GITLAB_CI: 'true', CI_MERGE_REQUEST_IID: '1' }],
+    ['Buildkite', { CI: 'true', BUILDKITE: 'true', BUILDKITE_PULL_REQUEST: '1' }],
+  ] as const;
+  test.each(PLACES)(
+    '%s: a break already committed on the branch is a warning',
+    async (_at, env) => {
+      const dir = await rebaselinedBranch();
+      const outcome = await contractDiffOutcome(dir, exec, broken, env);
+      expect([outcome.ok, outcome.findings]).toEqual([true, []]);
+      expect(outcome.warnings).toEqual([
+        expect.stringMatching(/^X_MANIFEST_BREAKING .*\/about.* — fix: .+/),
+      ]);
+      expect(outcome.output).toContain('merge base with origin/main');
+    },
+  );
+
+  test('a push to the default branch in CI is compared with the commit before it', async () => {
+    const dir = await rebaselinedBranch();
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const pushed = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
+    expect(pushed.ok).toBe(true);
+    expect(pushed.warnings).toEqual([expect.stringContaining('X_MANIFEST_BREAKING')]);
+    expect(pushed.output).toContain('the commit before HEAD');
+    // On a laptop the same HEAD is what the working tree is measured against, and it says that.
+    const laptop = await contractDiffOutcome(dir, exec, broken);
+    expect(laptop.warnings).toBeUndefined();
+    expect(laptop.output).toContain(`${MANIFEST_FILENAME} at HEAD`);
+  });
+
+  test('a depth-1 push build has no commit before it, and names the fetch', async () => {
+    const origin = await rebaselinedBranch();
+    const dir = owned('x-contract-push-');
+    await git(dir, 'clone', '-q', '--depth', '1', '--branch', 'feature', `file://${origin}`, '.');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const outcome = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
+    expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
+    expect(outcome.output).toContain('git fetch --deepen=1');
+  });
+
+  test('no default branch in the checkout: HEAD alone, said with the fetch', async () => {
+    const dir = await rebaselinedBranch();
+    await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
+    await git(dir, 'branch', '-qD', 'main').catch(() => undefined);
+    await git(dir, 'branch', '-qD', 'master').catch(() => undefined);
+    const outcome = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.output).toContain('git fetch --no-tags origin main');
+  });
+
+  test('a break against HEAD is red once, never also a warning', async () => {
+    const dir = await app('git');
+    await writeAppManifest(dir, published);
+    await commit(dir);
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await git(dir, 'checkout', '-qb', 'feature');
+    await Bun.write(join(dir, 'README.md'), 'x\n');
+    await commit(dir);
+    const outcome = await contractDiffOutcome(dir, exec, broken);
+    expect(outcome.findings.map((one) => one.code)).toEqual(['X_MANIFEST_BREAKING']);
+    expect(outcome.warnings).toBeUndefined();
+  });
+
   test('the gate runs this step', () => {
     expect(VERIFY_STEPS.find((one) => one.name === 'contract-diff')?.summary).toBe(
       contractDiffStep.summary,

@@ -37,7 +37,8 @@ const calls: Call[] = [];
 
 const runner = async (command: readonly string[], options?: ExecOptions): Promise<ExecResult> => {
   calls.push({ command, worker: options?.env?.['ULTIMATE_TEST_WORKER'] });
-  return { command, ok: true, code: 0, stdout: '', stderr: '', durationMs: 1 };
+  // Counts, as every finished `bun test` prints: exit 0 without them is a run that left early.
+  return { command, ok: true, code: 0, stdout: ' 1 pass\n 0 fail\n', stderr: '', durationMs: 1 };
 };
 
 const ctx = (workers: number): VerifyContext => ({ root, runner, workers });

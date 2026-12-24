@@ -9,6 +9,7 @@ import type { Auth, LoginResult } from './auth';
 import { normaliseEmail } from './email';
 import { AuthError, authWriteFailed } from './errors';
 import { mfaChallengeRequired } from './mfa-challenge';
+import { assertNotHeld } from './oauth-link-rules';
 import { resolveActor } from './policy-bridge';
 import { createSession, sessionCookie } from './session';
 import { verificationPurpose } from './verification-purposes';
@@ -59,6 +60,10 @@ const linkSignInRefused = (purpose: string): AuthError =>
     fix: `signInWithLink(auth, { purpose: ${renderFixLiteral(purpose, "'<purpose>'")}, identifier, token, signUp: {} })   // only where a proven address with no account should become one, and with a freshly mailed link: this one is spent. A disabled account stays refused`,
   });
 
+/** The way back into an unverified account, whichever door refused it (`oauthAccountNotLinked`). */
+export const UNVERIFIED_ACCOUNT_RECOVERY_FIX =
+  'await passwordReset.issue(runtime, { identifier: email, locale })   // consuming the reset proves only the inbox; use an app-owned recovery flow that coordinates disableUser and every administrative disable, clears all credentials, and atomically verifies ownership before reopening';
+
 /**
  * An account holds the address and never proved it, so whoever registered it chose its password.
  * Signing the inbox's owner into that account hands them a session somebody else can also open —
@@ -72,7 +77,7 @@ const linkAccountUnverified = (): AuthError =>
     code: 'X_UNAUTHENTICATED',
     cause:
       'an account holds this address but never verified it, so whoever registered it may hold its password, and a sign-in link may not claim it',
-    fix: 'await passwordReset.issue(runtime, { identifier: email, locale })   // consuming the reset proves only the inbox; use an app-owned recovery flow that coordinates disableUser and every administrative disable, clears all credentials, and atomically verifies ownership before reopening',
+    fix: UNVERIFIED_ACCOUNT_RECOVERY_FIX,
   });
 
 /** The one purpose a refusal's fix names: its own, so no outstanding link of another job is promoted. */
@@ -165,6 +170,7 @@ export async function signInWithLink(auth: Auth, input: LinkSignInInput): Promis
   const existing = await auth.adapter.findUserByEmail(email);
   if (existing === null && input.signUp === undefined) throw linkSignInRefused(input.purpose);
   if (existing !== null && existing.disabledAt !== null) throw linkSignInRefused(input.purpose);
+  if (existing !== null) await assertNotHeld(auth, existing);
   if (existing !== null && existing.emailVerifiedAt === null) throw linkAccountUnverified();
   const user = existing ?? (await signUpWith(auth, email, input.signUp ?? {}));
 

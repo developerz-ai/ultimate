@@ -53,7 +53,7 @@ export interface SignInRouteDescriptor {
   readonly auth: 'public';
   /** What a router mounts as the route's `meta`, verbatim: `meta: leg.meta`. */
   readonly meta: SignInRouteMeta;
-  /** `caller` is optional; only a leg that must know the address reads it (`AuthRouteCaller`). */
+  /** `caller` is optional; without it the session records no address (`AuthRouteCaller`). */
   handle(request: Request, caller?: AuthRouteCaller): Promise<Response>;
 }
 
@@ -90,7 +90,7 @@ export interface SignInRouteOptions {
    * One absolute path on this origin, or `X_CONFIG_INVALID` at the call.
    */
   readonly mfaPath?: string | undefined;
-  /** The client address recorded on the session; `@ultimat3/http` knows the proxy chain. */
+  /** The client address recorded on the session, over the one the mount hands the leg. */
   readonly clientIp?: ((request: Request) => string | null | undefined) | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
 }
@@ -234,7 +234,7 @@ export function signInRoutes(
     }
   };
 
-  const callback = async (request: Request): Promise<Response> => {
+  const callback = async (request: Request, caller?: AuthRouteCaller): Promise<Response> => {
     const segment = back.providerOf(new URL(request.url).pathname);
     // Set only once the answer is bound to this browser's state; then cleared on every outcome,
     // since that answer is spent either way. An unbound answer — a junk cross-site POST riding the
@@ -264,7 +264,8 @@ export function signInRoutes(
       const grants = await policy.grants(identity);
       const result = await signInWithIdentity(auth, identity, {
         ...(grants === undefined ? {} : { grants }),
-        ip: options.clientIp?.(request) ?? null,
+        // The app's own reading first; else the address the mount resolved and handed over.
+        ip: options.clientIp?.(request) ?? caller?.ip ?? null,
         userAgent: request.headers.get('user-agent'),
       });
       const headers = withCookies({ location: options.successPath ?? '/' }, [
@@ -289,7 +290,7 @@ export function signInRoutes(
     method: 'GET' | 'POST',
     path: string,
     name: string,
-    handle: (request: Request) => Promise<Response>,
+    handle: SignInRouteDescriptor['handle'],
   ): SignInRouteDescriptor => {
     const meta: SignInRouteMeta =
       method === 'POST'

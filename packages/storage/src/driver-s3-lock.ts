@@ -4,13 +4,11 @@
 // vocabulary. A plain `put()` never comes here: it stays on the Bun client.
 
 import { assert, describeValue } from '@ultimat3/core';
-import { DEFAULT_CONTENT_TYPE, HEADER_VALUE, type PutOptions } from './driver';
+import { DEFAULT_CONTENT_TYPE, type PutOptions } from './driver';
 import { type S3Refusal, type S3WireOptions, sendSigned, xmlField } from './driver-s3-signed';
 import { sseHeaders } from './driver-s3-sse';
+import { HEADER_VALUE, METADATA_FIX, unsendableField } from './metadata-header';
 import { isRetentionMode, type ObjectLock } from './object-lock';
-
-/** RFC 9110 `token` — the only bytes an `x-amz-meta-<name>` header name may carry. */
-const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /** The options only the signed PUT can carry. Any one of them routes the put off the Bun client. */
 export function needsSignedPut(options: PutOptions | undefined): boolean {
@@ -47,12 +45,13 @@ export function objectHeaders(options: PutOptions): Record<string, string> {
     );
     headers['cache-control'] = options.cacheControl;
   }
+  const unsendable = unsendableField(options.metadata);
+  assert(
+    unsendable === undefined,
+    `put() on the s3 disk was given metadata that cannot travel as an x-amz-meta-* header ${unsendable?.described ?? ''}`,
+    METADATA_FIX,
+  );
   for (const [name, value] of Object.entries(options.metadata ?? {})) {
-    assert(
-      HEADER_TOKEN.test(name) && HEADER_VALUE.test(value),
-      `put() on the s3 disk was given metadata that cannot travel as an x-amz-meta-* header (name ${describeValue(name)}, value ${describeValue(value)})`,
-      'name each field with letters, digits and hyphens, and keep values printable ASCII — encodeURIComponent(value) anything else',
-    );
     headers[`x-amz-meta-${name.toLowerCase()}`] = value;
   }
   if (options.retention !== undefined) {

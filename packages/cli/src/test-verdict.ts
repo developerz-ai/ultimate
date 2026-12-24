@@ -5,37 +5,47 @@
 import { errorDocsUrl } from '@ultimat3/core';
 import type { TestService } from '@ultimat3/testing';
 import { TEST_SERVICE_ENV, TEST_SERVICES_START } from '@ultimat3/testing';
+import { bunOutputOnce, headerPath } from './bun-output';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import { TEST_PORTS } from './templates/scaffold-test-services';
 
-/** Bun prints `<path>:` above a file's own lines, and only for a file that printed something. */
-const HEADER = /^(\S.*):$/;
-/** What makes a file's section a failure: a failed test, or an error outside any test. */
-const FAILED = /^\(fail\) |^# Unhandled error/;
+/**
+ * What makes a file's section a failure: a failed test, an error outside any test, or the worker
+ * that ran it gone (`✗ a.test.ts (worker crashed: exit code 0)`, a `process.exit()` in a test).
+ */
+const FAILED = /^\(fail\) |^# Unhandled error|^\s*✗ .+ \(worker crashed: /;
 
-const normal = (path: string): string => path.split('\\').join('/').replace(/^\.\//, '');
+/** One spelling per file: POSIX, no `./`. */
+export const normalPath = (path: string): string => path.split('\\').join('/').replace(/^\.\//, '');
 
 /**
- * The run's files whose section in bun's output holds a failure, in the order bun printed them.
- * A header naming no file of the run is ignored, so a log line ending in `:` is never a file.
+ * Bun's output cut at its per-file headers: the lines under each of the run's files, in the order
+ * bun reached them. A header naming no file of the run is ignored, so a log line ending in `:` is
+ * never a file.
  */
-export function failingFiles(output: string, files: readonly string[]): readonly string[] {
-  const known = new Set(files.map(normal));
-  const failing: string[] = [];
-  let current: string | undefined;
-  for (const line of output.split('\n')) {
-    const header = HEADER.exec(line.trimEnd())?.[1];
-    if (header !== undefined && known.has(normal(header))) {
-      current = normal(header);
-      continue;
-    }
-    if (current !== undefined && FAILED.test(line) && !failing.includes(current)) {
-      failing.push(current);
-    }
+export function fileSections(
+  output: string,
+  files: readonly string[],
+): ReadonlyMap<string, readonly string[]> {
+  const known = new Set(files.map(normalPath));
+  const sections = new Map<string, string[]>();
+  let current: string[] | undefined;
+  for (const line of bunOutputOnce(output).split('\n')) {
+    const path = headerPath(line);
+    if (path !== undefined && known.has(normalPath(path))) {
+      current = sections.get(normalPath(path)) ?? [];
+      sections.set(normalPath(path), current);
+    } else current?.push(line);
   }
-  return failing;
+  return sections;
 }
+
+/** The run's files whose section holds a failure, in the order bun printed them. */
+export const failingFiles = (output: string, files: readonly string[]): readonly string[] =>
+  [...fileSections(output, files)].flatMap(([path, lines]) =>
+    lines.some((line) => FAILED.test(line)) ? [path] : [],
+  );
 
 type Env = Readonly<Record<string, string | undefined>>;
 

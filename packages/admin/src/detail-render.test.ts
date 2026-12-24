@@ -72,6 +72,7 @@ const resource = {
   group: 'admin.group.data',
   idField: 'id',
   labelField: 'title',
+  entity: { $columns: { id: {}, title: {}, secret: {} } },
   fields: [TITLE, SECRET],
   // What `adminResource` derives for a resource that declares no `sections`: one untitled group of
   // every field the detail draws — never the sensitive one.

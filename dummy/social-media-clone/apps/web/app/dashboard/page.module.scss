@@ -34,6 +34,8 @@
 
 .grid {
   display: grid;
+  // Said on a phone too: an implicit column is as wide as its longest word, and the page scrolled.
+  grid-template-columns: minmax(0, 1fr);
   gap: t.space(4);
   margin: 0;
   padding: 0;

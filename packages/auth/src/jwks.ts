@@ -17,6 +17,7 @@ import {
   renderFixLiteral,
   renderFixShellArg,
   renderThrowable,
+  runToCompletion,
   singleFlight,
 } from '@ultimat3/core';
 import { outboundResponse } from '@ultimat3/core/outbound';
@@ -278,8 +279,10 @@ export function jwksClient(options: JwksClientOptions): JwksKeySource {
     schedule: options.schedule,
   });
 
+  // To its end whatever the first caller does (`timeoutMs` bounds it): the callers that joined share
+  // it, so one request that hung up would fail them all and start the cooldown for everybody else.
   const load = async (): Promise<Map<string, CryptoKey>> =>
-    await flight.run(REFRESH_KEY, fetchKeys);
+    await flight.run(REFRESH_KEY, () => runToCompletion(fetchKeys));
 
   const lookup = (current: Map<string, CryptoKey>, kid: string | null, alg: JwtAlgorithm) => {
     // A token naming a `kid` needs that key: its text is the caller's, so it never spells a filing.

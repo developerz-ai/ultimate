@@ -144,7 +144,12 @@ export const config = defineRoute({
   // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 132kb → 155.5kb.
   // measured: 159,300 B (2026-12-09; bunx x build --target static; +600 B) — why: Solid 2
   // review fixes for function-valued list items and reactive UI context. Raised 155.5kb → 156kb.
-  budget: { js: '156kb' },
+  // measured: 166,406 B (2026-12-23; x build --target static; main built the same way: 159,160) —
+  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
+  // refused one keeps what was typed, and Back keeps an unsent draft; the board island +2,226 B,
+  // which keeps what was typed, picked or focused before it mounted (`mountOver`), and the inline
+  // runtime +135 B. Raised 156kb → 163kb.
+  budget: { js: '163kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

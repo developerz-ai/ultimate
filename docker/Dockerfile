@@ -114,13 +114,13 @@ RUN bun run scripts/compile-x.ts --outfile /out/app \
 # series above does, not carried forward.
 #
 # `-debian13`, and the digit is load-bearing: it must be the SAME Debian as the build stage above.
-# `oven/bun:1.4-slim` is trixie (glibc 2.41) and `cc-debian12` is bookworm (glibc 2.36), so a binary
+# `oven/bun:1.5-slim` is trixie (glibc 2.41) and `cc-debian12` is bookworm (glibc 2.36), so a binary
 # built there could not have run here even if it had been built at all.
 #
 # So the Bun series above cannot be MOVED — in either direction — without re-reading this line.
-# Checked on the 1.3 → 1.4 move (2026-08-20) and again when the reversal was trialled (2026-08-27):
-# both `oven/bun:1.4-slim` and `oven/bun:1.3-slim` answer trixie / `Debian GLIBC 2.41-12+deb13u2` to
-# `docker run --rm --entrypoint sh <image> -c 'cat /etc/os-release; ldd --version'`. The day either
+# Checked on the 1.3 → 1.4 move (2026-08-20), when the reversal was trialled (2026-08-27) and on 1.5
+# (2026-12-23): `oven/bun:1.5-slim`, `1.4-slim` and `1.3-slim` all answer trixie / glibc 2.41 to
+# `docker run --rm --entrypoint sh <image> -c 'cat /etc/os-release; ldd --version'`. The day one
 # becomes forky, this stage moves to `cc-debian14` in the same commit or every container dies on
 # exec, which is the failure the paragraph below records.
 #

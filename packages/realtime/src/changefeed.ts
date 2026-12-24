@@ -54,6 +54,12 @@ export interface ChangeEvent<R extends LiveRow = LiveRow> {
    * consumer must not adopt `after` as the row while this is set — it re-reads instead.
    */
   readonly omitted?: readonly string[];
+  /**
+   * The change was too big for the bus, so `before` and `after` lack the values `omitted` names —
+   * and those may have CHANGED, unlike a value Postgres did not log. Nothing is patched from it:
+   * a window it can affect and a topic it names are re-read (`replicator-fit.ts`).
+   */
+  readonly oversized?: true;
 }
 
 export interface ChangeFeedStartOptions {
@@ -80,6 +86,12 @@ export interface ChangeFeedStartOptions {
    * (`ChangeEnvelope.from`), so a claim it cannot keep is a lost change no node notices.
    */
   readonly onResume?: (at: string) => void;
+  /**
+   * The feed is telling its source how far it got: what is confirmed is never delivered again.
+   * Called on an interval for as long as the stream is live; a feed with nothing to confirm never
+   * calls it. Must not throw.
+   */
+  readonly onConfirm?: () => void;
 }
 
 export interface ChangeFeed {
@@ -294,6 +306,7 @@ export class PostgresChangeFeed implements ChangeFeed {
       onEnd: options.onEnd,
       onResync: options.onResync,
       onResume: options.onResume,
+      onConfirm: options.onConfirm,
     });
   }
 

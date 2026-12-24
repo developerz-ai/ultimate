@@ -10,8 +10,9 @@ import styles from './admin.module.scss';
 import { type AuditEntry, type AuditQuery, auditCursorOf, auditEntryMatches } from './audit';
 import { AUDIT_OUTCOMES, type AuditRequest, auditHref, auditRequestOf } from './audit-request';
 import { canOperate } from './crud';
-import { AuditDiff, maskedFieldsOf, operationLabel } from './detail';
+import { AuditDiff, operationLabel } from './detail';
 import { rowPath } from './row-path';
+import { maskedFieldsOf } from './row-projection';
 import { type AdminScreen, guardedScreen } from './screen-frame';
 import { adminSearch } from './search';
 

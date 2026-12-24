@@ -43,6 +43,7 @@ import {
   DEFAULT_QUEUE,
   isJobState,
   nackState,
+  nackUnstarted,
 } from './driver';
 import { evalCached } from './driver-redis-eval';
 import { typedRefusals } from './driver-redis-refusal';
@@ -59,6 +60,7 @@ import {
 } from './driver-redis-scripts';
 import { redisSettleDebt } from './driver-redis-settle';
 import { redisStepStore, stepsOf } from './driver-redis-steps';
+import { REDIS_START_STRANDED } from './driver-redis-stranded';
 import { JobDuplicateError } from './errors';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { redisTenantJobs } from './job-status-redis';
@@ -161,7 +163,12 @@ const namespaceField = (
 ): string => JSON.stringify([request.name, request.tenantId ?? '', request.idempotencyKey]);
 
 /** One request as `ENQUEUE_ONE` reads it: `ENQUEUE_ARITY` fields, in its order. */
-function enqueueArgs(request: EnqueueRequest, runId: string, at: number): (string | number)[] {
+function enqueueArgs(
+  request: EnqueueRequest,
+  runId: string,
+  at: number,
+  endedTtlMs: number,
+): (string | number)[] {
   return [
     request.id ?? uuidV7(),
     request.name,
@@ -177,7 +184,8 @@ function enqueueArgs(request: EnqueueRequest, runId: string, at: number): (strin
     request.enqueuedBy ?? '',
     namespaceField(request),
     request.expiresAt ?? '',
-    request.onConflict === 'replace' ? '1' : '',
+    request.onConflict === 'replace' ? endedTtlMs : '',
+    request.compensates === true ? '1' : '',
   ];
 }
 
@@ -212,6 +220,8 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
     name: 'redis',
     steps: redisStepStore({ ns, run, client }),
     tenantJobs: redisTenantJobs({ run, stamp, endedTtlMs: deadTtlMs }),
+    startStranded: async (_names, limit) =>
+      Number(await run(REDIS_START_STRANDED, [stamp(), limit])),
     settleDebt: redisSettleDebt({
       run,
       ...(injected === undefined ? {} : { clock: injected }),
@@ -236,7 +246,8 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
 
     async enqueue(request): Promise<EnqueueResult> {
       const runId = request.runId ?? uuidV7();
-      const reply = list(await run(REDIS_ENQUEUE, enqueueArgs(request, runId, nowMs(clock))));
+      const args = enqueueArgs(request, runId, nowMs(clock), deadTtlMs);
+      const reply = list(await run(REDIS_ENQUEUE, args));
       const answer = answerOf(reply, 0, runId);
       if (reply[0] === 'deduped' && request.onConflict === 'error') {
         throw new JobDuplicateError({
@@ -256,7 +267,7 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
       const at = nowMs(clock);
       const runIds = requests.map((request) => request.runId ?? uuidV7());
       const args = requests.flatMap((request, index) =>
-        enqueueArgs(request, runIds[index] ?? uuidV7(), at),
+        enqueueArgs(request, runIds[index] ?? uuidV7(), at, deadTtlMs),
       );
       const reply = list(await run(REDIS_ENQUEUE_MANY, args));
       return runIds.map((runId, index) => answerOf(reply, index * 3, runId));
@@ -331,7 +342,7 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
         stamp(),
         nackState(nackOptions),
         nackOptions.delayMs,
-        nackOptions.countsAsAttempt === false ? '0' : '1',
+        nackUnstarted(nackOptions) ? '' : nackOptions.countsAsAttempt === false ? '0' : '1',
         error === undefined ? '0' : '1',
         error ?? '',
         error === undefined ? '' : (nackOptions.stack ?? '').slice(0, MAX_ERROR_STACK_LENGTH),

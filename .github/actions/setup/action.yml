@@ -143,6 +143,10 @@ runs:
         # 30-36% faster in parallel (12 cores). `bun.lock` nests the
         # `@babel/helper-module-transforms` subtree again.
         bun-version: '1.5.0'
+        # The download, not the action's own cache of it: 2 s in the jobs that already said so
+        # (release.yml, compat.yml) against 3.1 s to restore the 75 MB entry, and one entry per OS
+        # per pull request held 1.1 GB of the repository's 10 GB cache cap (2026-12-23).
+        no-cache: true
     # The install cache holds the packages bun.lock RESOLVES — its `"packages"` section — and
     # nothing in the `"workspaces"` section above it, which is where a release rewrites every
     # workspace's version. Keyed on the whole file, each release (7 in two days, 2026-11-10/11)

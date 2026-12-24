@@ -50,7 +50,9 @@ function recording(dockerCode = 0, running = { before: '', after: 'postgres\n' }
     const ps = command.includes('ps');
     if (command.includes('up')) upped = true;
     const code = command[0] === 'docker' && !ps ? dockerCode : 0;
-    const stdout = ps ? (upped ? running.after : running.before) : '';
+    // A `bun test` that finished says so: with no summary it reads as one cut short.
+    const summary = command[0] === 'bun' ? ' 1 pass\n 0 fail\nRan 1 test across 1 file.\n' : '';
+    const stdout = ps ? (upped ? running.after : running.before) : summary;
     return { command, code, ok: code === 0, stdout, stderr: '', durationMs: 0 };
   };
   return { calls, runner };
@@ -68,6 +70,8 @@ const ctxOf = (root: string, runner: Runner, only?: VerifyContext['only']): Veri
   env: {},
   ...(only === undefined ? {} : { only }),
 });
+
+const DOWN = 'docker compose -f docker/docker-compose.test.yml down';
 
 describe('the live step starts the test database it needs', () => {
   test('floor holds live, nothing answers: compose starts first, the suite sees its env', async () => {
@@ -126,7 +130,6 @@ describe('the live step starts the test database it needs', () => {
 });
 
 describe("the 'left running' warning follows what compose started, not the Postgres verdict", () => {
-  const DOWN = 'docker compose -f docker/docker-compose.test.yml down';
   const reachable = (): VerifyStep =>
     withTestServices(
       bareTestStep('live'),
@@ -160,8 +163,11 @@ test('the gate itself wires the live step through the wrap', () => {
 });
 
 describe('one line says which stack the suites got', () => {
-  async function run(state: 'up' | 'cold') {
+  const redis = (root: string): string => psLine('shop-test', 'redis', root);
+
+  async function run(state: 'up' | 'cold' | 'shared') {
     const root = await fixtureApp(['live']);
+    const other = state === 'shared' ? await fixtureApp(['live']) : root;
     let started = state === 'up';
     const runner: Runner = async (command) => {
       const line = command.join(' ');
@@ -173,7 +179,19 @@ describe('one line says which stack the suites got', () => {
         ok: true,
         code: 0,
         stdout:
-          listed && started ? psLine('shop-test', 'postgres', root) : running ? 'postgres\n' : '',
+          command[0] === 'bun'
+            ? ' 1 pass\n 0 fail\nRan 1 test across 1 file. [1.00ms]\n'
+            : command[0] === 'git'
+              ? 'samefirstcommit\n'
+              : state === 'shared' && listed
+                ? [psLine('shop-test', 'postgres', other), started ? redis(root) : ''].join('\n')
+                : state === 'shared' && command.includes('--status')
+                  ? `postgres\n${started ? 'redis\n' : ''}`
+                  : listed && started
+                    ? psLine('shop-test', 'postgres', root)
+                    : running
+                      ? 'postgres\n'
+                      : '',
         stderr: '',
         durationMs: 0,
       };
@@ -181,25 +199,35 @@ describe('one line says which stack the suites got', () => {
     const said: string[] = [];
     const step = withTestServices(
       bareTestStep('live'),
-      async () => state === 'up',
+      async () => state !== 'cold',
       async () => 'ok',
       (line) => said.push(line),
     );
-    await step.run(ctxOf(root, runner));
-    return said;
+    const { warnings = [] } = await step.run(ctxOf(root, runner));
+    return { said, warnings };
   }
 
+  test('a service started into another checkout’s stack is still a warning: the line names no stop', async () => {
+    const { said, warnings } = await run('shared');
+    expect(said[0]).toStartWith('services: shared shop-test');
+    expect(warnings.join('\n')).toContain('redis');
+    expect(warnings.join('\n')).toContain(DOWN);
+  });
+
   test('a stack already up is reported as reused, with how to stop it', async () => {
-    const said = await run('up');
+    const { said } = await run('up');
     expect(said).toHaveLength(1);
     expect(said[0]).toStartWith('services: reused shop-test');
     expect(said[0]).toContain('x clean --services');
   });
 
-  test('a cold start is reported as started', async () => {
-    const said = await run('cold');
+  // Once: a warning beside the line ended a new app's first green gate on "with 1 warning(s)".
+  test('a cold start is reported as started, with how to stop it, and is no warning', async () => {
+    const { said, warnings } = await run('cold');
     expect(said).toHaveLength(1);
     expect(said[0]).toStartWith('services: started shop-test');
+    expect(said[0]).toContain('x clean --services');
+    expect(warnings).toEqual([]);
   });
 });
 

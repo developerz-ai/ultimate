@@ -168,10 +168,12 @@ default store at `replicas: 6` is six ledgers of twenty million, which is a budg
 | The repair turn replays the tool call's arguments, never an empty `text` | an answer through the `respond` tool leaves `text` empty, and an empty text block is a 400 — the repair came back as `X_AI_PROVIDER_UNAVAILABLE` |
 | `reserve()` **debits, then checks** | the in-memory scopes check and debit with no `await` between, the store's through its atomic `take`; a read-then-write let concurrent calls — one request per scope racing one org key — all read the same `spent()` and all pass. `record` reconciles and `release` gives it back |
 | A reconcile writes the **store first**, the in-memory counters only once every write landed | a `BudgetStore.add` that throws while booking a paid call leaves the ledger where `reserve` put it (a write that landed on one scope before the next threw is taken back), so the gateway's release of the whole reservation lands at zero — moving the counters first left them at `actual − 2 × reserved`, negative, a ceiling admitting more than it declares |
-| The cache key is every tool **whole**, through core's `fingerprint` | every `llm()` tool is named `respond`, so a key over names served an answer shaped for an old `output` schema; a cache `set` that throws is logged, never turned into a failure of a call already paid for |
-| A refusal is never cached | a cached one keeps serving a classifier decision after the prompt was fixed |
+| The cache key is every tool **whole**, through core's `fingerprint` | every `llm()` tool is named `respond`, so a key over names served an answer shaped for an old `output` schema; a cache `set` that throws is logged, never turned into a failure of a call already paid for; a `get` that throws, or an entry that does not parse, is a logged miss (`ai.cache.read_failed`) and the model is asked |
+| A refusal is never cached, nor an answer with no text and no tool call | a cached one keeps serving a classifier decision after the prompt was fixed, or a blank the model said once |
 | A cache hit reads zero `usage`, `cost` and `costExact`, in the same currency | it is not debited, so a meter summing the stored figures read more than the budget beside it |
 | `retry` is **core's `RetryPolicy`**; the default is full jitter (`DEFAULT_GATEWAY_RETRY`: `{ attempts: 3, base: 500, max: 8_000, jitter: 'full' }`) | synchronised retries from N workers reproduce the rate limit. `backoffMs` is `@ultimat3/core`'s `backoffDelay` over the policy, `timeBudgetMs` bounds the whole call across providers and a `fallbackModels` chain, checked before every call after the first (`providerGateway({ clock })` injects its clock), and the roll is `providerGateway({ random })` — injectable, so the schedule is a unit test rather than a range |
+| A **`Retry-After`** on a retryable status is waited instead of the curve: whole, its spread on top (core's `jitterStatedDelay`) | asked sooner, the host refuses again. The cap is your own `retry.max`, a minute under the default policy (`DEFAULT_GATEWAY_RETRY.max` caps the curve), and the caller's time left: `retry.timeBudgetMs` or the request's `ctx.deadlineAt`. A longer wait is not slept: the next provider, then the next model, is asked at once; with none left the error carries `retry: 'retry-after'` and `meta.retryAfterSeconds`, which a job's own retry and the HTTP `Retry-After` header read. The caller's `signal` ends the wait. A stream never waits, and its error carries the same fields |
+| **Every failed attempt is billed** to the budget, `generate()` as `stream()` | above `STREAM_ONLY_MAX_TOKENS` a `generate()` streams underneath: an answer cut half way records the usage the wire reported, and a retry or a second provider adds its bill to it |
 | **One breaker per provider**, on by default: `{ failures: 5, cooldownMs: 30_000 }` (`DEFAULT_GATEWAY_BREAKER`) | a provider that ran out its retries five passes in a row is skipped, no call and no sleep, until one probe after the cooldown answers; without it every call re-spent every attempt on a dead provider. `providerGateway({ breaker })` takes `GatewayBreakerOption`, `((provider) => Breaker) \| 'off'`: your own core `breaker({ … })` per provider, or `'off'` for the old behaviour. A stream goes to the first provider whose breaker admits it |
 | A 4xx is never retried **except 408, 409 and 425** | the same body gets the same rejection and burns the budget — but a request the server stopped reading (408), a round a concurrent writer won (409) and a handshake that had not finished (425) are transient by construction, and core's `isRetryableStatus` is the one table that says so |
 
@@ -208,7 +210,8 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 | A stream cut before `message_stop` **throws** | a truncated answer reporting `end_turn` is wrong with no signal |
 | `[DONE]` with a tool call still open **throws** | the OpenAI format has no per-call stop event, so the finish reason is the only close there is; the sentinel alone cannot tell "finished asking" from "cut mid-arguments" |
 | A body with no frame boundary in it **throws** | an SSE peer that never completes a frame is an unbounded allocation no read deadline interrupts |
-| An in-band `error` frame carries a status | `overloaded_error` mid-stream retries like a 529 on the handshake |
+| An in-band `error` carries a status: the 4xx or 5xx its `code` states (OpenRouter's and vLLM's number, LiteLLM's string), else the one its `type` implies, else 500. Read off a 200 body, a frame, or a choice | `overloaded_error` mid-stream retries like a 529 on the handshake; a 402 is asked once and never falls over |
+| `[DONE]` and `message_stop` **end the stream**, open socket or not | a proxy that keeps the upstream connection alive held a complete, billed answer back until an idle timeout failed it |
 
 ## Embeddings
 
@@ -460,7 +463,7 @@ invocation is an ordinary one, marked so the model half streams. Two consequence
 | the `done` chunk carries the validated value; text increments are **unvalidated** | a schema cannot be checked until the last token has landed |
 | **no repair turn** — a bad shape is `X_LLM_STREAM_INVALID` | the consumer has already read the tokens; a second answer over the top is two answers to one question. The fix names the non-streaming call |
 | the budget is reserved **before the first token** and reconciled at `done` | unchanged from `generate()`; a stream that throws or is abandoned after the provider's first byte records the usage the wire reported, one aborted after its request was sent records the prompt's estimate, and only one never sent (or refused by the provider) releases (31.15.0) |
-| no `respond` tool is offered | a tool call is emitted whole, so forcing one leaves nothing to stream — the answer is prose, and its JSON parse is what a non-string `output` validates |
+| no `respond` tool is offered | a tool call is emitted whole, so forcing one leaves nothing to stream — the answer is prose, and its JSON parse is what a non-string `output` validates: the whole text, else the fenced block in it. A code fence inside a JSON string is part of the value |
 | lazy | nothing is authorised, budgeted or sent until the first pull |
 
 ### Streaming on the wire
@@ -986,8 +989,14 @@ everyone to lower thresholds until they measure nothing.
 
 ```ts
 // app/support/summarize.evals.ts — the declaration the gate reads
-import { defineEval, exact, jsonSchemaValid } from '@ultimat3/ai';
-import { summarize } from './prompts';
+import { contains, defineEval, definePrompt, jsonSchemaValid } from '@ultimat3/ai';
+
+// in an app: exported from the feature's own prompts.ts, and imported here
+const summarize = definePrompt<{ ticket: string }>({
+  id: 'summarize',
+  version: '1.0.0',
+  template: 'Answer JSON with `category` and `summary` for this ticket: {{ticket}}',
+});
 
 export const summarizeEval = defineEval({
   name: 'summarize',
@@ -996,7 +1005,7 @@ export const summarizeEval = defineEval({
     { name: 'refund', vars: { ticket: 'I want my money back' }, expected: 'billing' },
     { name: 'outage', vars: { ticket: 'the site is down' }, expected: 'incident' },
   ],
-  scorers: [exact, jsonSchemaValid(['category', 'summary'])],
+  scorers: [contains, jsonSchemaValid(['category', 'summary'])],
   baseline: import.meta.resolve('./summarize.baseline.json'),   // committed scores
   tolerance: 0.05,                                              // how far one may fall
 });
@@ -1269,8 +1278,9 @@ database message in a tool result is a disclosure nothing can recall.
 
 **`X_AI_PROVIDER_UNAVAILABLE` carries `retry: "retryable"` in `--json`, `As of 2026-08-23`**
 (`AI_ERROR_RETRY`) — it is the one transient code here, and it told every client `terminal` while the
-gateway itself was backing off and trying again. `retryable` and not `retry-after`: that spelling
-means the responder named a time, and no provider in this package parses `Retry-After` off a 429.
+gateway itself was backing off and trying again. `retry: "retry-after"` with
+`meta.retryAfterSeconds` only when the host named the wait: a `Retry-After` header on a retryable
+status, and, once the gateway gave up, one from every provider it asked (the soonest is reported).
 The half of the code that is NOT transient — no configured provider serves the model — carries a
 per-instance `terminal`, because that one is an `app.config.ts` edit. Every other code keeps core's
 fail-closed `terminal` default.

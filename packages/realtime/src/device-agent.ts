@@ -2,7 +2,6 @@
 // beat at the interval the node names, answer `request` frames, and redial on realtime's one
 // jittered backoff — or at the slot a draining node's `reconnect` frame assigns.
 
-import { reportError } from '@ultimat3/core';
 import { CLOSE } from './close-codes';
 import { DeviceWireVersionError } from './device-errors';
 import {
@@ -11,6 +10,7 @@ import {
   type DeviceInbound,
   decodeNodeFrame,
 } from './device-wire';
+import { dependencyFailures, reportFailure } from './failure-report';
 import type { JsonValue } from './json';
 import {
   defaultBackoff,
@@ -73,6 +73,8 @@ export function deviceAgent(options: DeviceAgentOptions): DeviceAgent {
   const schedule = options.schedule ?? timeoutScheduler;
   const backoff = options.backoff ?? defaultBackoff;
   const dial = options.dial ?? bunDial;
+  /** One per redial while the token cannot be fetched: said once, not once per attempt. */
+  const dials = dependencyFailures('device.agent_dial');
   let socket: AgentSocket | null = null;
   let open = false;
   let closed = false;
@@ -108,17 +110,15 @@ export function deviceAgent(options: DeviceAgentOptions): DeviceAgent {
       write({ type: 'response', id, frame: await options.onRequest(frame) });
     } catch (error) {
       // No answer is the answer: the node's deadline tells its caller, with the code that says so.
-      reportError(error, { source: 'realtime', scope: { operation: 'device.agent_request' } });
+      reportFailure(error, 'device.agent_request');
     }
   };
 
   // A node whose frames would be read by guessing — newer, or unversioned: close instead, and let
   // the backoff redial. A rolling deploy may land the next dial on a node speaking this version.
   const refuseWire = (current: AgentSocket, node: number | null): void => {
-    reportError(new DeviceWireVersionError({ spoken: DEVICE_WIRE_VERSION, node }), {
-      source: 'realtime',
-      scope: { operation: 'device.agent_wire_version' },
-    });
+    const skew = new DeviceWireVersionError({ spoken: DEVICE_WIRE_VERSION, node });
+    reportFailure(skew, 'device.agent_wire_version');
     current.close(CLOSE.versionSkew, 'X_DEVICE_WIRE_VERSION');
   };
 
@@ -150,8 +150,9 @@ export function deviceAgent(options: DeviceAgentOptions): DeviceAgent {
       // that nothing would ever close.
       if (closed) return;
       current = dial(options.url, { authorization: `Bearer ${token}` });
+      dials.passed();
     } catch (error) {
-      reportError(error, { source: 'realtime', scope: { operation: 'device.agent_dial' } });
+      dials.failed(error);
       attempt += 1;
       redialIn(policyDelay(backoff, attempt, options.rng));
       return;

@@ -3,7 +3,8 @@
 // for a zone because it cannot answer without one, and one that names UTC in its own name.
 
 import { describe, expect, test } from 'bun:test';
-import { isIsoDateTime } from '@ultimat3/schema';
+import { isIsoDateTime, t } from '@ultimat3/schema';
+import { arbitrary, sampleInput } from '@ultimat3/schema/sample';
 import { fromIso } from './instant';
 import {
   addPlainDays,
@@ -70,6 +71,15 @@ describe('unit · plainDate', () => {
     const pattern = new RegExp(PLAIN_DATE_PATTERN);
     expect(pattern.test('2026-03-14')).toBe(true);
     expect(pattern.test('2026-3-14')).toBe(false);
+  });
+
+  // The column publishes the pattern alone, so this is what `x exercise` and a contract test send.
+  test('an input generated off the exported pattern is a date this file accepts', () => {
+    const schema = t.string.pattern(new RegExp(PLAIN_DATE_PATTERN));
+    const drawn = Array.from({ length: 200 }, (_, seed) =>
+      arbitrary(schema, { seed, run: seed % 20 }),
+    );
+    expect([sampleInput(schema), ...drawn].filter((value) => !isPlainDate(value))).toEqual([]);
   });
 
   test('fields in, date out — an impossible day throws instead of rolling into next month', () => {

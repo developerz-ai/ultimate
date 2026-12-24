@@ -220,7 +220,7 @@ describe('pageSocket over the real in-page engine', () => {
     const client = pageSocket('useConnection');
     // Found by url, never by position: an engine another file left alive in this process can
     // redial through the swapped constructor first, and that dial is not this page's.
-    const url = `${TARGET.url}?build=b1`;
+    const url = `${TARGET.url}?build=b1&refused=frame`;
     const mine = (): FakeWebSocket | undefined =>
       FakeWebSocket.opened.find((socket) => socket.url === url);
     await until(() => mine() !== undefined);

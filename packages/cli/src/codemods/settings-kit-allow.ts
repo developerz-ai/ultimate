@@ -5,6 +5,8 @@
 
 import { isJsonObject } from '@ultimat3/core';
 import type { Codemod } from './codemod';
+import { appLineWidth } from './filtered-write-chain-ast';
+import { printJson } from './json-layout';
 
 export const SETTINGS_FILE = '.claude/settings.json';
 export const KIT_ALLOW: readonly string[] = [
@@ -43,7 +45,7 @@ export const codemod: Codemod = {
     const missing = KIT_ALLOW.filter((entry) => !allow.includes(entry));
     if (missing.length === 0) return { changed: [], skipped: [] };
     const next = { ...parsed, permissions: { ...permissions, allow: [...allow, ...missing] } };
-    await app.write(SETTINGS_FILE, `${JSON.stringify(next, null, 2)}\n`);
+    await app.write(SETTINGS_FILE, printJson(next, await appLineWidth(app)));
     return { changed: [SETTINGS_FILE], skipped: [] };
   },
 };

@@ -46,6 +46,7 @@ import { docTestPathFindings } from './doc-test-paths';
 import { dockerfileTemplateFindings } from './dockerfile-template';
 import { errorStatusCompleteness } from './error-map';
 import { errorRendering } from './error-render';
+import { fixCallFindings } from './fix-calls';
 import { fixProseFindings } from './fix-prose';
 import { gateStepFindings } from './gate-steps';
 import { generatorCountFindings } from './generator-counts';
@@ -285,6 +286,8 @@ export const errorCodeDocs: HostCheck = async (root) => {
  * 422 sites sat under a green gate — a convention that is not a build error does not exist.
  * `fixProseFindings` holds the same `fix:` lines to OPENING with a command or a code shape, on a
  * per-package ratchet: the rule says a fix is a command, and 987 lines were sentences.
+ * `fixCallFindings` asks whether the call a line opens with EXISTS: `db.<entity>.findById(id)` is on
+ * no handle, and three lines and two pages told readers to paste it.
  *
  * The completeness rule is deliberately NOT its own step: `VerifyStepName` is a closed union owned
  * by `@ultimat3/cli`, and a generated app would inherit a step name that only this repo can run.
@@ -305,6 +308,7 @@ export const ERROR_CHECKS: readonly HostCheck[] = [
   mockBuiltinFindings,
   throwFindings,
   fixProseFindings,
+  fixCallFindings,
   portProbeFindings,
   tempTreeFindings,
   // Every pin ratchet whose CLI has no other host check: the CLI verdict is the gate's.

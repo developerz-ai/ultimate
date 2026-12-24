@@ -50,6 +50,14 @@ const WORKAROUNDS: Readonly<Record<string, { readonly path: string; readonly tex
     path: 'bin/check',
     text: '#!/bin/sh\n# build first, or budgets is unmeasured\nbunx x build --target static\nexec bunx x verify\n',
   },
+  'stop-by-hand': {
+    path: 'bin/stop',
+    text: "#!/bin/sh\n# stops what bin/dev started\npkill -f 'x dev' || true\n",
+  },
+  'suite-sharding-wrapper': {
+    path: 'scripts/gate-parts.ts',
+    text: '// The gate in shards, one at a time: one x verify met the step deadline.\nexport const parts = 5;\n',
+  },
   'advisory-lock-by-hand': {
     path: 'apps/web/api/payouts.ts',
     text: "await sql.unsafe('select pg_advisory_xact_lock(' + key + ')');\n",

@@ -16,13 +16,14 @@ import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy
 import { parseScriptArgs } from './lib/args';
 import { changedSinceBase } from './lib/changed-files';
 import { unreleasedCheck } from './lib/changelog-unreleased-git';
-import { unitsToGate } from './lib/coverage-units';
+import { scheduledNames, unitsToGate } from './lib/coverage-units';
 import type { Finding } from './lib/log';
 import { renderFinding, report } from './lib/log';
 import type { RunResult } from './lib/run';
-import { DEFAULT_RUN_TIMEOUT_MS, LONG_RUN_TIMEOUT_MS, repoRoot, run } from './lib/run';
+import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import { stopTreeOnSignal } from './lib/stop-tree';
+import { judgeParts } from './preflight-parts';
 import type { PreflightStep, RerunTargets } from './preflight-plan';
 import {
   isOurs,
@@ -49,6 +50,8 @@ export interface StepResult {
   readonly ok: boolean;
   readonly ms: number;
   readonly findings: readonly Finding[];
+  /** Beside the step's line: a cut unit's reading, or why it has none. */
+  readonly note?: string;
 }
 
 const isFinding = (value: unknown): value is Finding =>
@@ -76,10 +79,14 @@ export function scriptDocument(output: string): { ok: boolean; findings: Finding
 
 /** A step that answered no document still answers: a finding with nowhere to point, so it counts. */
 const silent = (step: PreflightStep, result: RunResult): Finding => {
-  const cause = `${step.name} exited ${String(result.code)} with no verdict document: ${result.output.split('\n').slice(-3).join(' / ').slice(0, 300)}`;
+  const said = result.output.trim().split('\n').slice(-3).join(' / ').slice(0, 300) || '(nothing)';
   const fix = step.command.filter((word) => word !== '--json').join(' ');
   // One literal per code: the declaration scan reads `code: '…'`, never a ternary's branches.
-  if (result.timedOut) return { code: 'X_SPAWN_TIMED_OUT', cause, fix };
+  if (result.timedOut) {
+    const cause = `${step.name} did not finish within ${String(step.timeoutMs)} ms and was killed; the last it printed: ${said}`;
+    return { code: 'X_SPAWN_TIMED_OUT', cause, fix };
+  }
+  const cause = `${step.name} exited ${String(result.code)} with no verdict document: ${said}`;
   return { code: 'X_PREFLIGHT_STEP_FAILED', cause, fix };
 };
 
@@ -88,7 +95,7 @@ export async function runStep(
   step: PreflightStep,
   runner: StepRunner = run,
 ): Promise<StepResult> {
-  const timeoutMs = step.heavy ? LONG_RUN_TIMEOUT_MS : DEFAULT_RUN_TIMEOUT_MS;
+  const { timeoutMs } = step;
   // A heavy step is one reservation; the coverage gate it starts inherits it instead of queueing.
   const result = step.heavy
     ? await withHeavy(
@@ -159,6 +166,8 @@ export async function preflight(
   root: string,
   runner: StepRunner = run,
   scope: readonly string[] = [],
+  /** Told each step as it settles: a preflight stopped half way has still said what it knew. */
+  onStep: (result: StepResult) => void = () => undefined,
 ): Promise<Preflight> {
   // Before anything runs: without the toolchain, the step that notices points at a file no diff
   // touched, so its finding is counted as a teammate's and the verdict reads green.
@@ -191,15 +200,35 @@ export async function preflight(
   for (const path of rerunCandidates(diff.changed))
     if (await Bun.file(`${root}/${path}`).exists()) present.add(path);
   const rerun = rerunTargets(diff.changed, touched, (path) => present.has(path));
-  const steps = preflightSteps({ touched, moved, rerun });
+  const scheduled = scheduledNames(root, touched);
+  const steps = preflightSteps({ touched, moved, rerun, scheduled });
   const cheap = steps.filter((step) => !step.heavy);
   const results: StepResult[] = [];
+  const settle = (result: StepResult): StepResult => {
+    results.push(result);
+    onStep(result);
+    return result;
+  };
   for (let at = 0; at < cheap.length; at += CHEAP_AT_ONCE) {
     const batch = cheap.slice(at, at + CHEAP_AT_ONCE);
-    results.push(...(await Promise.all(batch.map((step) => runStep(root, step, runner)))));
+    for (const result of await Promise.all(batch.map((step) => runStep(root, step, runner))))
+      settle(result);
   }
-  for (const step of steps.filter((one) => one.heavy))
-    results.push(await runStep(root, step, runner));
+  const heavy = steps.filter((step) => step.heavy);
+  let red: string[] = [];
+  let since = Date.now();
+  for (const [at, step] of heavy.entries()) {
+    const unit = step.partOf;
+    if (unit !== undefined && heavy[at - 1]?.partOf !== unit) {
+      red = [];
+      since = Date.now();
+    }
+    const result = settle(await runStep(root, step, runner));
+    if (unit === undefined) continue;
+    if (!result.ok) red.push(step.name.replace(/^coverage /, ''));
+    if (heavy[at + 1]?.partOf === unit) continue;
+    settle({ name: `coverage ${unit}`, ms: 0, ...(await judgeParts(root, unit, red, since)) });
+  }
   const all = results.flatMap((result) => result.findings);
   const ours = all.filter((finding) => isOurs(finding, touched, diff.changed));
   const unreleased = await unreleasedCheck(root, {});
@@ -217,6 +246,10 @@ export async function preflight(
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
+/** One step's line: its mark, its time, and what is known beside it. */
+const stepLine = (step: StepResult): string =>
+  `${step.ok ? '✓' : '✗'} ${step.name} ${seconds(step.ms)}${step.note === undefined ? '' : ` — ${step.note}`}`;
+
 if (import.meta.main) {
   // Stopped, it stops the suites it started: an orphan kept the ledger reservation it inherited.
   stopTreeOnSignal('preflight');
@@ -229,10 +262,13 @@ if (import.meta.main) {
         fix: 'bun run preflight --json',
       }),
   });
-  const result = await preflight(repoRoot(), run, args.positionals);
+  const result = await preflight(repoRoot(), run, args.positionals, (step) => {
+    const codes = [...new Set(step.findings.map((finding) => finding.code))].join(', ');
+    process.stderr.write(`${SCRIPT}: ${stepLine(step)}${codes === '' ? '' : ` (${codes})`}\n`);
+  });
   const lines = [
     `touched: ${result.touched.join(', ') || 'no unit'} (since ${result.base ?? 'no base'})`,
-    ...result.steps.map((step) => `${step.ok ? '✓' : '✗'} ${step.name} ${seconds(step.ms)}`),
+    ...result.steps.map(stepLine),
     ...result.elsewhere.map((finding) => `elsewhere, not counted:\n${renderFinding(finding)}`),
     ...result.notices.map((finding) => `notice, not counted:\n${renderFinding(finding)}`),
   ];

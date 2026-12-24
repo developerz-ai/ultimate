@@ -10,7 +10,12 @@ import { join } from 'node:path';
 import { HEAVY_HOLD_ENV } from './heavy-env';
 import { flockBinding } from './heavy-flock';
 import { readLedger } from './heavy-ledger';
-import { E2E_LANE_PEAK_MB, TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
+import {
+  E2E_LANE_PEAK_MB,
+  REPO_E2E_PEAK_MB,
+  TEST_RUN_BASE_MB,
+  TEST_WORKER_PEAK_MB,
+} from './heavy-weights';
 import { machineLease, suiteWeight } from './test-slots';
 import { PARENT_RESERVE_BYTES } from './test-workers';
 import { readSuitePeaks } from './worker-peaks';
@@ -92,6 +97,16 @@ describe.skipIf(NO_FLOCK)('machineLease', () => {
     expect(suiteWeight('unit')).toEqual({
       unitMb: TEST_WORKER_PEAK_MB,
       baseMb: TEST_RUN_BASE_MB,
+    });
+    // This repository's own e2e, 64 files that boot and build apps, is not one app's browser lane.
+    const repository = join(import.meta.dir, '..', '..', '..');
+    expect(suiteWeight('e2e', undefined, repository)).toEqual({
+      unitMb: REPO_E2E_PEAK_MB,
+      baseMb: 0,
+    });
+    expect(suiteWeight('e2e', undefined, join(repository, 'examples', 'dummy'))).toEqual({
+      unitMb: E2E_LANE_PEAK_MB,
+      baseMb: 0,
     });
   });
 

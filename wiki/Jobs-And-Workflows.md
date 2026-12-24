@@ -94,7 +94,7 @@ External brokers are not exempted: the outbox table stays the transactional reco
 | API | Semantics |
 |---|---|
 | `step.run(name, fn)` | executes `fn` once ever. Result persisted under `(runId, name)`. On replay, returns the stored result without calling `fn`. **It answers what it stored, on the first run too**, and its type says so (`StepOutput<T>`, the JSON form): a `Date` is a string, so a body writes `new Date(value)` at the read; a miss stored from `undefined` is `null`, so compare `=== null`; a `bigint` or a cycle is `X_STEP_OUTPUT_UNSERIALIZABLE`, terminal. Return a cursor or a small plain view, not a page of rows: past a declared `job({ stepOutputMax })` bytes of JSON — undeclared, past 256 KiB (`STEP_OUTPUT_MAX_BYTES`): a 300 KiB output fails the job — it is `X_STEP_OUTPUT_TOO_LARGE`, terminal, nothing stored (since 32.0.0) — every attempt loads every output of its run, so persist the payload and return its key, as `exportRows()` and `backfill()` do. `fn` receives an `AbortSignal` — this step's ceiling and the run's cancellation, whichever fires first |
-| `step.run(name, fn, { compensate })` | `compensate(output, { signal })` undoes the step if the run fails **for good** — never on a retry, a cancel, a drain or a suspension. Needs `job({ compensates: true })`, else `X_JOB_DECLARATION_INVALID`. See [Compensation](#compensation) |
+| `step.run(name, fn, { compensate })` | `compensate(output, { signal })` undoes the step once the run will not finish: failed **for good**, or cancelled — never on a retry, a drain or a suspension. Needs `job({ compensates: true })`, else `X_JOB_DECLARATION_INVALID`. See [Compensation](#compensation) |
 | `step.run(name, fn, { once: true })` | at most once, ever: `started` is persisted **before** `fn`; a replay finding it (or `failed`) without `completed` stops with terminal `X_STEP_OUTCOME_UNKNOWN` and never calls `fn`. `x jobs resolve-step <id> <step> --ran --output '<json>'` or `--not-ran`, then `x jobs retry <id>` |
 | `step.sleep(duration)` | persists a wake time, releases the worker, and the job resumes in a fresh process. No held connection, no timer in memory. `'3d'` is safe |
 | `step.waitForEvent(name, event, { schema, match, timeout })` | suspends until a matching event arrives (webhook, another action, a user click) or the timeout fires. Returns the payload parsed by the required `schema`, or `undefined` on a timeout. A payload the schema refuses is `X_JOB_EVENT_INVALID`, terminal, on a hit or a replay. `publishEvent` inside a transaction commits and rolls back with it. **An event committed after the wait began is that wait's, whatever its stamp**: the wait records the database snapshot it began under and also matches every event that snapshot could not see. "After the wait began" is read off the event bus's own clock — the database's, on the stored bus — so a worker whose clock runs ahead still sees an event published a moment later. **On the Postgres bus the publish wakes its waiters in the same statement** (as booted over the app's own queue): the run resumes on the worker's next pass, and the backstop poll is 15 min (96 replays per 24 h wait, was 2,880). Any other bus polls every 30 s. **The wait needs a stored bus outside development and test:** on a bus answering `stored: false` (the in-memory `memoryEventBus()`, whose events live in ONE process's heap) a `step.waitForEvent` is `X_DRIVER_UNAVAILABLE` when `isLocal()` is false, because one process's heap cannot hold an event another process must deliver, so parking would sit to the 24 h timeout and resolve `undefined`, silent because nothing is written before the timeout. Under `isLocal()`, and on any `stored: true` bus, it parks and resolves exactly as before. Install `eventBus: postgresEventBus({ executor })` in `apps/<app>/runtime.ts`, or pass `events: postgresEventBus({ executor })` to `executeJob()`. A declared `eventPoll` wins either way |
@@ -141,7 +141,8 @@ export const checkout = job({
 
 | Rule | Behaviour |
 |---|---|
-| when | only once the run has failed **for good** — attempts spent, or a terminal code |
+| when | once the run will not finish: attempts spent, a terminal code, `timeout`, `stepTimeout`, a cancel. Never a retry, a drain or a suspension: those go on |
+| a cancel | a run with something to undo answers `ready` (`running` once the undo has begun) and ends `cancelled` when the last undo has run. An edit that was waiting on it is stopped with it. An enqueue of its key sent **after** the cancel is a new run: answered `deduped: false` with its own ids, and started when the undo has ended — until then `x jobs show` finds no row under that id. The same cancel sent again changes nothing |
 | order | last-in first-out, each as step `compensate:<name>`: a replay skips what ran |
 | durable | step `unwinding` is written before the first compensator; seen on any later attempt, the body replays only to re-register its compensators and the run unwinds. `x jobs retry` continues the unwind, never the forward path |
 | crash on the final attempt | the row carries 2 attempts past `retry.attempts` (`UNWIND_MARGIN`, shown in `x jobs show` as `maxAttempts`); the claim re-offers it and it unwinds. Two more lapses bury it, `unwinding` visible |
@@ -226,9 +227,9 @@ export async function onDocSaved(docId: string, revision: number): Promise<void>
 
 | Option | Rule |
 |---|---|
-| `onConflict: 'replace'` | debounce. A row of this job under the same key still `ready` or `delayed` takes this `input` and `runAt`, in one statement (`SQL_ENQUEUE_REPLACE`). A `running` or `suspended` holder is untouched — the enqueue is the plain dedupe. Answered `{ deduped: true }` with the holder's ids either way. The holder takes this request's `expiresAt` too — or none, when this request names none. Fenced by request order: a replace no newer than the input a row of the key already holds, live or finished, moves nothing and starts no run — an outbox row the relay publishes again after a crash never puts old input back |
+| `onConflict: 'replace'` | debounce. A row of this job under the same key still `ready` or `delayed` takes this `input` and `runAt`, in one statement (`SQL_ENQUEUE_REPLACE`). A `running` or `suspended` holder, or one unwinding its compensations, is untouched — the enqueue is the plain dedupe. A waiting holder that was ever claimed (a retry in its backoff, a run a drain handed back) starts a NEW run on the same row: another `runId`, attempt 0, so no step replays the old input's result (`As of 2026-12`). Answered `{ deduped: true }` with the holder's ids either way. **A job with `compensates: true` never has a started run cut short**: behind such a waiting holder the edit waits on that run instead, and starts as a row of its own when it completes, dies or is undone ([Compensation](#compensation)). The holder takes this request's `expiresAt` too — or none, when this request names none. Fenced by request order: a replace no newer than the input a row of the key already holds, live or finished, moves nothing and starts no run — an outbox row the relay publishes again after a crash never puts old input back |
 | `onConflict: 'dedupe'` | the default: the first payload wins |
-| `expiresAt` | epoch ms past which the work is worthless. A claim that finds the row still waiting after it settles it `failed`, `lastError` `JOB_EXPIRED` (`'expired'`), never running the body; `onSettled` hears `dropped`, at least once (the claim records the debt in the same write). Only a row never claimed expires: a started run — a retry waiting out its backoff included — never is. `x jobs retry` clears the expiry. Lazy: no index, no sweep — an expired row stays `ready`/`delayed` until a claim reaches it |
+| `expiresAt` | epoch ms past which the work is worthless. A claim that finds the row still waiting after it settles it `failed`, `lastError` `JOB_EXPIRED` (`'expired'`), never running the body; `onSettled` hears `dropped`, at least once (the claim records the debt in the same write). A start-by time: a run whose body ever started never expires, however it came back to the queue — a retry in its backoff, a drain, a lost lease (`As of 2026-12`). `x jobs retry` clears the expiry. Lazy: no index, no sweep — an expired row stays `ready`/`delayed` until a claim reaches it |
 | inside a transaction | both are staged with the row (`x_outbox.on_conflict`, `x_outbox.expires_at`); the relay publishes such a row alone through `driver.enqueue`, in staged order, while plain rows around it keep batching |
 
 ## Concurrency, rate limits, queues, retry
@@ -255,7 +256,7 @@ export const syncCrm = job({
 | `concurrency: 4` | max simultaneous runs of **this job**, fleet-wide | one `x_job_leases` row per **held slot**, keyed `(lease_key, slot)` — the primary key is what serialises two workers reaching for the same slot. A driver with no `LeaseStore` refuses the job at worker start (`X_JOB_CONCURRENCY_UNENFORCEABLE`) rather than capping per process |
 | `concurrency: { key, limit }` | max simultaneous runs **sharing one key** — "one run per account" | the same lease rows, one set per `key(input)`. `key` answers a non-empty string of at most 200 characters; `limit` is a whole number, 1 or more |
 | `concurrency.whenBusy` | what a claim over the cap does. `'wait'` (default): the run stays queued, no attempt burned. `'fail'`: the run settles **`failed`** with `X_JOB_KEY_BUSY`, its body never runs, nothing retries it, and it is not a dead letter | the worker, at claim. A plain number always waits |
-| `limiter: vendorApi` | a **named fleet budget** several jobs share — "the payment provider takes 10 calls a second and 4 at once, whichever job makes them". Declare `export const vendorApi = limiter('vendor-api', { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 })` ONCE at module scope and import it into every `job({ limiter })`. `rate` is at most `limit` starts in any `windowMs` (sliding, no burst past it); `concurrency` is runs holding it at once. Either or both. `As of 2026-11-14` | the installed driver's `JobDriver.leases` — `x_job_leases` rows keyed `limiter:<name>:rate` (one per start, TTL the window) and `:concurrency` (one per held slot, renewed, released at the end) — gated around the BODY, ahead of the first `step.run`. A run over it throws `X_RATE_LIMITED`, deferred to when the oldest start lapses (1 s for a full concurrency cap) with the attempt **uncounted**. A start is an entry before any step completed or suspended: a resume after `step.sleep`/`waitForEvent`, or a retry past a completed step, spends no rate; a retry after a failed first step spends again. The slot's TTL and renewal are the worker's (visibility timeout, heartbeat, `schedule`). Whole numbers ≥ 1, `rate.limit` and `concurrency` ≤ 1,000, one set of numbers per name: `X_JOB_DECLARATION_INVALID`. No lease store: `X_JOB_CONCURRENCY_UNENFORCEABLE` at worker start. `.describe().limiter` is `{ name, rate, concurrency }`. Pinned by `limiter.live.test.ts` (two replicas, one Postgres). **Outside a job** — an action, a route, a step of a job declaring none: `await withLimiter(vendorApi, () => vendor.quote(input), { caller: 'checkout.quote' })`, the same gate over the same rows (`As of 2026-12`). Every call spends the rate; over budget is `X_RATE_LIMITED` with `meta.retryAfterSeconds` and `fn` never ran — it never waits on the fleet. **Inside code already holding the same limiter** (its `job({ limiter })` body, an outer `withLimiter`) a call reuses that admission, no second slot or stamp, one call at a time: parallel siblings (`Promise.all`) wait their turn, in call order — never refused by their own holder. The slot stays held until every sibling settled, even after `Promise.all` failed fast; a borrow whose wait would close a cycle across two held limiters is admitted afresh |
+| `limiter: vendorApi` | a **named fleet budget** several jobs share — "the payment provider takes 10 calls a second and 4 at once, whichever job makes them". Declare `export const vendorApi = limiter('vendor-api', { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 })` ONCE at module scope and import it into every `job({ limiter })`. `rate` is at most `limit` starts in any `windowMs` (sliding, no burst past it); `concurrency` is runs holding it at once. Either or both. `As of 2026-11-14` | the installed driver's `JobDriver.leases` — `x_job_leases` rows keyed `limiter:<name>:rate` (one per start, TTL the window) and `:concurrency` (one per held slot, renewed, released at the end) — gated around the BODY, ahead of the first `step.run`. A run over it throws `X_RATE_LIMITED`, deferred to when the oldest start lapses (1 s for a full concurrency cap) with the attempt **uncounted**. A start is an entry before any step completed or suspended: a resume after `step.sleep`/`waitForEvent`, or a retry past a completed step, spends no rate; a retry after a failed first step spends again. The slot's TTL and renewal are the worker's (visibility timeout, heartbeat, `schedule`). Whole numbers ≥ 1, `rate.limit` and `concurrency` ≤ 1,000, one set of numbers per name: `X_JOB_DECLARATION_INVALID`. No lease store: `X_JOB_CONCURRENCY_UNENFORCEABLE` at worker start. `.describe().limiter` is `{ name, rate, concurrency }`. Pinned by `limiter.live.test.ts` (two replicas, one Postgres). **Outside a job**: [`withLimiter()`](#spending-a-limiter-outside-a-job--withlimiter). |
 | per-process rate | starts per window, per tenant, in ONE worker | `concurrencyLimiter({ ratePerTenant })` on the worker — **per process**, multiplied by the replica count and by each container's processes; a fleet budget is `limiter` above. A start is a body that ran: a claim handed back over `job.concurrency`, or refused by its key, spends none |
 | a budget keyed by **request data** (per customer, per API key) | one bucket per key every worker spends | `@ultimat3/http`'s limiter over the store the boot installs on every role, as the body's FIRST lines, ahead of the first `step.run`: `const vendor = rateLimiter({ config, store: installedRateLimitStore() }); assertRateLimitScope(config, vendor); await vendor.assert(key, bucket)`, with `config = resolveRateLimitConfig({ scope: 'shared', buckets: { vendor: toBucket('<job>', { limit, windowMs }) }, defaultBucket: 'vendor' })` at module scope. `assertRateLimitScope` refuses one process' memory under `'shared'` (`X_RATE_LIMIT_NOT_SHARED`). A refusal is `X_RATE_LIMITED`, deferred uncounted like `limiter`'s. Pinned by `rate-recipe.job.test.ts` |
 | `maxInFlight` | max simultaneous runs in **one worker container**, across every queue it serves — Sidekiq's `concurrency`; a container running N processes splits it across them (`As of 2026-11`). `jobs.maxInFlight` in `app.config.ts`, or `jobWorker({ maxInFlight })`; unset, no process cap | read before every claim, so a worker at the cap claims nothing; each run that ends frees one claim at once. The per-queue `jobs.concurrency` slots still bound each queue under it. A pass splits its room over the queues (`ceil(room / queues left)`), hands what an empty queue leaves to the next, and starts after the last queue served — no queue starves. `worker.stats().maxInFlight`, gauges `job_worker_in_flight` / `job_worker_capacity`. `0`, fractional, `NaN`, `Infinity`: `X_INVARIANT` / `X_CONFIG_INVALID` |
@@ -290,6 +291,59 @@ Processes contain it: a container with `cpus: '2'` runs two worker processes ([P
 | slots per container | `jobs.concurrency: { heavy: <processes> }`: one slot per process, so a burn stalls only itself |
 | chunks | break the section into chunks and `await lease.renew()` between them ([Observability](#observability)), or `step.run` per chunk |
 | a longer lease | raise `visibilityTimeoutMs` above the longest synchronous section, knowing a crashed worker's jobs wait that long to be re-run |
+
+### Spending a limiter outside a job — `withLimiter()`
+
+**One vendor budget, spent by a job and by a request alike.** `job({ limiter })` waits for the budget; `withLimiter(limiter, fn)` never waits: over budget it refuses with nothing run, and the caller decides what "later" means. `As of 2026-12`.
+
+```ts
+import { action, t } from '@ultimat3/action';
+import { outbound } from '@ultimat3/core/outbound';
+import { job, limiter, withLimiter } from '@ultimat3/jobs';
+import { can } from '@ultimat3/policy';
+
+// Declared once, at module scope: 10 calls a second and 4 at once, across the whole fleet.
+export const ratesApi = limiter('rates-api', {
+  rate: { limit: 10, windowMs: 1_000 },
+  concurrency: 4,
+});
+
+const Rate = t.object({ rate: t.number });
+const fetchRate = async (pair: string): Promise<{ rate: number }> => {
+  const url = `https://rates.example/v1/${encodeURIComponent(pair)}`;
+  const answer = await outbound({ url, vendor: 'rates', dial: 'named', deadlineMs: 5_000 });
+  return answer.json(Rate);
+};
+
+// A request: refused at once when the budget is spent, X_RATE_LIMITED with `Retry-After`.
+export const quoteRate = action({
+  input: t.object({ pair: t.string }),
+  output: Rate,
+  policy: can('rate:read'),
+  handle: ({ input }) =>
+    withLimiter(ratesApi, () => fetchRate(input.pair), { caller: 'rates.quote' }),
+});
+
+// A job: the same budget, and a run over it is deferred with its attempt uncounted.
+export const refreshRate = job({
+  input: t.object({ pair: t.string }),
+  idempotencyKey: ({ pair }) => `refresh-rate:${pair}`,
+  tenant: 'none',
+  retry: { attempts: 5, backoff: 'exponential' },
+  limiter: ratesApi,
+  run: async ({ input }) => fetchRate(input.pair),
+});
+```
+
+| Rule | Detail |
+|---|---|
+| one budget | both spend the same `x_job_leases` rows, through the installed job driver |
+| every call is a start | it spends the rate, inside a resumed job run too |
+| over budget | `X_RATE_LIMITED` (429), `meta.retryAfterSeconds`; `fn` never ran. `caller` names who was refused in the cause. A slot that is free and was taken by another start a moment sooner is asked for again, up to 32 times; past that the refusal says so and names 1 second, never the window |
+| `fn` ignores its signal | inside a job, `timeout` or `stepTimeout` ends the run, the job retries and the slot goes back; the abandoned call may still be on the wire beside the next one. Outside a job nothing ends it: the slot is held until `fn` settles |
+| nested under the same limiter | inside `job({ limiter })`'s body or an outer `withLimiter`, the held admission is reused, one nested call at a time: `Promise.all` siblings run in call order, never refused by their own holder. The slot stays held until every sibling settled |
+| no shared store | a driver with no lease store is `X_JOB_CONCURRENCY_UNENFORCEABLE`: a per-process budget would be spent once per replica |
+| a budget per customer or per key | not this: a limiter is one name, one budget. Use the keyed `rateLimiter` row above |
 
 ### A lock — `withLock()`
 
@@ -463,7 +517,7 @@ export const syncAccount = job({
 | `dead-lettered` / `dropped` | failed for good; `dropped` is a job declaring `retry.deadLetter: false`. Carries `error` (the row's `lastError`), `code` (its `X_*` code, when it has one) and `input` — `undefined` when the stored payload no longer parses |
 | `refused` | `whenBusy: 'fail'` over a busy key. The body never ran; `code` is `X_JOB_KEY_BUSY` |
 | never called for | a retry, a suspension, a drain, a row cancelled or removed by a caller, a settle that did not land |
-| delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. A completion with a returned value is re-driven too (since 32.0.0): only a valid explicit projection is stored with the debt (`x_jobs.settle_result`, JSON) and cleared when the debt is paid. Every hook, a value-returning completion's included, is idempotent: key its write on `jobId` / `runId`. What needs the body's live values is written by the body, inside a `step.run` |
+| delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. An operator's `x jobs retry` before that re-drive drops the lost hook with the old run: only the ending after it is told. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. A completion with a returned value is re-driven too (since 32.0.0): only a valid explicit projection is stored with the debt (`x_jobs.settle_result`, JSON) and cleared when the debt is paid. Every hook, a value-returning completion's included, is idempotent: key its write on `jobId` / `runId`. What needs the body's live values is written by the body, inside a `step.run` |
 | failure | three tries back to back, all inside one `onSettledTimeout` (30 s by default), which aborts `ctx.signal` with `X_JOB_TIMEOUT` and gives the worker its slot back; then `X_JOB_ON_SETTLED_FAILED`. The job's outcome never changes |
 
 | Fact | Detail |

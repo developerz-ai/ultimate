@@ -75,7 +75,7 @@ const diagnose = async <Row>(
   if (row === null) return notFound(entity.$name, String(id));
   const actual = (row as Readonly<Record<string, unknown>>)[property];
   if (String(actual) !== move.from) {
-    return stateConflict(entity.$name, property, String(id), move.from, String(actual));
+    return stateConflict(entity.$name, property, String(id), pinned.key, move.from, String(actual));
   }
   // The state is still the one named, so a PIN refused it. A pin that reads equal again (changed
   // and changed back after the statement) is still named: the statement is what decided.

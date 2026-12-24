@@ -12,6 +12,7 @@
 import { assert, finiteCount, finiteOption } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
 import type { BackfillLedger } from './backfill-ledger';
+import type { EnqueueRequest, EnqueueResult } from './driver-enqueue';
 import type { AckOptions, NackOptions, SettleDebt } from './driver-settle';
 import { ClaimQueuesEmptyError } from './errors';
 import type { JobIntrospection, JobProgress } from './introspection';
@@ -133,64 +134,7 @@ export interface JobRecord {
   readonly settleResult?: string;
 }
 
-/**
- * What an enqueue does when a LIVE row holds its key. `'replace'` is debounce: a `ready`/`delayed`
- * holder takes this request's `input` and `runAt`, in the same statement; a `running`/`suspended`
- * one is past replacing and the answer is `deduped`, as `'dedupe'` gives.
- */
-export type ConflictPolicy = 'dedupe' | 'error' | 'replace';
-
-export interface EnqueueRequest {
-  /**
-   * The row's id, when the caller already allocated one. The outbox does, at STAGE time, so the
-   * enqueue that staged it can name the job before it exists — and so a row published twice
-   * meets the job its first publish made (`deduped: true`), live or finished, instead of
-   * inserting a second one. Omit it everywhere else: the driver mints one.
-   */
-  readonly id?: string;
-  readonly name: string;
-  readonly queue: string;
-  readonly input: unknown;
-  readonly idempotencyKey: string;
-  readonly maxAttempts: number;
-  /** Epoch ms. Omit for "now". */
-  readonly runAt?: number;
-  readonly tenantId?: string;
-  /**
-   * The run's id — the key its steps, its events and its prompts hang off. Allocated by the
-   * outbox at stage time or named by the caller (`EnqueueOptions.runId`); minted here otherwise.
-   */
-  readonly runId?: string;
-  readonly onConflict?: ConflictPolicy;
-  /**
-   * Epoch ms past which this row is worthless: a claim that finds it `ready`/`delayed` after then
-   * settles it `failed` with `lastError` `JOB_EXPIRED` instead of running it (reported through
-   * `ClaimOptions.onExhausted`, as a burial is). A running or suspended run is never expired.
-   */
-  readonly expiresAt?: number;
-  /** W3C `traceparent` of the enqueuing request. The facade stamps it; callers rarely set it. */
-  readonly traceparent?: string;
-  /**
-   * Who asked for this work — an actor id, ATTRIBUTION AND NOT AUTHORITY.
-   *
-   * The framework picks one answer to "whose permissions does a job run with" and this is it: a
-   * job body runs with SYSTEM authority and this column is an audit trail. The alternative —
-   * resolving the enqueuer at claim time and impersonating them — is worse in exactly the case
-   * that matters: a job that sleeps three days, or dead-letters and is retried next quarter, would
-   * act as somebody whose role, org membership or employment has since changed. `02-primitives.md`
-   * already calls a job server-authoritative work; this makes the row say so too. A job that must
-   * act for a user takes that user's id in its INPUT and re-authorises it in the body, where the
-   * check is visible.
-   */
-  readonly enqueuedBy?: string;
-}
-
-export interface EnqueueResult {
-  readonly id: string;
-  readonly runId: string;
-  /** True when an in-flight job already held this idempotency key. */
-  readonly deduped: boolean;
-}
+export type { ConflictPolicy, EnqueueRequest, EnqueueResult } from './driver-enqueue';
 
 export interface ClaimOptions {
   /**
@@ -270,7 +214,7 @@ export const claimOf = (claimed: Pick<ClaimedJob, 'claimedBy' | 'claim'>): Claim
 });
 
 export type { AckOptions, NackOptions, SettleBy, SettleDebt, SettleDebtJob } from './driver-settle';
-export { nackState } from './driver-settle';
+export { nackState, nackUnstarted } from './driver-settle';
 
 export interface QueueStats {
   readonly queue: string;
@@ -363,6 +307,14 @@ export interface JobDriver {
    * makes the hook at-least-once across a crash. A driver without one runs it at most once.
    */
   readonly settleDebt?: SettleDebt;
+  /**
+   * Start the runs that wait behind one that ENDED (`EnqueueRequest.compensates`), at most `limit`,
+   * for the jobs named; answers how many. Every settle of this release starts its own, so there are
+   * some only where a worker of an older one ended the run: a roll, or one rolled back. Asked by the
+   * worker on its own time (`worker-chores.ts`), started once whoever asks. Optional: a store no two
+   * releases share, as the memory driver's, has none.
+   */
+  startStranded?(names: readonly string[], limit: number): Promise<number>;
   readonly introspect?: JobIntrospection;
   /**
    * A tenant's own read and cancel of ONE job, fenced on the tenant inside the store — what

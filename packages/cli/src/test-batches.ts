@@ -58,6 +58,8 @@ export function testBatches(
 export interface BatchedRun {
   /** One per batch, in order — `countsOf` reads each one's own Bun summary. */
   readonly results: readonly ExecResult[];
+  /** The files each process was handed, by the same position. */
+  readonly files: readonly (readonly string[])[];
   /** The width each batch really ran at, after the machine lease. */
   readonly widths: readonly number[];
   /** How many `bun test` processes ran: more than the batches when the lease narrowed one. */
@@ -185,6 +187,7 @@ export async function runBatches(input: {
           .join('\n');
   return {
     results,
+    files: ran,
     widths,
     processes: results.length,
     ok: first === undefined,

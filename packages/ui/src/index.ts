@@ -184,7 +184,14 @@ export type { LongPress, LongPressTimer } from './components/long-press';
 export { bindLongPress, LONG_PRESS_MS, longPress } from './components/long-press';
 export type { MarkdownProps } from './components/Markdown';
 export { Markdown } from './components/Markdown';
-export type { MenuItem, MenuProps } from './components/Menu';
+export type {
+  MenuEntry,
+  MenuItem,
+  MenuLinkItem,
+  MenuNativeProps,
+  MenuPostItem,
+  MenuProps,
+} from './components/Menu';
 export { Menu } from './components/Menu';
 export type { MeterProps } from './components/Meter';
 export { Meter } from './components/Meter';

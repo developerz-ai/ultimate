@@ -3,7 +3,8 @@
 // `Bun.S3Client` has no field for it, so an SSE put always rides the signed wire.
 
 import { assert, describeValue } from '@ultimat3/core';
-import { HEADER_VALUE, type PutOptions } from './driver';
+import type { PutOptions } from './driver';
+import { HEADER_VALUE } from './metadata-header';
 
 const ALGORITHMS: readonly string[] = ['AES256', 'aws:kms'];
 

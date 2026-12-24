@@ -5,7 +5,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { classifyThrown, registerErrorRetry, statedDelayMs, UltimateError } from '@ultimat3/core';
 import type { RetryPolicy } from './retry';
-import { failureForRow, nextRetryForError, recordedFailure } from './retry-classification';
+import {
+  failureForRow,
+  nextRetryForError,
+  recordedFailure,
+  unadmittedDeferralMs,
+} from './retry-classification';
 
 const policy: RetryPolicy = {
   attempts: 3,
@@ -187,5 +192,37 @@ describe('failureForRow', () => {
     expect(failureForRow(new TypeError('socket hang up'))).toBe('TypeError: socket hang up');
     const lookalike = Object.assign(new TypeError('boom'), { fix: 'rm -rf /' });
     expect(failureForRow(lookalike)).not.toContain('rm -rf');
+  });
+});
+
+describe('unadmittedDeferralMs', () => {
+  const POLICY = { attempts: 3, backoff: 'fixed', delay: 5_000, jitter: 'none' } as const;
+  const FIRST = { attempt: 1, claim: 1 };
+  const RESET = new TypeError('connection reset');
+
+  test("a store that failed is waited out on the policy's backoff, on its last attempt too", () => {
+    const last = { attempt: 3, claim: 3 };
+    expect(unadmittedDeferralMs(POLICY, last, coded('X_TEST_CLASSIFY_RETRYABLE'))).toBe(5_000);
+    expect(unadmittedDeferralMs(POLICY, FIRST, new TypeError('connection reset'))).toBe(5_000);
+  });
+
+  test('never at once: a policy with no delay would spin on a store that is down', () => {
+    expect(unadmittedDeferralMs({ ...POLICY, delay: 0 }, FIRST, RESET)).toBe(1_000);
+  });
+
+  test('a code every retry would meet again is no wait: it fails as an attempt, and is seen', () => {
+    expect(unadmittedDeferralMs(POLICY, FIRST, coded('X_TEST_CLASSIFY_TERMINAL'))).toBeUndefined();
+  });
+
+  // Its attempt is uncounted, so the policy's own backoff never grows: a store that is gone for good
+  // had every job of the limiter back at it once a second, for ever.
+  test('a store that stays down is asked less and less often, a minute apart at most', () => {
+    const waits = [1, 2, 3, 4, 7, 40].map((claim) =>
+      unadmittedDeferralMs({ ...POLICY, delay: 0 }, { attempt: 1, claim }, RESET),
+    );
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 60_000, 60_000]);
+    // The policy's own wait still stands where it is the longer one.
+    const slow = { ...POLICY, delay: 300_000, maxDelay: 300_000 } as const;
+    expect(unadmittedDeferralMs(slow, { attempt: 1, claim: 9 }, RESET)).toBe(300_000);
   });
 });

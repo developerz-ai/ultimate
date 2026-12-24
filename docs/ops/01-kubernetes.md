@@ -64,8 +64,8 @@ What it writes. A file whose object list is empty is not written:
 |---|---|
 | `base/deployments.yaml` | one Deployment per enabled role |
 | `base/services.yaml` | one Service per enabled role |
+| `base/networkpolicies.yaml` | one NetworkPolicy per role, and one for the migrate Job, when `networkPolicy.enabled` |
 | `base/migrate-job.yaml` | the migrate Job, when `migrate.enabled` |
-| `base/networkpolicies.yaml` | one NetworkPolicy per role, when `networkPolicy.enabled` |
 | `base/ingress.yaml` | the Ingress, when `ingress.enabled` |
 | `base/hpa.yaml` | one HorizontalPodAutoscaler per role whose `autoscaling.enabled` |
 | `base/kustomization.yaml` | the resource list |
@@ -75,6 +75,8 @@ What it writes. A file whose object list is empty is not written:
 |---|---|
 | One set of facts | `docker/helm/values.yaml`, plus the exact `--set` pairs `x deploy --method helm` would pass: `app.config.ts`'s `drain` (grace periods, the worker retire) and `jobs.maxInFlight` (the worker HPA's target). An app with no `docker/helm` renders from the values `x new` would write. `scaffold-kustomize-parity.test.ts` holds the base equal to `helm template` object for object — and skips when no `helm` binary is on the PATH |
 | Re-emit, never edit | every file's header says `Re-run it rather than editing`: the next emit overwrites it. To move the image, re-emit with the new `--image`. **Never edit the tag in place, and never a kustomize `images:` override**: the migrate Job's name hashes the image (`<release>-migrate-<8 hex>`), so a tag moved under an unchanged name is an immutable-field refusal from the API server. The name never hashes `env` (a value there is not guessable from it), so an `env`-only change re-emits the same name over a changed pod: the apply line deletes the succeeded Job first; a GitOps controller needs `kubectl delete job <release>-migrate-<hash>` once, then a sync |
+| Strings stay strings | a value kustomize's YAML 1.1 would retype — `2026-12-23`, `1_000`, `no`, `12:30` — is written quoted, and every label is cut to what a label may hold (`packages/cli/src/templates/scaffold-kustomize-yaml.ts`). An older emit labels a dated tag as a timestamp: re-emit it |
+| The migrate Job is fenced | its pod holds the schema owner's `DATABASE_URL`, so it has a NetworkPolicy of its own: no ingress, and egress to every backend but never cloud metadata — the chart's default list plus your `networkPolicy.egress` rules, so a list narrowed to a pooler does not cut migrate off its server. `egress: []` leaves it unfiltered too. The Helm chart has the same policy as a hook ([`migrate-networkpolicy.yaml`](../../docker/helm/templates/migrate-networkpolicy.yaml)), created before the Job and deleted with it: the release's ordinary objects come only after the Job has succeeded (`As of 2026-12`) |
 | Your own overlay | anything the chart does not express (a sync-wave annotation, a patch) goes in an overlay you own beside `overlays/production`: an emit writes only the files above |
 | Kubernetes 1.30+ | web and sync carry `lifecycle.preStop.sleep` unconditionally, a field older API servers lack; the chart keeps a `semverCompare` the tree cannot |
 | Helm-only | `ServiceMonitor`, `PrometheusRule` and the Grafana dashboard `ConfigMap`. Add scrape config and alerts yourself: [`03-observability.md`](./03-observability.md). A template you add to your own chart is not projected either: the objects are the scaffolded chart's |
@@ -106,19 +108,50 @@ it a worker pod was Ready the moment its scrape port bound, so a rollout could r
 worker with new ones that crashed later in boot. The replicator reads `/readyz?deep=1` — deep, so an app's `readiness: 'process'` cannot report a stopped stream as ready. Probing `/healthz` on a port they never bound is the bug that made sync's readiness
 probe meaningless; leaving them with no probe is how a wedged worker was never restarted.
 
+### Common mistakes in hand-written manifests
+
+**The emitted tree has none of these; `x deploy verify --manifests <dir> --json` reports the first
+three in a tree you wrote.** `As of 2026-12`.
+
+| Mistake | What it does | Instead |
+|---|---|---|
+| liveness or readiness on `/metrics` | answers 200 while a loop is wedged and while the role drains: the pod is never restarted, never taken out | `/healthz` and `/readyz` |
+| a probe on a port the role never opens | the rollout never completes, or the pod restarts in a loop | `http` on web and sync, `metrics` on every other role |
+| a worker `preStop` written by hand: `bun -e "process.kill(1, …)"`, `kill -USR2 1; sleep 30` | one signal is dropped while the boot still arms, a wait with no bound spends the whole grace: either way a held job is cut at the drain budget | `x retire --wait --timeout <retire seconds>` ([the hook](./07-deploy-contract.md#retiring-a-worker-from-any-orchestrator)) |
+| `terminationGracePeriodSeconds` typed as a number somebody liked | SIGKILL mid-drain the day `drain.deadlineMs` or the retire is raised | the sum in [the drain table](./07-deploy-contract.md#drain) |
+| one `PORT` for web and sync, in a shared `ConfigMap` | sync binds `PORT + 1`: its Service and both probes poll a socket nobody bound | `PORT=3000` on sync with `containerPort: 3001`, in the role's own `env` |
+| migrate as an init container | it orders only its own pod: every other Deployment rolls over an unstamped schema | one Job before the roles ([Migrations](#migrations)) |
+| a date, `1_000`, `on` or `no` left unquoted in `env` or a label | YAML 1.1 reads a timestamp, a number, a boolean: the API server refuses the object, or the pod reads another value | quote it |
+| a kustomize `images:` override over the emitted tree | moves the tag under a migrate Job name that hashes the old image: `field is immutable` | re-emit with the new `--image` |
+| a boot key found out from a crash loop | `ULTIMATE_CURSOR_SECRET` and `STORAGE_SIGNING_SECRET` are refused at boot outside development | `x env --contract --role <role> --json` before the first apply |
+
 ### Check the probes before you apply
 
 **`x deploy verify --manifests <dir|file> --json` reads rendered manifests and warns on every probe
-the boot does not answer; it never changes the verdict.** `As of 2026-12`
-(`packages/cli/src/deploy-probes.ts`). Each finding is `X_DEPLOY_PROBE_PATH` in `data.warnings[]`,
-a warning rather than an error so a deploy already carrying one stays green until a major.
+the boot does not answer and every worker `preStop` written by hand; it never changes the verdict.**
+`As of 2026-12` (`packages/cli/src/deploy-probes.ts`, `packages/cli/src/deploy-prestop.ts`). Each
+finding is in `data.warnings[]`, `X_DEPLOY_PROBE_PATH` or `X_DEPLOY_PRESTOP_INLINE`: a warning rather
+than an error, so a deploy already carrying one stays green until a major.
+
+**Only containers that run the app's image are judged.** A container is the app's when its `env`
+names a `ROLE` the framework knows (or takes one from a Secret) or an `ULTIMATE_*` variable, or when
+it runs the same image repository as one that does, in any file of the set. A database, a bus or an
+exporter sidecar is left out and counted in `data.otherImages`; `probes: 0` beside a count there
+means nothing in the set said it was the app.
 
 | A probe that | Is reported because |
 |---|---|
 | names a port no `ports[].name` declares | it never answers |
-| targets a port the container's `ROLE` does not listen on | web and sync listen on `PORT` (`http`, default 3000; sync is `PORT + 1`) and `METRICS_PORT` (`metrics`, default 9090); every other role on `metrics` only. No `ROLE` is `web`, and a blank value is unset, as the boot reads them |
+| targets a port the container's `ROLE` does not listen on | web and sync listen on `PORT` (`http`, default 3000; sync is `PORT + 1`) and `METRICS_PORT` (`metrics`, default 9090); every other role on `metrics` only. No `ROLE` on the app's image is `web`, and a blank value is unset, as the boot reads them |
 | reads a path that port does not serve | `http` serves `/healthz` and `/readyz`; `metrics` serves those and `/metrics` |
 | uses `/metrics` for liveness or readiness | it answers 200 while a loop is wedged and while the role drains, so it measures neither: reported though the listener is there. A startup probe on it is fine |
+
+| A worker `preStop` that | Is |
+|---|---|
+| is the emitted loop, at any bound, or runs `x retire --wait` | clean |
+| signals from an inline command of its own (`kill`, `process.kill`, `pkill`) — an earlier chart's loop included | reported: `X_DEPLOY_PRESTOP_INLINE` |
+| runs `x retire` without `--wait` | reported: it returns once the signal is sent, so the SIGTERM follows at once |
+| signals nothing (`sleep`, `httpGet`, a deregistration), or is on another role | not judged |
 
 A `ROLE`, `PORT` or `METRICS_PORT` the manifest does not state — a `valueFrom`, or no `env` entry
 beside an `envFrom` that may carry it — leaves the port and path rows ungraded rather than judged
@@ -420,7 +453,7 @@ This repo's `docker/helm/` sets all of this. The chart `x new` writes sets the s
 
 | Setting | Value | Why |
 |---|---|---|
-| `runAsNonRoot` / `runAsUser` | `true` / `65532` in **this repo's** chart; `true` / `1000` (plus `runAsGroup` and `fsGroup: 1000`) in the chart `x new` writes | each matches its own image (`As of 2026-10`): this repo's is distroless `nonroot`, 65532; a scaffolded app's is `oven/bun:1.4-alpine` with `USER 1000:1000`, the base image's `bun` user — one constant, `RUNTIME_UID` in [`scaffold-helm.ts`](../../packages/cli/src/templates/scaffold-helm.ts), read by both its Dockerfile and its chart. A hand-written manifest set reads the uid out of its own image (`docker run --rm <image> id -u`) rather than copying either number |
+| `runAsNonRoot` / `runAsUser` | `true` / `65532` in **this repo's** chart; `true` / `1000` (plus `runAsGroup` and `fsGroup: 1000`) in the chart `x new` writes | each matches its own image (`As of 2026-10`): this repo's is distroless `nonroot`, 65532; a scaffolded app's is `oven/bun:1.5-alpine` with `USER 1000:1000`, the base image's `bun` user — one constant, `RUNTIME_UID` in [`scaffold-helm.ts`](../../packages/cli/src/templates/scaffold-helm.ts), read by both its Dockerfile and its chart. A hand-written manifest set reads the uid out of its own image (`docker run --rm <image> id -u`) rather than copying either number |
 | `readOnlyRootFilesystem` | `true` | with an `emptyDir` at `/tmp`, **and** `ULTIMATE_STATE_DIR=/tmp/x` in the release's Secret: as of 2026-09-23 a boot still creates `.x/` (the embedded-state directory) whenever any binding is embedded — `NATS_URL` unset is one — and `/app/.x` is on the read-only root (plan 101 slice 12 k narrows it to an embedded database or disk) |
 | `allowPrivilegeEscalation` | `false` | — |
 | `capabilities.drop` | `[ALL]` | but see below |
@@ -434,7 +467,7 @@ This repo's `docker/helm/` sets all of this. The chart `x new` writes sets the s
 | `STORAGE_SIGNING_SECRET` | in the release's Secret, unless `S3_ENDPOINT`/`S3_BUCKET` select object storage | a boot outside `development`/`test` on the embedded disk with no real key is refused (`X_ENV_MISSING`). Both secrets are in the `# --- Framework` section `x env example` writes; `ULTIMATE_ENV=production x env check` against the Secret's values reports either one missing before a pod does |
 | `tmp.sizeLimit` | `512Mi` on the `/tmp` `emptyDir` | an unbounded `emptyDir` is node disk: one pod filling it (the embedded-state directory above, a runaway upload) evicted its neighbours for disk pressure. Past the limit the kubelet evicts that pod alone. Raise it if `ULTIMATE_STATE_DIR` holds more; a values file with no `tmp.sizeLimit` refuses to render |
 | `roles.<role>.resources.requests.memory` | web `128Mi`, worker `160Mi`, scheduler `160Mi` (`As of 2026-11`, 31.18.0) | measured idle plus headroom, not guessed: a demo-app `web` pod idled at 73 MiB, and `ROLE=worker` / `ROLE=scheduler` of the reference app idled at 138 / 137 MiB (Bun 1.4.4, 45 s). The request is what the scheduler packs nodes by; the **limit** (unchanged: 512Mi web/scheduler, 1Gi worker) is what an OOMKill reads. Re-measure under your own load and set both; `UltimateMemoryNearLimit` fires at 90% of the limit |
-| `networkPolicy` | on, ingress **and egress** | one NetworkPolicy per role (`templates/networkpolicy.yaml`): `http` (web, sync) from `httpFrom` — any source until you name your ingress controller's namespace — and `metrics` from `metricsFrom`, any pod in the cluster and nothing outside it. Nothing else reaches a pod; kubelet probes are node traffic, which a policy never blocks. `egress` is filtered by default and closes only what is dangerous: port 53 to cluster pods and NodeLocal DNSCache's `169.254.20.10`, every cluster pod by selector, and `0.0.0.0/0`/`::/0` — private ranges **included**, so a database on a VPC address keeps working — except `169.254.0.0/16` (the metadata endpoint: the node's cloud credentials), `fe80::/10`, `fd00:ec2::254/128` and `64:ff9b::a9fe:a9fe/128` (metadata over NAT64). **Recommended hardening**, once your backends' addresses are known: this namespace's pods only, RFC 1918, `100.64.0.0/10`, `fc00::/7` and `64:ff9b::/96` excepted, one rule per backend — the exact list is in `values.yaml`'s comment. A list you set **replaces** the default whole; `egress: []` turns filtering off. An IPv6 cluster whose pods hold global addresses must narrow `::/0` itself. Held by `scripts/helm-template.test.ts` and the `container` CI job. Inert on a CNI that does not enforce NetworkPolicy |
+| `networkPolicy` | on, ingress **and egress** | one NetworkPolicy per role (`templates/networkpolicy.yaml`): `http` (web, sync) from `httpFrom` — any source until you name your ingress controller's namespace — and `metrics` from `metricsFrom`, any pod in the cluster and nothing outside it. Nothing else reaches a pod; kubelet probes are node traffic, which a policy never blocks. `egress` is filtered by default and closes only what is dangerous: port 53 to cluster pods and NodeLocal DNSCache's `169.254.20.10`, every cluster pod by selector, and `0.0.0.0/0`/`::/0` — private ranges **included**, so a database on a VPC address keeps working — except `169.254.0.0/16` (the metadata endpoint: the node's cloud credentials), `fe80::/10`, `fd00:ec2::254/128` and `64:ff9b::a9fe:a9fe/128` (metadata over NAT64). **Recommended hardening**, once your backends' addresses are known: this namespace's pods only, RFC 1918, `100.64.0.0/10`, `fc00::/7` and `64:ff9b::/96` excepted, one rule per backend — the exact list is in `values.yaml`'s comment. A list you set **replaces** the default whole; `egress: []` turns filtering off. An IPv6 cluster whose pods hold global addresses must narrow `::/0` itself. The migrate Job has its own (`templates/migrate-networkpolicy.yaml`, a hook): no ingress, and the default list plus yours, so a narrowed list never cuts it off its server. Held by `scripts/helm-template.test.ts` and the `container` CI job. Inert on a CNI that does not enforce NetworkPolicy |
 | `roles.<role>.existingSecret`, `migrate.existingSecret` | unset: the release-wide `existingSecret` | name a narrower Secret per role so a compromised pod holds only what it reads — see [`02-secrets.md`](./02-secrets.md#one-secret-per-role) |
 
 `capabilities.drop: [ALL]` is right for Ultimate's own image. It is not universally right: an

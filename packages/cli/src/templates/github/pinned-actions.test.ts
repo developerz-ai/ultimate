@@ -55,7 +55,7 @@ describe('unit · the actions the emitted workflows run', () => {
           .map((step) => ({ path: file.path, persist: step.with?.['persist-credentials'] })),
       ),
     );
-    expect(checkouts.length).toBe(4);
+    expect(checkouts.length).toBe(5);
     for (const checkout of checkouts) expect(checkout).toEqual({ ...checkout, persist: false });
   });
 

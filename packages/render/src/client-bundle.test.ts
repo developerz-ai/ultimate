@@ -139,9 +139,11 @@ test('an island that mounts over its server markup carries island-mount.ts and n
   const source =
     "import { mountOver } from '@ultimat3/render/client';\nglobalThis.probe = mountOver;\n";
   expect((await bundle('mount-only', source)).modules).toEqual(['render/src/island-mount.ts']);
-  // 167 B when measured (2026-11-12, Bun 1.4.4, `minify: true`).
+  // 2,337 B when measured (2026-12-23, Bun 1.5.0, `minify: true`); 167 B before it carried what the
+  // visitor did ahead of the mount.
+  // why: typed text, picks, focus and caret, scroll and open popovers were wiped on every mount.
   const minified = await bundle('mount-only-min', source, true);
-  expect(new TextEncoder().encode(minified.code).byteLength).toBeLessThan(256);
+  expect(new TextEncoder().encode(minified.code).byteLength).toBeLessThan(2_560);
 });
 
 test('an island that schedules refreshes carries refresh-idle.ts and the session flag, no router', async () => {

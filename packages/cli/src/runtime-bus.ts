@@ -138,7 +138,7 @@ function warnLegacyBridge(input: SelectBusInput, transport: Transport): void {
   if (!(transport instanceof NatsTransport) || !transport.legacySubjects) return;
   logger.warn('ultimate bus bridges legacy subjects', {
     cause:
-      'NATS_LEGACY_SUBJECTS is on (the default through 32.x): every publish also goes out on the bare x.* subject and bare messages without an X-Ultimate-App header are heard, so this app is not isolated from other apps on the same NATS account',
+      'NATS_LEGACY_SUBJECTS is on (the default): every publish also goes out on the bare x.* subject and bare messages without an X-Ultimate-App header are heard, so this app is not isolated from other apps on the same NATS account',
     fix: 'NATS_LEGACY_SUBJECTS=0   # in the deploy environment of every role, once every app on the NATS account runs 32.1.0 or later',
   });
 }

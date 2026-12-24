@@ -5,7 +5,7 @@
 import { logger, renderThrowable, uuidV7 } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import type { Channel } from './channel-decl';
-import { carriesTable, updatesFor } from './channel-records';
+import { carriesTable, routable, type TopicUpdate, updatesFor } from './channel-records';
 import { renderRecords } from './channel-render';
 import { ChannelRing, type RecordsEntry } from './channel-ring';
 import { type Audience, admitsTenant, rowTenant } from './channel-tenant';
@@ -61,16 +61,24 @@ export class ChannelLogs {
    */
   deliverChange(channels: Iterable<Channel>, change: ChangeEvent): number {
     if (change.op === 'truncate') return this.invalidate(change.table);
+    // Walked twice below, and a hub given its channels hands over an iterator that is spent by one.
+    const declared = [...channels];
+    // A param or a key may be the value that did not fit: then every topic with the table re-reads.
+    if (change.oversized === true && !routable(declared, change)) {
+      return this.invalidate(change.table);
+    }
     let frames = 0;
-    let updates: ReturnType<typeof updatesFor>;
-    try {
-      updates = updatesFor(channels, change);
-    } catch (error) {
-      logger.warn('channel.records_unkeyed', {
-        table: change.table,
-        error: renderThrowable(error),
-      });
-      return 0;
+    const updates: TopicUpdate[] = [];
+    for (const channel of declared) {
+      try {
+        updates.push(...updatesFor([channel], change));
+      } catch (error) {
+        logger.warn('channel.records_unkeyed', {
+          channel: channel.name,
+          table: change.table,
+          error: renderThrowable(error),
+        });
+      }
     }
     for (const update of updates) {
       const open = this.#byTopic.get(update.topic);

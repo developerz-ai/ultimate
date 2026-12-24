@@ -6,7 +6,7 @@
 import { catalogJson } from '../catalog-json';
 import { catalogPath } from '../locales';
 import type { GeneratedFile, NameSet } from '../naming';
-import { RESOURCE_PAGE_BUDGET, RESOURCE_PAGE_BUDGET_BLOCK } from '../resource-page';
+import { RESOURCE_PAGE_BUDGET_BLOCK } from '../resource-page';
 import { FALLBACK_E2E, offlineE2eFiles, WRITE_E2E } from './offline-e2e';
 import { offlineFormFiles } from './offline-form';
 import type { ShapeEdit, ShapeOverlay } from './overlay';
@@ -34,7 +34,11 @@ export const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only 
   // raised 158kb → 182kb, measured: 184,234 B (2026-12-09, CI's scaffold smoke on #1712) — the page
   // boot 85,751 + the island 97,111 + inline 1,372. why: Solid 2 (solid-js + @solidjs/web 2.0.5),
   // whose runtime every island carries: a signal alone costs ~24 kB minified (+23,028 B here).
-  budget: { js: '182kb' },`;
+  // raised 182kb → 188kb, measured: 188,794 B (2026-12-23; x build --target static) — the page boot
+  // 87,307 + the island 99,980 + inline 1,507. why: an island keeps what a visitor typed, picked or
+  // focused before it mounted (+2,869 B), and the page boot grew by 1,556 B since 32.0.0. The
+  // ~3 kB above it is room for a Bun or framework update.
+  budget: { js: '188kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 
@@ -78,11 +82,6 @@ const edits = (): readonly ShapeEdit[] => [
       "              queued: t('app.post.queued'),\n              retry: t('app.post.retry'),\n",
   },
   { path: PAGE, find: RESOURCE_PAGE_BUDGET_BLOCK, replace: OFFLINE_BUDGET },
-  {
-    path: 'apps/web/app/posts/page.test.ts',
-    find: `  expect(page.config.budget.js).toBe('${RESOURCE_PAGE_BUDGET}');`,
-    replace: "  expect(page.config.budget.js).toBe('182kb');",
-  },
   // A write replayed from the outbox may already have landed: the key answers it, never twice.
   {
     path: CREATE,

@@ -42,7 +42,7 @@ import { EXERCISE_APP_URL, servedInProcess } from './exercise-route-api';
 import { emptyReachWarnings, routeLoadWarnings } from './exercise-routes';
 import { readExerciseSeed } from './exercise-seed';
 import { readExerciseShard, shardReportFile } from './exercise-shard-flag';
-import { entityTenantFindings } from './exercise-static';
+import { entityTenantFindings, viewTenantWarnings } from './exercise-static';
 import { subjectFindings, subjectProofFindings } from './exercise-subject';
 import { withAppUrl } from './measure-scope';
 import { msg } from './messages';
@@ -144,7 +144,10 @@ async function exercisePass(
       ? exerciseFloorVerdict(records, (await readVerifyFloor(root))?.exercise)
       : { findings: [], warnings: [] };
   // Warnings, never red on `main`: no floor key opts a page read in yet (`exercise-routes.ts`).
+  // First: a view every tenant reads whole is the one line here that is a leak.
+  const views = whole ? viewTenantWarnings(describeEntities()) : [];
   const warnings = [
+    ...views,
     ...floor.warnings,
     ...routeLoadWarnings(routes),
     ...(only === undefined ? emptyReachWarnings(records) : []),
@@ -175,6 +178,7 @@ async function exercisePass(
         ? msg('cli.exercise.none')
         : msg('cli.exercise.summary', { ...report.counts, file: reportFile }),
     lines: [
+      ...views.map((warning) => `! ${warning}`),
       msg('cli.exercise.seed', { seed }),
       ...renderExerciseTable(records),
       ...(phases === undefined ? [] : [exercisePhaseLine(phases)]),
@@ -182,7 +186,7 @@ async function exercisePass(
       ...tenantFindingLines(records),
       ...crashFindingLines(records),
       ...planSweepLines(records),
-      ...warnings.map((warning) => `! ${warning}`),
+      ...warnings.slice(views.length).map((warning) => `! ${warning}`),
     ].map((line) => `  ${line}`),
     findings,
     // The warning lines ride in `--json` too (`lines` never holds what the document lacks).

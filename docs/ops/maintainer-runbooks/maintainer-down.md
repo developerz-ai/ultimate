@@ -19,8 +19,8 @@ Until the workflow exists, this page is a person's.
 |---|---|---|
 | the bot's newest comment | `gh api 'repos/developerz-ai/ultimate/issues/comments?sort=created&direction=desc&per_page=100' --jq '[.[] \| select(.user.login == "developerz-ai[bot]")][0].created_at'` | older than 8 days, or `null` across the newest 100 comments |
 | the bot's newest PR | `gh search prs --repo developerz-ai/ultimate --author app/developerz-ai --sort created --limit 1 --json number,createdAt` | context only: the bot opens PRs when work is owed, so an old date alone is not down |
-| PRs it should have reviewed | `gh pr list --state open --json number,createdAt,reviews` | an open PR older than a day with no `reviews[].author.login` equal to `developerz-ai` (the bot's login as `gh pr` prints it) |
-| alarms unanswered | `gh issue list --state open --label registry-drift --json number,updatedAt,url` | open for more than a week |
+| PRs it should have reviewed | `gh pr list --state open --limit 100 --json number,createdAt,reviews` | an open PR older than a day with no `reviews[].author.login` equal to `developerz-ai` (the bot's login as `gh pr` prints it) |
+| alarms unanswered | `gh issue list --state open --label registry-drift --limit 100 --json number,updatedAt,url` | open for more than a week |
 
 ## Do
 

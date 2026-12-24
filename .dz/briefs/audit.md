@@ -26,8 +26,8 @@ through `SECURITY.md`'s private channel and is the owner's to decide, never a pu
 ## Run
 
 1. Run the auditor over the band, read-only, with this input: open `bug` issues touching the band
-   (`gh issue list --state open --label bug --json number,title,url`), and the last `evidence`
-   brief's issues (`gh issue list --state all --search 'evidence: in:title' --json number,title,url,createdAt`).
+   (`gh issue list --state open --label bug --limit 100 --json number,title,url`), and the last `evidence`
+   brief's issues (`gh issue list --state all --search 'evidence: in:title' --limit 100 --json number,title,url,createdAt`).
 2. **Confirm before fixing.** A finding counts only with `file:line` and a reproduction — a failing
    test, or a command and its wrong output. Unreproduced findings are dropped, never parked.
 3. **Grade.** P0 data loss, security, a crash in production; P1 a wrong result or a broken documented
@@ -36,7 +36,7 @@ through `SECURITY.md`'s private channel and is the owner's to decide, never a pu
 ## Fix: at most three PRs
 
 Highest grade first. One PR per finding: the failing-first test (red on `main`, green with the
-fix), then the fix, `bun run verify` green, a `CHANGELOG.md` `[Unreleased]` line under `### Fixed`.
+fix), then the fix, `bun run verify` green, a `docs/changelog/unreleased.md` line under `### Fixed`.
 A review thread that disagrees: `docs/ops/maintainer-runbooks/review-bot-disagrees.md`.
 
 Findings past the third: one issue each, titled `audit <YYYY-MM>: <finding>`, with the `file:line`

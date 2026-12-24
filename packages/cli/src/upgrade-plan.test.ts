@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import type { UpgradePin } from './upgrade-plan';
-import { pinVersion, planHop, sectionFor } from './upgrade-plan';
+import { pinVersion, planHop, planWalk, sectionFor } from './upgrade-plan';
 
 const VERSIONS = [
   '6.0.0',
@@ -224,6 +224,54 @@ describe('unit · a refusal on a mixed set always closes', () => {
     const fix = refusedFix({ pins: two('^19.1.0', '^19.3.0'), versions });
     expect(fix).toBe('x upgrade --to 20.0.0 --json');
     expect(planHop({ pins: two('^19.1.0', '^19.3.0'), to: '20.0.0', versions }).to).toBe('20.0.0');
+  });
+});
+
+describe('unit · planWalk', () => {
+  const walk = (specs: readonly string[], to?: string, versions = VERSIONS) =>
+    planWalk({ pins: pins(...specs), versions, ...(to === undefined ? {} : { to }) }).map((hop) => [
+      hop.from,
+      hop.to,
+      hop.section?.title ?? null,
+    ]);
+
+  test('every major between the pins and --to, in order, each to its newest release', () => {
+    expect(walk(['^19.0.0'], '21.0.0')).toEqual([
+      ['19.0.0', '20.1.3', '19.x → 20.0.0, entry by entry'],
+      ['20.1.3', '21.0.0', '20.x → 21.0.0, entry by entry'],
+    ]);
+  });
+
+  test('with no --to, or one a run could make, it is the one hop planHop names', () => {
+    for (const to of [undefined, '20.0.0', '19.4.0']) {
+      const input = {
+        pins: pins('19.4.0'),
+        versions: VERSIONS,
+        ...(to === undefined ? {} : { to }),
+      };
+      expect(planWalk(input)).toEqual([planHop(input)]);
+    }
+  });
+
+  test('a mixed set is walked from its lowest pins, and levels on the way', () => {
+    expect(walk(['^19.4.0', '^7.0.0'], '21.0.0').map(([from, to]) => [from, to])).toEqual([
+      ['7.0.0', '19.4.0'],
+      ['19.4.0', '20.1.3'],
+      ['20.1.3', '21.0.0'],
+    ]);
+  });
+
+  test('a major with no release of its own is stepped over, never waited for', () => {
+    const versions = ['19.4.0', '20.0.0-rc.1', '21.0.0', '22.1.0'];
+    expect(walk(['19.4.0'], '22.1.0', versions).map(([from, to]) => [from, to])).toEqual([
+      ['19.4.0', '21.0.0'],
+      ['21.0.0', '22.1.0'],
+    ]);
+  });
+
+  test('a --to npm has not published, or one below the pins, is refused before any hop', () => {
+    expect(() => walk(['19.4.0'], '99.0.0')).toThrow('X_UPGRADE_VERSION_UNPUBLISHED');
+    expect(() => walk(['19.4.0'], '7.0.0')).toThrow('X_UPGRADE_HOP_TOO_WIDE');
   });
 });
 

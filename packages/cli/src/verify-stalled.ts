@@ -3,16 +3,11 @@
 // own before the stop is not relabelled as the gate's.
 
 import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
+import { plainBunOutput, testFileHeader } from './bun-output';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { InFlightRun, StepExpiry, StepProgress } from './verify-deadline';
-import {
-  clipTail,
-  FILE_LINE,
-  isBunTest,
-  OUTPUT_TAIL_CHARS,
-  testFailures,
-} from './verify-failed-runs';
+import { clipTail, isBunTest, OUTPUT_TAIL_CHARS, testFailures } from './verify-failed-runs';
 import { redactedArgv, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
@@ -100,14 +95,16 @@ export const testFileArg = (path: string): string => quoteArg(asPath(path));
 export function stalledRun(run: InFlightRun): StalledRun | undefined {
   const [program, verb, ...rest] = run.command;
   if (program !== 'bun' || verb !== 'test' || run.output === undefined) return undefined;
-  const lines = run.output.split('\n').map((line) => line.trimEnd());
+  const lines = plainBunOutput(run.output)
+    .split('\n')
+    .map((line) => line.trimEnd());
   const width = rest.find((arg) => arg.startsWith(PARALLEL));
   const flags = rest.filter((arg) => arg.startsWith('--') && !arg.startsWith('--timings'));
   const command = ['bun', 'test', ...flags].join(' ');
   const age = run.runningMs === undefined ? {} : { runningMs: run.runningMs };
   if (width === undefined) {
-    const last = lines.findLastIndex((line) => FILE_LINE.test(line));
-    const started = last < 0 ? undefined : FILE_LINE.exec(lines[last] ?? '')?.[1];
+    const last = lines.findLastIndex((line) => testFileHeader(line) !== undefined);
+    const started = last < 0 ? undefined : testFileHeader(lines[last] ?? '');
     const failed = lines.slice(last + 1).some((line) => line.startsWith('(fail)'));
     return {
       command,

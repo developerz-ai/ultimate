@@ -14,14 +14,14 @@ import {
   wireDatePaths,
 } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
-import { defineHttpConfig, httpServer } from '@ultimat3/http';
+import { defineHttpConfig, httpServer, socketIdleTimeoutSeconds } from '@ultimat3/http';
 import { allow, can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
 import { action } from './action';
 import { InputInvalidError } from './errors';
 import { toOpenApiOperation, toRoute } from './http';
-import { streamAnswer, wantsEventStream } from './http-stream';
+import { HEARTBEAT_MS, streamAnswer, wantsEventStream } from './http-stream';
 
 const Chunk = t.object({ text: t.string });
 const Out = t.object({ total: t.number });
@@ -342,4 +342,11 @@ describe('a stream-declaring action over HTTP', () => {
     expect(wantsEventStream('text/event-streamx')).toBe(false);
     expect(wantsEventStream(null)).toBe(false);
   });
+});
+
+// The socket's idle limit follows `requestTimeoutMs`: at 5 s it is 7 s, and a heartbeat every 15 s
+// let Bun reset the stream of a model that thought for longer. The shortest deadline there is
+// decides, because this module cannot see which one the server runs under.
+test('the heartbeat is under the shortest idle limit any request deadline derives', () => {
+  expect(HEARTBEAT_MS).toBeLessThan(socketIdleTimeoutSeconds(1) * 1_000);
 });

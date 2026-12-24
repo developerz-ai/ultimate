@@ -2,10 +2,13 @@
 // the actor, the refusal and `defineMeasurementActor()` — the one edit that closes it (#675). Every
 // other render failure keeps the generic instruction, with the refusal's code in the cause.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { RouteFact } from '@ultimat3/manifest';
 import { buildManifest } from '@ultimat3/manifest';
+import { clearRoutes, defineRoute, registerRoute, routeEntries } from '@ultimat3/render';
 import { checkBudgets } from './budgets';
+import { unweighedBudgetWarnings } from './budgets-unmeasured';
+import { measurePaths } from './measure-paths';
 import type { UnmeasuredRoute } from './static-report';
 
 const manifest = buildManifest({
@@ -69,5 +72,78 @@ describe('unit · a route the measurement actor could not render', () => {
     const finding = only(older);
     expect(finding?.cause).toContain('the measurement actor');
     expect(finding?.fix).toContain('defineMeasurementActor');
+  });
+});
+
+describe('unit · a budget on a [param] page no build can weigh', () => {
+  afterEach(() => clearRoutes());
+
+  const page = async (file: string, budget: { js: string; params?: Record<string, string> }) => {
+    registerRoute({
+      file,
+      config: defineRoute({
+        render: 'ssr',
+        hydrate: 'visible',
+        offline: 'runtime',
+        budget,
+        meta: () => ({ title: 'Post', description: 'x'.repeat(60) }),
+      }),
+    });
+    const entry = routeEntries().find((one) => one.file === file);
+    if (entry === undefined) return expect.unreachable(`${file} did not register`);
+    const plan = await measurePaths(entry);
+    return {
+      fact: { url: entry.path, render: 'ssr', budget: { js: budget.js } } satisfies RouteFact,
+      unmeasured: 'unmeasured' in plan ? [plan.unmeasured] : [],
+    };
+  };
+  const fileOf = (url: string): string | undefined =>
+    routeEntries().find((entry) => entry.path === url)?.file;
+
+  test('one warning a page, so the step counts them, each with the edit that weighs it', async () => {
+    const post = await page('apps/web/app/posts/[id]/page.tsx', { js: '59000kb' });
+    const seat = await page('apps/web/app/rooms/[room]/[seat-no]/page.tsx', { js: '60kb' });
+    const warnings = unweighedBudgetWarnings(
+      [...post.unmeasured, ...seat.unmeasured],
+      [post.fact, seat.fact],
+      fileOf,
+    );
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toStartWith(
+      'X_BUDGET_PARAMS_UNDECLARED apps/web/app/posts/[id]/page.tsx: ',
+    );
+    expect(warnings[0]).toContain('/posts/:id declares a 59000kb JS budget');
+    expect(warnings[0]).toContain(
+      "budget: { js: '59000kb', params: { id: '<a real id>' } }   # in apps/web/app/posts/[id]/page.tsx",
+    );
+    // A kebab-named segment is a quoted key, or the paste does not parse.
+    expect(warnings[1]).toContain(
+      "params: { room: '<a real room>', 'seat-no': '<a real seat-no>' }",
+    );
+  });
+
+  test('a page that gives the build a value is weighed, and warns of nothing', async () => {
+    const post = await page('apps/web/app/posts/[id]/page.tsx', {
+      js: '60kb',
+      params: { id: 'p1' },
+    });
+    expect(post.unmeasured).toEqual([]);
+    expect(unweighedBudgetWarnings(post.unmeasured, [post.fact], fileOf)).toEqual([]);
+  });
+
+  // The two halves of one list: a route that was refused is `checkBudgets`' finding, never both.
+  test('a route the build could not weigh for another reason stays a finding alone', () => {
+    const entry = refused('X_FORBIDDEN', 'no');
+    expect(unweighedBudgetWarnings([entry], manifest.routes, () => CONSOLE_FILE)).toEqual([]);
+    expect(only(entry)?.code).toBe('X_BUDGET_UNMEASURED');
+  });
+
+  test('a page with no JS budget declares nothing to weigh, and a file nobody can name is left out', async () => {
+    const post = await page('apps/web/app/posts/[id]/page.tsx', { js: '60kb' });
+    const bare: RouteFact = { url: '/posts/:id', render: 'ssr' };
+    expect(unweighedBudgetWarnings(post.unmeasured, [bare], fileOf)).toEqual([]);
+    const [warning] = unweighedBudgetWarnings(post.unmeasured, [post.fact], () => undefined);
+    expect(warning).toStartWith('X_BUDGET_PARAMS_UNDECLARED /posts/:id declares');
+    expect(warning).not.toContain('undefined');
   });
 });

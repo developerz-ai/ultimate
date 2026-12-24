@@ -79,7 +79,8 @@ describe('unit · an entity with no tenant gets no org', () => {
       }
       expect(sourceOf(files, 'ship-link.ts')).toContain(
         mutator
-          ? 'input: t.object({ id: t.uuid, title: t.string }),'
+          ? // The one text its table has; this slice has no `title`.
+            'input: t.object({ id: t.uuid, url: t.string }),'
           : 'input: t.object({ id: t.uuid }),',
       );
       expect(sourceOf(files, '/policy.ts')).toContain("can('invoice:write')");

@@ -15,8 +15,9 @@ describe('unit · the superseded-workaround table', () => {
   test('every row matches on comment text or on code: at least one pattern, never a global flag', () => {
     for (const row of SUPERSEDED_WORKAROUNDS) {
       const { pattern } = row;
-      const patterns = 'code' in pattern ? [pattern.code] : [...pattern.comment, pattern.near];
-      if (!('code' in pattern)) expect(pattern.comment.length).toBeGreaterThan(0);
+      const noted = 'comment' in pattern ? [...pattern.comment, pattern.near] : [];
+      const patterns = 'code' in pattern ? [pattern.code] : noted;
+      if ('comment' in pattern) expect(pattern.comment.length).toBeGreaterThan(0);
       // `g` keeps `lastIndex` between `test` calls: the second file would miss the first's hit.
       for (const each of [...patterns, pattern.files]) expect(each?.global ?? false).toBe(false);
     }

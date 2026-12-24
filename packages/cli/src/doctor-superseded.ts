@@ -6,6 +6,7 @@
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
 import { errorDocsUrl } from '@ultimat3/core';
+import { forkedGuardFinding, retirableForks } from './doctor-superseded-forks';
 import type { Finding } from './output';
 import { eachSourceFile, isVendored, sortedPosix } from './source-files';
 import type { SupersededWorkaround } from './superseded';
@@ -79,7 +80,8 @@ export function supersededFinding(hit: SupersededHit, row: SupersededWorkaround)
 
 /**
  * The seam `x upgrade` calls too: every superseded workaround under `root`, as warnings, in file
- * order. `rows` defaults to the table; a test passes its own.
+ * order, then the guard forks a shipped guard can take over from (`doctor-superseded-forks.ts`).
+ * `rows` defaults to the table; a test passes its own.
  */
 export async function supersededFindings(
   root: string,
@@ -94,6 +96,11 @@ export async function supersededFindings(
       const row = byId.get(hit.id);
       if (row !== undefined) findings.push(supersededFinding(hit, row));
     }
+  }
+  const forks = forkedGuardFinding(await retirableForks(root));
+  if (forks !== undefined) {
+    const docs = errorDocsUrl(SUPERSEDED_WORKAROUND);
+    findings.push({ code: SUPERSEDED_WORKAROUND, ...forks, docs });
   }
   return findings;
 }

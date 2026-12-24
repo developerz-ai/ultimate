@@ -43,7 +43,7 @@ const unaddressed = (entityName: string, position: number): EntityError =>
   new EntityError({
     code: 'X_WRITE_UNFILTERED',
     cause: `${entityName}.updateMany() row ${position + 1} names no id — a nullish id addresses no row, and is never written as the text "undefined" or "null"`,
-    fix: `${entityName}.updateMany(rows.filter((row) => row.id != null))   # or patch by filter: ${entityName}.where({ … }).updateAll(patch)`,
+    fix: `db.${entityName}.updateMany(rows.filter((row) => row.id != null))   # or patch by filter: db.${entityName}.where({ … }).updateAll(patch)`,
   });
 
 /** Present and not `undefined`: `bindValues` binds nothing for an `undefined`, nor does memory. */
@@ -61,7 +61,7 @@ const unevenBatch = (entityName: string, position: number, missing: string): Ent
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.updateMany() row ${position + 1} does not name "${missing}", which other rows of the batch do — one statement writes one column list to every row it updates`,
-    fix: `${entityName}.updateMany(rows.map(({ id, patch }) => ({ id, patch: { ...patch, ${missing}: <value> } })))   # or one updateMany() per column set`,
+    fix: `db.${entityName}.updateMany(rows.map(({ id, patch }) => ({ id, patch: { ...patch, ${missing}: <value> } })))   # or one updateMany() per column set`,
   });
 
 /** `update … from` meets a target row twice and keeps one of the two, unsaid which. */
@@ -69,7 +69,7 @@ const repeatedId = (entityName: string, position: number): EntityError =>
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.updateMany() row ${position + 1} addresses an id already in the batch — one statement cannot update the same row twice`,
-    fix: `${entityName}.updateMany([...new Map(rows.map((row) => [row.id, row])).values()])   # dedupe on id: the last patch per id wins`,
+    fix: `db.${entityName}.updateMany([...new Map(rows.map((row) => [row.id, row])).values()])   # dedupe on id: the last patch per id wins`,
   });
 
 /** The batch's column set, refusing a row that names a different one. */

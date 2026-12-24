@@ -4,12 +4,15 @@
 // a `declaration` — its own text, and the shapes of the local types it names.
 
 import { tokenize } from './public-api-dts';
+import { leanerOf } from './public-api-leaner';
 import type { ApiShape, LocalShape } from './public-api-shape-kinds';
 import {
   classOf,
   constObjectOf,
+  leanerIn,
   literalsOf,
   narrowedOf,
+  numberOf,
   shorterOf,
 } from './public-api-shape-kinds';
 import {
@@ -92,16 +95,19 @@ function structural(
     const body = words.slice(open + 1, -1);
     const shorter = shorterOf(body);
     const narrowed = narrowedOf(body, binds);
+    const leaner = leanerIn(body);
     return {
       kind: 'members',
       head: shortDigest([words.slice(0, open).join(' '), locals].join('\n')),
       members: membersOf(body),
       ...(shorter === undefined ? {} : { shorter }),
       ...(narrowed === undefined ? {} : { narrowed }),
+      ...(leaner === undefined ? {} : { leaner }),
     };
   }
   if (keyword === 'function') return functionOf(words, topLevel(words, '(', 2), ':', locals, binds);
   if (keyword === 'class' || keyword === 'abstract') return classOf(words, locals);
+  if (keyword === 'const' && words[2] === '=') return numberOf(words);
   if (keyword === 'const' && words[2] === ':') {
     const shaped = literalsOf(words, localLines) ?? constObjectOf(words, locals);
     if (shaped !== undefined) return shaped;
@@ -125,7 +131,9 @@ function localShapes(lines: readonly string[]): Record<string, LocalShape> {
   return Object.fromEntries(
     [...out].map(([name, texts]) => {
       const text = texts.map((one) => one.slice('local '.length)).join('\n');
-      const shape = texts.length === 1 ? structural(tokenize(text), []) : undefined;
+      const read = texts.length === 1 ? structural(tokenize(text), []) : undefined;
+      // A type names a const through `typeof`, which is its literal type: another number is another.
+      const shape = read?.kind === 'number' ? undefined : read;
       const hash = shortDigest(text);
       return [name, shape === undefined ? { hash } : { hash, shape }];
     }),
@@ -166,11 +174,14 @@ export function shapeOf(text: string): ApiShape {
   const keyword =
     own.length > 1 ? `overloaded ${first}` : /^\w+=/.test(first) ? 'namespace' : first;
   const locals = localShapes(localLines);
+  const words = tokenize(own[0] ?? '');
+  const leaner = keyword === 'type' ? leanerOf(words, topLevel(words, '=', 2) + 1) : undefined;
   return {
     kind: 'declaration',
     keyword,
     head: shortDigest(own.join('\n')),
     ...(Object.keys(locals).length === 0 ? {} : { locals }),
+    ...(leaner === undefined ? {} : { leaner }),
     ...(keyword === 'namespace' ? { exports: namespaceExports(own[0] ?? '') } : {}),
   };
 }

@@ -287,6 +287,17 @@ describe('unit · the first commands a scaffold tells its author to run exist on
     }
   });
 
+  // `bun audit` on a fresh app named a high advisory no app could act on: the patched parse5 is past
+  // the range the Solid compiler declares, so only `overrides` holds it, here and in this repository.
+  test('the scaffold and this repository hold the same advisory overrides', async () => {
+    const scaffolded = JSON.parse(emitted('package.json')) as { overrides?: unknown };
+    const root = (await Bun.file(
+      Bun.fileURLToPath(new URL('../../../../package.json', import.meta.url)),
+    ).json()) as { overrides?: unknown };
+    expect(scaffolded.overrides).toEqual({ '@solidjs/babel-plugin': { parse5: '^8.1.1' } });
+    expect(root.overrides).toEqual(scaffolded.overrides);
+  });
+
   // The app's CLAUDE.md prescribes `useQuery` and `channel()` from `@ultimat3/realtime`; an isolated
   // install resolves only what the app declares, so importing it was a bare TS2307, and the
   // `bun add` an agent reached for wrote a range `x doctor` then refused (X_FRAMEWORK_PIN_RANGE).

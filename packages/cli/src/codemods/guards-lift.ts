@@ -14,9 +14,11 @@ import { RELEASED_GUARD_TEST_FORMS } from '../templates/guard-released-forms';
 import { shippedGuardTest } from '../templates/scaffold-guards';
 import type { CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
+import { appLineWidth } from './filtered-write-chain-ast';
 import { guardScripts, scriptsReferencingGuard } from './guard-project-scripts';
 import { guardAliases, referencesGuard } from './guards-lift-imports';
 import { liftSeverity } from './guards-lift-severity';
+import { printJson } from './json-layout';
 
 /** The rows file without these guards' `warning` rows; `undefined` when nothing moves. */
 async function dropWarningRows(
@@ -30,7 +32,7 @@ async function dropWarningRows(
     ([name, row]) => !(row === 'warning' && guards.some((guard) => guard === name)),
   );
   if (kept.length === Object.keys(parsed.severity).length) return undefined;
-  return `${JSON.stringify({ [SHIPPED_SEVERITY_FIELD]: Object.fromEntries(kept) }, null, 2)}\n`;
+  return printJson({ [SHIPPED_SEVERITY_FIELD]: Object.fromEntries(kept) }, await appLineWidth(app));
 }
 
 /** Whether a companion test is one a release wrote, so it holds no case of the app's. */

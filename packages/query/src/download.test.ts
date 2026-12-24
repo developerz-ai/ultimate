@@ -253,23 +253,50 @@ describe('a URL is minted for the input it re-parses to', () => {
     }
   });
 
-  test('the re-parsed input is judged by the policy too: one it denies mints no URL', async () => {
-    // Admits `note: null`, denies an absent note — and a search string has no null, so the URL
-    // re-parses to the absent one. Sealing that input would grant what the policy refused.
-    let handled = false;
+  test('a null and an empty list reach the handler as the caller wrote them', async () => {
+    const handled: unknown[] = [];
     const target = query({
       input: Filtered,
+      // An absent note is refused: only a URL that carries the null can be minted and served.
       policy: can<{ note?: string | null }>('recording:read', ({ input }) => input.note === null),
+      download: {
+        async handle({ input }) {
+          handled.push(input);
+          return { body: BYTES, contentType: 'video/mp4', filename: 'run.mp4' };
+        },
+      },
+    }).named('runNullNote');
+    const server = httpServer({
+      routes: [toQueryRoute(target)],
+      config: defineHttpConfig({ rateLimit: { scope: 'process' } }),
+      hooks: { authenticate: () => null },
+    });
+    const ctx = { ctx: ctxOf({ actor: viewer() }) };
+    const { url } = await target.url({ runId: RUN, note: null, tags: [] }, ctx);
+    expect((await server.fetch(new Request(`http://dev.test${url}`))).status).toBe(200);
+    expect(handled).toEqual([{ runId: RUN, note: null, tags: [] }]);
+    expect(await codeOf(() => target.url({ runId: RUN }, ctx))).toBe('X_FORBIDDEN');
+  });
+
+  test('the re-parsed input is judged by the policy too: one it denies mints no URL', async () => {
+    // Admits a list holding `null`, denies one that does not — and inside a list a `null` is
+    // written as the text "null". Sealing that input would grant what the policy refused.
+    let handled = false;
+    const target = query({
+      input: t.object({ runId: t.uuid, notes: t.array(t.string.nullable()) }),
+      policy: can<{ notes: readonly (string | null)[] }>('recording:read', ({ input }) =>
+        input.notes.includes(null),
+      ),
       download: {
         async handle() {
           handled = true;
           return { body: BYTES, contentType: 'video/mp4', filename: 'run.mp4' };
         },
       },
-    }).named('runNullNote');
+    }).named('runNullInList');
     const ctx = { ctx: ctxOf({ actor: viewer() }) };
-    expect(await codeOf(() => target.url({ runId: RUN, note: null }, ctx))).toBe('X_FORBIDDEN');
-    expect(await codeOf(() => target.url({ runId: RUN }, ctx))).toBe('X_FORBIDDEN');
+    expect(await codeOf(() => target.url({ runId: RUN, notes: [null] }, ctx))).toBe('X_FORBIDDEN');
+    expect(await codeOf(() => target.url({ runId: RUN, notes: ['a'] }, ctx))).toBe('X_FORBIDDEN');
     expect(handled).toBe(false);
   });
 
@@ -281,10 +308,15 @@ describe('a URL is minted for the input it re-parses to', () => {
       hooks: { authenticate: () => null },
     });
     const { url } = await target.url({ runId: RUN, tags: [] }, { ctx: ctxOf({ actor: viewer() }) });
-    const response = await server.fetch(new Request(`http://dev.test${url}&tags=x`));
-    expect(response.status).toBe(403);
-    expect(((await response.json()) as { code: string }).code).toBe(
-      'X_QUERY_DOWNLOAD_TOKEN_INVALID',
-    );
+    const edited = async (at: string) => {
+      const response = await server.fetch(new Request(`http://dev.test${at}`));
+      return [response.status, ((await response.json()) as { code: string }).code];
+    };
+    const refused = [403, 'X_QUERY_DOWNLOAD_TOKEN_INVALID'];
+    expect(await edited(`${url}&note=x`)).toEqual(refused);
+    expect(await edited(url.replace('_empty=tags', 'tags=x'))).toEqual(refused);
+    expect(await edited(url.replace('_empty=tags&', ''))).toEqual(refused);
+    // Beside the `_empty=tags` it was minted with, `tags` is sent two ways: no input at all.
+    expect(await edited(`${url}&tags=x`)).toEqual([400, 'X_INPUT_INVALID']);
   });
 });

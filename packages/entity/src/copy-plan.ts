@@ -18,7 +18,7 @@ const unevenCopy = (entityName: string, position: number, missing: string): Enti
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
     cause: `${entityName}.copyAll() row ${position + 1} does not name "${missing}", which other rows of the batch do — COPY writes one column list for every row and has no per-row default`,
-    fix: `${entityName}.copyAll(rows.map((row) => ({ ...row, ${missing}: <value> })))   # or ${entityName}.insertAll(rows, { returning: false }), which writes default per cell`,
+    fix: `db.${entityName}.copyAll(rows.map((row) => ({ ...row, ${missing}: <value> })))   # or db.${entityName}.insertAll(rows, { returning: false }), which writes default per cell`,
   });
 
 /**

@@ -6,9 +6,15 @@
 import type { WorkerLease } from './heavy';
 import { leaseWorkers } from './heavy';
 import type { HeavyEnv } from './heavy-env';
-import { E2E_LANE_PEAK_MB, TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
+import {
+  E2E_LANE_PEAK_MB,
+  REPO_E2E_PEAK_MB,
+  TEST_RUN_BASE_MB,
+  TEST_WORKER_PEAK_MB,
+} from './heavy-weights';
 import { liveAvailableBytes } from './memory-limit';
 import { liveWidth, workerFigure } from './test-workers';
+import { e2eBesideLive } from './verify-e2e-lane';
 import { recordWorkerPeaks, watchWorkers } from './worker-peaks';
 
 const MIB = 2 ** 20;
@@ -18,13 +24,20 @@ export const SLOTS_ENV = 'ULTIMATE_TEST_SLOTS';
 
 export type MachineLease = (want: number) => Promise<WorkerLease>;
 
-/** What a run of this suite reserves: a browser lane is one measured whole; a worker, its figure. */
+/**
+ * What a run of this suite reserves: a browser lane is one measured whole; a worker, its figure.
+ * `root` tells a package monorepo's e2e, which boots and builds apps of its own, from an app's.
+ */
 export const suiteWeight = (
   type: string | undefined,
   perWorkerBytes?: number,
+  root?: string,
 ): { readonly unitMb: number; readonly baseMb: number } =>
   type === 'e2e'
-    ? { unitMb: E2E_LANE_PEAK_MB, baseMb: 0 }
+    ? {
+        unitMb: root !== undefined && e2eBesideLive({ root }) ? REPO_E2E_PEAK_MB : E2E_LANE_PEAK_MB,
+        baseMb: 0,
+      }
     : {
         unitMb:
           perWorkerBytes === undefined ? TEST_WORKER_PEAK_MB : Math.ceil(perWorkerBytes / MIB),
@@ -58,7 +71,7 @@ export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | u
           label: input.label,
           cwd: input.cwd,
           env,
-          ...suiteWeight(input.type, input.perWorkerBytes),
+          ...suiteWeight(input.type, input.perWorkerBytes, input.cwd),
           ...(input.exact === true ? { exact: true } : {}),
         });
         // Live memory is read once admission is GRANTED, not before the queue: a batch narrowed

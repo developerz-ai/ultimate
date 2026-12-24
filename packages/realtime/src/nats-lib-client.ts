@@ -1,6 +1,7 @@
-// Single responsibility: the one adapter from the `nats` client to this package's port. It is the
-// only file in the repo that imports `nats` — everything else speaks `NatsClient`, so the wire, the
-// reconnect and the TLS upgrade are the library's and stay replaceable.
+// Single responsibility: the one adapter from the `nats` client to this package's port. With
+// `nats-lib-transport.ts`, which makes that client close its own sockets, it is the only file in
+// the repo that imports `nats` — everything else speaks `NatsClient`, so the wire, the reconnect
+// and the TLS upgrade are the library's and stay replaceable.
 //
 // WHERE FAILURES ARE TRANSLATED, and it is deliberately not all here. This file coded the calls
 // that have no synchronous caller frame to catch them: `request`, `requestMany`, the dial, and the
@@ -15,7 +16,16 @@
 // took as a guarantee it never was.
 
 import { finiteOption, isUltimateError, renderThrowable } from '@ultimat3/core';
-import { connect, Events, headers, Match, type Msg, type MsgHdrs, type NatsConnection } from 'nats';
+import {
+  connect,
+  DebugEvents,
+  Events,
+  headers,
+  Match,
+  type Msg,
+  type MsgHdrs,
+  type NatsConnection,
+} from 'nats';
 import { TransportUnavailableError } from './errors';
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -30,7 +40,9 @@ import {
   type NatsTarget,
   parseNatsUrl,
 } from './nats-client';
+import { ownLibrarySockets } from './nats-lib-transport';
 import { framingLoss, watchReader } from './nats-reader-watch';
+import { assertPayload, assertSubject } from './nats-wire';
 
 /** A message that has already left the library: the port's shape, read lazily off the headers. */
 const messageOf = (message: Msg): NatsMessage => ({
@@ -52,6 +64,14 @@ const headersOf = (map: NatsHeaders | undefined): MsgHdrs | undefined => {
   return built;
 };
 
+/** What a header block adds to the size the server checks: its version line, each field, the blank. */
+const headerBytes = (map: NatsHeaders | undefined): number => {
+  if (map === undefined || map.size === 0) return 0;
+  let bytes = 'NATS/1.0\r\n\r\n'.length;
+  for (const [name, value] of map) bytes += Buffer.byteLength(`${name}: ${value}\r\n`);
+  return bytes;
+};
+
 const unavailable = (target: NatsTarget, reason: string): TransportUnavailableError =>
   new TransportUnavailableError({
     transport: 'nats',
@@ -67,16 +87,34 @@ const unavailable = (target: NatsTarget, reason: string): TransportUnavailableEr
  */
 const describe = (error: unknown): string => renderThrowable(error);
 
+/**
+ * The wait before the next dial. The library asks for it at every turn of its loop, several times
+ * per dial; `NatsClientOptions.reconnectDelay` is asked once per attempt. Answered afresh on each
+ * turn, a curve that grows per attempt was at its cap before the first retry was made.
+ */
+interface Pace {
+  wait: number | undefined;
+}
+
 class LibNatsClient implements NatsClient {
   readonly #connection: NatsConnection;
   readonly #target: NatsTarget;
   readonly #timeoutMs: number;
   readonly #report: (error: unknown) => void;
+  readonly #pace: Pace;
   #connected = true;
   /** Our own `close()` ends the status stream too, and that end is not the library giving up. */
   #closing = false;
 
-  constructor(connection: NatsConnection, target: NatsTarget, options: NatsClientOptions) {
+  constructor(
+    connection: NatsConnection,
+    target: NatsTarget,
+    options: NatsClientOptions,
+    pace: Pace,
+  ) {
+    this.#pace = pace;
+    // The first dial's own answer: that attempt landed.
+    pace.wait = undefined;
     this.#connection = connection;
     this.#target = target;
     this.#timeoutMs = finiteOption(
@@ -102,11 +140,16 @@ class LibNatsClient implements NatsClient {
     return this.#connection.info?.version ?? '';
   }
 
+  get maxPayload(): number | undefined {
+    return this.#connection.info?.max_payload;
+  }
+
   get connected(): boolean {
     return this.#connected && !this.#connection.isClosed() && protocolUp(this.#connection);
   }
 
   publish(subject: string, payload: Uint8Array, headers?: NatsHeaders): void {
+    this.#carries(subject, payload, headers);
     const built = headersOf(headers);
     this.#connection.publish(
       subject,
@@ -116,6 +159,7 @@ class LibNatsClient implements NatsClient {
   }
 
   subscribe(subject: string, handler: NatsMessageHandler): NatsSubscription {
+    assertSubject(subject);
     const subscription = this.#connection.subscribe(subject, {
       // A callback rather than the async iterator: the iterator queues, and a `sync` node that
       // falls behind on one subject must drop nothing silently into a growing buffer.
@@ -154,6 +198,7 @@ class LibNatsClient implements NatsClient {
     options: NatsRequestOptions = {},
   ): Promise<NatsMessage> {
     this.#assertLive(subject);
+    this.#carries(subject, payload, options.headers);
     const built = headersOf(options.headers);
     try {
       const reply = await this.#connection.request(subject, payload, {
@@ -177,6 +222,7 @@ class LibNatsClient implements NatsClient {
     options: NatsRequestManyOptions,
   ): Promise<readonly NatsMessage[]> {
     this.#assertLive(subject);
+    this.#carries(subject, payload);
     const collected: NatsMessage[] = [];
     try {
       const replies = await this.#connection.requestMany(subject, payload, {
@@ -191,6 +237,12 @@ class LibNatsClient implements NatsClient {
       throw unavailable(this.#target, `${subject} did not answer: ${describe(error)}`);
     }
     return collected;
+  }
+
+  /** Refused here, before a byte is written: `nats-wire.ts` says what the server does otherwise. */
+  #carries(subject: string, payload: Uint8Array, headers?: NatsHeaders): void {
+    assertSubject(subject);
+    assertPayload(subject, payload.length + headerBytes(headers), this.maxPayload);
   }
 
   async close(): Promise<void> {
@@ -225,14 +277,23 @@ class LibNatsClient implements NatsClient {
     void this.#watchClosed(options, stream);
     try {
       for await (const status of stream) {
+        // Told once per change of state. A redial the server ends before it answers is a disconnect
+        // of its own to the library, and each was one more `Reconnect` when a later dial landed:
+        // one recovery announced N times is every live window re-read N times.
         if (status.type === Events.Disconnect) {
+          if (!this.#connected) continue;
           this.#connected = false;
           (options.onDisconnect ?? report)(unavailable(this.#target, 'the connection dropped'));
         } else if (status.type === Events.Reconnect) {
+          if (this.#connected) continue;
           this.#connected = true;
           options.onReconnect?.();
+        } else if (status.type === DebugEvents.Reconnecting) {
+          // A dial is being made: the wait before it is spent.
+          this.#pace.wait = undefined;
         } else if (status.type === Events.Error) {
-          report(unavailable(this.#target, `the server reported ${String(status.data)}`));
+          const said = serverSaid(this.#connection) ?? String(status.data);
+          report(unavailable(this.#target, `the server reported ${said}`));
         }
       }
     } catch (error) {
@@ -278,6 +339,18 @@ const protocolUp = (connection: NatsConnection): boolean => {
 };
 
 /**
+ * The server's own words for the error it just reported (`Stale Connection`). The status event
+ * carries the library's class of error alone, and `NATS_PROTOCOL_ERR` is every one of them. Read
+ * off the same internals as `protocolUp`; a library that moves it answers the class again.
+ */
+const serverSaid = (connection: NatsConnection): string | undefined => {
+  const protocol: unknown = Reflect.get(connection, 'protocol');
+  if (typeof protocol !== 'object' || protocol === null) return undefined;
+  const last: unknown = Reflect.get(protocol, 'lastError');
+  return last instanceof Error ? last.message : undefined;
+};
+
+/**
  * How often the client pings, and how many may go unanswered. The library's defaults are two
  * minutes and two: a connection whose packets are silently dropped stays "connected" — and keeps
  * buffering publishes — for up to six minutes. 10 s and two is noticed within half a minute, for
@@ -319,6 +392,9 @@ export const openNatsClient = async (options: NatsClientOptions): Promise<NatsCl
     options.connectTimeoutMs === undefined
       ? undefined
       : finiteOption('the nats client', 'connectTimeoutMs', options.connectTimeoutMs);
+  ownLibrarySockets();
+  const { reconnectDelay } = options;
+  const pace: Pace = { wait: undefined };
   try {
     const connection = await connect({
       servers: [`${target.host}:${target.port}`],
@@ -327,16 +403,21 @@ export const openNatsClient = async (options: NatsClientOptions): Promise<NatsCl
       maxPingOut: MAX_PINGS_OUT,
       ...(connectTimeoutMs === undefined ? {} : { timeout: connectTimeoutMs }),
       ...(maxReconnectAttempts === undefined ? {} : { maxReconnectAttempts }),
-      ...(options.reconnectDelay === undefined
+      ...(reconnectDelay === undefined
         ? {}
-        : { reconnectDelayHandler: options.reconnectDelay }),
+        : {
+            reconnectDelayHandler: () => {
+              pace.wait ??= reconnectDelay();
+              return pace.wait;
+            },
+          }),
       // The scheme is the only thing that can demand TLS before the server's INFO is read.
       ...(target.tls ? { tls: {} } : {}),
       ...(target.user === undefined ? {} : { user: target.user }),
       ...(target.pass === undefined ? {} : { pass: target.pass }),
       ...(target.token === undefined ? {} : { token: target.token }),
     });
-    return new LibNatsClient(connection, target, options);
+    return new LibNatsClient(connection, target, options, pace);
   } catch (error) {
     throw unavailable(target, describe(error));
   }

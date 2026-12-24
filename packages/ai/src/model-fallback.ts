@@ -18,7 +18,11 @@ import { AiProviderUnavailableError, AiRequestInvalidError } from './errors';
 import type { ModelId } from './models';
 import { modelSpec } from './models';
 import type { GenerateResult, StreamChunk } from './provider';
-import { TIMEOUT_TRANSPORT_CODE, UNAVAILABLE_TRANSPORT_CODES } from './transport-codes';
+import {
+  isIdleTimeout,
+  TIMEOUT_TRANSPORT_CODE,
+  UNAVAILABLE_TRANSPORT_CODES,
+} from './transport-codes';
 
 /**
  * The DECLARED classes a chain falls over on — every one a fact about the model's hosts at this
@@ -28,8 +32,8 @@ import { TIMEOUT_TRANSPORT_CODE, UNAVAILABLE_TRANSPORT_CODES } from './transport
  * |---|---|
  * | `rate_limited` | 429 |
  * | `overloaded` | 529 |
- * | `timeout` | 408, 504, `ETIMEDOUT` |
- * | `unavailable` | any other 5xx, a refused/dropped/unopenable socket, every breaker open |
+ * | `timeout` | 408, 504, `ETIMEDOUT`, a `fetch` that went idle |
+ * | `unavailable` | any other 5xx, an unknown or unreachable host, a refused/dropped/unopenable socket, every breaker open |
  *
  * Never: a 4xx (the request), a refusal or truncation (an answer), a budget, an abort, a model no
  * provider lists (`app.config.ts`) — each would fail, or be wrong, the same way on every model.
@@ -76,14 +80,18 @@ export function transportFallbackClass(error: unknown): ModelFallbackClass | und
 /**
  * Whether a model's failure falls over, and as what. The gateway's own exhausted error carries the
  * verdict its retry loop reached (`fallback`); any other coded refusal never falls over; a raw
- * provider throw (a stream's first pull) is classed by its transport fields.
+ * provider throw (a stream's first pull) is classed by its transport fields, `signal` telling a
+ * silent host from the caller's own timeout.
  */
-export function fallbackClassOf(error: unknown): ModelFallbackClass | undefined {
+export function fallbackClassOf(
+  error: unknown,
+  signal?: AbortSignal | undefined,
+): ModelFallbackClass | undefined {
   if (error instanceof AiProviderUnavailableError) return error.fallback;
   if (isUltimateError(error) && stringField(error, 'code') !== PROVIDER_UNAVAILABLE) {
     return undefined;
   }
-  return transportFallbackClass(error);
+  return isIdleTimeout(error, signal) ? 'timeout' : transportFallbackClass(error);
 }
 
 /**
@@ -219,6 +227,7 @@ export async function* streamOverModels(
   chain: readonly ModelId[],
   run: (model: ModelId) => AsyncIterable<StreamChunk>,
   spent: () => boolean = () => false,
+  signal?: AbortSignal | undefined,
 ): AsyncIterable<StreamChunk> {
   const [only] = chain;
   if (chain.length === 1 && only !== undefined) {
@@ -240,7 +249,7 @@ export async function* streamOverModels(
     } catch (error) {
       span.recordError(error);
       const last = index === chain.length - 1;
-      const reason = delivered || (!last && spent()) ? undefined : fallbackClassOf(error);
+      const reason = delivered || (!last && spent()) ? undefined : fallbackClassOf(error, signal);
       if (reason === undefined) throw error;
       span.setAttribute('ultimate.llm.fallback.reason', reason);
       fallOver(fellOver, fellOverAs(model, reason, error), last, chain);

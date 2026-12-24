@@ -24,11 +24,20 @@
   inset-inline-end: 0;
 }
 
+// The scriptless menu: `NativePopover`'s panel, laid out only while it is open. A `display` on the
+// closed one beats the browser's own `display: none` and the menu never closes.
+.panel:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
 .item {
   @include t.focus-ring;
   @include t.transition(background, color);
+  @include t.touch-target;
   display: flex;
   align-items: center;
+  inline-size: 100%;
   gap: t.space(2);
   padding-block: t.space(2);
   padding-inline: t.space(3);
@@ -37,6 +46,7 @@
   font-size: t.text(sm);
   // Menu labels read from the start edge in both writing directions.
   text-align: start;
+  text-decoration: none;
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -46,6 +56,11 @@
   &:disabled {
     color: t.role('fg-muted');
     cursor: not-allowed;
+
+    // Every authored colour is replaced there, so an unavailable item read as an available one.
+    @media (forced-colors: active) {
+      color: GrayText;
+    }
   }
 }
 

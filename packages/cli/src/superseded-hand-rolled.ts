@@ -3,38 +3,12 @@
 // `superseded.ts`; each row's own match test is `superseded-hand-rolled.test.ts`.
 
 import type { SupersededWorkaround } from './superseded';
+import { discoveryByHand } from './superseded-oidc';
 
 /** Any test file: what it does by hand is the test's subject, never a workaround in the app. */
 const NOT_A_TEST = /^(?!.*\.test\.[cm]?[jt]sx?$)/;
-
-const DISCOVERY = String.raw`\.well-known\/openid-configuration`;
-
-/** `{ jwks_uri: jwksUrl } =` and `({ jwks_uri: jwksUrl }) =>`: a client READING the field. */
-const DESTRUCTURED = /\{[^{}]*\}\s*(?:=(?![=>])|\)\s*=>)/g;
-
-/**
- * Code that SERVES discovery (#1805): the path answered — compared, a `case`, a route key — as a
- * literal or by a constant naming it, or a key set address emitted as a value (`jwks_uri: …`,
- * never a destructured read or a `string` type member). A test identity provider does this.
- */
-function servesDiscovery(code: string): boolean {
-  const answered = new RegExp(
-    `(?:===?|\\bcase)\\s*(['"\`])[^'"\`]*${DISCOVERY}\\1|(['"\`])[^'"\`]*${DISCOVERY}\\2\\s*(?:===?|:)`,
-  );
-  if (answered.test(code)) return true;
-  const read = code.replace(DESTRUCTURED, '');
-  if (/\bjwks_uri['"]?\s*:\s*(?!string\b)[^\s;,}]/.test(read)) return true;
-  const named = new RegExp(
-    `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*(['"\`])[^'"\`]*${DISCOVERY}\\2`,
-    'g',
-  );
-  return [...code.matchAll(named)].some(([, name]) => {
-    const id = (name ?? '').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-    return new RegExp(
-      `(?:===?|\\bcase)\\s*${id}\\b|\\b${id}\\s*===?|\\[\\s*${id}\\s*\\]\\s*:`,
-    ).test(code);
-  });
-}
+/** TypeScript or JavaScript that is no test: a shell probe of an issuer is no sign-in slice. */
+const SCRIPT = /^(?!.*\.test\.[cm]?[jt]sx?$).*\.[cm]?[jt]sx?$/;
 
 export const HAND_ROLLED: readonly SupersededWorkaround[] = [
   {
@@ -86,12 +60,45 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
         /\b(?:budgets?|X_BUDGET_UNMEASURED|verify|gate)\b/i,
         /\b(?:first|before)\b/i,
       ],
-      near: /\bx build\b/,
+      // `x('build', …)`: `x new`'s own bin/check.ts, until 30.0.0 made it needless.
+      near: /\bx build\b|\bx\(\s*['"]build['"]/,
     },
     shippedIn: '30.0.0',
     replacement:
       'x verify, whose budgets step runs x build --target static when the stats are missing or stale',
     fix: 'x verify --json   # the budgets step builds first whenever .x/build-stats.json is missing or older than the source; delete the build step from the wrapper, and the wrapper if that was its job',
+  },
+  {
+    // A stop script finding `x dev` by name, port or pid file and signalling it. `x stop` signals
+    // the one pid this checkout's lock names; a `pkill -f` also ends every other checkout's.
+    id: 'stop-by-hand',
+    pattern: {
+      code: /(?:^|[\s;|&({!])(?:p?kill|killall|fuser)\s+[-"'$\w]|\bprocess\.kill\s*\(/,
+      files: /^(?:bin|scripts)\/stop(?:\.(?:sh|bash|[cm]?[jt]s))?$/,
+      unless: (code) => /\bx stop\b|\bx\(\s*['"]stop['"]/.test(code),
+    },
+    shippedIn: '30.0.0',
+    replacement: 'x stop, which signals only the pid in .x/dev.lock and returns once it has exited',
+    fix: 'x stop --json   # exit 0 with nothing running too: make bunx x stop the whole body of the script, after its cd to the app root, and delete the pid lookup',
+  },
+  {
+    // A local gate runner cutting the test steps into parts it runs in turn, so that no part met the
+    // 8 minutes every suite once had. Only that reason, and only in `bin/` or `scripts/`: shards on
+    // parallel CI runners buy wall time, which is what `--shard` is for.
+    id: 'suite-sharding-wrapper',
+    pattern: {
+      comment: [
+        /\b(?:shards?|parts?|chunks?|slices|batches)\b/i,
+        /\b(?:one at a time|one by one|one after (?:another|the other)|sequential(?:ly)?|serially|in turn|in sequence)\b/i,
+        /\b(?:deadline|time(?:s|d)?[- ]?out|X_VERIFY_STEP_TIMEOUT)\b/i,
+        /\b(?:verify|gate|suites?)\b/i,
+      ],
+      files: /^(?:bin|scripts)\/(?!.*\.(?:md|test\.[cm]?[jt]sx?)$)/,
+    },
+    shippedIn: '32.1.0',
+    replacement:
+      'x verify, whose test steps each get a deadline sized by their files and last timings',
+    fix: 'x verify --json   # one run of every suite: a test step over more files, or slower at its last run, gets a longer deadline, to 45 min; delete the runner and its parts (x.verify.json stepTimeoutMs still sets a deadline by hand, and x verify plan splits the gate across CI runners)',
   },
   {
     // A blocking, exclusive, transaction-scoped advisory lock by hand is the workaround whatever its
@@ -109,24 +116,20 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     // decision as `retry`, in `--json` too, since 2.0.0.
     id: 'retry-in-error-prose',
     pattern: {
-      code: /\b(?:cause|fix|message)\s*\.\s*(?:includes|match|startsWith|endsWith|search)\s*\(\s*(?:'[^']*|"[^"]*|`[^`]*|\/[^/]*)\b(?:retry|retryable|try again|transient|temporar)|\/[^/]*\b(?:retry|try again|transient)\b[^/]*\/\w*\.test\(\s*[\w.]*\b(?:cause|fix|message)\b/i,
+      code: /\b(?:cause|fix|message)\s*\.\s*(?:includes|match|startsWith|endsWith|search)\s*\(\s*(?:'[^']*|"[^"]*|`[^`]*|\/[^/]*)\b(?:retry|retryable|try again|transient|temporar)|\/(?=[^/]*\b(?:retry|try again|transient)\b)[^/]*\/\w*\.test\(\s*[\w.]*\b(?:cause|fix|message)\b/i,
     },
     shippedIn: '2.0.0',
     replacement: "error.retry — 'terminal' | 'retryable' | 'retry-after', on every UltimateError",
     fix: "retryFor(error.code) — or read error.retry, 'retryable' | 'retry-after' | 'terminal' (import { retryFor } from '@ultimat3/core'); delete the match on the error's text",
   },
   {
-    // A copied sign-in slice fetching an issuer's discovery document itself. Never a test, and
-    // never a test identity provider (#1805): `servesDiscovery` plays the issuer's side.
+    // A copied sign-in slice reaching an issuer's discovery document itself, or a helper of one
+    // reading the key set's address off it. Never a test, and never a test identity provider.
     id: 'oidc-by-hand',
-    pattern: {
-      code: /\.well-known\/openid-configuration/,
-      files: NOT_A_TEST,
-      unless: servesDiscovery,
-    },
+    pattern: { script: discoveryByHand, files: SCRIPT },
     shippedIn: '32.1.0',
     replacement: "oidcLogin(auth, { issuer, clientId, toActor }) from '@ultimat3/auth'",
-    fix: "oidcLogin(auth, { issuer, clientId, toActor }) — lazy discovery and key-set refetch built in (import { oidcLogin } from '@ultimat3/auth'; x g sign-in --oidc writes the wiring); delete the copied slice",
+    fix: "oidcLogin(auth, { issuer, clientId, toActor }) — lazy discovery and key-set refetch built in (import { oidcLogin } from '@ultimat3/auth'; x g sign-in --oidc writes the wiring); delete the copied slice. A key set read only to check bearer tokens: providerJwks(await discoverOAuthProvider({ id, issuer })), from the same package",
   },
   {
     // A fleet-wide limit built from lease slots: `withLimiter` spends a declared limiter anywhere.

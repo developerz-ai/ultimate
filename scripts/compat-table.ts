@@ -97,7 +97,7 @@ export function checkCompatTable(
       {
         code: CODE,
         cause: `${STABILITY_PAGE} has no generated compat-table block, so its supported range is a hand-copy nothing checks`,
-        fix: `grep -n '## The support window' ${STABILITY_PAGE}   # above it put the lines "${generatedOpen(BLOCK, COMPAT_TABLE_FIX)}" and "${GENERATED_CLOSE}", then: ${COMPAT_TABLE_FIX}`,
+        fix: `grep -n '## Which major gets fixes' ${STABILITY_PAGE}   # above it put the lines "${generatedOpen(BLOCK, COMPAT_TABLE_FIX)}" and "${GENERATED_CLOSE}", then: ${COMPAT_TABLE_FIX}`,
         at: STABILITY_PAGE,
       },
     ];

@@ -43,7 +43,7 @@ describe('unit · a release note that retires a workaround', () => {
     expect(workaroundGaps(notes, ROWS).map((gap) => gap.kind)).toEqual(['version']);
   });
 
-  test('[Unreleased] has no version yet: the row need only exist', () => {
+  test('a pending note has no version yet: the row need only exist', () => {
     const notes = changelog('- retires the workaround `ssr-until-hole`', '[Unreleased]');
     expect(workaroundGaps(notes, ROWS)).toEqual([]);
   });

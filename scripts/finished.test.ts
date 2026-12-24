@@ -1,5 +1,5 @@
 // `finished.ts`: `--check` passes only on every row green, an unverdicted row fails it like a red
-// one, and on the real tree a `gh` and `npm` that cannot read leave every GitHub row unverdicted —
+// one, and on the real tree a `gh` that cannot read leaves every GitHub row unverdicted —
 // never green.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -45,7 +45,7 @@ describe('finished · the real tree with no GitHub', () => {
       durationMs: 0,
       timedOut: false,
     });
-    const rows = await finishedRows(repoRoot(), { gh: refusing, npm: refusing });
+    const rows = await finishedRows(repoRoot(), { gh: refusing });
     expect(rows.map((row) => row.row)).toEqual([...FINISHED_ROW_IDS]);
     const github = [
       'every-shape-gates',

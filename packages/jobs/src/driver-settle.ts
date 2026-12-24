@@ -41,6 +41,14 @@ export interface NackOptions extends SettleBy {
    */
   readonly countsAsAttempt?: boolean;
   /**
+   * True when this claim is given back before its body was ENTERED: a cap, a store that failed
+   * during admission. The row keeps its `expiresAt`, because nothing started by then. Every other
+   * nack spends it: `expiresAt` is a start-by time, and a run whose card was charged is owed its
+   * receipt however late. Absent is the safe reading — a shed that forgets it runs late, where a
+   * started run that kept its expiry was buried. Read only beside `countsAsAttempt: false`.
+   */
+  readonly unstarted?: boolean;
+  /**
    * True for a SUSPENSION — `step.sleep`, or a name this deploy does not know — which leaves the
    * ready bucket and is counted `suspended`. Absent for a limiter or `job.concurrency` shed, which
    * is a job still WAITING to run.
@@ -76,6 +84,10 @@ export const nackState = (options: NackOptions): JobState =>
       : options.park === true
         ? 'suspended'
         : 'ready';
+
+/** Whether a nack leaves the row its `expiresAt` — `NackOptions.unstarted`, ONE reading as above. */
+export const nackUnstarted = (options: NackOptions): boolean =>
+  options.unstarted === true && options.countsAsAttempt === false;
 
 /** One job whose owed hooks may be re-driven, and how long a debt stands before it counts as lost. */
 export interface SettleDebtJob {

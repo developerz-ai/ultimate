@@ -22,9 +22,27 @@ function writtenEntitySlices(
   });
 }
 
+/** The same words with `--feature`'s value, the word after it, in the singular. */
+const into = (rest: readonly string[], singular: string): readonly string[] =>
+  rest.map((word, index) => (rest[index - 1] === '--feature' ? singular : word));
+
+const refusal = (
+  kind: Generator,
+  flag: 'name' | 'feature',
+  word: string,
+  table: string,
+  fix: string,
+): BadFlagError =>
+  new BadFlagError({
+    flag,
+    command: `g ${kind}`,
+    reason: `"${word}" is already plural, and the entity this run writes pluralises it again for its table — "${table}"`,
+    fix,
+  });
+
 /**
- * Refuses a plan that writes an `entity.ts` into a slice whose name is already plural. The fix
- * names the singular where the plural came from: the generator's name, or `--feature`.
+ * Refuses a plan whose entity would pluralise a plural into its table. The fix names the singular
+ * where the plural came from: the generator's name, or `--feature`.
  */
 export function refusePluralTable(
   files: readonly GeneratedFile[],
@@ -32,30 +50,29 @@ export function refusePluralTable(
   name: string,
   feature: string | undefined,
   exists: (path: string) => boolean,
+  /** The words after the name, columns and flags (`reproducedFlags`): a fix hands them back. */
+  rest: readonly string[] = feature === undefined ? [] : ['--feature', feature],
 ): void {
-  // A feature's second entity (`entity-<name>.ts`) is named by the NAME, never by the slice.
-  const sibling = files.find((file) => /\/entity-[a-z0-9-]+\.ts$/.test(file.path));
-  const single = sibling === undefined ? undefined : singularOf(kebab(name));
-  if (single !== undefined && feature !== undefined) {
-    throw new BadFlagError({
-      flag: 'name',
-      command: `g ${kind}`,
-      reason: `"${name}" is already plural, and the entity this run writes pluralises it again for its table — "${names(name).table}"`,
-      fix: ['x g', kind, single, '--feature', feature].join(' '),
-    });
+  // `x g entity` names its table after the ENTITY, in `entity.ts` and `entity-<name>.ts` alike: a
+  // slice may be plural (`posts/`), and its singular names a second slice. Every other kind that
+  // plants an `entity.ts` names it after the slice.
+  if (kind === 'entity') {
+    const single = singularOf(kebab(name));
+    if (single === undefined) return;
+    throw refusal(kind, 'name', name, names(name).table, ['x g', kind, single, ...rest].join(' '));
   }
   for (const slice of writtenEntitySlices(files, exists)) {
     const singular = singularOf(slice);
     if (singular === undefined) continue;
     const fromFeature = feature !== undefined && kebab(feature) === slice;
-    const word = fromFeature ? feature : name;
-    throw new BadFlagError({
-      flag: fromFeature ? 'feature' : 'name',
-      command: `g ${kind}`,
-      reason: `"${word}" is already plural, and the entity this run writes pluralises it again for its table — "${names(slice).table}"`,
-      fix: fromFeature
-        ? ['x g', kind, name, '--feature', singular].join(' ')
-        : ['x g', kind, singular].join(' '),
-    });
+    throw refusal(
+      kind,
+      fromFeature ? 'feature' : 'name',
+      fromFeature ? feature : name,
+      names(slice).table,
+      fromFeature
+        ? ['x g', kind, name, ...into(rest, singular)].join(' ')
+        : ['x g', kind, singular, ...rest].join(' '),
+    );
   }
 }

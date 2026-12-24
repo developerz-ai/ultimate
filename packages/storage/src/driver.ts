@@ -7,6 +7,7 @@ import type { Clock, Page } from '@ultimat3/core';
 import { assert, describeValue } from '@ultimat3/core';
 import { pumpBounded } from './byte-pump';
 import { putTooLarge } from './errors';
+import { HEADER_VALUE, warnUnsendable } from './metadata-header';
 import type { MultipartCapability } from './multipart';
 import type { ObjectLock, ObjectLockOptions } from './object-lock';
 import type { PutStreamOptions } from './put-stream';
@@ -285,9 +286,6 @@ export interface StreamOptions {
   readonly etag?: string | undefined;
 }
 
-/** Printable ASCII: what one HTTP header value may carry, on the way in and on the way out. */
-export const HEADER_VALUE = /^[\x20-\x7e]*$/;
-
 export function assertPutOptions(driver: string, options: PutOptions | undefined): void {
   if (options === undefined) return;
   for (const name of ['contentType', 'cacheControl'] as const) {
@@ -310,6 +308,8 @@ export function assertPutOptions(driver: string, options: PutOptions | undefined
     `put() on the ${driver} disk was given metadata that is not a plain object of string values`,
     "put(key, body, { metadata: { name: 'value' } }) — every value a string: String(n) a number, JSON.stringify anything nested",
   );
+  // The s3 disk refuses it itself, where it builds the headers.
+  if (driver !== 's3') warnUnsendable(driver, options.metadata);
 }
 
 /**

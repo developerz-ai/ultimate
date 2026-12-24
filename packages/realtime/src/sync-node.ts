@@ -8,7 +8,6 @@ import {
   DEFAULT_HEALTH_DETAIL_PEERS,
   logger,
   markReady,
-  reportError,
   systemClock,
   uuidV7,
 } from '@ultimat3/core';
@@ -17,6 +16,7 @@ import { ChannelSids } from './channel-sids';
 import { detach } from './detach';
 import { evictInChunks } from './drain-evictions';
 import { isClientFault } from './errors';
+import { dependencyFailures, reportFailure } from './failure-report';
 import type { TransportSubscription } from './fanout';
 import { PrincipalSockets } from './principal-sockets';
 import { CHANGE_SUBJECT_ALL } from './replicator';
@@ -38,7 +38,7 @@ import {
 } from './sync-node-bounds';
 import type { SyncNode, SyncNodeOptions, SyncWs } from './sync-node-contract';
 import { decode, type Frame, PROTOCOL_VERSION, toWireError } from './sync-protocol';
-import { handleUpgrade, type UpgradeTarget } from './sync-upgrade';
+import { handleUpgrade, refusedAtOpen, type UpgradeTarget } from './sync-upgrade';
 import { AcceptBudget, type DrainedSocket, drainPlan, reconnectFrame } from './thundering-herd';
 
 // Moved to `sync-node-bounds.ts` with the refusals that read them, and re-exported here because
@@ -207,8 +207,9 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     presence,
   });
 
+  const refreshes = dependencyFailures('sync.reauthenticate');
   const reauthPassOnce = async (): Promise<void> => {
-    await sweepGrants({
+    const pass = await sweepGrants({
       grants,
       clock,
       refreshDeadlineMs: options.grantRefreshDeadlineMs,
@@ -226,12 +227,10 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
       onRefreshFailed: (socketId, error) => {
         // Not a denial: the grant is kept and retried next pass. Reported because a socket nobody
         // can re-decide is not something to discover from a connection graph.
-        reportError(error, {
-          source: 'realtime',
-          scope: { operation: 'sync.reauthenticate', extra: { socketId } },
-        });
+        refreshes.failed(error, { socketId });
       },
     });
+    if (pass.failed === 0 && pass.refreshed + pass.revoked > 0) refreshes.passed();
   };
 
   const routeFrame = frameRouter({
@@ -381,6 +380,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
       sendPings: true,
 
       open(ws: SyncWs): void {
+        if (refusedAtOpen(ws)) return;
         // The actor the upgrade resolved, carried into the socket the whole pipeline decides
         // against — the topic guard, `authorize`, `visible`, the per-tenant cap. It was hardcoded
         // `null` here, which made every one of those a decision about nobody.
@@ -414,10 +414,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
             // The ack frame tells the client what it did wrong; the monitor only hears about what
             // this node did wrong. Same rule the HTTP pipeline applies at `status >= 500`.
             if (!outage.refused(error, 'sync.frame') && !isClientFault(error)) {
-              reportError(error, {
-                source: 'realtime',
-                scope: { operation: 'sync.frame', extra: { socketId: socket.id } },
-              });
+              reportFailure(error, 'sync.frame', { socketId: socket.id });
             }
             socket.send({
               type: 'ack',

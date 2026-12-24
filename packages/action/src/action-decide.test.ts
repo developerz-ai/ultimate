@@ -235,7 +235,7 @@ describe('decide(rows)', () => {
     const out = await invoke(bulkEdit(lax), { ids: ['p1'] }, { ctx: ada() });
     expect(out).toEqual({
       allowed: [],
-      denied: [{ id: 'p1', code: 'X_FORBIDDEN', reason: 'denied' }],
+      denied: [{ id: 'p1', code: 'X_FORBIDDEN', reason: 'allow run() returned no decision' }],
     });
   });
 });

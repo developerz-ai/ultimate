@@ -145,7 +145,7 @@ function failed(
   const thrown = asFrameworkError(error);
   if (thrown !== undefined) {
     const framework = forAudience(thrown, on.audience);
-    on.audit.resourceRead({ uri, outcome: 'failed', caller, code: framework.code });
+    on.audit.resourceRead({ uri, outcome: 'failed', caller, code: framework.code }, { error });
     return errorResponse(id, INTERNAL_ERROR, message, {
       code: framework.code,
       cause: framework.cause,
@@ -154,7 +154,7 @@ function failed(
     });
   }
   // No internals: a provider's own message names a path, a query or a host the caller has no
-  // business seeing, exactly as a failing tool's does.
-  on.audit.resourceRead({ uri, outcome: 'failed', caller });
+  // business seeing, exactly as a failing tool's does. The audit line keeps it.
+  on.audit.resourceRead({ uri, outcome: 'failed', caller }, { error });
   return errorResponse(id, INTERNAL_ERROR, message);
 }

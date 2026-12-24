@@ -138,7 +138,7 @@ describe('unit · a generated statements assertion fails when its handler gains 
       await edit(source, handler, `${handler}\n    await repo.byId(input.id);`);
       const looped = await suite(test);
       expect(looped.ok).toBe(false);
-      expect(looped.output).toContain('(fail) unit · the handler reads its row in one statement');
+      expect(looped.output).toContain('(fail) unit · its row is read once');
     }, 60_000);
   }
 });

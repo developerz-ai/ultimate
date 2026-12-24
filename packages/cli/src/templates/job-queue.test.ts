@@ -4,8 +4,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import { generate } from '../generate-files';
-import { jobFiles, taskFiles } from './job';
+import { jobFiles } from './job';
 import { servedJobQueue } from './job-queue';
+import { taskFiles } from './task';
 
 const target = { surfaceDir: 'apps/web/app', feature: 'links' } as const;
 

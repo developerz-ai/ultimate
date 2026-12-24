@@ -145,6 +145,8 @@ describe('unit · a digest fan-out reads preferences per chunk and sends per chu
     expect(prefs.reads.get('email')).toBeLessThanOrEqual(2 * chunks);
     const names = (await store.list(RUN_ID)).map((record) => record.name);
     const count = (prefix: string) => names.filter((name) => name.startsWith(prefix)).length;
+    // Never `chunk-<n>`: 33.1 counts its own places under that name, over the owners alone.
+    expect(count('digest-send:email:audience-')).toBe(chunks);
     expect(count('digest-send:')).toBe(chunks);
     // The fences that must stay per recipient (`fanout-digest.ts` says why).
     expect(count('digest:')).toBe(DIGEST_AUDIENCE);

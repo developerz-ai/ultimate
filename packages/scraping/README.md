@@ -82,6 +82,16 @@ and to nothing else — not `evilbank.test`, not `sub.bank.test` — and only a 
 fill (CDP exposes no read for it, and `driver-parity.test.ts` pins that): a token the HTTP leg must
 carry goes on the request, `http.request(url, { headers })`.
 
+It is one jar, the browser's, in both directions. A `Set-Cookie` the HTTP leg receives is kept there
+(RFC 6265 §5.3: its own host and the domains above it, `Secure` only over TLS), on every hop of a
+redirect: a login over `http` is a login, a rotated token is the one the next request sends, and the
+page reads the same session. A cookie the browser refuses is dropped alone and logged by name at
+`debug` (`scrape.cookie.refused`). A transport of your own over `httpOverFetch()` passes
+`storeCookies`; without it the leg only reads.
+
+`text()` and `json()` read the charset the page is written in, by the WHATWG order: byte order mark,
+`content-type`, the `<meta>` or XML declaration in a page's first 1,024 bytes, then UTF-8.
+
 Both legs replay from **one** fixture directory (`fixtureBrowser(dir)`), so a hybrid run — browser
 login, session handoff, HTTP bulk fetch — is tested end to end. Both legs apply the same robots
 gate, offline included.
@@ -90,7 +100,8 @@ The robots gate follows RFC 9309 §2.3.1: a `4xx` robots.txt is **unavailable** 
 a network error or the deadline is **unreachable**, which refuses every path on the origin
 (`X_SCRAPE_ROBOTS_DISALLOWED`) and is not cached. A file past the 500 KiB cap is parsed up to its last whole line inside the cap (RFC 9309 §2.5); with no line end inside the cap it is unreachable. A `429` is a `4xx` the RFC calls unavailable; this
 gate treats it as unreachable anyway — our stricter policy, since a server that is rate-limiting
-the crawler has not said "no rules". A hand-written `fetchText` answers the text,
+the crawler has not said "no rules". Rules and paths are compared as §2.2.2 says (`%62` is `b`), a
+group with no rules allows everything, and `/robots.txt` itself is always allowed. A hand-written `fetchText` answers the text,
 `undefined` (no file) or `{ unreachable: '<why>' }` — `RobotsAnswer`. An offline scrape declares
 `robots: { ignore: 'offline fixture' }`: under the sealed test network its robots read is
 unreachable.
@@ -474,6 +485,7 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `driver-cdp.ts` / `cdp-*.ts` | the real browser, over a structural CDP port |
 | `driver-fake.ts` / `driver-recorded.ts` / `html-*.ts` | the offline drivers, on Bun's `HTMLRewriter` |
 | `http.ts` / `http-recorded.ts` | the second transport, live and replayed |
+| `cookie-scope.ts` / `set-cookie.ts` / `charset.ts` | which cookies a URL may see, which ones a response may set, and the charset a body is written in |
 | `intercept.ts` / `pinned-host.ts` / `browser-dial.ts` | `allowHosts`: one name verdict for every driver, then the DNS half for a host a wildcard admitted — resolved and pinned on the HTTP leg and robots read, resolved before release on the browser leg (a private or unresolvable answer is a `refused: 'host'` ring entry). An exact rule and a proxied session are not resolved |
 | `auth.ts` / `session-state.ts` | acquire → persist → reuse → validate → burn. The session key encodes each part (`<sanitised>.<digest>`), so two account names that differ only outside `[a-zA-Z0-9._-]` are two sessions. A stored session is sealed. `burnSession(plan, seen)` takes `recordVersion(record)` of the record the run used, so a record another run saved since is not burned |
 | `event-prompt.ts` | `eventPrompt()` and `answerPrompt()`: a prompt answered from another process, over the job event bus, with the browser open |

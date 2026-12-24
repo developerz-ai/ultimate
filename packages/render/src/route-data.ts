@@ -5,7 +5,7 @@
  * the body does not contain.
  */
 
-import { isUltimateError, renderThrowable } from '@ultimat3/core';
+import { isUltimateError } from '@ultimat3/core';
 import {
   currentLocale,
   localizedPath,
@@ -13,7 +13,6 @@ import {
   unlocalizedPath,
   useI18n,
 } from '@ultimat3/i18n';
-import { RouteLoadFailedError } from './errors';
 import type {
   RouteAlternate,
   RouteConfig,
@@ -52,14 +51,9 @@ export async function routeDataFor<TData = RouteData>(
     // `code` property: an ENOENT off `Bun.file` carries `code: 'ENOENT'`, and the duck-type let
     // every one of them out of here unwrapped — no fix line, and no mention of the route to fix.
     if (isUltimateError(cause)) throw cause;
-    // `renderThrowable`, not `.message`/`String()`: `load` is app code and may throw a value
-    // whose `message` getter or `toString` throws in turn — this frame is the last thing between
-    // that and a page with no error at all.
-    const detail = renderThrowable(cause);
-    throw new RouteLoadFailedError(
-      `load() threw while rendering ${path}: ${detail}`,
-      `fix the load function for ${path}, or return a fallback so the page can render`,
-    );
+    // Loaded only now: every page renders through this module, and none of them reads a stack.
+    const { loadFailed } = await import('./route-data-failed');
+    throw loadFailed(path, cause);
   }
 }
 

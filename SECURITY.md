@@ -6,13 +6,12 @@ Framework packages move in lockstep, so "supported version" is one number coveri
 
 | Version | Supported | npm dist-tag |
 |---|---|---|
-| the current major — `npm view @ultimat3/core version` | ✅ every fix | `latest` |
-| a superseded major from v30, for 6 calendar months from its successor's first release (the `## X.0.0 - <date>` heading in `docs/changelog/`) — 30.x until 2027-05-10 | ✅ security fixes, as patches cut from `release/<major>.x` | `maint-<major>` — `npm view @ultimat3/core dist-tags` |
-| a superseded major past its window, and every major before v30 | ❌ upgrade — see [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading) | |
+| the latest major — `npm view @ultimat3/core version` | ✅ every fix, security fixes included | `latest` |
+| every older major | ❌ no fixes: upgrade — see [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading) | |
 
-What exists, read by command, never by this page: whether a major's lane is up is `bun run scripts/release-maint.ts --major <major> --dry-run --json` (every step `done`), `git ls-remote --heads origin 'release/*'` and `npm view @ultimat3/core dist-tags`. A maintainer cuts the lane with that script without `--dry-run` — the branch at the last `v<major>.*` tag, `maint-<major>` on every package at the newest `<major>.x` npm holds — and the daily checkup is red while a promised lane is absent (`X_MAINT_LANE_ABSENT`) or a closed one is still up (`X_MAINT_LANE_EXPIRED`). On `release/<major>.x`, `scripts/release.ts` bumps patches only (`X_RELEASE_LANE_PATCH_ONLY`) from the 31.x line on — 30.x's tree predates that rule — and `release-tag.yml`, which every line meets in main's copy, refuses to tag a version that would not publish under `maint-<major>`; the publish is the same OIDC trusted-publisher run with provenance as every release ([PUBLISHING.md](PUBLISHING.md#ongoing-releases-automated)).
+**Fixes, security fixes included, ship on the latest major only.** An app on an older one upgrades (`x upgrade`, one major per run), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last releases of 32.x, 31.x and 30.x.
 
-The window applies from v30 ([Stability](https://github.com/developerz-ai/ultimate/wiki/Stability)); before it, only the latest major got fixes. A fix ships as a patch to every package in one release, on the [same lockstep rule as any other release](PUBLISHING.md); there are no per-package security branches. A fix that cannot be non-breaking may ship a major inside the 90-day window under its advisory id: `bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx`. Report against the newest major in the table you run.
+A fix ships as a patch to every package in one release, on the [same lockstep rule as any other release](PUBLISHING.md); there are no per-package security branches. A fix that cannot be non-breaking may ship a major inside the 90-day window ([Stability](https://github.com/developerz-ai/ultimate/wiki/Stability)) under its advisory id: `bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx`. Report against the latest major.
 
 ## Reporting a vulnerability
 
@@ -40,6 +39,15 @@ Design decisions that carry security weight, so you know what to audit:
 | **Preview deploys** | Any environment but `production` serves `Disallow: /` in `robots.txt` and no sitemap (`isIndexable` in `@ultimat3/seo`), Service-worker caches are namespaced by build ID (`cacheNamespace` in `@ultimat3/pwa`), so a preview isolates its cache from production only on a different build ID or a different origin. |
 | **CSP** | Locked defaults. The theme inline script ships with its sha256 hash so no `unsafe-inline` is needed. |
 | **Egress in tests** | Sealed by default, `As of 2026-11-03` — `sealNetwork()` replaces global `fetch` under `bun test`, and any request no `mockFetch(match, answer)` registered throws `X_TEST_NETWORK_SEALED` naming the URL and the line that allows it; `requestLog()` reads what was sent. Opting out is an env var (`ULTIMATE_TEST_ALLOW_NET=1`), never an API, so no test file can quietly unseal the network for itself. A caller that swallowed the refusal used to defeat the seal, and `@ultimat3/scraping`'s `/robots.txt` read was one; an unreachable robots.txt now refuses the scrape with `X_SCRAPE_ROBOTS_DISALLOWED` (`packages/scraping/src/robots.ts`, `verdictOf`), so under `bun test` an unmocked read goes red instead of green. Outside `bun test` an offline `fakeBrowser`/`fixtureBrowser` scrape still sends one robots request per origin ([`wiki/Known-Gaps.md`](wiki/Known-Gaps.md)). In app source, the `raw-fetch` guard `x new` ships refuses a server `fetch(` with no `signal` (`X_RAW_FETCH`); a vendor call is `outbound()` from `@ultimat3/core/outbound`. |
+
+## Advisories in dependencies
+
+An advisory a published range admits is closed by raising the range; `security-channel.yml` audits every range daily and proposes the raise. One that no release of the declared dependency closes is a dated row in [`scripts/lib/advisory-acknowledged.ts`](scripts/lib/advisory-acknowledged.ts), with the reason and the command an app runs. A row holds for at most 90 days, and only while this repository's own `bun.lock` resolves a patched version. In an app, `x doctor` names each floor its `bun.lock` is below, with that command.
+
+| Advisory | Reaches an app through | Exposure, `As of 2026-12-23` |
+|---|---|---|
+| [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84), `parse5` 7.0.0 to 8.1.0, a crash on two low surrogates in a row | `@solidjs/babel-plugin`, the island compiler, at build only | Not reachable. The plugin loads no `parse5` package: it **bundles** a vulnerable copy, which an `overrides` entry does not replace. That copy checks the markup of JSX templates while `x build` or `x dev` compiles them, with text replaced and attributes dropped first, so neither a request nor an author's own text gets to it (`packages/cli/src/advisory-parse5.test.ts`). `x new` writes the override that keeps the unused package patched, so `bun audit` is clean |
+| [GHSA-xvcm-6775-5m9r](https://github.com/advisories/GHSA-xvcm-6775-5m9r), [GHSA-v56q-mh7h-f735](https://github.com/advisories/GHSA-v56q-mh7h-f735), [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q), `immutable` and `source-map-js` | `sass`, at build only | A fresh install resolves the patched versions; an older lockfile takes them with `bun update immutable source-map-js` |
 
 ## Known gaps
 

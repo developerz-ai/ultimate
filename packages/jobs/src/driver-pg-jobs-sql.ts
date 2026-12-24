@@ -3,6 +3,7 @@
 // none decodes `timestamptz` as TEXT, so `toJobRecord` read `Number('2026-01-01 00:00:00+00')`
 // and `x jobs list` / `show` / `cancel` printed `NaN` for every timestamp.
 
+import { NEXT_RUN_STEP } from './driver-enqueue';
 import { JOBS_WAKE_CHANNEL } from './driver-pg-wake-sql';
 
 /**
@@ -125,6 +126,7 @@ select ${JOB_ROW_COLUMNS}
  * Deleting the named step alone left later steps replaying results computed from the old run.
  * Strictly after, plus the step itself: a step sharing the target's millisecond is not provably
  * later, and re-running an EARLIER step — the charge before the receipt — is the worse mistake.
+ * Never the edit that waits on the run (`NEXT_RUN_STEP`): it is no step of it.
  */
 export const SQL_JOB_REQUEUE = `
 with requeued as (
@@ -132,13 +134,18 @@ with requeued as (
      set state = 'ready', attempt = 0, run_at = now(), updated_at = now(),
          claimed_by = null, visible_at = null, settle_owed = false, settle_result = null, expires_at = null
    where id = $1 and state in ('dead', 'cancelled', 'done', 'failed')
+     and not exists (
+       select 1 from x_jobs l
+        where l.name = x_jobs.name and coalesce(l.tenant_id, '') = coalesce(x_jobs.tenant_id, '')
+          and l.idempotency_key = x_jobs.idempotency_key
+          and l.state in ('ready', 'delayed', 'running', 'suspended'))
   returning ${JOB_ROW_COLUMNS},
             pg_notify('${JOBS_WAKE_CHANNEL}', queue)::text as woke
 ), dropped as (
   delete from x_job_steps s
    using requeued r
    where $2::text is not null
-     and s.run_id = r.run_id
+     and s.run_id = r.run_id and s.name <> '${NEXT_RUN_STEP}'
      and (s.name = $2::text
           or s.started_at > (select t.started_at from x_job_steps t
                               where t.run_id = r.run_id and t.name = $2::text))

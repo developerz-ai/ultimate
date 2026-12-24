@@ -1,4 +1,4 @@
-// The next major bump, simulated on the committed files: [Unreleased] promoted to the next major
+// The next major bump, simulated on the committed files: the pending notes promoted to the next major
 // on the day its window allows, wiki/Stability.md rewritten as the bump rewrites it, and every
 // stability rule run over the result. The audit found the v30 bump red on its own gate; this is
 // the test that would have said so before the release PR did.
@@ -7,6 +7,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { checkChangelog } from './changelog-check';
 import { highlightFindings } from './lib/changelog-highlights';
 import { indexFindings } from './lib/changelog-index';
+import { EMPTY_UNRELEASED } from './lib/changelog-pending';
 import { parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
 import { bumpWindowFindings, nextMajorWindow } from './lib/major-window';
@@ -24,7 +25,7 @@ import { listWorkspaces, publishOrder } from './lib/workspaces';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
-// Right after a release `[Unreleased]` holds nothing, and promoting nothing is refused. Seed one
+// Right after a release `unreleased.md` holds nothing, and promoting nothing is refused. Seed one
 // breaking entry in the shape the next major will carry, so the rules below still run every day.
 const SEED = [
   '### Highlights',
@@ -39,29 +40,22 @@ const SEED = [
 const HIGHLIGHT = ['### Highlights', '', '- The next major, seeded by this test.', ''].join('\n');
 
 /**
- * [Unreleased] as the release commit would promote it. Empty: the whole SEED. Real entries with
+ * The pending notes as the release commit would promote them. Empty: the whole SEED. Real entries with
  * no `### Highlights`: one seeded bullet above them — the bump's author writes the real ones, so
  * a contributor's entry is never what turns this red.
  */
-function seeded(index: string): string {
-  const empty = /^## \[Unreleased\]\n+Nothing yet\.\n/m;
-  if (empty.test(index)) return index.replace(empty, `## [Unreleased]\n\n${SEED}\n`);
-  const body = /^## \[Unreleased\]\n+([\s\S]*?)(?=^## )/m.exec(index)?.[1] ?? '';
-  if (/^### Highlights$/m.test(body)) return index;
-  return index.replace(/^## \[Unreleased\]\n+/m, `## [Unreleased]\n\n${HIGHLIGHT}\n`);
+function seeded(notes: string): string {
+  if (notes === EMPTY_UNRELEASED) return `${notes}\n${SEED}\n`;
+  if (notes.includes('\n### Highlights\n')) return notes;
+  return notes.replace(EMPTY_UNRELEASED, `${EMPTY_UNRELEASED}\n${HIGHLIGHT}`);
 }
 
-/** `index` with its [Unreleased] body replaced by `body`: what a contributor's PR leaves there. */
-function withUnreleased(index: string, body: string): string {
-  return index.replace(/^## \[Unreleased\]\n[\s\S]*?(?=^## )/m, `## [Unreleased]\n\n${body}\n\n`);
-}
-
-/** Every rule the bump runs, over `rawIndex` promoted to the next major on its window's day. */
-async function bumpFindings(rawIndex: string) {
+/** Every rule the bump runs, over `notes` promoted to the next major on its window's day. */
+async function bumpFindings(notes: string) {
   const root = repoRoot();
   const read = await readChangelogFiles(root);
-  const index = seeded(rawIndex);
-  const changelog = assembleChangelog(index, read.files);
+  const { index } = read;
+  const changelog = assembleChangelog(seeded(notes), read.files);
   const upgrading = await Bun.file(`${root}/wiki/Upgrading.md`).text();
   const page = await Bun.file(`${root}/${STABILITY_PATH}`).text();
   const current = publishOrder(await listWorkspaces(root))[0]?.version ?? '0.0.0';
@@ -72,7 +66,7 @@ async function bumpFindings(rawIndex: string) {
 
   expect(bumpWindowFindings({ version, changelog, today: date, security: undefined })).toEqual([]);
   const promoted = promoteUnreleased({ index, changelog, version, date, subjects: [] });
-  if ('findings' in promoted) return expect.unreachable('[Unreleased] could not be promoted');
+  if ('findings' in promoted) return expect.unreachable('the pending notes could not be promoted');
   const written = withNextWindowLine(page, promoted.changelog);
   return {
     highlights: highlightFindings(parseChangelog(promoted.file.text, promoted.file.path)),
@@ -93,17 +87,13 @@ const CLEAN = { highlights: [], index: [], changelog: [], page: [], shape: [] };
 
 describe('the next major bump of the committed tree', () => {
   test('passes every stability rule and the changelog shape rules once promoted', async () => {
-    expect(await bumpFindings((await readChangelogFiles(repoRoot())).index)).toEqual(CLEAN);
+    expect(await bumpFindings((await readChangelogFiles(repoRoot())).unreleased)).toEqual(CLEAN);
   });
 
-  // Highlights are the release commit's to write: a contributor's Fixed entry under [Unreleased]
+  // Highlights are the release commit's to write: a contributor's pending Fixed entry
   // turned this red (X_CHANGELOG_HIGHLIGHTS_MISSING) for a gap no PR before the bump can owe.
-  test('a contributor`s [Unreleased] with no Highlights is still a bump that passes', async () => {
-    const index = withUnreleased(
-      (await readChangelogFiles(repoRoot())).index,
-      '### Fixed\n\n- `@ultimat3/core`: a contributor`s fix, seeded by this test.',
-    );
-    expect(index).not.toContain('### Highlights');
-    expect(await bumpFindings(index)).toEqual(CLEAN);
+  test('a contributor`s notes with no Highlights are still a bump that passes', async () => {
+    const notes = `${EMPTY_UNRELEASED}\n### Fixed\n\n- \`@ultimat3/core\`: a contributor\`s fix.\n`;
+    expect(await bumpFindings(notes)).toEqual(CLEAN);
   });
 });

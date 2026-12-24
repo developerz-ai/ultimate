@@ -18,7 +18,8 @@ import type { ChannelEntity } from './channel-decl';
 import type { Transport } from './fanout';
 import type { LiveRow } from './json';
 import { changeSubject } from './replicator';
-import { encodeEnvelope } from './replicator-envelope';
+import { fitEnvelope } from './replicator-fit';
+import { sayTail } from './replicator-tail';
 
 export interface RecordPublisherOptions {
   readonly transport: Transport;
@@ -86,9 +87,22 @@ export function recordPublisher(options: RecordPublisherOptions): RecordPublishe
   // arrives out of order as a hole that was never there.
   let tail: Promise<unknown> = Promise.resolve();
 
+  /**
+   * A row published into a connection that was already dead was taken and is gone: said on the way
+   * back, so a node that missed one repairs its channels now rather than at the next publish.
+   * Behind the chain, so the count covers every send before it.
+   */
+  const unhear = options.transport.onReconnect(() => {
+    if (seq === 0) return;
+    tail = tail.then(() =>
+      sayTail(options.transport, { producer, sent: seq, source: 'publisher' }),
+    );
+  });
+
   const close = (): void => {
     if (!open) return;
     open = false;
+    unhear();
     for (const name of names) {
       const held = (claims.get(name) ?? 1) - 1;
       if (held > 0) claims.set(name, held);
@@ -132,7 +146,11 @@ export function recordPublisher(options: RecordPublisherOptions): RecordPublishe
     seq += 1;
     await options.transport.publish(
       changeSubject(change),
-      encodeEnvelope({ ...change, lsn: formatLsn(seq) }, seq, producer, 'publisher'),
+      fitEnvelope(
+        { ...change, lsn: formatLsn(seq) },
+        { seq, producer, source: 'publisher' },
+        options.transport.maxPayloadBytes,
+      ),
     );
   };
 

@@ -3,8 +3,9 @@
 // state mismatch, a replayed nonce, an expired token, an unknown `kid` (one refresh, then refuse).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { ConfigInvalidError, frozenClock, installLogSink } from '@ultimat3/core';
+import { ConfigInvalidError, type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, defineAuth } from './auth';
+import type { AuthRouteCaller } from './identity-provider-route-core';
 import { installTotpReplay } from './limiter-install';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
 import type { OAuthProvider } from './oauth';
@@ -13,6 +14,7 @@ import { codeOf } from './oauth-login-fixture';
 import { registeredOAuthProviders, restoreOAuthProviders } from './oauth-registry';
 import { type OidcDevIdp, type OidcDevUser, oidcDevIdp } from './oidc-dev-idp';
 import { type OidcLogin, type OidcLoginOptions, oidcLogin } from './oidc-login';
+import { verifySession } from './session';
 
 const NOW = '2026-12-18T12:00:00.000Z';
 const ORIGIN = 'https://app.test';
@@ -27,6 +29,7 @@ const ada: OidcDevUser = {
 };
 
 let before: readonly OAuthProvider[];
+let clock: FrozenClock;
 let adapter: MemoryAuthAdapter;
 let auth: Auth;
 let user: OidcDevUser;
@@ -80,14 +83,18 @@ interface Attempt {
 }
 
 /** Start → the issuer's authorize leg → callback, as one browser. `tamper` edits the callback URL. */
-async function attempt(login: OidcLogin, tamper?: (url: URL) => void): Promise<Attempt> {
-  const started = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`));
+async function attempt(
+  login: OidcLogin,
+  tamper?: (url: URL) => void,
+  caller?: AuthRouteCaller,
+): Promise<Attempt> {
+  const started = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`), caller);
   expect(started.status).toBe(302);
   const cookie = (started.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
   const consented = await idp.authorize.handle(new Request(started.headers.get('location') ?? ''));
   const url = new URL(consented.headers.get('location') ?? '');
   tamper?.(url);
-  const response = await login.callback.handle(new Request(url, { headers: { cookie } }));
+  const response = await login.callback.handle(new Request(url, { headers: { cookie } }), caller);
   return { response, code: await codeOf(response), callbackUrl: url.toString(), cookie };
 
   async function codeOf(answer: Response): Promise<string | null> {
@@ -99,7 +106,8 @@ async function attempt(login: OidcLogin, tamper?: (url: URL) => void): Promise<A
 beforeEach(() => {
   before = registeredOAuthProviders();
   adapter = memoryAuthAdapter();
-  auth = defineAuth({ adapter, clock: frozenClock(NOW) });
+  clock = frozenClock(NOW);
+  auth = defineAuth({ adapter, clock });
   user = ada;
   idp = oidcDevIdp({ origin: ORIGIN, clock: auth.clock, user: () => user, env: LOCAL });
   calls = [];
@@ -129,11 +137,36 @@ describe('unit · oidcLogin signs a person in through a discovered issuer', () =
     expect(first.response.headers.getSetCookie().join('\n')).toContain('x_session');
     const stored = await adapter.findUserByEmail('ada@corp.test');
     expect(stored?.roles).toEqual(['g:eng']);
-    expect(stored?.emailVerifiedAt).not.toBeNull();
+    // No `emailDomains`: her account, and no proof of the address to anybody else.
+    expect(stored?.emailVerifiedAt).toBeNull();
 
     expect((await attempt(login)).response.status).toBe(303);
     expect(fetched('/.well-known/openid-configuration')).toBe(1);
     expect(fetched('/jwks')).toBe(1);
+  });
+
+  test('the address the mount hands a leg is the stored session\u2019s, unless clientIp names one', async () => {
+    const stored = async (login: OidcLogin): Promise<string | null | undefined> => {
+      const { response } = await attempt(login, undefined, { ip: '203.0.113.7' });
+      const cookie = response.headers.getSetCookie().find((one) => one.includes('x_session')) ?? '';
+      const token = decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1).split(';')[0] ?? '');
+      return (await verifySession(auth.sessions, token)).ip;
+    };
+    expect(await stored(signIn())).toBe('203.0.113.7');
+    // An app that reads its own proxy header still decides, and one that finds none falls back.
+    expect(await stored(signIn({ clientIp: () => '198.51.100.9' }))).toBe('198.51.100.9');
+    expect(await stored(signIn({ clientIp: () => null }))).toBe('203.0.113.7');
+  });
+
+  test('an issuer that states the domain stamps the address, on a first sign-in or a later one', async () => {
+    await attempt(signIn());
+    expect((await adapter.findUserByEmail('ada@corp.test'))?.emailVerifiedAt).toBeNull();
+    const stated = signIn({ emailDomains: ['corp.test'] });
+    expect((await attempt(stated)).response.status).toBe(303);
+    expect((await adapter.findUserByEmail('ada@corp.test'))?.emailVerifiedAt).not.toBeNull();
+    user = { ...ada, sub: 'grace-1', email: 'grace@corp.test' };
+    await attempt(stated);
+    expect((await adapter.findUserByEmail('grace@corp.test'))?.emailVerifiedAt).not.toBeNull();
   });
 
   test('a public client (no clientSecret) sends no secret; a confidential one sends its own', async () => {
@@ -307,7 +340,7 @@ describe('unit · oidcLogin refuses what it cannot bind to this browser', () => 
 });
 
 describe('unit · oidcLogin before the issuer answered', () => {
-  test('an issuer that is down answers a coded refusal, and the next request recovers', async () => {
+  test('an issuer that is down answers a coded refusal, and the next sign-in after it is back works', async () => {
     const login = signIn();
     down = true;
     const refused = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`));
@@ -317,8 +350,27 @@ describe('unit · oidcLogin before the issuer answered', () => {
     // The operator's cause is in the log, never in an anonymous caller's body.
     expect(body.cause).not.toContain(idp.issuer);
     expect(refusedLine()).toContain('discovery');
+    expect(fetched('/.well-known/openid-configuration')).toBe(1);
     down = false;
     expect((await attempt(login)).response.status).toBe(303);
+  });
+
+  test('a blank clientId is refused by the boot guard and each leg, before anything is fetched', async () => {
+    for (const clientId of ['', '  ']) {
+      const login = signIn({ clientId });
+      expect(await codeOf(Promise.resolve().then(() => login.assertConfigured()))).toBe(
+        'X_CONFIG_INVALID',
+      );
+      for (const leg of [login.start, login.callback]) {
+        const refused = await leg.handle(new Request(`${ORIGIN}${leg.path}`));
+        expect(refused.status).toBe(500);
+        expect(((await refused.json()) as { code: string }).code).toBe('X_CONFIG_INVALID');
+      }
+    }
+    expect(refusedLine()).toContain('CORP_CLIENT_ID');
+    expect(calls).toEqual([]);
+    // Left out, the environment is asked per request: the boot guard has nothing to judge.
+    signIn({ clientId: undefined, env: {} }).assertConfigured();
   });
 
   test('an unset issuer: assertConfigured throws X_CONFIG_INVALID, each leg answers it, nothing is fetched', async () => {

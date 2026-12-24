@@ -36,6 +36,9 @@ export interface ButtonProps {
   'aria-label'?: string | undefined;
   'aria-controls'?: string | undefined;
   'aria-expanded'?: boolean | undefined;
+  'aria-haspopup'?: 'menu' | 'listbox' | 'tree' | 'grid' | 'dialog' | undefined;
+  /** The id of the `popover` this button opens with no script: `Menu`'s and `NativePopover`'s. */
+  popovertarget?: string | undefined;
   onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent> | undefined;
 }
 
@@ -77,6 +80,8 @@ export function Button(props: ButtonProps): JSX.Element {
       aria-label={props['aria-label']}
       aria-controls={props['aria-controls']}
       aria-expanded={ariaBool(props['aria-expanded'])}
+      aria-haspopup={props['aria-haspopup']}
+      popovertarget={props.popovertarget}
       onClick={onClick}
     >
       {busy() ? (

@@ -111,7 +111,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#bou
   price may state a `scale` (≤ `PRICE_SCALE_DIGITS` finer); it is always read through `minorAt`.
 - **`Gateway.stream` routes BEFORE it reserves**; the `done` record is attempted ONCE (a throw is
   never re-booked from the running bill). Unsettled: the wire's running bill (`stream-bill.ts`),
-  else the prompt once sent (`trackSent`) — an aborted `generate` too; released only if never sent.
+  else the prompt once sent (`trackSent`); released only if never sent. `generate` sums every failed
+  attempt's (`attemptBills`).
 
 ## Invariants — `llm()`
 
@@ -126,11 +127,11 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 - **`llm()` returns an `action`**, never a ninth primitive; it adds only the model half: render the
   prompt, project `output` into the one `respond` tool, reserve the budget, consult the cache.
 - **A non-object `output` is wrapped in `{ value }` and unwrapped** (`respond.ts`), never refused;
-  `parseJsonish` is two `indexOf` scans, never a backtracking pattern.
+  `parseJsonish` reads the whole text, then the outer fence: `indexOf` scans, no backtracking.
 - `src/index.ts` re-exports `t` from `@ultimat3/schema` **verbatim** (`index.test.ts`).
 - One repair turn, then `X_LLM_OUTPUT_INVALID`. A refusal (a 200 with no answer) is `X_LLM_REFUSED`
   before the parse; a truncated turn is `X_LLM_TRUNCATED` before the schema AND before any tool
-  runs (a cut `respond` reads `{}`). The gateway never caches a refusal.
+  runs (a cut `respond` reads `{}`). A refusal or a blank is never cached.
 - **Semantic scopes are separate cache INSTANCES** (key: prompt hash AND `ctx.locale`); **the
   default scope is the calling ACTOR**; widening is `scope: () => 'global'`; the map is bounded.
   `cache.invalidates` is not on `llm()`: version bump + `ttl` is the invalidation.
@@ -154,27 +155,26 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 ## Invariants — providers and the gateway
 
 - **The response cache key is core's `fingerprint` over the request, each tool WHOLE** (every `llm()`
-  tool is `respond`); a throwing `cache.set` is logged (`ai.cache.write_failed`), never a failure.
+  tool is `respond`); a throwing cache read or write is logged, never a failure.
 - **An unknown stop reason FAILS CLOSED as `max_tokens` on the Anthropic wire; on chat-completions
   it is UNKNOWN** (`readFinishReason`): a whole turn is a stop, else `X_AI_PROVIDER_UNEXPECTED`.
-- **One failure-body reader** (`error-body.ts`'s `detailOf`, bounded at `READ_LIMIT`) and one
-  `withoutKey` scrub — the embedder included.
+- **One failure-body reader** (`error-body.ts`: `detailOf`, and `inBandErrorOf`, whose stated `code`
+  outranks the `type`) and one `withoutKey` scrub — the embedder included.
 - **`attempt` collects TRANSPORT failures only**: an `UltimateError` other than
-  `X_AI_PROVIDER_UNAVAILABLE` is rethrown on the spot (the same misconfiguration everywhere). Read
-  with `stringField(error, 'code')`.
+  `X_AI_PROVIDER_UNAVAILABLE` is rethrown on the spot. Read with `stringField(error, 'code')`.
 - **The gateway's reads of a provider's throw are total**: `isRetryable` fails closed; the line goes
   through `renderThrowable`.
-- **`X_AI_PROVIDER_UNAVAILABLE` is the one code classified `retryable`** (`AI_ERROR_RETRY`);
-  `AiProviderUnavailableError({ unserved: true })` carries a per-instance `terminal`. Nine
+- **`X_AI_PROVIDER_UNAVAILABLE` is the one code classified `retryable`** (`AI_ERROR_RETRY`); per
+  instance `terminal` when `unserved`, `retry-after` when the host named a wait. Nine
   deterministic failures are `terminal` (`errors-retry.ts`); the rest stay UNREGISTERED on purpose.
 - **One breaker per provider** (`gateway-providers.ts`, `DEFAULT_GATEWAY_BREAKER` `{ failures: 5,
-  cooldownMs: 30_000 }`, `breaker: 'off'` declines). Every settle carries the `admit()`
-  ticket. Full rule: `docs/history/ai.md`.
+  cooldownMs: 30_000 }`, `breaker: 'off'` declines). Every settle carries the `admit()` ticket.
 - **The retry SCHEDULE is core's (`backoffDelay`, `isRetryableStatus`); the LOOP is this package's** —
-  core's `retry()` retries unclassified throws, so it would retry a 400 (`gateway-backoff.test.ts`).
+  core's `retry()` would retry a 400. A `Retry-After` is waited whole inside the caller's time, else
+  the host is left at once.
 - Every non-2xx and in-band `error` frame is `AiTransportError` with a real `status` — but a
   window overflow (`providerFailure`).
-- **Both wire formats answer the same question the same way** (`provider-parity.test.ts`). Full rule: `docs/history/ai.md`.
+- **Both wire formats answer the same question the same way** (`provider-parity.test.ts`).
 - **Arguments that are not JSON are never thrown by a wire reader**: recorded as `malformed`, and
   the PROVIDER decides once usage is known — dropped on a truncated turn, else
   `X_LLM_TOOL_ARGUMENTS_INVALID` with `meta.billed`, which the gateway RECORDS (`settleFailure`).

@@ -79,6 +79,8 @@ const FILES: Readonly<Record<string, string>> = {
 };
 
 /** A module whose evaluation throws, sorted between two that register. */
+/** The line the throw is on; its column is the engine's to count. */
+const AT_THROWS = expect.stringMatching(/^apps\/web\/app\/c\/throws\.ts:2:\d+$/);
 const THROWS = `${log('apps/web/app/c/throws.ts')}throw new TypeError('fixture: evaluation fails');\n`;
 
 /** A module that cannot link: its import resolves to nothing. */
@@ -177,7 +179,7 @@ describe('unit · a batched scan registers what the serial scan registers', () =
       snapshot(dir, 'batched'),
     ]);
     expect(serial.findings.map((finding) => finding.split(' ')[1])).toEqual([
-      'apps/web/app/c/throws.ts',
+      AT_THROWS,
       'apps/web/app/d/unresolved.ts',
     ]);
     expect(serial.files).toContain('packages/domain/src/zz.ts');
@@ -242,9 +244,7 @@ ${log('apps/web/app/b/entity.ts:end')}`;
       'apps/web/app/b/entity.ts:end',
       'apps/web/app/c/throws.ts',
     ]);
-    expect(serial.findings.map((finding) => finding.split(' ')[1])).toEqual([
-      'apps/web/app/c/throws.ts',
-    ]);
+    expect(serial.findings.map((finding) => finding.split(' ')[1])).toEqual([AT_THROWS]);
     const { routesSeenByLast: _serial, ...serialRows } = serial;
     const { routesSeenByLast: _batched, ...batchedRows } = batched;
     expect(batchedRows).toEqual(serialRows);

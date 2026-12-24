@@ -24,7 +24,7 @@ import styles from './admin.module.scss';
 import { type AdminBatchResult, type BatchSelection, batchPlan, runAdminBatch } from './batch';
 import { BATCH_IDS_FIELD, BATCH_SELECTION_FIELD } from './batch-bar';
 import { batchEnqueue } from './batch-job';
-import { posted } from './form-decode';
+import { posted } from './control-text';
 import { listHref, pageRequestOf } from './list-request';
 import { findRow } from './list-scope';
 import { confirmationToken } from './permissions';

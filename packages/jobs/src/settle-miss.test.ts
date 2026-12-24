@@ -1,0 +1,182 @@
+// A settle that lands on nothing says which it was: a job cancelled under its own claim is the
+// designed stop, at info; every other miss may be a job that ran twice, and stays a warning. 435 of
+// 450 production warnings were cancels, so the 15 that mattered could not be seen.
+
+import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
+import { ctxOf, logger } from '@ultimat3/core';
+import type { StandardSchemaV1 } from '@ultimat3/schema';
+import type { JobDriver } from './driver';
+import { memoryJobDriver } from './driver-memory';
+import { executeJob } from './execute';
+import { job, resetJobs } from './job';
+import { reportSettleMiss } from './settle-miss';
+
+const any: StandardSchemaV1<unknown, object> = {
+  '~standard': {
+    version: 1,
+    vendor: 'ultimate-test',
+    validate: (value: unknown) => ({ value: value as object }),
+  },
+};
+
+let info: Mock<typeof logger.info>;
+let warn: Mock<typeof logger.warn>;
+
+beforeEach(() => {
+  info = spyOn(logger, 'info');
+  warn = spyOn(logger, 'warn');
+});
+
+afterEach(() => {
+  info.mockRestore();
+  warn.mockRestore();
+  resetJobs();
+});
+
+const said = (spy: Mock<typeof logger.info>, name: string): readonly unknown[] =>
+  spy.mock.calls.filter((call) => call[0] === name).map((call) => call[1]);
+
+const claimOnce = async (driver: JobDriver, workerId: string, visibilityTimeoutMs = 30_000) => {
+  const [claimed] = await driver.claim({
+    queues: ['default'],
+    limit: 1,
+    visibilityTimeoutMs,
+    workerId,
+  });
+  return claimed ?? expect.unreachable('the row was claimable');
+};
+
+/** One attempt whose body does `during` to its own row, then returns or throws. */
+async function attempt(
+  during: (driver: JobDriver, jobId: string) => Promise<unknown>,
+  thrown?: Error,
+  visibilityTimeoutMs?: number,
+  driver: JobDriver = memoryJobDriver(),
+): Promise<void> {
+  resetJobs();
+  const handle = job({
+    name: 'scrape',
+    tenant: 'none',
+    input: any,
+    idempotencyKey: () => 'scrape',
+    retry: { attempts: 3 },
+    run: async ({ jobId }) => {
+      await during(driver, jobId);
+      if (thrown !== undefined) throw thrown;
+    },
+  });
+  await driver.enqueue({
+    name: 'scrape',
+    queue: 'default',
+    input: {},
+    idempotencyKey: 'scrape',
+    maxAttempts: 3,
+  });
+  const claimed = await claimOnce(driver, 'w1', visibilityTimeoutMs);
+  await executeJob({ driver, claimed, handle, ctx: ctxOf({ role: 'worker' }) });
+}
+
+const cancel = (driver: JobDriver, id: string) =>
+  driver.introspect?.cancel?.(id) ?? expect.unreachable('memory cancels');
+
+describe('a settle that matched no row', () => {
+  test('cancelled while it ran: info, whether the body returned or threw', async () => {
+    for (const thrown of [undefined, new RangeError('stopped')]) {
+      info.mockClear();
+      await attempt(cancel, thrown);
+      expect(said(info, 'jobs.settle.cancelled')).toMatchObject([
+        { job: 'scrape', workerId: 'w1', settling: thrown === undefined ? 'completed' : 'retried' },
+      ]);
+    }
+    expect(said(warn, 'jobs.settle.unowned')).toEqual([]);
+  });
+
+  test('said before the attempt is over, however slow the read that names it', async () => {
+    const base = memoryJobDriver();
+    const introspect = base.introspect ?? expect.unreachable('memory introspects');
+    const slow: JobDriver = {
+      ...base,
+      introspect: {
+        ...introspect,
+        job: async (id) => {
+          // A turn of the event loop: past every microtask the attempt could end on.
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          return introspect.job(id);
+        },
+      },
+    };
+    await attempt(cancel, undefined, undefined, slow);
+    expect(said(info, 'jobs.settle.cancelled')).toHaveLength(1);
+  });
+
+  test('taken by another worker: still a warning, naming the state it is in now', async () => {
+    await attempt((driver) => claimOnce(driver, 'w2'), undefined, 0);
+    expect(said(warn, 'jobs.settle.unowned')).toMatchObject([
+      { workerId: 'w1', settling: 'completed', state: 'running' },
+    ]);
+    expect(said(info, 'jobs.settle.cancelled')).toEqual([]);
+  });
+
+  test('taken by another worker and cancelled THERE: this attempt ran beside it, a warning', async () => {
+    await attempt(
+      async (driver, id) => {
+        await claimOnce(driver, 'w2');
+        await cancel(driver, id);
+      },
+      undefined,
+      0,
+    );
+    expect(said(warn, 'jobs.settle.unowned')).toMatchObject([{ state: 'cancelled' }]);
+  });
+
+  test('a row no driver reads, whose read fails, or is not back in time, is not assumed cancelled', async () => {
+    const driver = memoryJobDriver();
+    await driver.enqueue({
+      name: 'scrape',
+      queue: 'default',
+      input: {},
+      idempotencyKey: 'k',
+      maxAttempts: 3,
+    });
+    const claimed = await claimOnce(driver, 'w1');
+    const miss = { claimed, settling: 'completed', maxWaitMs: 1 };
+    await reportSettleMiss({ ...miss, driver: {} });
+    const down = new RangeError('down');
+    for (const read of [
+      () => Promise.reject(down),
+      // A driver of an app's own that throws before it answers a promise.
+      () => {
+        throw down;
+      },
+      () => new Promise<undefined>(() => undefined),
+    ]) {
+      const introspect = driver.introspect ?? expect.unreachable('memory introspects');
+      await reportSettleMiss({ ...miss, driver: { introspect: { ...introspect, job: read } } });
+    }
+    expect(said(warn, 'jobs.settle.unowned')).toHaveLength(4);
+  });
+});
+
+test('a wait that is no number is the default wait: the row is still read, and named', async () => {
+  const driver = memoryJobDriver();
+  const { id } = await driver.enqueue({
+    name: 'scrape',
+    queue: 'default',
+    input: {},
+    idempotencyKey: 'k',
+    maxAttempts: 1,
+  });
+  const claimed = await claimOnce(driver, 'w');
+  await driver.introspect?.cancel?.(id);
+  // `setTimeout(fn, NaN)` fires after one 1 ms timer: five in a row, armed one by one, end after it.
+  const introspect = {
+    ...driver.introspect,
+    job: async (jobId: string) => {
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((next) => setTimeout(next, 1));
+      return driver.introspect?.job(jobId);
+    },
+  } as unknown as JobDriver['introspect'];
+  const slow = { ...(introspect === undefined ? {} : { introspect }) };
+  await reportSettleMiss({ driver: slow, claimed, settling: 'completed', maxWaitMs: Number.NaN });
+  expect(said(info, 'jobs.settle.cancelled')).toHaveLength(1);
+});

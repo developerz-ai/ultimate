@@ -143,9 +143,8 @@ async function changedPaths(
   return changed;
 }
 
-/** The range as a reader names it: `31.4.0 → 31.4.1`, or `31.4.1 → [Unreleased]`. */
-const rangeName = (change: GuardChange): string =>
-  `${change.from} → ${change.to ?? '[Unreleased]'}`;
+/** The range as a reader names it: `31.4.0 → 31.4.1`, or `31.4.1 → unreleased`. */
+const rangeName = (change: GuardChange): string => `${change.from} → ${change.to ?? 'unreleased'}`;
 
 /** The finding for one range's unstated guards; its fix opens with the diff that lists them. */
 export function guardRefreshFinding(gap: GuardRefreshGap): Finding {

@@ -120,7 +120,7 @@ describe('unit · x g resource · the slice it composes reads one handle', () =>
 
   test('service.ts and both components come with the test that covers them', () => {
     const service = files.get('apps/web/app/invoice/service.test.ts') ?? '';
-    expect(service).toContain("import { create, requireInvoice } from './service';");
+    expect(service).toContain("import { archive, create, requireInvoice } from './service';");
     expect(service).toContain("toBeUltimateError('X_INVOICE_NOT_FOUND')");
     const ui = files.get('apps/web/app/invoice/ui.test.ts') ?? '';
     // Rendered through the test kit: no dynamic import, no cast between two JSX type worlds.

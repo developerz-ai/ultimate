@@ -1,16 +1,22 @@
 // One island build's outputs, turned into the chunk table: which output is which island's entry,
-// the shared chunks each entry loads, and the files on disk each was built from. Split from
-// `island-bundle.ts`, which runs the build; this only reads what the bundler emitted.
+// the shared chunks each entry loads, the files on disk each was built from, and which form of an
+// island a route resolves to. Split from `island-bundle.ts`, which runs the build; this only reads
+// what the bundler emitted.
 
-// why: Bun ships no path API; `posix` for Bun's output paths, `basename` for a module id.
-import { basename, posix } from 'node:path';
+// why: Bun ships no path API; `posix` for Bun's output paths, `basename` for a module id, `join`
+// for the export directory.
+import { basename, join, posix } from 'node:path';
 import { islandModuleId } from '@ultimat3/render';
+import type { IslandResolve } from './document-options';
 import { IslandBuildFailedError } from './errors';
-import type { IslandChunk, SharedChunk } from './island-bundle';
+import type { IslandBundle, IslandChunk, SharedChunk } from './island-bundle';
+import { entryMissing } from './island-entry-missing';
+import { islandFileOf } from './island-file';
 import { sourcesContentOf, stableChunk, stripDebugId } from './island-identity';
 import type { BuiltOutput, LinkedFile } from './island-link';
 import { sharedChunkName } from './island-link';
 import { REALTIME_ISLAND_ENTRY } from './island-realtime';
+import type { IslandRealtime } from './island-realtime-state';
 import type { SourcePaths } from './island-sources';
 import { sourcesOnDisk } from './island-sources';
 
@@ -96,18 +102,25 @@ export function entryChunks(
       .filter((one) => one.file === undefined)
       .map((one) => [sharedChunkName(one.identity), one]),
   );
-  const closure = (start: readonly string[]): readonly string[] => {
+  const closure = (
+    entry: LinkedFile,
+    next: (file: LinkedFile) => readonly string[],
+  ): readonly string[] => {
     const seen = new Set<string>();
     const walk = (names: readonly string[]): void => {
       for (const name of names) {
         if (seen.has(name)) continue;
         seen.add(name);
-        walk(shared.get(name)?.imports ?? []);
+        const file = shared.get(name);
+        if (file !== undefined) walk(next(file));
       }
     };
-    walk(start);
+    walk(next(entry));
     return [...seen].sort().map((name) => `${ISLAND_BASE_PATH}/${name}`);
   };
+  /** What a file imports as it loads: all of its imports but the ones it only `import()`s. */
+  const atLoad = (file: LinkedFile): readonly string[] =>
+    file.imports.filter((name) => !file.lazy.includes(name));
   const chunks: IslandChunk[] = [];
   for (const file of files) {
     const entry = linked.find((one) => one.file === file);
@@ -115,13 +128,17 @@ export function entryChunks(
       throw new IslandBuildFailedError({ file, logs: 'the bundler emitted no entry point for it' });
     }
     const moduleId = islandModuleId(basename(file));
+    const imports = closure(entry, (one) => one.imports);
+    const eager = new Set(closure(entry, atLoad));
+    const lazy = imports.filter((url) => !eager.has(url));
     chunks.push({
       file,
       moduleId,
       url: `${ISLAND_BASE_PATH}/${moduleId}-${entry.identity}.js`,
       // The identity IS `contentHash(entry.code)` (`island-link.ts`), so the URL names these bytes.
       ...stableChunk(file, entry.identity, entry.code),
-      imports: closure(entry.imports),
+      imports,
+      ...(lazy.length === 0 ? {} : { lazy }),
       sources: withOwnFile(file, sources.get(entry.path) ?? []),
       ...(entry.map === undefined ? {} : { map: entry.map }),
     });
@@ -151,4 +168,74 @@ export function sharedChunks(
     });
   }
   return out.sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+}
+
+/**
+ * Whether a build inlined a module its island only `import()`s. By the metafile, which resolves the
+ * target: a specifier left external (the page runtime) or computed at run time names no input.
+ */
+export const inlinesDeferred = (metafile: Bun.BuildMetafile): boolean =>
+  Object.values(metafile.inputs).some((input) =>
+    input.imports.some(
+      (one) => one.kind === 'dynamic-import' && metafile.inputs[one.path] !== undefined,
+    ),
+  );
+
+/** An installed Solid module among a build's inputs, under either linker and either separator. */
+const SOLID_INPUT = /(?:^|[\\/])node_modules[\\/](?:solid-js|@solidjs[\\/]web)[\\/]/;
+
+/** Whether a build read Solid itself, rather than leaving it to a vendor or never asking for it. */
+export const readsSolid = (inputs: readonly string[]): boolean =>
+  inputs.some((path) => SOLID_INPUT.test(path));
+
+/**
+ * The table every reader is handed. An island may have several forms (`IslandChunk.routes`): the
+ * one for the asking route file when there is one, else the self-contained form, which is always
+ * there and always right.
+ */
+export function islandBundle(
+  chunks: readonly IslandChunk[],
+  shared: readonly SharedChunk[] = [],
+): IslandBundle {
+  const byFile = new Map<string, IslandChunk>();
+  const byRoute = new Map<string, IslandChunk>();
+  for (const chunk of chunks) {
+    if (chunk.routes === undefined) byFile.set(chunk.file, chunk);
+    else for (const route of chunk.routes) byRoute.set(`${route}\n${chunk.file}`, chunk);
+  }
+  const byUrl = new Map(chunks.map((chunk) => [chunk.url, chunk]));
+  const sharedByUrl = new Map(shared.map((chunk) => [chunk.url, chunk]));
+  const realtime = new Map<string, IslandRealtime>();
+  for (const chunk of chunks)
+    if (chunk.realtime !== undefined) realtime.set(chunk.file, chunk.realtime);
+  return {
+    chunks,
+    shared,
+    realtime,
+    resolverFor(routeFile: string): IslandResolve {
+      const resolve = (src: string): string => {
+        const target = islandFileOf(routeFile, src);
+        const chunk = byRoute.get(`${routeFile}\n${target}`) ?? byFile.get(target);
+        if (chunk === undefined) throw entryMissing(routeFile, src, target, [...byFile.values()]);
+        return chunk.url;
+      };
+      // What the document preloads for each island it rendered (`route-islands-preload.ts`): never
+      // a chunk the island only `import()`s, which most visits may not ask for.
+      const importsOf = (url: string): readonly string[] => {
+        const chunk = byUrl.get(url);
+        return (chunk?.imports ?? []).filter((one) => chunk?.lazy?.includes(one) !== true);
+      };
+      return Object.assign(resolve, { importsOf });
+    },
+    chunkAt: (url: string): IslandChunk | undefined => byUrl.get(url),
+    assetAt: (url: string): IslandChunk | SharedChunk | undefined =>
+      byUrl.get(url) ?? sharedByUrl.get(url),
+  };
+}
+
+/** Write every chunk under the static export, at the same URL the documents already carry. */
+export async function writeIslands(bundle: IslandBundle, out: string): Promise<void> {
+  for (const chunk of [...bundle.chunks, ...bundle.shared]) {
+    await Bun.write(join(out, chunk.url.slice(1)), chunk.code);
+  }
 }

@@ -5,6 +5,7 @@
 import { localizedPath } from '@ultimat3/i18n';
 import type { RequestContext } from './context';
 import { acceptsHtml } from './html-render';
+import { hostlessPath } from './navigation';
 import type { RedirectIntent } from './response';
 
 /** The query parameter carrying where the visitor was going. One spelling, both halves. */
@@ -20,6 +21,9 @@ export const NEXT_PARAM = 'next';
  *
  * 303, not 302: the request that failed authz may have been a form POST, and 303 turns the
  * follow-up into the GET the sign-in page actually is. Same reasoning as `setRedirect`.
+ *
+ * `next` is a PAGE. A refused GET names its own URL; a refused submission names the page its form
+ * was on (`formPage`), because its URL answers a POST alone: followed after sign-in it was a `405`.
  *
  * The sign-in page is spelled in the locale the URL routed (`ctx.pathLocale`): `/es/account` goes
  * to `/es/login`, never the default-locale `/login`, which switched a visitor's language at the door.
@@ -41,9 +45,26 @@ export function signInRedirect(input: {
   // itself forever, and a browser reports that as a bare "too many redirects" with no code.
   const signIn =
     ctx.pathLocale === undefined ? signInPath : localizedPath(signInPath, ctx.pathLocale);
-  if (ctx.url.pathname === signInPath || ctx.url.pathname === signIn) return undefined;
-  const next = `${ctx.url.pathname}${ctx.url.search}`;
+  const isSignIn = ({ pathname }: URL): boolean => pathname === signInPath || pathname === signIn;
+  if (isSignIn(ctx.url)) return undefined;
+  const page = ctx.method === 'GET' || ctx.method === 'HEAD' ? ctx.url : formPage(request, ctx.url);
+  if (page === undefined || isSignIn(page)) return { location: signIn, status: 303 };
+  const next = `${hostlessPath(page.pathname)}${page.search}`;
   return { location: `${signIn}?${NEXT_PARAM}=${encodeURIComponent(next)}`, status: 303 };
+}
+
+/**
+ * The page a submission came from: its `Referer`, on this HOST only — a header the browser sent is
+ * never a place to send it elsewhere — and an http(s) one, whatever scheme the edge's TLS
+ * termination left on the request. `undefined` (none sent, another site) sends the person to a bare
+ * sign-in page, which lands on the app's own default.
+ */
+function formPage(request: Request, here: URL): URL | undefined {
+  const referer = URL.parse(request.headers.get('referer') ?? '');
+  if (referer === null || referer.host !== here.host || !/^https?:$/.test(referer.protocol)) {
+    return undefined;
+  }
+  return referer;
 }
 
 /**

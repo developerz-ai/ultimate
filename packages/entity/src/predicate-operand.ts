@@ -11,9 +11,11 @@ import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
+import { danglingEscape, endsInEscape } from './like';
+import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
+import { asStored, hasNul } from './storable-text';
 import type { Predicate } from './tenancy';
 import type { ColumnKind } from './types';
-import { canonicalUuid } from './uuid-text';
 
 /** The operators whose operand is compared to the column's value as a value of its kind. */
 const COMPARING: ReadonlySet<string> = new Set(['eq', 'neq', 'in', 'gt', 'gte', 'lt', 'lte']);
@@ -33,6 +35,23 @@ const NO_LIKE_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKind | 
   'date',
   'jsonb',
   'array',
+]);
+
+/**
+ * The kinds each containment operator exists for; on any other it is "operator does not exist"
+ * (`42883`) in Postgres, a 500 on every call, where memory compared the value as a one-element list.
+ * `contains` on text is the substring search (`text-contains.ts`).
+ */
+const CONTAINMENT_KINDS: ReadonlyMap<string, ReadonlySet<ColumnKind>> = new Map([
+  ['contains', new Set<ColumnKind>(['text', 'char', 'jsonb', 'array'])],
+  ['contained-by', new Set<ColumnKind>(['jsonb', 'array'])],
+  ['overlaps', new Set<ColumnKind>(['array'])],
+  ['has-key', new Set<ColumnKind>(['jsonb'])],
+]);
+
+const TEXT_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKind | undefined>([
+  'text',
+  'char',
 ]);
 
 const NUMERIC_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKind | undefined>([
@@ -70,9 +89,6 @@ const ARRAY_BOUND_KINDS: ReadonlySet<ColumnKind | undefined> = new Set<ColumnKin
 
 export const bindsAsArray = (kind: ColumnKind | undefined, length: number): boolean =>
   length >= IN_LIST_AS_ARRAY_FROM && ARRAY_BOUND_KINDS.has(kind);
-
-/** What an `int4`/`int8` parameter parses: digits with a sign, surrounding blanks allowed. */
-const INTEGER_TEXT = /^\s*[+-]?\d+\s*$/;
 
 /** A digit string is a cursor's MICROSECOND count to `instantMicros`, and no instant to Postgres. */
 const DIGITS = /^\s*-?\d+\s*$/;
@@ -154,7 +170,7 @@ const integerOperand = <Row>(
   value: unknown,
 ): unknown => {
   // A NUMBER the text spells (`'1.5'`, `'1e1'`) is the same fraction; text that is no number at
-  // all is left as written, so Postgres answers its own refusal (`keyOf`'s rule, `batch-read.ts`).
+  // all equals no row, as text that is no uuid does (`operand-value.ts`).
   const fraction =
     typeof value === 'number'
       ? !Number.isInteger(value)
@@ -179,23 +195,24 @@ const scalarOperand = <Row>(
 ): unknown => {
   if (isNull(value)) return value;
   if (kind === 'timestamptz') return instantOperand(entity, predicate, value);
-  if (kind === 'date') return dateOperand(entity, predicate, value);
-  if (kind === 'integer' || kind === 'bigint') return integerOperand(entity, predicate, value);
-  // Every spelling Postgres parses to the same sixteen bytes is ONE operand: memory compared the
-  // text, so a braced or unhyphenated id matched there and nowhere else. Text that is no uuid is
-  // left as written — `operandFor` decides what it means for the operators that have an answer.
-  if (kind === 'uuid') return canonicalUuid(value) ?? value;
-  return value;
+  if (kind === 'date') return spelledOperand(kind, dateOperand(entity, predicate, value));
+  if (kind === 'integer' || kind === 'bigint') {
+    return spelledOperand(kind, integerOperand(entity, predicate, value));
+  }
+  // Every spelling Postgres parses to one value is ONE operand (`operand-value.ts`): memory compared
+  // the text, so a braced id, `'1e1'` or `'true'` matched there and nowhere else. A value the kind
+  // cannot hold is left as written — `operandFor` decides what it means per operator.
+  return spelledOperand(kind, value);
 };
 
 /**
- * A non-null operand no value of the column's kind can EQUAL: text that is not a uuid, against a
- * `uuid()` column. Postgres refused the parameter itself (`22P02`, a 500 for an id out of a URL)
- * where memory answered "no such row"; both now give memory's answer. `pg-sql.ts` asks this for
- * `neq`, the one operator the rewrite below cannot spell.
+ * The kind an operand is read as. A money amount compares as `integer` (`cursor.ts`) and is an
+ * `int8` in the table: its operand has that room.
  */
-export const equalsNoValue = (kind: ColumnKind | undefined, value: unknown): boolean =>
-  kind === 'uuid' && !isNull(value) && canonicalUuid(value) === undefined;
+export const operandKind = <Row>(entity: EntityCore<Row>, path: string): ColumnKind | undefined => {
+  const kind = kindOf(entity, path);
+  return kind === 'integer' && path.includes('.') ? 'bigint' : kind;
+};
 
 const inList = <Row>(
   entity: EntityCore<Row>,
@@ -211,11 +228,66 @@ const inList = <Row>(
     entity,
     predicate,
     `${String(operands.length)} values is more than one statement binds (${String(MAX_BINDS)}), and a ${String(kind)} column has no array form to send them as`,
-    `for (let at = 0; at < values.length; at += 10_000) await ${entity.$name}.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, 'in', values.slice(at, at + 10_000)).all()   // one statement per slice`,
+    `for (let at = 0; at < values.length; at += 10_000) await db.${entity.$name}.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, 'in', values.slice(at, at + 10_000)).all()   // one statement per slice`,
   );
 };
 
 const RANGE = new Set(['gt', 'gte', 'lt', 'lte']);
+
+/** What each kind orders, and the edit for an operand it cannot. */
+const RANGE_EDITS: ReadonlyMap<ColumnKind, { readonly noun: string; readonly check: string }> =
+  new Map([
+    [
+      'uuid',
+      {
+        noun: 'a uuid',
+        check: '!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)',
+      },
+    ],
+    ['integer', { noun: 'a whole number', check: '!Number.isInteger(Number(value))' }],
+    ['bigint', { noun: 'a whole number', check: '!/^-?[0-9]+$/.test(value)' }],
+    ['numeric', { noun: 'a number', check: '!Number.isFinite(Number(value))' }],
+    ['boolean', { noun: 'a boolean', check: "typeof value !== 'boolean'" }],
+    ['date', { noun: 'a calendar date', check: 'Number.isNaN(Date.parse(value))' }],
+    ['text', { noun: 'storable text', check: "value.includes('\\u0000')" }],
+    ['char', { noun: 'storable text', check: "value.includes('\\u0000')" }],
+  ]);
+
+/** No row: the empty list both drivers already answer nothing for. */
+const noRow = (predicate: Predicate): Predicate => ({ ...predicate, op: 'in', value: [] });
+
+/**
+ * A range against a whole number the column has no room for. Every stored value is on one side of
+ * it, so it is every non-NULL row or none — memory's arithmetic, where Postgres refused the bind.
+ */
+const rangeBeyond = (predicate: Predicate, side: -1 | 1): Predicate => {
+  const above = predicate.op === 'gt' || predicate.op === 'gte';
+  return above === (side === 1)
+    ? noRow(predicate)
+    : { column: predicate.column, op: 'is-not-null', value: null };
+};
+
+/** An operator the column's kind has no meaning for, refused in both drivers as `like` is. */
+const refuseContainment = <Row>(
+  entity: EntityCore<Row>,
+  predicate: Predicate,
+  kind: ColumnKind,
+): EntityError => {
+  if (kind === 'jsonb' && predicate.op === 'overlaps') {
+    return new EntityError({
+      code: 'X_INVARIANT_VIOLATED',
+      cause: `${entity.$name}.${predicate.column} is jsonb, and Postgres has no && (overlaps) operator for jsonb`,
+      fix: `db.${entity.$name}.andWhere('${predicate.column}', 'contains', <value>)   # @> matches nested structure; && is for arrayOf() columns`,
+    });
+  }
+  const reads = [...(CONTAINMENT_KINDS.get(predicate.op) ?? [])].join(', ');
+  return refused(
+    entity,
+    predicate,
+    `${predicate.op} reads a ${reads} column, and this column is ${kind}`,
+    `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, 'eq', value)   // a ${kind} is compared as a value — eq, in, or a gte/lt range`,
+  );
+};
 
 /**
  * The predicate with its operand in the one form both drivers read, or a refusal. Every operator
@@ -223,7 +295,7 @@ const RANGE = new Set(['gt', 'gte', 'lt', 'lte']);
  * their own rules (`containment.ts`, `is-null.ts`, `search.ts`).
  */
 export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): Predicate => {
-  const kind = kindOf(entity, predicate.column);
+  const kind = operandKind(entity, predicate.column);
   if (predicate.op === 'like' && NO_LIKE_KINDS.has(kind)) {
     const column = renderFixLiteral(predicate.column, "'<column>'");
     throw refused(
@@ -235,23 +307,36 @@ export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): 
         : `.andWhere(${column}, 'eq', value)   // like reads a text() or char() column; a ${String(kind)} is compared as a value — eq, in, or a gte/lt range`,
     );
   }
+  if (kind !== undefined && CONTAINMENT_KINDS.get(predicate.op)?.has(kind) === false) {
+    throw refuseContainment(entity, predicate, kind);
+  }
+  if (TEXT_KINDS.has(kind) && (predicate.op === 'like' || predicate.op === 'contains')) {
+    if (typeof predicate.value !== 'string') return predicate;
+    // Before the statement, so the refusal is one code and never waits for a row that reaches it.
+    if (predicate.op === 'like' && endsInEscape(predicate.value)) {
+      throw danglingEscape(entity.$name);
+    }
+    if (hasNul(predicate.value)) return noRow(predicate);
+    return { ...predicate, value: asStored(predicate.value) };
+  }
   if (!COMPARING.has(predicate.op)) return predicate;
   if (predicate.op === 'in' && Array.isArray(predicate.value)) {
     return { ...predicate, value: inList(entity, predicate, kind, predicate.value) };
   }
   const value = scalarOperand(entity, predicate, kind, predicate.value);
-  // `eq` against a value nothing equals is the empty list both drivers already answer no row for.
-  if (predicate.op === 'eq' && equalsNoValue(kind, value)) {
-    return { ...predicate, op: 'in', value: [] };
-  }
-  // A range has no "no row" answer to agree on: memory ordered the text, Postgres refused the
-  // parameter (`22P02`). Refused in both, as a fraction against an integer is.
-  if (RANGE.has(predicate.op) && equalsNoValue(kind, value)) {
+  const ranged = RANGE.has(predicate.op);
+  const side = ranged ? beyondRange(kind, value) : 0;
+  if (side !== 0) return rangeBeyond(predicate, side);
+  if ((ranged || predicate.op === 'eq') && equalsNoValue(kind, value)) {
+    // `eq` against a value nothing equals: no row. A range has no such answer to agree on — memory
+    // ordered the text, Postgres refused the parameter (`22P02`) — so both refuse it.
+    const edit = kind === undefined ? undefined : RANGE_EDITS.get(kind);
+    if (!ranged || edit === undefined) return noRow(predicate);
     throw refused(
       entity,
       predicate,
-      `expected a uuid for a uuid column, ${got(value)}`,
-      `if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return []   // check the operand before .andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', value): a uuid column orders uuids only`,
+      `expected ${edit.noun} for a ${String(kind)} column, ${got(value)}`,
+      `if (${edit.check}) return []   // check the operand before .andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', value): a ${String(kind)} column orders ${edit.noun.replace(/^an? /, '')}s only`,
     );
   }
   return value === predicate.value ? predicate : { ...predicate, value };

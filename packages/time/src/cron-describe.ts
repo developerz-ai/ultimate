@@ -65,11 +65,17 @@ export function describeCron(
     segments.push(fill(phrases.at, { time: clockTimes(cron, phrases, tag, list) }));
   }
 
-  if (cron.dayOfMonthRestricted) {
+  // By what the field NAMES, not by how it is spelled: `*/2` narrows the month without being
+  // `dayOfMonthRestricted`, and `1-31` is every day. With both restricted either match is a hit
+  // (`matchesDay`), so one that names every day leaves the other nothing to say.
+  const allMonth = cron.daysOfMonth.length === 31;
+  const allWeek = cron.daysOfWeek.length === 7;
+  const daily = cron.dayOfMonthRestricted && cron.dayOfWeekRestricted && (allMonth || allWeek);
+  if (!allMonth && !daily) {
     const days = list.format(cron.daysOfMonth.map(String));
     segments.push(fill(phrases.onDaysOfMonth, { days }));
   }
-  if (cron.dayOfWeekRestricted) {
+  if (!allWeek && !daily) {
     const days = list.format(cron.daysOfWeek.map((day) => weekdayName(day, tag)));
     segments.push(fill(phrases.onWeekdays, { days }));
   }

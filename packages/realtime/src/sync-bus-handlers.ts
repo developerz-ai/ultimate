@@ -16,6 +16,7 @@ import {
   type SeqGapDetector,
 } from './replicator-envelope';
 import { parseHandover } from './replicator-handover';
+import { parseTail } from './replicator-tail';
 import type { BusOutage } from './sync-bus-outage';
 
 export interface SyncBus {
@@ -89,6 +90,7 @@ export function changeHandler(bus: SyncBus): (payload: string) => void {
     // recreated): answered as a reconnect is, because it is the same fact — changes never seen.
     const resync = parseResync(payload);
     if (resync !== null) {
+      bus.gaps.restart(resync.producer);
       resyncAll(bus, 'live.replication_resync', {
         reason: resync.reason,
         producer: resync.producer,
@@ -98,7 +100,13 @@ export function changeHandler(bus: SyncBus): (payload: string) => void {
     // A replicator run's clean goodbye: the next run, in any process, chains on from it.
     const handover = parseHandover(payload);
     if (handover !== null) {
-      if (bus.gaps.handOver(handover)) desync(bus, '-handover');
+      if (bus.gaps.handOver(handover)) repairNow(bus, '-handover');
+      return;
+    }
+    // How much a producer has published, with no change behind it: the hole no change shows.
+    const tail = parseTail(payload);
+    if (tail !== null) {
+      if (bus.gaps.heard(tail)) repairNow(bus, '-tail', tail.source !== 'publisher');
       return;
     }
     const envelope = parseEnvelope(payload);
@@ -138,25 +146,31 @@ export function reconnectHandler(bus: SyncBus): () => void {
   };
 }
 
+/** `desync`, repaired at once: a goodbye and a tail have no change behind them to deliver it. */
+function repairNow(bus: SyncBus, said: string, replicated = true): void {
+  if (desync(bus, said, replicated) > 0) detach(bus.registry.repairMarked(), 'live.repair', said);
+}
+
 /** A gap: every window (a replicator's) and every records topic re-read, said once. */
-function desync(bus: SyncBus, table: string, replicated = true): void {
+function desync(bus: SyncBus, table: string, replicated = true): number {
   // A publisher's lost change was never a window's (below), so only the channels re-read.
   const marked = replicated ? bus.registry.invalidate() : 0;
   // Channels too: their seq is minted from what this node sees, so the hole is invisible
   // to a ring that would otherwise replay across it as complete history.
   const channelGaps = bus.hub.invalidate();
   logger.warn('live.change_gap', { table, desynced: marked, channelGaps });
+  return marked;
 }
 
 /**
- * Every window and every records topic re-read, the producer history forgotten, said once. The
- * windows are repaired NOW: a reconnect and a resync arrive with no change behind them, and a quiet
+ * Every window and every records topic re-read, said once. The producers' counts are KEPT: a change
+ * lost after this re-read — a replicator whose own connection dies a moment behind this node's, in
+ * the same outage — is a hole only against the count from before it. The windows are repaired NOW: a reconnect and a resync arrive with no change behind them, and a quiet
  * query that moved during the outage has no later change to be repaired by — its page showed the
  * rows from before the outage until the idle sweep (`multi-node.live.test.ts`). A gap seen on a
  * message needs no kick: that message's delivery reaches every stale window (`targets`).
  */
 function resyncAll(bus: SyncBus, event: string, fields: Record<string, string>): void {
-  bus.gaps.forget();
   const marked = bus.registry.invalidate();
   const channelGaps = bus.hub.invalidate();
   logger.warn(event, { ...fields, desynced: marked, channelGaps });

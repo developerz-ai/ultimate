@@ -39,6 +39,10 @@ export interface StepRecord {
   readonly completedAt?: number;
   /** Epoch ms at which a sleeping/waiting step becomes runnable. */
   readonly wakeAt?: number;
+  /**
+   * The event a `waiting` step waits for — and on a `step.run` declared with `compensate`, the mark
+   * that says so (`steps-owed.ts`): its undo is owed, whichever attempt completed it.
+   */
   readonly event?: string;
   readonly correlationKey?: string;
   readonly attempts: number;

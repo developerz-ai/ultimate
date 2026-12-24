@@ -104,6 +104,18 @@ describe('unit · X_TEST_FAILED names the file that failed', () => {
     expect(finding?.code).toBe('X_TEST_FAILED');
     expect(finding?.cause).toContain('apps/web/b.test.ts, apps/web/c.test.ts');
     expect(finding?.fix).toBe('x test unit --filter apps/web/b.test.ts --workers 1');
+    // Printed whole: nothing in it is overlong. A source-mapped frame's caret, 60 KB of spaces, is
+    // dropped from a red run (`verify-test-output.ts`), the gate's cut and this one's alike.
+    expect(result.steps?.[0]?.output).toBe(output);
+    const mapped = await runShards({
+      root: '/app',
+      runner: answering([`${' '.repeat(60_119)}^`, output].join('\n'), 1),
+      files: files('apps/web/b.test.ts'),
+      workers: 1,
+      type: 'unit',
+      env: {},
+    });
+    expect(mapped.steps?.[0]?.output).toBe(output);
     // The whole-selection rerun is still reported, where a caller reads it: `data.reproduce`.
     expect((result.data as { reproduce: string }).reproduce).toBe(
       'x test unit --filter apps/web/ --workers 3',

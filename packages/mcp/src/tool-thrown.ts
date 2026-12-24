@@ -32,12 +32,10 @@ export function thrownResponse(
 ): JsonRpcResponse {
   const framework = asFrameworkError(error);
   if (framework !== undefined) {
-    audit.toolCall({
-      tool: name,
-      outcome: outcomeForCode(framework.code),
-      caller,
-      code: framework.code,
-    });
+    audit.toolCall(
+      { tool: name, outcome: outcomeForCode(framework.code), caller, code: framework.code },
+      { error },
+    );
     const text = renderFrameworkError(framework, audience);
     // Never `dev: true`, whatever the audience: the audience picks whose `fix:` the text carries,
     // and dev mode would lift the opacity an unclassified failure's meta is withheld under.
@@ -55,7 +53,7 @@ export function thrownResponse(
       isError: true,
     });
   }
-  audit.toolCall({ tool: name, outcome: 'failed', caller });
+  audit.toolCall({ tool: name, outcome: 'failed', caller }, { error });
   return errorResponse(id, INTERNAL_ERROR, `tool "${name}" failed unexpectedly`);
 }
 

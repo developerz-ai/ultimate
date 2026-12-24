@@ -80,7 +80,9 @@ Both halves of the config stay as they are, and each now means one thing:
 - **Islands are grouped by route** (`packages/cli/src/island-groups.ts`, `As of 2026-11-10`).
   Islands rendered on exactly the same set of routes are one split build sharing their modules as
   chunks; every other island — one route's only island, the layout-wide banner, an island no page
-  names — is built alone, splitting off, byte for byte what it was. `islands: { sharedChunks: true }`
+  names — is built alone, splitting off, byte for byte what it was. One that defers part of itself
+  with `import()` is built again with splitting on (`As of 2026-12-23`): unsplit, Bun inlines every
+  target. `islands: { sharedChunks: true }`
   is one group holding every island; off by default, by measurement
   (`packages/core/src/config-islands.ts`). The groups are read from the **page sources** — each
   `page.tsx`'s `*.island.tsx` string literals, comments stripped, resolved from the page's directory
@@ -89,15 +91,44 @@ Both halves of the config stay as they are, and each now means one thing:
   them in parallel with the app load, so a source read is the one input every caller has and gives
   one grouping per tree. A literal it misses only leaves that island alone, which is the old
   behaviour. Each eagerly booted island's shared chunks are `<link rel="modulepreload">`ed
-  (`route-islands-preload.ts`).
+  (`route-islands-preload.ts`), except those it reaches only by `import()` (`IslandChunk.lazy`):
+  fetched when asked for, still precached with the page, still charged by `budget.js`.
+- **A route rendering two or more Solid groups downloads Solid once** (`island-route-share.ts`,
+  `As of 2026-12-23`, #1773). Every group is built self-contained first. Where a route renders two
+  that carry Solid, those groups are built again with Solid left as a placeholder import, the vendor
+  is built from the names that route's groups import, and each island gets a second form
+  (`IslandChunk.routes`), which `resolverFor(routeFile)` answers for those routes alone. A route
+  keeps the shared forms only when its files are fewer bytes than the self-contained ones.
+  - **Bytes are shared, never the instance** (`island-vendor-factory.ts`): the vendor's default
+    export is a function, called with the group's key, answering that group's own Solid. One shared
+    instance was measured first and refused: an uncaught error in an effect halts the whole reactive
+    system (`[REACTIVITY_HALTED]`), and a pending read holds back every write of its tick, so a
+    page's bug froze the frame's islands. `vendorSolid: true` links the same way.
+  - **Which islands a route renders** (`island-route-reach.ts`): the ones its page names, plus a
+    shared frame's when the page imports the frame, walked by exported name so a barrel does not
+    count. Read from sources, for the reason the groups are. Declared is taken as rendered.
+  - **Never on a surface in `navigation.client`**: the router keeps an island's module, by URL,
+    across swaps, so a second form there is a second copy of its module state.
+  - The vendor is fitted to the route, so an edit to one page's island never moves another page's
+    bytes. The price is a vendor per distinct set of names; `vendorSolid: true` is the other trade.
+  - Loaded by `import()` only when an app has two Solid groups, so no role's graph carries it.
+- **An uncaught error stays in its island** (`island-contain.ts`, `As of 2026-12-23`). A group is one
+  build on one Solid, by contract: module state in its shared chunk is one per page
+  ([`21-client-data-layer.md`](./21-client-data-layer.md)), and a Solid per island would cut every
+  signal there. So a group's `@solidjs/web` is answered by a module whose `render` puts an error
+  boundary at the root: a first-pass error is thrown to the caller, a later one goes to
+  `reportError` while the island keeps its last nodes. 5,928 B once per group on `/posts/:id`; an
+  island built alone is untouched. Not covered: an effect rooted outside `render`.
 - **A group's output is reused while its inputs are unchanged** (`packages/cli/src/island-group-cache.ts`,
   `As of 2026-11-10`): `.x/cache/islands/<key>.json`, the key the group, its splitting, the
   framework and Bun versions, the environment (`bun.lock`, each root/`apps/*` `package.json` and
   `tsconfig.json` with its relative `extends`) and the app's realtime answer; the entry holds the
   digest of every file the build read (the bundler's inputs, a linked framework package's
-  included, and every Sass partial a sheet `@use`s; `node_modules` left to the lockfile) and of
-  each directory listing an import resolved in, all rehashed before use, plus each chunk's own
-  hash. Entries untouched for 14 days are swept. Same bytes, same URLs, same layout in `x dev`,
+  included, and every Sass partial a sheet `@use`s), of each directory listing an import resolved
+  in, and of each package it loaded by name, as INSTALLED: where its importer finds it now and that
+  copy's manifest (`packageLinks`, `As of 2026-12-23`). The lockfile alone says what should be
+  installed, so a build between a `git pull` and its `bun install` filed the old package's bytes
+  under the new lockfile. All are asked again before use, plus each chunk's own hash. Entries untouched for 14 days are swept. Same bytes, same URLs, same layout in `x dev`,
   `x build` and the image — a restart rebuilds only the groups an edit reached. On the 159-island
   bench app: islands 14.6–21 s built, 0.42 s reused, 0.8 s with one island edited.
 - **Hydration is per island, never per page.** An island mounts with Solid's own runtime when its

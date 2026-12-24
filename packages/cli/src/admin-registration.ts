@@ -6,21 +6,20 @@
 // a `defineAdmin({ … })` this can add to, the finding names the two lines.
 
 import { errorDocsUrl, maskLiterals, stripComments } from '@ultimat3/core';
+import { ADMIN_FILE } from './admin-file';
+import { tableIn } from './entity-source';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import type { Finding } from './output';
-import { holdsKey, withKeyedLine, withSortedImport } from './source-edit';
+import { holdsKey, withKeyedLine, withLastRows, withSortedImport } from './source-edit';
 import type { GeneratedFile } from './templates/naming';
 import { declareWorkspaceDependency, readWorkspace } from './workspace-dep-edit';
 
-/** The scaffold's one admin declaration. */
-export const ADMIN_FILE = 'apps/admin/app/admin/admin.ts';
 const ADMIN_WORKSPACE = 'apps/admin';
 const WEB_WORKSPACE = 'apps/web';
 
 const OVERRIDE_PATH = /^apps\/web\/(?<rest>[^/]+\/[^/]+)\/admin\/resource\.ts$/;
 const OVERRIDE_EXPORT = /\bexport const ([A-Za-z_$][\w$]*AdminResource)\b/;
-const ENTITY_NAME = /\bentity\(\s*'([^']+)'/;
 
 /** One override to list: `resources: { <table>: <binding> }`. */
 export interface AdminResourceEntry {
@@ -84,9 +83,7 @@ export function insertAdminResources(
     const key = /\n[ \t]*resources:\s*\{/.exec(masked.slice(open, close));
     if (key === null) {
       // On its own rows before the call's closing brace, after whatever the author wrote last.
-      const at = next.lastIndexOf('\n', close) + 1;
-      const block = `  resources: {\n${resourceLine(entry)}\n  },\n`;
-      next = `${next.slice(0, at)}${block}${next.slice(at)}`;
+      next = withLastRows(next, open, `  resources: {\n${resourceLine(entry)}\n  },`) ?? next;
     } else {
       const bodyOpen = open + key.index + key[0].length;
       const bodyClose = closeOf(masked, bodyOpen - 1);
@@ -109,7 +106,7 @@ function entryOf(
 ): AdminResourceEntry | undefined {
   const rest = OVERRIDE_PATH.exec(path)?.groups?.['rest'];
   const binding = OVERRIDE_EXPORT.exec(override)?.[1];
-  const table = entity === undefined ? undefined : ENTITY_NAME.exec(entity)?.[1];
+  const table = entity === undefined ? undefined : tableIn(entity);
   if (rest === undefined || binding === undefined || table === undefined) return undefined;
   return { table, binding, specifier: `${webModule}/${rest}/admin/resource` };
 }

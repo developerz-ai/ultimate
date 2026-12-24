@@ -8,10 +8,15 @@
 
 import { keyOf } from './batch-read';
 import { columnFor } from './column';
-import { arrayContains, arrayOverlaps, jsonContains, jsonHasKey } from './containment';
+import {
+  arrayContains,
+  arrayOverlaps,
+  jsonContains,
+  jsonHasKey,
+  type SameElement,
+} from './containment';
 import { kindOf, valueAt } from './cursor';
 import type { EntityCore } from './entity';
-import { EntityError } from './errors';
 import { searchInMemory } from './feature-errors';
 import { instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
@@ -154,6 +159,23 @@ const sameArrayOfKind = (
       : sameValueOfKind(elementKind, each, operand[at]),
   );
 
+/**
+ * Two `arrayOf()` values as `array_cmp` orders them: element by element under the element's own
+ * kind, a NULL element above every other, then the shorter first. Memory ordered their joined text.
+ */
+const compareArrays = (
+  elementKind: ColumnKind | undefined,
+  given: readonly unknown[],
+  operand: readonly unknown[],
+): number => {
+  const shorter = Math.min(given.length, operand.length);
+  for (let at = 0; at < shorter; at += 1) {
+    const order = compareByKind(elementKind, given[at], operand[at]);
+    if (order !== 0) return order;
+  }
+  return sign(given.length, operand.length);
+};
+
 /** One predicate against one stored row, in the meaning the Postgres driver compiles it to. */
 export const matchesPredicate = <Row>(
   entity: EntityCore<Row>,
@@ -213,7 +235,13 @@ export const matchesPredicate = <Row>(
   // `lt(seats, null)` answered every row. The guard is HERE and not in `compareByKind`, which also
   // orders a page — a sort puts NULLs last (`asc nulls last`) rather than dropping them.
   const unknown = (): boolean => rowIsNull || isNull(predicate.value);
-  const order = (): number => compareByKind(kind, actual, predicate.value);
+  const order = (): number =>
+    Array.isArray(actual) && Array.isArray(predicate.value)
+      ? compareArrays(elementKind, actual, predicate.value)
+      : compareByKind(kind, actual, predicate.value);
+  /** `array[1] @> '{1}'`: an element is compared by its kind there, never as the text it is spelled. */
+  const sameItem = (left: unknown, right: unknown): boolean =>
+    sameValueOfKind(elementKind, left, right);
   switch (predicate.op) {
     // `predicateSql` compiles a null operand to `"col" is null` rather than binding it, so this
     // is the same predicate, not a widening of it.
@@ -254,19 +282,12 @@ export const matchesPredicate = <Row>(
     // A NULL column value matches nothing, which is what the SQL answers too.
     case 'contains':
       if (isTextContains(kind)) return textContainsMatches(actual, predicate.value);
-      return !rowIsNull && containsBy(kind, actual, predicate.value);
+      return !rowIsNull && containsBy(kind, actual, predicate.value, sameItem);
     case 'contained-by':
-      return !rowIsNull && containsBy(kind, predicate.value, actual);
-    // `&&` is arrays only. A `jsonb` column reaching it is refused rather than guessed at: there
-    // is no `jsonb && jsonb` in Postgres, so any answer here would be one no statement can make.
+      return !rowIsNull && containsBy(kind, predicate.value, actual, sameItem);
+    // `&&` is arrays only: `operandFor` refused every other kind, as Postgres has no operator there.
     case 'overlaps':
-      return (
-        !rowIsNull &&
-        arrayOverlaps(
-          asArray(entity, predicate, actual),
-          asArray(entity, predicate, predicate.value),
-        )
-      );
+      return !rowIsNull && arrayOverlaps(listOf(actual), listOf(predicate.value), sameItem);
     case 'has-key':
       return jsonHasKey(actual, predicate.value);
     // Unreachable for a typed call — and that is the case it exists for: an operator built from a
@@ -277,28 +298,13 @@ export const matchesPredicate = <Row>(
   }
 };
 
-/** `left @> right`, under the rule the LEFT column's kind decides. */
-const containsBy = (kind: ColumnKind | undefined, left: unknown, right: unknown): boolean =>
-  kind === 'jsonb'
-    ? jsonContains(left, right)
-    : arrayContains(Array.isArray(left) ? left : [left], Array.isArray(right) ? right : [right]);
+const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [value]);
 
-/**
- * The operand of an array-only operator. A `jsonb` column here is the caller asking for an
- * operator Postgres does not have on that type, so it is refused where they wrote it rather than
- * answered with something the database never would.
- */
-const asArray = <Row>(
-  entity: EntityCore<Row>,
-  predicate: Predicate,
-  value: unknown,
-): readonly unknown[] => {
-  if (kindOf(entity, predicate.column) === 'jsonb') {
-    throw new EntityError({
-      code: 'X_INVARIANT_VIOLATED',
-      cause: `${entity.$name}.${predicate.column} is jsonb, and Postgres has no && (overlaps) operator for jsonb`,
-      fix: `${entity.$name}.andWhere('${predicate.column}', 'contains', <value>)   # @> matches nested structure; && is for arrayOf() columns`,
-    });
-  }
-  return Array.isArray(value) ? value : [value];
-};
+/** `left @> right`, under the rule the LEFT column's kind decides. */
+const containsBy = (
+  kind: ColumnKind | undefined,
+  left: unknown,
+  right: unknown,
+  same: SameElement,
+): boolean =>
+  kind === 'jsonb' ? jsonContains(left, right) : arrayContains(listOf(left), listOf(right), same);

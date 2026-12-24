@@ -51,11 +51,14 @@ export function registerIslandStylesheet(path: string, source: string): string {
 /** The plugin, and the Sass partials each sheet it loaded read — what a cache entry must rehash. */
 export interface IslandStyles extends BunPlugin {
   dependenciesOf(sheets: readonly string[]): readonly string[];
+  /** What loading a sheet threw, by its absolute path (`islandBuildFailed`). */
+  readonly thrown: ReadonlyMap<string, unknown>;
 }
 
 export function islandStylesPlugin(): IslandStyles {
   const compiled = new Map<string, Promise<string>>();
   const partials = new Map<string, readonly string[]>();
+  const thrown = new Map<string, unknown>();
   const load = async (path: string): Promise<string> => {
     const source = await Bun.file(path).text();
     try {
@@ -66,6 +69,7 @@ export function islandStylesPlugin(): IslandStyles {
       partials.set(path, held?.dependencies ?? compileStylesheet(path, source).dependencies);
       return classes;
     } catch (error) {
+      thrown.set(path, error);
       // A coded failure already names the file and carries a fix — re-wrapping it would bury
       // both. Anything else is rendered through `renderThrowable`, because this is the plugin's
       // last frame and a value that fights being read would escape a Bun plugin as a bare throw.
@@ -75,6 +79,7 @@ export function islandStylesPlugin(): IslandStyles {
   };
   return {
     name: 'ultimate-island-styles',
+    thrown,
     dependenciesOf: (sheets) => [...new Set(sheets.flatMap((one) => partials.get(one) ?? []))],
     setup(build): void {
       build.onLoad({ filter: STYLESHEET }, async ({ path }: OnLoadArgs) => {

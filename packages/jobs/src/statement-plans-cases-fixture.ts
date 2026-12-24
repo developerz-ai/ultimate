@@ -6,7 +6,12 @@
 import { SQL_CLAIM, SQL_CLAIM_IDLE } from './driver-pg-claim-sql';
 import { SQL_QUEUE_DEMAND } from './driver-pg-demand-sql';
 import { SQL_ENQUEUE_MANY, SQL_ENQUEUE_MANY_RESOLVE } from './driver-pg-enqueue-many';
-import { SQL_BACKLOG, SQL_ENQUEUE, SQL_ENQUEUE_REPLACE } from './driver-pg-enqueue-sql';
+import {
+  SQL_BACKLOG,
+  SQL_ENQUEUE,
+  SQL_ENQUEUE_AFTER,
+  SQL_ENQUEUE_REPLACE,
+} from './driver-pg-enqueue-sql';
 import { SQL_EVENT_COMMIT_WAKE, SQL_EVENT_PUBLISH_WAKE } from './driver-pg-event-wake-sql';
 import {
   SQL_JOB_DEAD_LETTERS,
@@ -16,6 +21,7 @@ import {
   SQL_JOB_LIVE_HOLDER,
   SQL_JOB_REQUEUE,
 } from './driver-pg-jobs-sql';
+import { SQL_BURY_NEXT } from './driver-pg-next-run-sql';
 import {
   SQL_COUNTER_DROP,
   SQL_COUNTER_FOLD,
@@ -53,8 +59,10 @@ import {
 } from './driver-pg-outbox-sql';
 import {
   SQL_ACK,
+  SQL_ACK_NEXT,
   SQL_COUNTER_FLUSH,
   SQL_NACK,
+  SQL_NACK_NEXT,
   SQL_SETTLE_CLEAR,
   SQL_SETTLE_TAKE_LOST,
 } from './driver-pg-settle-sql';
@@ -98,7 +106,7 @@ import {
   SQL_WEBHOOK_PRUNE_CUTOFF,
   SQL_WEBHOOK_RECORD,
 } from './driver-pg-webhook-sql';
-import { SQL_JOB_CANCEL_FOR, SQL_JOB_STATUS_FOR } from './job-status-pg';
+import { SQL_JOB_STATUS_FOR } from './job-status-pg';
 import {
   SQL_JOBS_RETENTION_BATCH,
   SQL_JOBS_RETENTION_ORPHANS,
@@ -107,6 +115,7 @@ import {
 import { SQL_OUTBOX_RETENTION_BATCH } from './outbox-retention';
 import { SQL_SCALER_DEMAND } from './scaler-depth-fixture';
 import { SQL_SCHEDULER_STATE_ALL } from './scheduler-pg';
+import { cancelPlans } from './statement-plans-cancel-fixture';
 import { SEEDED } from './statement-plans-seed-fixture';
 
 /** One call of a statement: what it is asked, and the bound values. */
@@ -209,6 +218,16 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
     sql: SQL_NACK,
     cases: one([SEEDED.running, 'ready', true, 1_000, 'boom', SEEDED.worker, 'at x', 1, false]),
   },
+  // The endings of a run an edit waits on, sent when the plain one refuses the row.
+  SQL_ACK_NEXT: {
+    sql: SQL_ACK_NEXT,
+    cases: one([SEEDED.running, SEEDED.worker, 1, false, null]),
+  },
+  SQL_NACK_NEXT: {
+    sql: SQL_NACK_NEXT,
+    cases: one([SEEDED.running, 'dead', true, 0, 'boom', SEEDED.worker, 'at x', 1, false]),
+  },
+  SQL_BURY_NEXT: { sql: SQL_BURY_NEXT, cases: one([SEEDED.running, [], []]) },
   SQL_HEARTBEAT: { sql: SQL_HEARTBEAT, cases: one([SEEDED.running, 30_000, SEEDED.worker, 1]) },
   SQL_CANCEL: { sql: SQL_CANCEL, cases: one([SEEDED.delayed, 'stopped']) },
   // A tenant's own job: the id under its tenant, any name or one; another tenant answers nothing.
@@ -220,10 +239,7 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
       { label: 'another tenant', params: [SEEDED.running, 'org-4', null] },
     ],
   },
-  SQL_JOB_CANCEL_FOR: {
-    sql: SQL_JOB_CANCEL_FOR,
-    cases: one([SEEDED.running, 'org-3', 'mail.send', 'stopped by ada']),
-  },
+  ...cancelPlans,
   SQL_FIND_LIVE_BY_KEY: {
     sql: SQL_FIND_LIVE_BY_KEY,
     cases: one(['mail.send', 'named:running', 'org-3']),
@@ -238,6 +254,10 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
   SQL_ENQUEUE_REPLACE: {
     sql: SQL_ENQUEUE_REPLACE,
     cases: one(enqueueParams('fresh:2', NOW + MIN)),
+  },
+  SQL_ENQUEUE_AFTER: {
+    sql: SQL_ENQUEUE_AFTER,
+    cases: one(enqueueParams('fresh:3', NOW + MIN)),
   },
   SQL_BACKLOG: { sql: SQL_BACKLOG, cases: one(['mail', 1_000]) },
   SQL_ENQUEUE_MANY: { sql: SQL_ENQUEUE_MANY, cases: one([manyRequests(200, NOW)]) },

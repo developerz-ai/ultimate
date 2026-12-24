@@ -119,3 +119,19 @@ function removal(
 export function carriesTable(channel: Channel, table: string): boolean {
   return channel.records.some((projection) => projection.table === table);
 }
+
+/** Whether an oversized change still names every topic and every record it touches. */
+export function routable(channels: Iterable<Channel>, change: ChangeEvent): boolean {
+  const row = change.after ?? change.before ?? {};
+  for (const channel of channels) {
+    const projection = channel.records.find((candidate) => candidate.table === change.table);
+    if (projection === undefined) continue;
+    if (channel.params.some((param) => change.omitted?.includes(param))) return false;
+    try {
+      projection.key(row);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}

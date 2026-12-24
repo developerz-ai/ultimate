@@ -60,8 +60,7 @@ const ci = await readWorkflow('ci.yml');
 /**
  * The gate's parts, as the coverage rule reads them: the steps each one runs, the servers it
  * starts and the URLs it exports. One read of the matrix for the whole file — the forward check
- * below and the reverse one beside it must never answer about different parts. The gate's matrix
- * is what the `tested` job's plan step writes, so the rows are that step's, run.
+ * below and the reverse one beside it must never answer about different parts.
  */
 const rows = await planRows(ci);
 const parts: readonly ServicePart[] = rows.map((row) => {

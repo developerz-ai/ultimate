@@ -10,7 +10,8 @@ import { BIN_SCRIPTS } from '../templates/scaffold-bin';
 import { MERGE_ATTRIBUTES, ROOT_GITATTRIBUTES_PATH } from '../templates/scaffold-gitattributes';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
 
-const INSTALL_ANCHOR = "await bun('install');\n";
+/** `x new`'s install line: bare until 33.2.0, frozen on a runner since (`ci-frozen-install.ts`). */
+const INSTALL_ANCHOR = /^await bun\('install'.*\);\n/m;
 export const INSTALL_STEP = "await x('merge-driver', 'install');\n";
 /** The same step for a setup script that is not `bin/setup.ts`: a shell line, pasted by hand. */
 export const SHELL_INSTALL_STEP = 'bunx x merge-driver install';
@@ -115,16 +116,13 @@ export const codemod: Codemod = {
       const skip = await foreignSetup(app);
       if (skip !== undefined) skipped.push(skip);
     } else if (!setup.includes(INSTALL_STEP)) {
-      if (setup.includes(INSTALL_ANCHOR)) {
-        await app.write(
-          BIN_SCRIPTS.setup,
-          setup.replace(INSTALL_ANCHOR, `${INSTALL_ANCHOR}${INSTALL_STEP}`),
-        );
+      if (INSTALL_ANCHOR.test(setup)) {
+        await app.write(BIN_SCRIPTS.setup, setup.replace(INSTALL_ANCHOR, `$&${INSTALL_STEP}`));
         changed.push(BIN_SCRIPTS.setup);
       } else {
         skipped.push({
           path: BIN_SCRIPTS.setup,
-          reason: `no "${INSTALL_ANCHOR.trim()}" line to follow; add ${INSTALL_STEP.trim()} after your install step`,
+          reason: `no "await bun('install');" line to follow; add ${INSTALL_STEP.trim()} after your install step`,
         });
       }
     }

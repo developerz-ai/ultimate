@@ -65,7 +65,7 @@ const islandSource = (name: string, effect?: EffectEntry): string => {
 
 import type { JSX } from '@solidjs/web';
 import { render } from '@solidjs/web';
-${Effect === undefined ? '' : 'import { ' + Effect + " } from '@ultimat3/effects';\n"}import { mountOver } from '@ultimat3/render/client';
+${Effect === undefined ? '' : `import { ${Effect} } from '@ultimat3/effects';\n`}import { mountOver } from '@ultimat3/render/client';
 ${Effect === undefined ? '' : "import { setSolidRuntime } from '@ultimat3/ui';\n"}${Effect === undefined ? "import { createSignal } from 'solid-js';" : "import {\n  createContext,\n  createEffect,\n  createMemo,\n  createRoot,\n  createSignal,\n  getOwner,\n  onCleanup,\n  runWithOwner,\n  untrack,\n  useContext,\n} from 'solid-js';"}
 import styles from './${name}.module.scss';
 
@@ -90,7 +90,7 @@ function ${Name}(props: ${Name}Props): JSX.Element {
       </button>
       <output data-role="count">{count()}</output>
     </p>
-  );${Effect === undefined ? '' : '\n  return <' + Effect + '>{panel}</' + Effect + '>;'}
+  );${Effect === undefined ? '' : `\n  return <${Effect}>{panel}</${Effect}>;`}
 }
 
 /**

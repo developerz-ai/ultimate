@@ -15,6 +15,7 @@ import { OPEN_POLICY } from './policy-fake-fixture';
 import { isPublishedTable, recordPublisher } from './record-publisher';
 import { CHANGE_SUBJECT_ALL } from './replicator';
 import { SeqGapDetector } from './replicator-envelope';
+import { TAIL_SUBJECT } from './replicator-tail';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { changeHandler, ProducerKinds } from './sync-bus-handlers';
 import { turns } from './turns-fixture';
@@ -173,6 +174,35 @@ describe('recordPublisher', () => {
     );
     await publisher.publish(runs, [run('3', 'next')]);
     expect(wire.map((message) => message.body['seq'])).toEqual([2, 3]);
+  });
+
+  test('says how much it published when its connection comes back, until it is closed', async () => {
+    const listeners = new Set<() => void>();
+    const dropping: Transport = {
+      name: 'dropping',
+      shared: transport.shared,
+      subscribe: (subject, handler) => transport.subscribe(subject, handler),
+      publish: (subject, payload) => transport.publish(subject, payload),
+      close: () => transport.close(),
+      onReconnect: (listener) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+    const publisher = recordPublisher({ transport: dropping, entities: [runs] });
+    // Nothing published yet: nothing can have been lost.
+    for (const listener of listeners) listener();
+    await turns(3);
+    expect(wire).toEqual([]);
+    await publisher.publish(runs, [run('1', 'a'), run('2', 'b')]);
+    for (const listener of listeners) listener();
+    await turns(3);
+    expect(wire.at(-1)).toEqual({
+      subject: TAIL_SUBJECT,
+      body: { tail: 1, producer: publisher.producer, sent: 2, source: 'publisher' },
+    });
+    publisher.close();
+    expect(listeners.size).toBe(0);
   });
 
   test('claims its entities for the process until closed', () => {

@@ -16,7 +16,7 @@ import {
 } from './major-window';
 
 const text = (...sections: readonly string[]): string =>
-  ['# Changelog', '', '## [Unreleased]', '', 'Nothing yet.', '', ...sections].join('\n');
+  ['# Changelog', '', '# Unreleased', '', '- a pending fix.', '', ...sections].join('\n');
 const changelog = (...sections: readonly string[]): Changelog => parseChangelog(text(...sections));
 const V31 = '## 31.0.0 - 2026-11-10\n\n### Highlights\n\n- one major\n';
 const V30 = '## 30.0.0 - 2026-10-25\n\n- a floor\n';
@@ -49,7 +49,7 @@ describe('unit · major-window · the 90-day rule', () => {
       majorWindowFindings({ version, changelog: log, today: '2026-12-20' }).map((one) => one.code);
     expect(codes('33.0.0', v32)).toEqual(['X_RELEASE_MAJOR_WINDOW']);
     const pending = parseChangelog(
-      text('## 32.0.0 - 2026-12-09', V31).replace('Nothing yet.', ruling),
+      text('## 32.0.0 - 2026-12-09', V31).replace('- a pending fix.', ruling),
     );
     expect(codes('33.0.0', pending)).toEqual([]);
     const shipped = changelog(`## 33.0.0 - 2026-12-20\n\n${ruling}\n\n## 32.0.0 - 2026-12-09`, V31);
@@ -68,7 +68,7 @@ describe('unit · major-window · the 90-day rule', () => {
 
   test('the owner ruling applies only to 32.0.0 before and after promotion', () => {
     const ruling = '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).';
-    const pending = parseChangelog(text(V31).replace('Nothing yet.', ruling));
+    const pending = parseChangelog(text(V31).replace('- a pending fix.', ruling));
     const shipped = changelog(`## 32.0.0 - 2026-12-09\n\n${ruling}`, V31);
     expect(
       majorWindowFindings({ version: '32.0.0', changelog: pending, today: '2026-12-09' }),

@@ -62,6 +62,8 @@ export const respondToFriendship = async (
 ): Promise<Friendship> => {
   const row = await friendshipEdge(requesterId, viewerId);
   if (row === null) throw new FriendRequestNotFoundError(requesterId);
+  // Already friends, and asked to be: the same yes, and `respondedAt` stays the day it was given.
+  if (accept && row.status === 'accepted') return row;
   return saveFriendship({ ...row, status: accept ? 'accepted' : 'declined', respondedAt: now });
 };
 

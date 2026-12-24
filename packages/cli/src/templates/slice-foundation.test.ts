@@ -9,7 +9,12 @@ import { GENERATORS, generate, writeFiles } from '../cmd-generate';
 import { planNewApp } from '../cmd-new';
 import { INVOICE_ENTITY } from '../scaffold-fixture';
 import type { GeneratedFile } from './naming';
-import { sliceFoundation, sliceTakesScaffoldRow } from './slice-foundation';
+import {
+  declaredEntities,
+  declaredTables,
+  sliceFoundation,
+  sliceTakesScaffoldRow,
+} from './slice-foundation';
 
 const target = { surfaceDir: 'apps/web/app', feature: 'invoice' } as const;
 
@@ -173,12 +178,12 @@ describe('unit · the foundation is the slice, not the generator', () => {
     expect(queryPaths).not.toContain('apps/web/app/invoice/errors.ts');
   });
 
-  test('a task closes over the slice through the job it composes', () => {
+  test('a task writes its job and no slice module: that job reads no table yet', () => {
     const paths = pathsOf(
       generate({ kind: 'task', name: 'nightly', feature: 'invoice', sliceEntity: INVOICE_ENTITY }),
     );
-    expect(paths).toContain('apps/web/app/invoice/repo.ts');
     expect(paths).toContain('apps/web/app/invoice/jobs/nightly-job.ts');
+    expect(paths).not.toContain('apps/web/app/invoice/repo.ts');
   });
 
   test('every foundation file is if-absent — a generator never rewrites a slice it did not create', () => {
@@ -296,5 +301,14 @@ describe('unit · a generated test stores a row only where it can spell one', ()
   test('a repo that no longer exports insert is not written through', () => {
     const repo = 'export async function byId(id: string) {\n  return id;\n}\n';
     expect(sliceTakesScaffoldRow(target, INVOICE_ENTITY, repo)).toBe(false);
+  });
+});
+
+describe('unit · what an entity.ts exports, and what it only names', () => {
+  test('an entity held in a private const is a table, never an exported entity', () => {
+    const source =
+      "export const invoice = entity('invoices', {});\nconst draft = entity('drafts', {});\n";
+    expect(declaredEntities(source)).toEqual([{ binding: 'invoice', table: 'invoices' }]);
+    expect(declaredTables(source)).toEqual(['invoices', 'drafts']);
   });
 });

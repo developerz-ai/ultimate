@@ -7,13 +7,15 @@ import { runVerify as runWithBudget } from './verify-run';
 import type { VerifyContext, VerifyStep } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
 
+// A limit that holds every overlapped step at its measured peak (`verify-memory.test.ts` pins the
+// caps that do not): what this file asserts is the order, never which steps a small cap admits.
 const GiB = 1024 ** 3;
 const runVerify = (steps: readonly VerifyStep[], ctx: VerifyContext, bytes = 15 * GiB) =>
   runWithBudget(steps, ctx, {
     cpu: { cpus: 16, source: 'machine' },
-    memory: { bytes: 16 * GiB, source: 'cgroup' },
+    memory: { bytes: 32 * GiB, source: 'cgroup' },
     env: {},
-    budget: { totalBytes: 16 * GiB, reserveBytes: GiB, availableBytes: bytes, cgroupLimited: true },
+    budget: { totalBytes: 32 * GiB, reserveBytes: GiB, availableBytes: bytes, cgroupLimited: true },
   });
 
 const runner: VerifyContext['runner'] = async () => ({

@@ -13,6 +13,8 @@
 // owns what happens: the hooks registered with `onFileBoundary` (island mounts disposed first,
 // while their fake DOM is still installed), then the globals put back.
 
+import { enterTestFile } from './test-owner';
+
 type Hook = () => void;
 
 const hooks: Hook[] = [];
@@ -135,6 +137,7 @@ export const inTestFile = (): boolean => baseline !== undefined;
 
 /** Called by the leak guard as each test file loads. The first call only takes the baseline. */
 export function runFileBoundary(): void {
+  enterTestFile();
   if (baseline === undefined) {
     baseline = captureGlobals();
     envBaseline = { ...process.env };

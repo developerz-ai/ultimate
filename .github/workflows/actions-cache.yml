@@ -1,22 +1,23 @@
-# Keeps the Actions cache under GitHub's 10 GB repository cap. CodeQL's default setup saves a ~1.1 GB
-# overlay base per push to `main` and deletes none: on 2026-11-18 nine of them held 10.1 GB, the
-# repository sat at 11.8 GB, and eviction was taking the install caches every job restores.
+# Keeps the Actions cache under GitHub's 10 GB repository cap: past it GitHub evicts, and the entries
+# at risk are the install caches every job restores.
 #
 # NOT a step of `x verify`: it reads and changes live repository state, which no commit decides.
-# Hourly because the pushes come in bursts; a day of them would refill the cap between daily runs.
+#
+# DAILY since 2026-12-23. It was hourly for CodeQL's default setup, which saved a ~1.1 GB overlay
+# base per push to `main` (nine held 10.1 GB on 2026-11-18); `codeql.yml` replaced that setup and the
+# cache holds no CodeQL entry. The 40 runs from 2026-12-16 to 12-23 freed 0.5 GB between them, 25
+# freed nothing, and the budget sits 2 GB under the cap: weeks of that growth, not an hour of it.
+# What did fill the cache was entries of closed pull requests, 376 of 712 and 5.7 of 8.0 GB, which no
+# run can restore; the script reclaims them since the same day.
 
 name: actions-cache
 
 on:
   schedule:
-    - cron: '37 * * * *'
+    - cron: '37 5 * * *'
   workflow_dispatch:
 
-# `actions: write` deletes cache entries; `issues: write` files and closes the one alarm.
-permissions:
-  actions: write
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: actions-cache
@@ -27,6 +28,13 @@ jobs:
     runs-on: ubuntu-latest
     # A few hundred API calls at most; the bound is for a hung one.
     timeout-minutes: 10
+    # `actions: write` deletes cache entries; `issues: write` files and closes the one alarm;
+    # `pull-requests: read` asks whether the pull request an entry was saved on is closed.
+    permissions:
+      actions: write
+      contents: read
+      issues: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -34,7 +42,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      # Bun alone, never the setup composite: its install runs every dependency's install script, in
+      # a job whose token deletes caches. The script imports only this repository's own files.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
 
       - name: delete superseded cache entries
         id: prune
@@ -42,13 +55,13 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bun run scripts/actions-cache-prune.ts --apply --json | tee prune.json
+          bun --no-install run scripts/actions-cache-prune.ts --apply --json | tee prune.json
         # Not a swallowed failure: the steps below key on this outcome, then fail the run.
         continue-on-error: true
 
       - name: open the alarm when the cache stays over budget
         if: steps.prune.outcome == 'failure'
-        # One open issue, and no comment per hour: it is closed by the first clean run.
+        # One open issue, and no comment per run: it is closed by the first clean run.
         run: |
           if ! err="$(gh label create actions-cache --color d73a4a --description 'the Actions cache stays over budget' 2>&1)"; then
             gh api "repos/${GITHUB_REPOSITORY}/labels/actions-cache" >/dev/null 2>&1 || { printf '%s\n' "$err" >&2; exit 1; }

@@ -5,15 +5,8 @@
 export const CHANGELOG_PATH = 'CHANGELOG.md';
 export const UPGRADING_PATH = 'wiki/Upgrading.md';
 
-/**
- * What an empty `[Unreleased]` in CHANGELOG.md says: the pending notes are `.changes/` fragments,
- * folded in only by the tooling, so the page a reader opens points at them.
- */
-export const UNRELEASED_PLACEHOLDER = 'Pending notes are the files in `.changes/`, one per change.';
-
-/** The placeholder, or the one it replaced: neither is a note. */
-export const isUnreleasedPlaceholder = (line: string): boolean =>
-  [UNRELEASED_PLACEHOLDER, 'Nothing yet.'].includes(line.trim());
+/** The one place a pending note waits (`changelog-pending.ts`). */
+export const UNRELEASED_PATH = 'docs/changelog/unreleased.md';
 
 /**
  * One line, one breaking entry — the identical regex wiki/Upgrading.md hands the reader in a fenced

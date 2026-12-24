@@ -84,7 +84,7 @@ export const BARE_ERROR_PINS: Readonly<Record<string, number>> = {
   // why: 15 input(s), never a verdict (plan 101b sweep 8b-3) — a job body, step, key derivation,
   // checkpoint store, renewal, task callback or app context throwing a foreign Error/TypeError, to
   // drive retry, dead-letter, refusal and step failure.
-  jobs: 15,
+  jobs: 14,
   // why: 5 input(s), never a verdict (plan 101b sweep 8b-3) — a Resend fetch failing at DNS, and
   // mail transforms that throw (throwing getters and Proxy traps included).
   mail: 5,

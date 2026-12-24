@@ -34,6 +34,26 @@ describe('mountOver', () => {
     expect(disposed).toBe(1);
   });
 
+  // What an app's own tests hand it: the members an island's wrapper was asked for before 33.2.
+  test('a stand-in with children and text alone is mounted over, and repaired when the draw throws', () => {
+    const shell = { nodeName: 'SPAN' };
+    const back: unknown[] = [];
+    const host = {
+      textContent: 'server shell',
+      childNodes: [shell],
+      appendChild: (node: unknown) => back.push(node),
+    };
+    const el = host as unknown as HTMLElement;
+    expect(mountOver(el, () => () => undefined)()).toBeUndefined();
+    expect([host.textContent, back]).toEqual(['', []]);
+    const failing = () =>
+      mountOver(el, () => {
+        throw new DrawFailed('view failed');
+      });
+    expect(failing).toThrow('view failed');
+    expect(back).toEqual([shell]);
+  });
+
   test('the draw receives an EMPTY wrapper: Solid appends, so a kept shell would show twice', () => {
     const { el } = serverIsland();
     let seen = -1;

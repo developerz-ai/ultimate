@@ -1,9 +1,12 @@
 {{/*
 One NetworkPolicy per enabled role: `http` (web, sync) from networkPolicy.httpFrom, `metrics`
 (every role) from networkPolicy.metricsFrom, nothing else. A `from` that renders empty is omitted,
-which Kubernetes reads as "any source". Egress is filtered only when networkPolicy.egress lists
-rules — the database, NATS and object store are your addresses, so list DNS too. Serving roles
-only: the migrate Job is a pre-install hook that runs before this exists, and opens no port.
+which Kubernetes reads as "any source". Egress renders networkPolicy.egress verbatim: values.yaml
+defaults it FILTERED, closed only where it is dangerous — DNS, every pod in every namespace and every
+routable address pass (private ranges and CGNAT included, so a VPC database keeps working), never the
+metadata endpoint or link-local. The recipe that narrows it is beside the value; `egress: []` turns
+filtering off. Serving roles only: the migrate Job runs before this exists, so its own policy is a
+hook beside it (migrate-networkpolicy.yaml).
 */}}
 {{- if .Values.networkPolicy.enabled }}
 {{- range $role, $cfg := .Values.roles }}
@@ -19,7 +22,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
       app.kubernetes.io/component: {{ $role }}
   policyTypes:
     - Ingress

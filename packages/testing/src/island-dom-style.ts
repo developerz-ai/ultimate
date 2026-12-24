@@ -3,6 +3,31 @@
 // read back the custom property or class a component set.
 
 /**
+ * `text` cut at each `;` that ends a declaration: one inside a string or a `url(…)` is part of the
+ * value, and a browser keeps it. One pass, forward only; what never closes runs to the end.
+ */
+function declarationsOf(text: string): readonly string[] {
+  const found: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let quote = '';
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text.charAt(at);
+    if (char === '\\') at += 1;
+    else if (quote !== '') quote = char === quote ? '' : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === '(') depth += 1;
+    else if (char === ')') depth = Math.max(0, depth - 1);
+    else if (char === ';' && depth === 0) {
+      found.push(text.slice(start, at));
+      start = at + 1;
+    }
+  }
+  found.push(text.slice(start));
+  return found;
+}
+
+/**
  * The three writes compiled Solid makes to `style`, over ONE declaration map: `setProperty` and
  * `removeProperty` (`setStyleProperty`, `@solidjs/web`'s, which is what the compiler
  * emits per dynamic entry of a `style={{ … }}` prop) and `cssText` (its `style()` runtime, for a
@@ -38,7 +63,7 @@ export class FakeStyle {
    *  lands: `style()` assigns `undefined` here to clear, and the DOM parses that to nothing. */
   set cssText(text: string) {
     this.properties.clear();
-    for (const declaration of String(text).split(';')) {
+    for (const declaration of declarationsOf(String(text))) {
       const at = declaration.indexOf(':');
       if (at > 0) {
         this.properties.set(declaration.slice(0, at).trim(), declaration.slice(at + 1).trim());

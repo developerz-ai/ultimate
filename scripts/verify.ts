@@ -31,6 +31,7 @@ import { jsonRows } from '../packages/cli/src/verify-services-stack';
 import { readTimings } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { writeErrorLine } from '../packages/cli/src/write-line';
+import { TEST_PROOF_ENV } from '../packages/testing/src/test-proof';
 import { flagBool, parseScriptArgs } from './lib/args';
 // why: one-line import so guards-doc attributes the rule's code to this guard (single-source rule).
 import {
@@ -239,6 +240,8 @@ export async function mergeGateParts(root: string, files: readonly string[]) {
 }
 
 if (import.meta.main) {
+  // This repository is red today where an app is only told until the next major (`test-proof.ts`).
+  Bun.env[TEST_PROOF_ENV] ??= 'strict';
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
   const verbose = flagBool(args, 'verbose');

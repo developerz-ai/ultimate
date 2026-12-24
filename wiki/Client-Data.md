@@ -191,8 +191,9 @@ heavily pays for all of it — the reference app's plain-DOM update banner went 
 
 **What "by route" costs a page with several islands.** A group is the EXACT set of routes, so one
 more page naming one island of a group moves that island out: it is built under its new route
-set, alone unless another island shares that set, with its own copy of Solid and `@ultimat3/ui`.
-The islands left keep their group. A page loading islands from three builds carries three copies. Measured
+set, alone unless another island shares that set, with its own copy of `@ultimat3/ui`.
+The islands left keep their group. A page loading islands from three builds carries three copies
+(of Solid, one: [below](#one-solid-for-every-island)). Measured
 `As of 2026-11-30` on one app's frame pages (a palette, a toast region, a theme toggle, a push
 button): by route, `/dashboard` 143.8 kB and a settings page 152.6 kB; with `sharedChunks`, 115.1 kB
 and 122.6 kB; a page with two islands that already shared a group, 108.2 → 111.0 kB.
@@ -211,29 +212,77 @@ Layering: the last config layer that states `sharedChunks` wins; absent everywhe
 
 ## One Solid for every island
 
-**Off by default, by measurement.** Each island build inlines the part of Solid it uses — a
-one-signal island is 34,377 B minified, 14,112 B gzip. `islands: { vendorSolid: true }` in
-`app.config.ts` builds Solid ONCE instead, as `/islands/vendor-solid.<hash>.js` (`solid-js` and
-`@solidjs/web`, whole: 180,034 B, 66,937 B gzip), and every island imports it. Named by its bytes,
-like every island output (`packages/cli/src/island-vendor.ts`). Measured `As of 2026-12-08`, Bun
-1.4.4, solid-js 2.0.5.
+**A page that renders two or more Solid islands built apart downloads Solid once**, `As of
+2026-12-23`: a frame's island beside a page's, or two islands that are not one route group. No
+config. The build gives that route `/islands/vendor-solid.<hash>.js`, holding only the Solid names
+its own islands import, and a form of each island that loads it. Measured (Bun 1.5.0, solid-js
+2.0.5, a bell in the frame, minified / gzip):
 
-| Turn it on when | Leave it off when |
+| page | a copy per island | one download | saved |
+|---|---|---|---|
+| the frame's bell alone | 35,499 / 14,463 B | the same files | 0 |
+| bell + a counter | 70,227 / 28,597 B | 36,131 / 15,004 B | 34,096 / 13,593 B |
+| bell + a `<For>` list | 75,279 / 30,610 B | 41,227 / 17,052 B | 34,052 / 13,558 B |
+| bell + a `createStore` list | 99,262 / 39,312 B | 65,612 / 25,915 B | 33,650 / 13,397 B |
+
+| Rule | |
 |---|---|
-| a route renders four or more Solid islands that are built apart (not one route group) | a route renders one to three Solid islands — every Solid route of the three tracked apps grew 33,572–38,769 B with it on |
-| `x build --target static`, then `x verify --only budgets`, shows the routes shrinking | any route's `budget.js` grows past its budget |
+| **Each island still has its own Solid.** | The file is a function each build calls. An uncaught error in one island, or a read it is waiting on, never stops or delays another. So a signal is reactive only in the island that made it: pass islands records or a channel ([Realtime](Realtime)), never an accessor on `window` |
+| A page with one Solid island | keeps the self-contained file it had, byte for byte |
+| A page where sharing would be more bytes | keeps them too: each route is weighed both ways |
+| A surface in `navigation.client` | never shares. The tab keeps an island's module across swaps, by URL: a second form of the frame's island would be a second copy of its module state |
+| Islands of one route group | are one build on one Solid, so a signal in a module they share is reactive in all of them. An uncaught error stays in the island it happened in ([below](#an-error-stays-in-its-island)) |
+| An island importing a Solid package whole (`import * as solid`, a dynamic import) | stays self-contained; the others on the page still share |
+| The next page | loads its own vendor, so a first visit saves and a later one pays a little: counter, then list, downloads 41,227 B for the list against 39,780 B with a copy per island. Going on to the bell-only page downloads the bell's self-contained file (35,499 B), which a copy per island would have cached |
+
+`islands: { vendorSolid }` in `app.config.ts` overrides it:
+
+| Value | Every route |
+|---|---|
+| not set | as above |
+| `false` | a copy per island, always |
+| `true` | ONE vendor for the whole app, the union of every island's names; each island still runs its own Solid. After the first page each next one costs only its islands (438 B for the list above); a page with one island costs more (35,499 → 65,145 B) |
 
 The vendor counts once per route in `budget.js`, is precached and preloaded like any shared chunk,
-and adds one request. An island that imports no Solid loads no vendor. An `islands.vendorSolid`
-that is not a boolean is `X_CONFIG_INVALID`.
+and adds one request. An `islands.vendorSolid` that is not a boolean is `X_CONFIG_INVALID`.
+
+## An error stays in its island
+
+`As of 2026-12-23`. Solid stops its whole reactive system on an error no boundary takes. Islands
+rendered on exactly the same routes run on one Solid, so one island's bug used to freeze the others
+until a reload. The build now puts a boundary at each `render` root of such a group:
+
+| The island throws | Result |
+|---|---|
+| on its first render | `mount` throws, as always: `mountOver` puts the server's markup back, the root is marked `data-x-failed` |
+| later: an effect's body, a JSX expression, a component, an async read | the island keeps its last good markup and draws again on the next value it can; the error goes to `reportError`, so `clientErrors` reports it once |
+| in an event handler | an ordinary uncaught error, as always |
+
+The page's other islands keep working in every row. No code to write, and an `<Errored>` of your own
+still comes first. Cost: 5,928 B (2,380 B gzip) once per group, measured on the reference app's
+`/posts/:id` (three islands); a page with one island carries none of it.
+
+What a group still shares, because its islands are one Solid:
+
+| | |
+|---|---|
+| An effect made outside `render` (a `createRoot` in a shared module, or straight in `mount`) | belongs to no island root: an error in its body still stops the group. Make it inside the component |
+| A signal written in the same tick as the write that sends another island's read pending | waits for that read. Every other write goes through |
 
 ## Island mounts that never leave a blank box
 
 **An island's `mount` draws through `mountOver`** (`@ultimat3/render/client`): it clears the
 server's markup for the live render — Solid's `render` APPENDS — and puts that markup back when
 the render throws, then rethrows. The hydration runtime still marks the root `data-x-failed`, and
-`clientErrors` still reports it once. A visitor sees the server's HTML, never an empty box. 167 B
+`clientErrors` still reports it once. A visitor sees the server's HTML, never an empty box. 2.4 kB
 in a chunk; framework-neutral (the caller hands in the draw).
+
+**What the visitor did before the mount is kept** (`As of 2026-12`): typed text, a pick, a tick, focus
+and caret, an open popover, a scroll. A field put back fires `input` and one `change`, a tick one
+`click`, so an island that saves on `change` saves that edit once. Only a field a person was heard to
+edit is carried: a value the browser put back on Back or a reload is not, and the island hears nothing
+of it, so a colleague's newer value stands. Text typed before the page's own script ran is lost.
+A password and a file input are never carried, nor a `contenteditable` ([known gap](Known-Gaps#open)).
 
 ```tsx
 import { mountOver } from '@ultimat3/render/client';

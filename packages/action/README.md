@@ -93,18 +93,34 @@ export const publishPost = action({
 `apps/web/api/index.ts` is the whole API surface. Importing it IS the boot.
 
 ```ts
-import { defineApi } from '@ultimat3/action';
-import * as postActions from '../app/posts/actions';
-import * as postMutators from '../app/posts/mutator';
-import * as postQueries from '../app/posts/live';
+import { action, defineApi, t } from '@ultimat3/action';
+import { can } from '@ultimat3/policy';
+import { from, query } from '@ultimat3/query';
 
-export const api = defineApi({
-  actions: [postActions],
-  mutators: [postMutators],
-  queries: [postQueries],
-});
+const Post = t.object({ id: t.uuid, title: t.string });
+declare const rows: readonly { readonly id: string; readonly title: string }[];
 
-export type Api = typeof api;
+// In an app each of these is a module namespace, one per feature file:
+// `import * as postActions from '../app/posts/actions'`.
+const postActions = {
+  createPost: action({
+    input: t.object({ title: t.string }),
+    output: Post,
+    policy: can('post:write'),
+    handle: async ({ input }) => ({ id: crypto.randomUUID(), title: input.title }),
+  }),
+};
+const postQueries = {
+  postFeed: query({
+    input: t.object({}),
+    policy: can('post:read'),
+    sql: () => from('posts', rows).limit(20),
+  }),
+};
+
+export const api = defineApi({ actions: [postActions], queries: [postQueries] });
+
+export type Api = typeof api; // what `rpc<Api['actions']>` and `queryClient<Api['queries']>` read
 ```
 
 Six keys, all optional:
@@ -141,13 +157,23 @@ each action back through `registerAction`'s checks — the rerun seam's writer.
 ## Call it — `rpc`
 
 ```ts
-import { rpc } from '@ultimat3/action';
-import type { Api } from '../api';
+import { type Action, rpc, t } from '@ultimat3/action';
+
+const CreatePost = t.object({ title: t.string });
+const Post = t.object({ id: t.uuid, title: t.string });
+
+// In an app this is one line, `import type { Api } from '../api'`: `typeof api`, from `defineApi`.
+interface Api {
+  readonly actions: { readonly createPost: Action<typeof CreatePost, typeof Post> };
+}
 
 export const client = rpc<Api['actions']>({ baseUrl: '/' });
+
+const post = await client.createPost({ title: 'Hello' }); // typed both ways
+console.log(post.id);
 ```
 
-`Api['actions']` is the merged module type, so `client.publishPost` is typed from the
+`Api['actions']` is the merged module type, so `client.createPost` is typed from the
 declaration with no codegen step — at any app size: `client-scale-pins.ts` compiles the idiom over
 300 actions in 100 modules on every `typecheck` (the limit was 47 modules in one list, #534).
 `x new` writes this file as `apps/web/shared/browser-client.ts`. `Api` is imported as a **type
@@ -857,18 +883,30 @@ core — 25.0.0 dropped this package's re-export, and `BUILD_ID_HEADER`'s with i
 not an action reserves and replays through the one implementation rather than growing a second:
 
 ```ts
-const key = req.header(IDEMPOTENCY_HEADER);
-// No header is the caller declining idempotency; a BLANK one is not, and
-// `idempotencyKeyFor` refuses it below rather than filing a record everyone shares.
-if (key === null) return jsonResponse(await refund(input));
-const outcome = await withIdempotency(
-  getIdempotencyStore(),
-  // Namespaced by action AND actor: otherwise two routes share one caller's key, and two
-  // callers share one record.
-  idempotencyKeyFor('refundCharge', key, req.ctx.actor),
-  input,
-  () => refund(input),
-);
+import { getIdempotencyStore, idempotencyKeyFor, withIdempotency } from '@ultimat3/action';
+import { IDEMPOTENCY_HEADER } from '@ultimat3/core';
+import { jsonResponse, type UltimateRequest } from '@ultimat3/http';
+
+interface RefundInput {
+  readonly chargeId: string;
+}
+declare function refund(input: RefundInput): Promise<{ readonly refundId: string }>;
+
+export async function refundCharge(req: UltimateRequest, input: RefundInput): Promise<Response> {
+  const key = req.header(IDEMPOTENCY_HEADER);
+  // No header is the caller declining idempotency; a BLANK one is not, and
+  // `idempotencyKeyFor` refuses it below rather than filing a record everyone shares.
+  if (key === null) return jsonResponse(await refund(input));
+  const outcome = await withIdempotency(
+    getIdempotencyStore(),
+    // Namespaced by action AND actor: otherwise two routes share one caller's key, and two
+    // callers share one record.
+    idempotencyKeyFor('refundCharge', key, req.ctx.actor),
+    input,
+    () => refund(input),
+  );
+  return jsonResponse(outcome.value);
+}
 ```
 
 `settle` and `fail` take the reservation's own id — `outcome`'s reservation, never the key alone.

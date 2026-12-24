@@ -244,6 +244,13 @@ describe('cacheControl never emits a directive a cache cannot parse', () => {
 });
 
 describe('addVary', () => {
+  test('a long list keeps its order, and each name once', () => {
+    const names = Array.from({ length: 40 }, (_, at) => `x-dimension-${at}`);
+    const response = new Response('x', { headers: { vary: [...names, ...names, ''].join(', ') } });
+    addVary(response, ['x-dimension-3', 'origin']);
+    expect(response.headers.get('vary')).toBe([...names, 'origin'].join(', '));
+  });
+
   test('adds each dimension once, keeps the order it found, and drops empty members', () => {
     const response = new Response('x', { headers: { vary: 'origin, cookie, ' } });
     addVary(response, ['cookie', 'accept-language', 'accept-language']);

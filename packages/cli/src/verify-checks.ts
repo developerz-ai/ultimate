@@ -5,21 +5,19 @@
 // why: Bun ships no path API; `join` builds the host-separator path each step's `applies` probes.
 import { join } from 'node:path';
 import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
-import { AGENTS_MD_FILENAME } from '@ultimat3/manifest';
 import type { MetaIssue } from '@ultimat3/seo';
 import { llmsDescriptionIssues, validateMeta } from '@ultimat3/seo';
-import { checkAgentsMd } from './app-agents-md';
 import { readAppSources } from './app-boundaries';
+import { routeParamWarnings } from './app-boundaries-params';
 import { loadAppConfig } from './app-config-load';
 import { devImportFindings } from './app-dev-imports';
-import { envExampleFindings } from './app-env';
-import { kitVerdict } from './app-kit-disk';
 import { loadApp } from './app-load';
 import { appManifest } from './app-manifest';
 import { policyFindings } from './app-permissions';
 import { asyncPageFindings } from './async-pages';
 import { appBoundaryFindings } from './boundary-findings';
-import { checkBudgets, readBuildStats } from './budgets';
+import { checkBudgets, declaredFileOf, readBuildStats } from './budgets';
+import { unweighedBudgetWarnings } from './budgets-unmeasured';
 import { checkClientDrift } from './client-emit-drift';
 import { checkDestructiveMigrations } from './db-destructive';
 import { checkRollingMigrations } from './db-rolling';
@@ -31,21 +29,12 @@ import { withUnprovenFloor } from './exercise-floor-report';
 import { guardReport, guardWarningLine } from './guards';
 import { catalogFindings } from './i18n-registration';
 import { isrQueryAdvice } from './isr-query-advice';
-import { readJobBudgetFindings } from './job-budget';
-import { unregisteredJobFindings } from './job-registration';
 import { lintOutcome } from './lint-findings';
 import { liveRouteFindings } from './live-routes';
-import { blockedByLoad, withLoadFindings } from './load-findings';
-import {
-  hasCommittedContract,
-  manifestMissingFindings,
-  manifestStaleness,
-} from './manifest-staleness';
-import { mcpLockFindings } from './mcp-lock-findings';
+import { blockedByLoad } from './load-findings';
 import { msg } from './messages';
 import { checkLockHeavyMigrations } from './migration-lock-check';
 import type { Finding } from './output';
-import { retainUnsweptFindings } from './retain-sweep';
 import { checkMigrationDrift } from './schema-drift';
 import {
   checkSchemaDump,
@@ -56,16 +45,12 @@ import { cardRouteFindings } from './seo-cards';
 import { scanSiteMeta } from './seo-meta';
 import { loadSiteSettings } from './site-config';
 import { readStaticReport } from './static-report';
-import { unknownToolGateFindings } from './tool-gate-names';
 import { measureIfStale } from './verify-budgets-build';
 import { contractDiffStep } from './verify-contract-diff';
 import { nestedAppRootFindings } from './verify-drift-owner';
 import { exerciseStep } from './verify-exercise';
-import { floorProblemFindings, readVerifyFloor } from './verify-floor';
 import { runLint } from './verify-heavy-steps';
-import { mcpMountFindings } from './verify-mcp-mount';
-import { nativeFormWarnings } from './verify-native-form';
-import { roleLoadFindings } from './verify-role-load';
+import { manifestStep } from './verify-manifest';
 import type { VerifyStep } from './verify-step';
 import { fromFindings, hostFindings } from './verify-step';
 import { TEST_STEPS } from './verify-tests';
@@ -129,6 +114,7 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
       const sources = await readAppSources(ctx.root);
       const guards = await guardReport(ctx.root, sources);
       const warnings = guards.warnings.map(guardWarningLine);
+      warnings.push(...(await routeParamWarnings(sources)));
       return {
         ...fromFindings([
           ...(await appBoundaryFindings(ctx.root, sources)),
@@ -312,14 +298,20 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
               sharedChunks: (await loadAppConfig(ctx.root))?.islands?.sharedChunks,
             })),
       ]);
-      // What no build can weigh, said out loud rather than dropped (`measure-paths.ts`).
-      const notes = (report?.unmeasured ?? [])
-        .filter((one) => one.weighable === false)
-        .map((one) => `not weighed: ${one.reason}`);
-      const output = [measured.output, outcome.output, ...notes]
+      // A budget no build can weigh is a warning: as step output it was printed on a red run only.
+      const warnings = unweighedBudgetWarnings(
+        report?.unmeasured ?? [],
+        manifest.routes,
+        declaredFileOf,
+      );
+      const output = [measured.output, outcome.output]
         .filter((line) => line !== undefined)
         .join('\n');
-      return output === '' ? outcome : { ...outcome, output };
+      return {
+        ...outcome,
+        ...(output === '' ? {} : { output }),
+        ...(warnings.length === 0 ? {} : { warnings }),
+      };
     },
   }),
   blockedByLoad({
@@ -387,77 +379,7 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
     applies: async (ctx) => Bun.file(join(ctx.root, APP_CONFIG_FILE)).exists(),
     run: async (ctx) => fromFindings(await policyFindings(ctx.root)),
   }),
-  {
-    name: 'manifest',
-    summary: 'the files an agent reads: generated facts, hand-written conventions, the env example',
-    // No `applies`. The drift half has nothing to compare against until `x manifest` has run
-    // once, and says so by finding nothing — but `AGENTS.md` is required of every repo the gate
-    // runs in, so the step always has a question to answer and must never report as skipped.
-    //
-    // `.env.example` joins this step rather than becoming one of its own: the question is the same
-    // one — "does a committed, generated file still describe the code?" — and the step list is the
-    // definition of shippable, so it grows only when a genuinely new question needs asking.
-    //
-    // `x.verify.json` is here for that same question and no other: this step judges the floor
-    // FILE, `runVerify` judges the suites against it. A name the gate does not run can never
-    // vanish, so a typo in the floor covers nothing — which is the false green the floor exists to
-    // close, and it is only visible if something reads the file for its own sake.
-    async run(ctx) {
-      // The floor is read FIRST: it is where a repository declares its own `AGENTS.md` budget,
-      // and reading it after the check would enforce the default on a repo that raised it.
-      const floor = await readVerifyFloor(ctx.root);
-      const agents = await checkAgentsMd(ctx.root, floor?.agentsMdMaxBytes);
-      // The app's load failures, once, here — every other step that loaded it points at this one.
-      const app = await Bun.file(join(ctx.root, APP_CONFIG_FILE)).exists();
-      // Started first and awaited last: it is a child process, and it runs beside the rest.
-      const roleLoad = app ? roleLoadFindings(ctx.root, ctx.runner) : Promise.resolve([]);
-      const drift = await driftFindings(ctx.root);
-      // The agent kit, beside `AGENTS.md`: a managed file missing or edited is X_KIT_DRIFT, and an
-      // absent marker is X_KIT_DRIFT too (`app-kit.ts`). An app only — the framework monorepo ships
-      // the kit, it holds none.
-      const kit = app ? await kitVerdict(ctx.root) : undefined;
-      // Every `mcpTools()` against `tools.lock.json`: the `x mcp lock --check` of each, at once.
-      const remote = app ? await mcpLockFindings(ctx.root) : { findings: [], warnings: [] };
-      const findings = [
-        ...(app ? await withLoadFindings(ctx.root, drift) : drift),
-        // An app only: the framework monorepo declares no `defineApi`, so it has no list to be in.
-        ...(app
-          ? [
-              ...(await unregisteredJobFindings(ctx.root)),
-              ...(await retainUnsweptFindings(ctx.root)),
-              ...(await readJobBudgetFindings(ctx.root)),
-              // `ai.mcp.expose: true` and no mounted `POST /mcp`: what every boot only logged.
-              ...(await mcpMountFindings(ctx.root)),
-              ...(await unknownToolGateFindings(ctx.root)),
-              ...remote.findings,
-            ]
-          : []),
-        // What a worker never registers: a declaration beside a component the API index does not
-        // import (`verify-role-load.ts`). The boot checks jobs and tasks only, and only at boot.
-        ...(await roleLoad),
-        ...(await envExampleFindings(ctx.root)),
-        ...floorProblemFindings(floor),
-        ...agents.findings,
-        ...(kit?.findings ?? []),
-        ...(await hostFindings(ctx, 'manifest')),
-      ];
-      // Warnings are not findings: `AGENTS.md` tabulating a route table is a smell a human
-      // judges, not a build error. They ride in `output`, which `--json` carries verbatim.
-      const output = [
-        ...agents.warnings.map((warning) => `${AGENTS_MD_FILENAME}: ${warning}`),
-        ...remote.warnings,
-      ];
-      // A page's `<form method="post">` to an action with no `native`: a JSON dead end. Advice on
-      // `main` — refusing it would redden an app that passed yesterday (X_BREAKING_ON_MAIN).
-      const warnings = [...(app ? await nativeFormWarnings(ctx.root) : [])];
-      return {
-        ok: findings.length === 0,
-        findings,
-        ...(output.length === 0 ? {} : { output: output.join('\n') }),
-        ...(warnings.length === 0 ? {} : { warnings }),
-      };
-    },
-  },
+  manifestStep,
   {
     name: 'roadmap',
     summary: "every roadmap milestone's status marker matches what is actually on disk",
@@ -470,17 +392,6 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
     run: async (ctx) => fromFindings(await hostFindings(ctx, 'roadmap')),
   },
 ];
-
-/**
- * The committed generated files against the code — `x manifest --check`'s check, through its
- * function. With no committed contract there is nothing to load an app for: an app root is told
- * its manifest is missing, and the framework monorepo (which has neither file) is told nothing.
- */
-async function driftFindings(root: string): Promise<readonly Finding[]> {
-  if (!hasCommittedContract(root)) return manifestMissingFindings(root);
-  const { manifest, findings } = await appManifest(root);
-  return [...findings, ...(await manifestStaleness(root, manifest))];
-}
 
 /**
  * One `MetaIssue` as the gate reports it. `at` is the route FILE and never the URL: every seo error

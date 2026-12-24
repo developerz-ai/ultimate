@@ -282,7 +282,13 @@ export const config = defineRoute({
   // measured: 255,259 B (2026-12-08; x build --target static; was 228,420) — why: Solid 2
   // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +26,839 B here. A
   // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 224kb → 250kb.
-  budget: { js: '250kb' },
+  // measured: 265,003 B (2026-12-23; x build --target static; main built the same way: 255,157) —
+  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
+  // refused one keeps what was typed, and Back keeps an unsent draft; the feed island +2,653 B,
+  // which keeps what was typed, picked or focused before it mounted (`mountOver`); the page boot
+  // +2,173 B (85,134 → 87,307), a refused realtime session that heals and a change feed no one
+  // tenant can stop, and the inline runtime +135 B. Raised 250kb → 259kb.
+  budget: { js: '259kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 
@@ -328,6 +334,7 @@ export function Page(): JSX.Element {
           likes: pluralFormsOf(t, 'app.post.likes'),
           like: t('app.post.like'),
           queued: t('errors.offlineQueued'),
+          refused: t('errors.likeRefused'),
           update: t('errors.updateAvailable'),
           reload: t('errors.updateAction'),
           refresh: t('app.feed.refresh'),

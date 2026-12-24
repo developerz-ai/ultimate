@@ -232,6 +232,10 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_OPENAPI_METHOD_CLASH',
   'X_SASS_MEMBER_CLASH',
   'X_DEPLOY_PROBE_PATH',
+  'X_DEPLOY_PRESTOP_INLINE',
+  'X_QUERY_REF_DRIFT',
+  'X_ROUTE_PARAM_UNKNOWN',
+  'X_ROUTE_EXPOSED',
 ] as const;
 
 /**
@@ -419,8 +423,7 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_DEV_STOP_TIMEOUT: 'x stop sent SIGTERM and x dev did not exit in time',
   X_DEV_STOP_DENIED: 'x stop may not signal the x dev the lock names',
   X_ASSET_RETAIN_FAILED: 'Build assets were not retained',
-  X_APP_MODULE_LOAD_FAILED:
-    'an app module failed to load, so the role refused to serve a partial app',
+  X_APP_MODULE_LOAD_FAILED: 'an app module did not load',
   X_CHART_MISSING: 'x g chart-alerts found no Helm chart to write into',
   X_ENTITY_VIEW_DRIFT: "a view entity's columns disagree with the view its migration created",
   X_ENTITY_RETAIN_UNSWEPT: 'an entity declares retain and no purge() sweeps it',
@@ -460,6 +463,11 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_SASS_MEMBER_CLASH: 'two Sass members share one name',
   X_DEPLOY_PROBE_PATH:
     'a deploy probe points at a path or port the app does not serve, or at /metrics for a health verdict',
+  X_DEPLOY_PRESTOP_INLINE:
+    "a worker's preStop signals it from an inline command, not the framework's retire",
+  X_QUERY_REF_DRIFT: 'a client QueryRef says something its query does not declare',
+  X_ROUTE_PARAM_UNKNOWN: 'a page reads a path param its route does not have',
+  X_ROUTE_EXPOSED: 'a page now answers someone the committed manifest refused',
 };
 
 // One unconditional call, so a second package claiming one of the CLI's codes throws

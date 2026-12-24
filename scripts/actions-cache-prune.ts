@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
-// Keep this repository's Actions cache under GitHub's 10 GB cap: delete each entry a newer one on
-// the same ref and key family supersedes, where only the newest is ever restored, plus stale
-// content-addressed buildkit blobs when the cache is over budget. A dry run unless `--apply`; red
-// when what stays is still over budget, so the scheduled run is itself the alarm.
+// Keep this repository's Actions cache under GitHub's 10 GB cap: delete each entry a closed pull
+// request left behind, each entry a newer one on the same ref and key family supersedes, where only
+// the newest is ever restored, plus stale content-addressed buildkit blobs when the cache is over
+// budget. A dry run unless `--apply`, listing every entry that qualifies; red when what stays is
+// still over budget, so the scheduled run is itself the alarm.
 //
 //   bun run scripts/actions-cache-prune.ts [--apply] [--json]
 
@@ -112,6 +113,41 @@ export const supersededEntries = (entries: readonly CacheEntry[]): CacheEntry[] 
   return dead;
 };
 
+/** The ref GitHub saves a pull request's cache entries on — its merge commit's, and no other. */
+const PULL_REF = /^refs\/pull\/([1-9]\d*)\/merge$/;
+
+/** The pull request a ref belongs to; undefined for a branch, a tag and a pull request's `head`. */
+export const pullOf = (ref: string): number | undefined => {
+  const pull = PULL_REF.exec(ref)?.[1];
+  return pull === undefined ? undefined : Number(pull);
+};
+
+/**
+ * Every entry of a pull request in `closed`, whatever its key. An entry saved on `refs/pull/N/merge`
+ * is restored by runs of that ref alone, so once N is closed nothing reads it: 376 of 712 entries
+ * and 5.7 of 8.0 GB on 2026-12-23. A pull request reopened later costs its next run a cold install.
+ */
+export const closedPullEntries = (
+  entries: readonly CacheEntry[],
+  closed: ReadonlySet<number>,
+): CacheEntry[] =>
+  entries.filter((entry) => {
+    const pull = pullOf(entry.ref);
+    return pull !== undefined && closed.has(pull);
+  });
+
+/**
+ * `open` or `closed` as gh printed it for THIS pull request (`PULL_STATE`), or undefined. Matched as
+ * a whole line naming the number, because `run()` joins gh's stderr to it and gh writes hints there.
+ */
+export const pullStateOf = (pull: number, output: string): 'open' | 'closed' | undefined => {
+  for (const line of output.split('\n')) {
+    if (line === `pull ${pull} is open`) return 'open';
+    if (line === `pull ${pull} is closed`) return 'closed';
+  }
+  return undefined;
+};
+
 /**
  * One `gh api` cache object, or undefined for anything that is not one. `last_accessed_at` is
  * optional because older GHES responses omit it: an entry without one is never reclaimed.
@@ -202,6 +238,31 @@ const listEntries = async (root: string): Promise<CacheEntry[]> => {
   });
 };
 
+const PULL_STATE = '"pull \\(.number) is \\(.state)"';
+
+/**
+ * The pull requests of `entries` that GitHub says are closed. Asked one by one and by name, never
+ * read off a list of the open ones: a list cut short would call a live pull request closed. A state
+ * that cannot be read stops the run, before anything is deleted.
+ */
+const closedPulls = async (
+  root: string,
+  entries: readonly CacheEntry[],
+): Promise<ReadonlySet<number>> => {
+  const pulls = new Set(entries.flatMap((entry) => pullOf(entry.ref) ?? []));
+  const closed = new Set<number>();
+  for (const pull of [...pulls].sort((a, b) => a - b)) {
+    const read = await run(
+      ['gh', 'api', `repos/{owner}/{repo}/pulls/${pull}`, '--jq', PULL_STATE],
+      { cwd: root },
+    );
+    const state = read.ok ? pullStateOf(pull, read.output) : undefined;
+    if (state === undefined) throw apiFailed(`read the state of pull request ${pull}`, read.output);
+    if (state === 'closed') closed.add(pull);
+  }
+  return closed;
+};
+
 const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(2)} GB`;
 
 /** GitHub evicted the entry between the listing and the delete: the outcome wanted, not a failure. */
@@ -268,34 +329,60 @@ export const unclassifiedFamilies = (entries: readonly CacheEntry[]): string[] =
 export const classifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
   rankedFamilies(entries, (entry) => familyOf(entry.key)?.split('\u0000')[1]);
 
-/** The full delete decision, pure so a test can pin the whole prune without `gh` or a clock. */
+/**
+ * The full delete decision, pure so a test can pin the whole prune without `gh` or a clock. Each
+ * entry lands in one list: a closed pull request's first, then what is superseded among the rest,
+ * then blobs — and those only while what is left is over budget.
+ */
 export const pruneDecision = (
   entries: readonly CacheEntry[],
   now: number,
+  closedPullNumbers: ReadonlySet<number> = new Set(),
 ): {
+  readonly closed: CacheEntry[];
   readonly dead: CacheEntry[];
   readonly blobDead: BlobCacheEntry[];
   readonly retained: CacheEntry[];
 } => {
-  const dead = supersededEntries(entries);
+  const closed = closedPullEntries(entries, closedPullNumbers);
+  const closedIds = new Set(closed.map((entry) => entry.id));
+  const live = entries.filter((entry) => !closedIds.has(entry.id));
+  const dead = supersededEntries(live);
   const deadIds = new Set(dead.map((entry) => entry.id));
-  const afterSuperseded = entries.filter((entry) => !deadIds.has(entry.id));
+  const afterSuperseded = live.filter((entry) => !deadIds.has(entry.id));
   const beforeBlobs = afterSuperseded.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const blobDead = staleBlobEntries(afterSuperseded, now, beforeBlobs);
   const blobIds = new Set(blobDead.map((entry) => entry.id));
   return {
+    closed,
     dead,
     blobDead,
     retained: afterSuperseded.filter((entry) => !blobIds.has(entry.id)),
   };
 };
 
+/** What each closed pull request left, smallest number first: the dry run's human lines. */
+const byPull = (closed: readonly CacheEntry[]) => {
+  const pulls = new Map<number, { entries: number; bytes: number }>();
+  for (const entry of closed) {
+    const pull = pullOf(entry.ref);
+    if (pull === undefined) continue;
+    const sum = pulls.get(pull) ?? { entries: 0, bytes: 0 };
+    pulls.set(pull, { entries: sum.entries + 1, bytes: sum.bytes + entry.sizeInBytes });
+  }
+  return [...pulls].sort((a, b) => a[0] - b[0]).map(([pull, sum]) => ({ pull, ...sum }));
+};
+
 const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const entries = await listEntries(root);
-  const { dead, blobDead, retained } = pruneDecision(entries, Date.now());
+  const { closed, dead, blobDead, retained } = pruneDecision(
+    entries,
+    Date.now(),
+    await closedPulls(root, entries),
+  );
   const unclassified = unclassifiedFamilies(retained);
   const classified = classifiedFamilies(retained);
-  for (const entry of apply ? [...dead, ...blobDead] : []) {
+  for (const entry of apply ? [...closed, ...dead, ...blobDead] : []) {
     const deleted = await run(
       ['gh', 'api', '-X', 'DELETE', `repos/{owner}/{repo}/actions/caches/${entry.id}`],
       { cwd: root },
@@ -311,17 +398,23 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   return {
     ok: findings.length === 0,
     script: 'actions-cache-prune',
-    summary: `${apply ? 'deleted' : 'would delete'} ${dead.length} superseded and ${blobDead.length} stale buildkit blobs of ${entries.length} cache entries (${gb(freed)}); ${gb(kept)} stays; unclassified: ${unclassified.length === 0 ? 'none' : unclassified.join(', ')}`,
+    summary: `${apply ? 'deleted' : 'would delete'} ${closed.length} of closed pull requests, ${dead.length} superseded and ${blobDead.length} stale buildkit blobs of ${entries.length} cache entries (${gb(freed)}); ${gb(kept)} stays; unclassified: ${unclassified.length === 0 ? 'none' : unclassified.join(', ')}`,
     findings,
     data: {
       apply,
       total,
       freed,
       kept,
+      closedPulls: byPull(closed),
+      closed: closed.map(({ id, ref, key, sizeInBytes }) => ({ id, ref, key, sizeInBytes })),
       superseded: dead.map((entry) => entry.key),
       reclaimedBlobs: blobDead.map((entry) => entry.key),
       unclassified,
     },
+    lines: byPull(closed).map(
+      ({ pull, entries: count, bytes }) =>
+        `pull request ${String(pull)}, closed: ${String(count)} entries, ${gb(bytes)}`,
+    ),
   };
 };
 

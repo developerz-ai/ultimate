@@ -5,10 +5,10 @@
 // documents four lines earlier — and `packages/jobs`' `jobWorker({ driver, queues, concurrency })`
 // omits a non-optional field. Both read as authoritative and neither would compile.
 //
-// It ships on a RATCHET, not enforcing: 155 of 170 examples are illustrative fragments today
-// (`scripts/readme-fences-backlog.ts` records them per FENCE — package plus first code line — and a
-// row may only fall). The edge is real all the same — a NEW example must compile the day it is
-// written, and per fence since plan 101 sweep 11c it cannot be traded for a fixed one.
+// It shipped as a RATCHET at 155 failing of 170; the table is empty since 2026-12, so every example
+// compiles and one that does not is a finding. `scripts/readme-fences-backlog.ts` stays for the
+// example that truly cannot, one row per FENCE — package plus first code line — with its reason,
+// so a broken example is never traded for a fixed one.
 //
 //   bun run scripts/readme-fences.ts [--json] [--pin]
 

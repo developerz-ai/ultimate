@@ -179,13 +179,22 @@ export class BudgetExceededError extends UltimateError {
 /** `prerender()` threw, returned a non-enumeration, or produced unusable params. */
 export class PrerenderFailedError extends UltimateError {
   static readonly code = 'X_PRERENDER_FAILED' as const;
-  constructor(cause: string, fix: string) {
+  constructor(cause: string, fix: string, place?: CompilePlace) {
     super({
       code: PrerenderFailedError.code,
       cause,
       fix,
+      ...(place === undefined ? {} : { meta: { place } }),
     });
   }
+}
+
+/** Where a compiler stopped: an absolute file, 1-based as an editor counts, and that line's text. */
+export interface CompilePlace {
+  readonly file: string;
+  readonly line: number;
+  readonly column: number;
+  readonly text: string;
 }
 
 /** `load` is optional, so this catches a value that is present and not callable. */

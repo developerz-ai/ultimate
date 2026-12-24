@@ -43,6 +43,7 @@
 //
 //   bun run skip-if-cleanup  ·  bun run scripts/skip-if-cleanup.ts [--json] [--explain]
 
+import { maskLiterals } from '../packages/core/src/source-mask';
 import { flagBool, parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
@@ -229,7 +230,10 @@ export interface CleanupFile {
  */
 export function cleanupFiles(sources: ReadonlyMap<string, string>): readonly CleanupFile[] {
   const out: CleanupFile[] = [];
-  for (const [file, src] of sources) {
+  for (const [file, written] of sources) {
+    // Code alone: `read('sessionStorage.clear()')` is a script for a browser's page, and a call in a
+    // string or a comment resets nothing in this process.
+    const src = maskLiterals(written);
     if (!SKIP_IF.test(src)) continue;
     const local = new Set([...localBindings(src), ...hookOwnedBindings(src)]);
     const performed = new Set<string>();

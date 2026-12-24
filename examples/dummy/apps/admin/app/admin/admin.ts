@@ -83,6 +83,8 @@ const toolbarAction = <I extends StandardSchemaV1, O extends StandardSchemaV1>(
     permission,
     entity,
     input: action.input,
+    // Lets the dashboard mask a `sensitive` column even in part of a row the action answers with.
+    output: action.output,
     ...(action.mcp === undefined ? {} : { mcp: action.mcp }),
     handle: ({ input }) => action.as(useContext().actor, input),
   };

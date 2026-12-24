@@ -5,17 +5,25 @@
 // `--write` raises it in place, so an app installs a patched tree with no `overrides` of its own.
 //
 // A range no floor closes is acknowledged by a row of `lib/advisory-acknowledged.ts` until the row
-// expires; past it, or once the row covers nothing, the ledger is the finding.
+// expires; past it, or once the row covers nothing, the ledger is the finding. A row holds only
+// while this repository's `bun.lock` resolves no advised version (`lib/advisory-floors-lock.ts`).
 //
 // An OPERATOR command `security-channel.yml` runs daily, never a `x verify` step: green may not
 // depend on the network (registry-audit.ts states the same rule).
 //
 //   bun run scripts/advisory-floors.ts [--write] [--json]
 
-import { quoteArg } from '../packages/cli/src/shell-quote';
+import { lockPackages } from '../packages/cli/src/advisory-lock';
 // why: the LEAF modules, never the `@ultimat3/*` barrels, for registry-audit.ts's reason.
 import { mapBounded } from '../packages/core/src/map-bounded';
-import { expiredFinding, staleFindings } from './lib/advisory-ack-findings';
+import {
+  expiredFinding,
+  LEDGER,
+  named,
+  staleFindings,
+  unfloorableFinding,
+  unflooredFinding,
+} from './lib/advisory-ack-findings';
 import { ADVISORY_ACKNOWLEDGED } from './lib/advisory-acknowledged';
 import type {
   Acknowledgements,
@@ -183,16 +191,17 @@ export async function loadWorld(
   return { world, unreachable };
 }
 
-const named = (verdict: Extract<FloorVerdict, { exposures: unknown }>): string =>
-  verdict.exposures
-    .map((e) => `${e.advisory} in ${e.package}${e.via === undefined ? '' : ` via ${e.via}`}`)
-    .join(', ');
-
-function findingOf(verdict: FloorVerdict, ledger: string): Finding | undefined {
+function findingOf(
+  verdict: FloorVerdict,
+  world: World,
+  ack: Acknowledgements | undefined,
+): Finding | undefined {
   const { manifest, field, name, range } = verdict.declaration;
   const at = `${manifest} ${field}.${name}`;
-  if (verdict.kind === 'clean' || verdict.kind === 'acknowledged') return undefined;
-  if (verdict.kind === 'expired') return expiredFinding(verdict, ledger);
+  if (verdict.kind === 'clean') return undefined;
+  if (verdict.kind === 'acknowledged') return unflooredFinding(verdict, world, ack?.lock);
+  if (verdict.kind === 'expired') return expiredFinding(verdict, ack?.source ?? '');
+  if (verdict.kind === 'unfloorable') return unfloorableFinding(verdict, world, ack);
   if (verdict.kind === 'unknown') {
     return {
       code: 'X_ADVISORY_UNREACHABLE',
@@ -201,20 +210,11 @@ function findingOf(verdict: FloorVerdict, ledger: string): Finding | undefined {
       fix: 'GH_TOKEN="$(gh auth token)" bun run scripts/advisory-floors.ts',
     };
   }
-  if (verdict.kind === 'raise') {
-    return {
-      code: 'X_ADVISORY_RANGE_OPEN',
-      at,
-      cause: `${name}@${range} admits ${named(verdict)}; ${verdict.to} is the lowest floor that admits none`,
-      fix: 'bun run scripts/advisory-floors.ts --write',
-    };
-  }
-  const reached = [...new Set(verdict.exposures.map((e) => e.package))];
   return {
-    code: 'X_ADVISORY_UNFLOORABLE',
+    code: 'X_ADVISORY_RANGE_OPEN',
     at,
-    cause: `${name}@${range} admits ${named(verdict)}, and no ${name} release on this line excludes it, so an app's lockfile is the only floor`,
-    fix: ['bun', 'update', ...reached.map(quoteArg)].join(' '),
+    cause: `${name}@${range} admits ${named(verdict.exposures)}; ${verdict.to} is the lowest floor that admits none`,
+    fix: 'bun run scripts/advisory-floors.ts --write',
   };
 }
 
@@ -248,11 +248,17 @@ export function advisoryFloorsResult(
         ? { kind: 'unknown', declaration }
         : decideFloor(declaration, loaded.world, ack),
   );
+  const judged = verdicts.map((verdict) => ({
+    verdict,
+    finding: findingOf(verdict, loaded.world, ack),
+  }));
   const findings = [
-    ...verdicts.flatMap((verdict) => findingOf(verdict, ack?.source ?? '') ?? []),
+    ...judged.flatMap(({ finding }) => finding ?? []),
     ...staleFindings(verdicts, ack?.rows ?? [], ack?.source ?? ''),
   ];
-  const acknowledged = verdicts.filter((v) => v.kind === 'acknowledged').length;
+  const acknowledged = judged.filter(
+    ({ verdict, finding }) => verdict.kind === 'acknowledged' && finding === undefined,
+  ).length;
   const raises = verdicts.flatMap((v): Raise[] =>
     v.kind === 'raise'
       ? [{ ...v.declaration, from: v.declaration.range, to: v.to, advisories: v.exposures }]
@@ -297,7 +303,8 @@ if (import.meta.main) {
   const result = advisoryFloorsResult(declarations, await loadWorld(declarations, fetch, token), {
     rows: ADVISORY_ACKNOWLEDGED,
     today,
-    source: await Bun.file(`${root}/scripts/lib/advisory-acknowledged.ts`).text(),
+    source: await Bun.file(`${root}/${LEDGER}`).text(),
+    lock: await lockPackages(root),
   });
   if (args.flags.get('write') === true) {
     for (const raise of result.raises) {

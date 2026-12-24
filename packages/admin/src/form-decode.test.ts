@@ -3,8 +3,9 @@
 // entity's schema refuses it against the field that carried it.
 
 import { describe, expect, test } from 'bun:test';
+import { currencyFieldOf, datetimeInputValue, posted } from './control-text';
 import type { AdminField } from './fields';
-import { currencyFieldOf, datetimeInputValue, decodeForm, posted } from './form-decode';
+import { decodeForm } from './form-decode';
 import type { AdminResource } from './resource';
 
 const field = (over: Partial<AdminField>): AdminField => ({
@@ -195,9 +196,12 @@ describe('unit · decodeForm against the row the edit form rendered', () => {
     ).toEqual(new Date('2026-03-01T10:20:00.000Z'));
   });
 
-  test('a calendar date carries every digit it has, so it is never left out', () => {
+  test('a calendar date posted back as it was drawn is left out like any other column', () => {
     const due = field({ name: 'due', type: 'date', widget: 'datetime', required: false });
-    const input = decodeForm(resourceOf([due]), { due: '2026-03-01' }, { due: '2026-03-01' });
-    expect(input['due']).toBe('2026-03-01');
+    const before = { due: '2026-03-01' };
+    expect(decodeForm(resourceOf([due]), { due: '2026-03-01' }, before)).toEqual({});
+    expect(decodeForm(resourceOf([due]), { due: '2026-03-02' }, before)).toEqual({
+      due: '2026-03-02',
+    });
   });
 });

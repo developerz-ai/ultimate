@@ -2,6 +2,8 @@
 // appended, its imports folded into the ones already there. A pure merge edit over two sources —
 // `x g policy <name> --feature <slice>` used to overwrite the author's rules or refuse outright.
 
+import { bindingImports, withImportLine } from './source-imports';
+
 /** `import { a, b } from 'm';` on one line: the shape every policy template emits. */
 const NAMED_IMPORT = /^import \{ (?<names>[^}]+) \} from '(?<from>[^']+)';$/;
 
@@ -21,30 +23,11 @@ const sortNames = (names: readonly string[]): readonly string[] =>
     return x < y ? -1 : x > y ? 1 : 0;
   });
 
-/** A named import over one line or several, as Biome wraps one past the line width. */
-const importOf = (from: string): RegExp =>
-  new RegExp(
-    `^import \\{(?<names>[^}]*)\\} from '${from.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}';$`,
-    'm',
-  );
-
 const namesIn = (list: string): readonly string[] =>
   list
     .split(',')
     .map((name) => name.trim())
     .filter((name) => name !== '');
-
-/** Where a new import line goes: before the first import whose specifier sorts after it. */
-function insertImport(source: string, line: string, from: string): string {
-  const statements = [...source.matchAll(/^import [^;]*? from '(?<from>[^']+)';$/gm)];
-  const next = statements.find((each) => {
-    const specifier = each.groups?.['from'] ?? '';
-    return !specifier.startsWith('.') && specifier > from;
-  });
-  const last = statements.at(-1);
-  const at = next?.index ?? (last === undefined ? 0 : (last.index ?? 0) + last[0].length + 1);
-  return `${source.slice(0, at)}${line}\n${source.slice(at)}`;
-}
 
 /** `existing` with each named import of `wanted` present, merged into one from the same module. */
 function foldImports(existing: string, wanted: readonly string[]): string {
@@ -54,13 +37,23 @@ function foldImports(existing: string, wanted: readonly string[]): string {
     if (groups === undefined) continue;
     const from = groups['from'] ?? '';
     const names = namesIn(groups['names'] ?? '');
-    const held = importOf(from).exec(source);
-    if (held === null) {
-      source = insertImport(source, line, from);
+    const statements = bindingImports(source);
+    const held = statements.find(
+      (one) =>
+        one.specifier === from &&
+        !one.typeOnly &&
+        one.named !== undefined &&
+        one.defaultName === undefined,
+    );
+    if (held === undefined) {
+      // Before the first package that sorts after it; a relative import is a later group.
+      const isLater = (specifier: string) => !specifier.startsWith('.') && specifier > from;
+      source = withImportLine(source, line, statements, isLater);
       continue;
     }
-    const merged = sortNames([...new Set([...namesIn(held.groups?.['names'] ?? ''), ...names])]);
-    source = source.replace(importOf(from), `import { ${merged.join(', ')} } from '${from}';`);
+    const own = (held.named ?? []).map((name) => name.text);
+    const merged = sortNames([...new Set([...own, ...names])]);
+    source = `${source.slice(0, held.start)}import { ${merged.join(', ')} } from '${from}';${source.slice(held.end)}`;
   }
   return source;
 }

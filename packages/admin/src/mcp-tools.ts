@@ -94,7 +94,8 @@ const actionDescription = (action: AdminAction): string =>
 
 /**
  * Every form field, with what its column says beyond the type: a `json` one its value schema (`{}`,
- * any, where none exists), a nullable one that it takes `null` — the form's empty box, over MCP.
+ * any, where none exists), an integer foreign key that it is a number, a nullable one that it takes
+ * `null` — the form's empty box, over MCP.
  */
 const formFields = (resource: AdminResource): readonly AdminToolField[] => {
   const facts = new Map(adminColumnsOf(resource.entity).map((column) => [column.name, column]));
@@ -105,6 +106,10 @@ const formFields = (resource: AdminResource): readonly AdminToolField[] => {
       type: field.type,
       required: field.required,
       ...(field.type === 'json' ? { schema: column?.valueSchema ?? {} } : {}),
+      // A picker's or a text box's column may hold a number: the argument is what the column takes.
+      ...(field.columnKind === 'integer' && field.type !== 'number'
+        ? { schema: { type: 'integer' as const } }
+        : {}),
       ...(column?.nullable === true ? { nullable: true as const } : {}),
     };
   });

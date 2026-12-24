@@ -39,7 +39,19 @@ if (Bun.argv[2] === 'dev') {
   const supervision = devSupervision(Bun.argv.slice(2), Bun.env, freeDevPort);
   if (supervision !== undefined) {
     process.exit(
-      await superviseDev({ bin: import.meta.path, argv: supervision.argv, env: Bun.env }),
+      await superviseDev({
+        bin: import.meta.path,
+        argv: supervision.argv,
+        env: Bun.env,
+        nextSave: async (stopped) => {
+          const [{ nextSave }, { requireAppRoot }] = await Promise.all([
+            import('./dev-next-save'),
+            import('./app-root'),
+          ]);
+          const cwd = cwdFromArgv(supervision.argv, process.cwd());
+          return nextSave(requireAppRoot('dev', cwd).dir, stopped);
+        },
+      }),
     );
   }
 }

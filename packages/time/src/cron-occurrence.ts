@@ -8,7 +8,7 @@ import { type CronExpression, matchesDay, parseCronOnce } from './cron-parse';
 import { cronInvalid } from './errors';
 import { fromEpochMs, type Instant } from './instant';
 import { fromZoned, toZoned } from './zoned';
-import { assertTimeZone, offsetAt, type TimeZone, utcEpoch } from './zones';
+import { assertTimeZone, offsetAt, offsetSecondsAt, type TimeZone, utcEpoch } from './zones';
 
 /** True when `at` matches the expression in `zone`, to the second. */
 export function matchesCron(
@@ -37,8 +37,8 @@ const MAX_STEPS = 200_000;
 /**
  * The next instant strictly after `after` that matches, computed on the zone's wall clock
  * and converted with `fromZoned({ gap: 'next', overlap: 'first' })`:
- *  - spring forward: a 02:30 daily job runs once, at the first existing local time after
- *    the gap, instead of being silently skipped;
+ *  - spring forward: a wall time the clock jumps over runs once, moved forward by the jump (a
+ *    02:30 daily job at 03:30), instead of being silently skipped — `acrossGap`;
  *  - fall back, a FIXED time (`30 2 * * *`): the repeated local time runs once, on its first
  *    occurrence — asked from anywhere, including from inside the repeated hour;
  *  - fall back, an INTERVAL (every five minutes, `0 * * * *` — `CronExpression.wildcardTime`):
@@ -58,15 +58,18 @@ export function nextCronOccurrence(
   assertTimeZone(zone);
   const source = typeof expression === 'string' ? expression : cron.source;
 
-  const start = toZoned(after, zone);
-  const first = walk(cron, zone, source, after, {
-    year: start.year,
-    month: start.month,
-    day: start.day,
-    hour: start.hour,
-    minute: start.minute,
-    second: start.second + 1,
+  const start = wallAt(after, zone);
+  start.second += 1;
+  const forward = walk(cron, source, start, (wall) => {
+    const at = fromZoned(wall, zone, { gap: 'next', overlap: 'first' });
+    if (at.getTime() > after.getTime()) return at;
+    // `after` is INSIDE the second pass of a repeated hour, so the first pass of this wall time is
+    // behind it. An interval schedule's next run is the second pass; a fixed time already ran.
+    if (!cron.wildcardTime) return undefined;
+    const later = fromZoned(wall, zone, { gap: 'next', overlap: 'second' });
+    return later.getTime() > after.getTime() ? later : undefined;
   });
+  const first = acrossGap(cron, zone, source, after, forward);
   if (!cron.wildcardTime) return first;
 
   // The second pass of an overlap that begins AFTER `after`. Its wall times are behind the cursor
@@ -74,58 +77,103 @@ export function nextCronOccurrence(
   // again from the wall clock the transition lands on. Only a transition inside the overlap's own
   // reach matters — past it, every repeated wall time has a first-pass instant that is itself
   // after `after`, and the first walk already answered with something at or before it.
-  const horizon = Math.min(first.getTime(), after.getTime() + OVERLAP_REACH_MS);
+  const horizon = Math.min(first.getTime(), after.getTime() + CHANGE_REACH_MS);
   const offsetBefore = offsetAt(zone, after);
   if (offsetAt(zone, fromEpochMs(horizon)) >= offsetBefore) return first;
-  const landed = toZoned(fromEpochMs(fallBackAt(zone, after.getTime(), horizon)), zone);
-  const repeated = walk(
-    cron,
-    zone,
-    source,
-    after,
-    {
-      year: landed.year,
-      month: landed.month,
-      day: landed.day,
-      hour: landed.hour,
-      minute: landed.minute,
-      second: landed.second,
-    },
-    'second',
-  );
+  const landed = wallAt(fromEpochMs(changeAt(zone, after.getTime(), horizon)), zone);
+  const repeated = walk(cron, source, landed, (wall) => {
+    const at = fromZoned(wall, zone, { gap: 'next', overlap: 'second' });
+    return at.getTime() > after.getTime() ? at : undefined;
+  });
   return repeated.getTime() < first.getTime() ? repeated : first;
 }
 
 /**
- * How far ahead of `after` a fall-back can begin and still repeat a wall time `after` has already
- * passed. A day and a bit: no zone's clock has ever been set back by more than a day.
+ * `forward`, corrected for a spring-forward the wall-clock walk cannot see. The clock jumps from T
+ * over `lengthMs` of wall times, and each one jumped over runs moved forward by that much, INSIDE
+ * the stretch that follows T — where real wall times run too, so wall order is not instant order:
+ *  - `after` already past T: a moved slot still ahead of it has a wall time behind the cursor.
+ *    Without it a scheduler asking at 03:10 was told a 02:30 job (03:30 that day) runs tomorrow.
+ *  - `forward` IS a moved slot: a real wall time may come sooner. Lord Howe's jump is 30 minutes,
+ *    so `15,30 2 * * *` answered 02:45 (the moved 02:15) and never ran the 02:30 that exists.
  */
-const OVERLAP_REACH_MS = 26 * 3_600_000;
+function acrossGap(
+  cron: CronExpression,
+  zone: TimeZone,
+  source: string,
+  after: Instant,
+  forward: Instant,
+): Instant {
+  const behind = springForwardBefore(zone, after);
+  if (behind !== undefined) {
+    // On the clock as it ran before T, a moved slot reads the wall time its author wrote.
+    const cursor = cursorOf(new Date(after.getTime() + behind.offsetMs));
+    cursor.second += 1;
+    const moved = walk(cron, source, cursor, (wall) =>
+      fromEpochMs(
+        utcEpoch(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second) -
+          behind.offsetMs,
+      ),
+    );
+    const inside = moved.getTime() < behind.at + behind.lengthMs;
+    return inside && moved.getTime() < forward.getTime() ? moved : forward;
+  }
+  const ahead = springForwardBefore(zone, forward);
+  if (ahead === undefined) return forward;
+  const real = walk(cron, source, wallAt(fromEpochMs(ahead.at), zone), (wall) =>
+    fromZoned(wall, zone, { gap: 'next', overlap: 'first' }),
+  );
+  return real.getTime() < forward.getTime() ? real : forward;
+}
 
-/** The first epoch ms in `(from, to]` whose offset is below `from`'s — found by bisection. */
-function fallBackAt(zone: TimeZone, from: number, to: number): number {
-  const before = offsetAt(zone, fromEpochMs(from));
+interface SpringForward {
+  /** The first instant on the new offset, epoch ms. */
+  readonly at: number;
+  /** How far the clock jumped. */
+  readonly lengthMs: number;
+  /** The offset in force before it, east of UTC. */
+  readonly offsetMs: number;
+}
+
+/** The spring-forward whose moved wall times `at` is among — less than its own length behind it. */
+function springForwardBefore(zone: TimeZone, at: Instant): SpringForward | undefined {
+  const now = at.getTime();
+  const from = now - CHANGE_REACH_MS;
+  const offsetMs = offsetSecondsAt(zone, fromEpochMs(from)) * 1000;
+  const lengthMs = offsetSecondsAt(zone, at) * 1000 - offsetMs;
+  if (lengthMs <= 0) return undefined;
+  const change = changeAt(zone, from, now);
+  return now < change + lengthMs ? { at: change, lengthMs, offsetMs } : undefined;
+}
+
+/**
+ * How far from an instant a change of offset can be and still repeat, or move, a wall time near it.
+ * A day and a bit: no zone's clock has ever been set by more than a day.
+ */
+const CHANGE_REACH_MS = 26 * 3_600_000;
+
+/** The first epoch ms in `(from, to]` whose offset is not `from`'s — found by bisection. */
+function changeAt(zone: TimeZone, from: number, to: number): number {
+  const before = offsetSecondsAt(zone, fromEpochMs(from));
   let lo = from;
   let hi = to;
   while (hi - lo > 1) {
     const mid = lo + Math.floor((hi - lo) / 2);
-    if (offsetAt(zone, fromEpochMs(mid)) < before) hi = mid;
-    else lo = mid;
+    if (offsetSecondsAt(zone, fromEpochMs(mid)) === before) lo = mid;
+    else hi = mid;
   }
   return hi;
 }
 
 /**
- * Walk the wall clock forward from `cursor` (inclusive) to the first matching wall time whose
- * instant is after `after`. `overlap` is which pass a repeated wall time resolves to FIRST.
+ * Walk the wall clock forward from `cursor` (inclusive) to the first matching wall time `resolve`
+ * takes: the caller's reading of a wall time as an instant, or `undefined` to walk on.
  */
 function walk(
   cron: CronExpression,
-  zone: TimeZone,
   source: string,
-  after: Instant,
   cursor: Cursor,
-  overlap: 'first' | 'second' = 'first',
+  resolve: (wall: Cursor) => Instant | undefined,
 ): Instant {
   carry(cursor);
 
@@ -169,15 +217,8 @@ function walk(
       continue;
     }
 
-    const candidate = fromZoned({ ...cursor }, zone, { gap: 'next', overlap });
-    if (candidate.getTime() > after.getTime()) return candidate;
-    // `after` is INSIDE the second pass of a repeated hour, so the first pass of this wall time is
-    // behind it. An interval schedule's next run is the second pass; a fixed time already ran.
-    if (cron.wildcardTime && overlap === 'first') {
-      const later = fromZoned({ ...cursor }, zone, { gap: 'next', overlap: 'second' });
-      if (later.getTime() > after.getTime()) return later;
-    }
-    // The DST gap can push a candidate onto an instant we have already passed; step on.
+    const at = resolve({ ...cursor });
+    if (at !== undefined) return at;
     cursor.second += 1;
     carry(cursor);
   }
@@ -242,6 +283,24 @@ interface Cursor {
   hour: number;
   minute: number;
   second: number;
+}
+
+/** A `Date` whose UTC fields ARE the wall clock, as a cursor. */
+function cursorOf(wall: Date): Cursor {
+  return {
+    year: wall.getUTCFullYear(),
+    month: wall.getUTCMonth() + 1,
+    day: wall.getUTCDate(),
+    hour: wall.getUTCHours(),
+    minute: wall.getUTCMinutes(),
+    second: wall.getUTCSeconds(),
+  };
+}
+
+/** What the zone's clock reads at `at`. */
+function wallAt(at: Instant, zone: TimeZone): Cursor {
+  const { year, month, day, hour, minute, second } = toZoned(at, zone);
+  return { year, month, day, hour, minute, second };
 }
 
 function isoWeekday(cursor: Cursor): number {

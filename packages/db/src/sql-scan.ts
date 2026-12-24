@@ -97,6 +97,11 @@ function skipQuoted(script: string, index: number, quote: string, escapes: boole
   return script.length;
 }
 
+/** Longer than any name Postgres keeps (63 bytes), so an ordinary script is never held here. */
+const LONG_RUN = 64;
+/** The last long run of identifier characters walked: `from` is where it starts. */
+let longRun = { script: '', from: 0, to: -1 };
+
 /**
  * Whether the `$` at `index` continues an identifier instead of opening a delimiter.
  *
@@ -107,7 +112,15 @@ function skipQuoted(script: string, index: number, quote: string, escapes: boole
  */
 function insideIdentifier(script: string, index: number): boolean {
   let at = index - 1;
-  while (at >= 0 && IDENTIFIER_CHAR.test(script[at] ?? '')) at -= 1;
+  while (at >= 0 && IDENTIFIER_CHAR.test(script[at] ?? '')) {
+    // A scan asks at every `$` of one long name, and each answer begins where the last one did.
+    if (at <= longRun.to && at >= longRun.from && script === longRun.script) {
+      at = longRun.from - 1;
+      break;
+    }
+    at -= 1;
+  }
+  if (index - at > LONG_RUN) longRun = { script, from: at + 1, to: index - 1 };
   const first = script[at + 1];
   return at + 1 < index && first !== undefined && IDENTIFIER_START.test(first);
 }

@@ -88,6 +88,8 @@ const publish = (
     diskName: 'assets',
     buildId,
     builds: 2,
+    // The count window alone; the age floor under it is `retained-assets-min-age.test.ts`.
+    minAgeMs: 0,
     assets,
     clock,
     log,
@@ -264,6 +266,7 @@ describe('one disk, many apps and environments', () => {
         diskName: 'assets',
         buildId,
         builds: 1,
+        minAgeMs: 0,
         assets: [css(url, url)],
         clock,
         log: recorder().log,

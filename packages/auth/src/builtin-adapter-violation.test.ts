@@ -52,6 +52,7 @@ describe('PostgresAuthAdapter reads the violation off the driver error, wrapped 
     ['x_users_email_key', 'email'],
     ['x_users_external_id_key', 'external_id'],
     ['x_users_pkey', 'id'],
+    ['x_accounts_provider_provider_account_id_key', 'provider_account_id'],
   ])('%s as Bun.SQL throws it, bare and inside db’s DbError', async (constraint, column) => {
     const bare = postgresAuthAdapter(failingWith(() => bunSqlError('23505', constraint)));
     expect(await refusal(bare.createUser(user))).toBe(`X_AUTH_WRITE_FAILED createUser ${column}`);

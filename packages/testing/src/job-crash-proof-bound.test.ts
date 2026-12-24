@@ -111,6 +111,18 @@ describe('crashProof: a sweep costs O(steps), not O(rows)', () => {
   });
 });
 
+describe('crashProof: a job of one step per table is proven, not refused', () => {
+  test('42 differently named steps are 42 kill points, an effect between two of them caught', async () => {
+    const slugs = Array.from({ length: 42 }, (_, i) => `erase:${slugOf(i)}`);
+    const held = await crashProof(sweep(42, { stepName: (i) => `erase:${slugOf(i)}` }).handle, AT);
+    expect(held.boundaries.map((one) => one.at)).toEqual(['load', ...slugs, 'mark', 'ack']);
+    expect(held.divergences).toEqual([]);
+    const leaky = sweep(42, { stepName: (i) => `erase:${slugOf(i)}`, between: true });
+    const last = (await crashProof(leaky.handle, AT)).divergences.at(-1);
+    expect(last?.effect).toBe('network:POST hook.example/progress');
+  });
+});
+
 describe('crashProof: past its bound it refuses, never passes', () => {
   test(`more than ${String(CRASH_POINT_BOUND)} distinct boundaries is X_JOB_CRASH_UNBOUNDED`, async () => {
     const slugged = sweep(CRASH_POINT_BOUND + 1, { stepName: (i) => `notify:${slugOf(i)}` });

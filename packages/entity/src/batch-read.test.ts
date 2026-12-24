@@ -20,7 +20,8 @@ const rows = entity('batch_read_bisect_rows', {
 
 const serverError = (code: string) => ({ severity: 'ERROR', code, message: `refused ${code}` });
 
-const BAD = 'abc';
+/** Text only the server can judge: grouped digits, which Postgres 16 parses and 15 refuses. */
+const BAD = '1_000';
 const IDS: readonly string[] = ['1', '2', '3', BAD];
 const isId = (value: unknown): value is string => typeof value === 'string' && IDS.includes(value);
 

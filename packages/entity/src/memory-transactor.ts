@@ -3,6 +3,7 @@
 // `@ultimat3/db` refuses a statement on a finished transaction. Beside `memory-repo.ts` rather than
 // in it, because the lock needs a transaction and the repository needs the lock.
 
+import { settleScope } from './memory-abort';
 import {
   enrolMemoryTx,
   inMemoryJournal,
@@ -69,6 +70,7 @@ export const memoryTransactor = (): Transactor => ({
     let result: Awaited<ReturnType<typeof work>>;
     try {
       result = await inMemoryJournal(tx, () => work(tx));
+      settleScope(tx);
     } catch (error) {
       ended = true;
       if (outer === undefined) outcome.value = 'rolled-back';

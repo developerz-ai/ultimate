@@ -3,13 +3,14 @@
 // says the run failed only through its exit code.
 
 import type { TestRun } from '@ultimat3/mcp';
+import { plainBunOutput } from './bun-output';
 import type { ExecResult } from './exec';
 import { execOutput } from './exec';
 import { parseBunTest } from './mcp-test-output';
 
 /** Bun's own `N error` / `N errors` summary line: the last one, as `parseBunTest` reads the rest. */
 export const errorsIn = (output: string): number => {
-  const last = [...output.matchAll(/^\s*(\d+)\s+errors?\s*$/gm)].at(-1);
+  const last = [...plainBunOutput(output).matchAll(/^\s*(\d+)\s+errors?\s*$/gm)].at(-1);
   return last === undefined ? 0 : Number.parseInt(last[1] ?? '0', 10);
 };
 

@@ -12,6 +12,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { COMBOBOX_LIMIT } from './combobox-filter';
+import { makeRoomForList } from './list-room';
 import styles from './SearchableSelect.module.scss';
 import { SearchableSelectChips } from './SearchableSelectChips';
 import { SearchableSelectNative } from './SearchableSelectNative';
@@ -184,9 +185,17 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   rt.createEffect(
     () => undefined,
     () => {
-      held = select !== undefined && document.activeElement === select;
-      setMounted(true);
+      let disposed = false;
+      // This runs inside the island's draw, and `mountOver` puts a pick made before the mount back
+      // into the select right AFTER it. So the select stays one microtask longer: long enough to
+      // hear that (`adoptNative`), too short to be painted.
+      queueMicrotask(() => {
+        if (disposed) return;
+        held = select !== undefined && document.activeElement === select;
+        setMounted(true);
+      });
       return () => {
+        disposed = true;
         form?.removeEventListener('reset', reset);
         notify.cancel();
       };
@@ -200,10 +209,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   rt.createEffect(
     () => open(),
     (isOpen) => {
-      // On a touch screen the keyboard takes the lower half: the field goes to the top on open, so
-      // the list opens into the half that is still visible.
-      if (!isOpen || typeof matchMedia !== 'function') return;
-      if (matchMedia('(pointer: coarse)').matches) root?.scrollIntoView?.({ block: 'start' });
+      if (isOpen) makeRoomForList(root);
     },
   );
   rt.createEffect(
@@ -223,17 +229,25 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     return rows.length < total ? ui.t(UI_KEYS.selectMore, { shown: rows.length, total }) : '';
   };
 
+  /** On the ref, not from the effect: new `options` rebuild the select, and each one must be heard. */
+  const adoptNative = (el: HTMLSelectElement): void => {
+    select = el;
+    el.addEventListener('change', () =>
+      commit(Array.from(el.selectedOptions, (option) => option.value)),
+    );
+  };
+
   const native = (): JSX.Element => {
     // Refused here too: the server render never reaches `view()`, and it is the one that ships.
-    checkOptions(props.options, chosen());
+    // `chosen` untracked: a pick rebuilt the select it was made in, and the new one had no focus.
+    const seed = rt.untrack(chosen);
+    checkOptions(props.options, seed);
     return (
       <SearchableSelectNative
-        ref={(el) => {
-          select = el;
-        }}
+        ref={adoptNative}
         name={props.name}
         options={props.options}
-        chosen={chosen()}
+        chosen={seed}
         multiple={many()}
         placeholder={props.placeholder}
         id={props.id}

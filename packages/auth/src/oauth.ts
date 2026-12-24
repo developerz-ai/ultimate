@@ -52,6 +52,13 @@ export interface OAuthProvider {
    * `Authorization: Basic` instead of the body.
    */
   readonly tokenEndpointAuth?: TokenEndpointAuth | undefined;
+  /**
+   * The domains this issuer may vouch for, exactly, with `samlIdentityProvider`'s words: an address
+   * outside them is unverified, so it neither links to an account nor creates one. Never empty.
+   * Absent, a provider an app registered links to no account another org or another provider answers
+   * for; the two built-ins are not restricted.
+   */
+  readonly emailDomains?: readonly string[] | undefined;
 }
 
 /** The three token-endpoint client authentication methods this package speaks. */

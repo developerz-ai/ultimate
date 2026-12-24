@@ -5,7 +5,7 @@ The binary is `x`. One command registry — a command that is not in it does not
 ```bash
 x help                 # the catalogue
 x help <command>       # usage for one command; a name no command has is X_CLI_UNKNOWN_COMMAND
-x <command> --help     # the same thing, except on db and mcp — see Subcommands below
+x <command> --help     # the same thing
 x version              # CLI version
 ```
 
@@ -14,10 +14,10 @@ x version              # CLI version
 | `--json` | every command accepts it and prints a single machine-readable object on stdout. Human output goes to stdout too, but never mixed with JSON |
 | Exit codes | `0` success · `1` the command failed (a typed `X_*` error is printed) · `2` usage error (`X_CLI_BAD_FLAG`, `X_CLI_UNKNOWN_COMMAND`) |
 | Errors | always `code` + `cause` + `fix`. See [Error codes](Error-Codes) |
-| App detection | most commands walk up for `app.config.ts` and fail with `X_NOT_IN_APP` if there is none. The exceptions: `new`, `test`, `doctor`, `errors`, `docs`, `affected`, `ci`, `pr`, `design`, `help`, `version` |
+| App detection | most commands walk up for `app.config.ts` and fail with `X_NOT_IN_APP` if there is none. The exceptions: `new`, `test`, `doctor`, `errors`, `docs`, `affected`, `ci`, `pr`, `upgrade`, `retire`, `heavy`, `merge-driver`, `design`, `help`, `version` |
 | Flags | long form only, `--flag value` or `--flag=value`. Booleans negate as `--no-<flag>` |
 | Global flags | `--json` / `-j`, `--help` / `-h`, `--cwd <dir>`, `--verbose` — accepted by every command. `--verbose` carries each step's captured output on a green run too, in the terminal and under `--json` alike (`steps[].output`); without it a step's output appears only when it fails. `As of 2026-10` |
-| Subcommands | when a command has them, its default is **declared**, never positional: `x actions` is `x actions list` because that command sets `defaultSubcommand: 'list'`. A command with no defensible default declares none and refuses the bare form with `X_CLI_BAD_FLAG` — exactly `db` and `mcp`, pinned by `parse.test.ts`. `--help` is read before the subcommand, so `x db --help` and `x mcp --help` print usage like `x help db`. The parser answered `subcommands[0]` until 1.2.0, which is why `x db` used to run the migration **generator** |
+| Subcommands | when a command has them, its default is **declared**, never positional: `x actions` is `x actions list` because that command sets `defaultSubcommand: 'list'`. A command with no defensible default declares none and refuses the bare form with `X_CLI_BAD_FLAG` — exactly `auth`, `client`, `db`, `design`, `mcp`, `merge-driver`, `pr` and `token`, pinned by `parse.test.ts`. `--help` is read before the subcommand, so `x db --help` and `x mcp --help` print usage like `x help db`. The parser answered `subcommands[0]` until 1.2.0, which is why `x db` used to run the migration **generator** |
 | Passthrough | a bare `--` sends everything after it to the underlying tool untouched |
 | Telemetry | none written. The gate proves one thing: every host a string literal in a non-test `packages/cli/src` file spells is reserved or a reasoned row in `scripts/cli-outbound.ts`, else `X_CLI_OUTBOUND_UNDECLARED`. A host built at run time, and every other package, is outside it ([FAQ](FAQ#does-ultimate-collect-anything)) |
 | `--json` shape | `{ ok, command, summary, steps?, findings?, data? }`. Findings are `{ code, cause, fix, docs?, at?, meta? }` |
@@ -32,7 +32,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 | [Project](CLI-Reference-Project) | `x new`, `x dev`, `x stop`, `x g` |
 | [Data](CLI-Reference-Data) | `x db`, `x jobs`, `x tasks`, `x cache` |
 | [The gate and tests](CLI-Reference-Gate) | `x verify`, `x exercise`, `x drill`, `x test`, `x clean`, `x affected`, `x policy`, `x i18n` |
-| [Build, deploy and run](CLI-Reference-Ship) | `x build`, `x deploy`, production roles, `x secrets`, `x auth`, `x vapid`, `x status`, `x heavy`, `x config` |
+| [Build, deploy and run](CLI-Reference-Ship) | `x build`, `x deploy`, production roles, `x retire`, `x env`, `x secrets`, `x auth`, `x vapid`, `x status`, `x heavy`, `x config` |
 | [Inspect, diagnose and upgrade](CLI-Reference-Tools) | every other command |
 
 ## Command index
@@ -47,8 +47,8 @@ The reference is split by family; every command heading keeps its anchor on the 
 | `x g <kind> <name>` | scaffold a primitive with its test | shipped |
 | `x db <sub>` | gen, migrate, rollback, reset, seed, branch, backfill, diagnostics, recount, status | shipped |
 | `x verify [--only <step>[,<step>…] [--shard i/n [--timings f]] \| --changed [--base <ref>] [--dirty]] [--workers N] [--isolate]` · `x verify merge <part.json…>` · `x verify plan [--parts n]` | the gate — 21 steps, in this order: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. `--only <step>[,<step>…]` runs the named steps, in one process and in gate order, for an iteration loop and announces `NOT A GATE RUN` in the summary and in `--json` (`data.notAGateRun`, `data.only` — always a list), writing no floor file; an unknown name is refused with every valid name and the nearest match. **The gate is this command with no flag.** There is no `--skip` | shipped |
-| `x env [check\|example\|init]` · `x env --contract [--role <role>]` | validate the process env against `envSchema`, regenerate `.env.example` from it, or write `.env.production` (`init --production`) · `--contract` prints the env contract instead: every `envSchema` key, every key the framework refuses to boot without once deployed, then every other deploy-contract name it reads (core's `FRAMEWORK_ENV`) — `required`, `deployed` (with `requiredIn`) or `optional`, the roles that read it, secret or not, never a value (`data.variables`); `--role` keeps one role's | shipped |
-| `x retire [--wait] [--pid 1] [--timeout 3600s]` | what a container's `preStop` runs: send the pid (default PID 1, the ENTRYPOINT) `SIGUSR2`, the worker retire; `--wait` re-sends it every 5 s and returns once the pid is gone (`data.retired`), else exits 1 at the bound (`X_RETIRE_TIMEOUT`, default 1 h, core's `WORKER_RETIRE_DEFAULT_MS`). A pid already gone is exit 0; a refused signal is `X_RETIRE_SIGNAL_REFUSED`. Needs no app root | shipped |
+| `x env [check\|example\|init]` · `x env --contract [--role <role>]` | validate the process env against `envSchema`, regenerate `.env.example` from it, or write `.env.production` (`init --production`) · `--contract` lists every variable a deploy owes the app instead, never a value ([x env](CLI-Reference-Ship#x-env)) | shipped |
+| `x retire [--wait] [--pid 1] [--timeout 3600s]` | what a container's `preStop` runs: retire the serving process, and with `--wait` return once it has drained and exited ([x retire](CLI-Reference-Ship#x-retire)) | shipped |
 | `x secrets <sub>` | the committed encrypted secrets file: show, init, edit, set, rotate | shipped |
 | `x auth seal-mfa` | one-shot: seal every second-factor secret still stored in the clear | shipped |
 | `x vapid [show\|create]` | the Web Push key pair: which one this app signs with, or mint one and seal both halves | shipped |
@@ -81,7 +81,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 | `x errors explain <CODE>` | code → cause, fix, docs; inside an app, its own `defineError()` code → title, HTTP status and the declaring `file:line` | shipped |
 | `x docs "<question>"` | framework docs and this wiki, offline, from the install — the first lookup | shipped |
 | `x fix boundary <file>` | plan the minimal cut for an import that crossed a surface boundary (never rewrites) | shipped |
-| `x upgrade` | one major per run: exact pins, the Bun floor, `bun install`, the release's codemods, the gate, the section to read · `--plan`: a dry run plus `data.plan`, each breaking entry of the hop's walkthrough marked `codemod` or `manual`, with the app's files that spell its names · `x upgrade codemods` | shipped |
+| `x upgrade` | one major per run: exact pins, the Bun floor, `bun install`, the release's codemods, the gate, the section to read · `--plan`: a dry run plus `data.plan`, each breaking entry of the hop's walkthrough marked `codemod` or `manual`, with the app's files that spell its names; with `--to` several majors on, of every hop to there · `x upgrade codemods` | shipped |
 | `x upgrade codemods --decline <id> --why <reason>` | settle one codemod's change the app keeps its own version of: one `codemodsDeclined` row per file it would change in `x.verify.json` — `{ codemod, path, offer, why }`, `offer` the hash of the lines the change adds and removes. That change is neither written by a hop nor owed in `x doctor` (`X_UPGRADE_CODEMODS_PENDING`) again; a different one, a template that moved, is offered again. An unknown id, an empty `--why` or a codemod that changes nothing is `X_CLI_BAD_FLAG` (`As of 2026-12`) | shipped |
 | `--why <reason>` | with `--decline`, required: why the app keeps its own version, written into each row and quoted wherever the codemod skips it | shipped |
 | `x token create\|list\|revoke` | MCP and API tokens in the app's `x_api_keys`: issue one with exact scopes (plaintext shown once), list an owner's, revoke one · `grant` was removed from the registry `As of 2026-11-15` ([Known gaps](Known-Gaps#open-by-decision)) | shipped |

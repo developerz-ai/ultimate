@@ -174,7 +174,11 @@ test('a cold navigation while offline lands on the fallback, not the dinosaur', 
   await page.goto('/posts/new');
 
   expect(await page.getByRole('heading', { name: 'You are offline' }).isVisible()).toBe(true);
-  expect(await page.getByText('waiting to send').isVisible()).toBe(true);
+  // What the page promises is what the outbox does: a like waits here, a post or a comment does not.
+  expect(await page.getByText('Likes waiting to be sent stay on this device').isVisible()).toBe(
+    true,
+  );
+  expect(await page.getByText('a post or a comment is not sent').isVisible()).toBe(true);
 });
 
 test('a stale build offers a reload instead of a broken chunk', async ({

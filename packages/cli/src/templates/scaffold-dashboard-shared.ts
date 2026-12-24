@@ -4,6 +4,17 @@
 
 export const DASHBOARD_DIR = 'apps/web/app/dashboard';
 
+/**
+ * Measured, plus about 3 kB of room: a Bun patch or a framework minor moves an island by that much
+ * (+2.5 kB in 33.2.0), and an app nobody touched must not go red on `bun update`. A raise moves the
+ * old block's hash into `codemods/island-budgets.ts`, or the apps that hold it stay on it.
+ */
+export const DASHBOARD_BUDGET_BLOCK = `  // Only the toggle island hydrates; the tiles, the chart and the table are server markup.
+  // measured: 62,462 B (2026-12-23; x build --target static) — why: the island 61,372 (Solid 2's
+  // runtime, the catalog's toggle and provider) + inline 1,090. It keeps what a visitor typed,
+  // picked or focused before it mounted. The ~3 kB above it is room for a Bun or framework update.
+  budget: { js: '64kb' },`;
+
 export const routeConfig = (load: string): string => `export const config = defineRoute({
   // The app/ default: the shell flushes first, and a read moved into a <Hole> arrives after it.
   render: 'stream',
@@ -12,14 +23,7 @@ export const routeConfig = (load: string): string => `export const config = defi
   offline: 'runtime',
   // Auth is a policy, never a route-local flag: one authz system, evaluated everywhere.
   policy: { permission: 'dashboard:read' },
-  // Only the toggle island hydrates; the tiles, the chart and the table are server markup. The
-  // island measured 34.0kb minified under Bun 1.4.0 (37.0kb under 1.4.2, which honours
-  // \`sideEffects\` and keeps core's declared modules) — solid-js is 15.1kb of it, the catalog's
-  // toggle, provider, the ui runtime they share and the error registry are the rest. It was
-  // 60.9kb before the framework stopped shipping solid-js twice and the i18n catalog with it
-  // (issue #490), which is what put this at 64kb; 60kb is the figure the scaffold budgets held
-  // before that, kept rather than tightened so a Bun patch cannot red a first \`bun run verify\`.
-  budget: { js: '60kb' },${load}
+${DASHBOARD_BUDGET_BLOCK}${load}
   meta: ({ t }) => ({
     title: t('app.dashboard.title'),
     description: t('app.dashboard.description'),

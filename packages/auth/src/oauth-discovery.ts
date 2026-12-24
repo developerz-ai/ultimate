@@ -15,6 +15,7 @@ import { outboundResponse } from '@ultimat3/core/outbound';
 import type { OAuthProvider, TokenEndpointAuth } from './oauth';
 import { oauthExchangeFailed } from './oauth-errors';
 import type { OAuthFetch } from './oauth-exchange';
+import { oauthEmailDomains } from './oauth-registry';
 import { assertFiniteAuthCount } from './policy-numbers';
 
 /** Named in the refusal above the one `fetch` this file makes. */
@@ -40,6 +41,8 @@ export interface DiscoverOAuthProviderInput {
   readonly clientSecretEnv?: string | undefined;
   /** `'none'` for a public client (no secret read, none sent). Absent: `client_secret_post`. */
   readonly tokenEndpointAuth?: TokenEndpointAuth | undefined;
+  /** The domains this issuer may vouch for (`OAuthProvider.emailDomains`). */
+  readonly emailDomains?: readonly string[] | undefined;
   /** Injected in tests; production uses the global. */
   readonly fetch?: OAuthFetch | undefined;
   readonly timeoutMs?: number | undefined;
@@ -51,7 +54,7 @@ const stringOrNull = (body: Record<string, unknown>, key: string): string | null
 };
 
 /** `bigco-sso` → `BIGCO_SSO_CLIENT_ID`, the same shape the two built-ins use. */
-const envPrefix = (id: string): string => id.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+export const oauthEnvPrefix = (id: string): string => id.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
 
 /**
  * Reads the issuer's discovery document and returns the provider. It does **not** register:
@@ -65,6 +68,9 @@ const envPrefix = (id: string): string => id.toUpperCase().replace(/[^A-Z0-9]+/g
 export async function discoverOAuthProvider(
   input: DiscoverOAuthProviderInput,
 ): Promise<OAuthProvider> {
+  // Before the fetch: a list the app got wrong is not the issuer's failure.
+  const emailDomains =
+    input.emailDomains === undefined ? undefined : oauthEmailDomains(input.id, input.emailDomains);
   const url = discoveryUrl(input.issuer);
   // Every `fix:` below puts this URL in a COMMAND position, and `new URL()` keeps `$`, `(`, `)`
   // and backticks in a path — so an issuer one boot mistake away from hostile composes the shell
@@ -173,7 +179,7 @@ export async function discoverOAuthProvider(
     });
   }
 
-  const prefix = envPrefix(input.id);
+  const prefix = oauthEnvPrefix(input.id);
   return {
     id: input.id,
     authorizeUrl,
@@ -190,5 +196,6 @@ export async function discoverOAuthProvider(
     ...(input.tokenEndpointAuth === undefined
       ? {}
       : { tokenEndpointAuth: input.tokenEndpointAuth }),
+    ...(emailDomains === undefined ? {} : { emailDomains }),
   };
 }

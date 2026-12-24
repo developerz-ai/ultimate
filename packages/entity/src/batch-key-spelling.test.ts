@@ -67,7 +67,10 @@ describe('a numeric key has one spelling', () => {
   });
 });
 
-describe('postgres · a key the column cannot hold', () => {
+/** Digits grouped by `_`, past `int8`: the one numeric text `operand-value.ts` leaves the server. */
+const REFUSED = '99_999_999_999_999_999_999';
+
+describe('postgres · a key the server refuses', () => {
   // A point read batches only inside a request's context: `coalesce.ts` keys on it.
   const inRequest = <T>(read: () => Promise<T>): Promise<T> => runWithContext(ctxOf({}), read);
   const bigs = entity('batch_key_bigs', {
@@ -90,10 +93,10 @@ describe('postgres · a key the column cannot hold', () => {
     await pglite.close();
   });
 
-  test('one key the column cannot hold fails alone: the lookups batched with it still answer', async () => {
+  test('one refused key fails alone: the lookups batched with it still answer', async () => {
     const repo = postgresRepo(bigs, { client: pglite });
     const settled = await inRequest(() =>
-      Promise.allSettled([repo.findById('7'), repo.findById('abc'), repo.findById('8')]),
+      Promise.allSettled([repo.findById('7'), repo.findById(REFUSED), repo.findById('8')]),
     );
     expect(settled.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
     expect(settled[0]).toMatchObject({ value: { label: 'big' } });
@@ -101,9 +104,16 @@ describe('postgres · a key the column cannot hold', () => {
     expect(settled[2]).toMatchObject({ value: null });
   });
 
-  test("a key the column cannot hold is the server's own refusal", async () => {
+  test("alone it is the server's own refusal", async () => {
     const repo = postgresRepo(bigs, { client: pglite });
-    const refused = await inRequest(() => repo.findById('abc')).catch((error: unknown) => error);
+    const refused = await inRequest(() => repo.findById(REFUSED)).catch((error: unknown) => error);
     expect((refused as { code?: unknown }).code).toBe('X_DB_STATEMENT_FAILED');
+  });
+
+  test('a key no value of the column equals is no row, and is never sent', async () => {
+    const repo = postgresRepo(bigs, { client: pglite });
+    for (const key of ['abc', '', '99999999999999999999']) {
+      expect(await inRequest(() => repo.findById(key))).toBeNull();
+    }
   });
 });

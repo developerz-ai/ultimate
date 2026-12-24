@@ -27,6 +27,14 @@ describe('unit · appendPolicy', () => {
     expect(merged.match(/from '@ultimat3\/policy'/g)?.length).toBe(1);
   });
 
+  test('an import of the value `type` under another name is kept', () => {
+    const held =
+      "import { can, type as kind } from '@ultimat3/policy';\nexport const canX = can(kind);\n";
+    expect(appendPolicy(held, source('approval'))).toContain(
+      "import { can, definePermissions, type as kind } from '@ultimat3/policy';",
+    );
+  });
+
   test('the same set again does not merge', () => {
     expect(appendPolicy(source('invoice'), source('invoice'))).toBeUndefined();
   });

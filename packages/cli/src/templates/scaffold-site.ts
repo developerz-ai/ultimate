@@ -199,6 +199,7 @@ const siteStyle = (): string => `@use '@ultimat3/ui/tokens' as tokens;
 
   &:hover {
     background: tokens.role('accent-strong');
+    color: tokens.role('accent-fg');
   }
 }
 

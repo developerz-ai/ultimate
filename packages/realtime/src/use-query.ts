@@ -11,11 +11,13 @@ import type { QueryPoll } from './query-poll';
 import { isServerRender, ownedRelease, signalFor } from './reactivity';
 import { keptAnswer } from './record-answer';
 import { type RecordStore, recordKey } from './record-store';
+import { reportRefusal } from './use-query-report';
 
 /**
  * What a browser may name a query by: its registered name and two facts the server declaration
  * holds. Never the query VALUE — importing one drags its whole read path into the island
- * (measured 698,801 B for the dummy feed). The type has no server field, which is the rule.
+ * (measured 698,801 B for the dummy feed). The type has no server field, which is the rule. What it
+ * restates, `x verify` holds to the declaration: `X_QUERY_REF_DRIFT`.
  */
 export interface QueryRef {
   readonly name: string;
@@ -110,12 +112,18 @@ export function useQuery<R extends object = Row>(
   let bumps = 0;
   const bump = (): void => setVersion(++bumps);
   return ref.live === true
-    ? liveAccessor<R>(page.services.socket('useQuery').subscribeLive<R>(ref, input), version, bump)
+    ? liveAccessor<R>(
+        page.services.socket('useQuery').subscribeLive<R>(ref, input),
+        ref,
+        version,
+        bump,
+      )
     : readAccessor<R>(page.store, page.services.read(ref.name), ref, input, options, version, bump);
 }
 
 function liveAccessor<R extends object>(
   handle: LiveHandle<R>,
+  ref: QueryRef,
   version: () => number,
   bump: () => void,
 ): QueryAccessor<R> {
@@ -142,6 +150,10 @@ function liveAccessor<R extends object>(
   };
   const off = handle.onChange(() => {
     if (handle.state() === 'live') seen = true;
+    // Guarded HERE and not in the reporter: the define makes this branch dead, and the module goes.
+    if (process.env.NODE_ENV !== 'production' && handle.state() === 'failed') {
+      reportRefusal(ref, handle.error());
+    }
     bump();
     if (handle.state() !== 'loading') settle();
   });
@@ -283,6 +295,7 @@ function readAccessor<R extends object>(
         // Returned, so a poll waiting on this read waits on the re-read too.
         if (isSuperseded(error)) return load();
         state = { status: 'failed', error };
+        if (process.env.NODE_ENV !== 'production') reportRefusal(ref, error);
         bump();
       },
     );

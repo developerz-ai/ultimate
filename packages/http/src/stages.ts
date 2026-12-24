@@ -6,7 +6,7 @@
 // implementations it names, so `Record<StageName, StageRun>` below is the build error that catches
 // a missing one.
 
-import { BUILD_ID_HEADER, isAnonymous } from '@ultimat3/core';
+import { BUILD_ID_HEADER, CLIENT_NAVIGATION_REFUSED_HEADER, isAnonymous } from '@ultimat3/core';
 import { admitRequest } from './admit-stage';
 import { signInRedirect } from './auth-redirect';
 import { authenticatedActor } from './authenticated-actor';
@@ -47,7 +47,7 @@ import { noteHandlerTimings, requestTimings, serverTimingValue } from './request
 import { addVary, applySecurityHeaders, problem, redirect } from './response';
 import { canonicalPath } from './route-path';
 import { matchRoute, type Route, type RouteHandler, type RouteTable } from './router';
-import { logSlowRequest } from './slow-request-log';
+import { logSlowRequest, slowThresholdMs } from './slow-request-log';
 import { validateBody } from './validate';
 
 export type StageName =
@@ -119,8 +119,11 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
   const lag = config.shedLagMs > 0 ? (input.lag ?? processLagSampler()) : undefined;
   // The handler split is kept only for a request someone will read it for: `x dev`'s header, or one
   // already past the slow line's threshold — so a fast production request allocates nothing here.
-  const keepSplit = (ctx: RequestContext): boolean =>
-    config.dev || (config.slowRequestMs > 0 && elapsedMs(ctx) >= config.slowRequestMs);
+  const keepSplit = (ctx: RequestContext): boolean => {
+    if (config.dev) return true;
+    const thresholdMs = slowThresholdMs(config, ctx.route?.path ?? UNMATCHED_ROUTE);
+    return thresholdMs > 0 && elapsedMs(ctx) >= thresholdMs;
+  };
 
   const table: Record<StageName, StageRun> = {
     // Both ids are resolved in `correlation.ts`, before the context and the root span exist —
@@ -317,7 +320,13 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         request: request.raw,
         ctx,
       });
-      if (toSignIn !== undefined) return redirect(toSignIn.location, toSignIn.status);
+      if (toSignIn !== undefined) {
+        const wall = redirect(toSignIn.location, toSignIn.status);
+        // Nothing ran: a form sent here was not taken, and the client router keeps its text for the
+        // member who signs back in. Said, because a redirect alone reads as an accepted one.
+        wall.headers.set(CLIENT_NAVIGATION_REFUSED_HEADER, '1');
+        return wall;
+      }
       // The limiter's own decision first — it is the live one and it knows this request's bucket —
       // then whatever the THROWABLE computed. Only the first half existed, so every other refusal
       // that had a delay to give told the caller to come back without saying when:
@@ -425,11 +434,12 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         config.dev && callerLocality({ ip: ctx.ip, headers: ctx.requestHeaders }) === 'local';
       const timings = breakdown ? requestTimings(ctx) : undefined;
       response.headers.set('server-timing', serverTimingValue(totalMs, timings, breakdown));
+      const route = ctx.route?.path ?? UNMATCHED_ROUTE;
       logSlowRequest(ctx, {
         status: response.status,
-        route: ctx.route?.path ?? UNMATCHED_ROUTE,
+        route,
         totalMs,
-        thresholdMs: config.slowRequestMs,
+        thresholdMs: slowThresholdMs(config, route),
       });
       return undefined;
     },

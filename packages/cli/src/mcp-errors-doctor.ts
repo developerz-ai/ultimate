@@ -22,6 +22,7 @@ export const DOCTOR_FIXES = {
   X_SUPERSEDED_WORKAROUND:
     'x doctor --json   # each finding names the file, the release that retired the workaround and its replacement',
   X_GUARD_VENDORED: 'x upgrade --json',
-  X_ADVISORY_FLOOR_UNMET: 'bun update source-map-js immutable',
+  X_ADVISORY_FLOOR_UNMET:
+    "x doctor --json   # each X_ADVISORY_FLOOR_UNMET warning's fix names what this bun.lock holds back",
   X_UPGRADE_CODEMODS_PENDING: 'x upgrade codemods --from 0.0.0 --json',
 } as const satisfies Partial<Record<CliErrorCode, string>>;

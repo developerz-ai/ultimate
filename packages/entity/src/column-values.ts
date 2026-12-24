@@ -5,6 +5,7 @@
 import { literal } from '@ultimat3/db';
 import { describeValue } from '@ultimat3/schema';
 import { refuseColumn } from './refuse';
+import { hasNul, storeText } from './storable-text';
 
 /**
  * The rejected value, rendered as its SHAPE and never its content — `@ultimat3/schema`'s
@@ -41,13 +42,14 @@ export const oneOf =
  * U+0000 is the one character a Postgres `text` value cannot hold (SQLSTATE 22021). Refused in the
  * column parser for the reason every rule in this package is: the memory driver would store what
  * production answers `X_DB_STATEMENT_FAILED` for. `t.string` refuses it at the wire first; this is
- * the same rule for a value that reached the row by any other path — a job, a seed, an import.
+ * the same rule for a value that reached the row by any other path — a job, a seed, an import. Half
+ * an emoji is stored as the server stores it (`storable-text.ts`).
  */
-export const refuseNul = (value: string): string =>
-  value.includes('\u0000')
+export const textValue = (value: string): string =>
+  hasNul(value)
     ? refuseColumn(
         'format',
         `expected text without a NUL character (U+0000), ${got(value)} that contains one`,
         "value.replaceAll('\\u0000', '')   // strip it at the call site — Postgres text cannot store U+0000; binary content is bytea()",
       )
-    : value;
+    : storeText(value);

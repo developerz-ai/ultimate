@@ -15,9 +15,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderThrowable, stringField } from '@ultimat3/core';
 import type * as Sass from 'sass';
 import { type AssetPath, asset } from './asset';
-import { AssetMissingError, PrerenderFailedError } from './errors';
+import { scopeClasses } from './css-scope';
+import { AssetMissingError, type CompilePlace, PrerenderFailedError } from './errors';
 import { contentHash } from './render-static';
-import { cachedSassCompile } from './sass-cache';
+import { cachedSassCompile, type Resolution } from './sass-cache';
+
+export { scopeClasses } from './css-scope';
 
 export interface CompiledStylesheet {
   readonly css: string;
@@ -51,7 +54,18 @@ export function isGlobalStylesheet(file: string): boolean {
  * Sass resolves relative `@use` itself; a bare specifier is Bun's job, because `@ultimat3/ui/tokens`
  * is an `exports` entry and only the module resolver knows where that lands.
  */
-const packageImporter = (from: string): Sass.FileImporter<'sync'> => ({
+const resolveLoad = (url: string, base: string): string | null => {
+  const local = partialCandidates(resolve(base, url)).find((candidate) => existsSync(candidate));
+  if (local !== undefined) return local;
+  try {
+    return Bun.resolveSync(url, base);
+  } catch {
+    return null;
+  }
+};
+
+/** `resolveLoad` as Sass asks it, each answer kept in `asked` for the cache to check again. */
+const packageImporter = (from: string, asked: Resolution[]): Sass.FileImporter<'sync'> => ({
   findFileUrl(url: string, context: { readonly containingUrl?: URL | null }): URL | null {
     // Sass routes every load inside a file THIS importer supplied back to this importer, including
     // `_index.scss`'s own relative `@forward`s — so the filesystem lookup has to live here too, or
@@ -60,13 +74,9 @@ const packageImporter = (from: string): Sass.FileImporter<'sync'> => ({
       context.containingUrl === undefined || context.containingUrl === null
         ? from
         : dirname(fileURLToPath(context.containingUrl));
-    const local = partialCandidates(resolve(base, url)).find((candidate) => existsSync(candidate));
-    if (local !== undefined) return pathToFileURL(local);
-    try {
-      return pathToFileURL(Bun.resolveSync(url, base));
-    } catch {
-      return null;
-    }
+    const path = resolveLoad(url, base);
+    asked.push([url, base, path]);
+    return path === null ? null : pathToFileURL(path);
   },
 });
 
@@ -82,192 +92,6 @@ const partialCandidates = (target: string): readonly string[] => {
     `${dir}/${name}.css`,
   ];
 };
-
-/**
- * Where the string, `url()` or comment opening at `at` ends (exclusive), or -1 when it never
- * closes. One scan per opener, never a backtracking match: an unclosed opener repeated across a
- * stylesheet made the regex this replaces rescan to the end for each one.
- */
-function protectedEnd(css: string, at: number): number {
-  const first = css[at];
-  if (first === '"' || first === "'") {
-    for (let i = at + 1; i < css.length; i += 1) {
-      if (css[i] === '\\') i += 1;
-      else if (css[i] === first) return i + 1;
-    }
-    return -1;
-  }
-  if (first === '/' && css[at + 1] === '*') {
-    const close = css.indexOf('*/', at + 2);
-    return close === -1 ? -1 : close + 2;
-  }
-  if (first === 'u' && css.startsWith('url(', at)) {
-    const close = css.indexOf(')', at + 4);
-    return close === -1 ? -1 : close + 1;
-  }
-  return -1;
-}
-
-/**
- * Strings, `url()` payloads and comments may contain a `.` that is not a class selector: each is
- * replaced by `mask(text)`. Linear in the stylesheet — an opener that never closes is passed over
- * once, and a later opener of the same kind cannot close either, so it is not searched again.
- */
-function maskProtected(css: string, mask: (text: string) => string): string {
-  const unclosed = new Set<string>();
-  const openerAt = (i: number): string | undefined => {
-    const c = css[i];
-    if (c === '"' || c === "'") return c;
-    if (c === '/' && css[i + 1] === '*') return '/*';
-    return c === 'u' && css.startsWith('url(', i) ? 'url(' : undefined;
-  };
-  let out = '';
-  let from = 0;
-  for (let i = 0; i < css.length; i += 1) {
-    const kind = openerAt(i);
-    if (kind === undefined || unclosed.has(kind)) continue;
-    const end = protectedEnd(css, i);
-    if (end === -1) {
-      unclosed.add(kind);
-      continue;
-    }
-    out += css.slice(from, i) + mask(css.slice(i, end));
-    from = end;
-    i = end - 1;
-  }
-  return out + css.slice(from);
-}
-/** One CSS escape: up to six hex digits and the whitespace that ends them, or any other char. */
-const ESCAPE = String.raw`\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n\r\f0-9a-fA-F]`;
-const NAME_START = String.raw`(?:[A-Za-z_\u0080-\uffff]|${ESCAPE})`;
-const NAME_CHAR = String.raw`(?:[\w\-\u0080-\uffff]|${ESCAPE})`;
-/**
- * A class selector: a dot, then a whole CSS identifier — escapes included, so `.w-1\.5` is ONE
- * class, where `[\w-]*` split it into a scoped `w-1` and a stray `.5`. `0.5rem` cannot match: `5`
- * starts no identifier.
- */
-const CLASS_SELECTOR = new RegExp(
-  String.raw`\.(-?${NAME_START}${NAME_CHAR}*|--${NAME_CHAR}*)`,
-  'g',
-);
-/**
- * The mask delimiter. NUL is the one byte CSS cannot contain, so the restore pass cannot mistake
- * a real declaration for a placeholder — a bare numeric marker would collide with `flex:1 1 0`.
- */
-const NUL = '\u0000';
-const MASKED = new RegExp(`${NUL}(\\d+)${NUL}`, 'g');
-
-const GLOBAL_OPEN = ':global(';
-
-/**
- * Unwrap every `:global(<selector>)` to `<selector>`, handing each payload to `keep` so the class
- * rewrite that follows cannot touch it. `:global()` is CSS-MODULES syntax, not CSS: emitted as
- * written it is an unknown pseudo-class, and a browser drops the whole rule. `Table.module.scss`
- * shipped twelve such rules, so the catalog table reached every app with no cell padding, no row
- * borders and no header ground — invisible to every test, because the CSS was never parsed by
- * anything but a browser.
- *
- * A scanner rather than a regex: the payload is a selector and may hold its own parentheses
- * (`tr:nth-child(even)`), so the wrapper closes on ITS parenthesis, found by depth. An unclosed
- * wrapper is left exactly as written — swallowing the rest of the sheet to "repair" a typo would
- * turn one broken rule into every rule after it.
- */
-function unwrapGlobal(css: string, keep: (selector: string) => string): string {
-  let out = '';
-  let cursor = 0;
-  for (;;) {
-    const open = css.indexOf(GLOBAL_OPEN, cursor);
-    if (open === -1) return out + css.slice(cursor);
-    const start = open + GLOBAL_OPEN.length;
-    let depth = 1;
-    let end = start;
-    while (end < css.length && depth > 0) {
-      const char = css[end];
-      // A `{` means the selector list ended with the wrapper still open: not ours to repair.
-      if (char === '{') break;
-      if (char === '(') depth += 1;
-      else if (char === ')') depth -= 1;
-      end += 1;
-    }
-    if (depth !== 0) return out + css.slice(cursor);
-    // The payload is unwrapped FIRST, so `:global(:global(.x))` yields `.x` — a wrapper left inside
-    // the mask would be restored verbatim, and the browser would drop the rule after all.
-    out +=
-      css.slice(cursor, open) + keep(unwrapGlobal(css.slice(start, end - 1), (inner) => inner));
-    cursor = end;
-  }
-}
-
-/**
- * Rewrite every class selector to its scoped name and report the map. Done on the compiled CSS
- * rather than the SCSS source so mixins, `@extend` and interpolation have already produced their
- * final selectors — a rewrite before Sass runs would miss every class a mixin generates.
- */
-export function scopeClasses(
-  css: string,
-  suffix: string,
-): { readonly css: string; readonly classes: Record<string, string> } {
-  const classes: Record<string, string> = {};
-  const scopeSelector = (selector: string): string =>
-    selector.replace(CLASS_SELECTOR, (_match, name: string) => {
-      classes[unescapeName(name)] = `${unescapeName(name)}_${suffix}`;
-      return `.${name}_${suffix}`;
-    });
-  const literals: string[] = [];
-  const mask = (match: string): string => {
-    literals.push(match);
-    return `${NUL}${literals.length - 1}${NUL}`;
-  };
-  // Strings and `url()` first, so a `:global(` inside a `content:` string is never unwrapped;
-  // then each `:global()` payload joins the same mask and comes back unscoped.
-  const masked = unwrapGlobal(maskProtected(css, mask), mask);
-  const scoped = inPreludes(masked, scopeSelector);
-  // Recursive: a `:global()` payload is masked AFTER the strings inside it were, so its literal
-  // holds their placeholders — one pass restored `html[data-theme='light']` as
-  // `html[data-theme=\0 0 \0]`, a selector that matched nothing. A literal only ever holds
-  // placeholders with LOWER indexes than its own, so the recursion ends.
-  const restore = (text: string): string =>
-    text.replace(
-      MASKED,
-      // The mask is dense and index-addressed, so a miss is impossible; `??` only keeps
-      // `noUncheckedIndexedAccess` honest.
-      (_match, index: string) => restore(literals[Number(index)] ?? ''),
-    );
-  return { css: restore(scoped), classes };
-}
-
-/**
- * `rewrite` applied to every qualified rule's prelude — the text before a `{` that is not an
- * at-rule's — and nothing else. A declaration ends at `;` or `}` and never reaches it: a font's
- * `local(Inter.Regular)` is not a class. The strings, comments and `url()`s are masked by then, so
- * no brace in this text is quoted.
- */
-function inPreludes(css: string, rewrite: (selector: string) => string): string {
-  let out = '';
-  let start = 0;
-  for (let at = 0; at < css.length; at += 1) {
-    const char = css[at];
-    if (char !== '{' && char !== '}' && char !== ';') continue;
-    const segment = css.slice(start, at);
-    out += char === '{' && !segment.trimStart().startsWith('@') ? rewrite(segment) : segment;
-    out += char;
-    start = at + 1;
-  }
-  return out + css.slice(start);
-}
-
-/** A class name as `class=""` spells it: every CSS escape resolved, a bad code point as U+FFFD. */
-function unescapeName(name: string): string {
-  return name.replace(
-    /\\([0-9a-fA-F]{1,6})[ \t\n]?|\\(.)/g,
-    (_match, hex?: string, char?: string) => {
-      if (hex === undefined) return char ?? '';
-      const point = Number.parseInt(hex, 16);
-      const valid = point > 0 && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff);
-      return String.fromCodePoint(valid ? point : 0xfffd);
-    },
-  );
-}
 
 /** The fix line for a stylesheet that names tokens `@ultimat3/ui/tokens` does not export. */
 const TOKEN_FIX =
@@ -404,28 +228,38 @@ function samePath(a: string, b: string): boolean {
   return canonical(a) === canonical(b);
 }
 
+/** A property of a value this process did not build: `undefined` for whatever will not be read. */
+const fieldOf = (value: unknown, key: string): unknown => {
+  try {
+    return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Where Sass located the failure. Its own line and column count from 0. */
+function sassPlace(error: unknown): CompilePlace | undefined {
+  const span = fieldOf(error, 'span');
+  const url = fieldOf(span, 'url');
+  const start = fieldOf(span, 'start');
+  const line = fieldOf(start, 'line');
+  const column = fieldOf(start, 'column');
+  if (!(url instanceof URL) || url.protocol !== 'file:') return undefined;
+  if (typeof line !== 'number' || typeof column !== 'number') return undefined;
+  const [text = ''] = (stringField(span, 'context') ?? '').split('\n');
+  return { file: fileURLToPath(url), line: line + 1, column: column + 1, text };
+}
+
 /**
  * ` (in <partial>:<line>)` when Sass located the failure in a file other than `file`: a clash two
  * `@forward`s make in a barrel is reported at the barrel's second forward, and a finding keeps
  * only the first line — without this the CLI cannot name the partial to edit (#1786). Empty for a
  * failure in the sheet itself, or with no file span.
  */
-function partialAt(error: unknown, file: string): string {
-  try {
-    const span = typeof error === 'object' && error !== null ? Reflect.get(error, 'span') : null;
-    const url: unknown =
-      typeof span === 'object' && span !== null ? Reflect.get(span, 'url') : null;
-    const start: unknown =
-      typeof span === 'object' && span !== null ? Reflect.get(span, 'start') : null;
-    const line: unknown =
-      typeof start === 'object' && start !== null ? Reflect.get(start, 'line') : null;
-    if (!(url instanceof URL) || url.protocol !== 'file:' || typeof line !== 'number') return '';
-    const partial = fileURLToPath(url);
-    return samePath(partial, file) ? '' : ` (in ${partial}:${String(line + 1)})`;
-  } catch {
-    return '';
-  }
-}
+const partialAt = (place: CompilePlace | undefined, file: string): string =>
+  place === undefined || samePath(place.file, file)
+    ? ''
+    : ` (in ${place.file}:${String(place.line)})`;
 
 export function compileStylesheet(file: string, source: string): CompiledStylesheet {
   let css: string;
@@ -441,11 +275,12 @@ export function compileStylesheet(file: string, source: string): CompiledStylesh
       () => {
         const sass = sassCompiler();
         const assets: [string, string][] = [];
+        const resolved: Resolution[] = [];
         const result = sass.compileString(source, {
           url: pathToFileURL(file),
           functions: sassAssetFunction(sass, assets, failed),
           loadPaths: [dirname(file)],
-          importers: [packageImporter(dirname(file))],
+          importers: [packageImporter(dirname(file), resolved)],
           style: 'compressed',
           // No `@charset`, no BOM — see `stripCharset`. Dart Sass writes one for any compressed
           // output holding a non-ASCII character, and re-emits an escaped `\\00b7` as the literal
@@ -458,9 +293,11 @@ export function compileStylesheet(file: string, source: string): CompiledStylesh
             loaded.protocol === 'file:' ? fileURLToPath(loaded) : undefined,
           ),
           assets,
+          resolved,
         };
       },
       assetsCurrent,
+      resolveLoad,
     );
     css = stripCharset(output.css);
     dependencies = output.loaded.filter(
@@ -472,9 +309,11 @@ export function compileStylesheet(file: string, source: string): CompiledStylesh
     // release can throw a value whose own read raises, and this frame is what turns a failed
     // compile into `X_PRERENDER_FAILED` naming the file — a laundered read leaves it a bare one.
     const first = namedGlobalClash(error) ?? renderThrowable(error).split('\n')[0];
+    const place = sassPlace(error);
     throw new PrerenderFailedError(
-      `${file} did not compile: ${first}${partialAt(error, file)}`,
+      `${file} did not compile: ${first}${partialAt(place, file)}`,
       `space(4)   // in ${file}: ${TOKEN_FIX}`,
+      place,
     );
   }
   if (!isCssModule(file)) return { css, classes: {}, dependencies };

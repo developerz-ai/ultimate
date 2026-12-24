@@ -84,8 +84,8 @@ function breakFinding(one: ApiBreak, lock: ApiLock, version: string, source: str
       : `exports \`${one.name}\`, changed from the declaration ${LOCK_PATH} recorded at ${lock.version} so that ${one.why}`;
   return {
     code: BREAK_CODE,
-    cause: `${one.specifier} ${what}, and no \`BREAKING —\` entry under CHANGELOG.md [Unreleased] or in docs/changelog/${version}.md names it — code that compiled against ${lock.version} may not compile now`,
-    fix: `${lock.format === 1 ? 'git fetch --tags origin && ' : ''}git diff ${quoteArg(`v${lock.version}`)} -- ${quoteArg(packageDirOf(source))}   # revert the change to \`${one.name}\`, or declare it on next: a "- **BREAKING —** (#N) \`${one.name}\` …" line under ## [Unreleased] in CHANGELOG.md, then bun run scripts/public-api.ts --write --json`,
+    cause: `${one.specifier} ${what}, and no \`BREAKING —\` entry in docs/changelog/unreleased.md or docs/changelog/${version}.md names it — code that compiled against ${lock.version} may not compile now`,
+    fix: `${lock.format === 1 ? 'git fetch --tags origin && ' : ''}git diff ${quoteArg(`v${lock.version}`)} -- ${quoteArg(packageDirOf(source))}   # revert the change to \`${one.name}\`, or declare it on next: a "- **BREAKING —** (#N) \`${one.name}\` …" line in docs/changelog/unreleased.md, then bun run scripts/public-api.ts --write --json`,
     at: source,
   };
 }

@@ -76,12 +76,16 @@ jobs:
     # minute; the bound is for a hung registry, which would otherwise hold the runner six hours.
     timeout-minutes: 10
     steps:
-      # `persist-credentials: false`: the setup's install runs dependency scripts, and the token must
-      # not sit in .git/config while they do. The push passes it explicitly, as bench.yml's does.
+      # `persist-credentials: false`: the push passes the token explicitly, as bench.yml's does.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      # Bun alone, never the setup composite: its install runs every dependency's install script, in
+      # a job whose token writes contents. The script imports only this repository's own files.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
 
       - name: raise every published range an advisory lands in
         id: floors
@@ -91,7 +95,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bun run scripts/advisory-floors.ts --write --json | tee floors.json
+          bun --no-install run scripts/advisory-floors.ts --write --json | tee floors.json
         # Not swallowed: the steps below key on this outcome and the last one fails the run.
         continue-on-error: true
 

@@ -17,8 +17,8 @@ import type {
   NatsRequestOptions,
   NatsSubscription,
 } from './nats-client';
+import { json, lowercased, message, STATUS_OK } from './nats-fake-message';
 
-const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const EMPTY = new Uint8Array(0);
 
@@ -26,7 +26,6 @@ const DEFAULT_VERSION = '2.11.17';
 const DEFAULT_URL = 'nats://fake.test:4222';
 const DEFAULT_BATCH = 1_000;
 
-const STATUS_OK = 0;
 const STATUS_EOB = 204;
 const STATUS_NOT_FOUND = 404;
 
@@ -78,28 +77,6 @@ interface BrokerPort {
   ): readonly NatsMessage[];
   release(client: FakeNatsClient): void;
 }
-
-const lowercased = (headers: NatsHeaders | undefined): ReadonlyMap<string, string> => {
-  const map = new Map<string, string>();
-  for (const [name, value] of headers ?? []) map.set(name.toLowerCase(), value);
-  return map;
-};
-
-/** `headers` must already be lowercase-keyed: `header()` is case-insensitive by lowering the ask. */
-const message = (
-  subject: string,
-  payload: Uint8Array,
-  status: number,
-  headers: ReadonlyMap<string, string>,
-): NatsMessage => ({
-  subject,
-  payload,
-  status,
-  header: (name: string) => headers.get(name.toLowerCase()),
-});
-
-const json = (subject: string, body: unknown): NatsMessage =>
-  message(subject, encoder.encode(JSON.stringify(body)), STATUS_OK, new Map());
 
 const unavailable = (reason: string): TransportUnavailableError =>
   new TransportUnavailableError({ transport: 'nats', reason });
@@ -245,6 +222,7 @@ export class FakeNatsBroker {
   readonly #clients = new Set<FakeNatsClient>();
   readonly #streams = new Map<string, StreamRecord>();
   readonly #failures: { readonly needle: string; remaining: number }[] = [];
+  readonly #cuts: { readonly needle: string; readonly after: number }[] = [];
   #messages: StoredMessage[] = [];
   #seq = 0;
   #up = true;
@@ -305,6 +283,16 @@ export class FakeNatsBroker {
     this.#failures.push({ needle, remaining: count });
   }
 
+  /**
+   * The next batch read whose subject contains `needle` answers its first `after` messages and then
+   * nothing: the connection dropped, or the server went silent, mid-batch. RESOLVES short, with no
+   * terminator, exactly as `nats`' `requestMany` does once its `maxWait` runs out — measured against
+   * a real server in `nats-batch-cut.live.test.ts`.
+   */
+  cut(needle: string, after = 0): void {
+    this.#cuts.push({ needle, after });
+  }
+
   #port(): BrokerPort {
     return {
       version: this.#version,
@@ -358,7 +346,9 @@ export class FakeNatsBroker {
       .sort((a, b) => a.seq - b.seq)
       .slice(0, batch);
     const replies = matched.map((stored) => this.#replyFor(stored));
-    // A batch always terminates: `204 EOB` behind results, `404` when the filter matched nothing.
+    const cut = this.#cuts.findIndex((entry) => subject.includes(entry.needle));
+    if (cut >= 0) return replies.slice(0, this.#cuts.splice(cut, 1)[0]?.after);
+    // A batch that finished says so: `204 EOB` behind results, `404` when the filter matched nothing.
     replies.push(
       message(subject, EMPTY, matched.length > 0 ? STATUS_EOB : STATUS_NOT_FOUND, new Map()),
     );

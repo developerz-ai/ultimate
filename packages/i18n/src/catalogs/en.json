@@ -245,6 +245,7 @@
       "edit": "Edit {entity}",
       "issues": "Check the highlighted fields",
       "save": "Save",
+      "secret-clear": "Clear the stored value",
       "secret-unchanged": "Leave empty to keep the stored value."
     },
     "group": {
@@ -746,6 +747,7 @@
     "tree": {
       "loading": "Loading children…"
     },
+    "unsent": "The server did not answer, so this may not have been sent. What you typed is still here. Try again in a moment.",
     "pane": {
       "resize": "Resize panes"
     },

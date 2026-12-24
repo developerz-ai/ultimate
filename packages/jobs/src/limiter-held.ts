@@ -4,9 +4,14 @@
 //
 // But ONE nested call at a time: parallel siblings queue for it, so a fan-out never runs N vendor
 // calls under one slot and one rate stamp — and never refuses the slot's own holder either.
+//
+// A nested call is waited for until it settles OR its job gives up on it. `stepTimeout` ends a step
+// whose body never reads its signal; a holder that went on waiting for that body kept the whole run
+// from settling, and the fleet's slot with it, for the life of the process.
 
 import { asyncContext } from '@ultimat3/core';
 import type { JobLimiter } from './limiter';
+import { onGivenUp, refuseIfOver } from './step-scope';
 
 /** One nested call on a lent admission: queued, then running, until its body settles. */
 interface Borrow {
@@ -40,7 +45,8 @@ const held = asyncContext<Holding>('the held limiters');
 /**
  * Run `fn` as a holder of `limiter`: nested calls inside may borrow this admission. Settles only
  * once every borrow it accepted has: the slot stays this holder's until no call runs on it, even
- * when `Promise.all` rejected on a first failure with a sibling still in flight.
+ * when `Promise.all` rejected on a first failure with a sibling still in flight. A borrow whose
+ * step or run timed out counts as settled, whatever its body does.
  */
 export function whileHolding<T>(limiter: JobLimiter, fn: () => Promise<T>): Promise<T> {
   return holding(limiter, fn, held.get()?.within ?? []);
@@ -91,6 +97,8 @@ const closesCycle = (borrow: Borrow): boolean => {
  * one whose wait would close a cycle with a sibling's, so the caller admits it afresh instead. Lent
  * to a sibling still in flight, it WAITS its turn: queued synchronously, so calls started in one
  * tick run in call order, one at a time, each after the one before settles (fulfilled or not).
+ * Its step or attempt over while it waits, its turn passes and `body` never starts: the retry makes
+ * that call, and this one late would be the second.
  */
 export function onHeldAdmission<T>(
   limiter: JobLimiter,
@@ -119,16 +127,27 @@ export function onHeldAdmission<T>(
     for (const around of borrow.within) around.inside.delete(borrow);
   };
   for (const around of borrow.within) around.inside.add(borrow);
+  const settle = (): void => {
+    borrow.settled = true;
+    handBack();
+  };
+  // Never while it is queued: the turn is not its own to hand on, and the next in line would start
+  // beside the call still ahead of both.
+  const letGo = (): void => {
+    if (!borrow.queued) settle();
+  };
   const run = async (): Promise<T> => {
+    const unhear = onGivenUp(letGo);
     try {
       await before;
       started();
+      refuseIfOver();
       // The borrower is itself a holder: its own nested calls borrow from it in turn.
       return await holding(limiter, body, [...outer.within, borrow]);
     } finally {
+      unhear();
       started();
-      borrow.settled = true;
-      handBack();
+      settle();
     }
   };
   return run();

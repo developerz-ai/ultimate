@@ -480,7 +480,7 @@ Installed by the preload on `expect`.
 |---|---|
 | `toBeUltimateError(code?)` | an `X_` code with a cause and a fix; the code when given |
 | `toDenyPolicy(context)` | the policy refuses that context |
-| `toEmitSteps(names)` | a job runs exactly those steps, in order |
+| `toEmitSteps(names)` | a job runs exactly those steps, in order; a name taken twice, or one the framework writes, is the worker's own refusal (`X_STEP_DUPLICATE`), `As of 2026-12-23` |
 | `toMatchOpenApi(committed)` | no operation removed, no parameter newly required |
 | `toBeWithinBudget(limit)` | a measured number is at or under the limit; a limit that is not a finite number (`undefined` from a renamed budget key, `NaN`, `Infinity`) throws `X_TEST_NUMBER_EXPECTED`, under `.not` too (`As of 2026-11-19`) |
 | `toRejectInput(input)` / `toAcceptInput(input)` | a schema's verdict on one input |
@@ -575,7 +575,14 @@ import { fire, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
 import { Menu, type MenuItem } from '@ultimat3/ui';
 
 declare const items: readonly MenuItem[];
-const menu = one(withAttr(renderNodes(Menu, { items }), 'role', 'menu'), 'the menu');
+const shown = renderNodes(Menu, {
+  items,
+  label: 'Post actions',
+  open: true,
+  onOpenChange: () => undefined,
+  trigger: () => null,
+});
+const menu = one(withAttr(shown, 'role', 'menu'), 'the menu');
 fire(menu, 'onKeyDown', { key: 'ArrowDown', preventDefault: () => undefined });
 ```
 
@@ -812,7 +819,7 @@ Enforced through it, keyed or not: `concurrency` and `whenBusy` — each pass is
 
 | Call | Runs | Answers |
 |---|---|---|
-| `crashProof(job, input)` | one clean run, then one per distinct boundary it crossed (each step write landing, each settle), the worker killed there and the next one reclaiming; then each again with the write's answer lost. A loop's steps named by row id (`fanout:${row.id}`, `page-3` — a uuid, a digit run, an 8+ character token with a digit) are one point, killed at its first and last row: the cost is the job's steps, never the rows seeded. Over `CRASH_POINT_BOUND` (32) points per mode it throws `X_JOB_CRASH_UNBOUNDED` after the clean run, never a pass | `{ boundaries, crossed, divergences, reruns }` — `boundaries` the kills, `crossed` every boundary they stand for. A divergence carries `error`, an `X_JOB_CRASH_DIVERGED` naming the effect and the step it follows — `throw report.divergences[0].error`. A rerun is at-least-once, reported, never red |
+| `crashProof(job, input)` | one clean run, then one per distinct boundary it crossed (each step write landing, each settle), the worker killed there and the next one reclaiming; then each again with the write's answer lost. A loop's steps named by row id (`fanout:${row.id}`, `page-3` — a uuid, a digit run, an 8+ character token with a digit) are one point, killed at its first and last row: the cost is the job's steps, never the rows seeded. Over `CRASH_POINT_BOUND` (128) points per mode it throws `X_JOB_CRASH_UNBOUNDED` after the clean run, never a pass | `{ boundaries, crossed, divergences, reruns }` — `boundaries` the kills, `crossed` every boundary they stand for. A divergence carries `error`, an `X_JOB_CRASH_DIVERGED` naming the effect and the step it follows — `throw report.divergences[0].error`. A rerun is at-least-once, reported, never red |
 | `simulateJobs({ jobs: [{ handle, input }], workers, faults, invariant })` | `seeds` (20) seeds from `seed` (1), N workers, every driver call interleaved and faulted by a seeded picker: `kill`, `answer-lost`, `lease-lapse`, `duplicate-claim`, `clock-jump` (`ALL_FAULTS`) | throws `X_JOB_SIM_INVARIANT` with the seed and its faults when `invariant(state)` throws or answers `false`; `X_JOB_SIM_NONDETERMINISTIC` when one seed traces two ways. `x test job --seed <n>` replays one |
 
 A `compensates: true` job is also forced to fail for good and killed while it unwinds: each `compensate:*` once, last in first out. A kill inside `step.run(…, { once: true })` ends `X_STEP_OUTCOME_UNKNOWN` and is green. Postgres is not simulated. The reference: `examples/dummy/apps/web/app/posts/jobs.job.test.ts`.
@@ -985,6 +992,30 @@ empty `users` are `X_INVARIANT`.
 `LOG_LEVEL=info bun test <file>` is how to read the lines. A level above `info` filters the
 terminal and never the logger, so a test asserting on an `info` audit line passes under
 `LOG_LEVEL=error`. `As of 2026-10`.
+
+## A warning on a green test
+
+A test that passes on something production would not do prints one line on stderr, once per run,
+whatever `LOG_LEVEL` is, marked `test warning: <cause> — fix: <fix>`. `testWarningsIn(output)` reads them
+back from a run's output. `As of 2026-12-23`; each is a failure from the next major.
+
+| The line says | Because |
+|---|---|
+| a mock an earlier test or test file left answered, or an `allowHost` one made let a dial out | run alone, that call is `X_TEST_NETWORK_SEALED`: the test passes on its neighbour |
+| `requestLog()` answered calls an earlier test file made | the assertion can pass on requests this file never sent |
+| an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
+| the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only |
+| the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
+| the memory mail driver kept a recipient that is not one address | a mail server refuses it for good, and the job dead-letters |
+| the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
+| `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
+| `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
+| `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
+| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+
+† `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
+too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files
+after it that never ran). The default is `warn`; the next major's is `strict`.
 
 ## An N+1 fails the test it happened in
 
@@ -1368,7 +1399,7 @@ actor, after the tenant proof. Source: `packages/testing/src/exercise-crash.ts`,
 | Runs | committed on the pass's scratch database, after the control. A job body runs outside every transaction, so no rollback scope can hold its writes, and an effect is counted when it commits |
 | Oracle | the effect multiset — row writes through a repository, mail, calls out, enqueues — of each killed run against the clean one. Raw SQL is no effect, and reads are none |
 | A job with no step | one boundary, before the ack: an effect in its body runs again on the retry |
-| A sweep | one step per row is one kill point when the step is named by the row's id: a job over 1,500 seeded rows costs the runs one over 3 does. Steps named otherwise (a slug, an email) past 32 points are `unproven`, `X_JOB_CRASH_UNBOUNDED` |
+| A sweep | one step per row is one kill point when the step is named by the row's id: a job over 1,500 seeded rows costs the runs one over 3 does. Steps named otherwise (a slug, an email) past 128 points are `unproven`, `X_JOB_CRASH_UNBOUNDED` |
 
 | `crash.verdict` | When | Red |
 |---|---|---|

@@ -71,7 +71,10 @@ export interface ModalController {
   release(): void;
   /** The request ended without `present`: a frame with no content goes, an open modal is idle. */
   settle(): void;
-  /** Escape, a native close, a link to the page beneath: Back when this router pushed the entry. */
+  /**
+   * A link to the page beneath (its Cancel), `closeModal()`: Back when this router pushed the entry,
+   * as Escape and a native close go too. What was typed goes with it; those keep it.
+   */
   close(): void;
   /** The hash names no modal for this tab: dropped in place, the page stays. */
   clear(): void;
@@ -112,7 +115,8 @@ function label(dialog: HTMLDialogElement, title: string): void {
 
 /**
  * `abandon` aborts the request a frame is waiting on — called when the visitor closes it (Escape,
- * the close button, Back) before its answer arrived, never when the router itself moves on.
+ * the close button, Back) before its answer arrived, never when the router itself moves on. `hold`
+ * is handed what the modal showed when anything takes it away but its own Cancel (`keepText`).
  */
 export function modalController(
   win: Window,
@@ -120,6 +124,7 @@ export function modalController(
   ran: Set<string>,
   head: WeakSet<Element>,
   abandon: () => void = () => undefined,
+  hold: (root: Element, url: string) => void = () => undefined,
 ): ModalController {
   const doc = win.document;
   let dialog: HTMLDialogElement | undefined;
@@ -132,6 +137,14 @@ export function modalController(
   let title = '';
   /** A close is under way (a Back in flight): a second Escape must not go Back twice. */
   let leaving = false;
+  /** Its Cancel, or the app's `closeModal()`: what was typed is meant to go with it. */
+  let discard = false;
+
+  /** Escape, a press beside it, Back, a reload, a step deeper: nobody said to throw the text away. */
+  const keepText = (): void => {
+    if (dialog !== undefined && openAt !== undefined && !discard) hold(dialog, openAt);
+    discard = false;
+  };
 
   const owned = (): boolean => {
     // The modal the entry on screen was pushed for — a path, compared with the one open.
@@ -146,6 +159,7 @@ export function modalController(
     }
     const open = dialog;
     if (open === undefined) return;
+    keepText();
     dialog = undefined;
     openAt = undefined;
     leaving = false;
@@ -166,7 +180,11 @@ export function modalController(
       scroll: [win.scrollX, win.scrollY] as const,
       doc: rendered(),
     };
-    win.history.replaceState({ ...state, [STATE_KEY]: entry }, '', rendered());
+    win.history.replaceState(
+      { ...state, [STATE_KEY]: entry },
+      '',
+      withoutFragment(win.location.href),
+    );
   };
 
   const close = (): void => {
@@ -238,6 +256,8 @@ export function modalController(
     doc.body.append(open);
     raiseModal(open);
     unkeep = keepModal(doc, open, close);
+    // The same listener every time, so it is there once; with no modal open it keeps nothing.
+    win.addEventListener('pagehide', keepText);
     return open;
   };
 
@@ -282,6 +302,7 @@ export function modalController(
     // as the visitor closing, and reopening is the work this frame exists to do once.
     const fresh = dialog === undefined;
     const open = dialog ?? raise(parseModalRoutes(metaOf(doc, NAVIGATION_MODALS_META)));
+    keepText();
     disposeIslands(open);
     dialog = open;
     openAt = at;
@@ -301,7 +322,7 @@ export function modalController(
       const state = {
         [STATE_KEY]: { scroll: [win.scrollX, win.scrollY], doc: rendered(), modal: at },
       };
-      const url = modalLocation(rendered(), at);
+      const url = modalLocation(win.location.href, at);
       if (history === 'push') win.history.pushState(state, '', url);
       else win.history.replaceState(state, '', url);
     }
@@ -342,7 +363,10 @@ export function modalController(
       pending = false;
     },
     settle,
-    close,
+    close() {
+      discard = openAt !== undefined;
+      close();
+    },
     clear() {
       clearEntry();
       dismiss();

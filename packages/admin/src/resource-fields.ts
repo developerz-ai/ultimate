@@ -92,6 +92,8 @@ export function deriveField(
     ...(relation === undefined ? {} : { relation }),
     ...(override?.hintKey === undefined ? {} : { hintKey: override.hintKey }),
     ...(override?.on === undefined ? {} : { on: override.on }),
+    ...(column.nullable ? { nullable: true } : {}),
+    columnKind: column.kind,
   };
 }
 
@@ -111,6 +113,7 @@ export function secretField(
     widget: 'secret-input',
     labelKey: override?.labelKey ?? `admin.${entity.$name}.field.${column.name}`,
     required: !column.nullable,
+    ...(column.nullable ? { nullable: true } : {}),
     readOnly: false,
     sensitive: true,
     inList: false,

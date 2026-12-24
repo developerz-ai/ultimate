@@ -460,4 +460,30 @@ describe('a resource action over MCP decides on the row it names', () => {
     expect(result).toEqual({ ok: true, data: 'touched' });
     expect(calls.calls).toContain(`find:${ID}`);
   });
+
+  test('an argument named `__proto__` reaches the handler as an argument, and names no other', async () => {
+    const seen: Readonly<Record<string, unknown>>[] = [];
+    const calls = recordingRepo();
+    const approve = {
+      ...touch,
+      handle: async ({ input }: { input: Readonly<Record<string, unknown>> }): Promise<unknown> => {
+        seen.push(input);
+        return 'done';
+      },
+    };
+    const authz = staticAuthz(GRANTS);
+    const app = defineAdmin({
+      entities: [doc],
+      resources: { admin_dispatch_doc: { repo: calls.repo, actions: [approve as never] } },
+      auth: { actor: (): AdminActor | null => ACTOR, authz },
+    });
+    const ctx: CrudCtx = { actor: ACTOR, authz, audit: memoryAuditLog(), requestId: 'r' };
+    // As it arrives: `JSON.parse` makes the name an own property, and an action takes extra ones.
+    const input = JSON.parse(`{"id":"${ID}","note":"n","__proto__":{"approved":true}}`);
+    const result = await callAdminTool(app, ctx, 'admin.action.admin_dispatch_doc.touch', input);
+    expect(result).toEqual({ ok: true, data: 'done' });
+    expect(seen[0]?.['note']).toBe('n');
+    expect(seen[0]?.['approved']).toBeUndefined();
+    expect(Object.keys(seen[0] ?? {})).toContain('__proto__');
+  });
 });

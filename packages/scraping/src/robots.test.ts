@@ -195,3 +195,46 @@ describe('unit · robots rules compare percent-encoded paths (RFC 9309 §2.2.2)'
     expect(robotsAllows(rules, '/search')).toBe(true);
   });
 });
+
+describe('unit · RFC 9309, by its own examples', () => {
+  const allowed = (text: string, path: string, agent = 'mybot'): boolean =>
+    robotsAllows(parseRobots(text, agent), path);
+
+  test('§2.2: a line ends at CR, LF or CRLF', () => {
+    for (const end of ['\r', '\n', '\r\n']) {
+      const file = ['User-agent: *', 'Disallow: /private', ''].join(end);
+      expect(allowed(file, '/private')).toBe(false);
+      expect(allowed(file, '/public')).toBe(true);
+    }
+  });
+
+  test.each([
+    ['/foo/bar?baz=quz', '/foo/bar?baz=quz'],
+    ['/foo/bar?baz=https://foo.bar', '/foo/bar?baz=https%3A%2F%2Ffoo.bar'],
+    ['/foo/bar?baz=https%3a%2f%2ffoo.bar', '/foo/bar?baz=https://foo.bar'],
+    ['/foo/bar/\u30c4', '/foo/bar/%E3%83%84'],
+    ['/foo/bar/%E3%83%84', '/foo/bar/%E3%83%84'],
+    ['/foo/bar/%62%61%7A', '/foo/bar/baz'],
+    ['/foo/bar/baz', '/foo/bar/%62%61%7a'],
+  ])('§2.2.2: Disallow: %s refuses %s', (rule, path) => {
+    expect(allowed(`User-agent: *\nDisallow: ${rule}`, path)).toBe(false);
+  });
+
+  test('§2.2.2: an encoded RESERVED character in a path is not the character', () => {
+    expect(allowed('User-agent: *\nDisallow: /a/b', '/a%2Fb')).toBe(true);
+    expect(allowed('User-agent: *\nDisallow: /a%2Ab', '/axxb')).toBe(true);
+  });
+
+  test('§5.1: a group with no rules is a group, so the wildcard one does not apply', () => {
+    const file =
+      'User-agent: *\nDisallow: /\n\nUser-agent: barbot\nDisallow: /x\n\nUser-agent: quxbot\n';
+    expect(allowed(file, '/page', 'quxbot')).toBe(true);
+    expect(allowed(file, '/page', 'barbot')).toBe(true);
+    expect(allowed(file, '/page', 'other')).toBe(false);
+  });
+
+  test('§2.2.2: /robots.txt itself is always allowed', () => {
+    expect(allowed('User-agent: *\nDisallow: /', '/robots.txt')).toBe(true);
+    expect(allowed('User-agent: *\nDisallow: /', '/robots.txt.bak')).toBe(false);
+  });
+});

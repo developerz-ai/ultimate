@@ -90,8 +90,8 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 | `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
-| `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, which outranks a later one. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
-| `not(p)` | inverts — except `X_UNAUTHENTICATED`, which propagates unchanged |
+| `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
+| `not(p)` | inverts — except `X_UNAUTHENTICATED` and a predicate that gave no answer (a Promise, `undefined`, `1`), which propagate unchanged |
 
 `not()` never turns "there is no actor" into an allow. `can()` denies a null actor with
 `X_UNAUTHENTICATED`, and inverting that would make `not(can('order:internal'))` — the natural
@@ -100,6 +100,13 @@ internal one. `or()` is what makes that true of a whole TREE rather than only of
 child: it used to report the LAST denial, so `not(or(can('order:internal'), deny('read-only mode')))`
 **allowed an anonymous caller** — `deny`'s `X_FORBIDDEN` had overwritten the code `not()` had to
 recognise.
+
+`not()` never turns a broken predicate into an allow either (`As of 2026-12`). `not(can('post:read',
+async ({ row }) => row.banned))` got a Promise, denied it, and inverted the denial: every banned actor
+was let in. Such a denial is now marked and propagates through `not`, `or` and `and` in any nesting,
+on the before-input gate and per row in `evaluateEach`; a hand-built `Policy` whose `run()` returns no
+decision is held to the same rule. The rule is named once per process by a `log.record` warning,
+`policy.predicate_non_answer` (`rule`, `returned`, `cause`, `fix`), and `explain()` names the clause.
 
 `and()` and `or()` refuse an empty clause list at the call that builds them. Nobody writes `and()`;
 they write `and(...requiredCaps.map(can))` over a config-driven list that filters to nothing — and
@@ -256,7 +263,7 @@ A predicate — `can(p, fn)` or `definePolicy`'s `check` — allows only by retu
 `{ allowed: true }` decision. `false` denies, and so does anything that is neither a boolean nor a
 decision (`undefined` from a forgotten `return`, `1`, `{ allowed: 'yes' }`): with `check` under
 the declared `deny` key, with `can()` as `<permission> predicate returned neither a boolean nor a
-decision`. Never a bare `TypeError`, and never an allow.
+decision`. Never a bare `TypeError`, never an allow, and never inverted by `not()`.
 
 `enforce(surface, policy, args)` dispatches over that table with `Object.hasOwn`, and a surface
 with no adapter is `X_POLICY_SURFACE_UNKNOWN`. Not a formality: the table is an object literal, so

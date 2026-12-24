@@ -25,8 +25,18 @@ strings: format those with `Intl` via [@ultimat3/money](../money) and [@ultimat3
 ```ts
 // the app's own packages/i18n/src/index.ts — its whole i18n module
 import { defineCatalogs, type TranslationKey, type Translator, useI18n } from '@ultimat3/i18n';
-import en from '../catalogs/en.json';
-import es from '../catalogs/es.json';
+
+// In an app these two lines are the catalog files `x i18n check` audits:
+//   import en from '../catalogs/en.json';
+//   import es from '../catalogs/es.json';
+const en = {
+  nav: { home: 'Home' },
+  posts: { likes: '{count} like', likes_plural: '{count} likes' },
+};
+const es = {
+  nav: { home: 'Inicio' },
+  posts: { likes: '{count} me gusta', likes_plural: '{count} me gusta' },
+};
 
 export const catalogs = defineCatalogs({ default: 'en', locales: { en, es } });
 

@@ -32,7 +32,9 @@ export function parseRobots(text: string, agent: string): RobotsRules {
   const groups = new Map<string, RobotsRule[]>();
   let current: string[] = [];
   let inGroup = false;
-  for (const raw of text.split('\n')) {
+  // RFC 9309 §2.2: `EOL = CR / LF / CRLF`. Split on LF alone, a CR-only file was one long comment-less
+  // line, its rules read as part of the agent's name, and every page was allowed.
+  for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = raw.split('#')[0]?.trim() ?? '';
     if (line === '') continue;
     const colon = line.indexOf(':');
@@ -42,7 +44,11 @@ export function parseRobots(text: string, agent: string): RobotsRules {
     if (field === 'user-agent') {
       if (inGroup) current = [];
       inGroup = false;
-      current.push(value.toLowerCase());
+      const name = value.toLowerCase();
+      current.push(name);
+      // A group is one from its first line (§5.1): with no rules it allows everything, and the
+      // wildcard group does not apply in its place.
+      if (!groups.has(name)) groups.set(name, []);
       continue;
     }
     if (field !== 'allow' && field !== 'disallow') continue;
@@ -64,13 +70,30 @@ export function parseRobots(text: string, agent: string): RobotsRules {
  * RFC 9309 §2.2.2: a rule and a URL path are compared percent-encoded. A rule is the site author's
  * text (`/café`) and a URL's `pathname` arrives encoded (`/caf%C3%A9`), so a raw comparison never
  * matched a non-ASCII rule and the page was fetched. Every character outside printable ASCII is
- * encoded as UTF-8 and every `%xx` upper-cased, on both sides. Printable ASCII is left alone: a
- * rule's `?`, `*` and `$` keep their meaning, which a URL pathname serializer would encode away.
+ * encoded as UTF-8 and every `%xx` upper-cased, on both sides — but an octet of an UNRESERVED
+ * character, which is decoded (`%62%61%7A` is `baz`). Printable ASCII is left alone: a rule's `?`,
+ * `*` and `$` keep their meaning, which a URL pathname serializer would encode away.
  */
 const encodedPath = (text: string): string =>
   text
     .replace(/[^\x21-\x7E]/gu, (char) => encodeURIComponent(char))
-    .replace(/%[0-9a-f]{2}/gi, (octet) => octet.toUpperCase());
+    .replace(/%[0-9a-f]{2}/gi, (octet) => {
+      const char = String.fromCharCode(Number.parseInt(octet.slice(1), 16));
+      return UNRESERVED.test(char) ? char : octet.toUpperCase();
+    });
+
+/** RFC 3986 §2.3: encoded or not, these are the same character everywhere in a URL. */
+const UNRESERVED = /[A-Za-z0-9\-._~]/;
+
+/**
+ * The RFC's own table row: in a QUERY `/` and `:` need no encoding, so `?u=https%3A%2F%2Fx` and
+ * `?u=https://x` are one address. In a path `%2F` is a different one, and stays so.
+ */
+const plainQuery = (text: string): string => {
+  const query = text.indexOf('?');
+  if (query === -1) return text;
+  return text.slice(0, query) + text.slice(query).replaceAll('%3A', ':').replaceAll('%2F', '/');
+};
 
 /**
  * `/private/*.pdf$` — the two wildcards robots.txt defines, and no others, matched by WALKING the
@@ -120,11 +143,18 @@ const patternMatches = (pattern: string, path: string): boolean => {
  * naive "first disallow wins" reading refuses paths an operator explicitly re-allowed.
  */
 export function robotsAllows(rules: RobotsRules, rawPath: string): boolean {
+  // §2.2.2: "The /robots.txt URI is implicitly allowed."
+  if (rawPath === '/robots.txt') return true;
   const path = encodedPath(rawPath);
+  const plain = plainQuery(path);
+  // As written, or as the same address spelled the other way: a rule never matches LESS for it.
+  const matches = (pattern: string): boolean =>
+    patternMatches(pattern, path) ||
+    (path.includes('?') && patternMatches(plainQuery(pattern), plain));
   let verdict = true;
   let best = -1;
   for (const rule of rules.rules) {
-    if (!patternMatches(rule.path, path)) continue;
+    if (!matches(rule.path)) continue;
     const weight = rule.path.length;
     if (weight > best || (weight === best && rule.allow)) {
       best = weight;

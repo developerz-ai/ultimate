@@ -1,0 +1,80 @@
+// The page double an app's live-island test stands on, driven by the realtime client itself: the
+// real `useQuery` dials it, speaks frames through it, and finds no page once it is disposed.
+
+import { afterEach, describe, expect, test } from 'bun:test';
+import { PROTOCOL_VERSION, useQuery } from '@ultimat3/realtime';
+import { installPageRuntime } from '@ultimat3/realtime/page-runtime';
+import type { LiveIslandPage } from './live-island-page';
+import { liveIslandPage } from './live-island-page';
+
+const NATIVE = globalThis.WebSocket;
+const until = async (done: () => boolean): Promise<void> => {
+  for (let turn = 0; turn < 200 && !done(); turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+
+let page: LiveIslandPage | undefined;
+afterEach(() => {
+  page?.[Symbol.dispose]();
+  page = undefined;
+  globalThis.WebSocket = NATIVE;
+});
+
+/** What `mountIsland({ globals: { WebSocket: page.WebSocket } })` and the chunk's bootstrap do. */
+function open(...options: Parameters<typeof liveIslandPage>): LiveIslandPage {
+  page = liveIslandPage(...options);
+  Reflect.set(globalThis, 'WebSocket', page.WebSocket);
+  installPageRuntime();
+  return page;
+}
+
+describe('liveIslandPage', () => {
+  test('a live hook dials the page’s one socket, and a delivered snapshot is its rows', async () => {
+    const { sockets } = open();
+    const list = useQuery<{ id: string }>({ name: 'feed', live: true }, {});
+    await until(() => sockets.length > 0);
+    expect(sockets).toHaveLength(1);
+    const [socket] = sockets;
+    expect(socket?.url).toStartWith('ws://localhost:3001');
+
+    socket?.open();
+    await until(() => socket?.frames().some((frame) => frame.type === 'subscribe') === true);
+    const frames = socket?.frames() ?? [];
+    expect(frames[0]).toMatchObject({ type: 'hello', v: PROTOCOL_VERSION, buildId: 'test' });
+    const subscribe = frames.find((frame) => frame.type === 'subscribe');
+    expect(subscribe).toMatchObject({ target: { kind: 'query', qid: 'feed' } });
+    expect(list().status).toBe('pending');
+
+    socket?.deliver({
+      type: 'snapshot',
+      v: PROTOCOL_VERSION,
+      sid: subscribe?.type === 'subscribe' ? subscribe.sid : '',
+      rows: [{ id: 'p1' }],
+      cursor: { qid: 'q', lsn: '1', ids: ['p1'], at: 0 },
+      entity: 'posts',
+    });
+    await until(() => list().status !== 'pending');
+    expect(list()).toMatchObject({ status: 'ready', data: [{ id: 'p1' }] });
+    list.release();
+  });
+
+  test('the sync target is the caller’s when it names one', async () => {
+    const { sockets } = open({ url: 'ws://sync.test:9', buildId: 'b7' });
+    useQuery({ name: 'feed', live: true }, {});
+    await until(() => sockets.length > 0);
+    expect(sockets[0]?.url).toStartWith('ws://sync.test:9');
+  });
+
+  test('disposed, the page is gone: the next one starts with no socket of this one’s', async () => {
+    const first = open();
+    useQuery({ name: 'feed', live: true }, {});
+    await until(() => first.sockets.length > 0);
+    first[Symbol.dispose]();
+    expect(useQuery({ name: 'feed', live: true }, {})().status).toBe('pending');
+    const second = open();
+    useQuery({ name: 'feed', live: true }, {});
+    await until(() => second.sockets.length > 0);
+    expect([first.sockets.length, second.sockets.length]).toEqual([1, 1]);
+  });
+});

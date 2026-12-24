@@ -28,12 +28,23 @@ export const FORM = [
   '<button type="submit">Save</button></form>',
 ].join('');
 
+/** What the app draws at `/new`: the generated resource's own columns, `archivedAt` among them. */
+const NEW_FORM = FORM.replace(
+  '<button',
+  '<input name="archivedAt" type="datetime-local" value=""><button',
+);
+
+/** The admin's own reading of that box: minutes of UTC or nothing, anything else a 422. */
+const readsInstant = (text: string | null): boolean =>
+  text === null || text === '' || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(text);
+
 /** The version the edit form renders — escaped, as the renderer writes an attribute. */
 export const VERSION = 'h1:key&v';
 export const EDIT_FORM = [
   `<form class="f" method="post" action="/admin/smoke_resources/${ID}/edit">`,
   '<input type="hidden" name="_version" value="h1:key&amp;v">',
   '<input name="title" type="text" value="smoke row" required>',
+  '<input name="archivedAt" type="datetime-local" value="2026-01-02T03:04">',
   '<button type="submit">Save</button></form>',
 ].join('');
 
@@ -79,13 +90,17 @@ export const fakeApp = (
       if (one.path.endsWith('/edit') && posted.get('_version') !== VERSION) {
         return new Response('<p>Someone changed this row after you opened it</p>', { status: 409 });
       }
+      if (!readsInstant(posted.get('archivedAt'))) {
+        const said = '<li>archivedAt: expected a UTC instant</li>';
+        return new Response(`<div class="x-admin-issues">${said}</div>`, { status: 422 });
+      }
       if (one.path.endsWith('/new')) rows.push(ID);
       return new Response(null, {
         status: 303,
         headers: { location: `/admin/smoke_resources/${ID}` },
       });
     }
-    if (one.path.endsWith('/new')) return new Response(FORM);
+    if (one.path.endsWith('/new')) return new Response(NEW_FORM);
     if (one.path.endsWith('/edit')) return new Response(EDIT_FORM);
     return new Response(rows.map((id) => `<tr data-row="${id}"><td>x</td></tr>`).join(''));
   };

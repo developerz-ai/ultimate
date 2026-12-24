@@ -122,12 +122,194 @@ describe('route facts', () => {
     const before = fixtureManifest();
     const trimmed = JSON.parse(JSON.stringify(before)) as typeof before;
     for (const fact of trimmed.routes) {
-      for (const field of ['surface', 'offline', 'hydrate', 'budget', 'revalidateTags']) {
+      for (const field of [
+        'surface',
+        'offline',
+        'hydrate',
+        'budget',
+        'revalidateTags',
+        'permissions',
+        'cache',
+      ]) {
         delete (fact as unknown as Record<string, unknown>)[field];
       }
     }
     expect(
       diffManifest(trimmed, before).changes.filter((c) => c.path.startsWith('routes./posts.')),
     ).toEqual([]);
+  });
+});
+
+// Who a page answers, and who may keep the answer. A page's guard may be written by the app's own
+// function over `defineRoute`, so one edit there opens every page it builds and moves no page file:
+// the manifest is where it shows. Nothing calls a page by contract, so no move of its gate breaks
+// anyone; one that opens it is listed apart, in `exposed`.
+describe('route access', () => {
+  type Access = Pick<Route, 'permissions' | 'cache' | 'render'>;
+  const members = (access: Partial<Access>) =>
+    fixtureManifest({
+      routes: route({ url: '/members', surface: 'app', render: 'ssr', ...access }),
+    });
+  const diffOf = (before: Partial<Access>, after: Partial<Access>) =>
+    diffManifest(members(before), members(after));
+  const accessOf = (before: Partial<Access>, after: Partial<Access>) =>
+    diffOf(before, after).changes.filter((change) => change.path.startsWith('routes./members.'));
+  const gated = { permissions: ['org:read'], cache: 'no-store' } as const;
+  const open = { permissions: 'public', cache: 'shared' } as const;
+
+  test('a gate removed is an exposure: the page, the old rule, the new one, one change', () => {
+    const diff = diffOf(gated, open);
+    expect(diff.exposed).toEqual([
+      {
+        kind: 'additive',
+        path: 'routes./members.permissions',
+        detail:
+          'gate removed org:read -> public; everyone is served, and a shared cache may keep it',
+        exposes: { url: '/members', fact: 'permissions', was: ['org:read'], now: [] },
+      },
+    ]);
+    expect(diff.hasBreaking).toBe(false);
+    expect(accessOf(gated, open)).toEqual([...(diff.exposed ?? [])]);
+    expect(accessOf(gated, { ...open, cache: 'no-store' })[0]?.detail).toBe(
+      'gate removed org:read -> public; everyone is served',
+    );
+  });
+
+  // A mounted page asks for a pair. Losing one of it admits people the committed rule refused.
+  test('a permission dropped from a pair is an exposure; the order of a pair is not a change', () => {
+    const pair = { ...gated, permissions: ['admin:read', 'posts:read'] };
+    expect(diffOf(pair, { ...gated, permissions: ['admin:read'] }).exposed).toEqual([
+      {
+        kind: 'additive',
+        path: 'routes./members.permissions',
+        detail:
+          'gate loosened admin:read + posts:read -> admin:read; visitors without posts:read are served',
+        exposes: {
+          url: '/members',
+          fact: 'permissions',
+          was: ['admin:read', 'posts:read'],
+          now: ['admin:read'],
+        },
+      },
+    ]);
+    expect(accessOf(pair, { ...pair, permissions: ['posts:read', 'admin:read'] })).toEqual([]);
+  });
+
+  test('a public page a shared cache may newly keep is an exposure', () => {
+    for (const from of ['no-store', 'private'] as const) {
+      const diff = diffOf({ permissions: 'public', cache: from }, open);
+      expect(diff.hasBreaking).toBe(false);
+      expect(diff.exposed).toEqual([
+        {
+          kind: 'additive',
+          path: 'routes./members.cache',
+          detail: `cache ${from} -> shared; a shared cache may keep one visitor's page and answer others with it`,
+          exposes: { url: '/members', fact: 'cache', was: [from], now: ['shared'] },
+        },
+      ]);
+    }
+  });
+
+  // Whoever holds the new permission alone was refused by the committed rule.
+  test('one permission for another is an exposure, alone or in a pair', () => {
+    const pair = { ...gated, permissions: ['admin:read', 'posts:read'] };
+    const swapped = { ...gated, permissions: ['admin:read', 'other:read'] };
+    expect(diffOf(pair, swapped).exposed).toEqual([
+      {
+        kind: 'additive',
+        path: 'routes./members.permissions',
+        detail:
+          'permission changed admin:read + posts:read -> admin:read + other:read; visitors with other:read and without posts:read are served',
+        exposes: {
+          url: '/members',
+          fact: 'permissions',
+          was: ['admin:read', 'posts:read'],
+          now: ['admin:read', 'other:read'],
+        },
+      },
+    ]);
+    const renamed = diffOf(gated, { ...gated, permissions: ['org:write'] });
+    expect(renamed.hasBreaking).toBe(false);
+    expect((renamed.exposed ?? []).map((change) => change.detail)).toEqual([
+      'permission changed org:read -> org:write; visitors with org:write and without org:read are served',
+    ]);
+  });
+
+  test('a gate added and one more permission are internal: they open nothing', () => {
+    expect(accessOf(gated, { ...gated, permissions: ['org:read', 'org:write'] })).toEqual([
+      {
+        kind: 'internal',
+        path: 'routes./members.permissions',
+        detail: 'gate tightened org:read -> org:read + org:write',
+      },
+    ]);
+    expect(accessOf(open, gated)).toEqual([
+      { kind: 'internal', path: 'routes./members.cache', detail: 'cache shared -> no-store' },
+      {
+        kind: 'internal',
+        path: 'routes./members.permissions',
+        detail: 'gate added public -> org:read',
+      },
+    ]);
+  });
+
+  // `static` and `isr` render as nobody, so there is no visitor's page to keep.
+  test('a per-request page that becomes static or isr exposes nothing', () => {
+    for (const render of ['static', 'isr'] as const) {
+      const diff = diffOf(
+        { permissions: 'public', cache: 'no-store', render: 'stream' },
+        { ...open, render },
+      );
+      expect(diff.exposed).toEqual([]);
+      expect(routePaths(diff.internal)).toEqual([
+        'routes./members.cache',
+        'routes./members.render',
+      ]);
+    }
+  });
+
+  // The other way round: what the shared cache held was rendered as nobody, and now is not.
+  test('a static or isr page that renders per request, its cache still shared, is an exposure', () => {
+    for (const render of ['static', 'isr'] as const) {
+      const diff = diffOf({ ...open, render }, { ...open, render: 'ssr' });
+      expect(diff.hasBreaking).toBe(false);
+      expect(diff.exposed).toEqual([
+        {
+          kind: 'additive',
+          path: 'routes./members.cache',
+          detail: `render ${render} -> ssr, cache shared; a shared cache may keep one visitor's page and answer others with it`,
+          exposes: { url: '/members', fact: 'cache', was: [render], now: ['ssr'] },
+        },
+      ]);
+      // As the framework writes a stream, and an `ssr` page that withholds itself: kept by nobody.
+      const kept = { permissions: 'public', cache: 'no-store' } as const;
+      expect(diffOf({ ...open, render }, { ...kept, render: 'stream' }).exposed).toEqual([]);
+      expect(diffOf({ ...open, render }, { ...kept, render: 'ssr' }).exposed).toEqual([]);
+    }
+    expect(diffOf({ ...open, render: 'static' }, { ...open, render: 'isr' }).exposed).toEqual([]);
+    expect(diffOf(open, { ...open, render: 'stream' }).exposed).toEqual([]);
+  });
+
+  test('a cache that narrows is internal', () => {
+    expect(accessOf({ cache: 'private' }, { cache: 'no-store' })).toEqual([
+      { kind: 'internal', path: 'routes./members.cache', detail: 'cache private -> no-store' },
+    ]);
+  });
+
+  // Absence is no evidence: the first diff after an upgrade compares against a file with no such
+  // field, and must not report one page.
+  test('a manifest written before these facts reports nothing, whatever the page is now', () => {
+    for (const now of [gated, open]) {
+      expect(accessOf({}, now)).toEqual([]);
+      expect(accessOf(now, {})).toEqual([]);
+    }
+  });
+
+  test('a hand-edited value it cannot read is no evidence either', () => {
+    for (const value of [null, 7, 'org:read', [7], {}]) {
+      const damaged = JSON.parse(JSON.stringify(members(gated))) as ReturnType<typeof members>;
+      Object.assign(damaged.routes[0] ?? {}, { permissions: value, cache: value });
+      expect(diffManifest(damaged, members(open)).exposed).toEqual([]);
+    }
   });
 });

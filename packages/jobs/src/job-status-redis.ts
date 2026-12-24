@@ -3,8 +3,12 @@
 // The cancel is `SQL_CANCEL`'s write in this driver's key layout (`driver-redis.ts`).
 
 import { isJobState } from './driver';
-import { ENDED, LIVE, NOW_OF } from './driver-redis-scripts';
+import { NEXT_RUN_STEP } from './driver-enqueue';
+import { START_NEXT } from './driver-redis-enqueue-scripts';
+import { ENDED, NOW_OF } from './driver-redis-scripts';
+import { COMPENSATE_PREFIX, UNWINDING_STEP } from './errors-saga';
 import type { JobStatusRow, TenantJobs } from './job-status-port';
+import { CANCELLED_UNWIND, OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
 
 /** The fields a status reply carries, in this order. `progress` is not kept by this driver. */
 const STATUS_FIELDS = `'id', 'name', 'state', 'attempt', 'maxAttempts', 'runAt', 'createdAt', 'updatedAt'`;
@@ -27,19 +31,72 @@ ${FENCE}
 return redis.call('HMGET', job, ${STATUS_FIELDS})
 `.trim();
 
+/** `owedUndos()` over the run's step hash: a completed step whose compensator has not run. */
+export const OWES = `
+local function owes(steps)
+  local done, marked = {}, {}
+  for _, text in ipairs(redis.call('HVALS', steps)) do
+    local ok, step = pcall(cjson.decode, text)
+    if ok and type(step) == 'table' then
+      if step.status == 'completed' then done[step.name] = true end
+      if (step.event == '${OWES_UNDO}' and step.status == 'completed')
+        or (step.event == '${OWES_UNDO_ONCE}' and step.status ~= 'cleared') then
+        marked[#marked + 1] = step.name
+      end
+    end
+  end
+  for _, name in ipairs(marked) do
+    if not done['${COMPENSATE_PREFIX}' .. name] then return true end
+  end
+  return false
+end
+`;
+
 /**
  * `SQL_JOB_CANCEL_FOR`. `ARGV`: the fence's four, then the reason (`''`: keep `lastError`), now
  * (`NOW_OF`), a cancelled row's time to live. A live row leaves every queue set and frees its key
  * (`:idem`, as every ending does); a heartbeat or settle of the run's worker then finds it not
- * `running` and stops. Answers the row as it now stands.
+ * `running` and stops. A run that owes an undo is turned round instead, as `cancel-pg.ts` does and
+ * for its reasons — in the one script, so with no row to hold first — and one already undoing itself
+ * is left to finish. The first cancel either meets stops what waited on the run, and what is enqueued
+ * from then on runs after it: started here when the cancel that ends the undone row lands (`cancelEnd`). Answers the row as it
+ * now stands.
  */
 export const REDIS_CANCEL_FOR = `
-${LIVE}
 ${NOW_OF}
 ${ENDED}
+${START_NEXT}
 ${FENCE}
-local held = redis.call('HMGET', job, 'state', 'queue', 'nk', 'runId')
-if LIVE[held[1]] then
+${OWES}
+local held = redis.call('HMGET', job, 'state', 'queue', 'nk', 'runId', 'visibleAt')
+local steps = P .. ':steps:' .. (held[4] or '')
+local owed = LIVE[held[1]] and owes(steps)
+if owed and redis.call('HEXISTS', steps, '${UNWINDING_STEP}') == 0 then
+  local now = now_of(ARGV[6])
+  local runAt = now
+  if held[1] == 'running' then runAt = math.max(now, tonumber(held[5] or '0')) end
+  local reason = ARGV[5] ~= '' and ARGV[5] or '${CANCELLED_UNWIND}'
+  redis.call('HSET', steps, '${UNWINDING_STEP}', cjson.encode({
+    runId = held[4], name = '${UNWINDING_STEP}', status = 'completed',
+    output = { error = reason, cancelled = true },
+    startedAt = now, completedAt = now, attempts = 1 }))
+  redis.call('HSET', job, 'state', 'ready', 'runAt', runAt, 'updatedAt', now)
+  if ARGV[5] ~= '' then redis.call('HSET', job, 'lastError', ARGV[5]) end
+  redis.call('HDEL', job, 'visibleAt', 'claimedBy', 'expiresAt')
+  redis.call('ZREM', P .. ':park:' .. held[2], id)
+  redis.call('ZREM', P .. ':run:' .. held[2], id)
+  redis.call('ZADD', P .. ':wait:' .. held[2], runAt, id)
+  redis.call('ZADD', P .. ':behind', now, id)
+  redis.call('HDEL', steps, '${NEXT_RUN_STEP}')
+elseif owed and not is_stopping(steps) then
+  local ok, mark = pcall(cjson.decode, redis.call('HGET', steps, '${UNWINDING_STEP}'))
+  if ok and type(mark) == 'table' then
+    if type(mark.output) ~= 'table' then mark.output = {} end
+    mark.output.stopped = true
+    redis.call('HSET', steps, '${UNWINDING_STEP}', cjson.encode(mark))
+  end
+  redis.call('HDEL', steps, '${NEXT_RUN_STEP}')
+elseif LIVE[held[1]] and not owed then
   local now = now_of(ARGV[6])
   redis.call('HSET', job, 'state', 'cancelled', 'updatedAt', now)
   if ARGV[5] ~= '' then redis.call('HSET', job, 'lastError', ARGV[5]) end
@@ -49,6 +106,8 @@ if LIVE[held[1]] then
   end
   if redis.call('HGET', P .. ':idem', held[3]) == id then redis.call('HDEL', P .. ':idem', held[3]) end
   ended(P, id, held[3], held[4], tonumber(ARGV[7]), nil, now)
+  redis.call('ZREM', P .. ':behind', id)
+  if is_stopping(steps) then start_next(P, id, held[3], held[4]) end
 end
 return redis.call('HMGET', job, ${STATUS_FIELDS})
 `.trim();

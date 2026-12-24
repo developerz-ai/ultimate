@@ -9,7 +9,6 @@
 
 import { githubSlug as slugOf } from '@ultimat3/manifest';
 import { flagString, parseScriptArgs } from './lib/args';
-import { isUnreleasedPlaceholder } from './lib/changelog-format';
 import { HIGHLIGHTS_HEADING, releaseHighlights } from './lib/changelog-highlights';
 import type { Changelog } from './lib/changelog-sections';
 import { loadChangelog, versionFile } from './lib/changelog-store';
@@ -20,22 +19,16 @@ import { repoRoot } from './lib/run';
 
 const SCRIPT = 'release-notes';
 
-/** How `parseChangelog` names `## [Unreleased]`, which has no version of its own. */
+/** How `parseChangelog` names `# Unreleased`, which has no version of its own. */
 export const UNRELEASED_VERSION = 'unreleased';
 
 /**
  * The lines between a section's heading and the next `## `, trimmed — `undefined` when the
  * changelog holds no such section. Located by `parseChangelog`, the gate's own reading of "the
- * 1.2.3 section", so this cannot pick a heading the changelog rule would not. `[Unreleased]`'s
- * placeholder is no note: an empty window reads as an empty body, never as "Nothing yet.".
+ * 1.2.3 section", so this cannot pick a heading the changelog rule would not.
  */
 export function sectionBody(changelog: Changelog, version: string): string | undefined {
-  const section = changelog.find((one) => one.version === version);
-  if (section === undefined) return undefined;
-  return section.lines
-    .filter((line) => version !== UNRELEASED_VERSION || !isUnreleasedPlaceholder(line))
-    .join('\n')
-    .trim();
+  return changelog.find((one) => one.version === version)?.body;
 }
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
@@ -94,7 +87,7 @@ export function notesFindings(
         {
           code: 'X_DOC_CHANGELOG_SECTION_INVALID',
           cause: `${versionFile(version)} holds ${notes === undefined ? 'no' : 'an empty'} \`## ${version}\` section, so the Release for v${version} would have no notes`,
-          fix: `ls docs/changelog/ | sort -V | tail -5   # then write the ${version} notes in docs/changelog/${version}.md — scripts/release.ts --version ${version} promotes [Unreleased] into it`,
+          fix: `ls docs/changelog/ | sort -V | tail -5   # then write the ${version} notes in docs/changelog/${version}.md — scripts/release.ts --version ${version} promotes docs/changelog/unreleased.md into it`,
           at: versionFile(version),
         },
       ],

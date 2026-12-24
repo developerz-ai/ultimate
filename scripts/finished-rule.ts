@@ -31,7 +31,7 @@ export interface FinishedRow {
   readonly findings: readonly Finding[];
 }
 
-/** A subprocess the GitHub and npm rows run: injected, so a test answers from a fixture. */
+/** The `gh` the GitHub rows run: injected, so a test answers from a fixture. */
 export type Runner = (args: readonly string[], cwd: string) => Promise<RunResult>;
 
 const SCRIPT_AT = 'scripts/finished.ts';
@@ -66,7 +66,7 @@ export const unverdicted = (row: FinishedRowId, command: string, detail: string)
 });
 
 /**
- * The JSON document a `gh`/`npm` answer printed, or `undefined`. A failed exit is no read, whatever
+ * The JSON document a `gh` answer printed, or `undefined`. A failed exit is no read, whatever
  * it printed: `run()` joins stderr into the output, and an error page is not an empty list.
  */
 export const parsedOutput = (result: RunResult): unknown =>

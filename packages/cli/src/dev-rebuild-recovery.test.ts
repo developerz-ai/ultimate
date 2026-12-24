@@ -75,9 +75,9 @@ describe('unit · x dev after a load failure', () => {
       expect(broken.kind).toBe('restart');
       // The log says why — a module fails to load — never "a module that defines a primitive".
       expect(broken.kind === 'restart' ? broken.line : '').toBe(
-        `restarting: ${PAGE} changed which modules load (${PAGE} fails to load) — the new process prints the verdict`,
+        `restarting: ${PAGE} changed which modules load (${PAGE}:8:11 fails to load) — the new process prints the verdict`,
       );
-      expect(server.findings.map((finding) => finding.at)).toContain(PAGE);
+      expect(server.findings.map((finding) => finding.at)).toContain(`${PAGE}:8:11`);
       // Supervised, the restart IS the answer: `/_x` carries no X_DEV_RESTART_REQUIRED beside it.
       expect(server.findings.map((finding) => finding.code)).not.toContain(
         'X_DEV_RESTART_REQUIRED',

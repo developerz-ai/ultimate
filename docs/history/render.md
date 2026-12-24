@@ -197,9 +197,11 @@ Verbatim from [`packages/render/CLAUDE.md`](../../packages/render/CLAUDE.md), wh
   structural walk (same tag, same place), then `document.elementFromPoint(ev.clientX, ev.clientY)`
   (unless `ev.detail === 0`), then the island root. A hit outside the island falls back to the root.
   `hydrate-replay.test.ts`.
-- **The sass cache.** `sass-cache.ts`: `.x/cache/sass/` under cwd, a hit only while every file the
-  compile read hashes the same; `setSassCacheDir(null)` turns it off, `setSassCacheDir(dir)` moves
-  it (the image's prebuilt store), `sassCompilations()` counts the misses a boot reports.
+- **The sass cache.** `sass-cache.ts`: `.x/cache/sass/` under cwd, a hit only while every load
+  resolves to the file it did (`As of 2026-12-23`: an isolated install keeps the version before an
+  upgrade on disk, unchanged) and every file the compile read hashes the same;
+  `setSassCacheDir(null)` turns it off, `setSassCacheDir(dir)` moves it (the image's prebuilt
+  store), `sassCompilations()` counts the misses a boot reports.
 
 ## Moved out 2026-11-09 (plan 101 v31, the CLAUDE.md ceiling)
 

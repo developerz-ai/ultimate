@@ -12,7 +12,7 @@ import type {
   WebhookInbound,
   WebhookReceiverDefinition,
 } from './webhook-receiver-types';
-import { hmacSignature } from './webhook-scheme-hmac';
+import { type HmacSignatureOptions, hmacSignature } from './webhook-scheme-hmac';
 import { standardWebhooks } from './webhook-scheme-standard';
 
 const inbound = (body: string, headers: Record<string, string>): WebhookInbound => {
@@ -271,6 +271,35 @@ describe('hmacSignature', () => {
     expect(await codeOf(() => verify(inbound('{"a":1}', { 'x-sig': given, 'x-ts': 'soon' })))).toBe(
       'X_WEBHOOK_SIGNATURE_INVALID',
     );
+  });
+
+  // It said `signedContent`, which is no option: the author went looking for a key that is not there.
+  test('the fix for a refused signature names only options hmacSignature takes', async () => {
+    const options = {
+      header: true,
+      secret: true,
+      algorithm: true,
+      encoding: true,
+      prefix: true,
+      timestampHeader: true,
+      toleranceSeconds: true,
+      signedFrame: true,
+      clock: true,
+      event: true,
+    } satisfies Record<keyof HmacSignatureOptions<JsonValue>, true>;
+    const verify = hmacSignature({
+      header: 'x-sig',
+      secret: 's',
+      algorithm: 'sha256',
+      encoding: 'hex',
+      event: () => ({ eventId: 'e', payload: null }),
+    });
+    const refused = await verify(inbound('{}', { 'x-sig': 'no' })).catch((error: unknown) => error);
+    const fix = isUltimateError(refused) ? refused.fix : '';
+    const compared = /compare (.*) with the vendor docs/.exec(fix)?.[1] ?? '';
+    const named = compared.split(/, | and /);
+    expect(named.length).toBeGreaterThan(3);
+    expect(named.filter((name) => !(name in options))).toEqual([]);
   });
 
   test('a window with no timestamp to read, or no usable secret, is X_CONFIG_INVALID', async () => {

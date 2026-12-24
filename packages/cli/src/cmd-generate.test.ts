@@ -77,19 +77,18 @@ describe('unit · x g writes inside the app and nowhere else', () => {
     });
   });
 
-  test('a conflict names the invocation that would overwrite it, verbatim', async () => {
+  test('a conflict from a caller that names no name offers a look at the file, never a --force', async () => {
     await withRoot(async (root) => {
       const file = { path: 'apps/web/app/posts/actions.ts', contents: 'export {};' };
       await Bun.write(join(root, file.path), 'mine');
 
       const report = await writeFiles(root, [file], false, 'x g action publishPost');
 
-      // `x g --force` was the shipped fix line and it is not a command: `x g` with no generator
-      // is X_CLI_UNKNOWN_COMMAND. A `fix:` is copied and run verbatim, and the conflict path has
-      // both the kind and the name in hand — the same construction `generate-kinds.ts` uses.
+      // A `fix:` is copied and run with no diff in front of it, and the file is the author's: the
+      // same run with `--force` was the shipped line, and it replaced 'mine' with the template.
       expect(report.conflicts[0]?.code).toBe('X_GENERATE_CONFLICT');
-      expect(report.conflicts[0]?.fix).toContain('x g action publishPost --force');
-      expect(report.conflicts[0]?.fix).not.toContain('x g --force');
+      expect(report.conflicts[0]?.fix).toStartWith(`git log --oneline -- ${file.path}   # `);
+      expect(report.conflicts[0]?.fix).not.toContain('--force');
     });
   });
 

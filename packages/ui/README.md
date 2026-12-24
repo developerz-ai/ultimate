@@ -524,18 +524,21 @@ The set is [Lucide](https://lucide.dev) (ISC), wrapped — not redrawn. Every on
 by `bun run icons`, so an import is one glyph and a bundler drops the rest.
 
 ```tsx
+import { t } from '@ultimat3/i18n';
 import { Icon } from '@ultimat3/ui';
-import { iconSearch } from '@ultimat3/ui/icons/search';       // one module, one icon
 import { iconCircleAlert } from '@ultimat3/ui/icons/circle-alert';
+import { iconSearch } from '@ultimat3/ui/icons/search'; // one module, one icon
 
-<Icon glyph={iconSearch} />                                    // decorative → aria-hidden
-<Icon glyph={iconCircleAlert} label={t('form.invalid')} />     // meaningful → role="img"
+export const SearchGlyph = () => <Icon glyph={iconSearch} />; // decorative → aria-hidden
+export const InvalidGlyph = () => (
+  <Icon glyph={iconCircleAlert} label={t('form.invalid')} /> // meaningful → role="img"
+);
 ```
 
 | Rule | How |
 |---|---|
 | Module per icon | `@ultimat3/ui/icons/<kebab-name>`, exporting `icon<PascalName>` — `iconDelete`, not `delete`, so reserved words stay legal |
-| Pay for what you use | one icon **104 B** minified, fifty **8.9 kB**, all 1767 **365 kB** — measured with `bun build --minify` |
+| Pay for what you use | one icon **150 B** minified (`a-arrow-down`; `search` is less), the first fifty alphabetically **8.9 kB**, all 1767 **365 kB** — `Bun.build` minified, `As of 2026-12` |
 | Colour | `currentColor` only; a glyph carrying a literal colour is refused with `X_UI_INVALID_VALUE` |
 | Size | `sm` / `md` / `lg` map to `--text-*` and the box is `1em` — no icon carries a pixel literal |
 | Accessible name | omitted `label` means `aria-hidden="true"`; a `label` promotes it to `role="img"` with that name |
@@ -596,20 +599,53 @@ has the behaviour. Each is correct server-rendered, and the script layer only ad
 | Component | Platform base | The enhancement |
 |---|---|---|
 | `Accordion` | `<details>` / `<summary>`; `exclusive` is the native `name` group | `onToggle` notification, after the browser has applied it |
-| `Combobox` | `<input list>` + `<datalist>` — typing, filtering, keyboard, mobile | `onFilter`, debounced, for a live/server-side query |
+| `Combobox` | `<input list>` + `<datalist>`, posting what was typed | a WAI-ARIA listbox on the same input (`As of 2026-12`); `onFilter`, debounced, for a live/server-side query |
+| `Menu` with no `open` (`As of 2026-12`) | links (`href`) and posts (`action`, `fields`) in a native `popover`; spread the `trigger` control on `<Button>` or `<IconButton>` | arrows, Home, End and typeahead. Commands (`onSelect`) are the other mode: an island holds `open` and `onOpenChange` |
 | `SearchableSelect` | the real `<select>` (`multiple`, `<optgroup>`), posting the same `name` and values | a WAI-ARIA combobox over a listbox; hidden inputs post the value, never the typed text |
 | `InfiniteScroll` | a real `rel="next"` link to the next page | an `IntersectionObserver` sentinel that calls `onLoadMore` and intercepts the click |
 | `Pagination` with `hrefFor` | `<a rel="next">` / `<a rel="prev">`, one per cursor | none — link mode attaches no handler |
 | `Link appearance="button"` | an `<a href>` wearing Button's classes | none |
 
 ```tsx
-<Accordion level={3} exclusive items={[{ id: 'ship', title: t('faq.ship'), panel: <p>…</p> }]} />
+import { t } from '@ultimat3/i18n';
+import { Accordion, Combobox, type ComboboxOption, InfiniteScroll } from '@ultimat3/ui';
+import type { JSX } from '@solidjs/web';
 
-<Combobox name="city" value={query()} options={cities} onFilter={setQuery} debounceMs={250} />
+export const Faq = () => (
+  <Accordion
+    level={3}
+    exclusive
+    items={[{ id: 'ship', title: t('faq.ship'), panel: <p>{t('faq.ship.answer')}</p> }]}
+  />
+);
 
-<InfiniteScroll hasMore={page.hasNext} nextHref={`?page=${page.next}`} onLoadMore={loadNext}>
-  {rows}
-</InfiniteScroll>
+export const CityField = (props: {
+  readonly city: string;
+  readonly cities: readonly ComboboxOption[];
+  readonly onCity: (query: string) => void;
+}) => (
+  <Combobox
+    name="city"
+    value={props.city}
+    options={props.cities}
+    onFilter={props.onCity}
+    debounceMs={250}
+  />
+);
+
+export const OrderRows = (props: {
+  readonly next: string | null;
+  readonly onMore: () => void;
+  readonly children: JSX.Element;
+}) => (
+  <InfiniteScroll
+    hasMore={props.next !== null}
+    nextHref={props.next === null ? undefined : `?after=${props.next}`}
+    onLoadMore={props.onMore}
+  >
+    {props.children}
+  </InfiniteScroll>
+);
 ```
 
 **Three questions, three controls.** `Select`: a short closed list. `SearchableSelect`: a long
@@ -788,15 +824,21 @@ nothing ever wrote, so every server-rendered date was UTC however the request ar
 ## Example
 
 ```tsx
+import { t } from '@ultimat3/i18n';
 import { Button, Field, Input } from '@ultimat3/ui';
-import '../../shared/global'; // `shared/global.scss` is the app's one `@use '@ultimat3/ui/global.scss'`
+// The page also carries `import '../../shared/global'`: `shared/global.scss` is the app's one
+// `@use '@ultimat3/ui/global.scss'`.
 
 // A server render. `useUi()` inside <Field> reads the request's locale, direction and zone —
 // nothing to register, nothing to wrap.
-<Field label={t('signup.email')} hint={t('signup.email.hint')} error={errors.email}>
-  {(control) => <Input {...control} type="email" autocomplete="email" />}
-</Field>
-<Button tone="accent">{t('signup.submit')}</Button>
+export const SignupFields = (props: { readonly emailError?: string }) => (
+  <>
+    <Field label={t('signup.email')} hint={t('signup.email.hint')} error={props.emailError}>
+      {(control) => <Input {...control} type="email" autocomplete="email" />}
+    </Field>
+    <Button tone="accent">{t('signup.submit')}</Button>
+  </>
+);
 ```
 
 ```tsx

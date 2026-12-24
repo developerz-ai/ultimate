@@ -102,6 +102,31 @@ describe('unit · superviseDev', () => {
     expect(spawned.every((child) => child.env[DEV_CHILD_ENV] === '1')).toBe(true);
   });
 
+  // A syntax error in `app.config.ts`, saved under a running `x dev`: the child that read it could
+  // not boot, and `x dev` ended with it, so the save that repaired the file reached nobody.
+  test('a child a save could not boot is waited out: the next save boots another', async () => {
+    const { spawned, spawn } = fakeChildren([DEV_RESTART_EXIT_CODE, 1, 1, 0]);
+    let saves = 0;
+    const nextSave = async (): Promise<boolean> => {
+      saves += 1;
+      return true;
+    };
+    const code = await superviseDev({ bin: '/x/bin.ts', argv: ['dev'], env: {}, spawn, nextSave });
+    expect([code, spawned.length, saves]).toEqual([0, 4, 2]);
+  });
+
+  test('the first boot failing, a crash code, and a root that is gone all end x dev', async () => {
+    const run = async (codes: readonly number[], again = true) => {
+      const { spawned, spawn } = fakeChildren(codes);
+      const nextSave = async (): Promise<boolean> => again;
+      const code = await superviseDev({ bin: '/b', argv: ['dev'], env: {}, spawn, nextSave });
+      return [code, spawned.length];
+    };
+    expect(await run([1, 0])).toEqual([1, 1]);
+    expect(await run([DEV_RESTART_EXIT_CODE, 137, 0])).toEqual([137, 2]);
+    expect(await run([DEV_RESTART_EXIT_CODE, 1, 0], false)).toEqual([1, 2]);
+  });
+
   test('its signal handlers are removed once the last child exits', async () => {
     const before = process.listenerCount('SIGINT');
     const { spawn } = fakeChildren([0]);

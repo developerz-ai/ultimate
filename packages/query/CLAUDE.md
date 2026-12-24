@@ -89,9 +89,9 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 - **The route coerces (`coerceQuery`), `runQuery` validates.** No `request.query(schema)` and no
   `meta.input` on the route.
 - **The client and the route are two halves of one encoding.** `searchOf` sends a `Date` as its ISO
-  instant and nothing for `[]`; `absentArraysOf` (`input-shape.ts`) reads a REQUIRED array nobody
-  sent as `[]`. Never for an optional or defaulted one — absence there is the schema's answer.
-  `http-round-trip.test.ts` pins both ends against each other.
+  instant and names a `[]` / `null` member under `_empty` / `_null`; `searchInputOf`
+  (`input-shape.ts`) puts them back. Absence is the schema's answer, a REQUIRED array's `[]`.
+  `http-round-trip.test.ts` pins both ends.
 - **A `single: true` read answers the row or `X_NOT_FOUND` by ONE rule** (`single-answer.ts`:
   `oneRowOf`, `readAnswer`) — the route and `@ultimat3/mcp`'s served tool both call it.
 - **`rateLimit:` is spent ONCE, in `buildSource`** (`rate-limit-gate.ts`'s `spendReadLimit`), for

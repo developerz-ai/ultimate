@@ -48,6 +48,7 @@ import { ownSourceOf, readingOf } from './lib/coverage-reading';
 import {
   concurrency,
   leasePool,
+  partWorkersFor,
   serviceKeys,
   timedOutFinding,
   UNIT_TIMEOUT_MS,
@@ -391,7 +392,9 @@ if (import.meta.main) {
     const width = new Map(
       items.map((item) => [
         item.name,
-        workersFor((item.part?.files ?? testFilesOf(root, unitOf(item.unit))).length, jobs),
+        item.part === undefined
+          ? workersFor(testFilesOf(root, unitOf(item.unit)).length, jobs)
+          : partWorkersFor(item.part.files.length, jobs),
       ]),
     );
     const settled = await leasePool(

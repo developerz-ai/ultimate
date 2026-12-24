@@ -52,6 +52,41 @@ describe('nextCronOccurrence', () => {
     expect(toIso(next)).toBe('2026-03-16T00:00:00.000Z'); // the Monday comes first
   });
 
+  // Vixie's test is the field's FIRST character: a stepped star is still a star, and beside one both
+  // day fields must match. Read as a restriction, "every other day, weekdays only" ran on weekends.
+  test('a day field that begins with `*` narrows the other one instead of widening it', () => {
+    const days = (cron: string, count: number) =>
+      nextCronOccurrences(cron, UTC, fromIso('2026-01-01T00:00:00Z'), count).map((at) =>
+        at.toISOString().slice(0, 10),
+      );
+    // January 2026: the 1st is a Thursday, Mondays are 5, 12, 19 and 26.
+    expect(days('0 9 */2 * 1', 3)).toEqual(['2026-01-05', '2026-01-19', '2026-02-09']);
+    expect(days('0 9 */2 * 1-5', 4)).toEqual([
+      '2026-01-01',
+      '2026-01-05',
+      '2026-01-07',
+      '2026-01-09',
+    ]);
+    // The other field's star does the same: the 1st, only where it is a Tue, Thu, Sat or Sunday.
+    expect(days('0 9 1 * */2', 3)).toEqual(['2026-01-01', '2026-02-01', '2026-03-01']);
+    expect(days('0 9 1 * */3', 2)).toEqual(['2026-02-01', '2026-03-01']);
+    // The same days spelled as a range ARE a restriction, so either matches: the way to ask for it.
+    expect(days('0 9 1-31/2 * 1', 5)).toEqual([
+      '2026-01-01',
+      '2026-01-03',
+      '2026-01-05',
+      '2026-01-07',
+      '2026-01-09',
+    ]);
+    // Alone, a stepped star is what it always was.
+    expect(days('0 9 */10 * *', 4)).toEqual([
+      '2026-01-01',
+      '2026-01-11',
+      '2026-01-21',
+      '2026-01-31',
+    ]);
+  });
+
   // T9. This used to be answered by exhausting the 200,000-step budget: ~150 ms of blocking CPU
   // per call, and `firedSince` — the scheduler leader loop's entry point — pays it every tick.
   // The day/month combination is decidable from the parsed fields alone.
@@ -133,6 +168,89 @@ describe('nextCronOccurrence across a DST boundary', () => {
       '2026-10-25T02:00:00.000Z',
       '2026-10-26T02:00:00.000Z',
     ]);
+  });
+});
+
+describe('a wall time inside a spring-forward gap', () => {
+  const HOWE = 'Australia/Lord_Howe';
+
+  test('a half-hour gap does not push a slot past one that exists', () => {
+    // Lord Howe springs forward 30 minutes, 2026-10-04 02:00 to 02:30 local (2026-10-03T15:30Z).
+    // 02:30 exists, at the instant of the change; 02:15 does not, and runs as 02:45.
+    const times = nextCronOccurrences('15,30 2 * * *', HOWE, fromIso('2026-10-03T00:00:00Z'), 4);
+    expect(times.map(toIso)).toEqual([
+      '2026-10-03T15:30:00.000Z',
+      '2026-10-03T15:45:00.000Z',
+      '2026-10-04T15:15:00.000Z',
+      '2026-10-04T15:30:00.000Z',
+    ]);
+  });
+
+  test('asked from inside the moved stretch, a slot still ahead is not lost for the day', () => {
+    // Berlin: 02:30 does not exist on 2026-03-29 and runs as 03:30 (01:30Z). A scheduler whose
+    // watermark lands between 03:00 and 03:30 used to be answered the next day.
+    for (const from of ['2026-03-29T00:59:59Z', '2026-03-29T01:00:00Z', '2026-03-29T01:29:59Z']) {
+      expect(toIso(nextCronOccurrence('30 2 * * *', BERLIN, fromIso(from)))).toBe(
+        '2026-03-29T01:30:00.000Z',
+      );
+    }
+    expect(toIso(nextCronOccurrence('30 2 * * *', BERLIN, fromIso('2026-03-29T01:30:00Z')))).toBe(
+      '2026-03-30T00:30:00.000Z',
+    );
+  });
+
+  test('the answer is one set of instants, whichever instant it is asked from', () => {
+    const HOUR = 3_600_000;
+    for (const [zone, change, gapMs] of [
+      [BERLIN, '2026-03-29T01:00:00Z', HOUR],
+      [HOWE, '2026-10-03T15:30:00Z', HOUR / 2],
+    ] as const) {
+      const at = fromIso(change).getTime();
+      const from = at - 2 * HOUR;
+      const until = at + 3 * HOUR;
+      for (const cron of [
+        '30 2 * * *',
+        '15,30 2 * * *',
+        '0 3 * * *',
+        '10 * * * *',
+        '*/20 * * * *',
+        '*/20 2 * * *',
+        '5,45 1-3 * * *',
+      ]) {
+        const expected: number[] = [];
+        for (let ms = from; ms <= until; ms += 60_000) {
+          const here = fromIso(new Date(ms).toISOString());
+          // What the clock would have read had it not moved: the slots the gap swallowed.
+          const unmoved = fromIso(new Date(ms - gapMs).toISOString());
+          const swallowed = ms >= at && ms < at + gapMs && wallMatches(cron, zone, unmoved, gapMs);
+          if (matchesCron(cron, here, zone) || swallowed) expected.push(ms);
+        }
+        for (let ms = from; ms < until - HOUR; ms += 60_000) {
+          const next = nextCronOccurrence(cron, zone, fromIso(new Date(ms).toISOString()));
+          const wanted = expected.find((slot) => slot > ms);
+          if (wanted === undefined) expect(next.getTime()).toBeGreaterThan(until);
+          else expect([cron, zone, ms, next.getTime()]).toEqual([cron, zone, ms, wanted]);
+        }
+      }
+    }
+  });
+
+  /** `cron` against the wall clock `at` reads plus `ms`: the reading inside a gap no instant has. */
+  function wallMatches(cron: string, zone: string, at: Parameters<typeof toZoned>[0], ms: number) {
+    const wall = toZoned(at, zone);
+    const reading = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute) + ms;
+    return matchesCron(cron, fromIso(new Date(reading).toISOString()), UTC);
+  }
+
+  test('a whole skipped day runs on the day that follows it', () => {
+    // Samoa had no 2011-12-30: 2011-12-29 24:00 (-10) became 2011-12-31 00:00 (+14) at 10:00Z.
+    const times = nextCronOccurrences(
+      '0 9 30 12 *',
+      'Pacific/Apia',
+      fromIso('2011-12-01T00:00:00Z'),
+      2,
+    );
+    expect(times.map(toIso)).toEqual(['2011-12-30T19:00:00.000Z', '2012-12-29T19:00:00.000Z']);
   });
 });
 

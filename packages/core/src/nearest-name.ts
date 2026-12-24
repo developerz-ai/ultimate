@@ -32,24 +32,31 @@ const MAX_EDITS = 3;
  * one- or two-letter input costs at most its length, so `nearestName('a', ['db', 'gen'])`
  * answered `db` with nothing typed in common.
  */
-const cutoff = (input: string, candidate: string): number =>
-  Math.min(MAX_EDITS, Math.max(input.length, candidate.length) - 1);
+const cutoff = (input: string, candidate: string, maxEdits: number): number =>
+  Math.min(MAX_EDITS, maxEdits, Math.max(input.length, candidate.length) - 1);
 
 /**
  * The nearest candidate within its cutoff, or `undefined` when nothing is close enough. Ties keep
  * the FIRST candidate, which is the order the caller declared them in — `definePermissions([...])`
  * and a `CommandSpec` list are both authored orders, and a stable answer is what lets a test pin one.
+ * `maxEdits` asks for a closer match than the default, never a looser one: for a caller whose names
+ * share a part (`runs:read`, `banks:read`), where three edits are another name altogether.
  */
-export const nearestName = (input: string, candidates: readonly string[]): string | undefined => {
+export const nearestName = (
+  input: string,
+  candidates: readonly string[],
+  maxEdits: number = MAX_EDITS,
+): string | undefined => {
   let best: string | undefined;
   let bestScore = MAX_EDITS + 1;
   for (const candidate of candidates) {
     // Edits are at least the length gap, so a gap past the cutoff can never answer — and skipping
     // it BEFORE `distance` is what bounds the cost: the input may be a caller's (an unknown input
     // key), and its grid is (input + 1) × (candidate + 1) numbers. A 1M-char key was ~300 MB.
-    if (Math.abs(input.length - candidate.length) > cutoff(input, candidate)) continue;
+    const allowed = cutoff(input, candidate, maxEdits);
+    if (Math.abs(input.length - candidate.length) > allowed) continue;
     const score = distance(input, candidate);
-    if (score < bestScore && score <= cutoff(input, candidate)) {
+    if (score < bestScore && score <= allowed) {
       best = candidate;
       bestScore = score;
     }

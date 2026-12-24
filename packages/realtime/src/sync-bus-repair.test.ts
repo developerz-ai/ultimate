@@ -15,7 +15,9 @@ import { LiveQueryRegistry } from './live-query';
 import { patchFromChange } from './matcher-bridge';
 import { encodeResync } from './replication-resync';
 import { encodeEnvelope, SeqGapDetector } from './replicator-envelope';
+import { encodeHandover } from './replicator-handover';
 import { turns } from './replicator-rig-fixture';
+import { encodeTail } from './replicator-tail';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { changeHandler, ProducerKinds, reconnectHandler, type SyncBus } from './sync-bus-handlers';
 import { decode, type Frame } from './sync-protocol';
@@ -104,6 +106,43 @@ describe('a node that missed changes repairs its quiet windows at once', () => {
       ['before'],
       ['after'],
     ]);
+  });
+
+  // The replicator's own connection died under a change: the node's never dropped, and no change
+  // follows the one that was lost. A goodbye that shows a lost tail has nothing behind it either.
+  for (const [word, payload] of [
+    ['a tail', encodeTail({ producer: 'run-1', sent: 2 })],
+    ['a goodbye', encodeHandover({ producer: 'run-1', seq: 3, through: formatLsn(2) })],
+  ] as const) {
+    test(`${word} past what this node read re-serves every live window at once`, async () => {
+      const handle = changeHandler(bus);
+      handle(encodeTail({ producer: 'run-1', sent: 1, beat: true }));
+      writeBehindTheNode();
+      handle(payload);
+      await turns();
+      expect(ws.snapshots().map((each) => each.map((row) => row['title']))).toEqual([
+        ['before'],
+        ['after'],
+      ]);
+    });
+  }
+
+  // One outage, two connections: the node's came back first, and the replicator lost a change into
+  // its own a moment later. Forgetting the count on the reconnect made that hole the "first" message.
+  test('a change lost just after a reconnect is a hole against the count from before it', async () => {
+    const handle = changeHandler(bus);
+    handle(encodeTail({ producer: 'run-1', sent: 1, beat: true }));
+    reconnectHandler(bus)();
+    await turns();
+    writeBehindTheNode();
+    handle(encodeTail({ producer: 'run-1', sent: 2, beat: true }));
+    await turns();
+    expect(
+      ws
+        .snapshots()
+        .at(-1)
+        ?.map((row) => row['title']),
+    ).toEqual(['after']);
   });
 
   // Already true before the fix, held so it stays true: the message that shows the hole is

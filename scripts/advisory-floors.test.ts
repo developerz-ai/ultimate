@@ -8,7 +8,7 @@ import {
   loadWorld,
 } from './advisory-floors';
 import type { AcknowledgedAdvisory } from './lib/advisory-acknowledged';
-import type { Declaration } from './lib/advisory-floors';
+import type { Acknowledgements, Declaration } from './lib/advisory-floors';
 
 // The shell around `lib/advisory-floors.ts`: which declarations it audits, what it asks the two
 // services, and the findings `.github/workflows/security-channel.yml` turns into a PR or an issue.
@@ -30,6 +30,14 @@ const PACKUMENTS: Readonly<Record<string, unknown>> = {
     },
   },
   immutable: { versions: { '5.1.5': {}, '5.1.9': {} } },
+  // As the registry stood 2026-12-23: every plugin release asks for a parse5 line with no patch.
+  '@solidjs/babel-plugin': {
+    versions: {
+      '2.0.4': { dependencies: { parse5: '^7.1.2' } },
+      '2.0.5': { dependencies: { parse5: '^7.1.2' } },
+    },
+  },
+  parse5: { versions: { '7.1.2': {}, '7.3.0': {}, '8.0.0': {}, '8.1.0': {}, '8.1.1': {} } },
   'source-map-js': { versions: { '1.2.1': {}, '1.2.2': {} } },
 };
 
@@ -42,6 +50,7 @@ const advisory = (id: string, name: string, range: string): unknown => ({
 const ADVISORIES: Readonly<Record<string, unknown[]>> = {
   immutable: [advisory('GHSA-xvcm-6775-5m9r', 'immutable', '>= 5.0.0-beta.1, < 5.1.8')],
   'source-map-js': [advisory('GHSA-68fv-2mgg-jv7q', 'source-map-js', '>= 1.0.0, < 1.2.2')],
+  parse5: [advisory('GHSA-wp8c-jm64-5g84', 'parse5', '>= 7.0.0, < 8.1.1')],
   seroval: [
     {
       ghsa_id: 'GHSA-f86p-h4j2-7qgj',
@@ -70,6 +79,25 @@ const solidPeer: Declaration = {
   name: 'solid-js',
   range: '^1.9.0',
 };
+
+const plugin: Declaration = {
+  manifest: 'packages/cli/package.json',
+  field: 'dependencies',
+  name: '@solidjs/babel-plugin',
+  range: '2.0.4',
+};
+
+/** `bun.lock`'s `packages` block, reduced to what is read: each path's resolved head. */
+const lockOf = (heads: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(heads).map(([key, head]) => [key, [head, '', {}, 'sha512-x']]));
+
+const FLOORED = lockOf({
+  sass: 'sass@1.106.1',
+  immutable: 'immutable@5.1.9',
+  'source-map-js': 'source-map-js@1.2.2',
+  '@solidjs/babel-plugin': '@solidjs/babel-plugin@2.0.4',
+  parse5: 'parse5@8.1.1',
+});
 
 describe('declarationsOf', () => {
   test('audits external dependencies and peers, never a sibling or a dev tool', () => {
@@ -102,7 +130,7 @@ describe('advisoryFloorsResult', () => {
     expect(asked.some((url) => url.includes('affects=seroval'))).toBe(true);
   });
 
-  test('an advisory no release of the dependency floors names every package an app updates', async () => {
+  test('an advisory no release floors is a ledger row to add, and the update that floors a lockfile', async () => {
     const sass: Declaration = {
       manifest: 'packages/render/package.json',
       field: 'dependencies',
@@ -111,10 +139,24 @@ describe('advisoryFloorsResult', () => {
     };
     const result = advisoryFloorsResult([sass], await loadWorld([sass], fetcher, undefined));
     expect(result.raises).toEqual([]);
-    expect(result.findings?.[0]).toMatchObject({
-      code: 'X_ADVISORY_UNFLOORABLE',
-      fix: 'bun update immutable source-map-js',
-    });
+    expect(result.findings?.[0]?.code).toBe('X_ADVISORY_UNFLOORABLE');
+    expect(result.findings?.[0]?.cause).toContain('immutable, source-map-js: patched inside');
+    // Both halves: the update alone left the finding red, which is how the daily job stayed red.
+    expect(result.findings?.[0]?.fix).toStartWith(
+      'edit scripts/lib/advisory-acknowledged.ts:1 — add to ADVISORY_ACKNOWLEDGED { manifest: ',
+    );
+    expect(result.findings?.[0]?.fix).toEndWith('; then: bun update immutable source-map-js');
+  });
+
+  // `bun update parse5` exits 0 and moves nothing: `^7.1.2` admits no patched release.
+  test('a package patched only past the declared range is floored by an override, never an update', async () => {
+    const result = advisoryFloorsResult([plugin], await loadWorld([plugin], fetcher, undefined));
+    expect(result.findings?.map((f) => f.code)).toEqual(['X_ADVISORY_UNFLOORABLE']);
+    expect(result.findings?.[0]?.cause).toContain('parse5: patched from 8.1.1, past the range');
+    expect(result.findings?.[0]?.fix).toEndWith(
+      "; then: bun pm pkg set 'overrides[@solidjs/babel-plugin][parse5]=^8.1.1' && bun install",
+    );
+    expect(result.findings?.[0]?.fix).not.toContain('bun update');
   });
 
   test('a dependency of a dependency that does not answer leaves the range unjudged', async () => {
@@ -241,12 +283,12 @@ describe('acknowledged advisories', () => {
     '  },',
     ']',
   ].join('\n');
-  const on = (today: string, rows: readonly AcknowledgedAdvisory[] = [row]) => ({
-    rows,
-    today,
-    source,
-  });
-  const audit = async (ack: ReturnType<typeof on>, declarations: Declaration[] = [sass]) =>
+  const on = (
+    today: string,
+    rows: readonly AcknowledgedAdvisory[] = [row],
+    lock: Acknowledgements['lock'] = FLOORED,
+  ): Acknowledgements => ({ rows, today, source, lock });
+  const audit = async (ack: Acknowledgements, declarations: Declaration[] = [sass]) =>
     advisoryFloorsResult(declarations, await loadWorld(declarations, fetcher, undefined), ack);
 
   test('an unfloorable range every exposure of which a live row covers is green', async () => {
@@ -338,7 +380,88 @@ describe('acknowledged advisories', () => {
     const result = advisoryFloorsResult([sass], await loadWorld([sass], down, undefined), {
       rows: [row],
       today: '2026-11-27',
+      lock: FLOORED,
     });
     expect(result.findings?.map((f) => f.code)).toEqual(['X_ADVISORY_UNREACHABLE']);
+  });
+
+  const parse5Row: AcknowledgedAdvisory = {
+    manifest: plugin.manifest,
+    dependency: plugin.name,
+    advisories: ['GHSA-wp8c-jm64-5g84'],
+    via: ['parse5'],
+    reason: 'the plugin bundles its own copy and loads no parse5',
+    appFix: "bun pm pkg set 'overrides[@solidjs/babel-plugin][parse5]=^8.1.1' && bun install",
+    expires: '2027-02-25',
+  };
+
+  describe('an acknowledgement stands on the lockfile floor', () => {
+    test('floored and acknowledged is green: the daily job has nothing left to say', async () => {
+      const result = await audit(on('2026-12-23', [parse5Row]), [plugin]);
+      expect(result.findings).toEqual([]);
+      expect(result.summary).toContain('1 acknowledged');
+    });
+
+    test('a lockfile still on an advised version is red, and its fix is the one command', async () => {
+      const lock = lockOf({
+        '@solidjs/babel-plugin': '@solidjs/babel-plugin@2.0.4',
+        parse5: 'parse5@7.3.0',
+      });
+      const result = await audit(on('2026-12-23', [parse5Row], lock), [plugin]);
+      expect(result.findings?.map((f) => f.code)).toEqual(['X_ADVISORY_UNFLOORABLE']);
+      expect(result.findings?.[0]?.cause).toContain('bun.lock resolves parse5 7.3.0');
+      expect(result.findings?.[0]?.fix).toBe(parse5Row.appFix);
+      expect(result.summary).toContain('0 acknowledged');
+    });
+
+    test('only the package the lockfile holds back is named', async () => {
+      const lock = { ...FLOORED, ...lockOf({ immutable: 'immutable@5.1.5' }) };
+      const result = await audit(on('2026-12-23', [row], lock));
+      expect(result.findings?.map((f) => f.fix)).toEqual(['bun update immutable']);
+    });
+
+    test('a lockfile that cannot be read shows no floor: red, never a silent pass', async () => {
+      // Spelled out: a trailing `undefined` argument would take the floored default.
+      const result = await audit({ ...on('2026-12-23'), lock: undefined });
+      expect(result.findings?.map((f) => f.code)).toEqual(['X_ADVISORY_UNFLOORABLE']);
+      expect(result.findings?.[0]?.cause).toContain('bun.lock could not be read');
+      expect(result.findings?.[0]?.fix).toBe('bun install --lockfile-only');
+    });
+
+    test('with no patched release anywhere the row alone holds: no lockfile could do better', async () => {
+      const unpatched: AdvisoryFetch = async (url, init) =>
+        url.startsWith(ADVISORY_API) && url.includes('affects=parse5')
+          ? json([advisory('GHSA-wp8c-jm64-5g84', 'parse5', '>= 7.0.0')])
+          : fetcher(url, init);
+      const lock = lockOf({
+        '@solidjs/babel-plugin': '@solidjs/babel-plugin@2.0.4',
+        parse5: 'parse5@7.3.0',
+      });
+      const loaded = await loadWorld([plugin], unpatched, undefined);
+      const held = advisoryFloorsResult([plugin], loaded, on('2026-12-23', [parse5Row], lock));
+      expect(held.findings).toEqual([]);
+      const unheld = advisoryFloorsResult([plugin], loaded, on('2026-12-23', [], lock));
+      expect(unheld.findings?.[0]?.cause).toContain('parse5: no patched release');
+      expect(unheld.findings?.[0]?.fix).not.toContain('then:');
+    });
+  });
+
+  test('a new advisory: the fix is the row to write, dated 90 days out, at the ledger', async () => {
+    const ledger = `// header\nexport const ADVISORY_ACKNOWLEDGED: readonly [] = [];\n`;
+    const result = await audit({ ...on('2026-12-23', []), source: ledger }, [plugin]);
+    // The lockfile is floored here, so the row is the whole fix: applied as printed, it is green.
+    expect(result.findings?.map((f) => f.fix)).toEqual([
+      "edit scripts/lib/advisory-acknowledged.ts:2 — add to ADVISORY_ACKNOWLEDGED { manifest: 'packages/cli/package.json', dependency: '@solidjs/babel-plugin', advisories: ['GHSA-wp8c-jm64-5g84'], via: ['parse5'], reason: '<why no app input reaches it>', appFix: \"bun pm pkg set 'overrides[@solidjs/babel-plugin][parse5]=^8.1.1' && bun install\", expires: '2027-03-23' }",
+    ]);
+    const applied = { ...parse5Row, expires: '2027-03-23' };
+    expect((await audit(on('2026-12-23', [applied]), [plugin])).ok).toBe(true);
+  });
+
+  test('a new advisory on a declaration that has a row extends that row, never a second one', async () => {
+    const partial = { ...row, advisories: ['GHSA-xvcm-6775-5m9r'], via: ['immutable'] };
+    const result = await audit(on('2026-12-23', [partial]));
+    expect(result.findings?.map((f) => f.fix)).toEqual([
+      'edit scripts/lib/advisory-acknowledged.ts:4 — add GHSA-68fv-2mgg-jv7q to the advisories and source-map-js to the via of the sass row (packages/render/package.json)',
+    ]);
   });
 });

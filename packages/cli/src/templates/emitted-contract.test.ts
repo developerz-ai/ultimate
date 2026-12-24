@@ -127,6 +127,19 @@ describe('unit · every emitted file survives the linter the scaffold configures
     expect(sandboxes.at(-1)).toContain('x-emitted-biome-');
   });
 
+  // Run, not read off the config: a rule of the wrong name in `biome.json` is an accepted file.
+  test('the config the scaffold writes refuses a promise nobody awaits', async () => {
+    const config = emitted().filter(
+      (file) => file.variant === 'x new' && ['biome.json', '.gitignore'].includes(file.path),
+    );
+    const save = 'async function save(): Promise<void> {}\n\n';
+    const probe = (contents: string): EmittedText => ({ variant: 'probe', path: 'a.ts', contents });
+    const dropped = probe(`${save}export function run(): void {\n  save();\n}\n`);
+    expect(await lintFindings([...config, dropped], 'dropped')).toContain('noFloatingPromises');
+    const held = probe(`${save}export async function run(): Promise<void> {\n  await save();\n}\n`);
+    expect(await lintFindings([...config, held], 'held')).toBe('');
+  });
+
   for (const variant of scaffoldVariants()) {
     test(`${variant.name} emits nothing biome check rejects`, async () => {
       const files = emitted().filter((file) => file.variant === variant.name);

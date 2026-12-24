@@ -17,7 +17,9 @@ import { sectionFor } from './upgrade-plan';
 afterEach(removeFixtures);
 
 const section = sectionFor(32);
-const hop: UpgradeHop = { from: '31.49.0', to: '32.1.1', next: null, atTarget: true, section };
+const hops: readonly UpgradeHop[] = [
+  { from: '31.49.0', to: '32.1.1', next: null, atTarget: true, section },
+];
 
 const PAGE = [
   `## ${section.title}`,
@@ -44,7 +46,7 @@ async function plan(
   const root = await fixture(files);
   const wikiDir = join(root, 'wiki-shipped');
   await Bun.write(join(wikiDir, 'Upgrading.md'), PAGE);
-  return readBreakingPlan({ runner, root, hop, wikiDir, codemods: [] });
+  return readBreakingPlan({ runner, root, hops, wikiDir, codemods: [] });
 }
 
 const entry = (read: BreakingPlan, n: number) => read.entries?.find((one) => one.entry === n);
@@ -67,6 +69,12 @@ describe('readBreakingPlan · the files each entry is tied to', () => {
     },
   );
 
+  // `git grep` says `Binary file a.bin matches` on a line with no NUL: read on, it prefixed the next path.
+  test('a tracked binary spelling a name is not listed, and corrupts no path after it', async () => {
+    const read = await plan(exec, { ...APP, 'apps/web/a.bin': '\0updateWhere\0' });
+    expect(entry(read, 1)?.files).toEqual(['apps/web/api/a.ts']);
+  });
+
   test('one git grep answers every entry: the tree is walked once, not once per entry', async () => {
     const greps: (readonly string[])[] = [];
     const counting: Runner = (command, options) => {
@@ -82,7 +90,7 @@ describe('readBreakingPlan · the files each entry is tied to', () => {
   test('an entry with no name to search for is not searched, and says so', async () => {
     const read = await plan();
     expect([entry(read, 3)?.terms, entry(read, 3)?.files]).toEqual([[], null]);
-    const lines = withPlan({ ok: true, command: 'upgrade', summary: '' }, hop, read).lines ?? [];
+    const lines = withPlan({ ok: true, command: 'upgrade', summary: '' }, read).lines ?? [];
     expect(lines.find((line) => line.startsWith('entry 3'))).toContain(
       msg('cli.upgrade.plan.notSearched'),
     );
@@ -95,7 +103,7 @@ describe('readBreakingPlan · the files each entry is tied to', () => {
         : exec(command, options);
     const read = await plan(failing);
     expect(entry(read, 1)?.files).toBeNull();
-    const lines = withPlan({ ok: true, command: 'upgrade', summary: '' }, hop, read).lines ?? [];
+    const lines = withPlan({ ok: true, command: 'upgrade', summary: '' }, read).lines ?? [];
     const first = lines.find((line) => line.startsWith('entry 1')) ?? '';
     expect(first).toContain(msg('cli.upgrade.plan.searchFailed'));
     expect(first).not.toContain(msg('cli.upgrade.plan.noFiles'));

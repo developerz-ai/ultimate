@@ -14,7 +14,7 @@ import { msg } from './messages';
 import { exitCodeFor, renderHuman, renderJson } from './output';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 import { BESIDE_SERIAL_SUITES, runVerify, SERIAL_SUITES } from './verify-run';
-import type { VerifyContext, VerifyStep } from './verify-step';
+import type { StepOutcome, VerifyContext, VerifyStep } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
 import { resetTestDiscovery, TEST_STEPS } from './verify-tests';
 
@@ -163,6 +163,39 @@ describe("a step outcome's warnings reach the step result", () => {
     const result = await runVerify(steps, { root: '/nowhere', runner });
     expect(result.steps?.map((step) => step.warnings)).toEqual([['a.ts: 470 lines'], undefined]);
     expect(result.ok).toBe(true);
+    expect(result.summary).toMatch(/^all 2 steps passed in \d+ms — with 1 warning\(s\): filesize$/);
+  });
+
+  // "all steps passed" over them read as nothing to see: the one line everybody reads says so.
+  test('a green summary counts what its steps still said, and names them', async () => {
+    const said = (name: 'lint' | 'eval', outcome: Partial<StepOutcome>): VerifyStep => ({
+      name,
+      summary: name,
+      run: async () => ({ ok: true, findings: [], ...outcome }),
+    });
+    const finding = { code: 'X_ROUTE_EXPOSED', cause: 'c', fix: 'f' };
+    const both = [
+      said('lint', { findings: [finding] }),
+      said('eval', { warnings: ['one', 'two'] }),
+    ];
+    const green = await runVerify(both, { root: '/nowhere', runner });
+    expect(green.ok).toBe(true);
+    expect(green.summary).toContain('steps passed');
+    expect(green.summary).toContain('— with 1 finding(s), 2 warning(s): lint, eval');
+    // A red line claims nothing passed: its own findings are below it.
+    const red = [
+      said('lint', { ok: false, findings: [finding] }),
+      said('eval', { warnings: ['a'] }),
+    ];
+    expect((await runVerify(red, { root: '/nowhere', runner })).summary).toBe(
+      '1 of 2 steps failed',
+    );
+  });
+
+  test('a run of no step checked nothing, and never says that all of them passed', async () => {
+    const none = await runVerify([], { root: '/nowhere', runner });
+    expect(none.summary).toBe('no step ran, so nothing was checked');
+    expect(none.ok).toBe(true);
   });
 });
 

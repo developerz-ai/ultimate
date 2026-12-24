@@ -76,8 +76,8 @@ const withLink = (docs: string | undefined): { readonly docs?: string } =>
   docs === undefined ? {} : { docs };
 
 /**
- * The fixed sentence a remote caller reads in place of a hidden cause. The real one is in the
- * audit line this call wrote and in the error monitor, never on the wire.
+ * The fixed sentence a remote caller reads in place of a hidden cause. The real one is on the
+ * audit line this call wrote and in the error monitor (`failure-report.ts`), never on the wire.
  */
 export const HIDDEN_CAUSE =
   'the server failed while handling this call; the details are in this process\u2019s logs';

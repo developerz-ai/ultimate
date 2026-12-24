@@ -1515,8 +1515,11 @@ Slices `39-jobs-event-wake.md` and `39-action-sagas.md`, plus the tenant-proof f
 
 - **`job({ compensates: true })` + `step.run(name, fn, { compensate })`.** `compensate` on a job
   without `compensates` is `X_JOB_DECLARATION_INVALID` at the call (now classified terminal).
-- **Only when FAILED FOR GOOD**: `executeJob` calls `unwindAndSettle` (`execute-unwind.ts`) where
-  `!decision.retry` — never on a retry, cancel, drain or suspension. Compensators run last-in
+- **Only when the run will not finish**: `executeJob` calls `unwindAndSettle` (`execute-unwind.ts`)
+  where `!decision.retry` — never on a retry, a drain or a suspension. **From 33.2.0 a cancel unwinds
+  too** (`cancel-pg.ts`, `cancel-memory.ts`, `cancel-end.ts`): it turns the run round, and the row ends
+  `cancelled` after the last undo. What is owed is read off the step records (`steps-owed.ts`), and one
+  step body is run and recorded in `steps-write.ts`. Compensators run last-in
   first-out, each as ordinary step `compensate:<name>`, so a replay skips what ran. A
   compensator's own return value is not kept: its step records `null`.
 - **`unwinding` is written before the first compensator**, holding the failure as `{ error }`. Seen

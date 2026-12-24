@@ -5,14 +5,15 @@
 import type { JsonValue } from '../output';
 import type { GeneratedFile } from './naming';
 import type { DeployFacts } from './scaffold-kustomize-facts';
+import { migrateNetworkPolicy, networkPolicy } from './scaffold-kustomize-fences';
 import {
   autoscaler,
   deployment,
   ingressObject,
   migrateJob,
-  networkPolicy,
   service,
 } from './scaffold-kustomize-objects';
+import { kubernetesYaml } from './scaffold-kustomize-yaml';
 
 const HEADER =
   '# Written by `x deploy --method kustomize` from docker/helm/values.yaml and app.config.ts.\n' +
@@ -22,17 +23,16 @@ const docs = (objects: readonly (JsonValue | undefined)[]): string =>
   HEADER +
   objects
     .filter((object): object is JsonValue => object !== undefined)
-    .map((object) => `---\n${Bun.YAML.stringify(object, null, 2)}\n`)
+    .map((object) => `---\n${kubernetesYaml(object)}`)
     .join('');
 
 const kustomization = (body: { readonly [key: string]: JsonValue }): string =>
   HEADER +
-  Bun.YAML.stringify(
-    { apiVersion: 'kustomize.config.k8s.io/v1beta1', kind: 'Kustomization', ...body },
-    null,
-    2,
-  ) +
-  '\n';
+  kubernetesYaml({
+    apiVersion: 'kustomize.config.k8s.io/v1beta1',
+    kind: 'Kustomization',
+    ...body,
+  });
 
 /** Every object, by base file: what `kustomize build base` renders. */
 export function kustomizeObjects(
@@ -43,8 +43,12 @@ export function kustomizeObjects(
   return {
     'deployments.yaml': facts.roles.map((role) => deployment(facts, role)),
     'services.yaml': facts.roles.map((role) => service(facts, role)),
+    // Before the Job: an applier that keeps the order has fenced the pod it is about to start.
+    'networkpolicies.yaml': keep([
+      migrateNetworkPolicy(facts),
+      ...facts.roles.map((role) => networkPolicy(facts, role)),
+    ]),
     'migrate-job.yaml': keep([migrateJob(facts)]),
-    'networkpolicies.yaml': keep(facts.roles.map((role) => networkPolicy(facts, role))),
     'ingress.yaml': keep([ingressObject(facts)]),
     'hpa.yaml': keep(facts.roles.map((role) => autoscaler(facts, role))),
   };

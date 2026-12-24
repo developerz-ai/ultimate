@@ -4,6 +4,8 @@
 export type { PgExecutor } from '@ultimat3/core';
 export type {
   AccountStore,
+  ApiKeyListing,
+  ApiKeyPage,
   ApiKeyStore,
   AuthAccount,
   AuthAdapter,
@@ -25,6 +27,8 @@ export type {
   UserStore,
   VerificationStore,
 } from './adapter';
+export type { ApiKeyStatus, ListOrgApiKeysOptions, OrgApiKey } from './api-key-listing';
+export { DEFAULT_API_KEY_PAGE, listOrgApiKeys, MAX_API_KEY_PAGE } from './api-key-listing';
 export type { ApiKeyCaller, ApiKeyResolverOptions } from './api-key-resolver';
 export { apiKeyResolver } from './api-key-resolver';
 export type {
@@ -108,6 +112,7 @@ export type { AuthUserSummary } from './directory';
 export { describeUser, findUserByExternalId, listOrgUsers } from './directory';
 // The one normalisation an address gets before it is an identity key. Public because an app
 // writing its own `AuthAdapter`, or its own login route, has to key exactly the way this does.
+export { API_KEY_NAME_MAX } from './display-name';
 export { normaliseEmail } from './email';
 export type { AuthErrorCode, AuthThrowCode } from './errors';
 export {

@@ -33,6 +33,8 @@ export interface AdminColumnFacts {
   readonly length?: number;
   readonly values?: readonly string[];
   readonly references?: AdminColumnReference;
+  /** `.default(…)`'s literal: what a create form is drawn with. Absent for a generated default. */
+  readonly defaultValue?: unknown;
   /**
    * What a `json()` or `arrayOf()` value is, as JSON Schema: the column's own schema, so an MCP
    * argument is typed by the one judge of the value. `{}` (any) where none can be derived. Absent
@@ -109,6 +111,7 @@ const factsFor = (
     ...(meta.length === undefined ? {} : { length: meta.length }),
     ...(meta.values === undefined ? {} : { values: meta.values }),
     ...(references === undefined ? {} : { references }),
+    ...(meta.default?.kind === 'value' ? { defaultValue: meta.default.value } : {}),
     ...(valueSchema === undefined ? {} : { valueSchema }),
   };
 };
@@ -143,4 +146,17 @@ export function adminColumnsOf(entity: AdminEntity): readonly AdminColumnFacts[]
  */
 export function adminSealedColumnsOf(entity: AdminEntity): readonly AdminColumnFacts[] {
   return factsOf(entity, true);
+}
+
+/**
+ * The properties the entity's full-text vector is computed from. The vector names physical columns
+ * and everything downstream names properties, so the crossing is made here.
+ */
+export function searchSourcesOf(entity: AdminEntity): readonly string[] {
+  const physical = new Set((entity.$search?.sources ?? []).map((source) => source.column));
+  if (physical.size === 0) return [];
+  return entity
+    .$describe()
+    .columns.filter((column) => physical.has(column.column ?? column.property))
+    .map((column) => column.property);
 }

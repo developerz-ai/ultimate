@@ -197,20 +197,22 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `consumer-registry.ts` / `-guard.ts` / `-errors.ts` | the `origin` stamp + `registeredConsumers`; the self-enqueue refusal; `X_CONSUMER_*` |
 | `register.ts` | `registerJobs`/`registerTasks` over a module namespace + the registrar announcements; an `action-job` projection is `X_ACTION_JOB_UNBRIDGED` |
 | `describe.ts` | one handle's JSON projection; `describeJobs()` maps it |
-| `steps.ts` / `-core.ts` / `-wait.ts` / `-unwind.ts` / `step-scope.ts` | replay runner; core; `waitForEvent`; compensation; `currentStep()` |
+| `steps.ts` / `-core.ts` / `-wait.ts` / `-unwind.ts` / `step-scope.ts` | replay runner; core; `waitForEvent`; compensation; `currentStep()`, `onGivenUp` |
 | `steps-timeout.ts` / `-suspension.ts` | a step's ceiling; `StepSuspension`, `UnwindReached`, timeout marker |
+| `steps-owed.ts` / `-write.ts` | the steps still to undo; one body run and recorded |
+| `cancel-pg.ts` / `-memory.ts` / `-end.ts` | a cancel of a run that owes an undo |
 | `steps-api.ts` / `-store.ts` / `-output.ts` | `StepApi`, `EventLookup`; `StepRecord`, `StepFence`, `StepStore`; what a step answers, `StepOutput` and `jsonForm` |
 | `type-pins.ts` | compile-time pins for `StepOutput` and `waitForEvent` |
 | `outbox.ts` | staging in a `Tx`, the store seam, the ambient `JobsFacade` slot |
-| `outbox-relay.ts` | the relay: the poll timer, one pass, and its TWO shutdown hooks |
-| `tick-streak.ts` | `tickStreak(loop)`: the scheduler's, worker's and relay's failures as one streak per cause (core's `failureStreak`), `jobs.<loop>.tick-failed` / `-recovered`, as claim-loop hooks |
+| `outbox-relay.ts` | the poll timer, one pass, TWO shutdown hooks |
+| `tick-streak.ts` | `tickStreak(loop)`: one failure streak per cause and loop: `jobs.<loop>.tick-failed` / `-recovered` |
 | `outbox-pg.ts` | `postgresOutboxStore` — `stage()` on the caller's OWN connection, claim on the pool |
-| `outbox-lease.ts` | the claim lease's one definition and its one normalisation, for both stores |
+| `outbox-lease.ts` | the claim lease, for both stores |
 | `leases.ts` | `LeaseStore` — fleet-wide slots, the memory one, `jobLeaseKey` |
 | `concurrency.ts` | `job.concurrency` resolved once: `KeyedConcurrency`, `WhenBusy`, the declaration and key refusals |
 | `errors-concurrency.ts` | every concurrency refusal's class; codes stay in `error-codes.ts` |
 | `worker-key-busy.ts` | one run refused by its key: settled `failed`, body never run |
-| `metrics.ts` | `queue_oldest_ready_seconds` and `queue_dead_jobs`, the two alertable gauges |
+| `metrics.ts` | `queue_oldest_ready_seconds`, `queue_dead_jobs` |
 | `scheduler-pg.ts` | `postgresSchedulerState` (the durable watermark, `SQL_SCHEDULER_STATE_ALL`, the atomic fire) + `postgresLeaseLeader` |
 | `events-pg.ts` | `postgresEventBus` — `step.waitForEvent` across processes |
 | `driver.ts` | `JobDriver` contract + wire records |
@@ -218,9 +220,9 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE` |
 | `driver-pg-rows.ts` | a Postgres row → a wire record: `JobRow`/`StepRow`/`BackfillRow` and their mappings |
 | `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
-| `retry.ts` / `retry-default.ts` | the dead-letter decision over core's `backoffDelay`; the app's default (`jobs.maxAttempts`/`backoff`), resolved when `handle.retry` is READ |
-| `retry-classification.ts` | the other half: what the thrown error says, and the stop reason |
-| `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` (a v30 boolean names its mapping) |
+| `retry.ts` / `retry-default.ts` | the dead-letter decision; the app's default, resolved when `handle.retry` is READ |
+| `retry-classification.ts` | what the thrown error says, and the stop reason |
+| `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` |
 | `execute-unwind.ts` / `execute-ctx.ts` | a saga failed for good; caller ctx |
 | `execute-report.ts` | a failed attempt's visibility: a dead letter to the tracker, a retry to `jobs_retried_total` (tracker only under `retry.report: 'every-attempt'`) |
 | `execute.ts` (+`-result.ts`) / `run-deadline.ts` | `executeJob`: one claimed job run and settled; its deadline: cancel, then fail |
@@ -280,6 +282,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `partitions.ts` | `partitions()` + `.schedule`: db's `partitionMaintenance` per partitioned entity, job clock; `isPartitionsJob` (by identity — a `cronJob()` has the same shape) |
 | `webhook-receiver.ts` / `-route.ts` / `-types.ts` / `-errors.ts` | `webhookReceiver()` and `webhookReceiverRoutes`; the route; `ReceivedEvent`, `WebhookInbound`; its three refusals |
 | `webhook-scheme*.ts` | the `verify` helpers |
+| `sim-*.ts` | the crash simulator, every driver; `sim-rules-fixture.ts` quotes the docs. `JOBS_SIM_SEED=<n>` |
 
 Commands: `bun test ./packages/jobs/` · `bun run --filter @ultimat3/jobs typecheck`. Test harnesses:
 history, "Moved 2026-10-01 — test harnesses".

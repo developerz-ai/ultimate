@@ -1,7 +1,9 @@
 // major 32: Solid 2 has no `onMount`; `onSettled` runs once the first render settles. Renamed only
-// where that is the same program: every call an inline, synchronous block that returns nothing and
-// calls no Solid primitive (by name, through the namespace or as `?.()`). Any other file, or one
-// importing onMount twice, is reported call by call and left whole.
+// where that is the same program, and any other file is reported and left whole.
+//
+// The same program: every call an inline, synchronous block that returns nothing and calls no Solid
+// primitive (by name, through the namespace or as `?.()`). Left whole besides: a file importing
+// onMount twice, and a line the longer name takes past the formatter's width.
 
 import { lineIndex } from '../ts-scan';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
@@ -14,11 +16,14 @@ import {
   field,
   identifier,
   isCall,
+  lineAround,
   memberName,
   parseSource,
   type TextEdit,
   walk,
 } from './filtered-write-chain-ast';
+import { type AppFormat, appFormat, fitsWidth } from './solid-2-format';
+import { importRenamed } from './solid-2-import-edit';
 
 const FROM = 'onMount';
 const TO = 'onSettled';
@@ -123,7 +128,7 @@ function misorder(specifiers: readonly AstNode[], index: number): string | undef
   return undefined;
 }
 
-async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
+async function migrate(app: CodemodApp, path: string, format: AppFormat): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined || !source.includes(FROM)) return NOTHING;
   const ast = await parseSource(source, path);
@@ -136,7 +141,12 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const lineOf = lineIndex(source);
   const parents = new Map<AstNode, AstNode>();
   const solid: SolidNames = { named: new Set(), namespaces: new Set() };
-  const specs: { node: AstNode; specifiers: readonly AstNode[]; index: number }[] = [];
+  const specs: {
+    node: AstNode;
+    statement: AstNode;
+    specifiers: readonly AstNode[];
+    index: number;
+  }[] = [];
   walk(ast, ({ node, parent }) => {
     if (parent !== undefined) parents.set(node, parent);
     if (!valueImport(node)) return;
@@ -149,12 +159,14 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       }
       if (field(one, 'importKind') === 'type') return;
       if (local !== undefined) solid.named.add(local);
-      if (importedName(one) === FROM) specs.push({ node: one, specifiers, index });
+      if (importedName(one) === FROM) specs.push({ node: one, statement: node, specifiers, index });
     });
   });
   const [spec, ...again] = specs;
   if (spec === undefined) return NOTHING;
   const imported = child(spec.node, 'imported') as AstNode;
+  const renamed = `${TO}${source.slice(imported.end, spec.node.end)}`;
+  const importEdit = importRenamed(source, spec.statement, spec.node, renamed, format);
   const local = identifier(child(spec.node, 'local')) ?? FROM;
   const aliased = local !== FROM;
   solid.named.delete(local);
@@ -177,6 +189,16 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       found.push({ at: parent.start, why: whyNot(parent, solid, parents), callee: node });
     } else found.push({ at: node.start, why: 'it is used as a value, not called' });
   });
+  /** Why the longer name breaks the line its call stands on, which the formatter would lay out anew. */
+  const tooWide = ({ callee }: Found): string | undefined => {
+    if (callee === undefined) return undefined;
+    const line = lineAround(source, callee.start);
+    const head = source.slice(line.start, callee.start);
+    return fitsWidth(source.slice(line.start, line.end), format) &&
+      !fitsWidth(`${head}${TO}${source.slice(callee.end, line.end)}`, format)
+      ? `renamed, its line would pass the formatter's ${format.width} columns`
+      : undefined;
+  };
   const named = (at: number, why: string): CodemodSkip => ({
     path,
     reason: `onMount at line ${lineOf(at)}, not moved (${why}): ${HINT}`,
@@ -187,9 +209,15 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       ? `${FROM} is imported more than once, as ${locals.join(', ')}`
       : taken
         ? `${TO} is already a name in this file`
-        : misorder(spec.specifiers, spec.index);
-  if (fileWhy !== undefined) return { changed: [], skipped: [named(spec.node.start, fileWhy)] };
-  const refused = found.filter((one) => one.why !== undefined);
+        : importEdit === undefined
+          ? `renamed, its import would pass the formatter's ${format.width} columns`
+          : misorder(spec.specifiers, spec.index);
+  if (fileWhy !== undefined || importEdit === undefined) {
+    return { changed: [], skipped: [named(spec.node.start, fileWhy ?? '')] };
+  }
+  const refused = found
+    .map((one) => (one.why === undefined && !aliased ? { ...one, why: tooWide(one) } : one))
+    .filter((one) => one.why !== undefined);
   if (refused.length > 0) {
     const skipped = refused
       .sort((a, b) => a.at - b.at)
@@ -203,7 +231,7 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       );
     return { changed: [], skipped };
   }
-  const edits: TextEdit[] = [{ start: imported.start, end: imported.end, text: TO }];
+  const edits: TextEdit[] = [importEdit];
   if (!aliased) {
     for (const { callee } of found) {
       if (callee !== undefined) edits.push({ start: callee.start, end: callee.end, text: TO });
@@ -220,9 +248,10 @@ export const codemod: Codemod = {
   summary:
     "solid-js onMount becomes Solid 2's onSettled where every call is an inline block that returns nothing; the rest is listed",
   async run(app) {
+    const format = await appFormat(app);
     const results: CodemodResult[] = [];
     for (const path of await app.glob('{apps,packages}/**/*.{ts,tsx}')) {
-      if (!path.includes('/node_modules/')) results.push(await migrate(app, path));
+      if (!path.includes('/node_modules/')) results.push(await migrate(app, path, format));
     }
     return mergeResults(results);
   },

@@ -41,7 +41,9 @@ const recorder = (fails = false): Recorder => {
   const runner: Runner = async (command, options) => {
     calls.push({ command, env: options.env, cwd: options.cwd });
     const code = fails ? 1 : 0;
-    return { command, code, ok: code === 0, stdout: 'ran', stderr: '', durationMs: 7 };
+    // Counts, as every finished `bun test` prints: exit 0 without them is a run that left early.
+    const stdout = 'ran\n 1 pass\n 0 fail\n';
+    return { command, code, ok: code === 0, stdout, stderr: '', durationMs: 7 };
   };
   return { calls, runner };
 };

@@ -31,7 +31,7 @@ the pages from `describePages()`, then — sorted by path — the action and que
 
 | Row | Surface | Last column (`declared by`) | `--json` keys |
 |---|---|---|---|
-| a page | `site` / `app` | its file | `method` (`GET`), `path`, `surface`, `file`, `render`, `hydrate`, `offline`, `budget` |
+| a page | `site` / `app` | its file, then every other file that wrote part of its config, then the permission it asks for (none: public): `apps/web/app/feed/page.tsx · feed:read` | `method` (`GET`), `path`, `surface`, `file`, `render`, `hydrate`, `offline`, `budget`, and, `As of 2026-12`, each of `policy`, `cache`, `navigation`, `modalReserve`, `post`, `prerender`, `revalidate` the page declares; `from`, below |
 | a mounted page — every screen `defineAdmin()` serves | `site` / `app` | the call and the permissions that gate it: `defineAdmin() · admin:read + widgets:read` | the page keys plus `mount: { by, permissions }`; a file route has no `mount` key |
 | an action or query projection | `api` | the primitive, its name and its policy: `action publishPost · posts:publish` | `method`, `path`, `surface`, `primitive`, `name`, `auth`, `policy` |
 | a plain route — a `runtime.ts` one (an OAuth endpoint) or a declared `webhookReceiver()`'s (`webhook.<name>`, public) | `api` | `runtime.ts routes <name>`, then its policy | the same keys, `primitive: null` |
@@ -41,6 +41,16 @@ $ x routes --surface api --json
 {"ok":true,"command":"routes","summary":"2 routes","findings":[],"data":{"routes":[
   {"method":"GET","path":"/_x/query/org-feed","surface":"api","primitive":"query","name":"orgFeed","auth":"public","policy":"allow"},
   {"method":"POST","path":"/api/posts/publish","surface":"api","primitive":"action","name":"publishPost","auth":"required","policy":"posts:publish"}]}}
+```
+
+**`from`: who wrote a value the page's own file does not state** (`As of 2026-12`). For a page built
+by your own function over `defineRoute` ([one function for a group of
+pages](Routes-And-Render-Modes#keys-a-group-of-pages-repeats)): declaration key → `file:line`, or
+`default` for a `hydrate` or `budget` that `defineRoute` derived. Absent when the page states it all.
+A page with no `policy` key is public, so this lists the pages anyone may open:
+
+```bash
+x routes --json | jq -r '.data.routes[] | select(.file and .policy == null and .mount == null) | .path'
 ```
 
 Not listed: a bearer mount's copies of the API (`defineApi({ http: { mounts } })`), a page's
@@ -261,7 +271,7 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 
 | `data` field | Meaning |
 |---|---|
-| `plan` | only under `--plan` (a dry run plus this field): `{ section, entries[] \| null, manual, codemod, unread }`. Each entry `{ entry, surface, step, carriedBy: codemod \| manual, codemods[], files[] \| null, filesMore }` — read from the hop's `### Entry by entry` table in the wiki this CLI ships; `files` are tracked files spelling the entry's names (20, then `filesMore`), `null` when `git grep` could not say. `entries: null` with `unread { reason, fix }` when this CLI holds no table for the walkthrough |
+| `plan` | only under `--plan`: `{ hops[], section, entries[] \| null, manual, codemod, unread }` ([below](#x-upgrade---plan)) |
 | `from`, `to` | the lowest version pinned; this hop's target |
 | `next` | what a bare `x upgrade` takes after this hop; `null` when the walk is over |
 | `done` | verify's verdict, and the exit code follows it. `true` when already there, `false` on a dry run |
@@ -271,6 +281,7 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 | `section` | `{ title, url, local }` in [Upgrading](Upgrading); `local` is the same section as an `x docs` topic, printed whole offline; `null` when no major is crossed |
 | `pins[]` | `{ file, name, from, to }` |
 | `bun` | `{ from, to, edited[], manual[] }`. `manual[]`: `{ path, line, text, why }`, a site only you can move, listed on every run |
+| `typescript[]` | `{ file, field, from, to, fix }` per manifest declaring a TypeScript below the one `x new` scaffolds; `fix` is the command that moves it. Reported, never edited |
 | `agentsMd` | `link`: `AGENTS.md` was byte-identical to `CLAUDE.md` and the hop makes it a relative symlink to it · `linked`: already one · `differs`: two different files, left alone; merge what only `AGENTS.md` says into `CLAUDE.md`, then `ln -sf CLAUDE.md AGENTS.md` · `none`: one of the two is missing · `null`: no hop planned |
 | `guards` | `{ reported, missing[], differs[], installed[], withheld[], baselined[]? }` from the hop's own `x doctor`. A hop landing on 31.28 or later has `missing[]`, `installed[]` and `withheld[]` empty: shipped guards run built in. Landing earlier (`As of 31.16.0`), each missing shipped guard is written from the installed release's template and kept when `boundaries` finds nothing more with it on disk: `installed[]` names it; one the tree already breaks is taken back out: `withheld[]` is `{ name, add, findings }` (`findings: null` when the count could not be measured) and `missing[]` still lists it. `differs[]` is `{ name, refresh }`: an edited copy the hop's `vendored-guards` codemod left, never overwritten, `refresh` the edit that resolves it. `reported: false` is a CLI too old to list them, which is not the same as none |
 | `guards.baselined` | `[{ name, findings }]`, absent when empty, `As of 2026-11-15`: a guard the tree breaks, kept anyway — its measured count merged into `x.verify.json` as `"guardBaseline": { "<name>": n }` (beside the app's keys; a baseline the app already wrote for it, or a floor that is not a JSON object, is never touched) and kept only when the installed CLI's `boundaries` then finds no more than before. Also in `installed[]`. `findings: null` stays withheld |
@@ -278,12 +289,52 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 | `exerciseFloor` | `{ file, written }`: the `exercise` keys (`unprovenMax`, `statementsMax` ≥ 100) the hop's own `x exercise` measured, written into an `x.verify.json` that stated none, so the hop stays green and the floor only falls. A key the app already wrote is never touched; `null` when nothing was written |
 | `coverageRaised` | `As of 2026-11-20`: `{ file, measured, from, to }` when the gate's `unit` step said `X_COVERAGE_FLOOR_STALE` (the tree covers more than its floor, a codemod's new test among the causes): each `x.verify.json` `coverage` number is set to the larger of the stated floor and the whole percent that run measured, never lowered (a floor reaching 95 drops its `why`), then `x verify --only unit` re-runs and `verify` is the verdict with `unit` replaced by that run. `null` when nothing rose |
 | `manifest` | `{ ok, findings[] }`. A failure does not stop the gate |
+| `doctorWarnings[]` | the warnings of the hop's own `x doctor`, each `{ code, cause, fix, at? }`. Never the verdict |
 | `exercise` | `{ reported, ok, findings[] }` from the hop's own `x exercise --json`, listed (and printed) before the gate's findings; each `fix` pastes as written. `reported: false`: the hop's CLI answered no exercise document — unknown, never a finding |
 | `verify` | `{ ok, summary, failed[], findings[], only?, notRun? }`, each finding `{ step?, code, cause, fix, at? }`. `only[]` and `notRun[]` only under `--only`: the steps run, and the gate's steps this hop did not run |
 | `codemods` | `As of 2026-11-15`: `{ from, to, dryRun, source, applied[] }`, each `applied[]` a codemod that ran: `{ id, since, summary, changed[], skipped[] }`; a `skipped[]` entry is `{ path, reason, diff? }`, a file the codemod would not overwrite (the app edited it), with the template's change as a unified diff to make by hand. `source: installed` — the hop's own CLI applied its list; `driver` — that CLI predates codemods, so this one applied its own. `reinstalled: true` — a `package.json` differs after the codemods (read byte for byte, never off a codemod's report), so the hop ran `bun install` again before any gate stage; `x upgrade codemods` does the same by hand. `failure: { code, cause, fix }` — the installed CLI's codemods run failed for a reason other than lacking the subcommand: nothing applied, this CLI does not stand in, and the hop is not done. `null`: no app, or already at the target, where no codemod runs (`As of 2026-11-18`; `x upgrade codemods --from 0.0.0 --json` carries an app still holding an old template's copy) |
 | `superseded[]` | `As of 2026-11-15`: a workaround the hop's framework made unnecessary, read after the codemods — `{ code: X_SUPERSEDED_WORKAROUND, cause, fix, at }`. A warning, never the verdict |
 | `kit` | `As of 31.53`: `{ reported, written[{ path, action }], unchanged, findings[] }` from the installed CLI's `x kit --json`; `reported: false` when that CLI predates `x kit` |
 | `then` | the next thing to do, in a sentence naming the commands |
+
+`null` for `guards`, `manifest`, `exercise` and `verify` means no gate ran: a dry run, already there, or no app.
+
+**Pins and no `app.config.ts`.** Needs no app: the root is the app at or above the cwd, else the nearest manifest holding `@ultimat3/*` pins, or the workspace root claiming it. No such manifest is `X_UPGRADE_PIN_UNREADABLE`; an app below that root is `X_NOT_IN_APP`, with the `cd`. With no app, `x manifest`, `x doctor` and `x verify` cannot run, so the hop runs the `typecheck` and `test` scripts the root declares: `data.scripts[]` is `{ name, ok, code, output }`, `proof` is `scripts`, and the summary says no `x verify` ran. Neither script declared: `proof: none`, `done: false`, red. It checked nothing, so it never claims otherwise.
+
+| Bun site | Edit |
+|---|---|
+| `engines.bun`, `packageManager`, `.bun-version` | raised to the release's `engines.bun`, never lowered. A spelling a text edit would falsify (`1.3.x`, `>=1.3.0 <1.4.0`, `bun@1.3.6+sha512…`, `v1.3.0`) is listed in `manual` |
+| `bun-version:` in YAML | same, quotes kept. An expression (`${{ env.BUN_VERSION }}`) or an x-range is listed in `manual` |
+| `oven/bun:` tag | keeps its suffix and precision: `1.3-alpine` → `1.4-alpine`. A `$VARIABLE` is listed in `manual`, as is a digest whose tag is below the floor or does not state the patch (`1.4-alpine@sha256:…` at a 1.4.4 floor). `1.4.4-alpine@sha256:…` is not |
+
+A hop below 30.0.0 reports `X_BUDGET_UNMEASURED` until `x build --target static --json` has run, as that release's `x verify` does.
+
+### x upgrade --plan
+
+**What each hop breaks, and who carries each entry, before anything is written.** `As of 2026-12`. A dry run plus `data.plan`, read from the hop's `### Entry by entry` table in the [Upgrading](Upgrading) copy this CLI ships. Bare, it reads the next hop. With `--to` several majors on it reads every hop to there, and a run still makes one: without `--plan` the same `--to` is `X_UPGRADE_HOP_TOO_WIDE`.
+
+```bash
+x upgrade --plan --json | jq '.data.plan.entries[] | select(.carriedBy == "manual") | { entry, step, files }'
+x upgrade --plan --to 33.1.3 --json | jq -c '.data.plan.hops[] | { from, to, manual, codemod }'   # an app on 31.x
+```
+
+```json
+{ "entry": 1, "surface": "`engines.bun` `>=1.5.0`, `REQUIRED_BUN`, …", "step": "you run any Bun below 1.5.0 anywhere: …",
+  "carriedBy": "manual", "codemods": [], "to": "33.1.3", "terms": ["REQUIRED_BUN"], "files": [], "filesMore": 0 }
+```
+
+| Field | Is |
+|---|---|
+| `hops[]` | one per major, in order: `{ from, to, section, manual, codemod, unread }`. `data.from` and `data.to` stay the first hop's, the one a run makes |
+| `to` | the release the entry's hop lands on: every major numbers its entries from 1 |
+| `carriedBy` | `codemod`: the hop makes the edit, `codemods[]` names which · `manual`: `step` is yours |
+| `terms[]` · `files[]` | the names searched for, and the app's tracked files that spell one (first 20, then `filesMore`). `[]`: searched, not used here. `null`: unknown, because the entry names nothing to search or `git grep` failed |
+| `manual` · `codemod` | the two counts, over every hop |
+| `entries: null` · `unread` | this CLI holds no table for that walkthrough; `unread.fix` says how to read it |
+
+Read `manual` entries with a non-empty `files[]` first, run `x upgrade`, then do them against the red gate it leaves. The plan refuses what the hop would: a dirty tree is `X_UPGRADE_DIRTY_TREE`.
+
+### x upgrade codemods
 
 **Codemods.** A file `x new` wrote is the app's; when a release changes the template, a codemod (`packages/cli/src/codemods/<id>.ts`, `since` = the release whose template change it carries) moves the app's copy. The hop runs every codemod whose `since` lies after `from` and at or before `to`, in version then id order, before any gate stage, and leaves the edits uncommitted beside the pins. Mechanical or nothing: a file the app edited is listed in `skipped[]` with its diff and never overwritten. `x upgrade codemods --from <version>` runs the same list by hand — for a hop an older CLI drove, which applied none:
 
@@ -303,18 +354,6 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 |---|---|
 | `data.declined[]` | each row as written (or, under `--dry-run`, as it would be): `{ codemod, path, offer, why }` — `offer` the hash of the change's ordered hunks, each anchored by the unchanged line on either side: an edit right beside a declined change offers it again |
 | `data.dryRun` | `true` when nothing was written |
-
-`null` for `guards`, `manifest`, `exercise` and `verify` means no gate ran: a dry run, already there, or no app.
-
-**Pins and no `app.config.ts`.** Needs no app: the root is the app at or above the cwd, else the nearest manifest holding `@ultimat3/*` pins, or the workspace root claiming it. No such manifest is `X_UPGRADE_PIN_UNREADABLE`; an app below that root is `X_NOT_IN_APP`, with the `cd`. With no app, `x manifest`, `x doctor` and `x verify` cannot run, so the hop runs the `typecheck` and `test` scripts the root declares: `data.scripts[]` is `{ name, ok, code, output }`, `proof` is `scripts`, and the summary says no `x verify` ran. Neither script declared: `proof: none`, `done: false`, red. It checked nothing, so it never claims otherwise.
-
-| Bun site | Edit |
-|---|---|
-| `engines.bun`, `packageManager`, `.bun-version` | raised to the release's `engines.bun`, never lowered. A spelling a text edit would falsify (`1.3.x`, `>=1.3.0 <1.4.0`, `bun@1.3.6+sha512…`, `v1.3.0`) is listed in `manual` |
-| `bun-version:` in YAML | same, quotes kept. An expression (`${{ env.BUN_VERSION }}`) or an x-range is listed in `manual` |
-| `oven/bun:` tag | keeps its suffix and precision: `1.3-alpine` → `1.4-alpine`. A `$VARIABLE` is listed in `manual`, as is a digest whose tag is below the floor or does not state the patch (`1.4-alpine@sha256:…` at a 1.4.4 floor). `1.4.4-alpine@sha256:…` is not |
-
-A hop below 30.0.0 reports `X_BUDGET_UNMEASURED` until `x build --target static --json` has run, as that release's `x verify` does.
 
 ## x graph · x impact
 
@@ -658,8 +697,8 @@ For each violation involving the file it reports the offending edge, the full ch
 
 | Subcommand | Does |
 |---|---|
-| `create --scopes <a,b> [--user <id>] [--org <id>] [--env dev\|stage\|prod] [--days n]` | issues one key carrying exactly those scopes (a wildcard is `X_CONFIG_INVALID`). `--env` unsaid is the environment's label: `ULTIMATE_ENV` (else `NODE_ENV`) production → `prod`, staging → `stage`, else `dev`; an unreadable `ULTIMATE_ENV` reads as `prod`. `--user` cuts its scopes to what that user may do and stops it when the user is disabled. The plaintext is printed **once** — in the human lines, or `data.token` under `--json` — and never in the summary; only its SHA-256 is stored |
-| `list --owner <id>` | the keys of a user or org, as `describeApiKey` answers them: no hash, no secret. A key issued with neither is listed by nobody and revoked by its id |
+| `create --scopes <a,b> [--name <label>] [--user <id>] [--org <id>] [--env dev\|stage\|prod] [--days n]` | issues one key carrying exactly those scopes (a wildcard is `X_CONFIG_INVALID`). `--env` unsaid is the environment's label: `ULTIMATE_ENV` (else `NODE_ENV`) production → `prod`, staging → `stage`, else `dev`; an unreadable `ULTIMATE_ENV` reads as `prod`. `--user` cuts its scopes to what that user may do and stops it when the user is disabled. The plaintext is printed **once** — in the human lines, or `data.token` under `--json` — and never in the summary; only its SHA-256 is stored |
+| `list --owner <id>` | the keys of a user or org, as `describeApiKey` answers them: its name, no hash, no secret. A key issued with neither is listed by nobody and revoked by its id |
 | `revoke <id>` | revokes it; an unknown or already-revoked id answers `revoked: false`, exit 0 — neither is a key that works |
 
 Every flag is read before the database opens: a refusal costs no boot.

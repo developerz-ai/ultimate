@@ -2,7 +2,7 @@
 // every other non-2xx — the one predicate, the one table of phrases, and the class it raises.
 // Both transports call `providerFailure`; the code and title stay in ./error-codes with the rest.
 
-import { UltimateError } from '@ultimat3/core';
+import { isRetryableStatus, retryAfterSecondsOf, UltimateError } from '@ultimat3/core';
 import { BILLED_META, billedCall } from './billed';
 import { costOf } from './cost';
 import './error-codes';
@@ -78,9 +78,19 @@ export function providerFailure(input: {
   /** Already scrubbed of the credential (`withoutKey`). */
   readonly detail: string;
   readonly envVar: string;
+  /** The response's own: `Retry-After`, measured against its `Date`. */
+  readonly headers: Headers;
 }): UltimateError {
+  const { headers, ...refusal } = input;
   if (isContextOverflow(input.status, input.detail)) {
-    return new AiContextOverflowError(input);
+    return new AiContextOverflowError(refusal);
   }
-  return new AiTransportError(input);
+  return new AiTransportError({
+    ...refusal,
+    // Read only where another try can win: a 402 may name a wait as well (OpenRouter documents one),
+    // and no wait pays the bill.
+    retryAfterSeconds: isRetryableStatus(input.status)
+      ? retryAfterSecondsOf(headers.get('retry-after'), headers.get('date'))
+      : undefined,
+  });
 }

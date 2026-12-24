@@ -29,7 +29,23 @@ const notes = entity('pg_text_contains', {
 
 type Row = typeof notes.$row;
 
-const DROP = 'drop table if exists "pg_text_contains" cascade';
+// A list ordered live is told to collate its key `C` (`X_LIVE_ORDER_COLLATION`), and `C` folds ASCII
+// alone: the search box over that same column lost every accented row. Two indexes, one per spelling.
+const names = entity('pg_text_contains_c', {
+  columns: { id: uuid().primaryKey(), name: text().collate('C') },
+  indexes: [
+    { on: ['name'], using: 'gin', operatorClass: 'gin_trgm_ops' },
+    {
+      on: ['name'],
+      expression: 'name collate "default"',
+      using: 'gin',
+      operatorClass: 'gin_trgm_ops',
+    },
+  ],
+});
+type NameRow = typeof names.$row;
+
+const DROP = 'drop table if exists "pg_text_contains", "pg_text_contains_c" cascade';
 
 const id = (n: number): string => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 
@@ -41,6 +57,11 @@ const ROWS: readonly Row[] = [
   { id: id(5), title: 'ÉCOLE in caps' },
 ];
 
+const NAMES: readonly NameRow[] = [
+  { id: id(1), name: 'Málaga ÑU' },
+  { id: id(2), name: 'malaga' },
+];
+
 describe.skipIf(!hasPostgres)('live · postgres · text contains', () => {
   let client: PostgresClient;
 
@@ -49,18 +70,19 @@ describe.skipIf(!hasPostgres)('live · postgres · text contains', () => {
     setDbClient(client);
     await client.execute(raw(DROP));
     const migration = generateMigration({
-      entities: [notes.$describe()],
+      entities: [notes.$describe(), names.$describe()],
       name: 'live text contains',
       now: new Date('2026-11-11T00:00:00.000Z'),
     });
-    for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
     await client.execute(raw('create extension if not exists pg_trgm'));
+    for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
     await client.execute(
       raw(
         'create index pg_text_contains_title_trgm on "pg_text_contains" using gin ("title" gin_trgm_ops)',
       ),
     );
     await postgresRepo(notes).insertAll(ROWS);
+    await postgresRepo(names).insertAll(NAMES);
   });
 
   afterAll(async () => {
@@ -96,19 +118,38 @@ describe.skipIf(!hasPostgres)('live · postgres · text contains', () => {
     await agrees(5, []);
   });
 
-  test('the trigram index serves the statement', async () => {
-    let plan = '';
+  test('a column collated C folds every letter memory folds, not ASCII alone', async () => {
+    for (const [term, expected] of [
+      ['MÁLAGA', [1]],
+      ['ñu', [1]],
+      ['málaga', [1]],
+      ['MALAGA', [2]],
+      ['aga', [1, 2]],
+    ] as const) {
+      const where = [{ column: 'name', op: 'contains', value: term } as const];
+      for (const repo of [postgresRepo(names), memoryRepo(names, NAMES)]) {
+        const found = (await repo.findMany({ where })).rows.map((row) => row.id);
+        expect([term, found]).toEqual([term, expected.map(id)]);
+      }
+    }
+  });
+
+  const planOf = async <R>(
+    entity: Parameters<typeof countStatement<R>>[0],
+    column: string,
+    value: string,
+  ): Promise<string> => {
     const statement = countStatement(
-      notes,
+      entity,
       {
-        entity: notes.$name,
-        where: [{ column: 'title', op: 'contains', value: 'hello' }],
+        entity: entity.$name,
+        where: [{ column, op: 'contains', value }],
         orderBy: [{ column: 'id', direction: 'asc' }],
         limit: 50,
       },
       { includeDeleted: false },
     );
-    await client.execute(raw('analyze "pg_text_contains"'));
+    await client.execute(raw('analyze "pg_text_contains", "pg_text_contains_c"'));
     // Off because the table is five rows: this asks whether the index CAN serve `ilike`, which is
     // a property of the operator class, not whether it is cheapest at this size.
     await client.execute(raw('set enable_seqscan = off'));
@@ -116,13 +157,28 @@ describe.skipIf(!hasPostgres)('live · postgres · text contains', () => {
       const rows = await client.query<Record<string, string>>(
         sql`explain (costs off) ${statement}`,
       );
-      plan = rows.map((row) => row['QUERY PLAN'] ?? '').join('\n');
+      return rows.map((row) => row['QUERY PLAN'] ?? '').join('\n');
     } finally {
       await client.execute(raw('set enable_seqscan = on'));
     }
+  };
+
+  test('the trigram index serves the statement', async () => {
+    const plan = await planOf(notes, 'title', 'hello');
     expect(plan).toContain('Bitmap Index Scan');
     expect(plan).toContain('Index Cond');
     expect(plan).toContain('pg_text_contains_title_trgm');
+  });
+
+  test('on a C column an ASCII term keeps the bare index, an accented one takes the collated', async () => {
+    const [bare = '', collated = ''] = names.$indexes
+      .filter((index) => index.using === 'gin')
+      .map((index) => index.name);
+    const used = async (term: string): Promise<string | undefined> =>
+      /Bitmap Index Scan on "?(\w+)/.exec(await planOf(names, 'name', term))?.[1];
+    expect(bare).not.toBe(collated);
+    expect(await used('malaga')).toBe(bare);
+    expect(await used('MÁLAGA')).toBe(collated);
   });
 });
 

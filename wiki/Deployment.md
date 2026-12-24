@@ -121,7 +121,7 @@ The SIGTERM path above already finishes held jobs — inside the worker's drain 
 
 It exits rather than holds: the only thing a `preStop` can observe is PID 1 going away, and a worker that claims nothing has nothing left to serve. A second SIGUSR2 joins the first. One during boot waits for the worker, then retires it. A SIGTERM that lands mid-retire is the ordinary drain: the wait is bound to the worker's budget (`drain.workerDeadlineMs`, else `drain.deadlineMs`) and cut off at the margin, as in the table — so a worker whose jobs outlast the hour declares `drain.workerDeadlineMs`. `isDraining()` stays false until that drain; the app's own code (a heartbeat, a status row) reads `isRetiring()` to say "finishing, about to exit" — `x dev`'s restart, which retires the same way, sets it too. Outside a pod deletion an exit 0 is restarted by the Deployment like any other: a fresh worker.
 
-**The Helm chart wires it behind one chart value**, `roles.worker.retireSeconds` in `values.yaml` (3600, on, by default). `x deploy --method helm` derives it from the app's `drain.workerRetireMs`, 0 included. The worker's `preStop` sends its PID 1 SIGUSR2 and waits for it to exit, for at most those seconds; then the SIGTERM lands with the drain budget left, so a job past the retire is cut off and handed back rather than SIGKILLed. The same seconds are added to its `terminationGracePeriodSeconds`, which the kubelet counts the `preStop` against. An idle worker exits at once, so the retire costs only while a job really holds a pod, and a Terminating pod does not count against rollout completion: new pods claim at once, and the rollout shows an old worker Terminating while it holds a job. `drain.workerDeadlineMs` is a different knob: it bounds a SIGTERM drain, then aborts; the retire aborts nothing. The hook is `bun -e`, the one binary every app image carries — the image's `ENTRYPOINT ["bun", "apps/web/server.ts"]` is exec form, so bun **is** PID 1. Outside the chart, the target is the same: `kill -USR2 1` inside the container, or `docker kill --signal USR2 <container>`.
+**The Helm chart wires it behind one chart value**, `roles.worker.retireSeconds` in `values.yaml` (3600, on, by default). `x deploy --method helm` derives it from the app's `drain.workerRetireMs`, 0 included. The worker's `preStop` sends its PID 1 SIGUSR2 and waits for it to exit, for at most those seconds; then the SIGTERM lands with the drain budget left, so a job past the retire is cut off and handed back rather than SIGKILLed. The same seconds are added to its `terminationGracePeriodSeconds`, which the kubelet counts the `preStop` against. An idle worker exits at once, so the retire costs only while a job really holds a pod, and a Terminating pod does not count against rollout completion: new pods claim at once, and the rollout shows an old worker Terminating while it holds a job. `drain.workerDeadlineMs` is a different knob: it bounds a SIGTERM drain, then aborts; the retire aborts nothing. The hook is `bun -e`, the one binary every app image carries — the image's `ENTRYPOINT ["bun", "apps/web/server.ts"]` is exec form, so bun **is** PID 1. Outside the chart, run [`x retire --wait`](CLI-Reference-Ship#x-retire) inside the container before the SIGTERM: it sends the same signal and returns once PID 1 is gone.
 
 ```bash
 helm upgrade app docker/helm --set roles.worker.retireSeconds=7200 \
@@ -347,9 +347,34 @@ An explicit count is honoured and checked: 1 always runs; above 1 it is refused 
 | `sysctls: { net.ipv4.tcp_migrate_req: 1 }` | **an opt-in, commented out** on `web` and `sync` in the shipped files, never active: on a kernel older than Linux 5.14 (RHEL 8, Ubuntu 20.04, Amazon Linux 2) the knob does not exist and Docker refuses to create the container. Uncomment it on a host ≥ 5.14 where the container runs more than one process: closing a shared-port listener — a drain, a crash — otherwise resets every connection still queued on it (93–109 of 200 reset with the host default 0, 0 of 200 with the sysctl; per network namespace). At N = 1 it buys nothing. `x doctor` warns when N > 1 and the knob exists and reads 0 |
 | a proxy in front | nginx and Caddy defaults need nothing: under load an HTTP/1.1 proxy opens one upstream connection per in-flight request, and CPU-bound work split 24–26 % per child at N=4. The upstream needs **at least 4 × N concurrent connections at peak**: with about 2N or fewer long-lived connections some child often gets none (balancing is per connection, by hash) and 20–40 % of throughput is lost. Do not cap upstream connections near N (`max_conns`, a tunnel with a fixed connection count). An HTTP/2-multiplexed upstream (one connection) is **unsupported for N > 1**: unmeasured, and the worst case puts everything on one child |
 | probes | the supervisor answers `METRICS_PORT`: `/healthz` (alive, not in a crash loop), `/readyz` (at least one child ready, every other one ready or draining, the container not stopping), `/metrics` (every child's, merged with a `child` label → [Observability](Observability)). The image's `HEALTHCHECK` on `$PORT/readyz` reaches one child at random. A child opens no boot probe on the shared port: a plain bind would refuse its siblings (EADDRINUSE) and a shared one would take real traffic to answer 503 |
-| drain | SIGTERM, SIGINT and SIGUSR2 (worker retire) go to every child at once; each child's budget starts at its `draining` acknowledgement (a CPU-saturated child heard the signal 1.9–5.2 s late, measured) and it is SIGKILLed 2 s past it; one outer ceiling, the longest budget + 6 s from the signal, bounds the container. Children drain in parallel, so `stop_grace_period` and `terminationGracePeriodSeconds` do not change. Exit 0 if every child exited 0, 70 if any hit its drain deadline |
+| drain | SIGTERM and SIGINT go to every child at once; each child's budget starts at its `draining` acknowledgement (a CPU-saturated child heard the signal 1.9–5.2 s late, measured) and it is SIGKILLed 2 s past it; one outer ceiling, the longest budget + 6 s from the signal, bounds the container. SIGUSR2 (worker retire) goes to every child too and starts **no** bound: each finishes its held jobs, however long they take, and exits, until the platform's SIGTERM, which starts the two bounds above. Children drain in parallel, so `stop_grace_period` and `terminationGracePeriodSeconds` do not change. Exit 0 if every child exited 0, 70 if any hit its drain deadline |
 
 What it buys, measured (`As of 2026-11`, Bun 1.4.4, Linux, 8 cores, a box shared with other agents — read the ratios, not the absolutes): a handler burning ~2 ms of CPU went from 523 rps at N=1 to 1,485–1,711 at N=4 (2.9–3.3×); the reference app spends 0.24–0.34 CPU-ms per request and one process saturates one core at 3.4–4.7k rps, so `web` sits in the CPU-bound row. A pure-wait handler gains nothing until one process saturates (~50k rps here). The full table: [`docs/idea/17-scale-ladder.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/17-scale-ladder.md).
+
+## The worker's pool reserve
+
+**A worker needs one database connection per job slot, plus 3** (`WORKER_POOL_RESERVE`, `@ultimat3/db`): its registry announce, its lease heartbeat and its outbox claim each run a query while every slot is busy. Unset, the pool is already that number. `As of 2026-12`.
+
+```bash
+x doctor --json | jq '.data.processes.roles[] | { role, pool, connections }'
+export DATABASE_POOL_MAX=23   # only to pin it: 20 job slots + 3
+```
+
+Slots are `jobs.concurrency` summed over the queues the worker serves, capped by `jobs.maxInFlight`.
+
+| `DATABASE_POOL_MAX` on a worker | The pool |
+|---|---|
+| unset | slots + 3. When the worker's start finds more slots than the boot counted, it grows before the first claim and logs `db.pool.grown` |
+| slots + 3 or more | as set |
+| below slots + 3 | as set, never refused: the database may have no room for more. One `db.pool.below_concurrency` warning, `X_DB_POOL_BELOW_CONCURRENCY`; its `fix:` is the `export` line, or the `jobs.maxInFlight` that fits the pool |
+| not a whole number of 1 or more | the boot refuses, `X_ENV_MISSING` |
+
+| Too small looks like | Because |
+|---|---|
+| `jobs.worker.announce-failed`, and the worker missing from `x status` while it is working | the announce waited behind held jobs and ended in `X_DB_POOL_EXHAUSTED`, so its registry row lapsed |
+| staged jobs that sit unpublished under load | the outbox claim waits on the same full pool |
+
+Size the server for the sum: worker replicas × (slots + 3), one LISTEN session per worker process, and every other role's pool, all under `max_connections`. Several processes in one container split a set `DATABASE_POOL_MAX`; unset, each adds its own 3 ([Processes per container](#processes-per-container)).
 
 ## Helm
 
@@ -474,6 +499,7 @@ The container codes a public text answer of 1 KiB to 256 KiB with a declared len
 |---|---|
 | a proxy or CDN in front | changes nothing: a coded response is not re-coded, and `vary: accept-encoding` keys its copies |
 | a private answer (`private`, `no-store`, `no-cache`), and any signed-in answer that is not `immutable` | identity, always. BREACH: a coded length would measure a secret beside attacker input |
+| a response that sets a cookie | identity, always: it is private, whatever the route declared (`As of 2026-12`) |
 | a handler streaming public text it must not buffer | sets `cache-control: no-transform`, or declares no `content-length` |
 | a `stream()` body | never read: it declares no length |
 | an action's `text/event-stream` answer (`stream:`, `llm()`, `agent()`) | never coded or buffered: the type is off the list, it is `no-store`, and it sends `x-accel-buffering: no` for an nginx in front |
@@ -585,8 +611,8 @@ export const config = defineConfig({
 | Step | What happens |
 |---|---|
 | boot, before `/readyz` | the web pod puts each missing hashed file at `x-build-assets/<app>/<environment>/files/<url>` (content-addressed, so a file two builds share is one object), then writes `…/builds/<buildId>.json` dated now. `<app>` is `config.name`, `<environment>` is `resolveEnvironment()` (`ULTIMATE_ENV`, else `NODE_ENV`), so staging and production on one bucket never touch each other. A pod of a build already published puts back any file a sweep took and re-dates the manifest, so a rolled-back build counts as the newest. At most 30 s (`RETAIN_PUBLISH_DEADLINE_MS`): past it the pod serves |
-| sweep, after a publish | keeps the newest `builds` manifests and deletes every file none of them names, except a file younger than 10 minutes (`RETAIN_SWEEP_GRACE_MS`, a publish still in flight) and anything named by a manifest that appeared while it ran; a pod killed mid-sweep leaves extra objects, never a missing one |
-| a miss on any asset route | a URL a retained build's manifest names is read from the disk as an object — `200` `immutable`, an `etag` (304) and `Range` (206). Any other URL never reads the disk: the usual `no-store` 404. A build published after this pod booted becomes readable within 5 s (`RETAINED_REFRESH_MS`) |
+| sweep, after a publish | keeps the newest `builds` manifests, and any build replaced less than 24 h ago (`RETAIN_MIN_AGE_MS`, `As of 2026-12`: a day of ten deploys used to outrun the count), and deletes every file none of them names, except a file younger than 10 minutes (`RETAIN_SWEEP_GRACE_MS`, a publish still in flight) and anything named by a manifest that appeared while it ran; a pod killed mid-sweep leaves extra objects, never a missing one |
+| a miss on any asset route | a URL a retained build's manifest names is read from the disk as an object — `200` `immutable`, an `etag` (304) and `Range` (206). Any other URL is never read from the disk: the usual `no-store` 404, after at most 500 ms (`RETAINED_MISS_WAIT_MS`) for a listing of the manifests, asked for once per 5 s and shared by every request that waits; 5 s while this pod has read none yet, so a cold pod answers the file and not a 404 (`As of 2026-12`). A build published after this pod booted becomes readable within 5 s (`RETAINED_REFRESH_MS`) |
 | a file over the disk's `maxPutBytes` | skipped, named in one `assets.retain_skipped` line; only its own build's pods serve it |
 | the disk refuses a put, list or delete, or the publish passes its deadline | `X_ASSET_RETAIN_FAILED` is logged and the pod serves anyway |
 

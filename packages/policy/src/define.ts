@@ -13,6 +13,7 @@
 // trade as cursor-only pagination — the more ergonomic option is correct right up until
 // concurrency arrives.
 
+import { nonAnswerDenial } from './non-answer';
 import type { KnownPermission } from './permissions';
 import type { Policy, PolicyArgs, PolicyDecision } from './policy';
 import { can, denied, isDecision } from './policy';
@@ -68,6 +69,8 @@ export const definePolicy = <I = unknown, R = unknown>(
     // itself. `undefined` from a forgotten `return` — and anything else — denies with `deny`.
     const outcome: unknown = check(args);
     if (outcome === true) return true;
-    return isDecision(outcome) ? outcome : denied(deny);
+    if (isDecision(outcome)) return outcome;
+    // A non-answer keeps the declared key and is marked, so `not()` never inverts it.
+    return outcome === false ? denied(deny) : nonAnswerDenial(permission, outcome, deny);
   });
 };

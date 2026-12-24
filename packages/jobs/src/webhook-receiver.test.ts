@@ -11,7 +11,7 @@ import { resetJobs } from './job';
 import { resetJobsFacade } from './outbox';
 import { resetTasks } from './task';
 import { webhookReceiver, webhookReceiverRoutes } from './webhook-receiver';
-import { receiverHarness, sign } from './webhook-receiver-fixture';
+import { receiverHarness, SIGNATURE_HEADER, sign } from './webhook-receiver-fixture';
 
 const PATH = '/hooks/vendor/acct_9';
 
@@ -68,6 +68,47 @@ describe('webhookReceiver: the door', () => {
     const h = receiverHarness();
     await h.post(PATH, '{}');
     expect(h.seen.verified[0]?.params).toEqual({ account: 'acct_9' });
+  });
+
+  test('verify may read a Request with the bytes the vendor signed, as often as it likes', async () => {
+    const read: unknown[] = [];
+    const h = receiverHarness({
+      verify: async (inbound) => {
+        for (const request of [inbound.request(), inbound.request()]) {
+          read.push([request.method, request.headers.get(SIGNATURE_HEADER), await request.text()]);
+        }
+        return { eventId: 'evt_1', payload: null };
+      },
+      handshake: (inbound) => new Response(`${inbound.request().method} ${inbound.request().body}`),
+    });
+    const body = '{"note":"café"}';
+    expect((await h.post(PATH, body)).status).toBe(200);
+    expect(read).toEqual([
+      ['POST', sign(body), body],
+      ['POST', sign(body), body],
+    ]);
+    const shaken = await h.pipeline.handle(new Request(`http://localhost${PATH}`), { role: 'web' });
+    expect(await shaken.text()).toBe('GET null');
+  });
+
+  test('an org receiver whose verify names no org is refused as its own bug, never queued', async () => {
+    const answers = [undefined, '', 'org_7'];
+    const h = receiverHarness({
+      tenant: (row) => row.orgId,
+      verify: () => {
+        const orgId = answers.shift();
+        return { eventId: 'evt_1', payload: null, ...(orgId === undefined ? {} : { orgId }) };
+      },
+    });
+    for (const _ of ['no org', 'an empty one']) {
+      const refused = await h.post(PATH, '{}');
+      // Never the 503 of an outage: the vendor would redeliver it for ever.
+      expect(refused.status).not.toBe(503);
+      expect((await refused.json()).code).toBe('X_JOB_TENANT_MISMATCH');
+    }
+    expect(await queued(h.receiver.name)).toHaveLength(0);
+    expect((await h.post(PATH, '{}')).status).toBe(200);
+    expect(await queued(h.receiver.name)).toHaveLength(1);
   });
 
   test('an answer short-circuits: the response is verify’s and nothing queues', async () => {

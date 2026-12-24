@@ -10,8 +10,8 @@ import { visitSolidSource } from './solid-2-source';
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 const ADDED = ['getOwner', 'runWithOwner', 'untrack'] as const;
 const WIDTH = 100;
-/** An island registration as a statement, with or without a trailing semicolon. */
-const START = /^[ \t]*setSolidRuntime\s*\(/gm;
+/** Every registration, a statement of its own or not: one `CALL` does not read is listed. */
+const START = /(?<!\bfunction\s+)\bsetSolidRuntime\s*\(/g;
 const CALL = /^([ \t]*)setSolidRuntime\s*\(\s*\{([^{}]*)\}\s*\)([ \t]*;)?/gm;
 const SOLID = /^import\s*\{([^}]*)\}\s*from\s*(['"])solid-js\2([ \t]*;)?/gm;
 const NAME = /^[A-Za-z_$][\w$]*$/;

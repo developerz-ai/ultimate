@@ -12,7 +12,7 @@ import {
   NAVIGATION_MODALS_META,
   NAVIGATION_PRESENTATION_META,
 } from './navigation-modal-rules';
-import { NAVIGATION_META } from './navigation-rules';
+import { NAVIGATION_META, NAVIGATION_UNSENT_META } from './navigation-rules';
 
 export interface ClientNavigationHead {
   /** The surface this document belongs to — a link that lands on another is a full load. */
@@ -24,6 +24,8 @@ export interface ClientNavigationHead {
   readonly modal?: boolean;
   /** The surface's modal routes (`modalRouteList`) and the frame's words, in the page's locale. */
   readonly modals?: ModalRoutes;
+  /** What a form says when the server never answered it, in the page's locale. */
+  readonly unsent?: string;
 }
 
 /** Whether some pathname matches both patterns — segment by segment, a catch-all takes the rest. */
@@ -86,6 +88,15 @@ export function clientNavigationTags(head: ClientNavigationHead): readonly HeadT
             kind: 'meta' as const,
             key: `meta:${NAVIGATION_MODALS_META}`,
             attrs: { name: NAVIGATION_MODALS_META, content: JSON.stringify(head.modals) },
+          },
+        ]
+      : []),
+    ...(head.unsent !== undefined
+      ? [
+          {
+            kind: 'meta' as const,
+            key: `meta:${NAVIGATION_UNSENT_META}`,
+            attrs: { name: NAVIGATION_UNSENT_META, content: head.unsent },
           },
         ]
       : []),

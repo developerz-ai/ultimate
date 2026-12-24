@@ -47,8 +47,14 @@ export type SlotGrant =
 
 const GRANTED: SlotGrant = Object.freeze({ outcome: 'granted' });
 
-/** The `holder` a slot is taken under. The job id is LAST, which is what `heldByRun` reads. */
-const slotHolder = (workerId: string, jobId: string): string => `${workerId}:${jobId}`;
+/**
+ * The `holder` a slot is taken under: the claim's, not the job's. A worker that claims its own lapsed
+ * job again takes the slot number the first claim had, and under one name the first run's settle
+ * deleted the second's row — two of the key running under a cap of one, and the live run cancelled at
+ * its next renewal. The job id is LAST, which is what `heldByRun` reads.
+ */
+const slotHolder = (workerId: string, { id, claim }: Pick<ClaimedJob, 'id' | 'claim'>): string =>
+  `${workerId}:${claim}:${id}`;
 
 /** Whether `holder` is some claim of this same job — this worker's, or the one it replaced. */
 const heldByRun = (holder: string, jobId: string): boolean => holder.endsWith(`:${jobId}`);
@@ -103,7 +109,8 @@ export interface FleetSlots {
    * out somebody else's expiry.
    */
   startRenewal(jobId: string, onLost?: (slot: HeldLease) => void): () => void;
-  release(jobId: string): Promise<void>;
+  /** The slot this job took under `claim`; without one, the oldest this worker holds for it. */
+  release(jobId: string, claim?: number): Promise<void>;
 }
 
 export function createFleetSlots(options: FleetSlotOptions): FleetSlots {
@@ -140,7 +147,7 @@ export function createFleetSlots(options: FleetSlotOptions): FleetSlots {
         leaseKey,
         limit,
         options.ttlMs,
-        slotHolder(options.workerId, claimed.id),
+        slotHolder(options.workerId, claimed),
       );
       if (slot !== undefined) {
         held.set(claimed.id, [...(held.get(claimed.id) ?? []), slot]);
@@ -227,11 +234,13 @@ export function createFleetSlots(options: FleetSlotOptions): FleetSlots {
       return () => timer.stop();
     },
 
-    async release(jobId) {
-      // The OLDEST: the run that settles first is, bar a race nobody loses by, the superseded one
-      // — and if it is not, the superseded run's next renewal answers `false` and cancels it.
-      const [slot, ...rest] = held.get(jobId) ?? [];
+    async release(jobId, claim) {
+      const slots = held.get(jobId) ?? [];
+      const own =
+        claim === undefined ? undefined : slotHolder(options.workerId, { id: jobId, claim });
+      const slot = own === undefined ? slots[0] : slots.find((each) => each.holder === own);
       if (slot === undefined) return;
+      const rest = slots.filter((each) => each !== slot);
       if (rest.length === 0) held.delete(jobId);
       else held.set(jobId, rest);
       // Never lets a settle fail over bookkeeping: an unreleased slot expires on its own TTL.

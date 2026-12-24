@@ -150,7 +150,8 @@ describe('a nack that FAILS the row files it `failed`, in both', () => {
     const executor: PgExecutor = {
       query: <R>(text: string, params: readonly unknown[]): Promise<readonly R[]> => {
         calls.push({ text, params });
-        return Promise.resolve([]);
+        // Landed, so nothing is asked twice (`driver-pg.test.ts` pins the ask a miss earns).
+        return Promise.resolve([{ name: 'send' }] as readonly unknown[] as readonly R[]);
       },
     };
     await postgresJobDriver({ executor }).nack('job-1', refused);

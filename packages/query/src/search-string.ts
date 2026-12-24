@@ -6,6 +6,11 @@ import { isJsonObject } from '@ultimat3/core/page';
 import type { PageControls } from './page-controls';
 import { PAGE_AFTER_KEY, PAGE_FIRST_KEY } from './page-keys';
 
+/** `?_empty=teams`: the caller sent `teams` as `[]`. One entry per member. */
+export const EMPTY_NAMES = '_empty';
+/** `?_null=assignee`: the caller sent `assignee` as `null`. One entry per member. */
+export const NULL_NAMES = '_null';
+
 /**
  * Input as a query string. Keys are sorted so the same input always produces the
  * same URL — a GET is a cache key, and an unstable one caches nothing.
@@ -14,18 +19,20 @@ import { PAGE_AFTER_KEY, PAGE_FIRST_KEY } from './page-keys';
  * plain URL with a suffix — the same dedup key for the same page, and a log line a reader can
  * split at `_first=` to recover the read underneath.
  *
- * An EMPTY array sends nothing, and the route reads a required array nobody sent as `[]`
- * (`absentArraysOf`, `input-shape.ts`) — the two halves of one rule, so `{ tags: [] }` arrives.
+ * An empty array and a `null` have no characters of their own, so each is NAMED under a reserved
+ * key, and `searchInputOf` (`input-shape.ts`) puts it back. Sending nothing read as "no filter":
+ * `{ teams: [] }`, a member of no team, was answered every team's rows. A server from before the
+ * two keys refuses them as undeclared input (`X_INPUT_INVALID`), so it never answers the wider read.
  */
 export function searchOf(input: unknown, page?: PageControls): string {
   const params = new URLSearchParams();
   if (isJsonObject(input)) {
     for (const key of Object.keys(input).sort()) {
       const value = input[key];
-      if (value === undefined || value === null) continue;
-      for (const item of Array.isArray(value) ? (value as readonly unknown[]) : [value]) {
-        params.append(key, wireText(item));
-      }
+      if (value === undefined) continue;
+      const items = value === null ? [] : Array.isArray(value) ? value : [value];
+      if (items.length === 0) params.append(value === null ? NULL_NAMES : EMPTY_NAMES, key);
+      for (const item of items as readonly unknown[]) params.append(key, wireText(item));
     }
   }
   if (page !== undefined) {

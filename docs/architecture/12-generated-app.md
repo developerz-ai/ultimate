@@ -203,9 +203,9 @@ refuses to allow.
 | 3 | `apps/web/app/post/service.ts` | one method per use case, over the repo, no HTTP |
 | 4 | `apps/web/app/post/policy.ts` | `post:read` / `post:write` both ways (module augmentation + `definePermissions`) and the feature's cache tag |
 | 5 | `apps/web/app/post/errors.ts` | `PostNotFoundError` — code, cause, executable fix |
-| 6 | `apps/web/app/post/actions/{create,archive}-post.ts` | one `action` each: `input`, `output`, `policy`, `cache.invalidates`, `mcp: { expose: true }` |
+| 6 | `apps/web/app/post/actions/{create,archive}-post.ts` | one `action` each: `input`, `output`, `policy`, `cache.invalidates`, `errors`. `archive` sets the row's `archivedAt` and the list reads the rows without one (`As of 2026-12`). No `mcp`: a tool needs a description somebody wrote |
 | 7 | `apps/web/app/post/live/post-list.ts` | `query({ live: true })`, ordered and bounded |
-| 8 | `apps/web/app/post/jobs/reindex-post.ts` | one job with the `idempotencyKey` the type requires |
+| 8 | `apps/web/app/post/jobs/reindex-post.ts` | one job with the `idempotencyKey` the type requires: it clears the slice's cached reads after a write no action made (an import, a backfill) |
 | 9 | `apps/web/app/post/ui.tsx` + `ui.module.scss` + `ui/post-card.tsx` | server components, tokens only, `t()` only |
 | 9a | `apps/web/app/post/post-form.island.tsx` | the slice's one CLIENT entry, `As of 2026-08-21`. The form is an island because that is the only shape the framework compiles for a browser: a plain `.tsx` with a signal and an `onSubmit` is not a smaller version of it — the island glob never discovers it, a server render drops every `on*` prop and reads each signal exactly once. It replaced `ui/post-form.tsx`, and its own test is the file the count above gained |
 | 10 | `apps/web/app/posts/page.tsx` + `page.module.scss` | `defineRoute`: `render`, `hydrate`, `offline`, `budget`, `meta` |

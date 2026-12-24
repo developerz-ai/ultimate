@@ -13,6 +13,10 @@ import type { ModelFallback, ModelFallbackClass } from './model-fallback';
 // answered 404, host included, on every error it has ever thrown; restating the replacement here
 // would be the same constant in eight places waiting to drift again.
 
+/** `retry-after` only when a host NAMED the wait (`meta.retryAfterSeconds`); else the code's own class. */
+const statedRetry = (seconds: number | undefined): 'retry-after' | undefined =>
+  seconds === undefined ? undefined : 'retry-after';
+
 /** Every configured provider refused or errored. Carries what each one said. */
 export class AiProviderUnavailableError extends UltimateError {
   readonly fallback: ModelFallbackClass | undefined;
@@ -36,6 +40,8 @@ export class AiProviderUnavailableError extends UltimateError {
     readonly fallback?: ModelFallbackClass | undefined;
     /** Set when a whole `fallbackModels` chain failed: each model's attempt, for the run meter. */
     readonly fellOver?: readonly ModelFallback[] | undefined;
+    /** The soonest wait the hosts named, when every one of them named one. */
+    readonly retryAfterSeconds?: number | undefined;
   }) {
     super({
       code: 'X_AI_PROVIDER_UNAVAILABLE',
@@ -46,7 +52,10 @@ export class AiProviderUnavailableError extends UltimateError {
         input.unserved === true
           ? `providerGateway({ providers: [provider] })   // apps/<app>/runtime.ts — a provider whose { models } lists '${input.model}'`
           : "x doctor --json   # egress from this process; each provider's failure is in cause — a 401 is its API key env var, a 5xx or an open breaker the provider's own outage",
-      retry: input.unserved === true ? 'terminal' : undefined,
+      retry: input.unserved === true ? 'terminal' : statedRetry(input.retryAfterSeconds),
+      ...(input.retryAfterSeconds === undefined
+        ? {}
+        : { meta: { retryAfterSeconds: input.retryAfterSeconds } }),
     });
     this.fallback = input.fallback;
     this.fellOver = input.fellOver;
@@ -404,6 +413,8 @@ export class AiTransportError extends UltimateError {
      * rejecting a key sent an operator to set a variable it never reads.
      */
     envVar?: string | undefined;
+    /** The response's `Retry-After`, in seconds: how long this host asked to be left alone. */
+    retryAfterSeconds?: number | undefined;
   }) {
     super({
       code: 'X_AI_PROVIDER_UNAVAILABLE',
@@ -411,7 +422,14 @@ export class AiTransportError extends UltimateError {
         input.status === undefined ? 'failed' : `returned ${input.status}`
       }: ${input.detail}`,
       fix: fixForStatus(input.status, input.envVar),
-      meta: { provider: input.provider, status: input.status },
+      retry: statedRetry(input.retryAfterSeconds),
+      meta: {
+        provider: input.provider,
+        status: input.status,
+        ...(input.retryAfterSeconds === undefined
+          ? {}
+          : { retryAfterSeconds: input.retryAfterSeconds }),
+      },
     });
     this.status = input.status;
   }
@@ -422,6 +440,9 @@ function fixForStatus(status: number | undefined, envVar: string | undefined): s
     return envVar === undefined
       ? 'export the API key env var of the provider named in cause, with a key that is active for this model'
       : `export ${envVar}=<key> with a key that is active for this model`;
+  }
+  if (status === 402) {
+    return "providerGateway({ providers: [first, second] })   # apps/<app>/runtime.ts — another provider listing this model, while the account behind this one's API key is topped up";
   }
   if (status === 429) {
     return 'lower concurrency or raise the provider rate limit; the gateway already backs off';

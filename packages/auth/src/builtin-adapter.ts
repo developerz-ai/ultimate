@@ -3,9 +3,11 @@
 // drive it without a database. Rows arrive as `unknown` and are read through the small typed
 // readers in `builtin-adapter-rows.ts` — no `any`, and a renamed column fails a round trip.
 
-import { type Clock, systemClock } from '@ultimat3/core';
-import { type DbClient, db, sql } from '@ultimat3/db';
+import { type Clock, type Page, pageOf, systemClock } from '@ultimat3/core';
+import { type DbClient, db, keyset, raw, sql } from '@ultimat3/db';
 import type {
+  ApiKeyListing,
+  ApiKeyPage,
   AuthAccount,
   AuthAdapter,
   AuthApiKeyRecord,
@@ -20,6 +22,7 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
+import { apiKeyCursorScope } from './api-key-listing';
 import {
   type Row,
   SESSION_WITH_USER_COLUMNS,
@@ -27,11 +30,13 @@ import {
   text,
   toAccount,
   toApiKey,
+  toApiKeyListing,
   toSession,
   toUser,
   toVerification,
 } from './builtin-adapter-rows';
 import { usersUniqueViolation } from './builtin-adapter-violation';
+import { apiKeyName } from './display-name';
 import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
@@ -145,15 +150,27 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   async createUser(input: CreateUserInput): Promise<AuthUser> {
-    const row = await this.#writeUser(
-      'createUser',
-      sql`
+    const insert = sql`
       insert into x_users (id, email, password_hash, org_id, roles, scopes, external_id,
                            email_verified_at, created_at)
       values (${input.id}, ${input.email}, ${input.passwordHash}, ${input.orgId},
               ${[...input.roles]}, ${[...(input.scopes ?? [])]}, ${input.externalId ?? null},
               ${input.emailVerifiedAt ?? null}, ${input.createdAt})
-      returning *`,
+      returning *`;
+    const { account } = input;
+    const row = await this.#writeUser(
+      'createUser',
+      // One statement, so one outcome: the foreign key is checked when it ends, and a refused
+      // account takes the user row with it.
+      account === undefined
+        ? insert
+        : sql`with created as (${insert}), linked as (
+      insert into x_accounts (id, user_id, provider, provider_account_id, access_token,
+                              refresh_token, expires_at, created_at, unproven_email)
+      values (${account.id}, ${input.id}, ${account.provider}, ${account.providerAccountId},
+              ${account.accessToken}, ${account.refreshToken}, ${account.expiresAt},
+              ${account.createdAt}, ${account.unprovenEmail ?? null})
+      ) select * from created`,
     );
     // An empty `returning` means no row landed. A user fabricated from `{}` would travel back
     // out of `register()` as a successful registration with no identity in it.
@@ -341,13 +358,13 @@ export class PostgresAuthAdapter implements AuthAdapter {
   async linkAccount(account: AuthAccount): Promise<AuthAccount> {
     const row = await this.#db.one<Row>(sql`
       insert into x_accounts (id, user_id, provider, provider_account_id, access_token,
-                              refresh_token, expires_at, created_at)
+                              refresh_token, expires_at, created_at, unproven_email)
       values (${account.id}, ${account.userId}, ${account.provider}, ${account.providerAccountId},
               ${account.accessToken}, ${account.refreshToken}, ${account.expiresAt},
-              ${account.createdAt})
+              ${account.createdAt}, ${account.unprovenEmail ?? null})
       on conflict (provider, provider_account_id) do update
         set access_token = excluded.access_token, refresh_token = excluded.refresh_token,
-            expires_at = excluded.expires_at
+            expires_at = excluded.expires_at, unproven_email = excluded.unproven_email
       returning *`);
     return row === null ? account : toAccount(row);
   }
@@ -408,11 +425,15 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   async putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
+    const { name: given, ...rest } = record;
+    const name = apiKeyName(given);
     await this.#db.execute(sql`
-      insert into x_api_keys (id, prefix, key_hash, user_id, org_id, scopes, expires_at, created_at)
+      insert into x_api_keys (id, prefix, key_hash, user_id, org_id, scopes, expires_at, created_at,
+                              name)
       values (${record.id}, ${record.prefix}, ${record.keyHash}, ${record.userId},
-              ${record.orgId}, ${[...record.scopes]}, ${record.expiresAt}, ${record.createdAt})`);
-    return record;
+              ${record.orgId}, ${[...record.scopes]}, ${record.expiresAt}, ${record.createdAt},
+              ${name})`);
+    return name === null ? rest : { ...rest, name };
   }
 
   async findApiKeyById(id: string): Promise<AuthApiKeyRecord | null> {
@@ -425,6 +446,25 @@ export class PostgresAuthAdapter implements AuthAdapter {
       select * from x_api_keys where user_id = ${ownerId} or org_id = ${ownerId}
       order by created_at desc, id desc`);
     return rows.map(toApiKey);
+  }
+
+  async listApiKeysByOrg(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>> {
+    const keys = keyset({
+      scope: apiKeyCursorScope(orgId),
+      keys: [
+        { column: raw('created_at'), kind: 'timestamptz', direction: 'desc' },
+        { column: raw('id collate "C"'), kind: 'text', direction: 'desc' },
+      ],
+      ...page,
+    });
+    // Column by column: the hash is never read for a list.
+    const rows = await this.#db.query<Row>(sql`
+      select id, prefix, user_id, org_id, scopes, last_used_at, expires_at, revoked_at, created_at,
+             name, ${keys.select}
+      from x_api_keys where org_id = ${orgId} and ${keys.where}
+      order by ${keys.orderBy} limit ${keys.limit}`);
+    const found = keys.page(rows);
+    return pageOf(found.rows.map(toApiKeyListing), found.nextCursor);
   }
 
   async touchApiKey(id: string, at: Date): Promise<void> {

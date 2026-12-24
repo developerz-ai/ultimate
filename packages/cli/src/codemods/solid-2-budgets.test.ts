@@ -2,7 +2,7 @@
 // today's figure and its test with it; an author's budget, or one already past today's, stays.
 
 import { describe, expect, test } from 'bun:test';
-import { RESOURCE_PAGE_BUDGET, RESOURCE_PAGE_MEASURED } from '../templates/resource-page';
+import { RESOURCE_PAGE_BUDGET, RESOURCE_PAGE_BUDGET_BLOCK } from '../templates/resource-page';
 import { OFFLINE_BUDGET } from '../templates/shapes/offline';
 import { memoryCodemodApp } from './codemod';
 import { codemod } from './solid-2-budgets';
@@ -46,7 +46,7 @@ describe('codemod · solid-2-budgets', () => {
       [TEST]: pinned('66kb'),
     });
     expect(await codemod.run(app)).toEqual({ changed: [PAGE, TEST], skipped: [] });
-    expect(app.files[PAGE]).toBe(page(block(RESOURCE_PAGE_MEASURED, RESOURCE_PAGE_BUDGET)));
+    expect(app.files[PAGE]).toBe(page(RESOURCE_PAGE_BUDGET_BLOCK));
     expect(app.files[TEST]).toBe(pinned(RESOURCE_PAGE_BUDGET));
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
@@ -55,7 +55,7 @@ describe('codemod · solid-2-budgets', () => {
     const app = memoryCodemodApp({ [PAGE]: page(old), [TEST]: pinned('156kb') });
     await codemod.run(app);
     expect(app.files[PAGE]).toBe(page(OFFLINE_BUDGET));
-    expect(app.files[TEST]).toBe(pinned('182kb'));
+    expect(app.files[TEST]).toBe(pinned('188kb'));
   });
 
   test('keeps offline caps and measurements the app edited', async () => {

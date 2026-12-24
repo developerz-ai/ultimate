@@ -7,11 +7,12 @@
 
 import type { GeneratedFile, NameSet } from './naming';
 import { RUNBOOK_BASE } from './scaffold-helm-alerts';
+import { CHART_EGRESS, indented } from './scaffold-helm-fences';
 import { helmTemplateFiles } from './scaffold-helm-templates';
 
 /**
  * The uid AND gid the app's process runs as, in the image and in every pod: the `bun` user of the
- * `oven/bun:1.4-alpine` base the scaffolded Dockerfile pins (`id bun` → `uid=1000 gid=1000`). One
+ * `oven/bun:1.5-alpine` base the scaffolded Dockerfile pins (`id bun` → `uid=1000 gid=1000`). One
  * number, read by both templates, because two of them drifted — the chart ran distroless'
  * `nonroot` (65532), a uid that image does not have. Pinned to the measurement by
  * `scaffold-container.test.ts`.
@@ -116,6 +117,8 @@ tmp:
 #                metadata endpoint, which hands any pod the node's credentials, and link-local),
 #                fe80::/10, AWS's fd00:ec2::254 or its NAT64 spelling 64:ff9b::a9fe:a9fe.
 #                A list you set REPLACES it whole; \`egress: []\` turns filtering OFF.
+#                The migrate Job alone keeps these rules and adds yours, so a list narrowed to a
+#                pooler never cuts it off its server (templates/migrate-networkpolicy.yaml).
 #                Recommended hardening, once you know your backends' addresses: replace the
 #                cluster-pods rule with \`- to: [{ podSelector: {} }]\` (this namespace only), add
 #                10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16 to the IPv4 except and
@@ -130,25 +133,7 @@ networkPolicy:
   metricsFrom:
     - namespaceSelector: {}
   egress:
-    # Port 53 to cluster pods (CoreDNS behind kube-dns) and NodeLocal DNSCache's 169.254.20.10.
-    - to:
-        - namespaceSelector: {}
-        - ipBlock: { cidr: 169.254.20.10/32 }
-      ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
-    # Every pod in the cluster, on every port: an in-cluster Postgres, NATS, Redis or collector in
-    # any namespace — named by selector, because some CNIs never match a pod by its ipBlock.
-    - to:
-        - namespaceSelector: {}
-    # Every routable address, private ranges included; never metadata or link-local.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [169.254.0.0/16]
-        - ipBlock:
-            cidr: ::/0
-            except: [fe80::/10, fd00:ec2::254/128, 64:ff9b::a9fe:a9fe/128]
+${indented(CHART_EGRESS, 4)}
 
 # The scrape listener every serving role opens, on its own port and never the app's: the ingress
 # routes / to web, so /metrics beside /healthz on 3000 is /metrics on the internet. This is

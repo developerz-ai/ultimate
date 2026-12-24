@@ -1,6 +1,6 @@
 # CLI reference: build, deploy and run
 
-Part of the [CLI reference](CLI-Reference): `x build`, `x deploy`, production roles, `x secrets`, `x auth`, `x vapid`, `x status`, `x heavy`, `x config`. Conventions, global flags and the command index are on the index page.
+Part of the [CLI reference](CLI-Reference): `x build`, `x deploy`, production roles, `x retire`, `x env`, `x secrets`, `x auth`, `x vapid`, `x status`, `x heavy`, `x config`. Conventions, global flags and the command index are on the index page.
 
 ## x build
 
@@ -125,6 +125,33 @@ DNS-1123 label, or a flag `deploy` does not declare), `X_CONFIG_INVALID` (`--met
 file. A failed step's `X_DEPLOY_FAILED` cause carries the container's own line — the last rendered
 `X_*` refusal, read from the one-shot's output or the serving role's `docker compose logs`.
 
+### x deploy --method kustomize
+
+**Writes the chart's objects as a kustomize base and one overlay, and applies nothing.** For GitOps or plain `kubectl` with no Helm. `As of 2026-12`.
+
+```bash
+x deploy --method kustomize --image ghcr.io/you/app:1.2.3 --namespace shop --json > emit.json
+git add docker/kustomize                     # review it as real objects
+sh -c "$(jq -r .data.apply emit.json)"       # or let Argo CD sync the tree
+```
+
+| `data` | Is |
+|---|---|
+| `files[]` · `written` | `docker/kustomize/base/*.yaml`, `overlays/production/kustomization.yaml`; `written: false` under `--dry-run` |
+| `apply` | one `sh` line: render the overlay once, delete a completed migrate Job of this image, apply the Job alone, wait for it (`--timeout`), then apply every role from the same snapshot |
+| `migrateJob` | `<release>-migrate-<hash of the image>` |
+
+| Rule | Why |
+|---|---|
+| run `data.apply`, never a bare `kubectl apply -k` | the bare form submits the roles beside the migrate Job, and nothing holds them back |
+| re-emit with the new `--image`; never edit the tree, never a kustomize `images:` override | the Job's name hashes the image, so a tag moved under an old name is an immutable-field refusal |
+| your own patches go in a second overlay beside `overlays/production` | an emit rewrites only the files it lists |
+| the migrate Job has its own NetworkPolicy | its pod holds the schema owner's `DATABASE_URL`. No ingress; egress is the chart's default list plus the rules in `networkPolicy.egress`, so a list narrowed to a pooler cannot cut migrate off from its server. `networkPolicy.enabled: false` drops it with the roles' |
+| the objects are the chart's | rendered from `docker/helm/values.yaml` and the same `--set` pairs `--method helm` passes. `ServiceMonitor`, `PrometheusRule` and the dashboard stay Helm-only |
+| the Secret each role reads is yours to create | `x env --contract --role <role> --json` names its keys ([x env](#x-env)) |
+
+Argo CD, Flux, rollback, and the Kubernetes floor (1.30): [`docs/ops/01-kubernetes.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/ops/01-kubernetes.md#the-emitted-kustomize-tree).
+
 ### x deploy verify
 
 Does production serve this build, does it hold, and does a worker of this build claim every queue. A GitOps roll never runs `x deploy`; this runs in either case. HTTP and Postgres only. `As of 30.0.0`
@@ -137,7 +164,7 @@ x deploy verify --manifests <path> [--json]
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--url` | string | required for the live check | a bare `http(s)` origin; a path, query or credentials are refused |
-| `--manifests` | string | — | a rendered manifest file or directory (a `--method kustomize` emit, `helm template` output): each probe on a path or port the app boot does not serve is an `X_DEPLOY_PROBE_PATH` **warning** (`data.warnings`), never the verdict. Alone, `--url` is not needed, and `--build`, `--window`, `--interval`, `--timeout` and `--idle-ok` are refused (`X_CLI_BAD_FLAG`): nothing is sampled, so they would check nothing |
+| `--manifests` | string | — | a rendered manifest file or directory (a `--method kustomize` emit, `helm template` output): each probe on a path or port the app boot does not serve is an `X_DEPLOY_PROBE_PATH` **warning** (`data.warnings`), and a worker `preStop` that signals from a hand-written command, or runs `x retire` without `--wait`, is an `X_DEPLOY_PRESTOP_INLINE` one; never the verdict. Only containers on the app's image are judged; `data.otherImages` counts the rest (a database, a sidecar). Alone, `--url` is not needed, and `--build`, `--window`, `--interval`, `--timeout` and `--idle-ok` are refused (`X_CLI_BAD_FLAG`): nothing is sampled, so they would check nothing |
 | `--build` | string | `x.manifest.json`'s `buildId` | the id that must answer: `BUILD_ID`, or whatever CI stamped |
 | `--window` | string | `60s` | how long consecutive good samples must span. `0`: answered once |
 | `--interval` | string | `5s` | the gap between samples |
@@ -192,6 +219,81 @@ manifest, assembles its routes, and holds until SIGTERM → [Deployment](Deploym
 
 The scaffolded `docker/Dockerfile` defaults `NODE_ENV=production ROLE=web PORT=3000`, exposes 3000,
 and health-checks `/readyz`.
+
+## x retire
+
+**What a container's `preStop` runs: the worker stops claiming, finishes the jobs it holds and exits, all before its SIGTERM.** Bounded by `--timeout`: a job still running then is cut at the drain budget. `As of 2026-12`.
+
+```bash
+# inside the worker's container, before its SIGTERM; the serving process is PID 1
+bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --timeout 3600s --json
+```
+
+`x retire --wait` is the same command where `x` is on the `PATH`; the scaffolded image has no bin symlink. It needs no app root.
+
+| Flag | Default | Does |
+|---|---|---|
+| `--wait` | off | poll every second until the process is gone, re-sending SIGUSR2 every 5 s (PID 1 drops a signal that lands before the boot armed its listener; a repeat joins the retire in flight) |
+| `--pid <n>` | `1` | the process to retire. Any other pid needs Linux 5.3+ and a readable `/proc/<n>`: it is signalled only once its listener is armed, never where the signal would kill it |
+| `--timeout <duration>` | `3600s` | how long `--wait` waits. Pass the app's `drain.workerRetireMs`: nothing reads it for you. The orchestrator's stop timeout must be at least this plus the drain budget |
+
+| Outcome | Exit | `data` |
+|---|---|---|
+| gone within the bound | 0 | `retired: true`, `waitedMs`, `sent` (signals delivered) |
+| already gone | 0 | `signalled: false` |
+| signalled, no `--wait` | 0 | `retired: false`: nobody looked |
+| still running at the bound | 1 | `X_RETIRE_TIMEOUT`: the SIGTERM that follows cuts the held jobs at the drain budget |
+| the signal was not sent | 1 | `X_RETIRE_SIGNAL_REFUSED`: another user's pid, an unarmed process without `--wait`, no way to confirm the pid, or Windows |
+
+| Where | How |
+|---|---|
+| the shipped chart, the emitted kustomize tree | nothing to add: the worker's `preStop` already does this, bounded by `roles.worker.retireSeconds` |
+| hand-written Kubernetes manifests | the line above as `lifecycle.preStop.exec.command`, `--timeout` added to `terminationGracePeriodSeconds` |
+| Compose | `docker compose exec worker bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --json`, then `docker compose stop worker` |
+
+What the worker does with the signal, and the budgets behind it: [Retiring a worker before SIGTERM](Deployment#retiring-a-worker-before-sigterm).
+
+## x env
+
+```bash
+x env check                                  # does this process hold what envSchema requires?
+x env example                                # rewrite .env.example from envSchema
+x env init --production                      # write .env.production, secrets generated
+x env --contract --role worker --json        # every variable a worker's deploy owes the app
+```
+
+`envSchema` in `app.config.ts` is the one declaration all four read ([Configuration](Configuration)).
+
+### x env --contract
+
+**The list of every variable a deploy must provide, with no value read, so it is safe to print in CI.** `As of 2026-12`. One row per name, in this order: the app's `envSchema`, the secrets the framework refuses to boot without once deployed, then every other name the framework reads.
+
+```bash
+# the secrets a production deploy must hold, as names
+x env --contract --json | jq -r '.data.variables[] | select(.secret and .need != "optional") | .key'
+```
+
+| `data.variables[]` | Is |
+|---|---|
+| `key` · `type` · `description` | the variable |
+| `source` | `app` (your `envSchema`) or `framework` |
+| `need` | `required`: every process · `deployed`: only the environments in `requiredIn` (`staging`, `production`) · `optional` |
+| `roles` | `all`, or the roles an app declaration names |
+| `secret` | `true` for a key declared `secret`, a framework secret, or a name the logger redacts: put it in the role's Secret, the rest in a ConfigMap |
+| `condition` | when a framework secret is read at all (`Read only when pwa.push is true.`) |
+| `owner` | the framework package that reads it, unscoped |
+
+| Rule | |
+|---|---|
+| `--role <role>` | keeps rows whose `roles` are `all` or name it. Coarse for the framework's rows, which are all `all`: `FRAMEWORK_ENV` records which package reads a name, not which role. An unknown role, or `--role` without `--contract`, is `X_CLI_BAD_FLAG` |
+| one name, one row | an `envSchema` key the framework also reads is the app's row, never looser than the framework's: a secret stays secret, an owed key stays required |
+| it lists, it does not check | the values are judged by `ULTIMATE_ENV=production x env check` in the deploy's own environment |
+
+### x env check · x env init
+
+**`x env check` answers for one environment and says which** (`As of 2026-11-19`). Named — `ULTIMATE_ENV`, else `NODE_ENV` — it is checked as named, always. With neither set it is checked as **development**, the environment `x dev` in the same directory declares, and the summary ends `checked as development, as x dev runs here: no ULTIMATE_ENV named — a deploy: ULTIMATE_ENV=production x env check`. With neither set under `CI` it is checked as production, because the boot fails closed (`checked as production: no ULTIMATE_ENV named`). `--json` carries `data.environment`. For a deploy's answer, name it: `ULTIMATE_ENV=production x env check` — the scaffold's image sets `NODE_ENV=production`, and `x deploy`'s pre-flight fix is `NODE_ENV=production x env check --json`. A missing key's `X_ENV_MISSING` fix is the line to add, in the file that environment loads (`.env.development.local`, `.env.test.local`, `.env.production`).
+
+**`x env init --production`** (`As of 30.0.0`) writes `.env.production`, the file `x deploy --method compose` reads: `ULTIMATE_ENV=production`, `IMAGE=ultimate-app:dev` (the tag `x build --target docker` makes), `POSTGRES_PASSWORD` and a `DATABASE_URL` naming the compose `db` service with it, `APP_URL` and `SYNC_URL` on localhost, and every secret the app declares or the framework refuses to boot without, 32 random bytes as hex each. Secrets are never printed: `--json` lists the key names (`data.written`). `.gitignore` gains `.env.production` first, the file is mode 600, and a second run refuses (`X_ENV_FILE_EXISTS`): the password is the one the database volume was initialised with. A required key nothing can derive is written empty, named in `data.unfilled`, and exits 1.
 
 ## x secrets
 

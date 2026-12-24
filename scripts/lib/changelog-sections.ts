@@ -9,21 +9,21 @@
 
 import { BREAKING_ENTRY, CHANGELOG_PATH } from './changelog-format';
 
-/** `## [Unreleased]` holds work that has no version yet, so the released-section rules skip it. */
+/** `# Unreleased` holds work that has no version yet, so the released-section rules skip it. */
 export const UNRELEASED = 'unreleased';
 
 /** Semver applies from 1.0.0, and 1.0.0 itself has nothing to migrate FROM — the table starts at 2. */
 export const FIRST_MIGRATABLE_MAJOR = 2;
 
 export interface ChangelogSection {
-  /** Heading text after `## `, verbatim. */
+  /** Heading text after its `#`s, verbatim. */
   readonly heading: string;
   /** `unreleased`, a bare semver, or the lowercased heading when it is neither. */
   readonly version: string;
   readonly released: boolean;
-  /** The repo-relative file the section lives in: `CHANGELOG.md` or `docs/changelog/X.Y.Z.md`. */
+  /** The repo-relative file the section lives in: `docs/changelog/X.Y.Z.md`, or unreleased.md. */
   readonly file: string;
-  /** 1-based within `file`, so `CHANGELOG.md:13` opens it in an editor. */
+  /** 1-based within `file`, so `file:line` opens it in an editor. */
   readonly line: number;
   readonly breaking: number;
   /** Whether any non-blank line sits under the heading. */
@@ -38,11 +38,11 @@ export interface ChangelogSection {
 export type Changelog = readonly ChangelogSection[];
 
 const versionOf = (heading: string): string => {
-  if (/^\[unreleased\]/i.test(heading)) return UNRELEASED;
+  if (/^\[?unreleased\b/i.test(heading)) return UNRELEASED;
   return /^\[?(\d+\.\d+\.\d+)\]?/.exec(heading)?.[1] ?? heading.toLowerCase();
 };
 
-/** The `## ` sections of one markdown file, attributed to `file` (repo-relative). */
+/** The `## ` sections of one markdown file, and `# Unreleased`, attributed to `file` (repo-relative). */
 export function parseChangelog(text: string, file: string = CHANGELOG_PATH): Changelog {
   const sections: ChangelogSection[] = [];
   const lines = text.split('\n');
@@ -65,10 +65,10 @@ export function parseChangelog(text: string, file: string = CHANGELOG_PATH): Cha
   };
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? '';
-    if (line.startsWith('## ')) {
+    if (line.startsWith('## ') || /^# unreleased\s*$/i.test(line)) {
       flush();
       current = {
-        heading: line.slice(3).trim(),
+        heading: line.replace(/^#+/, '').trim(),
         line: index + 1,
         breaking: 0,
         filled: false,
@@ -91,7 +91,7 @@ export interface MigrationRow {
   /** The single section this row sends the reader to, or `undefined` on the aggregate row. */
   readonly target: string | undefined;
   readonly aggregate: boolean;
-  /** The in-flight major's row, whose count is `[Unreleased]`'s own — DX ledger #12. */
+  /** The in-flight major's row, whose count is the pending notes' own — DX ledger #12. */
   readonly unreleased: boolean;
   readonly quote: string;
 }
@@ -113,7 +113,7 @@ export function parseMigrationTable(text: string): readonly MigrationRow[] {
     const read = cells[3] ?? '';
     const target = /the `(\d+\.\d+\.\d+)` section/.exec(read)?.[1];
     const aggregate = /all\s+\w+\s+sections/.test(read);
-    const unreleased = target === undefined && !aggregate && /\[Unreleased\]/.test(read);
+    const unreleased = target === undefined && !aggregate && /unreleased/i.test(read);
     if (target === undefined && !aggregate && !unreleased) continue;
     rows.push({
       line: index + 1,

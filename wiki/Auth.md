@@ -109,8 +109,116 @@ bound to its provider. An id token is verified against the provider's JWKS. An i
 | `redirect_uri` origin | `oauthLogin(auth, { baseUrl })`, else `APP_URL`. With neither the start leg answers `X_ENV_MISSING` — never the request's `Host` |
 | a refused leg's body | `code`, `title`, `docs`, one fixed `cause`, `fix: x errors explain <CODE> --json`. The authored cause and fix are the `auth.oauth.refused` log line |
 | `discoverOAuthProvider` | refuses a document whose `issuer` is not the one asked for (a trailing slash aside) |
+| `emailDomains: ['corp.example']` on `oidcLogin`, `discoverOAuthProvider` or `oidcIdentityProvider` (`As of 2026-12`) | the exact domains this issuer may vouch for; list each subdomain. An address outside them is unverified, whatever the issuer says: it neither links nor creates an account. An empty list or a wildcard is `X_CONFIG_INVALID`. **State it for every issuer one customer or company runs.** Left out, an issuer you registered links to an account of the org its sign-in names (`orgId` from `toActor` or `resolveGrants`) or one it already signs in. An account outside every org, signed in by no other provider, is linked only by an issuer whose sign-in names no org: your own, first-party one (logged `auth.oauth.linked_without_email_domains`). Any other account at the address is `X_UNAUTHENTICATED`, its `fix:` naming the option. An account it makes is its own people's, and [opens to no other proof of the address](#an-account-an-issuer-made). `github` and `google` need none |
+| an account whose address was never verified (`As of 2026-12`) | never linked, by any provider, however unused it looks: [what an operator does](#an-account-whose-address-was-never-verified) |
+| a first sign-in (`As of 2026-12`) | the user, the verified stamp and the provider account are one write: cut short, it leaves nothing and the next attempt starts over. An `AuthAdapter` of your own stores `CreateUserInput.account` and `emailVerifiedAt` in the write that creates the row |
 | a public client (`As of 2026-10-18`) | `tokenEndpointAuth: 'none'` on the provider, `discoverOAuthProvider` or `credentials`: no `<PROVIDER>_CLIENT_SECRET` is read and no `client_secret` is sent; PKCE still is. `'client_secret_basic'` sends the pair in `Authorization: Basic`. Absent: `'client_secret_post'`, unchanged |
 | `apple` | not a built-in since 26.0.0 ([#709](https://github.com/developerz-ai/ultimate/issues/709)): Apple POSTs its callback and both callback routes are GET, so it could never complete a sign-in. An app that needs it registers its own with `registerOAuthProvider` |
+
+### An account whose address was never verified
+
+**It is refused (`X_UNAUTHENTICATED`, "never verified it"), and nobody but an identity already linked
+to it heals it** (`As of 2026-12`): that sign-in stamps the address its provider vouches for. Before the first sign-in was one write, one cut short could leave such a row and
+lock its person out. An account somebody used and signed out of looks the same: sessions and passkeys
+are deleted, and no column says they existed. So a person decides, not the sign-in. With a password
+on the account, its owner signs in with it and confirms the address. With none, an operator:
+
+1. Lists the candidates. The query cannot tell a cut sign-in from a used account.
+
+   ```sql
+   select id, email, org_id, roles, created_at from x_users u
+    where email_verified_at is null and password_hash is null and disabled_at is null
+      and not exists (select 1 from x_accounts a where a.user_id = u.id);
+   ```
+
+2. Looks the id up in the app's own tables, and asks the person at the address whether the account is
+   theirs.
+3. **Nothing refers to the id:** deletes the row. The next sign-in creates the account afresh. This is
+   the only route under `link: 'never'`. API keys have no foreign key, so they go first.
+
+   ```sql
+   delete from x_api_keys where user_id = '<id>';
+   delete from x_users where id = '<id>';
+   ```
+
+4. **The row must stay:** closes every way into it, has the address proven, then reopens it. Setting
+   `emailVerifiedAt` alone would leave a passkey, API key or session of whoever registered it working.
+
+   ```ts
+   import {
+     type Auth,
+     disableUser,
+     emailVerification,
+     type VerificationRuntime,
+   } from '@ultimat3/auth';
+
+   /** Ends sessions and API keys, then passkeys, then mails the address its link. */
+   export async function closeAndProve(
+     auth: Auth,
+     mail: VerificationRuntime['mail'],
+     id: string,
+     link: (token: string) => string, // your app's own email-verify page
+   ) {
+     const { user } = await disableUser(auth, id, 'recovering an unverified account');
+     for (const passkey of await auth.adapter.listPasskeys(id)) {
+       await auth.adapter.deletePasskey(id, passkey.id);
+     }
+     const runtime = { store: auth.adapter, clock: auth.clock, mail };
+     await emailVerification.issue(runtime, { identifier: user.email, locale: 'en', link });
+   }
+
+   /** Only once that link was consumed (`emailVerification.consume`). */
+   export async function reopen(auth: Auth, id: string) {
+     await auth.adapter.updateUser(id, {
+       emailVerifiedAt: auth.clock.now(),
+       mfaSecret: null,
+       recoveryCodeHashes: [],
+       disabledAt: null,
+     });
+   }
+   ```
+
+   Never for an account an admin disabled: `reopen` would undo that. The next provider sign-in then
+   links under the rules above.
+
+### An account an issuer made
+
+**An address only an issuer without `emailDomains` for it vouched for is proven to nobody else**
+(`As of 2026-12`). A first sign-in through one creates the account unstamped (`emailVerifiedAt` null,
+logged `auth.oauth.user_created_without_email_domains`) and records the address on the link
+(`x_accounts.unproven_email`).
+
+| Who asks | Answer |
+|---|---|
+| the people that issuer signs in, under any subject; an issuer you registered that maps them to the same org | signed in, as before |
+| anyone else who proves the address: Google, GitHub, another issuer, a mailed sign-in link, `updatePrivileges` with a new password and no session of theirs, an invite accepted with no session | `X_UNAUTHENTICATED`, naming the issuer; the `fix:` names `emailDomains`. Stamping `emailVerifiedAt` yourself does not change it |
+| the issuer owns the address's domain | state it (`emailDomains: ['corp.example']`). Each person's next sign-in through it stamps the address, and every other way in opens |
+
+An account an earlier release made is judged the same way when its issuer has no `emailDomains`, the
+link is as old as the account (60 seconds), and neither GitHub nor Google signs in to it too. List them,
+one id per issuer without `emailDomains`:
+
+```sql
+select a.provider, u.id, u.email, u.org_id, u.email_verified_at,
+       (select string_agg(distinct o.provider, ', ') from x_accounts o
+         where o.user_id = u.id and o.provider <> a.provider) as also_linked
+  from x_accounts a join x_users u on u.id = a.user_id
+ where a.provider in ('<issuer id>')
+   and (a.unproven_email = u.email or (a.unproven_email is null
+        and abs(extract(epoch from a.created_at - u.created_at)) <= 60))
+ order by a.provider, u.email;
+```
+
+Addresses on the issuer's own domains need `emailDomains` and nothing more. For any other address, ask
+the person at it, a row with `also_linked` first:
+
+- **Not their account:** delete it, API keys first (step 3 above). The address is free.
+- **Theirs, and the issuer must not open it:** delete its link, then close, prove and reopen (step 4
+  above): the issuer's sessions, passkeys and API keys outlive the link.
+
+  ```sql
+  delete from x_accounts where user_id = '<id>' and provider = '<issuer id>';
+  ```
 
 ### One OIDC issuer — `oidcLogin`
 
@@ -121,7 +229,7 @@ writes it.
 
 | The framework owns | The app owns |
 |---|---|
-| discovery on the FIRST request, single-flight, forgotten on failure — nothing fetched at import | `toActor(claims, context)`: `{ roles, orgId, scopes, externalId }`, or a thrown coded error to refuse |
+| discovery on the FIRST request, single-flight; a failure is asked again by the next sign-in, from the third in a row after 1 s, 2 s, 4 s … 30 s — nothing fetched at import | `toActor(claims, context)`: `{ roles, orgId, scopes, externalId }`, or a thrown coded error to refuse |
 | registering and enabling the provider — no `defineAuth({ providers })` entry | the issuer and client values: `<ID>_CLIENT_ID` / `<ID>_CLIENT_SECRET` read per request when omitted |
 | the key set: cached per TTL, refreshed ONCE on an unknown `kid`, then the token is refused | `successPath`, `mfaPath` |
 | `start` (`/auth/sso/<id>`) and `callback` mountable before any of that ran | listing `<ID>_ISSUER` in its boot guard's keys (`assertConfigured()` remains for a hand-written guard) |
@@ -146,8 +254,8 @@ export const oidc = oidcLogin(appAuth, {
 |---|---|
 | `state` not this browser's, a callback used twice, another handshake's `nonce` | `X_OAUTH_STATE_INVALID` (400) |
 | id token expired, forged, or signed by a `kid` the refreshed set does not hold | `X_OAUTH_TOKEN_INVALID` (400) |
-| discovery unanswered — the next request asks again | `X_OAUTH_EXCHANGE_FAILED` (502) |
-| `issuer` empty — at `assertConfigured()` and each leg, never at import | `X_CONFIG_INVALID` (500) |
+| discovery unanswered — the next sign-in asks the issuer again; from the third failure in a row it is left alone for 1 s, 2 s, 4 s … 30 s, and every request until then gets this answer | `X_OAUTH_EXCHANGE_FAILED` (502) |
+| `issuer` empty, or a `clientId` passed blank — at `assertConfigured()` and each leg, never at import | `X_CONFIG_INVALID` (500) |
 | the id registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` (502) |
 
 `clientId` with no `clientSecret` is a public client: PKCE is its proof (`tokenEndpointAuth: 'none'`). A
@@ -310,7 +418,7 @@ const approved = await verifyPasskeyEvidence(evidence, { rpId: 'example.com', or
 | TOTP + recovery codes | `enrolTotp`, `saveTotpSecret`, `generateRecoveryCodes`. `enrolTotp`'s `uri` renders as a live `<a href>`: `otpauth:` is kept in `href` (only there) by the attribute writer, the one-tap setup on a phone. The secret is **sealed at rest** under the app's master key and a plaintext one is refused, never read (`X_MFA_SECRET_UNSEALED`; `x auth seal-mfa` seals rows from before); a recovery code is consumed in one statement, so it works once. A password proven with a factor outstanding is `X_MFA_REQUIRED`, whose `meta.challenge` is a sealed five-minute credential; `completeMfa(auth, challenge, code)` finishes the sign-in, meters the guess against the same lockout buckets a password guess spends, and refuses a spent code on every replica (`x_totp_steps`, installed by the boot) |
 | email verification, password reset, any other mailed credential | `defineVerificationPurpose({ name, template, ttlMs, identifier? })` → `{ issue, consume }` (`As of 2026-11`); `emailVerification` and `passwordReset` are its two built-in instances, and `issueVerification` / `consumeVerification` take any declared name. A token is consumed only when its hash matches, so a wrong guess cannot burn the victim's live link, and one purpose's token never consumes another's. A name declared twice or with no template is `X_VERIFICATION_PURPOSE_INVALID` at boot; an undeclared one at the call is `X_VERIFICATION_PURPOSE_UNKNOWN` (400). `VerificationPurpose` is `string`: a `switch` over it needs a default arm. The mail is sent through an injected `MailSender` ([Mail](Mail)). `defineVerificationPurpose({ recipient: 'explicit' })` (`As of 2026-11`) is for a purpose whose identifier is a store key, not an address (the member invite): its `issue` requires a `to`, mailed as given, never normalised. On any other purpose, `passwordReset` and every sign-in purpose included, a `to` is `X_CONFIG_INVALID` before any row is written |
 | sign-in by mailed link | `signInWithLink(auth, { purpose, identifier, token, signUp? })` (`As of 2026-11`): consumes a link issued under a purpose declared `signIn: true` (`defineVerificationPurpose`) and answers what `login()` answers. TOTP enrolled: `X_MFA_REQUIRED` with the sealed challenge and no session, finished by `completeMfa`. The link is spent first, so it is good for one attempt; a wrong token leaves it live. No account: refused, or created verified and passwordless when the call declares `signUp`. A disabled account, and one that never verified its address, are refused. Recovery requires an app-owned flow that proves the inbox, clears all credentials while disabled and atomically checks ownership before reopening, coordinated with every administrative disable. `updateUser` and `enableUser` do not supply that check. `'email-verify'`, `'password-reset'` and any declared purpose not marked `signIn: true` are not sign-in purposes (`X_CONFIG_INVALID`). A purpose keyed by more than the address (`identifier` writes the link's id beside the address, so a second link never ends a live one) declares `addressOf(key)`, the address inside the key: the inbox the link is mailed to and the account it signs in, one function for both, so a link proves the inbox it reached. Not with `recipient: 'explicit'` (`X_VERIFICATION_PURPOSE_INVALID`); an `addressOf` that answers no address is `X_CONFIG_INVALID`. A purpose with its own `identifier` and no `addressOf` stays refused; an undeclared name is `X_VERIFICATION_PURPOSE_UNKNOWN` |
-| API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
+| API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `name` on issue (`As of 2026-12`) labels a key, 1 to 100 characters, and is no part of the token or the actor; `listOrgApiKeys(auth, orgId, { after?, limit? })` pages an org's keys newest first, each `active`, `revoked` or `expired`, never a hash: check your own policy first. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
 | service-to-service | `verifyWorkloadToken` reads a Kubernetes service-account token, a SPIFFE JWT-SVID or a cloud IMDS token (they are all one JWT); `actorFromService` gives a `kind: 'service'` actor. The returned `WorkloadToken` carries `raw`, the whole decoded payload, read only after every check held. mTLS is the mesh's job |
 | an external issuer's bearer (`As of 2026-11`) | `jwtBearerResolver({ keys, issuers, audience, requiredScope?, accept?, actorOf })` — `apiKeyResolver`'s twin for JWTs, the `resolveToken` a bearer mount and `defineAppMcp()` take. `keys` is a thunk read when a token arrives (no discovery at import); `accept(raw)` is the app's own claim check after the signature; `actorOf(token)` builds the actor. Every refusal — signature, issuer, audience, expiry, scope, `accept`, and a key set that cannot be read — is `null` plus one `auth.jwt_bearer.refused` log line naming the check, never a claim's value. The mount answers that `null` as `401 X_UNAUTHENTICATED` |
 

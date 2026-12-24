@@ -1,24 +1,18 @@
-// `promoteUnreleased`, the changelog half of a bump: [Unreleased] becomes its own
-// `docs/changelog/X.Y.Z.md`, the index gains its row and a fresh [Unreleased], and the result
-// passes the gate rules. Moved out of `release.test.ts` at the size ceiling.
+// `promoteUnreleased`, the changelog half of a bump: the pending notes become their own
+// `docs/changelog/X.Y.Z.md`, the index gains its row, and the result passes the gate rules. Moved out of `release.test.ts` at the size ceiling.
 
 import { describe, expect, test } from 'bun:test';
 import { checkChangelog } from '../changelog-check';
 import { indexFindings } from './changelog-index';
+import { EMPTY_UNRELEASED } from './changelog-pending';
 import { assembleChangelog, type ChangelogFile } from './changelog-store';
-import { commitBlock, promoteUnreleased, UNRELEASED_PLACEHOLDER } from './release-changelog';
+import { commitBlock, promoteUnreleased } from './release-changelog';
 
 describe('promoteUnreleased', () => {
   const index = [
     '# Changelog',
     '',
     'Preamble.',
-    '',
-    '## [Unreleased]',
-    '',
-    '### Changed',
-    '',
-    '- **BREAKING — a thing moved.** Do the edit.',
     '',
     '## Releases',
     '',
@@ -31,33 +25,39 @@ describe('promoteUnreleased', () => {
     'In git history.',
     '',
   ].join('\n');
+  const NOTES = '# Unreleased\n\n### Changed\n\n- **BREAKING — a thing moved.** Do the edit.\n';
   const FIRST: ChangelogFile = {
     path: 'docs/changelog/1.0.0.md',
     text: '## 1.0.0 - 2026-08-10\n\n- first\n',
   };
   interface Store {
+    readonly unreleased: string;
     readonly index: string;
     readonly files: readonly ChangelogFile[];
   }
-  const START: Store = { index, files: [FIRST] };
+  const START: Store = { unreleased: NOTES, index, files: [FIRST] };
 
   const promote = (store: Store, version = '2.0.0', subjects: readonly string[] = []): Store => {
     const result = promoteUnreleased({
       index: store.index,
-      changelog: assembleChangelog(store.index, store.files),
+      changelog: assembleChangelog(store.unreleased, store.files),
       version,
       date: '2026-08-20',
       subjects,
     });
     if ('findings' in result) return expect.unreachable(result.findings[0]?.cause);
-    return { index: result.index, files: [...store.files, result.file] };
+    return {
+      unreleased: EMPTY_UNRELEASED,
+      index: result.index,
+      files: [...store.files, result.file],
+    };
   };
   const fileOf = (store: Store, version: string): string =>
     store.files.find((file) => file.path === `docs/changelog/${version}.md`)?.text ?? '';
 
   // The whole issue, in one assertion: the migration ends up IN the version's own file, and there
   // is exactly one heading for that version — not a generated one above a hand-written one.
-  test('the [Unreleased] body becomes the version file, migration and all', () => {
+  test('the pending notes become the version file, migration and all', () => {
     const out = promote(START);
     expect(out.files.map((file) => file.path)).toEqual([
       'docs/changelog/1.0.0.md',
@@ -67,18 +67,13 @@ describe('promoteUnreleased', () => {
     expect(section).toStartWith('## 2.0.0 - 2026-08-20\n\n### Changed\n');
     expect(section).toContain('- **BREAKING — a thing moved.** Do the edit.');
     expect(section).toEndWith('Do the edit.\n');
-    // The index keeps no release section: [Unreleased], the table, the stub.
+    // The index keeps no section but the table and the stub.
     const headings = out.index.split('\n').filter((line) => line.startsWith('## '));
-    expect(headings).toEqual(['## [Unreleased]', '## Releases', '## Older releases']);
+    expect(headings).toEqual(['## Releases', '## Older releases']);
   });
 
-  test('a fresh, empty [Unreleased] is opened, and the table gains the row, newest first', () => {
+  test('the table gains the row, newest first', () => {
     const out = promote(START);
-    const head = out.index.slice(
-      out.index.indexOf('## [Unreleased]'),
-      out.index.indexOf('## Releases'),
-    );
-    expect(head).toBe(`## [Unreleased]\n\n${UNRELEASED_PLACEHOLDER}\n\n`);
     const rows = out.index.split('\n').filter((line) => line.startsWith('| ['));
     expect(rows).toEqual([
       '| [2.0.0](docs/changelog/2.0.0.md) | 2026-08-20 | Changed |',
@@ -87,25 +82,28 @@ describe('promoteUnreleased', () => {
     expect(indexFindings(out.index, out.files)).toEqual([]);
   });
 
-  // A second release is a second promotion, and the placeholder must not accumulate.
-  test('the placeholder is never carried into a release file', () => {
-    const once = promote(START);
-    const next = {
-      ...once,
-      index: once.index.replace(UNRELEASED_PLACEHOLDER, '- **BREAKING — the next one.** Edit.'),
-    };
-    const twice = promote(next, '2.0.1');
-    const all = [twice.index, ...twice.files.map((file) => file.text)].join('\n');
-    expect(all.split(UNRELEASED_PLACEHOLDER).length - 1).toBe(1);
-    expect(fileOf(twice, '2.0.1')).toContain('the next one');
+  // Two branches merged by union can leave one heading twice: a release section has it once.
+  test('a doubled heading is one block, every note kept, Highlights first', () => {
+    const doubled =
+      '# Unreleased\n\n### Fixed\n\n- a\n\n### Highlights\n\n- h\n\n### Fixed\n\n- b\n  more of b\n';
+    expect(fileOf(promote({ ...START, unreleased: doubled }), '2.0.0')).toBe(
+      '## 2.0.0 - 2026-08-20\n\n### Highlights\n\n- h\n\n### Fixed\n\n- a\n- b\n  more of b\n',
+    );
+  });
+
+  test('a note an earlier release holds is not announced twice', () => {
+    const back = '# Unreleased\n\n### Added\n\n- first\n\n### Fixed\n\n- new\n';
+    expect(fileOf(promote({ ...START, unreleased: back }), '2.0.0')).toBe(
+      '## 2.0.0 - 2026-08-20\n\n### Fixed\n\n- new\n',
+    );
   });
 
   // The after-state every later bump step reads (the Stability next-window line): the stale
-  // [Unreleased] carried into it is a release that still reads its own entries as pending.
-  test('the returned changelog is the after-state: fresh [Unreleased], then the new release', () => {
+  // notes carried into it are a release that still reads its own entries as pending.
+  test('the returned changelog is the after-state: nothing pending, then the new release', () => {
     const result = promoteUnreleased({
       index,
-      changelog: assembleChangelog(index, [FIRST]),
+      changelog: assembleChangelog(NOTES, [FIRST]),
       version: '2.0.0',
       date: '2026-08-20',
       subjects: [],
@@ -129,7 +127,7 @@ describe('promoteUnreleased', () => {
   test('a --security advisory is recorded in the new file, under its heading', () => {
     const result = promoteUnreleased({
       index,
-      changelog: assembleChangelog(index, [FIRST]),
+      changelog: assembleChangelog(NOTES, [FIRST]),
       version: '2.0.0',
       date: '2026-08-20',
       subjects: [],
@@ -154,7 +152,7 @@ describe('promoteUnreleased', () => {
     const out = promote(START);
     expect(
       checkChangelog({
-        changelog: assembleChangelog(out.index, out.files),
+        changelog: assembleChangelog(out.unreleased, out.files),
         upgrading,
         taggedVersion: '2.0.0',
       }),
@@ -162,30 +160,17 @@ describe('promoteUnreleased', () => {
     // And the store it was promoted FROM does not, which is what the promotion is for.
     expect(
       checkChangelog({
-        changelog: assembleChangelog(index, [FIRST]),
+        changelog: assembleChangelog(NOTES, [FIRST]),
         upgrading,
         taggedVersion: '2.0.0',
       }).map((gap) => gap.kind),
     ).toContain('unreleased-breaking');
   });
 
-  test('no [Unreleased] heading is a refusal, never a guess', () => {
-    const bare = '# Changelog\n\n## Releases\n';
-    const result = promoteUnreleased({
-      index: bare,
-      changelog: assembleChangelog(bare, [FIRST]),
-      version: '2.0.0',
-      date: '2026-08-20',
-      subjects: [],
-    });
-    expect('findings' in result && result.findings[0]?.code).toBe('X_RELEASE_UNRELEASED_MISSING');
-  });
-
   test('nothing to say is a refusal too, so no release ships an empty section', () => {
-    const empty = '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n\n## Releases\n';
     const result = promoteUnreleased({
-      index: empty,
-      changelog: assembleChangelog(empty, [FIRST]),
+      index,
+      changelog: assembleChangelog(EMPTY_UNRELEASED, [FIRST]),
       version: '1.0.1',
       date: '2026-08-20',
       subjects: [],
@@ -206,7 +191,7 @@ describe('promoteUnreleased', () => {
     };
     const result = promoteUnreleased({
       index,
-      changelog: assembleChangelog(index, [held, FIRST]),
+      changelog: assembleChangelog(NOTES, [held, FIRST]),
       version: '6.0.0',
       date: '2026-08-20',
       subjects: ['fix(cli): a thing'],

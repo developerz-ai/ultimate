@@ -31,15 +31,42 @@ const MIB = 2 ** 20;
  */
 export const TSC_BUILDERS = 2;
 
-/** `tsc -b --builders 2` from cold, GOMAXPROCS=4: the table's highest such row, rounded up. */
-export const TYPECHECK_BUILD_PEAK_MB = 4160;
+/** `tsc -b --builders 2` from cold, GOMAXPROCS=4: its highest reading, 4,251 MB (below), rounded up. */
+export const TYPECHECK_BUILD_PEAK_MB = 4288;
+
+/**
+ * The heaviest compiler a host check starts: `tsc -p tsconfig.tests.json`, every test source as one
+ * program. CI, five runs, `As of 2026-12-21`: 3,566-3,859 MB.
+ */
+export const CHECK_COMPILER_PEAK_MB = 3904;
 
 /** `tsc -p . --pretty false --noEmit` in `examples/dummy`, one program: 763 MB, 8 s. */
 export const TYPECHECK_APP_PEAK_MB = 768;
 
+/**
+ * The narrower builds, for a limit two builders do not fit: `tsc -b --builders 2` under a 4 GB cap
+ * was OOM-killed (exit 137). Same corpus, cold, GOMAXPROCS=4, 8 cores / 31 GB, the cgroup's own
+ * `memory.peak`, `As of 2026-12-23`: two builders 4,251 MB in 54 s; one 3,217 MB in 57 s; one with
+ * one checker 2,336 MB in 84 s. Widest first; each peak rounded up to 64 MB.
+ */
+const TYPECHECK_WIDTHS = [
+  { flags: ['--builders', String(TSC_BUILDERS)], peakMb: TYPECHECK_BUILD_PEAK_MB },
+  { flags: ['--builders', '1'], peakMb: 3264 },
+  { flags: ['--builders', '1', '--checkers', '1'], peakMb: 2368 },
+] as const;
+
+/** The widest build whose measured peak `bytes` holds; the narrowest there is when none fits. */
+export const typecheckWidthFlags = (bytes: number): readonly string[] =>
+  (TYPECHECK_WIDTHS.find((width) => width.peakMb * MIB <= bytes) ?? TYPECHECK_WIDTHS[2]).flags;
+
 /** `-b` walks every project of a monorepo; `-p .` is the one program of a scaffolded app. */
-export const typecheckPeakMb = (argv: readonly string[]): number =>
-  argv.includes('-b') ? TYPECHECK_BUILD_PEAK_MB : TYPECHECK_APP_PEAK_MB;
+export const typecheckPeakMb = (argv: readonly string[]): number => {
+  if (!argv.includes('-b')) return TYPECHECK_APP_PEAK_MB;
+  const one = (flag: string): boolean => argv[argv.indexOf(flag) + 1] === '1';
+  const [full, builder, checker] = TYPECHECK_WIDTHS;
+  if (!one('--builders')) return full.peakMb;
+  return one('--checkers') ? checker.peakMb : builder.peakMb;
+};
 
 /** `biome check .` at this repository's root: 2,072 MB (1,855 in `examples/dummy`). */
 export const LINT_PEAK_MB = 2112;
@@ -59,6 +86,27 @@ export const TEST_RUN_BASE_MB = Math.ceil(PARENT_RESERVE_BYTES / MIB);
  * snapshot, so the figure is a floor and this keeps a margin above it.
  */
 export const E2E_LANE_PEAK_MB = 3072;
+
+/**
+ * The same step at this repository's root, the one place it overlaps `live` (`verify-e2e-lane.ts`):
+ * files that boot apps, build them and run nested gates. CI, 34 runs, `As of 2026-12-21`:
+ * 6,361-7,630 MB as an RSS SUM, which counts Chrome's shared pages once per process: an upper bound
+ * to plan by, never a floor to refuse below. Its two heaviest files, `upgrade` and `six-deploys`,
+ * read 3,951 MB so and ran under a real 4 GB cap at 1,816 MB charged, page cache apart.
+ */
+export const REPO_E2E_PEAK_MB = 7680;
+
+/**
+ * The `manifest` step at this repository's root, the gate's parent included: one `tsc` over every
+ * test source beside the whole-tree reads. CI, five runs, `As of 2026-12-21`: 4,500-4,832 MB.
+ */
+export const MANIFEST_PEAK_MB = 4864;
+
+/**
+ * The gate's own process at its largest, with every in-process check (`boundaries`, `filesize`,
+ * `package-shape`, `errors`) loaded: 934-995 MB on the same runs, so those four cost nothing more.
+ */
+export const GATE_PARENT_PEAK_MB = 1024;
 
 /** At most this many selected files run free: a worker's own files never queue behind a gate. */
 export const FREE_RUN_FILES = 3;

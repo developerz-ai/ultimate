@@ -99,7 +99,7 @@ export function copyLine(cells: readonly unknown[]): string {
 }
 
 /** One identifier as `identifier()` writes it — quoted, `""` for a quote — or a bare name. */
-const IDENT = String.raw`(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`;
+const IDENT = '(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)';
 /**
  * The whole statement, anchored: `copy <ident>[.<ident>] (<ident>, …) from stdin` and nothing
  * else. A loose `from stdin` search passed `copy (select 1) to program 'id' -- from stdin`, and a

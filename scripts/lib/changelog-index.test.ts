@@ -15,7 +15,7 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
 
 const section = (text: string) =>
   parseChangelog(text, 'docs/changelog/1.0.0.md')[0] ?? expect.unreachable();
-const HEAD = '# Changelog\n\nIntro.\n\n## [Unreleased]\n\nNothing yet.\n\n';
+const HEAD = '# Changelog\n\nIntro.\n\n';
 const OLDER = '## Older releases\n\nIn git history.\n';
 const V2 =
   '## 2.0.0 - 2026-08-20\n\n### Highlights\n\n- Big | news.\n- More.\n\n### Changed\n\n- x\n';
@@ -37,7 +37,7 @@ describe('unit · changelog-index · the summary is quoted, never written', () =
 
   test('one row per release, newest first, linking its file', () => {
     const files = moveReleasedSections(INLINE, []).moved;
-    expect(releaseTable(assembleChangelog(HEAD, files))).toEqual([
+    expect(releaseTable(assembleChangelog('', files))).toEqual([
       '| Version | Date | Summary |',
       '|---|---|---|',
       '| [2.0.0](docs/changelog/2.0.0.md) | 2026-08-20 | Big \\| news. |',
@@ -60,10 +60,10 @@ describe('unit · changelog-index · moving a release out of the index', () => {
 
   test('the table lands above Older releases, and rewriting it again changes nothing', () => {
     const { index, moved } = moveReleasedSections(INLINE, []);
-    const written = withReleaseTable(index, assembleChangelog(index, moved));
+    const written = withReleaseTable(index, assembleChangelog('', moved));
     const headings = written.split('\n').filter((line) => line.startsWith('## '));
-    expect(headings).toEqual(['## [Unreleased]', '## Releases', '## Older releases']);
-    expect(withReleaseTable(written, assembleChangelog(written, moved))).toBe(written);
+    expect(headings).toEqual(['## Releases', '## Older releases']);
+    expect(withReleaseTable(written, assembleChangelog('', moved))).toBe(written);
     expect(indexFindings(written, moved)).toEqual([]);
   });
 
@@ -72,20 +72,27 @@ describe('unit · changelog-index · moving a release out of the index', () => {
     const { moved, findings } = moveReleasedSections(INLINE, [held]);
     expect(moved.map((file) => file.path)).toEqual(['docs/changelog/1.0.0.md']);
     expect(findings.map((one) => [one.code, one.at])).toEqual([
-      ['X_DOC_CHANGELOG_SECTION_INVALID', 'CHANGELOG.md:9'],
+      ['X_DOC_CHANGELOG_SECTION_INVALID', 'CHANGELOG.md:5'],
     ]);
   });
 });
 
 describe('unit · changelog-index · the findings', () => {
   const { index, moved } = moveReleasedSections(INLINE, []);
-  const good = withReleaseTable(index, assembleChangelog(index, moved));
+  const good = withReleaseTable(index, assembleChangelog('', moved));
   const codes = (text: string, files: readonly ChangelogFile[]) =>
     indexFindings(text, files).map((one) => `${one.code} ${one.at}`);
 
   test('a release section written into the index is refused, naming its line', () => {
     const stray = good.replace('## Releases', '## 3.0.0 - 2026-09-01\n\n- new\n\n## Releases');
-    expect(codes(stray, moved)).toContain('X_DOC_CHANGELOG_SECTION_INVALID CHANGELOG.md:9');
+    expect(codes(stray, moved)).toContain('X_DOC_CHANGELOG_SECTION_INVALID CHANGELOG.md:5');
+  });
+
+  test('a pending note written into the index is refused: nothing reads it there', () => {
+    const stray = good.replace('## Releases', '## [Unreleased]\n\n- lost\n\n## Releases');
+    const [finding] = indexFindings(stray, moved);
+    expect(finding?.at).toBe('CHANGELOG.md:5');
+    expect(finding?.fix).toContain('docs/changelog/unreleased.md');
   });
 
   test('a file whose heading is not its name, or holds two sections, is refused', () => {

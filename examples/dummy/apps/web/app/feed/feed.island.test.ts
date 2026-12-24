@@ -10,21 +10,17 @@
 import { join } from 'node:path';
 import { buildIslands } from '@ultimat3/cli';
 import type { Frame } from '@ultimat3/realtime';
-import {
-  decode,
-  encode,
-  installRealtime,
-  PROTOCOL_VERSION,
-  pageOutbox,
-  resetPageRealtime,
-} from '@ultimat3/realtime';
+import { PROTOCOL_VERSION, pageOutbox } from '@ultimat3/realtime';
 import {
   afterAll,
   beforeAll,
   describe,
   expect,
+  type LiveIslandPage,
+  liveIslandPage,
   type MountedIsland,
   mountIsland,
+  type PageSocket,
   test,
 } from '@ultimat3/testing';
 
@@ -57,45 +53,9 @@ const PROPS = {
 /** One turn for the page's disk restore to settle: the socket dials after it (`page-socket.ts`). */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** Every socket the island opened, in order, with the frames it sent on each. */
-const opened: FakeSocket[] = [];
-
-/** The `WebSocket` the chunk constructs. Only what `socketFor` in the island touches. */
-class FakeSocket {
-  readonly url: string;
-  readonly sent: string[] = [];
-  readonly bufferedAmount = 0;
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: ((event: { code: number }) => void) | null = null;
-
-  constructor(url: string) {
-    this.url = url;
-    opened.push(this);
-  }
-
-  send(data: string): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.onclose?.({ code: 1000 });
-  }
-
-  open(): void {
-    this.onopen?.();
-  }
-
-  deliver(frame: Frame): void {
-    this.onmessage?.({ data: encode(frame) });
-  }
-
-  frames(): readonly Frame[] {
-    return this.sent.map((data) => decode(data));
-  }
-}
-
-const socket = (): FakeSocket => opened[0] as FakeSocket;
+/** The page the island runs on: the sync target it dials, and every socket it opened. */
+let page: LiveIslandPage;
+const socket = (): PageSocket => page.sockets[0] ?? expect.unreachable('no socket was dialled');
 
 const subscribeFrame = (): Extract<Frame, { type: 'subscribe' }> | undefined => {
   for (const frame of socket().frames()) {
@@ -129,13 +89,7 @@ const offlineFetch = (url: string | URL | Request, init?: RequestInit): Promise<
 beforeAll(async () => {
   // Where the page's socket dials. A real document names it in `<head>`; the micro-DOM has no head,
   // so the page state is told directly — the same field the bootstrap's `sync` fills.
-  installRealtime({
-    signal: <T>(initial: T): [() => T, (next: T) => void] => {
-      let held = initial;
-      return [() => held, (next) => (held = next)];
-    },
-    sync: { url: SYNC_URL, buildId: 'build-1' },
-  });
+  page = liveIslandPage({ url: SYNC_URL, buildId: 'build-1' });
   // What the page boot does, and the one module that opens the outbox: an island only finds it
   // (`Symbol.for('ultimate.outbox')`), so a page with no boot has none and refuses an offline write.
   pageOutbox();
@@ -147,18 +101,18 @@ beforeAll(async () => {
     // What the page server-renders inside the wrapper: the loading state, which is all a server
     // can honestly say about rows only a socket has.
     shell: '<div data-role="shell">Loading the feed</div>',
-    globals: { WebSocket: FakeSocket, fetch: offlineFetch },
+    globals: { WebSocket: page.WebSocket, fetch: offlineFetch },
   });
   // Until the socket dials, bounded by turns, never one turn: the page's disk restore runs first, and
   // under a loaded runner (CI, three files in parallel) it took more than one — the first case then
   // read zero sockets and every case after it failed with it. `run-console.island.test.ts` waits so.
-  for (let tick = 0; tick < 20 && opened.length === 0; tick += 1) await settle();
+  for (let tick = 0; tick < 20 && page.sockets.length === 0; tick += 1) await settle();
 }, 60_000);
 
 afterAll(() => {
   mounted?.[Symbol.dispose]();
   // The page state is process-global: left behind it would be the next file's page.
-  resetPageRealtime();
+  page[Symbol.dispose]();
 });
 
 /**
@@ -168,7 +122,7 @@ afterAll(() => {
  */
 describe('the feed island', () => {
   test('opens the page’s one socket to the node the page named, and replaces the shell', () => {
-    expect(opened).toHaveLength(1);
+    expect(page.sockets).toHaveLength(1);
     expect(socket().url.startsWith(SYNC_URL)).toBe(true);
     expect(mounted.find('[data-role="shell"]')).toBeNull();
     // Nothing has answered yet: the region holds its skeleton, never an "empty" nobody said.

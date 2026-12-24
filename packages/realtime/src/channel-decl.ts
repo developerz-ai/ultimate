@@ -17,6 +17,7 @@ import {
   type ChannelRefInit,
   catchUpReadOf,
   channelRef,
+  fitsTopic,
   refuseChannel,
   SEGMENT,
   type Topic,
@@ -107,7 +108,8 @@ export interface Channel<K extends string = string> {
   topic(params: ChannelParams<K>): Topic;
   /**
    * The params a committed row of a listed entity belongs to: each param read off the row's
-   * property of the SAME NAME. `null` when the row lacks one (a partial `before` image).
+   * property of the SAME NAME. `null` when the row lacks one (a partial `before` image), or holds
+   * one no topic can spell: another alphabet, or more characters than a topic may have.
    */
   paramsOf(row: Row): ChannelParams<K> | null;
 }
@@ -179,12 +181,16 @@ export function channel<K extends string>(
     topic: ref.topic,
     paramsOf: (row: Row): ChannelParams<K> | null => {
       const params: Partial<Record<K, string>> = {};
+      const spelled: string[] = [name];
       for (const param of ref.params) {
         const value = Object.hasOwn(row, param) ? row[param] : undefined;
         if (typeof value !== 'string' || !SEGMENT.test(value)) return null;
         params[param] = value;
+        spelled.push(value);
       }
-      return params as ChannelParams<K>;
+      // A text column may hold more than a topic can. Nobody could have joined that one, and a
+      // `topic()` thrown here took the change from every other channel of the table with it.
+      return fitsTopic(spelled) ? (params as ChannelParams<K>) : null;
     },
   });
   registerChannel(declared);

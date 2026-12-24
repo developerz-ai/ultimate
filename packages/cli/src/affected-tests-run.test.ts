@@ -41,7 +41,15 @@ function fake(diff: string): { readonly shards: (readonly string[])[]; readonly 
   const runner: Runner = async (command) => {
     if (command[0] !== 'git') {
       shards.push(command);
-      return { command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 3 };
+      // Counts, as every finished `bun test` prints: exit 0 without them is a run that left early.
+      return {
+        command,
+        code: 0,
+        ok: true,
+        stdout: ' 1 pass\n 0 fail\n',
+        stderr: '',
+        durationMs: 3,
+      };
     }
     const stdout = replies[command.join(' ')];
     const ok = stdout !== undefined;

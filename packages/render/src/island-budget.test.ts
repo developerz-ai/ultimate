@@ -43,8 +43,11 @@ describe('DEFAULT_ISLAND_JS_BYTES', () => {
      * 1,843 -> 1,943 on 2026-11-19 (+100 B in the shared prelude, every strategy): `boot` reads the
      * props script inside its own wrapper, and one by id only when it sits in no other island's — a
      * modal's island otherwise booted with the props of the page under it, the same id per render.
+     * 1,943 -> 2,078 on 2026-12-23 (+135 B in the shared prelude, every strategy): a field that hears
+     * a trusted `input` or `change` is marked, so `mountOver` tells a person's edit from a value the
+     * browser restored on Back. An island that saves on `change` stored the restored one unasked.
      */
-    hydrateRuntimeIdle: 1_943,
+    hydrateRuntimeIdle: 2_078,
     /**
      * `DEFAULT_ISLAND_HYDRATE` is `'interaction'` (`route.ts:33`), so THIS is the runtime an island
      * route declaring no `hydrate` actually ships. The budget derivation used `idle` and understated
@@ -74,8 +77,10 @@ describe('DEFAULT_ISLAND_JS_BYTES', () => {
      * (+59 B, the same bytes as `idle`'s) — the held-island double run, above.
      *
      * Moved 1,728 -> 1,828 on 2026-11-19: the prelude's wrapper-first props lookup (+100 B), above.
+     *
+     * Moved 1,828 -> 1,963 on 2026-12-23: the prelude marks what a person edited (+135 B), above.
      */
-    hydrateRuntimeDefault: 1_828,
+    hydrateRuntimeDefault: 1_963,
   } as const;
 
   /** What the allowance has to clear: the costlier of the two runtimes an island gets unasked. */

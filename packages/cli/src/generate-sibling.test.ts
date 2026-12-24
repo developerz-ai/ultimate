@@ -4,7 +4,13 @@
 // instead of the conflict it always was.
 
 import { describe, expect, test } from 'bun:test';
-import { declaresOnlyOtherEntities } from './generate-sibling';
+// why: Bun ships no temp-directory API and no recursive delete.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
+import { declaresOnlyOtherEntities, landsBeside } from './generate-sibling';
 
 const file = (declaration: string): string =>
   `import { entity } from '@ultimat3/entity';\n\n${declaration}\n`;
@@ -47,5 +53,36 @@ describe('unit · a second entity is a sibling only beside a readably different 
     expect(declaresOnlyOtherEntities('export const x = 1;\n', 'blog-attempt')).toBe(false);
     const prose = "// entity('blog_posts', {}) is what it'd look like\nexport const x = 1;\n";
     expect(declaresOnlyOtherEntities(prose, 'blog-attempt')).toBe(false);
+  });
+});
+
+describe('unit · where an entity lands, by what the slice holds', () => {
+  const beside = async (files: Record<string, string>, featured = true): Promise<boolean> => {
+    const dir = await mkdtemp(join(tmpdir(), 'x-sibling-'));
+    try {
+      for (const [path, text] of Object.entries(files)) await Bun.write(join(dir, path), text);
+      return await landsBeside(dir, 'add-on', featured);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  const other = file("export const invoice = entity('invoices', {});");
+
+  test('beside another table when --feature named the slice, and only then', async () => {
+    expect(await beside({ 'entity.ts': other })).toBe(true);
+    expect(await beside({ 'entity.ts': other }, false)).toBe(false);
+  });
+
+  test('beside an author’s repo.ts that reads no entity.ts, named or not', async () => {
+    const repo = { 'repo.ts': 'export const balance = () => 0;\n' };
+    expect(await beside(repo)).toBe(true);
+    expect(await beside(repo, false)).toBe(true);
+  });
+
+  test('in entity.ts itself when the slice is empty, or its repo.ts wants the file back', async () => {
+    expect(await beside({})).toBe(false);
+    for (const from of ["'./entity'", '"./entity.ts"']) {
+      expect(await beside({ 'repo.ts': `import type { AddOn } from ${from};\n` })).toBe(false);
+    }
   });
 });

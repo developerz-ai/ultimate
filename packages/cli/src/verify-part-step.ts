@@ -16,6 +16,7 @@ export interface PartStep {
   readonly tests?: TestCounts;
   readonly output?: string;
   readonly warnings?: readonly string[];
+  readonly neverRan?: number;
   readonly services?: TestServicesState;
   readonly shard?: {
     readonly index: number;
@@ -66,7 +67,7 @@ export function readPartStep(raw: unknown): PartStep | string {
   if (!Array.isArray(findings) || !findings.every(isFinding)) {
     return `holds step "${name}" whose findings are not each a code, a cause and a fix`;
   }
-  const { tests, shard, output, workers, skipped, warnings, services } = raw;
+  const { tests, shard, output, workers, skipped, warnings, neverRan, services } = raw;
   if (tests !== undefined && !isTests(tests)) {
     return `holds step "${name}" whose tests are not counts`;
   }
@@ -78,6 +79,9 @@ export function readPartStep(raw: unknown): PartStep | string {
   }
   if (warnings !== undefined && !isTextList(warnings)) {
     return `holds step "${name}" whose warnings are not a list of text`;
+  }
+  if (neverRan !== undefined && !isCount(neverRan)) {
+    return `holds step "${name}" whose neverRan is not a count`;
   }
   if (workers !== undefined && !isCount(workers)) {
     return `holds step "${name}" whose workers is not a count`;
@@ -95,6 +99,7 @@ export function readPartStep(raw: unknown): PartStep | string {
     ...(tests === undefined ? {} : { tests }),
     ...(output === undefined ? {} : { output }),
     ...(warnings === undefined ? {} : { warnings }),
+    ...(neverRan === undefined ? {} : { neverRan }),
     ...(shard === undefined ? {} : { shard }),
     ...(services === undefined ? {} : { services }),
   };

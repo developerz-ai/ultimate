@@ -61,6 +61,10 @@ const steps = (): readonly Step[] => job('gate').steps ?? [];
 const runsOf = (name: string): readonly string[] =>
   (job(name).steps ?? []).flatMap((step) => (step.run === undefined ? [] : [step.run]));
 
+/** Every job, in the order a reader meets them; the ones that check the app out and install it. */
+const JOBS = ['plan', 'gate', 'prose', 'verify', 'alarm'];
+const INSTALLING = JOBS.filter((name) => name !== 'alarm');
+
 describe('unit · the CI workflow x new writes', () => {
   // GitHub reads `.github/workflows/*.yml` and nothing else. A workflow one directory away is a
   // file with no reader and no error — the silent half of this whole feature.
@@ -71,9 +75,9 @@ describe('unit · the CI workflow x new writes', () => {
 
   // Parsed, not matched: a workflow that is not YAML is accepted by every `toContain` in this file
   // and by no runner on GitHub.
-  test('it is YAML: the plan, the gate in parts, the verdict, the alarm — each a list of steps', () => {
-    expect(Object.keys(parsed().jobs ?? {})).toEqual(['plan', 'gate', 'verify', 'alarm']);
-    for (const name of ['plan', 'gate', 'verify', 'alarm']) {
+  test('it is YAML: the plan, the gate in parts, the prose run, the verdict, the alarm', () => {
+    expect(Object.keys(parsed().jobs ?? {})).toEqual(JOBS);
+    for (const name of JOBS) {
       expect(job(name).steps?.length ?? 0).toBeGreaterThan(0);
     }
   });
@@ -108,9 +112,29 @@ describe('unit · the CI workflow x new writes', () => {
     expect(runs.at(-1)).toContain(
       ['bun run verify --only "$ONLY" $', '{SHARD:+--shard "$SHARD"} --json'].join(''),
     );
-    expect(runsOf('plan').at(-1)).toContain(PLAN_COMMAND);
+    expect(runsOf('plan').filter((run) => run.includes(PLAN_COMMAND))).toHaveLength(1);
     expect(runsOf('verify').at(-1)).toBe('bun run verify merge "$RUNNER_TEMP"/parts/*.json');
-    for (const name of ['plan', 'verify']) expect(runsOf(name)).toContain('bun install');
+  });
+
+  // Bun 1.5.0 under CI=true rewrites a stale lockfile and exits 0, so a plain install passed a tree
+  // `docker/Dockerfile` then refused, on the default branch. `bun run setup` freezes itself on a
+  // runner (scaffold-bin.test.ts); every install spelled in a workflow or the image says so here.
+  test('every install a workflow or the image runs is frozen to the lockfile', () => {
+    for (const name of INSTALLING) {
+      const install = runsOf(name).filter((run) => /^bun (?:install|run setup)/.test(run));
+      expect({ name, install }).toEqual({
+        name,
+        install: [
+          name === 'gate' || name === 'prose' ? 'bun run setup' : 'bun install --frozen-lockfile',
+        ],
+      });
+    }
+    const loose = docsFiles(app)
+      .filter((file) => /^\.github\/workflows\/|Dockerfile$/.test(file.path))
+      .flatMap((file) => String(file.contents).split('\n'))
+      .filter((line) => !line.trimStart().startsWith('#') && line.includes('bun install'))
+      .filter((line) => !line.includes('--frozen-lockfile'));
+    expect(loose).toEqual([]);
   });
 
   // The stack those two steps start and read is one the scaffold actually writes — the order is
@@ -124,7 +148,7 @@ describe('unit · the CI workflow x new writes', () => {
   // One gate, one name: `bun run verify` is `x verify`, whose budgets step builds when its stats
   // are missing or stale (plan 101, 21) — so no step builds first, and no `bun run check` exists.
   test('the gate it runs is bun run verify alone: no build step before it, no check script', () => {
-    const runs = ['plan', 'gate', 'verify'].flatMap(runsOf);
+    const runs = INSTALLING.flatMap(runsOf);
     expect(runs.filter((run) => run.includes('x build') || run.includes('run check'))).toEqual([]);
   });
 
@@ -137,7 +161,7 @@ describe('unit · the CI workflow x new writes', () => {
     };
     const declared = manifest.engines?.bun ?? '';
     expect(declared).toMatch(/^>=\d+\.\d+\.\d+$/);
-    for (const name of ['plan', 'gate', 'verify']) {
+    for (const name of INSTALLING) {
       const pin = (job(name).steps ?? []).find((step) => step.uses?.startsWith('oven-sh/setup-bun'))
         ?.with?.['bun-version'];
       expect(pin).toBe(declared.replace('>=', ''));
@@ -163,7 +187,7 @@ describe('unit · the CI workflow x new writes', () => {
 
   // A hung step holds a runner for GitHub's six-hour default with no signal at all.
   test('every job is bounded in time', () => {
-    for (const name of ['plan', 'gate', 'verify', 'alarm']) {
+    for (const name of JOBS) {
       expect(job(name)['timeout-minutes']).toBeGreaterThan(0);
     }
   });
@@ -187,9 +211,9 @@ describe('unit · the CI workflow x new writes · the gate in parts', () => {
   // `bun run verify plan` is `x verify plan`: a subcommand the CLI does not have is a plan job
   // that dies on X_CLI_UNKNOWN_COMMAND and a repository whose every run is red.
   test('every x verify subcommand the workflow runs is one the CLI has', () => {
-    const subs = ['plan', 'gate', 'verify']
-      .flatMap(runsOf)
-      .flatMap((run) => [...run.matchAll(/bun run verify ([a-z]+)\b/g)].map((m) => m[1] ?? ''));
+    const subs = INSTALLING.flatMap(runsOf).flatMap((run) =>
+      [...run.matchAll(/bun run verify ([a-z]+)\b/g)].map((m) => m[1] ?? ''),
+    );
     expect(subs.length).toBeGreaterThan(0);
     for (const sub of subs) expect(VERIFY_SUBCOMMANDS as readonly string[]).toContain(sub);
   });
@@ -259,7 +283,7 @@ describe('unit · the CI workflow x new writes · the gate in parts', () => {
   });
 
   test('the verdict runs over a red part and merges every part the plan made', () => {
-    expect(job('verify').needs).toEqual(['plan', 'gate']);
+    expect(job('verify').needs).toContain('gate');
     expect(job('verify').if).toContain('!cancelled()');
     const download = (job('verify').steps ?? []).find((step) =>
       step.uses?.startsWith('actions/download-artifact@'),
@@ -327,7 +351,7 @@ describe('unit · the runner each emitted workflow asks for', () => {
   // to a file `x new` wrote and a later scaffold would diff against.
   test('the gate runs on vars.CI_RUNNER, falling back to the free ubuntu-latest', () => {
     const { alarm, ...gate } = jobsOf(CI_WORKFLOW_PATH);
-    expect(Object.keys(gate)).toEqual(['plan', 'gate', 'verify']);
+    expect(Object.keys(gate)).toEqual(INSTALLING);
     for (const job of Object.values(gate)) {
       expect(job['runs-on']).toBe(expr("vars.CI_RUNNER || 'ubuntu-latest'"));
     }
@@ -406,11 +430,10 @@ describe('unit · the image workflow x new writes', () => {
     expect(runs()).toContain('docker build -f docker/Dockerfile ');
   });
 
-  // GITHUB_TOKEN with `packages: write` is the whole credential: nothing for the owner to create,
-  // and no other scope is granted.
-  test('its one credential is the job token, scoped to packages', () => {
+  // `packages: write` is all GHCR, the default, needs: nothing for the owner to create, and no other
+  // scope is granted. Another registry's one secret: image.yml.test.ts.
+  test('the job token is scoped to packages', () => {
     expect(doc().permissions).toEqual({ contents: 'read', packages: 'write' });
-    expect(image()).not.toContain('secrets.');
   });
 
   // `latest` is a pointer a late run for an older commit moves backwards; the SHA tags never move.

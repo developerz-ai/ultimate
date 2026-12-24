@@ -9,7 +9,7 @@ import { billedCall } from './billed';
 import { assertMediaContent } from './content-blocks';
 import { providerFailure } from './context-overflow';
 import { costOf, exactCostOf } from './cost';
-import { detailOf, withoutKey } from './error-body';
+import { type DetailScreen, detailOf, detailScreen, unkeyedDetail } from './error-body';
 import { AiKeyMissingError, AiRequestInvalidError, AiTransportError } from './errors';
 import type { AiFetch } from './fetch-seam';
 import { resolveModel } from './model-resolve';
@@ -129,8 +129,8 @@ export class AnthropicProvider implements Provider {
   async generate(request: GenerateRequest): Promise<GenerateResult> {
     const model = this.modelOf(request);
     if (requiresStreaming({ ...request, model })) return this.assemble(request);
-    const response = await this.send(model, request, false);
-    return parseMessage(model, await readAnswerBody(response, this.name));
+    const { response, screen } = await this.send(model, request, false);
+    return parseMessage(model, await readAnswerBody(response, this.name, screen), screen);
   }
 
   /** Drive `stream()` to its `done` chunk. It throws on a cut stream, so a partial never lands. */
@@ -151,7 +151,7 @@ export class AnthropicProvider implements Provider {
    */
   async *stream(request: GenerateRequest): AsyncIterable<StreamChunk> {
     const model = this.modelOf(request);
-    const response = await this.send(model, request, true);
+    const { response, screen } = await this.send(model, request, true);
     if (response.body === null) {
       throw new AiTransportError({
         provider: this.name,
@@ -159,7 +159,7 @@ export class AnthropicProvider implements Provider {
         detail: 'a streaming response arrived with no body',
       });
     }
-    const message = new MessageStream();
+    const message = new MessageStream(screen);
     // A stream that stops before `done` is billed what `message_start` and the deltas said.
     trackStreamBill(request, () => {
       const usage = message.partialUsage();
@@ -167,6 +167,8 @@ export class AnthropicProvider implements Provider {
     });
     for await (const frame of readSse(response.body, this.name)) {
       for (const chunk of message.push(frame)) yield chunk;
+      // The answer is over when the wire says so: a proxy may hold the connection open after it.
+      if (message.stopSeen()) break;
     }
     // A connection cut mid-answer must fail, not resolve: the partial text reads as a complete
     // answer, and `end_turn` would be a lie the caller has no way to detect.
@@ -225,13 +227,18 @@ export class AnthropicProvider implements Provider {
    * carrying its status, because the gateway decides whether to retry from that status and a
    * body parsed as if it were a message would read as an empty, successful answer.
    */
-  private async send(model: ModelId, request: GenerateRequest, stream: boolean): Promise<Response> {
+  private async send(
+    model: ModelId,
+    request: GenerateRequest,
+    stream: boolean,
+  ): Promise<{ readonly response: Response; readonly screen: DetailScreen }> {
     const body = { ...this.body(request), stream };
     const { signal } = request;
     const apiKey = this.config.apiKey ?? Bun.env[API_KEY_ENV];
     if (apiKey === undefined || apiKey === '') {
       throw new AiKeyMissingError({ provider: this.name, envVar: API_KEY_ENV });
     }
+    const screen = detailScreen(apiKey);
     const doFetch: AiFetch = this.config.fetch ?? fetch;
     const url = `${this.config.baseUrl ?? 'https://api.anthropic.com'}/v1/messages`;
     // Not `outbound()` (in-band stream errors, the gateway's own retries), so the app-wide egress
@@ -262,16 +269,21 @@ export class AnthropicProvider implements Provider {
         // The endpoint's own message, with the credential scrubbed out of it — the same rule the
         // OpenAI-format provider follows, and for the same reason: a proxy echoing the request
         // headers into its 4xx body is the one path by which `x-api-key` reaches an error.
-        detail: withoutKey(await detailOf(response), apiKey),
+        detail: await detailOf(response, screen),
         envVar: API_KEY_ENV,
+        headers: response.headers,
       });
     }
-    return response;
+    return { response, screen };
   }
 }
 
 /** Map a Messages API response onto `GenerateResult`. Exported so tests can drive it. */
-export function parseMessage(model: ModelId, input: unknown): GenerateResult {
+export function parseMessage(
+  model: ModelId,
+  input: unknown,
+  screen: DetailScreen = unkeyedDetail,
+): GenerateResult {
   // `null`, an array or a string is no message: read as one it threw a bare TypeError, or
   // resolved as an empty answer — `openai-wire.ts`'s `parseChatCompletion` refuses the same.
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -285,7 +297,7 @@ export function parseMessage(model: ModelId, input: unknown): GenerateResult {
   // reports a fault it noticed after the headers were sent. Read as a message it is an empty,
   // successful answer, which is the one outcome nothing downstream can detect; the STREAMED half
   // of this same provider has always refused it.
-  throwInBandError(raw);
+  throwInBandError(raw, screen);
   const content = Array.isArray(raw['content']) ? raw['content'] : [];
   let text = '';
   const toolCalls: LlmToolCall[] = [];

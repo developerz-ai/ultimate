@@ -3,18 +3,20 @@
 // made, which is what keeps a CI box with no Chrome answering `hasE2eDriver() === false`.
 
 import { test as bunTest } from 'bun:test';
+import { renderCauseValue } from '@ultimat3/core';
 import { paced } from '@ultimat3/core/test-pace';
 import type { A11yOptions, A11yRun } from './e2e-a11y-run';
 import { checkAllow, startA11yRun } from './e2e-a11y-run';
 import type { E2eBrowserPage, E2ePageOptions } from './e2e-page';
 import { e2ePage } from './e2e-page';
-import { markConsoleStart } from './e2e-page-input';
+import { markConsoleStart, uncaughtErrors } from './e2e-page-input';
 import { FixtureUnavailableError } from './errors';
 import { withFailureContext } from './failure-context';
 import { unavailableFixture } from './fixture-drivers';
 import { defineFixtures } from './fixtures';
 import type { E2eBody, E2eFixtures, PageLike } from './test-types';
 import { resetE2eDriver, useE2eDriver } from './test-types';
+import { warnTest } from './test-warning';
 
 export interface E2eDriverOptions extends E2ePageOptions {
   /**
@@ -77,7 +79,21 @@ export const e2eFixtures = (
 /** One suite's page and the way it runs an `e2eTest` body — audited, with the app's log on failure. */
 export interface E2eRunner {
   readonly page: PageLike;
-  run(body: E2eBody, a11y?: A11yOptions): Promise<void>;
+  run(body: E2eBody, a11y?: A11yOptions, name?: string): Promise<void>;
+}
+
+/**
+ * A green test on a page that threw. An island whose `mount` throws leaves its server HTML in place,
+ * so every assertion on that HTML holds while nothing on it works. Said, not refused, in 33.x.
+ */
+function warnUncaught(page: PageLike, name: string | undefined): void {
+  const errors = uncaughtErrors(page);
+  if (errors.length === 0) return;
+  const test = name === undefined ? 'an e2e test' : `e2e test "${name}"`;
+  warnTest({
+    cause: `${test} passed while its page, ${page.url()}, threw ${String(errors.length)} uncaught error(s): ${[...new Set(errors)].map((text) => renderCauseValue(text)).join('; ')}`,
+    fix: 'await expectNoConsoleErrors(page)   # at the end of the test, once the error is fixed; from the next major an uncaught error fails the test',
+  });
 }
 
 /**
@@ -95,7 +111,7 @@ export function e2eRunner(options: E2eDriverOptions): E2eRunner {
   const reported = new Set<string>();
   return {
     page,
-    async run(body, a11y) {
+    async run(body, a11y, name) {
       // Through `withFailureContext`, as `fixtureTest` is: the failing test carries the app's log.
       try {
         // The driver's call budget bounds the audit's settle wait too: `installE2eDriver({ timeoutMs })`
@@ -107,6 +123,7 @@ export function e2eRunner(options: E2eDriverOptions): E2eRunner {
         await body(e2eFixtures(page, options.page, options.newBuild));
         await current.check();
         current.verdict();
+        warnUncaught(page, name);
       } catch (error) {
         throw withFailureContext(error);
       } finally {
@@ -147,7 +164,7 @@ export function installE2eDriver(options: E2eDriverOptions): () => void {
   useE2eDriver((name, body: E2eBody, test) => {
     bunTest(
       name,
-      () => run(body, test?.a11y),
+      () => run(body, test?.a11y, name),
       test?.timeoutMs === undefined ? undefined : paced(test.timeoutMs),
     );
   });

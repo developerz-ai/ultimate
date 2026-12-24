@@ -6,7 +6,8 @@
 // at 0kb whatever the island imports — axiom 6 made mechanical.
 //
 // Islands every route renders together are ONE split build, sharing what they import as chunks;
-// every other island is built alone (`island-groups.ts` has the rule and the measurement).
+// every other island is built alone (`island-groups.ts` has the rule and the measurement). A route
+// rendering two Solid builds loads forms of them sharing one download (`island-route-share.ts`).
 // `islands: { sharedChunks: true }` makes every island one group: tree shaking across one split
 // build keeps what ANY importer uses, so it trades single-island routes' bytes for cache reuse
 // across routes (`config-islands.ts` in `@ultimat3/core` has the measurement).
@@ -28,24 +29,26 @@ import type { IslandResolve } from './document-options';
 import { IslandBuildFailedError } from './errors';
 import { boundedMap } from './island-build-pool';
 import type { BuildIslandsOptions } from './island-bundle-options';
-import {
-  environmentDigest,
-  inputDigester,
-  inputFiles,
-  listingDigester,
-} from './island-cache-inputs';
+import { environmentDigest, groupDigests, inputFiles, packageLinks } from './island-cache-inputs';
 import { refuseDuplicatedModules } from './island-duplicate-refusal';
 import type { ModuleIdentityIo } from './island-duplicates';
 import { hostIo, memoizedIo } from './island-duplicates';
-import { entryMissing, onlyMissing } from './island-entry-missing';
-import { islandFileOf } from './island-file';
-import type { GroupOutput } from './island-group-cache';
+import { onlyMissing } from './island-entry-missing';
+import type { GroupBuild, GroupOutput } from './island-group-cache';
 import { groupKey, readGroup, sweepOnce, writeGroup } from './island-group-cache';
-import { islandGroups } from './island-groups';
-import { describeBuildError } from './island-identity';
+import { groupIslands, groupingKeys, islandReferences } from './island-groups';
+import { islandBuildFailed } from './island-identity';
 import { linkOutputs } from './island-link';
 import { refuseUnboundImports } from './island-link-check';
-import { builtOutputs, entryChunks, ISLAND_BASE_PATH, sharedChunks } from './island-outputs';
+import {
+  builtOutputs,
+  entryChunks,
+  ISLAND_BASE_PATH,
+  inlinesDeferred,
+  islandBundle,
+  readsSolid,
+  sharedChunks,
+} from './island-outputs';
 import { frameworkDedupePlugins } from './island-package-dedupe';
 import {
   islandRealtimePlugin,
@@ -67,7 +70,7 @@ import { islandCompiler, solidJsxCoveragePlugin, solidJsxPlugin } from './solid-
 
 // `dev-rebuild.ts` names the options type here, where it lived before the split.
 export type { BuildIslandsOptions } from './island-bundle-options';
-export { ISLAND_BASE_PATH } from './island-outputs';
+export { ISLAND_BASE_PATH, islandBundle, writeIslands } from './island-outputs';
 
 /**
  * `shared/` is in and `api/` is out: an island is markup, and an API route has no document to put
@@ -94,6 +97,8 @@ export interface IslandChunk {
    * beyond `bytes`, what a precached page must carry with it. Empty for an island sharing nothing.
    */
   readonly imports: readonly string[];
+  /** Those of `imports` reached only through its `import()`s: carried offline, never preloaded. */
+  readonly lazy?: readonly string[];
   /** The files on disk it was built from (`island-sources.ts`). Absent on a chunk not built here. */
   readonly sources?: SourcePaths;
   /** The external source map — a coverage build's only (`BuildIslandsOptions.coverage`). */
@@ -104,6 +109,8 @@ export interface IslandChunk {
    * answer travels with the app it was asked of — through the store, to the document renderer.
    */
   readonly realtime?: IslandRealtime;
+  /** The routes this form is for (`island-route-share.ts`); absent on every other route's. */
+  readonly routes?: readonly string[];
 }
 
 /** A module two or more islands import, served once beside them. */
@@ -162,7 +169,8 @@ async function buildAll(
   context: BuildContext,
   persists: boolean | undefined,
 ): Promise<GroupOutput> {
-  if (files.length === 0) return { chunks: [], shared: [], inputs: [], stylesheets: [] };
+  if (files.length === 0)
+    return { chunks: [], shared: [], inputs: [], packages: [], stylesheets: [] };
   const { runtimes } = context;
   // Inside the refusal: the realtime probe PARSES the island's graph, and a file that will not
   // parse rejected with a raw `AggregateError: Failed to scan imports` — out of the web boot, with
@@ -170,7 +178,7 @@ async function buildAll(
   const realtime = await Promise.all(
     files.map((file) =>
       realtimeKind(root, file, persists).catch((error: unknown) => {
-        throw new IslandBuildFailedError({ file, logs: describeBuildError(error) });
+        throw islandBuildFailed(file, error);
       }),
     ),
   );
@@ -217,6 +225,10 @@ async function buildAll(
       // gets the same rule (`island-package-dedupe.ts`): a nested copy is a second module where no
       // symlink folds it, which is every `file:` install on Windows.
       plugins: [
+        // Islands of one build run on one Solid, so each root contains its own errors.
+        ...(files.length > 1
+          ? [(await import('./island-contain')).containPlugin(root, context.development)]
+          : []),
         // Ahead of everything: Solid itself is never read into an island, only named by a
         // placeholder the vendor is linked in for once every group is built (`island-vendor-link.ts`).
         ...(context.vendor === undefined ? [] : [context.vendor.plugin]),
@@ -265,6 +277,11 @@ async function buildAll(
       logs: 'the bundler returned no metafile',
     });
   }
+  // Unsplit, Bun inlines every `import()`: a lone island that defers is built again, split.
+  if (!splitting && inlinesDeferred(built.metafile)) {
+    const split = await buildAll(root, files, true, context, persists);
+    if (split.chunks.some((chunk) => chunk.lazy !== undefined)) return split;
+  }
   await refuseDuplicatedModules(files.join(', '), built.metafile, context.io);
   const sources = new Map<string, SourcePaths>();
   const linked = linkOutputs(
@@ -288,7 +305,9 @@ async function buildAll(
     chunks: entries,
     shared: [...shared, ...runtimeShared(runtime, live)],
     inputs: [...new Set(readFiles)].sort(),
+    packages: packageLinks(built.metafile.inputs, stylesheets, partials),
     stylesheets,
+    ...(readsSolid(read) ? { solid: true } : {}),
     ...(context.vendor === undefined ? {} : { vendorNonce: context.vendor.nonce }),
   };
 }
@@ -315,7 +334,7 @@ async function blame(
       }
     }
   }
-  return new IslandBuildFailedError({ file: files.join(', '), logs: describeBuildError(error) });
+  return islandBuildFailed(files.join(', '), error, context.styles);
 }
 
 /** What every group's build of one `buildIslands` call shares. */
@@ -333,9 +352,22 @@ interface BuildContext {
   readonly development: boolean;
 }
 
-/** The `islands` block off the one loader (`app-config-load.ts`) — both off with no config file. */
-async function loadIslandsConfig(root: string): Promise<IslandsConfig> {
-  return (await loadAppConfig(root))?.islands ?? { sharedChunks: false, vendorSolid: false };
+/**
+ * What `app.config.ts` says about the island build, off the one loader; nothing with no file.
+ * `vendorSolid` absent is the app not having said, whatever the resolved config reads as.
+ */
+async function loadIslandsConfig(root: string): Promise<{
+  readonly sharedChunks?: boolean | undefined;
+  readonly vendorSolid?: boolean | undefined;
+  readonly routed: readonly string[];
+}> {
+  const config = await loadAppConfig(root);
+  const islands: Partial<IslandsConfig> = config?.islands ?? {};
+  return {
+    sharedChunks: islands.sharedChunks,
+    vendorSolid: islands.vendorSolidAuto === true ? undefined : islands.vendorSolid,
+    routed: config?.navigation.client ?? [],
+  };
 }
 
 /**
@@ -365,7 +397,8 @@ export async function buildIslands(
   const asks =
     files.length > 0 && (options.sharedChunks === undefined || options.vendorSolid === undefined);
   const configured = asks ? await loadIslandsConfig(root) : undefined;
-  const vendorSolid = files.length > 0 && (options.vendorSolid ?? configured?.vendorSolid ?? false);
+  const vendorSaid = options.vendorSolid ?? configured?.vendorSolid;
+  const vendorSolid = files.length > 0 && (vendorSaid ?? false);
   const development = options.development === true;
   const context: BuildContext = {
     runtimes: runtimeBuilder(root, ISLAND_BASE_PATH),
@@ -386,20 +419,18 @@ export async function buildIslands(
   // build; every other island is alone, splitting off, self-contained but for the page runtime —
   // the ONE file every realtime island loads, counted once however many load it.
   // `islands.sharedChunks` is the one group of every island, split as it always was.
-  const everyIsland =
-    files.length > 0 && (options.sharedChunks ?? configured?.sharedChunks ?? false);
-  const groups = everyIsland ? [files] : files.length === 0 ? [] : await islandGroups(root, files);
+  const everyIsland = options.sharedChunks ?? configured?.sharedChunks ?? false;
+  if (files.length === 0) return islandBundle([]);
+  const references = everyIsland ? undefined : await islandReferences(root, new Set(files));
+  const groups = references === undefined ? [files] : groupIslands(files, groupingKeys(references));
   const reuse = (options.reuse ?? true) && options.coverage !== true;
   const cache = {
     environment: reuse ? await environmentDigest(root) : '',
     compiler: reuse ? await islandCompiler() : '',
-    digestOf: inputDigester(),
-    // One per call, shared by every read and write: a listing hashed before a build is the one
-    // its entry is stamped with.
-    listingOf: listingDigester(),
+    digests: groupDigests(),
     warned: false,
   };
-  const build = async (group: readonly string[]): Promise<GroupBuild> => {
+  const buildIn = async (context: BuildContext, group: readonly string[]): Promise<GroupBuild> => {
     const splitting = everyIsland || group.length > 1;
     // The registry's answer only where it changes the bytes: a group with no realtime island
     // builds at once, while `x dev`'s app load is still running beside it. A probe that cannot
@@ -415,22 +446,20 @@ export async function buildIslands(
       environment: cache.environment,
       compiler: cache.compiler,
       persists,
-      vendor: vendorSolid,
+      vendor: context.vendor !== undefined,
       development,
     });
-    const hit = await readGroup(root, key, cache.digestOf, cache.listingOf);
+    const hit = await readGroup(root, key, ...cache.digests);
     if (hit !== undefined) return hit;
     // The wall clock as the filesystem stamps an mtime — never `Date.now()`, which a test may freeze.
     const startedAt = performance.timeOrigin + performance.now();
     const output = await buildAll(root, group, splitting, context, persists);
     // Best effort: a read-only tree (a pod whose image skipped `x build --target prebuilt`) still
     // serves what it just built — a cache it cannot write is a slower next boot, never a failed one.
-    await writeGroup(root, key, output, startedAt, cache.digestOf, cache.listingOf).catch(
-      (error: unknown) => {
-        if (!cache.warned) logger.warn(`island cache not written: ${renderThrowable(error)}`);
-        cache.warned = true;
-      },
-    );
+    await writeGroup(root, key, output, startedAt, ...cache.digests).catch((error: unknown) => {
+      if (!cache.warned) logger.warn(`island cache not written: ${renderThrowable(error)}`);
+      cache.warned = true;
+    });
     return output;
   };
   if (reuse) await sweepOnce(root);
@@ -444,53 +473,28 @@ export async function buildIslands(
           navigator.hardwareConcurrency,
           (await import('./concurrency-budget')).poolWidths().bundler,
         );
-  const built = await boundedMap(groups, width, build);
+  const built = await boundedMap(groups, width, (group) => buildIn(context, group));
+  const apart = vendorSaid === undefined && only === undefined && options.coverage !== true;
+  const shares =
+    references !== undefined && apart && built.filter((one) => one.solid === true).length > 1
+      ? await (await import('./island-route-share')).sharedForms({
+          root,
+          groups,
+          built,
+          references,
+          routed: configured?.routed ?? [],
+          development,
+          environment: cache.environment,
+          width,
+          open: (vendor, group) => buildIn({ ...context, vendor }, group),
+        })
+      : [];
   // The vendor's second pass: what every group imports of Solid, as one file each group links to.
   const [chunks, shared] = mergeBuilds(
-    context.vendor === undefined ? built : await context.vendor.link(built),
+    context.vendor === undefined ? [...built, ...shares] : await context.vendor.link(built),
   );
   // Over the MERGED bundle: groups come from a cache or a fresh build, the runtime and the vendor
   // from builds of their own, so this is the one place every link of the page's files is in view.
   refuseUnboundImports([...chunks, ...shared.map((one) => ({ ...one, file: one.importers[0] }))]);
   return islandBundle(chunks, shared);
-}
-
-type GroupBuild = Pick<GroupOutput, 'chunks' | 'shared' | 'vendorNonce'>;
-
-export function islandBundle(
-  chunks: readonly IslandChunk[],
-  shared: readonly SharedChunk[] = [],
-): IslandBundle {
-  const byFile = new Map(chunks.map((chunk) => [chunk.file, chunk]));
-  const byUrl = new Map(chunks.map((chunk) => [chunk.url, chunk]));
-  const sharedByUrl = new Map(shared.map((chunk) => [chunk.url, chunk]));
-  const realtime = new Map<string, IslandRealtime>();
-  for (const chunk of chunks)
-    if (chunk.realtime !== undefined) realtime.set(chunk.file, chunk.realtime);
-  return {
-    chunks,
-    shared,
-    realtime,
-    resolverFor(routeFile: string): IslandResolve {
-      const resolve = (src: string): string => {
-        const target = islandFileOf(routeFile, src);
-        const chunk = byFile.get(target);
-        if (chunk === undefined) throw entryMissing(routeFile, src, target, chunks);
-        return chunk.url;
-      };
-      // What the document preloads for each island it rendered (`route-islands-preload.ts`).
-      const importsOf = (url: string): readonly string[] => byUrl.get(url)?.imports ?? [];
-      return Object.assign(resolve, { importsOf });
-    },
-    chunkAt: (url: string): IslandChunk | undefined => byUrl.get(url),
-    assetAt: (url: string): IslandChunk | SharedChunk | undefined =>
-      byUrl.get(url) ?? sharedByUrl.get(url),
-  };
-}
-
-/** Write every chunk under the static export, at the same URL the documents already carry. */
-export async function writeIslands(bundle: IslandBundle, out: string): Promise<void> {
-  for (const chunk of [...bundle.chunks, ...bundle.shared]) {
-    await Bun.write(join(out, chunk.url.slice(1)), chunk.code);
-  }
 }

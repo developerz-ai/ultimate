@@ -39,6 +39,7 @@ const DAY_MS = 86_400_000;
 /** A summary as JSON: dates as ISO-8601 UTC strings, `null` kept. */
 const summaryJson = (key: ApiKeySummary): JsonValue => ({
   id: key.id,
+  name: key.name ?? null,
   prefix: key.prefix,
   scopes: [...key.scopes],
   lastUsedAt: key.lastUsedAt?.toISOString() ?? null,
@@ -51,6 +52,7 @@ const summaryJson = (key: ApiKeySummary): JsonValue => ({
 const summaryLine = (key: ApiKeySummary): string =>
   msg('cli.token.row', {
     prefix: key.prefix,
+    name: key.name ?? msg('cli.token.unnamed'),
     scopes: key.scopes.join(','),
     state:
       key.revokedAt !== null
@@ -93,6 +95,7 @@ function createInput(ctx: CommandContext, clock: Clock) {
           example: 'x token create --scopes post:read --days 30 --json',
         });
   return {
+    name: flagString(ctx.args, 'name') ?? null,
     env: flagString(ctx.args, 'env') ?? envLabel(ctx.env),
     scopes,
     userId: flagString(ctx.args, 'user') ?? null,

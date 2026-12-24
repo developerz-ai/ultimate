@@ -21,9 +21,7 @@ on:
 # Resolves npm and may open, retitle or close an issue, provisioning its own `registry-drift` label
 # first. It never publishes, and it holds no `id-token`, so it cannot be a path to the registry even
 # if compromised.
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: registry-audit
@@ -35,6 +33,9 @@ jobs:
     # One npm round trip per package, measured well under a minute. Without a bound a hung registry
     # call holds the runner for GitHub's default of 6 hours, every morning it hangs.
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     steps:
       # `persist-credentials: false`: the checkout would otherwise leave the job's `issues: write`
       # token in .git/config through `bun install`, readable by every dependency's install script.

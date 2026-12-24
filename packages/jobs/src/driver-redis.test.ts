@@ -125,6 +125,7 @@ describe('redisJobDriver', () => {
           '["mail.send","org-1","k"]',
           '',
           '',
+          '',
         ],
       },
     ]);
@@ -138,6 +139,18 @@ describe('redisJobDriver', () => {
     await expect(driver.enqueue({ ...request, onConflict: 'error' })).rejects.toMatchObject({
       code: 'X_JOB_DUPLICATE',
     });
+  });
+
+  test('a debounce binds the life of the steps it retires, and whether its job compensates', async () => {
+    const { client, sent } = recording({ enqueue: ['replaced', 'j1', 'r1'] });
+    const driver = redisJobDriver({ client, clock: clock(), prefix: 'app', deadTtlMs: 7 });
+    const request = { name: 'n', queue: 'q', input: 1, idempotencyKey: 'k', maxAttempts: 1 };
+    await driver.enqueue({ ...request, onConflict: 'replace' });
+    await driver.enqueue({ ...request, onConflict: 'replace', compensates: true });
+    expect(sent.map((call) => call.args.slice(-2))).toEqual([
+      ['7', ''],
+      ['7', '1'],
+    ]);
   });
 
   test('enqueueMany is ONE script, each request bound as enqueue binds it, answered in order', async () => {
@@ -169,7 +182,7 @@ describe('redisJobDriver', () => {
     expect(fields).toHaveLength(3 * ENQUEUE_ARITY);
     // The second request's fields start where the first's end, in `enqueue`'s order.
     expect(fields.slice(ENQUEUE_ARITY, ENQUEUE_ARITY + 3)).toEqual(['j2', 'mail.send', 'mail']);
-    expect(fields.at(-3)).toBe('["mail.send","","c"]');
+    expect(fields.at(-4)).toBe('["mail.send","","c"]');
   });
 
   test('the single enqueue binds exactly ENQUEUE_ARITY fields, the batch stride', async () => {

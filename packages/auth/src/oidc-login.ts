@@ -8,13 +8,17 @@
 // mounted before any of it ran.
 
 import type { Clock } from '@ultimat3/core';
+import { ConfigInvalidError, renderFixShellArg } from '@ultimat3/core';
 import type { Auth } from './auth';
+import type { AuthRouteCaller } from './identity-provider-route-core';
 import type { TokenEndpointAuth } from './oauth';
+import { oauthEnvPrefix } from './oauth-discovery';
 import type { OAuthClientCredentials, OAuthFetch } from './oauth-exchange';
 import type { OAuthGrantContext } from './oauth-grant-context';
 import type { OAuthGrants } from './oauth-login';
 import { oauthStartPath } from './oauth-paths';
 import type { OAuthProfile } from './oauth-profile';
+import { stateEmailDomains } from './oauth-registry';
 import {
   type AuthRouteDescriptor,
   type OAuthLoginRoutes,
@@ -44,10 +48,21 @@ export interface OidcLoginOptions {
   readonly id?: string | undefined;
   /** Empty refuses (`X_CONFIG_INVALID`) at `assertConfigured()` and on each leg — never at import. */
   readonly issuer: string;
-  /** Default: the `<ID>_CLIENT_ID` / `<ID>_CLIENT_SECRET` env vars, read per request. */
+  /**
+   * Default: the `<ID>_CLIENT_ID` / `<ID>_CLIENT_SECRET` env vars, read per request. Blank refuses
+   * where an empty `issuer` does.
+   */
   readonly clientId?: string | undefined;
   /** With `clientId` and no secret the client is PUBLIC: none is sent, PKCE is its proof. */
   readonly clientSecret?: string | undefined;
+  /**
+   * The domains this issuer may vouch for, exactly, as `samlIdentityProvider` takes them: an address
+   * outside them is unverified, so it neither links to an account nor creates one. State it whenever
+   * the issuer is not your own (a customer's, a partner's). Absent, the issuer signs in new people
+   * and those already linked to it, and links to no account another org (one `toActor` does not
+   * name) or another provider answers for. Empty or no domain refuses where an empty `issuer` does.
+   */
+  readonly emailDomains?: readonly string[] | undefined;
   /** Default `['openid', 'email', 'profile']`. */
   readonly scopes?: readonly string[] | undefined;
   /**
@@ -84,9 +99,12 @@ export interface OidcLogin {
   readonly start: AuthRouteDescriptor;
   /** `GET` the redirect path, id filled in. */
   readonly callback: AuthRouteDescriptor;
-  /** The boot guard: throws `X_CONFIG_INVALID` for an unset issuer. No network. */
+  /**
+   * The boot guard: throws `X_CONFIG_INVALID` for an unset issuer, a blank `clientId` or a bad
+   * `emailDomains`. No network.
+   */
   assertConfigured(): void;
-  /** Discovery, shared by every concurrent caller and retried after a failure. */
+  /** Discovery, shared by every concurrent caller. A failure is asked again; from the third in a row, after a wait. */
   ready(): Promise<DiscoveredIssuer>;
 }
 
@@ -112,6 +130,8 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
   const id = options.id ?? 'oidc';
   // Judged here, at the call: a pattern no router can mount must not wait for the first sign-in.
   const back = callbackPath(options.redirectPath);
+  // Now, not at its first sign-in: until then nothing in this process says what the issuer proves.
+  stateEmailDomains(id, options.emailDomains);
   const credentials = credentialsOf(options);
   const discovery = oidcDiscovery({
     id,
@@ -119,11 +139,22 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
     scopes: options.scopes,
     // Env-backed credentials are read per request, so the method rides on the provider instead.
     tokenEndpointAuth: credentials?.tokenEndpointAuth ?? options.tokenEndpointAuth,
+    emailDomains: options.emailDomains,
     fetch: options.fetch,
     timeoutMs: options.timeoutMs,
     clock: options.clock,
   });
   const { toActor } = options;
+  const assertConfigured = (): void => {
+    discovery.assertConfigured();
+    if (options.clientId === undefined || options.clientId.trim() !== '') return;
+    const key = renderFixShellArg(`${oauthEnvPrefix(id)}_CLIENT_ID`, '<ID>_CLIENT_ID');
+    throw new ConfigInvalidError({
+      cause: `the OIDC sign-in ${id} was given a blank clientId, so its issuer would be asked to sign people in to no client`,
+      fix: `export ${key}='<the client id>'   # the issuer's client for this app; oidcLogin(auth, { issuer }) reads it with no clientId option, in this role's environment; then restart it`,
+      meta: { provider: id, option: 'clientId' },
+    });
+  };
 
   // One build shared by every concurrent first request, so a lazy `auth` is asked once; a failed
   // build is forgotten, and the next request tries again.
@@ -136,6 +167,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
     return legs;
   };
   const build = async (): Promise<OAuthLoginRoutes> => {
+    assertConfigured();
     const { keys } = await discovery.ready();
     const base = typeof auth === 'function' ? await auth() : auth;
     // Calling `oidcLogin` IS enabling this provider: `defineAuth({ providers })` need not repeat it.
@@ -163,6 +195,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
       env: options.env,
       // The discovered set, never token-endpoint TLS: a forged token is refused, not believed.
       idTokenKeys: (provider) => (provider === id ? keys : undefined),
+      emailDomains: (provider) => (provider === id ? options.emailDomains : undefined),
       ...(toActor === undefined
         ? {}
         : {
@@ -180,7 +213,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
       name,
       auth: 'public' as const,
       meta: Object.freeze({ name, auth: 'public' as const }),
-      async handle(request: Request): Promise<Response> {
+      async handle(request: Request, caller?: AuthRouteCaller): Promise<Response> {
         let ready: OAuthLoginRoutes;
         try {
           ready = await routes();
@@ -188,7 +221,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
           // The handshake cookie is left alone: nothing proved this request is its browser's.
           return oauthLoginRefusal(error);
         }
-        return await ready[which].handle(request);
+        return await ready[which].handle(request, caller);
       },
     });
   };
@@ -197,7 +230,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
     id,
     start: leg('start', oauthStartPath(id)),
     callback: leg('callback', back.pathFor(id)),
-    assertConfigured: discovery.assertConfigured,
+    assertConfigured,
     ready: discovery.ready,
   });
 }

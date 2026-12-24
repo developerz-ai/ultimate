@@ -8,6 +8,8 @@ import {
   FILES_PER_WORKER,
   lastTestLines,
   leasePool,
+  PART_WORKERS,
+  partWorkersFor,
   serviceKeys,
   UNIT_SECONDS,
   UNIT_TIMEOUT_MS,
@@ -39,6 +41,22 @@ describe('how many workers one unit runs on', () => {
 
   test('a unit with no test file still runs once, so X_COVERAGE_UNMEASURED can say so', () => {
     expect(workersFor(0, 4)).toBe(1);
+  });
+});
+
+describe('how many workers one part of a cut unit runs on', () => {
+  // Cut by weight, so few files is the HEAVY part: by file count `cli#1/3` ran in one process on a
+  // four-core runner and was the run's end.
+  test('a part of few heavy files works every core of a runner, never one', () => {
+    expect(workersFor(49, 4)).toBe(1);
+    expect(partWorkersFor(49, 4)).toBe(PART_WORKERS);
+    expect(PART_WORKERS).toBe(4);
+  });
+
+  test('never more than the machine has, and a part of many light files keeps its share', () => {
+    expect(partWorkersFor(49, 2)).toBe(2);
+    expect(partWorkersFor(989, 12)).toBe(workersFor(989, 12));
+    expect(partWorkersFor(0, 1)).toBe(1);
   });
 });
 

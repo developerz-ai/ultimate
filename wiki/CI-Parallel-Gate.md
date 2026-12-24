@@ -38,9 +38,10 @@ x verify --only unit --shard 2/4 --json > part-unit-2.json
 - Only with `--only`, and only over the test steps: `unit`, `contract`, `live`, `job`, `e2e`
   (any other step is `X_VERIFY_SHARD_INVALID`). `live` and `e2e` stay ONE process inside a shard —
   serial means one replication slot and one browser per machine, and each runner starts its own
-  services — so when sharded, their shards split across runners, never across workers. `As of 2026-11-07` this
-  repository's CI still runs each as one part: its longest job is a `packages` coverage shard, so
-  a second live or e2e runner would cost runner minutes and save no wall clock.
+  services — so when sharded, their shards split across runners, never across workers.
+  This repository's CI runs `live` on three runners and `e2e` on two, `As of 2026-12-23`. Split a
+  suite when its part is among the slowest jobs of a run; before that a second runner costs minutes
+  and saves no wall clock.
 - The split is a pure function of the step's **sorted** file list, `n` and the `--timings` file
   when given: round-robin by default, so job 2 of 4 is the same files on every runner and on your
   laptop. `--timings <file>` — `{ "path": ms }`, or any JSON object whose `files` is that map
@@ -116,14 +117,31 @@ green; `verify` downloads every part and runs `bun run verify merge`. An app sca
 keeps its one-job workflow, which still works; to adopt, copy a fresh scaffold's
 `.github/workflows/ci.yml`.
 
-This repository's own `ci.yml` reads the same plan: its `tested` job runs `x verify plan --parts 9`
-(four unit shards, three live) and `jq` gives each row the test services its `needs` level names;
-`gate` is `fromJSON` of that. `scripts/ci-workflow-shape.test.ts` runs the step and holds every row
-to `verifyPlan(9)`. Every shard passes `--timings scripts/lib/ci/test-weights.json`, the per-file
+This repository's own `ci.yml` commits the rows instead, `As of 2026-12-23`: a job that prints a
+matrix is a job every part waits on, 20-46 s before the first test. `bun run scripts/ci-gate-matrix.ts
+--write` takes the plan's groups and `needs`, cuts each into the shards its measured time asks for
+(seven unit, three live, two e2e), puts `typecheck` with `static` and names each row's test services;
+`scripts/ci-workflow-shape.test.ts` is red while the rows are not its answer. Every shard passes `--timings scripts/lib/ci/test-weights.json`, the per-file
 wall ms of one green run's unit parts, written by `bun run scripts/test-weights.ts <artifacts-dir>`
 (the download command is its header) and held canonical by
 `scripts/lib/ci/test-weights.test.ts`. As of 2026-11-16, from run 43903381662's own timings: three
 round-robin shards 378/343/207 s, three weighted 309 each, four weighted 232 each.
+
+### How much of the gate a commit owes
+
+`As of 2026-12`. The `plan` job `x new` writes answers one of three, and any doubt is `full`:
+
+| `scope` | When | What runs |
+|---|---|---|
+| `tested` | a first push run of a tree its pull request already proved ([`x ci tested`](#a-push-a-green-pr-run-already-tested)) | nothing else |
+| `prose` | only `.md` files in the root, `docs/` or `wiki/` changed since the nearest ancestor a green push run proved | one job: `bun run verify --changed --base <that commit>` |
+| `full` | everything else, a re-run and the weekly run always | every part |
+
+`verify` is skipped only where another job proved the tree; a `plan` job that failed leaves it red. If a
+page of your app renders files from `docs/` or `wiki/`, take that directory out of the pattern in
+the workflow's `scope` step. A workflow scaffolded earlier: copy the `scope` step, the `prose` job and the
+two conditions from a fresh `x new`; `x upgrade` (codemod `ci-dead-plan`) fixes the failed-plan case
+in place.
 
 ## A GitHub Actions workflow, by hand
 
@@ -254,7 +272,7 @@ Each job sizes its own test width the same way the laptop does (`x verify` print
 first step, e.g. `unit: 4 workers = min(cpu 4, mem 7.3 GB / 1.3 GB per worker)`; `ran 2 at once
 (peak), planned 3` when the machine held it narrower): `min(cpu, memory)`, `As of 2026-11-29`. On
 a CI runner (its provider's own variable, such as `GITHUB_ACTIONS`; `mode=ci`) that is every core,
-and the runner's WHOLE memory limit (cgroup `memory.max`, else RAM) less 704 MiB over 1.25 GiB a
+and the runner's WHOLE memory limit (the lower of cgroup `memory.high` and `memory.max`, else RAM) less 704 MiB over 1.25 GiB a
 worker, 1.75 GiB isolated (a runner keeps no measured peaks: the ledger is off there). On a 16 GB
 `ubuntu-latest` that is 4 workers. This repository's `ci.yml` also sets
 `ULTIMATE_TEST_MEMORY_BUDGET=7g`, its own override rather than the default. That variable or
@@ -266,6 +284,24 @@ sizes one admitted lane. Its pool widths are ceilings, not four simultaneous res
 `POOL_UNIT_BYTES` in `packages/cli/src/concurrency-budget.ts` defines the non-test unit costs,
 including the tracked app's whole build and verify tree. The startup report gives available bytes,
 lane ceilings and a worker plan for each selected parallel suite before the first step runs.
+
+**An overlap also has to fit the limit at its measured peak**, `As of 2026-12-23`. The lanes above
+share the run's budget, a courtesy to the machine; past the LIMIT (the lower of cgroup `memory.high` and
+`memory.max`, else RAM) the kernel stalls the run or kills it. A step runs beside `live` only while the gate's parent, the serial suite and every
+admitted step's peak sum to no more than it. A step that does not fit runs in its turn.
+
+| Peak (`packages/cli/src/heavy-weights.ts`) | MiB | What |
+|---|---|---|
+| `REPO_E2E_PEAK_MB` | 7,680 | `e2e` at this repository's root, whole process tree |
+| `MANIFEST_PEAK_MB` | 4,864 | the `manifest` step, one `tsc` over every test source |
+| `LINT_PEAK_MB` | 2,112 | `biome check .` |
+| `GATE_PARENT_PEAK_MB` | 1,024 | the gate's own process |
+
+**`typecheck` narrows to the limit too**, less 704 MiB for the parent (`typecheckWidthFlags`): two
+builders (4,288 MiB), one (3,264), one with one checker (2,368, the floor: a smaller limit still gets
+it). At a 4 GB cap that is `--builders 1`, where two were OOM-killed. The startup report prints the
+line the step runs: `typecheck: tsc -b --builders 2 --pretty false`. A scaffolded app has no project
+references and compiles as one `-p` program, so there is no width to narrow.
 
 The reported **17,057 MiB** is the maximum across 34 manual-mode fleet runs, not an average
 or a local baseline. It does not identify which workers contributed to that reading.

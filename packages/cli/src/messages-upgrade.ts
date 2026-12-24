@@ -48,6 +48,9 @@ export const UPGRADE_MESSAGES = {
   // `upgrade-breaking-plan-read.ts`: `x upgrade --plan`, the hop's breaking entries one by one.
   'cli.upgrade.plan':
     '{from} -> {to}: {count} breaking entr(y/ies), {manual} by hand, {codemod} by a codemod; nothing written, no gate run',
+  // `--plan --to` several majors ahead: the walk, then one `cli.upgrade.plan` line per hop.
+  'cli.upgrade.plan.walk':
+    '{from} -> {to} in {hops} hops, one major each: {count} breaking entr(y/ies), {manual} by hand, {codemod} by a codemod; nothing written, and a run takes the first hop alone',
   'cli.upgrade.plan.unread': '{from} -> {to}: breaking entries not listed — {reason}; run: {fix}',
   'cli.upgrade.plan.noSection':
     'this CLI ships no "{title}" walkthrough: it predates the release that wrote it',

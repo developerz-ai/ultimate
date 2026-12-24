@@ -1,9 +1,9 @@
 // `oidcDiscovery`: one discovery document however many first requests arrive together, a failure
-// forgotten so the next request asks again, and a refusal before any fetch for an issuer that is
+// asked again at once and then ever less often, and a refusal before any fetch for an issuer that is
 // unset or an id another issuer already holds.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import { ctxOf, frozenClock, runWithContext } from '@ultimat3/core';
 import type { OAuthProvider } from './oauth';
 import type { OAuthFetch } from './oauth-exchange';
 import { codeOf } from './oauth-login-fixture';
@@ -12,7 +12,7 @@ import {
   registeredOAuthProviders,
   restoreOAuthProviders,
 } from './oauth-registry';
-import { oidcDiscovery } from './oidc-discovery';
+import { OIDC_DISCOVERY_COOLDOWN_MS, oidcDiscovery } from './oidc-discovery';
 
 const ISSUER = 'https://sso.corp.test';
 const clock = frozenClock('2026-12-18T12:00:00.000Z');
@@ -66,7 +66,21 @@ describe('unit · oidcDiscovery is single-flight', () => {
     expect(issuer.calls).toHaveLength(1);
   });
 
-  test('a failed discovery is not remembered: the next call asks the issuer again', async () => {
+  test('one failure is no outage: the next sign-in asks again at once, and so does the one after', async () => {
+    let healthy = false;
+    const issuer = issuerFetch(() =>
+      healthy ? Response.json(document()) : new Response('down', { status: 404 }),
+    );
+    const discovery = oidcDiscovery({ id: 'corp', issuer: ISSUER, fetch: issuer.fetch, clock });
+    expect(await codeOf(discovery.ready())).toBe('X_OAUTH_EXCHANGE_FAILED');
+    expect(await codeOf(discovery.ready())).toBe('X_OAUTH_EXCHANGE_FAILED');
+    healthy = true;
+    expect((await discovery.ready()).provider.id).toBe('corp');
+    expect(issuer.calls).toHaveLength(3);
+  });
+
+  test('an issuer that stays down is asked less and less often, and at most every 30 seconds', async () => {
+    const clock = frozenClock('2026-12-18T12:00:00.000Z');
     let healthy = false;
     const issuer = issuerFetch(() =>
       healthy ? Response.json(document()) : new Response('down', { status: 404 }),
@@ -78,9 +92,49 @@ describe('unit · oidcDiscovery is single-flight', () => {
     expect(issuer.calls).toHaveLength(1);
     expect(hasOAuthProvider('corp')).toBe(false);
 
+    // Two hundred visitors of a sign-in page whose issuer is down are not two hundred requests to it.
+    const visitors = async (): Promise<number> => {
+      for (let visit = 0; visit < 200; visit += 1) {
+        expect(await codeOf(discovery.ready())).toBe('X_OAUTH_EXCHANGE_FAILED');
+      }
+      return issuer.calls.length;
+    };
+    expect(await visitors()).toBe(3);
+    let asked = 3;
+    for (const seconds of [1, 2, 4, 8, 16, 30, 30]) {
+      clock.advance(seconds * 1000 - 1);
+      expect([seconds, await visitors()]).toEqual([seconds, asked]);
+      clock.advance(1);
+      asked += 1;
+      expect([seconds, await visitors()]).toEqual([seconds, asked]);
+    }
+
+    clock.advance(OIDC_DISCOVERY_COOLDOWN_MS);
     healthy = true;
     expect((await discovery.ready()).provider.id).toBe('corp');
-    expect(issuer.calls).toHaveLength(2);
+    expect(issuer.calls).toHaveLength(asked + 1);
+  });
+
+  test('a caller that hangs up neither fails the others nor starts the cooldown', async () => {
+    const hangup = new AbortController();
+    const calls: string[] = [];
+    const discovery = oidcDiscovery({
+      id: 'corp',
+      issuer: ISSUER,
+      clock,
+      fetch: async (input, init) => {
+        calls.push(input);
+        hangup.abort();
+        await new Promise((resolve) => setImmediate(resolve));
+        init.signal?.throwIfAborted();
+        return Response.json(document());
+      },
+    });
+    const first = runWithContext(ctxOf({ signal: hangup.signal }), () => discovery.ready());
+    const joined = discovery.ready();
+    expect((await first).provider.id).toBe('corp');
+    expect((await joined).provider.id).toBe('corp');
+    expect(calls).toHaveLength(1);
   });
 });
 

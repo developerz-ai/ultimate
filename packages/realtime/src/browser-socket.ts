@@ -35,8 +35,11 @@ export function browserSocket(url: string): ClientSocket {
   };
 }
 
-/** `?build=` rides the dial, so a stale tab is told to reload on the socket it opens. */
+/**
+ * `?build=` rides the dial, so a stale tab is told to reload on the socket it opens. `refused=frame`
+ * asks the node to say why it refuses this page, on a socket: a browser cannot read a 401 here.
+ */
 export function dialUrl(target: SyncTarget): string {
   const joiner = target.url.includes('?') ? '&' : '?';
-  return `${target.url}${joiner}build=${encodeURIComponent(target.buildId)}`;
+  return `${target.url}${joiner}build=${encodeURIComponent(target.buildId)}&refused=frame`;
 }

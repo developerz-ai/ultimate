@@ -319,7 +319,7 @@ describe('unit · the ask a release closes', () => {
   });
 });
 
-describe('unit · maint · a release/<major>.x branch ships patches of its major, under maint-<major>', () => {
+describe('unit · maint · a release/<major>.x branch never releases over latest', () => {
   const lane = (branch: string, current: string, bump: 'patch' | 'minor' | 'major') => {
     const resolved = readReleaseVersion({ explicit: undefined, bump, current });
     if ('findings' in resolved) return expect.unreachable('a declared bump always resolves');
@@ -344,7 +344,7 @@ describe('unit · maint · a release/<major>.x branch ships patches of its major
       const { findings } = lane('release/30.x', '30.9.0', bump);
       expect(findings.map((finding) => finding.code)).toEqual(['X_RELEASE_LANE_PATCH_ONLY']);
       expect(findings[0]?.cause).toContain('release/30.x');
-      expect(findings[0]?.fix.startsWith('bun run scripts/release.ts --bump patch')).toBe(true);
+      expect(findings[0]?.fix).toStartWith('git switch main && ');
     }
   });
 

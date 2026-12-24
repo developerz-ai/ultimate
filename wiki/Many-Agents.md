@@ -16,7 +16,7 @@ One ledger per machine and user, at `/tmp/ultimate-heavy-<uid>`, shared by every
 
 | Enters the ledger | Reserves |
 |---|---|
-| `tsc -b` of a monorepo (`x verify`'s `typecheck`, `bun run typecheck` at this repository's root) | 4,160 MB at `--builders 2` (`TSC_BUILDERS`; 8,167 MB at the default width), plus this checkout's one-compiler lock |
+| `tsc -b` of a monorepo (`x verify`'s `typecheck`, `bun run typecheck` at this repository's root) | 4,288 MB at `--builders 2` (`TSC_BUILDERS`; 8,167 MB at the default width), plus this checkout's one-compiler lock |
 | `tsc -p .` of an app (`x verify --only typecheck`) | 768 MB, plus the same lock |
 | `biome check .` (`x verify --only lint`) | 2,112 MB |
 | every batch of `bun test` workers (`x test`, `x verify`'s suites) | 704 MB + the suite's measured p95 worker peak per worker, at any width — automatic or `--workers N` (1,280 MB, 1,792 MB isolated, until measured; one record per batch under `worker-peaks/` in the ledger's directory, per project and suite) |

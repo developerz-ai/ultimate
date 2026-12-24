@@ -1,8 +1,8 @@
 // The retention sweep this boot owns: the framework tables that grow with traffic, the `purge()`
 // job that empties them and the `task` that fires it hourly.
 //
-// TEN TARGETS, `As of 2026-11-02` — `x_idempotency`, `x_rate_limit`, the `x_auth` limiter's
-// table, `x_totp_steps`, `x_notify_deliveries`, `x_notify_inbox`, `x_notify_digests`, `x_job_events`, `x_outbox`
+// ELEVEN TARGETS, `As of 2026-12-23` — `x_idempotency`, `x_rate_limit`, the `x_auth` limiter's
+// table, `x_totp_steps`, `x_sessions` (expired rows), `x_notify_deliveries`, `x_notify_inbox`, `x_notify_digests`, `x_job_events`, `x_outbox`
 // (published rows) and `x_jobs` (finished rows, with their `x_job_steps`). Counted nowhere in prose but here: this header said
 // "three" for two releases after the notify tables joined the boot's DDL, which is how
 // `x_notify_inbox` became the one framework table nothing swept — and `x_jobs` was the next one.
@@ -21,8 +21,9 @@
 import type { PostgresIdempotencyStore } from '@ultimat3/action';
 import type { PostgresTotpReplayGuard } from '@ultimat3/auth';
 import { purgeAuthLimits } from '@ultimat3/auth';
+import { failureFields, logger } from '@ultimat3/core';
 import type { PostgresRateLimitStore } from '@ultimat3/http';
-import type { EventBus, JobHandle, PurgeInput, PurgeTarget } from '@ultimat3/jobs';
+import type { EventBus, JobHandle, LeaseStore, PurgeInput, PurgeTarget } from '@ultimat3/jobs';
 import {
   DEFAULT_PURGE_CRON,
   eventsPurgeTarget,
@@ -39,6 +40,15 @@ import { NO_INBOX_RETENTION } from './runtime-notify-retention';
 export const PURGE_JOB_NAME = 'x.purge';
 /** The scheduler's key for the same sweep: `lastFiredAt` and the occurrence lock read it. */
 export const PURGE_TASK_NAME = 'x.purge.hourly';
+/** Held by whoever swept last, for as long as that pass stands: `runtime-purge-fallback.ts`. */
+export const SWEEP_LEASE_KEY = 'x.purge.sweep';
+/**
+ * How long a finished JOB pass stands for. Three of its hourly runs, so one late or retried pass
+ * brings no other process in, and a worker or scheduler that is gone is noticed the same morning.
+ */
+const JOB_PASS_MS = 3 * 60 * 60_000;
+/** One holder for every worker, so each pass extends the last one's lease. */
+const JOB_PASS_HOLDER = PURGE_JOB_NAME;
 
 /**
  * The stores this boot BUILT, handed over rather than rebuilt here. A second
@@ -61,6 +71,11 @@ export interface RetentionStores {
    * per second factor for the life of the deployment; `undefined` when `runtime.ts` supplied one.
    */
   readonly totpReplay: PostgresTotpReplayGuard | undefined;
+  /**
+   * Expired sessions — `sessionsPurgeTarget` over this boot's executor. REQUIRED for `events`'
+   * reason: each row left behind carries an address and a user agent.
+   */
+  readonly sessions: PurgeTarget;
   /**
    * The bus this boot installed for `step.waitForEvent`. REQUIRED: `x_job_events` takes a row per
    * publish and `find` only filters an expired one, so a boot that left it out is the table
@@ -147,7 +162,34 @@ const authTarget: PurgeTarget = {
 const own = (target: PurgeTarget | undefined): readonly PurgeTarget[] =>
   target === undefined ? [] : [target];
 
-function retentionTargets(stores: RetentionStores): readonly PurgeTarget[] {
+/**
+ * The last target of the pass, and then the word that the pass was made: the fallback sweep of
+ * every other process reads this lease. Its failure is logged and never the sweep's — the rows are
+ * gone, and what it costs is one more pass that finds nothing.
+ */
+const andSaySo = (last: PurgeTarget, leases: LeaseStore | undefined): PurgeTarget => ({
+  name: last.name,
+  purgeExpired: async (nowMs: number): Promise<number> => {
+    const removed = await last.purgeExpired(nowMs);
+    try {
+      const mine = { key: SWEEP_LEASE_KEY, slot: 0, holder: JOB_PASS_HOLDER };
+      if (leases !== undefined && !(await leases.renew(mine, JOB_PASS_MS))) {
+        await leases.acquire(SWEEP_LEASE_KEY, 1, JOB_PASS_MS, JOB_PASS_HOLDER);
+      }
+    } catch (error) {
+      logger.warn('retention.pass_unrecorded', failureFields(error));
+    }
+    return removed;
+  },
+});
+
+/** What this boot's sweep covers now, for a process that sweeps without the job; empty once it stopped. */
+export const sweepInstalled = (): readonly PurgeTarget[] => installed;
+
+function retentionTargets(
+  stores: RetentionStores,
+  leases: LeaseStore | undefined,
+): readonly PurgeTarget[] {
   const { idempotency, rateLimit, totpReplay } = stores;
   return [
     ...own(
@@ -174,6 +216,7 @@ function retentionTargets(stores: RetentionStores): readonly PurgeTarget[] {
         purgeExpired: (nowMs: number): Promise<number> => totpReplay.purgeExpired(nowMs),
       },
     ),
+    stores.sessions,
     ...notifyTargets(stores.inboxRetention ?? NO_INBOX_RETENTION),
     // Its own clock, and so no `nowMs`: every instant in that table is the database's.
     eventsPurgeTarget(stores.events),
@@ -181,7 +224,7 @@ function retentionTargets(stores: RetentionStores): readonly PurgeTarget[] {
     // the pass. Either order is safe — the outbox sweep takes only PUBLISHED rows, and the `x_jobs`
     // sweep vetoes only a job whose outbox row is still unpublished.
     stores.outbox,
-    stores.jobs,
+    andSaySo(stores.jobs, leases),
   ];
 }
 
@@ -213,12 +256,15 @@ function declareSweep(): void {
 /**
  * Put the sweep on the queue's registry and its schedule, and answer the release.
  *
- * IF NOTHING EVER RUNS IT the tables grow exactly as they did before — the sweep is a `job`, so it
- * needs a `worker` to claim it and a `scheduler` to enqueue it. A deployment with neither has no
- * background work at all, and this is one more thing it does not do.
+ * The sweep is a `job`, so it needs a `worker` to claim it and a `scheduler` to enqueue it. Where a
+ * deployment has neither, its other roles sweep these same targets (`runtime-purge-fallback.ts`);
+ * `leases` is how a pass this job finished tells them there is nothing to do.
  */
-export function installRetentionSweep(stores: RetentionStores): () => void {
-  const mine = retentionTargets(stores);
+export function installRetentionSweep(
+  stores: RetentionStores,
+  leases?: LeaseStore | undefined,
+): () => void {
+  const mine = retentionTargets(stores, leases);
   installed = mine;
   declareSweep();
   return () => {

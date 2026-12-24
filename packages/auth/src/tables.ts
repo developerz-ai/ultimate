@@ -93,6 +93,9 @@ const X_ACCOUNTS_TABLE = `create table if not exists x_accounts (
   unique (provider, provider_account_id)
 )`;
 
+/** `AuthAccount.unprovenEmail`, on `X_USERS_UPGRADE`'s rule: additive and nullable. */
+const X_ACCOUNTS_UPGRADE = 'alter table x_accounts add column if not exists unproven_email text';
+
 // One live token per (purpose, identifier): issuing a new one overwrites the old.
 const X_VERIFICATIONS_TABLE = `create table if not exists x_verifications (
   id                    text primary key,
@@ -117,6 +120,9 @@ const X_API_KEYS_TABLE = `create table if not exists x_api_keys (
   revoked_at            timestamptz,
   created_at            timestamptz not null default now()
 )`;
+
+/** What `x_api_keys` gained with key names, on `X_USERS_UPGRADE`'s rule: additive and nullable. */
+const X_API_KEYS_UPGRADE = 'alter table x_api_keys add column if not exists name text';
 
 // Passkeys (`passkey-*.ts`). Byte fields are base64url text; the challenge row holds the
 // challenge's sha256, never the challenge; evidence carries its own key so it verifies alone.
@@ -171,8 +177,10 @@ export const AUTH_TABLES: readonly string[] = Object.freeze([
   X_USERS_UPGRADE,
   X_SESSIONS_TABLE,
   X_ACCOUNTS_TABLE,
+  X_ACCOUNTS_UPGRADE,
   X_VERIFICATIONS_TABLE,
   X_API_KEYS_TABLE,
+  X_API_KEYS_UPGRADE,
   X_PASSKEYS_TABLE,
   X_PASSKEYS_UPGRADE,
   X_PASSKEY_CHALLENGES_TABLE,

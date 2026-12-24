@@ -86,6 +86,89 @@ describe('unit · x db gen names every migration it wrote', () => {
   );
 });
 
+describe('unit · x db gen says which columns it makes required', () => {
+  /** One generation over the entity as `columns` declares it now. */
+  const gen = async (
+    root: string,
+    name: string,
+    columns: Parameters<typeof entity>[1]['columns'],
+  ) => {
+    const restore = isolateEntityRegistry();
+    try {
+      entity('gen_required_notes', { columns });
+      return await dbCommand.run(ctxFor(['db', 'gen', name], root));
+    } finally {
+      restore();
+    }
+  };
+
+  test(
+    'a required column on a table that exists names the file to fill in; a new table is silent',
+    async () => {
+      const root = await appRoot();
+      try {
+        const id = uuid().primaryKey();
+        const created = await gen(root, 'add notes', { id, title: text({ max: 20 }) });
+        expect(created.lines?.join('\n')).not.toContain('required');
+        expect(created.data).toMatchObject({ required: [] });
+
+        const required = await gen(root, 'notes gain a label', {
+          id,
+          title: text({ max: 20 }),
+          label: text({ max: 20 }),
+        });
+        const { followUp } = required.data as { followUp: string };
+        const file = `${MIGRATIONS_DIR}/${followUp}.sql`;
+        const column = { table: 'gen_required_notes', column: 'label', file };
+        expect(required.ok).toBe(true);
+        expect(required.lines).toContain(msg('cli.db.gen.required', column));
+        expect(required.data).toMatchObject({ required: [column] });
+        // The file the line names holds the update it asks for.
+        expect(await Bun.file(join(root, file)).text()).toContain(
+          '-- update "gen_required_notes" set "label" = <value> where "label" is null;',
+        );
+
+        const optional = await gen(root, 'notes gain a remark', {
+          id,
+          title: text({ max: 20 }),
+          label: text({ max: 20 }),
+          remark: text({ max: 20 }).nullable(),
+        });
+        expect(optional.data).toMatchObject({ required: [] });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    EMBEDDED_MS,
+  );
+
+  test(
+    'an existing column made required is one file, and the line names that one',
+    async () => {
+      const root = await appRoot();
+      try {
+        const id = uuid().primaryKey();
+        await gen(root, 'add notes', { id, label: text({ max: 20 }).nullable() });
+        const required = await gen(root, 'label is required', { id, label: text({ max: 20 }) });
+        const { migration, followUp } = required.data as { migration: string; followUp: null };
+        expect(followUp).toBeNull();
+        expect(required.data).toMatchObject({
+          required: [
+            {
+              table: 'gen_required_notes',
+              column: 'label',
+              file: `${MIGRATIONS_DIR}/${migration}.sql`,
+            },
+          ],
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    EMBEDDED_MS,
+  );
+});
+
 describe('unit · x db gen never blesses an edited applied migration', () => {
   test(
     'the edit is X_MIGRATION_CONFLICT, and the schema dump keeps the SQL that was applied',

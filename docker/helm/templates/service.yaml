@@ -27,7 +27,7 @@ spec:
   publishNotReadyAddresses: true
   {{- end }}
   selector:
-    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
     app.kubernetes.io/component: {{ $role }}
   ports:
     {{- if $cfg.port }}

@@ -18,6 +18,17 @@ const never: Runner = async () => expect.unreachable('x upgrade codemods spawns 
 
 const floor = `${JSON.stringify({ steps: ['unit'], agentsMdMaxBytes: AGENTS_MD_BUDGET_31_53 }, null, 2)}\n`;
 
+/** A brief the kept budget holds, and does not once the promoted rows are in: the raise is owed. */
+const brief = [
+  '| Rule | Detail | Refused by |',
+  '|---|---|---|',
+  '| Island mounts | m | `island-mount-clears` |',
+  '',
+  'x'.repeat(12_800),
+  '',
+].join('\n');
+const app = { 'x.verify.json': floor, 'CLAUDE.md': brief };
+
 const changedBy = (output: { readonly data?: unknown }): readonly string[] => {
   const applied = (output.data as { codemods: { applied: { id: string; changed: string[] }[] } })
     .codemods.applied;
@@ -26,7 +37,7 @@ const changedBy = (output: { readonly data?: unknown }): readonly string[] => {
 
 describe('unit · x upgrade codemods --decline', () => {
   test('a declined budget stays the author’s: never written, never changed again', async () => {
-    const dir = await fixture({ 'x.verify.json': floor });
+    const dir = await fixture(app);
     // From 0.0.0, as `x doctor` reads it: this fixture still owes older codemods that edit
     // x.verify.json beside the budget, and an offer is anchored on the lines beside it — so the
     // decline holds in the context it was made in (a context that differs re-offers: a notice).
@@ -60,7 +71,7 @@ describe('unit · x upgrade codemods --decline', () => {
   });
 
   test('--dry-run with --decline previews the rows and writes nothing', async () => {
-    const dir = await fixture({ 'x.verify.json': floor });
+    const dir = await fixture(app);
     const args = ['codemods', '--dry-run', '--decline', ID, '--why', 'ours'];
     const { code, output } = await run(dir, never, args);
     expect(code).toBe(0);
@@ -71,7 +82,7 @@ describe('unit · x upgrade codemods --decline', () => {
   });
 
   test('--why is required', async () => {
-    const dir = await fixture({ 'x.verify.json': floor });
+    const dir = await fixture(app);
     const { code, output } = await run(dir, never, ['codemods', '--decline', ID]);
     expect(code).not.toBe(0);
     expect(output.findings?.[0]?.code).toBe('X_CLI_BAD_FLAG');
@@ -80,7 +91,7 @@ describe('unit · x upgrade codemods --decline', () => {
 
 describe('unit · x doctor, a declined codemod', () => {
   test('owes nothing once declined: pendingCodemodFindings over declinedCodemods', async () => {
-    const dir = await fixture({ 'x.verify.json': floor });
+    const dir = await fixture(app);
     const owed = async () =>
       (await pendingCodemodFindings(dir, '32.1.0', await declinedCodemods(dir))).flatMap(
         (finding) => (finding.cause.includes(ID) ? [finding.code] : []),

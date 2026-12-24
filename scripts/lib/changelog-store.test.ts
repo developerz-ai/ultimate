@@ -1,4 +1,4 @@
-// `loadChangelog`: the CHANGELOG.md index's [Unreleased], then one section per `docs/changelog/`
+// `loadChangelog`: the pending notes of `unreleased.md`, then one section per `docs/changelog/`
 // file, newest first by number — and on this repository, every release, so no rule reads nothing.
 
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -17,7 +17,7 @@ import {
 } from './changelog-store';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
 
-const INDEX = '# Changelog\n\n## [Unreleased]\n\n- pending\n\n## Releases\n\n## Older releases\n';
+const PENDING = '# Unreleased\n\n### Fixed\n\n- pending\n';
 const file = (version: string, body = '- x') => ({
   path: versionFile(version),
   text: `## ${version} - 2026-11-10\n\n${body}\n`,
@@ -29,16 +29,14 @@ afterAll(async () => {
 });
 
 describe('unit · changelog-store · one list from two places', () => {
-  test('[Unreleased] from the index first, then releases newest first, by number', () => {
-    const sections = assembleChangelog(INDEX, [file('9.0.0'), file('10.0.0'), file('9.10.0')]);
+  test('the pending notes first, then releases newest first, by number', () => {
+    const sections = assembleChangelog(PENDING, [file('9.0.0'), file('10.0.0'), file('9.10.0')]);
     expect(sections.map((one) => one.version)).toEqual(['unreleased', '10.0.0', '9.10.0', '9.0.0']);
-    // The index's own headings are not releases: the table and the stub stay out.
-    expect(sections.filter((one) => one.file === 'CHANGELOG.md').length).toBe(1);
   });
 
   test('each section names the file and line it is read from', () => {
-    const [pending, release] = assembleChangelog(INDEX, [file('1.0.0', '- **BREAKING — x.**')]);
-    expect([pending?.file, pending?.line]).toEqual(['CHANGELOG.md', 3]);
+    const [pending, release] = assembleChangelog(PENDING, [file('1.0.0', '- **BREAKING — x.**')]);
+    expect([pending?.file, pending?.line]).toEqual(['docs/changelog/unreleased.md', 1]);
     expect([release?.file, release?.line, release?.breaking]).toEqual([
       'docs/changelog/1.0.0.md',
       1,
@@ -56,14 +54,23 @@ describe('unit · changelog-store · one list from two places', () => {
   test('a tree with no docs/changelog/ reads no release, and does not throw', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'changelog-store-'));
     made.push(dir);
-    await Bun.write(join(dir, 'CHANGELOG.md'), INDEX);
-    expect(await readChangelogFiles(dir)).toEqual({
-      index: INDEX,
-      raw: INDEX,
-      fragments: [],
-      files: [],
-    });
-    expect((await loadChangelog(dir)).map((one) => one.version)).toEqual(['unreleased']);
+    expect(await readChangelogFiles(dir)).toEqual({ index: '', unreleased: '', files: [] });
+    expect(await loadChangelog(dir)).toEqual([]);
+  });
+
+  // One place: a note in the index is nobody's, and `unreleased.md` is no release.
+  test('unreleased.md is read for the pending notes, and CHANGELOG.md is not', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'changelog-store-'));
+    made.push(dir);
+    await Bun.write(
+      join(dir, 'CHANGELOG.md'),
+      '# Changelog\n\n## [Unreleased]\n\n- in the index\n',
+    );
+    expect(await loadChangelog(dir)).toEqual([]);
+    await Bun.write(join(dir, 'docs/changelog/unreleased.md'), PENDING);
+    const { files } = await readChangelogFiles(dir);
+    expect(files).toEqual([]);
+    expect((await loadChangelog(dir)).map((one) => one.body)).toEqual(['### Fixed\n\n- pending']);
   });
 });
 
@@ -71,7 +78,7 @@ describe('unit · changelog-store · one list from two places', () => {
 // place "the rules read something" is proved.
 describe('the committed changelog', () => {
   test(
-    'is [Unreleased] and then every release file, newest first',
+    'is the pending notes and then every release file, newest first',
     async () => {
       const sections = await loadChangelog(repoRoot());
       expect(sections[0]?.version).toBe('unreleased');

@@ -2,7 +2,7 @@
 
 Three primitives, three rules. A `job` is durable work with memoized steps. A `task` is a cron trigger that only ever enqueues. A `query` with `live: true` is a bounded, totally-ordered read that patches per subscriber.
 
-`As of 2026-11-03`. Every command, generated file and output on this page was re-run in the app tutorials 1–3 leave, built from this tree's packages (`scripts/scaffold-smoke-overrides.ts`), carrying the [tutorial 2](Tutorial-02-First-Feature) `todo` slice. The [capacity figures](#capacity-measured) are the committed benchmark results, quoted, not re-run.
+`As of 2026-11-03`. Every command, generated file and output on this page was re-run in the app tutorials 1–3 leave, built from this tree's packages (`scripts/scaffold-smoke-overrides.ts`), carrying the [tutorial 2](Tutorial-02-First-Feature) `todo` slice. The [capacity figures](#capacity-measured) are the committed benchmark results, quoted, not re-run. The two generated job bodies and the task are what the generators write `As of 2026-12-23`.
 
 Series: [1 — first app](Tutorial-01-First-App) · [2 — first feature](Tutorial-02-First-Feature) · [3 — auth and admin](Tutorial-03-Auth-And-Admin) · **4** · [5 — deploy free](Tutorial-05-Deploy-Free) · [6 — growing up](Tutorial-06-Growing-Up)
 
@@ -11,14 +11,12 @@ Series: [1 — first app](Tutorial-01-First-App) · [2 — first feature](Tutori
 `x g resource` already wrote one. Its shape is the whole contract:
 
 ```ts
-import { t } from '@ultimat3/action';
-import { job } from '@ultimat3/jobs';
+import { type CacheTag, invalidateTags } from '@ultimat3/cache';
+import { job, t } from '@ultimat3/jobs';
 
-// The slice's `repo.ts`, as `x g resource` wrote it.
-declare const repo: {
-  byId(id: string): Promise<{ readonly id: string } | null>;
-  list(limit: number): Promise<readonly { readonly id: string }[]>;
-};
+// The slice's `repo.ts` and `policy.ts`, as `x g resource` wrote them.
+declare const repo: { byId(id: string): Promise<{ readonly id: string } | null> };
+declare const todoTag: CacheTag;
 
 export const reindexTodo = job({
   input: t.object({ id: t.uuid, orgId: t.uuid }),
@@ -28,10 +26,8 @@ export const reindexTodo = job({
   async run({ input, step }) {
     const row = await step.run('load', () => repo.byId(input.id));
     if (row === null) return { skipped: true };
-    await step.run('process', async () => {
-      await repo.list(1);
-    });
-    return { skipped: false };
+    const { tags } = await step.run('refresh', () => invalidateTags([todoTag]));
+    return { skipped: false, tags };
   },
 });
 ```
@@ -78,26 +74,33 @@ bunx x g task daily-digest --feature todo
   + apps/web/app/todo/jobs/daily-digest-job.job.test.ts
   + apps/web/app/todo/jobs/daily-digest-job.test.ts
   + apps/web/api/index.ts
+  + apps/web/exercise.ts
   + x.manifest.json
   + openapi.json
-✓ wrote 9 file(s) for task daily-digest
+✓ wrote 10 file(s) for task daily-digest
 ```
 
-`--feature todo` puts the task in the existing slice; without it the generator opens a `daily-digest` slice of its own. Either way the task and its job are added to `apps/web/api/index.ts`, which is what names them.
+`--feature todo` puts the task in the existing slice; without it the generator opens a `daily-digest` slice of its own. Either way the task and its job are added to `apps/web/api/index.ts`, which is what names them. `apps/web/exercise.ts` gets an `off` entry for the job: the gate runs it once you delete that, when the body is written.
 
 ```ts
 import { type JobHandle, task } from '@ultimat3/jobs';
 
-declare const dailyDigestJob: JobHandle<{ id: string; orgId: string }>;
+declare const dailyDigestJob: JobHandle<{ at: string }>;
 
 export const dailyDigest = task({
   cron: '0 3 * * *',
   tz: 'UTC',
-  // The org rides in the payload: the job declares its tenant from its own input, and a task has
-  // no request behind it whose org could be read instead.
-  enqueue: () => [[dailyDigestJob, { id: '…', orgId: '…' }]],
+  // The occurrence being fired, never `Date.now()`: a late tick is still for its own day.
+  enqueue: (occurrenceMs) => {
+    const at = new Date(occurrenceMs).toISOString();
+    return [[dailyDigestJob, { at }]];
+  },
 });
 ```
+
+The generated `daily-digest-job.ts` takes `{ at }`, keys itself by it, runs under `tenant: 'none'` and throws
+`NotImplementedError` naming its own file until you write the body. A task has no request behind it, so no org: work
+per org is a fan-out from here, one enqueue each onto a job whose input names its `orgId`.
 
 | Rule | Why |
 |---|---|

@@ -92,6 +92,8 @@ export { memoryJournal } from './memory-journal';
 // because `@ultimat3/query`'s matcher and in-memory source ask the same question — and a second
 // answer there is how a live window and the database returned one read in two orders.
 export { compareByKind, sameValueOfKind } from './memory-match';
+export type { MemoryParity } from './memory-parity';
+export { setMemoryParity } from './memory-parity';
 export { memoryRepo, memoryTransactor } from './memory-repo';
 export type { StatementLoop } from './n-plus-one';
 export { N_PLUS_ONE_THRESHOLD, nPlusOne, preloadsFor } from './n-plus-one';

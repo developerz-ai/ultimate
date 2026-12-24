@@ -16,7 +16,7 @@ const script = `#!/usr/bin/env bun
 // \`tool_input.file_path\`. Exit 2 shows the agent the finding (the edit already landed). Only the
 // installed binary: \`bunx biome\` with no install fetches an unrelated npm package named \`biome\`.
 
-const root = process.env['CLAUDE_PROJECT_DIR'] || process.cwd();
+const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const biome = Bun.which('biome', { PATH: \`\${root}/node_modules/.bin\` });
 const input: unknown = JSON.parse((await Bun.stdin.text()) || '{}');
 const record = (typeof input === 'object' && input !== null ? input : {}) as {
