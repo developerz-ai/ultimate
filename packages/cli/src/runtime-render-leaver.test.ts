@@ -14,6 +14,7 @@ import { appRoutes } from './runtime-render';
 const BUILD_ID = 'leaver-under-test';
 const restoreGraph = isolateGraph();
 let loads = 0;
+let title = 'three articles';
 let entered: ReturnType<typeof Promise.withResolvers<void>>;
 let gate: ReturnType<typeof Promise.withResolvers<void>>;
 
@@ -29,6 +30,7 @@ afterAll(() => {
 /** `/news`: its one read is cancelled by the signal it runs under, and its `load` catches that. */
 function serving(render: 'isr' | 'static', requestTimeoutMs?: number) {
   loads = 0;
+  title = 'three articles';
   entered = Promise.withResolvers<void>();
   gate = Promise.withResolvers<void>();
   const load = async (): Promise<{ readonly title: string }> => {
@@ -38,7 +40,7 @@ function serving(render: 'isr' | 'static', requestTimeoutMs?: number) {
     await gate.promise;
     try {
       throwIfAborted(ctx);
-      return { title: 'three articles' };
+      return { title };
     } catch {
       return { title: 'no articles yet' };
     }
@@ -144,5 +146,27 @@ test.each(['isr', 'static'] as const)(
     expect(loads).toBe(2);
     upstream.resolve();
     expect((await hung).status).toBe(200);
+  },
+);
+
+// Two builds of one page overlap once the first has lost its hold on it: the newer one's page stays.
+test.each(['isr', 'static'] as const)(
+  '%s: an older build that ends last is not kept',
+  async (mode) => {
+    jest.useFakeTimers();
+    const get = serving(mode, 0);
+    const slow = get();
+    await entered.promise;
+    const upstream = gate;
+    gate = Promise.withResolvers<void>();
+    gate.resolve();
+    jest.advanceTimersByTime(30_000);
+    title = 'the new price';
+    expect(await (await get()).text()).toContain('the new price');
+    title = 'the old price';
+    upstream.resolve();
+    expect(await (await slow).text()).toContain('the old price');
+    expect(await (await get()).text()).toContain('the new price');
+    expect(loads).toBe(2);
   },
 );

@@ -2,6 +2,9 @@
 // word of it: SQL's own, a column of that table, or a name the statement made itself. A list of what a
 // read may be, never of what it may not: the word with no place is the answer, whatever it spells.
 
+import type { SqlPiece } from './sql-pieces';
+import { sqlPieces } from './sql-pieces';
+
 const words = (list: string): ReadonlySet<string> => new Set(list.trim().split(/\s+/));
 
 /** What stands in a select list, a condition or an order. No `join`, `table`, `execute`, `recursive`. */
@@ -29,59 +32,6 @@ const NO_ALIAS = words('join inner left right full cross natural on using latera
 
 const USERS = 'x_users';
 
-interface Piece {
-  /** `word`: bare, lowercased. `name`: quoted, as written. `value`: a string. `mark`: one character. */
-  readonly kind: 'word' | 'name' | 'value' | 'mark';
-  readonly text: string;
-}
-
-/**
- * Forward only, and an unclosed string, name or comment runs to the end. A comment is dropped. `1` and
- * `$1` are nothing to place, so they are values.
- */
-const PIECE =
-  /\s+|--[^\n]*|(?<comment>\/\*)|'(?:[^']|'')*(?:'|$)|"(?<name>[^"]*)(?:"|$)|(?<dollar>\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)|\$?\d[\d.]*|(?<word>[\p{L}_][\p{L}\p{N}_$]*)|(?<mark>.)/suy;
-
-/** Past the block comment opened at `from`: they nest in Postgres. */
-function commentEnd(text: string, from: number): number {
-  let depth = 0;
-  for (let at = from; at < text.length; at += 1) {
-    const two = text.slice(at, at + 2);
-    if (two === '/*') depth += 1;
-    else if (two === '*/') depth -= 1;
-    else continue;
-    at += 1;
-    if (depth === 0) return at + 1;
-  }
-  return text.length;
-}
-
-/** `unread`: what stopped the reading, a string or a name with rules of its own (`e'…'`, `U&"…"`). */
-function piecesOf(text: string): { readonly pieces: readonly Piece[]; readonly unread?: string } {
-  const pieces: Piece[] = [];
-  let at = 0;
-  while (at < text.length) {
-    PIECE.lastIndex = at;
-    const match = PIECE.exec(text);
-    if (match === null) return { pieces, unread: text.slice(at, at + 1) };
-    const { comment, name, dollar, word, mark } = match.groups ?? {};
-    at += match[0].length;
-    if (comment !== undefined) at = commentEnd(text, at - 2);
-    else if (dollar !== undefined) {
-      const end = text.indexOf(dollar, at);
-      at = end === -1 ? text.length : end + dollar.length;
-      pieces.push({ kind: 'value', text: '' });
-    } else if (name !== undefined) pieces.push({ kind: 'name', text: name });
-    else if (word !== undefined) {
-      const quote = /^(?:'|&["'])/.exec(text.slice(at, at + 2));
-      if (quote !== null) return { pieces, unread: `${word.toLowerCase()}${quote[0]}` };
-      pieces.push({ kind: 'word', text: word.toLowerCase() });
-    } else if (mark !== undefined) pieces.push({ kind: 'mark', text: mark });
-    else if (match[0].startsWith("'")) pieces.push({ kind: 'value', text: '' });
-  }
-  return { pieces };
-}
-
 export interface UsersStatement {
   /** The words with no place in a read of `x_users`, each once. Empty: it reads nothing else. */
   readonly unplaced: readonly string[];
@@ -89,7 +39,11 @@ export interface UsersStatement {
   readonly reads: number;
 }
 
-/** One parenthesis, or the statement around them all. */
+/** The columns a table has beside `x_users`' own: what `as` named in the body it was read from. */
+type Outputs = ReadonlySet<string>;
+const NONE: Outputs = new Set();
+
+/** One parenthesis, or the statement around them all: whatever is named in it ends with it. */
 interface Frame {
   /** Whether it is between a `from` and what ends the tables. */
   tables: boolean;
@@ -97,32 +51,63 @@ interface Frame {
   readonly argument: boolean;
   /** The name `with` gave it: usable once it closes, and not a word sooner. */
   readonly named?: string | undefined;
+  /** What `as` named in its select list. */
+  readonly outputs: Set<string>;
+  /** The tables its own `with` made. */
+  readonly made: Map<string, Outputs>;
+  readonly aliases: Map<string, Outputs>;
+  /** The table last read: what an alias after it names, and hides. */
+  last: { readonly name?: string; readonly outputs: Outputs };
+  /** `u.email`, judged as the frame closes: the `from` that makes `u` stands after it. */
+  readonly dotted: { readonly of: string; readonly name: string | undefined }[];
 }
 
+const frameOf = (argument = false, named?: string): Frame => ({
+  tables: false,
+  argument,
+  named,
+  outputs: new Set(),
+  made: new Map(),
+  aliases: new Map(),
+  last: { outputs: NONE },
+  dotted: [],
+});
+
 export function usersStatement(text: string, columns: ReadonlySet<string>): UsersStatement {
-  const { pieces, unread } = piecesOf(text);
+  const { pieces, unread } = sqlPieces(text);
   const unplaced = new Set(unread === undefined ? [] : [unread]);
-  /** `with`'s names, closed; the tables' aliases; the select list's. */
-  const made = new Set<string>();
-  const aliases = new Set<string>([USERS]);
-  const outputs = new Set<string>();
-  /** Used before the `from` that makes them (`select u.id from x_users u`): judged at the end. */
+  /** Every name the statement made. One standing alone calls nothing, so its frame is not asked. */
+  const given = new Set<string>([USERS]);
+  /** Used before the `as` that makes them: judged at the end. */
   const owed: string[] = [];
-  const qualifiers: string[] = [];
-  const frames: Frame[] = [{ tables: false, argument: false }];
+  const frames: Frame[] = [frameOf()];
   let naming: string | undefined;
   let reads = 0;
 
-  const is = (at: number, kind: Piece['kind'], value: string): boolean =>
+  const is = (at: number, kind: SqlPiece['kind'], value: string): boolean =>
     pieces[at]?.kind === kind && pieces[at]?.text === value;
   const mark = (at: number, value: string): boolean => is(at, 'mark', value);
   const word = (at: number, value: string): boolean => is(at, 'word', value);
+  const nameAt = (at: number): string | undefined => {
+    const piece = pieces[at];
+    return piece?.kind === 'word' || piece?.kind === 'name' ? piece.text : undefined;
+  };
 
-  /** A name where a table stands: `x_users`, `public.x_users`, or one `with` made. */
-  const table = (at: number, name: string): void => {
+  /** A name where a table stands: `x_users`, `public.x_users`, or one a `with` around it made. */
+  const table = (frame: Frame, at: number, name: string): void => {
     if (name === 'public' && mark(at + 1, '.')) return;
-    if (name === USERS) reads += 1;
-    else if (!made.has(name)) unplaced.add(name);
+    const scope = mark(at - 1, '.') ? undefined : frames.findLast((one) => one.made.has(name));
+    if (scope === undefined && name === USERS) reads += 1;
+    else if (scope === undefined) unplaced.add(name);
+    frame.last = { name, outputs: scope?.made.get(name) ?? NONE };
+    frame.aliases.set(name, frame.last.outputs);
+  };
+  const alias = (frame: Frame, name: string): void => {
+    const { name: hidden, outputs } = frame.last;
+    if (hidden !== undefined) frame.aliases.delete(hidden);
+    // Given twice, as `union` lets it be: only what every table has.
+    frame.aliases.set(name, frame.aliases.has(name) ? NONE : outputs);
+    given.add(name);
   };
   const startsTable = (at: number): boolean =>
     word(at - 1, 'from') ||
@@ -144,6 +129,29 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
     return mark(open, '(') ? open : undefined;
   };
 
+  /**
+   * The innermost frame ends. After a `.` stands a column of what is before it, and nothing else:
+   * `u.pay` over a row with no `pay` is Postgres calling `pay(u)`. An alias not made here is the outer
+   * statement's.
+   */
+  const close = (): void => {
+    const frame = frames.pop();
+    const outer = frames.at(-1);
+    if (frame === undefined) return;
+    for (const one of frame.dotted) {
+      const has = frame.aliases.get(one.of);
+      if (has === undefined && outer !== undefined) outer.dotted.push(one);
+      else if (has === undefined) unplaced.add(one.of);
+      else if (one.name !== undefined && !columns.has(one.name) && !has.has(one.name)) {
+        unplaced.add(one.name);
+      }
+    }
+    if (outer?.tables === true) outer.last = { outputs: frame.outputs };
+    if (frame.named === undefined) return;
+    outer?.made.set(frame.named, frame.outputs);
+    given.add(frame.named);
+  };
+
   for (const [at, piece] of pieces.entries()) {
     const frame = frames.at(-1) as Frame;
     if (piece.kind === 'value') continue;
@@ -151,12 +159,13 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
       if (piece.text === '(') {
         const argument =
           pieces[at - 1]?.kind === 'word' && FROM_ARGUMENT.has(pieces[at - 1]?.text ?? '');
-        frames.push({ tables: false, argument, named: naming });
+        frames.push(frameOf(argument, naming));
         naming = undefined;
-      } else if (piece.text === ')' && frames.length > 1) {
-        const closed = frames.pop();
-        if (closed?.named !== undefined) made.add(closed.named);
-      } else if (piece.text === ';') frame.tables = false;
+      } else if (piece.text === ')' && frames.length > 1) close();
+      else if (piece.text === ';') {
+        while (frames.length > 0) close();
+        frames.push(frameOf());
+      }
       continue;
     }
     const name = piece.text;
@@ -168,9 +177,9 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
     }
     if (bare && AFTER_FROM.has(name)) frame.tables = false;
     if (frame.tables) {
-      if (startsTable(at)) table(at, name);
+      if (startsTable(at)) table(frame, at, name);
       else if (bare && name === 'as') continue;
-      else if (endsTable(at - 1) && !(bare && NO_ALIAS.has(name))) aliases.add(name);
+      else if (endsTable(at - 1) && !(bare && NO_ALIAS.has(name))) alias(frame, name);
       else unplaced.add(name);
       continue;
     }
@@ -180,18 +189,20 @@ export function usersStatement(text: string, columns: ReadonlySet<string>): User
     }
     if (word(at - 1, 'collate')) continue;
     const known = bare && [KEYWORDS, TYPES, FUNCTIONS].some((list) => list.has(name));
+    const dotted = mark(at - 1, '.');
+    // `(u).pay`, `$1.pay`: of a value, whose columns nothing here says.
+    if (dotted && nameAt(at - 2) === undefined && !columns.has(name)) unplaced.add(name);
     if (mark(at + 1, '(')) {
       // A call: one of Postgres's own, never a schema's or a quoted name.
-      if (!known || mark(at - 1, '.')) unplaced.add(name);
-    } else if (mark(at + 1, '.')) qualifiers.push(name);
-    else if (columns.has(name)) continue;
-    else if (mark(at - 1, '.')) owed.push(name);
-    else if (word(at - 1, 'as') && !(bare && KEYWORDS.has(name))) outputs.add(name);
-    else if (!known) owed.push(name);
+      if (!known || dotted) unplaced.add(name);
+    } else if (mark(at + 1, '.')) frame.dotted.push({ of: name, name: nameAt(at + 2) });
+    else if (columns.has(name) || dotted) continue;
+    else if (word(at - 1, 'as') && !(bare && KEYWORDS.has(name))) {
+      frame.outputs.add(name);
+      given.add(name);
+    } else if (!known) owed.push(name);
   }
-  for (const name of qualifiers) if (!aliases.has(name) && !made.has(name)) unplaced.add(name);
-  for (const name of owed) {
-    if (!aliases.has(name) && !outputs.has(name) && !made.has(name)) unplaced.add(name);
-  }
+  while (frames.length > 0) close();
+  for (const name of owed) if (!given.has(name)) unplaced.add(name);
   return { unplaced: [...unplaced], reads };
 }

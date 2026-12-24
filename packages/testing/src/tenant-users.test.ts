@@ -7,6 +7,7 @@ import {
   type FrameworkRows,
   huntedUser,
   mintedFor,
+  unhanded,
   unjudgedTables,
   userIn,
   userMarks,
@@ -14,7 +15,8 @@ import {
 import { testName } from './test-types';
 
 const ID = '3f2504e0-4f89-51d3-9a0c-0305e82c3301';
-const user = { id: ID, email: `${ID}@exercise.invalid`, stored: async () => 'd0' };
+const EMAIL = 'user-5d1c0e@exercise.invalid';
+const user = { id: ID, email: EMAIL, stored: async () => 'd0' };
 const declared = new Set(['posts', 'x_ledger']);
 const rows = (init: Partial<FrameworkRows> = {}): FrameworkRows => ({
   declared,
@@ -41,12 +43,28 @@ describe(testName('unit', 'the marks of A’s own user'), () => {
   });
 
   test('what B was handed is no find: its echo and the row look the same', () => {
-    const row = { id: ID, email: user.email };
-    // The address spells the id: only an id of its own is one, never inside the address.
+    const row = { id: ID, email: EMAIL };
     expect(answersUser(user, row, ['x_users'], { q: user.email })).toBe(true);
     expect(answersUser(user, { q: user.email }, ['x_users'], { q: user.email })).toBe(false);
     expect(answersUser(user, { id: ID }, ['x_users'], { q: ID })).toBe(false);
     expect(answersUser(user, row, ['x_users'], { q: ID })).toBe(true);
+  });
+
+  test('an address is handed however it is spelt, and an id only as itself', () => {
+    const marks = [EMAIL, ID];
+    for (const q of [` ${EMAIL} `, `Ann <${EMAIL.toUpperCase()}>`, encodeURIComponent(EMAIL)]) {
+      expect(unhanded(marks, { q })).toEqual([ID]);
+    }
+    const [local, host] = EMAIL.split('@');
+    expect(unhanded(marks, { to: { local, host } })).toEqual([ID]);
+    expect(unhanded(marks, { q: 'someone@exercise.invalid' })).toEqual(marks);
+    expect(unhanded(marks, { path: `/users/${ID}` })).toEqual([EMAIL]);
+    expect(unhanded(marks, {})).toEqual(marks);
+    // The address the pass seats A under spells the id: the id alone does not hand it over, and it
+    // hands over the id.
+    const seated = `${ID}@exercise.invalid`;
+    expect(unhanded([seated, ID], { q: ID })).toEqual([seated]);
+    expect(unhanded([seated, ID], { q: encodeURIComponent(seated) })).toEqual([]);
   });
 });
 

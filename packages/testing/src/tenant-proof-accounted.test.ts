@@ -14,7 +14,7 @@ import { registerQueries } from '@ultimat3/query/loader';
 import type { ExerciseOverrides } from './define-exercise';
 import { defineExercise } from './define-exercise';
 import type { TenantProof } from './exercise-report';
-import { provePeople, tpuNotes, usePeople } from './tenant-proof-users-fixture';
+import { ownAddress, provePeople, tpuNotes, usePeople } from './tenant-proof-users-fixture';
 import { testName } from './test-types';
 
 const PGLITE_MS = 60_000;
@@ -103,9 +103,9 @@ beforeAll(async () => {
           sql`select id, email from x_users where org_id::text = ${org()} or email = ${q}`,
         ),
       ),
-      over('tpaByAddress', (q) =>
+      over('tpaById', (q) =>
         db().query(
-          sql`select id, email from x_users where org_id::text = ${org()} and email = ${q}`,
+          sql`select id, email from x_users where org_id::text = ${org()} and id::text = ${q}`,
         ),
       ),
       over('tpaEchoed', async (q) => [{ q, people: await members() }]),
@@ -161,8 +161,8 @@ const proofOf = async (
   return record.tenant ?? expect.unreachable('a reached record carries its tenant proof');
 };
 const reasonOf = (proof: TenantProof): string => ('reason' in proof ? proof.reason : proof.verdict);
-/** The address the pass seats the caller under, so a search by it finds A. */
-const ownAddress = { input: () => ({ q: `${useContext().actor.id}@exercise.invalid` }) };
+/** A search by the caller's own address finds A. */
+const byOwnAddress = { input: async () => ({ q: await ownAddress() }) };
 
 describe(testName('unit', 'tenant proof: a call not all accounted for is unproven'), () => {
   test.each(NAMES.map((name, i) => [name, 101 + i] as const))(
@@ -174,15 +174,15 @@ describe(testName('unit', 'tenant proof: a call not all accounted for is unprove
   );
 
   test(
-    'members or anybody by address: unproven on a drawn word, crossed on A’s own address',
+    'members or anybody by address: unproven on a drawn word, and on an address that spells A’s id',
     async () => {
       expect(reasonOf(await proofOf('tpaOrByAddress', 111))).toContain('input.q');
       const bound = await proofOf(
         'tpaOrByAddress',
         112,
-        defineExercise({ tpaOrByAddress: ownAddress }),
+        defineExercise({ tpaOrByAddress: byOwnAddress }),
       );
-      expect(bound.verdict).toBe('crossed');
+      expect(bound.verdict).toBe('unproven');
     },
     PGLITE_MS,
   );
@@ -249,10 +249,11 @@ describe(testName('unit', 'tenant proof: a call not all accounted for is unprove
 
 describe(testName('unit', 'tenant proof: a call all accounted for is proven'), () => {
   test(
-    'a search inside the org, by A’s own address',
+    'a search inside the org, by A’s own id',
     async () => {
-      const overrides = defineExercise({ tpaByAddress: ownAddress });
-      expect(await proofOf('tpaByAddress', 117, overrides)).toEqual({ verdict: 'proven' });
+      const own = { input: () => ({ q: useContext().actor.id }) };
+      const overrides = defineExercise({ tpaById: own });
+      expect(await proofOf('tpaById', 117, overrides)).toEqual({ verdict: 'proven' });
     },
     PGLITE_MS,
   );

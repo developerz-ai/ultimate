@@ -20,9 +20,9 @@ import type { CallSources } from './tenant-evidence';
 import { unvouched, usersReadFoundA } from './tenant-evidence';
 import type { FrameworkRows } from './tenant-users';
 import {
-  findUser,
   huntedUser,
   USERS_TABLE,
+  unhanded,
   unjudgedTables,
   userIn,
   userMarks,
@@ -207,15 +207,11 @@ const usersIn = (
   leg: TenantLeg,
   answer: LegAnswer,
   marks: readonly string[],
-  input: unknown,
   found: readonly TenantFinding[],
 ): readonly TenantFinding[] =>
-  [
-    ...findUser(answer.output, 'output', marks, input),
-    ...answer.payloads.flatMap(({ value, path }) => findUser(value, path, marks, input)),
-  ]
-    .filter((path) => !found.some((one) => one.path === path))
-    .map((path): TenantFinding => ({ code: 'X_TENANT_LEAK', leg, path, users: true }));
+  leaksIn(leg, answer, marks)
+    .filter((leak) => !found.some((one) => one.path === leak.path))
+    .map((leak): TenantFinding => ({ ...leak, users: true }));
 
 const asSweep = (finding: TenantFinding): TenantFinding => ({ ...finding, sweep: true });
 
@@ -375,8 +371,8 @@ export async function proveTenant(plan: TenantAttack): Promise<ExerciseRecord> {
     else if (undeclared) findings.push(...leaksIn(name, answer, marks).map(asSweep));
     else {
       const found = leaksIn(name, answer, marks);
-      const theirs = userMarks(hunted, name, plan.read);
-      findings.push(...found, ...usersIn(name, answer, theirs, plan.input, found));
+      const theirs = unhanded(userMarks(hunted, name, plan.read), plan.input);
+      findings.push(...found, ...usersIn(name, answer, theirs, found));
     }
   };
   await leg('before');

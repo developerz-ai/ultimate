@@ -1380,17 +1380,23 @@ on 33.2.0, and the reason names it. Source: `tenant-evidence.ts`, `users-stateme
 
 | Accounted for | Anything else is `unproven` |
 |---|---|
-| a statement that reads `x_users` and nothing else: every word of it is SQL's own, one of the table's columns, or a name the statement made (`with mine as (…)`, an alias) | a table, a view, a `join`, a function that is not Postgres's own, another schema, `execute`, `set_config`; the same on any other database |
+| a statement that reads `x_users` and nothing else: every word of it is SQL's own, one of the table's columns, or a name the statement made (`with mine as (…)`, an alias), and after a `.` a column | a table, a view, a `join`, a function that is not Postgres's own (`u.pay` with no such column calls one), another schema, `execute`, `set_config`; the same on any other database |
 | one read of `x_users` a call, unless `globalUsers` | a page and its `count(*)` in two statements: `count(*) over ()` in one is accounted for |
 | a repository's read of an `entity({ global })` table | the same table in hand-written SQL, which does not say whose database it is |
 | a cached value one of the three calls loaded | one cached before them, a disk asked, a call out |
-| a text of the input that is a value of A's own row and shown in A's answer: its id, address, org or role | a drawn word, a `sort`. `where org_id = $1 or email = $2` finds nothing of A's by one. Bind A's own, `input: () => ({ email: … useContext().actor.id … })`, and B is handed A's row: `X_TENANT_LEAK` |
+| a text of the input that is a value of A's own row and shown in A's answer: its id, address, org or role | a drawn word, a `sort`. `where org_id = $1 or email = $2` finds nothing of A's by one. Bind A's own, `input: async () => ({ email: (await postgresAuthAdapter().findUserById(useContext().actor.id))?.email ?? '' })`, and B is handed A's row: `X_TENANT_LEAK`, told by A's id beside the address |
 | an empty field on a user's own row (it holds that user's id or address) that the row has empty too, and `nextCursor: null` | any other empty list, map or `null` in A's answer, by path: `output[0].invites` |
 
+**What B was handed is no evidence.** B sends the input the entry bound for A, so A's id or address in it,
+split, trimmed or taken out of a link, says nothing when B's answer holds it. Only what was not in the
+input does: A's address beside the id that was asked by. The address the pass seats A under spells A's id,
+so a query asked by the address is `unproven`: bind the id where it takes one (`As of 2026-12`).
+
 Not seen, so still `proven`: a read that leaves no event beside it, `bun:sqlite`, `Bun.file`,
-`disk().exists()` or a value held in the process, whose rows are merged into the answer; and a number or
-a date of the input is not asked about ([Known gaps](Known-Gaps)). Test such a query with two tenants of
-your own.
+`disk().exists()` or a value held in the process, whose rows are merged into the answer; a condition no
+seated user meets (`or disabled_at is not null`); an operator or a cast your app defined in its database;
+and a number or a date of the input is not asked about ([Known gaps](Known-Gaps)). Test such a query with
+two tenants of your own.
 
 An app no entity of which has a tenant column has no other tenant: nothing here is asked of it.
 

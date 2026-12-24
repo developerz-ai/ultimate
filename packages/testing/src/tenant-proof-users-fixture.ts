@@ -48,6 +48,14 @@ const everyone = () => db().query<Person>(sql`select id, email from x_users orde
 const members = () =>
   db().query<Person>(sql`select id, email from x_users where org_id = ${orgId()} order by id`);
 
+/** The caller's own address, as an entry's `input` binds it: read off its row, never spelt from its id. */
+export async function ownAddress(): Promise<string> {
+  const row = await db().one<{ email: string }>(
+    sql`select email from x_users where id::text = ${actorId()}`,
+  );
+  return row?.email ?? expect.unreachable('the pass seats the user it acts as');
+}
+
 const Empty = t.object({});
 const People = t.object({ people: t.array(t.object({ id: t.string, email: t.string })) });
 const Ok = t.object({ ok: t.boolean });

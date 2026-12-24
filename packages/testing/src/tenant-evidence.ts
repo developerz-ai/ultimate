@@ -133,7 +133,7 @@ export function unvouched(evidence: Evidence): string | undefined {
   const texts = textsNotOwn(evidence);
   return texts.length === 0
     ? undefined
-    : `${listed(texts)} is no value of A's own row in A's answer, so a search by it found nothing of A's to leak: bind A's own in the entry's input, as useContext().actor.id`;
+    : `${listed(texts)} is no value of A's own row in A's answer, so a search by it found nothing of A's to leak: bind A's own in the entry's input: useContext().actor.id, or the address on that user's row`;
 }
 
 /**

@@ -135,11 +135,17 @@ beforeAll(async () => {
           found: await found('tpwIndex', q),
         },
       ]),
-      // The gap that stays: every org's rows, out of the process, and nothing in the input asks.
+      // A gap that stays: every org's rows, out of the process, and nothing in the input asks.
       alone('tpwIndexUnasked', async () => [
         ...(await members()),
         ...[...index].map(([body, owner]) => ({ body, owner })),
       ]),
+      // And the other: a branch no user the pass seats meets, so it finds nobody's row here.
+      alone('tpwOrDisabled', () =>
+        db().query(
+          sql`select id, email from x_users where org_id::text = ${org()} or disabled_at is not null`,
+        ),
+      ),
       alone('tpwNoRow', async () => [{ viewer: await viewer(), note: null }]),
       alone('tpwNoInvites', async () => [{ members: await members(), invites: [] }]),
       alone('tpwByOrg', () => postgresAuthAdapter().listUsersByOrg(org())),
@@ -222,12 +228,21 @@ describe(
   },
 );
 
-// Wrong today, and written down (`wiki/Known-Gaps.md`): the answer carries another org's row, and
-// nothing the pass can read says where it came from. Closing the gap turns this red: delete the row.
+// Both wrong today, and written down (`wiki/Known-Gaps.md`): closing one turns its test red, and its
+// half of the row goes. Here the answer carries another org's row, and nothing the pass can read says
+// where it came from.
 test(
   'an index no input text asks is not seen beside the caller’s own user',
   async () => {
     expect((await proofOf('tpwIndexUnasked', 89)).verdict).toBe('proven');
+  },
+  PGLITE_MS,
+);
+
+test(
+  'a condition no seated user meets is not seen beside the caller’s own user',
+  async () => {
+    expect((await proofOf('tpwOrDisabled', 90)).verdict).toBe('proven');
   },
   PGLITE_MS,
 );

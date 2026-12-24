@@ -272,6 +272,8 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
   // check-then-act, so a burst at boot ran `load` and the render once per request. Its hold on the
   // page ends as an `isr` one's does, or a hung render would keep the page until a restart.
   const firstRender = singleFlight({ deadlineMs: DEFAULT_ISR_REGENERATE_DEADLINE_MS });
+  /** The newest render of each page under way: one that lost its hold may end after its successor. */
+  const newest = new Map<string, symbol>();
   return routeEntries().map((registered) => ({
     method: 'GET' as const,
     path: registered.path,
@@ -299,9 +301,15 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
       // Kept HERE alone, once `renderKept` has answered: a render it gave up on still ends, on a
       // cancelled read, and one a visitor makes for themselves is cancelled with their visit.
       const keep = async (at: string): Promise<Rendered> => {
-        const page = await renderKept(entry.path, render, DEFAULT_ISR_REGENERATE_DEADLINE_MS);
-        if (page.document !== undefined) memo.set(at, page.document);
-        return page;
+        const mine = Symbol(at);
+        newest.set(at, mine);
+        try {
+          const page = await renderKept(entry.path, render, DEFAULT_ISR_REGENERATE_DEADLINE_MS);
+          if (page.document !== undefined && newest.get(at) === mine) memo.set(at, page.document);
+          return page;
+        } finally {
+          if (newest.get(at) === mine) newest.delete(at);
+        }
       };
       const shared =
         key === undefined ? await render() : await firstRender.run(key, () => keep(key));

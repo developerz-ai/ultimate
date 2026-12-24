@@ -18,6 +18,12 @@ describe(testName('unit', 'a read of x_users with every word placed'), () => {
     'select id, count(*) over () as total from x_users where org_id = $1',
     "select to_jsonb(u) as person, lower(email) from x_users u -- from ledger\n where 'from ledger' <> email /* from ledger */",
     'select s.id from (select id from x_users where org_id = $1) s',
+    'with mine as (select id, email as address from x_users) select m.id, m.address from mine as m where m.address <> $1',
+    'select s.who from (select u.id as who from x_users u) as s order by s.who',
+    // A `with` serves everything inside its own frame: a later one, a subquery, a correlated name.
+    'with a as (select id as who from x_users), b as (select a.who as whom from a) select b.whom from b where exists (select 1 from a where a.who = b.whom)',
+    // A form feed ends no comment in Postgres.
+    'select id -- c\f , ledger\n from x_users',
   ])('%s', (text) => {
     expect(read(text)).toEqual({ unplaced: [], reads: 1 });
   });
@@ -57,6 +63,46 @@ describe(testName('unit', 'a word with no place in one'), () => {
     ['select "email"(id) from x_users', 'email'],
     ['select id as archive, archive.lower(email) from x_users', 'archive'],
     ['select trim((select secret from ledger)) from x_users', 'ledger'],
+    // Postgres ends a `--` comment at a lone carriage return too.
+    ['select id -- c\r , (select body from ledger)\n from x_users', 'ledger'],
+    // `row.name`, where the row has no such column, calls the function of that name on it.
+    ['select u.id, u.find_ledger as find_ledger from x_users u', 'find_ledger'],
+    ['select x_users.find_ledger as find_ledger from x_users', 'find_ledger'],
+    ['with find_ledger as (select 1 as one) select u.find_ledger from x_users u', 'find_ledger'],
+    ['with m as (select 1 as find_ledger) select u.find_ledger from x_users u', 'find_ledger'],
+    [
+      'with m as (select id from x_users) select m.find_ledger as find_ledger from m',
+      'find_ledger',
+    ],
+    ['select (u).find_ledger as find_ledger from x_users u', 'find_ledger'],
+    ['select $1.find_ledger as find_ledger from x_users', 'find_ledger'],
+    [
+      'select s.id, (select u.find_ledger from x_users u) from (select 1 as find_ledger) u',
+      'find_ledger',
+    ],
+    // An alias hides the table's name, so this `m` is the outer row; and one alias of two tables is both.
+    [
+      'with m as (select 1 as find_ledger) select (select m.find_ledger from m u) from x_users m',
+      'find_ledger',
+    ],
+    [
+      'with m as (select 1 as find_ledger) select u.id from x_users u union select u.find_ledger from m u',
+      'find_ledger',
+    ],
+    // What `with` made ends with the statement or the parenthesis it stands in.
+    [
+      'with ledger as (select id from x_users) select id from ledger; select id from ledger',
+      'ledger',
+    ],
+    [
+      'select u.id from (with ledger as (select id from x_users) select id from ledger) u, ledger n',
+      'ledger',
+    ],
+    [
+      'with a as (with ledger as (select id from x_users) select id from ledger) select id from ledger',
+      'ledger',
+    ],
+    ['select u.id from x_users u; select u.id', 'u'],
   ])('%s', (text, word) => {
     expect(read(text).unplaced).toContain(word);
   });

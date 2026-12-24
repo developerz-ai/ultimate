@@ -6,7 +6,7 @@ import type { Actor } from '@ultimat3/core';
 import { usersClient } from './exercise-actor-user';
 import type { TenantLeg } from './exercise-report';
 import type { SeedEntity } from './seed-graph-shape';
-import { findTaint } from './tenant-canary';
+import { findTaint, huntedMarks } from './tenant-canary';
 
 export const USERS_TABLE = 'x_users';
 
@@ -149,22 +149,12 @@ export const userMarks = (
 };
 
 /**
- * Every path in `value` showing A's user by something B was not handed. Handed A's address, its id is
- * still a find, though the address the pass seats A under spells it: as a value of its own, never
- * inside the address handed back.
+ * The marks B was not handed: only those say, in its answer, that A's row was read. An address was
+ * handed once both its halves were, since a link spells it `ann%40…` and a form in two fields. The id
+ * alone hands over no address, though the pass seats A under one that spells it.
  */
-export function findUser(
-  value: unknown,
-  root: string,
-  marks: readonly string[],
-  input: unknown,
-): readonly string[] {
-  const handed = textsOf(input);
-  const unhanded = marks.filter((mark) => !handed.includes(mark));
-  const spelled = unhanded.filter((mark) => handed.some((text) => text.includes(mark)));
-  const free = unhanded.filter((mark) => !spelled.includes(mark));
-  return [...findTaint(value, root, free), ...findTaint(value, root, spelled, true)];
-}
+export const unhanded = (marks: readonly string[], input: unknown): readonly string[] =>
+  marks.filter((mark) => huntedMarks({ marks: mark.split('@') }, input).length > 0);
 
 /**
  * Whether A's answer shows A's user was READ, by something B was not handed: what B would have shown
@@ -178,7 +168,7 @@ export const answersUser = (
 ): boolean => {
   if (user === undefined) return false;
   const marks = tables.includes(USERS_TABLE) ? [user.email, user.id] : [user.email];
-  return findUser(output, 'output', marks, input).length > 0;
+  return findTaint(output, 'output', unhanded(marks, input)).length > 0;
 };
 
 /**

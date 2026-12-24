@@ -532,6 +532,9 @@ red. A's row there proves a query only when everything the query did is accounte
 (`tenant-evidence.ts`): each statement a read of `x_users` in which every word has a place
 (`users-statement.ts`) or a repository's of a `global` entity, each text of its input a value of A's own
 row, each empty place in its answer that row's own. Anything else is `unproven`, and `reason` names it.
+What the input handed B, whole or in part, is evidence of nothing (`unhanded`). The address A is seated
+under spells A's id, so a query asked by the address is `unproven`; asked by the id, the address beside it
+says that the row was read.
 A directory every tenant may read says why in its entry, `globalUsers`; that excuses the read of
 `x_users`, never the write. `unproven` beside those findings is why 33.2.0 called the same read `unproven`:
 `exercise.unprovenMax` counts it still.

@@ -88,19 +88,14 @@ const step = (path: string, key: string): string =>
 /**
  * Every path under `root` where a string holds a hunted mark — `output.items[0].url`. Object
  * keys are searched too (a record keyed by A's ids is a leak, `output[*]:key`); a path never holds
- * the value found, and the walk stops at a value seen twice. `whole`: a string that IS the mark.
+ * the value found, and the walk stops at a value seen twice.
  */
-export function findTaint(
-  value: unknown,
-  root: string,
-  marks: readonly string[],
-  whole = false,
-): string[] {
+export function findTaint(value: unknown, root: string, marks: readonly string[]): string[] {
   const found: string[] = [];
   if (marks.length === 0) return found;
   const tainted = (text: string): boolean => {
     const lower = text.toLowerCase();
-    return whole ? marks.includes(lower) : marks.some((mark) => lower.includes(mark));
+    return marks.some((mark) => lower.includes(mark));
   };
   const seen = new WeakSet<object>();
   const walk = (item: unknown, path: string): void => {
