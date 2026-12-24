@@ -6,8 +6,9 @@
 # maintained", reverses the 2026-10-14 split that left org members' work to its authors:
 #
 #   everyone          outside users, org members and collaborators alike: issues are triaged, junk
-#                     is closed, real bugs are fixed by the fleet, and pull requests are driven to
-#                     green and merged
+#                     is closed, real bugs are fixed by the fleet, and pull requests are reviewed.
+#                     A person with write access merges them (owner ruling 2026-12-24); the bot
+#                     drives its own to green and merges those
 #   Dependabot        driven to green and merged, majors included — CI is the verdict
 #   breaking changes  the bot's call too (`escalate.ask_before_acting: []`), inside the major
 #                     window (wiki/Stability.md: from v30 one major per 90 days, refused by
@@ -69,10 +70,9 @@ pr:
   # The verdict job; `ci.yml`'s header says why it is the one that answers for the run.
   required_checks: [verify]
   auto_merge: true
-  # WHOSE pull requests the bot merges and babysits: every author's (owner ruling 2026-10-23: "…
-  # and ultimate should be full ai maintained"; it reverses the 2026-10-14 `not_project` scope that
-  # left members' PRs to their authors). `any`: its own, the dependency bots', outside
-  # contributors', and org members' and collaborators' alike — reviewed, babysat, merged on green.
+  # WHOSE pull requests the bot merges: its own and the dependency bots' (owner ruling 2026-12-24; it
+  # narrows the "every author" scope of 2026-10-23). It reviews everyone else's, and a person with write
+  # access merges those once CI is green and every comment is resolved.
   # An OUTSIDE PR that changes CI, release or publish automation is still declined by the
   # `non_goals` line above (security audit, 2026-10-14): `main`'s ruleset requires `verify` and no
   # review, and `npm-publish` has no reviewer, so an auto-merged workflow edit that passes the gate
@@ -80,9 +80,9 @@ pr:
   # it: the comment under `require_review` below.
   # Whether an author is outside is the platform's read of their real repo permission, never
   # `author_association`.
-  auto_merge_scope: any
+  auto_merge_scope: own_and_dependency_bots
   require_review: true
-  # No `human_merge` lane: the owner's ruling is no human in the loop (2026-10-14). The risk is
+  # No `human_merge` lane: none of the bot's own merges waits for a person (owner, 2026-10-14). The risk is
   # stated, not hidden (security audit, 2026-10-14; protection re-read 2026-11-15). `main` carries
   # the ruleset `main-protection` (active, last changed 2026-11-10; no classic protection,
   # `branches/main/protection` is 404): no deletion, no force push, the `verify` check required
@@ -91,7 +91,7 @@ pr:
   #   gh api repos/developerz-ai/ultimate/rulesets --jq '.[] | {id, name, target, enforcement}'
   #   gh api repos/developerz-ai/ultimate/rulesets/26338054 --jq '[.rules[].type], .bypass_actors'
   #   gh api repos/developerz-ai/ultimate/environments/npm-publish --jq '.protection_rules'
-  # So an auto-merged PR that passes `verify` (the bot's own, a member's, or a Dependabot action
+  # So an auto-merged PR that passes `verify` (the bot's own, or a Dependabot action
   # bump to a compromised SHA) can change what runs in the job holding `id-token: write`.
   # What stands in for a person: Dependabot's 14-day cooldown (most upstream compromises are caught
   # inside it), actions pinned by SHA, the release lane's shape pinned by tests the gate runs
