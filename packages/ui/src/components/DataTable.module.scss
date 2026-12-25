@@ -224,6 +224,17 @@ $lg: map.get(t.$breakpoints, 'lg');
       font-weight: t.weight(medium);
     }
 
+    // A grid makes a block of each child and stretches it: a badge filled the column, and a second
+    // node stood under the label. Each stands in the value's column, as wide as it is in the table.
+    .cell > [data-label] ~ :global(*) {
+      grid-column: 2;
+      justify-self: start;
+    }
+
+    .cell.numeric > [data-label] ~ :global(*) {
+      justify-self: end;
+    }
+
     // Every value is a line of the card already: the disclosure has nothing left to hold, and no
     // priority hides anything.
     .more {

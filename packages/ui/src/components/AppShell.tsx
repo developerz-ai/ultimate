@@ -26,8 +26,10 @@ export interface AppShellProps {
   footer?: JSX.Element | undefined;
   /**
    * A `<BottomNav>`: shown below `md` only, pinned to the bottom edge in thumb reach, and in flow,
-   * so the page reserves its height and no content scrolls under it. The menu button stays for
-   * everything that does not fit five destinations.
+   * so the page reserves its height and no content scrolls under it. What sticks to the bottom edge
+   * of the page rests on top of it: `BulkBar` and `Toaster` by themselves, a bar of yours at
+   * `inset-block-end: var(--shell-bottom, 0px)`. The menu button stays for everything that does not
+   * fit five destinations.
    */
   bottomNav?: JSX.Element | undefined;
   /** Accessible name for the sidebar landmark. Defaults to the translated `ui.navigation`. */
@@ -49,7 +51,12 @@ export function AppShell(props: AppShellProps): JSX.Element {
 
   return (
     <div
-      class={cx(styles['shell'], props.sidebar === undefined && styles['no-sidebar'], props.class)}
+      class={cx(
+        styles['shell'],
+        props.sidebar === undefined && styles['no-sidebar'],
+        props.bottomNav !== undefined && styles['with-bottom-nav'],
+        props.class,
+      )}
       style={{ '--shell-sidebar': props.sidebarWidth ?? '16rem' }}
     >
       <a class={styles['skip']} href={ids.skipHref}>
@@ -65,6 +72,8 @@ export function AppShell(props: AppShellProps): JSX.Element {
             props.header === undefined && styles['menuOnly'],
             props.stickyHeader !== false && styles['sticky'],
           )}
+          // A toast stays clear of what carries it (`toast/edge-bars.ts`), here while it sticks.
+          data-edge-bar={props.stickyHeader === false ? undefined : ''}
         >
           {props.sidebar === undefined ? null : (
             <button type="button" class={styles['menuButton']} popovertarget={ids.navId}>
@@ -102,7 +111,9 @@ export function AppShell(props: AppShellProps): JSX.Element {
       </main>
       {props.footer === undefined ? null : <footer class={styles['footer']}>{props.footer}</footer>}
       {props.bottomNav === undefined ? null : (
-        <div class={styles['bottomNav']}>{props.bottomNav}</div>
+        <div class={styles['bottomNav']} data-edge-bar="">
+          {props.bottomNav}
+        </div>
       )}
       {/* The two live regions, in the SERVER response and empty. `announce()` had none until
           2026-09 and built its own on first call — a region appended and written in the same frame,
