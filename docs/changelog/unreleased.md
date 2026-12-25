@@ -5,6 +5,7 @@
 - `@ultimat3/cli`: `runVerify()` takes `withinMs`, all the time the run has. A step that hangs, or crawls on a slow machine, is stopped inside it and named with its test file, where a CI job that ends first names nothing.
 - `@ultimat3/mcp`: `mcpOAuthClient().exchange` takes the callback's `iss` as a third argument, and `begin` keeps the issuer in the handshake. An answer from another authorization server than the one the person was sent to is refused before the code goes anywhere (RFC 9207). Pass `{ iss: url.searchParams.get('iss') }`; left out, nothing is judged, as before. `mcpIssuerMatches(handshake, iss)` is the check alone.
 - `@ultimat3/render`: an island whose script did not arrive asks for it once more by itself, one to three seconds later, and waits as long as a `retry-after` says. A command palette or a toast region has nothing to press, so it stayed dead until a reload. The hydration runtime is smaller all the same: 2,163 B for `idle`, 34 B less than in 33.3.0. Chrome before 156 and Firefox before 155 remember a module that failed, so there only a reload helps.
+- `@ultimat3/ui`: `ConfirmDialog` takes `confirmContent`, an element its confirm button shows in place of `confirmLabel`. The words can follow a choice in the dialog, a ticked box for one, with a `:has(:checked)` rule and no script. The text that shows is the button's name; `confirmLabel` stays required.
 
 ### Fixed
 
