@@ -18,6 +18,18 @@ description: Bun, the dependency cache and a frozen install — the three steps 
 runs:
   using: composite
   steps:
+    # The runner's image is on a disk that fetches a block the first time it is read. The first start
+    # of `helm` took 1.2 to 3.4 s on seven of eight runners and 0.1 s from then on, `node` up to 2 s
+    # (2026-12-25), and it fell to whichever test came first, which has 5 s for everything. Read here
+    # once, beside the steps below; nothing waits for it.
+    - name: read the image's programs that tests start
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        for program in node helm; do
+          path="$(command -v "$program")" || continue
+          nohup cat "$path" > /dev/null 2>&1 &
+        done
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         # One exact 1.4 patch, not `latest`. `latest` let a Bun major or minor land unannounced in
@@ -187,6 +199,20 @@ runs:
         # install each; the first to finish saves what this lock installs and nothing else. One
         # digest step ran, so the other output is empty.
         key: bun-${{ runner.os }}-${{ steps.lock_posix.outputs.digest }}${{ steps.lock_windows.outputs.digest }}
+    # The empty embedded Postgres the framework's own tests restore (`scripts/test-setup.ts`). With no
+    # snapshot in the checkout the first files that need a database each ran an `initdb`, 3 s and more,
+    # in a hook that has 5. The two apps and the scaffold restore theirs in `ci.yml`. Named for the
+    # PGlite version and read only through its checksum, so a stale entry is a miss, never a wrong
+    # database, and that run's first files pay for it once.
+    - id: pglite
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo "version=$(grep -om1 '"@electric-sql/pglite@[0-9][^"]*"' bun.lock | tr -dc '0-9.')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: runner.os == 'Linux'
+      with:
+        path: .x/cache/pglite-*.snapshot
+        key: pglite-snapshot-tests-${{ steps.pglite.outputs.version }}-${{ hashFiles('packages/db/src/pglite-snapshot.ts') }}
     # One install, two shells, chosen by the runner's OS — a composite's `shell:` takes no
     # expression. The `windows` job in ci.yml runs every step in PowerShell so that a bash
     # dependency coming back fails it; Git Bash is on `windows-latest` and would hide one here.
