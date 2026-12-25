@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { isPortBound } from './dev-lock';
 import { claimDevPort, DEV_PORT_ENV, devPortFor, keptDevPort } from './dev-port';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
@@ -31,10 +32,15 @@ describe('unit · claimDevPort, asked right before the bind', () => {
   test('a port taken while the next child boots is waited for, and comes back', async () => {
     const other = listening();
     const port = Number(other.port);
-    const claimed = claimDevPort(port, 'localhost', 5_000);
-    await Bun.sleep(150);
-    await other.stop(true);
-    expect(await claimed).toBe(port);
+    const answers: boolean[] = [];
+    const bound = (asked: number, hostname: string): boolean => {
+      // Let go between the second look and the third.
+      if (answers.length === 2) void other.stop(true);
+      answers.push(isPortBound(asked, hostname));
+      return answers.at(-1) === true;
+    };
+    expect(await claimDevPort(port, 'localhost', 5_000, bound)).toBe(port);
+    expect(answers).toEqual([true, true, false]);
     const next = listening(port);
     expect(next.port).toBe(port);
     await next.stop(true);
