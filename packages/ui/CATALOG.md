@@ -56,7 +56,7 @@ The page frame every app screen sits in: skip link, banner, navigation, main, co
 | `header` | `JSX.Element` | — |  |
 | `sidebar` | `JSX.Element` | — | Rendered inside a `<nav>` landmark: the inline-start column at `md` and up, a panel below. |
 | `footer` | `JSX.Element` | — |  |
-| `bottomNav` | `JSX.Element` | — | A `<BottomNav>`: shown below `md` only, pinned to the bottom edge in thumb reach, and in flow, so the page reserves its height and no content scrolls under it. The menu button stays for everything that does not fit five destinations. |
+| `bottomNav` | `JSX.Element` | — | A `<BottomNav>`: shown below `md` only, pinned to the bottom edge in thumb reach, and in flow, so the page reserves its height and no content scrolls under it. What sticks to the bottom edge of the page rests on top of it: `BulkBar` and `Toaster` by themselves, a bar of yours at `inset-block-end: var(--shell-bottom, 0px)`. The menu button stays for everything that does not fit five destinations. |
 | `sidebarLabel` | `string` | — | Accessible name for the sidebar landmark. Defaults to the translated `ui.navigation`. |
 | `skipLabel` | `string` | — | Skip-link text. Defaults to the translated `ui.skip`. |
 | `menuLabel` | `string` | — | The menu button's text below `md`. Defaults to the translated `ui.menu`. |
@@ -1474,6 +1474,7 @@ Transient notification. ToastRegion is the single live region for the app; indiv
 | `placement` | `ToastPlacement` | — |  |
 | `onHold` | `((reason: ToastHold) => void)` | — | Stop the dwell while the reader is engaged with the stack, and start it again when they leave. WCAG 2.2 2.2.1 wants a timing the user can extend, and a message that expires under the pointer reaching for its undo is the failure that rule is about.  Two reasons, reported separately: a pointer leaving a toast a keyboard user is still inside must not restart the countdown, which one boolean cannot express. |
 | `onRelease` | `((reason: ToastHold) => void)` | — |  |
+| `ref` | `((el: HTMLElement) => void)` | — | The region's element, once it is built: `Toaster` keeps it clear of the bars below it. |
 | `class` | `string` | — |  |
 
 ### Toast

@@ -64,6 +64,11 @@ $lg: map.get(t.$breakpoints, 'lg');
   display: none;
 }
 
+// No box in the table: the value is laid out by its cell, as if it stood there alone.
+.cell > [data-value] {
+  display: contents;
+}
+
 @container datatable (width < #{$lg}) {
   .wrap .cell[data-priority='3'],
   .wrap .heading[data-priority='3'] {
@@ -213,6 +218,11 @@ $lg: map.get(t.$breakpoints, 'lg');
       color: t.role('fg-muted');
       font-size: t.text(xs);
       font-weight: t.weight(medium);
+    }
+
+    .cell > [data-value] {
+      display: block;
+      min-inline-size: 0;
     }
 
     // Every value is a line of the card already: the disclosure has nothing left to hold, and no

@@ -180,6 +180,9 @@ over the stack, focus inside it, **and `document.hidden`**. The last is the one 
 and the only one that loses the message outright: a backgrounded tab spends the whole dwell and the
 corner is empty when the user comes back.
 
+The stack rests clear of the bars at its edge of the window: `AppShell`'s sticky header and bottom
+bar, and a selection's `BulkBar`. Put `data-edge-bar` on a bar of your own.
+
 A toast never takes focus, never carries the only copy of anything, and carries at most one
 undo-shaped action. The region renders server-side and empty, which is what makes it announce at
 all — a live region created with its content already inside it is not read.

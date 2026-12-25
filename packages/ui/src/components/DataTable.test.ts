@@ -381,11 +381,10 @@ describe('DataTable, a placeholder count that is not a count', () => {
   });
 });
 
-/** A cell's content with its card label taken out. */
+/** A cell's value: what stands beside its card label, or all of a cell that has none. */
 function cellValue(cell: RenderNode): unknown {
   const children = cell.props['children'];
-  const rest = (Array.isArray(children) ? children : [children]).filter(
-    (child) => !(isRenderNode(child) && child.props['data-label'] !== undefined),
-  );
-  return rest.length === 1 ? rest[0] : rest;
+  const nodes = Array.isArray(children) ? children : [children];
+  const value = nodes.find((node) => isRenderNode(node) && node.props['data-value'] !== undefined);
+  return isRenderNode(value) ? value.props['children'] : children;
 }

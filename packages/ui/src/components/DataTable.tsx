@@ -191,15 +191,19 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
   const priorityOf = (column: Column<Row>): string | undefined =>
     priorityAttr(columnPriority(column.priority));
 
-  /** The card label rides inside the cell and is `aria-hidden`: the header already names it. */
+  /**
+   * The card label rides inside the cell and is `aria-hidden`: the header already names it. The
+   * value has a box of its own: a card's cell is a grid, which would make a block of each node the
+   * column answers, stretch it over the whole column, and put a second one under the label.
+   */
   const cellContent = (column: Column<Row>, row: Row): JSX.Element =>
     cards()
       ? [
-          // No class: the attribute is the stylesheet's hook, and this span is on every cell.
+          // No class: the attributes are the stylesheet's hooks, and these two are on every cell.
           <span data-label="" aria-hidden="true">
             {column.header}
           </span>,
-          column.cell(row),
+          <div data-value="">{column.cell(row)}</div>,
         ]
       : column.cell(row);
 
