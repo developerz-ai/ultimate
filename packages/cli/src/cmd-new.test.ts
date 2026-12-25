@@ -21,6 +21,7 @@ import type { CommandContext } from './command';
 import { AppNameIsPathError, MissingPositionalError } from './errors';
 import { exec } from './exec';
 import { MIGRATIONS_DIR } from './migrations';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { icon } from './templates/scaffold-icon';
@@ -114,7 +115,7 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
       args: parseArgs(['new'], SPECS),
       cwd: tmpdir(),
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     };
     const thrown: unknown = await newCommand.run(ctx).then(
@@ -135,7 +136,7 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
       args: parseArgs(['new', '/srv/apps/shop'], SPECS),
       cwd: tmpdir(),
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     };
     const thrown: unknown = await newCommand.run(ctx).then(
@@ -194,7 +195,7 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
       args: parseArgs(['new', 'demo-app', '--dry-run'], SPECS),
       cwd: tmpdir(),
       runner: exec,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     };
     const result = await newCommand.run(ctx);
