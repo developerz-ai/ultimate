@@ -68,7 +68,7 @@ describe('unit · compat.yml runs the gate’s parts, as the gate splits them', 
   test('a cell prepares before its services start, and the services read its override', () => {
     const steps = cell.steps ?? [];
     const prepare = steps.findIndex((one) => one.run?.includes('scripts/compat.ts prepare'));
-    const services = steps.findIndex((one) => one.run?.includes('docker compose'));
+    const services = steps.findIndex((one) => one.run?.includes('docker/ci/test-services.sh'));
     expect(prepare).toBeGreaterThan(-1);
     expect(services).toBeGreaterThan(prepare);
     expect(steps[services]?.run).toContain('compat-compose.yml');

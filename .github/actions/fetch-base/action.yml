@@ -25,4 +25,4 @@ runs:
             exit 1
           fi
         fi
-        git fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"
+        "$GITHUB_ACTION_PATH/../git-again.sh" fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"
