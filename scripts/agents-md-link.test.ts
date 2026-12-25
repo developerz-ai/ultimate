@@ -38,6 +38,16 @@ async function linkState(path: string): Promise<string> {
   return 'regular file';
 }
 
+/** A link staged by its mode needs no right to make one: git writes the file out as it can. */
+function howToLink(dir: string): string {
+  const path = dir === '.' ? LINK : `${dir.replaceAll('\\', '/')}/${LINK}`;
+  return [
+    `${path} must be a symlink to ${TARGET}. Move anything only it says into ${TARGET}, then`,
+    `fix: ln -sf ${TARGET} ${path}`,
+    `fix on Windows without the right to make links: git update-index --add --cacheinfo "120000,$(printf ${TARGET} | git hash-object -w --stdin),${path}"`,
+  ].join('\n');
+}
+
 describe('AGENTS.md', () => {
   test('the packages are read: an empty list would check none', () => {
     expect(PACKAGES).toContain(join('packages', 'core'));
@@ -45,8 +55,7 @@ describe('AGENTS.md', () => {
 
   for (const dir of DIRS) {
     test(`${join(dir, LINK)} is a relative symlink to ${TARGET}`, async () => {
-      // fix: cd <dir> && ln -sf CLAUDE.md AGENTS.md — merge anything only AGENTS.md said first.
-      expect(await linkState(join(repoRoot(), dir, LINK))).toBe(`-> ${TARGET}`);
+      expect(await linkState(join(repoRoot(), dir, LINK)), howToLink(dir)).toBe(`-> ${TARGET}`);
     });
   }
 

@@ -34,7 +34,7 @@ const license = (): string => readFileSync(join(repoRoot(), 'LICENSE'), 'utf-8')
 interface Template {
   readonly path: string;
   readonly contents: string;
-  /** The sibling this file is a relative symlink to; `contents` is then that file's own text. */
+  /** The sibling this file is a relative symlink to; `contents` is what stands in where none can be made. */
   readonly link?: string;
 }
 
@@ -154,8 +154,10 @@ Tier ${tier}. May import tiers ${allowedTiersFor(tier)} only — enforced by
 `,
     },
     { path: 'CLAUDE.md', contents: brief },
-    // Under the name other agents load. After its target, as `writeGenerated` needs.
-    { path: 'AGENTS.md', contents: brief, link: 'CLAUDE.md' },
+    // Under the name other agents load, after its target. Where Windows refuses a link the file holds
+    // the target's NAME, as git checks a link out there: the brief itself would be a second source,
+    // and the two would drift. `agents-md-link.test.ts` says how to commit it as the link it is.
+    { path: 'AGENTS.md', contents: 'CLAUDE.md', link: 'CLAUDE.md' },
     {
       path: 'src/errors.ts',
       contents: `// The X_* codes owned by @ultimat3/${name}. Each names the exact change that resolves it.
