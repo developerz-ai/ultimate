@@ -30,14 +30,16 @@ const orderOf = (left: Term, right: Term, a: unknown, b: unknown): number | unde
   return numericOrder(left.decimal || right.decimal, a, b);
 };
 
-/** `price.minor`, as it is written after `c.`: a label also says `trimmed`. */
-const written = (term: Term): string => term.path.join('.');
+const column = (term: Term): string => term.path.join('.');
 
-/** What is wrong with `right`, or `undefined`: a CHECK reads one row, and this column is not on it. */
+/**
+ * What is wrong with the pair, or `undefined`: a CHECK reads one row. Neither is called the foreign
+ * one: a term knows the entity that answered it, not the one the rule is being written for.
+ */
 export const foreignColumn = (left: Term, right: Term): string | undefined =>
   left.entity === right.entity
     ? undefined
-    : `${written(right)} is a column of ${right.entity}, and this rule is written for ${left.entity}`;
+    : `${column(left)} is a column of ${left.entity} and ${column(right)} is one of ${right.entity}: a rule reads one row`;
 
 /**
  * `eq` took another entity's column in every release that had it, and read this table's own column of
@@ -47,8 +49,8 @@ export const sayForeignColumn = (left: Term, right: Term): void => {
   const foreign = foreignColumn(left, right);
   if (foreign === undefined) return;
   logger.warn('entity.invariant.foreign_column', {
-    cause: `invariant.eq: ${foreign}. What is compared is ${left.entity}'s own ${written(right)}; the next major refuses this`,
-    fix: `c.${written(left)}.eq(c.${written(right)})   # the same rule, off this entity's own c; a rule over two tables is a check in the action that writes`,
+    cause: `invariant.eq: ${foreign}. Both are read by name off the table the rule is written for; the next major refuses this`,
+    fix: `c.${left.written}.eq(c.${right.written})   # the same rule, off this entity's own c; a rule over two tables is a check in the action that writes`,
   });
 };
 

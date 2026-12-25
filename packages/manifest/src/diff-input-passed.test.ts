@@ -44,6 +44,34 @@ describe('unit · an enum that only grew passed 33.2.0', () => {
     expect(diffPayload('p', before, after).map(({ kind }) => kind)).not.toContain('breaking');
   });
 
+  test('the words are the ones below the member that moved, and no sibling’s', () => {
+    const words = (more: boolean) => t.enum(more ? ['all', 'team'] : ['all']);
+    // `tone` starts as `to` does, and is another member.
+    const of = (at: (more: boolean) => AnySchema) => {
+      const [before, after] = [false, true].map((more) =>
+        published(t.object({ to: at(more), tone: t.enum(more ? ['a', 'b'] : ['a']) })),
+      );
+      return told(before, after).filter(([kind]) => kind === 'deferred');
+    };
+    const note = (member: string) => `"team" added at p.at.${member}; ${SHARED}`;
+    expect(of((more) => by(words(more)))).toEqual([['deferred', 'p.at.to', note('to.to')]]);
+    expect(of((more) => t.array(by(words(more))))).toEqual([
+      ['deferred', 'p.at.to[]', note('to[].to')],
+    ]);
+    const lists = (more: boolean) => t.union(t.array(words(more)), t.array(t.literal('team')));
+    expect(of(lists)).toEqual([['deferred', 'p.at.to', note('to[]')]]);
+    expect(of((more) => t.record(by(words(more))))).toEqual([
+      ['deferred', 'p.at.to.*', note('to.to')],
+    ]);
+    // A variant is named in the path of a change, and in no list's.
+    const tagged = (more: boolean) =>
+      t.union(
+        t.object({ kind: t.literal('a'), who: by(words(more)) }),
+        t.object({ kind: t.literal('b') }),
+      );
+    expect(of(tagged)).toEqual([['deferred', 'p.at.to[kind=a].who', note('to.who.to')]]);
+  });
+
   test('a word nobody else reads is additive, and no warning', () => {
     const words = (...list: [string, ...string[]]) => published(t.union(t.enum(list), t.number));
     expect(kinds(words('a'), words('a', 'b'))).toEqual(['additive']);
@@ -76,7 +104,7 @@ describe('unit · a schema that refers to itself', () => {
 
   test('an optional member, or a list in another order, passed and passes', () => {
     expect(told(tree({}), tree({ note: { type: 'string' } }))).toEqual([
-      ['additive', 'p', 'input gained optional members'],
+      ['additive', 'p', 'gained optional members'],
     ]);
     expect(told(tree({}, ['a', 'b']), tree({}, ['b', 'a']))).toEqual([]);
   });

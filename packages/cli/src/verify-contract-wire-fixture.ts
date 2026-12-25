@@ -17,7 +17,7 @@ type Members = Readonly<Record<string, Spec>>;
 
 export const AT = '2026-03-04T05:06:07.089Z';
 const post = entity('wire_proof_posts', { columns: { id: uuid().primaryKey(), title: text() } });
-const ROW = { id: '3b241101-e2bb-4255-8caf-4136c566a962', title: 'x' };
+export const ROW = { id: '3b241101-e2bb-4255-8caf-4136c566a962', title: 'x' };
 
 export function schemaOf(spec: Spec): AnySchema {
   switch (spec.k) {

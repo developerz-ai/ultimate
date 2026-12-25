@@ -253,8 +253,11 @@ export class OfflineQueue {
       if (mutation.faultedAt !== faultedAt) return mutation;
       // The caller is told it was not taken, so nothing may send it, and the key is as it was: the
       // refused write it held is the person's still, and what the disk says of it counts as before.
-      if (this.#mutations.holds(mutation)) this.#mutations.delete(key);
-      if (before) this.#mutations.add(before);
+      // Not once the key was let go of meanwhile, or queued again: that is the later word on it.
+      if (this.#mutations.holds(mutation)) {
+        this.#mutations.delete(key);
+        if (before) this.#mutations.add(before);
+      }
       if (owed === undefined) this.#disk.refused.delete(key);
       else this.#disk.refused.set(key, owed);
       throw error;

@@ -20,7 +20,7 @@ import { devPanels } from './dev-dashboard';
 import { createInvalidationLog } from './dev-dashboard-invalidations';
 import { declareDevEnvironment, needsDevEnvironmentDeclaration } from './dev-environment';
 import { dialableUrl } from './dev-host';
-import { portTaken } from './dev-lock';
+import { portTakenError } from './dev-lock';
 import { createStatementLedger } from './dev-n-plus-one';
 import type { DevState } from './dev-rebuild';
 import { buildGeneration, devRebuilder } from './dev-rebuild';
@@ -338,7 +338,7 @@ async function bootDev(
     // found the port free, and the boot took seconds to reach it.
     if (!isAddressInUse(error)) throw error;
     const hostname = options.hostname ?? DEV_BINDING.hostname;
-    throw await portTaken({ port: options.port, hostname });
+    throw await portTakenError({ port: options.port, hostname });
   });
   acquired.push(() => running.stop());
 

@@ -5,6 +5,7 @@
 
 import { renderCauseValue, renderFixShellArg, UltimateError } from '@ultimat3/core';
 import type { DrillFailure } from './drill-verdict';
+import { psqlTo } from './psql-line';
 
 const DRILL_PLACEHOLDER = '<the drill the cause names>';
 
@@ -47,14 +48,9 @@ export class DrillFailedError extends UltimateError {
 
 /** A paste that does by hand what the drop could not: terminate the slot holder, then drop. */
 function dropFix(adminUrl: string, database: string): string {
-  const url = new URL(adminUrl);
   const db = renderFixShellArg(database, '<database>');
-  const host = renderFixShellArg(url.hostname, '<host>');
-  const port = renderFixShellArg(url.port || '5432', '<port>');
-  const user = renderFixShellArg(decodeURIComponent(url.username), '<user>');
-  const admin = renderFixShellArg(url.pathname.slice(1) || 'postgres', '<admin database>');
   return (
-    `psql -h ${host} -p ${port} -U ${user} -d ${admin}` +
+    psqlTo(adminUrl) +
     ` -c "select pg_terminate_backend(active_pid) from pg_replication_slots where database = '${db}'"` +
     ` -c 'select pg_sleep(1)' -c 'DROP DATABASE IF EXISTS ${db} WITH (FORCE)'`
   );

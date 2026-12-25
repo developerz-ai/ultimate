@@ -9,8 +9,6 @@ import { rm } from 'node:fs/promises';
 // why: Bun ships no path API; the entry is written INSIDE the package so `@ultimat3/action`
 // resolves through the workspace exactly as an island's import does.
 import { join } from 'node:path';
-import { describeErrorCode } from '@ultimat3/core';
-import './index';
 import { ACTION_ERROR_TITLES } from './error-titles';
 import { ACTION_SERVER_ERROR_TITLES } from './error-titles-server';
 
@@ -62,6 +60,15 @@ const client = rpc({
 export const refused = await client.saveName({ name: '' }).then(() => undefined, (error) => error);
 `;
 
+/** One typed call that a gateway answers in the app's place: no problem document to take a code from. */
+const GATEWAY_ANSWER = `import { rpc } from '@ultimat3/action';
+const client = rpc({
+  baseUrl: 'http://app.test',
+  fetch: async () => new Response('<h1>Bad Gateway</h1>', { status: 502 }),
+});
+export const refused = await client.saveName({ name: '' }).then(() => undefined, (error) => error);
+`;
+
 describe('an island over the action barrel', () => {
   test('with a typed call: the titles a page constructs, and no other', async () => {
     const { code, modules, loaded } = await island('typed-call', TYPED_CALL);
@@ -81,6 +88,26 @@ describe('an island over the action barrel', () => {
     });
   }, 60_000);
 
+  // A code raised in the page has no server to bring its title. Read off the built chunk, so what
+  // `client.ts` reaches is found wherever it is declared. A new one of ours belongs in
+  // `error-titles.ts`; core's are titled from their names, by design (`@ultimat3/core/page`).
+  test('the codes the typed client raises by itself: ours titled, the rest core`s', async () => {
+    const { code, loaded } = await island('gateway-answer', GATEWAY_ANSWER);
+    const raised = [...code.matchAll(/\bcode: "(X_[A-Z0-9_]+)"/g)].map((match) => match[1]);
+    expect([...new Set(raised)].sort()).toEqual([
+      'X_ACTION_HTTP_PATH_INVALID',
+      'X_CLIENT_RECORD_ENVELOPE_INVALID',
+      'X_CLIENT_SCOPE_CHANGED',
+      'X_CLIENT_TRANSPORT_FAILED',
+      'X_CONTRACT_DRIFT',
+      'X_ERROR_CODE_DUPLICATE',
+    ]);
+    // Spelled any other way, a constant or an argument, it is still in the chunk by name.
+    const untitled = Object.keys(ACTION_SERVER_ERROR_TITLES).filter((name) => code.includes(name));
+    expect(untitled).toEqual([]);
+    expect(loaded['refused']).toMatchObject({ code: 'X_CLIENT_TRANSPORT_FAILED' });
+  }, 60_000);
+
   test('with none: no title and no class at all', async () => {
     const { code, modules } = await island(
       'no-call',
@@ -95,12 +122,27 @@ describe('an island over the action barrel', () => {
   }, 60_000);
 });
 
-test('a server process that imports the package has every title registered, once', () => {
-  const tables = [ACTION_ERROR_TITLES, ACTION_SERVER_ERROR_TITLES];
+// In a process of its own: this one imports both tables, which registers them whatever the barrel does.
+test('a server process that imports the package has every title registered, once', async () => {
   expect(
     Object.keys(ACTION_ERROR_TITLES).filter((code) => code in ACTION_SERVER_ERROR_TITLES),
   ).toEqual([]);
-  for (const [code, title] of tables.flatMap((table) => Object.entries(table))) {
-    expect([code, describeErrorCode(code).title]).toEqual([code, title]);
-  }
-});
+  const titles = { ...ACTION_ERROR_TITLES, ...ACTION_SERVER_ERROR_TITLES };
+  const script = `import '@ultimat3/action';
+import { describeErrorCode } from '@ultimat3/core';
+const codes = ${JSON.stringify(Object.keys(titles))};
+const titles = codes.map((code) => [code, describeErrorCode(code).title]);
+await Bun.write(Bun.stdout, JSON.stringify(Object.fromEntries(titles)));`;
+  const run = Bun.spawn([process.execPath, '-e', script], {
+    cwd: import.meta.dir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [out, err, exit] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ]);
+  expect({ exit, err }).toEqual({ exit: 0, err: '' });
+  expect(JSON.parse(out)).toEqual(titles);
+}, 60_000);
