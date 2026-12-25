@@ -43,7 +43,7 @@ export interface DocsToolOptions {
    * A `{ name }` / `{ uri }` miss. `'error'` (default): `X_MCP_TOOL_UNKNOWN`, pointing at `docs({})`
    * (with the tenant the call named, on a `tenant:` server).
    * `'closest'`: a text answer, `No doc at that URI. Closest:` (`No doc named "<name>".` for a
-   * name) with up to three URIs this caller can read, then `Full list: docs({})`.
+   * name) with up to three URIs this caller can read, then `Full list: docs({})`, tenant likewise.
    */
   readonly miss?: 'error' | 'closest';
 }
@@ -108,6 +108,7 @@ export function recipesTool(
     destructive: false,
     async handle(args, caller: McpCaller): Promise<McpToolResult> {
       const visible = await recipesFor(recipes, extra, target(), caller);
+      const call: DocsCall = (name) => target().docsCall(caller, name);
       const named =
         typeof args['name'] === 'string'
           ? args['name']
@@ -118,13 +119,13 @@ export function recipesTool(
         const uri = uriOfKey(named);
         const found = visible.find((entry) => uriOf(entry.recipe) === uri);
         if (found === undefined) {
-          if (options.miss !== 'closest') throw notFound(named, target().listingCall(caller));
-          return text(missed(visible, named, typeof args['name'] === 'string'));
+          if (options.miss !== 'closest') throw notFound(named, call());
+          return text(missed(visible, named, typeof args['name'] === 'string', call()));
         }
         return text(renderRecipe(found.recipe));
       }
       if (typeof args['q'] === 'string' && args['q'].trim() !== '') {
-        return text(answerQuery(visible, args['q']));
+        return text(answerQuery(visible, args['q'], call));
       }
       if (options.index === 'map') return text(renderMap(visible));
       return text(JSON.stringify({ recipes: visible.map(row) }));
@@ -165,15 +166,18 @@ function renderMap(visible: readonly SourcedRecipe[]): string {
   return `${[...sections].map(([section, lines]) => `# ${section}\n${lines.join('\n')}`).join('\n\n')}\n`;
 }
 
+/** The `docs` call this caller sends to read recipe `name`, or with none to list them all. */
+type DocsCall = (name?: string) => string;
+
 /** The best match inlined, with the runners-up named; a miss names the nearest instead. */
-function answerQuery(visible: readonly SourcedRecipe[], q: string): string {
+function answerQuery(visible: readonly SourcedRecipe[], q: string, call: DocsCall): string {
   const sources = new Map(visible.map((entry) => [uriOf(entry.recipe), entry]));
   const { matches, nearest } = rankRecipes(
     visible.map((entry) => entry.recipe),
     q,
   );
   const line = (recipe: McpRecipe) =>
-    `- docs({ name: '${recipeKey(recipe)}' }) — ${oneLine(recipe.title)}${yours(sources.get(uriOf(recipe)))}`;
+    `- ${call(recipeKey(recipe))} — ${oneLine(recipe.title)}${yours(sources.get(uriOf(recipe)))}`;
   const [best, ...rest] = matches;
   if (best !== undefined) {
     const related = rest.slice(0, 4);
@@ -202,18 +206,23 @@ function notFound(name: string, listing: string): UltimateError {
  * `miss: 'closest'`: a miss is an answer, not an error — the closest URIs this caller can read, then the full list.
  * Ranked over the visible recipes only, so hidden and unknown are one answer and nothing is probed.
  */
-function missed(visible: readonly SourcedRecipe[], asked: string, byName: boolean): string {
+function missed(
+  visible: readonly SourcedRecipe[],
+  asked: string,
+  byName: boolean,
+  listing: string,
+): string {
   const head = byName ? `No doc named ${JSON.stringify(asked)}.` : 'No doc at that URI.';
   const { matches, nearest } = rankRecipes(
     visible.map((entry) => entry.recipe),
     asked.replace(/^docs:\/\//, ''),
   );
   const closest = (matches.length > 0 ? matches : nearest).slice(0, CLOSEST);
-  if (closest.length === 0) return `${head}\nFull list: docs({})\n`;
+  if (closest.length === 0) return `${head}\nFull list: ${listing}\n`;
   const lines = closest.map(
     (recipe) => `- ${uriOf(recipe)}  ${oneLine(recipe.title)}${yours(sourced(visible, recipe))}`,
   );
-  return `${head} Closest:\n${lines.join('\n')}\nFull list: docs({})\n`;
+  return `${head} Closest:\n${lines.join('\n')}\nFull list: ${listing}\n`;
 }
 
 const sourced = (visible: readonly SourcedRecipe[], recipe: McpRecipe): SourcedRecipe | undefined =>

@@ -4,7 +4,8 @@
 // per call is judged as `diff-meter.ts` judges a per-call meter.
 
 import type { ManifestChange } from './diff-change';
-import type { ActionFact, RateLimitFact } from './schema';
+import type { ActionFact } from './schema';
+import type { RateLimitFact } from './schema-limits';
 
 /** A limit resolved per call: only its window is a static fact. */
 interface PerCallReading {

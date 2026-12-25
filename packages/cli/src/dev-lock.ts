@@ -17,7 +17,7 @@
 // why: Bun has no hard link, mkdir or unlink — and `linkSync` is the one-syscall atomic
 // create-if-absent the claim rests on.
 import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { isDraining, stringField, UltimateError } from '@ultimat3/core';
+import { stringField, UltimateError } from '@ultimat3/core';
 import { commandName } from './dev-command-name';
 import {
   DevLockUnreadableError,
@@ -28,6 +28,7 @@ import {
   clearLock,
   DEV_LOCK_FILE,
   type DevLock,
+  handOver,
   holdsLock,
   isCopiedLock,
   isProcessAlive,
@@ -245,6 +246,8 @@ export interface PreflightInput {
   readonly embeddedDb?: boolean;
   /** This process's supervisor (`supervisorPid`): a lock it holds is this claim's to take over. */
   readonly supervisor?: number | undefined;
+  /** The supervisor picked this port (`PORT_PICKED`): refused, the lock is its for the next try. */
+  readonly picked?: boolean;
   /** Injected by the test; `isPortBound` in production. */
   readonly portBound?: (port: number, hostname: string) => boolean;
   readonly alive?: (pid: number) => boolean;
@@ -261,10 +264,12 @@ export interface PreflightResult {
    * Give the directory back. The caller runs it when the boot it was preflighting FAILED —
    * `serve.ts`'s `releaseBoot` shape — because a claim held by a process that gave up refuses
    * every later boot in that shell for a pid that is gone. Taken from the supervisor, it goes back
-   * to it, `waiting`: it starts another child on the next save, and `x stop` must find it. Not when
-   * this process was told to stop, which ends the supervisor too.
+   * to it, `waiting`: it starts another child on the next save, and `x stop` must find it.
+   *
+   * `nobody` when this process was told to stop, which ends the supervisor too; `supervisor` when
+   * that one starts another child at once (a picked port was taken), whoever had the lock before.
    */
-  release(): void;
+  release(to?: 'nobody' | 'supervisor'): void;
 }
 
 /** Rounds of claim-or-clear before the lock is reported unreadable, and the wait on a busy steal. */
@@ -335,6 +340,21 @@ async function claimOrClearStale(
   });
 }
 
+/** The refusal of a taken web port, whoever met it: this preflight, or the bind seconds later. */
+export async function portTaken(
+  input: Pick<PreflightInput, 'port' | 'hostname' | 'portBound' | 'holder'>,
+): Promise<DevPortInUseError> {
+  const bound = input.portBound ?? isPortBound;
+  return new DevPortInUseError({
+    port: input.port,
+    // A pair, never `port + 1`: `x dev` binds two ports, so the holder is most often another
+    // `x dev` whose sync role already sits on `port + 1`. Asked, because a third may sit on the
+    // next pair, and a fix naming it fails again.
+    suggestion: await freeDevPortPair(input.port, (port) => !bound(port, input.hostname)),
+    holder: await (input.holder ?? portOwner)(input.port),
+  });
+}
+
 /**
  * Run before anything boots, and it CLAIMS: it returns holding the directory, never having merely
  * looked at it.
@@ -351,7 +371,6 @@ async function claimOrClearStale(
  */
 export const preflight = async (input: PreflightInput): Promise<PreflightResult> => {
   const alive = input.alive ?? isProcessAlive;
-  const bound = input.portBound ?? isPortBound;
   const path = lockPath(input.stateDir);
   // The lock lives inside the state directory, which the database has not created yet — this runs
   // before anything boots, which is the whole point of it.
@@ -376,24 +395,18 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
       : { supervisor: { pid: input.supervisor, ...(await startedOf(input.supervisor)) } }),
   };
   const { clearedStale, from } = await claimOrClearStale(input, path, mine, alive);
-  const release = (): void => {
-    if (from === undefined || isDraining()) clearLock(input.stateDir);
+  const release: PreflightResult['release'] = (to) => {
+    if (to === 'supervisor') handOver(input.stateDir, mine);
+    else if (from === undefined || to === 'nobody') clearLock(input.stateDir);
     else if (holdsLock(input.stateDir)) putLock(input.stateDir, { ...from, waiting: true });
   };
 
-  if (bound(input.port, input.hostname)) {
+  if ((input.portBound ?? isPortBound)(input.port, input.hostname)) {
     // Released before the throw: the remedy this refusal prints is `x dev --port <n>`, and a claim
     // left behind would answer that command with X_DEV_ALREADY_RUNNING naming the process that
     // just exited on it.
-    release();
-    throw new DevPortInUseError({
-      port: input.port,
-      // A pair, never `port + 1`: `x dev` binds two ports, so the holder is most often another
-      // `x dev` whose sync role already sits on `port + 1`. Asked, because a third may sit on the
-      // next pair, and a fix naming it fails again.
-      suggestion: await freeDevPortPair(input.port, (port) => !bound(port, input.hostname)),
-      holder: await (input.holder ?? portOwner)(input.port),
-    });
+    release(input.picked === true ? 'supervisor' : undefined);
+    throw await portTaken(input);
   }
   return { clearedStale, lock: mine, release };
 };

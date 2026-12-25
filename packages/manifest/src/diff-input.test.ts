@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { diffInput, onlyAddsOptionalProperties } from './diff-input';
+import { diffInput } from './diff-input';
 
 const schema = (properties: Record<string, unknown>, required: string[], extra = {}) => ({
   type: 'object',
@@ -9,26 +9,43 @@ const schema = (properties: Record<string, unknown>, required: string[], extra =
   ...extra,
 });
 const before = schema({ bank: { type: 'string' }, reference: { type: 'string' } }, ['bank']);
+const kinds = (was: unknown, now: unknown) => diffInput('q', was, now).map((change) => change.kind);
 
 describe('an input schema change', () => {
-  test('a removed, retyped or newly required property is breaking', () => {
-    for (const after of [
-      schema({ bank: { type: 'string' } }, ['bank']),
-      schema({ bank: { type: 'number' }, reference: { type: 'string' } }, ['bank']),
-      schema({ bank: { type: 'string' }, reference: { type: 'string' } }, ['bank', 'reference']),
-      schema(
-        { bank: { type: 'string' }, reference: { type: 'string' }, trigger: { type: 'string' } },
-        ['bank', 'trigger'],
-      ),
-      schema({ bank: { type: 'string' }, reference: { type: 'string' } }, ['bank'], {
-        additionalProperties: true,
-      }),
-      { type: 'array' },
-    ]) {
-      expect(diffInput('actions.a.input', before, after, 'input schema changed')).toEqual([
-        { kind: 'breaking', path: 'actions.a.input', detail: 'input schema changed' },
+  test('a removed, retyped or newly required property is breaking, at its own path', () => {
+    const cases: [unknown, string, string][] = [
+      [schema({ bank: { type: 'string' } }, ['bank']), '.reference', 'member removed'],
+      [
+        schema({ bank: { type: 'number' }, reference: { type: 'string' } }, ['bank']),
+        '.bank',
+        'type string -> number',
+      ],
+      [
+        schema({ bank: { type: 'string' }, reference: { type: 'string' } }, ['bank', 'reference']),
+        '.reference',
+        'member now required',
+      ],
+      [
+        schema(
+          { bank: { type: 'string' }, reference: { type: 'string' }, trigger: { type: 'string' } },
+          ['bank', 'trigger'],
+        ),
+        '.trigger',
+        'required member added',
+      ],
+      [{ type: 'array' }, '', 'type object -> array'],
+    ];
+    for (const [after, member, detail] of cases) {
+      expect(diffInput('actions.a.input', before, after)).toEqual([
+        { kind: 'breaking', path: `actions.a.input${member}`, detail },
       ]);
     }
+  });
+
+  test('a closed object opened to undeclared members refuses nothing it took', () => {
+    const after = { ...before, additionalProperties: true };
+    expect(kinds(before, after)).toEqual(['additive']);
+    expect(kinds(after, before)).toEqual(['breaking']);
   });
 
   test('a new optional property is additive: every old payload still parses', () => {
@@ -36,8 +53,8 @@ describe('an input schema change', () => {
       { bank: { type: 'string' }, reference: { type: 'string' }, trigger: { enum: ['user'] } },
       ['bank'],
     );
-    expect(diffInput('actions.a.input', before, after, 'x')).toEqual([
-      { kind: 'additive', path: 'actions.a.input', detail: 'input gained optional properties' },
+    expect(diffInput('actions.a.input', before, after)).toEqual([
+      { kind: 'additive', path: 'actions.a.input.trigger', detail: 'member added' },
     ]);
   });
 
@@ -47,22 +64,21 @@ describe('an input schema change', () => {
       ...open,
       properties: { ...open.properties, trigger: { type: 'string' } },
     };
-    expect(onlyAddsOptionalProperties(open, openAfter)).toBe(false);
+    expect(kinds(open, openAfter)).toEqual(['breaking']);
     const { additionalProperties: _drop, ...omitted } = before;
     expect(
-      onlyAddsOptionalProperties(omitted, {
+      kinds(omitted, {
         ...omitted,
         properties: { ...omitted.properties, trigger: { type: 'string' } },
       }),
-    ).toBe(false);
+    ).toEqual(['breaking']);
   });
 
-  test('the same schema is no change; a non-object schema is never additive', () => {
-    expect(diffInput('p', before, structuredClone(before), 'x')).toEqual([]);
-    expect(onlyAddsOptionalProperties({ type: 'string' }, { type: 'string', minLength: 1 })).toBe(
-      false,
-    );
-    expect(onlyAddsOptionalProperties(null, before)).toBe(false);
+  test('the same schema is no change; a new bound, or no schema at all, is never additive', () => {
+    expect(diffInput('p', before, structuredClone(before))).toEqual([]);
+    expect(kinds({ type: 'string' }, { type: 'string', minLength: 1 })).toEqual(['breaking']);
+    expect(kinds(null, before)).toEqual(['breaking']);
+    expect(kinds(before, undefined)).toEqual(['breaking']);
   });
 });
 
@@ -71,33 +87,38 @@ describe('an input enum change', () => {
     schema({ topic: { enum: values } }, ['topic'], extra);
 
   test('a widened enum is additive: every old payload still parses', () => {
-    expect(diffInput('actions.a.input', topics(['a', 'b']), topics(['a', 'b', 'c']), 'x')).toEqual([
-      { kind: 'additive', path: 'actions.a.input', detail: 'input accepts more enum values' },
+    expect(diffInput('actions.a.input', topics(['a', 'b']), topics(['a', 'b', 'c']))).toEqual([
+      { kind: 'additive', path: 'actions.a.input.topic', detail: 'value added: "c"' },
     ]);
   });
 
-  test('a removed enum value, or a widening beside any other change, is breaking', () => {
-    for (const after of [
-      topics(['a']),
-      topics(['a', 'c']),
-      topics(['a', 'b', 'c'], { additionalProperties: true }),
-      schema({ topic: { enum: ['a', 'b', 'c'] }, more: { type: 'string' } }, ['topic', 'more']),
-    ]) {
-      expect(diffInput('actions.a.input', topics(['a', 'b']), after, 'x')).toEqual([
-        { kind: 'breaking', path: 'actions.a.input', detail: 'x' },
+  test('a removed enum value is breaking, and so is a widening beside a break', () => {
+    const cases: [unknown, string, string][] = [
+      [topics(['a']), '.topic', 'value removed: "b"'],
+      [topics(['a', 'c']), '.topic', 'value removed: "b"'],
+      [
+        schema({ topic: { enum: ['a', 'b', 'c'] }, more: { type: 'string' } }, ['topic', 'more']),
+        '.more',
+        'required member added',
+      ],
+    ];
+    for (const [after, member, detail] of cases) {
+      const changes = diffInput('actions.a.input', topics(['a', 'b']), after);
+      expect(changes.filter((change) => change.kind === 'breaking')).toEqual([
+        { kind: 'breaking', path: `actions.a.input${member}`, detail },
       ]);
     }
   });
 
   test('a widened anyOf branch, the other untouched, is additive', () => {
     const union = (values: string[]) => ({ anyOf: [{ enum: values }, { type: 'number' }] });
-    expect(diffInput('q', union(['a']), union(['a', 'b']), 'x')).toEqual([
-      { kind: 'additive', path: 'q', detail: 'input accepts more enum values' },
+    expect(diffInput('q', union(['a']), union(['a', 'b']))).toEqual([
+      { kind: 'additive', path: 'q', detail: 'value added: "b"' },
     ]);
   });
 
   test('a reordered enum is no change', () => {
-    expect(diffInput('q', topics(['a', 'b']), topics(['b', 'a']), 'x')).toEqual([]);
+    expect(diffInput('q', topics(['a', 'b']), topics(['b', 'a']))).toEqual([]);
   });
 
   test('a widening where accepting more can refuse an old payload is breaking', () => {
@@ -136,7 +157,7 @@ describe('an input enum change', () => {
       ],
     ];
     for (const [was, now] of pairs) {
-      expect(diffInput('q', was, now, 'x')).toEqual([{ kind: 'breaking', path: 'q', detail: 'x' }]);
+      expect(kinds(was, now)).toContain('breaking');
     }
   });
 });

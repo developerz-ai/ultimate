@@ -2,6 +2,18 @@
 // not disagree: `x doctor` reports it as a finding, and `startSync` asks it after a bind failure to
 // name the real cause instead of rendering a caught `Error` into a refusal.
 
+import { stringField } from '@ultimat3/core';
+
+/** Only a taken port counts: a machine without IPv6 refuses `::1` too, and nobody holds it there. */
+const takenOn = (hostname: string, port: number): boolean => {
+  try {
+    Bun.serve({ hostname, port, fetch: () => new Response('') }).stop(true);
+    return false;
+  } catch (error) {
+    return stringField(error, 'code') === 'EADDRINUSE';
+  }
+};
+
 /**
  * Binds and immediately releases. `Bun.serve({ port: 0 })` ALWAYS succeeds — the kernel picks —
  * so 0 is answered `true` without opening anything: a probe that cannot fail is worse than none,
@@ -9,6 +21,9 @@
  */
 export async function portFree(port: number): Promise<boolean> {
   if (port === 0) return true;
+  // By name: a bind with no hostname is IPv4 alone, and `x dev` listens on `localhost`, which is
+  // `::1` on many machines — another one's port was "free".
+  if (takenOn('::1', port)) return false;
   try {
     const server = Bun.serve({ port, fetch: () => new Response('') });
     await server.stop(true);

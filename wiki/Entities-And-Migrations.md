@@ -696,9 +696,9 @@ already declares, so the fix reaches loops that are already written.
 | Never shared with | a different scope key (another tenant, another soft-delete visibility, another projection, another entity), another client, or a lookup after any write |
 | A cache fill | uses no row read before the last bust of its tag, by any process (`As of 2026-12`): the entry is served to everyone. A loop of cold cached lookups is still one statement, and a few more after a bust; while the shared tier cannot be asked, one each |
 | Scope | the tenant predicate and `deleted_at is null` are inside the preload statement — it is the statement each single lookup would have sent, widened to the page's ids — so a page's ids can never resolve rows outside the reader's own scope |
-| A write | drops everything preloaded, of any entity, before the statement goes out: a trigger or a cascade rewrites rows the statement never named. After it the page is read back 8 ids at a time, then 64, then 512 |
+| A write | drops everything preloaded, of any entity, before the statement goes out: a trigger or a cascade rewrites rows the statement never named. After it the page is read back 8 ids at a time, then 64, then 512, then up to the 2,000 rows one request holds |
 | Lifetime | one request. What is held is the ids, not the rows, keyed by context identity |
-| Wide pages | past 500 ids, whole statements — the same bound the microtask batch has |
+| Wide pages | one statement names at most 500 ids, the same bound the microtask batch has: a wider read is several, one after another (512 ids are two) |
 | Outside a request | a job, a script: a page leaves nothing behind, and every lookup is the statement it always was |
 
 ## Preload states a relation the loop would infer

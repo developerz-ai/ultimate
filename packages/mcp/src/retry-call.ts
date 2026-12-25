@@ -11,7 +11,7 @@ export interface RetryCall {
   readonly args: Readonly<Record<string, unknown>>;
 }
 
-/** One argument of the call. No `echo`: the caller holds the value, and only its name is said. */
+/** One argument of the call. Without `echo` only its name is said, and the caller resends its value. */
 interface Argument {
   readonly name: string;
   readonly text: string;

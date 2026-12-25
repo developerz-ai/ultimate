@@ -4,7 +4,7 @@
 
 // why: Bun ships no path API; the finding names its file from the app root.
 import { resolve } from 'node:path';
-import { nearestName } from '@ultimat3/core';
+import { nearestName, stripComments } from '@ultimat3/core';
 import { installablePackage } from './app-load-unresolved';
 import { commentSafe } from './comment-safe';
 import { CATALOG_PACKAGES } from './error-catalog';
@@ -14,11 +14,13 @@ import { quoteArg } from './shell-quote';
 const SCOPE = '@ultimat3/';
 export const FRAMEWORK_PACKAGES: readonly string[] = [...CATALOG_PACKAGES, '@ultimat3/cli'];
 
-/** The line of `file` that imports `specifier`: the first one, when no line spells it. */
+/** The line of `file` that imports `specifier`, never a comment's: the first one, when none spells it. */
 async function importLine(file: string, specifier: string): Promise<number> {
-  const text = await Bun.file(file)
-    .text()
-    .catch(() => '');
+  const text = stripComments(
+    await Bun.file(file)
+      .text()
+      .catch(() => ''),
+  );
   const at = text.split('\n').findIndex((line) => /['"]([^'"]+)['"]/.exec(line)?.[1] === specifier);
   return Math.max(at, 0) + 1;
 }

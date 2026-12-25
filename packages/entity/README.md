@@ -360,7 +360,9 @@ export const publishable = entity('publishable', {
 ```
 
 `eq` and `atLeast` take a column of the same row as well as a value: `c.endsAt.atLeast(c.startsAt)` is
-`check (ends_at >= starts_at)`, over two numbers, two instants or two days (`As of 2026-12`).
+`check (ends_at >= starts_at)`, over two numbers, two instants or two days (`As of 2026-12`). A column of another entity
+(`whereColumns(orgs).seats`) is refused by `atLeast` and logged by `eq`
+(`entity.invariant.foreign_column`), which compares this table's own column of that name.
 
 A `satisfies(fn, [...])` that could be written this way should be: only one of the two reaches the
 database, and `x verify` reports the other as a rule the database does not know.

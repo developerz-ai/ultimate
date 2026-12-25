@@ -62,7 +62,10 @@ import styles from './page.module.scss';
 /** A row's height before it is measured: a title, a date, a two-line excerpt and the like row. */
 const ROW_ESTIMATE_PX = 140;
 
-/** Already translated, on the server: an island's props cross as JSON, so `t()` cannot travel. */
+/**
+ * An island's props cross as JSON, so `t()` cannot travel: every string here was translated on the
+ * server. `likes` alone crosses as its catalog forms, for a count only the browser knows.
+ */
 export interface FeedLabels {
   readonly empty: string;
   /** The list's accessible name. */

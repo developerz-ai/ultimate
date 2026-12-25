@@ -9,7 +9,9 @@ import type { LogSink } from '@ultimat3/core';
 import { ctxOf, installLogSink, runWithContext, tryUseContext, useContext } from '@ultimat3/core';
 import { clearRoutes, describePages } from './registry';
 import { isrController } from './render-isr';
+import { NOBODYS_PAGE } from './render-isr-calls';
 import { isrKeyIn, isrRouteWith } from './render-isr-fixture';
+import { STORE_AGAIN_MS, STORE_ANSWER_MS } from './render-isr-keep';
 import type { IsrStore, MemoryIsrStore } from './render-isr-store';
 import { memoryIsrStore } from './render-isr-store';
 import type { IsrController, IsrRendered } from './render-isr-types';
@@ -24,7 +26,7 @@ export type StoreCall =
   | 'sample'
   | 'bump'
   | 'any';
-type Upstream = 'well' | 'hangs' | 'throws' | 'answers 503';
+export type Upstream = 'well' | 'hangs' | 'throws' | 'answers 503' | 'is not to be kept';
 
 /** `@ultimat3/http`'s default `requestTimeoutMs`. */
 export const REQUEST_MS = 30_000;
@@ -56,6 +58,8 @@ export function deployment() {
     hangs: new Set<StoreCall>(),
     /** One page whose object never comes back, whatever is asked of it. */
     hungObject: undefined as string | undefined,
+    /** So many connections died: a call each takes one, and is never answered. */
+    dead: 0,
     /** A hung `get` answers what the store held when it was asked, not when it lands. */
     snapshots: false,
     /** The store hears the request it is asked in, as one over a database does. */
@@ -67,15 +71,22 @@ export function deployment() {
     /** And what a refusal takes: a connect timeout, a gateway's 503. */
     refuseMs: 0,
   };
-  /** Every call to the store begun so far, and those it has not answered: each holds a connection. */
-  const calls = { begun: [] as string[], open: new Map<string, number>(), most: 0 };
+  /**
+   * Every call to the store begun so far, and those it has not answered: each holds a connection. The
+   * most there were at once: reads of a page, and everything but those and the questions.
+   */
+  const calls = { begun: [] as string[], open: new Map<string, number>(), most: 0, mostReads: 0 };
   const holding = (name: string, by: 1 | -1): void => {
     calls.open.set(name, (calls.open.get(name) ?? 0) + by);
     calls.most = Math.max(calls.most, held());
+    calls.mostReads = Math.max(calls.mostReads, calls.open.get('get') ?? 0);
   };
   /** Not answered yet, a visitor's read and the question whether the store answers apart. */
   const held = (): number =>
-    [...calls.open].reduce((sum, [name, open]) => sum + (name === 'get' ? 0 : open), 0);
+    [...calls.open].reduce(
+      (sum, [name, open]) => sum + (name === 'get' || name === 'question' ? 0 : open),
+      0,
+    );
   let landing: { readonly name: StoreCall; readonly go: () => void }[] = [];
   let running = 0;
   /** The preload froze the process's clock, so time here is counted by hand, with the timers. */
@@ -84,8 +95,9 @@ export function deployment() {
   const over = <A extends readonly unknown[], T>(name: StoreCall, call: (...args: A) => T) =>
     async function counted(...args: A): Promise<T> {
       calls.begun.push(`${name} ${name === 'get' ? String(args[0]) : ''}`.trim());
-      holding(name, 1);
-      return await answering(name, call, args).finally(() => holding(name, -1));
+      const as = String(args[0]).startsWith(NOBODYS_PAGE) ? 'question' : name;
+      holding(as, 1);
+      return await answering(name, call, args).finally(() => holding(as, -1));
     };
   const answering = async <A extends readonly unknown[], T>(
     name: StoreCall,
@@ -100,7 +112,9 @@ export function deployment() {
     }
     const was = name === 'get' && at.snapshots ? call(...args) : undefined;
     const one = at.hungObject !== undefined && String(args[0]).startsWith(at.hungObject);
-    if (one || at.hangs.has('any') || at.hangs.has(name)) {
+    const died = at.dead > 0 && !String(args[0]).startsWith(NOBODYS_PAGE);
+    if (died) at.dead -= 1;
+    if (one || died || at.hangs.has('any') || at.hangs.has(name)) {
       await new Promise<void>((go) => landing.push({ name, go }));
     }
     if (at.storeMs > 0) await new Promise((done) => setTimeout(done, at.storeMs));
@@ -140,7 +154,9 @@ export function deployment() {
       if (how === 'hangs') await new Promise(() => undefined);
       if (at.renderMs > 0) await read(at.renderMs);
       if (how === 'throws') return await Promise.reject(new TypeError('the upstream refused'));
-      return how === 'well' ? `${build} ${rows}` : { html: 'try again', status: 503 };
+      if (how === 'answers 503') return { html: 'try again', status: 503 };
+      const page = `${build} ${rows}`;
+      return how === 'well' ? page : { html: page, status: 200, noStore: true };
     } finally {
       running -= 1;
     }
@@ -273,7 +289,7 @@ export const MINUTE = 60_000;
 export const STALE = { tags: [post], ttl: '1m' } as const;
 export const PURGE = { tags: [post], ttl: '1h', onInvalidate: 'purge' } as const;
 /** What anybody waits for a store that does not answer, and how often it is told again. */
-export const [STORE_MS, AGAIN_MS] = [2_000, 5_000];
+export const [STORE_MS, AGAIN_MS] = [STORE_ANSWER_MS, STORE_AGAIN_MS];
 
 /** A deployment for each test of a file, in fake time; read it as `world()`. */
 export function everyTestDeployed(): () => ReturnType<typeof deployment> {

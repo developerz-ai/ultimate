@@ -8,6 +8,7 @@
 
 import type { HtmlDocument, HtmlEntry } from './html-document';
 import { htmlDocument } from './html-document';
+import { words } from './html-rules';
 import type { HtmlNode } from './html-tree';
 import { markupAnnounced, markupEnabled } from './html-visible';
 import type { AxNode } from './target';
@@ -109,16 +110,41 @@ const joined = (entries: readonly (HtmlEntry | undefined)[]): string => {
   return name;
 };
 
-/** `<label for=id>` first, then the label the control sits INSIDE: accname §4.3.2 D names both. */
-function labelOf(document: HtmlDocument, { node, index }: HtmlEntry): string | undefined {
-  const labels = document.entries.filter((entry) => entry.node.tag === 'label');
-  const { id } = node.attrs;
-  const named = labels.filter((label) => id !== undefined && label.node.attrs['for'] === id);
-  const around = labels.findLast((label) => label.index < index && index < label.end);
-  return nonEmpty(joined(named)) ?? nonEmpty(around?.text);
+/** Elements a `<label>` can name. */
+const LABELABLE = words('button input meter output progress select textarea');
+const labelable = ({ node: { tag, attrs } }: HtmlEntry): boolean =>
+  LABELABLE.has(tag) && !(tag === 'input' && attrs['type']?.toLowerCase() === 'hidden');
+
+interface LabelledPage {
+  readonly document: HtmlDocument;
+  /** Every control's labels, in document order. */
+  readonly labels: ReadonlyMap<HtmlEntry, readonly HtmlEntry[]>;
 }
 
-function nativeName(document: HtmlDocument, entry: HtmlEntry, role: string): string | undefined {
+/**
+ * A `<label>` names the element its `for` does, and with no `for` the first control inside it. Read
+ * in one pass, however many controls are asked about.
+ */
+function labelsOf(document: HtmlDocument): LabelledPage['labels'] {
+  const labels = new Map<HtmlEntry, HtmlEntry[]>();
+  let following: HtmlEntry | undefined;
+  // From the end, so the first control after a label's start is the last one passed.
+  for (const entry of document.entries.toReversed()) {
+    if (labelable(entry)) following = entry;
+    if (entry.node.tag !== 'label') continue;
+    const id = entry.node.attrs['for'];
+    const inside = following !== undefined && following.index < entry.end ? following : undefined;
+    const control = id === undefined ? inside : document.byId(id);
+    if (control === undefined || !labelable(control)) continue;
+    const found = labels.get(control);
+    if (found === undefined) labels.set(control, [entry]);
+    else found.push(entry);
+  }
+  for (const found of labels.values()) found.reverse();
+  return labels;
+}
+
+function nativeName(page: LabelledPage, entry: HtmlEntry, role: string): string | undefined {
   const { tag, attrs } = entry.node;
   const type = (attrs['type'] ?? '').toLowerCase();
   if (tag === 'img' || tag === 'area' || (tag === 'input' && type === 'image')) {
@@ -129,37 +155,39 @@ function nativeName(document: HtmlDocument, entry: HtmlEntry, role: string): str
     return nonEmpty(attrs['value']) ?? fallback;
   }
   if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-    const label = labelOf(document, entry);
+    const label = nonEmpty(joined(page.labels.get(entry) ?? []));
     if (label !== undefined) return label;
   }
   if (!NAMED_FROM_CONTENT.has(role)) return undefined;
   // Content includes a descendant image's `alt`: `<a href="/"><img alt="Home"></a>` is "Home".
-  const images = document.entries
-    .slice(entry.index + 1, entry.end)
-    .map(({ node }) => (node.tag === 'img' ? (node.attrs['alt'] ?? '') : ''));
-  return nonEmpty([entry.text, ...images].join(' '));
+  let content = entry.text;
+  for (let at = entry.index + 1; at < entry.end; at += 1) {
+    const inside = page.document.entries[at]?.node;
+    if (inside?.tag === 'img') content += ` ${inside.attrs['alt'] ?? ''}`;
+  }
+  return nonEmpty(content);
 }
 
 /** The accessible name, in the order accname walks the sources. `''` when nothing names it. */
-function nameOf(document: HtmlDocument, entry: HtmlEntry, role: string): string {
+function nameOf(page: LabelledPage, entry: HtmlEntry, role: string): string {
   const { attrs } = entry.node;
-  const labels = nonEmpty(attrs['aria-labelledby'])?.split(' ') ?? [];
-  const labelledBy = joined(labels.map((id) => document.byId(id)));
-  const text = role === 'textbox' || role === 'searchbox';
+  // Not `\s`: a no-break space is a character of an id.
+  const ids = (attrs['aria-labelledby'] ?? '').split(/[\t\n\f\r ]+/);
+  const labelledBy = joined(ids.map((id) => page.document.byId(id)));
+  const placeholderNames = role === 'textbox' || role === 'searchbox';
   return (
     nonEmpty(labelledBy) ??
     nonEmpty(attrs['aria-label']) ??
-    nativeName(document, entry, role) ??
+    nativeName(page, entry, role) ??
     nonEmpty(attrs['title']) ??
-    (text ? nonEmpty(attrs['placeholder']) : undefined) ??
+    (placeholderNames ? nonEmpty(attrs['placeholder']) : undefined) ??
     ''
   );
 }
 
 /**
- * Every match's node, in document order, at most `max`. One the markup hides — itself or anything
- * round it: `hidden`, `aria-hidden`, an inline `display: none` — is IGNORED with nothing computed,
- * which is the answer a browser's pruned subtree gives.
+ * Every match's node, in document order, at most `max`. One the markup hides (`markupAnnounced`) is
+ * IGNORED with nothing computed, which is the answer a browser's pruned subtree gives.
  */
 export async function htmlAccessibility(
   html: string,
@@ -167,6 +195,7 @@ export async function htmlAccessibility(
   max: number,
 ): Promise<readonly AxNode[]> {
   const document = htmlDocument(html);
+  const page: LabelledPage = { document, labels: labelsOf(document) };
   return (await document.select(selector)).slice(0, max).map((entry): AxNode => {
     const { node } = entry;
     if (!markupAnnounced(node)) return { role: '', name: '', ignored: true };
@@ -174,7 +203,7 @@ export async function htmlAccessibility(
     const told = DISABLEABLE.has(node.tag) || node.attrs['aria-disabled'] !== undefined;
     return {
       role,
-      name: nameOf(document, entry, role),
+      name: nameOf(page, entry, role),
       ...(told && !markupEnabled(node) ? { disabled: true } : {}),
       ignored: false,
     };

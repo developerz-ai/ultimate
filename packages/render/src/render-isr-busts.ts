@@ -9,6 +9,7 @@ import type { CacheTag } from '@ultimat3/cache';
 import { parseTag } from '@ultimat3/cache';
 import { runToCompletion } from '@ultimat3/core';
 import type { BuildPages } from './render-isr-builds';
+import { pageOf } from './render-isr-builds';
 import type { StorePulse } from './render-isr-calls';
 import { AT_ONCE, storeCalls } from './render-isr-calls';
 import {
@@ -25,6 +26,8 @@ import {
 
 /** Before the key of another build's copy, which is no page of this one: a page's begins with `/`. */
 const OTHERS = 'other build ';
+/** Before a page whose copies of the other builds a listing has yet to find. */
+const UNLISTED = 'other builds of ';
 
 export interface BustsOptions {
   readonly pages: BuildPages;
@@ -55,15 +58,18 @@ export interface Busts {
    * Waits for as long as the store goes on answering, and throws what it did not confirm.
    */
   bust(tags: readonly CacheTag[]): Promise<readonly string[]>;
-  /** One page. `false`: the store holds none. */
+  /**
+   * One page, in the copy of every build. `false`: the store holds none. Throws what it did not confirm of
+   * this build's: the others are told behind it when the listing that finds them is slow, or refused.
+   */
   mark(path: string): Promise<boolean>;
-  /** One page, as its route purges. Never throws: what failed is told again. */
+  /** This build's copy of a page, as its route purges. Never throws: what failed is told again. */
   takeDown(path: string): Promise<void>;
 }
 
 interface Owed {
   readonly at: number;
-  /** Somebody is telling the store, or has tried: only the repetition takes it up again. */
+  /** Somebody is telling the store, or has tried, or it is in doubt: only the repetition takes it up. */
   readonly begun: boolean;
   /** Nothing to take down if this holds. */
   readonly unless?: () => Promise<boolean>;
@@ -115,6 +121,15 @@ export function storeBusts({ pages, pulse, purges, ownedBy }: BustsOptions): Bus
   function settle(name: string, at: number): void {
     if ((owedPages.get(name)?.at ?? at) <= at) owedPages.delete(name);
   }
+  /** The keys the other builds hold these pages under. */
+  const othersOf = (keys: readonly string[], wanted: (key: string) => boolean): string[] =>
+    keys.filter(wanted).map((key) => `${OTHERS}${key}`);
+  const listing = () => ask('paths', 'listing', () => pages.held(), LISTING_MS);
+  async function markOthers(path: string): Promise<boolean> {
+    const { others } = await listing();
+    const theirs = othersOf(others, (key) => pageOf(key) === path);
+    return (await Promise.all(theirs.map(mark))).includes(true);
+  }
   /** One page told, and settled if the store did it. */
   async function one<T>(name: string, tell: () => Promise<T>): Promise<T> {
     const at = owePage(name, true);
@@ -148,7 +163,8 @@ export function storeBusts({ pages, pulse, purges, ownedBy }: BustsOptions): Bus
         refused.push(error);
       }
     };
-    const names = new Set(named);
+    const unlisted = named.filter((name) => name.startsWith(UNLISTED));
+    const names = new Set(named.filter((name) => !name.startsWith(UNLISTED)));
     let mine: readonly string[] = [];
     const owned = tags.length === 0 ? undefined : ownedBy(tags);
     if (owned !== undefined) {
@@ -160,15 +176,23 @@ export function storeBusts({ pages, pulse, purges, ownedBy }: BustsOptions): Bus
           ask('bump', `fence ${entity}`, () => tagFence.bump([entity]));
         await tried(async () => Promise.all(entitiesOf(tags).map(bump)));
       }
+    }
+    if (owned !== undefined || unlisted.length > 0) {
       await tried(async () => {
-        const held = await ask('paths', 'listing', () => pages.held(), LISTING_MS);
-        mine = held.mine.filter(owned);
-        const others = held.others.filter(owned).map((key) => `${OTHERS}${key}`);
+        const held = await listing();
+        if (owned !== undefined) mine = held.mine.filter(owned);
+        const wanted = new Set(unlisted.map((name) => name.slice(UNLISTED.length)));
+        const others = othersOf(
+          held.others,
+          (key) => owned?.(key) === true || wanted.has(pageOf(key)),
+        );
         // Each page is owed by itself from here, so one the store cannot take down is that page alone.
+        // And whatever a write of it in doubt says: the copy listed may be the one of before the bust.
         for (const name of [...mine, ...others]) {
           names.add(name);
           owedPages.set(name, { at: Math.max(owedPages.get(name)?.at ?? 0, at), begun: true });
         }
+        for (const name of unlisted) settle(name, at);
       });
     }
     if (refused.length === 0) {
@@ -254,6 +278,7 @@ export function storeBusts({ pages, pulse, purges, ownedBy }: BustsOptions): Bus
       (last !== since && tags.some((one) => (newest.get(one.entity) ?? 0) > since)),
     owe(path) {
       owePage(path, false);
+      owePage(`${UNLISTED}${path}`, false);
       left.resolve();
     },
     doubt(path, current) {
@@ -275,7 +300,14 @@ export function storeBusts({ pages, pulse, purges, ownedBy }: BustsOptions): Bus
       }
       return told(tags, named);
     },
-    mark: (path) => one(path, () => mark(path)),
+    async mark(path) {
+      const others = one(`${UNLISTED}${path}`, () => markOthers(path)).catch((error: unknown) => {
+        storeFailed('a bust', path, error);
+        return false;
+      });
+      const mine = await one(path, () => mark(path));
+      return (await others) || mine;
+    },
     takeDown: (path) =>
       one(path, () => remove(path)).then(
         () => undefined,

@@ -75,18 +75,19 @@ export function absoluteUrl(baseUrl: string, path: string): string {
  * request, and a request for `//evil.example/x` must not publish that host as the page's canonical.
  */
 export function linkUrl(baseUrl: string, url: string): string {
-  if (url.startsWith('//')) return `${URL.parse(baseUrl)?.protocol ?? 'https:'}${url}`;
+  if (url.startsWith('//')) return urlEscaped(`${URL.parse(baseUrl)?.protocol ?? 'https:'}${url}`);
   return /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)
     ? url
     : absoluteUrl(baseUrl, url);
 }
 
 /**
- * `//host/…`, where what follows the slashes can be a host: a dotted name, one with a port, or
- * `localhost`. `//pricing` and `//og/home.png` are what `/${path}` writes over a path that has its
- * slash already, and were pages and pictures of this site on every release before this rule.
+ * `//host/…`, where what follows the slashes can be a host: a dotted name, an IPv4 address, one with
+ * a port, or `localhost`. `//pricing` and `//og/home.png` are what `/${path}` writes over a path that
+ * has its slash already, and were pages and pictures of this site on every release before this rule.
  */
-const NAMES_A_HOST = /^\/\/(?:localhost|[^/?#]*(?:\.[a-z][^/?#.:]*|:\d+))(?:[:/?#]|$)/i;
+const NAMES_A_HOST =
+  /^\/\/(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|[^/?#]*(?:\.[a-z][^/?#.:]*|:\d+))(?:[:/?#]|$)/i;
 
 /** An address in a route's `meta`: `linkUrl`, but for the doubled slash that names no host. */
 export const authoredUrl = (baseUrl: string, value: string): string =>

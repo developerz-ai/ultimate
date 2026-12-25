@@ -4,7 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { diffRateLimit } from './diff-rate-limit';
-import type { ActionFact, RateLimitFact } from './schema';
+import type { ActionFact } from './schema';
+import type { RateLimitFact } from './schema-limits';
 
 const fact = (
   limit: { readonly fixed?: RateLimitFact; readonly perCall?: number } = {},

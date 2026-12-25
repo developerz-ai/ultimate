@@ -1,6 +1,10 @@
 @use '../tokens' as t;
 
 .bar {
+  // Exactly as high as `AppShell` says it is to what rests on top of it (`--shell-bottom`).
+  display: grid;
+  box-sizing: border-box;
+  min-block-size: calc(#{t.touch(bar)} + #{t.safe-area-inset(block-end)});
   @include t.safe-area-padding(block-end);
   @include t.safe-area-padding(inline);
   border-block-start: 1px solid t.role('line');

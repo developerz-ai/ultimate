@@ -27,7 +27,10 @@ export class OrderedEntries {
     return [...this.#byKey.values()];
   }
 
-  /** The first the server has not settled: what every other one waits behind. No walk past it. */
+  /**
+   * The first the server has not settled: what every other one waits behind. The refused in front of it
+   * are walked past on each read, until the page dismisses them.
+   */
   get head(): QueuedMutation | undefined {
     for (const mutation of this.#byKey.values()) if (isUnsettled(mutation)) return mutation;
     return undefined;

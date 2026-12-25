@@ -1,17 +1,19 @@
 // The two claims this package's offline half rests on, put to a real Chrome: that a page read
-// offline answers what the browser answers (`html-pages-fixture.ts`, the table `html-query.test.ts`
-// holds the offline read to), and which requests are a top-level document (`cdp-arm.ts`), the ones
-// robots.txt is asked about. Skips with no Chrome, refuses to under `E2E_BROWSER_REQUIRED=1`.
+// offline answers what the browser answers (`html-pages-fixture.ts`, the tables `html-query.test.ts`
+// and `html-a11y.test.ts` hold the offline reads to), and which requests are a top-level document
+// (`cdp-arm.ts`), the ones robots.txt is asked about. Skips with no Chrome, refuses to under
+// `E2E_BROWSER_REQUIRED=1`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { systemClock } from '@ultimat3/core/adapter';
+import { axNodesFor } from './cdp-a11y';
 import { armBrowser } from './cdp-arm';
 import type { LaunchedBrowser } from './cdp-launch';
 import { findChrome, launchFoundChrome } from './cdp-launch';
 import { LAUNCH_TEST_MS } from './cdp-launch-ready';
 import type { CdpBrowserLike, CdpBrowserSessionLike } from './cdp-port';
 import { parseSnapshots, snapshotExpression } from './cdp-snapshot';
-import { HTML_PAGE_CASES } from './html-pages-fixture';
+import { HTML_NAME_CASES, HTML_PAGE_CASES } from './html-pages-fixture';
 import { boundedRing } from './rings';
 
 const chrome = await findChrome(process.env);
@@ -32,10 +34,10 @@ const answer = (request: Request): Response => {
   const { pathname } = new URL(request.url);
   if (pathname === '/hop') return Response.redirect('/hop/2', 302);
   if (pathname === '/hop/2') return Response.redirect('/private/landed', 302);
-  const row = pathname.startsWith('/case/')
-    ? HTML_PAGE_CASES[Number(pathname.slice(6))]
-    : undefined;
-  const html = row?.html ?? (pathname === '/' ? HOME : `<!doctype html><p>${pathname}</p>`);
+  const [, table, index] = pathname.split('/');
+  const rows = table === 'case' ? HTML_PAGE_CASES : table === 'name' ? HTML_NAME_CASES : [];
+  const html =
+    rows[Number(index)]?.html ?? (pathname === '/' ? HOME : `<!doctype html><p>${pathname}</p>`);
   return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 };
 
@@ -43,8 +45,9 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
   let browser: LaunchedBrowser | undefined;
   let tab = '';
   const documents: string[] = [];
-  const server = Bun.serve({ port: 0, fetch: answer });
-  const origin = `http://127.0.0.1:${String(server.port)}`;
+  // Started in `beforeAll`: this body runs for a skipped suite too, and its `afterAll` does not.
+  let server: ReturnType<typeof Bun.serve> | undefined;
+  let origin = '';
 
   const call = async (method: string, params?: Record<string, unknown>, session?: string) => {
     if (browser === undefined) expect.unreachable('Chrome never started');
@@ -52,6 +55,8 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
   };
 
   beforeAll(async () => {
+    server = Bun.serve({ port: 0, fetch: answer });
+    origin = `http://127.0.0.1:${String(server.port)}`;
     browser = await launchFoundChrome(process.env, CALL_MS);
     const { connection } = browser;
     // `browser.target().createCDPSession()`: the browser's own session, as puppeteer hands it out.
@@ -81,7 +86,7 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
 
   afterAll(async () => {
     await browser?.close();
-    server.stop(true);
+    server?.stop(true);
   }, LAUNCH_TEST_MS);
 
   const goto = async (path: string): Promise<void> => {
@@ -125,6 +130,22 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
         const found = parseSnapshots(await evaluate(snapshotExpression(row.selector)));
         expect(found).toMatchObject([...row.expected]);
         expect(found).toHaveLength(row.expected.length);
+      },
+      TEST_MS,
+    );
+  });
+
+  describe('and an accessible name is the same', () => {
+    test.each(HTML_NAME_CASES.map((row, index) => [row.rule, row, index] as const))(
+      '%s',
+      async (_rule, row, index) => {
+        await goto(`/name/${String(index)}`);
+        const session = {
+          send: (method: string, params?: Record<string, unknown>) => call(method, params, tab),
+          detach: () => Promise.resolve(),
+        };
+        const found = await axNodesFor(session, row.selector, 25);
+        expect(found.map(({ name }) => name)).toEqual([...row.names]);
       },
       TEST_MS,
     );

@@ -16,7 +16,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { allowHost, testSealKeyEnv } from '@ultimat3/testing';
+import { allowHost, bindFreePorts, testSealKeyEnv } from '@ultimat3/testing';
 import { APP_ROOT, DEMO_MEMBER_COOKIE, POSTS } from './fixtures/postly';
 
 const base = Bun.env['TEST_DATABASE_URL'];
@@ -61,14 +61,6 @@ async function x(
   return { code, json: JSON.parse(line) };
 }
 
-/** A port the OS just handed out, and its neighbour `x dev` binds the sync node on. */
-const freePort = (): number => {
-  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
-  const { port } = probe;
-  probe.stop(true);
-  return port;
-};
-
 /**
  * `x dev` on the scratch database, answered once `/readyz` is. `--role web`: on an external
  * Postgres the in-process bus has no replicator, and `x dev`'s sync role refuses that topology.
@@ -79,23 +71,27 @@ interface DevApp {
   readonly stateDir: string;
 }
 
-async function bootDev(): Promise<DevApp> {
-  const port = freePort();
+/** On a port `x dev` binds itself: one another process took first is its refusal, asked again. */
+const bootDev = (): Promise<DevApp> => bindFreePorts(([port = 0]) => bootDevOn(port));
+
+async function bootDevOn(port: number): Promise<DevApp> {
   const base = `http://localhost:${String(port)}`;
   // The preload seals `fetch`; this app is another process, so its one origin is let through.
   allowHost(new URL(base).host);
   const stateDir = await mkdtemp(join(tmpdir(), 'repro-e2e-'));
-  const child = Bun.spawn(['bun', 'run', 'x', 'dev', '--port', String(port), '--role', 'web'], {
-    cwd: APP_ROOT,
-    env: appEnv({
-      APP_URL: base,
-      METRICS_PORT: String(freePort()),
-      ULTIMATE_STATE_DIR: stateDir,
-    }),
-    stdout: 'ignore',
-    stderr: 'ignore',
-  });
-  for (let attempt = 0; attempt < 360; attempt += 1) {
+  // A file, never a pipe nobody reads: this process runs for the whole suite.
+  const answer = Bun.file(join(stateDir, 'dev.json'));
+  const child = Bun.spawn(
+    ['bun', 'run', 'x', 'dev', '--port', String(port), '--role', 'web', '--json'],
+    {
+      cwd: APP_ROOT,
+      // Its scrape port is the kernel's to pick, so the two are never one number.
+      env: appEnv({ APP_URL: base, METRICS_PORT: '0', ULTIMATE_STATE_DIR: stateDir }),
+      stdout: answer,
+      stderr: 'ignore',
+    },
+  );
+  for (let attempt = 0; attempt < 360 && child.exitCode === null; attempt += 1) {
     const up = await fetch(`${base}/readyz`).then(
       (response) => response.ok,
       () => false,
@@ -105,7 +101,10 @@ async function bootDev(): Promise<DevApp> {
     await Bun.sleep(250);
   }
   child.kill();
-  return expect.unreachable(`x dev never answered ${base}/readyz`);
+  await child.exited;
+  const said = await answer.text();
+  await rm(stateDir, { recursive: true, force: true });
+  return expect.unreachable(`x dev never answered ${base}/readyz: ${said}`);
 }
 
 const dataOf = (json: unknown): Record<string, unknown> =>

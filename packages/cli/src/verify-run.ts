@@ -172,6 +172,7 @@ export async function runVerify(
     await run(step, step.name === 'e2e' && e2eLane ? besideLive(stepCtx) : stepCtx);
   }
   await join();
+  // Never in a `finally`: a run that threw may have steps still going, and the watcher ends those.
   watch.done();
   // Reported in the declared order, whatever order the steps finished in: the table, `--json` and
   // every gate parsing either read the same sequence they always did.

@@ -160,14 +160,33 @@ export async function cloneApp(
 }
 
 /**
- * Where the clone at `into` is installed, in order. An app in a folder of a repository that has a lockfile
- * of its own may import the repository's scripts, and those what the root installs. One with no lockfile
- * is a workspace of the root, and one install answers for both.
+ * Where the rehearsal of `app` is installed, in order. An app in a folder of the repository cloned at
+ * `into/clone`, with a lockfile of its own, may import that repository's scripts, and those what its root
+ * installs. One with no lockfile is a workspace of that root, and one install answers for both.
  */
-export function installDirs(into: string, root: string): readonly string[] {
+export function installDirs(into: string, app: string): readonly string[] {
   const clone = join(into, 'clone');
   const locked = (dir: string): boolean => existsSync(join(dir, 'bun.lock'));
-  return clone !== root && locked(clone) && locked(root) ? [clone, root] : [root];
+  return clone !== app && locked(clone) && locked(app) ? [clone, app] : [app];
+}
+
+/** A committed app, or the repository root it needs, that `bun install` refused in `cwd`. */
+export function installFailed(
+  source: AppSource,
+  app: string,
+  cwd: string,
+  output: string,
+): ScriptError {
+  // Named where the reader has it: the clone is gone by the time this is read.
+  const [where, inside] =
+    cwd !== app
+      ? [source.top, 'at its root']
+      : [source.dir, source.prefix === '' ? 'at its root' : `in ${source.prefix}`];
+  return new ScriptError({
+    code: 'X_REHEARSAL_UNBUILT',
+    cause: `${source.dir}: bun install in ${where}, as committed, failed: ${output.slice(-600)}`,
+    fix: `bun install --frozen-lockfile   # in a fresh clone of ${source.top}, ${inside}`,
+  });
 }
 
 export interface FileChange {

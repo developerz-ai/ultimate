@@ -15,7 +15,7 @@ const CURVE: ReconnectBackoff = { base: 15_000, max: 300_000, factor: 2, jitter:
 /** The write in front, as far as asking about it goes. */
 export type Asked = Pick<QueuedMutation, 'key' | 'seq' | 'askAt' | 'askIn'>;
 
-/** What a tab waits for when another told it of a write and the disk would not say which. */
+/** What a tab waits for when the disk would not say which write another told it of, or would not take what became of one. */
 export const UNREAD: Asked = { key: '', seq: 0 };
 
 export interface AskAgain {

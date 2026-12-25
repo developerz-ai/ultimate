@@ -5,7 +5,8 @@
 
 import type { HealthPayload, Role } from '@ultimat3/core';
 import { markListening, readyzPayload, stringField, supervisedChild } from '@ultimat3/core';
-import { rolePorts } from './metrics-endpoint';
+import { isAddressInUse, rolePorts } from './metrics-endpoint';
+import { RolePortInUseError } from './role-start';
 import { livenessPayload } from './runtime-liveness';
 import {
   type ListenerTls,
@@ -48,7 +49,7 @@ const OPENSSL_CODE = /^ERR_OSSL_[A-Z0-9_]+$/;
 /**
  * The FIRST place `TLS_CERT` / `TLS_KEY` reach OpenSSL, before `defineHttpConfig` judges them, so
  * a pair it refuses is `X_CONFIG_INVALID` here (both variables and the code, never the bytes)
- * rather than a bare `ERR_OSSL_*` with no fix. Any other failure (a taken port) is the bind's own.
+ * rather than a bare `ERR_OSSL_*` with no fix. Any other failure is the bind's own.
  */
 function servedWithTls<T>(serve: () => T): T {
   try {
@@ -111,7 +112,14 @@ export function openBootProbe(input: BootProbeInput): BootProbe | undefined {
         );
       },
     });
-  const server = input.tls === undefined ? serve() : servedWithTls(serve);
+  let server: ReturnType<typeof serve>;
+  try {
+    server = input.tls === undefined ? serve() : servedWithTls(serve);
+  } catch (error) {
+    // The first bind of the port in a container, so this is where a taken one is met.
+    if (!isAddressInUse(error) || (role !== 'web' && role !== 'sync')) throw error;
+    throw new RolePortInUseError({ role, port: input.port });
+  }
   const stopListening = markListening(server.url.origin);
   let stopped = false;
   return {

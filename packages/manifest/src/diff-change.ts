@@ -1,9 +1,9 @@
 // The vocabulary every classifier in the `diff-*` family speaks: one change, its three kinds, and
 // the two shapes every section needs — an index by name and a flat set difference.
 //
-//   breaking  — an existing consumer stops working (a removal, a tightened input, a changed
-//               output, a new or changed policy, a newly REQUIRED permission, a tightened rate
-//               limit — anything that already shipped and now refuses a caller it served)
+//   breaking  — an existing consumer stops working (a removal, a tightened input, an output that
+//               says less than it did, a policy that refuses more, a tightened rate limit —
+//               anything that already shipped and now refuses a caller it served)
 //   additive  — a new capability; nothing that worked stops working
 //   internal  — visible in the file but not in the contract (a description, a cache tag, the
 //               buildId itself)

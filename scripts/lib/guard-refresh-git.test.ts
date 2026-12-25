@@ -7,7 +7,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { SHIPPED_GUARD_NAMES } from '../../packages/cli/src/guards-shipped-names';
 import { parseChangelog } from './changelog-sections';
 import type { GitRunner } from './git-fetch';
-import { guardRefreshFindings, releaseBounds, treeImporters } from './guard-refresh-git';
+import { guardRefreshFindings, releaseBounds, treeCarriers } from './guard-refresh-git';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -161,7 +161,7 @@ describe('guardRefreshFindings', () => {
     runner,
     probe: async (tag: string) => tag !== 'v31.4.2',
     shipped: ['bare-error', 'raw-fetch', 'raw-motion'],
-    importers: async (stem: string) => (stem === 'local-binding' ? ['raw-fetch'] : []),
+    carriers: async (stem: string) => (stem === 'local-binding' ? ['raw-fetch'] : []),
   });
 
   test('templates changed in the release and since it, with no row: one finding per range', async () => {
@@ -210,7 +210,7 @@ describe('guardRefreshFindings', () => {
 describe('unit · guard refresh · the guards a helper is carried by', () => {
   // A helper missed is a guard whose rule changed for every app, and no row said so.
   test('imported, read as text, or carried by another helper: each counts, on this tree', async () => {
-    const carriedBy = treeImporters(repoRoot(), SHIPPED_GUARD_NAMES);
+    const carriedBy = treeCarriers(repoRoot(), SHIPPED_GUARD_NAMES);
     expect(await carriedBy('dockerignore-rules')).toEqual([
       'fixture-in-image',
       'image-excluded-import',

@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { escapeHtml } from '@ultimat3/core';
-import { absoluteUrl, attributes, cdata, escapeXml, xmlElement } from './xml';
+import { absoluteUrl, attributes, authoredUrl, cdata, escapeXml, linkUrl, xmlElement } from './xml';
 
 describe('escapeXml', () => {
   test('escapes all five special characters', () => {
@@ -211,5 +211,31 @@ describe('absoluteUrl', () => {
 
   test('a base that is no URL is still joined, never thrown over', () => {
     expect(absoluteUrl('not a url', '/a b')).toBe('not a url/a b');
+  });
+});
+
+describe('an address an author wrote', () => {
+  test('on another host it is escaped as every other URL is', () => {
+    for (const join of [linkUrl, authoredUrl]) {
+      expect(join('https://shop.example', '//cdn.example/a b.png')).toBe(
+        'https://cdn.example/a%20b.png',
+      );
+      expect(join('http://shop.example', '//cdn.example/café.png')).toBe(
+        'http://cdn.example/caf%C3%A9.png',
+      );
+      // Already a URL: byte for byte.
+      expect(join('https://shop.example', '//cdn.example/a/../b%20c.png')).toBe(
+        'https://cdn.example/a/../b%20c.png',
+      );
+    }
+  });
+
+  test('four numbers are a host, a version in a path is not', () => {
+    const at = (value: string): string => authoredUrl('https://shop.example', value);
+    expect(at('//192.168.1.5/a.png')).toBe('https://192.168.1.5/a.png');
+    expect(at('//192.168.1.5:8080/a.png')).toBe('https://192.168.1.5:8080/a.png');
+    for (const path of ['v1.2/notes', '1.2.3/notes', '1.2.3.4.5/notes', '1.2.3.4-rc/notes']) {
+      expect(at(`//${path}`)).toBe(`https://shop.example/${path}`);
+    }
   });
 });

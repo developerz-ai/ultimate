@@ -14,7 +14,7 @@
 
 import { literal as sqlLiteral } from '@ultimat3/db';
 import { invariantViolated } from './errors';
-import { noLessThan, sameAs } from './expr-columns';
+import { foreignColumn, noLessThan, sameAs, sayForeignColumn } from './expr-columns';
 import { assertPredicates, operandPaths } from './expr-connectives';
 import { check, unknownOnNull, verdictOf } from './expr-verdict';
 import { isNullish } from './is-null';
@@ -51,6 +51,8 @@ export interface Expr {
 }
 
 export interface Term {
+  /** The entity whose `c` answered it: `whereColumns(other)` hands out terms of another table. */
+  readonly entity: string;
   readonly path: readonly string[];
   readonly label: string;
   /** The declared kind; a money part's own is its physical column's. */
@@ -202,11 +204,11 @@ const finite = <T>(rule: 'atLeast' | 'eq', operand: T): T => {
 const termOf = (operand: unknown): Term | undefined =>
   typeof operand === 'object' && operand !== null ? terms.get(operand as ColumnExpr) : undefined;
 
-/** An object no `c` answered: a column of nothing this rule's row holds. */
-const refuseForeign = (rule: 'atLeast' | 'eq'): never =>
+/** An operand this rule's row does not hold: an object no `c` answered, or another entity's column. */
+const refuseForeign = (rule: 'atLeast' | 'eq', detail = 'not a column expression'): never =>
   refuseInvariant(
     rule,
-    'not a column expression',
+    detail,
     rule === 'eq'
       ? "c.total.eq(c.subtotal)   // a column of the same c — or a value: c.total.eq(0). A column of another entity cannot appear in this table's CHECK"
       : "c.total.atLeast(c.subtotal)   // a column of the same c — or a value: c.total.atLeast(0). A column of another entity cannot appear in this table's CHECK",
@@ -228,6 +230,7 @@ const expr = (term: Term): ColumnExpr => {
   const built: ColumnExpr = {
     trimmed: () =>
       expr({
+        entity: term.entity,
         path: term.path,
         kind: term.kind,
         decimal: term.decimal,
@@ -276,7 +279,10 @@ const expr = (term: Term): ColumnExpr => {
 
     atLeast: (bound) => {
       const other = termOf(bound);
-      if (other !== undefined) return noLessThan(term, other);
+      if (other !== undefined) {
+        const foreign = foreignColumn(term, other);
+        return foreign === undefined ? noLessThan(term, other) : refuseForeign('atLeast', foreign);
+      }
       if (typeof bound === 'object') return refuseForeign('atLeast');
       finite('atLeast', bound);
       return one(
@@ -290,7 +296,10 @@ const expr = (term: Term): ColumnExpr => {
 
     eq: (other) => {
       const column = termOf(other);
-      if (column !== undefined) return sameAs(term, column);
+      if (column !== undefined) {
+        sayForeignColumn(term, column);
+        return sameAs(term, column);
+      }
       if (typeof other === 'object') return refuseForeign('eq');
       finite('eq', other);
       // `col = 1.5` is numeric equality whatever spelled the operand, and on a decimal column so is
@@ -337,6 +346,7 @@ const expr = (term: Term): ColumnExpr => {
 
 const part = (term: Term, key: string): ColumnExpr =>
   expr({
+    entity: term.entity,
     path: [...term.path, key],
     // A money part is a `number` (minor) or text (currency) — never decimal text.
     kind: key === 'minor' ? 'integer' : 'char',
@@ -346,7 +356,8 @@ const part = (term: Term, key: string): ColumnExpr =>
     read: (row) => walk(row, [...term.path, key]),
   });
 
-const columnTerm = (property: string, kind: ColumnKind): Term => ({
+const columnTerm = (entity: string, property: string, kind: ColumnKind): Term => ({
+  entity,
   path: [property],
   kind,
   decimal: DECIMAL_TEXT.has(kind),
@@ -448,7 +459,7 @@ export const invariantColumns = <C extends ColumnMap>(
           `no column "${property}"; declared columns are ${properties.join(', ')}`,
         );
       }
-      return expr(columnTerm(property, column.$meta.kind));
+      return expr(columnTerm(entity, property, column.$meta.kind));
     },
   }) as unknown as InvariantColumns<C>;
 };

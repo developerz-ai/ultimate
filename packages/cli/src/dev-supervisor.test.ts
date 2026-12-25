@@ -5,6 +5,8 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { tempTree } from '@ultimat3/testing';
 import { DEV_SUPERVISOR_PID_ENV } from './dev-child-watch';
+import { writeLock, writtenLock } from './dev-lock-file';
+import { DEV_PORT_TAKEN_EXIT_CODE, PORT_PICKED } from './dev-port-taken';
 import type { DevChild } from './dev-supervisor';
 import {
   childRestart,
@@ -12,6 +14,7 @@ import {
   DEV_RESTART_EXIT_CODE,
   devSupervision,
   freeDevPort,
+  PORT_TRIES,
   restartFinding,
   restartReason,
   stopChild,
@@ -19,32 +22,25 @@ import {
 } from './dev-supervisor';
 import { settled } from './dev-turns-fixture';
 
-const pick = (): number => 4242;
-
 describe('unit · devSupervision', () => {
   test('`x dev` is supervised with its argv as typed', () => {
-    expect(devSupervision(['dev', '--port', '3001'], {}, pick)).toEqual({
+    expect(devSupervision(['dev', '--port', '3001'], {})).toEqual({
       argv: ['dev', '--port', '3001'],
     });
   });
 
-  test('`--port 0` is pinned to one free port, so a restarted child binds the same one', () => {
-    expect(devSupervision(['dev', '--port', '0', '--json'], {}, pick)?.argv).toEqual([
-      'dev',
-      '--json',
-      '--port',
-      '4242',
-    ]);
-    expect(devSupervision(['dev', '--port=0'], {}, pick)?.argv).toEqual(['dev', '--port', '4242']);
-    expect(devSupervision(['dev'], { PORT: '0' }, pick)?.argv).toEqual(['dev', '--port', '4242']);
+  test('`--port 0` stays as typed: the loop that can pick again is the one that picks', () => {
+    const argv = ['dev', '--port', '0', '--json'];
+    expect(devSupervision(argv, {})?.argv).toEqual(argv);
   });
 
   test('never the child, `--once`, `--help`, another command, or an argv the parse refuses', () => {
-    expect(devSupervision(['dev'], { [DEV_CHILD_ENV]: '1' }, pick)).toBeUndefined();
-    expect(devSupervision(['dev', '--once'], {}, pick)).toBeUndefined();
-    expect(devSupervision(['dev', '--help'], {}, pick)).toBeUndefined();
-    expect(devSupervision(['build'], {}, pick)).toBeUndefined();
-    expect(devSupervision(['dev', '--bogus'], {}, pick)).toBeUndefined();
+    expect(devSupervision(['dev'], { [DEV_CHILD_ENV]: '1' })).toBeUndefined();
+    expect(devSupervision(['dev'], { [DEV_CHILD_ENV]: PORT_PICKED })).toBeUndefined();
+    expect(devSupervision(['dev', '--once'], {})).toBeUndefined();
+    expect(devSupervision(['dev', '--help'], {})).toBeUndefined();
+    expect(devSupervision(['build'], {})).toBeUndefined();
+    expect(devSupervision(['dev', '--bogus'], {})).toBeUndefined();
   });
 });
 
@@ -80,11 +76,147 @@ describe('unit · freeDevPort picks a free PAIR', () => {
     ).toBe(40_000);
   });
 
+  // Another `x dev` is on ONE of these, and a probe of the other reads "free".
+  test.each(['127.0.0.1', '::1'])('a neighbour somebody has on %s is taken', (hostname) => {
+    const other = Bun.serve({ hostname, port: 0, fetch: () => new Response() });
+    try {
+      const candidates = [(other.port ?? 0) - 1];
+      const picked = freeDevPort(() => candidates.shift() ?? 1);
+      expect(picked).not.toBe((other.port ?? 0) - 1);
+    } finally {
+      other.stop(true);
+    }
+  });
+
   test('a real call answers a port whose neighbour binds', () => {
     const port = freeDevPort();
     expect(port).toBeGreaterThan(0);
     const pair = Bun.serve({ port: port + 1, fetch: () => new Response() });
     pair.stop(true);
+  });
+});
+
+describe('unit · superviseDev picks the port of `--port 0`', () => {
+  /** The `--port` and the kind of every child, over children that exit with `codes`. */
+  const run = async (
+    argv: readonly string[],
+    codes: readonly number[],
+    env: Readonly<Record<string, string>> = {},
+  ) => {
+    const { spawned, spawn } = fakeChildren(codes);
+    let last = 4000;
+    const pickPort = (): number => {
+      last += 2;
+      return last;
+    };
+    // A restart is asked for by a child that came up.
+    const booting: typeof spawn = (command, childEnv) => {
+      const booted = codes[spawned.length] === DEV_RESTART_EXIT_CODE;
+      return { ...spawn(command, childEnv), booted: () => booted };
+    };
+    const code = await superviseDev({ bin: '/b', argv, env, spawn: booting, pickPort });
+    const children = spawned.map(({ command, env: childEnv }) => [
+      ...command.slice(2),
+      childEnv[DEV_CHILD_ENV],
+    ]);
+    return { code, children };
+  };
+
+  test('a port taken before the child bound it is another pick, in every spelling of 0', async () => {
+    const codes = [DEV_PORT_TAKEN_EXIT_CODE, DEV_PORT_TAKEN_EXIT_CODE, 0];
+    const expected = {
+      code: 0,
+      children: [4002, 4004, 4006].map((port) => ['dev', '--port', String(port), PORT_PICKED]),
+    };
+    expect(await run(['dev', '--port', '0'], codes)).toEqual(expected);
+    expect(await run(['dev', '--port=0'], codes)).toEqual(expected);
+    expect(await run(['dev'], codes, { PORT: '0' })).toEqual(expected);
+  });
+
+  test('every child after the one that came up binds its port, and is refused like a typed one', async () => {
+    const { code, children } = await run(
+      ['dev', '--port', '0'],
+      [DEV_PORT_TAKEN_EXIT_CODE, DEV_RESTART_EXIT_CODE, DEV_RESTART_EXIT_CODE, 1],
+    );
+    expect(code).toBe(1);
+    expect(children).toEqual([
+      ['dev', '--port', '4002', PORT_PICKED],
+      ['dev', '--port', '4004', PORT_PICKED],
+      ['dev', '--port', '4004', '1'],
+      ['dev', '--port', '4004', '1'],
+    ]);
+  });
+
+  test('a typed port is never moved', async () => {
+    const { code, children } = await run(['dev', '--port', '3001'], [DEV_PORT_TAKEN_EXIT_CODE, 0]);
+    expect(code).toBe(DEV_PORT_TAKEN_EXIT_CODE);
+    expect(children).toEqual([['dev', '--port', '3001', '1']]);
+  });
+
+  test('the tries are bounded, and the last child prints its refusal itself', async () => {
+    const { code, children } = await run(
+      ['dev', '--port', '0'],
+      [...Array<number>(PORT_TRIES - 1).fill(DEV_PORT_TAKEN_EXIT_CODE), 1],
+    );
+    expect(code).toBe(1);
+    expect(children).toHaveLength(PORT_TRIES);
+    expect(children.map((child) => child.at(-1))).toEqual([
+      ...Array<string>(PORT_TRIES - 1).fill(PORT_PICKED),
+      '1',
+    ]);
+  });
+
+  test('a stop that met the lost port ends x dev cleanly, and nothing is started again', async () => {
+    let spawned = 0;
+    const code = await superviseDev({
+      bin: '/b',
+      argv: ['dev', '--port', '0'],
+      env: {},
+      pickPort: () => 4002,
+      spawn: () => {
+        spawned += 1;
+        const { promise, resolve } = Promise.withResolvers<number>();
+        queueMicrotask(() => process.emit('SIGINT', 'SIGINT'));
+        return { exited: promise, kill: () => resolve(DEV_PORT_TAKEN_EXIT_CODE) };
+      },
+    });
+    expect([code, spawned]).toEqual([0, 1]);
+  });
+});
+
+describe('unit · superviseDev gives back the lock it was left', () => {
+  const holding = async (dir: string, pid: number): Promise<void> =>
+    writeLock(dir, { pid, port: 4002, url: 'http://localhost:4002', startedAt: '', started: 's' });
+
+  /** Children that exit with `codes`, each having said where its lock is; `before` the last ends. */
+  const run = async (dir: string, codes: readonly number[], before: () => Promise<void>) => {
+    let at = -1;
+    return superviseDev({
+      bin: '/b',
+      argv: ['dev', '--port', '0'],
+      env: {},
+      pickPort: () => 4002,
+      spawn: () => {
+        at += 1;
+        const code = codes[at] ?? 0;
+        const exited = at < codes.length - 1 ? Promise.resolve(code) : before().then(() => code);
+        return { exited, kill: () => undefined, booted: () => false, stateDir: () => dir };
+      },
+    });
+  };
+
+  // A Ctrl-C into the second child, and five picks lost: the lock stayed, naming a dead supervisor.
+  test('a child that never took it leaves none behind', async () => {
+    await using tree = tempTree('x-dev-supervisor-lock-');
+    const taken = DEV_PORT_TAKEN_EXIT_CODE;
+    expect(await run(tree.path, [taken, 130], () => holding(tree.path, process.pid))).toBe(130);
+    expect(writtenLock(tree.path)).toBeUndefined();
+  });
+
+  test('one another process has taken since is never deleted', async () => {
+    await using tree = tempTree('x-dev-supervisor-lock-');
+    await run(tree.path, [DEV_PORT_TAKEN_EXIT_CODE, 0], () => holding(tree.path, process.ppid));
+    expect(writtenLock(tree.path)?.pid).toBe(process.ppid);
   });
 });
 
@@ -151,8 +283,8 @@ JSON.parse('uncaught');
       const input = { bin: `${tree.path}/bin.ts`, argv, env: Bun.env, nextSave };
       return [await superviseDev(input), waits];
     };
-    expect(await run(['up'])).toEqual([1, 0]);
-    expect(await run(['refused'])).toEqual([1, 1]);
+    expect(await run(['dev', '--role', 'up'])).toEqual([1, 0]);
+    expect(await run(['dev', '--role', 'refused'])).toEqual([1, 1]);
   }, 20_000);
 
   test('its signal handlers are removed once the last child exits', async () => {

@@ -735,15 +735,24 @@ a job boundary the class is gone and the `code` is what survives — match on th
   has its own, in a store of yours too: a page names its build's stylesheet and islands, which the
   next build does not serve. The build is the key's last parameter (`__x_build`; none for a
   controller with no `buildId`), a bust on any build reaches the copies of all, each as
-  its route declares: marked stale, or under `'purge'` deleted, and during a
+  its route declares: marked stale, or under `'purge'` deleted; so do `markStale(path)`, which lists the
+  store to find them, and `forgetAll()`. During a
   deploy the store holds each page once per build. No object's name is over 201 characters: a longer
   address goes on in a directory, under `long/`. A store that is DOWN, yours too, costs the copy and
   never the page: it is rendered for each request, `private, no-store`, and logged
   (`isr.store.failed`). Nobody waits longer than 2 s for a store's answer, and while it answers
-  nothing it is not asked. A bust is remembered by the process until the store has confirmed it,
-  and told again once it answers a question (every 5 s, after the first minute once a minute), with at
-  most 64 calls open at a store that hangs: until then a page it covers is answered stale (not at all under `'purge'`),
-  whatever the store says of it. `report.errors` names what was not confirmed when the call returned.
+  nothing it is not asked. One that hangs is left with 64 calls of the busts at most, 70 reads and 70 of
+  what the renders ask, of the 256 connections a process has: beside those one listing, and the question
+  whether it answers (every 5 s, after the first minute once a minute). 40 are begun before the store has
+  answered one; a crowd past that waits for one answer, then begins. Once a store answers again it is used
+  again, though the calls it lost never end: they are counted for five minutes, as long as a `fetch`
+  lasts. That is what is begun after it stopped answering. What was under way when it stopped comes on top,
+  and that is whatever visitors had asked for. Past 80 lost, one more stops the asking for 5 s, then it is
+  two at a time until none is lost for 4 s: a store that never answers for some calls and answers for the
+  rest was left with 228 reads (one in twenty, at 50 reads a second for ten minutes). A page that hangs is asked for again after 5 s, then once a minute. A bust is remembered by
+  the process until the store has confirmed it, and told again once it answers the question: until then a
+  page it covers is answered stale (not at all under `'purge'`), whatever the store says of it.
+  `report.errors` names what was not confirmed when the call returned.
   A page a bust cannot mark stale is deleted. The memory is the process's: one that ends while the
   store is down takes it along, so give every `isr` route a `ttl` beside its tags. A write is
   checked, written and checked again (a disk has no compare-and-put); eviction is oldest write

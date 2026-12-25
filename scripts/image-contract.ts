@@ -39,6 +39,7 @@
 //   bun run scripts/image-contract.ts [--json]
 
 import { renderFixShellArg, renderThrowable, SECRETS_KEY_FILE } from '@ultimat3/core';
+import { treeFiles } from '../packages/cli/src/tree-files';
 import { parseScriptArgs } from './lib/args';
 import { baseImageOf, copySources, parseDockerfile, producersOf } from './lib/dockerfile-stages';
 import { checkContentIgnores, contentGapFindingFor } from './lib/image-content-ignores';
@@ -246,23 +247,19 @@ const SKIPPED = new RegExp(
 );
 
 /**
- * Every path `pattern` matches under `root`, outside `SKIPPED_DIRS`. A directory another process
- * deletes mid-walk — a test fixture under the gate's parallel run — makes the glob throw ENOENT on
- * its `readdir`; that is the tree moving, not an answer, so the walk is taken again, three times.
- * A walk that still cannot read the tree is refused with a code: "unread" is never "clean".
+ * Every path `pattern` matches under `root`, outside `SKIPPED_DIRS`. A walk that cannot read the
+ * tree is refused with a code: "unread" is never "clean".
  */
-function scanTree(root: string, pattern: string, attempts = 3): readonly string[] {
+function scanTree(root: string, pattern: string): readonly string[] {
+  const glob = new Bun.Glob(pattern);
   try {
-    return [...new Bun.Glob(pattern).scanSync({ cwd: root, dot: true })]
-      .map((path) => path.split('\\').join('/'))
-      .filter((path) => !SKIPPED.test(path))
+    return [...treeFiles(root, (directory) => SKIPPED.test(directory))]
+      .filter((path) => glob.match(path))
       .sort();
   } catch (error) {
-    const vanished = (error as { readonly code?: unknown } | null)?.code === 'ENOENT';
-    if (vanished && attempts > 1) return scanTree(root, pattern, attempts - 1);
     throw new ScriptError({
       code: 'X_CORPUS_UNSCANNED',
-      cause: `image-contract could not walk ${pattern} under ${root} (${renderThrowable(error)}) — the tree changed or became unreadable during the scan, and a Dockerfile it never read is not one it checked`,
+      cause: `image-contract could not walk ${pattern} under ${root} (${renderThrowable(error)}), and a Dockerfile it never read is not one it checked`,
       fix: 'bun run scripts/image-contract.ts --json',
     });
   }

@@ -29,6 +29,7 @@
     "./preload": "./src/preload.ts",
     "./e2e-preload": "./src/e2e-preload.ts",
     "./registry-isolation": "./src/registry-isolation.ts",
+    "./template-sweep": "./src/template-sweep.ts",
     "./test-types": "./src/test-types.ts"
   },
   "files": [

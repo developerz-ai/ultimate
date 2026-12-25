@@ -119,7 +119,13 @@ function judge(before: Manifest, after: Manifest): Judgement {
     const { majorBumped } = verifyContract({ before, after });
     return { diff, broken: [], undecided: majorBumped ? [] : undecided };
   } catch (error) {
-    return { diff, broken: [{ ...findingFrom(error), at: MANIFEST_FILENAME }], undecided };
+    // The cause tells each operation's first break and counts the rest; a script reads them all.
+    const broken = {
+      ...findingFrom(error),
+      at: MANIFEST_FILENAME,
+      meta: { changes: diff.breaking.map(({ path, detail }) => ({ path, detail })) },
+    };
+    return { diff, broken: [broken], undecided };
   }
 }
 

@@ -1,0 +1,63 @@
+// A container's web or sync port another process has. Bun's bare `Is port 3000 in use?` was all a
+// supervised child said of it, and the sync role's refusal told a pod to run `x dev`. In `x dev`
+// the refusal is `dev-boot.ts`'s, which names who has the port.
+
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
+import { resetLifecycle } from '@ultimat3/core';
+import { startRoles } from './role-start';
+import { fixtureRuntime, resetDevRolesState } from './role-start-fixture';
+
+const ROOT = `${import.meta.dir}/../.roles-port-taken-fixture`;
+
+afterEach(() => {
+  resetDevRolesState();
+  resetLifecycle();
+});
+
+afterAll(async () => {
+  await rm(ROOT, { recursive: true, force: true });
+});
+
+/** What `role` answers where another process has the port it would listen on, and that port. */
+const refusal = async (role: 'web' | 'sync') => {
+  const holder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const taken = holder.port ?? expect.unreachable('the holder opened no TCP port');
+  try {
+    const error = await startRoles({
+      roles: [role],
+      port: role === 'web' ? taken : taken - 1,
+      metricsPort: 0,
+      buildId: 'test',
+      runtime: fixtureRuntime(ROOT),
+      env: {},
+      routes: [],
+      http: { dev: false, hostname: '127.0.0.1' },
+    }).then(
+      () => 'started',
+      (thrown: unknown) => thrown,
+    );
+    return { error, taken };
+  } finally {
+    await holder.stop(true);
+  }
+};
+
+describe('a container whose port is taken', () => {
+  test.each(['web', 'sync'] as const)(
+    'ROLE=%s is X_PORT_IN_USE, naming the port and moving PORT, never `x dev`',
+    async (role) => {
+      const { error, taken } = await refusal(role);
+      expect(error).toBeUltimateError('X_PORT_IN_USE');
+      const { cause, fix } = error as { cause: string; fix: string };
+      expect(cause).toContain(`ROLE=${role}`);
+      expect(cause).toContain(String(taken));
+      const moved = Number(/^PORT=(\d+) /.exec(fix)?.[1]);
+      expect(fix).toStartWith(`PORT=${String(moved)} ROLE=${role} bun apps/web/server.ts`);
+      // Neither the port that is taken nor, for the sync role, the PORT whose neighbour is.
+      const listens = role === 'web' ? moved : moved + 1;
+      expect(listens).not.toBe(taken);
+      expect(`${cause}${fix}`).not.toContain('x dev');
+    },
+  );
+});

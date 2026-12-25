@@ -39,7 +39,7 @@ dash, a pattern, a label — never a ninth hue.
 
 Scales: `--space-*` (4px base), `--stroke-*` (line weights: `hairline thick heavy`), `--text-*` (fluid `clamp()`), `--radius-*`,
 `--shadow-*` (themed — dark gets deeper, higher-alpha shadows), `--duration-*`,
-`--easing-*`, `--z-*` (named ladder, no magic numbers), `--touch-target` (44px, as `2.75rem`).
+`--easing-*`, `--z-*` (named ladder, no magic numbers), `--touch-target` (44px, as `2.75rem`), `--touch-bar` (the phone's bottom bar).
 
 | Shadow rung (`t.shadow('…')`) | What it is |
 |---|---|
@@ -179,6 +179,9 @@ messages deduped rather than stacked, and the countdown held for three independe
 over the stack, focus inside it, **and `document.hidden`**. The last is the one everybody forgets
 and the only one that loses the message outright: a backgrounded tab spends the whole dwell and the
 corner is empty when the user comes back.
+
+The stack rests clear of the bars at its edge of the window: `AppShell`'s sticky header and bottom
+bar, and a selection's `BulkBar`. Put `data-edge-bar` on a bar of your own.
 
 A toast never takes focus, never carries the only copy of anything, and carries at most one
 undo-shaped action. The region renders server-side and empty, which is what makes it announce at
@@ -341,7 +344,7 @@ happened, in order → `Timeline`; facts about one thing → `DescriptionList`.*
 | `VirtualList({ items, itemKey, renderItem, estimate?, overscan?, follow?, label })` | a real `<ul>` in a scroll box, padded for the rows not drawn; `aria-setsize`/`aria-posinset` hold the true count | every row, server-rendered: the document carries the whole list, so page it |
 | `Tree({ nodes, hrefFor \| onSelect, onExpand?, selected?, open?, label })` | link mode: nested `<ul>` + `<details>` + links, 0 B; select mode: APG `role="tree"`, one tab stop, arrows (left/right follow `dir`), Home/End, type-ahead, lazy children | link mode, fully |
 | `Timeline({ items, groupBy?, label })` | an `<ol>` per day header, a marker per item in its `tone`, a `when` slot for `DateTime`/`RelativeTime` | fully, 0 B |
-| `DateTime({ value, timeZone, dateStyle?, timeStyle? })` | a `<time>` with the UTC instant in `datetime` and the text in that zone. `timeStyle="none"` prints the day alone; a `dateStyle` by itself prints a time beside it | fully, 0 B |
+| `DateTime({ value, timeZone, dateStyle?, timeStyle? })` | a `<time>` with the UTC instant in `datetime` and the text in that zone. `timeStyle="none"` prints the day alone; a `dateStyle` by itself prints a time beside it. A `format` of your own writes the whole text and is not told of `"none"` | fully, 0 B |
 | `DescriptionList({ items, layout? })` | `<dl>` with a `<div>` per pair; `columns` stacks below `sm` by its own width | fully, 0 B |
 
 - **The box gives a `VirtualList` its height** (`class`): it scrolls inside the caller's box, and a

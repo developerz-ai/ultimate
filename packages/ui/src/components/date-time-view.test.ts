@@ -66,6 +66,18 @@ describe('dateTimeView', () => {
     expect(dateTimeView({ ...view, dateStyle: 'long' }).text).toContain('09:30');
   });
 
+  test("a `format` writes the whole text, and `'none'` reaches it as no `timeStyle` at all", () => {
+    const handed: unknown[] = [];
+    const own: DateTimeFormatter = (_at, options) => {
+      handed.push(options);
+      return 'its own text';
+    };
+    const view = { value: INSTANT, locale: 'en-GB', timeZone: 'Pacific/Auckland' } as const;
+    const { text } = dateTimeView({ ...view, dateStyle: 'long', timeStyle: 'none', format: own });
+    expect(text).toBe('its own text');
+    expect(handed).toEqual([{ locale: 'en-GB', zone: 'Pacific/Auckland', dateStyle: 'long' }]);
+  });
+
   test('accepts Date, ISO string, and epoch millis identically', () => {
     const millis = Date.parse(INSTANT);
     expect(toIsoInstant(new Date(millis))).toBe(INSTANT);

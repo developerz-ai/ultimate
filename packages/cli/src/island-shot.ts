@@ -20,8 +20,11 @@ import type { IslandCaptureRun } from './island-capture';
 import { captureIslandState, MIN_SHOT_BYTES } from './island-capture';
 import { IslandShotsMissingError } from './island-shot-errors';
 import { ISLAND_INDEX, renderIslandIndex } from './island-shot-index';
+import type { IslandRefusal } from './island-shot-refusals';
+import { refusalToThrow, refusedJson } from './island-shot-refusals';
 import type { IslandArtifacts, IslandStateShot, IslandSweepArtifacts } from './island-verdict';
 import { buildIslandVerdict, islandVerdictJson } from './island-verdict';
+import type { JsonValue } from './output';
 import type { ShotServer } from './shot-server';
 
 /** Where a component's pictures land, under the same `.x/shot` tree a route's picture does. */
@@ -90,7 +93,7 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
   const floor = finiteCount('runIslandSweep', 'minBytes', options.minBytes ?? MIN_SHOT_BYTES);
   const server = await options.boot();
   const shots: IslandStateShot[] = [];
-  const failures: unknown[] = [];
+  const refusals: IslandRefusal[] = [];
   try {
     for (const target of targets) {
       // A state that cannot be photographed does not stop the run — not the next state, and not
@@ -103,7 +106,7 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
         await rm(join(options.outDir, target.file), { force: true });
         shots.push(await captureIslandState(options, server, target, floor));
       } catch (error) {
-        failures.push(error);
+        refusals.push({ target, error });
       }
     }
   } finally {
@@ -122,9 +125,13 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
       shots: shots.filter((shot) => expected.some((target) => target.file === shot.file)),
       missing: await missingShots(options.outDir, expected),
     });
+    // `refused` only when there is one: a run that took every picture writes the object `--json`
+    // carries, to the letter, and one that did not carries findings instead.
+    const refused = refusedJson(refusals, manifest.name);
+    const json = islandVerdictJson(verdict) as Readonly<Record<string, JsonValue>>;
     await Bun.write(
       join(options.outDir, manifest.name, ISLAND_VERDICT),
-      `${JSON.stringify(islandVerdictJson(verdict), null, 2)}\n`,
+      `${JSON.stringify(refused.length === 0 ? json : { ...json, refused }, null, 2)}\n`,
     );
     pairs.push({ manifest, verdict });
   }
@@ -133,7 +140,7 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
   const indexFile = join(options.outDir, ISLAND_INDEX);
   await Bun.write(
     indexFile,
-    renderIslandIndex({ pairs, capturedAt, blind: pairs[0]?.verdict.blind ?? [] }),
+    renderIslandIndex({ pairs, capturedAt, blind: pairs[0]?.verdict.blind ?? [], refusals }),
   );
   const artifacts: IslandSweepArtifacts = {
     verdicts: pairs.map((pair) => pair.verdict),
@@ -141,12 +148,12 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
     indexFile,
     ok: pairs.every((pair) => pair.verdict.ok),
   };
-  // The first failure is re-thrown ONLY when it explains a missing picture. A run that took every
+  // The refusals are thrown ONLY when they explain a missing picture. A run that took every
   // declared picture and also logged a failure is a contradiction; the artifact is what decides.
   const short = artifacts.verdicts.find((verdict) => verdict.missing.length > 0);
   if (short !== undefined) {
-    const first = failures[0];
-    if (first !== undefined) throw first;
+    const refused = refusalToThrow(refusals, artifacts);
+    if (refused !== undefined) throw refused;
     throw new IslandShotsMissingError({
       island: short.name,
       missing: short.missing,

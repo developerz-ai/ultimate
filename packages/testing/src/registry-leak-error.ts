@@ -3,9 +3,10 @@
 // in `errors.ts`, the package's registry, which re-exports this class; the shape it reports is
 // `registry-leak-guard.ts`'s. Split from `errors.ts` at the 500-line ceiling.
 
-import { isFixShellSafe, renderCauseValue, renderFixLiteral, UltimateError } from '@ultimat3/core';
+import { renderCauseValue, renderFixLiteral, UltimateError } from '@ultimat3/core';
 // Type-only, so the cycle with the guard that throws it is erased at build.
 import type { RegistryLeak } from './registry-leak-guard';
+import { FILE_PLACEHOLDER, rerunArg } from './rerun-arg';
 
 /**
  * Every value in this message is uncontrolled: the path arrives from `Bun.plugin`'s `onLoad`, and
@@ -20,28 +21,6 @@ const describeLeak = (leak: RegistryLeak): string => {
   ];
   return `${renderCauseValue(leak.file)} left ${left.join(' and ')} after its last test`;
 };
-
-/** The placeholder is the cause's own sentence: it already names every file, in order. */
-const FILE_PLACEHOLDER = '<the file the cause names>';
-
-/**
- * Inside double quotes `$`, a backtick and `!` are still live, and `renderFixLiteral` answers double
- * quotes — so a path carrying one becomes the quoted placeholder in the `bun test` command. Any other
- * path stays the JSON literal: an ordinary path, or one with a quote JSON escapes, still runs.
- */
-const DOUBLE_QUOTE_LIVE = /[$`!]/;
-
-/**
- * A relative path gets `./`: to `bun test` a bare one is a SUBSTRING filter, so
- * `packages/cli/x.test.ts` also ran `examples/dummy/packages/cli/x.test.ts` under the wrong config.
- */
-const anchored = (file: string): string =>
-  file.startsWith('/') || file.startsWith('./') || file.startsWith('../') ? file : `./${file}`;
-
-const rerunArg = (file: string): string =>
-  isFixShellSafe(file) || !DOUBLE_QUOTE_LIVE.test(file)
-    ? renderFixLiteral(anchored(file), FILE_PLACEHOLDER)
-    : `'${FILE_PLACEHOLDER}'`;
 
 /** Every leaked file as `bun test` arguments — one screen, so the fix-shell-arg guard can see it. */
 const rerunFileArgs = (leaks: readonly RegistryLeak[]): string =>

@@ -248,10 +248,11 @@ type ImportFinding = (error: unknown, file: string) => Promise<Finding>;
 /**
  * One per scan. An import that failed inside an installed package is explained by the app module
  * that reached it (`app-load-import-chain.ts`), loaded then: a boot that imports everything never
- * evaluates the walk.
+ * evaluates the walk. What a module threw is read by `app-load-thrown.ts`, loaded the same way.
  */
 function importFindings(root: string): ImportFinding {
   let explain: Promise<ImportFinding> | undefined;
+  let threw: ((error: unknown, file: string) => Promise<Finding | undefined>) | undefined;
   return async (error, file) => {
     if (unresolvedImport(error, root)?.outside === true) {
       explain ??= import('./app-load-import-chain').then((one) => one.dependencyImports(root));
@@ -266,8 +267,8 @@ function importFindings(root: string): ImportFinding {
       const { misspeltPackage } = await import('./app-load-framework-package');
       return reachedFrom(await misspeltPackage(unlinked, specifier, root), file);
     }
-    const { moduleScopeFinding } = await import('./app-load-thrown');
-    const thrown = await moduleScopeFinding(error, file, root);
+    threw ??= (await import('./app-load-thrown')).moduleScopeFindings(root);
+    const thrown = await threw(error, file);
     // A stylesheet the module imports is told at its own line; anything else at the module.
     return reachedFrom(thrown ?? { at: file, ...findingFrom(error, root) }, file);
   };

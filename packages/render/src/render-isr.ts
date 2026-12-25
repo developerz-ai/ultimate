@@ -78,7 +78,10 @@ let installedRevalidator: Revalidator | undefined;
 /** What `registerRevalidator` is handed on detach: the framework's "nothing to revalidate". */
 const NO_REVALIDATION: Revalidator = () => undefined;
 
-/** `'refused'`: by a fence, so the page is older than a write. `'failed'`: the store is down. */
+/**
+ * `'refused'`: not to be stored, or by a fence: a write or a newer run came. `'failed'`: the store is
+ * down, or said nothing in time.
+ */
 type KeptAs = 'kept' | 'refused' | 'failed';
 
 export function isrController(options: IsrControllerOptions = {}): IsrController {
@@ -249,7 +252,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         await busts.takeDown(entry.path);
         return 'refused';
       }
-      // Refused, it may be there all the same, and nobody has compared it with a bust of another process.
+      // Failed, it may be there all the same, and nobody has compared it with a bust of another process.
       if (landed === undefined && current !== undefined) busts.doubt(entry.path, current);
       return landed === undefined ? 'failed' : landed ? 'kept' : 'refused';
     };
@@ -375,11 +378,13 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         forget(path);
         edges.remove(path);
       }
-      for (const path of await inTime('paths', store.paths(), LISTING_MS)) {
+      const { mine, others } = await inTime('paths', pages.held(), LISTING_MS);
+      for (const path of mine) {
         fences.mark({ key: path });
         edges.remove(path);
         await inTime('delete', store.delete(path));
       }
+      for (const key of others) await inTime('delete', pages.shared.delete(key));
     },
 
     async serve(path, render) {

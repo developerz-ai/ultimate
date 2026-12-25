@@ -12,6 +12,7 @@
 import type { ActionPin } from '@ultimat3/core/page';
 import { finiteCount } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
+import { QueueDisk } from './offline-queue-disk';
 import { isUnsettled, OrderedEntries } from './offline-queue-order';
 import type {
   DrainReport,
@@ -42,7 +43,7 @@ export {
 } from './offline-queue-store';
 
 export class OfflineQueue {
-  readonly #store: QueueStore;
+  readonly #disk: QueueDisk;
   readonly #maxQueued: number | undefined;
   readonly #mutations = new OrderedEntries();
   #nextSeq = 1;
@@ -57,18 +58,11 @@ export class OfflineQueue {
   #epoch = 0;
   /** Set by `abandon`, never cleared: this queue's principal is gone. */
   #abandoned = false;
-  /** Durable writes in progress, and every one ever started: what a `refresh` must not race. */
-  #writing = 0;
-  #written = 0;
-  /** Keys this tab wrote OR deleted that a `reload` now reading may not see. Empty when idle. */
-  readonly #unread = new Set<string>();
-  /** Keys the disk REFUSED (it is full): it still answers the copy from before, which this tab knows better. */
-  readonly #refused = new Set<string>();
-  /** How many are reading: overlapping, the first to end must not forget what the next one misses. */
-  #reading = 0;
+  /** The entries whose first write the disk has yet to answer, and what their callers will be told. */
+  readonly #taking = new Map<QueuedMutation, Promise<QueuedMutation>>();
 
   private constructor(store: QueueStore, state: QueueState, options: OfflineQueueOptions) {
-    this.#store = store;
+    this.#disk = new QueueDisk(store);
     const max = options.maxQueued;
     this.#maxQueued =
       max === undefined ? undefined : finiteCount('OfflineQueue', 'maxQueued', max, 1);
@@ -100,23 +94,40 @@ export class OfflineQueue {
    */
   async reload(): Promise<void> {
     if (this.#abandoned) return;
-    this.#reading += 1;
-    try {
-      const state = await this.#store.load();
+    await this.#disk.read((state, stands) => {
       // A change of this tab's that raced the read may not be in it: seated as read, a write waited
       // unsent and a dismissed one came back. So for those keys memory stands, present or gone; one
       // another tab settled meanwhile is sent once more, under a key the server has answered.
-      const stands = ({ key }: QueuedMutation): boolean =>
-        this.#unread.has(key) || this.#refused.has(key);
-      const mine = this.all().filter(stands);
-      const read = state.mutations.filter((mutation) => !stands(mutation));
+      const mine = this.all().filter(({ key }) => stands(key));
+      const read = state.mutations.filter(({ key }) => !stands(key));
       this.#mutations.seat([...read.map((mutation) => ({ ...mutation })), ...mine]);
       this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
-    } finally {
-      this.#reading -= 1;
-      this.#forgetWritten();
-    }
+    });
     await this.#reclaimInflight();
+    if (this.owing) await this.#sayAgain();
+  }
+
+  /**
+   * What the disk refused, once more. Never said, a write the server has saved is on the disk as one to
+   * send, and the next page sends it: past the day its key is known, that saves it twice. The deletes
+   * apart, because a full disk takes those alone.
+   */
+  async #sayAgain(): Promise<void> {
+    const gone = [...this.#disk.refused].filter(([key]) => this.find(key) === undefined);
+    await this.#persist(
+      [],
+      gone.map(([key, seq]) => ({ key, seq })),
+    ).catch(() => undefined);
+    // Not one whose caller is about to be told that it was not taken.
+    const held = this.all().filter(
+      (mutation) => this.#disk.refused.has(mutation.key) && !this.#taking.has(mutation),
+    );
+    await this.#persist(held).catch(() => undefined);
+  }
+
+  /** The disk has yet to take something: a `reload` tries again. */
+  get owing(): boolean {
+    return this.#disk.refused.size > 0;
   }
 
   /**
@@ -127,11 +138,10 @@ export class OfflineQueue {
    */
   async refresh(): Promise<void> {
     for (let attempt = 0; attempt < 3 && !this.#abandoned; attempt += 1) {
-      const started = this.#written;
-      const state = await this.#store.load();
+      const state = await this.#disk.still();
       if (this.#abandoned) return;
-      if (this.#writing > 0 || this.#written !== started) continue;
-      this.#mutations.seat(adopted(this.all(), state.mutations, this.#refused));
+      if (state === undefined) continue;
+      this.#mutations.seat(adopted(this.all(), state.mutations, this.#disk.refused));
       this.#nextSeq = Math.max(this.#nextSeq, state.nextSeq);
       return;
     }
@@ -167,7 +177,7 @@ export class OfflineQueue {
     return this.all().filter(isUnsettled);
   }
 
-  /** The first of them: what every other one waits behind. No walk, so it may be asked per change. */
+  /** The first of them: what every other one waits behind. Walks only the refused in front of it. */
   get head(): QueuedMutation | undefined {
     return this.#mutations.head;
   }
@@ -178,9 +188,10 @@ export class OfflineQueue {
 
   /** Forget one refused write. `false`, and nothing touched, for a key that is not one. */
   async dismiss(key: string): Promise<boolean> {
-    if (this.find(key)?.status !== 'failed') return false;
+    const mutation = this.find(key);
+    if (mutation?.status !== 'failed') return false;
     this.#mutations.delete(key);
-    await this.#persist([], [key]);
+    await this.#persist([], [mutation]);
     return true;
   }
 
@@ -199,13 +210,14 @@ export class OfflineQueue {
     // An abandoned queue REFUSES, before the read and after it (the principal can leave during
     // it): a write accepted here would sit in memory, shown as queued, with nothing to send it.
     if (this.#abandoned) throw new OfflineQueueAbandonedError({ name: args.name });
-    const floor = (await this.#store.load()).nextSeq;
+    const floor = (await this.#disk.load()).nextSeq;
     if (this.#abandoned) throw new OfflineQueueAbandonedError({ name: args.name });
     this.#nextSeq = Math.max(this.#nextSeq, floor);
     const existing = this.find(args.key);
     if (existing && existing.status !== 'failed') {
       this.#collapsed += 1;
-      return existing;
+      // One write, so one answer: the disk may yet refuse it.
+      return (await this.#taking.get(existing)) ?? existing;
     }
     // After the collapse, never before it: a held key — even a failed one re-issued in place — is
     // no new write. Refused, never made room for: a dropped entry is an intent the user saw saved.
@@ -225,15 +237,29 @@ export class OfflineQueue {
     const mutation = queuedAs(this.#nextSeq, args);
     this.#nextSeq += 1;
     this.#mutations.add(mutation);
-    const { faultedAt } = mutation;
+    const taken = this.#take(mutation, existing);
+    this.#taking.set(mutation, taken);
+    return await taken;
+  }
+
+  /** The first write of `mutation`, which took the key over from `before`: on the disk, or not taken. */
+  async #take(mutation: QueuedMutation, before?: QueuedMutation): Promise<QueuedMutation> {
+    const { key, faultedAt } = mutation;
+    const owed = this.#disk.refused.get(key);
     try {
       await this.#persist([mutation]);
     } catch (error) {
       // A pass has sent it meanwhile: it is taken, whatever the disk says.
       if (mutation.faultedAt !== faultedAt) return mutation;
-      // The caller is told it was not taken, so nothing may send it.
-      if (this.#mutations.holds(mutation)) this.#mutations.delete(mutation.key);
+      // The caller is told it was not taken, so nothing may send it, and the key is as it was: the
+      // refused write it held is the person's still, and what the disk says of it counts as before.
+      if (this.#mutations.holds(mutation)) this.#mutations.delete(key);
+      if (before) this.#mutations.add(before);
+      if (owed === undefined) this.#disk.refused.delete(key);
+      else this.#disk.refused.set(key, owed);
       throw error;
+    } finally {
+      this.#taking.delete(mutation);
     }
     return mutation;
   }
@@ -310,11 +336,13 @@ export class OfflineQueue {
    * `mutation` goes on the wire at `at`, and until an answer settles it, it may be saved. On the disk
    * BEFORE it leaves: a page that dies with the write on the wire leaves nothing else to say so. As
    * `pending`, because `inflight` is this page's own word and another tab would take it for its own.
-   * A mark later than `at` was made by a clock set back since, and counts from now.
+   * A mark later than `at` was made by a clock set back since, and counts from now. One a full disk
+   * did not take is in memory alone, so it is written again with each send until there is room.
    */
   async leaving(mutation: QueuedMutation, at: number): Promise<void> {
-    if (mutation.faultedAt !== undefined && mutation.faultedAt <= at) return;
-    mutation.faultedAt = at;
+    const { faultedAt = Number.POSITIVE_INFINITY, key } = mutation;
+    if (faultedAt <= at && !this.#disk.refused.has(key)) return;
+    mutation.faultedAt = Math.min(faultedAt, at);
     await this.#persist([{ ...mutation, status: 'pending' }]);
   }
 
@@ -324,7 +352,7 @@ export class OfflineQueue {
     if (!mutation) return;
     mutation.status = 'acked';
     this.#mutations.delete(key);
-    await this.#persist([], [key]);
+    await this.#persist([], [mutation]);
   }
 
   /** Terminal failure (policy denial, validation): kept for the UI, never retried blindly. */
@@ -429,42 +457,17 @@ export class OfflineQueue {
   }
 
   async clear(): Promise<void> {
-    const keys = this.all().map((mutation) => mutation.key);
+    const gone = this.all();
     this.#mutations.seat([]);
-    await this.#persist([], keys);
+    await this.#persist([], gone);
   }
 
-  /**
-   * Snapshots, never the live entries. `write` is a durable write — IndexedDB — and it is allowed
-   * to await before it reads. Handed an entry itself, a store that resolves after the next pass has
-   * moved on persists a status that was never true when it was called. BY KEY, never the whole
-   * queue: a second tab's entries are not this tab's to overwrite or delete.
-   */
-  async #persist(puts: readonly QueuedMutation[], deletes: readonly string[] = []): Promise<void> {
-    if (this.#abandoned) return;
-    this.#writing += 1;
-    this.#written += 1;
-    const keys = [...puts.map((mutation) => mutation.key), ...deletes];
-    for (const key of keys) this.#unread.add(key);
-    try {
-      await this.#store.write({
-        puts: puts.map((mutation) => ({ ...mutation })),
-        deletes,
-        nextSeq: this.#nextSeq,
-      });
-      for (const key of keys) this.#refused.delete(key);
-    } catch (error) {
-      for (const key of keys) this.#refused.add(key);
-      throw error;
-    } finally {
-      this.#writing -= 1;
-      this.#forgetWritten();
-    }
-  }
-
-  /** On the disk, and nobody is reading: whatever reads next sees it. */
-  #forgetWritten(): void {
-    if (this.#writing === 0 && this.#reading === 0) this.#unread.clear();
+  /** An abandoned queue writes nothing back. */
+  async #persist(
+    puts: readonly QueuedMutation[],
+    gone: readonly Pick<QueuedMutation, 'key' | 'seq'>[] = [],
+  ): Promise<void> {
+    if (!this.#abandoned) await this.#disk.write(puts, gone, this.#nextSeq);
   }
 }
 

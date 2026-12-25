@@ -13,7 +13,8 @@ interface FakeChild extends ChildHandle {
   readonly signals: string[];
   readonly sent: DrainMessage[];
   say(message: unknown): void;
-  exit(code: number | null): void;
+  /** `null` with the signal that ended it, as a real one answers. */
+  exit(code: number | null, endedBy?: string): void;
 }
 
 function harness(
@@ -57,6 +58,7 @@ function harness(
     ...(options.healthy === undefined ? {} : { healthy: options.healthy }),
     ...(options.childPools === undefined ? {} : { childPools: options.childPools }),
     spawn: ({ index, env, onMessage }) => {
+      let ended: string | null = null;
       let exit!: (code: number | null) => void;
       const exited = new Promise<number | null>((resolve) => {
         exit = resolve;
@@ -75,7 +77,11 @@ function harness(
           this.sent.push(message);
         },
         say: onMessage,
-        exit,
+        endedBy: () => ended,
+        exit(code, endedBy) {
+          ended = endedBy ?? null;
+          exit(code);
+        },
       };
       children.push(child);
       return child;
@@ -324,6 +330,55 @@ describe('unit · supervise — drain', () => {
     one.children[0]?.exit(0);
     one.children[1]?.exit(3);
     expect(await one.supervisor.done).toBe(1);
+  });
+
+  // A rollout stops a container whose children still load their modules: no handler yet, so the
+  // signal ends them, and that read as a failure, exit 1.
+  test.each(['SIGTERM', 'SIGINT', 'SIGUSR2'] as const)(
+    'a child still loading that %s ended did as it was told: 0',
+    async (signal) => {
+      const h = harness({ count: 2, role: 'worker' });
+      h.signal(signal);
+      for (const child of h.children) child.exit(null, signal);
+      expect(await h.supervisor.done).toBe(0);
+    },
+  );
+
+  test('a signal to the whole group can end the child first: still 0', async () => {
+    const h = harness({ count: 1 });
+    h.children[0]?.exit(null, 'SIGINT');
+    await h.flush();
+    h.signal('SIGINT');
+    expect(await h.supervisor.done).toBe(0);
+  });
+
+  test('a child that failed by itself, was killed by another signal, or had come up is still 1', async () => {
+    const ended = async (end: (child: FakeChild, h: ReturnType<typeof harness>) => void) => {
+      const h = harness({ count: 2 });
+      const [child, sibling] = h.children;
+      if (child === undefined || sibling === undefined) return expect.unreachable('two children');
+      end(child, h);
+      sibling.exit(null, 'SIGTERM');
+      return await h.supervisor.done;
+    };
+    const failedJustBefore = await ended((child, h) => {
+      child.exit(1);
+      h.signal('SIGTERM');
+    });
+    const outOfMemory = await ended((child, h) => {
+      h.signal('SIGTERM');
+      child.exit(null, 'SIGKILL');
+    });
+    const cameUp = await ended((child, h) => {
+      h.ready(child);
+      h.signal('SIGTERM');
+      child.exit(null, 'SIGTERM');
+    });
+    expect({ failedJustBefore, outOfMemory, cameUp }).toEqual({
+      failedJustBefore: 1,
+      outOfMemory: 1,
+      cameUp: 1,
+    });
   });
 
   test('SIGUSR2 retires a worker container, and a later SIGTERM still arms the ceiling', async () => {

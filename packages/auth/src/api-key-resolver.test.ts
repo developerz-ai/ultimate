@@ -126,7 +126,7 @@ describe('apiKeyResolver', () => {
     expect((await resolve(async () => true))?.actor.orgId).toBe(ORG);
     expect(await resolve(async () => false)).toBeNull();
     const down = new TypeError('memberships is down');
-    expect(resolve(() => Promise.reject(down))).rejects.toBe(down);
+    await expect(resolve(() => Promise.reject(down))).rejects.toBe(down);
   });
 
   test('grantsOf reaches the actor: a role-based owner keeps what the role grants', async () => {

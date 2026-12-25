@@ -1,6 +1,8 @@
 // The budget blocks 32.0.0 to 33.1.4 wrote, verbatim: what `island-budgets` meets in an app nobody
 // edited. The codemod knows each by its hash, so a letter wrong here is a red test.
 
+import { OFFLINE_BUDGET } from '../templates/shapes/offline';
+
 const DASHBOARD = `  // Only the toggle island hydrates; the tiles, the chart and the table are server markup. The
   // island measured 34.0kb minified under Bun 1.4.0 (37.0kb under 1.4.2, which honours
   // \`sideEffects\` and keeps core's declared modules) — solid-js is 15.1kb of it, the catalog's
@@ -20,3 +22,9 @@ export const RESOURCE_33_1 = `  // measured: 90,797 B (\`x build --target static
   // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
   // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
   budget: { js: '92kb' },`;
+
+/** The offline shape's as 33.2.0 wrote it: today's block less the raise 33.3.0 added. */
+export const OFFLINE_33_2 = OFFLINE_BUDGET.replace(
+  / {2}\/\/ raised 188kb [\s\S]*?(?= {2}budget:)/,
+  '',
+).replace(/js: '\d+kb'/, "js: '188kb'");

@@ -450,8 +450,10 @@
  * `jobs/src/worker-takeover.ts`: the steps read again once a claim over another worker's is committed.
  * `db/src/row-security-written.ts`: which tenant policies a release wrote. `time/src/relative.ts`: units
  * counted on the calendar.
+ * raised 1092 → 1093, measured 1093 (2026-12-25, #1891): `action/src/errors-client.ts`, the refusals a page
+ * constructs, apart from the server's, so an island carries 3 titles and not 34.
  */
-export const MIGRATE_CEILING = 1092;
+export const MIGRATE_CEILING = 1093;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

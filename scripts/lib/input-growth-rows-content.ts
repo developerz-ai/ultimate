@@ -341,6 +341,7 @@ export const CONTENT_ROWS: readonly InputRow[] = [
       blankPasswordFields(text);
       await queryHtml(text, 'a');
       await htmlAccessibility(text, 'a', 25);
+      await htmlAccessibility(text, 'input', text.length);
       await queryHtml(overMany(text.slice(0, text.length / 4)), 'p');
     },
     starts: ['<input ', '<a>', '<a style="'],
@@ -353,6 +354,9 @@ export const CONTENT_ROWS: readonly InputRow[] = [
       ' type=password',
       'value="',
       '<label for=a>',
+      '<label>a <input></label>',
+      '<input id=i§>',
+      '<label for=i>a</label>',
       ' a="b"',
       '<div>',
       '<b><p>',

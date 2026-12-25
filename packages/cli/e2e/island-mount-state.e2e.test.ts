@@ -294,6 +294,9 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
       expect(await read(VALUES)).toEqual(['server mine', 'closed', true]);
 
       const back = async (): Promise<void> => {
+        // Left before the last change is saved, one page in five goes into Chrome's back/forward memory,
+        // is thrown out again and has lost that change. Behind a `no-store` answer none does (#1894).
+        await page().evaluate('window.__saved.then(() => 1)');
         await page().goto(`http://localhost:${String(server?.port)}/untouchedPicks`);
         gate = new Promise((resolve) => {
           release = resolve;

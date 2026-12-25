@@ -21,6 +21,12 @@ import { AUTH_TABLES } from './tables';
 /** Unset, every live suite skips. Never `DATABASE_URL`: these suites create and drop databases. */
 export const LIVE_URL = Bun.env['TEST_DATABASE_URL'] ?? '';
 
+/**
+ * For the `beforeAll` that opens one: a database and every auth table. A tenth of a second alone, and
+ * past Bun's five on a machine whose disk is busy.
+ */
+export const LIVE_SETUP_MS = 60_000;
+
 export interface LiveDatabase {
   /** A pool of its own: a statement on one never shares a connection with a statement on another. */
   connect(name: string, profile?: PostgresClientOptions['profile']): PostgresClient;

@@ -164,7 +164,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `local-cli.ts` / `local-cli-handoff.ts` | a global `x` hands over to the app's own CLI † |
 | `serve-prebuilt.ts` / `serve-prebuilt-paths.ts` | the image's prebuilt store; a boot that built anything logs `X_IMAGE_NOT_PREBUILT` † |
 | `dev-*.ts` | `x dev` only: dashboard sources, traces, the N+1 ledger, watcher, reload, lock, port |
-| `dev-data-dir-lock.ts` | one opener of `.x/pgdata` |
+| `dev-data-dir-*.ts` | one opener of `.x/pgdata` |
 | `cmd-stop.ts` / `cmd-stop-spec.ts` | `x stop`: SIGTERM to the lock's supervisor only, wait; a reused pid's lock is cleared; `X_DEV_STOP_TIMEOUT` † |
 | `dev-lock-live*.ts` / `db-{migrate,rollback}-pass.ts` / `dev-db-*.ts` | beside a live embedded `x dev`: migrate, rollback and reads (`-read`) run in it (`/_x/db`); `startDb` refuses the rest † |
 | `dev-dashboard-guard.ts` / `loopback-host.ts` | `/_x`: loopback `Host` (`X_DEV_HOST_REFUSED`) and peer (`X_DEV_PEER_REFUSED`) † |
