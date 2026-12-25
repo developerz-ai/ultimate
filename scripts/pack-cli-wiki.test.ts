@@ -1,6 +1,6 @@
 // The wiki `x docs` answers from reaches the tarball: the page filter, the copy on a fixture tree,
 // and one real `bun pm pack --dry-run` of `packages/cli`, whose `prepack` must put `wiki/Home.md` in
-// and whose `postpack` must leave the checkout as it found it.
+// and whose `postpack` must take it out again. Packed from a copy, never in the checkout.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun has no mkdtemp, directory listing or recursive remove; these fixtures are synchronous.
@@ -9,6 +9,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { tempTree } from '../packages/testing/src/temp-tree';
+import { snapshotTree } from './lib/rehearsal-pack';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { cleanWiki, packWiki, shippedPages } from './pack-cli-wiki';
 
@@ -63,16 +65,19 @@ describe('unit · packWiki', () => {
   });
 });
 
+/** The package, its `prepack` with what that imports, and the pages it copies. */
+const PACKED_FROM = ['packages/cli', 'packages/core/src', 'scripts', 'wiki', 'package.json'];
+
 describe('unit · the real tarball', () => {
   test(
     'bun pm pack of packages/cli carries wiki/Home.md, never Error-Codes, and cleans up',
     async () => {
-      const cli = join(repoRoot(), 'packages', 'cli');
-      const proc = Bun.spawn(['bun', 'pm', 'pack', '--dry-run'], {
-        cwd: cli,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
+      // The hooks write and remove `packages/cli/wiki`. In the checkout a guard reading every page
+      // beside this test listed one that was gone when it opened it (2026-12-25).
+      await using tree = tempTree('ultimate-pack-cli-');
+      await snapshotTree(repoRoot(), tree.path, PACKED_FROM);
+      const cli = join(tree.path, 'packages', 'cli');
+      const proc = tree.spawn([process.execPath, 'pm', 'pack', '--dry-run'], { cwd: cli });
       const [out, err, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
