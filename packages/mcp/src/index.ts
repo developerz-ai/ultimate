@@ -221,7 +221,7 @@ export type {
   McpOAuthStart,
   McpOAuthTokens,
 } from './remote-oauth';
-export { mcpOAuthClient } from './remote-oauth';
+export { mcpIssuerMatches, mcpOAuthClient } from './remote-oauth';
 export type { DeclaredMcpServer, McpTools, McpToolsDef, RemoteToolAction } from './remote-tools';
 export { declaredMcpServers, mcpTools } from './remote-tools';
 export type {

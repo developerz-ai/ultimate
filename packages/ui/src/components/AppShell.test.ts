@@ -165,6 +165,33 @@ describe('AppShell, the no-popover fallback is in the stylesheet', () => {
     expect(contextOf(css, '.top', /min-inline-size:\s*0/)).toEqual([]);
   });
 
+  // The browser scrolls to a focused control only when it is outside the window, never when a bar
+  // covers it: the reset keeps clear of what each bar says here.
+  test('each bar says what it covers, and what it says is a length', async () => {
+    const said = async (sheet: string): Promise<string[]> =>
+      rules(await compileScssFile(Bun.fileURLToPath(new URL(sheet, import.meta.url)))).flatMap(
+        ({ body, selectors, within }) =>
+          [...body.matchAll(/(--edge-[a-z]+):\s*([^;]+)/g)].map(([, name = '', value = '']) =>
+            [name, ...selectors, ...within, value].join(' | '),
+          ),
+      );
+    expect(await said('./AppShell.module.scss')).toEqual([
+      '--edge-start | html:has(.sticky) | calc(var(--space-16) + var(--space-4))',
+      `--edge-end | html:has(.with-bottom-nav) | ${MOBILE} | calc(var(--touch-bar) + env(safe-area-inset-bottom, 0rem))`,
+    ]);
+    const bar = 'html:has(.bar:not([data-count="0"]))';
+    expect(await said('./BulkBar.module.scss')).toEqual([
+      `--edge-selection | ${bar} | var(--touch-bar)`,
+      `--edge-selection | ${bar} | ${MOBILE} | calc(3 * var(--touch-bar))`,
+    ]);
+    // A step the scale does not have is no length, and the whole padding falls back to none.
+    const theme = await compileScssFile(
+      Bun.fileURLToPath(new URL('../tokens/theme.scss', import.meta.url)),
+    );
+    for (const name of ['--space-16', '--space-4', '--touch-bar'])
+      expect(theme).toMatch(new RegExp(`${name}:\\s*[\\d.]+rem`));
+  });
+
   test('below sm the menu button is its icon, its label kept for assistive tech', async () => {
     const css = await compileScssFile(SHEET);
     expect(contextOf(css, '.menuLabel', /clip-path:\s*inset\(50%\)/)).toEqual([

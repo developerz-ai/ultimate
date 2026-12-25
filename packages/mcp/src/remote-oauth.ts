@@ -35,6 +35,10 @@ export interface McpOAuthHandshake {
   /** The MCP server's URL: RFC 8707's `resource`, sent in both legs. */
   readonly resource: string;
   readonly tokenEndpoint: string;
+  /** The authorization server the person was sent to. Absent in one an earlier release made. */
+  readonly issuer?: string;
+  /** That server's metadata promises RFC 9207's `iss` on every callback. */
+  readonly issRequired?: boolean;
 }
 
 export interface McpOAuthStart {
@@ -57,6 +61,8 @@ export interface McpOAuthClient {
   exchange(
     handshake: McpOAuthHandshake,
     callback: { readonly code: string; readonly state: string },
+    /** Who answered: the callback's `iss`, `null` when it has none. Left out, it is not judged. */
+    from?: { readonly iss: string | null },
   ): Promise<McpOAuthTokens>;
   refresh(
     handshake: Pick<McpOAuthHandshake, 'resource' | 'tokenEndpoint'>,
@@ -65,6 +71,20 @@ export interface McpOAuthClient {
 }
 
 const DEFAULT_DEADLINE_MS = 10_000;
+
+/**
+ * Whether a callback comes from the authorization server the person was sent to, by its `iss`
+ * parameter (RFC 9207), `null` when it has none. A server's metadata can name ANOTHER server's
+ * authorize page: that one's code would then go to the first one's token endpoint. `exchange` asks
+ * this; ask it yourself where something else trades the code.
+ */
+export function mcpIssuerMatches(
+  handshake: Pick<McpOAuthHandshake, 'issuer' | 'issRequired'>,
+  iss: string | null,
+): boolean {
+  if (iss === null) return handshake.issRequired !== true;
+  return iss === handshake.issuer;
+}
 
 export function mcpOAuthClient(options: McpOAuthClientOptions): McpOAuthClient {
   const refused = (url: string, reason: string, status?: number) =>
@@ -216,14 +236,20 @@ export function mcpOAuthClient(options: McpOAuthClientOptions): McpOAuthClient {
           redirectUri: options.redirectUri,
           resource: resource.toString(),
           tokenEndpoint,
+          issuer,
+          issRequired: as['authorization_response_iss_parameter_supported'] === true,
         },
       };
     },
 
-    exchange(handshake, callback) {
+    exchange(handshake, callback, from) {
       // The one gate between a redirect and a token: a forged callback carries another state.
       if (!timingSafeEqual(handshake.state, callback.state)) {
         return Promise.reject(refused(handshake.tokenEndpoint, 'came back with another state'));
+      }
+      if (from !== undefined && !mcpIssuerMatches(handshake, from.iss)) {
+        const why = 'came back without the issuer the person was sent to';
+        return Promise.reject(refused(handshake.tokenEndpoint, why));
       }
       return token(
         handshake.tokenEndpoint,

@@ -89,7 +89,7 @@ NUMERIC_TAG=2026100502
 docker tag proofapp:v2 "proofapp:$NUMERIC_TAG"
 
 step "kind cluster $CLUSTER, the images, a database and the release's secret"
-kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --wait 120s >/dev/null
+grep -qx "$CLUSTER" <<< "$(kind get clusters 2>/dev/null)" || kind create cluster --name "$CLUSTER" --wait 120s >/dev/null
 for tag in v1 "$NUMERIC_TAG"; do kind load docker-image "proofapp:$tag" --name "$CLUSTER" >/dev/null; done
 kubectl apply -f "$KIT/postgres.yaml" >/dev/null
 kubectl create secret generic proofapp-secrets \

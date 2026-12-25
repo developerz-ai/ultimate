@@ -62,9 +62,13 @@ interface Served {
   readonly dependencies?: Readonly<Record<string, string>>;
 }
 
-/** A local npm registry: one version of each package, its metadata and its tarball. */
-const registryOf = (packages: Readonly<Record<string, Served>>) =>
-  Bun.serve({
+/**
+ * A local npm registry: one version of each package, its metadata and its tarball. With an install
+ * cache of its own: Bun files a package under its name, its version and the registry's address, two
+ * of these serve other bytes as `hurt-pkg@1.0.0`, and the system may hand out one port twice.
+ */
+const registryOf = (packages: Readonly<Record<string, Served>>) => {
+  const server = Bun.serve({
     port: 0,
     fetch(request) {
       const { pathname, origin } = new URL(request.url);
@@ -82,15 +86,24 @@ const registryOf = (packages: Readonly<Record<string, Served>>) =>
       });
     },
   });
+  return {
+    url: server.url.href,
+    cache: mkdtempSync(join(root, '.bun-cache-')),
+    stop: () => server.stop(true),
+  };
+};
 
 /** The line as a reader pastes it, against that registry. */
-const runFix = async (fix: string | undefined, registry: string): Promise<void> => {
+const runFix = async (
+  fix: string | undefined,
+  registry: ReturnType<typeof registryOf>,
+): Promise<void> => {
   const child = Bun.spawn(['sh', '-c', fix ?? ''], {
     cwd: root,
     env: {
       ...Bun.env,
-      BUN_CONFIG_REGISTRY: registry,
-      BUN_INSTALL_CACHE_DIR: join(root, '.bun-cache'),
+      BUN_CONFIG_REGISTRY: registry.url,
+      BUN_INSTALL_CACHE_DIR: registry.cache,
     },
     stdout: 'ignore',
     stderr: 'pipe',
@@ -118,10 +131,10 @@ describe('the printed install', () => {
     const tarball = await packageTarball('fix-truth-pkg', 'export const x = 1;\n');
     const registry = registryOf({ 'fix-truth-pkg': { tarball } });
     try {
-      await runFix(finding?.fix, registry.url.href);
+      await runFix(finding?.fix, registry);
       expect(await load()).toEqual([]);
     } finally {
-      registry.stop(true);
+      registry.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
@@ -142,18 +155,18 @@ describe('the printed install', () => {
       'inner-pkg': { tarball: await packageTarball('inner-pkg', 'export const x = 1;\n') },
     });
     try {
-      await runFix('bun install', registry.url.href);
+      await runFix('bun install', registry);
       expect(await load()).toEqual([]);
       rmSync(join(root, 'node_modules/inner-pkg'), { recursive: true, force: true });
       const [finding] = await load();
       expect(finding?.at).toBe('apps/web/app/pruned/a.ts');
       expect(finding?.fix).toStartWith('bun install --frozen-lockfile   # ');
-      await runFix(finding?.fix, registry.url.href);
+      await runFix(finding?.fix, registry);
       expect(await load()).toEqual([]);
       const kept = (await Bun.file(join(root, 'package.json')).json()) as typeof manifest;
       expect(kept.dependencies).toEqual({ 'outer-pkg': '1.0.0' });
     } finally {
-      registry.stop(true);
+      registry.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
@@ -169,7 +182,7 @@ describe('the printed install', () => {
     ]);
     const registry = registryOf({ 'hurt-pkg': { tarball } });
     try {
-      await runFix('bun install', registry.url.href);
+      await runFix('bun install', registry);
       expect(await load()).toEqual([]);
       const part = join(root, 'node_modules/hurt-pkg/part.js');
       rmSync(part);
@@ -179,11 +192,11 @@ describe('the printed install', () => {
         'apps/web/app/damaged/a.ts imports "hurt-pkg", and that reaches "./part.js", which resolves to no file: apps/web/app/damaged/a.ts → hurt-pkg/index.js → ./part.js',
       ]);
       expect(finding?.fix).toStartWith('bun install --force   # ');
-      await runFix(finding?.fix, registry.url.href);
+      await runFix(finding?.fix, registry);
       expect(await Bun.file(part).exists()).toBe(true);
       expect(await load()).toEqual([]);
     } finally {
-      registry.stop(true);
+      registry.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
@@ -220,7 +233,7 @@ describe('the printed install', () => {
       );
       const [owed] = await load();
       expect(owed?.fix).toStartWith('bun install --cwd ');
-      await runFix(owed?.fix, registry.url.href);
+      await runFix(owed?.fix, registry);
       expect(await load()).toEqual([]);
       // A manifest nobody can install from: the import is all there is to edit.
       await Bun.write(join(checkout, 'package.json'), '{"name":');
@@ -234,10 +247,10 @@ describe('the printed install', () => {
       await Bun.write(join(checkout, 'package.json'), JSON.stringify(manifest));
       const [undeclared] = await load();
       expect(undeclared?.fix).toStartWith('bun add inner-pkg --cwd ');
-      await runFix(undeclared?.fix, registry.url.href);
+      await runFix(undeclared?.fix, registry);
       expect(await load()).toEqual([]);
     } finally {
-      registry.stop(true);
+      registry.stop();
       rmSync(join(root, 'node_modules/linked-pkg'), { force: true });
       for (const path of [dir, checkout]) rmSync(path, { recursive: true, force: true });
     }
@@ -282,27 +295,27 @@ describe('the printed install', () => {
       symlinkSync(checkout, join(root, 'node_modules/nest-pkg'));
       await Bun.write(join(dir, 'a.ts'), "export { x, y, z } from 'nest-pkg';\n");
       const at = quoteArg(checkout);
-      await runFix(`bun install --cwd ${at}`, registry.url.href);
+      await runFix(`bun install --cwd ${at}`, registry);
       // Nothing declares it, so the checkout it is missing from is the one to add it to.
       const [owed] = await load();
       expect(owed?.fix).toBe(`bun add host-pkg --cwd ${at}`);
-      await runFix(owed?.fix, registry.url.href);
+      await runFix(owed?.fix, registry);
       expect(await load()).toEqual([]);
       const part = join(checkout, 'node_modules/hurt-pkg/part.js');
       rmSync(part);
       const [damaged] = await load();
       expect(damaged?.fix).toStartWith(`bun install --force --cwd ${at}   # `);
-      await runFix(damaged?.fix, registry.url.href);
+      await runFix(damaged?.fix, registry);
       expect(await Bun.file(part).exists()).toBe(true);
       expect(await load()).toEqual([]);
       rmSync(join(checkout, 'node_modules/inner-pkg'), { recursive: true });
       const [pruned] = await load();
       expect(pruned?.fix).toStartWith(`bun install --cwd ${at}   # `);
-      await runFix(pruned?.fix, registry.url.href);
+      await runFix(pruned?.fix, registry);
       expect(await load()).toEqual([]);
       expect(await Bun.file(appManifest).text()).toBe(before);
     } finally {
-      registry.stop(true);
+      registry.stop();
       rmSync(join(root, 'node_modules/nest-pkg'), { force: true });
       for (const path of [dir, checkout]) rmSync(path, { recursive: true, force: true });
     }
@@ -373,15 +386,15 @@ describe('the printed install', () => {
         const hoisted = '[install]\nlinker = "hoisted"\n';
         await Bun.write(join(root, 'bunfig.toml'), hoisted);
         await Bun.write(join(root, inside, 'bunfig.toml'), hoisted);
-        await runFix('bun install', registry.url.href);
-        await runFix(`bun install --cwd ${at}`, registry.url.href);
+        await runFix('bun install', registry);
+        await runFix(`bun install --cwd ${at}`, registry);
         expect(await load()).toEqual([]);
 
         const torn = join(root, inside, 'node_modules/hurt-pkg/part.js');
         rmSync(torn);
         const [damaged] = await load();
         expect(damaged?.fix).toStartWith(`bun install --force --cwd ${at}   # `);
-        await runFix(damaged?.fix, registry.url.href);
+        await runFix(damaged?.fix, registry);
         expect(await Bun.file(torn).exists()).toBe(true);
         expect(await load()).toEqual([]);
 
@@ -391,7 +404,7 @@ describe('the printed install', () => {
         );
         const [owed] = await load();
         expect(owed?.fix).toBe(`bun add host-pkg --cwd ${at}`);
-        await runFix(owed?.fix, registry.url.href);
+        await runFix(owed?.fix, registry);
         expect(await load()).toEqual([]);
         // Added to the package that brought the importer in, and recorded in the one lockfile it has.
         const added = (await Bun.file(join(root, inside, 'package.json')).json()) as typeof member;
@@ -400,7 +413,7 @@ describe('the printed install', () => {
         expect(await Bun.file(join(root, lock)).text()).toContain('host-pkg');
         expect(await Bun.file(join(root, inside, 'bun.lock')).exists()).toBe(lock !== 'bun.lock');
       } finally {
-        registry.stop(true);
+        registry.stop();
         reset();
       }
     },
