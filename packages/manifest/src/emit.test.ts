@@ -230,7 +230,10 @@ describe('going back one release', () => {
       return isManifest(parsed) ? parsed : undefined;
     },
     writes: (manifest: Manifest): string => {
-      const { manifestVersion, ...facts } = JSON.parse(manifestJson(manifest)) as Manifest;
+      const { manifestVersion, ...facts } = JSON.parse(manifestJson(manifest)) as Omit<
+        Manifest,
+        'buildId'
+      >;
       return JSON.stringify({ manifestVersion, buildId: manifest.buildId, ...facts });
     },
   };

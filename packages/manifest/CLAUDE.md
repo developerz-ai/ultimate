@@ -61,7 +61,7 @@ by the CLI, not imported.
   body, so a 14th field would go into the hash and be dropped from the file — after which
   `assertNoDrift` refuses every file `x manifest` itself writes. **`buildId` is the one key left out
   on purpose**: a hash of the other lines is a line every change rewrites, so any two branches that
-  touched the file conflicted in it (#1899, `manifest-merge.test.ts` runs `git merge`). `parseManifest`
+  touched the file conflicted in it (#1899, `packages/cli/src/manifest-merge.test.ts` runs `git merge`). `parseManifest`
   derives it; never write another digest of the whole into a committed file.
 - **Every author-declared inner list is sorted**, `routes[].revalidateTags` included (`As of
   2026-08-23`). It was the one collection `buildManifest` left in declaration order, so reordering

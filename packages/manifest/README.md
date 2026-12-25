@@ -91,7 +91,7 @@ bytes. Enforced, not hoped for:
   struct literal produces no diff.
 - `buildId` is a sha256 of `canonicalJson` (`@ultimat3/core`) over the body, so it changes if and only if a fact changed.
 - **The file holds no `buildId`.** It would be the one line every change rewrites, so any two branches that touched
-  the manifest conflicted in it, whatever their facts (`manifest-merge.test.ts`). The contents say it. A file an older
+  the manifest conflicted in it, whatever their facts (`packages/cli/src/manifest-merge.test.ts`). The contents say it. A file an older
   release wrote still has the line: it is not read, and the next `x manifest` drops it.
 - Job `steps` keep declared order. A job's steps are a sequence, not a set.
 

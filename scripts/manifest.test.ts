@@ -224,6 +224,7 @@ describe('unit · the bytes on disk', () => {
 
   // The committed file is the whole point of the path change: a manifest under .x/ was ignored by
   // git, so there was never anything to diff against. Freshness is the gate's job, not this test's.
+  // was: "the committed manifest exists, parses, and its buildId matches its own body"
   test('the committed manifest exists, parses, and holds no buildId: a reader derives it', async () => {
     const path = join(repoRoot(), DEFAULT_OUT);
     const committed = await readFrameworkManifest(path);
@@ -264,6 +265,9 @@ describe('unit · drift names the section that moved', () => {
     expect(manifestDrift(edited, fresh)).toEqual(['packages differs', 'errorCodes differs']);
   });
 
+  // The same call as before #1899. A buildId in the file is not read any more, so a hash that
+  // differs alone now means a key that no section names.
+  // was: "a hand-edited buildId over an unchanged body is still drift"
   test('a key no section names is drift: it moves the hash alone', () => {
     expect(manifestDrift({ ...fresh, buildId: '0'.repeat(64) }, fresh)).toEqual([
       'a key no section names differs',
