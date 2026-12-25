@@ -242,7 +242,7 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p')"`);
     expect(action).toContain(`base="\${base%%$'\\n'*}"`);
     expect(action).toContain(
-      'git fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
+      'git-again.sh" fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
     );
   });
 });
