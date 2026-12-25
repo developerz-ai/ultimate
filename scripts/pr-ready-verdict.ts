@@ -1,11 +1,14 @@
 // Whether one pull request may merge, decided purely from one snapshot: open and mergeable, every
 // check on the HEAD commit finished green and every required one reported, every review bot's
-// approval in for that commit and none asking for changes, no inline thread left open.
+// approval in for that commit and none asking for changes, no inline thread left open, and what a
+// person wrote last named as read (./pr-ready-comment).
 // `gh pr checks --required` lists the required checks alone, so #1765 merged over 18 findings.
 
 // why: the LEAF module, never the `@ultimat3/cli` barrel — the same import public-api.ts makes.
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import type { Finding } from './lib/log';
+import type { CommentOptions, PrComment } from './pr-ready-comment';
+import { commentFindings } from './pr-ready-comment';
 
 export interface PrCheck {
   readonly name: string;
@@ -42,6 +45,8 @@ export interface PrSnapshot {
   readonly reviews: readonly PrReview[];
   /** The UNRESOLVED threads only. */
   readonly openThreads: readonly PrThread[];
+  /** What a person wrote last, when anybody did. */
+  readonly comment: PrComment | undefined;
 }
 
 /** A finished check that did not fail: a skipped job is a job the change did not need. */
@@ -54,7 +59,7 @@ const VERDICTS = new Set(['APPROVED', 'CHANGES_REQUESTED']);
 
 const short = (sha: string | undefined): string => (sha ?? 'none').slice(0, 8);
 
-export function prVerdict(pr: PrSnapshot, options: { readonly withoutReview: boolean }): Finding[] {
+export function prVerdict(pr: PrSnapshot, options: CommentOptions): Finding[] {
   const n = String(pr.number);
   const view = `gh pr view ${n} --web`;
   const findings: Finding[] = [];
@@ -79,6 +84,7 @@ export function prVerdict(pr: PrSnapshot, options: { readonly withoutReview: boo
       fix: `${view}   # fix or answer each finding on its thread, then resolve it; first: ${first?.path ?? '?'}:${String(first?.line ?? '?')}`,
     });
   }
+  findings.push(...commentFindings(n, pr.comment, options));
   return findings;
 }
 
@@ -112,7 +118,7 @@ export function readySummary(pr: PrSnapshot, withoutReview: boolean): string {
   const reviewed = reviewerBots(pr).length > 0;
   const review =
     withoutReview && !reviewed ? 'bot review waived by --without-review' : 'review verdicts in';
-  return `#${String(pr.number)} ready to merge: ${String(pr.checks.length)} check(s) green on ${pr.head.slice(0, 8)}, ${review}, 0 open threads`;
+  return `#${String(pr.number)} ready to merge: ${String(pr.checks.length)} check(s) green on ${pr.head.slice(0, 8)}, ${review}, 0 open threads${pr.comment === undefined ? '' : `, ${pr.comment.what} ${pr.comment.id} read`}`;
 }
 
 /** GitHub computes mergeability lazily: `UNKNOWN` is a question it has not answered yet. */

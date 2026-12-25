@@ -12,3 +12,4 @@
 ### Fixed
 
 - `@ultimat3/http`: a form that lands on another origin (a payment page, an identity provider, an OAuth client) arrives there when the browser sends it itself: with scripts off, or pressed before the client router has loaded. The baseline `form-action 'self'` stopped the redirect after the action had run, and the person saw nothing happen. The answer is now a page of your origin, `/_x/leave`, that leads on. In a test, the `Location` of such a post is that page and no longer the target (#1938).
+- `@ultimat3/ui`: the control that Tab moves to is no longer behind a bar. A browser scrolls to it only when it is outside the window, so focus went on behind `AppShell`'s sticky header, its bottom bar and a selection's bar, where nobody saw it (WCAG 2.2, 2.4.11). `reset.scss` sets `scroll-padding-block` from what each bar takes; a link to a heading stops clear of the header too. For a bar of your own, set `--edge-selection` on `html`.

@@ -92,8 +92,8 @@ function kept(id: string, target: URL, request: Request, ctx: RequestContext): b
   if (sent === null) return false;
   // `__Host-` needs `Secure`, which a browser stores over http for this machine alone.
   if (!ctx.https && !THIS_MACHINE.has(ctx.url.hostname)) return false;
-  const unread = readCookies(sent).filter(([held]) => held.startsWith(COOKIE));
-  const total = unread.reduce((sum, [held, value]) => sum + octets(held, value), 0);
+  const leaveCookies = readCookies(sent).filter(([name]) => name.startsWith(COOKIE));
+  const total = leaveCookies.reduce((sum, [name, value]) => sum + octets(name, value), 0);
   const name = `${COOKIE}${id}`;
   const value = marked(id, target.href, ctx.now());
   if (total + octets(name, value) > BUDGET) return false;
