@@ -28,6 +28,7 @@
 - `@ultimat3/cli`: the CI workflow `x new` writes fetches the history `contract-diff` compares with. One commit deep, a pushed branch was compared with itself, and a breaking change was green there.
 - `@ultimat3/cli`: `x verify` warns of a page body that calls `useRecords`, `useRecordChanges`, `usePresence`, `useOutbox` or `useRefusedWrites`, each of which stays empty or pending for ever on the server. The other live hooks stay an error there (`X_LIVE_ROUTE_NO_ISLAND`).
 - `@ultimat3/cli`: the shipped guard `untranslated-string` lists, as a warning, the typed text it passed over: a string inside `{…}` (`{open ? 'Close' : null}`, `aria-label={'Close'}`), text beside a child element, and text in a tag whose attributes hold an arrow. Only what reads as words, and nothing new fails the gate.
+- `@ultimat3/cli`: `runVerify()` takes `withinMs`, all the time the run has. A step that hangs, or crawls on a slow machine, is stopped inside it and named with its test file, where a CI job that ends first names nothing.
 - `@ultimat3/cli`: `x token create --user <id> --org <id>` warns when that person is in another org: such a token is refused from its first use.
 - `@ultimat3/core`, `@ultimat3/cli`: `checkEnv(schema).warnings`, and `data.warnings` of `x env check --json`, list the required strings a process boots with and cannot use (#1842).
 - `@ultimat3/core`: `cutText(text, max, from?)` cuts a text to a length and never through a character.
