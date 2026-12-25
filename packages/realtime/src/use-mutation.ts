@@ -94,7 +94,12 @@ function watch(hook: string, writes: PageWrites | undefined): [() => number, () 
  */
 function restoreOverlays(mutator: MutatorLike): void {
   const local = mutator.local;
-  if (local === undefined) return;
+  if (local === undefined) {
+    // Nothing to paint, and still looked for now: a page that has none yet fetches it for this look
+    // (`boot-reader.ts`), and at the first write the network may be gone.
+    void pageRealtime().booted.then(() => void peekOutbox());
+    return;
+  }
   const page = installedPage('useMutation');
   // The boot opens the outbox; after it, so a queue the previous load left is on disk to read.
   void page.booted.then(async () => {

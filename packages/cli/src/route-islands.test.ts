@@ -10,11 +10,11 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import type { RouteEntry } from '@ultimat3/render';
-import { emitIslandAttributes } from '@ultimat3/render';
+import { emitIslandAttributes, islandModuleId } from '@ultimat3/render';
 import type { DocumentOptions } from './document-options';
 import { realtimeKind } from './island-realtime';
 import type { IslandRealtime } from './island-realtime-state';
-import { collectorFor } from './route-islands';
+import { bootScript, collectorFor } from './route-islands';
 
 const PAGE = 'apps/web/app/posts/page.tsx';
 const LIVE = 'apps/web/app/posts/live.island.tsx';
@@ -97,5 +97,39 @@ describe('collectorFor holds', () => {
   test("nothing when the bundle names no realtime island — another app's answer is not this one's", () => {
     const none: DocumentOptions = { ...SYNC, realtimeIslands: () => new Map() };
     expect(held(none, 'principal-1')).toEqual([false, false, false]);
+  });
+});
+
+describe('which page boot a document names', () => {
+  const both: DocumentOptions = {
+    ...SYNC,
+    sync: {
+      syncUrl: 'ws://localhost/_x/sync',
+      buildId: 'b1',
+      bootUrl: '/boot.js',
+      readerBootUrl: '/reader.js',
+    },
+  };
+  const boot = (options: DocumentOptions): string => {
+    const islands = collectorFor(entry, options, 'principal-1');
+    islands.record({ ...spec('live'), moduleId: islandModuleId('./live.island.tsx') }, {});
+    return bootScript(entry, islands, options, 'principal-1');
+  };
+
+  test('the one with the outbox when an island of the app queues, or nobody said', () => {
+    expect(boot({ ...both, queuesWrites: () => true })).toContain('src="/boot.js"');
+    expect(boot(both)).toContain('src="/boot.js"');
+    expect(boot(both)).not.toContain('reader');
+  });
+
+  test("the reader's when none does, naming where the outbox is", () => {
+    const html = boot({ ...both, queuesWrites: () => false });
+    expect(html).toContain('src="/reader.js"');
+    expect(html).toContain('data-x-outbox="/boot.js"');
+  });
+
+  test('the one with the outbox beside a realtime that has no other', () => {
+    const { readerBootUrl: _, ...older } = both.sync ?? { syncUrl: '', buildId: '' };
+    expect(boot({ ...both, sync: older, queuesWrites: () => false })).toContain('src="/boot.js"');
   });
 });

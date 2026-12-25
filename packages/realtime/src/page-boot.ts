@@ -1,0 +1,77 @@
+// What every page boot does, whichever of the two a document carries (`boot.ts`, `boot-reader.ts`):
+// it installs the page runtime (store, socket, host, channel book; islands await and read it, never
+// carry it — #505) and restores the principal's persisted records. What it opens last is the caller's.
+
+import type { ClientScope } from '@ultimat3/core/page';
+import { pageClient } from '@ultimat3/core/page';
+import { pageLocalStore, scopeKey } from './local-store-idb';
+import { installPageRuntime } from './page-runtime';
+import { BOOT_KEY, BOOT_RELEASE_KEY, type BootHost, type InstalledPage } from './page-store';
+import { persistedTypes, recordPersister } from './record-persister';
+
+export type Principal = ClientScope['principal'];
+
+/** The boot's last step, after the restore: a replay settles overlays over the records it restored. */
+export type OpenLast = (principal: () => Principal) => void;
+
+/** The types the document marks persisted, read back off disk. None marked is no record disk. */
+async function restoreFromDisk(
+  page: InstalledPage,
+  principal: () => Principal,
+  openLast: OpenLast,
+): Promise<void> {
+  const types = persistedTypes();
+  try {
+    // A sign-out by full navigation (a form post and a redirect) never calls `rescope()`, so the
+    // previous principal's rows and queued writes would outlive it on disk. The boot is the one
+    // moment every page load passes: everything not THIS principal's goes, before anything is
+    // restored. An unscoped page (rendered for nobody) wipes nothing — it knows no principal.
+    // Trade-off: two principals in two tabs of one browser — the newer boot wipes the other's
+    // disk; that tab keeps its records in memory and re-persists them on its next write.
+    //
+    // WHOSE disk is kept is decided AT the wipe, after the store has opened: decided before that
+    // await, a `rescope()` during it kept the principal that left and wiped the one that arrived.
+    const disk = await pageLocalStore();
+    const keep = scopeKey(principal());
+    if (keep !== undefined) await disk.wipeOthers(keep);
+    if (types.size > 0) {
+      page.persister = recordPersister({ store: page.store, local: disk, types });
+      await page.persister.restore();
+    }
+  } catch (error) {
+    // A disk the browser refused (quota, a private window) costs the offline copy, never the page.
+    console.error(error);
+  }
+  openLast(principal);
+}
+
+/**
+ * Once per page, whoever calls first; the promise is what `pageRealtime().booted` answers — the
+ * one moment an island may treat the page's records as restored (#506 holds first paint on it).
+ * The runtime is installed synchronously, before the first await, so an island waiting on this
+ * script (`awaitPageRuntime`) is released by the script's `load` with the store already there.
+ * The scope is the page's own — a parameter only so a test can boot an unscoped page (an OBJECT,
+ * so an explicit `undefined` principal is not mistaken for "use the default").
+ */
+export function startBoot(
+  openLast: OpenLast,
+  scope?: { readonly principal: Principal },
+): Promise<void> {
+  const host = globalThis as BootHost;
+  const started = host[BOOT_KEY];
+  const waiting = host[BOOT_RELEASE_KEY];
+  // Already booting — unless what sits there is an island's placeholder, which this boot claims.
+  if (started !== undefined && waiting === undefined) return started;
+  Reflect.deleteProperty(host, BOOT_RELEASE_KEY);
+  const page = installPageRuntime();
+  // Asked each time, never captured: the page's principal is whatever `rescope()` last said.
+  const principal = (): Principal =>
+    scope === undefined ? pageClient().scope.principal : scope.principal;
+  const booted = restoreFromDisk(page, principal, openLast);
+  if (started !== undefined && waiting !== undefined) {
+    void booted.then(waiting);
+    return started;
+  }
+  Object.defineProperty(host, BOOT_KEY, { value: booted, configurable: true });
+  return booted;
+}

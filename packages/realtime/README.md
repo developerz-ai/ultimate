@@ -348,7 +348,9 @@ answer that has not come in 60 s is no longer waited for, and a `2xx` that is no
 answer (`outbox-send.ts`). A write sent and undecided for 22 h is never sent again: the server
 knows its key for 24 h, and a clock may be off. An action that is not `idempotent` has no key there:
 queue a `mutator()`, or a lost answer runs it twice. The outbox is
-the page boot's (`@ultimat3/realtime/boot`): an island only reads it off the page. On a page the
+the page boot's (`@ultimat3/realtime/boot`): an island only reads it off the page. An app with no
+island that does gets `@ultimat3/realtime/boot-reader`, which has none and fetches the other boot when
+an earlier build left a write on the disk. On a page the
 CLI renders no boot for (no scope tag, so nothing on it persists) the island's runtime chunk opens
 no outbox, and such a write is refused like any other — rejected, overlay taken back — never held
 in memory a reload would silently lose.

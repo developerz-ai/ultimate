@@ -49,6 +49,7 @@ import {
   type OutboxHost,
   type RefusalKeeper,
   type ResettableOutbox,
+  seatedOutbox,
 } from './outbox-slot';
 import { type OutboxTabs, type OutboxTabsWindow, outboxTabs } from './outbox-tabs';
 import { refusedWrites } from './outbox-verdict';
@@ -388,8 +389,8 @@ export function pageOutbox(
   options: Pick<OutboxOptions, 'beforeEnqueue' | 'maxQueued'> = {},
 ): PageOutbox {
   const host = globalThis as OutboxHost;
-  const existing = host[OUTBOX_KEY];
-  // Only this function writes the slot, so what it holds is always a `PageOutbox`.
+  const existing = seatedOutbox();
+  // Only this function seats one, so what is there is always a `PageOutbox`.
   if (existing !== undefined) return existing as PageOutbox;
   const browser = Reflect.has(globalThis, 'document');
   const outbox = localOutbox({

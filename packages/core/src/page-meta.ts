@@ -80,6 +80,12 @@ export const CLIENT_PERSIST_META = 'ultimate-persist';
 export const CLIENT_OUTBOX_MAX_META = 'ultimate-outbox-max';
 
 /**
+ * On the boot script of an app that queues no write: where the boot with the outbox is. The page
+ * fetches it only when an earlier build left a write on this browser's disk.
+ */
+export const CLIENT_OUTBOX_SRC_ATTRIBUTE = 'data-x-outbox';
+
+/**
  * The client router's request headers (`@ultimat3/render`'s `navigation.ts`), read by
  * `@ultimat3/http`'s navigation gate before any app code runs. `soft` is a visit the router will
  * swap in; `prefetch` is a guess nobody clicked yet — answered only by a route that opted in.
