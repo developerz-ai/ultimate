@@ -11,7 +11,7 @@ import { ISLAND_CACHE_DIR } from '../packages/cli/src/island-group-cache';
 import { PGLITE_SNAPSHOT_ENV } from '../packages/db/src/pglite';
 import { pgliteVersion, snapshotFile, snapshotKey } from '../packages/db/src/pglite-snapshot';
 import { expr, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 const ci = await readWorkflow('ci.yml');
 const composite = Bun.YAML.parse(
@@ -61,24 +61,28 @@ describe('unit · setup composite · the tests` empty database is restored, neve
     expect(new Bun.Glob(`${dir}/pglite-${name}`).match(file)).toBe(true);
   });
 
-  test('keyed on the version bun.lock pins and on the file`s own layout', async () => {
-    const step = steps.find((one) => one.id === 'pglite');
-    const output = join(await mkdtemp(join(tmpdir(), 'pglite-version-')), 'output');
-    try {
-      const ran = Bun.spawnSync(['bash', '-c', text(step?.run)], {
-        cwd: repoRoot(),
-        env: { ...Bun.env, GITHUB_OUTPUT: output },
-        timeout: 30_000,
-      });
-      expect(ran.exitCode).toBe(0);
-      expect(await Bun.file(output).text()).toBe(`version=${await pgliteVersion()}\n`);
-    } finally {
-      await rm(dirname(output), { recursive: true, force: true });
-    }
-    expect(cache?.with?.['key']).toBe(
-      `pglite-snapshot-tests-${expr('steps.pglite.outputs.version')}-${expr("hashFiles('packages/db/src/pglite-snapshot.ts')")}`,
-    );
-  });
+  test(
+    'keyed on the version bun.lock pins and on the file`s own layout',
+    async () => {
+      const step = steps.find((one) => one.id === 'pglite');
+      const output = join(await mkdtemp(join(tmpdir(), 'pglite-version-')), 'output');
+      try {
+        const ran = Bun.spawnSync(['bash', '-c', text(step?.run)], {
+          cwd: repoRoot(),
+          env: { ...Bun.env, GITHUB_OUTPUT: output },
+          timeout: 30_000,
+        });
+        expect(ran.exitCode).toBe(0);
+        expect(await Bun.file(output).text()).toBe(`version=${await pgliteVersion()}\n`);
+      } finally {
+        await rm(dirname(output), { recursive: true, force: true });
+      }
+      expect(cache?.with?.['key']).toBe(
+        `pglite-snapshot-tests-${expr('steps.pglite.outputs.version')}-${expr("hashFiles('packages/db/src/pglite-snapshot.ts')")}`,
+      );
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 });
 
 describe('unit · setup composite · the install cache is keyed on what it holds', () => {
