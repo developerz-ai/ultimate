@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { exec } from './exec';
 import { renderJson } from './output';
+import { COVERAGE_SLICE_FILES } from './verify-coverage-run';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 import { coverageRiders, mergeParts, parsePart } from './verify-merge';
 import { runVerify } from './verify-run';
@@ -156,8 +157,31 @@ describe('a sharded unit step', () => {
     return { result, part: parsePart(`unit-${String(index)}.json`, renderJson(result)) };
   };
 
+  test('an app whose tests are one process is one shard’s, and the empty ones fold to it', async () => {
+    await floorFile({ coverage: { lines: 95, funcs: 95 } });
+    const one = await shardPart(1, 2);
+    const two = await shardPart(2, 2);
+    expect(one.result.steps?.[0]?.shard?.files).toHaveLength(2);
+    expect(two.result.steps?.[0]).toMatchObject({ ok: true, shard: { files: [] } });
+    const floor = {
+      steps: ['unit'],
+      problems: [],
+      coverage: { lines: 95, funcs: 95, exclude: [] },
+    };
+    const parts = [one.part, two.part];
+    const riders = await coverageRiders(parts, root, floor);
+    const merged = mergeParts(parts, floor, ['unit'], { riders });
+    expect(merged.ok).toBe(true);
+    expect(merged.steps?.[0]?.output).toContain('100.0% of lines');
+  });
+
   test('a shard defers the floor and hands its facts over; the merge judges the fold', async () => {
     await floorFile({ coverage: { lines: 95, funcs: 95 } });
+    // One directory that fills a process, so the other is a process of its own.
+    for (let i = 1; i < COVERAGE_SLICE_FILES; i += 1) {
+      const more = join(root, `apps/web/app/a/more-${String(i)}.test.ts`);
+      await Bun.write(more, TEST('a', './a', 'm.a'));
+    }
     const one = await shardPart(1, 2);
     const two = await shardPart(2, 2);
     // Each shard alone covers half the app — and is green, because the floor is not its to judge.

@@ -52,6 +52,11 @@ x verify --only unit --shard 2/4 --json > part-unit-2.json
   reproducible as round-robin. A per-run cache (`.x/test-timings.json`) restored in one job and not
   another splits two ways — `merge` names the file that ran twice or nowhere. Stale timings cost
   balance, never a verdict.
+- **An app's `unit` step deals whole processes, not files.** Its suite runs as processes of at most
+  16 files, the tests of a directory together, and a file's function coverage is the best one process
+  reached. So a runner gets whole processes, by the sum of their files' timings (by their number of
+  files without any), and `merge` prints the number one machine prints. An app with fewer processes
+  than shards leaves a shard empty, which is no error.
 - The part's JSON carries `data.shard` (`index`, `total`, and per step the `corpusHash` of the whole
   list plus the `files` this shard ran), and each step carries the same facts as `steps[].shard`.
 - A shard whose slice is empty, or ran only skipped tests, is not red: the zero-tests floor
