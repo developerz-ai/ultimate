@@ -3,7 +3,7 @@
 // note of the change moves from `unreleased.md` into the file of the version that ships it, so that
 // file is what the text is held against. Red on the release's own pull request when the two differ.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { SNAPSHOT_NEEDS } from '@ultimat3/db';
 import {
   type ChangelogRead,
@@ -12,7 +12,9 @@ import {
   readChangelogFiles,
   versionFile,
 } from './lib/changelog-store';
-import { repoRoot, run } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 /** The change's note, by the issue it closes: its words may still be edited. */
 const NOTE = '(#1937)';
