@@ -25,7 +25,26 @@ const CONTRACT_BASE_WHY =
 const TEST_SHM_WHY =
   'shm_size is room for the hundreds of test databases an app no longer collects: the first acquire of a run drops the old templates of its family. Compose replaces a container whose file differs, so an edit made by x upgrade in one checkout would take the test Postgres, all its databases in RAM, from the runs of the others, and theirs would take it back; wiki/Upgrading.md has the line to add in every checkout at once';
 
+const IMAGES_BY_DIGEST_WHY =
+  'a new app names its Postgres, Redis and NATS by tag and digest; an existing app keeps the images it names, since which server it runs is its own choice, and Compose would replace a container the runs of its other checkouts still use';
+
+const TEST_PORTS_KEEPS_IMAGES_WHY =
+  'it moves the same ports in the same files; what changed is that it reads three image names by tag alone too, as the scaffolds before 33.4.0 wrote them, so no app that ran it has anything left to move';
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...[
+    'docker/docker-compose.dev.yml',
+    'docker/docker-compose.test.yml',
+    'packages/cli/src/templates/pinned-images.ts',
+    'packages/cli/src/templates/scaffold-container-compose.ts',
+    'packages/cli/src/templates/scaffold-docs.ts',
+    'packages/cli/src/templates/scaffold-test-services.ts',
+  ].map((template) => ({ template, since: '33.4.0', none: IMAGES_BY_DIGEST_WHY })),
+  {
+    template: `${CODEMOD_DIR}/test-ports.ts`,
+    since: '33.4.0',
+    none: TEST_PORTS_KEEPS_IMAGES_WHY,
+  },
   ...['apps/web/app/posts/page.tsx', 'packages/cli/src/templates/shapes/offline.ts'].map(
     (template) => ({ template, since: '33.3.0', codemod: 'offline-budget' }),
   ),

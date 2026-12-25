@@ -9,7 +9,7 @@
 import { LINE_CEILING } from '../workspace-checks';
 import { githubFiles } from './github/ci.yml';
 import type { GeneratedFile, NameSet } from './naming';
-import { S3_GATEWAY_IMAGE } from './pinned-images';
+import { NATS_IMAGE, POSTGRES_IMAGE, S3_GATEWAY_IMAGE } from './pinned-images';
 import { binFiles } from './scaffold-bin';
 import { claudeFiles } from './scaffold-claude';
 import { containerFiles } from './scaffold-container';
@@ -261,7 +261,7 @@ const composeDev = (
 # production topology is docker-compose.prod.yml, and it is a different file for a reason.
 ${devProjectBlock(app)}services:
   db:
-    image: postgres:18-alpine
+    image: ${POSTGRES_IMAGE}
     environment:
       POSTGRES_PASSWORD: ${app.kebab}
       POSTGRES_DB: ${app.kebab}
@@ -270,7 +270,7 @@ ${devProjectBlock(app)}services:
       test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 5s
   nats:
-    image: nats:2-alpine
+    image: ${NATS_IMAGE}
     command: ['-js']
     ports: ['127.0.0.1:4222:4222']
   # Versity S3 Gateway over a directory: a directory under /data is a bucket, so the volume mounted

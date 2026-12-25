@@ -58,6 +58,8 @@ export class FakeElement extends Listeners {
   readonly tagName: string;
   readonly children: FakeElement[] = [];
   parent: FakeElement | null = null;
+  /** The text this element was given in place of children. */
+  text = '';
   readonly attrs: Record<string, string>;
   /** Test assertion surface: how many times focus actually landed here. */
   focusCount = 0;
@@ -93,12 +95,31 @@ export class FakeElement extends Listeners {
   }
 
   append(...children: readonly FakeElement[]): FakeElement {
-    for (const child of children) {
-      child.parent = this;
-      this.children.push(child);
-    }
+    for (const child of children) this.appendChild(child);
     return this;
   }
+
+  appendChild(child: FakeElement): void {
+    child.remove();
+    child.parent = this;
+    this.children.push(child);
+  }
+
+  remove(): void {
+    const siblings = this.parent?.children;
+    siblings?.splice(siblings.indexOf(this), 1);
+    this.parent = null;
+  }
+
+  /** Write-only, as the DOM's own does it: the children go. */
+  set textContent(text: string) {
+    for (const child of [...this.children]) child.remove();
+    this.text = text;
+  }
+
+  readonly classList = {
+    contains: (name: string): boolean => (this.attrs['class'] ?? '').split(' ').includes(name),
+  };
 
   /** The bug's mechanism, faithfully: focusing a disabled control does NOTHING and reports nothing.
    * A tag that is not natively focusable and carries no `tabindex` refuses in exactly the same
@@ -177,6 +198,10 @@ export function keydown(key: string, shiftKey = false): FakeKeyboardEvent {
 
 export class FakeDocument extends Listeners {
   activeElement: FakeElement | null = null;
+
+  createElement(tagName: string): FakeElement {
+    return new FakeElement(tagName);
+  }
 }
 
 export interface InstalledDom {

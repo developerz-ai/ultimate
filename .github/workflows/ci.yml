@@ -938,6 +938,10 @@ jobs:
         with: # zizmor: ignore[cache-poisoning]
           path: ${{ runner.temp }}/${{ matrix.app }}/.x/cache/pglite-*.snapshot
           key: pglite-snapshot-${{ matrix.app }}-${{ steps.pglite.outputs.version }}-${{ hashFiles('packages/db/src/pglite-snapshot.ts') }}
+      # The app's gate starts these itself, below, from Docker Hub: twice in two weeks its limit for
+      # anonymous pulls was reached there (429). A download, and nothing that is tested.
+      - name: the images of the app's own test services, through the mirror
+        run: COMPOSE_FILE="$RUNNER_TEMP/$APP/docker/docker-compose.test.yml" docker/ci/test-services.sh --pull
       # THE CONTRACT, and the only step in this repo that runs it. `bun run setup` installs, generates
       # and applies the first migration, SEEDS and writes the manifest; `bun run verify` is the gate,
       # and its `budgets` step builds first because no stats exist yet. Both are the scaffold's own
