@@ -4,6 +4,7 @@
 // `JSON.stringify(…, null, 2)` was, on every snapshot carrying a one-element array.
 
 import type { SchemaDescription } from './introspect';
+import type { SnapshotChange } from './snapshot-change';
 
 /** What `x new` writes into the scaffold's `biome.json`, and what this repo's own config sets. */
 const LINE_WIDTH = 100;
@@ -78,7 +79,7 @@ function print(value: unknown, depth: number, column: number, trailing: number):
  * value the reader will parse back: an `undefined` field disappears here rather than reaching a
  * printer that has no spelling for it.
  */
-export function snapshotJson(snapshot: SchemaDescription): string {
+export function snapshotJson(snapshot: SchemaDescription | SnapshotChange): string {
   const plain: unknown = JSON.parse(JSON.stringify(snapshot));
   return `${print(plain, 0, 0, 0)}\n`;
 }

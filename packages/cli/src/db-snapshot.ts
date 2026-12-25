@@ -3,7 +3,7 @@
 // refuses before writing anything. `@ultimat3/db` owns both the condition (`declaredSchema`) and
 // the wording, so this check and that refusal cannot disagree about one directory.
 
-import { declaredSchema, migrationSnapshotMissing } from '@ultimat3/db';
+import { brokenSnapshot, declaredSchema, migrationSnapshotMissing } from '@ultimat3/db';
 import { MIGRATIONS_DIR, readMigrations, snapshotFileName } from './migrations';
 import { type Finding, findingFrom } from './output';
 
@@ -17,6 +17,8 @@ import { type Finding, findingFrom } from './output';
  */
 export async function checkMigrationSnapshots(root: string): Promise<readonly Finding[]> {
   const migrations = await readMigrations(root);
+  const broken = brokenSnapshot(migrations);
+  if (broken !== undefined) return [{ ...findingFrom(broken), at: MIGRATIONS_DIR }];
   if (declaredSchema(migrations) !== undefined) return [];
   const id = migrations[migrations.length - 1]?.id ?? '';
   const file = `${MIGRATIONS_DIR}/${snapshotFileName(id)}`;

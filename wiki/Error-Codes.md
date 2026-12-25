@@ -43,7 +43,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 9 |
 | `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 258 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
-| `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 43 |
+| `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 44 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
 | `@ultimat3/entity` | [Error-Codes-entity](Error-Codes-entity) | 45 |
 | `@ultimat3/flags` | [Error-Codes-flags](Error-Codes-flags) | 6 |
@@ -840,6 +840,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_MIGRATION_PARTITION_CHANGE | [db](Error-Codes-db) |
 | X_MIGRATION_ROLLBACK_DESTRUCTIVE | [db](Error-Codes-db) |
 | X_MIGRATION_ROLLING_UNSAFE | [db](Error-Codes-db) |
+| X_MIGRATION_SNAPSHOT_EDITED | [db](Error-Codes-db) |
 | X_MIGRATION_SNAPSHOT_MISSING | [db](Error-Codes-db) |
 | X_MIGRATION_UNGENERATABLE | [cli](Error-Codes-cli) |
 | X_MIGRATION_VIEW_DEPENDS | [db](Error-Codes-db) |

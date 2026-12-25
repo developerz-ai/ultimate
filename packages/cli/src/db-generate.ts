@@ -11,13 +11,13 @@ import type {
   UnrenderedDeclaration,
 } from '@ultimat3/db';
 import {
+  brokenSnapshot,
   DESTRUCTIVE_MARKER,
   declaredSchema,
   generateMigration,
   migrationForked,
   migrationSnapshotMissing,
   ROLLING_UNSAFE_MARKER,
-  snapshotJson,
 } from '@ultimat3/db';
 import { migrationFork } from '@ultimat3/db/schema-dump';
 import { registeredEntities } from '@ultimat3/entity';
@@ -25,7 +25,13 @@ import { describeQueries } from '@ultimat3/query';
 import { loadApp } from './app-load';
 import { replicaIdentityTables } from './db-subscribes';
 import { reconcileSchemaHash, writeSchemaHash } from './drift';
-import { hashFileName, MIGRATIONS_DIR, readMigrations, snapshotFileName } from './migrations';
+import {
+  hashFileName,
+  MIGRATIONS_DIR,
+  readMigrations,
+  snapshotFileName,
+  writeSnapshot,
+} from './migrations';
 import type { Finding } from './output';
 import { appRowSecurity, type RowSecurityWanted } from './row-security-wanted';
 
@@ -126,28 +132,56 @@ interface SettledChain {
 }
 
 /**
+ * Every sidecar that stands on an edited one, written again onto it: under `--merge-fork`, whose user
+ * says the files are right as they are. Oldest first, since each one written is another's parent.
+ */
+async function recordEdited(
+  root: string,
+  onDisk: readonly Migration[],
+  mergeFork: boolean,
+): Promise<Pick<SettledChain, 'migrations' | 'files'>> {
+  let migrations = onDisk;
+  const files: string[] = [];
+  for (;;) {
+    const broken = brokenSnapshot(migrations);
+    if (broken === undefined) return { migrations, files };
+    const child = migrations.find((migration) => migration.snapshotParent !== undefined);
+    const parent = migrations.find(({ id }) => id === child?.snapshotParent?.after);
+    if (!mergeFork || child?.snapshot === undefined || parent?.snapshot === undefined) throw broken;
+    files.push(await writeSnapshot(root, child.id, child.snapshot, parent));
+    migrations = await readMigrations(root);
+  }
+}
+
+/**
  * Before any diff: against a forked chain the diff is wrong in both directions, asking for a second
  * `create table` the replay refuses. Merging only rewrites a sidecar, which no checksum covers; a
  * collision has no such repair, so it is refused even under `--merge-fork`.
  */
 async function settleFork(
   root: string,
-  migrations: readonly Migration[],
+  onDisk: readonly Migration[],
   mergeFork: boolean,
 ): Promise<SettledChain> {
+  const recorded = await recordEdited(root, onDisk, mergeFork);
+  const { migrations } = recorded;
   const fork = migrationFork(migrations);
-  if (fork === undefined) return { migrations, files: [], repairs: 0 };
+  if (fork === undefined) return { ...recorded, repairs: recorded.files.length };
   if (!mergeFork || fork.collisions.length > 0 || fork.unresolvedIndexes !== undefined) {
     throw migrationForked(fork);
   }
-  const file = `${MIGRATIONS_DIR}/${snapshotFileName(fork.newest)}`;
-  await Bun.write(join(root, file), snapshotJson(fork.merged));
+  // After the one before it in the list, which the merged state holds too.
+  const file = await writeSnapshot(root, fork.newest, fork.merged, migrations.at(-2));
   return {
     migrations: migrations.map((migration) =>
       migration.id === fork.newest ? { ...migration, snapshot: fork.merged } : migration,
     ),
-    files: [file],
-    repairs: fork.lost.length + fork.stale.length + (fork.staleIndexes?.length ?? 0),
+    files: [...recorded.files, file],
+    repairs:
+      recorded.files.length +
+      fork.lost.length +
+      fork.stale.length +
+      (fork.staleIndexes?.length ?? 0),
   };
 }
 
@@ -242,20 +276,16 @@ export async function generateAppMigration(
   // as `followUp` — its own `.sql` marked `-- transaction: false`, its own sidecars, sorting right
   // after this one. Each file is a ledger row of its own; see `@ultimat3/db`'s `generate-steps.ts`.
   const steps = [migration, ...(migration.followUp === undefined ? [] : [migration.followUp])];
-  const dir = join(root, MIGRATIONS_DIR);
   const files: string[] = [...settled.files];
   let schemaHash = '';
+  let before: Pick<Migration, 'id' | 'snapshot'> | undefined = migrations.at(-1);
   for (const step of steps) {
-    const sql = `${step.id}.sql`;
-    const snapshot = snapshotFileName(step.id);
-    await Bun.write(join(dir, sql), migrationSql(step));
-    // `snapshotJson`, never `JSON.stringify`: the sidecar is the one migration artefact a
-    // scaffolded app's `biome check .` reads, and its bytes carry their own trailing newline.
-    await Bun.write(join(dir, snapshot), snapshotJson(step.snapshot));
+    const sql = `${MIGRATIONS_DIR}/${step.id}.sql`;
+    await Bun.write(join(root, sql), migrationSql(step));
+    const snapshot = await writeSnapshot(root, step.id, step.snapshot, before);
     schemaHash = await writeSchemaHash(root, step.id);
-    files.push(
-      ...[sql, snapshot, hashFileName(step.id)].map((file) => `${MIGRATIONS_DIR}/${file}`),
-    );
+    files.push(sql, snapshot, `${MIGRATIONS_DIR}/${hashFileName(step.id)}`);
+    before = step;
   }
 
   return {

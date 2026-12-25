@@ -136,6 +136,42 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
   });
 };
 
+/** `packages/db/migrations/<id>.snapshot.json`, where a shell takes the id as it is. */
+const sidecarOf = (id: string): string | undefined =>
+  shellSpellable(id)
+    ? `packages/db/migrations/${renderFixShellArg(id, '')}.snapshot.json`
+    : undefined;
+
+/**
+ * `id`'s sidecar changes the state of `after`, and that one's sidecar is not here. The same code as a
+ * newest migration without a sidecar, and the same way out: bring the file back, or generate again.
+ */
+export const migrationSnapshotParentMissing = (id: string, after: string): DbError => {
+  const file = sidecarOf(after);
+  return new DbError({
+    code: 'X_MIGRATION_SNAPSHOT_MISSING',
+    cause: `migration "${id}" records what it changed after "${after}", and no readable ${after}.snapshot.json is here to change`,
+    fix:
+      file === undefined || sidecarOf(id) === undefined || !shellSpellable(migrationNameOf(id))
+        ? 'git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore it, or delete every file of the migration this error names first, unless a database applied it, and rerun x db gen with its description'
+        : `git checkout -- ${file}   # or, if that migration is gone for good and no database applied ${id}: ` +
+          `rm packages/db/migrations/${renderFixShellArg(id, '')}.* && x db gen "${renderFixShellArg(migrationNameOf(id), '')}"`,
+    meta: { id, after },
+  });
+};
+
+/**
+ * An older sidecar edited by hand, or repaired by `--merge-fork` under a branch stacked on it. The
+ * states after it are made of it, so nobody else would say which file moved them.
+ */
+export const migrationSnapshotEdited = (id: string, after: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_SNAPSHOT_EDITED',
+    cause: `${after}.snapshot.json is not what it was when "${id}" was generated after it: edited by hand, or merged with another branch since`,
+    fix: `git log -p -- ${sidecarOf(after) ?? '"*.snapshot.json"'}   # restore an edit nobody meant. If the file is right as it stands: x db gen --merge-fork, which changes no SQL`,
+    meta: { id, after },
+  });
+
 /** A refusal stays readable however far the branches diverged; `meta` carries the counts. */
 const FORK_CAUSES_SHOWN = 3;
 
@@ -205,7 +241,7 @@ export const migrationForked = (fork: MigrationFork): DbError => {
       (hidden > 0 ? `; and ${hidden} more` : ''),
     fix:
       unresolved !== undefined && collision === undefined
-        ? "x db status --json   # on every database: if data.pending lists the migration this error names on all of them, write the schema into its bare-name drop index or alter index (drop index <schema>.<name>). If any applied it, keep its SQL (its checksum covers it) and add the index of the schema it did NOT drop to that migration's .snapshot.json, which no checksum covers. Then run x db gen --merge-fork"
+        ? 'x db status --json   # on every database: if data.pending lists the migration this error names on all of them, write the schema into its bare-name drop index or alter index (drop index <schema>.<name>). If any applied it, keep its SQL (its checksum covers it) and add the index of the schema it did NOT drop to that migration\'s .snapshot.json (under "changed", the whole table), which no checksum covers. Then run x db gen --merge-fork'
         : collision === undefined
           ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
           : forkCollisionFix(collision.first, collision.again),

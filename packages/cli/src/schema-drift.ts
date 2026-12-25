@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { errorDocsUrl } from '@ultimat3/core';
 import type { EntityDescriptionLike, UnrenderedDeclaration } from '@ultimat3/db';
 import {
+  brokenSnapshot,
   declaredSchema,
   migrationForked,
   recordRetired,
@@ -189,6 +190,8 @@ export async function checkSnapshotDrift(
 ): Promise<readonly Finding[]> {
   if (!existsSync(join(root, DB_PACKAGE))) return [];
   const migrations = await readMigrations(root);
+  const broken = brokenSnapshot(migrations);
+  if (broken !== undefined) return [{ ...findingFrom(broken), at: MIGRATIONS_DIR }];
   // Ahead of the entities, and the only finding: the newest sidecar is the thing a fork makes wrong,
   // so every difference below would be measured against it and `x db gen 'record …'` would write
   // the second `create table` a replay refuses. It needs no entity, so a load failure hides nothing.

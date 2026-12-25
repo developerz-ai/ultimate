@@ -148,11 +148,61 @@ describe('a forked migration chain', () => {
         for (const name of Object.keys(before).filter((file) => file.endsWith('.sql'))) {
           expect(after[name]).toBe(before[name] ?? '');
         }
+        // Where the newest one stands, and nothing of the schema again.
+        const sidecar = `${id}.snapshot.json`;
+        const [was, is] = [before[sidecar], after[sidecar]].map((text) => text?.split('\n') ?? []);
+        expect(is?.filter((line, at) => line !== was?.[at])).toHaveLength(2);
         expect(await checkMigrationDrift(root)).toEqual([]);
         const again = await dbCommand.run(ctxFor(['db', 'gen'], root));
         expect(again.data).toMatchObject({ outcome: 'unchanged', migration: null, newest: id });
         expect(again.lines).toContain(msg('cli.db.gen.newest', { id }));
         expect(await readMigrations(root)).toHaveLength(3);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        restore();
+      }
+    },
+    REPLAY_MS,
+  );
+
+  test(
+    'an older sidecar edited since is refused, and --merge-fork records it with no SQL changed',
+    async () => {
+      const restore = isolateEntityRegistry();
+      const root = await appRoot();
+      const file = (id: string): string => join(root, MIGRATIONS_DIR, `${id}.snapshot.json`);
+      try {
+        const [alphas, betas] = ['20260101000002_create_alphas', '20260101000003_create_betas'];
+        declare('fork_base');
+        await generate(root, 'initial', '20260101000001_initial');
+        declare('fork_base', 'fork_alphas');
+        await generate(root, 'create alphas', alphas);
+        declare('fork_base', 'fork_alphas', 'fork_betas');
+        await generate(root, 'create betas', betas);
+        // Only what each one changed, and `x db gen` found the parent it had renamed itself.
+        const names = (json: { changed: readonly { name: string }[] }) =>
+          json.changed.map(({ name }) => name);
+        expect(names(await Bun.file(file(alphas)).json())).toEqual(['fork_alphas']);
+        expect(names(await Bun.file(file(betas)).json())).toEqual(['fork_betas']);
+        expect(await checkMigrationDrift(root)).toEqual([]);
+
+        const json = (await Bun.file(file(alphas)).json()) as object;
+        const dropped = [{ schema: 'public', name: 'never_there' }];
+        await Bun.write(file(alphas), JSON.stringify({ ...json, dropped }));
+        const before = await filesOf(root);
+        const [finding] = await checkMigrationDrift(root);
+        expect(finding?.code).toBe('X_MIGRATION_SNAPSHOT_EDITED');
+        const refused = await dbCommand.run(ctxFor(['db', 'gen', 'more'], root));
+        expect(refused.findings?.map(({ code }) => code)).toEqual(['X_MIGRATION_SNAPSHOT_EDITED']);
+        expect(await filesOf(root)).toEqual(before);
+
+        const recorded = await dbCommand.run(ctxFor(['db', 'gen', '--merge-fork'], root));
+        expect(recorded.findings ?? []).toEqual([]);
+        expect(recorded.data).toMatchObject({ outcome: 'fork-merged', migration: null });
+        const after = await filesOf(root);
+        const moved = Object.keys(after).filter((name) => after[name] !== before[name]);
+        expect(moved).toEqual([`${betas}.snapshot.json`]);
+        expect(await checkMigrationDrift(root)).toEqual([]);
       } finally {
         rmSync(root, { recursive: true, force: true });
         restore();
