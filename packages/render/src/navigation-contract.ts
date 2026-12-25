@@ -26,7 +26,8 @@ export interface NavigationRouter {
   /**
    * The page fetched again and swapped in where it is scrolled, unless `held()` says the visitor
    * is busy. `true` once SETTLED (`RefreshRun`): landed, or failed quietly (`refreshFailsQuietly`).
-   * `false` when held, yielded to another navigation, or a modal was open.
+   * `false` when held, yielded to another navigation, or a modal was open. With a `held` the
+   * visitor waits for nothing, so the page shows no progress (`showsProgress`).
    */
   refresh(held?: () => boolean): Promise<boolean>;
   /** `path` as the modal over this page (`#<path>`); anything but a modal of this tab: nothing. */
