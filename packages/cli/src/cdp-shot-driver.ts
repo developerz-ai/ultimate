@@ -179,6 +179,7 @@ export function cdpShotDriver(options: CdpShotDriverOptions): ShotDriver {
           connection.send(method, params, sessionId);
         await on('Runtime.enable');
         await on('Page.enable');
+        await on('Emulation.setCPUThrottlingRate', { rate: 6 });
         await on('Network.enable');
         await on('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
         await connection.send(

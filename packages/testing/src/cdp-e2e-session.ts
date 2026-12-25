@@ -175,6 +175,7 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
       if (type === 'iframe') configured.push(send('Runtime.enable', {}, session));
       if (type === 'page') {
         configured.push(send('Page.enable', {}, session), send('Runtime.enable', {}, session));
+        configured.push(send('Emulation.setCPUThrottlingRate', { rate: 6 }, session));
         pageSessions.add(session);
         for (const source of scripts) {
           configured.push(send('Page.addScriptToEvaluateOnNewDocument', { source }, session));
