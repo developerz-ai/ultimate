@@ -231,6 +231,12 @@ the `ratelimit-*` headers report the bucket closest to refusing. `tenantBucket` 
 one tenant is a person and the next is five thousand seats, so there is no allowance a framework
 can pick for you.
 
+**A built file is counted in the process that serves it, `As of 2026-12`.** Its route says
+`rateLimitScope: 'process'` and names no caller, so a script costs no statement and is served while
+the database is away. The `assets` bucket is then per address and per replica. Behind a proxy that
+means `TRUSTED_PROXY_HOPS`: undeclared, every visitor has the proxy's address and they share one
+allowance. A route that reads anything stays on the installed store.
+
 **A shared store ships, `As of 2026-08`** — `postgresRateLimitStore({ executor })`, one table
 and one `insert … on conflict` per take (a peek is one `select`), so N replicas count against one bucket. Until it landed,
 `scope: 'shared'` was a declaration nothing in the framework could satisfy while `x new` scaffolded
