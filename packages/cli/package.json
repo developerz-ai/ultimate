@@ -52,7 +52,7 @@
     "dev": "bun run src/bin.ts dev"
   },
   "dependencies": {
-    "@babel/core": "^8.1.5",
+    "@babel/core": "^8.1.7",
     "@solidjs/babel-plugin": "2.0.4",
     "@ultimat3/action": "33.3.0",
     "@ultimat3/admin": "33.3.0",
