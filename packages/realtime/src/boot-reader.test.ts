@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rescope } from '@ultimat3/core';
 import { CLIENT_PERSIST_META } from '@ultimat3/core/page';
-import { bootPage, runBoot } from './boot';
+import { bootPage } from './boot';
 import { bootReader, outboxFetcher } from './boot-reader';
 import { holdFirstPaint } from './first-paint-hold';
 import { resetPage, signal } from './hooks-fixture';
@@ -111,7 +111,7 @@ describe("the reader's boot", () => {
     await leave(seatDisk(memoryLocalStore()), 'p:u1', left('a'));
     await boot();
     const { store } = installedPage('before');
-    await runBoot();
+    await bootPage();
     const outbox = seatedOutbox();
     await outbox?.ready;
     expect(outbox?.pending().map((entry) => entry.key)).toEqual(['a']);
@@ -124,12 +124,12 @@ describe('a queued write is on the disk with the rows it was made over', () => {
   const page = globalThis as { document?: unknown };
 
   test.each([
-    ['the boot with the outbox', () => runBoot()],
+    ['the boot with the outbox', () => bootPage()],
     [
       "the outbox fetched to a page of the reader's boot",
       async () => {
         await bootReader(() => undefined);
-        await runBoot();
+        await bootPage();
       },
     ],
   ] as const)('through %s', async (_what, open) => {
@@ -150,10 +150,10 @@ describe('a queued write is on the disk with the rows it was made over', () => {
   });
 });
 
-test('the boot with the outbox, run as a page script, opens one and not two', async () => {
+test('the boot with the outbox opens one and not two, however often it runs', async () => {
   rescope('u1');
   seatDisk(memoryLocalStore());
-  const ran = runBoot();
+  const ran = bootPage();
   await bootPage();
   const first = seatedOutbox();
   await ran;

@@ -35,9 +35,8 @@ async function restoreFromDisk(
     const keep = scopeKey(principal());
     if (keep !== undefined) await disk.wipeOthers(keep);
     if (types.size > 0) {
-      const kept = recordPersister({ store: page.store, local: await pageLocalStore(), types });
-      page.flushRecords = () => kept.flush();
-      await kept.restore();
+      page.persister = recordPersister({ store: page.store, local: disk, types });
+      await page.persister.restore();
     }
   } catch (error) {
     // A disk the browser refused (quota, a private window) costs the offline copy, never the page.

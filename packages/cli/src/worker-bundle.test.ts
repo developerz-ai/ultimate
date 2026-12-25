@@ -187,7 +187,7 @@ describe('the page boot', () => {
       expect(boot?.code).toContain(own);
       expect(reader?.code).not.toContain(own);
     }
-    // Measured 2026-12-25: 96,328 B and 76,953 B. A static import back into the reader's boot is red.
+    // Measured 2026-12-25: 96,116 B and 76,877 B. A static import back into the reader's boot is red.
     expect((boot?.bytes ?? 0) - (reader?.bytes ?? 0)).toBeGreaterThan(18_000);
   });
 

@@ -65,6 +65,11 @@ const chrome = await findChrome(process.env);
 const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const STEP_MS = 20_000;
 
+// A skipped suite still evaluates this module: the reset runs at file scope either way.
+afterAll(() => {
+  clearRoutes();
+});
+
 interface Deploy {
   readonly bundle: IslandBundle;
   readonly fetch: (request: Request) => Promise<Response>;
@@ -195,7 +200,6 @@ describe.skipIf(chrome === undefined && !required)('a page boot without the outb
   afterAll(async () => {
     await browser?.close();
     server?.stop(true);
-    clearRoutes();
     for (const app of apps) app[Symbol.dispose]();
   }, E2E_BROWSER_OPEN_MS);
 

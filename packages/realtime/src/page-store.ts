@@ -8,8 +8,9 @@ import { CLIENT_SCOPE_META } from '@ultimat3/core/page';
 import type { queryClientMethodFor } from '@ultimat3/query/client';
 import type { LiveClient } from './client';
 import { RealtimeUninstalledError } from './page-errors';
+import type { RecordPersister } from './record-persister';
 import type { RecordStore } from './record-store';
-import { pageSyncTarget } from './sync-meta';
+import { pageMetaTag, pageSyncTarget } from './sync-meta';
 
 /** Where the page's one socket dials. Resolved on the server and handed to the island bootstrap. */
 export interface SyncTarget {
@@ -46,10 +47,10 @@ export interface PageRealtime {
    */
   closeSocket: (() => void) | undefined;
   /**
-   * Writes the persisted rows to the disk now, set by the boot of a page that keeps any. On the page
-   * because the outbox that asks for it may come in a later script (`boot-reader.ts`).
+   * What keeps the persisted rows on the disk, set by the boot of a page that has any. On the page
+   * because the outbox that has it flushed may come in a later script (`boot-reader.ts`).
    */
-  flushRecords?: (() => Promise<void>) | undefined;
+  persister?: RecordPersister | undefined;
 }
 
 /**
@@ -188,10 +189,7 @@ export function deferredScriptsPending(): boolean {
 
 function bootComing(): boolean {
   if (typeof document === 'undefined' || typeof addEventListener !== 'function') return false;
-  if (!deferredScriptsPending()) return false;
-  // A partial `document` (a component test's stand-in) has no query surface: no tag, no boot.
-  if (typeof document.querySelector !== 'function') return false;
-  return document.querySelector(`meta[name="${CLIENT_SCOPE_META}"]`) !== null;
+  return deferredScriptsPending() && Boolean(pageMetaTag(CLIENT_SCOPE_META));
 }
 
 type Host = { [PAGE_KEY]?: PageRealtime };

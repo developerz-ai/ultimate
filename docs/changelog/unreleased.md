@@ -18,7 +18,7 @@
 ### Changed
 
 - `@ultimat3/cli`, `@ultimat3/http`: a script, a stylesheet or an icon of the build is served without asking who wants it. Each one read the session and wrote the shared rate limit, for a file already in memory, and answered 500 when either failed: its island stayed dead. The `assets` limit is counted in each process's memory now, by address and no longer by signed-in person. Behind a proxy, set `TRUSTED_PROXY_HOPS`, or all visitors share one allowance. A route of yours that reads nothing can say `rateLimitScope: 'process'` too (#1934).
-- `@ultimat3/realtime`, `@ultimat3/cli`: an app that queues no write no longer downloads the offline outbox. Its page boot is 77.0 kB where it was 96.2 kB (gzip 26 and 33). The build decides it, from the code of the app's islands: one `useMutation`, `useOutbox` or `useRefusedWrites` anywhere, also in a package, and every page keeps the outbox. So does an app whose islands load code the build did not make. A write an earlier build of the app left on a visitor's disk is still sent: the page fetches the outbox for it (#1965).
+- `@ultimat3/realtime`, `@ultimat3/cli`: an app that queues no write no longer downloads the offline outbox. Its page boot is 76.9 kB where it was 96.1 kB (gzip 26 and 33). The build decides it, from the code of the app's islands: one `useMutation`, `useOutbox` or `useRefusedWrites` anywhere, also in a package, and every page keeps the outbox. So does an app whose islands load code the build did not make. A write an earlier build of the app left on a visitor's disk is still sent: the page fetches the outbox for it (#1965).
 
 ### Fixed
 
