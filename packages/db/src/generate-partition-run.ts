@@ -8,6 +8,7 @@ import type { DbClient } from './client';
 import type { EntityDescriptionLike } from './entity-shape';
 import { type PartitionMaintenanceOptions, partitionMaintenance } from './generate-partition';
 import { RETIRING_COMMENT } from './partition-function';
+import { partitionRoleRefused } from './partition-refused';
 import { identifier, literal, raw, type SqlFragment } from './sql';
 import { withTransaction } from './transaction';
 import type { DbTx } from './transaction-options';
@@ -135,8 +136,6 @@ export async function maintainPartitions(
     }
     return { created, dropped };
   } catch (error) {
-    // Loaded by the run that was refused, never by every role's boot (`serve-graph.test.ts`).
-    const { partitionRoleRefused } = await import('./partition-refused');
     throw await partitionRoleRefused(client, entity, error, options.from);
   }
 }

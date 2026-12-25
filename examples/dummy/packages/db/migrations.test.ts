@@ -15,10 +15,12 @@
 // the database, so anything the chain's statements leave on a real database and this file omits
 // is invisible to the next generation. Three such objects exist and are pinned by name below.
 //
-// No framework import on purpose. `@postly/db` depends on `@ultimat3/entity` and not on
-// `@ultimat3/db`, and the question here is whether files on disk agree — text against JSON.
+// One framework import, `snapshotStates`: a sidecar holds only what its migration changed
+// (`needs: @ultimat3/db >=33.4.0`), so what the newest one records is the chain of them, folded by
+// the reader `x db gen` itself uses. What the SQL leaves behind is still read here, text by text.
 
 import { join } from 'node:path';
+import { snapshotStates } from '@ultimat3/db';
 import { beforeAll, describe, expect, test } from '@ultimat3/testing';
 
 const MIGRATIONS = join(import.meta.dir, 'migrations');
@@ -318,7 +320,16 @@ beforeAll(async () => {
   sidecarExists = await sidecar.exists();
   // An unreadable sidecar is an absent one, exactly as `readMigrations` treats it: the assertion
   // below reports the absence rather than the run dying in a hook with no verdict attached.
-  const parsed: unknown = sidecarExists ? await sidecar.json().catch(() => undefined) : undefined;
+  const sidecars = await Promise.all(
+    migrationFiles.map(async (file) => {
+      const id = file.replace(/\.sql$/, '');
+      const json = Bun.file(join(MIGRATIONS, `${id}.snapshot.json`)).json();
+      return { id, json: (await json.catch(() => undefined)) as unknown };
+    }),
+  );
+  const state = snapshotStates(sidecars).get(newest.replace(/\.sql$/, ''));
+  // A state made over an edited or missing sidecar is a guess: it reads as absent here.
+  const parsed: unknown = state?.trouble === undefined ? state?.snapshot : undefined;
   recorded = tablesOf(parsed);
   const views = isRecord(parsed) && Array.isArray(parsed['views']) ? parsed['views'] : [];
   const created = views.flatMap((view) =>

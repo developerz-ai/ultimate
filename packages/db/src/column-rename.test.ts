@@ -125,6 +125,7 @@ describe('unit · a column that left while one of its type arrived', () => {
       const [first] = printedRuns(fix);
       expect(first?.name).toBe('rename title to headline');
       expect(first?.allowDestructive).toBeUndefined();
+      expect(fix).toContain('rename title');
       expect(fix.indexOf('--allow-destructive')).toBeGreaterThan(fix.indexOf('rename title'));
     }
     const several = refused({ ...asked, after: [posts('headline', 'body')], name: 'drop title' });

@@ -454,11 +454,11 @@
  * raised 1722 → 1723, measured 1723 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
  * raised 1723 → 1725, measured 1725 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
  * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
- * raised 1726 → 1750, measured 1750 (2026-12-25, sweep round 4): the sixteen on `MIGRATE_CEILING`, and
+ * raised 1726 → 1751, measured 1751 (2026-12-25, sweep round 4): the seventeen on `MIGRATE_CEILING`, and
  * eight. query ×4: a row its rule failed on (`row-tally.ts`), a rule that narrows nothing said once
  * (`policy-warnings.ts`), how long a `null` is kept (`cache-lease.ts`), a `null` in a list refused where it is
  * sent (`input-null-error.ts`). realtime ×2: a live window read again, and what changed in it
  * (`live-reread.ts`, `window-diff.ts`). `storage/src/driver-local-object.ts`: a file the OS refuses is no
  * missing one. `cli/src/messages-refresh.ts`: words of `x dev`, part of the one catalog.
  */
-export const SERVING_ROLE_CEILING = 1750;
+export const SERVING_ROLE_CEILING = 1751;

@@ -210,8 +210,8 @@ describe.skipIf(NO_FLOCK)('the two lines', () => {
         async (child) => { console.log(child.short); process.kill(process.pid, 'SIGKILL'); await Bun.sleep(60_000); },
       );`;
     const child = Bun.spawn(['bun', '-e', source], {
-      // This test may itself run inside a reservation, and would then hold no place of its own.
-      env: { ...Bun.env, ...env, ULTIMATE_HEAVY_HOLD: '' },
+      // Nothing else of this process's own: inside a reservation, or on a CI runner, it would hold no place.
+      env: { PATH: Bun.env['PATH'] ?? '', HOME: Bun.env['HOME'] ?? '', ...env },
       stdout: 'pipe',
       stderr: 'inherit',
       timeout: 20_000,

@@ -1,6 +1,6 @@
 // `/errors/X_DB_DRIFT`: the row's cause on the page, the code as the title, 0 KB.
 import { expect, renderRoute, unitTest } from '@ultimat3/testing';
-import { codePage } from '../../../shared/docs';
+import { docsCorpus } from '../../../shared/docs';
 import * as page from './page';
 
 unitTest('every code is prerendered; a page carries its row cells and its section', async () => {
@@ -19,14 +19,16 @@ unitTest('every code is prerendered; a page carries its row cells and its sectio
   expect(view.islands).toEqual([]);
 });
 
-unitTest('a code with two rows shows both', async () => {
-  const both = await codePage('X_NOT_IMPLEMENTED');
-  expect(both?.rows.length).toBeGreaterThan(1);
+// The wiki decides whether any code has two rows today, so the page is asked with the one that has most.
+unitTest('a code page has a section for each of its rows', async () => {
+  const [most] = [...(await docsCorpus()).codes].sort((a, b) => b.rows.length - a.rows.length);
+  if (most === undefined) expect.unreachable('the wiki documents no code');
   const view = await renderRoute(page, {
-    url: 'https://example.test/errors/X_NOT_IMPLEMENTED',
-    params: { code: 'X_NOT_IMPLEMENTED' },
+    url: `https://example.test/errors/${most.code}`,
+    params: { code: most.code },
   });
-  expect(view.html.match(/<section\b/g)?.length).toBe(both?.rows.length);
+  expect(most.rows.length).toBeGreaterThan(0);
+  expect(view.html.match(/<section\b/g)?.length).toBe(most.rows.length);
 });
 
 unitTest('a code with no page is X_NOT_FOUND', async () => {

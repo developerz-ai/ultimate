@@ -23,6 +23,8 @@ const hasPostgres = typeof adminUrl === 'string' && adminUrl.length > 0;
 
 const DROP = 'drop table if exists "json_operand_docs" cascade';
 
+afterEach(() => resetJsonTextNotices());
+
 describe.skipIf(!hasPostgres)('live · postgres · a json() column compared as a value', () => {
   let client: PostgresClient;
   let stores: readonly Database<{ docs: typeof docs }>[];
@@ -40,8 +42,6 @@ describe.skipIf(!hasPostgres)('live · postgres · a json() column compared as a
     stores = [memoryDriver(), postgresDriver()].map((driver) => database({ docs }, { driver }));
     for (const db of stores) await seedDocs(db);
   });
-
-  afterEach(() => resetJsonTextNotices());
 
   afterAll(async () => {
     await client.execute(raw(DROP));

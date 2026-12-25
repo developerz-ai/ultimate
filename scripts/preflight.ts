@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+
 // The one command a worker runs before reporting: for the units this checkout changed since it
 // left `origin/main`, the cheap ratchets, coverage per touched unit, the touched test files run
 // twice in one process, and the serve-graph test when a source file moved — one verdict.
@@ -11,9 +12,10 @@
 // and the units its teammates touched are neither run nor counted. A path that names nothing here is
 // refused: narrowed to nothing, every step would be somebody else's and the verdict green.
 
-// why: Bun.file answers for files alone, and a path may name a directory.
 import { existsSync } from 'node:fs';
 import { renderFixShellArg } from '../packages/core/src/error-render';
+// why: Bun.file answers for files alone, and a path may name a directory.
+import { trimTrailingSlashes } from '../packages/core/src/trailing-slashes';
 import { parseScriptArgs } from './lib/args';
 import { changedSinceBase } from './lib/changed-files';
 import { unreleasedCheck } from './lib/changelog-unreleased-git';
@@ -74,10 +76,11 @@ const refused = (base: string | undefined, finding: Finding): Preflight => ({
  * the root itself, `.` or in full, is `''`.
  */
 const asChanged = (root: string, path: string): string =>
-  (insideRoot(root, `${toPosix(path)}/`) ?? toPosix(path))
-    .replace(/^(?:\.\/)+/, '')
-    .replace(/^\.$/, '')
-    .replace(/\/+$/, '');
+  trimTrailingSlashes(
+    (insideRoot(root, `${toPosix(path)}/`) ?? toPosix(path))
+      .replace(/^(?:\.\/)+/, '')
+      .replace(/^\.$/, ''),
+  );
 
 const under = (path: string, prefix: string): boolean =>
   prefix === '' || path === prefix || path.startsWith(`${prefix}/`);

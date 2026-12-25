@@ -29,7 +29,10 @@ const USE = "import { width } from './width';\nexport const wide: number = width
 beforeAll(async () => {
   root = trees.make('test-typecheck-');
   mkdirSync(`${root}/node_modules`);
-  symlinkSync(`${repoRoot()}/node_modules/.bin`, `${root}/node_modules/.bin`);
+  // `typescript` too: a Windows shim in `.bin` starts the compiler beside it, not where the link leads.
+  // A junction needs no privilege there; elsewhere the type is ignored.
+  for (const name of ['.bin', 'typescript'])
+    symlinkSync(`${repoRoot()}/node_modules/${name}`, `${root}/node_modules/${name}`, 'junction');
   await write(
     TESTS_TSCONFIG,
     JSON.stringify({

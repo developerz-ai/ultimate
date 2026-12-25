@@ -141,6 +141,7 @@ describe('what naming a channel adds to an island that follows it', () => {
     ]);
   }, 60_000);
 
+  // why: a new pin, not a raised one: what naming a channel costs had no figure of its own (#1966).
   test('the measured cost of the ref holds', async () => {
     const [hook, named] = await Promise.all([
       chunk(hookOnly('useChannel'), true),

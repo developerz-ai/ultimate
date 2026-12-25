@@ -32,11 +32,11 @@ const runner = (env: Place['env']): string => {
   return named === '' ? 'bunx x' : singleLine(named);
 };
 
+const toPosix = (path: string): string => path.replaceAll(sep, '/');
+
 /** From `cwd`, and without the `../` of a file outside it, which no path from the app's root has. */
 const shown = (file: string, cwd: string): string =>
-  relative(cwd, file)
-    .replaceAll(sep, '/')
-    .replace(/^(?:\.\.\/)+/, '');
+  toPosix(relative(cwd, file)).replace(/^(?:\.\.\/)+/, '');
 
 /** The command that runs the e2e tests of `file` in a browser. */
 export const e2eFileCommand = (file: string, { cwd, env }: Place = here()): string =>
