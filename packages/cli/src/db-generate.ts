@@ -208,7 +208,7 @@ export async function generateAppMigration(
   // An empty diff writes no MIGRATION — one with no statement still takes a ledger row, a checksum
   // and a place in the apply order, a permanent record that nothing changed. It re-records the
   // sidecar instead, and that is what makes `X_DB_DRIFT`'s `fix:` a real instruction: the hash
-  // covers every non-test file under `packages/db/src`, so editing a seed or a helper moves it with
+  // covers the files under `packages/db/src` too, so editing a seed or a comment moves it with
   // no DDL behind it, and the command the error names used to write nothing at all.
   //
   // Nothing is masked, because of what has already been proved above: `loadApp` reported no
