@@ -243,6 +243,7 @@ describe('a refusal', () => {
 test('a pool is split for the roles that answer people, and only where it is large enough', () => {
   expect(preparedShare('web', 20)).toBe(5);
   expect(preparedShare('sync', 10)).toBe(2);
+  expect(preparedShare('web', 8)).toBe(2);
   expect(preparedShare('web', 7)).toBe(0);
   expect(preparedShare('worker', 20)).toBe(0);
   expect(preparedShare('migrate', 20)).toBe(0);
