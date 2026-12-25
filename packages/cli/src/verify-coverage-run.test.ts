@@ -278,6 +278,29 @@ describe('runCovered', () => {
     }
   });
 
+  test('a shard cut another way than its corpus is refused, never run with fewer tests', async () => {
+    const started: (readonly string[])[] = [];
+    const runner: Runner = (command, options) => {
+      started.push(command);
+      return exec(command, options);
+    };
+    const corpus = ['a/one.test.ts', 'b/one.test.ts', 'b/two.test.ts', 'c/one.test.ts'];
+    const run = (files: readonly string[], sliceFiles: number, whole = corpus) =>
+      runCovered({ root: tmpdir(), runner, files, corpus: whole, workers: 1, sliceFiles });
+    // Half of `b`'s slice; the same shard under another cap; a file the corpus does not list.
+    const torn = [
+      [run(['a/one.test.ts', 'b/one.test.ts'], 2), 'b/one.test.ts'],
+      [run(['b/one.test.ts', 'b/two.test.ts'], 4), 'b/one.test.ts'],
+      [run(['c/one.test.ts', 'd/one.test.ts'], 1), 'd/one.test.ts'],
+    ] as const;
+    for (const [shard, dropped] of torn) {
+      const refused = await shard.catch((error: unknown) => error);
+      expect(refused).toMatchObject({ code: 'X_VERIFY_SHARD_INVALID' });
+      expect(String((refused as { cause?: unknown }).cause)).toContain(`would not run, ${dropped}`);
+    }
+    expect(started).toEqual([]);
+  });
+
   test('a red slice is X_TEST_FAILED with its output, and the parts are still removed', async () => {
     const root = await fixtureApp();
     try {
