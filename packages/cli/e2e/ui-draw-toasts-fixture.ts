@@ -66,7 +66,8 @@ export function mount(el: HTMLElement): () => void {
 
 /**
  * The page as a write answers it: its note on the region's host, read by the island. `__mounted` is
- * how many toasts were on the page when `mount()` returned.
+ * how many toasts were on the page when `mount()` returned. A bar stands at each edge, one higher
+ * than the other: a region that measures none, or the other one's, rests somewhere else.
  */
 export const documentFor = (page: {
   readonly url: string;
@@ -80,7 +81,9 @@ window.__errors = [];
 addEventListener('error', (event) => window.__errors.push(String(event.message)));
 addEventListener('unhandledrejection', (event) => window.__errors.push(String(event.reason)));
 </script></head>
-<body><main><button id="before">Before</button></main>
+<body><div data-edge-bar style="position:fixed;inset:0 0 auto;block-size:48px"></div>
+<div data-edge-bar style="position:fixed;inset:auto 0 0;block-size:80px"></div>
+<main style="padding-block-start:64px"><button id="before">Before</button></main>
 <div data-note="${Bun.escapeHTML(page.note)}"><div id="toasts">${page.regions}</div></div>
 <script type="module">
 import(${JSON.stringify(page.url)})

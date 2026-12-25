@@ -12,6 +12,7 @@ import buttonStyles from './Button.module.scss';
 import { buttonClassKeys } from './button-classes';
 import iconButtonStyles from './IconButton.module.scss';
 import styles from './Toast.module.scss';
+import type { Tone } from './variants';
 
 export interface DrawToastsOptions {
   /** The queue. One per region — `toastStore()` in the island that calls this. */
@@ -36,8 +37,11 @@ function element(
   return el;
 }
 
-const classes = (sheet: Readonly<Record<string, string>>, ...keys: readonly string[]): string =>
-  keys.map((key) => sheet[key]).join(' ');
+const classes = (...names: readonly (string | undefined)[]): string => names.join(' ');
+
+/** A key the sheet's `tone-classes` mixin emits; every other one is a literal `style-classes.test.ts` reads. */
+const toneClass = (sheet: Readonly<Record<string, string>>, tone: Tone): string | undefined =>
+  sheet[`tone-${tone}`];
 
 function toastRow({ store, dismissLabel }: DrawToastsOptions, item: ToastItem): HTMLElement {
   const { id, title, tone, message, action } = item;
@@ -45,14 +49,20 @@ function toastRow({ store, dismissLabel }: DrawToastsOptions, item: ToastItem): 
     ...(title === undefined ? [] : [element('p', { class: styles['title'] }, title)]),
     element('div', { class: styles['body'] }, message),
   ]);
-  const row = element('li', { class: classes(styles, 'toast', `tone-${tone}`) }, [content]);
+  const row = element('li', { class: classes(styles['toast'], toneClass(styles, tone)) }, [
+    content,
+  ]);
 
   if (action !== undefined) {
     const take = element(
       'button',
       {
         type: 'button',
-        class: classes(buttonStyles, ...buttonClassKeys({ size: 'sm', variant: 'ghost', tone })),
+        class: classes(
+          ...buttonClassKeys({ size: 'sm', variant: 'ghost', tone }).map(
+            (key) => buttonStyles[key],
+          ),
+        ),
         'aria-disabled': 'false',
         'aria-busy': 'false',
       },
@@ -72,7 +82,12 @@ function toastRow({ store, dismissLabel }: DrawToastsOptions, item: ToastItem): 
       type: 'button',
       title: dismissLabel,
       'aria-label': dismissLabel,
-      class: classes(iconButtonStyles, 'iconButton', 'variant-ghost', 'tone-neutral', 'size-sm'),
+      class: classes(
+        iconButtonStyles['iconButton'],
+        iconButtonStyles['variant-ghost'],
+        toneClass(iconButtonStyles, 'neutral'),
+        iconButtonStyles['size-sm'],
+      ),
     },
     [
       element('span', { 'aria-hidden': 'true', class: iconButtonStyles['glyph'] }, [

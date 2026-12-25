@@ -25,7 +25,8 @@ describe('unit · test services · Dependabot moves the scaffold pin with docker
     };
   };
 
-  test('the docker-compose ecosystem watches both directories and groups the gateway', async () => {
+  // was: "the docker-compose ecosystem watches both directories and groups the gateway"
+  test('the docker-compose ecosystem watches docker/ and the pins, and groups the gateway', async () => {
     const { directories, grouped } = await composeEntry();
     expect(directories.slice(0, 2)).toEqual(['/docker', '/packages/cli/src/templates/pinned']);
     expect(grouped).toContain('versity/versitygw');

@@ -57,6 +57,7 @@ const Selectable = (props) => (
         { key: 'state', header: 'State', cell: () => <Badge class="carded">Ready</Badge> },
         { key: 'links', header: 'Links', cell: () => [<a class="one" href="#a">Log</a>, ' ', <a class="two" href="#b">Diff</a>] },
         { key: 'stop', header: 'Stop', cell: (row) => (row.id === 'run-0' ? <Asked class="asked" /> : '') },
+        { key: 'cost', header: 'Cost', numeric: true, cell: (row) => (row.id === 'run-0' ? <Asked class="asked-cost" /> : '7') },
       ]}
       selection={{
         name: 'ids',

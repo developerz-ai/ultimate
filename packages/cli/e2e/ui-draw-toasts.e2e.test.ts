@@ -76,6 +76,8 @@ describe.skipIf(chrome === undefined && !required)('a toast region with and with
     for (const kind of KINDS) {
       await visit(kind, note);
       answers[kind] = await body();
+      // A measuring that upsets the browser says so here, and in an app's error reports.
+      expect([kind, await read('window.__errors')]).toEqual([kind, []]);
     }
     return answers as Record<Kind, unknown>;
   };
@@ -175,6 +177,9 @@ describe.skipIf(chrome === undefined && !required)('a toast region with and with
         }`);
       });
       expect(JSON.stringify(solid)).toContain('It is <b>live</b>');
+      // Clear of the bar at its own edge: the upper stack under 48px, the lower one above 80px.
+      for (const rests of ['48px', '80px'])
+        expect(JSON.stringify(solid)).toContain(`style=--toast-rests: ${rests}`);
       expect(plain).toEqual(solid);
     },
     STEP_MS * 3,
