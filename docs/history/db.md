@@ -1990,3 +1990,13 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
   `case` read per row until 33.2.
 - **`alter policy` runs in the step outside the transaction**: it takes ACCESS EXCLUSIVE, and every tenant
   table's at once deadlocks with a request that reads two.
+
+## A framed read in one flush (2026-12-25, #1919)
+
+- **`prepared-reads.ts`: a framed read in one flush**, on connections that prepare, a quarter of a `web` or `sync` pool's `max` (`keepForFramedReads`, called by the row-security boot). Always `BEGIN READ ONLY`, every value bound, never waited for; any doubt is the usual three messages. Only the changed plan (`RevalidateCachedQuery`) is sent again.
+- **A plan is made for each read** (`plan_cache_mode = force_custom_plan`, in the same flush): a kept one
+  would be one tenant's, used for the next.
+
+### `pool-pins.ts`, moved out of `packages/db/CLAUDE.md`
+
+- **`pool-pins.ts`: a pin is swept against ITS bound** (a `statement_timeout` it set; the role's after `COMMIT`/`ROLLBACK`); after a miss it sends nothing. `reserve()` passes `reserveWithin` what the gate left of one budget.

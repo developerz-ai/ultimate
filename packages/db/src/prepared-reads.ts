@@ -14,13 +14,13 @@ import {
 import { encodeBoundParameters } from './bound-parameters';
 import { type BunSqlDriver, type BunSqlReserved, releaseReserved } from './bun-sql';
 import { DbError, driverError } from './errors';
-import type { LocalSettings } from './local-settings';
+import { type LocalSettings, settingsSql } from './local-settings';
 import type { PoolDemand } from './pool-gauge';
 import type { PoolProfile } from './pool-profile';
 import { reserveWithin } from './pool-reserve';
 import { closeRetiredPool } from './pool-retire';
 import { poolSweep } from './pool-sweep';
-import { join, type SqlFragment, sql } from './sql';
+import type { SqlFragment } from './sql';
 import { sqlState } from './sqlstate';
 import { statementExcerpt } from './statement-excerpt';
 import { affectedBy, rowsOf } from './statement-funnel';
@@ -88,15 +88,10 @@ const asTemplate = (text: string): TemplateStringsArray =>
   Object.defineProperty([text], 'raw', { value: [text] }) as unknown as TemplateStringsArray;
 
 /**
- * The settings, and a plan for this read's own values. Postgres may otherwise keep one plan for all
- * after five runs, and one tenant's best plan can be another's worst. Unnamed statements never do.
+ * A plan for this read's own values, set with the tenant. Postgres may otherwise keep one plan for
+ * all after five runs, and one tenant's best plan can be another's worst. Unnamed statements never do.
  */
-const settingsSql = (settings: LocalSettings): SqlFragment =>
-  sql`select ${join(
-    Object.entries({ ...settings, plan_cache_mode: 'force_custom_plan' }).map(
-      ([name, value]) => sql`set_config(${name}, ${value}, true)`,
-    ),
-  )}`;
+const PLANNED_EACH_TIME: LocalSettings = { plan_cache_mode: 'force_custom_plan' };
 
 /**
  * The refusal of a prepared `select *` after a migration, by the routine that raises it. It comes
@@ -207,7 +202,8 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
     try {
       const sending = traceStatement(
         fragment,
-        () => flush(on, pin, settingsSql(settings), fragment.text, values),
+        () =>
+          flush(on, pin, settingsSql({ ...settings, ...PLANNED_EACH_TIME }), fragment.text, values),
         affectedBy,
         stack,
       );

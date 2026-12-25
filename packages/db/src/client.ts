@@ -94,11 +94,7 @@ export interface PostgresClientOptions {
   readonly schedule?: Scheduler | undefined;
 }
 
-export interface PostgresClient
-  extends ReservableClient,
-    ListeningClient,
-    CopyInClient,
-    FramedReads {
+export interface PostgresClient extends ReservableClient, ListeningClient, CopyInClient {
   /** A pin copies too: a `COPY` inside a transaction is that transaction's (`copy-in.ts`). */
   reserve(): Promise<DbConnection & CopyInClient>;
   /** The profile in force: `grow` raises its `max`, so read it, never keep a copy. */
@@ -117,6 +113,8 @@ export interface PostgresClient
    * or a pooler is in the path, which may not carry a prepared statement.
    */
   keepForFramedReads(): boolean;
+  /** A read and its transaction in one round trip, on the part `keepForFramedReads` kept. */
+  readonly readFramed: FramedReads['readFramed'];
   ping(): Promise<void>;
   close(): Promise<void>;
 }
