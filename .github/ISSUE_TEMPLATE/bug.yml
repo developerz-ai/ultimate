@@ -5,8 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        Run `x doctor --json` first — most environment problems answer themselves, with the fix
-        command attached.
+        Inside your app, run `bunx x doctor --json` first — most environment problems answer
+        themselves, with the fix command attached.
+
+        Only the latest major gets fixes, security fixes included. On an older one, run `bunx x upgrade`
+        first and report what is still there: `npm view @ultimat3/core version` names the latest.
 
   - type: input
     id: code
@@ -31,7 +34,7 @@ body:
     attributes:
       label: Repro bundle
       description: |
-        For a dead job or a captured 5xx, run `x repro <jobId|requestId|fingerprint> --bundle` in your
+        For a dead job or a captured 5xx, run `bunx x repro <jobId|requestId|fingerprint> --bundle` in your
         app and attach the `repro/bundle-<id>.json` it writes (drag it into this box). It holds the
         installed `@ultimat3/*` versions, the declarations of the entities the failing call read, the
         error code, cause and stack frames, the test that replays it, and the failing call with its
@@ -52,11 +55,11 @@ body:
     id: reproduce
     attributes:
       label: Reproduce
-      description: Without a bundle, the smallest sequence of `x` commands that shows it.
+      description: Without a bundle, the smallest sequence of `bunx x` commands that shows it.
       value: |
-        1. bunx create-ultimate scratch && cd scratch
-        2. x g ...
-        3. x verify
+        1. bunx create-ultimate scratch && cd scratch && bun run setup
+        2. bunx x g ...
+        3. bunx x verify
     validations:
       required: true
 
@@ -71,7 +74,7 @@ body:
     id: env
     attributes:
       label: Environment
-      description: Output of `x doctor --json` and `bun --version`.
+      description: Output of `bunx x doctor --json` and `bun --version`.
       render: shell
     validations:
       required: true

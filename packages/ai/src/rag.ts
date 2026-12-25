@@ -28,9 +28,19 @@ export interface ChunkInput {
   readonly overlap?: number;
 }
 
+/** A stretch of the source text, end exclusive: every step below moves these, never a copy. */
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
 /**
  * Token-aware chunker. Splits on paragraph, then sentence, then hard-wraps — so a chunk
  * boundary lands at a meaning boundary whenever one is available within the budget.
+ *
+ * A chunk is a SLICE of `input.text`: in order, the chunks are the text unchanged, less only the
+ * whitespace at a chunk's edge. Splitting to strings and joining them with a space indexed text
+ * nobody wrote: `$19. 99` for a price, `docs. example. com` for a link.
  */
 export function chunkDocument(input: ChunkInput): readonly Chunk[] {
   // Floored at one token: `size: 0` makes every comparison below meaningless and the wrap's cut
@@ -44,67 +54,60 @@ export function chunkDocument(input: ChunkInput): readonly Chunk[] {
   // because the `Math.floor` above is a deliberate acceptance of a fractional budget.
   const size = Math.max(1, Math.floor(finiteOption('chunk', 'size', input.size ?? 512)));
   const overlap = Math.min(finiteOption('chunk', 'overlap', input.overlap ?? 64), size - 1);
-  const units = splitUnits(input.text, size);
+  const { text } = input;
+  const units = [...splitUnits(text, size)];
   const chunks: Chunk[] = [];
-  let buffer: string[] = [];
-  // Measured on the JOINED text, the string a chunk is: units are joined by a space, and forty
-  // one-token sentences summed to 8 are a ten-token chunk.
-  const over = (unit: string): boolean =>
-    buffer.length > 0 && estimateChunkTokens([...buffer, unit].join(' ')) > size;
+  /** Units `first` to `last` with what stands between them: the string a chunk is. */
+  const slice = (first: number, last: number): string =>
+    text.slice(units[first]?.start, units[last]?.end);
+  const over = (first: number, last: number): boolean =>
+    estimateChunkTokens(slice(first, last)) > size;
 
-  const flush = (): void => {
-    if (buffer.length === 0) return;
-    const text = buffer.join(' ').trim();
-    if (text !== '') {
-      chunks.push({
-        id: `${input.id}#${chunks.length}`,
-        text,
-        tokens: estimateChunkTokens(text),
-        // Written AFTER the spread: `source` is the framework's stamp, and `indexDocument` prunes by
-        // it — a caller's own `source` replaced it, and a re-index pruned the wrong rows or none.
-        metadata: { ...(input.metadata ?? {}), source: input.id },
-      });
+  /** Writes units `first` to `last` as a chunk, and answers the unit the next one opens with. */
+  const flush = (first: number, last: number): number => {
+    const body = slice(first, last);
+    chunks.push({
+      id: `${input.id}#${chunks.length}`,
+      text: body,
+      tokens: estimateChunkTokens(body),
+      // Written AFTER the spread: `source` is the framework's stamp, and `indexDocument` prunes by
+      // it — a caller's own `source` replaced it, and a re-index pruned the wrong rows or none.
+      metadata: { ...(input.metadata ?? {}), source: input.id },
+    });
+    // Carry the tail forward as the overlap for the next chunk — never the first unit, or a unit
+    // longer than `overlap` is the whole of the next chunk too, and of the one after it.
+    let from = last + 1;
+    for (let carried = 0; from - 1 > first && carried < overlap; from -= 1) {
+      carried += estimateChunkTokens(slice(from - 1, from - 1));
     }
-    // Carry the tail forward as the overlap for the next chunk — at most every unit BUT THE
-    // FIRST. Walking back to index 0 re-seeded the next buffer with everything just flushed, so
-    // a single unit whose own size exceeds `overlap` became the whole of the next chunk, and the
-    // next, and the next: a ~1,000-token document indexed as nine chunks of the same sentence.
-    // The wrap above bounds a unit; this bounds the loop, and both are needed.
-    const carried: string[] = [];
-    let carriedTokens = 0;
-    for (let i = buffer.length - 1; i >= 1 && carriedTokens < overlap; i -= 1) {
-      const unit = buffer[i] ?? '';
-      carried.unshift(unit);
-      carriedTokens += estimateChunkTokens(unit);
-    }
-    buffer = carried;
+    return from;
   };
 
-  for (const unit of units) {
-    if (over(unit)) flush();
+  let from = 0;
+  for (let unit = 0; unit < units.length; unit += 1) {
+    if (from < unit && over(from, unit)) from = flush(from, unit - 1);
     // The carried overlap yields to the unit, oldest first: a carry the unit does not fit beside
     // made a chunk past `size` — the one promise this function makes.
-    while (over(unit)) buffer.shift();
-    buffer.push(unit);
+    while (from < unit && over(from, unit)) from += 1;
   }
-  flush();
-  // The final flush leaves the overlap tail in the buffer; it is already covered.
+  // The last flush's answer is the overlap tail; it is already covered.
+  if (units.length > 0) flush(from, units.length - 1);
   return chunks;
 }
 
-function splitUnits(text: string, size: number): readonly string[] {
-  const units: string[] = [];
-  for (const paragraph of text.split(/\n{2,}/)) {
-    const trimmed = paragraph.trim();
-    if (trimmed === '') continue;
-    // Sentence split that keeps the terminator attached.
-    const sentences = trimmed.match(/[^.!?]+[.!?]*\s*/g) ?? [trimmed];
-    for (const sentence of sentences) {
-      const s = sentence.trim();
-      if (s !== '') units.push(...hardWrap(s, size));
-    }
+/**
+ * Between two units: a blank line, or whitespace AFTER a sentence's terminator. A `.`, `!` or `?`
+ * with no whitespace behind it ends nothing — it is a price, a version, a host name, an operator.
+ */
+const UNIT_GAP = /\n{2,}|(?<=[.!?])\s+/g;
+
+function* splitUnits(text: string, size: number): Generator<Span> {
+  let start = 0;
+  for (const gap of text.matchAll(UNIT_GAP)) {
+    yield* hardWrap(text, { start, end: gap.index }, size);
+    start = gap.index + gap[0].length;
   }
-  return units;
+  yield* hardWrap(text, { start, end: text.length }, size);
 }
 
 /**
@@ -112,36 +115,28 @@ function splitUnits(text: string, size: number): readonly string[] {
  * budget. Neither split above can guarantee it — a base64 blob, a minified line, a CJK paragraph
  * this splitter's `[.!?]` alphabet cannot see and a legal 400-word sentence all survive both — and
  * an oversized unit is a chunk the size check can never flush, because the check only fires when
- * something is ALREADY in the buffer.
+ * something is ALREADY in the chunk.
  *
  * Word boundaries first, so a chunk edge still lands at a meaning boundary when one exists within
  * the budget; a run with no boundary in it is cut mid-word, because the alternative is no boundary
- * at all.
+ * at all. A piece starts and ends on a word, so a blank stretch yields none.
  */
-function hardWrap(unit: string, size: number): readonly string[] {
-  if (estimateChunkTokens(unit) <= size) return [unit];
-  const pieces: string[] = [];
-  let piece = '';
-  const flushPiece = (): void => {
-    if (piece !== '') pieces.push(piece);
-    piece = '';
-  };
-  for (const word of unit.split(/\s+/)) {
-    if (word === '') continue;
-    const candidate = piece === '' ? word : `${piece} ${word}`;
-    if (estimateChunkTokens(candidate) <= size) {
-      piece = candidate;
+function* hardWrap(text: string, span: Span, size: number): Generator<Span> {
+  const fits = (start: number, end: number): boolean =>
+    estimateChunkTokens(text.slice(start, end)) <= size;
+  let piece: Span | undefined;
+  for (const word of text.slice(span.start, span.end).matchAll(/\S+/g)) {
+    const start = span.start + word.index;
+    const end = start + word[0].length;
+    if (piece !== undefined && fits(piece.start, end)) {
+      piece = { start: piece.start, end };
       continue;
     }
-    flushPiece();
-    if (estimateChunkTokens(word) <= size) {
-      piece = word;
-      continue;
-    }
-    pieces.push(...cutToBudget(word, size));
+    if (piece !== undefined) yield piece;
+    piece = fits(start, end) ? { start, end } : undefined;
+    if (piece === undefined) yield* cutToBudget(text, { start, end }, size);
   }
-  flushPiece();
-  return pieces;
+  if (piece !== undefined) yield piece;
 }
 
 /**
@@ -149,17 +144,16 @@ function hardWrap(unit: string, size: number): readonly string[] {
  * length, so the ratio over what is left gives the cut point directly — `Math.max(1, …)` is what
  * keeps a pathological ratio from producing a zero-width cut and a loop that never advances.
  */
-function cutToBudget(run: string, size: number): readonly string[] {
-  const pieces: string[] = [];
-  let rest = run;
-  while (rest !== '') {
+function* cutToBudget(text: string, word: Span, size: number): Generator<Span> {
+  let { start } = word;
+  while (start < word.end) {
+    const rest = text.slice(start, word.end);
     const fit = Math.max(1, Math.floor((rest.length * size) / estimateChunkTokens(rest)));
     // A one-unit budget facing a surrogate pair takes the pair: half of it is no text to embed.
     const piece = cutText(rest, fit) || rest.slice(0, 2);
-    pieces.push(piece);
-    rest = rest.slice(piece.length);
+    yield { start, end: start + piece.length };
+    start += piece.length;
   }
-  return pieces;
 }
 
 /**

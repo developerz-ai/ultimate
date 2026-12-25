@@ -13,9 +13,10 @@ graph TD
   PG[("Postgres<br/>logical replication slot")]
   R["replicator role<br/>1 per database"]
   F["change feed<br/>ordered by LSN, per table"]
-  M["incremental matcher<br/>registered queries"]
-  N(["NATS subject<br/>hash(query,params,tenant)"])
+  N(["NATS subject<br/>table + tenant"])
   S["sync role<br/>stateless, N replicas"]
+  M["incremental matcher<br/>the node's open windows"]
+  Q["one read per window that moved<br/>the difference as patches"]
   P["policy.evaluate<br/>per subscriber, per row"]
   H["ChannelHub<br/>declared channels, seq/epoch ring"]
   W["socket engine<br/>SharedWorker, 1 per origin + principal"]
@@ -24,10 +25,13 @@ graph TD
 
   PG -->|"WAL decode (pgoutput)"| R
   R --> F
-  F --> M
-  M -->|"enter / leave / update / boundary-evict"| N
+  F --> N
   N --> S
-  S --> P
+  S --> M
+  M -->|"enter / update / full window lost a row"| Q
+  M -->|"leave"| P
+  PG -.->|"the query, up to its limit"| Q
+  Q --> P
   S --> H
   P -->|allow| W
   P -->|deny| X
@@ -40,8 +44,9 @@ graph TD
 |---|---|---|---|
 | WAL decode | `replicator` (1/DB, advisory lock) | ordered by LSN, at-least-once | one replication slot |
 | change feed | `replicator` | per-table, monotonic LSN, bounded ring buffer | memory ∝ buffer window |
-| matcher | `replicator` | a change touching no registered query costs one hash lookup | CPU ∝ registered query *shapes*, not subscribers |
-| fanout | NATS | subject carries no per-socket state | network ∝ subscriber groups |
+| fanout | NATS | subject `x.change.<table>.<org>` carries no per-socket state | network ∝ changes × `sync` nodes |
+| matcher | `sync` | a change to a table no open window reads costs one map lookup (`LiveEntries.targets`) | CPU ∝ the node's open windows over that table, not subscribers |
+| read | `sync` (`live-reread.ts`) | a patch holds what the query returned, never the stored row (`As of 2026-12`) | one bounded query per window that moved, per node; 8 at once |
 | socket + policy | `sync` (stateless) | a row failing policy is never written to the wire | CPU ∝ delivered rows × subscribers |
 | channels | `sync` (`ChannelHub`) | each node derives a declared channel's records from the change stream it already subscribes to; no write names a channel | a ring of recent frames per open topic |
 | one socket per origin | the browser (`socket-engine.ts` in a `SharedWorker`) | one membership per topic across tabs; frames routed only to ports that want them | one socket per origin and principal |
@@ -107,27 +112,24 @@ The pair is monotonic in delivery order *and* byte-identical on replay. The row 
 
 ## Incremental matcher
 
-Registered queries are stored by shape, not by subscriber:
-
-```
-registry: Map<tableName, QueryShape[]>
-QueryShape = { queryId, predicate(row, params), orderBy, limit, tables, paramsHash }
-```
+On the `sync` node, never on the replicator: a patch needs a window, and the replicator holds none.
+Windows are stored by query, input and tenant, not by subscriber, and indexed by the tables they read
+(`live-entries.ts`).
 
 For each `ChangeEvent`:
 
 | # | Step | Result |
 |---|---|---|
-| 1 | look up shapes registered on `table` | miss → one hash lookup, done |
+| 1 | look up the windows that read `table` | miss → one map lookup, done |
 | 2 | evaluate `predicate(before)` and `predicate(after)` | `false→true` = enter, `true→false` = leave, `true→true` = update, `false→false` = ignore |
-| 3 | for a windowed query (`orderBy` + `limit`), compare the row's sort key to the cached **boundary key** | an enter inside the window emits `insert` **plus** a `boundary-evict` for the row falling off the end |
-| 4 | emit one patch op per affected `(queryId, paramsHash, tenant)` group | published to that group's NATS subject |
+| 3 | for a windowed query (`orderBy` + `limit`), compare the row's sort key to the cached **boundary key** | an enter inside the window is an `add` **plus** a `remove` for the row falling off the end; a leave from a full window is a `remove` **plus** a `refill` |
+| 4 | a `remove` alone goes out by the row's id; anything else has the window read (`BridgeResult.reread`) | what differs between the two reads goes out as patches (`window-diff.ts`) |
 
 Constraints that make step 2 cheap enough to be honest about:
 
 - `live: true` requires a **deterministic, bounded** `sql`: total `orderBy` + `limit`, no non-deterministic functions. What enforces it is `assertMatchable` (`packages/query/src/matcher.ts`), which refuses a shape the matcher cannot patch incrementally — an unsupported clause, or a filter operator outside `= != in > >= < <=` — with `X_MATCHER_UNSUPPORTED` and the fix "set `live: false` and poll, or reshape to equality filters + `orderBy` + `limit`". There is no separate `X_QUERY_UNBOUNDED`.
 - Predicates must be evaluable against a **single row of a single entity**. `match` returns no patch at all when `event.entity !== shape.entity` (`packages/query/src/matcher.ts:56`), so a join is not a slower live query — it is not one. `Builder#raw(feature)` is how a source declares a shape the matcher cannot patch, and `assertMatchable` refuses it at subscribe time.
-- **There is no re-execution fallback, and no aggregate deltas.** `As of 2026-08` the refusal is the whole behaviour: unmatchable is `X_MATCHER_UNSUPPORTED`, never a more expensive correct answer. An honest refusal beats a silently wrong result set, and a fallback nobody wrote is worse than both.
+- **There is no re-execution fallback, and no aggregate deltas.** `As of 2026-08` the refusal is the whole behaviour: unmatchable is `X_MATCHER_UNSUPPORTED`, never a more expensive correct answer. An honest refusal beats a silently wrong result set, and a fallback nobody wrote is worse than both. What a window's rows ARE is read again, on each change that moves it (`As of 2026-12`, `live-reread.ts`): the change carries the stored row, and `sql` may show another.
 - **Nothing reports which class a query is in before it is subscribed to.** `assertMatchable` runs inside `toLiveQuery` (`packages/query/src/live.ts:126`), which nothing outside `@ultimat3/query` calls, so the refusal arrives at subscribe time and not at build time. There is no explain command — shipped, planned or otherwise.
 
 ## Policy is per subscriber, never per query
@@ -161,7 +163,7 @@ Making that affordable:
 
 A dropped row is a metric (`live.rows_denied`), never a client-visible error — telling a client "there is a row you may not see" is itself a leak. `LiveQueryRegistry` counts every drop (`rowsDenied`) and reports each one through `onRowDenied`, carrying the query id, the subscription, the actor and the row id — never the row.
 
-That is a **denial**. A gate that never reached a decision — a rule whose lookup timed out, a predicate with a typo in it — is a different fact and gets a different number: `live.gate_failed` (`gateFailures`, reported through `onGateFailed` with the stage, the row id and the error). Reading one as the other publishes an outage as a permission change, which is silent by construction: the rows leave the screen and the drop counter explains why.
+That is a **denial**, and a row the declared rule throws an error about counts as one (`As of 2026-12`): it was not admitted, the others are served, and the error is reported once per query, rule and code or class (`queryRowAdmitted`, `query.policy.rule_threw`). A gate that never reached a decision — a scope function that throws, any other error out of a rule, a rule that threw on every row, an `authorize` whose lookup timed out — is a different fact and gets a different number: `live.gate_failed` (`gateFailures`, reported through `onGateFailed` with the stage, the row id and the error). Reading one as the other publishes an outage as a permission change, which is silent by construction: the rows leave the screen and the drop counter explains why.
 
 | Stage | Denial | Failure |
 |---|---|---|
@@ -173,7 +175,7 @@ A patch whose row the shared window does not hold is a third answer and neither 
 
 ### One lane per query id
 
-The shared window is a read-modify-write across awaits — match, apply the patches, append to the retained buffer, then one policy pass per subscriber — and nothing upstream orders the callers. The `sync` node fires `void registry.deliver(change)` off its bus subscription, because the handler has to return before the next change arrives. Two changes back to back therefore both start, and an interleaved fanout hands one subscriber lsn 2 and then asks it to fold lsn 1 on top: the row settles at the older value, and the cursor is rewound to 1, so the next reconnect replays it again.
+The shared window is a read-modify-write across awaits — match, read the window, append what moved to the retained buffer, then one policy pass per subscriber — and nothing upstream orders the callers. The `sync` node fires `void registry.deliver(change)` off its bus subscription, because the handler has to return before the next change arrives. Two changes back to back therefore both start, and an interleaved fanout hands one subscriber lsn 2 and then asks it to fold lsn 1 on top: the row settles at the older value, and the cursor is rewound to 1, so the next reconnect replays it again.
 
 `WindowLock` gives every entry a FIFO lane and `deliver` enters every lane before it awaits any of them. Across query ids nothing is ordered and nothing needs to be — a qid pins the query *and* its input, so two entries share no state. Three properties make the lanes safe to hold at once:
 
@@ -326,7 +328,7 @@ field read through `list()` stay at the same number, because `decode` builds a w
 | Reconnect inside the buffer window | buffer replay | **0** | the common case: a blip, a laptop lid, a rolling deploy |
 | Reconnect outside the window | snapshot | 1 bounded query per subscription | bounded by `limit`, index-backed |
 | Cold subscribe | snapshot | 1 bounded query | same as any page load |
-| Steady state | matcher + fanout | 0 | changes only |
+| Steady state | matcher + one read per window that moved | 1 bounded query per window, per node, for all the changes that arrive together; none for a row that leaves a window that is not full | 8 at once per node (`REREAD_WIDTH`) |
 | Buffer sizing | `buffer.window` per query group; default 30s of ops, capped by bytes | memory | tuned by hand — no command reports the window |
 | Never | replaying arbitrary WAL history per client | — | rejected design: it makes reconnect O(history) |
 
@@ -438,7 +440,7 @@ keeps its records and queue in memory and re-persists them on its next write.
 | Limit | Reality |
 |---|---|
 | Matcher generality | single-row, single-entity predicates only. Joins and non-trivial aggregates are **refused** at subscribe time (`X_MATCHER_UNSUPPORTED`), never re-executed |
-| Matcher throughput | CPU on one `replicator` per database. A high-write table with many distinct query shapes is the bottleneck, not socket count |
+| Reads per change | one per window that moved, on every `sync` node that has it open. A high-write table under many distinct inputs is the bottleneck, not socket count: more nodes under the same screens read more |
 | Memory per subscriber | grows with subscribed-result size |
 | Ordering | per table, by LSN. No cross-table transactional snapshot on the wire |
 | Delivery, live queries | at-least-once. A patch backpressure drops marks the subscriber `desynced`, and the next change re-snapshots it |

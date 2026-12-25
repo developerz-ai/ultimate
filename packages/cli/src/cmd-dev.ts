@@ -22,6 +22,7 @@ import { teeDevLog } from './dev-log';
 import { strangerFinding, strangersLoopback } from './dev-loopback';
 import { devPortFor } from './dev-port';
 import { DEV_PORT_TAKEN_EXIT_CODE, endedByAnotherPort, PORT_PICKED } from './dev-port-taken';
+import { refreshesTabs, refreshOutcomeText } from './dev-refresh';
 import { childRestart, DEV_CHILD_ENV, sayStateDir } from './dev-supervisor';
 import { certificateNames } from './dev-tls';
 import { devCertificate } from './dev-tls-cache';
@@ -167,8 +168,11 @@ export const devCommand: CliCommand = {
         ...(tls === undefined ? {} : { tls: { cert: tls.cert, key: tls.key } }),
         roles,
         env: ctx.env,
-        onReload: (file, durationMs) => {
-          if (!ctx.args.json) writeLine(msg('cli.dev.hmr', { file, ms: durationMs }));
+        refreshTabs: refreshesTabs(ctx.env),
+        onReload: (file, durationMs, tabs) => {
+          if (!ctx.args.json) {
+            writeLine(msg('cli.dev.hmr', { file, ms: durationMs }) + refreshOutcomeText(tabs));
+          }
           void warnMisplaced();
         },
         // Fd 2 under `--json` too: fd 1 is that reader's one document, already written.

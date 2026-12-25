@@ -8,7 +8,7 @@
 
 import { PARTITION_FUNCTION } from './generate-partition';
 import { isContractBackfill } from './not-null-contract';
-import { ROW_SECURITY_POLICY } from './row-security';
+import { ROW_SECURITY_POLICY, SCHEMA_LOCKDOWN } from './row-security';
 import { stripSqlNoise } from './sql-noise';
 import { statementExcerpt } from './statement-excerpt';
 import { statementsOf } from './statement-split';
@@ -63,6 +63,13 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   { name: 'drop materialized view', pattern: /^drop\s+materialized\s+view\b/ },
   { name: 'add column', pattern: /^alter\s+table\s[\s\S]*?\badd\s+column\b/ },
   { name: 'drop column', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+column\b/ },
+  // `column-rename.ts`: the column, and each index and constraint its name was in.
+  { name: 'rename column', pattern: /^alter\s+table\s+""\s+rename\s+column\s+""\s+to\s+""$/ },
+  { name: 'rename index', pattern: /^alter\s+index\s+""\s+rename\s+to\s+""$/ },
+  {
+    name: 'rename constraint',
+    pattern: /^alter\s+table\s+""\s+rename\s+constraint\s+""\s+to\s+""$/,
+  },
   { name: 'add constraint', pattern: /^alter\s+table\s[\s\S]*?\badd\s+constraint\b/ },
   { name: 'drop constraint', pattern: /^alter\s+table\s[\s\S]*?\bdrop\s+constraint\b/ },
   { name: 'validate constraint', pattern: /^alter\s+table\s[\s\S]*?\bvalidate\s+constraint\b/ },
@@ -135,8 +142,13 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
   {
     name: 'select … partitions',
     identifier: PARTITION_FUNCTION,
-    pattern: /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*\)$/,
+    pattern:
+      /^select\s+""\s*\(\s*''\s*,\s*''\s*,\s*''\s*,\s*\d+\s*,\s*null\s*(?:::bigint\s*,\s*now\(\)\s*,\s*null::timestamptz\s*)?\)$/,
   },
+  // Its lockdown (`partitionLockdownSql`): one `do` block, whose first quoted name is the function's.
+  { name: 'do … (partition function lockdown)', identifier: PARTITION_FUNCTION, pattern: /^do$/ },
+  // `SCHEMA_LOCKDOWN_SQL` (`row-security.ts`): one `do` block, known by its quoted label.
+  { name: 'do … (schema lockdown)', identifier: SCHEMA_LOCKDOWN, pattern: /^do$/ },
   // `database.rowSecurity` (`row-security-plan.ts`): both halves. Absent until 31.3 as well.
   {
     name: 'alter table … enable/disable/force/no force row level security',

@@ -9,7 +9,7 @@
 // name that is neither installer- nor port-shaped — a floor, not a proof. Parts still being built
 // are pinned, each with a reason, in `lib/adapter-port-pins.ts`; a pin that excuses nothing reds.
 //
-//   bun run scripts/adapter-ports.ts [--json] [--write]
+//   bun run scripts/adapter-ports.ts [--check | --write] [--json]
 
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { renderFixShellArg } from '../packages/core/src/error-render';
@@ -37,7 +37,7 @@ import {
   type PortReference,
 } from './lib/adapter-port-references';
 import { PAGE_COMMAND, renderAdaptersPage } from './lib/adapters-page';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -309,7 +309,7 @@ if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
   let facts = await readAdapterPortFacts(root, referenceFiles(REPO_TABLES));
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     await Bun.write(`${root}/${ADAPTERS_PAGE}`, adapterPortResult(ADAPTER_PORTS, facts).rendered);
     facts = await readAdapterPortFacts(root, referenceFiles(REPO_TABLES));
   }

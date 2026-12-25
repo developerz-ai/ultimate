@@ -52,6 +52,14 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * `sign-in`, `sign in` and `log in` as the one word they are, `signin` and `login`: `in` is a stop
+ * word, so `sign` was all that was left of them, and every page that signs a token matched. For the
+ * prose a word is looked up in as well, or the joined word would be found in no title.
+ */
+export const joinSignIn = (text: string): string =>
+  text.replace(/\b(sign|log)[ -](in)\b/gi, '$1$2');
+
+/**
  * Split on non-alphanumerics, then split camelCase — so `nextRetry` answers a query for `retry`
  * and `retry` answers one for `nextRetry`. The joined original is kept alongside its parts so an
  * exact symbol name can still score as an exact hit.
@@ -64,7 +72,7 @@ export function tokenize(query: string): readonly string[] {
   };
   // Case is load-bearing until after the split: lowercasing first erases the boundary in
   // `nextRetry`, which is the one this exists to find.
-  for (const word of query.split(/[^a-zA-Z0-9]+/)) {
+  for (const word of joinSignIn(query).split(/[^a-zA-Z0-9]+/)) {
     if (word === '') continue;
     // A digit run is its own word too, so `28` reaches the topic `wiki.Upgrading#28x--2900-…`.
     const parts = word.split(

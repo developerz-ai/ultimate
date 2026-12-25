@@ -11,7 +11,7 @@ import type { Clock } from '@ultimat3/core';
 import { finiteOption } from '@ultimat3/core';
 import type { DurationInput } from './clock';
 import { finiteDurationMs, nowMs } from './clock';
-import { type JobAbortedError, StepDuplicateError } from './errors';
+import { JobAbortedError, StepDuplicateError } from './errors';
 import {
   isReservedStepName,
   StepCompensateUndeclaredError,
@@ -19,10 +19,14 @@ import {
   StepOutcomeUnknownError,
   UNWINDING_STEP,
 } from './errors-saga';
-import { bodyReturned } from './step-scope';
+import { drainedBy } from './execute-ctx';
+import { bodyFailed, bodyReturned } from './step-scope';
 import type { EventLookup, StepApi, StepRunOptions } from './steps-api';
 import { DEFAULT_EVENT_POLL_MS, WAKING_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
+import type { LeaveBounds, LeftBehind } from './steps-in-flight';
+import { stepsInFlight } from './steps-in-flight';
+import { stepOrder } from './steps-order';
 import type { StepOutput } from './steps-output';
 import { stepOutputCeiling } from './steps-output';
 import { OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
@@ -124,6 +128,12 @@ export interface StepRunner {
    */
   unwind(failure: string, options?: UnwindOptions): Promise<string>;
   /**
+   * The body is over, and the row is about to go back for another attempt: waits for the steps still
+   * running, within `bounds`, so that what they did is on the record, then closes this one — no step
+   * of it starts or is recorded any more. Not asked of a run that is about to unwind.
+   */
+  leave(bounds: LeaveBounds): Promise<LeftBehind>;
+  /**
    * The run's steps as this attempt holds them — what the claim handed over or the first list
    * read, plus every write since — oldest first; `undefined` until it has read them. What a
    * settle reports, without listing the store again.
@@ -169,6 +179,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       : finiteOption('step.run', 'stepTimeoutMs', options.stepTimeoutMs);
   const outputCeiling = stepOutputCeiling(options.stepOutputMaxBytes);
   const runSignal = options.signal ?? NEVER_ABORTED;
+  const order = stepOrder(runSignal);
 
   /**
    * This attempt's view of the run's persisted steps, hydrated from ONE `store.list(runId)` the
@@ -187,20 +198,18 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
    * steps re-ran one on replay and answered a value the store did not hold. A rejected list clears
    * the memo, so the next call asks again rather than this attempt failing on one blip for good.
    */
-  let hydrated: Map<string, StepRecord> | undefined =
-    options.steps === undefined
-      ? undefined
-      : new Map(options.steps.map((record) => [record.name, record]));
+  let hydrated: Map<string, StepRecord> | undefined;
+  const view = (records: readonly StepRecord[]): Map<string, StepRecord> => {
+    order.recorded(records);
+    hydrated = new Map(records.map((record) => [record.name, record]));
+    return hydrated;
+  };
   let hydrating: Promise<Map<string, StepRecord>> | undefined =
-    hydrated === undefined ? undefined : Promise.resolve(hydrated);
+    options.steps === undefined ? undefined : Promise.resolve(view(options.steps));
 
   const hydrate = (): Promise<Map<string, StepRecord>> => {
     if (hydrating !== undefined) return hydrating;
-    const pending = (async () => {
-      const records = await store.list(runId);
-      hydrated = new Map(records.map((record) => [record.name, record]));
-      return hydrated;
-    })();
+    const pending = (async () => view(await store.list(runId)))();
     hydrating = pending;
     pending.catch(() => {
       if (hydrating === pending) hydrating = undefined;
@@ -268,6 +277,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     outputCeiling,
     now,
     remember,
+    order,
   });
   const { put, execute } = writes;
 
@@ -275,15 +285,28 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
   let refused = false;
 
   /**
-   * Why a `compensates` body may start nothing more, asked with no turn of the loop before the start:
-   * the run is unwinding, or the attempt was given up on under a body that is still running — what it
-   * started then could not be recorded, so nothing would ever undo it. Any other job's step still
-   * runs there: only its write can be fenced, and running twice is what its retry already does.
+   * Why the body may start nothing more, asked with no turn of the loop before the start: the run is
+   * unwinding, or this attempt no longer owns it — cancelled, its lease lost, handed back — under a
+   * body still running. What it started then could not be recorded: the next attempt would do it
+   * again, and no unwind would undo it. A body that COMPLETED left nobody another attempt, so what
+   * it did not await still runs; a `compensates` one is held to the rule there too.
    */
   const halted = (name: string): UnwindReached | JobAbortedError | undefined => {
     if (unwindMode) return new UnwindReached(name);
-    return options.compensates === true ? writes.refusal(name) : undefined;
+    if (bodyFailed()) return new JobAbortedError({ job: jobName, step: name, ended: true });
+    const finished = options.ended?.aborted === true && !runSignal.aborted;
+    return finished && options.compensates !== true ? undefined : writes.refusal(name);
   };
+
+  /**
+   * Why no EFFECT may begin: `halted`, or the worker's drain told the run to stop. What is on the
+   * wire then is recorded still, but the row goes back within a second whatever the body does, and
+   * the next worker ran the same step beside one begun here. A sleep or a wait has nothing to lose:
+   * it still parks, which spares that worker the work in between.
+   */
+  const unstartable = (name: string): UnwindReached | JobAbortedError | undefined =>
+    halted(name) ??
+    (drainedBy(runSignal) ? new JobAbortedError({ job: jobName, step: name }) : undefined);
 
   const core: RunnerCore = {
     runId,
@@ -301,9 +324,9 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       // before — at once, or a step beside it would find the body still running.
       const open = (await unwinding()) && !hydrated?.has(UNWINDING_STEP);
       if (open && hydrated?.get(name)?.error === undefined) {
-        // A turn of the loop first: a body that did not await this step has returned by then, and is
-        // judged by what it did await.
-        await new Promise<void>((next) => setImmediate(next));
+        // Its replays first, and a turn of the loop: a body that did not await this step has returned
+        // by then, and is judged by what it did await.
+        await order.replays();
         if (!bodyReturned()) refused = true;
       }
       const why = halted(name);
@@ -312,8 +335,15 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
   };
   const compensations = compensationStack(core, writes, () => [...(hydrated?.values() ?? [])]);
 
+  const inFlight = stepsInFlight({
+    signal: runSignal,
+    order,
+    recordable: writes.recordable,
+    close: writes.seal,
+    now,
+  });
   const run: StepApi['run'] = (name, fn, runOptions) =>
-    compensations.track(() => runStep(name, fn, runOptions));
+    inFlight.track(name, () => compensations.track(() => runStep(name, fn, runOptions)));
 
   async function runStep<T>(
     name: string,
@@ -347,37 +377,41 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     if (unknown && undo !== undefined) compensations.unknown(name);
     await core.forwardOnly(name);
     if (unknown) throw new StepOutcomeUnknownError({ job: jobName, step: name });
-    if (once) {
-      // BEFORE `fn`: from here on, a replay cannot tell whether `fn` ran, and so never runs it.
-      await put({
-        runId,
-        name,
-        status: 'started',
-        startedAt: existing?.startedAt ?? now(),
-        attempts: existing?.attempts ?? 0,
-        ...(owes === undefined ? {} : { event: owes }),
-      });
-    }
-    const prior = once ? await load(name) : existing;
-    const why = halted(name);
-    if (why !== undefined) {
-      // The run was given up on while `started` was on the wire, and `fn` was never called: said, or
-      // the unwind stops to ask a person whether it was. Best effort: refused, it does ask.
-      if (once && prior !== undefined) {
-        await put({ ...prior, status: 'cleared' }).catch(() => undefined);
-      }
-      throw why;
-    }
+    const why = unstartable(name);
+    if (why !== undefined) throw why;
+    const prior = once ? await inFlight.recording(() => begin(name, existing, owes)) : existing;
     return execute(name, prior, fn, {
       owes,
       ran: undo === undefined ? undefined : (output) => compensations.done(name, undo(output)),
     });
   }
 
-  async function sleep(a: string | DurationInput, b?: DurationInput): Promise<void> {
-    // `sleep('3d')` — the duration doubles as the step name, which stays deterministic.
-    const name = b === undefined ? derivedSleepName(String(a)) : String(a);
-    const duration = b === undefined ? (a as DurationInput) : b;
+  /**
+   * `started`, BEFORE a `once` step is called: from here on a replay cannot tell whether it ran, and
+   * so never runs it. Given up on while that was on the wire, the step is not called and the record is
+   * taken back, or a person is asked whether it ran. Best effort: refused, one is.
+   */
+  async function begin(
+    name: string,
+    existing: StepRecord | undefined,
+    owes: string | undefined,
+  ): Promise<StepRecord> {
+    const started: StepRecord = {
+      runId,
+      name,
+      status: 'started',
+      startedAt: existing?.startedAt ?? now(),
+      attempts: existing?.attempts ?? 0,
+      ...(owes === undefined ? {} : { event: owes }),
+    };
+    await put(started);
+    const why = unstartable(name);
+    if (why === undefined) return started;
+    await writes.takeBack(started).catch(() => undefined);
+    throw why;
+  }
+
+  async function sleep(name: string, duration: DurationInput): Promise<void> {
     claimName(name);
 
     const existing = await load(name);
@@ -409,16 +443,23 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     throw new StepSuspension({ step: name, resumeAt: wakeAt, reason: 'sleep' });
   }
 
+  const waitForEvent = waitForEventStep(core);
   const step: StepApi = {
     run,
-    sleep: sleep as StepApi['sleep'],
-    waitForEvent: waitForEventStep(core),
+    sleep: (a: string | DurationInput, b?: DurationInput) => {
+      // `sleep('3d')` — the duration doubles as the step name, which stays deterministic.
+      const name = b === undefined ? derivedSleepName(String(a)) : String(a);
+      return inFlight.track(name, () => sleep(name, b ?? (a as DurationInput)));
+    },
+    waitForEvent: (name, event, waitOptions) =>
+      inFlight.track(name, () => waitForEvent(name, event, waitOptions)),
   };
 
   return {
     step,
     usedNames: () => [...used],
     replayedNames: () => [...replayed],
+    leave: inFlight.leave,
     known: () =>
       hydrated === undefined
         ? undefined

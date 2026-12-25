@@ -22,8 +22,8 @@ import { renderFixShellArg, singleLine } from '../packages/core/src/error-render
 import { maskLiterals } from '../packages/core/src/source-mask';
 import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
-import type { PinTable, RatchetGap } from './lib/ratchet';
-import { packageOf, ratchetGaps, ratchetMain } from './lib/ratchet';
+import type { PinTable, RatchetGap, RatchetSpec } from './lib/ratchet';
+import { packageOf, ratchetCheck, ratchetGaps, ratchetMain } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList, siteTarget } from './lib/ratchet-sites';
 import {
@@ -299,16 +299,19 @@ export const bareErrorGaps = async (root: string): Promise<readonly BareErrorGap
 export const bareErrorFindings = async (root: string): Promise<readonly Finding[]> =>
   (await bareErrorGaps(root)).map(bareErrorFindingFor);
 
-if (import.meta.main) {
-  await ratchetMain({
-    script: SCRIPT,
-    pinsFile: PINS_FILE,
-    pins: PINS,
-    sites: allSites,
-    findingFor: bareErrorFindingFor,
-    probe: PROBE,
-    groupOf,
-    clean:
-      'no package reports a test verdict with a bare Error above its pin, and no shipped source throws one',
-  });
-}
+const RATCHET: RatchetSpec<BareErrorSite> = {
+  script: SCRIPT,
+  pinsFile: PINS_FILE,
+  pins: PINS,
+  sites: allSites,
+  findingFor: bareErrorFindingFor,
+  probe: PROBE,
+  groupOf,
+  clean:
+    'no package reports a test verdict with a bare Error above its pin, and no shipped source throws one',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetMain(RATCHET);

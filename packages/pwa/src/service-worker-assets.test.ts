@@ -50,6 +50,24 @@ describe('a runtime asset prefix', () => {
     expect(sw.fetched.filter((url) => url.endsWith('kyc-form-46f06d5d.js'))).toHaveLength(1);
   });
 
+  // What the CLI leaves out of the precache: the stylesheet of a surface no precached page is on.
+  test('a page opened before opens offline WITH the stylesheet the precache left out', async () => {
+    const sw = swHarness();
+    const runtimeAssets = ['/islands/', '/styles/'];
+    sw.load(generateServiceWorker(ROUTES, { ...config, runtimeAssets }, 'build-1').source);
+    await sw.install();
+    await sw.activate();
+    expect(sw.fetched.filter((url) => url.includes('/styles/'))).toEqual([]);
+    await sw.respondNavigate('/casos');
+    await sw.request('/styles/app-4e5f6071.css');
+
+    sw.goOffline();
+    expect(await (await sw.respondNavigate('/casos')).text()).toBe('bytes for /casos');
+    expect(await (await sw.request('/styles/app-4e5f6071.css')).text()).toBe(
+      'bytes for /styles/app-4e5f6071.css',
+    );
+  });
+
   test('is fetched as the browser asked — no build-id header on a script request', async () => {
     // A classic script is a `no-cors` request, whose headers a worker may not extend: stamping one
     // throws a TypeError, and the chunk would fail to load at all.

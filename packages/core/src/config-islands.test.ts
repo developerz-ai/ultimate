@@ -9,6 +9,7 @@ describe('islands — default, merge and refusal', () => {
       sharedChunks: false,
       vendorSolid: false,
       vendorSolidAuto: true,
+      minChunkSize: 0,
     });
   });
 
@@ -29,7 +30,12 @@ describe('islands — default, merge and refusal', () => {
 
   test('vendorSolid nobody said reads `false` and says so, through a second merge too', () => {
     const config = defineConfig({ name: 'app', islands: { sharedChunks: true } });
-    const auto = { sharedChunks: true, vendorSolid: false, vendorSolidAuto: true } as const;
+    const auto = {
+      sharedChunks: true,
+      vendorSolid: false,
+      vendorSolidAuto: true,
+      minChunkSize: 0,
+    } as const;
     expect(config.islands).toEqual(auto);
     expect(defineConfig(config).islands).toEqual(auto);
     // Read as it always was: a boolean, never `undefined`.
@@ -38,7 +44,7 @@ describe('islands — default, merge and refusal', () => {
   });
 
   test('an app’s own `false` is not the default’s, and outlives a layer nobody chose in', () => {
-    const own = { sharedChunks: false, vendorSolid: false };
+    const own = { sharedChunks: false, vendorSolid: false, minChunkSize: 0 };
     const said = defineConfig({ name: 'app', islands: { vendorSolid: false } });
     expect(said.islands).toEqual(own);
     expect(defineConfig(said).islands).toEqual(own);
@@ -49,7 +55,7 @@ describe('islands — default, merge and refusal', () => {
 
   test('vendorSolid: merged per layer, refused when not a boolean', () => {
     const on = defineConfig({ name: 'app', islands: { vendorSolid: true } }, { islands: {} });
-    expect(on.islands).toEqual({ sharedChunks: false, vendorSolid: true });
+    expect(on.islands).toEqual({ sharedChunks: false, vendorSolid: true, minChunkSize: 0 });
     const off = defineConfig(
       { name: 'app', islands: { vendorSolid: true } },
       { islands: { vendorSolid: false } },
@@ -63,4 +69,29 @@ describe('islands — default, merge and refusal', () => {
     }
     expect(cause).toContain('islands.vendorSolid must be true or false, not');
   });
+
+  test('minChunkSize: 0 by default, and the last layer that said it wins', () => {
+    expect(defineConfig({ name: 'app' }).islands.minChunkSize).toBe(0);
+    const on = defineConfig({ name: 'app', islands: { minChunkSize: 16_384 } }, { islands: {} });
+    expect(on.islands.minChunkSize).toBe(16_384);
+    expect(defineConfig(on).islands).toEqual(on.islands);
+    expect(defineConfig(on, { islands: { minChunkSize: 0 } }).islands.minChunkSize).toBe(0);
+  });
+
+  // The bundler's own refusal is a TypeError in the middle of a build, naming no config key.
+  test.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '16kb', null])(
+    'minChunkSize: %p is X_CONFIG_INVALID, naming the key',
+    (said) => {
+      let refused: unknown;
+      try {
+        defineConfig({ name: 'app', islands: { minChunkSize: said as unknown as number } });
+      } catch (error) {
+        refused = error;
+      }
+      expect(isUltimateError(refused) && refused.code).toBe('X_CONFIG_INVALID');
+      expect(isUltimateError(refused) && refused.cause).toContain(
+        'islands.minChunkSize must be a whole number of 0 or more, not',
+      );
+    },
+  );
 });

@@ -9,7 +9,7 @@ Three tiers, one ladder, one protocol. Climbing a rung is a config change, never
 | Tier | What it gives you | What it costs you |
 |---|---|---|
 | **1 — channels** | `publish`/`subscribe` on typed topics, presence, cursors, typing indicators | ~0. One filtered `send` per subscribed socket — no DB, no replication slot. **At most once**: a frame backpressure drops is counted, never replayed |
-| **2 — live queries** | the list updates when someone else edits; your own click feels instant | one change feed + a matcher per query id + a bounded change window |
+| **2 — live queries** | the list updates when someone else edits; your own click feels instant | one change feed + a matcher per query id + one read per window a change moves + a bounded change window |
 | **3 — local-first** | writes that survive being offline | a durable outbox, client-side migrations, a conflict story per mutator (plan 101 slice 12) |
 
 Tier 2 covers ~90% of "make it realtime". Tier 3 buys exactly one extra property — offline writes — and charges a client database for it. Do not buy it by accident.
@@ -860,13 +860,30 @@ made it — a key already queued collapses as always, and nothing queued is ever
   by a monotonic **read generation** and never by lsn — a definition with no lsn provider answers
   `''` for every read, and `'' >= ''` let the older of two concurrent reads land on top of the
   newer one's gap repair, with `stale` already cleared and therefore nothing left to re-read.
-- **A denial drops a row; a gate that could not decide does not.** A policy answer (`X_FORBIDDEN`,
-  `X_UNAUTHENTICATED`) is a decision and costs the row, counted as `rowsDenied`. Anything else a
-  gate throws — a rule whose lookup timed out, a predicate with a typo — is counted as
-  `gateFailures` and reported through `onGateFailed`, never as a denial: it raises out of
-  `subscribe`, desyncs exactly the one subscriber it happened to during a delivery, and leaves a
-  subscription standing at `reauthorize`. Reading a timeout as "you may no longer see this" is an
-  outage published as a permission change.
+- **A denial drops a row, and so does a rule that throws on it** (`As of 2026-12`). A policy answer
+  (`X_FORBIDDEN`, `X_UNAUTHENTICATED`) is a decision and costs the row, counted as `rowsDenied`. A row
+  the declared rule throws an error about (`isAboutRow` in `@ultimat3/query`) was not admitted: it
+  costs that row alone, on every surface, counted the same and reported once per query, rule and code
+  or class (`query.policy.rule_threw`). What is no row's — a scope function that throws, any other
+  error out of a rule, a rule that threw on every row it was asked about, a `visible` of a definition
+  written by hand, an `authorize` whose lookup timed out — is counted as `gateFailures` and reported through `onGateFailed`, never as a
+  denial: it raises out of `subscribe`, desyncs exactly the one subscriber it happened to during a
+  delivery, and leaves a subscription standing at `reauthorize`. Reading a timeout as "you may no
+  longer see this" is an outage published as a permission change.
+- **A change says that a window moved; the read says what is in it** (`As of 2026-12`). The change
+  carries the row as it is stored, and `sql` may leave a column out, mask, shorten or compute it, on
+  every row or on some, and nothing in a `LiveQuery` tells. So `matcherFor(live)` answers a row that
+  leaves by its id, and `reread` for any other move (`matcher-bridge.ts`). The window is read in its
+  lane (`live-reread.ts`) and what moved between the two reads goes out as patches
+  (`window-diff.ts`): deletes, then inserts and updates by ascending index, a moved row as one delete
+  and one insert. A read may be ahead of the change that asked for it: the window takes the position
+  the read claims, a change the feed still brings from before it is not read for again
+  (`coveredByRead`), and a keyed one sends the `id` of its row, so the page that made the write
+  settles it. `REREAD_WIDTH` (8) reads run at once per node, and each node reads its own windows.
+  Everyone gets a snapshot only from a truncate, an oversized change, a stale window, or more patches
+  than a frame holds. A projection handed to `matcherFor` is the caller's word that its read returns
+  those columns as they are stored, in every row; `query({ live: true })` hands none
+  (`live-read-truth.test.ts`, `live-reread.test.ts`, `window-diff.test.ts`).
 - **A patch is authorized against the whole row or it is not authorized.** An update patch carries
   the changed columns only, so a rule reading a column the change did not touch would read
   `undefined` and answer as if the row had said so. A patch whose row the shared window does not
@@ -1195,5 +1212,5 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `RealtimeError` | any `RealtimeErrorCode`; the base of every other class here, thrown directly for a code none of them covers | `src/realtime-error.ts` |
 | `ReplicatorSlotHeldError` (extends `RealtimeError`) | `X_REPLICATOR_SLOT_HELD` | `src/replication-errors.ts` |
 | `SubscriptionLimitError` (extends `RealtimeError`) | `X_SUBSCRIPTION_LIMIT` | `src/errors.ts` |
-| `TopicForbiddenError` (extends `RealtimeError`) | `X_TOPIC_FORBIDDEN` | `src/errors.ts` |
+| `TopicForbiddenError` (extends `RealtimeError`) | `X_TOPIC_FORBIDDEN` | `src/page-errors.ts` |
 | `TransportUnavailableError` (extends `RealtimeError`) | `X_TRANSPORT_UNAVAILABLE` | `src/errors.ts` |

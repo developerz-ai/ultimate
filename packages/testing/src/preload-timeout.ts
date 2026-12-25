@@ -93,11 +93,12 @@ export function psCmdline(pid: number = process.pid, probe: PsProbe = runPs): st
   return text === '' ? null : text.split(/\s+/).join('\0');
 }
 
-const readCmdline = (): string | null => {
+/** A process's arguments, NUL-joined, or `null` where they cannot be read. This one's by default. */
+export const readCmdline = (pid: number = process.pid): string | null => {
   try {
-    return readFileSync('/proc/self/cmdline', 'utf8');
+    return readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8');
   } catch {
-    return psCmdline();
+    return psCmdline(pid);
   }
 };
 

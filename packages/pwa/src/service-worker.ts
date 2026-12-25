@@ -57,8 +57,8 @@ export interface ServiceWorkerConfig {
   readonly offlineFallbackBytes?: number;
   readonly vapid?: VapidConfig;
   /**
-   * Path prefixes of content-addressed assets the precache leaves out (`/islands/`), cached the
-   * first time a page asks for one — `cache-first`, runtime cache. See `assetRules`.
+   * Path prefixes of content-addressed assets the precache leaves out (`/islands/`, `/styles/`),
+   * cached the first time a page asks for one — `cache-first`, runtime cache. See `assetRules`.
    */
   readonly runtimeAssets?: readonly string[];
   /**
@@ -263,8 +263,25 @@ async function warm(href){
   const req=new Request(url.href,{headers:withBuild(new Headers())});
   const copies=[];
   // The plain offline document, never pageOffline: that one waits for THIS warm-up to finish.
-  try{await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p))}catch(e){}
+  try{
+    const page=await fn(req,cacheName(rule.c),()=>offlineFallback(req),(p)=>copies.push(p));
+    if(page.ok&&ours(page))await keepNamed(await page.text());
+  }catch(e){}
   await Promise.all(copies);
+}
+// And what that page was loaded with, its stylesheet first of all: it arrived before the worker did
+// too, and a page answered offline without it has no style. Each by the asset rule it falls under,
+// one at a time; the browser's own cache usually has the bytes. Not an island (data-x-entry): it is
+// kept when it is asked for, and one that waits to be seen or pressed may never be.
+async function keepNamed(html){
+  for(const u of new Set([...html.matchAll(/ (?:href|src|content)="([^"]+)"/g)].map((m)=>m[1]))){
+    const rule=ROUTE_RULES.find((r)=>r.a&&new RegExp(r.p).test(u));
+    if(!rule)continue;
+    const req=new Request(u);const copies=[];
+    if(PRECACHED_ASSETS.has(req.url))continue;
+    try{await STRATEGIES[rule.s](req,cacheName(rule.c),undefined,(p)=>copies.push(p))}catch(e){}
+    await Promise.all(copies);
+  }
 }`.trim();
 }
 

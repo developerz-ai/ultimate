@@ -43,10 +43,11 @@ describe('unit · the catalogs x g writes', () => {
     expect(page?.contents).toContain("t('app.pricing.title')");
   });
 
-  test('a resource ships the card component and the form ISLAND, and their i18n keys', () => {
+  test('a resource ships the form as an ISLAND, its i18n keys, and no component nothing renders', () => {
     const files = generate({ kind: 'resource', name: 'invoice' });
     const paths = files.map((file) => file.path);
-    expect(paths).toContain('apps/web/app/invoice/ui/invoice-card.tsx');
+    // The list and the card only their own test imported are gone: the page renders a DataTable.
+    expect(paths.filter((path) => /\/invoice\/ui(?:\.tsx|\.test\.ts|\/)/.test(path))).toEqual([]);
     // The form is a CLIENT entry now, not a component: `*.island.tsx` is the only name the island
     // build discovers, and a plain `.tsx` holding a signal and an `onSubmit` was compiled by nobody
     // — `renderComponent` dropped both handlers and read the signal once, as `''` (#248).

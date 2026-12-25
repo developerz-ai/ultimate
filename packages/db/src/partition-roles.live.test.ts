@@ -1,0 +1,217 @@
+// The partition function on a real Postgres, past the plain case: who the caller is behind `set role`
+// and a transaction pooler, many callers at once, a function and a table of different owners, and a
+// serving role that may create in the schema. Skips unless `TEST_DATABASE_URL`.
+
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { DbClient } from './client';
+import type { DbError } from './errors';
+import { generateMigration } from './generate';
+import { monthPartition, partitionedEvents, partitionsOf } from './generate-partition-fixture';
+import { maintainPartitions } from './generate-partition-run';
+import { PARTITION_SIGNATURE } from './partition-function';
+import { openPartitionDatabase, type PartitionDatabase } from './partition-live-fixture';
+import {
+  applyScript,
+  run,
+  securedEvents,
+  securedMetrics,
+  serverNow,
+} from './partition-security-fixture';
+import { raw } from './sql';
+import { withTransaction } from './transaction';
+
+const url = Bun.env['TEST_DATABASE_URL'];
+const poolerUrl = Bun.env['TEST_POOLER_URL'];
+const hasPostgres = typeof url === 'string' && url.length > 0;
+const hasPooler = typeof poolerUrl === 'string' && poolerUrl.length > 0;
+const SESSIONS = 12;
+/** What two runs of the owner's can meet with: `packages/jobs/src/partitions.test.ts` retries each. */
+const RETRIED = [
+  'X_DB_SCHEMA_STALE',
+  'X_DB_STATEMENT_FAILED',
+  'X_DB_LOCK_TIMEOUT',
+  'X_DB_SERIALIZATION_FAILURE',
+];
+
+describe.skipIf(!hasPostgres)('live · postgres · the partition function and its callers', () => {
+  let database: PartitionDatabase;
+  let migrator: DbClient;
+  let app: DbClient;
+  let now = new Date(0);
+  const month = (offset: number, table = 'events'): string => monthPartition(table, now, offset);
+  const ask = (table: string): string =>
+    `select "ultimate_partitions"('${table}', 'timestamptz', 'month', 0, 0) as result`;
+  const refused = (sent: Promise<unknown>, state = '42501'): Promise<void> =>
+    expect(sent).rejects.toMatchObject({ meta: { sqlState: state } });
+  const back = (months: number): Date =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 9));
+
+  beforeAll(async () => {
+    database = await openPartitionDatabase(url ?? '');
+    ({ migrator, app } = database);
+    now = await serverNow(app);
+  });
+  afterAll(() => database?.close());
+
+  /** `check` while the serving role may insert into `events` and not into `metrics`. */
+  const withoutMetrics = async (check: () => Promise<void>): Promise<void> => {
+    await run(migrator, `revoke insert on metrics from ${database.serving}`);
+    try {
+      await check();
+    } finally {
+      await run(migrator, `grant insert on metrics to ${database.serving}`);
+    }
+  };
+
+  test('a superuser session that set the role is judged as the role, until it resets it', () =>
+    withoutMetrics(async () => {
+      const session = database.as();
+      await run(session, ask('metrics'), `set role ${database.serving}`, ask('events'));
+      await refused(run(session, ask('metrics')));
+      await run(session, 'reset role', ask('metrics'));
+    }));
+
+  test.skipIf(!hasPooler)(
+    'behind a transaction pooler: the login, and a role set for one transaction',
+    () =>
+      withoutMetrics(async () => {
+        const login = database.as(database.serving, poolerUrl);
+        await run(login, ask('events'));
+        await refused(run(login, ask('metrics')));
+        const shared = database.as(undefined, poolerUrl);
+        const as = (table: string) =>
+          withTransaction((tx) => run(tx, `set local role ${database.serving}`, ask(table)), {
+            client: shared,
+          });
+        await as('events');
+        await refused(as('metrics'));
+        // The transaction over, the server connection is the superuser's again.
+        await run(shared, ask('metrics'));
+      }),
+  );
+
+  test('a dozen runs at once make each partition once and drop each once, and none fails', async () => {
+    const sessions = Array.from({ length: SESSIONS }, () => database.as(database.serving));
+    await Promise.all(sessions.map((session) => run(session, 'select 1')));
+    const all = async () => {
+      const runs = await Promise.all(
+        sessions.map((session) => maintainPartitions(session, securedEvents, now)),
+      );
+      return {
+        created: runs.flatMap((each) => each.created).sort(),
+        dropped: runs.flatMap((each) => each.dropped).sort(),
+      };
+    };
+    await run(migrator, `drop table ${month(0)}, ${month(1)}, ${month(2)}`);
+    expect(await all()).toEqual({ created: [month(0), month(1), month(2)], dropped: [] });
+    await maintainPartitions(migrator, securedEvents, now, { from: back(9) });
+    await run(migrator, `drop table ${month(-2)}, ${month(-1)}`);
+    const expired = [-9, -8, -7, -6, -5, -4, -3].map((offset) => month(offset));
+    expect(await all()).toEqual({ created: [], dropped: expired });
+  });
+
+  test('the owner`s runs at once may meet, with an error the job retries, and end right', async () => {
+    const sessions = Array.from({ length: 4 }, () => database.as(database.owner));
+    await maintainPartitions(migrator, securedEvents, now, { from: back(6) });
+    await run(migrator, `drop table ${month(-2)}, ${month(-1)}, ${month(2)}`);
+    const maintain = () =>
+      Promise.allSettled(
+        sessions.map((session) => maintainPartitions(session, securedEvents, now)),
+      );
+    const runs = await maintain();
+    const created = runs.flatMap((each) => (each.status === 'fulfilled' ? each.value.created : []));
+    expect(created.filter((name) => name !== month(2))).toEqual([]);
+    for (const each of runs) {
+      // `detach … concurrently` cannot be waited for in one transaction: two runs meet at its steps.
+      if (each.status === 'rejected') expect(RETRIED).toContain((each.reason as DbError).code);
+    }
+    expect((await maintainPartitions(migrator, securedEvents, now)).created).toEqual([]);
+    expect(await partitionsOf(migrator, 'events')).toEqual([month(0), month(1), month(2)]);
+  });
+
+  test('a function whose owner has no right over the table changes nothing', async () => {
+    const other = `${database.name}_other`;
+    await run(database.server, `create role ${other}`, `alter table metrics owner to ${other}`);
+    try {
+      await run(database.server, `drop table ${month(2, 'metrics')}`);
+      await refused(maintainPartitions(app, securedMetrics, now));
+      expect(await partitionsOf(migrator, 'metrics')).toHaveLength(2);
+    } finally {
+      await run(
+        database.server,
+        `alter table metrics owner to ${database.owner}`,
+        `drop role ${other}`,
+      );
+    }
+    expect((await maintainPartitions(app, securedMetrics, now)).created).toHaveLength(1);
+  });
+
+  test('a superuser`s function gives a table`s partition to the table`s owner, closed', async () => {
+    const owned = (to: string) => `alter function ${PARTITION_SIGNATURE} owner to ${to}`;
+    await run(database.server, owned('current_user'), `drop table ${month(2)}`);
+    try {
+      expect((await maintainPartitions(app, securedEvents, now)).created).toEqual([month(2)]);
+      expect(
+        await migrator.one(
+          raw(
+            `select tableowner::text as owner, c.relrowsecurity and c.relforcerowsecurity as closed from pg_tables t join pg_class c on c.relname = t.tablename where tablename = '${month(2)}'`,
+          ),
+        ),
+      ).toEqual({ owner: database.owner, closed: true });
+    } finally {
+      await run(database.server, owned(database.owner));
+    }
+  });
+
+  describe('a serving role that may create in the schema', () => {
+    beforeAll(() => run(database.server, `grant create on schema public to ${database.serving}`));
+    afterAll(() => run(database.server, `revoke create on schema public from ${database.serving}`));
+
+    test('a table it puts where a partition belongs is named, never taken for one', async () => {
+      await run(migrator, `drop table ${month(2)}`);
+      await run(app, `create table ${month(2)} (id int)`);
+      await refused(maintainPartitions(app, securedEvents, now), '42P07');
+      await refused(maintainPartitions(migrator, securedEvents, now), '42P07');
+      await run(app, `drop table ${month(2)}`);
+      // Nor is one dropped for it: an expired name and the retiring comment on a table of its own.
+      const old = month(-9);
+      await run(
+        app,
+        `create table ${old} (id int)`,
+        `comment on table ${old} is 'ultimate:partition-retiring'`,
+      );
+      expect(await maintainPartitions(app, securedEvents, now)).toEqual({
+        created: [month(2)],
+        dropped: [],
+      });
+      await run(app, `drop table ${old}`);
+    });
+
+    test('a function of its own never runs as the migrator', async () => {
+      const hijack = (name: string, args: string, returns: string): string =>
+        `create function public."${name}"(${args}) returns ${returns} language plpgsql as $f$ begin raise exception 'hijacked as %', current_user; end $f$`;
+      // Closer matches than the framework's own calls in a migration would be, spelled carelessly.
+      const traps = [
+        ['ultimate_partitions', 'text, text, text, integer, bigint', 'jsonb'],
+        ['ultimate_partitions', 'text, text, text, integer, text', 'jsonb'],
+        ['ultimate_partitions', 'text, text, text, integer, bigint, timestamptz, text', 'jsonb'],
+        ['ultimate_partitions', 'text, text, text, integer, text, timestamptz, text', 'jsonb'],
+        ['format', 'text, name', 'text'],
+      ] as const;
+      await run(app, ...traps.map(([name, args, returns]) => hijack(name, args, returns)));
+      const visits = { ...partitionedEvents('visits'), indexes: [] };
+      const { up } = generateMigration({
+        entities: [securedEvents, securedMetrics, visits],
+        current: generateMigration({ entities: [securedEvents, securedMetrics], name: 'was' })
+          .snapshot,
+        name: 'visits',
+        rowSecurity: { enabled: true, tenants: [] },
+      });
+      await applyScript(migrator, up);
+      expect(await partitionsOf(migrator, 'visits')).toHaveLength(3);
+      await maintainPartitions(migrator, visits, now);
+      await maintainPartitions(app, visits, now);
+      await run(app, ...traps.map(([name, args]) => `drop function public."${name}"(${args})`));
+    });
+  });
+});

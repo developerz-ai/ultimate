@@ -1,12 +1,13 @@
-// KNOWN GAP, pinned (`wiki/Known-Gaps.md`): a partition of a tenant table has no policy of its own,
-// so a statement that names the partition reads every tenant, and the serving role cannot create
-// the next ones. And the statement an owner can run meanwhile. The day `x db gen` closes either, the
-// test saying so goes red: turn it round and close the row.
+// A partition of a tenant table, and the serving role that owns nothing: no partition named by
+// itself shows a row, from the migration on, and the role creates the next one. An owner's policies
+// of their own on the partitions stay.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { generateMigration } from './generate';
 import { monthPartition, partitionedEvents, partitionsOf } from './generate-partition-fixture';
 import { maintainPartitions } from './generate-partition-run';
+import { applyScript, run } from './partition-security-fixture';
+import { partitionSetupIn } from './partition-written';
 import { pgliteClient } from './pglite';
 import { MINE, OTHER } from './row-security-escape-fixture';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
@@ -15,7 +16,7 @@ import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
 
 const PGLITE_BOOT_MS = 60_000;
-/** The row's statement, word for word: the parent's policy on every partition that lacks it. */
+/** What an owner may have run by hand: the parent's policy on every partition that lacks it. */
 const OWNER_STATEMENT = `do $$ declare part text; rule text; begin
   for part, rule in select t.relid::regclass::text, pg_get_expr(p.polqual, p.polrelid)
     from pg_policy p join pg_partitioned_table r on r.partrelid = p.polrelid
@@ -37,6 +38,11 @@ describe('a partition of a tenant table', () => {
     ...plain,
     columns: [...plain.columns, { ...kind, property: 'orgId', column: 'org_id', kind: 'uuid' }],
   };
+  const migration = generateMigration({
+    entities: [events],
+    name: 'events',
+    rowSecurity: { enabled: true, tenants: [{ table: 'events', column: 'org_id' }] },
+  });
   const now = new Date();
   const thisMonth = monthPartition('events', now, 0);
   const tenantsSeen = async (table: string): Promise<readonly unknown[]> => {
@@ -54,11 +60,6 @@ describe('a partition of a tenant table', () => {
   beforeAll(async () => {
     await ensureRowSecurityRoles(client);
     await assumeRole(client, MIGRATOR_ROLE);
-    const migration = generateMigration({
-      entities: [events],
-      name: 'events',
-      rowSecurity: { enabled: true, tenants: [{ table: 'events', column: 'org_id' }] },
-    });
     for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
     for (const tenant of [MINE, OTHER]) {
       await client.execute(
@@ -70,20 +71,58 @@ describe('a partition of a tenant table', () => {
   }, PGLITE_BOOT_MS);
   afterAll(() => client.close());
 
-  test('GAP: named itself it shows every tenant, where the table shows one', async () => {
+  test('named itself it shows no tenant, where the table shows one', async () => {
     expect(await tenantsSeen('events')).toEqual([MINE]);
-    expect(await tenantsSeen(thisMonth)).toEqual([MINE, OTHER]);
+    expect(await tenantsSeen(thisMonth)).toEqual([]);
   });
 
-  test('GAP: the serving role cannot create the next one, the migrator can', async () => {
-    const later = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 6, 15));
-    await assumeRole(client, APP_ROLE);
-    await expect(maintainPartitions(client, events, later)).rejects.toThrow('permission denied');
+  test('a table that had its partitions before the flag has them closed by the same migration', async () => {
+    const table = 'visits';
+    const visits = { ...events, name: table, table, indexes: [] };
+    const step = (after: typeof migration, tenants: readonly string[]) =>
+      generateMigration({
+        entities: [events, visits],
+        current: { ...after.snapshot, partitionSetup: partitionSetupIn([after]) },
+        name: table,
+        rowSecurity: {
+          enabled: true,
+          tenants: tenants.map((t) => ({ table: t, column: 'org_id' })),
+        },
+      });
+    const before = step(migration, ['events']);
+    const { up } = step(before, ['events', table]);
     await assumeRole(client, MIGRATOR_ROLE);
-    expect((await maintainPartitions(client, events, later)).created).not.toEqual([]);
+    await applyScript(client, before.up);
+    await run(
+      client,
+      `insert into visits (id, at, kind, org_id) values (gen_random_uuid(), now(), 'k', '${OTHER}')`,
+    );
+    const part = monthPartition(table, now, 0);
+    expect(await tenantsSeen(part)).toEqual([OTHER]);
+    await assumeRole(client, MIGRATOR_ROLE);
+    await applyScript(client, up);
+    expect(await tenantsSeen(part)).toEqual([]);
+    expect(await tenantsSeen(table)).toEqual([]);
   });
 
-  test('the owner`s statement closes the first: each partition shows the tenant its own rows', async () => {
+  test('the serving role creates the next one, and nothing of its own', async () => {
+    const later = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 6, 15));
+    const next = [1, 2].map((months) => monthPartition('events', now, months));
+    await assumeRole(client, MIGRATOR_ROLE);
+    await run(client, ...next.map((part) => `drop table "${part}"`));
+    await assumeRole(client, APP_ROLE);
+    // The two that are due today, whatever its clock says.
+    expect((await maintainPartitions(client, events, later)).created).toEqual(next);
+    expect(await tenantsSeen(thisMonth)).toEqual([]);
+    expect(await tenantsSeen('events')).toEqual([MINE]);
+    // What it may do through the function it still may not do itself.
+    await assumeRole(client, APP_ROLE);
+    for (const own of ['create table mine (id int)', `drop table "${next[0]}"`]) {
+      await expect(client.execute(raw(own))).rejects.toMatchObject({ meta: { sqlState: '42501' } });
+    }
+  });
+
+  test('the owner`s statement still applies: each partition shows the tenant its own rows', async () => {
     await assumeRole(client, MIGRATOR_ROLE);
     // Twice: it is run again whenever partitions were created, and skips those that have the policy.
     await client.execute(raw(OWNER_STATEMENT));

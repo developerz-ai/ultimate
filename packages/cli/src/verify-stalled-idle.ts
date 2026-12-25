@@ -6,12 +6,15 @@ import { errorDocsUrl, renderCauseValue } from '@ultimat3/core';
 import { realPerformanceNow } from '@ultimat3/testing';
 import { heavyWaitClock } from './heavy';
 import type { Finding } from './output';
-import type { StepActivity, StepExpiry, StepGuard } from './verify-deadline';
-import type { StalledRun } from './verify-stalled';
-import { failedBeforeDeadline, stalledOutput, stalledRun, testFileArg } from './verify-stalled';
+import type { StepActivity, StepGuard } from './verify-deadline';
+import type { StalledRun, StoppedExpiry } from './verify-stalled';
+import { failedBeforeDeadline, stalledOutput, stalledRun } from './verify-stalled';
 import type { CpuEntry, CpuReader } from './verify-stalled-cpu';
 import { cpuSince, readCpuTable, treeCpu } from './verify-stalled-cpu';
+import type { StoppedFacts, StoppedReport } from './verify-stalled-progress';
+import { stoppedClause, stoppedFacts, stoppedFix } from './verify-stalled-progress';
 import { redactedArgv, redactedText } from './verify-stalled-redact';
+import type { StoppedStep } from './verify-stalled-stop';
 import type { StepOutcome, VerifyStepName } from './verify-step';
 import { IDLE_TIMEOUT_FIELD } from './verify-step-deadline';
 
@@ -137,14 +140,15 @@ export type StepStalledMeta = {
   readonly lastLine?: string;
   readonly killed: readonly { readonly pid: number; readonly command: string }[];
   readonly inFlight: readonly StalledRun[];
-};
+} & StoppedFacts;
 
 /** The step that went quiet, on its own line: what it last printed, and what it waited on. */
 export function stepStalledFinding(
   step: VerifyStepName,
   stall: IdleStall,
-  expiry: StepExpiry,
+  expiry: StoppedExpiry,
   command: string,
+  report: StoppedReport = {},
 ): Finding {
   const runs = expiry.inFlight.flatMap((run) => stalledRun(run) ?? []);
   const stuck = runs.flatMap((run) => run.stuck);
@@ -163,7 +167,6 @@ export function stepStalledFinding(
         : `; it was waiting on: ${redactedArgv(waiting.command.slice(0, 4))}`;
   const rerun = `${command} --only ${step} --json`;
   const longer = `if a quiet stretch that long is real work, edit x.verify.json — add "${IDLE_TIMEOUT_FIELD}": { "${step}": <milliseconds> }`;
-  const alone = ['bun', 'test', ...stuck.map(testFileArg)].join(' ');
   const meta: StepStalledMeta = {
     step,
     idleMs: stall.idleMs,
@@ -171,33 +174,35 @@ export function stepStalledFinding(
     ...(lastLine === undefined ? {} : { lastLine }),
     killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
     inFlight: runs,
+    ...stoppedFacts(report),
   };
   return {
     code: 'X_VERIFY_STEP_STALLED',
-    cause: `step "${step}" printed nothing and used under ${String(IDLE_CPU_SHARE * 100)}% of a CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${said}${on}`,
-    fix:
-      stuck.length > 0
-        ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
-        : `${rerun}   # reproduce it alone; ${longer}`,
+    cause: `step "${step}" printed nothing and used under ${String(IDLE_CPU_SHARE * 100)}% of a CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${said}${on}${stoppedClause(report)}`,
+    fix: stoppedFix({
+      ...(report.files === undefined ? {} : { files: report.files }),
+      running: stuck,
+      rerun,
+      longer,
+    }),
     docs: errorDocsUrl('X_VERIFY_STEP_STALLED'),
     meta,
   };
 }
 
 /** The stalled step's outcome: stopped by the deadline's kill, its own red tests kept beside it. */
-export async function stalledOutcome(
+export function stalledOutcome(
   step: VerifyStepName,
   stall: IdleStall,
-  guard: StepGuard,
+  { expiry, report }: StoppedStep,
   command: string,
-): Promise<StepOutcome> {
-  const expiry = await guard.expire();
+): StepOutcome {
   const output = stalledOutput(expiry);
   const failed = failedBeforeDeadline(step, expiry, command, 'its idle limit');
   return {
     ok: false,
     findings: [
-      stepStalledFinding(step, stall, expiry, command),
+      stepStalledFinding(step, stall, expiry, command, report),
       ...(failed === undefined ? [] : [failed]),
     ],
     ...(output === undefined ? {} : { output }),

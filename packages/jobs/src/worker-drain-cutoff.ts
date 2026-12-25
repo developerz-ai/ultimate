@@ -53,7 +53,11 @@ export interface DrainCutoff {
  */
 export function armDrainCutoff(
   budget: DrainBudget,
-  steps: { readonly cancel: () => void; readonly handBack: () => Promise<void> },
+  steps: {
+    /** Told how long the runs have left before `handBack`. */
+    readonly cancel: (handBackInMs: number) => void;
+    readonly handBack: () => Promise<void>;
+  },
   /** How far before the deadline the drain's in-flight wait ends: `deadlineAt − inflightUntil`. */
   reserveMs = 0,
 ): DrainCutoff {
@@ -75,7 +79,7 @@ export function armDrainCutoff(
     if (!cancelled) {
       at(times.cancelAt, () => {
         cancelled = true;
-        steps.cancel();
+        steps.cancel(Math.max(0, times.handBackAt - systemClock.monotonic()));
       });
     }
     if (!handedBack) {
@@ -119,10 +123,10 @@ export function armWorkerCutoff(input: {
   return armDrainCutoff(
     input.budget,
     {
-      cancel: () => {
+      cancel: (handBackInMs) => {
         if (held.size > 0)
           logger.warn('jobs.worker.drain-cancelling', { workerId, held: held.size });
-        input.drain.abort(new JobDrainedError({ workerId, signal: shutdown.signal }));
+        input.drain.abort(new JobDrainedError({ workerId, signal: shutdown.signal, handBackInMs }));
       },
       handBack: async () => {
         const handed = await held.handBackAll();

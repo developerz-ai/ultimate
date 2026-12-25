@@ -69,7 +69,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | A vendor's answers are a cassette | `cassette.ts`: replay = `mockFetch` routes, seal kept; record refused under `CI`, secrets scanned before disk; written by action's `stableStringify`, loaded dynamically (`serializeCassette`) † |
 | One seed writer | `entitySeedWriter({ entities, client \| driver })` (`seed-writer.ts`) writes through each entity's own repository; `snapshot` is required; `entity` loads on the first write, so the barrel stays entity-free |
 | Factory values are DECLARED | `seed-graph-values.ts` for `factoriesFor` and `seedGraph`: default, enum, kind, pattern, `$meta.schema` — never the name † |
-| e2e without a driver | `e2eTest` becomes `test.skip`; the gate reports the step SKIPPED (or `X_VERIFY_SUITE_VANISHED` when `x.verify.json` requires it), never passed |
+| e2e without a driver | `test.skip`: SKIPPED in the gate (`X_VERIFY_SUITE_VANISHED` where required), never passed; red when `bun test` NAMED the file (`e2e-named-file.ts`) |
 | A server is DECLARED, never probed by hand | `{ needs: ['postgres' \| 'redis' \| 'nats' \| 'smtp'] }` on every typed registrar (`test-types-services.ts`): an unset `TEST_*_URL` skips, naming the variable and the start command, or (`smtp`: no `x new` server) the one to add; never a hand-rolled `describe.skipIf` |
 | The seam has an inverse | `resetE2eDriver()`: `useE2eDriver` writes MODULE scope, so a file that installs a browser undoes it |
 | Built vs declared | `clock` `mail` `network` `runJobs` `statements` `subscribe` are built in-process; `page` `budget` `signIn` `deploy` are declared and wait for a driver (`X_TEST_FIXTURE_UNAVAILABLE`). |
@@ -150,17 +150,17 @@ Entry points: `.` (the API), `./preload` (side effects for bunfig), `./registry-
 
 The island fixture's cost and its whole-chain proof: `docs/history/testing.md`.
 
-## The browser-backed e2e driver (moved here from `@ultimat3/cli` in 22.0.0)
+## The browser-backed e2e driver
 
 Raw CDP; `cli` imports it over `cli -> testing`. Launcher + connection: `@ultimat3/scraping/cdp`
-(31.0.0), never re-exported. One job per
-file (`e2e-*.ts`, `cdp-*.ts`); the table of which file does what is
-[`docs/history/testing-e2e-driver.md`](../../docs/history/testing-e2e-driver.md). The ONE call an
-app's test preload makes is `installE2eDriver({ page, baseUrl })` (`e2e-driver.ts`).
+(31.0.0), never re-exported. One job per file (`e2e-*.ts`, `cdp-*.ts`):
+[which does what](../../docs/history/testing-e2e-driver.md). The ONE call an app's test preload
+makes is `installE2eDriver({ page, baseUrl })` (`e2e-driver.ts`).
 
-**Absent by default** until `installE2eDriver`: [`docs/history/testing.md`](../../docs/history/testing.md#the-browser-backed-e2e-driver-moved-here-from-ultimat3cli-in-2200).
+`requests()`/`sockets()` (`cdp-e2e-network-log.ts`): a target's first report is the line, each other
+session on it owes one dropped copy; never one session picked to speak for it.
 
-The raw-CDP driver's behaviour: [`docs/history/testing.md`](../../docs/history/testing.md#the-e2e-driver-in-brief-moved-2026-10-01).
-
-Every rule's reasoning, verbatim: [`docs/history/testing.md`](../../docs/history/testing.md).
+**Absent by default** until `installE2eDriver`: [history](../../docs/history/testing.md#the-browser-backed-e2e-driver-moved-here-from-ultimat3cli-in-2200).
+Its behaviour: [history](../../docs/history/testing.md#the-e2e-driver-in-brief-moved-2026-10-01).
+Every rule's reasoning: [history](../../docs/history/testing.md).
 

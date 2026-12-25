@@ -68,7 +68,7 @@ export const config = defineRoute({
   render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => listPostSlugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   load:       ({ params }) => loadPost(params['slug'] ?? ''),
@@ -89,10 +89,20 @@ export const config = defineRoute({
 
 | Included | Source |
 |---|---|
-| Every route with `offline: 'precache'` | route table + its `prerender()` URLs |
-| The island chunks those routes boot, every surface stylesheet, the framework scripts | rendered documents / declared islands, `As of 22.3.3` |
-| Fonts, icons, and `priority` images they reference | asset graph |
-| The offline fallback route | required (see below) |
+| Every route with `offline: 'precache'`, once per routed locale | route table. One with params has no single address: each of its pages is kept at the first visit |
+| The island chunks those routes boot | rendered documents / declared islands, `As of 22.3.3` |
+| The stylesheet of each surface with such a route, and the offline document's | the route's surface, `As of 2026-12-25`; every surface's before |
+| A framework script such a document names (the client router) | rendered documents, so a static export alone |
+| The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
+| The offline fallback route, once per routed locale | required (see below) |
+
+**`precache` is a download for every visitor**, on the first visit, whether anybody opens the page or
+not, and once per routed locale: 18 pages in two languages were 36 documents for a visitor who had
+opened one. Write `offline: 'runtime'`: the page opens offline once somebody has opened it, the first
+page of the visit included. Keep `'precache'` for the offline document and for a page that has to open
+unvisited. `x g route --surface site` and `x new` write `'runtime'`, `As of 2026-12-25`; the pages you
+have keep what they say. `x build --target static` prints the number of files fetched ahead
+(`data.precached`).
 
 **The worker answers a precached asset from the precache**, ahead of every route rule
 (`packages/pwa/src/precached-asset-source.ts`): a content-addressed URL (an island chunk, a
@@ -107,7 +117,7 @@ the next deploy or the browser's quota, and a quota eviction takes the origin's 
 
 Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache) — even with `offline: 'precache'`, `As of 22.3.3`.
 
-Total precache size is a **warning, not a budget, `As of 2026-08`**: `buildPrecacheManifest` puts `DEFAULT_PRECACHE_WARN_BYTES` overruns on `PrecacheManifest.warnings`, and **nothing reads that field** — no `x verify` step loads a precache manifest, because nothing builds one. Designed as a budget; not one today.
+Total precache size is a **warning, not a budget**: past 5 MB (`DEFAULT_PRECACHE_WARN_BYTES`), `x build --target static` prints it (`data.serviceWorkerWarnings`). No `x verify` step fails on it.
 
 ### Runtime strategy from render mode
 
@@ -122,13 +132,13 @@ are both compile errors, `As of 2026-08`.
 | `ssr` | `network-first` | caching a per-request render is a correctness bug; the offline fallback answers on failure |
 | `stream` | `network-first` | the shell names this deploy's chunks; the cached copy is the offline answer |
 
-**Every document is network-first, `As of 22.3.2`.** Every rule the worker routes is a document —
-content-hashed chunks get none and live in the browser's HTTP cache (`immutable`). Until 22.3.2
-`static` was `cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got
-the HTML the old worker held, naming the old deploy's CSS and islands, until the visitor pressed
-Shift+F5. `offline: 'precache'` still precaches the document: precache decides what answers
-offline, not what answers while the network does. A per-route `strategy` can still ask for
-`cache-first` or `stale-while-revalidate`.
+**Every document is network-first, `As of 22.3.2`.** The table is for documents; a content-hashed
+asset has a `cache-first` rule of its own, ahead of them (below). Until 22.3.2 `static` was
+`cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got the HTML the old
+worker held, naming the old deploy's CSS and islands, until the visitor pressed Shift+F5.
+`offline: 'precache'` still precaches the document: precache decides what answers offline, not what
+answers while the network does. A per-route `strategy` can still ask for `cache-first` or
+`stale-while-revalidate`.
 
 **Navigation preload**, `As of 2026-09`: on `activate` the worker enables
 `registration.navigationPreload`, so the browser sends a navigation's request while the worker is
@@ -246,9 +256,16 @@ its page (`x-ultimate-navigation: soft`), which is no browser navigation, so off
 so a first anonymous visit downloaded every island the app has (~1 MB on one adopter). Now a chunk
 is precached only when a precached page (or the offline document) boots it — the static export reads
 the rendered documents, the container each route's declared `island()`s. Every other chunk is cached
-the first time a page asks for it: `/islands/` is a `cache-first` runtime rule.
+the first time a page asks for it.
 
-**The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only.
+**What the precache leaves out is kept at the first request**, `As of 2026-12-25`: a stylesheet
+(`/styles/`), an island (`/islands/`) and a framework script (`/_x/assets/`) are `cache-first` runtime
+rules, one copy each, because the URL is the content's hash. Without a rule the worker would not keep
+them, and a page opened before would open offline without its style. A container builds its worker
+before any page has rendered, so it precaches no framework script: offline, a page whose router was
+never fetched has links that load the next page in full.
+
+**The installing page is cached too**, `As of 2026-09-22` (21.0.0). The page that registers the worker loaded before the worker controlled it, so no strategy saw it, and an `offline: 'runtime'` route was unavailable offline until a second online visit. On `activate`, the worker now runs each open window's URL through its route's own strategy, the same rule every later visit follows. It is best effort: a failure costs the warm-up only. The stylesheet and the framework scripts that page names are kept with it, `As of 2026-12-25`: they arrived before the worker did too. An island is kept when the page asks the worker for it, so on that first page not yet.
 
 Mutations are never cached. **Offline writes go through the tier-3 mutator queue ([Realtime](Realtime)), not through Background Sync guesswork** — a durable queue with a declared `conflict` strategy per mutator, replayed on reconnect and rebased against server truth. Background Sync, when enabled, is only a wake-up trigger for that queue; it is never the queue. **One outbox, and it is realtime's**, in the page's IndexedDB, keyed by principal. On a `sync` event the worker posts `OUTBOX_DRAIN_MESSAGE` (`'x-outbox-drain'`, from `@ultimat3/core`) to every open tab and sends nothing itself. With no tab open the queue waits on disk for the next page load. `As of 2026-09-22` (21.0.0) both halves are in the tree: the page's outbox listens for the message. Until 21.0.0 the worker POSTed `/_x/outbox/flush`, a route nothing ever mounted.
 
@@ -401,7 +418,7 @@ travel as RFC 8030 headers.
 | SW scope | `@ultimat3/pwa` | the service-worker scope cannot serve the routes it precaches (`X_SW_SCOPE_INVALID`) | **shipped** |
 | SW checksum | — | nothing computes one; `X_SW_HAND_EDITED` is reserved | **not built** |
 | Strategy coherence | — | an `offline` value contradicting the route's `render` is accepted; `X_SW_UNCACHEABLE` is reserved | **not built** |
-| Precache budget | — | no step reads precache bytes | **not built** |
+| Precache budget | `x build --target static` | warns past 5 MB and prints the number of files; no `x verify` step reads either | **a warning** |
 | Retention config | `@ultimat3/core` | `defineConfig` refuses an `assets.retain` of the wrong shape or with `builds` under 1 (`X_CONFIG_INVALID`); the web role checks `disk` against the app's `defineStorage({ disks })` when it boots | **shipped** |
 | Build ID present | `@ultimat3/pwa` | `generateServiceWorker` was handed an empty build id, so caches cannot be keyed and skew cannot be detected (`assertBuildId`) | **shipped** |
 | Build ID *shape* | — | only emptiness is rejected. A timestamp or `latest` is accepted, and both defeat the immutable-namespace guarantee | **not built** |

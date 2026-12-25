@@ -20,6 +20,7 @@ import { queryHash } from './query';
 import type { QueryLimitCaller } from './rate-limit-gate';
 import { spendReadLimit } from './rate-limit-gate';
 import { builtFor, queryName } from './read';
+import { assertLiveScope } from './scope-compose';
 import { assertNoSealedKey } from './sealed-shape';
 import type { QueryShape, SeekKey } from './shape';
 import { seekKeyOf } from './shape';
@@ -175,6 +176,7 @@ export async function toLiveQuery<TInput extends StandardSchemaV1, TRow extends 
     execute: () => source.execute(),
     authorize: async (subject) => {
       guardQuery(policy, subject, 'live');
+      assertLiveScope(policy, subject);
     },
     initialCursor: (rows) => ({
       epoch,

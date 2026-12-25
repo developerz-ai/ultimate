@@ -52,3 +52,22 @@ export class HeavyWaitExpiredError extends UltimateError {
     });
   }
 }
+
+/**
+ * Work sent to the short line (`heavy-short.ts`) that is not short: it ran past the limit, asked for
+ * more than the whole line, or reached the ledger itself. One remedy for the three: the main line.
+ */
+export class HeavyNotShortError extends UltimateError {
+  constructor(input: {
+    readonly label: string;
+    readonly why: string;
+    /** The same command line without `--short`. */
+    readonly again: string;
+  }) {
+    super({
+      code: 'X_HEAVY_NOT_SHORT',
+      cause: `${JSON.stringify(input.label)} does not belong in the short line of the machine ledger: ${input.why}`,
+      fix: input.again,
+    });
+  }
+}

@@ -1,5 +1,5 @@
-// The refusals a BROWSER can reach — the page store, the hooks, the socket's wire check, the local
-// store.
+// The refusals a BROWSER can reach — the page store, the hooks, a channel's ref, the socket's wire
+// check, the local store.
 //
 // Apart from `errors.ts` for bytes: that module holds the sync node's refusal classes, which no
 // island constructs. The codes and their titles are `error-titles.ts` (the module `package.json`'s
@@ -21,6 +21,22 @@ export class ProtocolVersionError extends RealtimeError {
         args.detail ??
         `frame protocol version ${String(args.got)} is not the server version ${args.expected}`,
       fix: 'x build && redeploy the client; the sync node sends `update-available` before it drains',
+    });
+  }
+}
+
+/**
+ * Subscribe (or an actor change) denied by the topic's policy, or a topic that cannot be spelled.
+ * Never leaks the topic's data. Here and not in `errors.ts` because `topic()` raises it in an
+ * island's own chunk; the sync node takes the same class through `errors.ts`.
+ */
+export class TopicForbiddenError extends RealtimeError {
+  constructor(args: { topic: string; actorId: string | null; reason: string }) {
+    super({
+      code: 'X_TOPIC_FORBIDDEN',
+      cause: `actor ${args.actorId ?? '<anonymous>'} may not subscribe to "${args.topic}": ${args.reason}`,
+      // The topic's first segment is its channel's name; the policy on that declaration decides.
+      fix: 'x policy list --json   # then widen the policy on the channel() declaration this topic belongs to, or subscribe as an actor it allows',
     });
   }
 }

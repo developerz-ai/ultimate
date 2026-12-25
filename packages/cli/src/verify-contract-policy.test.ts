@@ -1,7 +1,7 @@
 // What `contract-diff` says of a policy that moved, through real git and the manifest the CLI
 // projects from the registry: a base written before `policyTree` is judged all the same, a move
-// the manifest cannot judge is a warning, and a pull request whose base was never fetched says
-// that it was compared with itself. Nothing here turns a step red that 33.2.0 left green.
+// the manifest cannot judge is a warning, and a pull request whose base was never fetched is a
+// finding: it was compared with itself. Nothing here turns a step red that 33.2.0 left green.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no path joiner.
@@ -23,7 +23,7 @@ import {
 } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { TempTree } from '@ultimat3/testing';
-import { tempTree } from '@ultimat3/testing';
+import { TEMP_TREE_GIT_ENV, tempTree } from '@ultimat3/testing';
 import { policyFacts, writeAppManifest } from './app-manifest';
 import { git } from './cmd-upgrade-fixture';
 import { exec } from './exec';
@@ -164,21 +164,23 @@ describe('contract-diff · an app that only upgraded', () => {
 });
 
 describe('contract-diff · a base that cannot be read', () => {
-  const warned = async (dir: string, head: Manifest, env: Readonly<Record<string, string>>) => {
+  const told = async (dir: string, head: Manifest, env: Readonly<Record<string, string>>) => {
     const outcome = await contractDiffOutcome(dir, exec, head, env);
-    // Green where 33.2.0 was green: a stricter verdict is a warning until the next major.
-    expect([outcome.ok, outcome.findings]).toEqual([true, []]);
-    return outcome.warnings;
+    // Green where 33.2.0 was green: a stricter verdict waits for the next major. A finding all the
+    // same: a green step prints its warnings as a number.
+    expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
+    expect(outcome.findings.map((one) => one.code)).toEqual(['X_MANIFEST_BREAKING']);
+    return { cause: outcome.findings[0]?.cause, fix: outcome.findings[0]?.fix ?? '' };
   };
 
   test('a base that was not fetched: the pull request was compared with itself, and says so', async () => {
     const head = built({ operation: read() });
     const dir = await pullRequest(built({ operation: either() }), head);
-    expect(await warned(dir, head, { GITHUB_BASE_REF: 'release' })).toEqual([
-      expect.stringMatching(
-        /^X_MANIFEST_BREAKING was not judged: origin\/release is not fetched, .*itself.* — fix: git fetch --no-tags origin release$/,
-      ),
-    ]);
+    const { cause, fix } = await told(dir, head, { GITHUB_BASE_REF: 'release' });
+    expect(cause).toMatch(
+      /^not judged, nothing was compared: origin\/release is not fetched, .*itself/,
+    );
+    expect(fix).toStartWith('git fetch --no-tags origin release   # in the workflow, ');
   });
 
   test('the checkout actions/checkout leaves, one commit and no base', async () => {
@@ -189,9 +191,10 @@ describe('contract-diff · a base that cannot be read', () => {
     await git(dir, 'remote', 'add', 'origin', `file://${origin}`);
     await git(dir, 'fetch', '-q', '--depth', '1', 'origin', 'feature:refs/remotes/pull/1/merge');
     await git(dir, 'checkout', '-q', '--detach', 'refs/remotes/pull/1/merge');
-    expect(await warned(dir, head, CI)).toEqual([expect.stringContaining('was not judged')]);
+    const { fix } = await told(dir, head, CI);
     // Its own fix, as printed, makes the base readable and the break seen.
-    await git(dir, ...'fetch --no-tags origin main'.split(' '));
+    const ran = await exec(['sh', '-c', fix], { cwd: dir, env: TEMP_TREE_GIT_ENV });
+    expect(ran.ok).toBe(true);
     expect((await contractDiffOutcome(dir, exec, head, CI)).ok).toBe(false);
   });
 
@@ -203,6 +206,8 @@ describe('contract-diff · a base that cannot be read', () => {
     await Bun.write(join(dir, MANIFEST_FILENAME), '<<<<<<< ours\n');
     await git(dir, '-c', 'commit.gpgsign=false', 'commit', '-qam', 'damaged');
     await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    expect(await warned(dir, head, CI)).toEqual([expect.stringContaining('is not a manifest')]);
+    const { cause, fix } = await told(dir, head, CI);
+    expect(cause).toContain('is not a manifest');
+    expect(fix).toStartWith('git show ');
   });
 });

@@ -12,6 +12,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { BulkBar, type SelectionMatching } from './BulkBar';
+import { followed } from './field-state';
 import { ownedRef, type RefCleanup } from './owned-ref';
 import {
   NO_SELECTION,
@@ -206,7 +207,17 @@ export function selectionControls<Item>(
   };
 
   const box = (item: () => Item, key: string): JSX.Element => {
-    const callbacks = selection()?.onChange !== undefined;
+    // Untracked, as it is read once: the caller's object is new with every tick, and a box built
+    // from a tracked read was built again under the focus of whoever had just ticked it.
+    const callbacks = rt.untrack(() => selection()?.onChange !== undefined);
+    let input: HTMLInputElement | undefined;
+    // Followed: without `onChange` the tick is the form's, and a live row renames its own box.
+    const checked = followed(
+      () => has(key),
+      (next) => {
+        if (input !== undefined) input.checked = next;
+      },
+    );
     const control = (
       <input
         type="checkbox"
@@ -214,9 +225,12 @@ export function selectionControls<Item>(
         name={selection()?.name}
         value={key}
         form={selection()?.form}
-        checked={has(key)}
+        defaultChecked={checked()}
         aria-label={selection()?.label(item())}
-        ref={ownedRef(rt, (el: HTMLInputElement, cleanup) => track(key, el, cleanup))}
+        ref={ownedRef(rt, (el: HTMLInputElement, cleanup) => {
+          input = el;
+          track(key, el, cleanup);
+        })}
         onClick={callbacks ? (event: BoxClickEvent) => onClick(key, event) : undefined}
         onKeyDown={callbacks ? (event: BoxKeyEvent) => onKeyDown(key, event) : undefined}
       />

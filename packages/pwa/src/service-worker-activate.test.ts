@@ -64,6 +64,47 @@ describe('the emitted activate block, executed', () => {
     expect([...(holding()?.redirected ?? [])]).toEqual([]);
   });
 
+  // Its stylesheet and scripts arrived before the worker did, too: the document alone, answered
+  // offline, is a page without its style. The rule that keeps an asset is asked for each one.
+  test('the installing page keeps the stylesheet and the scripts it was loaded with', async () => {
+    const sw = swHarness();
+    const site = '/styles/0a1b2c3d.css';
+    const withAssets = {
+      ...config,
+      assets: [{ url: site, revision: site, bytes: 1 }],
+      runtimeAssets: ['/islands/', '/styles/', '/_x/assets/'],
+    };
+    sw.load(generateServiceWorker(runtimeRoutes, withAssets, 'build-1').source);
+    const style = '/styles/4e5f6071.css';
+    const boot = '/_x/assets/page-boot/8.js';
+    const syncWorker = '/_x/assets/sync-worker/9.js';
+    const island = '/islands/feed-46f06d5d.js';
+    sw.answerWith((request) =>
+      new URL(request.url).pathname === '/feed'
+        ? new Response(
+            `<link rel="stylesheet" href="${site}"><link rel="stylesheet" href="${style}">` +
+              `<meta name="ultimate-sync-worker" content="${syncWorker}">` +
+              `<script src="${boot}" defer></script><a href="/casos">/styles/</a>` +
+              `<div data-x-entry="${island}"></div><script src="https://cdn.test/styles/a.js"></script>` +
+              '<script type="application/json">{"href":"/styles/in-a-prop.css"}</script>',
+          )
+        : undefined,
+    );
+    sw.openWindows(`${SW_ORIGIN}/feed`);
+    await sw.activate();
+    const paths = (): readonly string[] => sw.fetched.map((url) => new URL(url).pathname).sort();
+    for (let turn = 0; turn < 50; turn += 1) await settle();
+    // Once each. The precached stylesheet is the install's. An island comes when it is asked for:
+    // one that waits to be seen or pressed may never be.
+    expect(paths()).toEqual([boot, syncWorker, '/feed', style].sort());
+
+    sw.goOffline();
+    for (const url of [style, boot, syncWorker]) {
+      expect(await (await sw.request(url)).text()).toBe(`bytes for ${url}`);
+    }
+    expect((await sw.request(island)).status).toBe(503);
+  });
+
   test('a network-only route, another origin and a window with no URL are left alone', async () => {
     const sw = swHarness();
     sw.load(generateServiceWorker(runtimeRoutes, config, 'build-1').source);

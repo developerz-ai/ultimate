@@ -52,6 +52,14 @@ with `X_CONFIG_INVALID`, because `true` used to read as off and send every reque
 and what the dev gateway is started with. An endpoint that expects another region refuses the
 first write, list or delete with `X_CONFIG_INVALID`, and the fix line names the value to set.
 
+## Not there, or not readable
+
+`exists()` is `false`, `stat()` is `undefined` and every other read is `X_STORAGE_NOT_FOUND` only where
+there is no object. What the disk may not read is `X_STORAGE_READ_FAILED`, on every disk and from every
+read: a denied `s3:GetObject`, a local directory this process may not enter. So "not there, make it
+again" never runs over an object that is. The local disk keeps an object's type and its lock in a
+sidecar under `.meta/`: one that cannot be read refuses the read, and the `delete()` too.
+
 ## A listing is the framework's one page
 
 `disk(name).list({ prefix, cursor, limit })` answers `Page<StorageListEntry>` — `{ rows,

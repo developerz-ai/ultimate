@@ -5,7 +5,8 @@
 // why: Bun has no handle API — `Bun.file(path)` reopens the path at every read, which is the race
 // this file exists to close, and `Bun.file(fd)` has no positioned read nor a close.
 import { type FileHandle, open } from 'node:fs/promises';
-import { etagOfFile, headObject, refusedRead } from './driver-local-read';
+import { refusedRead } from './driver-local-object';
+import { etagOfFile, headObject } from './driver-local-read';
 import { objectNotFound } from './errors';
 import { revisionChanged } from './errors-stream';
 import { type ByteRange, streamedRange } from './range';
@@ -29,6 +30,11 @@ const closeQuietly = async (handle: FileHandle | undefined): Promise<void> => {
     // Already closed, or the OS refused: either way the descriptor is no longer this read's.
   }
 };
+
+/** Nothing when the object's file opens for reading; the coded reason when it does not. */
+export async function assertOpens(root: string, key: string, disk: string): Promise<void> {
+  await closeQuietly(await open(`${root}/${key}`, 'r').catch(refusedRead(root, key, disk)));
+}
 
 /**
  * One open file, proved to be revision `etag`: opened FIRST, then described by path. A write landing

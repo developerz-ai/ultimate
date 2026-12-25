@@ -65,6 +65,52 @@ describe('buildFeed', () => {
   });
 });
 
+describe('a channel published in three formats', () => {
+  /** What each document says its own address is: the one place a reader goes back to. */
+  const selves = (channel: FeedChannel): Record<'rss' | 'atom' | 'json', unknown> => {
+    const feed = buildFeed(channel, ITEMS);
+    const self = (xml: string, type: string): string | undefined =>
+      new RegExp(`<(?:atom:)?link href="([^"]*)" rel="self" type="${type}"/>`).exec(xml)?.[1];
+    return {
+      rss: self(feed.rss, 'application/rss\\+xml'),
+      atom: self(feed.atom, 'application/atom\\+xml'),
+      json: (JSON.parse(feed.json) as { feed_url: unknown }).feed_url,
+    };
+  };
+
+  test('each document names its own address, a path or a whole URL', () => {
+    const feedUrl = {
+      rss: '/blog/rss.xml',
+      atom: '/blog/atom.xml',
+      json: 'https://feeds.ultimate.dev/blog.json',
+    };
+    expect(selves({ ...CHANNEL, feedUrl })).toEqual({
+      rss: 'https://ultimate.dev/blog/rss.xml',
+      atom: 'https://ultimate.dev/blog/atom.xml',
+      json: 'https://feeds.ultimate.dev/blog.json',
+    });
+  });
+
+  test('none of the three is named in a document that is not it', () => {
+    const feed = buildFeed(
+      { ...CHANNEL, feedUrl: { rss: '/r.xml', atom: '/a.xml', json: '/j.json' } },
+      ITEMS,
+    );
+    const named = (text: string): readonly string[] =>
+      ['/r.xml', '/a.xml', '/j.json'].filter((path) => text.includes(path));
+    expect([named(feed.rss), named(feed.atom), named(feed.json)]).toEqual([
+      ['/r.xml'],
+      ['/a.xml'],
+      ['/j.json'],
+    ]);
+  });
+
+  test('one address is still the address of all three', () => {
+    const one = 'https://ultimate.dev/blog/feed.xml';
+    expect(selves(CHANNEL)).toEqual({ rss: one, atom: one, json: one });
+  });
+});
+
 /** A row whose date column holds prose — the shape a CMS actually hands a feed route. */
 const UNDATED: FeedItem = {
   id: 'https://ultimate.dev/blog/undated',

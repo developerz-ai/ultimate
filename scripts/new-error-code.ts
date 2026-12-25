@@ -95,7 +95,7 @@ const RERUN_STATUS =
 
 /** Exactly one of the two for a tier <= 4 package, neither above it. Refused before any read. */
 export function statusDecision(pkg: string, argv: readonly string[]): StatusDecision {
-  const args = parseScriptArgs(argv);
+  const args = parseScriptArgs(argv, KNOWN);
   const status = flagString(args, 'status');
   const offSocket = flagBool(args, 'off-socket');
   if (tierOf(pkg) > STATUS_TABLE_MAX_TIER) {
@@ -360,7 +360,7 @@ async function newScriptCode(
   dryRun: boolean,
   snapshot: Snapshot,
 ) {
-  const flags = parseScriptArgs(argv).flags;
+  const flags = parseScriptArgs(argv, KNOWN).flags;
   const beside = PACKAGE_ONLY_FLAGS.filter((name) => flags.has(name));
   if (beside.length > 0) {
     throw new ScriptError({
@@ -412,13 +412,13 @@ const addedLines = (before: string, after: string): string[] => {
  */
 export async function newErrorCode(root: string, argv: readonly string[]) {
   const input = inputFrom(argv);
-  const dryRun = flagBool(parseScriptArgs(argv), 'dry-run');
+  const dryRun = flagBool(parseScriptArgs(argv, KNOWN), 'dry-run');
   const snapshot: Snapshot = new Map();
-  const script = flagString(parseScriptArgs(argv), 'script');
+  const script = flagString(parseScriptArgs(argv, KNOWN), 'script');
   if (script !== undefined) return newScriptCode(root, argv, input, script, dryRun, snapshot);
   const decision = statusDecision(input.pkg, argv);
   const split = await Bun.file(`${root}/${serverTitlesFile(input.pkg)}`).exists();
-  const realm = titlesRealm(input.pkg, argv, split);
+  const realm = titlesRealm(input.pkg, parseScriptArgs(argv, KNOWN), split);
   const planned = await planFiles(root, input, decision, snapshot, realm);
   const edits = [
     { path: planned.errorsPath, text: planned.errorsTs },
@@ -445,7 +445,7 @@ if (import.meta.main && wantsHelp(Bun.argv.slice(2))) {
   report(newErrorCodeHelp(SCRIPT), Bun.argv.includes('--json'));
 } else if (import.meta.main) {
   const argv = Bun.argv.slice(2);
-  const json = parseScriptArgs(argv).json;
+  const json = parseScriptArgs(argv, KNOWN).json;
   try {
     const result = await newErrorCode(repoRoot(), argv);
     const { input, fixesPath, statusPath } = result;

@@ -3,9 +3,9 @@
 // rendered into a generated block on each page that answers it. README said "no production use"
 // while `wiki/FAQ.md` answered "Yes" to production-ready; two hand-copies of one fact disagreed.
 //
-//   bun run scripts/production-apps.ts [--write] [--json]
+//   bun run scripts/production-apps.ts [--check | --write] [--json]
 
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import { fillGenerated, readGenerated } from './lib/generated-block';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
@@ -109,7 +109,7 @@ export async function productionAppsFindings(root: string): Promise<readonly Fin
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     for (const file of PRODUCTION_APPS_FILES) {
       const handle = Bun.file(`${root}/${file}`);
       await Bun.write(handle, writeProductionApps(await handle.text(), PRODUCTION_APPS));

@@ -10,10 +10,12 @@ import type { EntityCore } from './entity';
 import { SOFT_DELETE_COLUMN } from './entity';
 import { searchUndeclared } from './feature-errors';
 import { microsToIso, seekAlias } from './instant';
+import { isNullish } from './is-null';
+import { jsonOperands } from './json-operand';
 import { equalsNoValue } from './operand-value';
 import { operatorUnknown } from './operator';
 import { allColumns, arrayLiteral, columnsOf, physicalName } from './pg-row';
-import { inListSql, NEVER } from './pg-sql-in';
+import { inListSql, jsonBind, NEVER } from './pg-sql-in';
 import { orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
 import { operandFor, operandKind } from './predicate-operand';
 import { viaTarget } from './predicate-screen';
@@ -88,14 +90,22 @@ const predicateSql = <Row>(entity: EntityCore<Row>, asked: Predicate): SqlFragme
   const predicate = operandFor(entity, asked);
   const column = columnRef(entity, nullTestPath(entity, predicate));
   const value = predicate.value;
+  const json = kindOf(entity, predicate.column) === 'jsonb' && !isNullish(value);
   switch (predicate.op) {
     case 'eq':
+      if (json) return inListSql(column, 'jsonb', [value]);
       return value === null ? sql`${column} is null` : sql`${column} = ${value}`;
     case 'neq':
       // A value the kind cannot hold is distinct from every row, the NULL ones included — memory's
       // answer; bound, it was `22P02` or `22003` (`operand-value.ts`).
       if (equalsNoValue(operandKind(entity, predicate.column), value)) return sql`true`;
       // `is distinct from` so a null on either side compares as a value, not as unknown.
+      if (json) {
+        const each = jsonOperands(value).map(
+          (text) => sql`${column} is distinct from ${jsonBind(text)}`,
+        );
+        return sql`(${join(each, ' and ')})`;
+      }
       return sql`${column} is distinct from ${value}`;
     case 'in':
       return inListSql(column, kindOf(entity, predicate.column), value);
@@ -158,13 +168,7 @@ const predicateSql = <Row>(entity: EntityCore<Row>, asked: Predicate): SqlFragme
   }
 };
 
-/**
- * A containment operand, cast to the column's own type. `jsonb` is the one that cannot bind as
- * itself — the seam refuses a plain object (`X_SQL_UNSAFE`) — so it crosses as TEXT and the cast
- * turns it back, exactly as an insert cell does; `::text::jsonb` and not `::jsonb`, because with
- * the single cast the client JSON-encodes the string it was given and `{"a":1}` is stored as the
- * JSON *string*.
- */
+/** A containment operand, cast to the column's own type: JSON text for a `jsonb` (`jsonBind`). */
 const containmentSql = <Row>(
   entity: EntityCore<Row>,
   predicate: Predicate,
@@ -174,7 +178,7 @@ const containmentSql = <Row>(
   const kind = kindOf(entity, predicate.column);
   const operand =
     kind === 'jsonb'
-      ? sql`${JSON.stringify(predicate.value ?? null)}::text::jsonb`
+      ? jsonBind(JSON.stringify(predicate.value ?? null))
       : sql`${arrayLiteral(predicate.value)}`;
   if (op === 'contains') return sql`${column} @> ${operand}`;
   if (op === 'contained-by') return sql`${column} <@ ${operand}`;

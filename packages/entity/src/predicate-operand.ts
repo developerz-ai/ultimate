@@ -11,6 +11,7 @@ import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
+import { jsonOperands, sayJsonText } from './json-operand';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
 import { asStored, hasNul, sayHalfCharacter } from './storable-text';
@@ -19,6 +20,8 @@ import type { ColumnKind } from './types';
 
 /** The operators whose operand is compared to the column's value as a value of its kind. */
 const COMPARING: ReadonlySet<string> = new Set(['eq', 'neq', 'in', 'gt', 'gte', 'lt', 'lte']);
+
+const RANGE: ReadonlySet<string> = new Set(['gt', 'gte', 'lt', 'lte']);
 
 /**
  * Postgres has no `like` for these: `integer ~~ unknown`, `uuid ~~ unknown`, `boolean ~~ unknown`
@@ -195,6 +198,28 @@ const textOperand = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: 
   return stored;
 };
 
+/**
+ * A `json()` operand is any value JSON can hold, compared as `jsonb` compares it. One it cannot is
+ * refused rather than read as "equals no row": the caller handed a value of another kind, and as a
+ * `neq` it would reach every row of a filtered write.
+ */
+const jsonOperand = <Row>(
+  entity: EntityCore<Row>,
+  predicate: Predicate,
+  value: unknown,
+): unknown => {
+  if (jsonOperands(value).length === 0) {
+    throw refused(
+      entity,
+      predicate,
+      'expected a JSON value: a bigint, a function, a cycle, or text with a NUL or half a character is in no json() column',
+      `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, number or boolean; a bigint as the string or number the row holds`,
+    );
+  }
+  sayJsonText(entity.$name, predicate.column, value);
+  return value;
+};
+
 const scalarOperand = <Row>(
   entity: EntityCore<Row>,
   predicate: Predicate,
@@ -204,6 +229,10 @@ const scalarOperand = <Row>(
   if (isNull(value)) return value;
   if (kind === 'timestamptz') return instantOperand(entity, predicate, value);
   if (kind === 'date') return spelledOperand(kind, dateOperand(entity, predicate, value));
+  // A range keeps its operand as sent: `jsonb` has an order nobody means, and no rule for it here.
+  if (kind === 'jsonb') {
+    return RANGE.has(predicate.op) ? value : jsonOperand(entity, predicate, value);
+  }
   if (kind === 'integer' || kind === 'bigint') {
     return spelledOperand(kind, integerOperand(entity, predicate, value));
   }
@@ -241,8 +270,6 @@ const inList = <Row>(
     `for (let at = 0; at < values.length; at += 10_000) await db.${entity.$name}.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, 'in', values.slice(at, at + 10_000)).all()   // one statement per slice`,
   );
 };
-
-const RANGE = new Set(['gt', 'gte', 'lt', 'lte']);
 
 /** What each kind orders, and the edit for an operand it cannot. */
 const RANGE_EDITS: ReadonlyMap<ColumnKind, { readonly noun: string; readonly check: string }> =

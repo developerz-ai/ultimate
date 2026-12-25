@@ -42,15 +42,10 @@ const BEARER = /\b(Bearer|Basic)([ \t]+)(?!\[redacted\])\S+/g;
 
 const named = (name: string): boolean => isRedactedKey(name.replace(/^-+/, ''));
 
-/**
- * `text` with credentials cut: this process's secret-named env values wherever they appear (a
- * child inherits them), a URL's password, a secret-named assignment or flag's value, and a
- * `Bearer`/`Basic` token. Core's one name rule (`isRedactedKey`) decides what a name hides.
- */
-export function redactedText(
-  text: string,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): string {
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** `text` without this process's secret-named env values: a child inherits them. */
+function cutEnvValues(text: string, env: Env): string {
   const values = Object.entries(env)
     .flatMap(([name, value]) =>
       value !== undefined && value.length >= MIN_ENV_SECRET && isRedactedKey(name) ? [value] : [],
@@ -58,11 +53,37 @@ export function redactedText(
     .sort((a, b) => b.length - a.length);
   let out = text;
   for (const value of values) out = out.replaceAll(value, REDACTED);
-  out = redactUrlPassword(out);
-  out = cutNamed(out, ASSIGNED);
-  out = cutNamed(out, FLAG_VALUE);
-  return out.replace(BEARER, `$1$2${REDACTED}`);
+  return out;
 }
+
+/** `text` without the credentials its own shape gives away. */
+function cutByShape(text: string): string {
+  const named = cutNamed(cutNamed(redactUrlPassword(text), ASSIGNED), FLAG_VALUE);
+  return named.replace(BEARER, `$1$2${REDACTED}`);
+}
+
+/**
+ * `text` with credentials cut: this process's secret-named env values wherever they appear (a
+ * child inherits them), a URL's password, a secret-named assignment or flag's value, and a
+ * `Bearer`/`Basic` token. Core's one name rule (`isRedactedKey`) decides what a name hides.
+ */
+export const redactedText = (text: string, env: Env = process.env): string =>
+  cutByShape(cutEnvValues(text, env));
+
+/** A word this long is data (base64, a minified file), not a sentence. */
+const LONGEST_WORD = 4_000;
+const WORD = /[^\s"',;]+/g;
+
+/**
+ * `redactedText` over all that a step printed. The rules read a word again from each `.` and `:` in
+ * it, 30 s for one of 100,000 characters, so a long one is left out and its length said.
+ */
+export const redactedOutput = (text: string, env: Env = process.env): string =>
+  cutByShape(
+    cutEnvValues(text, env).replace(WORD, (word) =>
+      word.length > LONGEST_WORD ? `[${String(word.length)} characters left out]` : word,
+    ),
+  );
 
 /** A flag with no `=`, whose value is therefore the next argument. */
 const BARE_FLAG = /^--?[A-Za-z][\w-]*$/;

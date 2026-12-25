@@ -36,9 +36,11 @@ on:
     - cron: '17 5 * * 1'
   workflow_dispatch:
 
+# A newer push to a pull request supersedes its older run. A push to main is keyed by SHA and ends no
+# other's: ci.yml's rule and its reason.
 concurrency:
-  group: upgrade-fixtures-${{ github.ref }}
-  cancel-in-progress: true
+  group: upgrade-fixtures-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

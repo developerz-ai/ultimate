@@ -94,6 +94,7 @@ describe('matcher bridge', () => {
         { kind: 'refill', from: 3 },
       ],
       update,
+      projectionOf([after]),
     );
     expect(result.refill).toBe(true);
     expect(result.patches).toEqual([
@@ -167,10 +168,24 @@ describe('a patch carries the result set\u2019s columns, never the table\u2019s'
     expect(narrowRow(after, new Set(['title']))).toEqual({ id: 'p1', title: 'draft' });
   });
 
-  // Nothing read yet is not the same as "the result set has no columns". Inventing a shape there
-  // would drop columns a caller is owed.
-  test('an unknown projection narrows nothing', () => {
-    expect(narrowRow(after, undefined)).toEqual(after);
+  // Nothing read yet is not the same as "the result set has no columns", and not "all of them" either.
+  test('an unknown projection sends no row: the window is read, on this change', () => {
+    const reread = { patches: [], refill: true, reread: true } as const;
+    const inserted = changeOf('insert', after);
+    expect(toBridgeResult([{ kind: 'add', position: 0, row: after }], inserted)).toEqual(reread);
+    const updated = changeOf('update', after, before);
+    expect(toBridgeResult([{ kind: 'update', position: 0, row: after }], updated)).toEqual(reread);
+    // Nor the row that takes the place of one that left a full window.
+    const left = [
+      { kind: 'remove', position: 0, id: 'p1' },
+      { kind: 'refill', from: 1 },
+    ] as const;
+    expect(toBridgeResult(left, inserted)).toEqual(reread);
+    // What names no column needs none known.
+    expect(toBridgeResult([{ kind: 'remove', position: 0, id: 'p1' }], inserted)).toEqual({
+      patches: [{ op: 'delete', id: 'p1', row: null, lsn: inserted.lsn, index: 0 }],
+      refill: false,
+    });
   });
 
   test('projectionOf reads the shape off the window, and answers nothing for an empty one', () => {

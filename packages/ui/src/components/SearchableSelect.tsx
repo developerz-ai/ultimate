@@ -12,6 +12,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { COMBOBOX_LIMIT } from './combobox-filter';
+import { keepFocus } from './focus-kept';
 import { makeRoomForList } from './list-room';
 import styles from './SearchableSelect.module.scss';
 import { SearchableSelectChips } from './SearchableSelectChips';
@@ -205,6 +206,13 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     () => [chosen(), props.required],
     // The compute tracked both; `validity` reads them again, and an apply's read is meant untracked.
     () => rt.untrack(validity),
+  );
+  // Clear and a chip's own button go with what they take away: a key on one goes on in the field.
+  keepFocus(
+    rt,
+    () => root,
+    chosen,
+    () => input ?? null,
   );
   rt.createEffect(
     () => open(),

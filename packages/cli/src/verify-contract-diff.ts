@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Manifest, ManifestChange, ManifestDiff } from '@ultimat3/manifest';
 import { diffManifest, MANIFEST_FILENAME, parseManifest, verifyContract } from '@ultimat3/manifest';
 import { DEFAULT_REMOTE, fetchFixFor } from './affected-base';
@@ -16,7 +16,9 @@ import { msg } from './messages';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { exposureReport } from './route-exposure';
-import { gitOut, publishedBaseline } from './verify-contract-base';
+import { gitOut, notManifest, publishedBaseline } from './verify-contract-base';
+import type { Unread } from './verify-contract-self';
+import { asStep, noCheckout, unreadFinding } from './verify-contract-self';
 import type { StepOutcome, VerifyStep } from './verify-step';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -25,8 +27,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 export interface CommittedManifest {
   readonly manifest?: Manifest;
   readonly notice?: string;
-  /** Set on a pull request whose base could not be read, so nothing it published was compared. */
-  readonly unread?: { readonly why: string; readonly fix: string };
+  /** Set where CI could not read what was published, so nothing was compared with it. */
+  readonly unread?: Unread;
 }
 
 const file = MANIFEST_FILENAME;
@@ -53,7 +55,7 @@ async function baselineRev(root: string, runner: Runner, env: Env) {
   return {
     rev: 'HEAD',
     notice: msg('cli.verify.contract.baseUnfetched', { ref, file, fix }),
-    unread: { why: msg('cli.verify.contract.selfCompared', { ref, file }), fix },
+    unread: { why: msg('cli.verify.contract.selfCompared', { ref, file }), fix: asStep(fix) },
   };
 }
 
@@ -72,7 +74,9 @@ export async function committedAppManifest(
   if ((await gitOut(root, runner, ['rev-parse', '--is-inside-work-tree'])) === undefined) {
     const notice = msg('cli.verify.contract.noCheckout', { file });
     const manifest = await readAppManifest(root);
-    return manifest === undefined ? { notice } : { manifest, notice };
+    if (manifest === undefined) return { notice };
+    const unread = noCheckout(env);
+    return { manifest, notice, ...(unread === undefined ? {} : { unread }) };
   }
   const { rev, notice: base, unread } = await baselineRev(root, runner, env);
   const withBase = (notice: string): string => (base === undefined ? notice : `${base}\n${notice}`);
@@ -80,10 +84,9 @@ export async function committedAppManifest(
   if (text !== undefined) {
     const manifest = parseManifest(text);
     if (manifest === undefined) {
-      const why = msg('cli.verify.contract.notManifest', { file, rev });
-      if (base === undefined) return { notice: why };
-      const fix = `git show ${renderFixShellArg(`${rev}:./${file}`, `<commit>:./${file}`)}`;
-      return { notice: withBase(why), unread: unread ?? { why, fix } };
+      const damaged = notManifest(rev);
+      if (base === undefined) return { notice: damaged.why };
+      return { notice: withBase(damaged.why), unread: unread ?? damaged };
     }
     if (base === undefined) return { manifest };
     return { manifest, notice: base, ...(unread === undefined ? {} : { unread }) };
@@ -175,17 +178,18 @@ async function againstCommitted(
   const judged = manifest === undefined ? undefined : judge(manifest, built);
   const broken = judged?.broken ?? [];
   const exposed = await exposureReport(root, judged?.diff.exposed);
-  const warnings = [
-    ...exposed.warnings,
-    ...(judged?.undecided ?? []),
-    ...(unread === undefined ? [] : [msg('cli.verify.contract.notJudged', unread)]),
-  ];
+  const warnings = [...exposed.warnings, ...(judged?.undecided ?? [])];
   return {
     // A page that opened reds nothing on `main`: a gate verdict getting stricter waits on `next`
     // (wiki/Stability.md). It is a FINDING all the same, and the first: a green step's `warnings`
     // are a count on the terminal and nothing at all in CI's summary, its findings print in both.
     ok: broken.length === 0,
-    findings: [...exposed.findings, ...broken, ...(judged?.deferred ?? [])],
+    findings: [
+      ...exposed.findings,
+      ...broken,
+      ...(judged?.deferred ?? []),
+      ...(unread === undefined ? [] : [unreadFinding(unread, false)]),
+    ],
     ...(notice === undefined ? {} : { output: notice }),
     ...(warnings.length === 0 ? {} : { warnings }),
   };
@@ -207,8 +211,11 @@ export async function contractDiffOutcome(
   const pull = (env['GITHUB_BASE_REF'] ?? '') !== '';
   // A first notice means HEAD's own manifest was not there to compare: that is the answer.
   if (pull || outcome.output !== undefined) return outcome;
-  const { manifest, notice } = await publishedBaseline(root, runner, env);
-  if (manifest === undefined) return { ...outcome, output: notice };
+  const { manifest, notice, unread } = await publishedBaseline(root, runner, env);
+  const untold = unread === undefined ? [] : [unreadFinding(unread, manifest !== undefined)];
+  if (manifest === undefined) {
+    return { ...outcome, findings: [...outcome.findings, ...untold], output: notice };
+  }
   const judged = judge(manifest, built);
   const exposed = await exposureReport(root, judged.diff.exposed);
   const said = new Set(outcome.findings.map((finding) => finding.cause));
@@ -226,6 +233,7 @@ export async function contractDiffOutcome(
     findings: [
       ...outcome.findings,
       ...[...exposed.findings, ...judged.deferred].filter((finding) => !said.has(finding.cause)),
+      ...untold,
     ],
     output: notice,
     ...(warnings.length === 0 ? {} : { warnings }),

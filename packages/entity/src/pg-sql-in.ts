@@ -2,12 +2,25 @@
 // parameter once the list is long enough to spend the statement's bind budget on its own.
 
 import { join, type SqlFragment, sql } from '@ultimat3/db';
+import { jsonOperands } from './json-operand';
 import { arrayLiteral } from './pg-row';
 import { bindsAsArray } from './predicate-operand';
 import type { ColumnKind } from './types';
 
 /** Nothing matches. `in ()` is a syntax error in Postgres, so an empty set needs a constant. */
 export const NEVER = sql`1 = 0`;
+
+/**
+ * JSON text as a `jsonb` operand. A `jsonb` is the one kind that cannot bind as itself: the seam
+ * refuses a plain object (`X_SQL_UNSAFE`), so it crosses as TEXT and the cast turns it back, exactly
+ * as an insert cell does. `::text::jsonb` and not `::jsonb`: with the single cast the client
+ * JSON-encodes the string it was given and `{"a":1}` arrives as the JSON *string*.
+ */
+export const jsonBind = (text: string): SqlFragment => sql`${text}::text::jsonb`;
+
+/** One operand's binds: itself, or every text a `jsonb` one asks for (`json-operand.ts`). */
+const bindsOf = (kind: ColumnKind | undefined, each: unknown): readonly SqlFragment[] =>
+  kind === 'jsonb' ? jsonOperands(each).map(jsonBind) : [sql`${each}`];
 
 /**
  * `in` reads a LIST or nothing. A scalar used to be wrapped into a one-element list, which matched
@@ -37,7 +50,7 @@ export const inListSql = (
       ? undefined
       : bindsAsArray(kind, present.length)
         ? sql`${column} = any(${arrayLiteral(present)})`
-        : sql`${column} in (${join(present.map((each) => sql`${each}`))})`;
+        : sql`${column} in (${join(present.flatMap((each) => bindsOf(kind, each)))})`;
   const nulls = present.length === value.length ? undefined : sql`${column} is null`;
   if (list === undefined) return nulls ?? NEVER;
   return nulls === undefined ? list : sql`(${list} or ${nulls})`;

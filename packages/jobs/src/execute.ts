@@ -23,6 +23,7 @@ import { claimOf } from './driver';
 import { JobAbortedError } from './errors';
 import { eventBus } from './events';
 import { callerActor, callerServices, callerSignal, drainedBy } from './execute-ctx';
+import { leaveAttempt } from './execute-leave';
 import { reportAttemptFailure } from './execute-report';
 import type { JobExecution } from './execute-result';
 import type { UnwindSettleOptions } from './execute-unwind';
@@ -180,6 +181,12 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     return { ...outcome, steps, replayed: runner.replayedNames() };
   };
 
+  // Asked at each settle below that hands the row back or gives it up, never before an unwind.
+  const { leave, suspend } = leaveAttempt({
+    ...{ driver, claimed, handle, runner, progress, cancel, signal, startedAt, by, landed, settle },
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
+  });
+
   /** Everything `unwindAndSettle` needs of this attempt — built only when a run unwinds. */
   const unwinder = (stopped?: string): UnwindSettleOptions => ({
     driver,
@@ -239,7 +246,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
         jobId: claimed.id,
         runId: claimed.runId,
       });
-    const work = inRunScope(() => inJobRun(cancel.signal, body));
+    const work = inRunScope(() => inJobRun(cancel.signal, body, ended.signal));
 
     result = await (handle.timeoutMs === undefined
       ? work
@@ -255,31 +262,14 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     if (stopped !== undefined) return await endUndeclared(unwinder(), stopped);
     completed = true;
   } catch (error) {
+    // Asked first: a deploy that lands while this attempt settles is not what ended its body.
+    const drained = drainedBy(signal);
     // Before ANY settle: the last value a body reported is written while the row is still this
     // worker's, which is the only time `recordProgress`'s fence lets it land.
     await progress.flush();
-    if (isStepSuspension(error)) {
-      const delayMs = Math.max(0, error.resumeAt - nowMs(options.clock));
-      // `park: true` is the suspension itself — the row leaves the ready bucket — and
-      // `countsAsAttempt: false` only says not to burn an attempt on it. A limiter shed passes the
-      // second and not the first: it is a job still waiting, and it belongs in `queue_depth`.
-      landed(
-        await driver.nack(claimed.id, { ...by(), delayMs, countsAsAttempt: false, park: true }),
-        'suspended',
-      );
-      return settle({
-        outcome: 'suspended',
-        jobId: claimed.id,
-        job: handle.name,
-        attempt: claimed.attempt,
-        durationMs: nowMs(options.clock) - startedAt,
-        resumeAt: error.resumeAt,
-        steps: [],
-        replayed: [],
-      });
-    }
+    if (isStepSuspension(error)) return await suspend(error);
 
-    const stopped = handle.compensates || drainedBy(signal) ? undefined : cancelledMark(runner);
+    const stopped = handle.compensates || drained ? undefined : cancelledMark(runner);
     if (stopped !== undefined) return await endUndeclared(unwinder(), stopped);
     const message = renderThrowable(error);
     // The code beside the message: a caller judging the failure (`x exercise`) reads a coded
@@ -292,7 +282,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     const refusedMs = rateLimitDeferralMs(handle.retry, claimed.attempt, error);
     if (
       handle.compensates &&
-      !drainedBy(signal) &&
+      !drained &&
       // Kept out by its own `limiter`, the body never ran and nothing is registered to undo.
       !unstarted &&
       (isUnwindReached(error) ||
@@ -307,7 +297,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       countsAsAttempt: false,
       unstarted,
     };
-    if (drainedBy(signal)) {
+    if (drained) {
       // The worker's drain told this body to stop, and it did. Whatever it stopped WITH is the
       // framework's doing — the reason itself back from `fetch`, `throwIfAborted`'s `X_ABORTED`,
       // a fenced step write, or an app's own coded error for a child the shutdown killed — so
@@ -316,6 +306,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       // not the error, because the body's error is not always the signal's reason, and an
       // attempt burned per deploy is the "always twice" draining exists to prevent. The `error`
       // is still recorded on the row: `x jobs show` should say why the last attempt ended.
+      await leave();
       landed(await driver.nack(claimed.id, { ...uncounted, delayMs: 0 }), 'interrupted');
       // info: a rare outcome — a drain cut this attempt short and it re-runs uncounted; nothing else says why.
       logger.info('jobs.attempt.interrupted', {
@@ -343,6 +334,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     const deferMs =
       refusedMs ?? (unstarted ? unadmittedDeferralMs(handle.retry, claimed, error) : undefined);
     if (deferMs !== undefined) {
+      await leave('failed');
       landed(await driver.nack(claimed.id, { ...uncounted, delayMs: deferMs }), 'retried');
       const { id: jobId, attempt } = claimed;
       const line = { job: handle.name, jobId, attempt, delayMs: deferMs };
@@ -379,6 +371,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     if (!decision.retry && handle.compensates) {
       return await unwindAndSettle(unwinder(message), { thrown: error, recorded, stop });
     }
+    await leave('failed');
     const stack = failureStack(error);
     const settled = landed(
       await driver.nack(claimed.id, {

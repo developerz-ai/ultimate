@@ -39,8 +39,8 @@ Imported by every package that renders a string.
   app whose catalog module nothing imported served `⟦errors.notFound.title⟧` on its 404 page and
   `⟦ui.*⟧` in every design-system control, with `x verify` green (issue #249). **Each catalog under
   the language it is written in** (`FRAMEWORK_CATALOGS`: `en`, `ro`, `es`, `pt-BR`): `baseFor` in
-  `context.ts` lays an app locale on its language's layer, then its exact tag's, on the canonical
-  key (`pt-br` on `pt-BR`, `es-MX` on `es`). Never English under another language: it ran per locale
+  `context.ts` lays an app locale on every layer in its language AND script, the nearest tag last
+  (`pt`, `pt-PT` on `pt-BR`, `es-MX` on `es`; `zh-Hant` never on `zh-Hans`). Never English under another language: it ran per locale
   until 2026-08, so an `es`-only app served `Page not found` with `isMiss` reading FALSE — the
   fallback chain the line above refuses. Only `DEFAULT_LOCALE` is seated alone; another shipped
   language lands only under a locale the app registered, so it never enters `registeredLocales()`.

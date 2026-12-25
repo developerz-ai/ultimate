@@ -34,7 +34,10 @@
 // `animated-layout-script`, are report-only by their own declaration, and `x new` writes their
 // `"error"` rows into `guards/shipped.json` (`STRICT_FROM_NEW`). So is one about SOLID 2:
 // `legacy-jsx-attribute`, a camelCase DOM attribute Solid 2 no longer maps, on a native tag. And one
-// about JOBS: `unawaited-enqueue`, an `.enqueue()` whose promise nobody holds.
+// about JOBS: `unawaited-enqueue`, an `.enqueue()` whose promise nobody holds. And one about the
+// app's own TESTS: `frozen-clock-limit`, a limit on `Date.now() - started`, which the test preload
+// freezes, so it never fails. It is a guard because every rule read off an app's source text is one:
+// Biome takes no rule of ours, and `scripts/test-*.ts` judge this repository alone.
 
 import { SHIPPED_GUARD_NAMES as NAMES, type ShippedGuardName } from '../guards-shipped-names';
 import { animatedLayoutPropertyGuardFiles } from './guard-animated-layout-property';
@@ -45,6 +48,7 @@ import { effectWithoutFallbackGuardFiles } from './guard-effect-without-fallback
 import { errorDeclaredGuardFiles } from './guard-error-declared';
 import { fixtureInImageGuardFiles } from './guard-fixture-in-image';
 import { focusVisibleGuardFiles } from './guard-focus-visible';
+import { frozenClockLimitGuardFiles } from './guard-frozen-clock-limit';
 import { imageDimensionsGuardFiles } from './guard-image-dimensions';
 import { imageExcludedImportGuardFiles } from './guard-image-excluded-import';
 import { internalHrefGuardFiles } from './guard-internal-href';
@@ -94,6 +98,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'error-declared': errorDeclaredGuardFiles,
   'fixture-in-image': fixtureInImageGuardFiles,
   'focus-visible': focusVisibleGuardFiles,
+  'frozen-clock-limit': frozenClockLimitGuardFiles,
   'image-dimensions': imageDimensionsGuardFiles,
   'image-excluded-import': imageExcludedImportGuardFiles,
   'internal-href': internalHrefGuardFiles,
@@ -134,6 +139,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
  */
 const STRICT_FROM_NEW: readonly ShippedGuardName[] = [
   'animated-layout-script',
+  'frozen-clock-limit',
   'legacy-jsx-attribute',
   'raw-motion-script',
   'unawaited-enqueue',

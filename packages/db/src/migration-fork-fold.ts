@@ -255,18 +255,15 @@ function dropConstraint(table: TableDescription, name: string): TableDescription
 
 /** Postgres takes an index, key or check over a dropped column with it, and writes no statement. */
 function dropColumn(table: TableDescription, column: string): TableDescription {
+  const { checks = [], ...rest } = table;
+  const held = checks.filter((check) => !tokensOf(check.expression).map(nameOf).includes(column));
   return {
-    ...table,
+    ...rest,
     columns: withoutNamed(table.columns, column),
     indexes: table.indexes.filter((index) => !index.columns.includes(column)),
     foreignKeys: table.foreignKeys.filter((foreign) => !foreign.columns.includes(column)),
-    ...(table.checks === undefined
-      ? {}
-      : {
-          checks: table.checks.filter(
-            (check) => !tokensOf(check.expression).map(nameOf).includes(column),
-          ),
-        }),
+    // Absent, never `[]`: what `snapshotOf` writes for a table with none.
+    ...(held.length === 0 ? {} : { checks: held }),
   };
 }
 
@@ -411,14 +408,15 @@ const droppedBefore = (fold: Fold, schema: string, name: string, id: string): bo
 };
 
 function overlayTable(fold: Fold, next: TableDescription, id: string): TableDescription {
-  const kept = next.columns.filter(
-    (column) => !fold.gone.has(key('column', next.name, column.name)),
+  // With all that hung off it: the other branch's sidecar still records the CHECK, the index and the
+  // key of a column this chain dropped or renamed, and the next diff would drop each a second time.
+  const without = next.columns
+    .filter((column) => fold.gone.has(key('column', next.name, column.name)))
+    .reduce((table, column) => dropColumn(table, column.name), next);
+  const built = without.indexes.filter(
+    (index) => !droppedBefore(fold, next.schema, index.name, id),
   );
-  const built = next.indexes.filter((index) => !droppedBefore(fold, next.schema, index.name, id));
-  const stated =
-    kept.length === next.columns.length && built.length === next.indexes.length
-      ? next
-      : { ...next, columns: kept, indexes: built };
+  const stated = built.length === without.indexes.length ? without : { ...without, indexes: built };
   const held = fold.tables.get(next.name);
   if (held === undefined) return stated;
   const checks = mergedChecks(fold, next.name, held.checks ?? [], stated.checks ?? []);

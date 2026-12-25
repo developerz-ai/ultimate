@@ -32,10 +32,7 @@ const grown = (source: string): string => {
  * defaults: these are the fixtures one per-slice `fixtures.ts` would absorb. Every other site writes
  * through the insert shape and must not notice the growth.
  */
-const FULL_ROW_LITERALS = new Set([
-  'apps/web/app/invoice/entity.test.ts',
-  'apps/web/app/invoice/ui.test.ts',
-]);
+const FULL_ROW_LITERALS = new Set(['apps/web/app/invoice/entity.test.ts']);
 
 describe('contract · generated code survives an added column and relation', () => {
   test('no insert site breaks: only full-row literals name the new columns', async () => {

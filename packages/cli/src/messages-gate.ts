@@ -30,7 +30,7 @@ export const GATE_MESSAGES = {
   'cli.ci.tested.fork':
     "not tested: PR #{pr}'s head is not in {repo}, and a fork's run is never reused — a full run",
   'cli.ci.tested.tree':
-    "not tested: this tree is not PR #{pr}'s head tree, so its base moved after the run — a full run",
+    'not tested: this tree is not the one {workflow} run {run} tested for PR #{pr}, so its base moved after the run — a full run',
   'cli.ci.tested.run': "not tested: no green {workflow} run on PR #{pr}'s head — a full run",
   'cli.ci.tested.stale':
     'not tested: {workflow} run {run} for PR #{pr} is older than {maxAge} — a full run',
@@ -102,7 +102,7 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.head': 'baseline: {file} at HEAD',
   'cli.verify.contract.previous': 'baseline: {file} at the commit before HEAD, the last one pushed',
   'cli.verify.contract.previousUnfetched':
-    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=1`',
+    'baseline: {file} at HEAD alone — a depth-1 checkout has no commit before it: run `git fetch --deepen=100`',
   'cli.verify.contract.mergeBase': 'baseline: {file} at the merge base with {ref}',
   'cli.verify.contract.baseTip':
     'baseline: {file} at {ref} — a shallow checkout reaches no merge base with it',

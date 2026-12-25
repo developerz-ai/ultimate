@@ -124,12 +124,10 @@ export const config = defineRoute({
    */
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 240,307 B (2026-12-24; x build --target static; was 229,822, summed by hand and never
-  // enforced: `params` is what lets the build weigh this route) — why: the page boot +7,495 B
-  // (87,307 → 94,802), a write queued offline that is refused is kept for the page to show and one
-  // that waits is asked about again; the like control and the count +2,109 B, `subsetTranslator`, the
-  // framework's plural forms where the app had a copy of its own. Raised 225kb → 235kb.
-  budget: { js: '235kb', params: { id: seedId('post:tenancy') } },
+  // measured: 236,567 B (2026-12-25; x build --target static; main built the same way: 238,599;
+  // `params` is what lets the build weigh this route) — why: the like control −1,821 B, only the
+  // helpers it uses are bundled; the page boot +298 B, the client router +23 B. Lowered 235kb → 231.5kb.
+  budget: { js: '231.5kb', params: { id: seedId('post:tenancy') } },
   /**
    * The org is required input, not an optional filter: `postRead` decides on it, and a
    * tenant-columned read that names no org is `X_TENANCY_UNSCOPED`. It comes off the actor rather

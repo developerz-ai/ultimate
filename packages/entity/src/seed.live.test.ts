@@ -57,7 +57,19 @@ const plans = entity('seed_live_plans', {
   primaryKey: ['code', 'currency'],
 });
 
-const DROP = 'drop table if exists "seed_live_posts", "seed_live_plans", "seed_live_orgs" cascade';
+/** A nullable natural key: `region: null` is the row for every region, and no index matches a NULL. */
+const regions = entity('seed_live_regions', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    code: text({ max: 10 }),
+    price: integer(),
+  },
+  indexes: [{ on: ['region', 'code'], unique: true }],
+});
+
+const DROP =
+  'drop table if exists "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions" cascade';
 
 const fixture = (minor: number) =>
   defineSeed('seed_live', async ({ insert, upsert, id }) => {
@@ -86,7 +98,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     setDbClient(client);
     await client.execute(raw(DROP));
     const migration = generateMigration({
-      entities: [orgs.$describe(), plans.$describe(), posts.$describe()],
+      entities: [orgs, plans, posts, regions].map((each) => each.$describe()),
       name: 'live seed replay',
       now: new Date('2026-08-18T00:00:00.000Z'),
     });
@@ -95,7 +107,11 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
 
   // Every claim here counts rows, and the dry-run ones need an EMPTY database.
   beforeEach(() =>
-    client.execute(raw('truncate "seed_live_posts", "seed_live_plans", "seed_live_orgs" cascade')),
+    client.execute(
+      raw(
+        'truncate "seed_live_posts", "seed_live_plans", "seed_live_orgs", "seed_live_regions" cascade',
+      ),
+    ),
   );
 
   afterAll(async () => {
@@ -171,6 +187,20 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     expect(Number(rows[0]?.monthly_minor)).toBe(3000);
     expect(rows[0]?.created_at.toISOString()).toBe('2024-05-05T00:00:00.000Z');
   });
+
+  test('a changed row whose natural key holds a NULL is updated, never inserted again', async () => {
+    const run = async (price: number) => {
+      const seed = defineSeed('seed_live_null_key', async ({ upsert }) => {
+        await upsert(regions, { by: ['region', 'code'] }, { region: null, code: 'pro', price });
+      });
+      return (await seed.run({ driver: postgresDriver() })).metrics;
+    };
+    expect(await run(100)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await run(200)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+    expect(await run(200)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+    expect(await countOf('seed_live_regions')).toBe(1);
+  });
+
   test('a key another tenant holds is skipped by the dry run, as the real run skips it', async () => {
     // `post:one` belongs to acme. The conflict target is the primary key, and a key is global —
     // so a seed naming that id under another org writes nothing, dry or not.

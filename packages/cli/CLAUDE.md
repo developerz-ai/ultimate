@@ -52,11 +52,12 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `verify-{strict,skip-reason,guard-baseline,merge-skips}.ts` | `strict` + `skip` (`X_VERIFY_STRICT_UNRUN`), each zero-check step's reason, per-guard `guardBaseline` † |
 | `verify-live.ts` / `verify-services.ts` | `live`: nothing answering → the gate starts `docker/docker-compose.test.yml`; can't → `X_TEST_SERVICES_UNAVAILABLE`, red if floored and none ran, else a warning |
 | `verify-e2e.ts` / `doctor-browser.ts` | `e2e` floored with no Chrome is `X_VERIFY_E2E_BROWSER_MISSING`; `x doctor` and `x new` report the browser |
-| `coverage-remap.ts` / `coverage-island.ts` / `island-bundle-options.ts` | a coverage build credits island chunk lines to their sources via the chunk's source map |
-| `coverage-{floor,lcov,source,island,remap}.ts` / `verify-coverage-run.ts` | an app's `unit` coverage floor; `coverage-lcov.ts` is the ONE lcov reader † |
+| `coverage-remap.ts` / `coverage-island.ts` / `island-bundle-options.ts` | a coverage build credits island chunk lines to their sources through its source map |
+| `coverage-{floor,lcov,source}.ts` / `verify-coverage-run.ts` | an app's `unit` coverage floor; `coverage-lcov.ts` is the ONE lcov reader † |
 | `verify-{step-deadline,deadline,failed-runs,stalled*,progress}.ts` | past its deadline `X_VERIFY_STEP_TIMEOUT`, silent and CPU-idle past `idleTimeoutMs` `X_VERIFY_STEP_STALLED`; children killed by tag † |
 | `load-findings.ts` | a module-load failure is reported once, by `manifest`; each step that loads the app stands down (`blockedByLoad`) † |
-| `verify-contract-diff.ts` | `contract-diff`: baseline `x.manifest.json` at HEAD, in CI at the merge base † |
+| `verify-contract-{diff,base,push,self}.ts` | `contract-diff`: baseline `x.manifest.json` at HEAD, in CI at the merge base or a push's start, else a finding † |
+| `ci-gate-jobs.ts` / `doctor-ci-checkout.ts` | `x doctor`: a workflow whose checkout leaves it nothing to compare |
 | `verify-factories.ts` | `unit` lints `<app>/packages/db/factories.ts` (`X_TEST_FACTORY_INVALID`) |
 | `verify-seeds.ts` / `verify-seeds-probe.ts` | `unit` runs the seeds in a child on `x exercise`'s scratch database; an uncoded throw is `X_SEED_FAILED` † |
 | `boundary-{findings,cuts}.ts` / `app-boundaries*.ts` / `package-boundaries.ts` | surface + layer rules, across app workspaces too; `-route-files`: a page no scan reads; a `fix:` is the cut † |
@@ -103,14 +104,13 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `app-name.ts` | `x new`'s slug is asked of core's `defineConfig`, never a copied pattern; refused with a suggested name (`9lives` → `app-9lives`, `a` → `a-app`, cut at 64) |
 | `generate-grants.ts` | a written `policy.ts` grants the set the run wrote, never one already in the file ‡ † |
 | `policy-append.ts` | a second `x g policy` appends its set; the same set again is the conflict, fix another set |
-| `scaffold-growth.contract.test.ts` | an entity gaining a defaulted and a nullable column breaks no generated insert (`Insertable`) |
 | `api-registration.ts` | a written job or task is listed in `apps/web/api/index.ts` |
 | `generate-exercise.ts` | a contract test's entry in `apps/web/exercise.ts` (`exercise-entry-edit.ts`) |
 | `handle-registration.ts` / `workspace-dep-edit.ts` / `templates/scaffold-db-client.ts` | a written entity joins `entities` (`X_DB_HANDLE_UNREGISTERED`) † |
 | `generated-imports.ts` | a written file's sibling-workspace imports are declared where it landed (`X_WORKSPACE_DEP_UNDECLARED`) † |
 | `admin-registration.ts` / `templates/admin-catalog.ts` / `source-edit.ts` | `--admin` wires its override (`X_ADMIN_RESOURCE_UNWIRED`) † |
 | `app-artifacts.ts` | `x.manifest.json` + `openapi.json`, written together (`x g`, `x manifest`) |
-| `templates/` | every emitted file; `scaffold-*.ts` for `x new`, one per generator otherwise. See history |
+| `templates/` | every emitted file; `scaffold-*.ts` for `x new`, one per generator otherwise |
 | `generate-feature-required.ts` | `x g query`/`backfill` with no slice holding an `entity.ts` is `X_FEATURE_REQUIRED` |
 | `generate-sign-in*.ts` | `x g sign-in`: one flag, no name; OIDC swaps only `x new`'s bytes and ships the `mfaPath` leg |
 | `generate-invite*.ts`, `templates/invite*.ts` | `x g invite`: no name; three actions + two pages over `defineMemberInvite` |

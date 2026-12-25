@@ -22,6 +22,8 @@ import {
   QueryInputInvalidError,
   queryHash,
   queryName,
+  type ReadRelation,
+  readRelation,
   spendQueryLimit,
   traceLiveRead,
 } from '@ultimat3/query';
@@ -29,7 +31,7 @@ import { LiveRowUnidentifiedError } from './errors';
 import { isRow, type JsonValue, type LiveRow } from './json';
 import type { LiveQueryDefinition, SnapshotResult } from './live-contract';
 import { liveRecords } from './live-record-type';
-import { type IncrementalMatcher, matcherFor, type Projection } from './matcher-bridge';
+import { type IncrementalMatcher, matcherFor } from './matcher-bridge';
 import { authorizeWithPolicy, visibleWithPolicy } from './policy-gate';
 
 export interface LiveDefinitionOptions {
@@ -63,34 +65,14 @@ export interface LiveDefinitionOptions {
  */
 interface SharedWindow {
   readonly matcher: IncrementalMatcher;
+  /** What the read is `from()`, as a subscriber's scope reads it: the name and the column kinds. */
+  readonly relation: ReadRelation;
   /** The compiled shape's root entity — the client's identity scope for every row of this read. */
   readonly rowEntity: string;
   /** Its projection's record key; `null` for a plain table keyed by `id`. */
   readonly rowKey: ((row: LiveRow) => string) | null;
   read(): Promise<readonly LiveRow[]>;
 }
-
-/**
- * The columns this query's result set carries, learned from the rows it returns rather than
- * declared — a projection lives inside the `sql` provider's closure and there is nothing static to
- * read it from. Learned once and kept, because the case the window's own rows cannot answer is an
- * EMPTY window: the first row to arrive would otherwise be sent as the whole table row.
- */
-const learnProjection = (): {
-  read: () => Projection;
-  teach: (rows: readonly LiveRow[]) => void;
-} => {
-  let projection: Projection;
-  return {
-    read: () => projection,
-    // Never unlearned: a window that empties still describes the same result set, and forgetting
-    // would put the leak back on the first row to return.
-    teach: (rows) => {
-      if (projection === undefined && rows[0] !== undefined)
-        projection = new Set(Object.keys(rows[0]));
-    },
-  };
-};
 
 /**
  * A matcher for an input nothing has resolved yet. It refuses to decide rather than reporting "no
@@ -184,24 +166,30 @@ export function liveQueryDefinition(
     // that patches them describe the same `(query, input)` by construction. Asking `sourceFor` for
     // a second subject-less copy — which is what this did — paid for the parse and the `sql()`
     // twice per query id and left two descriptions of one read that agreed only by luck.
-    const projection = learnProjection();
     const records = liveRecords(live.shape.entity);
     const built: SharedWindow = {
-      matcher: matcherFor(live, projection.read),
+      matcher: matcherFor(live),
+      relation: readRelation(live.shape.entity),
       // `assertMatchable` already refused a shape without one. The shape names the TABLE (what a
       // `ChangeEvent` carries); the client store keys records by ENTITY name, so the snapshot tells
       // it the record type, and every frame carries the key the entity's projection renders.
       rowEntity: records.type,
       rowKey: records.key,
-      read: async () => {
-        const rows = rowsOf(name, await live.execute());
-        projection.teach(rows);
-        return rows;
-      },
+      read: async () => rowsOf(name, await live.execute()),
     };
     windows.set(qid, built);
     evictOldest(windows, maxWindows);
     return built;
+  };
+
+  // The rows of one window are judged in a run, so the last answer is nearly always the next one: a
+  // window is keyed by a hash of its input, and this is asked per subscriber per row.
+  let judged: { readonly input: JsonValue; readonly relation: ReadRelation } | undefined;
+  const relationOf = async (input: JsonValue): Promise<ReadRelation> => {
+    if (judged !== undefined && judged.input === input) return judged.relation;
+    const { relation } = await resolve(input);
+    judged = { input, relation };
+    return relation;
   };
 
   return {
@@ -240,12 +228,20 @@ export function liveQueryDefinition(
     // The two per-subscriber gates, both through the package's one authz seam. Neither result is
     // memoised anywhere: `authorize` runs on every subscribe, `visible` on every row of every
     // delivery, and there is no key here an actor could share with another actor.
-    authorize: authorizeWithPolicy(target.policy, { query: name, ctx: options.ctx }),
+    authorize: authorizeWithPolicy(target.policy, {
+      query: name,
+      ctx: options.ctx,
+      relation: relationOf,
+    }),
     // The read's own `rateLimit:` bucket, per subscriber — the one HTTP and MCP spend. A socket
     // with no actor is the anonymous reader, keyed by its address as an unauthenticated HTTP read is.
     spend: ({ actor, clientAddress, nowMs }) =>
       spendQueryLimit(target, { actor: actor ?? anonymousActor(), clientAddress, nowMs }),
-    visible: visibleWithPolicy(target.policy, { query: name, ctx: options.ctx }),
+    visible: visibleWithPolicy(target.policy, {
+      query: name,
+      ctx: options.ctx,
+      relation: relationOf,
+    }),
   };
 }
 

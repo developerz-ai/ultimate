@@ -26,9 +26,10 @@ import { fixShape } from './lib/fix-shape';
 import type { Finding } from './lib/log';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import type { RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import { siteList } from './lib/ratchet-sites';
 
 const SCRIPT = 'fix-prose';
@@ -144,14 +145,17 @@ export const fixProseGaps = async (root: string): Promise<readonly FixProseGap[]
 export const fixProseFindings = async (root: string): Promise<readonly Finding[]> =>
   (await fixProseGaps(root)).map(fixProseFindingFor);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: FIX_PROSE_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: FIX_PROSE_PINS_FILE,
-    pins: FIX_PROSE_PINS,
-    sites: fixProseSites,
-    findingFor: fixProseFindingFor,
-    clean: 'every package holds at or under its pin of prose fix: lines',
-  });
-}
+const RATCHET: PinEditSpec<FixProseSite> = {
+  target: FIX_PROSE_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: FIX_PROSE_PINS_FILE,
+  pins: FIX_PROSE_PINS,
+  sites: fixProseSites,
+  findingFor: fixProseFindingFor,
+  clean: 'every package holds at or under its pin of prose fix: lines',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

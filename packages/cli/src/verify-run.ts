@@ -10,7 +10,6 @@ import { encodeCoverage } from './coverage-lcov';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue, StepResult } from './output';
 import { takeDumpRewrite } from './schema-dump-drift-rewrite';
-import type { StepGuard } from './verify-deadline';
 import { guardStep, raceDeadline } from './verify-deadline';
 import { besideLive, e2eBesideLive } from './verify-e2e-lane';
 import {
@@ -27,6 +26,8 @@ import { inCi, judgeSkips } from './verify-skip-ceiling';
 import { appliesReason, ranNothingReason, skipLines } from './verify-skip-reason';
 import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
 import { raceIdle, stalledOutcome } from './verify-stalled-idle';
+import type { StoppedStep } from './verify-stalled-stop';
+import { recordRuns, stopStep } from './verify-stalled-stop';
 import type {
   CoverageNumbers,
   StepOutcome,
@@ -355,9 +356,10 @@ async function runStep(
   const deadline = withinRun(own, ctx.withinMs, Date.now() - startedAt);
   const tag = `${step.name}@${runId}`;
   const guard = guardStep(ctx.runner, tag);
+  const record = recordRuns(guard.runner);
   // And an idle limit inside it: children silent and off-CPU that long are a hang, stopped by the
   // same kill (`verify-stalled-idle.ts`, `X_VERIFY_STEP_STALLED`).
-  const work = step.run({ ...ctx, runner: guard.runner }).catch(
+  const work = step.run({ ...ctx, runner: record.runner }).catch(
     (error: unknown): StepOutcome => ({
       ok: false,
       findings: [findingOf(error, step.name, command)],
@@ -371,10 +373,11 @@ async function runStep(
     raceIdle(work, guard, idleMs, { signal: idle.signal }),
     deadline.ms,
   ).finally(() => idle.abort());
+  const stop = () => stopStep({ selecting: ctx, step: step.name, runId, guard, record });
   const outcome: StepOutcome = raced.timedOut
-    ? await expired(step.name, deadline, guard, command)
+    ? expired(step.name, deadline, await stop(), command)
     : raced.value.stalled
-      ? await stalledOutcome(step.name, raced.value.stall, guard, command)
+      ? stalledOutcome(step.name, raced.value.stall, await stop(), command)
       : raced.value.value;
   // A suite that executed nothing did not run, whatever its exit code says: `bun test` exits 0
   // over an all-skipped file, so the counts are the only channel that can tell the two apart.
@@ -445,19 +448,18 @@ async function runStep(
 }
 
 /** The timed-out step's outcome: the finding naming what was in flight, over what it last printed. */
-async function expired(
+function expired(
   step: VerifyStepName,
   deadline: StepDeadline,
-  guard: StepGuard,
+  { expiry, report }: StoppedStep,
   command: string,
-): Promise<StepOutcome> {
-  const expiry = await guard.expire();
+): StepOutcome {
   const output = stalledOutput(expiry);
   const failed = failedBeforeDeadline(step, expiry, command);
   return {
     ok: false,
     findings: [
-      stepTimeoutFinding(step, deadline, expiry, command),
+      stepTimeoutFinding(step, deadline, expiry, command, report),
       ...(failed === undefined ? [] : [failed]),
     ],
     ...(output === undefined ? {} : { output }),

@@ -1,0 +1,43 @@
+// The batch must answer exactly what each ratchet answers alone: `preflight` believes it instead of
+// starting twelve processes that each read and mask the whole tree again.
+
+import { expect, setDefaultTimeout, test } from 'bun:test';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './lib/run';
+import { preflightSteps } from './preflight-plan';
+import { RATCHET_CHECKS } from './preflight-ratchets';
+import { scriptDocument } from './preflight-step';
+
+// Runs real guards over the whole tree, so the file runs on the repo-scan backstop.
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
+
+const documents = async (names: readonly string[]): Promise<readonly string[]> => {
+  const ran = await run(['bun', 'run', 'scripts/preflight-ratchets.ts', ...names], {
+    cwd: repoRoot(),
+    timeoutMs: REPO_SCAN_TIMEOUT_MS,
+  });
+  return ran.output.split('\n').filter((line) => line.startsWith('{"ok":'));
+};
+
+test('unit · every cheap step of the plan is one the batch can answer for', () => {
+  const cheap = preflightSteps({ touched: [], moved: [] }).filter((step) => !step.heavy);
+  expect(Object.keys(RATCHET_CHECKS)).toEqual(cheap.map((step) => step.name));
+});
+
+test('live process · a ratchet answers the same in the batch as alone', async () => {
+  // The two that cost under a second; one is a ratchet over git, one reads a committed table.
+  const names = ['test-slow', 'vanished-tests'];
+  const batch = await documents(names);
+  expect(batch.map((line) => (JSON.parse(line) as { script: string }).script)).toEqual(names);
+  for (const [at, name] of names.entries()) {
+    const alone = await run(['bun', 'run', `scripts/${name}.ts`, '--json'], { cwd: repoRoot() });
+    expect(scriptDocument(batch[at] ?? ''), name).toEqual(scriptDocument(alone.output));
+  }
+});
+
+test('live process · a name that is no cheap ratchet is refused', async () => {
+  const ran = await run(['bun', 'run', 'scripts/preflight-ratchets.ts', 'nope', '--json'], {
+    cwd: repoRoot(),
+  });
+  expect(ran.code).toBe(1);
+  expect(ran.output).toContain('X_CLI_BAD_FLAG');
+});

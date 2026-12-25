@@ -49,6 +49,11 @@ Which bus carries cache and ISR invalidations between replicas — one rule, one
 ## `verify-step-deadline.ts` / `verify-deadline.ts` / `verify-failed-runs.ts` / `verify-stalled.ts` / `verify-progress.ts`
 
 - a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag; a step that made no progress names the test file `bun test` had not finished, one that outgrew its deadline names none (`meta.inFlight[].interrupted`); tests failed before the stop are `X_TEST_FAILED`. Full rule: `docs/history/cli.md`
+- `verify-stalled-{stop,files,headers,progress,output}.ts`: every child a step starts is recorded, and at the stop bun's own text gives each file `finished` with a verdict, `interrupted`, `never_started` or `unknown`. A doubt is never `finished`:
+  - a header counts only where bun prints one: an empty line above; in turn, in a serial run; after a result, under `--parallel`
+  - of the worker stops only the first `--parallel` width name what was running: bun starts a worker again for each one killed
+  - a file bun gave up (`✗ a.test.ts (no live workers)`) never started, though the closing line counts it
+- `.x/verify-stopped/<step>-<run>.log`: what the step printed, redacted, at most 4,000,000 characters (the middle goes), the newest ten files
 
 ## `runtime-render.ts` / `runtime-render-document.ts` / `runtime-isr-outcome.ts` / `route-islands.ts` / `runtime-assets.ts` / `runtime-storage.ts` / `runtime-hooks.ts` / `api-routes.ts`
 
@@ -178,6 +183,10 @@ a served `static` page: `304` on a matching `If-None-Match`, and (container only
 
 `x dev`: the command (re-exports `startDev`); the boot — every role in one process, `/_x`, the watcher; one save rebuilt as one generation (`dev-rebuild.ts`)
 
+## `dev-refresh.ts` / `dev-refresh-script.ts` / `messages-refresh.ts`
+
+an open tab shows a save: the event stream `/_x/refresh` and which generations it tells of, the text of `/_x/refresh.js`, their strings. `x dev` alone asks for it (`startDev({ refreshTabs })`); off under `BUILD_ID` and in the gate's e2e run
+
 ## `doctor-pooler.ts` / `runtime-statement-bound.ts`
 
 the applied bound on demand (`data.statementBound`), a pooler's refusal as the one database finding; the one boot line, total. `startDb` hands `poolerFromEnv(env)` to both pools
@@ -192,7 +201,19 @@ the production entry: roles from `ROLE`, bindings from env, `ROLE=migrate` = `x 
 
 ## `templates/scaffold-guards.ts`
 
-`SHIPPED`, the one list of the twenty-one shipped guards: `x new` writes all, `x g guard <name>` one, `doctor-guards.ts` lists the missing (never a finding). Full rule: `docs/history/cli.md`
+`SHIPPED`, the one list of the shipped guards. Each runs from the installed CLI (`guards-built-in.ts`), so none is ever missing; `doctor-guards.ts` lists the copies an app's `guards/` still holds, a warning beside the verdict. Full rule: `docs/history/cli.md`
+
+## `typecheck-errors.ts`
+
+what tsc printed, read into the errors it holds. `verify-typecheck.ts` counts them and quotes the first (`X_TYPECHECK_FAILED`)
+
+## `generate-sign-in-next.ts` / `templates/sign-in-seed.ts`
+
+the lines still to paste after `x g sign-in --password` (`data.next`), and the development seed of the first person they sign in as
+
+## `templates/test-queue.ts`
+
+the in-memory queue every generated action, mutator and service test installs, so the author's first `.enqueue()` keeps it green
 
 ## `cmd-db.ts` / `migrations.ts` / `db-generate.ts` / `db-branch.ts` / `db-seed.ts` / `db-seed-generate.ts` / `db-backfill.ts` / `db-subscribes.ts` / `db-accept-created.ts`
 
@@ -204,7 +225,7 @@ the step builds first when stats are missing, of an old rule, or older than sour
 
 ## `cmd-pr.ts` / `cmd-ci.ts` / `ci-runs.ts` / `ci-tested.ts`
 
-GitHub through `gh`, parsed against a schema. Not gate steps. `x ci tested` is a pure predicate over three injected reads; every doubt is `tested: false`, exit 0
+GitHub through `gh`, parsed against a schema. Not gate steps. `x ci tested` is a pure predicate over four injected reads; every doubt is `tested: false`, exit 0
 
 ## `serve-retire.ts` / `dev-restart-retire.ts`
 
@@ -278,9 +299,13 @@ a module-load failure is reported once, by `manifest`; while red, each step that
 
 `x shot`'s route argument (`readRoute`, `shotSlug`); one capture (`runShot`); the page's `navigator.gpu` adapter (`verdict.gpu`, never gating). `cmd-shot.ts` re-exports the first two
 
-## `verify-contract-diff.ts` (moved 2026-11-15)
+## `verify-contract-{diff,base,push,self}.ts` (moved 2026-11-15)
 
-`contract-diff`: baseline `x.manifest.json` at HEAD; in CI at the merge base with `origin/$GITHUB_BASE_REF` (the ref when shallow; HEAD + notice + warning when unfetched); outside git, the file on disk + notice
+`contract-diff`: baseline `x.manifest.json` at HEAD; for a pull request at the merge base with `origin/$GITHUB_BASE_REF` (the ref when shallow); outside git, the file on disk + notice. `-base`: a branch's merge base with the default branch, and in CI, on that branch, what `-push` reads: the commit the push started from, `before` in the file `GITHUB_EVENT_PATH` names. `HEAD^1` where nothing says it, or the clone lacks it. `-self`: in CI, what could not be read is `X_MANIFEST_BREAKING` with `not judged`, a finding on a step that stays green (#1977)
+
+## `ci-gate-jobs.ts` / `doctor-ci-checkout.ts` (2026-12-25)
+
+`x doctor`, and `x upgrade` with its warnings: each job of `.github/workflows/` that runs `contract-diff` over a checkout too shallow for it, with the step to paste. Read off the file alone: an expression as depth, a `git clone` of the workflow's own or an action it cannot open is no warning
 
 ## `ci-log.ts` (moved 2026-11-15)
 

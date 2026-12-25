@@ -151,6 +151,26 @@ describe('live · x docs against the installed framework', () => {
     expect(matchesOf(result)[0]?.['topic']).toBe('wiki.Upgrading#28x--2900-entry-by-entry');
   });
 
+  // `Upgrading#…` opened its section and `Upgrading` alone ran a search for the word (#1975).
+  test('a wiki page asked for by its bare name is that page, as wiki.<Page> is', async () => {
+    const bare = await run(['docs', 'Upgrading']);
+    const [page] = matchesOf(bare);
+    expect(matchesOf(bare)).toHaveLength(1);
+    expect(page?.['topic']).toBe('wiki.Upgrading');
+    expect(String(page?.['text'])).toStartWith('# Upgrading\n');
+    expect(matchesOf(bare)).toEqual([...matchesOf(await run(['docs', 'wiki.Upgrading']))]);
+  });
+
+  test('any other word is still searched for: another case, a longer question, no page', async () => {
+    for (const words of ['upgrading', 'Upgrading an app', 'Upgrade']) {
+      const topics = matchesOf(await run(['docs', words])).map((match) => match['topic']);
+      expect([words, topics.length > 1]).toEqual([words, true]);
+    }
+    // The error reference is no page of the docs: `x errors explain` is the one way to a code.
+    const codes = matchesOf(await run(['docs', 'Error-Codes']));
+    expect(codes.map((match) => match['topic'])).not.toEqual(['wiki.Error-Codes']);
+  });
+
   // A terminal search printed titles only, and the id it listed, handed back, was read as one more
   // search: the body existed only under `--json`, cut at 1,200 characters.
   test('a package guide topic the search lists, handed back, prints that whole section', async () => {

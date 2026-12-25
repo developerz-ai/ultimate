@@ -54,6 +54,18 @@ const corpus: readonly DocEntry[] = [
 ];
 
 describe('unit · tokenize', () => {
+  // `in` is a stop word, so `sign-in` was `sign`: a question about it met every page that signs
+  // something, and the page that answers it was not among the first three.
+  test('sign-in, sign in and log in are each one word, in a question and in a topic', () => {
+    expect(tokenize('how do I add a sign-in page')).toEqual(['add', 'signin', 'page']);
+    expect(tokenize('How do I Sign in')).toEqual(['signin']);
+    expect(tokenize('wiki.Auth#a-sign-in-page')).toEqual(['wiki', 'auth', 'signin', 'page']);
+    expect(tokenize('log in')).toEqual(['login']);
+    // Only as a pair: a design in a file and a token signed in a job keep their words.
+    expect(tokenize('design in a file')).toEqual(['design', 'file']);
+    expect(tokenize('sign a token in a job')).toEqual(['sign', 'token', 'job']);
+  });
+
   test('a question of nothing but stopwords produces no tokens', () => {
     expect(tokenize('how does the what is a of')).toEqual([]);
   });
@@ -266,6 +278,36 @@ describe('unit · nearestTopics ranking', () => {
     );
     expect(nearestTopics(many, 'retry')).toHaveLength(5);
     expect(nearestTopics(many, 'retry', 2)).toEqual(['a.retry', 'b.retry']);
+  });
+});
+
+describe('unit · searchDocs · a question that is a command line', () => {
+  // Both name sign-in in the topic, and `x` and `g` are too short to rank by: a tie, which the
+  // alphabet broke for the page that never says the command.
+  const pages = [
+    entry({
+      topic: 'auth.README#oidc-sign-in',
+      title: 'OIDC sign-in',
+      kind: 'guide',
+      text: 'wires an issuer',
+    }),
+    entry({
+      topic: 'wiki.Auth#a-sign-in-page',
+      title: 'A sign-in page',
+      kind: 'guide',
+      text: 'run x g sign-in --password',
+    }),
+  ];
+  const first = (query: string): string | undefined => searchDocs(pages, query)[0]?.entry.topic;
+
+  test('the page that says to run it comes first, however the command is typed', () => {
+    for (const query of ['x g sign-in', 'bunx x g sign-in', 'x  g  sign-in --password']) {
+      expect(first(query)).toBe('wiki.Auth#a-sign-in-page');
+    }
+  });
+
+  test('a sentence that opens with x is no command, and ranks as it did', () => {
+    expect(first('x is what in a sign-in')).toBe('auth.README#oidc-sign-in');
   });
 });
 

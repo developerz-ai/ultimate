@@ -277,9 +277,10 @@ the one copy: `scripts/wiki-anchors.ts` and `scripts/release-notes.ts` import th
 `x docs` prints and a link the gate accepts cannot drift apart.
 `wikiSection(markdown, anchor)` is a page's whole section — subsections included, up to the next
 heading of its level — for `x docs Upgrading#<anchor>`. `tokenize()` is the query and name splitter
-(camelCase and digit runs, stop words dropped); `searchDocs()` compares one-suffix stems, and at an
-equal score ranks a guide over a source header. The ranking is not a stable surface; the regression
-set is `docs-search-eval-set-fixture.ts`, held at 18 of 20 by `docs-search.test.ts`. A question
+(camelCase and digit runs, stop words dropped, `sign-in` and `log in` one word each); `searchDocs()` compares one-suffix stems, and at an
+equal score ranks a guide over a source header. A query that is a command line (`x g sign-in`) scores
+where that command is written out. The ranking is not a stable surface; the regression
+set is `docs-search-eval-set-fixture.ts`, held at 26 of 28 by `docs-search.test.ts`. A question
 phrased as the task reaches the mechanism through `docs-synonyms.ts` — "paginate a query with a
 cursor" reaches `db.keyset`, "poll every N seconds" `realtime.query-poll` — held by eleven task
 questions in `docs-synonyms.test.ts` (As of 2026-12), every one in the top 3.

@@ -407,7 +407,7 @@ Two rules underneath all of them:
 | `x build --target docker\|static` producing an artifact from `x new` output | **true** — the scaffold writes `apps/web/server.ts` and `prerender.ts` |
 | `x build --target binary` producing a runnable artifact | **starts** — compiled and executed by an e2e on every push; never served from a VM |
 | a value that must not be printed staying out of the log | **true** — `Secret` redacts by value, at any depth |
-| a rolling restart on Kubernetes drops no request | **measured green locally, not yet on CI** — `deploy-proof` on kind, `As of 2026-09-23`: 0 of 8,686 requests failed across `helm upgrade` (it was 695 of 8,692 `X_DRAINING` 503s before the HTTP drain fix). Roadmap milestone 11 ([`14-roadmap.md`](./14-roadmap.md)) |
+| a rolling restart on Kubernetes drops no request | **measured, green on CI** — `deploy-proof` on kind, `As of 2026-12-25`: 0 of 9,274 requests failed across `helm upgrade` (it was 695 of 8,692 `X_DRAINING` 503s before the HTTP drain fix). Roadmap milestone 11 ([`14-roadmap.md`](./14-roadmap.md)) |
 | a restart on Compose invisible | **not claimed** — one published port, one binder; rung 2 restarts |
 | YugabyteDB as a target | **untested, with four known blockers** — advisory locks below v2025.1, `USING gin`, replica identity `CHANGE`, non-transactional DDL |
 | Redis / Valkey as the shared tier | **true** — five core commands and one declared-keys `EVAL` |

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { Manifest } from '@ultimat3/manifest';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { writeAppArtifacts } from './app-artifacts';
+import { misplacedRouteFindings } from './app-boundaries-route-files';
 import { appManifest } from './app-manifest';
 import { requireAppRoot } from './app-root';
 import { manifestSpec } from './cmd-manifest-spec';
@@ -33,6 +34,8 @@ export const manifestCommand: CliCommand = {
     const root = requireAppRoot('manifest', ctx.cwd).dir;
     const { manifest, findings } = await appManifest(root);
     const counts = countsOf(manifest);
+    // The page the manifest does not hold, beside a verdict it is no part of: `x dev`'s own warning.
+    const misplaced = await misplacedRouteFindings(root);
 
     if (flagBool(ctx.args, 'check')) {
       // The gate's own check, through its function (`manifest-staleness.ts`): both files this
@@ -42,7 +45,7 @@ export const manifestCommand: CliCommand = {
         ok: stale.length === 0 && findings.length === 0,
         command: 'manifest',
         summary: stale.length === 0 ? msg('cli.manifest.fresh') : msg('cli.manifest.stale'),
-        findings: [...findings, ...stale],
+        findings: [...findings, ...stale, ...misplaced],
         data: { buildId: manifest.buildId, counts },
       };
     }
@@ -54,7 +57,7 @@ export const manifestCommand: CliCommand = {
         ok: false,
         command: 'manifest',
         summary: msg('cli.manifest.blocked', { count: findings.length }),
-        findings,
+        findings: [...findings, ...misplaced],
         data: { buildId: manifest.buildId, counts },
       };
     }
@@ -72,6 +75,7 @@ export const manifestCommand: CliCommand = {
         routes: manifest.routes.length,
         actions: manifest.actions.length,
       }),
+      findings: misplaced,
       data: { path, buildId: manifest.buildId, counts },
     };
   },

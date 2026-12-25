@@ -1,7 +1,7 @@
 // `partitions()`: the maintenance every `entity({ partitionBy })` needs — partitions created ahead,
-// expired ones dropped — as a FACTORY over `job()` plus a `.schedule` `task()` (default daily), the
-// shape `consumer()`'s `.supervisor` has. Never a ninth primitive. The work is `@ultimat3/db`'s
-// `maintainPartitions` (bounded lock waits, `detach … concurrently`), judged at THIS job's clock.
+// expired ones dropped — as a FACTORY over `job()` plus a `.schedule` `task()` (default daily), never
+// a ninth primitive. The work is `@ultimat3/db`'s `maintainPartitions`, judged at THIS job's clock; for
+// a worker that owns nothing (`database.rowSecurity`) the database's own function does the DDL.
 
 import type { Clock } from '@ultimat3/core';
 import { assert, liveClock } from '@ultimat3/core';
@@ -51,6 +51,8 @@ export interface PartitionsReport {
  * The job's input. The schedule enqueues `{}`. Before a `backfill()` copies rows older than the
  * table's first partition, enqueue it once with `from`: the oldest row's instant (ISO). That run
  * creates every partition back to it and sweeps nothing, so the copy routes instead of `23514`.
+ * Only a worker that owns the table may: under `database.rowSecurity` it owns none, the run fails, and
+ * its error is the call to make as the migrator.
  */
 export interface PartitionsInput {
   readonly from?: string | undefined;

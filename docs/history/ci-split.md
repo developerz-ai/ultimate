@@ -74,7 +74,7 @@ servers a `services:` block cannot start.
 | `fault-drills` | 1 | `x drill` on `examples/dummy` against one Postgres: `pg-blackhole`, `worker-sigkill`, `web-sigterm` — added 2026-11-06, below |
 | `release-rehearsal` | 2 | pull requests only: on a diff touching `scripts/`, the CLI's templates, codemods or upgrade, or any `package.json`, `release.ts --bump minor --rehearse` stamps the next minor in the runner's checkout (never committed) and the version-sensitive suites run against it — a test that bakes the current version breaks here, not on the release PR (added 2026-11-15; two shards since 2026-12-24) |
 | `windows` | 1 | native Windows in PowerShell: lint, typecheck, a path-heavy unit subset, a scaffold smoke — added 2026-10-05, below |
-| `changes` | 1 | can this diff reach the six jobs that read no prose? — added 2026-11-07, below |
+| `changes` | 1 | can this diff reach the six jobs that read no prose? — added 2026-11-07, below. `packages` asks the same action in each shard since 2026-12-25 |
 | `tested` | 1 | a push only: did a green pull-request run already test this tree? Skipped on every other event since 2026-12-23, below |
 
 The pattern is the one `wiki/CI-Parallel-Gate.md` documents for an app: a matrix of parts, every
@@ -569,6 +569,63 @@ Not done:
 | `windows` in two | ~6 s for a second Windows runner that repeats 35 s of checkout and setup |
 | `scaffold-typecheck-shapes.contract.test.ts`, 39 s | one file is one worker: the shard that holds it waits ~25 s for it alone. Two parts in `SCAFFOLD_PARTS` end that |
 
+## The weights were still November's, and `packages` queued twice, 2026-12-25
+
+The section above says the weights file is the median of eleven December runs. That file never landed:
+it was taken out of #1874 "for a pull request of its own", and the shard counts tuned to it stayed.
+Until this change main dealt on one run of 2026-11-16. 433 of `cli`'s 1,409 coverage files were unknown
+to it and weighed the median, so they fell into the last part.
+
+Weights and `UNIT_SECONDS` are now from the ten newest green runs of main that ran everything:
+51799736556, 51802474207, 51804652860, 51804891833, 51807593047, 51808037163, 51808312302, 51808684552,
+51810003588, 51810539801. Seconds of suite at four workers, both deals priced on those same measurements:
+
+| Shard | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| `packages`, dealt on November | 125 | 128 | 171 | **277** | 103 | 122 | 77 | 172 |
+| `packages`, dealt on December | 177 | 174 | 175 | 175 | 119 | 118 | 119 | 118 |
+| `gate (unit-N)`, dealt on November | 143 | 140 | 142 | 131 | **158** | 132 | 151 | |
+| `gate (unit-N)`, dealt on December | 144 | 142 | 142 | 142 | 142 | 142 | 142 | |
+
+| Change | Why |
+|---|---|
+| the weights file and `UNIT_SECONDS` | above |
+| a widened unit gets the weights as `--timings` (`scripts/lib/coverage-command.ts`) | its workers went by name, and `cli#1/4` ended on 72 s of `runtime-queue-replaced.test.ts`. Never a one-process unit: there the order is part of the reading |
+| `packages` needs `tested` alone; each shard asks `.github/actions/changes` itself, as `deploy-proof` decides inside its job | a job that waits for another queues for a runner twice. `changes` works 11 s; the shards were created 96 s after a pull request's run began in the median of 15 runs, 530 at most (51805645663) |
+| each shard leaves a receipt of the units it ran, and `packages (merge)` is red for a unit on none (`scripts/lib/coverage-receipts.ts`) | a shard judges its whole units itself. One that measured nothing was as green as one that measured everything, and the fold knows only the cut units |
+| `verify` names the tree it tested (`tested-tree-<tree>`), and `x ci tested` lets that decide | a pull request's run tests the merge, and the command compared the head: 26 of 50 pushes carried a tree a green run had tested, 19 were recognised |
+| `tutorial-run`, `upgrade-fixtures` and `workflow-lint` are keyed by SHA on main | the second of two merges ended the first one's run |
+| the weekly run is red when the weights are over 21 days old | nothing said so for five weeks |
+
+Which would have shown it earlier: the age, from 2026-12-07 on, and the coverage gate's own lines, which
+print each part's seconds: `cli#4/4` at 345 beside 102 to 169.
+
+Replayed over real runs, each with its own queues and its own runners' speeds:
+
+| Mean wall, s | as it was | new deal | and `packages` asks at once |
+|---|---|---|---|
+| 15 pull-request runs | 833 | 751 | 691 |
+| 9 runs of main | 554 | 520 | 520, `tested` is waited for as long |
+
+Expected, not yet run on a runner. The first runs say: `packages (4/8)` under ~215 s, `packages (merge)`
+green, and `created_at` of the shards equal to the run's start on a pull request.
+
+Every file runs as often as before: old and new weights deal the same files, each once, over the gate's
+shards and over the coverage units.
+
+The cut moves the folded function count, a lower bound. On one machine the new parts fold to 96.56% lines
+and 94.8% functions for `cli` (pin 95 / 94.3) and 86.87% / 91.44% for `scripts` (pin 86 / 91). No other
+unit is cut, so no other reading depends on the weights.
+
+Not done:
+
+| What | Why |
+|---|---|
+| CodeQL `trap-caching: true` | it is on by default. Main's log says `Skipping upload of TRAP cache for javascript as it is too small` (under 10 MB), so there is nothing to restore |
+| CodeQL's `actions` language behind a path filter | a check would become conditional, and code scanning warns on every pull request that lacks a configuration main has |
+| weights for `live` | the `live` parts end no run, and their files' times are recorded nowhere: `x verify` passes `--timings` to the parallel suites alone |
+| `input-growth.test.ts` in three | it starts first now, so it is a tail only where it alone is longer than its shard, 175 s. It took 172 s in one run of ten |
+
 ## One release line, 2026-12-24
 
 Only the latest major is released, from `main`. The lane an older major had (`release/<major>.x` in
@@ -581,9 +638,9 @@ older major now:
 | `release.yml` `check` | a tag whose commit is not on `main` (a prerelease: `main` or `next`), and a version whose major is under npm's `latest` (`scripts/dist-tag.ts`, `X_RELEASE_VERSION_INVALID`), both before the publish job |
 | `scripts/release.ts` | a bump on any `release/*` branch (`X_RELEASE_BRANCH_NAME`), or of an older major than `origin/main` stamps |
 
-`servingTag` still answers `maint-<major>` for a tree on an older major. That is the daily audit's:
-answered `latest`, its fix line on an old checkout would be `npm dist-tag add … latest`
-(`scripts/registry-audit-maint.test.ts`). Nothing publishes under it.
+A checkout of an older major is not audited either: `scripts/registry-audit.ts` answers `git switch
+main` there, never `npm dist-tag add … latest` (`scripts/registry-audit-older-major.test.ts`). The
+`maint-<major>` tags it used to ask for are still on npm; nothing reads or moves them.
 
 A tag runs its own copy of `release.yml`. One pushed by hand on an old line, and dispatched there by
 hand, still publishes under that line's `maint-<major>`, never `latest`; no file on `main` can stop it.
@@ -602,7 +659,7 @@ when it became a symlink to `CLAUDE.md`. `ci.yml` runs on pushes to `main` and `
 | `deploy-social-demo.yml` | green `ci` on `main` → the demo image, when a path the image ships changed since the last green run (2026-11-27) |
 | `deploy-docs-site.yml` | green `ci` on `main` → `dummy/docs-site`'s static build on GitHub Pages, when a path the site is built from changed since the last green run (2026-11-27); **inert** — every job skipped — until the owner sets the `DOCS_SITE_ORIGIN` repository variable (`scripts/ci-workflow-shape-docs.test.ts`) |
 | `wiki.yml` | push to `main` → the wiki |
-| `tutorial-run.yml` | weekly (Sunday 05:29 UTC, added 2026-11-19, so `scripts/health.ts`'s `tutorials-run` row reads a newest `main` run under 8 days old), push to `main` or a PR touching a tutorial, a generator, `x new`, `x db` or the CLI's messages → tutorials 1–4 fence by fence, `X_DOC_TUTORIAL_DIVERGED`; never in `ci`, never required; one concurrency group per ref (on PRs since 2026-11-19, below) |
+| `tutorial-run.yml` | weekly (Sunday 05:29 UTC, added 2026-11-19, so `scripts/health.ts`'s `tutorials-run` row reads a newest `main` run under 8 days old), push to `main` or a PR touching a tutorial, a generator, `x new`, `x db` or the CLI's messages → tutorials 1–4 fence by fence, `X_DOC_TUTORIAL_DIVERGED`; never in `ci`, never required (on PRs since 2026-11-19, below) |
 | `bench.yml` | weekly + dispatch → re-measured first-hour/http-hello JSON as one PR on `bench/re-measured`, replaced by the next run; measured under a read-only token, published by a second job that runs no package's code (2026-12-23); never in `ci`. No `release` trigger: a Release `release-tag.yml` creates with `GITHUB_TOKEN` starts no run, so it never fired. Needs Actions allowed to create pull requests (repository and organisation Actions settings); the cost is that required reviews must come from CODEOWNERS, which the bot cannot satisfy. Both 2026-11 runs were refused the PR; a refusal now says so and prints the `gh pr create` that opens it by hand, never the approve switch as the remedy |
 | `workflow-lint.yml` | push or PR touching `.github/**` → zizmor 1.32.0 at `medium` and above, online audits (impostor commits, advisories) included; a deliberate finding is suppressed in place with its reason. Its own workflow so a path filter can gate it; not a required check, so the filter never leaves one pending (added 2026-11-09) |
 | `scorecard.yml` | push to `main`, weekly, a change to `main`'s rules → the OpenSSF Scorecard run, published to the Scorecard API the README badge reads (`publish_results: true`); never gates a merge (added 2026-11-10) |

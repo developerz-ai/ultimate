@@ -83,6 +83,43 @@ describe('unit · the generated page test asserts on what the page renders', () 
   });
 });
 
+describe('unit · a page is kept once opened, never fetched ahead for everybody', () => {
+  const written = (path: string, surface: 'site' | 'app', suffix: string): string => {
+    const file = routeFiles(path, { surface }).find((entry) => entry.path.endsWith(suffix));
+    return String(file?.contents);
+  };
+
+  // Copied from page to page, `precache` made one app fetch 36 documents ahead of a visitor who had
+  // opened one.
+  test.each([
+    ['pricing', 'site'],
+    ['blog/[slug]', 'site'],
+    ['help/offline', 'site'],
+    ['posts', 'app'],
+  ] as const)('%s on %s/ is runtime, and its test pins that', (path, surface) => {
+    expect(written(path, surface, 'page.tsx')).toContain("\n  offline: 'runtime',\n");
+    expect(written(path, surface, 'page.test.ts')).toContain(
+      "expect(page.config.offline).toBe('runtime');",
+    );
+  });
+
+  test('a site/ page says beside it what precache costs', () => {
+    expect(written('pricing', 'site', 'page.tsx')).toMatch(
+      /\/\/ .*'precache'.*every visitor.*\n.*locale.*\n {2}offline: 'runtime',/,
+    );
+  });
+
+  // What `X_PWA_NO_OFFLINE_FALLBACK` tells its reader to run: the one page nobody opens beforehand.
+  test('the offline document is precached', () => {
+    expect(written('/offline', 'site', 'page.tsx')).toMatch(/\/\/ .*\n {2}offline: 'precache',/);
+    expect(written('offline', 'site', 'page.test.ts')).toContain(
+      "expect(page.config.offline).toBe('precache');",
+    );
+    // Not on `app/`: a page there is rendered for someone, and is no offline document.
+    expect(written('offline', 'app', 'page.tsx')).toContain("offline: 'runtime',");
+  });
+});
+
 describe('unit · the offline assertion lands where the e2e step can find it', () => {
   // The gate types a test by its FILENAME. An `e2eTest` in `page.test.ts` was classified as a unit
   // test, so it could never reach the `e2e` step however it was driven.

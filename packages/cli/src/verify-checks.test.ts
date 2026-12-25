@@ -321,7 +321,7 @@ describe('contract-diff · the baseline is the committed manifest', () => {
     await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     const outcome = await contractDiffOutcome(dir, exec, broken, { CI: 'true' });
     expect([outcome.ok, outcome.warnings]).toEqual([true, undefined]);
-    expect(outcome.output).toContain('git fetch --deepen=1');
+    expect(outcome.output).toContain('git fetch --deepen=100');
   });
 
   test('no default branch in the checkout: HEAD alone, said with the fetch', async () => {

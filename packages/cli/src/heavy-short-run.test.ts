@@ -1,0 +1,177 @@
+// The limit of a short run, on real processes: what it ends, what a killed wrapper leaves, and that no
+// wall clock moves it. Every process here is asked for by the pid it printed.
+
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+// why: a temp ledger and the descriptor a command prints into; Bun ships neither primitive.
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+// why: the test's scratch root.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
+import { withHeavy } from './heavy';
+import { isProcessRunning } from './heavy-holders';
+import { SHORT_LINE_MB } from './heavy-short';
+import { runShort } from './heavy-short-run';
+
+// flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
+const NO_FLOCK = process.platform === 'win32';
+const RUN = join(import.meta.dir, 'heavy-short-run.ts');
+const HEAVY = join(import.meta.dir, 'heavy.ts');
+
+const dirs: string[] = [];
+const pids: number[] = [];
+afterEach(() => {
+  for (const pid of pids.splice(0)) if (isProcessRunning(pid)) process.kill(pid, 'SIGKILL');
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function ledger() {
+  const dir = mkdtempSync(join(tmpdir(), 'heavy-short-run-'));
+  dirs.push(dir);
+  return { dir, env: { ULTIMATE_HEAVY_DIR: dir, ULTIMATE_HEAVY_MEMORY: '12g' } };
+}
+
+const requestIn = (env: Record<string, string>) => ({
+  label: 'check',
+  cwd: '/w',
+  env,
+  unitMb: SHORT_LINE_MB,
+  short: { again: 'x heavy run -- true' },
+});
+
+/** `script` as a short run that has the whole line, and the words it printed. */
+async function shell(env: Record<string, string>, script: string, limitMs: number) {
+  const out = join(env['ULTIMATE_HEAVY_DIR'] as string, 'out');
+  const fd = openSync(out, 'w');
+  try {
+    const result = await withHeavy(requestIn(env), (child) =>
+      runShort({
+        command: ['sh', '-c', script],
+        env: { ...Bun.env, ...child.env },
+        cwd: '/',
+        stdio: ['inherit', fd, 'inherit', ...child.fds],
+        hold: child.short as string,
+        limitMs,
+      }),
+    );
+    const printed = readFileSync(out, 'utf8').trim().split(/\s+/);
+    pids.push(...printed.map(Number).filter((pid) => pid > 1));
+    return { ...result, printed };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const holdsIn = (dir: string): string[] => readdirSync(join(dir, 'short', 'holds'));
+
+/** Until none of them runs. The test's own deadline is the bound. */
+async function gone(all: readonly number[]): Promise<void> {
+  // real-clock: processes die on the kernel's time
+  while (all.some(isProcessRunning)) await Bun.sleep(20);
+}
+
+describe.skipIf(NO_FLOCK)('a short run', () => {
+  test('under the limit it passes its exit code through', async () => {
+    const { dir, env } = ledger();
+    expect(await shell(env, 'echo 0; exit 7', 60_000)).toMatchObject({ code: 7, stopped: false });
+    expect(holdsIn(dir)).toEqual([]);
+  }, 30_000);
+
+  test('at the limit all of its process group is stopped, and its place is free', async () => {
+    const { dir, env } = ledger();
+    const run = await shell(env, 'echo $$; sleep 60 & echo $!; wait', 300);
+    expect(run.stopped).toBe(true);
+    expect(run.printed).toHaveLength(2);
+    await gone(run.printed.map(Number));
+    expect(holdsIn(dir)).toEqual([]);
+    // The whole line, so nothing of the first run still counts.
+    expect((await shell(env, 'echo 0', 60_000)).code).toBe(0);
+  }, 30_000);
+
+  test('one that ignores the stop is ended all the same, wherever it moved', async () => {
+    const { env } = ledger();
+    // `bun` has no shell's job control: `detached` is a session of its own, out of the group's reach.
+    const away = `Bun.spawn(['sh','-c','trap "" TERM HUP; echo $$; sleep 60 & wait'],{detached:true,stdio:['ignore','inherit','ignore']}).unref()`;
+    // And one in the group with none of the run's environment, so nothing but the group finds it.
+    const bare = `env -i sh -c 'trap "" TERM; echo $$; sleep 60 & wait' &`;
+    const run = await shell(
+      env,
+      `trap "" TERM; echo $$; bun -e '${away.replaceAll("'", "'\\''")}'; ${bare} wait`,
+      1_500,
+    );
+    expect(run.stopped).toBe(true);
+    expect(run.printed).toHaveLength(3);
+    // Ended before the caller was answered, and so before the place was given back.
+    expect(run.printed.map(Number).filter(isProcessRunning)).toEqual([]);
+  }, 30_000);
+
+  test('the wall clock neither ends a run nor extends one', async () => {
+    const { env } = ledger();
+    const real = Date.now();
+    const clock = spyOn(Date, 'now');
+    try {
+      clock.mockReturnValueOnce(real).mockReturnValue(real + 86_400_000);
+      expect((await shell(env, 'sleep 0.3', 20_000)).stopped).toBe(false);
+      clock.mockReturnValue(real - 86_400_000);
+      expect((await shell(env, 'sleep 60', 300)).stopped).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 30_000);
+
+  test('a command that cannot be started leaves its place too', async () => {
+    const { dir, env } = ledger();
+    const refused = withHeavy(requestIn(env), (child) =>
+      runShort({
+        command: ['/no/such/program'],
+        env: {},
+        cwd: '/',
+        hold: child.short as string,
+        stdio: ['inherit', 'inherit', 'inherit', ...child.fds],
+      }),
+    );
+    await expect(refused).rejects.toThrow();
+    expect(holdsIn(dir)).toEqual([]);
+  }, 30_000);
+});
+
+describe.skipIf(NO_FLOCK)('a short run whose wrapper is killed', () => {
+  // SIGKILL runs no handler, and to the whole group it is what a harness does to a command it gives up.
+  test.each(['the wrapper', 'its whole process group'])(
+    'SIGKILL to %s: no command, no place',
+    async (whom) => {
+      const { dir, env } = ledger();
+      const source = `
+      import { withHeavy } from ${JSON.stringify(HEAVY)};
+      import { runShort } from ${JSON.stringify(RUN)};
+      await withHeavy(${JSON.stringify(requestIn(env))}, (child) => runShort({
+        command: ['sh', '-c', 'trap "" TERM HUP; echo $$; sleep 60 & echo $! .; wait'],
+        env: { ...Bun.env, ...child.env }, cwd: '/', hold: child.short,
+        stdio: ['ignore', 'inherit', 'inherit', ...child.fds],
+      }));`;
+      const wrapper = Bun.spawn(['bun', '-e', source], {
+        env: { ...Bun.env, ...env },
+        // A group of its own, as a shell gives a job: the signal below must not reach this test.
+        detached: true,
+        stdio: ['ignore', 'pipe', 'inherit'],
+        timeout: 25_000,
+      });
+      let printed = '';
+      const reader = wrapper.stdout.getReader();
+      while (!printed.includes('.')) {
+        const { value, done } = await reader.read();
+        if (done) expect.unreachable(`the wrapper ended before its command: ${printed}`);
+        printed += new TextDecoder().decode(value);
+      }
+      const run = printed.match(/\d+/g)?.map(Number) ?? [];
+      pids.push(...run);
+      expect(run).toHaveLength(2);
+      process.kill(whom === 'the wrapper' ? wrapper.pid : -wrapper.pid, 'SIGKILL');
+      await gone(run);
+      // The file is a dead one's until somebody looks; the place is free at once.
+      expect((await shell(env, 'echo 0', 60_000)).code).toBe(0);
+      expect(holdsIn(dir)).toEqual([]);
+    },
+    40_000,
+  );
+});

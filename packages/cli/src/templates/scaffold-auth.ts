@@ -199,7 +199,7 @@ export function installAuthenticator(
     logger.warn('a request with no session is answered as a development viewer', {
       role: DEFAULT_DEV_ROLE,
       cause:
-        'apps/web/app/auth/authenticator.ts falls back to dev-actor.ts in development, because this app has no sign-in page yet',
+        'apps/web/app/auth/authenticator.ts falls back to dev-actor.ts in development, whether or not this app has a sign-in page',
       fix: \`browse as someone else: document.cookie = '\${DEV_ROLE_COOKIE}=member'\`,
     });
   }

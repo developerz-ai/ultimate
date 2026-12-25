@@ -55,11 +55,10 @@ export const config = defineRoute({
    */
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 43,039 B (2026-12-23; x build --target static; main built the same way: 38,019) —
-  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
-  // refused one keeps what was typed, and Back keeps an unsent draft, and the inline runtime +135
-  // B. Raised 37.5kb → 42.5kb.
-  budget: { js: '42.5kb' },
+  // measured: 43,525 B (2026-12-25; x build --target static; main built the same way: 43,502) — why:
+  // the client router +23 B: a file picker dismissed inside this page, which opens as a dialog, no
+  // longer closes it with what was typed. Raised 42.5kb → 43kb.
+  budget: { js: '43kb' },
   /**
    * The org the draft is written in, and what the last submission left: `createPost` declares
    * `native`, so a refused draft lands back HERE (`refusal: () => '/posts/new'`) and this read —

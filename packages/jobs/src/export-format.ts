@@ -28,6 +28,11 @@ export type ExportRecord = Readonly<Record<string, ExportValue>>;
 
 /** Fields a spreadsheet EVALUATES when they lead a cell. See `guardFormula`. */
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
+/**
+ * The WHOLE cell is `-`, ASCII digits and at most one fraction: a constant to every spreadsheet, with
+ * no operator, reference or call in it to run. No exponent, blank, sign or separator beside them.
+ */
+const NEGATIVE_NUMBER = /^-\d+(?:\.\d+)?$/;
 /** A cell that would otherwise break the row or the file it sits in. */
 const NEEDS_QUOTE = /[",\r\n]/;
 
@@ -89,10 +94,12 @@ function project(input: EncodePageInput, record: ExportRecord): readonly ExportV
  * spreadsheet, and nothing in the exporting app looks wrong. A leading apostrophe is the one
  * portable neutraliser.
  *
- * STRINGS only. Prefixing every leading `-` would turn a refund column into text in every
- * spreadsheet that opened it, which is a data defect traded for a security one.
+ * Never a negative number, whichever type spells it: prefixing every leading `-` would turn a refund
+ * column into text in every spreadsheet that opened it, which is a data defect traded for a security
+ * one. The exact ones (`decimal()`, `bigint()`, `toDecimalString()`) are strings in a row.
  */
-const guardFormula = (value: string): string => (FORMULA_LEAD.test(value) ? `'${value}` : value);
+const guardFormula = (value: string): string =>
+  FORMULA_LEAD.test(value) && !NEGATIVE_NUMBER.test(value) ? `'${value}` : value;
 
 /** `null` is nothing and `''` is `""`: how `parseCsvRecord` tells them apart when it reads them back. */
 const csvCell = (value: ExportValue): string => {

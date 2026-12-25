@@ -176,14 +176,16 @@ export function waitForEventStep(core: RunnerCore) {
       return value;
     };
 
-    const hit = await core.events?.find(
-      event,
-      correlationKey,
-      floor?.afterMs ?? startedAt,
-      floor?.afterId,
-      floor?.horizon,
-      since,
-    );
+    const search = async (): Promise<Hit | undefined> =>
+      core.events?.find(
+        event,
+        correlationKey,
+        floor?.afterMs ?? startedAt,
+        floor?.afterId,
+        floor?.horizon,
+        since,
+      );
+    const hit = await search();
     if (hit !== undefined) return consume(hit);
 
     // `deadline` is on the BUS's clock, so the bus calls the timeout: asked only once this runner
@@ -226,17 +228,12 @@ export function waitForEventStep(core: RunnerCore) {
     // A waking bus wakes only the runs it finds `waiting`, so an event committed between the first
     // `find` and the write above woke nobody. Asked once more: one that commits after THIS read
     // meets a `running` row, which the wake leaves alone, and is the backstop poll's.
-    if (core.events?.wakes === true) {
-      const late = await core.events.find(
-        event,
-        correlationKey,
-        floor?.afterMs ?? startedAt,
-        floor?.afterId,
-        floor?.horizon,
-        since,
-      );
-      if (late !== undefined) return consume(late);
+    if (core.events?.wakes !== true) {
+      throw new StepSuspension({ step: name, resumeAt, reason: 'event' });
     }
-    throw new StepSuspension({ step: name, resumeAt, reason: 'event' });
+    const late = await search();
+    if (late !== undefined) return consume(late);
+    const arrived = async (): Promise<boolean> => (await search()) !== undefined;
+    throw new StepSuspension({ step: name, resumeAt, reason: 'event', arrived });
   };
 }

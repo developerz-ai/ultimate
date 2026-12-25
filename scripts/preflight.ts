@@ -8,23 +8,24 @@
 //   bun run preflight [<path>…] [--json]
 //
 // Paths narrow the diff to what they prefix: a worker in a shared checkout names its own file set,
-// and the units its teammates touched are neither run nor counted.
+// and the units its teammates touched are neither run nor counted. A path that names nothing here is
+// refused: narrowed to nothing, every step would be somebody else's and the verdict green.
 
-import { withHeavy } from '../packages/cli/src/heavy';
-import { LOCAL_CORE_CAP } from '../packages/cli/src/heavy-cores';
-import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
+// why: Bun.file answers for files alone, and a path may name a directory.
+import { existsSync } from 'node:fs';
+import { renderFixShellArg } from '../packages/core/src/error-render';
 import { parseScriptArgs } from './lib/args';
 import { changedSinceBase } from './lib/changed-files';
 import { unreleasedCheck } from './lib/changelog-unreleased-git';
 import { scheduledNames, unitsToGate } from './lib/coverage-units';
 import type { Finding } from './lib/log';
 import { renderFinding, report } from './lib/log';
-import type { RunResult } from './lib/run';
+import { insideRoot, toPosix } from './lib/posix-path';
 import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import { stopTreeOnSignal } from './lib/stop-tree';
 import { judgeParts } from './preflight-parts';
-import type { PreflightStep, RerunTargets } from './preflight-plan';
+import type { RerunTargets } from './preflight-plan';
 import {
   isOurs,
   movedSource,
@@ -35,111 +36,16 @@ import {
   toolchainFinding,
   touchedUnits,
 } from './preflight-plan';
+import type { StepResult, StepRunner } from './preflight-step';
+import { runCheap, runStep } from './preflight-step';
 
 const SCRIPT = 'preflight';
-/** Cheap steps at once: each is one whole-tree scan, and more than this only queues on the cores. */
-const CHEAP_AT_ONCE = 4;
-
-export type StepRunner = (
-  command: readonly string[],
-  options: { readonly cwd: string; readonly timeoutMs: number },
-) => Promise<RunResult>;
-
-export interface StepResult {
-  readonly name: string;
-  readonly ok: boolean;
-  readonly ms: number;
-  readonly findings: readonly Finding[];
-  /** Beside the step's line: a cut unit's reading, or why it has none. */
-  readonly note?: string;
-}
-
-const isFinding = (value: unknown): value is Finding =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof Reflect.get(value, 'code') === 'string' &&
-  typeof Reflect.get(value, 'cause') === 'string' &&
-  typeof Reflect.get(value, 'fix') === 'string';
-
-/** A script's one JSON document, found among whatever else its stderr said. */
-export function scriptDocument(output: string): { ok: boolean; findings: Finding[] } | undefined {
-  const line = output.split('\n').find((candidate) => candidate.startsWith('{"ok":'));
-  if (line === undefined) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(line);
-    if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const ok: unknown = Reflect.get(parsed, 'ok');
-    const findings: unknown = Reflect.get(parsed, 'findings');
-    if (typeof ok !== 'boolean') return undefined;
-    return { ok, findings: Array.isArray(findings) ? findings.filter(isFinding) : [] };
-  } catch {
-    return undefined;
-  }
-}
-
-/** A step that answered no document still answers: a finding with nowhere to point, so it counts. */
-const silent = (step: PreflightStep, result: RunResult): Finding => {
-  const said = result.output.trim().split('\n').slice(-3).join(' / ').slice(0, 300) || '(nothing)';
-  const fix = step.command.filter((word) => word !== '--json').join(' ');
-  // One literal per code: the declaration scan reads `code: '…'`, never a ternary's branches.
-  if (result.timedOut) {
-    const cause = `${step.name} did not finish within ${String(step.timeoutMs)} ms and was killed; the last it printed: ${said}`;
-    return { code: 'X_SPAWN_TIMED_OUT', cause, fix };
-  }
-  const cause = `${step.name} exited ${String(result.code)} with no verdict document: ${said}`;
-  return { code: 'X_PREFLIGHT_STEP_FAILED', cause, fix };
-};
-
-export async function runStep(
-  root: string,
-  step: PreflightStep,
-  runner: StepRunner = run,
-): Promise<StepResult> {
-  const { timeoutMs } = step;
-  // A heavy step is one reservation; the coverage gate it starts inherits it instead of queueing.
-  const result = step.heavy
-    ? await withHeavy(
-        {
-          label: `preflight ${step.name}`,
-          cwd: root,
-          env: Bun.env,
-          unitMb: TEST_WORKER_PEAK_MB,
-          baseMb: TEST_RUN_BASE_MB,
-          units: LOCAL_CORE_CAP,
-          minUnits: 1,
-        },
-        (child) =>
-          runner(step.command, {
-            cwd: root,
-            timeoutMs,
-            // `run` takes a whole environment, so the hold is laid over this process's.
-            ...(Object.keys(child.env).length === 0 && child.fds.length === 0
-              ? {}
-              : { env: { ...Bun.env, ...child.env }, inheritFds: child.fds }),
-          }),
-      )
-    : await runner(step.command, { cwd: root, timeoutMs });
-  if (step.kind === 'test') {
-    return {
-      name: step.name,
-      ok: result.ok,
-      ms: result.durationMs,
-      findings: result.ok ? [] : [silent(step, result)],
-    };
-  }
-  const document = scriptDocument(result.output);
-  if (document === undefined) {
-    return { name: step.name, ok: false, ms: result.durationMs, findings: [silent(step, result)] };
-  }
-  const findings =
-    document.ok || document.findings.length > 0 ? document.findings : [silent(step, result)];
-  return { name: step.name, ok: document.ok, ms: result.durationMs, findings };
-}
-
 export interface Preflight {
   readonly ok: boolean;
   readonly base: string | undefined;
   readonly touched: readonly string[];
+  /** The named paths under which nothing changed: said, so a green over them is not read as theirs. */
+  readonly unchanged: readonly string[];
   /** The touched test files run `PREFLIGHT_RERUN_EACH` times, and how many the cap left out. */
   readonly rerun: RerunTargets;
   readonly steps: readonly StepResult[];
@@ -155,12 +61,26 @@ const refused = (base: string | undefined, finding: Finding): Preflight => ({
   ok: false,
   base,
   touched: [],
+  unchanged: [],
   rerun: { paths: [], skipped: 0 },
   steps: [],
   ours: [finding],
   elsewhere: [],
   notices: [],
 });
+
+/**
+ * A path as the diff spells it: `./packages/cli/` and `/repo/packages/cli` are `packages/cli`, and
+ * the root itself, `.` or in full, is `''`.
+ */
+const asChanged = (root: string, path: string): string =>
+  (insideRoot(root, `${toPosix(path)}/`) ?? toPosix(path))
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\.$/, '')
+    .replace(/\/+$/, '');
+
+const under = (path: string, prefix: string): boolean =>
+  prefix === '' || path === prefix || path.startsWith(`${prefix}/`);
 
 export async function preflight(
   root: string,
@@ -177,9 +97,18 @@ export async function preflight(
   const uninstalled = toolchainFinding(missing);
   if (uninstalled !== undefined) return refused(undefined, uninstalled);
   const whole = await changedSinceBase(root);
+  const named = scope.map((path) => asChanged(root, path));
+  const unchanged = named.filter((prefix) => !whole.changed.some((path) => under(path, prefix)));
+  const nowhere = unchanged.filter((path) => !existsSync(`${root}/${path}`));
+  if (whole.base !== undefined && nowhere.length > 0) {
+    return refused(whole.base, {
+      code: 'X_CLI_BAD_FLAG',
+      cause: `${nowhere.map((path) => renderFixShellArg(path, 'a path that is not one shell word')).join(', ')} names nothing in this checkout and nothing it deleted, so preflight would answer for a diff that is not there`,
+      fix: 'git status --short   # name paths as this prints them, then: bun run preflight <path>',
+    });
+  }
   const inScope = (path: string): boolean =>
-    scope.length === 0 ||
-    scope.some((prefix) => path === prefix || path.startsWith(`${prefix.replace(/\/$/, '')}/`));
+    named.length === 0 || named.some((prefix) => under(path, prefix));
   const diff = {
     ...whole,
     changed: whole.changed.filter(inScope),
@@ -209,11 +138,7 @@ export async function preflight(
     onStep(result);
     return result;
   };
-  for (let at = 0; at < cheap.length; at += CHEAP_AT_ONCE) {
-    const batch = cheap.slice(at, at + CHEAP_AT_ONCE);
-    for (const result of await Promise.all(batch.map((step) => runStep(root, step, runner))))
-      settle(result);
-  }
+  await runCheap(root, cheap, runner, settle);
   const heavy = steps.filter((step) => step.heavy);
   let red: string[] = [];
   let since = Date.now();
@@ -236,6 +161,7 @@ export async function preflight(
     ok: ours.length === 0,
     base: diff.base,
     touched,
+    unchanged,
     rerun,
     steps: results,
     ours,
@@ -268,6 +194,9 @@ if (import.meta.main) {
   });
   const lines = [
     `touched: ${result.touched.join(', ') || 'no unit'} (since ${result.base ?? 'no base'})`,
+    ...(result.unchanged.length === 0
+      ? []
+      : [`nothing changed under ${result.unchanged.join(', ')}: not in this verdict`]),
     ...result.steps.map(stepLine),
     ...result.elsewhere.map((finding) => `elsewhere, not counted:\n${renderFinding(finding)}`),
     ...result.notices.map((finding) => `notice, not counted:\n${renderFinding(finding)}`),

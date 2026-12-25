@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { APP_CONFIG_FILE } from '@ultimat3/core';
-import { generateMigration } from '@ultimat3/db';
+import { generateMigration, migrationChecksum } from '@ultimat3/db';
 import { VERIFY_STEPS } from './cmd-verify';
 // The table registers the cli's codes as framework-owned, which is what gives a finding its docs link.
 import './error-codes';
@@ -23,7 +23,7 @@ import {
   ungeneratableMarker,
 } from './db-ungeneratable';
 import { expectDocsLink } from './docs-link-fixture';
-import { MIGRATIONS_DIR } from './migrations';
+import { MIGRATIONS_DIR, parseMigrationSql } from './migrations';
 
 const roots: string[] = [];
 
@@ -63,6 +63,56 @@ describe('unit · the ungeneratable rail', () => {
     expect(finding?.fix).toContain(ungeneratableMarker(1));
     expect(finding?.fix).toContain(`${MIGRATIONS_DIR}/0001_init.sql`);
     expectDocsLink(finding);
+  });
+
+  /** The marker the printed line names, put where it says, on a file with a `-- down`. */
+  const undone = `-- 0001_init\n${HANDWRITTEN}\n\n-- down\ndrop trigger posts_audit on "posts";\n`;
+  const underDown = (sql: string, line: string): string =>
+    sql.replace('-- down\n', () => `-- down\n${line}\n`);
+
+  test('the printed line goes where the checksum does not reach, so an applied file takes it', async () => {
+    const root = await appWith({ '0001_init.sql': undone });
+    const [finding] = await checkUngeneratableMigrations(root);
+    expect(finding?.fix).toContain(`"${ungeneratableMarker(1)}" right under "-- down"`);
+    // The line it opens is the one that says `-- down`.
+    expect(finding?.fix).toStartWith(`edit ${MIGRATIONS_DIR}/0001_init.sql:4 — `);
+    expect(undone.split('\n')[3]).toBe('-- down');
+
+    const marked = underDown(undone, ungeneratableMarker(1));
+    expect(migrationChecksum(parseMigrationSql('0001_init', marked))).toBe(
+      migrationChecksum(parseMigrationSql('0001_init', undone)),
+    );
+    await Bun.write(join(root, MIGRATIONS_DIR, '0001_init.sql'), marked);
+    expect(await checkUngeneratableMigrations(root)).toEqual([]);
+  });
+
+  test('the count under `-- down` corrects the one an applied header can no longer change', async () => {
+    const two = undone.replace(
+      HANDWRITTEN,
+      () => `${ungeneratableMarker(1)}\n${ENUM}\n${HANDWRITTEN}`,
+    );
+    const root = await appWith({ '0001_init.sql': two });
+    expect((await checkUngeneratableMigrations(root))[0]?.cause).toContain('declares 1');
+    await Bun.write(
+      join(root, MIGRATIONS_DIR, '0001_init.sql'),
+      underDown(two, ungeneratableMarker(2)),
+    );
+    expect(await checkUngeneratableMigrations(root)).toEqual([]);
+  });
+
+  test('a file with no reversal is not given an empty one to hold the marker', async () => {
+    const up = `-- 0001_init\n${HANDWRITTEN}\n`;
+    const root = await appWith({ '0001_init.sql': up });
+    const [finding] = await checkUngeneratableMigrations(root);
+    // `x db rollback` refuses a file with nothing under `-- down`; a lone marker there would pass
+    // for a reversal, delete the ledger row and undo nothing.
+    expect(finding?.fix).toContain('before it is applied');
+    expect(finding?.fix).toContain('the SQL that reverses it');
+    await Bun.write(
+      join(root, MIGRATIONS_DIR, '0001_init.sql'),
+      `${up}\n-- down\n${ungeneratableMarker(1)}\n`,
+    );
+    expect((await checkUngeneratableMigrations(root))[0]?.code).toBe('X_MIGRATION_UNGENERATABLE');
   });
 
   test('the cause carries the count, so a rewrite reads differently from a typo', async () => {

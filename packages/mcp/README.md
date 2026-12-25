@@ -335,8 +335,8 @@ defineAppMcp({
   Neither is `required` by the schema — the dispatcher is the one gate, so a call carrying both only
   inside `params` is read, not refused as `X_INPUT_INVALID` (#798).
 - Order: visibility (absent answer) → effect (`X_MCP_WRONG_TOOL`) → scope → arguments → the policy's
-  actor half → the `stricter` hook → preview / confirmation → `dispatch`, the flat path — same
-  audit line, same bucket.
+  actor half → the `stricter` hook → the `previewing` hook → preview / confirmation → `dispatch`, the
+  flat path — same audit line, same bucket.
 - **The stricter door** (`As of 2026-11`). `delete_resource` also runs a `write` action sent to it:
   the same preview, the same `confirmed_by_user`. `write_resource` and `read_resource` are never
   widened — a delete through `write_resource` stays `X_MCP_WRONG_TOOL`. A read through
@@ -345,21 +345,29 @@ defineAppMcp({
   dispatcher: the audit line carries `door: '<dispatcher>'`, `onAudit` reads `event.caller.door`,
   and a hand-written tool or a `runtimeTool` is handed `door` beside `input` and `ctx`.
 
-#### `split:` — envelope fields, the `stricter` hook and the `miss` hook
+#### `split:` — envelope fields and the `stricter`, `previewing` and `miss` hooks
 
-`As of 2026-12`. Three things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
-a surface that is never `'meta-split'`, a field name the envelope owns, a `stricter` or `miss` that
-is not a function):
+`As of 2026-12`. Four things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
+a surface that is never `'meta-split'`, a field name the envelope owns, a hook that is not a
+function):
 
 | `split.` | What it is | Refusal |
 |---|---|---|
 | `fields: { <name>: { description, tools?, required?, maxLength? } }` | a string field of the app's own on the envelope of the named dispatchers (default: all three): a `reason`, a change ticket. Published by `tools/list`, validated on the envelope, handed on as `door.fields`. **Never part of the action input** | undeclared, mistyped, too long, or a required one missing: invalid arguments, as for any other |
 | `stricter: (call) => boolean` | whether THIS call must come through `delete_resource`, decided from `{ caller, tool, resource, action, effect, params, fields }` — `params` already validated, the caller already in scope and admitted | demanded on `read_resource` / `write_resource`: `X_MCP_WRONG_TOOL` naming `delete_resource`, nothing ran. On `delete_resource` it is what lets a read run there, behind preview and `confirmed_by_user` |
+| `previewing: (call) => void` | asked before `delete_resource` answers in the tool's place — the framework's preview, or the confirmation prompt of a `live: true` call without `confirmed_by_user: true` — with what `stricter` gets, `params` a copy | returning (any value): that preview or prompt, byte for byte. A throw is the answer, rendered and audited once exactly as the same throw from the tool: nothing is previewed, nobody is asked to confirm |
 | `miss: (call) => void` | asked when `{ resource, action }` locates no tool this caller can see, on any of the three, with `McpSplitMiss` `{ caller, tool, resource, action, params }` — after the tenant step (`caller` is the tenant actor), `params` the envelope's object as sent, unvalidated (`{}` when absent) | returning (any value): the hidden not-found, byte for byte. A throw is the answer, rendered and audited once as a thrown refusal: a coded error's status, `meta` and docs, and its `callerFix` under `errorAudience: 'caller'` (`fix` under the default developer audience), as on any door that forwards the `tools/call` |
 
 `stricter` fails closed: anything but the literal `false` demands the stricter door, and a throw
 fails the call. It is not asked for a `delete` action, nor for a `write` already on
 `delete_resource`.
+
+`previewing` keeps a call that can never run from being rehearsed, and a user from approving it: a
+refusal that depends on `params` otherwise shows only on the commit. Throw what the tool throws,
+from one function both call. It guards no commit: a confirmed call is the tool's alone to decide, and
+the hook is not asked. Nor is it for a caller the policy's actor half refuses (that denial comes
+first), nor for an action whose input declares `live`: that one refuses in the preview it writes, so
+its unconfirmed `live: true` call gets the confirmation prompt first.
 
 `miss` turns "not found" into the app's own refusal — `X_..._NOT_CONNECTED` for a connector this
 project never added. **Decide only from what this caller may already see plus public data**: an
@@ -383,6 +391,8 @@ const ConnectorNotConnectedError = defineError({
   fix: 'connect it in the project settings',
   callerFix: 'Do not retry. Ask the user to connect it.',
 });
+/** Throws the app's coded refusal for a payment never refunded. `refundPayment` calls it too. */
+declare function assertRefundable(caller: McpCaller, paymentId: unknown): Promise<void>;
 
 defineAppMcp({
   include: 'exposed',
@@ -393,6 +403,10 @@ defineAppMcp({
     // A large refund is confirmed by the user, a small one is not.
     stricter: ({ action, params }) =>
       action === 'refundPayment' && Number(params['amountMinor']) > 10_000,
+    // Refused before the preview, so the user is never asked to approve what cannot run.
+    previewing: async ({ caller, action, params }) => {
+      if (action === 'refundPayment') await assertRefundable(caller, params['paymentId']);
+    },
     // A connector kind from the PUBLIC catalog this project never added: say so, coded. Anything
     // else — an unknown name, a typo'd action on a connected one — stays the hidden not-found.
     miss: async ({ caller, resource }) => {
@@ -985,6 +999,39 @@ lists resources per caller — what `extraRecipes` is built on.
 | `reverifyMs` | default 3,600,000: one verdict against the live server stands this long (read on `clock`, default `systemClock`), then the next call re-lists and holds it to the lock again — a remote that changes and announces nothing is caught within the hour |
 | `mcpClient({ name, url, dial, deadlineMs, auth, maxBytes?, fetch? })` | over core's `outbound()`; `maxBytes` caps one answer (default 16 MiB, `X_MCP_REMOTE_REFUSED` `transport` past it); `fetch` is the transport under `outbound()`, so the screen, deadline, cap and redirect refusal stay the client's; modern era first, the legacy handshake when the server refuses it for its era (a 400/404/405, an unknown-version/method/request JSON-RPC code, a body that is no answer — never a 429, 408 or 403; one handshake shared by concurrent first calls, and a failed one decides nothing). A `tools/list` whose cursor outlasts 50 pages is `malformed`, never a truncated list. A text-only result is a success. `X_MCP_REMOTE_REFUSED`'s `meta.failure` tells `transport` / `status` / `rpc` / `malformed` apart; a tool's own `isError` is a result. A 401 is `X_MCP_REMOTE_AUTH_REQUIRED` with `meta.resourceMetadata` |
 | `mcpOAuthClient({ clientId, clientName, redirectUri, scopes? })` | the upstream's OAuth: `begin(serverUrl)` reads RFC 9728 then RFC 8414 metadata and answers `{ authorizeUrl, handshake }` (PKCE S256 from `@ultimat3/auth`, `resource` per RFC 8707); `exchange(handshake, { code, state }, { iss })` and `refresh(handshake, token)` answer `{ accessToken, refreshToken, expiresIn }`. When the server's refresh answer carries no `refresh_token`, `refresh` answers the one it was passed (RFC 6749 §6: the old one stays valid), so storing the answer never loses it; `null` only from `exchange`. `begin` refuses a server URL or an issuer that is not `https:` (loopback `http:` aside), before fetching its metadata. `clientId` is the HTTPS URL this app serves `metadata()` at (a client ID metadata document). Keep the handshake server-side; return the token from `auth`. `iss` is the callback's own parameter, `null` when it has none, and judged when you pass it: an answer from another authorization server than the one the person was sent to is refused before the code goes anywhere (RFC 9207). `mcpIssuerMatches(handshake, iss)` is that check alone, for an app whose tokens something else trades |
+
+## Asking the server from a route: `mcpThrown`
+
+`As of 2026-12`. `server.handle` reports what a tool threw and answers JSON-RPC. A route in the same
+process that refuses its own request raises **what was thrown**, never an error made from the answer:
+the monitor counts an error object once per request, so the failure stays one event, with the tool's
+stack. An error of the route's own is a second event.
+
+```ts
+import type { McpCaller, McpServer } from '@ultimat3/mcp';
+import { mcpThrown } from '@ultimat3/mcp';
+
+declare const server: McpServer; // `defineAppMcp({ … }).server`
+declare const caller: McpCaller;
+
+const answer = await server.handle(
+  { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'exportReport', arguments: {} } },
+  caller,
+);
+const failed = mcpThrown(answer);
+if (failed !== undefined) throw failed.error;
+```
+
+`undefined` means there is nothing to raise, and the route refuses in its own words:
+
+- the call worked, or the server refused it itself: a hidden tool, a missing scope, invalid arguments;
+- the answer is a copy or came over the wire. Nothing of the throw is in the answer, so a client in
+  another process reads what it always did;
+- a production problem document would tell a client more than the answer did. A 5xx is hidden by the
+  same tables on both. A library's error whose code the app gave a status (`registerErrorStatus`), and
+  a coded throw of a prompt's reader, are not.
+
+A thrown value that is no object (`throw 'text'`) is counted each time it is reported.
 
 ## Errors
 

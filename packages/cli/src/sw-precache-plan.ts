@@ -1,6 +1,6 @@
 // What the service worker is told about: every navigable route spelled once per routed locale, and
-// the precache narrowed to the island chunks a precached page actually boots. Split from
-// `sw-artifacts.ts`, which composes the worker; this file decides its inputs.
+// the precache narrowed to what a precached page is drawn with. Split from `sw-artifacts.ts`, which
+// composes the worker; this file decides its inputs.
 
 import { localeSegment, localizePath } from '@ultimat3/core';
 import type { PrecacheAsset, PwaRoute } from '@ultimat3/pwa';
@@ -92,8 +92,9 @@ export interface PrecacheAssetInput {
   readonly locales: RoutedLocales;
   readonly islands: IslandBundle;
   readonly styles: StyleBundle;
+  /** Every framework script the build has. One rides the precache when a document names it. */
   readonly scripts: readonly { readonly url: string; readonly bytes: number }[];
-  /** The offline document's path: its islands ride the precache whatever its own route says. */
+  /** The offline document's path: what it is drawn with rides whatever its own route says. */
   readonly fallback: string;
   /**
    * `pwa.offline.image` / `pwa.offline.font`: the worker answers a failed image or font request
@@ -104,15 +105,23 @@ export interface PrecacheAssetInput {
 }
 
 /**
- * The island chunks a PRECACHED page boots, every surface stylesheet and every framework script.
- * Every island in the app was precached, so a first anonymous visit to a marketing page downloaded
- * the admin, KYC and payment islands too — 43 chunks, ~1 MB on one adopter (22.3.2). The rest are
- * cached the first time a page asks for one (`ISLAND_BASE_PATH` is a runtime asset prefix).
+ * What the PRECACHED pages and the offline document are drawn with: the island chunks they boot,
+ * the stylesheet of their surface, the framework scripts they name. Never the whole build: every
+ * island was precached once, so a first anonymous visit to a marketing page downloaded the admin,
+ * KYC and payment islands too (43 chunks, ~1 MB on one adopter, 22.3.2), and every surface's
+ * stylesheet was until 2026-12-25 (three of 170 to 230 kB for a visitor who read one public page). The
+ * rest are cached the first time a page asks for one: each URL here is under a runtime asset prefix
+ * (`RUNTIME_ASSETS`, `sw-artifacts.ts`), and one that is not would be lost to an offline page.
  *
  * Two readers of "which islands", because only one of them exists per build: the static export
  * rendered the documents and knows the chunk URLs each one names; `x dev` and the container emit
  * the worker at boot, before any page has rendered, and resolve each precached route's declared
  * island `src` against its own file — `island()` is route-module-local by construction.
+ *
+ * A stylesheet needs neither: `stylesheetOf` links a document its surface's sheet, in both. A
+ * script has the documents alone. At boot none is precached, and little is lost: the page boot and
+ * the sync worker are on personal pages only, which never are, and a page whose client router did
+ * not load is a page whose links load the next one.
  *
  * Sorted by url, because `buildPrecacheManifest` sorts its own entries but the ASSET list is what
  * decides which of two equal urls wins, and `sw.js` must be byte-identical for identical input.
@@ -132,6 +141,8 @@ export function precacheAssets(input: PrecacheAssetInput): readonly PrecacheAsse
   for (const route of input.routes.filter(navigable)) {
     const isFallback = route.path === input.fallback;
     if (!isFallback && !precached(route)) continue;
+    const stylesheet = input.styles.hrefFor(route.surface);
+    if (stylesheet !== undefined) wanted.add(stylesheet);
     const resolve = input.islands.resolverFor(route.file);
     for (const src of route.islandSources) {
       try {
@@ -150,8 +161,8 @@ export function precacheAssets(input: PrecacheAssetInput): readonly PrecacheAsse
   const chunks: PrecacheAsset[] = [
     ...input.islands.chunks.filter((chunk) => wanted.has(chunk.url)),
     ...input.islands.shared.filter((chunk) => wanted.has(chunk.url)),
-    ...input.styles.chunks,
-    ...input.scripts,
+    ...input.styles.chunks.filter((chunk) => wanted.has(chunk.url)),
+    ...input.scripts.filter((script) => wanted.has(script.url)),
   ].map((chunk) => ({ url: chunk.url, revision: chunk.url, bytes: chunk.bytes }));
   return [...chunks, ...placeholderAssets(input, new Set(chunks.map((chunk) => chunk.url)))].sort(
     (a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0),

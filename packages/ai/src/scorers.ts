@@ -141,6 +141,18 @@ export function numericTolerance(tolerance: number): Scorer {
 }
 
 /**
+ * A judge's whole reply as its score: a decimal from 0 to 1 and nothing beside it. Anything else is
+ * 0, this file's rule for a scorer that measured nothing (`clampScore`): a regression against the
+ * baseline, so `X_EVAL_THRESHOLD` names the case. Never the number a reply STARTS with, and never
+ * clamped: `8/10`, `90%` and `7` each read as a perfect 1 that way.
+ */
+function judgedScore(reply: string): number {
+  const said = reply.trim();
+  const score = /^(?:\d+|\d*\.\d+)$/.test(said) ? Number(said) : Number.NaN;
+  return score <= 1 ? score : 0;
+}
+
+/**
  * LLM-as-judge. The judge prompt is itself a versioned artifact, so a judge change is a new
  * hash and every score it produced is re-attributable. A judge whose prompt drifts silently
  * is a measuring instrument that lies.
@@ -171,9 +183,7 @@ export function llmJudge(input: {
         ...(input.judge.effort !== undefined ? { effort: input.judge.effort } : {}),
         ...(input.judge.thinking !== undefined ? { thinking: input.judge.thinking } : {}),
       });
-      // The judge is asked for a bare 0..1; anything else scores 0 rather than guessing.
-      const parsed = Number.parseFloat(generated.text.trim());
-      return Number.isNaN(parsed) ? 0 : clampScore(parsed);
+      return judgedScore(generated.text);
     },
   };
 }

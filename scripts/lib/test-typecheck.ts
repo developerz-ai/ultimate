@@ -3,6 +3,8 @@
 // configs exclude — and attribute each diagnostic to the package whose tests it belongs to.
 // No new dependency: the repo's own `typescript` devDependency is the compiler.
 
+// why: Bun copies, renames and removes no file without a shell.
+import { copyFile, rename, rm } from 'node:fs/promises';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { localBin } from './local-bin';
@@ -10,6 +12,14 @@ import { LONG_RUN_TIMEOUT_MS, run } from './run';
 
 /** The one program that reads test sources. `noEmit` there is what keeps `dist/` out of this. */
 export const TESTS_TSCONFIG = 'tsconfig.tests.json';
+
+/**
+ * What the compiler checked last time, so a file that nothing touched since is not checked again.
+ * It keys on each file's content and the compiler's version, as `tsc -b` does for every package. One
+ * program over 6,000 test files was 82 CPU-seconds on each preflight and each local gate; 14 when
+ * nothing changed. A CI runner starts without it and checks everything.
+ */
+export const TESTS_BUILD_INFO = 'node_modules/.cache/ultimate-test-typecheck/tests.tsbuildinfo';
 
 export interface TestDiagnostic {
   /** Repo-relative, so `at` opens the file. */
@@ -66,6 +76,27 @@ export interface TestTypecheckRun {
 }
 
 /**
+ * The compiler's own copy of the cache, handed back whole: agents share a checkout, and two runs
+ * writing one file would leave a torn one. The last to finish wins; either is a true record of a
+ * tree that was. `keep` false drops it: a killed compiler's is half a record.
+ */
+async function privateBuildInfo(root: string): Promise<{
+  readonly path: string;
+  readonly close: (keep: boolean) => Promise<void>;
+}> {
+  const shared = join(root, TESTS_BUILD_INFO);
+  const path = `${shared}.${String(process.pid)}-${crypto.randomUUID()}`;
+  if (await Bun.file(shared).exists()) await copyFile(shared, path);
+  return {
+    path,
+    close: async (keep) => {
+      if (keep && (await Bun.file(path).exists())) await rename(path, shared);
+      else await rm(path, { force: true });
+    },
+  };
+}
+
+/**
  * Compile and attribute. The one impure step.
  *
  * A non-zero exit with nothing this can attribute is `tsc` refusing to run (TS18003 — no inputs, a
@@ -73,17 +104,20 @@ export interface TestTypecheckRun {
  * green this whole check exists to remove.
  */
 export async function runTestTypecheck(root: string): Promise<TestTypecheckRun> {
+  const info = await privateBuildInfo(root);
+  const incremental = ['--incremental', '--tsBuildInfoFile', info.path];
   // A compiler over every test file in the tree: the long deadline, never the git-sized default.
-  const result = await run([localBin(root, 'tsc'), '--noEmit', '-p', join(root, TESTS_TSCONFIG)], {
-    cwd: root,
-    timeoutMs: LONG_RUN_TIMEOUT_MS,
-  }).catch((cause: unknown) => ({
+  const result = await run(
+    [localBin(root, 'tsc'), '--noEmit', ...incremental, '-p', join(root, TESTS_TSCONFIG)],
+    { cwd: root, timeoutMs: LONG_RUN_TIMEOUT_MS },
+  ).catch((cause: unknown) => ({
     // A compiler that will not SPAWN — no `bun install` yet — throws out of `Bun.spawn`, and an
     // uncaught throw here takes the whole `manifest` step down with a stack instead of a finding.
     ok: false,
     timedOut: false,
     output: `node_modules/.bin/tsc could not be started: ${cause instanceof Error ? cause.message : 'unknown failure'}`,
   }));
+  await info.close(!result.timedOut);
   const diagnostics = parseDiagnostics(result.output);
   return {
     diagnostics,

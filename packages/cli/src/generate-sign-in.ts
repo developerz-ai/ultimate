@@ -17,6 +17,7 @@ import { formatWritten } from './generate-format-written';
 import { APP_CONFIG, type SignInEnvKey, signInConfigEdit } from './generate-sign-in-config';
 import { appManifestIfAny, existingArtifacts } from './generate-sign-in-manifest';
 import { readSignInMode, type SignInMode, signInLabel } from './generate-sign-in-mode';
+import { signInNext } from './generate-sign-in-next';
 import { rebaseSignInRuntime } from './generate-sign-in-runtime';
 import { planWrites, writeFiles } from './generate-write';
 import { resolveDbModule } from './handle-registration';
@@ -24,6 +25,7 @@ import { resolveCatalogModule } from './i18n-audit';
 import { reproducedFlags } from './invocation-flags';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
+import { fixForReader } from './output-findings';
 import { flagBool, flagList } from './parse';
 import { onlyRestyled } from './source-layout';
 import { names, resolveLocales } from './templates';
@@ -31,6 +33,7 @@ import { authFiles } from './templates/scaffold-auth';
 import { DEV_ACTOR_FILES, signedInAuthenticatorFiles } from './templates/sign-in-authenticator';
 import { oidcEnvPrefix } from './templates/sign-in-oidc';
 import { OIDC_RUNTIME_ROUTES } from './templates/sign-in-runtime';
+import { SIGN_IN_EMAIL, SIGN_IN_PASSWORD, signInSeedFiles } from './templates/sign-in-seed';
 import { SIGN_IN_PATH } from './templates/sign-in-shared';
 
 /** The env keys an OIDC sign-in adds to `envSchema`; `SESSION_SECRET` and `APP_URL` exist already. */
@@ -138,7 +141,9 @@ export async function runSignIn(ctx: CommandContext, root: string): Promise<Comm
     mode.kind === 'oidc' ? OIDC_RUNTIME_ROUTES : undefined,
     invocation,
   );
-  const files = runtime.files;
+  // `x db seed` reads packages, so an app with no `packages/db` has nowhere to be handed a seed.
+  const seeds = new Set(dbModule === undefined ? signInSeedFiles().map((file) => file.path) : []);
+  const files = runtime.files.filter((file) => !seeds.has(file.path));
   const force = flagBool(ctx.args, 'force');
   const swap =
     mode.kind === 'oidc'
@@ -251,11 +256,28 @@ export async function runSignIn(ctx: CommandContext, root: string): Promise<Comm
     ]),
   ];
   const findings = [...follow.findings, ...swap.findings, ...configFindings, ...refreshed.findings];
+  const wrote = { count: written.length, kind: 'sign-in', name: label };
+  // Named only over a clean run, as `x g resource` does: a finding's own `fix:` comes first.
+  const next = findings.length === 0 ? await signInNext(root, ctx.env) : undefined;
+  const steps = (next?.steps ?? []).map((step) => fixForReader(step, ctx.reader));
+  const person = { email: SIGN_IN_EMAIL, password: SIGN_IN_PASSWORD };
   return {
     ok: findings.length === 0,
     command: 'g',
-    summary: msg('cli.generate.wrote', { count: written.length, kind: 'sign-in', name: label }),
-    data: { files: written, removed: [...swap.remove] },
+    summary:
+      next === undefined
+        ? msg('cli.generate.wrote', wrote)
+        : msg('cli.generate.signInNext', {
+            ...wrote,
+            ...person,
+            next: steps.join(' && '),
+            url: next.url,
+          }),
+    data: {
+      files: written,
+      removed: [...swap.remove],
+      ...(next === undefined ? {} : { next: steps, signIn: { url: next.url, ...person } }),
+    },
     lines: fileLines(written, swap.remove),
     findings,
   };

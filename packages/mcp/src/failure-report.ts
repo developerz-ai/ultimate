@@ -1,9 +1,9 @@
 // Single responsibility: what a throw owes the OPERATOR once the caller has been told a fixed
 // sentence. The cause goes on the one line the call already writes (`causeFields`), a server fault
-// goes to the error monitor once (`reportServerFault`), and app code whose throw only narrows an
-// answer — a visibility rule, a surface choice, instructions — is said rarely (`narrowed`).
+// goes to the error monitor once (`reportServerFault`, `mcpThrown` for a route that raises it again),
+// and app code whose throw only narrows an answer, such as a visibility rule, is said rarely.
 //
-// Never the arguments, on any of the three: what was thrown, and the names of what threw it.
+// Never the arguments, on any of them: what was thrown, and the names of what threw it.
 
 import type { OutageLog } from '@ultimat3/core';
 import {
@@ -14,8 +14,9 @@ import {
   stringField,
   tryUseContext,
 } from '@ultimat3/core';
-import { isCallerAbort, statusFor } from '@ultimat3/http';
+import { isCallerAbort, statusFor, toProblem } from '@ultimat3/http';
 import type { McpCaller } from './registry';
+import type { JsonRpcResponse } from './wire';
 
 /** A thrown value, boxed: `throw undefined` is a failure too, and must not read as "none". */
 export interface Thrown {
@@ -62,6 +63,45 @@ export function reportServerFault({ error }: Thrown, place: FaultPlace): void {
       extra: { surface: 'mcp', ...place.subject },
     },
   });
+}
+
+/** Beside the answer, never in it: a client in another process, or a copy, has the answer alone. */
+const answered = new WeakMap<JsonRpcResponse, Thrown>();
+
+/**
+ * `answer` is what a caller is told of `error`: keep the two together for `mcpThrown`. `named`: the
+ * answer says the error's code, and its cause by the rule `@ultimat3/http` has too. One that says
+ * neither keeps the error only when HTTP would not name it either (`X_INTERNAL`), or raising it
+ * would tell a client more than the answer did: a library's error whose code the app gave a status.
+ */
+export function answerFor(
+  answer: JsonRpcResponse,
+  error: unknown,
+  { named }: { readonly named: boolean },
+): JsonRpcResponse {
+  if (named || toProblem(error).code === 'X_INTERNAL') answered.set(answer, { error });
+  return answer;
+}
+
+/** `next` is `answer` in another envelope, so it is the answer for the same throw. */
+export function sameAnswer(answer: JsonRpcResponse, next: JsonRpcResponse): JsonRpcResponse {
+  const thrown = answered.get(answer);
+  if (thrown !== undefined) answered.set(next, thrown);
+  return next;
+}
+
+/**
+ * What was thrown behind an answer of `server.handle`, for a route that asked the server in its own
+ * process and has to refuse its own request: `throw` its `error`. That is the object the monitor
+ * already holds for this request, so the failure stays one event, with the tool's stack. An error
+ * made from the answer is a second one.
+ *
+ * `undefined` when there is nothing to raise: the call worked, the refusal was the server's own (a
+ * hidden tool, a missing scope, invalid arguments), the answer came from another process or is a
+ * copy, or raising it would tell an HTTP client more than the answer does. Refuse in your own words then.
+ */
+export function mcpThrown(answer: JsonRpcResponse | null): Thrown | undefined {
+  return answer === null ? undefined : answered.get(answer);
 }
 
 /** One limiter per function that throws: it runs per tool per list, so a line each is a flood. */

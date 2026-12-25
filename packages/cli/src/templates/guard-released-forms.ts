@@ -43,6 +43,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3kqd7d8pzpcnn', 'error'],
   ],
   'fixture-in-image': [
+    ['15lgwj21gglr8', 'warning'],
     ['19ot3mzfvfdee', 'warning'],
     ['1dl9wb8xfgcjw', 'warning'],
     ['1snvvy8ee5r8z', 'warning'],
@@ -57,6 +58,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['n8c7g0ewzgge', 'error'],
     ['wndpmcuvl3o6', 'error'],
   ],
+  'frozen-clock-limit': [['3do1pebjjtrip', 'warning']],
   'image-dimensions': [
     ['1cfzth883qzt5', 'error'],
     ['1upoweaclyd8', 'error'],
@@ -66,6 +68,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['ykx8tyxk03g8', 'error'],
   ],
   'image-excluded-import': [
+    ['15a5jork97qcu', 'warning'],
     ['1dvtze5e5hr2q', 'warning'],
     ['2117g6c5iurnp', 'warning'],
     ['24b99jby0566v', 'warning'],
@@ -248,6 +251,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3gsoj050vbe69', 'error'],
     ['3mtci6brks9i6', 'error'],
     ['3rmwdbc6jgv5q', 'error'],
+    ['ezmtekqhr53k', 'error'],
     ['zc3ghdp6xvo7', 'error'],
     ['zstqrpfs5eb7', 'error'],
   ],
@@ -273,6 +277,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['14sc1shft1opi', 'error'],
     ['1ljvva96m9b9z', 'error'],
     ['1y0y8joaqqwq4', 'error'],
+    ['2mrghorql8gkw', 'error'],
     ['38jqi2md5adsi', 'error'],
     ['3caz4m0vn66dz', 'error'],
     ['8apjndc5ybvm', 'error'],
@@ -290,6 +295,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'error-declared': ['2hj2bs2czhxnw', 'qe8afpq7pzf1'],
   'fixture-in-image': ['1m1nc3yl674ip', '1r3kgbdpwsv1h'],
   'focus-visible': ['12c0rk3ljkx6q'],
+  'frozen-clock-limit': ['3sji0vvyg420e'],
   'image-dimensions': ['3p4hkambgpb4j'],
   'image-excluded-import': ['2rripldpauffi'],
   'internal-href': ['2go8ckszr40zh', '30yj6m7mukl4i', '3e5gr6ix8bxsa'],
@@ -327,5 +333,11 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
     'cgvfv231gnvg',
     'kdo3fxwgix3j',
   ],
-  'unzoned-date': ['1m46q3h8t4v7v', '1siep3fqscks4', '20x6l238r09jk', '3jzdaqcytkgil'],
+  'unzoned-date': [
+    '1m46q3h8t4v7v',
+    '1siep3fqscks4',
+    '20x6l238r09jk',
+    '2qeoasyianqs8',
+    '3jzdaqcytkgil',
+  ],
 };

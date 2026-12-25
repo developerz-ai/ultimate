@@ -37,6 +37,12 @@ export interface BridgeResult {
    * Handled as a re-snapshot, which is exactly the fallback the reconnect budget already pays for.
    */
   readonly refill: boolean;
+  /**
+   * The rows moved, and what they are now is the read's to say: the window is read on this change,
+   * and what moved goes out as patches (`live-reread.ts`). `refill` beside it is for a caller that
+   * knows only that.
+   */
+  readonly reread?: true;
 }
 
 export const NO_CHANGE: BridgeResult = { patches: [], refill: false };
@@ -108,6 +114,12 @@ export function patchFromChange(change: ChangeEvent): RowPatch | null {
  * The seam to `@ultimat3/query`. Everything else in this package talks to `IncrementalMatcher`, so
  * swapping the matcher — or adopting an external protocol's, per the risk register — touches this
  * function only.
+ *
+ * It decides WHETHER the window moved, and answers a row that leaves by its id. The row that enters
+ * or changes is the read's to say: a `ChangeEvent` carries what is stored, and `sql` may mask,
+ * shorten or compute any of it, or leave it out of some rows, and nothing in a `LiveQuery` tells.
+ * `projection` is for a caller that knows better: its read hands these columns on as they are
+ * stored, in every row, so a patch may be cut from the change. `query({ live: true })` passes none.
  */
 export function matcherFor(live: LiveQuery, projection?: () => Projection): IncrementalMatcher {
   return {
@@ -124,18 +136,14 @@ export function matcherFor(live: LiveQuery, projection?: () => Projection): Incr
         row,
         ...(change.before === null ? {} : { before: change.before }),
       });
-      // The window's own rows are the fallback, so a matcher built without a `projection` reader
-      // still narrows once the window holds anything — `live-definition.ts` supplies one because
-      // an EMPTY window is the case rows cannot answer.
-      return toBridgeResult(patches, change, projection?.() ?? projectionOf(rows));
+      return toBridgeResult(patches, change, projection?.());
     },
   };
 }
 
 /**
- * The columns a query's result set actually carries, learned from the rows it returned. `undefined`
- * means nothing has been read yet, and then nothing is narrowed — the shape is unknown, and
- * inventing one would drop columns a caller is owed.
+ * The columns a result set carries as they are stored. `undefined` means nobody vouched for any, and
+ * then no row is sent out of a change: the window is read (`BridgeResult.reread`).
  */
 export type Projection = ReadonlySet<string> | undefined;
 
@@ -156,8 +164,7 @@ export const projectionOf = (rows: readonly LiveRow[]): Projection =>
  * `id` always survives: it is the row's identity on the wire, and `applyToWindow` and every client
  * store key by it.
  */
-export function narrowRow(row: JsonObject, projection: Projection): JsonObject {
-  if (projection === undefined) return row;
+export function narrowRow(row: JsonObject, projection: ReadonlySet<string>): JsonObject {
   const out: JsonObject = {};
   for (const key of Object.keys(row)) {
     if (key === 'id' || projection.has(key)) out[key] = row[key] as JsonObject[string];
@@ -171,6 +178,10 @@ export function toBridgeResult(
   change: ChangeEvent,
   projection?: Projection,
 ): BridgeResult {
+  if (projection === undefined && patches.some((patch) => patch.kind !== 'remove')) {
+    return { patches: [], refill: true, reread: true };
+  }
+  const columns: ReadonlySet<string> = projection ?? new Set();
   const out: RowPatch[] = [];
   let refill = false;
   for (const patch of patches) {
@@ -179,7 +190,7 @@ export function toBridgeResult(
         out.push({
           op: 'insert',
           id: patch.row.id,
-          row: narrowRow(patch.row, projection),
+          row: narrowRow(patch.row, columns),
           lsn: change.lsn,
           index: patch.position,
         });
@@ -190,7 +201,7 @@ export function toBridgeResult(
           id: patch.row.id,
           row: narrowRow(
             { id: patch.row.id, ...changedColumns(change.before, patch.row) },
-            projection,
+            columns,
           ),
           lsn: change.lsn,
           index: patch.position,

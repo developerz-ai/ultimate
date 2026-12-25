@@ -8,6 +8,7 @@ import type { ErrorAudience } from '@ultimat3/core';
 import { fixFor, isJsonObject, logger, spellFix, stringField } from '@ultimat3/core';
 import type { McpCatalogNameSource } from './catalog-errors';
 import { McpCatalogToolDuplicateError, McpCatalogUnresolvedError } from './catalog-errors';
+import { answerFor } from './failure-report';
 import { asFrameworkError, forAudience } from './framework-error';
 import type { McpSplitOptions } from './meta-split-options';
 import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
@@ -98,12 +99,13 @@ export function catalogRefusal(
     audience,
   );
   const fix = spellFix(fixFor(shown, audience));
-  return errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
+  const told = errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
     code: shown.code,
     cause: shown.cause,
     fix,
     ...(shown.docs === undefined ? {} : { docs: shown.docs }),
   });
+  return answerFor(told, error, { named: true });
 }
 
 export interface CatalogBoot {

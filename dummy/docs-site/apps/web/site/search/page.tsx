@@ -18,7 +18,7 @@ export const config = defineRoute({
   render: 'static',
   // `idle`, not `interaction`: a pasted `/search?q=…` runs its query on arrival, with no click.
   hydrate: 'idle',
-  offline: 'precache',
+  offline: 'runtime',
   // measured: 17565 B (2026-11-06; `x verify --only budgets`): the island chunk 15,753 + the inline
   // runtime 1,812 — why: the island ranks with `searchDocs` and its tokenizer
   // (`@ultimat3/manifest/docs-search`, a few kB) and reads the static index through core's one

@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises'; // why: Bun has no directory listing primitive.
-import { jobOf, readWorkflow, text } from './lib/ci-workflow-read';
+import { expr, jobOf, readWorkflow, text } from './lib/ci-workflow-read';
 import { repoRoot } from './lib/run';
 import { evaluateIf } from './lib/workflow-if';
 
@@ -54,6 +54,25 @@ describe('unit · workflows · nothing checks main alone', () => {
     }
     expect(mainOnly, 'add `pull_request:` with the push paths, or a PUBLISHERS row').toEqual([]);
     expect(pathsDiffer, 'a pull request must watch the paths main does').toEqual([]);
+  });
+
+  // One group for every push to main let a second merge end the first one's run: its verdict was
+  // `cancelled`, and a red the second merge happened to mend was never seen (ci.yml, `concurrency`).
+  test('no push to main ends the run of another: only a pull request`s newer push does', async () => {
+    const checked: string[] = [];
+    for (const file of files) {
+      const on = await triggersOf(file);
+      if (!pushesMain(on['push']) || Object.hasOwn(PUBLISHERS, file)) continue;
+      const { group, 'cancel-in-progress': cancel } = (await readWorkflow(file)).concurrency ?? {};
+      expect(text(group), file).toEndWith(
+        expr("github.event_name == 'pull_request' && github.ref || github.sha"),
+      );
+      expect(text(cancel), file).toStartWith(
+        expr("github.event_name == 'pull_request'").replace(/ \}\}$/, ''),
+      );
+      checked.push(file);
+    }
+    expect(checked).toContain('workflow-lint.yml');
   });
 
   test('every publisher named here is still a workflow pushed on main', async () => {

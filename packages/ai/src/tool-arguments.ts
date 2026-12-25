@@ -1,11 +1,13 @@
 // Single responsibility: reading a tool call's argument STRING, and deciding what an unreadable
 // one means once the turn's stop reason is known. One copy for both wire formats, streamed or not.
 //
-// "The arguments are not JSON" is two different events, and neither is the provider being
+// "The arguments are not JSON" is three different events, and none is the provider being
 // unavailable — which is what both wires used to report it as, under the one code this package
 // classifies retryable, with the answer already billed:
 //   - the turn was CUT OFF mid-arguments. The stop reason says so, and the fragment is dropped: a
 //     fragment is never a call, and `llm()` / `agent()` refuse a truncated turn before reading it.
+//   - the turn was REFUSED mid-arguments: a classifier stops a stream wherever it stands. The
+//     fragment is dropped the same way, and the refusal keeps its category and its explanation.
 //   - the turn FINISHED and the model wrote broken JSON. That is `X_LLM_TOOL_ARGUMENTS_INVALID`,
 //     thrown with the usage the provider reported, so the gateway records the bill instead of
 //     releasing the reservation and nothing retries a request that was answered.
@@ -15,7 +17,6 @@ import { AiProviderUnexpectedError, LlmToolArgumentsError } from './answer-error
 import { billedCall } from './billed';
 import type { ModelId } from './models';
 import type { StopReason, TokenUsage } from './provider';
-import { isTruncated } from './provider';
 
 /** A tool call whose arguments could not be read. Never the text: it is the model's, unscreened. */
 export interface MalformedToolCall {
@@ -49,9 +50,30 @@ export function parseToolArguments(raw: string): Record<string, unknown> | undef
 }
 
 /**
+ * Whether a turn that stopped for this reason ended before the call it was writing did. Every
+ * reason is a case, so one added to `StopReason` is a type error here until it is decided.
+ */
+function cutsACall(reason: StopReason): boolean {
+  switch (reason) {
+    case 'max_tokens':
+    case 'model_context_window_exceeded':
+    case 'refusal':
+      return true;
+    case 'end_turn':
+    case 'tool_use':
+    case 'pause_turn':
+    // The caller's own string can end a call, and no reader refuses this reason: passing it would
+    // drop the call without a word.
+    case 'stop_sequence':
+      return false;
+  }
+}
+
+/**
  * Refuse a FINISHED turn that carried unreadable arguments. Called by a provider once usage is
  * known — on a stream that is the last frame, long after the call closed — so the error can say
- * what the answer cost. A truncated turn passes: its fragments were already dropped.
+ * what the answer cost. A truncated or refused turn passes: its fragments were already dropped, and
+ * its stop reason is what the caller has to read.
  */
 export function assertToolArguments(turn: {
   readonly provider: string;
@@ -63,6 +85,9 @@ export function assertToolArguments(turn: {
   /** The raw finish reason, when the wire did not know it (`openai-wire.ts`). */
   readonly unknownFinish?: string | undefined;
 }): void {
+  // Before the raw reason is judged: `message.refusal` says a turn was declined, whatever word the
+  // endpoint ended it with.
+  if (cutsACall(turn.stopReason)) return;
   // A reason nobody knows is not truncation. A turn that is whole was read as a stop; one that is
   // not — arguments that do not parse — or one the endpoint itself called an `error`, is refused
   // by name, with its bill, instead of being guessed at.
@@ -76,7 +101,7 @@ export function assertToolArguments(turn: {
     });
   }
   const first = turn.malformed[0];
-  if (first === undefined || isTruncated(turn.stopReason)) return;
+  if (first === undefined) return;
   throw new LlmToolArgumentsError({
     provider: turn.provider,
     model: turn.model,

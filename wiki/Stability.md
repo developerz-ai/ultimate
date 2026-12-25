@@ -1,6 +1,6 @@
 # Stability
 
-**From v31: at most one major every 90 days, and a removal is deprecated for at least one minor first. Fixes, security fixes included, ship on the latest major only.** The cadence and the deprecation are refused by a script, not remembered by a person — the table at the bottom names the code.
+**From v31: at most one major every 90 days, and a removal is deprecated for at least one minor first. Fixes, security fixes included, ship on the latest major only.** 31, 32 and 33 came faster: 31.0.0 started the count with the breaks queued until then, and the owner let 32.0.0 (Solid 2) and 33.0.0 (Bun 1.5.0) ship early ([rulings](#cadence)). The cadence and the deprecation are refused by a script, not remembered by a person — the table at the bottom names the code.
 
 **Next major window:** opens on `2027-03-20`, 90 days after 33.0.0 (2026-12-20). The bump that ships a major rewrites this line (`scripts/release.ts`).
 
@@ -78,6 +78,8 @@ The next 90-day window is counted from the 33.0.0 release date. Each ruling is o
 ## Which major gets fixes
 
 **The latest one, and no other.** Every fix, security fixes included, ships on the latest major (`npm view @ultimat3/core version`). To get one, an app upgrades, one major per `x upgrade` run ([Upgrading](Upgrading)), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last of their lines.
+
+No branch is kept for an older major, and nothing is backported, a security fix included: its tags and its npm versions stay, and nothing is added to them.
 
 A release is cut from `main` and nowhere else: `release-tag.yml` starts on no other branch. A prerelease (`X.0.0-next.1`) is the one exception: its tag may name a commit on `next` too, and npm serves it as `next`, never as `latest`. Publishing a version of an older major than npm's `latest` is refused before the publish job starts (`scripts/dist-tag.ts`, `X_RELEASE_VERSION_INVALID`).
 

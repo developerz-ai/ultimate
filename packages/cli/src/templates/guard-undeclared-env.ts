@@ -189,6 +189,10 @@ const recordOpen = (text: string, call: RegExpMatchArray): number | undefined =>
   return named === null ? undefined : named.index + named[0].length - 1;
 };
 
+/** \`app.config.ts\` as the file at \`path\` imports it: one level up per directory it sits in. */
+const configFrom = (path: string): string =>
+  \`\${'../'.repeat(path.split('/').length - 1)}app.config\`;
+
 /** A \`defineEnv(\` record in app source naming a key \`envSchema\` does not: invisible to \`x env\`. */
 const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readonly Finding[] => {
   const text = blank(file.source);
@@ -202,7 +206,7 @@ const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readon
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, call.index)} hands defineEnv a record declaring \${name}, which envSchema in app.config.ts does not — x env check, x env example, x secrets and x deploy never ask for it\`,
-        fix: \`add \${name}: { type: 'string', description: '…' } to envSchema in app.config.ts, read it as envSchema.\${name} in \${file.path}, then: x env example\`,
+        fix: \`add \${name}: { type: 'string', description: '…' } to envSchema in app.config.ts, then in \${file.path} import { envSchema } from '\${configFrom(file.path)}' and hand defineEnv envSchema.\${name}, then: x env example\`,
         at: file.path,
       });
     }
@@ -226,7 +230,7 @@ export function undeclaredEnv(files: readonly SourceFile[], config: string): rea
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, match.index)} reads \${match[0]}, which app.config.ts does not declare — x env check never asks for it, so a deploy without it boots and fails at the first read\`,
         // Second branch: a value \`bun build --define\` bakes in is no runtime env, and no deploy sets it.
-        fix: \`\${name}: { type: 'string', description: '…' },   // into envSchema in app.config.ts, read it as env.\${name} in \${file.path}, then: x env example. A build-time constant, not runtime env: declare const \${name}: string in a .d.ts, read \${name} in place of \${match[0]}, and bun build --define \${name}='"…"'\`,
+        fix: \`\${name}: { type: 'string', description: '…' },   // into envSchema in app.config.ts, then in \${file.path} import { env } from '\${configFrom(file.path)}' and read env.\${name}, then: x env example. A build-time constant, not runtime env: declare const \${name}: string in a .d.ts, read \${name} in place of \${match[0]}, and bun build --define \${name}='"…"'\`,
         at: file.path,
       });
     }

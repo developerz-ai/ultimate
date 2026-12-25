@@ -65,6 +65,13 @@ A transaction idle past its bound is closed by the server, `X_DB_STATEMENT_FAILE
 frees the slot and its row locks past a handler's hung `await`. Do slow outbound work before opening
 one.
 
+**A `sync` node reads on every change that moves a live window** (`As of 2026-12`): the query as declared,
+once per window and node, for all the changes that arrive together, at most 8 at once out of its 10
+connections. Subscribes take the rest. Its load on Postgres follows the write rate of the tables your
+live queries read, times the nodes that have the window open, and not the number of sockets. The span
+`live.rerun <query>` counts the reads; the index is the one the query's `.where()` and `.orderBy()` ask
+for ([what a change reads](../../wiki/Queries-And-Live-Queries.md#what-a-change-to-a-live-query-reads)).
+
 **A worker's pool is its job slots + 3** (`As of 2026-12`, `workerPoolFor`,
 [`packages/db/src/pool-worker.ts`](../../packages/db/src/pool-worker.ts)). Slots are Σ
 `jobs.concurrency` over the queues it serves, capped by `jobs.maxInFlight`; the 3 are the worker's
@@ -215,7 +222,29 @@ the database needs two roles, and which is which is the deployment's job.
 |---|---|
 | PGlite (`x dev`, `x db migrate` with no `DATABASE_URL`) | the framework: it creates both, the migrate step holds `x_migrator` (taking over what PGlite's superuser already owned in `public`), and `x dev` serves as `x_app` |
 | test services | `acquireWorkerDatabase({ rowSecurity: true })`: migrated as `x_migrator`, the suite's URL is `x_app` |
-| production | **the operator.** The names are yours; the boot never reads one. `ROLE=migrate`'s `DATABASE_URL` is the migrator, every serving role's is the app role. Grants on every table, the `x_*` ones included, are yours too (`alter default privileges for role <migrator> … to <app>`) |
+| production | **the operator.** The names are yours; the boot never reads one. `ROLE=migrate`'s `DATABASE_URL` is the migrator, every serving role's is the app role. Grants on every table, the `x_*` ones included, are yours too (`alter default privileges for role <migrator> … to <app>`). `execute` on `ultimate_partitions` is the one that is not: the migration that writes the function gives it to each role that may `insert` into a partitioned table by then, and the `partitions()` job of a role granted later prints the `grant` |
+
+**The app role must not hold CREATE on the schema, and owns nothing in it.** What it puts there can
+run with the migrator's rights during a migration. Every role holds it, through PUBLIC, on a database made by Postgres 14 or
+older. The next migration `x db gen` writes takes it away where the migrator owns the schema. Where
+it does not, run this once as the owner; `x doctor` with a serving role's `DATABASE_URL` warns until
+it is done:
+
+```sql
+grant create on schema public to <migrator>;
+revoke create on schema public from public;
+```
+
+That same migration stops before its first change, `X_DB_ROW_SECURITY_BYPASSED`, when a serving role owns
+a table, a function or anything else there. **Another tool's role is a serving one when it may `insert`
+into a table under a policy or an `x_*` one**, by its own grant or through a role it is in:
+
+| The other tool | Give it |
+|---|---|
+| creates in the schema, and writes to no such table | a `grant create` of its own, before the migration |
+| writes to such a table | a schema of its own for what it owns: `create schema <tool> authorization <its role>`, then `alter table <its table> set schema <tool>` |
+
+`x doctor` with that role's `DATABASE_URL` names each object before the migration does.
 
 `X_DB_ROW_SECURITY_BYPASSED` is the boot refusing to serve as a role Postgres would exempt — a
 superuser, a `bypassrls` role, or the owner of a tenant table — because under that role every

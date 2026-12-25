@@ -26,8 +26,8 @@ const cacheLine = (feature: NameSet, live: boolean): string =>
 /**
  * The projection a read answers through: the slice's `<Feature>View`, the shape its actions
  * already answer — so a column added to the entity reaches the wire only by an edit to the view,
- * and the tenant column never does. Live too: `@ultimat3/realtime` narrows every patch to the
- * columns the snapshot's rows carry (`narrowRow`).
+ * and the tenant column never does. Live too: a change has the window read again, and a patch
+ * holds what this read returned.
  */
 const viewProjection = (feature: NameSet): string => `
 /**

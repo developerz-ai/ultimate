@@ -14,6 +14,7 @@ import { KIT_FORM_NAME, kitFormHash } from '../../packages/cli/src/app-kit-forms
 import { quoteArg } from '../../packages/cli/src/shell-quote';
 import { RELEASED_KIT_FORMS } from '../../packages/cli/src/templates/kit-released-forms';
 import { names } from '../../packages/cli/src/templates/naming';
+import { asksToWrite, parseScriptArgs } from './args';
 import { git } from './release-due-git';
 import { repoRoot } from './run';
 import { ScriptError } from './script-error';
@@ -166,15 +167,16 @@ ${rows.join('\n')}
 };
 
 if (import.meta.main) {
+  const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
   const rendered = renderForms(withRecorded(await releasedForms(root), RELEASED_KIT_FORMS));
-  if (process.argv.includes('--write')) await Bun.write(join(root, FORMS_FILE), rendered);
+  if (asksToWrite(args)) await Bun.write(join(root, FORMS_FILE), rendered);
   const current = await Bun.file(join(root, FORMS_FILE))
     .text()
     .catch(() => '');
   const ok = current === rendered;
   console.log(
-    process.argv.includes('--json')
+    args.json
       ? JSON.stringify({ ok, file: FORMS_FILE })
       : ok
         ? `✓ ${FORMS_FILE} holds every released kit form`

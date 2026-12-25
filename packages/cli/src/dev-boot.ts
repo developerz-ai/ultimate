@@ -24,6 +24,8 @@ import { portTakenError } from './dev-lock';
 import { createStatementLedger } from './dev-n-plus-one';
 import type { DevState } from './dev-rebuild';
 import { buildGeneration, devRebuilder } from './dev-rebuild';
+import type { RefreshOutcome } from './dev-refresh';
+import { devRefresh } from './dev-refresh';
 import { devRouteTable } from './dev-route-table';
 import { createTraceRecorder } from './dev-traces';
 import { watchTree } from './dev-watch-tree';
@@ -87,7 +89,13 @@ export interface StartDevOptions {
   readonly tls?: ListenerTls;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly roles?: readonly Role[];
-  readonly onReload?: (file: string, durationMs: number) => void;
+  /** `tabs` is what the open tabs were told; none is ever open without `refreshTabs`. */
+  readonly onReload?: (file: string, durationMs: number, tabs: RefreshOutcome) => void;
+  /**
+   * An open tab refreshes itself once a save is served (`dev-refresh.ts`). `x dev` asks for it; a
+   * scratch server (`x shot`, `x profile`) and a test boot the same way and leave the page alone.
+   */
+  readonly refreshTabs?: boolean;
   /**
    * A save this process cannot serve: it reached a module that defines a primitive
    * (`takeStalePins`), or changed what the boot mounted (`dev-rebuild-remount.ts`). Given, it is
@@ -277,6 +285,16 @@ async function bootDev(
   // ttl); attached, so a tag bust reaches it too. Released with the roles.
   const { isr, release: releaseIsr } = attachedIsr({ buildId });
   acquired.push(releaseIsr);
+  /** What keeps the build red now: a tab is never refreshed into one of these. */
+  const waitsFor = (): readonly string[] =>
+    [...state.appFindings, ...(state.reloadFinding === undefined ? [] : [state.reloadFinding])].map(
+      (finding) => finding.code,
+    );
+  const refresh =
+    options.refreshTabs === true
+      ? devRefresh({ devUrl: () => server.url, waitsFor: waitsFor() })
+      : undefined;
+  if (refresh !== undefined) acquired.push(() => refresh.close());
   const { routes, theme, speculation, zone, inlineStyles, mcpPath, mcpPaths } = await devRouteTable(
     {
       isr,
@@ -291,6 +309,7 @@ async function bootDev(
       rateLimitStore: appRuntime?.rateLimitStore ?? runtime.rateLimitStore,
       appRoutes: plainRoutes(appRuntime?.routes),
       images: appRuntime?.images,
+      refresh,
     },
   );
 
@@ -329,6 +348,8 @@ async function bootDev(
     // `serve.ts` boots through the same `startRoles` and passes nothing (axiom 6).
     devNotices: (ctx: RequestContext): readonly OverlayNotice[] =>
       statements.repeatsFor(asCtx(ctx)).map(loopFacts).map(loopNotice),
+    // The overlay is a page too: the tab that shows an error leaves it with the save that repairs it.
+    ...(refresh === undefined ? {} : { devHead: () => refresh.tag() }),
     // The read-replica scope, opened per request. Absent for every app that names no
     // `DATABASE_REPLICA_URL` — which is every embedded boot by construction, since PGlite has no
     // standby — so this key does not exist on a homework app's boot at all.
@@ -342,12 +363,20 @@ async function bootDev(
   });
   acquired.push(() => running.stop());
 
-  const rebuild = devRebuilder(options, state, isr, () => running.refreshDevices());
+  // Told from `onReload` alone: it is called once this process serves the generation, and never for a
+  // restart, whose fresh process the tabs find by themselves.
+  const onReload = (file: string, durationMs: number): void => {
+    const tabs = refresh?.land(file, waitsFor()) ?? { tabs: 0, waitsFor: [] };
+    options.onReload?.(file, durationMs, tabs);
+  };
+  const rebuild = devRebuilder({ ...options, onReload }, state, isr, () =>
+    running.refreshDevices(),
+  );
   // Watched one directory at a time, so an ignored one costs no descriptor at all — `dev-watch.ts`
   // decides which, from the app's own `.gitignore`. A recursive watch on the root registered one
   // inotify descriptor per directory in the tree, `.git/`, `node_modules/` and the `.x/` this
   // process writes to included, and filtered the events afterwards.
-  const watcher = watchTree({ root: options.root, onChange: rebuild });
+  const watcher = watchTree({ root: options.root, onChange: rebuild, onSave: refresh?.touch });
 
   server = {
     // Dialable, never Bun's `http://0.0.0.0:<port>`: the lock, `x shot` and `/_x` read this.

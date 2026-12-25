@@ -20,6 +20,112 @@ function unbrokenParagraph(count: number): string {
   return Array.from({ length: count }, (_, i) => `token${i}`).join(' ');
 }
 
+/**
+ * Whether `chunks`, read in order, are the text: each one a verbatim slice of it, each starting no
+ * later than the first character not yet covered, and nothing left over but whitespace. Overlap
+ * repeats a tail, so the slice that reaches furthest is the one taken.
+ */
+function rebuilds(text: string, chunks: readonly { readonly text: string }[]): boolean {
+  let covered = 0;
+  for (const { text: piece } of chunks) {
+    const gap = text.slice(covered).search(/\S/);
+    const at = text.lastIndexOf(piece, gap === -1 ? covered : covered + gap);
+    if (at === -1) return false;
+    covered = Math.max(covered, at + piece.length);
+  }
+  return text.slice(covered).trim() === '';
+}
+
+describe('chunkDocument() indexes the text it was given', () => {
+  // Each lost or gained characters: the sentence split cut at every `.`, `!` and `?`, and the
+  // pieces were joined again with a space.
+  test.each([
+    'The plan costs $19.99 a month.',
+    'Read https://docs.example.com/v2.1/setup?tab=all#top, then run it.',
+    'Put it in .env holds the key. ...and so on',
+    'Upgrade from 34.2.0 to 34.3.0-rc.1; see CHANGELOG.md!',
+    'const ok = value !== null && a?.b !== c?.d;',
+    '- one\n- two\n\n```ts\nif (x) {\n  run();\n}\n```',
+    'Wait...what?! Yes.No.',
+  ])('one chunk is the text: %j', (text) => {
+    expect(chunkDocument({ id: 'd', text }).map((piece) => piece.text)).toEqual([text]);
+  });
+
+  test('a price split off by the budget is still a price', () => {
+    const text = Array.from({ length: 30 }, (_, n) => `Item ${n} is $${n}.99 today.`).join(' ');
+    const chunks = chunkDocument({ id: 'd', text, size: 16, overlap: 0 });
+    expect(chunks.length).toBeGreaterThan(5);
+    expect(chunks.map((piece) => piece.text).join(' ')).toBe(text);
+  });
+
+  test('the chunks of any text, joined, are the text unchanged', () => {
+    const parts = [
+      ...[
+        'a',
+        'Bc',
+        'word',
+        '19.99',
+        'v2.1.0',
+        'a.b/c?d=e',
+        '.env',
+        '...',
+        '!',
+        '?!',
+        'x'.repeat(90),
+      ],
+      ...[
+        '。',
+        'é',
+        '🧾',
+        '👩‍💻',
+        '\u0000',
+        '`{}`',
+        ' ',
+        '  ',
+        '\t',
+        '\n',
+        '\n\n',
+        '\r\n',
+        '\r\n\r\n',
+        '. ',
+      ],
+    ];
+    // A fixed generator (mulberry32), so a failure names a text that fails again.
+    let state = 7;
+    const random = (below: number): number => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % below;
+    };
+    for (let round = 0; round < 1_500; round += 1) {
+      const text = Array.from({ length: random(60) }, () => parts[random(parts.length)]).join('');
+      const size = 1 + random(24);
+      const overlap = random(size);
+      const chunks = chunkDocument({ id: 'd', text, size, overlap });
+      expect({ text, size, overlap, same: rebuilds(text, chunks) }).toEqual({
+        text,
+        size,
+        overlap,
+        same: true,
+      });
+      for (const piece of chunks) {
+        expect(piece.tokens).toBeLessThanOrEqual(size);
+        expect(piece.tokens).toBe(estimateTextTokens(piece.text));
+        expect(piece.text).toBe(piece.text.trim());
+        expect(piece.text).not.toBe('');
+      }
+    }
+  });
+
+  test('a long run of blanks between two words is neither a chunk nor a stall', () => {
+    const text = `one.${' '.repeat(200_000)}two`;
+    const chunks = chunkDocument({ id: 'd', text, size: 8, overlap: 2 });
+    expect(chunks.map((piece) => piece.text)).toEqual(['one.', 'two']);
+    expect(chunkDocument({ id: 'd', text: ' \n\n \t ' })).toEqual([]);
+  });
+});
+
 describe('chunkDocument() wraps what the sentence split could not break', () => {
   test('a paragraph with no terminator is wrapped to the budget instead of passed through', () => {
     const text = unbrokenParagraph(400);
@@ -27,9 +133,7 @@ describe('chunkDocument() wraps what the sentence split could not break', () => 
 
     expect(chunks.length).toBeGreaterThan(1);
     for (const piece of chunks) {
-      // The join adds a space per unit, so the budget is a budget and not an identity — but a
-      // chunk twice the declared size is the truncation bug the ceiling exists to prevent.
-      expect(piece.tokens).toBeLessThanOrEqual(SIZE * 1.5);
+      expect(piece.tokens).toBeLessThanOrEqual(SIZE);
     }
   });
 

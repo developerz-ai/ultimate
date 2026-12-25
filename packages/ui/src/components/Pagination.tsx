@@ -7,7 +7,9 @@ import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
+import { solid } from '../theme/solid-adapter';
 import { Button } from './Button';
+import { keepFocus } from './focus-kept';
 import { Link } from './Link';
 import styles from './Pagination.module.scss';
 
@@ -63,6 +65,7 @@ export type PaginationProps = PaginationCallbackProps | PaginationLinkProps;
 
 export function Pagination(props: PaginationProps): JSX.Element {
   const ui = useUi();
+  let nav: HTMLElement | undefined;
   const label = (direction: PageDirection): string =>
     direction === 'prev'
       ? (props.labelPrevious ?? ui.t(UI_KEYS.previous))
@@ -104,7 +107,8 @@ export function Pagination(props: PaginationProps): JSX.Element {
    * `.next` pins it to the trailing edge, so it never moves between the first page and the second.
    */
   const side = (direction: PageDirection): JSX.Element => {
-    const to = cursor(direction);
+    // Read in link mode only: a button built from it was built again under the key that paged.
+    const to = props.hrefFor === undefined ? undefined : cursor(direction);
     const place = direction === 'next' ? styles['next'] : undefined;
     if (props.hrefFor !== undefined && to !== undefined) {
       return (
@@ -163,8 +167,20 @@ export function Pagination(props: PaginationProps): JSX.Element {
     );
   };
 
+  keepFocus(
+    solid(),
+    () => nav,
+    () => [exhausted('prev'), exhausted('next'), hasPrevious(), props.firstHref, props.onFirst],
+  );
+
   return (
-    <nav class={cx(styles['pagination'], props.class)} aria-label={ui.t(UI_KEYS.page)}>
+    <nav
+      ref={(el: HTMLElement) => {
+        nav = el;
+      }}
+      class={cx(styles['pagination'], props.class)}
+      aria-label={ui.t(UI_KEYS.page)}
+    >
       {first()}
       {hasPrevious() ? side('prev') : null}
 

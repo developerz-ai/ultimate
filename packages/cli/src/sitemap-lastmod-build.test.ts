@@ -1,6 +1,6 @@
-// `x build --target docker` with `seo.sitemap.lastmod: 'git'`, end to end but for the daemon: a real
-// repository, the real command, and a `docker build` that does what `COPY . .` does. The dates in
-// the image are git's, the next build moves none of them, and the source tree is left as it was.
+// `x build` with `seo.sitemap.lastmod: 'git'`, end to end but for the daemon: a real repository, the
+// real command, and a `docker build` that does what `COPY . .` does. The dates in the image are
+// git's, whether `x` built it or only recorded them for a builder it does not run.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun has no recursive copy and creates no directory by itself.
@@ -19,7 +19,11 @@ import { linkOnce } from './link-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import { workspaceRoot } from './scaffold-typecheck-fixture';
+import { siteSeo } from './site-seo';
 import { LASTMOD_RECORD, lastmodOf, resetLastmodCache } from './sitemap-lastmod';
+import { imageRules } from './templates/guard-dockerignore-rules';
+import { names } from './templates/naming';
+import { containerFiles } from './templates/scaffold-container';
 
 const HOME = 'apps/web/site/page.tsx';
 const PRICES = 'apps/web/site/prices/page.tsx';
@@ -182,5 +186,162 @@ describe("x build --target docker, seo.sitemap.lastmod: 'git'", () => {
     expect([result.ok, warnings]).toEqual([true, undefined]);
     expect(asked.filter((line) => line.startsWith('git'))).toEqual([]);
     expect(await Bun.file(join(image, LASTMOD_RECORD)).exists()).toBe(false);
+  });
+});
+
+describe('x build --record-lastmod, for an image x does not build', () => {
+  /** The command, and every program it ran. Nothing here may reach a daemon. */
+  const record = async (from = root) => {
+    const asked: string[] = [];
+    const context: CommandContext = {
+      args: parseArgs(['build', '--record-lastmod'], SPECS),
+      cwd: from,
+      runner: async (argv, options) => {
+        asked.push(argv.join(' '));
+        return exec(argv, { ...options, env: tree.gitEnv });
+      },
+      env: {},
+      bunVersion: REQUIRED_BUN,
+    };
+    return { result: await buildCommand.run(context), asked };
+  };
+
+  /** The context `docker/build-push-action` sends for `context: .`, by the ignore file of `x new`. */
+  const sent = async (image: string, from = root): Promise<void> => {
+    const ignore = containerFiles(names('dated')).find((file) => file.path.endsWith('ignore'));
+    const letInBy = imageRules(String(ignore?.contents));
+    await cp(from, image, {
+      recursive: true,
+      filter: (path) => path === from || letInBy(path.slice(from.length + 1)) !== undefined,
+    });
+  };
+
+  /** `[<loc>, <lastmod>]` for each `<url>` the image's web role writes. */
+  const sitemapIn = async (image: string) => {
+    resetLastmodCache();
+    const { sitemaps } = await siteSeo({
+      baseUrl: 'https://dated.test',
+      environment: 'production',
+      sitemap: { extra: [], lastmod: 'git' },
+      root: image,
+    });
+    return (sitemaps[0]?.xml ?? '')
+      .split('<url>')
+      .slice(1)
+      .map((url) => [/<loc>([^<]+)</.exec(url)?.[1], /<lastmod>([^<]+)</.exec(url)?.[1]])
+      .sort();
+  };
+
+  test('a context sent after it dates every page of the sitemap by its commit', async () => {
+    await app('git');
+    const { result, asked } = await record();
+    expect([result.ok, result.findings ?? []]).toEqual([true, []]);
+    expect(result.data).toMatchObject({
+      artifact: LASTMOD_RECORD,
+      pages: [
+        { file: HOME, lastmod: FIRST },
+        { file: PRICES, lastmod: SECOND },
+      ],
+    });
+    // It builds nothing and runs no gate: git is the one program asked.
+    expect(asked.filter((line) => !line.startsWith('git '))).toEqual([]);
+
+    const image = join(tree.path, 'image');
+    await sent(image);
+    expect(await sitemapIn(image)).toEqual([
+      ['https://dated.test', FIRST],
+      ['https://dated.test/prices', SECOND],
+    ]);
+  });
+
+  test('without it the same context has no date to give', async () => {
+    await app('git');
+    // The command loads the app, so the pages listed below are its own.
+    await record();
+    await Bun.file(join(root, LASTMOD_RECORD)).delete();
+    const image = join(tree.path, 'image');
+    await sent(image);
+    expect(await sitemapIn(image)).toEqual([
+      ['https://dated.test', undefined],
+      ['https://dated.test/prices', undefined],
+    ]);
+  });
+
+  test('a page nobody committed is named, with no date', async () => {
+    await app('git');
+    await Bun.write(join(root, 'apps/web/site/new/page.tsx'), page('New'));
+    const { result } = await record();
+    expect(result.ok).toBe(true);
+    expect(result.data).toMatchObject({ undated: ['apps/web/site/new/page.tsx'] });
+  });
+
+  // A build that was killed, or a run before this one, left a record: no refusal may leave it to
+  // the image, which would take its dates for this checkout's.
+  const refused = async (from = root) => {
+    await Bun.write(join(from, LASTMOD_RECORD), '{}');
+    const { result } = await record(from);
+    expect(await Bun.file(join(from, LASTMOD_RECORD)).exists()).toBe(false);
+    expect(result.ok).toBe(false);
+    return result.findings?.map(({ code, cause, fix }) => ({ code, cause, fix }));
+  };
+
+  test('a shallow clone is refused as x build --target docker refuses it', async () => {
+    await app('git');
+    const clone = join(tree.path, 'clone');
+    await git(tree.path, FIRST, 'clone', '-q', '--depth', '1', `file://${root}`, clone);
+    await installed(clone);
+    expect(await refused(clone)).toEqual([
+      {
+        code: 'X_BUILD_FAILED',
+        cause: expect.stringContaining('this clone is shallow'),
+        fix: 'git fetch --unshallow',
+      },
+    ]);
+  });
+
+  test('a tree with no history is refused, and the fix is this command', async () => {
+    await app('git');
+    const copy = join(tree.path, 'copy');
+    await cp(root, copy, {
+      recursive: true,
+      filter: (path) => !/[/\\](node_modules|\.git)$/.test(path),
+    });
+    await installed(copy);
+    expect(await refused(copy)).toEqual([
+      {
+        code: 'X_BUILD_FAILED',
+        cause: expect.stringContaining('no git work tree'),
+        fix: expect.stringMatching(/^x build --record-lastmod {3}# from a full clone/),
+      },
+    ]);
+  });
+
+  test.each([
+    ["seo.sitemap.lastmod is 'mtime'", "lastmod: 'git'", async () => app('mtime')],
+    [
+      'no such setting',
+      'x doctor --json',
+      async () => {
+        await app('git');
+        await Bun.write(join(root, 'app.config.ts'), "throw new TypeError('no such setting');\n");
+      },
+    ],
+  ])('dates nobody would read or could know are refused: %s', async (cause, fix, arrange) => {
+    await arrange();
+    expect(await refused()).toEqual([
+      {
+        code: 'X_BUILD_FAILED',
+        cause: expect.stringContaining(cause),
+        fix: expect.stringContaining(fix),
+      },
+    ]);
+  });
+
+  // Its route would be missing from the record, and its page undated in an image that says nothing.
+  test('a page that does not import is refused under its own finding', async () => {
+    await app('git');
+    await commit(SECOND, PRICES, "throw new TypeError('prices are down');\n");
+    const findings = await refused();
+    expect(findings?.map(({ cause }) => cause).join()).toContain('prices are down');
   });
 });

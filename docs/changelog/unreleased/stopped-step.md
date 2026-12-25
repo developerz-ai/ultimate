@@ -1,0 +1,9 @@
+### Added
+
+- `@ultimat3/cli`: a test step that `x verify` stops says how far it got: how many files had finished and with what verdict, which were cut, how many never started. `--json` has it for every file, in `meta.fileOutcomes`, and added up in `meta.fileCounts`. What the step printed is in a file under `.x/verify-stopped/` that the finding names, up to 4,000,000 characters (past that its middle is cut); the output below the finding is its last 4,000 characters, and the verdicts of the first files were not in it (#1901).
+
+### Fixed
+
+- `@ultimat3/cli`: the `fix:` of a stopped step no longer suggests that one file closes the gap when others had failed or never started. It runs the interrupted file alone only when every other one had finished without a failure (#1901).
+- `@ultimat3/cli`: a stopped `--parallel` run named files as interrupted that had never started. Bun starts a worker again for each one the gate kills, and the file handed to that one was counted too.
+- `@ultimat3/cli`: the output shown of a stopped step has its credentials cut, as its cause already had.

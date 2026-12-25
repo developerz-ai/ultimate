@@ -7,6 +7,7 @@ import {
   type ActorInit,
   agentActor,
   anonymousActor,
+  factNames,
   isAnonymous,
   serviceActor,
   tryUseContext,
@@ -16,9 +17,9 @@ import type { AdminActor } from './authz';
 
 /**
  * Core's actor as the admin carries it — the ONE mapping in, used by the request actor below and
- * by `mcp.ts`'s caller. Kind, scopes and `onBehalfOf` cross with the grants and the tenant: a rule
- * written against core's `Actor` must see the same facts here as on the app's own routes. Absent
- * stays ABSENT (no `undefined` keys), so "single-tenant" and "dropped" never look alike.
+ * by `mcp.ts`'s caller. Kind, scopes, `onBehalfOf` and the app's facts cross with the grants and the
+ * tenant: a rule written against core's `Actor` must see the same actor here as on the app's own
+ * routes. Absent stays ABSENT (no `undefined` keys), so "single-tenant" and "dropped" never look alike.
  */
 export const adminActorOf = (actor: Actor): AdminActor => ({
   id: actor.id,
@@ -28,6 +29,7 @@ export const adminActorOf = (actor: Actor): AdminActor => ({
   ...(actor.scopes.length === 0 ? {} : { scopes: actor.scopes }),
   ...(actor.orgId === undefined ? {} : { orgId: actor.orgId }),
   ...(actor.onBehalfOf === undefined ? {} : { onBehalfOf: actor.onBehalfOf }),
+  ...(factNames(actor).length === 0 ? {} : { facts: actor.facts }),
 });
 
 /**
@@ -45,6 +47,7 @@ export const coreActorOf = (actor: AdminActor): Actor => {
     scopes: actor.scopes ?? [],
     orgId: actor.orgId,
     onBehalfOf: actor.onBehalfOf,
+    facts: actor.facts,
   };
   if (kind === 'agent') return agentActor(init);
   return kind === 'service' ? serviceActor(init) : userActor(init);

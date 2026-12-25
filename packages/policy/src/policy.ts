@@ -13,7 +13,8 @@ import {
 } from './permissions';
 import { markPreInput, type PreInputRun, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
-import type { PolicyScope } from './scope';
+import { conjoined, type PolicyScope } from './scope';
+import { markGrant } from './scope-fix';
 
 export type PolicyDecision =
   | { readonly allowed: true }
@@ -86,7 +87,8 @@ export interface Policy<I = unknown, R = unknown> {
   run(args: PolicyArgs<I, R>, record?: Recorder, depth?: number): PolicyDecision;
   /**
    * The rule's SQL projection, attached by `scoped()` (`scope.ts`) and read through `policyScope`.
-   * Absent on everything else, combinators included: a read without one hands nothing down. Typed
+   * `and()` carries its clauses' own, joined; `or()` and `not()` carry none. Absent, a read hands
+   * nothing down. Typed
    * over the row where it is WRITTEN (`scoped`), stored untyped here: a field typed by `R` would
    * make `Policy<I, Post>` unassignable to `Policy<I, Post | null>`, which every surface relies on.
    */
@@ -218,6 +220,7 @@ const permissionClause = <I, R>(
       return record(recorder, this, depth, asDecision(result, label));
     },
   };
+  if (clause === undefined) markGrant(policy);
   return markPreInput(policy, (args, recorder, depth) => {
     const gated = gate(args.actor);
     if (gated.refused !== undefined) return record(recorder, policy, depth, gated.refused);
@@ -330,12 +333,14 @@ const combined = <I, R>(
   children: readonly Policy<I, R>[],
   decide: (args: PolicyArgs<I, R>, recorder: Recorder | undefined, depth: number) => PolicyDecision,
   pre: PreInputRun,
+  scope?: PolicyScope,
 ): Policy<I, R> => {
   const policy: Policy<I, R> = {
     kind,
     label,
     permissions: flatten(children),
     children,
+    ...(scope === undefined ? {} : { scope }),
     run(args, recorder, depth = 0) {
       return record(recorder, this, depth, decide(args, recorder, depth + 1));
     },
@@ -382,6 +387,7 @@ export const and = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Polic
       }
       return undecided ? undefined : ALLOWED;
     },
+    conjoined(policies),
   );
 };
 
@@ -415,6 +421,9 @@ const reportedDenial = (held: PolicyDecision, next: PolicyDecision): PolicyDecis
  * `and` needs no such rule: it short-circuits, so the denial it reports IS the deciding one and
  * every clause after it went unevaluated.
  *
+ * A clause that THROWS did not say no, so the others are still asked: one that allows decides, as it
+ * would written first. If none does, the first throw is raised: "could not say" is not a denial.
+ *
  * An empty clause list is refused for the reason `and`'s is — see `emptyClauseList`.
  */
 export const or = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Policy<I, R> => {
@@ -425,11 +434,17 @@ export const or = <I, R = unknown>(...policies: readonly Policy<I, R>[]): Policy
     policies,
     (args, recorder, depth) => {
       let denial: PolicyDecision = denied('no clause allowed this actor');
+      let threw: { readonly error: unknown } | undefined;
       for (const policy of policies) {
-        const decision = decisionOf(policy, args, recorder, depth);
-        if (decision.allowed) return ALLOWED;
-        denial = reportedDenial(denial, decision);
+        try {
+          const decision = decisionOf(policy, args, recorder, depth);
+          if (decision.allowed) return ALLOWED;
+          denial = reportedDenial(denial, decision);
+        } catch (error) {
+          threw ??= { error };
+        }
       }
+      if (threw !== undefined) throw threw.error;
       return denial;
     },
     // Decided only when some clause allows, or every clause denies; one undecided clause could

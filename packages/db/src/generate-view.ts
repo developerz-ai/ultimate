@@ -51,12 +51,13 @@ const same = (left: readonly ViewDescription[], right: readonly ViewDescription[
 
 /**
  * Whether the table statements of this migration can break a view compiled against them: a
- * retype is `0A000` under a view and a dropped column or table is `2BP01`. The words are the ones
- * `generate.ts` itself writes, so this reads its own output and never an author's SQL.
+ * retype is `0A000` under a view and a dropped column or table is `2BP01`. A renamed column breaks
+ * none, and leaves a `select *` view answering the old name. The words are the ones `generate.ts`
+ * itself writes, so this reads its own output and never an author's SQL.
  */
 export const touchesViewSources = (up: readonly string[]): boolean =>
   up.some((statement) =>
-    /\balter column\b.*\btype\b|\bdrop column\b|^drop table\b/.test(statement),
+    /\balter column\b.*\btype\b|\b(?:drop|rename) column\b|^drop table\b/.test(statement),
   );
 
 /** What a view rebuild contributes: drops ahead of every table statement, creates after them. */

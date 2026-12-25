@@ -194,6 +194,20 @@ describe('closing', () => {
     expect(calls).toEqual(['GET /m soft']);
   });
 
+  test('a file picker dismissed inside the page is not the dialog: page and typed text stay', async () => {
+    const { win } = open();
+    click(win, 'to-m');
+    await settle();
+    // An `<input type="file">` fires `cancel` too, and that one bubbles up to the dialog.
+    const event = new Event('cancel', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'target', { value: h('input', { type: 'file' }) });
+    modal(win)?.dispatchEvent(event);
+    await settle();
+    expect(event.defaultPrevented).toBe(false);
+    expect(modal(win)).not.toBeNull();
+    expect(win.location.href).toBe('https://app.test/a#/m');
+  });
+
   test('a cold-loaded address closes in place: Back would leave the app', async () => {
     const { win } = cold('https://app.test/a#/m');
     await settle();

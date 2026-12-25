@@ -1,6 +1,7 @@
 // `x doctor` on a `database.rowSecurity` app, against the test services: connected as the
-// superuser `ultimate` it names the exemption; connected as a bound role it says nothing; with the
-// flag off it never connects. Skips unless `TEST_DATABASE_URL` is set.
+// superuser `ultimate` it names the exemption; connected as a bound role it says nothing, unless
+// that role may create where the migrator does; with the flag off it never connects. Skips unless
+// `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp and no recursive remove.
@@ -8,8 +9,13 @@ import { mkdtempSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp and no
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { postgresClient, raw } from '@ultimat3/db';
-import { rowSecurityProbe } from './doctor-row-security';
+import { probeDatabaseName } from '@ultimat3/core';
+import { type PostgresClient, postgresClient, raw } from '@ultimat3/db';
+import {
+  rowSecurityOffFindings,
+  rowSecurityOffProbe,
+  rowSecurityProbe,
+} from './doctor-row-security';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 const ROLE = 'x_doctor_rls_probe';
@@ -52,5 +58,72 @@ describe.skipIf(url === '')('live · x doctor · row security', () => {
     bound.password = ROLE;
     expect(await rowSecurityProbe(on, bound.toString(), env)).toEqual([]);
     expect(await rowSecurityProbe(off, url, env)).toEqual([]);
+  });
+
+  test('a serving role that may create beside the tables is warned about, with the line that ends it', async () => {
+    const root = await app(true);
+    roots.push(root);
+    const name = probeDatabaseName('x_doctor_open');
+    const migrator = `${name}_owner`;
+    const admin = postgresClient({ url, role: 'migrate', profile: { max: 1 } });
+    const at = new URL(url);
+    at.pathname = `/${name}`;
+    let server: PostgresClient | undefined;
+    try {
+      await admin.execute(raw(`create database ${name}`));
+      await admin.execute(raw(`create role ${migrator}`));
+      server = postgresClient({ url: at.toString(), role: 'migrate', profile: { max: 1 } });
+      for (const statement of [
+        `create table posts (id int)`,
+        `alter table posts enable row level security`,
+        `alter table posts force row level security`,
+        `alter table posts owner to ${migrator}`,
+        `grant create on schema public to public`,
+      ]) {
+        await server.execute(raw(statement));
+      }
+      const bound = new URL(at);
+      bound.username = ROLE;
+      bound.password = ROLE;
+      const warned = async (as = bound.toString()) =>
+        rowSecurityOffFindings(await rowSecurityOffProbe(root, as, env));
+
+      const [open, ...more] = await warned();
+      expect(more).toEqual([]);
+      expect(open?.code).toBe('X_DB_ROW_SECURITY_BYPASSED');
+      expect(open?.cause).toContain(`the serving role "${ROLE}" may create in schema "public"`);
+      const line =
+        /^psql "\$DATABASE_URL" -c '([^']+)' {3}# DATABASE_URL as pg_database_owner/.exec(
+          open?.fix ?? '',
+        )?.[1];
+      expect(line).toBe(
+        `grant create on schema "public" to "${migrator}"; revoke create on schema "public" from public, "${ROLE}"`,
+      );
+      // The superuser's exemption is the other finding, and the bigger one: never both.
+      expect(await warned(at.toString())).toEqual([]);
+
+      // Taken away, what the role put there before stays, and is named until it is settled.
+      const serving = postgresClient({ url: bound.toString(), profile: { max: 1 } });
+      await serving.execute(
+        raw(
+          `create function matches(a char, b char) returns boolean language sql as 'select true'`,
+        ),
+      );
+      await serving.close();
+      expect(await warned()).toHaveLength(2);
+      for (const statement of line?.split('; ') ?? []) await server.execute(raw(statement));
+      const [left] = await warned();
+      expect(left?.cause).toContain('owns function public.matches(character,character)');
+      expect(left?.fix).toStartWith(
+        `psql "$DATABASE_URL" -c '\\sf public.matches(character,character)'   # shows each.`,
+      );
+      await server.execute(raw('drop function matches(char, char)'));
+      expect(await warned()).toEqual([]);
+    } finally {
+      await server?.close();
+      await admin.execute(raw(`drop database if exists ${name} with (force)`));
+      await admin.execute(raw(`drop role if exists ${migrator}`));
+      await admin.close();
+    }
   });
 });

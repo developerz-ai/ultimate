@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { anonymousCtx } from '@ultimat3/action';
 import { memorySemanticCache } from '@ultimat3/cache';
+import type { ActorFactMap } from '@ultimat3/core';
 import { ctxOf, userActor } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
@@ -138,6 +139,48 @@ describe('the semantic cache', () => {
     await summarize({ postId: POST_ID }, { ctx: as({ roles: ['a', 'b'] }) });
     await summarize({ postId: POST_ID }, { ctx: as({ roles: ['b', 'a', 'a'] }) });
     expect(seen.length).toBe(6);
+  });
+
+  // `vars()` may read a fact as it may read a role, so the facts are in the partition too.
+  test('one actor id under two sets of facts does not share an answer; the same facts do', async () => {
+    const { provider, seen } = stub(ANSWER, ANSWER, ANSWER, ANSWER);
+    install(provider);
+    const summarize = declare(promptFor(), { cache: { semantic: { threshold: 0.5 } } });
+    const as = (facts: Readonly<Record<string, unknown>>) =>
+      ctxOf({ actor: userActor({ id: 'ada', orgId: 'org-a', facts: facts as ActorFactMap }) });
+
+    await summarize({ postId: POST_ID }, { ctx: as({}) });
+    await summarize({ postId: POST_ID }, { ctx: as({ plan: 'free', teams: new Set(['a', 'b']) }) });
+    await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a', 'b']) }) });
+    await summarize({ postId: POST_ID }, { ctx: as({ plan: 'pro', teams: new Set(['a']) }) });
+    expect(seen.length).toBe(4);
+    await summarize({ postId: POST_ID }, { ctx: as({ teams: new Set(['b', 'a']), plan: 'pro' }) });
+    expect(seen.length).toBe(4);
+  });
+
+  test('an actor with a fact no key can name has no default partition: every call asks the model', async () => {
+    class Viewer {
+      readonly plan = 'pro';
+    }
+    const cycle: Record<string, unknown> = {};
+    cycle['self'] = cycle;
+    for (const fact of [() => true, new Viewer(), Promise.resolve(1), cycle]) {
+      const { provider, seen } = stub(ANSWER, ANSWER, ANSWER);
+      install(provider);
+      const ctx = ctxOf({ actor: userActor({ id: 'ada', facts: { fact } as ActorFactMap }) });
+      const summarize = declare(promptFor(), { cache: { semantic: { threshold: 0.5 } } });
+      await summarize({ postId: POST_ID }, { ctx });
+      await summarize({ postId: POST_ID }, { ctx });
+      expect(seen.length).toBe(2);
+      // A partition the declaration names is the author's, and it is used as written.
+      const scoped = declare(promptFor(), {
+        cache: { semantic: { threshold: 0.5, scope: () => 'everyone' } },
+      });
+      await scoped({ postId: POST_ID }, { ctx });
+      await scoped({ postId: POST_ID }, { ctx });
+      expect(seen.length).toBe(3);
+      resetAiRuntime();
+    }
   });
 
   /**

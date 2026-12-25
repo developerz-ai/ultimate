@@ -13,6 +13,7 @@ import type { ScopeNode } from '@ultimat3/policy';
 import type { KindOf } from './column-kinds';
 import { kindsOf } from './column-kinds';
 import { QueryColumnUnselectedError } from './errors';
+import { warnScopeUnread } from './policy-warnings';
 import { hasVia, matchesNode, nodeClause } from './scope-tree';
 import type { Filter, FilterOp, OrderKey, QueryShape, SeekKey } from './shape';
 import { compareRows, isNull, matchesFilters, totalOrder } from './shape';
@@ -147,6 +148,8 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
     private readonly totalized: boolean = false,
     /** A scope's `or`/`via` nodes (`whereNode`), AND-ed with the filters. */
     private readonly nodes: readonly ScopeNode[] = [],
+    /** The query whose scope the nodes are, to name it when a provider leaves them unread. */
+    private readonly scopedFor: string = entity,
   ) {}
 
   /**
@@ -168,10 +171,11 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
 
   /**
    * One scope node — an `or` group or a `via` hop — AND-ed with the rest. Composed from a
-   * `scoped()` policy (`scope-compose.ts`); handed to a provider on `RowWindow.nodes`.
+   * `scoped()` policy (`scope-compose.ts`); handed to a provider on `RowWindow.nodes`. `query` is
+   * whose policy it is.
    */
-  whereNode(node: ScopeNode): Builder<TRow> {
-    return this.derive({ nodes: [...this.nodes, node] });
+  whereNode(node: ScopeNode, query?: string): Builder<TRow> {
+    return this.derive({ nodes: [...this.nodes, node], scopedFor: query });
   }
 
   /** Whether a node needs the provider: a `via` no row can answer, and a list cannot push down. */
@@ -241,19 +245,24 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
 
   async execute(): Promise<readonly TRow[]> {
     const keys = this.servedOrder();
-    const source =
-      typeof this.rows === 'function'
-        ? await this.rows({
-            after: this.after,
-            limit: this.rowLimit,
-            order: keys,
-            filters: this.filters,
-            // The one place a scope node becomes a `ScopedNode`: typed against the policy's row where
-            // `scoped()` declared it, and entity's `PredicateNode` structurally (`scope.ts`).
-            nodes: this.nodes as readonly ScopeNode[] as readonly ScopedNode[],
-          })
-        : this.rows;
-    this.assertCarried(source);
+    // The one place a scope node becomes a `ScopedNode`: typed against the policy's row where
+    // `scoped()` declared it, and entity's `PredicateNode` structurally (`scope.ts`).
+    const nodes = this.nodes as readonly ScopeNode[] as readonly ScopedNode[];
+    let nodesRead = false;
+    const window: RowWindow = {
+      after: this.after,
+      limit: this.rowLimit,
+      order: keys,
+      filters: this.filters,
+      get nodes() {
+        nodesRead = true;
+        return nodes;
+      },
+    };
+    const source = typeof this.rows === 'function' ? await this.rows(window) : this.rows;
+    if (this.needsProvider && !nodesRead) warnScopeUnread(this.scopedFor, this.entity);
+    const columns = new Set([...this.filters, ...this.order].map((entry) => entry.column));
+    for (const row of source) assertCarries(this.entity, row, columns);
     const kindOf = kindsOf(this.entity);
     // Idempotent over a window the provider already cut: filter, sort, seek and slice again.
     let result = source.filter(
@@ -269,19 +278,6 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
       result = result.filter((row) => isAfterKey(row, cut, this.order, kindOf));
     }
     return this.rowLimit === null ? result : result.slice(0, this.rowLimit);
-  }
-
-  /**
-   * Every column a filter or the declared ordering reads must be ON the rows. Only the declared
-   * keys: the `id` tiebreak `servedOrder()` adds is `seek()`'s concern, refused there by name.
-   */
-  private assertCarried(rows: readonly TRow[]): void {
-    const read = new Set([...this.filters, ...this.order].map((entry) => entry.column));
-    for (const row of rows) {
-      for (const column of read) {
-        if (!(column in row)) throw new QueryColumnUnselectedError(this.entity, column);
-      }
-    }
   }
 
   /** True when the ordering already names `id`, so the tiebreak is neither added nor doubled. */
@@ -343,6 +339,7 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
       patch.unsupported ?? this.unsupported,
       patch.totalized ?? this.totalized,
       patch.nodes ?? this.nodes,
+      patch.scopedFor ?? this.scopedFor,
     );
   }
 }
@@ -432,6 +429,18 @@ interface BuilderState {
   readonly unsupported: readonly string[];
   readonly totalized: boolean;
   readonly nodes: readonly ScopeNode[];
+  readonly scopedFor: string | undefined;
+}
+
+/**
+ * Every column a filter, a scope's condition or the declared ordering reads must be ON the row: read
+ * as `undefined` it matches nothing under `=` and everything under `!=`. Only the declared keys: the
+ * `id` tiebreak `servedOrder()` adds is `seek()`'s concern, refused there by name.
+ */
+export function assertCarries(relation: string, row: object, columns: Iterable<string>): void {
+  for (const column of columns) {
+    if (!(column in row)) throw new QueryColumnUnselectedError(relation, column);
+  }
 }
 
 /**

@@ -8,6 +8,7 @@ import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { LOG_ONLY_AUDITOR, mcpAuditor } from './audit-hook';
 import { McpProtocolError, McpScopeDeniedError, TOOL_UNKNOWN_FIX } from './errors';
+import { sameAnswer } from './failure-report';
 import { metaCall } from './meta-call';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaResource } from './meta-surface';
@@ -184,7 +185,8 @@ export class McpServer {
         supported: METHODS[era],
       });
     }
-    return era === 'modern' ? stamped(answer, body.method, this.serverInfo) : answer;
+    if (era !== 'modern') return answer;
+    return sameAnswer(answer, stamped(answer, body.method, this.serverInfo));
   }
 
   /** One method of `METHODS[era]`, answered. */

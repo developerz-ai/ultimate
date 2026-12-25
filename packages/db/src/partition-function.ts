@@ -1,0 +1,248 @@
+// Single responsibility: the text of `ultimate_partitions`, the one function that creates and
+// retires partitions, and of the statement that locks it down. It runs as its OWNER (`security
+// definer`), so the serving role, which owns nothing, can ask for the next partition. All it can
+// ask about is the list the migration wrote into the body: a table, its interval, its retention.
+
+import { APP_ROLE } from './row-security-roles';
+import { identifier, literal } from './sql';
+
+export const PARTITION_FUNCTION = 'ultimate_partitions';
+
+/** `_p20261101`: the suffix every partition carries — its lower bound, UTC, `YYYYMMDD`. */
+export const PARTITION_SUFFIX_BYTES = 10;
+
+/** What a retiring partition's comment says, so a detached orphan is known to be this package's. */
+export const RETIRING_COMMENT = 'ultimate:partition-retiring';
+
+/**
+ * The widest range one call of the owner's may make partitions over, in intervals: 27 years of days.
+ * A bound on a loop whose ends the caller names, never a quota.
+ */
+export const PARTITION_RANGE_MAX = 10_000;
+
+/** One table a role that does not own it may ask about, and everything it can have done to it. */
+export interface PartitionRegistration {
+  readonly table: string;
+  readonly kind: string;
+  readonly unit: string;
+  readonly ahead: number;
+  /** `retain`, in milliseconds. `null` keeps every partition. */
+  readonly keepMs: number | null;
+}
+
+/** What the function says of a table that is not on its list, and `partition-refused.ts` reads. */
+export const PARTITION_UNREGISTERED = 'no migration registered table';
+
+/** What it says to a role that may not insert into the table it names. */
+export const PARTITION_INSERT_REFUSED = 'only for a role with insert on table';
+
+/** What it says to a role that asks for partitions of the past: they are its owner's to make. */
+export const PARTITION_BACKFILL_REFUSED = 'partitions before the current one are for the owner of';
+
+const NAME = identifier(PARTITION_FUNCTION).text;
+
+/** The argument types, as `revoke`, `grant`, `alter function` and `to_regprocedure` name them. */
+export const PARTITION_SIGNATURE = `${NAME}(text, text, text, integer, bigint, timestamptz, timestamptz)`;
+
+/** A bound, spelled independently of `DateStyle` and `TimeZone`: UTC, ISO. */
+const bound = (at: string): string =>
+  `case when kind = 'date' then to_char(${at}, 'YYYY-MM-DD') ` +
+  `else to_char(${at}, 'YYYY-MM-DD HH24:MI:SS') || '+00' end`;
+
+/**
+ * The list as a SQL literal, in name order so the same entities are the same text. `$` is escaped:
+ * a table may be named `a$partitions$`, which would end the dollar quote the literal sits in.
+ */
+function registryLiteral(tables: readonly PartitionRegistration[]): string {
+  const entries = [...tables]
+    .sort((a, b) => (a.table < b.table ? -1 : 1))
+    .map(({ table, kind, unit, ahead, keepMs }) => [table, { kind, unit, ahead, keep_ms: keepMs }]);
+  const json = JSON.stringify(Object.fromEntries(entries)).replaceAll('$', '\\u0024');
+  return `${literal(json).text}::jsonb`;
+}
+
+/**
+ * Creates every partition from `since`'s (the current one when `since` is null) through `ahead`
+ * past `instant`'s. A partition that exists is left alone, so a double fire is a no-op. With
+ * `keep_ms` not null it also judges every `<parent>_pYYYYMMDD` past its retention.
+ *
+ * Who asks decides what is believed. `caller` is the role the session acts as, which running as the
+ * owner does not change:
+ *
+ * - one that holds the table owner's rights could run every statement here itself, so its arguments
+ *   are taken as given. It gets the NAMES of the expired partitions and their states (`attached`,
+ *   `pending` for a `detach … concurrently` interrupted, `detached` for one that died before its
+ *   drop) and retires them without a lock on the parent (`generate-partition-run.ts`);
+ * - any other names a table from the list the migration wrote, one it may insert into: `execute` is
+ *   the function's, not a table's, and outlives the grant it was given for. Nothing else it passes
+ *   makes a partition: `kind`, `unit`, `ahead` and the retention are the list's, since one year-wide
+ *   partition among monthly ones would block the calendar and `keep_ms => 0` would drop every row,
+ *   and the window is the SERVER's clock and `ahead` past it, since a caller that moves it could
+ *   fill the catalog call by call. So a second call makes nothing. `since` is refused, not ignored:
+ *   a backfill told its partitions exist would fail at its first row. `detach … concurrently`
+ *   cannot run in a function, so the OLDEST expired partition is detached and dropped here, by the
+ *   same clock: `instant` can keep one longer and never take one early.
+ *
+ * Every name is resolved in `pg_catalog` alone. The schema the tables live in rides second on the
+ * function's own `search_path` (`partitionLockdownSql`), is read off it by the first expression to
+ * run, and is taken off the path by the second. A partition of a table with row security gets it
+ * enabled and forced with no policy: a read through the table never asks a partition's, and one
+ * that names the partition finds nothing. The table is locked before the partition, the order every
+ * query takes them in, so closing the ones an older release made deadlocks nobody. It is locked before
+ * a partition is made or retired too, and the catalog asked again: of two runs at once, one works and
+ * the other finds it done. What has a partition's name and is none is an error, since the rows of its
+ * period would have nowhere to go.
+ */
+export const partitionFunctionSql = (tables: readonly PartitionRegistration[]): string =>
+  `create or replace function ${NAME}(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), since timestamptz default null) returns jsonb language plpgsql as $partitions$
+declare
+  home text := (pg_catalog.current_schemas(false))[2];
+  pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
+  registered jsonb := ${registryLiteral(tables)} -> parent;
+  caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
+  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean;
+  step interval; head timestamp; low timestamp; high timestamp; cut timestamp;
+  part text; part_oid oid; child record;
+  created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]';
+begin
+  select c.oid, c.relowner, c.relrowsecurity into parent_oid, parent_owner, guarded
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = home and left(home, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p';
+  if not found then
+    raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not partitioned, and its entity declares partitionBy', parent
+      using errcode = '42809', hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, run partitions() with from: <its oldest row>, then backfill() it';
+  end if;
+  owns := pg_has_role(caller, parent_owner, 'USAGE');
+  if not owns then
+    if registered is null then
+      raise exception 'X_MIGRATION_PARTITION_CHANGE: ${PARTITION_UNREGISTERED} % as partitioned', parent
+        using errcode = '42809', hint = 'x db gen "partitions" registers every entity that declares partitionBy, then x db migrate';
+    end if;
+    if not has_any_column_privilege(caller, parent_oid, 'INSERT') then
+      raise exception '${PARTITION_FUNCTION}: ${PARTITION_INSERT_REFUSED} %, which % is not', parent, caller
+        using errcode = '42501', hint = 'grant insert on the table to that role, as the migrator';
+    end if;
+    if since is not null then
+      raise exception '${PARTITION_FUNCTION}: ${PARTITION_BACKFILL_REFUSED} table %', parent
+        using errcode = '42501', hint = 'make the same call as the migrator, which owns the table';
+    end if;
+    kind := registered ->> 'kind';
+    unit := registered ->> 'unit';
+    ahead := (registered ->> 'ahead')::integer;
+    if keep_ms is not null then keep_ms := (registered ->> 'keep_ms')::bigint; end if;
+  end if;
+  instant := coalesce(instant, now());
+  step := ('1 ' || unit)::interval;
+  head := date_trunc(unit, (case when owns then instant else now() end) at time zone 'UTC');
+  low := least(head, coalesce(date_trunc(unit, since at time zone 'UTC'), head));
+  high := head + step * ahead;
+  if not (low >= '0001-01-01' and high < '9999-01-01'
+    and extract(epoch from high - low) <= ${PARTITION_RANGE_MAX} * extract(epoch from step)) then
+    raise exception '${PARTITION_FUNCTION}: % to % is no range to make % partitions over', low, high, unit
+      using errcode = '22023', hint = 'one call makes at most ${PARTITION_RANGE_MAX}, between the years 1 and 9998: pass from as the oldest row''s instant';
+  end if;
+  while low <= high loop
+    part := parent || '_p' || to_char(low, 'YYYYMMDD');
+    part_oid := to_regclass(format('%I.%I', home, part));
+    if part_oid is null then
+      execute format('lock table only %I.%I in access exclusive mode', home, parent);
+      part_oid := to_regclass(format('%I.%I', home, part));
+    end if;
+    if part_oid is null then
+      execute format('create table %I.%I partition of %I.%I for values from (%L) to (%L)',
+        home, part, home, parent, ${bound('low')}, ${bound('low + step')});
+      if pg_get_userbyid(parent_owner) <> current_user then
+        execute format('alter table %I.%I owner to %I', home, part, pg_get_userbyid(parent_owner));
+      end if;
+      created := created || part;
+    elsif not exists (select from pg_inherits h where h.inhrelid = part_oid and h.inhparent = parent_oid) then
+      raise exception '${PARTITION_FUNCTION}: % has the name of a partition of % and is none', part, parent
+        using errcode = '42P07', hint = 'rename or drop it: a row of its period has no partition to go to';
+    end if;
+    low := low + step;
+  end loop;
+  if guarded then
+    for child in select n.nspname, c.relname from pg_inherits h
+      join pg_class c on c.oid = h.inhrelid join pg_namespace n on n.oid = c.relnamespace
+      where h.inhparent = parent_oid and c.relowner = parent_owner and c.relkind in ('r', 'p')
+      and not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
+      execute format('lock table only %I.%I in access exclusive mode', home, parent);
+      execute format('alter table %I.%I enable row level security, force row level security', child.nspname, child.relname);
+    end loop;
+  end if;
+  if keep_ms is not null then
+    cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
+      - make_interval(secs => keep_ms / 1000.0);
+    for child in select c.relname::text as name, case when h.inhrelid is null then 'detached'
+      when h.inhdetachpending then 'pending' else 'attached' end as state
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
+      where n.nspname = home and c.relkind = 'r' and c.relowner = parent_owner
+      and length(c.relname) = length(parent) + ${PARTITION_SUFFIX_BYTES}
+      and left(c.relname, length(parent) + 2) = parent || '_p' and right(c.relname, 8) ~ '^[0-9]{8}$'
+      and (h.inhrelid is not null or (not c.relispartition and
+        obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}')) order by c.relname loop
+      continue when to_date(right(child.name, 8), 'YYYYMMDD')::timestamp + step > cut;
+      if owns then
+        expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
+        continue;
+      end if;
+      execute format('lock table only %I.%I in access exclusive mode', home, parent);
+      continue when to_regclass(format('%I.%I', home, child.name)) is null;
+      select h.inhdetachpending into pending from pg_inherits h
+        where h.inhrelid = to_regclass(format('%I.%I', home, child.name)) and h.inhparent = parent_oid;
+      if found then
+        execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
+          || case when pending then ' finalize' else '' end;
+      end if;
+      execute format('drop table %I.%I', home, child.name);
+      dropped := dropped || child.name;
+      exit;
+    end loop;
+  end if;
+  return jsonb_build_object('created', to_jsonb(created), 'expired', expired, 'dropped', to_jsonb(dropped));
+end $partitions$;`;
+
+/**
+ * What makes the function safe to hand out, in one statement and in this order: `execute` taken
+ * from `public`, then the owner's rights with the pinned path, then `execute` for each role that
+ * may INSERT into a registered table — the role whose inserts fail when the partitions run out,
+ * whatever the operator named it — and for `x_app`, which on the engines whose roles are ours gets
+ * its table grants only at boot. Until it has run, the function is an ordinary one.
+ *
+ * It runs as the migrator, on the migrator's own `search_path`: that is read, then narrowed to
+ * `pg_catalog` before the first call and put back after the last: on a server upgraded from Postgres
+ * 14 every role may create in the schema, and a name here must mean the database's own function.
+ */
+export const partitionLockdownSql = (tables: readonly PartitionRegistration[]): string =>
+  `do $partitions$
+declare
+  home text := pg_catalog.current_schema();
+  path text := pg_catalog.current_setting('search_path');
+  pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
+  fn text := format('%I.${PARTITION_SIGNATURE}', home);
+  writer record;
+begin
+  execute format('revoke all on function %s from public', fn);
+  execute format('alter function %s security definer set search_path = pg_catalog, %I, pg_temp', fn, home);
+  for writer in select r.rolname from pg_roles r where r.rolname = '${APP_ROLE}' or exists (
+    select from pg_class c join pg_namespace n on n.oid = c.relnamespace, aclexplode(c.relacl) a
+    where n.nspname = home and c.relkind = 'p'
+    and c.relname in (select jsonb_object_keys(${registryLiteral(tables)}))
+    and a.grantee = r.oid and a.grantee <> c.relowner and a.privilege_type = 'INSERT') loop
+    execute format('grant execute on function %s to %I', fn, writer.rolname);
+  end loop;
+  perform set_config('search_path', path, true);
+end $partitions$;`;
+
+/** Both statements, in apply order: what one migration writes and the next one compares. */
+export const partitionSetupSql = (tables: readonly PartitionRegistration[]): readonly string[] => [
+  partitionFunctionSql(tables),
+  partitionLockdownSql(tables),
+];
+
+/**
+ * The function's first signature, before `since` existed: `create or replace` with another argument
+ * list makes an OVERLOAD, and a call naming five arguments then matches both (`42725`).
+ */
+export const PARTITION_FUNCTION_RETIRED_SQL = `drop function if exists ${NAME}(text, text, text, integer, bigint, timestamptz);`;

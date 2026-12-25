@@ -2,8 +2,8 @@
 // policy already judged, keyed to the actor who was judged, and the 304 is `@ultimat3/http`'s
 // `notModified` — the one `If-None-Match` reader, so this file never compares a header itself.
 
+import { grantAuthority } from '@ultimat3/core';
 import { notModified, PRIVATE_REVALIDATE, type UltimateRequest } from '@ultimat3/http';
-import { readAuthority } from './cache';
 
 /**
  * `"<sha-256, base64url>"` over the actor's authority, the request target and the body. The
@@ -11,7 +11,7 @@ import { readAuthority } from './cache';
  * unchanged: two callers seeing the same bytes still hold two validators. The target (method, path
  * and query string, so the read's input) is in it for the same reason across inputs: one caller's
  * validator for one tenant's or one project's answer never confirms another's, even when the two
- * answers are the same bytes.
+ * answers are the same bytes. The actor's facts are left out: whatever they changed is in the body.
  */
 function etagOf(authority: string, target: string, body: ArrayBuffer): string {
   const hasher = new Bun.CryptoHasher('sha256');
@@ -35,7 +35,7 @@ export async function withValidator(
   if (response.status !== 200) return response;
   const body = await response.arrayBuffer();
   const target = `${request.method} ${request.url.pathname}${request.url.search}`;
-  const etag = etagOf(readAuthority(request.ctx.actor, 'actor'), target, body);
+  const etag = etagOf(grantAuthority(request.ctx.actor), target, body);
   const headers = new Headers(response.headers);
   headers.set('cache-control', PRIVATE_REVALIDATE);
   headers.set('etag', etag);

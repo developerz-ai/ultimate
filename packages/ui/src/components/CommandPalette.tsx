@@ -58,9 +58,21 @@ export interface CommandPaletteProps {
 export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   const rt = solid();
   const ui = useUi();
-  const groupBase = useId('palette-group');
+  // A combobox over a listbox, as `SearchableSelect` is: focus never leaves the field, and the active
+  // row is `aria-activedescendant`, which is what says to a screen reader what Enter will run.
+  const base = useId('palette');
+  const listId = `${base}-list`;
+  const rowId = (index: number): string => `${base}-row-${index}`;
   let dialogEl: HTMLDialogElement | undefined;
   let filterEl: HTMLInputElement | undefined;
+  // The pointer has not moved since the palette opened or a key was pressed. A row that lands under
+  // it then, by the opening or by the list's own scroll, is entered all the same, and must not take
+  // the selection from the row the reader is on.
+  let pointerStill = false;
+
+  /** Whether the list is drawn: loading, and nothing found, each show a line in its place. */
+  const listed = (): boolean => props.loading !== true && props.items.length > 0;
+  const activeIndex = (): number => props.items.findIndex((item) => item.id === props.activeId);
 
   // The attribute is ALSO written imperatively: a JSX-bound `open` compiles to a property
   // assignment on the client, which a fake DOM never reflects; `setAttribute` is what a browser
@@ -71,6 +83,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     (open) => {
       if (dialogEl === undefined) return;
       if (open) {
+        pointerStill = true;
         dialogEl.setAttribute('open', '');
         if (filterEl !== undefined && typeof filterEl.focus === 'function') filterEl.focus();
       } else {
@@ -78,18 +91,42 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
       }
     },
   );
+  rt.createEffect(
+    () => (props.open && listed() ? activeIndex() : -1),
+    (index) => {
+      if (index < 0 || !pointerStill) return;
+      // `?.()`: a DOM with no layout (a test harness) has no `scrollIntoView`.
+      dialogEl?.querySelector(`[id="${rowId(index)}"]`)?.scrollIntoView?.({ block: 'nearest' });
+    },
+  );
 
-  const row = (item: CommandPaletteItem): JSX.Element => (
-    <li>
-      {/* A native button, never a row with a handler; roving TABINDEX, not roving focus. */}
+  const onKeyDown = (event: KeyboardEvent): void => {
+    pointerStill = true;
+    props.onFilterKeyDown(event);
+  };
+
+  const row = (item: CommandPaletteItem, index: number): JSX.Element => (
+    <li role="presentation">
+      {/* A native button, never a row with a handler. No Tab stop: the field is the only one. */}
       <button
         type="button"
+        role="option"
+        id={rowId(index)}
         class={styles['item']}
+        aria-selected={item.id === props.activeId ? 'true' : 'false'}
         data-active={item.id === props.activeId ? 'true' : undefined}
-        tabindex={item.id === props.activeId ? 0 : -1}
+        tabindex={-1}
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => props.onRunItem(item.id)}
-        onMouseEnter={() => props.onHoverItem(item.id)}
-        onKeyDown={props.onFilterKeyDown}
+        onMouseEnter={() => {
+          if (!pointerStill) props.onHoverItem(item.id);
+        }}
+        onMouseMove={() => {
+          if (!pointerStill) return;
+          pointerStill = false;
+          props.onHoverItem(item.id);
+        }}
+        onKeyDown={onKeyDown}
       >
         <span class={styles['label']}>{item.label}</span>
         {item.hint === '' ? null : <span class={styles['hint']}>{item.hint}</span>}
@@ -120,12 +157,20 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
               props.filterRef?.(el);
             }}
             type="text"
+            role="combobox"
             class={styles['filter']}
+            autocomplete="off"
             aria-label={props.labels.filterLabel}
+            aria-autocomplete="list"
+            aria-expanded={props.open && listed() ? 'true' : 'false'}
+            aria-controls={listed() ? listId : undefined}
+            aria-activedescendant={
+              props.open && listed() && activeIndex() >= 0 ? rowId(activeIndex()) : undefined
+            }
             placeholder={props.labels.filterPlaceholder}
             value={props.query}
             onInput={(event) => props.onQueryInput(event.currentTarget.value)}
-            onKeyDown={props.onFilterKeyDown}
+            onKeyDown={onKeyDown}
           />
           <Kbd>{props.labels.escHint}</Kbd>
         </div>
@@ -135,23 +180,33 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           </p>
         ) : props.items.length === 0 ? (
           <p class={styles['empty']}>{props.labels.emptyText}</p>
-        ) : props.items.every((item) => item.group === undefined) ? (
-          <ul class={styles['list']}>{props.items.map(row)}</ul>
         ) : (
-          <div class={styles['list']}>
-            {groupItems(props.items).map((run, index) =>
-              run.group === undefined ? (
-                <ul class={styles['run']}>{run.items.map(row)}</ul>
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={props.labels.filterLabel}
+            class={styles['list']}
+          >
+            {groupItems(props.items).map((run, index, runs) => {
+              const groupId = `${base}-group-${index}`;
+              const first = runs.slice(0, index).reduce((count, r) => count + r.items.length, 0);
+              const rows = (): JSX.Element => (
+                <ul role="presentation" class={styles['run']}>
+                  {run.items.map((item, at) => row(item, first + at))}
+                </ul>
+              );
+              return run.group === undefined ? (
+                rows()
               ) : (
                 // biome-ignore lint/a11y/useSemanticElements: commands, not form controls; a fieldset is a form's group
-                <div role="group" aria-labelledby={`${groupBase}-${index}`}>
-                  <p class={styles['groupLabel']} id={`${groupBase}-${index}`}>
+                <div role="group" aria-labelledby={groupId}>
+                  <p role="presentation" class={styles['groupLabel']} id={groupId}>
                     {run.group}
                   </p>
-                  <ul class={styles['run']}>{run.items.map(row)}</ul>
+                  {rows()}
                 </div>
-              ),
-            )}
+              );
+            })}
           </div>
         )}
       </div>

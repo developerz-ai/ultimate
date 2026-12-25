@@ -23,7 +23,7 @@ ROLE=replicator myapp
 | `worker` | env → DB pool → one pool per served queue: exactly the `WORKER_QUEUES` entries when set, else `jobs.queues` plus every registered job's queue (`workerQueuesFor`, `packages/cli/src/runtime-jobs.ts`) | `/metrics` only, on `METRICS_PORT` | claim loop per queue, lease reaper, outbox relay | SIGTERM drain; or SIGUSR2 — the retire: claim nothing, finish every held job, abort nothing, drain, exit 0 (`packages/cli/src/serve-retire.ts`; none on Windows) |
 | `scheduler` | env → DB pool → lease `acquire()` on `x_scheduler_leader` | `/metrics` only | tick loop (1s); `acquire()` every `renewEveryMs` (20s, a third of the TTL) is both the renewal and the standby retry, answered from memory between | SIGTERM, or a round where the lease is not this holder's |
 | `migrate` | env → DB → advisory lock → apply → post-migrate drift check | none | none | after apply — **exit 0 or non-zero, run-once** |
-| `replicator` | env → advisory lock → open replication slot → NATS connect | `/metrics` only | WAL decode loop, matcher, publish, LSN confirm | SIGTERM — a lock held elsewhere is a standby (`/readyz` 503, re-asking on a backoff), never an exit |
+| `replicator` | env → advisory lock → open replication slot → NATS connect | `/metrics` only | WAL decode loop, publish, LSN confirm | SIGTERM — a lock held elsewhere is a standby (`/readyz` 503, re-asking on a backoff), never an exit |
 
 Rules that keep this honest:
 
@@ -262,10 +262,10 @@ the advisory lock had, and the one a plain `insert … on conflict do nothing` w
 | `sync` | concurrent connections | `sync.connections.active`, `sync.backpressure.bytes` | scale on connections, **not** CPU — an idle socket costs memory, not cycles |
 | `worker` | queue demand (held plus due) + oldest-ready age | `queue_demand{queue}`, `queue_oldest_ready_seconds{queue}` | depth alone (`queue_depth`, ready-only) reads 0 while every job is held; age is the better alert signal: depth alone hides a stalled pool |
 | `scheduler` | none | `scheduler.is_leader` | **fixed 1** + a standby. Never autoscaled |
-| `replicator` | none | `replication.lag_bytes`, `matcher.cpu_ratio` | **1 per database**. Lag is an alert, not a scale-out |
+| `replicator` | none | `replication.lag_bytes` | **1 per database**. Lag is an alert, not a scale-out |
 | `migrate` | none | — | run-once |
 
-Scaling `sync` on CPU is the common mistake: connections accumulate long before CPU moves, so the fleet undersizes until a fanout burst arrives and everything sheds at once.
+Scaling `sync` on CPU is the common mistake: connections accumulate long before CPU moves, so the fleet undersizes until a fanout burst arrives and everything sheds at once. Every node reads the live windows open on it for itself, so one more node under the same screens is that many more reads on Postgres ([connection arithmetic](../ops/04-datastores.md#connection-arithmetic)).
 
 ## Build-ID propagation and version skew
 
@@ -316,7 +316,7 @@ Skew handling during a rolling deploy:
 | `X_MIGRATE_CONCURRENT` | another migrator still held advisory lock `4919202607` when the 60s wait budget ran out | `psql "$DATABASE_URL"` for the advisory-lock holder, terminate the wedged backend, then `x db migrate` |
 | `X_REPLICATOR_SLOT_HELD` | `x dev --role replicator` against a database another replicator already holds (a container stands by instead) | stop the other replicator, or run `x dev` without `--role replicator` |
 | `X_BUILD_SKEW` | client build incompatible with the current contract | client reload signal |
-| `X_SHUTDOWN_TIMEOUT` | graceful shutdown exceeded its deadline | `raise configureLifecycle({ deadlineMs })` or shorten the slow handler |
+| `X_SHUTDOWN_TIMEOUT` | graceful shutdown exceeded its deadline | raise `drain: { deadlineMs }` in `app.config.ts`, or shorten the slow handler |
 | `X_DRAINING` | work arrived after SIGTERM | retry against another replica; the LB should already have removed this one |
 | `X_ROLE_INVALID` | `ROLE` is not a known runtime role | set `ROLE` to `web`, `sync`, `worker`, `scheduler`, `migrate` or `replicator` |
 | `X_ROLE_LOAD_INCOMPLETE` | a worker or scheduler does not register what the whole app does — a finding from the gate, a logged fallback at boot | import the named module from `apps/web/api/index.ts`, or move the declaration out of the module that imports a component |

@@ -4,10 +4,11 @@
 // classifies what comes back, so a denial and a failure never arrive as the same event.
 
 import type { Actor } from '@ultimat3/core';
+import { RowTally } from '@ultimat3/query';
 import { isPolicyDenial } from './errors';
 import type { JsonValue, LiveRow, RowPatch } from './json';
 import type { LiveQueryDefinition } from './live-contract';
-import { narrowRow, projectionOf } from './matcher-bridge';
+import { narrowRow } from './matcher-bridge';
 
 /**
  * Who a decision is being made for. Every policy call in the live pipeline takes one, which is the
@@ -142,7 +143,8 @@ export class SubscriberGate {
   /**
    * One snapshot, filtered for one subscriber. A failure raises rather than returning the rows it
    * managed to admit: a short result set is indistinguishable from a correct one, and handing it
-   * over is the read silently losing rows.
+   * over is the read silently losing rows. So does a rule that threw on every row it was asked about,
+   * as the same read does over HTTP: that is the rule, and an empty snapshot would say "none".
    */
   async filterRows(
     target: GateTarget,
@@ -150,10 +152,12 @@ export class SubscriberGate {
     rows: readonly LiveRow[],
   ): Promise<LiveRow[]> {
     const out: LiveRow[] = [];
+    const tally = new RowTally();
     for (const row of rows) {
-      if (await this.#visible(target, who, row, 'snapshot')) out.push(row);
+      if (await this.#visible(target, who, row, 'snapshot', tally)) out.push(row);
       else this.#denied(target.qid, who, row.id);
     }
+    this.#settle(target.qid, who, 'snapshot', tally);
     return out;
   }
 
@@ -224,18 +228,38 @@ export class SubscriberGate {
     // subscriber is not entitled to keep, and one that holds it is told so.
     if (full === undefined) return holds ? withdrawn(patch) : null;
     const row: LiveRow = { ...full, ...patch.row, id: patch.id };
-    if (await this.#visible(target, who, row, 'patch')) {
+    const tally = new RowTally();
+    if (await this.#visible(target, who, row, 'patch', tally)) {
       // An update carries the changed columns only. A subscriber who was never sent this row —
       // denied at its snapshot, admitted by this change — would fold them onto nothing, and its
       // cursor would never record the id, so the row's later delete was withheld from it. It gets
       // the whole row as an insert, which is also what makes `Holding` and `advance` count it.
       if (patch.op === 'update' && !holds) {
-        return { ...patch, op: 'insert', row: narrowRow(row, projectionOf(target.rows)) };
+        return { ...patch, op: 'insert', row: narrowRow(row, new Set(Object.keys(full))) };
       }
       return patch;
     }
+    // The rule threw on the row. If it answers about another one it is this row, which leaves the
+    // screen as it leaves the list over HTTP; if about none, the screen stays and is marked.
+    if (tally.undecided !== undefined) await this.#askOthers(target, who, patch.id, tally);
     this.#denied(target.qid, who, patch.id);
     return holds ? withdrawn(patch) : null;
+  }
+
+  /** The window's other rows, until the rule answers about one. Raises when it answers about none. */
+  async #askOthers(target: GateTarget, who: Subscriber, id: string, tally: RowTally) {
+    for (const row of target.rows) {
+      if (tally.undecided === undefined) return;
+      if (row.id !== id) await this.#visible(target, who, row, 'patch', tally);
+    }
+    this.#settle(target.qid, who, 'patch', tally);
+  }
+
+  /** A rule that answered about no row it was asked about is a gate that failed. */
+  #settle(qid: string, who: Subscriber, stage: GateStage, { undecided }: RowTally): void {
+    if (undecided === undefined) return;
+    this.#failed(qid, who, stage, undefined, undecided.error);
+    throw undecided.error;
   }
 
   /**
@@ -253,9 +277,12 @@ export class SubscriberGate {
     who: Subscriber,
     row: LiveRow,
     stage: GateStage,
+    tally: RowTally,
   ): Promise<boolean> {
     try {
-      return await target.definition.visible({ actor: who.actor, row, input: target.input });
+      // `tally` is `visibleWithPolicy`'s to write; a definition of an app's own never sees it.
+      const asked = { actor: who.actor, row, input: target.input, tally };
+      return await target.definition.visible(asked);
     } catch (error) {
       if (isPolicyDenial(error)) return false;
       this.#failed(target.qid, who, stage, row.id, error);

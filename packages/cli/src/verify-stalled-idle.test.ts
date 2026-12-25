@@ -57,7 +57,8 @@ describe('raceIdle, on real children', () => {
       if (!raced.stalled) return;
       expect(raced.stall.lastLine).toBe('waiting on the socket');
       const pids = guard.activity().pids;
-      const outcome = await stalledOutcome('unit', raced.stall, guard, 'x verify');
+      const stopped = { expiry: await guard.expire(), report: {} };
+      const outcome = stalledOutcome('unit', raced.stall, stopped, 'x verify');
       expect(outcome.ok).toBe(false);
       const [finding] = outcome.findings;
       expect(finding?.code).toBe('X_VERIFY_STEP_STALLED');

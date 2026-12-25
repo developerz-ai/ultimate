@@ -22,19 +22,33 @@ function twoReleases(entity: string, column: string): string {
   );
 }
 
-/** `x db gen`: a column left the entity with no `retired` in between. */
+/** The release before the two: the column back in the entity, and optional. */
+function relaxFirst(entity: string, column: string): string {
+  const c = renderFixShellArg(column, '<column>');
+  return `${c}: text().nullable()   # back on entity('${renderFixShellArg(entity, '<entity>')}'), as it was declared; then x db gen "relax ${c}", deploy; then `;
+}
+
+/**
+ * `x db gen`: a column left the entity with no `retired` in between. One the new release's inserts
+ * cannot leave out (`fillsItself` false) is relaxed first: said here, because the author who learns
+ * it from `retiredColumnRequired` has already followed one printed line into a second refusal.
+ * `instead` is what goes before all of it (`renameInstead`), or nothing.
+ */
 export const columnDropNotRetired = (
   entity: string,
   table: string,
   column: string,
   migration: string,
+  fillsItself: boolean,
+  instead: string,
 ): DbError =>
   new DbError({
     code: CODE,
     cause:
       `dropping "${table}"."${column}" in the release that stops declaring it fails every read and ` +
-      'insert of the pods still running the previous release, which name it (X_DB_SCHEMA_STALE)',
-    fix: `${twoReleases(entity, column)} — one instance that stops before the next starts: x db gen ${renderFixShellArg(migration, '<name>')} --allow-destructive --rolling-unsafe`,
+      'insert of the pods still running the previous release, which name it (X_DB_SCHEMA_STALE)' +
+      (fillsItself ? '' : '; it is required, so it is made optional one release earlier'),
+    fix: `${instead}${fillsItself ? '' : relaxFirst(entity, column)}${twoReleases(entity, column)} — one instance that stops before the next starts: x db gen ${migrationNameArg(migration)} --allow-destructive --rolling-unsafe`,
     meta: { table, column },
   });
 
@@ -91,6 +105,17 @@ export const retiredColumnReferenced = (entity: string, table: string, column: s
     meta: { table, column },
   });
 
+/**
+ * What a rename written by hand is told: the name the code uses is the entity's to change, and the
+ * database's stays. Never the drop's path, which is the one way to lose what a rename kept.
+ */
+function keptInPlace(first: RollingUnsafeStatement): string {
+  const old = renderFixShellArg(first.column ?? undefined, '<the old name>');
+  return first.kind === 'rename-table'
+    ? `table: '${old}'   # on the renamed entity(), and delete this migration: no row moves, and the pods of both releases read it`
+    : `.column('${old}')   # on the renamed property of ${renderFixShellArg(first.table, '<entity>')}, and delete this migration: no data moves, and the pods of both releases read it`;
+}
+
 const STATED: Readonly<Record<RollingUnsafeStatement['kind'], string>> = {
   'drop-column': 'drops a column no earlier migration retired',
   'rename-column': 'renames a column the previous release still names',
@@ -106,7 +131,7 @@ export const migrationRollingUnsafe = (
   new DbError({
     code: CODE,
     cause: `${file} ${STATED[first.kind]}${more === 0 ? '' : ` (and ${more} more)`}: ${first.statement}`,
-    fix: `${twoReleases(first.table, first.column ?? '<column>')} — one instance that stops before the next starts: add the line "-- rolling-unsafe: true" to ${file} before it is applied`,
+    fix: `${first.kind === 'drop-column' ? twoReleases(first.table, first.column ?? '<column>') : keptInPlace(first)} — one instance that stops before the next starts: add the line "-- rolling-unsafe: true" to ${file} before it is applied`,
     meta: { file, kind: first.kind, table: first.table, column: first.column },
   });
 

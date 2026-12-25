@@ -10,6 +10,7 @@ import { signCursor } from './cursor-sign';
 import type { LiveRow, RowPatch } from './json';
 import type { LiveSubscription } from './live-contract';
 import { encodePatchFrame, samePatches } from './live-patch-encode';
+import { byRow, coveredByRead, moveByRead } from './live-reread';
 import {
   applyToWindow,
   bridgeChange,
@@ -97,12 +98,29 @@ export async function fanoutChange(
   // The consume-side twin of the replicator's own duplicate guard, which had none. `entry.lsn =
   // change.lsn` was unconditional, so a change the window already holds — a redelivery, or one
   // that arrived behind the snapshot that already included it — rewound every subscriber's cursor
-  // to it and asked them to fold state they had already folded over newer rows.
-  if (entry.lsn !== '' && change.lsn <= entry.lsn) return { sent: 0, stale: 1 };
+  // to it and asked them to fold state they had already folded over newer rows. One the window's
+  // last read returned ahead of the feed is no such thing: what is left of it is its write.
+  if (entry.lsn !== '' && change.lsn <= entry.lsn) {
+    const patches = coveredByRead(entry, change, write !== null);
+    if (patches === null) return { sent: 0, stale: 1 };
+    if (patches.length === 0) return { sent: 0, stale: 0 };
+    return await sendMoved(deps, entry, { patches, at: change.at, writes: byRow(named), named });
+  }
   const bridged = bridgeChange(entry.shape, entry.matcher, change, entry.rows);
   // Matching nothing ends the fanout, but never before a re-read's marks are answered. Named
   // nothing: that read began before this change, so it is not truth that holds its write.
   if (!bridged) return { sent: reread ? await resnapshotAll(deps, entry) : 0, stale: 0 };
+  // What the change moved is the read's to say (`live-reread.ts`). One made above, for a stale
+  // window, began after this change was handed over: it holds it, and everyone is owed its rows.
+  if (bridged.reread === true) {
+    if (reread) {
+      entry.lsn = change.lsn;
+      deps.source.floorAt?.(entry.qid, entry.lsn, { exclusive: true });
+      return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
+    }
+    const patches = await moveByRead(entry, change, deps);
+    return await sendMoved(deps, entry, { patches, at: change.at, writes: byRow(named), named });
+  }
   // Keyed ONCE, here, before the retained window stores them: a resume replays the same key.
   const result = { ...bridged, patches: keyPatches(entry, change, bridged.patches) };
   // Asked of the window as it stood BEFORE this change: the partial row must not teach it a shape.
@@ -117,11 +135,52 @@ export async function fanoutChange(
   // The retained window holds the pre-policy patch; resume re-filters it per subscriber. A partial
   // row is never retained: replayed, it is the same missing column on a resuming client. Each
   // retained patch keeps the write that made it, so a delta resume can name it too.
-  if (!partial)
-    for (const patch of result.patches) deps.source.append(entry.qid, retain(patch, write));
-  // And the ring says so now, not at the re-read: a resume in between got a delta lacking it.
-  else deps.source.floorAt?.(entry.qid, change.lsn, { exclusive: true });
+  if (partial) {
+    // And the ring says so now, not at the re-read: a resume in between got a delta lacking it.
+    deps.source.floorAt?.(entry.qid, change.lsn, { exclusive: true });
+  }
+  return await sendMoved(deps, entry, {
+    patches: result.patches,
+    at: change.at,
+    // Every patch here is this change's, so its write is behind each of them.
+    writes: () => writes,
+    named,
+    guessed,
+    partial,
+  });
+}
 
+/** What one change did to a window that already holds it, and who made it. */
+interface Moved {
+  readonly patches: readonly RowPatch[];
+  readonly at: number;
+  /** The writes behind the patches one subscriber was let see. */
+  readonly writes: (allowed: readonly RowPatch[]) => readonly string[];
+  /** The same writes by the row each made, for a subscriber who is sent the whole window. */
+  readonly named: readonly NamedWrite[];
+  /** The window is a guess: nobody is sent a patch out of it. */
+  readonly guessed?: boolean;
+  /** A patch lacks a column its row has: it is not retained. */
+  readonly partial?: boolean;
+}
+
+/** Retained, then one policy pass per subscriber. In the lane, with `entry` as the change left it. */
+async function sendMoved(
+  deps: FanoutDeps,
+  entry: QueryEntry,
+  { patches, at, writes, named, guessed = false, partial = false }: Moved,
+): Promise<FanoutResult> {
+  // A frame past the decoder's ceiling is refused whole, and so many rows are a window by themselves.
+  if (patches.length > FRAME_LIMITS.patches) {
+    deps.source.floorAt?.(entry.qid, entry.lsn, { exclusive: true });
+    for (const held of entry.subscribers.values()) held.socket.markDesynced(held.sid);
+    return { sent: await resnapshotAll(deps, entry, named), stale: 0 };
+  }
+  if (!partial) {
+    for (const patch of patches) deps.source.append(entry.qid, retain(patch, writes([patch])[0]));
+  }
+
+  const { lsn } = entry;
   let sent = 0;
   // Indexed once for every subscriber below, never searched per subscriber per patch — and only
   // once a subscriber reaches its gate: a change every subscriber is desynced for builds none.
@@ -156,7 +215,7 @@ export async function fanoutChange(
       allowed = await deps.gate.filterPatches(
         entry,
         who,
-        result.patches,
+        patches,
         heldBy(subscription.cursor),
         index,
       );
@@ -171,13 +230,14 @@ export async function fanoutChange(
     if (allowed.length === 0) continue;
     // Signed BEFORE the send, because the frame carries the sig of the cursor it leaves this
     // subscriber on — and seated only once the frame left, as the unsigned cursor always was.
-    const next = signCursor(advance(subscription.cursor, allowed, change.lsn, change.at), who);
+    const next = signCursor(advance(subscription.cursor, allowed, lsn, at), who);
+    const made = writes(allowed);
     let text: string;
-    if (samePatches(allowed, result.patches)) {
-      shared ??= JSON.stringify(result.patches);
-      text = encodePatchFrame(subscription.sid, shared, change.lsn, writes, next.sig);
+    if (samePatches(allowed, patches)) {
+      shared ??= JSON.stringify(patches);
+      text = encodePatchFrame(subscription.sid, shared, lsn, made, next.sig);
     } else {
-      text = encode(patchFrame(subscription.sid, allowed, change.lsn, writes, next.sig));
+      text = encode(patchFrame(subscription.sid, allowed, lsn, made, next.sig));
     }
     if (subscription.socket.sendEncoded(text)) {
       subscription.cursor = next;
@@ -399,8 +459,8 @@ function keyPatches(
 }
 
 /** The patch the ring retains: the pre-policy patch plus the write that made its change. */
-function retain(patch: RowPatch, write: string | null): RowPatch {
-  return write === null ? patch : { ...patch, write };
+function retain(patch: RowPatch, write: string | undefined): RowPatch {
+  return write === undefined ? patch : { ...patch, write };
 }
 
 /**

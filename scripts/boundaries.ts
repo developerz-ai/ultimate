@@ -23,8 +23,9 @@
 import { join } from 'node:path';
 import { dirname, join as joinPosix, normalize } from 'node:path/posix';
 import { scanAllImports, scanRuntimeImports } from '../packages/cli/src/import-scan';
+import { renderFixShellArg } from '../packages/core/src/error-render';
 import { maskLiterals } from '../packages/core/src/source-mask';
-import { parseScriptArgs } from './lib/args';
+import { flagString, parseScriptArgs } from './lib/args';
 import { checkConfigImports, configImportFindingFor } from './lib/config-import';
 import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
@@ -387,22 +388,27 @@ export async function collectAdminFiles(root: string): Promise<readonly SourceFi
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  const only = args.flags.get('package');
+  const only = flagString(args, 'package');
   const everySource = await collectSourceFiles(root);
-  const files = everySource.filter(
-    (file) => typeof only !== 'string' || packageOf(file.path) === only,
-  );
+  const files = everySource.filter((file) => only === undefined || packageOf(file.path) === only);
+  // A filter that matched nothing is a typo, and "0 files, no boundary violations" its green.
+  if (files.length === 0) {
+    const cause = `--package names ${renderFixShellArg(only ?? '', 'no package')}, and no source file this scan reads is in it`;
+    const fix =
+      'ls packages   # pass one of these, then: bun run scripts/boundaries.ts --package <name>';
+    const findings = [{ code: 'X_CLI_BAD_FLAG', cause, fix }];
+    report({ ok: false, script: 'boundaries', summary: 'nothing scanned', findings }, args.json);
+  }
   const violations = checkBoundaries(files);
   // The floor rule reads the WHOLE tree even under `--package`, and is skipped when one is given: a
   // floor is a statement about one package's position among all of them, so a filtered scan answers
   // 0 for every package the filter dropped and reports the rest as stale rows.
-  const floors =
-    typeof only === 'string' ? [] : checkFloors(packageEdges(everySource), FLOOR_ABOVE);
+  const floors = only !== undefined ? [] : checkFloors(packageEdges(everySource), FLOOR_ABOVE);
   // `--package` narrows to one framework package; the leaf and flattener rules are each about one
   // fixed location (an app's `shared/`, `@ultimat3/admin`), not "whichever package was asked for".
-  const sharedFiles = typeof only === 'string' ? [] : await collectSharedFiles(root);
+  const sharedFiles = only !== undefined ? [] : await collectSharedFiles(root);
   const leaks = checkSharedLeaf(sharedFiles);
-  const adminFiles = typeof only === 'string' ? [] : await collectAdminFiles(root);
+  const adminFiles = only !== undefined ? [] : await collectAdminFiles(root);
   const adminLeaks = checkAdminFlattener(adminFiles);
   // Over the whole tree even under `--package`: a second reader is a fact about the tree, and the
   // filtered set would miss one in every package the filter dropped.

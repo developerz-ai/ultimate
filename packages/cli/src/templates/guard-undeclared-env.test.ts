@@ -51,6 +51,8 @@ describe('unit · shipped guard · undeclared-env', () => {
     expect(first?.fix).toContain("STRIPE_KEY: { type: 'string'");
     expect(first?.fix).toContain('app.config.ts');
     expect(first?.fix).toContain('env.STRIPE_KEY');
+    // The import the read needs, from the file it is in: `env` alone was an undefined name.
+    expect(first?.fix).toContain("import { env } from '../../../../app.config'");
     // Opened by the line to paste into envSchema (X_FIX_PROSE: a fix opens with code).
     expect(first?.fix?.startsWith("STRIPE_KEY: { type: 'string'")).toBe(true);
     // A build-time constant (`bun build --define process.env.X=…`, an adopter's agent version) is

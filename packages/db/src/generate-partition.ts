@@ -1,125 +1,71 @@
-// Single responsibility: `entity({ partitionBy })` as SQL — the parent's `partition by range`
-// clause and the ONE plpgsql function that creates the partitions ahead and drops expired ones. The
-// migration creating the table and the maintenance job both call it, so both name and bound a
-// partition identically, and both read the database's clock unless handed one.
+// Single responsibility: `entity({ partitionBy })` as migration SQL — the parent's `partition by
+// range` clause, the function that maintains its partitions (`partition-function.ts`) with the list
+// of tables it may touch, and the calls. The migration creating the table and the maintenance job
+// call the same function, so both name and bound a partition identically.
 
 import { renderFixShellArg } from '@ultimat3/core';
 import type { EntityDescriptionLike, PartitionDescriptionLike } from './entity-shape';
 import { DbError } from './errors';
 import { findTable, type SchemaDescription } from './introspect';
+import {
+  PARTITION_FUNCTION,
+  PARTITION_FUNCTION_RETIRED_SQL,
+  type PartitionRegistration,
+  partitionSetupSql,
+} from './partition-function';
+import { sameSetup } from './partition-written';
 import { identifier, literal, raw, type SqlFragment, sql } from './sql';
+
+export { PARTITION_FUNCTION } from './partition-function';
 
 /** The column kinds a range can be bounded by: `timestamp()` and `date()`. */
 export const PARTITION_KINDS = ['timestamptz', 'date'] as const;
-
-/** `_p20261101`: the suffix every partition carries — its lower bound, UTC, `YYYYMMDD`. */
-export const PARTITION_SUFFIX_BYTES = 10;
-
-export const PARTITION_FUNCTION = 'ultimate_partitions';
-
-/** A bound, spelled independently of `DateStyle` and `TimeZone`: UTC, ISO. */
-const bound = (at: string): string =>
-  `case when kind = 'date' then to_char(${at}, 'YYYY-MM-DD') ` +
-  `else to_char(${at}, 'YYYY-MM-DD HH24:MI:SS') || '+00' end`;
-
-/** What a retiring partition's comment says, so a detached orphan is known to be this package's. */
-export const RETIRING_COMMENT = 'ultimate:partition-retiring';
-
-/**
- * Creates every partition from `since`'s (the current one when `since` is null) through `ahead`
- * past the current one (`if not exists`, so a double fire is a no-op). With `keep_ms`, it also
- * NAMES — never touches — every `<parent>_pYYYYMMDD` whose upper bound is `keep_ms` before
- * `instant`, with its state: `attached`, `pending` (a `detach … concurrently` interrupted) or
- * `detached` (detached by a run that died before its drop, known by `RETIRING_COMMENT`). The caller
- * retires them outside any transaction (`generate-partition-run.ts`): `detach … concurrently`
- * cannot run inside a function. Refuses a parent that is not partitioned with this package's code.
- * Answers `{ created, expired: [{ name, state }] }`.
- */
-export const PARTITION_FUNCTION_SQL =
-  `create or replace function ${identifier(PARTITION_FUNCTION).text}(parent text, kind text, ` +
-  'unit text, ahead integer, keep_ms bigint, instant timestamptz default now(), ' +
-  'since timestamptz default null) returns jsonb ' +
-  'language plpgsql as $partitions$ declare ' +
-  "step interval := ('1 ' || unit)::interval; " +
-  "head timestamp := date_trunc(unit, instant at time zone 'UTC'); " +
-  'low timestamp; part text; child record; ' +
-  "created text[] := '{}'; expired jsonb := '[]'; " +
-  'begin ' +
-  'if (select c.relkind from pg_class c where c.oid = to_regclass(quote_ident(parent))) ' +
-  "is distinct from 'p' then raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not " +
-  "partitioned, and its entity declares partitionBy', parent using errcode = '42809', " +
-  "hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, " +
-  "run partitions() with from: <its oldest row>, then backfill() it'; end if; " +
-  "low := least(head, coalesce(date_trunc(unit, since at time zone 'UTC'), head)); " +
-  'while low <= head + step * ahead loop ' +
-  "part := parent || '_p' || to_char(low, 'YYYYMMDD'); " +
-  'if to_regclass(quote_ident(part)) is null then ' +
-  "execute format('create table if not exists %I partition of %I for values from (%L) to (%L)', " +
-  `part, parent, ${bound('low')}, ${bound('low + step')}); ` +
-  'created := created || part; end if; low := low + step; end loop; ' +
-  'if keep_ms is not null then ' +
-  'for child in select c.relname::text as name, case when h.inhrelid is null then ' +
-  "'detached' when h.inhdetachpending then 'pending' else 'attached' end as state " +
-  'from pg_class c left join pg_inherits h on h.inhrelid = c.oid ' +
-  'and h.inhparent = to_regclass(quote_ident(parent)) ' +
-  "where c.relkind = 'r' and c.relnamespace = (select p.relnamespace from pg_class p " +
-  'where p.oid = to_regclass(quote_ident(parent))) ' +
-  `and length(c.relname) = length(parent) + ${PARTITION_SUFFIX_BYTES} ` +
-  "and left(c.relname, length(parent) + 2) = parent || '_p' " +
-  "and right(c.relname, 8) ~ '^[0-9]{8}$' " +
-  'and (h.inhrelid is not null or (not c.relispartition and ' +
-  `obj_description(c.oid, 'pg_class') = '${RETIRING_COMMENT}')) order by c.relname loop ` +
-  "if to_date(right(child.name, 8), 'YYYYMMDD')::timestamp + step <= " +
-  "(instant at time zone 'UTC') - make_interval(secs => keep_ms / 1000.0) then " +
-  "expired := expired || jsonb_build_object('name', child.name, 'state', child.state); " +
-  'end if; end loop; end if; ' +
-  "return jsonb_build_object('created', to_jsonb(created), 'expired', expired); " +
-  'end; $partitions$;';
-
-/**
- * The function's first signature, before `since` existed: `create or replace` with another argument
- * list makes an OVERLOAD, and a call naming five arguments then matches both (`42725`).
- */
-export const PARTITION_FUNCTION_RETIRED_SQL =
-  `drop function if exists ${identifier(PARTITION_FUNCTION).text}` +
-  '(text, text, text, integer, bigint, timestamptz);';
 
 /** ` partition by range ("at")` — appended to the parent's `create table (…)`. */
 export const partitionByClause = (partition: PartitionDescriptionLike): string =>
   ` partition by range (${identifier(partition.column).text})`;
 
 /** The partition column's kind, read off the description's own column. */
-const kindOf = (entity: EntityDescriptionLike, partition: PartitionDescriptionLike): string =>
+export const partitionKind = (
+  entity: EntityDescriptionLike,
+  partition: PartitionDescriptionLike,
+): string =>
   entity.columns.find((column) => column.column === partition.column)?.kind ?? 'timestamptz';
 
 /**
  * The migration's call: partitions from the APPLY time onward, never a retention sweep — a
- * migration replayed a year later (a fresh clone, a test database) still has this month's.
+ * migration replayed a year later (a fresh clone, a test database) still has this month's. Every
+ * argument is there, and typed, so that the call can only ever mean the function above it.
  */
 export function partitionMigrationCall(entity: EntityDescriptionLike): string | null {
   const partition = entity.partition;
   if (partition === undefined) return null;
   const args = [
     literal(entity.table).text,
-    literal(kindOf(entity, partition)).text,
+    literal(partitionKind(entity, partition)).text,
     literal(partition.interval).text,
     String(Math.trunc(partition.ahead)),
-    'null',
+    'null::bigint, now(), null::timestamptz',
   ].join(', ');
   return `select ${identifier(PARTITION_FUNCTION).text}(${args});`;
 }
 
-/** `from`: also create every partition back to this instant's — before a `backfill()` copies old rows. */
+/**
+ * `from`: also create every partition back to this instant's — before a `backfill()` copies old rows.
+ * For the table's owner only: the function refuses it to any other role.
+ */
 export interface PartitionMaintenanceOptions {
   readonly from?: Date | undefined;
 }
 
 /**
- * The maintenance statement: create ahead, and name what `retain` expired (retired by
- * `maintainPartitions`, never here), judged at `instant` — the framework clock's now, never the server's, so a test can move it.
+ * The maintenance statement: create ahead, and judge what `retain` expired. For the owner of the
+ * table at `instant` — the framework clock's now, never the server's, so a test can move it — and it
+ * gets the expired partitions' names. For any other role by the server's clock, and the function
+ * retires the oldest one itself (`partition-function.ts`). `maintainPartitions` runs both halves.
  * With `from`, it also creates every partition back to `from`'s and sweeps NOTHING: a backfill's
  * preparation must not drop the partitions it just made for rows older than the window.
- * Answers one row, `{ result: { created, expired } }`. `null` on a plain table.
+ * Answers one row, `{ result: { created, expired, dropped } }`. `null` on a plain table.
  */
 export function partitionMaintenance(
   entity: EntityDescriptionLike,
@@ -131,8 +77,26 @@ export function partitionMaintenance(
   const from = options.from === undefined ? null : options.from.toISOString();
   const keep =
     partition.retain === undefined || from !== null ? null : Math.trunc(partition.retain.afterMs);
-  return sql`select ${raw(identifier(PARTITION_FUNCTION).text)}(${entity.table}, ${kindOf(entity, partition)}, ${partition.interval}, ${Math.trunc(partition.ahead)}::integer, ${keep}::bigint, ${instant.toISOString()}::timestamptz, ${from}::timestamptz) as result`;
+  return sql`select ${raw(identifier(PARTITION_FUNCTION).text)}(${entity.table}, ${partitionKind(entity, partition)}, ${partition.interval}, ${Math.trunc(partition.ahead)}::integer, ${keep}::bigint, ${instant.toISOString()}::timestamptz, ${from}::timestamptz) as result`;
 }
+
+/** What the function may do, one entry per partitioned entity: its whole authority. */
+const registrations = (
+  entities: readonly EntityDescriptionLike[],
+): readonly PartitionRegistration[] =>
+  entities.flatMap((entity) => {
+    const { partition } = entity;
+    if (partition === undefined) return [];
+    return [
+      {
+        table: entity.table,
+        kind: partitionKind(entity, partition),
+        unit: partition.interval,
+        ahead: Math.trunc(partition.ahead),
+        keepMs: partition.retain === undefined ? null : Math.trunc(partition.retain.afterMs),
+      },
+    ];
+  });
 
 /**
  * A NEW partitioned table gets the function and its first partitions; an existing one that newly
@@ -140,13 +104,21 @@ export function partitionMaintenance(
  * adoption, and if it is a plain table the function refuses it at migrate time with
  * `X_MIGRATION_PARTITION_CHANGE`. A table the snapshot records partitioned and the entity no
  * longer declares is refused here: no statement turns it back.
+ *
+ * The function is written again whenever the migrations hold another text than today's: a release
+ * that changed it, a partitioned entity added or dropped, a changed `ahead` or `retain`. `down`
+ * puts the earlier one back, so rolled-back code does not run under a shorter retention.
+ *
+ * `guarded` are the tables this migration gives their policy. One that has its partitions already
+ * is called for as well: the function closes each to a statement that names it.
  */
 export function partitionPlan(
-  plan: { up: string[] },
+  plan: { up: string[]; down: string[] },
   entities: readonly EntityDescriptionLike[],
   current: SchemaDescription,
+  guarded: ReadonlySet<string> = new Set(),
 ): void {
-  let installed = false;
+  const calls: string[] = [];
   for (const entity of entities) {
     const recorded = findTable(current, entity.table);
     const call = partitionMigrationCall(entity);
@@ -159,11 +131,15 @@ export function partitionPlan(
     if (was !== undefined && now !== undefined && was !== now) {
       throw partitionRewidened(entity.name, entity.table, was, now);
     }
-    if (recorded?.partitioned === true) continue;
-    if (!installed) plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, PARTITION_FUNCTION_SQL);
-    installed = true;
-    plan.up.push(call);
+    if (recorded?.partitioned !== true || guarded.has(entity.table)) calls.push(call);
   }
+  const setup = partitionSetupSql(registrations(entities));
+  const written = current.partitionSetup;
+  const outdated = written !== undefined && !sameSetup(written, setup);
+  if (calls.length === 0 && !outdated) return;
+  plan.up.push(PARTITION_FUNCTION_RETIRED_SQL, ...setup, ...calls);
+  // `down` is reversed whole, so the earlier function goes in last statement first.
+  if (outdated) plan.down.push(...[...written].reverse());
 }
 
 /** An existing partitioned table losing `partitionBy`: no in-place statement does it. */

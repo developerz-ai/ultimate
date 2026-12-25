@@ -206,7 +206,9 @@ export const heapInFreshProcess = (rows: number): number => inFreshProcess(HEAP_
 export const liveInFreshProcess = (rows: number): number => inFreshProcess(LIVE_FLAG, rows);
 
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), {
+    names: ['rows', 'out', HEAP_FLAG, LIVE_FLAG],
+  });
   const asked = args.flags.get('rows');
   const counts = typeof asked === 'string' ? [Number(asked)] : [10_000, 50_000];
   if (args.flags.get(HEAP_FLAG) === true) console.log(await heapGrowth(counts[0] ?? 0));

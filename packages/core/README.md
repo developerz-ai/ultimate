@@ -26,6 +26,8 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | the one lazy `AsyncLocalStorage`, every ambient scope in the framework | `async-context.ts` |
 | request context on that seam | `context.ts` |
 | `Actor` (`user \| service \| agent \| anonymous`) | `actor.ts` |
+| facts known by name alone (a queue's), refused when read: `withheldFacts`; which facts are set: `factNames` | `actor.ts` |
+| who an answer kept past the request is filed under: `actorAuthority` (facts included, `undefined` = keep nothing), `grantAuthority` (without them) | `actor-authority.ts` |
 | whether a permission grant reaches a name — `grantCovers`, `*` and `<prefix>:*` | `actor.ts` |
 | acting as another actor, with an origin and a reason | `impersonate.ts` |
 | is an error worth retrying? one classification per code | `error-retry.ts` |

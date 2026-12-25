@@ -42,7 +42,10 @@ export const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only 
   // boot 96,148 + the island 94,795 + inline 1,691. why: the page boot (+8,841 B) keeps a write
   // queued offline until it is known to be saved or refused, says which, and never sends a saved
   // one twice. The ~3 kB of room stays.
-  budget: { js: '191kb' },`;
+  // raised 191kb → 200kb, measured: 201,392 B (2026-12-25; x verify --only budgets) — the page boot
+  // 96,414 + the island 103,128 + inline 1,850. why: each control sits in @ultimat3/ui's Field, so
+  // its label is its name and an error added later is read out with it (+8,333 B in the island).
+  budget: { js: '200kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 

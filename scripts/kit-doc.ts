@@ -11,7 +11,7 @@
 import { join } from 'node:path';
 import { KIT_ENTRIES } from '../packages/cli/src/kit/registry';
 import { names } from '../packages/cli/src/templates/naming';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -85,7 +85,7 @@ export async function kitDocFindings(root: string): Promise<readonly Finding[]> 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     const path = join(root, KIT_PAGE);
     const next = spliceKitTable(await Bun.file(path).text());
     if (next !== undefined) await Bun.write(path, next);

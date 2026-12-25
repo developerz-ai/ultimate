@@ -1,16 +1,22 @@
 // Which job run, and which durable step of it, is running here — ambient across awaits. Read by an
-// observer that must tell an effect made INSIDE a step (rerun when the step did not complete) from
-// one made between steps (rerun on every replay): `@ultimat3/testing`'s crash proof names the step
-// it ran in. And by a limiter, which must let go of a body at the moment the job does.
+// observer that tells an effect made INSIDE a step (rerun when the step did not complete) from one
+// made between steps (rerun on every replay), as `@ultimat3/testing`'s crash proof does; and by what
+// is held around the steps, a limiter's place or a lock, to be let go when the job lets go of them.
 
 import { asyncContext } from '@ultimat3/core';
 import { JobTimeoutError } from './errors';
+import { isStepSuspension } from './steps-suspension';
+import { loopTurn } from './watched-wait';
 
 interface JobScope {
   /** `undefined` between steps. */
   readonly step: string | undefined;
   /** What ends the work running here: the attempt, then each step it is inside. */
   readonly ends: readonly AbortSignal[];
+  /** Aborted once the attempt is over, a completed one too, whose own end above never is. */
+  readonly over: AbortSignal | undefined;
+  /** Whoever holds something for the steps started here, each as its steps still running. */
+  readonly holders: readonly Set<Promise<void>>[];
 }
 
 const scope = asyncContext<JobScope>('a job run');
@@ -18,12 +24,15 @@ const scope = asyncContext<JobScope>('a job run');
 const ends = (): readonly AbortSignal[] => scope.get()?.ends ?? [];
 
 /** Run a job's body under its attempt's own end. `execute.ts` is the one caller. */
-export const inJobRun = <T>(end: AbortSignal, body: () => T): T =>
-  scope.run({ step: undefined, ends: [end] }, body);
+export const inJobRun = <T>(end: AbortSignal, body: () => T, over?: AbortSignal): T =>
+  scope.run({ step: undefined, ends: [end], over, holders: [] }, body);
 
 /** Run one step body with its name in flight, under its ceiling. `steps-write.ts` is the one caller. */
-export const inStep = <T>(name: string, ceiling: AbortSignal, body: () => T): T =>
-  scope.run({ step: name, ends: [...ends(), ceiling] }, body);
+export const inStep = <T>(name: string, ceiling: AbortSignal, body: () => T): T => {
+  const at = scope.get();
+  const within = { over: at?.over, holders: at?.holders ?? [] };
+  return scope.run({ ...within, step: name, ends: [...ends(), ceiling] }, body);
+};
 
 /** One attempt's wait at its own `job({ limiter })`: whose body, and whether it was let in. */
 interface Admission {
@@ -62,6 +71,8 @@ export const keptFromBody = (end: AbortSignal, job: string, runId: string): bool
 
 /** By the attempt's own end: what its body came to, once it has. An attempt outside a job has none. */
 const bodies = new WeakMap<AbortSignal, Promise<unknown> | undefined>();
+/** Of those, the ones that failed. A park throws too, and is no failure. */
+const failures = new WeakSet<AbortSignal>();
 
 /**
  * Run the function an app declared. `job.ts` is the one caller. Only the first of an attempt is
@@ -74,7 +85,10 @@ export function inBody<T>(body: () => Promise<T>): Promise<T> {
   bodies.set(attempt, undefined);
   const running = (async () => body())();
   const over = (): void => void bodies.set(attempt, running);
-  running.then(over, over);
+  running.then(over, (error: unknown) => {
+    if (!isStepSuspension(error)) failures.add(attempt);
+    over();
+  });
   return running;
 }
 
@@ -86,6 +100,68 @@ export const bodyReturned = (): boolean => {
   const [attempt] = ends();
   return attempt !== undefined && bodyOutcome(attempt) !== undefined;
 };
+
+/**
+ * Whether that body failed: from that instant on no branch of it starts anything. Beside a park one
+ * goes on, while the attempt waits for the steps still running.
+ */
+export const bodyFailed = (): boolean => {
+  const [attempt] = ends();
+  return attempt !== undefined && failures.has(attempt);
+};
+
+/** Run one durable step, known until it settles to whoever holds something around it. */
+export async function asStep<T>(work: () => Promise<T>): Promise<T> {
+  const holders = scope.get()?.holders ?? [];
+  if (holders.length === 0) return work();
+  const { promise: ended, resolve: over } = Promise.withResolvers<void>();
+  for (const steps of holders) steps.add(ended);
+  try {
+    return await work();
+  } finally {
+    for (const steps of holders) steps.delete(ended);
+    over();
+  }
+}
+
+/**
+ * Run `body` holding something for it, given back by `letGo`, which may be called twice and never
+ * rejects. A `Promise.all` rejects with the steps beside the failed or parked one still on the wire:
+ * then it is kept until they have ended, or the attempt has. Given back at once, a limiter's one place
+ * let a second call out beside the first.
+ */
+export async function holdingForSteps<T>(
+  body: () => Promise<T>,
+  letGo: () => Promise<void>,
+): Promise<T> {
+  const at = scope.get();
+  const steps = new Set<Promise<void>>();
+  let kept = false;
+  try {
+    return await (at === undefined
+      ? body()
+      : scope.run({ ...at, holders: [...at.holders, steps] }, body));
+  } catch (error) {
+    kept = steps.size > 0;
+    if (kept) {
+      const release = (): void => void letGo();
+      void (async () => {
+        // A branch that goes on to its next step does so within the turn.
+        for (; steps.size > 0; await loopTurn()) await Promise.all(steps);
+        release();
+      })();
+      // A step that never ends would keep it for the life of the process. `over` as well: nothing
+      // aborts the own end of an attempt that completed, its body having caught the failure.
+      for (const end of [at?.ends[0], at?.over]) {
+        end?.addEventListener('abort', release, { once: true });
+        if (end?.aborted === true) release();
+      }
+    }
+    throw error;
+  } finally {
+    if (!kept) await letGo();
+  }
+}
 
 /** The name of the step whose body is running here, or `undefined` outside every step body. */
 export const currentStep = (): string | undefined => scope.get()?.step;

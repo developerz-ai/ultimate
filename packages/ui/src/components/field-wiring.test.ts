@@ -1,0 +1,400 @@
+// What each control hands `field-state.ts` and `focus-kept.ts`, under real Solid with its refs
+// attached: a changed prop reaches THIS element, an unchanged one is not written over an entry, a
+// form reset reaches what is drawn beside the field, and a day, a page or a chip that left names
+// who takes the focus. As compiled islands: `packages/cli/src/island-ui-form-fields.test.ts`.
+
+import '../theme/ambient';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  attachRef,
+  byTag,
+  fire,
+  nodesOf,
+  one,
+  type RenderNode,
+  withAttr,
+} from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
+import { FakeElement } from '../fake-dom-fixture';
+import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
+import { BulkBar } from './BulkBar';
+import { Calendar } from './Calendar';
+import { Checkbox } from './Checkbox';
+import { DataTable } from './DataTable';
+import { DatePicker } from './DatePicker';
+import { DateRangePicker } from './DateRangePicker';
+import { Field, type FieldControl } from './Field';
+import { Input } from './Input';
+import { Pagination } from './Pagination';
+import { Radio } from './Radio';
+import { SearchableSelect } from './SearchableSelect';
+import { Select } from './Select';
+import { Slider } from './Slider';
+import { Switch } from './Switch';
+import { Textarea } from './Textarea';
+import { TimeRangePicker } from './TimeRangePicker';
+
+let solid: Solid;
+beforeAll(async () => {
+  solid = await browserSolid('development');
+});
+const disposers: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose();
+  clearSolidRuntime();
+});
+
+/** An element that is what a test says it is: a value, a tick, a form, who has the focus. */
+const element = (extra: Record<string, unknown> = {}) =>
+  Object.assign(new FakeElement('input'), { value: '', checked: false, form: null }, extra);
+
+/** `component` drawn once, `attach` run on its nodes before the first effect, as Solid does. */
+const draw = (
+  component: (props: never) => unknown,
+  props: object,
+  attach: (nodes: readonly RenderNode[]) => void = () => {},
+) => {
+  setSolidRuntime(runtimeOf(solid));
+  let output: unknown;
+  let owner: ReturnType<Solid['getOwner']> = null;
+  solid.createRoot((dispose) => {
+    disposers.push(dispose);
+    owner = solid.getOwner();
+    output = component(props as never);
+    attach(nodesOf(output));
+  });
+  solid.flush();
+  return { nodes: (): RenderNode[] => solid.runWithOwner(owner, () => nodesOf(output)) };
+};
+const act = (change: () => void): void => {
+  change();
+  solid.flush();
+};
+
+describe('a changed prop is written into the element, an entry is left alone', () => {
+  const written: readonly (readonly [string, (props: never) => unknown, object])[] = [
+    ['Input', Input, {}],
+    ['Textarea', Textarea, {}],
+    ['DatePicker', DatePicker, { name: 'd' }],
+  ];
+  test.each(written)('%s', (_name, component, props) => {
+    const [value, setValue] = solid.createSignal('2026-01-30');
+    const [bad, setBad] = solid.createSignal(false);
+    const el = element();
+    const live = {
+      ...props,
+      get value() {
+        return value();
+      },
+      get 'aria-invalid'() {
+        return bad();
+      },
+    };
+    draw(component, live, (nodes) =>
+      attachRef(one([...byTag(nodes, 'input'), ...byTag(nodes, 'textarea')], 'control'), el),
+    );
+    el.value = '2026-02-01';
+    act(() => setBad(true));
+    expect(el.value).toBe('2026-02-01');
+    act(() => setValue('2026-06-15'));
+    expect(el.value).toBe('2026-06-15');
+  });
+
+  test.each([
+    ['Checkbox', Checkbox],
+    ['Switch', Switch],
+  ] as const)('%s', (_name, component) => {
+    const [checked, setChecked] = solid.createSignal(false);
+    const el = element();
+    const live = {
+      label: 'L',
+      get checked() {
+        return checked();
+      },
+    };
+    draw(component, live, (nodes) => attachRef(one(byTag(nodes, 'input'), 'input'), el));
+    act(() => setChecked(true));
+    expect(el.checked).toBe(true);
+  });
+
+  test('the "all matching" box of a bulk bar', () => {
+    const [all, setAll] = solid.createSignal(false);
+    const el = element();
+    const live = {
+      matching: { name: 'all', filter: 'q=open', count: 240 },
+      get allMatching() {
+        return all();
+      },
+    };
+    draw(BulkBar, live, (nodes) => attachRef(one(byTag(nodes, 'input'), 'input'), el));
+    act(() => setAll(true));
+    expect(el.checked).toBe(true);
+  });
+
+  test('each end of a custom time window', () => {
+    const [from, setFrom] = solid.createSignal('2026-01-01T00:00');
+    const ends = [element(), element({ value: 'typed' })];
+    const range = {
+      presets: [],
+      hidden: [],
+      names: { preset: 'p', from: 'from', to: 'to' },
+      timeZone: 'UTC',
+      get local() {
+        return { from: from(), to: '2026-01-02T00:00' };
+      },
+    };
+    draw(TimeRangePicker, { label: 'L', timeZone: 'UTC', range }, (nodes) =>
+      byTag(nodes, 'input').forEach((node, index) => {
+        attachRef(node, ends[index]);
+      }),
+    );
+    act(() => setFrom('2026-03-01T10:00'));
+    expect(ends.map((end) => end.value)).toEqual(['2026-03-01T10:00', 'typed']);
+  });
+});
+
+test('a Field hands its control one object, live: the same one before and after an error', () => {
+  const [error, setError] = solid.createSignal<string | undefined>(undefined);
+  const given: FieldControl[] = [];
+  const live = {
+    label: 'Title',
+    required: true,
+    children: (control: FieldControl) => {
+      given.push(control);
+      return null;
+    },
+    get error() {
+      return error();
+    },
+  };
+  draw(Field, live);
+  const [control] = given;
+  expect([control?.required, control?.['aria-invalid']]).toEqual([true, false]);
+  expect(control?.['aria-describedby']).toBeUndefined();
+  act(() => setError('too long'));
+  expect(control?.['aria-invalid']).toBe(true);
+  expect(control?.['aria-describedby']).toBe(`${String(control?.id)}-error`);
+});
+
+/** A control that counts how often it is asked what was picked. */
+const picking = (value: string, form: FakeElement | null = null) => {
+  const asked = { times: 0 };
+  const el = element({ form });
+  Object.defineProperty(el, 'value', {
+    get: () => {
+      asked.times += 1;
+      return value;
+    },
+  });
+  return { el, asked };
+};
+const resets = (form: FakeElement): number => form.listeners.get('reset')?.size ?? 0;
+
+describe('a pick is heard from the element itself, and its form is asked once', () => {
+  const OPTIONS = ['a', 'b'].map((value) => ({ value, label: value }));
+
+  test('Select', () => {
+    const form = new FakeElement('form');
+    const { el, asked } = picking('b', form);
+    draw(Select, { options: OPTIONS, value: 'a', placeholder: 'Pick' }, (all) =>
+      attachRef(one(byTag(all, 'select'), 'select'), el),
+    );
+    act(() => el.dispatch('change', {}));
+    expect([asked.times, resets(form)]).toEqual([1, 1]);
+  });
+
+  test('Radio, whose fieldset answers which form it is in', () => {
+    const form = new FakeElement('form');
+    const { el, asked } = picking('b');
+    draw(Radio, { legend: 'L', name: 'r', options: OPTIONS, value: 'a' }, (all) => {
+      attachRef(one(byTag(all, 'fieldset'), 'fieldset'), element({ form }));
+      attachRef(byTag(all, 'input')[1] ?? expect.unreachable('two radios'), el);
+    });
+    act(() => el.dispatch('change', {}));
+    expect([asked.times, resets(form)]).toEqual([1, 1]);
+  });
+});
+
+describe('what is drawn beside a field follows it', () => {
+  test('a slider: a given value moves the thumb, a new bound alone does not', () => {
+    const form = new FakeElement('form');
+    const el = element({ form, value: '10' });
+    const [value, setValue] = solid.createSignal(10);
+    const [max, setMax] = solid.createSignal(100);
+    const live = {
+      name: 's',
+      label: 'L',
+      get value() {
+        return value();
+      },
+      get max() {
+        return max();
+      },
+    };
+    draw(Slider, live, (all) => attachRef(one(byTag(all, 'input'), 'input'), el));
+    act(() => setValue(70));
+    expect(el.value).toBe('70');
+    el.value = '40';
+    act(() => setMax(50));
+    expect([el.value, resets(form)]).toEqual(['40', 1]);
+    act(() => form.dispatch('reset', {}));
+    // The browser puts the first value back itself: nothing here writes over it.
+    expect(el.value).toBe('40');
+  });
+
+  test('a range picker’s calendar: one end given, the other typed, then a reset', () => {
+    const form = new FakeElement('form');
+    const ends = [element({ form, value: '2026-01-01' }), element({ value: '2026-01-09' })];
+    const seen: unknown[] = [];
+    const [from, setFrom] = solid.createSignal('2026-01-01');
+    const live = {
+      legend: 'L',
+      fromName: 'f',
+      toName: 't',
+      onChange: (range: unknown) => seen.push(range),
+      get from() {
+        return from();
+      },
+    };
+    const { nodes } = draw(DateRangePicker, live, (all) =>
+      byTag(all, 'input').forEach((node, index) => {
+        attachRef(node, ends[index]);
+      }),
+    );
+    const typeTo = (value: string): void => {
+      const to = byTag(nodes(), 'input')[1] ?? expect.unreachable('two ends');
+      act(() => fire(to, 'onChange', { currentTarget: { value } }));
+    };
+    act(() => setFrom('2026-01-05'));
+    expect(ends[0]?.value).toBe('2026-01-05');
+    typeTo('2026-01-20');
+    act(() => form.dispatch('reset', {}));
+    typeTo('2026-01-21');
+    expect(seen).toEqual([
+      { from: '2026-01-05', to: '2026-01-20' },
+      { from: '2026-01-01', to: '2026-01-21' },
+    ]);
+  });
+});
+
+describe('who takes the focus when its holder left', () => {
+  /** A root holding `held`, which is gone by the time the update is drawn. */
+  const losing = (held: Record<string, unknown>, find: Record<string, unknown>) => {
+    const lost = { isConnected: false, dataset: {}, ...held };
+    return Object.assign(new FakeElement('div'), {
+      ownerDocument: { activeElement: lost },
+      contains: (node: unknown) => node === lost,
+      querySelector: (selector: string) =>
+        Object.hasOwn(find, selector) ? find[selector] : expect.unreachable(selector),
+      querySelectorAll: () => (find['button'] as unknown[] | undefined) ?? [],
+    });
+  };
+  const target = (extra: Record<string, unknown> = {}) => {
+    const hit = { count: 0, focus: () => (hit.count += 1), ...extra };
+    return hit;
+  };
+  const ENABLED = 'a[href], button:not([disabled])';
+
+  test('a calendar: the day moved to, and the tab stop when that one cannot be picked', () => {
+    const day = target({ dataset: { date: '2026-02-01' }, matches: () => true });
+    const stop = target();
+    const table = losing({}, { button: [day], 'button[tabindex="0"]': stop });
+    const [from, setFrom] = solid.createSignal('2026-01-01');
+    const [value, setValue] = solid.createSignal('2026-01-31');
+    const live = {
+      onSelect: () => {},
+      get min() {
+        return from();
+      },
+      get value() {
+        return value();
+      },
+    };
+    const { nodes } = draw(Calendar, live, (all) =>
+      attachRef(one(byTag(all, 'table'), 'table'), table),
+    );
+    act(() =>
+      fire(one(byTag(nodes(), 'table'), 'table'), 'onKeyDown', {
+        key: 'ArrowRight',
+        shiftKey: false,
+        target: { dataset: { date: '2026-01-31' } },
+        preventDefault: () => {},
+      }),
+    );
+    expect([day.count, stop.count]).toEqual([1, 0]);
+    Object.assign(day, { matches: () => false });
+    act(() => setFrom('2026-01-02'));
+    expect([day.count, stop.count]).toEqual([1, 1]);
+    // The month of a value given from outside is drawn, so its days are other buttons.
+    act(() => setValue('2026-06-15'));
+    expect([day.count, stop.count]).toEqual([1, 2]);
+  });
+
+  test('a pager: the control still usable', () => {
+    const next = target();
+    const [prev, setPrev] = solid.createSignal<string | undefined>('p');
+    const live = {
+      nextCursor: 'n',
+      onCursor: () => {},
+      get prevCursor() {
+        return prev();
+      },
+    };
+    draw(Pagination, live, (all) =>
+      attachRef(one(byTag(all, 'nav'), 'nav'), losing({}, { [ENABLED]: next })),
+    );
+    act(() => setPrev(undefined));
+    expect(next.count).toBe(1);
+  });
+
+  test('a table whose pager went: its scroll region; one that failed: the way out of the error', () => {
+    const region = target();
+    const retry = target();
+    const find: Record<string, unknown> = { section: region, [ENABLED]: retry };
+    const [next, setNext] = solid.createSignal<string | undefined>('n');
+    const [error, setError] = solid.createSignal<unknown>(undefined);
+    const live = {
+      caption: 'Rows',
+      columns: [],
+      rows: [{ id: 'r' }],
+      rowKey: (row: { id: string }) => row.id,
+      onCursor: () => {},
+      get nextCursor() {
+        return next();
+      },
+      get error() {
+        return error();
+      },
+    };
+    draw(DataTable, live, (all) =>
+      attachRef(one(withAttr(all, 'data-narrow', 'cards'), 'wrap'), losing({}, find)),
+    );
+    act(() => setNext(undefined));
+    expect(region.count).toBe(1);
+    find['section'] = null;
+    act(() => setError({ code: 'X_TEST', cause: 'the query failed', fix: 'retry' }));
+    expect(retry.count).toBe(1);
+  });
+
+  test('a searchable select: its field, once the last chip is off', async () => {
+    const [value, setValue] = solid.createSignal<readonly string[]>(['a']);
+    const live = {
+      name: 't',
+      multiple: true,
+      options: [{ value: 'a', label: 'A' }],
+      get value() {
+        return value();
+      },
+    };
+    const { nodes } = draw(SearchableSelect, live, (all) =>
+      attachRef(one(withAttr(all, 'data-mounted', 'false'), 'root'), losing({}, {})),
+    );
+    // The field replaces the server's select one microtask after the mount.
+    await Promise.resolve();
+    solid.flush();
+    const field = target({ setCustomValidity: () => {} });
+    attachRef(one(withAttr(nodes(), 'role', 'combobox'), 'combobox'), field);
+    act(() => setValue([]));
+    expect(field.count).toBe(1);
+  });
+});

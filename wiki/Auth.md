@@ -146,7 +146,9 @@ the delete takes when the adapter has the optional `listSessionsCreatedBefore` �
 and a session rotated during the sweep is announced too). `@ultimat3/pwa` registers one so a push device ends with its sign-in
 ([PWA](PWA-And-Offline#push)); an app registers its own for a per-sign-in row of its own.
 
-**A sign-in page is one command**, `As of 2026-11`: `x g sign-in --password` (a native form over
+## Generate a sign-in page with an email and a password (login)
+
+One command, `As of 2026-11`: `x g sign-in --password` (a native form over
 `login()`, its second leg over `completeMfa()`) or `x g sign-in --oidc <provider>` (an OpenID Connect
 issuer, discovered on the first sign-in). Both write the sign-in page, the `destroySession` action,
 `auth.signInPath`, and a boot guard: outside `development` and `test` a `web` or `sync` role with
@@ -154,6 +156,51 @@ its sign-in keys unset refuses to start (`X_AUTH_SIGN_IN_UNCONFIGURED`). `--pass
 `createSession` / `confirmSession` and the second-factor page; `--oidc` writes the start and
 callback routes, passes `mfaPath` and writes the second-factor page and its `confirmSession` action, so an MFA-enrolled user finishes SSO (`As of 2026-11-19`; an app generated before adds `mfaPath` by hand — [Upgrading](Upgrading)), and drops `x new`'s development viewer while its files are still `x new`'s own. What each writes:
 [CLI reference](CLI-Reference-Project#x-g).
+
+### Create the first user
+
+Neither shape writes a sign-up page, so somebody has to be there before anybody can sign in.
+
+**In development** (`As of 2026-12`) `--password` writes a seed, `sign-in.ts` in `packages/db/seeds/`, and
+the run ends by printing what is still missing, in order, with the address and the password to type:
+
+```sh
+x db seed sign-in   # member@example.com / for development only
+x dev               # http://localhost:3000/auth/sign-in
+```
+
+**In production** that seed is refused: it is a `dev` seed, and its password is in your repository. The
+first person there is a `reference` seed of your own, which reads both from the environment. Declare the
+two keys in `envSchema` (`app.config.ts`) as `{ type: 'string', required: false, description: '…' }`, run
+`x env example`, set them for the one run, then take their values away:
+
+```ts
+// packages/db/seeds/first-user.ts — ULTIMATE_ENV=production x db seed first-user
+import { defineAuth, postgresAuthAdapter, register } from '@ultimat3/auth';
+import { defineSeed } from '@ultimat3/entity';
+
+// In the app: import { env } from '../../../app.config';
+declare const env: { readonly FIRST_USER_EMAIL?: string; readonly FIRST_USER_PASSWORD?: string };
+
+export const firstUserSeed = defineSeed(
+  'first-user',
+  async ({ id, metrics }) => {
+    const { FIRST_USER_EMAIL: email, FIRST_USER_PASSWORD: password } = env;
+    if (email === undefined || password === undefined) return;
+    const auth = defineAuth({ adapter: postgresAuthAdapter() });
+    if ((await auth.adapter.findUserByEmail(email)) !== null) {
+      metrics.skipped += 1;
+      return;
+    }
+    await register(auth, { email, password, orgId: id('org:first'), roles: ['admin'] });
+    metrics.inserted += 1;
+  },
+  { tier: 'reference' },
+);
+```
+
+Everyone after that can come by [invite](#member-invites). With `--oidc` there is nobody to create: the
+issuer has the accounts, and `toActor` in `oidc.ts` decides what each may do.
 
 ## OAuth
 

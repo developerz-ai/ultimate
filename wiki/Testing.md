@@ -271,6 +271,24 @@ that will not come up is `X_E2E_APP_FAILED`.
 
 Each type is a first-class runner with its own fixture shape — not a naming convention on top of one runner. Every command supports `--json`.
 
+### One e2e file by name
+
+```bash
+bunx x test e2e --filter apps/web/e2e/checkout.e2e.test.ts
+```
+
+`x test` starts the app and the browser; `bun test ./apps/web/e2e/checkout.e2e.test.ts` starts neither, so every `e2eTest` in the file is skipped, each skip's name carrying the command above. `As of 2026-12` a run like that is red, where it exited 0 having tested nothing:
+
+| The run | A file whose tests were all skipped for want of a browser |
+|---|---|
+| `bun test <the file>`, one or several, `--parallel` too | exit 1, `X_TEST_FIXTURE_UNAVAILABLE` naming the file and the command |
+| `bun test`, `bun test <a directory>`, a part of a name | a skip: the run found the file, nobody asked for it |
+| `x test`, `x verify` | a skip, and the step says so ([exit codes](CLI-Reference-Gate)) |
+| the file named, and another test in it ran | a skip in the counts |
+| Windows, where a process's command line cannot be read | a skip, its name carrying the command |
+
+A script of yours that names e2e files and reads the counts itself sets `ULTIMATE_TEST_COUNTED=1`, as `x test` and `x verify` do. The verdict comes with `@ultimat3/testing/preload`.
+
 ### Evals
 
 An eval declares its cases beside the prompt (`<name>.evals.ts`) and gates on the **drop** from a
@@ -496,6 +514,32 @@ await invitee.close();
 | `addVirtualAuthenticator(tab, { transport?, residentKey?, userVerified? })` | CDP `WebAuthn` on that tab: `{ id, credentials(), setUserVerified(verified), remove() }`. Per tab, presence simulated; `userVerified: false` makes every user-verification fail. The rp id the ceremony names must be the page's host or a parent domain of it (`login.example.com` may register for `example.com`) and never an IP; locally, serve on `localhost`. `remove()` detaches that authenticator only |
 | `newBrowserContext(session)` | `Target.createBrowserContext`: `{ id, newTab(), close() }`. Its tabs are attached, configured (offline switch, init scripts, `Accept-Language`) and audited as `session.newTab()`'s are; `close()` disposes every tab in it |
 | a tab or session the harness did not build | `X_TEST_FIXTURE_UNAVAILABLE`, naming what it needs |
+
+## Counting what the e2e browser sent
+
+`As of 2026-12`. `session.requests()` answers every request as `METHOD url` and `session.sockets()` every WebSocket url, in the order sent, from pages and from dedicated, shared and service workers. Both logs run for the whole browser, across files: read them from a mark.
+
+```ts
+import { e2eBaseUrl, e2eBrowser, expect } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/feed`);
+const mark = session.requests().length;
+await page.click('#like');
+await page.waitFor(`document.querySelector('#like').ariaPressed === 'true'`, 'the like to land');
+const sent = session.requests().slice(mark);
+expect(sent.filter((line) => line.startsWith('POST '))).toHaveLength(1);
+```
+
+| Sent | In the log |
+|---|---|
+| a request of a service worker | one line, however many tabs of its origin are open. Up to 33.3.0 it was one line for the browser and one more for each open tab: a test that divided the count stops doing so |
+| the same address again | another line |
+| a redirect | one line per hop |
+| a page's request that its service worker answers | the page's line, whether or not the network was asked; a `fetch` the worker makes for it is a second line, the worker's |
+| the offline switch's own probe | none |
+| a service worker's own script; what a worker started by another worker sends | none |
+| the first request of a dedicated worker or of a cross-site frame | may be missing: both run before they are watched. Count a later one, or count at the server |
 
 ## A push message in the e2e browser
 
@@ -1885,7 +1929,8 @@ finished. To investigate a possible hang, run the suggested file command on its 
 tells you what was running, not why it had not finished. Only workers the gate itself killed
 count: a worker SIGKILLed before the deadline (an OOM kill) keeps bun's own
 `✗ <file> (worker crashed: SIGKILL)` line in the output and is not named. A serial run has no
-worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`.
+worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`. How far
+every file of the stopped suite got is in `meta.fileOutcomes` and on one line of the cause: [x verify](CLI-Reference-Gate#x-verify).
 
 For an assertion failure, look beside the timeout for `X_TEST_FAILED`: its `at` names the file.
 Check the step output for the `(fail)` line and assertion diff. A completed batch or an interrupted

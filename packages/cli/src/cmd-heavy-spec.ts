@@ -8,7 +8,7 @@ export const heavySpec: CommandSpec = {
   summary:
     "the machine's shared memory ledger: who is running, who is queued, and any command run inside it",
   usage:
-    'x heavy [status] [--json] · x heavy run [--label s] [--mb n] [--max-wait s] [--json] -- <command…>',
+    'x heavy [status] [--json] · x heavy run [--label s] [--mb n] [--max-wait s] [--short] [--json] -- <command…>',
   subcommands: ['status', 'run'],
   defaultSubcommand: 'status',
   passthrough: true,
@@ -30,6 +30,13 @@ export const heavySpec: CommandSpec = {
       type: 'string',
       summary:
         'seconds to stay queued before giving up with X_HEAVY_WAIT_EXPIRED, exit 75 (default: wait)',
+      subcommands: ['run'],
+    },
+    {
+      name: 'short',
+      type: 'boolean',
+      summary:
+        'the line of its own for work under 60 seconds: stopped there with X_HEAVY_NOT_SHORT, exit 124 (default --mb: 832)',
       subcommands: ['run'],
     },
   ],

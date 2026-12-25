@@ -24,10 +24,10 @@ describe('unit · shipped guard · unzoned-date', () => {
   test('toDateString and toTimeString are refused, and the fix names the zoned call', async () => {
     const date = await findingsFor('export const d = (at: Date) => at.toDateString();');
     expect(date.map((finding) => finding.code)).toEqual(['X_UNZONED_DATE']);
-    expect(date[0]?.fix).toContain("toLocaleDateString(locale, { timeZone: 'UTC' })");
+    expect(date[0]?.fix).toContain("toLocaleDateString(currentLocale(), { timeZone: 'UTC' })");
     const time = await findingsFor('export const t = (at: Date) => at.toTimeString ();');
     expect(time.map((finding) => finding.code)).toEqual(['X_UNZONED_DATE']);
-    expect(time[0]?.fix).toContain("toLocaleTimeString(locale, { timeZone: 'UTC' })");
+    expect(time[0]?.fix).toContain("toLocaleTimeString(currentLocale(), { timeZone: 'UTC' })");
     // The lookup is by method name: `toLocaleString` must not resolve off a prototype.
     const bare = await findingsFor(
       "export const n = (count: number) => count.toLocaleString('en');",

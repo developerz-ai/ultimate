@@ -84,7 +84,7 @@ export interface ToastQueue {
 export const EMPTY_TOAST_QUEUE: ToastQueue = Object.freeze({ items: Object.freeze([]) });
 
 /**
- * What makes two toasts the same message. A retry loop firing "Could not save" every 800ms is the
+ * What a toast SAYS, for telling whether a second one says it again. A retry loop firing "Could not save" every 800ms is the
  * case this exists for: five identical stacked cards say nothing the first one did not, and they
  * push every other message out of the cap.
  *
@@ -96,6 +96,19 @@ export const EMPTY_TOAST_QUEUE: ToastQueue = Object.freeze({ items: Object.freez
  */
 export function toastIdentity(item: ToastInput): string {
   return `${item.tone ?? 'neutral'}\0${item.title ?? ''}\0${item.message}`;
+}
+
+/**
+ * Whether a second toast adds nothing to the one already queued: the same words, and nothing to
+ * press that the first does not offer. Two undos in the same words are for two things, so they are
+ * the same offer only as the same handler under the same label.
+ */
+function sameToast(held: ToastItem, item: ToastItem): boolean {
+  return (
+    toastIdentity(held) === toastIdentity(item) &&
+    held.action?.onAction === item.action?.onAction &&
+    held.action?.label === item.action?.label
+  );
 }
 
 export function toastItem(id: string, input: ToastInput): ToastItem {
@@ -123,8 +136,7 @@ export interface ToastAdded {
  * reader is looking at a card that keeps moving.
  */
 export function addToast(queue: ToastQueue, item: ToastItem): ToastAdded {
-  const identity = toastIdentity(item);
-  const at = queue.items.findIndex((held) => toastIdentity(held) === identity);
+  const at = queue.items.findIndex((held) => sameToast(held, item));
   if (at === -1) return { queue: { items: [...queue.items, item] }, id: item.id };
   const existing = queue.items[at] as ToastItem;
   const items = [...queue.items];

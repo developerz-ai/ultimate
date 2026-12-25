@@ -27,6 +27,7 @@ import { codemod as composeDevName } from './compose-dev-name';
 import { codemod as defineErrorLeaf } from './define-error-leaf';
 import { codemod as dependabotGroup } from './dependabot-group';
 import { codemod as devSessionSecret } from './dev-session-secret';
+import { codemod as devViewerCause } from './dev-viewer-cause';
 import { codemod as dockerignoreTests } from './dockerignore-tests';
 import { codemod as docsCiParts } from './docs-ci-parts';
 import { codemod as docsEnvGuard } from './docs-env-guard';
@@ -144,4 +145,5 @@ export const CODEMODS: readonly Codemod[] = [
   devSessionSecret,
   dockerignoreTests,
   offlineBudget,
+  devViewerCause,
 ];

@@ -49,6 +49,24 @@ describe('fix lines', () => {
     expect(DEAD_FIELD.test('drop jobs: from apps/<app>/runtime.ts')).toBe(false);
   });
 
+  // Boot applies `app.config.ts`'s `drain` section AFTER the app's modules load, and that section always
+  // has a value (`serve-boot.ts`, `lifecycleForRole`): a call the app makes is overwritten, so the three
+  // `drain-abandoned` lines sent an operator to an edit that left the next job cut at 25 s again.
+  test('no fix: raises the drain budget with a call the boot overwrites', async () => {
+    const offenders: string[] = [];
+    let named = 0;
+    for (const name of sources()) {
+      for (const [, , body] of (await read(name)).matchAll(FIX_LINE)) {
+        if (body === undefined) continue;
+        if (body.includes('configureLifecycle(')) offenders.push(`${name}: ${body}`);
+        if (/^drain: \{ (worker)?[dD]eadlineMs: [\d_]+ \}/.test(body)) named += 1;
+      }
+    }
+    expect(offenders).toEqual([]);
+    // The worker's, the scheduler's and the relay's: each names the option that is read.
+    expect(named).toBe(3);
+  });
+
   test('every fix: in this package is non-empty', async () => {
     for (const name of sources()) {
       const text = await read(name);

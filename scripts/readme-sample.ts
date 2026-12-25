@@ -4,11 +4,11 @@
 // replaced named fields no action takes. A `<!-- readme-sample: <path> -->` marker binds the fence
 // under it to a real file; `--write` rewrites the fence from the file.
 //
-//   bun run scripts/readme-sample.ts [--json] [--write]
+//   bun run scripts/readme-sample.ts [--check | --write] [--json]
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
-import { flagBool, parseScriptArgs } from './lib/args';
+import { asksToWrite, parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -172,7 +172,7 @@ export async function readmeSampleFindings(root: string): Promise<readonly Findi
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
   const root = repoRoot();
-  if (flagBool(args, 'write')) {
+  if (asksToWrite(args)) {
     const path = join(root, README_FILE);
     const markdown = await Bun.file(path).text();
     await Bun.write(path, writeSamples(markdown, await readerAt(root, markdown)));

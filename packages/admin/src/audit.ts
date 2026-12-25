@@ -45,7 +45,8 @@ export interface AuditEntry {
 
 export interface AuditDraft {
   readonly requestId: string;
-  readonly actor: AdminActor;
+  /** Who acted. Never their `facts`: a log may store this whole (`audit-seam.ts`). */
+  readonly actor: Omit<AdminActor, 'facts'>;
   readonly operation: string;
   readonly kind: 'operation' | 'action';
   readonly entity: string;

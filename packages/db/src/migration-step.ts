@@ -21,6 +21,7 @@ import {
   migrationStatementRefused,
 } from './migration-errors';
 import { contractScanned } from './not-null-contract';
+import { servingRoleOwns } from './row-security-role';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { raw, sql } from './sql';
 import { SQLSTATE, sqlState } from './sqlstate';
@@ -75,7 +76,10 @@ function refusedInFile(
 ): unknown {
   if (step.script !== step.up) return undefined;
   const start = end - withoutLeadingComments(statement).length;
-  return migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error);
+  return (
+    servingRoleOwns(step.id, error) ??
+    migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error)
+  );
 }
 
 /**

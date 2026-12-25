@@ -15,8 +15,10 @@ import {
 } from './aggregate';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import { decimal } from './columns-data';
+import { database, memoryDriver } from './database';
 import { entity } from './entity';
 import type { EntityError } from './errors';
+import { memoryRepo } from './memory-repo';
 import { clearRegistry } from './registry';
 
 const ledger = entity('aggregate_test_ledger', {
@@ -189,6 +191,27 @@ describe('one amount is one unit', () => {
     expect(error.cause).toContain('2 currencies (EUR, USD)');
     expect(error.fix).toContain("andWhere('amount.currency', 'eq', 'EUR')");
     expect(error.fix).not.toContain('@');
+  });
+
+  test('the fix for a currency mix is a call that answers, and names every currency to repeat it for', async () => {
+    const db = database({ ledger }, { driver: memoryDriver() });
+    await db.ledger.insertAll([
+      { label: 'a', rate: '1', amount: { minor: 5, currency: 'USD' } },
+      { label: 'b', rate: '1', amount: { minor: 7, currency: 'EUR' } },
+    ]);
+    const { fix } = (await db.ledger.sum('amount').catch((error: unknown) => error)) as EntityError;
+    // `countBy('amount.currency')` was offered here, and no count is keyed by half of an amount.
+    expect(fix).toBe(
+      "db.aggregate_test_ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')   # one currency per call: EUR, USD",
+    );
+    // The line as printed: `test-typecheck-gate` compiles this file, so it is held to do both.
+    expect(await db.ledger.andWhere('amount.currency', 'eq', 'EUR').sum('amount')).toEqual({
+      minor: 7,
+      currency: 'EUR',
+    });
+    await expect(memoryRepo(ledger).countBy('amount.currency')).rejects.toBeUltimateError(
+      'X_INVARIANT_VIOLATED',
+    );
   });
 
   test('one unit, however many rows carried it', () => {

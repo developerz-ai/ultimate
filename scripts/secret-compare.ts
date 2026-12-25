@@ -49,9 +49,10 @@ import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import type { PinTable, RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList } from './lib/ratchet-sites';
 import {
@@ -412,18 +413,21 @@ export const secretCompareGaps = async (root: string): Promise<readonly SecretCo
 export const secretCompareFindings = async (root: string): Promise<readonly Finding[]> =>
   (await secretCompareGaps(root)).map(secretCompareFindingFor);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: SECRET_COMPARE_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: SECRET_PINS_FILE,
-    pins: SECRET_COMPARE_PINS,
-    sites: secretCompareSites,
-    findingFor: secretCompareFindingFor,
-    probe: PROBE,
-    groupOf: secretCompareSiteKey,
-    unpinRows: secretCompareUnpinRows,
-    clean:
-      'no secret-named value is compared with ===, !==, .includes(), .indexOf(), a prefix test, a switch, deepEquals, .equals() or Buffer.compare() outside a pinned site',
-  });
-}
+const RATCHET: PinEditSpec<SecretCompareSite> = {
+  target: SECRET_COMPARE_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: SECRET_PINS_FILE,
+  pins: SECRET_COMPARE_PINS,
+  sites: secretCompareSites,
+  findingFor: secretCompareFindingFor,
+  probe: PROBE,
+  groupOf: secretCompareSiteKey,
+  unpinRows: secretCompareUnpinRows,
+  clean:
+    'no secret-named value is compared with ===, !==, .includes(), .indexOf(), a prefix test, a switch, deepEquals, .equals() or Buffer.compare() outside a pinned site',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

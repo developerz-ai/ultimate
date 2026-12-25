@@ -1,0 +1,209 @@
+// What `x dev` tells the open tabs, asked of the real routes through the real pipeline: when a page
+// is refreshed, when it waits, and that no number of tabs holds more than three connections.
+
+import { afterEach, describe, expect, test } from 'bun:test';
+import { drain, resetLifecycle } from '@ultimat3/core';
+import { defineHttpConfig, httpServer } from '@ultimat3/http';
+import { E2E_ROOT_ENV } from '@ultimat3/testing';
+import { LEDGER_MOVED_FILE } from './dev-db-settled';
+import {
+  type DevRefresh,
+  devRefresh,
+  E2E_RUN_ENV,
+  REFRESH_STREAMS,
+  refreshesTabs,
+  refreshOutcomeText,
+} from './dev-refresh';
+import { REFRESH_EVENTS_PATH, REFRESH_SCRIPT_PATH } from './dev-refresh-script';
+
+const LOCAL = 'http://localhost:3000';
+const PAGE = 'apps/web/app/posts/page.tsx';
+const TEST = 'apps/web/app/posts/page.test.ts';
+let refresh: DevRefresh | undefined;
+
+afterEach(() => {
+  refresh?.close();
+  refresh = undefined;
+  resetLifecycle();
+});
+
+const started = (waitsFor: readonly string[] = []): DevRefresh => {
+  refresh = devRefresh({ devUrl: () => LOCAL, waitsFor });
+  return refresh;
+};
+
+const ask = (of: DevRefresh, path: string, headers: Record<string, string> = {}, base = LOCAL) =>
+  httpServer({
+    routes: of.routes,
+    config: defineHttpConfig({ dev: true, rateLimit: { scope: 'process' } }),
+  }).fetch(new Request(`${base}${path}`, { headers }));
+
+interface Tab {
+  /** The next event, or `undefined` once the server ended the stream. */
+  next(): Promise<{ readonly event: string; readonly data: string } | undefined>;
+  leave(): Promise<void>;
+}
+
+const open = async (of: DevRefresh): Promise<Tab> => {
+  const response = await ask(of, REFRESH_EVENTS_PATH);
+  expect(response.headers.get('content-type')).toBe('text/event-stream');
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  const reader = (response.body ?? expect.unreachable('no stream')).getReader();
+  return {
+    async next() {
+      const { done, value } = await reader.read();
+      if (done) return undefined;
+      const [event = '', data = ''] = new TextDecoder().decode(value).trimEnd().split('\n');
+      return { event: event.replace('event: ', ''), data: data.replace(/^data: ?/, '') };
+    },
+    leave: () => reader.cancel(),
+  };
+};
+
+const pageOf = async (tab: Tab): Promise<{ generation: string; ready: boolean }> => {
+  const said = await tab.next();
+  expect(said?.event).toBe('page');
+  return JSON.parse(said?.data ?? '{}');
+};
+
+const generationIn = (tag: string): string =>
+  /data-generation="([^"]+)"/.exec(tag)?.[1] ?? expect.unreachable(`no generation in ${tag}`);
+
+describe('what a tab hears', () => {
+  test('the generation its page was rendered from, then the one a save landed', async () => {
+    const of = started();
+    const before = generationIn(of.tag());
+    const tab = await open(of);
+    expect(await pageOf(tab)).toEqual({ generation: before, ready: true });
+
+    expect(of.land(PAGE, [])).toEqual({ tabs: 1, waitsFor: [] });
+    const after = generationIn(of.tag());
+    expect(after).not.toBe(before);
+    expect(await pageOf(tab)).toEqual({ generation: after, ready: true });
+  });
+
+  test('a red generation is not one to show, and the green one after it is', async () => {
+    const of = started();
+    const tab = await open(of);
+    await pageOf(tab);
+    expect(of.land(PAGE, ['X_DB_DRIFT', 'X_DB_DRIFT'])).toEqual({
+      tabs: 1,
+      waitsFor: ['X_DB_DRIFT'],
+    });
+    expect((await pageOf(tab)).ready).toBe(false);
+    of.land(PAGE, []);
+    expect((await pageOf(tab)).ready).toBe(true);
+  });
+
+  test('a process that booted red says so to the tab that finds it', async () => {
+    const tab = await open(started(['X_APP_MODULE_LOAD_FAILED']));
+    expect((await pageOf(tab)).ready).toBe(false);
+  });
+
+  test('two processes never share a generation: a restart is a new page', () => {
+    const first = generationIn(started().tag());
+    refresh?.close();
+    expect(generationIn(started().tag())).not.toBe(first);
+  });
+});
+
+describe('which saves count', () => {
+  test('a test file alone leaves the tab be; beside a page it does not', async () => {
+    const of = started();
+    const tab = await open(of);
+    const before = (await pageOf(tab)).generation;
+    of.touch(TEST);
+    of.touch('apps/web/e2e/posts.e2e.test.ts');
+    expect(of.land('apps/web/e2e/posts.e2e.test.ts', [])).toEqual({ tabs: 0, waitsFor: [] });
+    // The watcher's second event for the same write: another build, and nothing touched since.
+    expect(of.land(TEST, [])).toEqual({ tabs: 0, waitsFor: [] });
+    expect(generationIn(of.tag())).toBe(before);
+
+    of.touch(PAGE);
+    of.touch(TEST);
+    expect(of.land(TEST, []).tabs).toBe(1);
+    expect((await pageOf(tab)).generation).not.toBe(before);
+  });
+
+  test('a test save that finds the build green again tells the tabs', () => {
+    const of = started(['X_DB_DRIFT']);
+    const red = generationIn(of.tag());
+    of.land(TEST, []);
+    expect(generationIn(of.tag())).not.toBe(red);
+  });
+
+  test('a migration applied beside this process touches no file and is a new page', () => {
+    const of = started();
+    const before = generationIn(of.tag());
+    of.land(LEDGER_MOVED_FILE, []);
+    expect(generationIn(of.tag())).not.toBe(before);
+  });
+});
+
+describe('connections', () => {
+  test('a tab past the third takes the oldest one’s place, which is told to rest', async () => {
+    const of = started();
+    const tabs = [];
+    for (let index = 0; index <= REFRESH_STREAMS; index += 1) tabs.push(await open(of));
+    const [oldest, ...held] = tabs;
+    await pageOf(oldest ?? expect.unreachable('no tab'));
+    expect(await oldest?.next()).toEqual({ event: 'rest', data: '' });
+    expect(await oldest?.next()).toBeUndefined();
+    expect(held).toHaveLength(REFRESH_STREAMS);
+    expect(of.land(PAGE, []).tabs).toBe(REFRESH_STREAMS);
+  });
+
+  test('a tab that left is counted no more', async () => {
+    const of = started();
+    const tab = await open(of);
+    await tab.leave();
+    expect(of.land(PAGE, []).tabs).toBe(0);
+  });
+
+  test('a drain ends every stream at its first phase and holds no new one', async () => {
+    const of = started();
+    const tab = await open(of);
+    await pageOf(tab);
+    await drain('test');
+    expect(await tab.next()).toBeUndefined();
+    // The pipeline refuses a stopped process itself; the route alone is asked here.
+    resetLifecycle();
+    expect((await ask(of, REFRESH_EVENTS_PATH)).status).toBe(204);
+  });
+});
+
+describe('who is answered', () => {
+  test('this machine, by its own name, from its own pages', async () => {
+    const of = started();
+    for (const path of [REFRESH_SCRIPT_PATH, REFRESH_EVENTS_PATH]) {
+      expect((await ask(of, path, {}, 'http://evil.example')).status).toBe(421);
+      expect((await ask(of, path, { 'x-forwarded-for': '10.0.0.8' })).status).toBe(403);
+    }
+    const foreign = await ask(of, REFRESH_EVENTS_PATH, {
+      origin: 'https://evil.example',
+      'sec-fetch-site': 'cross-site',
+    });
+    expect(foreign.status).toBe(403);
+  });
+});
+
+describe('where it is off', () => {
+  test('the name the e2e run is known by is the one the gate sets', () => {
+    expect(E2E_RUN_ENV).toBe(E2E_ROOT_ENV);
+  });
+
+  test('a stamped build and an e2e run', () => {
+    expect(refreshesTabs({})).toBe(true);
+    expect(refreshesTabs({ BUILD_ID: '' })).toBe(true);
+    expect(refreshesTabs({ BUILD_ID: 'b2' })).toBe(false);
+    expect(refreshesTabs({ [E2E_ROOT_ENV]: '/app' })).toBe(false);
+  });
+});
+
+test('the reload line ends with what the tabs were told', () => {
+  expect(refreshOutcomeText({ tabs: 0, waitsFor: ['X_DB_DRIFT'] })).toBe('');
+  expect(refreshOutcomeText({ tabs: 2, waitsFor: [] })).toBe(', 2 open tab(s) told to refresh');
+  expect(refreshOutcomeText({ tabs: 1, waitsFor: ['X_DB_DRIFT'] })).toBe(
+    ', 1 open tab(s) wait for X_DB_DRIFT to clear: see /_x/services',
+  );
+});

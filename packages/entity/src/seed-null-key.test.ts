@@ -1,0 +1,155 @@
+// A seed's `upsert` on a natural key that holds a NULL: `on conflict` never matches one, so a
+// changed value was one more row per run, on every boot. Both drivers, because both read the key as
+// `is null` and both judge the conflict as `NULLS DISTINCT`.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
+import { integer, text, timestamp, uuid } from './columns';
+import { type Database, type Driver, database, memoryDriver } from './database';
+import { entity } from './entity';
+import type { EntityError } from './errors';
+import { postgresDriver } from './pg-driver';
+import { clearRegistry } from './registry';
+import { defineSeed, type SeedWrite } from './seed';
+
+const PGLITE_BOOT_MS = 30_000;
+
+/** `region: null` is the plan for every region: the row a nullable natural key exists for. */
+const plans = entity('seed_null_plans', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    code: text({ max: 10 }),
+    price: integer(),
+    label: text({ max: 20 }).default('none'),
+    createdAt: timestamp().defaultNow(),
+    updatedAt: timestamp().defaultNow().onUpdateNow(),
+  },
+  indexes: [{ on: ['region', 'code'], unique: true }],
+});
+
+/** The same key on a table that locks its rows: an upsert there is refused, whatever the key holds. */
+const locked = entity('seed_null_locked', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    price: integer(),
+    lockVersion: integer().default(0),
+  },
+  version: 'lockVersion',
+  indexes: [{ on: ['region'], unique: true }],
+});
+
+const client = pgliteClient();
+
+beforeAll(async () => {
+  setDbClient(client);
+  const migration = generateMigration({
+    entities: [plans.$describe(), locked.$describe()],
+    name: 'seed null key',
+    now: new Date('2026-12-25T00:00:00.000Z'),
+  });
+  for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
+}, PGLITE_BOOT_MS);
+
+beforeEach(() => client.execute(raw('truncate seed_null_plans, seed_null_locked')));
+
+afterAll(async () => {
+  setDbClient(undefined);
+  await client.close();
+  clearRegistry();
+});
+
+const drivers: readonly (readonly [string, () => Driver])[] = [
+  ['memory', () => memoryDriver()],
+  ['postgres (embedded)', () => postgresDriver()],
+];
+
+const CREATED = new Date('2020-01-01T00:00:00.000Z');
+
+describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) => {
+  let driver: Driver;
+  let db: Database<{ plans: typeof plans }>;
+
+  beforeEach(() => {
+    driver = open();
+    db = database({ plans }, { driver });
+  });
+
+  const seeded = async (
+    region: string | null,
+    price: number,
+    options: { readonly dryRun?: boolean; readonly preserve?: readonly ['price'] } = {},
+  ): Promise<SeedWrite | undefined> => {
+    let wrote: SeedWrite | undefined;
+    const { dryRun = false, preserve } = options;
+    await defineSeed('plans', async ({ upsert }) => {
+      wrote = await upsert(
+        plans,
+        { by: ['region', 'code'], ...(preserve === undefined ? {} : { preserve }) },
+        { region, code: 'pro', price },
+      );
+    }).run({ driver, dryRun });
+    return wrote;
+  };
+
+  const stored = () => db.plans.orderBy('id').all();
+
+  test.each(['eu', null])('region %p: one row, updated once, then skipped', async (region) => {
+    const writes = [];
+    for (const price of [100, 200, 200, 200]) writes.push(await seeded(region, price));
+    expect(writes).toEqual(['inserted', 'updated', 'skipped', 'skipped']);
+    expect((await stored()).map((row) => [row.region, row.price])).toEqual([[region, 200]]);
+  });
+
+  test('the update leaves the row its id, its created_at and every column the seed never named', async () => {
+    const before = await db.plans.insert({
+      region: null,
+      code: 'pro',
+      price: 100,
+      label: 'edited',
+      createdAt: CREATED,
+      updatedAt: CREATED,
+    });
+    expect(await seeded(null, 200)).toBe('updated');
+    const [after, ...more] = await stored();
+    expect(more).toEqual([]);
+    expect(after).toMatchObject({ id: before.id, label: 'edited', price: 200, createdAt: CREATED });
+    expect(after?.updatedAt.getTime()).toBeGreaterThan(CREATED.getTime());
+  });
+
+  test('a row of another key with the same NULL is not touched', async () => {
+    await db.plans.insert({ region: null, code: 'free', price: 0 });
+    await db.plans.insert({ region: 'eu', code: 'pro', price: 1 });
+    await seeded(null, 100);
+    await seeded(null, 200);
+    const prices = (await stored()).map((row) => `${row.region}/${row.code}=${row.price}`).sort();
+    expect(prices).toEqual(['eu/pro=1', 'null/free=0', 'null/pro=200']);
+  });
+
+  test('a dry run reports the update and keeps none of it', async () => {
+    await seeded(null, 100);
+    expect(await seeded(null, 200, { dryRun: true })).toBe('updated');
+    expect((await stored()).map((row) => row.price)).toEqual([100]);
+  });
+
+  test('a preserved column is neither compared nor written', async () => {
+    await seeded(null, 100);
+    // `price` is all the seed names beside the key, so the row is already as it asks.
+    expect(await seeded(null, 200, { preserve: ['price'] })).toBe('skipped');
+    expect((await stored()).map((row) => row.price)).toEqual([100]);
+  });
+
+  test('an entity with a declared version refuses the update as it refuses every other', async () => {
+    const run = (price: number) =>
+      defineSeed('locked', async ({ upsert }) => {
+        await upsert(locked, { by: ['region'] }, { region: null, price });
+      }).run({ driver });
+    // The insert is the same `onMatch: 'update'` statement, so it is refused too: one rule.
+    const refusal = (await run(1).catch((error: unknown) => error)) as EntityError;
+    expect(refusal.code).toBe('X_ENTITY_VERSION_INVALID');
+    await driver.repo(locked).insert(locked.$parse({ region: null, price: 1 }));
+    const update = (await run(2).catch((error: unknown) => error)) as EntityError;
+    expect(update.code).toBe('X_ENTITY_VERSION_INVALID');
+  });
+});

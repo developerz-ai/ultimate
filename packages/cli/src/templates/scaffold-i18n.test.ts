@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { FRAMEWORK_CATALOG, loadCatalog } from '@ultimat3/i18n';
+import { scaffoldVariants } from '../scaffold-fixture';
 import { names } from './naming';
 import { dashboardFiles } from './scaffold-dashboard';
 import { i18nFiles, i18nIndex } from './scaffold-i18n';
@@ -47,7 +49,7 @@ describe('unit · the generated app catalog index', () => {
     }
   });
 
-  test('the catalog carries every key the shell, the hero and both dashboards read', () => {
+  test('the catalog carries every key the shell and the hero read', () => {
     const files = i18nFiles(names('demo'), '1.0.0');
     const catalog = files.find((file) => file.path === 'packages/i18n/catalogs/en.json');
     const parsed = JSON.parse(String(catalog?.contents)) as Record<string, Record<string, unknown>>;
@@ -58,31 +60,43 @@ describe('unit · the generated app catalog index', () => {
     expect(parsed['shell']?.['footer']).toBeDefined();
     expect(family('site', 'home')['headline']).toBeDefined();
     expect(family('site', 'home')['f3Body']).toBeDefined();
-    const dashboard = family('app', 'dashboard');
-    // Both shapes read the same file: the example's chart keys and the bare app's route keys.
-    expect(dashboard['chartLabel']).toBeDefined();
-    expect(dashboard['columnRender']).toBeDefined();
   });
 
   // The page reads a TYPED catalog (`useT()` over `typeof en`), so a key it renders that the catalog
   // lacks is a compile error in the generated app — found here, not on a stranger's first `check`.
   test('every app.dashboard key either dashboard renders is in the catalog', () => {
-    const catalog = i18nFiles(names('demo'), '1.0.0').find(
-      (file) => file.path === 'packages/i18n/catalogs/en.json',
-    );
-    const parsed = JSON.parse(String(catalog?.contents)) as {
-      app?: { dashboard?: Record<string, unknown> };
-    };
-    const known = new Set(Object.keys(parsed.app?.dashboard ?? {}));
     for (const example of [true, false]) {
-      const page = dashboardFiles(names('demo'), example).find((file) =>
-        file.path.endsWith('dashboard/page.tsx'),
-      );
+      const files = dashboardFiles(names('demo'), example);
+      const catalog = files.find((file) => file.path === 'packages/i18n/catalogs/en.json');
+      const parsed = JSON.parse(String(catalog?.contents)) as {
+        app?: { dashboard?: Record<string, unknown> };
+      };
+      const known = new Set(Object.keys(parsed.app?.dashboard ?? {}));
+      const page = files.find((file) => file.path.endsWith('dashboard/page.tsx'));
       const read = [...String(page?.contents).matchAll(/t\('app\.dashboard\.(\w+)'\)/g)].map(
         (match) => match[1] ?? '',
       );
       expect(read.length).toBeGreaterThan(5);
       expect(read.filter((key) => !known.has(key))).toEqual([]);
+    }
+  });
+
+  // `x i18n check` listed 13 keys of the other dashboard, and two of an admin home nothing draws, as
+  // "never used" in every new app. What the framework reads itself, `cmd-i18n.ts` leaves out too.
+  test('no scaffold writes a key none of its own files reads', () => {
+    for (const { name, files } of scaffoldVariants()) {
+      const catalog = files.find((file) => file.path === 'packages/i18n/catalogs/en.json');
+      const keys = Object.keys(loadCatalog(JSON.parse(String(catalog?.contents))));
+      const source = files
+        .filter((file) => typeof file.contents === 'string' && /\.tsx?$/.test(file.path))
+        .map((file) => String(file.contents))
+        .join('\n');
+      // The framework's to read: the admin's screens, and its components' words in the app's own.
+      const framework = (key: string): boolean =>
+        key in FRAMEWORK_CATALOG || /^admin\.[a-z_]+\.(?:title$|field\.)/.test(key);
+      expect(keys.length, name).toBeGreaterThan(5);
+      const unread = keys.filter((key) => !framework(key) && !source.includes(`'${key}'`));
+      expect({ name, unread }).toEqual({ name, unread: [] });
     }
   });
 

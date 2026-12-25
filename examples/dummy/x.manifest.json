@@ -8,7 +8,7 @@
     {
       "url": "/",
       "render": "static",
-      "offline": "precache",
+      "offline": "runtime",
       "hydrate": "never",
       "revalidateTags": [],
       "surface": "site",
@@ -773,7 +773,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "268.5kb"
+        "js": "271kb"
       },
       "permissions": [
         "feed:read"
@@ -814,7 +814,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "42.5kb"
+        "js": "43kb"
       },
       "permissions": [
         "org:invite"
@@ -842,7 +842,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "235kb"
+        "js": "231.5kb"
       },
       "permissions": [
         "post:read"
@@ -872,7 +872,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "42.5kb"
+        "js": "43kb"
       },
       "permissions": [
         "post:create"
@@ -906,7 +906,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "297.5kb"
+        "js": "300kb"
       },
       "permissions": [
         "run:read"
@@ -10207,6 +10207,10 @@
     },
     {
       "code": "X_FOCUS_VISIBLE",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_FROZEN_CLOCK_LIMIT",
       "package": "@ultimat3/cli"
     },
     {

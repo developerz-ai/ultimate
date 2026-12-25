@@ -26,9 +26,9 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **`error-titles.ts` holds the PAGE codes and titles** (every code a browser raises or receives on
   the wire), **`error-titles-server.ts` the server-only ones** (replication, topology, producer
   conflict — never on the wire); `errors.ts` composes `REALTIME_OWNED_ERROR_CODES` /
-  `REALTIME_ERROR_TITLES` from both. `page-errors.ts` the browser refusals, `realtime-error.ts` the
-  base class (TDZ), `replication-errors.ts` Postgres; all re-exported from `./errors`. A hook's chunk
-  never loads `errors.ts` (`page-errors-bundle.test.ts`). A new code: `bun run new-error-code …
+  `REALTIME_ERROR_TITLES` from both. `page-errors.ts` browser refusals, `realtime-error.ts` the
+  base class (TDZ), `replication-errors.ts` Postgres; all re-exported from `./errors`. No hook or
+  channel ref loads `errors.ts` (`page-errors-bundle.test.ts`). A new code: `bun run new-error-code …
   --browser | --server-only`, exactly one (`scripts/lib/error-code-realm.ts`).
 - **`sideEffects` is `["./src/error-titles.ts", "./src/error-titles-server.ts"]`**; the server one is
   imported bare by `errors.ts` and `server.ts`, never a page module (`error-titles.test.ts`: no
@@ -80,8 +80,10 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The row policy sees the WHOLE row from the shared window.** A patch whose row the window does not
   hold is WITHHELD (not denied, not a failure). A delta resume onto an unread entry fills it first
   (`entry.lsn === ''`).
-- **A denial is a decision; everything else is a failure** (`isPolicyDenial`): a denied re-check
-  refuses the subscription, a failed one keeps it and counts `gateFailures`. †
+- **No row of a declared live query comes out of a change**: the window is read and the difference sent
+  (`live-reread.ts`, `window-diff.ts`).
+- **A denial is a decision, as is a rule's error about a row; the rest fails** (`isPolicyDenial`): a denied
+  re-check ends, a failed one keeps the subscription (`gateFailures`). †
 - **One serial lane per query id (`WindowLock`) is the only thing that orders a fanout**; a lane at
   `maxLaneDepth` (1,024) sheds: window staled, `changesShed` counted. †
 - **Two reads of one entry are ordered by a READ GENERATION**, never an lsn (`QueryEntry.lsn` may be
@@ -107,7 +109,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   releases its own; two both hear a write (`live-replicator.test.ts`). Its handlers never throw.
 - **A window is keyed by the PARSED input** (`LiveQueryDefinition.queryId`): a stripped junk key
   opens no window. An entry is built from what `prepare` returned (`PreparedWindow`), never a
-  re-lookup (`live-definition-input.test.ts`). A cold window is staled only by a table it reads.
+  re-lookup. A cold window is staled only by a table it reads.
 - **A WINDOW is per TENANT** (`windowId(queryHash, tenant)`, `live-tenant.ts`); the read runs as a
   service actor carrying ONLY that org, never the subscriber. †
 - **A change's tenant is its entity's `$tenantColumn`, on every producer and in `normalize`** (`change-tenant.ts`, `replicator-tenant.test.ts`),
@@ -164,7 +166,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   except a session refusal, which closes `1008` like `null`. So does a re-decision silent for
   the deadline: some seats still stand on the old actor's answer.
 - **Inbound frames run in a lane, never the socket**: `subscribe` is `sub:<sid>` or `topic:<name>`,
-  everything else unlaned (`frame-lanes.ts`); a lane exists only while work is queued.
+  everything else unlaned (`frame-lanes.ts`).
 - **A dropped `records` frame is counted AND repaired**: per-node `seq`/`epoch` per channel; a refused
   frame marks the socket gapped, and the `drain` handler sends `replay-gap`
   (`channel_replay_gaps_total`). The client re-runs `catchUp`, holding frames meanwhile.
@@ -253,7 +255,6 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `useQuery`'s input is read once, at call time.
 - **`useRecords(type, selection)` holds the TYPE** (`retainType`): `ready` at once, recomputed per
   change to that type, no row of it released away while held; the last type hold evicts what it spared.
-- **Bounded store**: README "One record per `type:key`"; `channel-retention.test.ts`.
 - **Read hooks answer the SAME object until what they show moved** (`keptAnswer`); a `where`
   reader hears only keys it shows or keeps (history, 2026-10-29).
 - Every subscription handle is `Disposable`; `[Symbol.dispose]` IS the release. Type claims go in

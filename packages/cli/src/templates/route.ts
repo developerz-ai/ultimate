@@ -28,7 +28,25 @@ const RENDER: Record<Surface, string> = { site: 'isr', app: 'stream' };
  * `defineRoute` refuses on purpose, so the scaffold would break at the moment it is first used.
  */
 const HYDRATE: Record<Surface, string> = { site: 'never', app: 'visible' };
-const OFFLINE: Record<Surface, string> = { site: 'precache', app: 'runtime' };
+/**
+ * `runtime` on both surfaces, because the mode is copied from page to page: `precache` here made one
+ * app fetch 36 documents ahead of a visitor who had opened one. A page still opens offline once
+ * somebody has opened it, the first of the visit included (the worker warms it).
+ */
+export const SITE_OFFLINE = `// Kept once somebody opens it. 'precache' is a download for every visitor, opened or not, and
+  // once per locale: for the offline document, and a page that has to open unvisited.
+  offline: 'runtime',`;
+/** The page nobody opens before they need it, by the name `X_PWA_NO_OFFLINE_FALLBACK`'s fix has. */
+const OFFLINE_DOCUMENT = `// What a visitor with no connection gets, so every visitor's browser fetches it ahead.
+  offline: 'precache',`;
+const isOfflineDocument = (surface: Surface, path: string): boolean =>
+  surface === 'site' && segmentsOf(path).join('/') === 'offline';
+const offlineLines = (surface: Surface, path: string): string =>
+  surface === 'app'
+    ? "offline: 'runtime',"
+    : isOfflineDocument(surface, path)
+      ? OFFLINE_DOCUMENT
+      : SITE_OFFLINE;
 /**
  * Structured, not a literal string: the route and the test that pins it read the same fact.
  *
@@ -118,7 +136,7 @@ import styles from './page.module.scss';
 export const config = defineRoute({
   render: '${RENDER[surface]}',${REVALIDATE[surface]}
   hydrate: '${HYDRATE[surface]}',
-  offline: '${OFFLINE[surface]}',
+  ${offlineLines(surface, path)}
   budget: ${budgetLiteral(surface, path)},
   meta: ({ t }) => ({
     title: t('${titleKey(path)}'),
@@ -228,7 +246,7 @@ unitTest('it declares the metadata a search result renders', async () => {${modu
 unitTest('it declares its render mode, offline strategy and byte budget', async () => {
   const view = await renderRoute(page, request);
   expect(page.config.render).toBe('${RENDER[surface]}');
-  expect(page.config.offline).toBe('${OFFLINE[surface]}');
+  expect(page.config.offline).toBe('${isOfflineDocument(surface, path) ? 'precache' : 'runtime'}');
 ${BUDGET_DECLARED}
   // No island yet: what the page ships is what the config says, until the first \`island()\`.
   expect(view.islands).toEqual([]);

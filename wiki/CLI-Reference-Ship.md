@@ -5,7 +5,7 @@ Part of the [CLI reference](CLI-Reference): `x build`, `x deploy`, production ro
 ## x build
 
 ```bash
-x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--json]
+x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--platform bun-target] [--no-preflight] [--no-capture] [--record-lastmod] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -16,6 +16,7 @@ x build --target docker|binary|static|prebuilt [--tag name] [--out path] [--plat
 | `--platform` | string | the host | binary target only: `bun-linux-x64`, `bun-linux-arm64`, `bun-windows-x64` or `bun-darwin-arm64`, passed to Bun as `--target` (the list is `BINARY_PLATFORMS` in `packages/cli/src/cmd-build.ts`). A Windows executable — `--platform bun-windows-x64`, or no `--platform` on a Windows host — is written as `<out>.exe`, and `data.artifact` names that file; `data.platform` echoes the flag. Any other value is `X_CLI_BAD_FLAG` before the gate runs, `fix: x build --target binary --platform bun-linux-x64`. For local runs and CI cross-compiles: a Windows host deploys the Linux image under Docker Desktop ([Deployment](Deployment)). `As of 2026-10-05` |
 | `--no-preflight` | boolean | off | skip the six static gate steps the build runs first (typecheck, lint, boundaries, filesize, package-shape, errors) — only when `x verify` has run them, as its `budgets` step does when it builds. Not on `prebuilt`. `As of 22.7` |
 | `--no-capture` | boolean | off | `static` only: stamp every `og.capture` card's `og:image` tags and photograph none, so no browser is needed (`X_SEO_CARD_BROWSER_MISSING` otherwise). `x verify`'s own build and `scripts/reference-app-gate.ts` pass it, and only they do — a deployable build takes the pictures. Reaches the app's `prerender.ts` as `ULTIMATE_BUILD_CAPTURE=off`. `As of 2026-11` |
+| `--record-lastmod` | boolean | off | builds nothing: writes each page's git date to `apps/web/.sitemap-lastmod.json`, [for an image `x` does not build](#an-image-x-does-not-build). Alone or with `--target docker`; any other flag of `x build` beside it is refused. `As of 2026-12-25` |
 
 A flag the chosen target never reads — `--tag` on `binary`/`static`, `--out` on `docker`, `--platform` on anything but `binary`, any of them on `prebuilt` — is `X_CLI_BAD_FLAG` before the gate runs, with `fix: x build --target <target>`.
 
@@ -35,7 +36,33 @@ All three are written by `x new`. A missing one is `X_BUILD_ENTRY_MISSING`, whos
 
 Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize`, `package-shape`, `errors`); if any fail, exits non-zero without building. The build ID every target shares is a hash of the facts in the app's manifest, computed from the code at each build; `x manifest --json` prints it as `data.buildId`. Errors: `X_BUILD_ENTRY_MISSING`, `X_BUILD_FAILED`, `X_BUILD_OUT_UNSAFE`, `X_CLI_BAD_FLAG`; an unknown `--target` is `X_CLI_UNKNOWN_COMMAND` with `build --target docker` as the suggestion.
 
-With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date to `apps/web/.sitemap-lastmod.json` for the image to copy, and removes the file when the build ends. `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+### An image `x` does not build
+
+With `seo.sitemap.lastmod: 'git'` each page's git date goes into the image in `apps/web/.sitemap-lastmod.json`, because an image has no history to ask. `--target docker` writes the file and removes it when the build ends; `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
+
+`docker/build-push-action`, or a `docker build` of your own, needs the file written before it:
+
+```yaml
+- uses: actions/checkout@v5
+  with:
+    fetch-depth: 0 # the whole history: a shallow clone dates every page at its oldest commit
+- uses: oven-sh/setup-bun@v2
+- run: bun install --frozen-lockfile
+- run: bunx x build --record-lastmod
+- uses: docker/build-push-action@v6
+  with:
+    context: . # the checkout; without it the action clones the repository, and the file is not there
+    file: docker/Dockerfile
+```
+
+It loads the app, asks git and writes; it runs no gate and needs no Docker. The file stays, so do not commit it. `data.pages` is `{ file, lastmod }` per page, `data.undated` the pages git holds no commit of. Where `--target docker` warns, this step exits non-zero and leaves no file:
+
+| Refused | `fix` |
+|---|---|
+| a shallow clone (`X_BUILD_FAILED`) | `git fetch --unshallow` |
+| no git work tree (`X_BUILD_FAILED`) | run it in a full clone |
+| `seo.sitemap.lastmod` is not `'git'` (`X_BUILD_FAILED`) | set it in `app.config.ts`, or drop the step |
+| a module that does not import (its own code) | the finding's |
 
 ### `--target static` names every route it emitted, and every one it did not
 
@@ -45,6 +72,8 @@ With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date
 |---|---|---|
 | `emitted` | `{ route, path, file }` | one **file**, and the declared route that produced it — `/blog/:slug` writes one row per prerendered path |
 | `skipped` | `{ route, surface, render, reason, why }` | one declared route that wrote nothing, and the cause |
+
+`data.precached` is a number: the files the export's service worker fetches ahead, for every visitor, on a first visit (`As of 2026-12-25`; absent without a worker). In the terminal: `precached  /sw.js  8 files, fetched ahead by every visitor`. What puts a page there: [the precache set](PWA-And-Offline#precache-set).
 
 **Every declared route is in exactly one of the two.** A route in neither is the defect this exists to close.
 
@@ -443,12 +472,13 @@ and the `X_SECRETS_*` refusals above.
 
 ## x heavy
 
-`As of 2026-11-18`. `x heavy [status] [--json]` · `x heavy run [--label s] [--mb n] [--max-wait s] [--json] -- <command…>` — the machine ledger every heavy run on this machine reserves its measured memory in, from any directory, in any repository. The rules, the weights and what stays outside: [Working with many agents](Many-Agents).
+`As of 2026-11-18`. `x heavy [status] [--json]` · `x heavy run [--label s] [--mb n] [--max-wait s] [--short] [--json] -- <command…>` — the machine ledger every heavy run on this machine reserves its measured memory in, from any directory, in any repository. The rules, the weights and what stays outside: [Working with many agents](Many-Agents).
 
 | Form | Answers |
 |---|---|
-| `x heavy` / `x heavy status` | `data.holds` and `data.queue` (label, directory, MB, pid, age; a hold adds `wrapperAlive` and `childPids`, the processes keeping it after its wrapper is gone), `data.capacityMb`, `data.usedMb`, `data.coreCap`, `data.cpuGate` (whether CPU pressure holds new runs back here), `data.machine` (load, runnable tasks, available and usable memory, `cpu`: `source` `psi`/`runnable`, `value`, `limit`, `busy`); `data.enabled: false` with `data.off` naming why (`ci`, `test-run`, `disabled`, `unsupported`) |
+| `x heavy` / `x heavy status` | `data.holds` and `data.queue` (label, directory, MB, pid, age; a hold adds `wrapperAlive` and `childPids`, the processes keeping it after its wrapper is gone), `data.capacityMb`, `data.usedMb`, `data.oldestWaitMs` (`null` when nobody waits), `data.short` (the [short line](Many-Agents#the-short-line): the same fields, `places` and `limitMs`; `null` on a machine with one line), `data.coreCap`, `data.cpuGate` (whether CPU pressure holds new runs back here), `data.machine` (load, runnable tasks, available and usable memory, `cpu`: `source` `psi`/`runnable`, `value`, `limit`, `busy`); `data.enabled: false` with `data.off` naming why (`ci`, `test-run`, `disabled`, `unsupported`) |
 | `x heavy run -- <command…>` | runs it inside one reservation of `--mb` (default: a monorepo typecheck). Exit code passed through, `128 + n` for a signal, 127 and `X_HEAVY_COMMAND_NOT_FOUND` for no such program. SIGTERM and SIGHUP are forwarded. Its summary goes to stderr, so stdout stays the command's; with `--json` the one document is on stdout and the command's stdout moves to stderr. `--max-wait <seconds>` (`0` to `604800`) bounds the queue: past it the command never starts, `X_HEAVY_WAIT_EXPIRED`, exit 75, `data.started: false` |
+| `x heavy run --short -- <command…>` | the same in the [short line](Many-Agents#the-short-line), where no gate is ahead of it: `--mb` (default 832) up to 2496. Stopped after 60 seconds of running with everything it started: `X_HEAVY_NOT_SHORT`, exit 124, `data.started: true`. More memory than the line has, or a command that itself reserves in the main line, is the same code, exit 1, `data.started: false`. `As of 2026-12-25` |
 
 ## x config
 

@@ -115,7 +115,7 @@ per-file count is stated only where that file pins one too. `As of 2026-11`.
 | `apps/web/app/posts/queries/org-posts.test.ts` | ≥ 1 | the paging test inserts its posts through the typed handle |
 | `apps/web/app/settings/jobs/erase-member.test.ts` | ≥ 1 | the subject-erase test seeds a post per member |
 | `scripts/test-setup.test.ts` | ≥ 1 | a seeded post's columns are typed off the entity's row type |
-| migrations | `X_DB_DRIFT` | `cause: table "posts" has column "summary" not present in any migration` / `fix: x db gen "rename excerpt to summary"` |
+| migrations | `X_DB_SCHEMA_UNMIGRATED`, `X_DB_SCHEMA_UNDECLARED`: 2 each | `column "summary" on table "posts" is declared by the entities and no migration recorded it`, the same for its length check, and both again for `excerpt`. What settles all four: `.column('excerpt')` on `summary`, then `x db gen`, which writes no migration; or `x db gen "rename excerpt to summary" --rolling-unsafe`, where one instance stops before the next starts |
 | `openapi.json`, `x.manifest.json` | `X_MANIFEST_STALE` | `fix: x manifest` |
 
 Exactly twelve source files, 31 `tsc` diagnostics in all — both pinned — plus the two generated

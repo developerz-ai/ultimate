@@ -13,9 +13,10 @@ import type {
   PartitionDescriptionLike,
 } from './entity-shape';
 import { generateMigration } from './generate';
-import { partitionMaintenance, RETIRING_COMMENT } from './generate-partition';
+import { partitionMaintenance } from './generate-partition';
 import { maintainPartitions } from './generate-partition-run';
 import { introspectSchema } from './introspect';
+import { RETIRING_COMMENT } from './partition-function';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
 

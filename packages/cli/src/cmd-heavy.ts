@@ -1,185 +1,54 @@
-// `x heavy`: the machine ledger as a command. `status` is a read that changes nothing; `run` puts any
-// command inside one reservation, passes its exit code through and forwards stop signals, which is
-// how a repository with no Ultimate in it shares the same queue.
+// `x heavy`: the machine ledger as a command. `status` (`cmd-heavy-status.ts`) is a read that changes
+// nothing; `run` puts any command inside one reservation, passes its exit code through and forwards
+// stop signals, which is how a repository with no Ultimate in it shares the same queue.
 
-// why: Bun exposes no load average, core count or total-memory primitive.
-import { availableParallelism, loadavg } from 'node:os';
-import { isUltimateError } from '@ultimat3/core';
 import { heavySpec } from './cmd-heavy-spec';
+import { heavyStatus } from './cmd-heavy-status';
 import type { CliCommand, CommandContext } from './command';
 import { MissingPositionalError } from './errors';
 import { readIntFlag } from './flag-number';
-import { describeEntry, heavyState, withHeavy } from './heavy';
-import { coreCap, runnableTasks } from './heavy-cores';
-import { HeavyCommandNotFoundError, HeavyWaitExpiredError } from './heavy-errors';
-import { holderPids, isProcessRunning } from './heavy-holders';
-import type { LedgerEntry, LedgerHold } from './heavy-ledger';
-import { readLedger } from './heavy-ledger';
-import { cpuGateOn, cpuText, readCpuPressure } from './heavy-pressure';
+import type { HeavyChild } from './heavy';
+import { withHeavy } from './heavy';
+import {
+  HeavyCommandNotFoundError,
+  HeavyNotShortError,
+  HeavyWaitExpiredError,
+} from './heavy-errors';
+import { mainLineCommand, SHORT_LIMIT_MS, SHORT_PLACE_MB } from './heavy-short';
+import { runShort } from './heavy-short-run';
 import { DEFAULT_RUN_MB } from './heavy-weights';
 import type { HandOffChild } from './local-cli-handoff';
 import { handOff } from './local-cli-handoff';
-import { availableMemoryBytes, detectMemoryLimit, liveAvailableBytes } from './memory-limit';
 import { msg } from './messages';
-import type { CommandResult, JsonValue } from './output';
+import type { CommandResult } from './output';
 import { findingFrom } from './output';
-import { flagString } from './parse';
-import type { WorkerPlan } from './test-workers';
-import { limitsLine } from './test-workers';
-import { readVerifyFloor } from './verify-floor';
-import { suiteKey, suitePlan } from './worker-peaks';
+import { flagBool, flagString } from './parse';
 
 /** Read through `readIntFlag`, which refuses `5m`, `NaN` and a fraction with the flag's name. */
 const MAX_WAIT_FLAG = 'max-wait';
 
-const gb = (bytes: number): string => (bytes / 2 ** 30).toFixed(1);
 const MAX_RUN_MB = 1024 * 1024;
 const MAX_WAIT_SECONDS = 7 * 24 * 60 * 60;
 /** `EX_TEMPFAIL`: never the command's own answer, because the command never ran. */
 const WAIT_EXPIRED_EXIT = 75;
-
-/** A reservation by the processes keeping it: its wrapper may be gone while its command runs on. */
-async function holdProcesses(hold: LedgerHold, ctx: CommandContext) {
-  const pids = await holderPids(hold.file, ctx.runner, ctx.cwd);
-  return {
-    wrapperAlive: pids === undefined ? isProcessRunning(hold.pid) : pids.includes(hold.pid),
-    childPids: (pids ?? []).filter((pid) => pid !== hold.pid),
-  };
-}
-
-type HoldProcesses = Awaited<ReturnType<typeof holdProcesses>>;
-
-const pidsText = (hold: LedgerHold, processes: HoldProcesses): string =>
-  [
-    msg(processes.wrapperAlive ? 'cli.heavy.status.wrapper' : 'cli.heavy.status.wrapperGone', {
-      pid: hold.pid,
-    }),
-    ...(processes.childPids.length === 0
-      ? []
-      : [msg('cli.heavy.status.command', { pids: processes.childPids.join(', ') })]),
-  ].join(', ');
-
-/** The plan, or the coded refusal that stopped it: status reports either, and never fails on it. */
-async function planOrRefusal(
-  env: CommandContext['env'],
-  suite: string,
-): Promise<WorkerPlan | { readonly code: string; readonly cause: string }> {
-  try {
-    return await suitePlan(env, suite);
-  } catch (error) {
-    if (!isUltimateError(error)) throw error;
-    return { code: error.code, cause: error.cause };
-  }
-}
-
-async function status(ctx: CommandContext): Promise<CommandResult> {
-  const state = await heavyState({ ...ctx.env, ULTIMATE_HEAVY_HOLD: undefined });
-  const now = Date.now();
-  const view = state.on ? readLedger(state.dir, state.tryLock) : { holds: [], queue: [] };
-  const cores = coreCap(ctx.env);
-  const coreText = cores === undefined ? String(availableParallelism()) : String(cores);
-  const usedMb = view.holds.reduce((sum, entry) => sum + entry.mb, 0);
-  const [one = 0, five = 0, fifteen = 0] = loadavg();
-  const cpu = readCpuPressure();
-  // The gate applies where admission does; the reading is shown either way.
-  const cpuGate = state.on && cpuGateOn(ctx.env);
-  const machine = {
-    cores: availableParallelism(),
-    runnable: runnableTasks(),
-    load: { one, five, fifteen },
-    totalBytes: detectMemoryLimit().bytes,
-    // The cgroup's headroom when it is the tighter figure; finite even off Linux.
-    availableBytes: Math.min(liveAvailableBytes(), availableMemoryBytes()),
-    cpu: { ...cpu },
-  };
-  // What a default test run here would plan, from the same limits the ledger sizes from. A budget
-  // override that does not parse is reported in its place: the holds and the queue still are.
-  const isolate = (await readVerifyFloor(ctx.cwd))?.isolate === true;
-  const plan = await planOrRefusal(ctx.env, suiteKey(ctx.cwd, 'unit', isolate));
-  const processes = await Promise.all(view.holds.map((hold) => holdProcesses(hold, ctx)));
-  const processesOf = (at: number): HoldProcesses =>
-    processes[at] ?? { wrapperAlive: false, childPids: [] };
-  const entryJson = (entry: LedgerEntry): JsonValue => ({
-    pid: entry.pid,
-    mb: entry.mb,
-    label: entry.label,
-    cwd: entry.cwd,
-    ageMs: Math.max(0, now - entry.at),
-  });
-  return {
-    ok: true,
-    command: 'heavy',
-    summary: state.on
-      ? msg('cli.heavy.status.summary', {
-          used: usedMb,
-          capacity: state.capacityMb,
-          holds: view.holds.length,
-          queued: view.queue.length,
-          cores: coreText,
-        })
-      : msg('cli.heavy.status.off', { reason: state.detail ?? state.off, cores: coreText }),
-    lines: [
-      msg('cli.heavy.status.machine', {
-        load: one.toFixed(1),
-        cpus: machine.cores,
-        runnable: machine.runnable,
-        free: gb(machine.availableBytes),
-        total: gb(machine.totalBytes),
-      }),
-      ...('code' in plan
-        ? [`${plan.code}: ${plan.cause}`]
-        : [limitsLine(plan), msg('cli.verify.suitePlan', { suite: 'unit', reason: plan.reason })]),
-      cpuGate
-        ? msg('cli.heavy.status.cpu', { cpu: cpuText(cpu) })
-        : msg('cli.heavy.status.cpuOff', {
-            cpu: cpuText(cpu),
-            reason: state.on ? 'a test run, or ULTIMATE_HEAVY_CPU=0' : state.off,
-          }),
-      ...view.holds.map((entry, at) =>
-        msg('cli.heavy.status.hold', {
-          entry: describeEntry(entry, now),
-          pids: pidsText(entry, processesOf(at)),
-        }),
-      ),
-      ...view.queue.map((entry, at) =>
-        msg('cli.heavy.status.queued', { position: at + 1, entry: describeEntry(entry, now) }),
-      ),
-    ],
-    data: {
-      enabled: state.on,
-      ...(state.on
-        ? { dir: state.dir, capacityMb: state.capacityMb, usedMb }
-        : { off: state.off, ...(state.detail === undefined ? {} : { detail: state.detail }) }),
-      coreCap: cores ?? null,
-      cpuGate,
-      machine,
-      plan:
-        'code' in plan
-          ? { refused: plan.code }
-          : {
-              mode: plan.mode,
-              memorySource: plan.memory.source,
-              cpuSource: plan.cpu.source,
-              workers: plan.workers,
-              budgetBytes: plan.budgetBytes,
-              perWorkerBytes: plan.perWorkerBytes,
-            },
-      holds: view.holds.map((entry, at): JsonValue => {
-        const { wrapperAlive, childPids } = processesOf(at);
-        return {
-          ...(entryJson(entry) as Record<string, JsonValue>),
-          wrapperAlive,
-          childPids: [...childPids],
-        };
-      }),
-      queue: view.queue.map(entryJson),
-    },
-  };
-}
+/** What `timeout(1)` answers for a command it stopped. */
+const LIMIT_EXIT = 124;
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
-async function run(ctx: CommandContext): Promise<CommandResult> {
+/** The command as the caller typed it, less `--short`: what its refusal tells them to run. */
+function againOf(ctx: CommandContext): string {
+  const kept = ['cwd', 'label', 'mb', MAX_WAIT_FLAG].flatMap((name) => {
+    const value = flagString(ctx.args, name);
+    return value === undefined ? [] : [`--${name}`, value];
+  });
+  return mainLineCommand(ctx.args.json ? [...kept, '--json'] : kept, ctx.args.passthrough);
+}
+
+export async function runHeavy(
+  ctx: CommandContext,
+  limitMs: number = SHORT_LIMIT_MS,
+): Promise<CommandResult> {
   const command = ctx.args.passthrough;
   const first = command[0];
   if (first === undefined || ctx.args.positionals.length > 0) {
@@ -212,55 +81,67 @@ async function run(ctx: CommandContext): Promise<CommandResult> {
     example: 'x heavy run --max-wait 300 -- bun test',
   });
   const label = flagString(ctx.args, 'label') ?? command.slice(0, 3).join(' ');
+  const short = flagBool(ctx.args, 'short');
+  const again = againOf(ctx);
   const queued = performance.now();
   let startedAt = queued;
   const request = {
     label,
     cwd: ctx.cwd,
     env: ctx.env,
-    unitMb: mb ?? DEFAULT_RUN_MB,
+    unitMb: mb ?? (short ? SHORT_PLACE_MB : DEFAULT_RUN_MB),
     ...(maxWait === undefined ? {} : { maxWaitMs: maxWait * 1000 }),
+    ...(short ? { short: { again } } : {}),
   };
-  const admitted = withHeavy(request, (child) => {
+  const start = (child: HeavyChild): Promise<{ code: number; stopped: boolean }> => {
     startedAt = performance.now();
-    return handOff(
-      command,
-      { ...ctx.env, ...child.env },
-      {
-        spawn: (argv, env): HandOffChild =>
-          // Untimed: the child is the command the caller asked to run, and its stop signals are
-          // forwarded by `handOff`. Counted under `cli`'s spawn-timeout pin with that hand-off.
-          Bun.spawn([...argv], {
-            cwd: ctx.cwd,
-            env,
-            // The reservation's lock goes with it: killing this wrapper frees nothing the
-            // command is still using.
-            stdio: ['inherit', ctx.args.json ? 2 : 'inherit', 'inherit', ...child.fds],
-          }),
-      },
-    );
-  });
-  let code: number;
-  try {
-    code = await admitted;
-  } catch (error) {
-    if (!(error instanceof HeavyWaitExpiredError)) throw error;
+    const env = { ...ctx.env, ...child.env };
+    // The reservation's lock goes with it: killing this wrapper frees nothing the command is still
+    // using.
+    const stdio: ['inherit', 'inherit' | 2, 'inherit', ...number[]] = [
+      'inherit',
+      ctx.args.json ? 2 : 'inherit',
+      'inherit',
+      ...child.fds,
+    ];
+    if (child.short !== undefined) {
+      return runShort({ command, env, cwd: ctx.cwd, stdio, hold: child.short, limitMs });
+    }
+    return handOff(command, env, {
+      spawn: (argv, env): HandOffChild =>
+        // Untimed: the child is the command the caller asked to run, and its stop signals are
+        // forwarded by `handOff`. Counted under `cli`'s spawn-timeout pin with that hand-off.
+        Bun.spawn([...argv], { cwd: ctx.cwd, env, stdio }),
+    }).then((code) => ({ code, stopped: false }));
+  };
+  const refused = (error: unknown, exitCode: number, data: { readonly started: boolean }) => {
     const finding = findingFrom(error);
     return {
       ...envelope,
       ok: false,
       summary: finding.cause,
       findings: [finding],
-      exitCode: WAIT_EXPIRED_EXIT,
-      data: {
-        exitCode: WAIT_EXPIRED_EXIT,
-        started: false,
-        waitedMs: Math.round(performance.now() - queued),
-      },
+      exitCode,
+      data: { exitCode, ...data, waitedMs: Math.round(startedAt - queued) },
     };
+  };
+  let ran: { readonly code: number; readonly stopped: boolean };
+  try {
+    ran = await withHeavy(request, start);
+  } catch (error) {
+    const expired = error instanceof HeavyWaitExpiredError;
+    if (!expired && !(error instanceof HeavyNotShortError)) throw error;
+    startedAt = performance.now();
+    return refused(error, expired ? WAIT_EXPIRED_EXIT : 1, { started: false });
   }
+  const { code, stopped } = ran;
   const ranMs = performance.now() - startedAt;
   const waitedMs = startedAt - queued;
+  if (stopped) {
+    const why = `it was still running after ${seconds(limitMs)}, so it was stopped with everything it had started`;
+    const data = { started: true, ranMs: Math.round(ranMs) };
+    return refused(new HeavyNotShortError({ label, why, again }), LIMIT_EXIT, data);
+  }
   return {
     ...envelope,
     ok: code === 0,
@@ -277,5 +158,5 @@ async function run(ctx: CommandContext): Promise<CommandResult> {
 
 export const heavyCommand: CliCommand = {
   spec: heavySpec,
-  run: (ctx) => (ctx.args.subcommand === 'run' ? run(ctx) : status(ctx)),
+  run: (ctx) => (ctx.args.subcommand === 'run' ? runHeavy(ctx) : heavyStatus(ctx)),
 };

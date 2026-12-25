@@ -279,8 +279,8 @@ describe('a URL is minted for the input it re-parses to', () => {
   });
 
   test('the re-parsed input is judged by the policy too: one it denies mints no URL', async () => {
-    // Admits a list holding `null`, denies one that does not — and inside a list a `null` is
-    // written as the text "null". Sealing that input would grant what the policy refused.
+    // Admits a list holding `null`, denies one that does not. No URL can carry that `null`, so the
+    // mint is refused before a token is sealed over an input the policy never admitted.
     let handled = false;
     const target = query({
       input: t.object({ runId: t.uuid, notes: t.array(t.string.nullable()) }),
@@ -295,7 +295,9 @@ describe('a URL is minted for the input it re-parses to', () => {
       },
     }).named('runNullInList');
     const ctx = { ctx: ctxOf({ actor: viewer() }) };
-    expect(await codeOf(() => target.url({ runId: RUN, notes: [null] }, ctx))).toBe('X_FORBIDDEN');
+    expect(await codeOf(() => target.url({ runId: RUN, notes: [null] }, ctx))).toBe(
+      'X_QUERY_INPUT_UNENCODABLE',
+    );
     expect(await codeOf(() => target.url({ runId: RUN, notes: ['a'] }, ctx))).toBe('X_FORBIDDEN');
     expect(handled).toBe(false);
   });

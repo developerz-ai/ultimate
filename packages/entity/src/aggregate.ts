@@ -107,7 +107,7 @@ export const mixedCurrency = (
   return new EntityError({
     code: 'X_AGGREGATE_MIXED_CURRENCY',
     cause: `${entityName}.${fn}('${property}') covers ${currencies.length} currencies (${currencies.join(', ')}) — they have no common unit`,
-    fix: `db.${entityName}.andWhere('${property}.currency', 'eq', '${only}').${fn}('${property}')   # one currency per call, or countBy('${property}.currency') first`,
+    fix: `db.${entityName}.andWhere('${property}.currency', 'eq', '${only}').${fn}('${property}')   # one currency per call: ${currencies.join(', ')}`,
   });
 };
 

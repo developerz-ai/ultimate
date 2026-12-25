@@ -226,45 +226,36 @@ describe('the precache manifest', () => {
     expect(urls).toContain('/fonts/fallback.woff2');
   });
 
-  test('names every surface stylesheet beside every island chunk', () => {
+  // Every sheet and script the build has, until 2026-12-25: a visitor who read one public page fetched
+  // the signed-in part's and the staff's too.
+  test('leaves a surface no precached page is on, and every script no document names, for later', () => {
     const styles = styleBundleOf([
       { surface: 'site', css: '.hero{color:red}' },
       { surface: 'app', css: '.feed{color:blue}' },
+      { surface: 'shared', css: '.chip{color:green}' },
     ]);
-    const built = serviceWorkerArtifacts({
-      pwa: pwa(),
-      buildId: BUILD_ID,
-      routes: ROUTES,
-      islands: islandBundle([]),
-      styles,
-    });
-    if (built === undefined) expect.unreachable('an app with a fallback got no service worker');
-
-    for (const chunk of styles.chunks) {
-      expect(built.source).toContain(chunk.url);
-    }
-  });
-
-  // An offline reload that cannot load the page boot restores no persisted record, so the like a
-  // visitor took offline reads the old count — the framework scripts ride the manifest too.
-  test('names the page boot and the sync worker, keyed by their byte-addressed URL', () => {
     const scripts = [
-      { url: '/_x/page-boot/1a2b3c4d.js', bytes: 35_000 },
-      { url: '/_x/sync-worker/5e6f7a8b.js', bytes: 24_000 },
+      { url: '/_x/assets/page-boot/1a2b3c4d.js', bytes: 35_000 },
+      { url: '/_x/assets/sync-worker/5e6f7a8b.js', bytes: 24_000 },
     ];
     const built = serviceWorkerArtifacts({
       pwa: pwa(),
       buildId: BUILD_ID,
       routes: ROUTES,
       islands: islandBundle([]),
-      styles: styleBundleOf([]),
+      styles,
       scripts,
     });
     if (built === undefined) expect.unreachable('an app with a fallback got no service worker');
-    for (const script of scripts) {
-      const entry = built.precache.entries.find((candidate) => candidate.url === script.url);
-      expect(entry?.revision).toBe(script.url);
-      expect(built.source).toContain(script.url);
+
+    const assets = built.precache.entries.filter((entry) => entry.reason === 'asset');
+    const site = styles.hrefFor('site') ?? '';
+    expect(assets.map((entry) => [entry.url, entry.revision])).toEqual([[site, site]]);
+    // Left out is not lost: each is under a prefix the worker keeps at the first request, or a page
+    // opened before opens offline without its style.
+    const kept = [...built.source.matchAll(/"p":"(\^[^"]+)"[^}]*"a":1/g)].map(([, p]) => p ?? '');
+    for (const url of [styles.hrefFor('app') ?? '', ...scripts.map((script) => script.url)]) {
+      expect(kept.filter((pattern) => new RegExp(pattern).test(url))).toHaveLength(1);
     }
   });
 });

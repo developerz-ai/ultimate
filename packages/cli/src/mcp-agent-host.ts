@@ -7,9 +7,11 @@
 // app-relative POSIX paths.
 import { relative, resolve } from 'node:path';
 import { NotImplementedError, renderFixShellArg, UltimateError } from '@ultimat3/core';
+import { wikiHeadings } from '@ultimat3/manifest';
 import { docsCommand } from './cmd-docs';
 import type { Runner } from './exec';
 import { readsAsProduction } from './mcp-db-target';
+import type { JsonValue } from './output';
 import type { ParsedArgs } from './parse';
 import type { DevServices, Env } from './runtime-bindings';
 import { planChangedSteps } from './verify-changed';
@@ -29,6 +31,40 @@ export function assertExplainTarget(services: DevServices, env: Env): void {
       'DATABASE_URL names an external database and this environment reads as production, where db.explain would plan — and with analyze, run — the statement for real',
     fix: 'env -u DATABASE_URL x mcp serve --transport stdio   # db.explain then plans on the embedded dev database; for production data, a staging restore with ULTIMATE_ENV=staging',
   });
+}
+
+/** Characters of one wiki page an agent is handed at once: `Upgrading` whole is about 170,000 tokens. */
+export const WIKI_PAGE_LIMIT = 24_000;
+const isRecord = (value: JsonValue): value is { readonly [key: string]: JsonValue } =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const WHOLE_PAGE = /^wiki\.[^#]+$/;
+
+/**
+ * A long page as its opening and the topic of every section, each of which this tool answers WHOLE:
+ * nothing is out of reach, and a section is never cut (`docs-section.ts`: an upgrade needs all of it).
+ */
+function openedPage(match: JsonValue): JsonValue {
+  if (!isRecord(match)) return match;
+  const { topic, text } = match;
+  if (typeof topic !== 'string' || typeof text !== 'string') return match;
+  if (text.length <= WIKI_PAGE_LIMIT || !WHOLE_PAGE.test(topic)) return match;
+  const sections = wikiHeadings(text).filter(({ level }) => level === 2 || level === 3);
+  const opening = text.split('\n').slice(0, sections[0]?.line).join('\n').trimEnd();
+  // One character over the limit, so a line that ends exactly on it is kept whole.
+  const cut = opening.length > WIKI_PAGE_LIMIT ? opening.lastIndexOf('\n', WIKI_PAGE_LIMIT) : -1;
+  return {
+    ...match,
+    text: cut > 0 ? opening.slice(0, cut) : opening.slice(0, WIKI_PAGE_LIMIT),
+    truncated: true,
+    sections: sections.map(({ anchor }) => `${topic}#${anchor}`),
+  };
+}
+
+/** `x docs`' answer with every long page opened; anything else goes through as it is. */
+function forAgent(data: JsonValue | undefined): JsonValue {
+  if (data === undefined || !isRecord(data)) return data ?? null;
+  const { matches } = data;
+  return Array.isArray(matches) ? { ...data, matches: matches.map(openedPage) } : data;
 }
 
 /**
@@ -59,7 +95,7 @@ export async function searchDocs(
   return {
     ok: result.ok,
     summary: result.summary,
-    data: result.data ?? null,
+    data: forAgent(result.data),
     findings: result.findings ?? [],
   };
 }

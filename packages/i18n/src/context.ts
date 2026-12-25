@@ -14,7 +14,13 @@ import {
   tryUseContext,
 } from '@ultimat3/core';
 import { type Catalog, mergeCatalogs } from './catalog';
-import { type Locale, negotiateLocale, normalizeLocale, SUPPORTED_LOCALES } from './locales';
+import {
+  impliedScriptTag,
+  type Locale,
+  negotiateLocale,
+  normalizeLocale,
+  SUPPORTED_LOCALES,
+} from './locales';
 import { catalogTranslator, type TranslateVars, type Translator } from './translator';
 
 /** The cookie an explicit language switcher writes. */
@@ -253,23 +259,26 @@ export function registerBaseCatalog(locale: Locale, catalog: Catalog): void {
   installBase();
 }
 
+/** `pt-latn` for `pt`, `pt-BR` and `pt-PT` alike; the language alone where no script is known. */
+const writtenForm = (key: string): string => impliedScriptTag(key) ?? key.split('-')[0] ?? key;
+
 /**
- * The base a registered locale stands on: its LANGUAGE's layer, then its own tag's, matched on the
- * canonical key — so `pt-br` stands on the shipped `pt-BR`, and `es-MX` on `es`. `undefined` when
- * the framework ships nothing in that language.
+ * The base a registered locale stands on: every layer in its language AND script, the nearest tag
+ * last so it wins — another region's (`pt` and `pt-PT` on the shipped `pt-BR`), the language's own
+ * (`es-MX` on `es`), then the exact tag's, on the canonical key. Never another script: `zh-Hant` on
+ * a `zh-Hans` layer is text its reader did not ask for, and a miss says so. `undefined` when the
+ * framework ships nothing in that language.
  */
 function baseFor(locale: Locale): Catalog | undefined {
   const key = translatorKey(locale);
+  const form = writtenForm(key);
   const language = key.split('-')[0] ?? key;
-  const byKey = new Map<string, Catalog[]>();
-  for (const [tag, catalog] of base) {
-    const at = translatorKey(tag);
-    byKey.set(at, [...(byKey.get(at) ?? []), catalog]);
-  }
-  const layers = (language === key ? [key] : [language, key]).flatMap(
-    (wanted) => byKey.get(wanted) ?? [],
-  );
-  return layers.length === 0 ? undefined : mergeCatalogs(...layers);
+  const nearness = (tag: string): number => (tag === key ? 2 : tag === language ? 1 : 0);
+  const layers = [...base]
+    .map(([tag, catalog]) => ({ tag: translatorKey(tag), catalog }))
+    .filter(({ tag }) => tag === key || writtenForm(tag) === form)
+    .sort((left, right) => nearness(left.tag) - nearness(right.tag));
+  return layers.length === 0 ? undefined : mergeCatalogs(...layers.map(({ catalog }) => catalog));
 }
 
 /**

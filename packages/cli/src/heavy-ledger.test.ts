@@ -19,15 +19,9 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { basename, join } from 'node:path';
 import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
+import { isHeld, prepareLedger, publishRevised } from './heavy-files';
 import { flockBinding } from './heavy-flock';
-import {
-  isHeld,
-  prepareLedger,
-  publishRevised,
-  readLedger,
-  reserve,
-  unitsThatFit,
-} from './heavy-ledger';
+import { readLedger, reserve, unitsThatFit } from './heavy-ledger';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';

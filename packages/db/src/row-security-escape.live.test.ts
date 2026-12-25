@@ -200,6 +200,8 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
     const recorded: SchemaDescription = {
       ...generated({ tables: [] }).snapshot,
       tenantPolicies: tenantPoliciesIn([older]),
+      // Its own step, ahead of the renewal, and `schema-lockdown.live.test.ts`'s matter.
+      schemaLocked: true,
     };
     const judged = async () => {
       const live = await introspectSchema({ client: owner });
@@ -295,7 +297,7 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
         );
       }
       const tenantPolicies = tenantPoliciesIn([older, migration]);
-      expect(generated({ ...migration.snapshot, tenantPolicies }).up.trim()).toBe('');
+      expect(generated({ ...recorded, ...migration.snapshot, tenantPolicies }).up.trim()).toBe('');
     });
 
     test('refuses a write for another tenant afterwards, as before', async () => {

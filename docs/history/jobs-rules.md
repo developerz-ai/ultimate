@@ -86,6 +86,78 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   record replays through `trace()`. **`claimName` reads a Set**; `usedNames()` keeps
   `MAX_TRACE_NAMES` (200).
 
+## `step.waitForEvent` on a bus that is not stored
+
+- **`step.waitForEvent` on a bus with `stored === false` is REFUSED outside development and
+  test** (`steps-wait.ts` reads `bus?.stored === false && !isLocal({ fallback: 'production' })`) with `X_DRIVER_UNAVAILABLE`:
+  the aging cohort parks to its 24 h timeout and resolves `undefined`, silently, nothing being
+  written before the timeout. The mirror that got it right is `eventPrompt()`
+  (`@ultimat3/scraping` `src/event-prompt.ts`).
+
+## Steps still running when the body is over
+
+- **A row goes back only once the steps its body left running are recorded** (2026-12-25).
+  `Promise.all([step.run('charge', fn), step.sleep('1h')])` rejects with the suspension while the
+  charge is on the wire. Handed back at that instant, the charge's record was refused, and the next
+  attempt charged again; with `once` it was dead-lettered `X_STEP_OUTCOME_UNKNOWN`, nothing having
+  failed. A throw beside a running step did the same. `execute-leave.ts` waits before every settle
+  that hands the row back or gives it up, never before an unwind, which has its own 5 s.
+- **A park ends the body at once, and what fails beside it after that is uncounted** (2026-12-25). It was
+  tried the other way for a day: a park held in the body until its neighbours had ended, so that their
+  failure was the body's. That changed which step a `Promise.race` hears first (406 of 1,500 random jobs
+  answered differently on a later replay, 58 before), and a sleep under a `withLock` waited for the very
+  step that wanted the lock. What is left: the failure goes on the row with the park
+  (`LeftBehind.unheard`) and is warned about, `jobs.step.failed-unheard`. **Known gap:** it runs again at
+  the wake, 30 days on under `sleep('30d')`, and so does a step cut at the bound. Counting either needs
+  to know whether a `catch` of the body's would have taken it, which a body that is over cannot say.
+- **A step a drain cut makes the run due now** (`interrupted`): nothing of it failed, and beside
+  `sleep('30d')` a deploy put it off for as long.
+- **The bound is the job's `timeout`, counted from the attempt's start; with none, one lease**
+  (`visibleAt - updatedAt`, both the claim statement's). Never none at all: a step that ends only on
+  its signal would hold the slot for good. Past the bound the signal aborts BEFORE the nack.
+- **A body that failed waits one lease at most, whatever its `timeout`**: its retry, its dead letter and
+  its slot wait for this. The price: a step longer than that beside a failure is cut and run again.
+- **Its failure is what goes back, before a drain takes the row.** The hand-back is uncounted and
+  carries no error: a job of one attempt tried a wrong password once per deploy. The cut-off tells the
+  run how long it has (`JobDrainedError.handBackInMs`), and the verdict is sent at half of it, so that
+  a step told to stop still has its chance to be recorded. A process that is KILLED in the wait leaves
+  no verdict; the row ends as a lapsed lease.
+- **Nothing starts once the body failed** (`bodyFailed`, read off the attempt's scope at that instant).
+  Asked only when the wait begins, a branch still started its charge during the last progress write.
+- **What is held around steps goes back when they have ended** (`holdingForSteps`): a `limiter`'s place,
+  `withLimiter`'s, a `withLock`. Released as the body threw, three calls were out under
+  `concurrency: 1`. The attempt's end releases it whatever the step does, a completed one's too: its own
+  signal never aborts, and a hung step kept the lock for the life of the process (`JobScope.over`).
+- **The wait is over once nothing could be recorded** (`StepWrites.recordable`): a cancel, a lost
+  lease, a lost slot. The store knows up to a heartbeat before the signal: its first
+  `X_JOB_LEASE_LOST` closes the attempt, or a body that catches it ran every step that was left.
+- **No step starts under an attempt that no longer owns the run**, whatever the job, nor past the
+  drain's cut-off: the row goes back within a second, and the next worker ran the same step beside
+  it. One on the wire then is still recorded, and a sleep or a wait still parks.
+- **A `once` step cut while `started` is on the wire is taken back**, past the attempt's own end and
+  fenced by the claim (`takeBack`); `leave` does not close under it.
+- **Known gap: a cancel or a lost lease while a `compensate` step is on the wire.** Its record is
+  refused, so nothing says an undo is owed, and the row ends `cancelled` with the charge standing.
+
+- **The run wakes at the earliest instant any of its steps parked for**, and a wait on a waking bus is
+  asked once more after the attempt has waited: a publish wakes only the runs it finds parked.
+
+## The order a replay answers in
+
+- **Steps on the record are answered in the order they completed, one a turn** (`steps-order.ts`,
+  2026-12-25). On a replay each kind of step took a number of microtasks of its own, so a
+  `Promise.race([waitForEvent, sleep('3d')])` whose sleep came due later could answer differently: an
+  order was shipped, then cancelled. Live answers follow the same order, or the first replay would differ
+  from the attempt that wrote it: a record on its way to the store holds back the ones after it.
+- **`completedAt` is strictly increasing within a run** (`stamp`): `max(now, latest + 1)`. Two steps end in
+  one millisecond, and the next worker's clock may be behind. No column was added: rows of an earlier
+  release sort by the same instant, ties by `startedAt`, then by name.
+- **Nothing waits for a step the body has not asked for**: it may never ask. One passed over and asked for
+  later is still given before the ones after it. What that leaves: a race against work that is no step,
+  and a caught failure, which is no `completed` record. Holding answers back for 60 turns won 5 of 147.
+- **Between two releases the order differs.** A run whose attempts alternate between workers with and
+  without this can flip; a run that only moves forward to it flips less than it did before.
+
 ## Staged row ids
 
 - **A staged row's id IS its job's id, and its `runId` is allocated at stage** (`x_outbox.run_id`):

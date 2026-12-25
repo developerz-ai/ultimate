@@ -1,6 +1,7 @@
 // Single responsibility: `x doctor`'s row-security questions, asked without booting — with
 // `database.rowSecurity` on, is the serving role one Postgres applies policies to (the boot's own
-// `X_DB_ROW_SECURITY_BYPASSED`); with it off, does raw `sql` reach a tenant table the policy would guard.
+// `X_DB_ROW_SECURITY_BYPASSED`), and what may it make or own where migrations work; with it off,
+// does raw `sql` reach a tenant table the policy would guard.
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
@@ -9,10 +10,18 @@ import {
   endOfLiteral,
   errorDocsUrl,
   maskLiterals,
+  renderFixShellArg,
   resolveRole,
   stripComments,
 } from '@ultimat3/core';
-import { assertRowSecurityBinds, DbError, postgresClient, statementTables } from '@ultimat3/db';
+import {
+  assertRowSecurityBinds,
+  assertServingRoleOwnsNothing,
+  DbError,
+  postgresClient,
+  sql,
+  statementTables,
+} from '@ultimat3/db';
 import { describeTenancy } from '@ultimat3/entity';
 import { loadAppConfig } from './app-config-load';
 import { loadApp } from './app-load';
@@ -64,6 +73,74 @@ export interface RawTenantSql {
 export interface RowSecurityOffFact {
   readonly declared: boolean;
   readonly touches: readonly RawTenantSql[];
+  /** The flag is ON: what the serving role may make, or owns, where migrations work. */
+  readonly openings?: readonly Finding[] | undefined;
+}
+
+/** A schema of the serving role's path it may create in. */
+interface SchemaOpening {
+  readonly schema: string;
+  readonly role: string;
+  /** The schema's owner: the one role the revoke works for. */
+  readonly owner: string;
+  /** Who holds the right for it, `PUBLIC` apart: the role itself, or a role it is a member of. */
+  readonly holder: string;
+  /** The owner of a table under a policy; `null` where the schema holds none. */
+  readonly migrator: string | null;
+}
+
+/**
+ * What the migration says of the schema (`SCHEMA_LOCKDOWN_SQL`), asked again as the serving role: a
+ * client drops a WARNING, and no migration looks again once one has. Nothing of a role that is
+ * exempt: `rowSecurityProbe` names that.
+ */
+async function schemaOpenings(
+  url: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<readonly Finding[]> {
+  if (url === undefined || url.trim() === '') return [];
+  const role = resolveRole({ env });
+  const client = postgresClient({ url, role, env, applicationName: 'x-doctor' });
+  try {
+    await assertRowSecurityBinds(client);
+    const rows = await client.query<SchemaOpening>(sql`
+      select n.nspname::text as schema, current_user::text as role,
+        pg_get_userbyid(n.nspowner)::text as owner,
+        coalesce((select min(r.rolname::text) from aclexplode(n.nspacl) a join pg_roles r on r.oid = a.grantee
+          where a.privilege_type = 'CREATE' and pg_has_role(r.oid, 'USAGE')), current_user::text) as holder,
+        (select min(pg_get_userbyid(c.relowner)::text) from pg_class c
+          where c.relnamespace = n.oid and c.relrowsecurity) as migrator
+      from pg_namespace n where n.nspname = any (current_schemas(false))
+      and has_schema_privilege(n.oid, 'CREATE') order by 1`);
+    const findings = rows.map(openingFinding);
+    try {
+      await assertServingRoleOwnsNothing(client);
+    } catch (error) {
+      if (!(error instanceof DbError) || error.code !== 'X_DB_ROW_SECURITY_BYPASSED') throw error;
+      findings.push(findingFrom(error));
+    }
+    return findings;
+  } catch (error) {
+    // Exempt, or the server did not answer: another probe's finding, both times.
+    if (error instanceof DbError) return [];
+    throw error;
+  } finally {
+    await client.close();
+  }
+}
+
+function openingFinding(opening: SchemaOpening): Finding {
+  const schema = renderFixShellArg(opening.schema, '<the schema>');
+  const holder = renderFixShellArg(opening.holder, '<the serving role>');
+  const migrator = renderFixShellArg(opening.migrator ?? '', '<the migrator>');
+  const owner = renderFixShellArg(opening.owner, "the schema's owner");
+  return {
+    code: 'X_DB_ROW_SECURITY_BYPASSED',
+    cause: `database.rowSecurity is on and the serving role ${JSON.stringify(opening.role)} may create in schema ${JSON.stringify(opening.schema)}, where migrations work, and a role that serves is to make nothing there`,
+    fix: `psql "$DATABASE_URL" -c 'grant create on schema "${schema}" to "${migrator}"; revoke create on schema "${schema}" from public, "${holder}"'   # DATABASE_URL as ${owner}, which owns the schema; another tool that creates there needs a grant of its own first`,
+    docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
+    at: APP_CONFIG_FILE,
+  };
 }
 
 /**
@@ -72,7 +149,8 @@ export interface RowSecurityOffFact {
  * with no raw tenant SQL is a decision with nothing riding on it, and is not reported.
  */
 export function rowSecurityOffFindings(fact: RowSecurityOffFact): readonly Finding[] {
-  if (fact.declared || fact.touches.length === 0) return [];
+  if (fact.declared) return fact.openings ?? [];
+  if (fact.touches.length === 0) return [];
   const tables = [...new Set(fact.touches.map((touch) => touch.table))].sort();
   const sites = fact.touches.slice(0, 5).map((touch) => `${touch.at} (${touch.table})`);
   return [
@@ -136,12 +214,16 @@ export function rawTenantSql(
 const NOT_JUDGED = /(?:^|\/)(?:migrations|seeds?)\/|\.test\.tsx?$|\.d\.ts$/;
 
 /**
- * The I/O half: the flag, and the app's raw tenant SQL. An app that will not load declares no
- * tenant table here — `snapshots()` already reports why it will not load.
+ * The I/O half: the flag, and the app's raw tenant SQL, or what the flag leaves open. An app that
+ * will not load declares no tenant table here — `snapshots()` already reports why it will not load.
  */
-export async function rowSecurityOffProbe(root: string): Promise<RowSecurityOffFact> {
+export async function rowSecurityOffProbe(
+  root: string,
+  url?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<RowSecurityOffFact> {
   const declared = rowSecurityDeclared(await loadAppConfig(root).catch(() => undefined));
-  if (declared) return { declared, touches: [] };
+  if (declared) return { declared, touches: [], openings: await schemaOpenings(url, env) };
   const loaded = await loadApp(root);
   if (loaded.findings.length > 0) return { declared, touches: [] };
   const tables = new Set(describeTenancy().map((tenant) => tenant.table.toLowerCase()));

@@ -206,6 +206,7 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 | Rule | Why |
 |---|---|
 | A `tool-call` chunk arrives whole | `input_json_delta` fragments are not arguments until the block closes |
+| A refusal may follow a `tool-call` chunk | a classifier stops a stream wherever it stands, and `done` then says `stopReason: 'refusal'` with its `stopDetails`; a call cut in the middle is dropped. Hold a tool that changes anything until `done` |
 | `thinking` chunks never join `text` | concatenating every chunk must not ship the reasoning to the user |
 | An answer that came with thinking carries `GenerateResult.turn` | the assistant message to replay: its blocks as they were said, and the thinking (signatures included) on `AiMessage.thinking`. Put it in `messages` unedited, with everything before it unchanged, or leave `thinking` off all of them. Only `anthropicProvider()` makes it and sends it back, and only for the model, system prompt and tools it was written under; an `agent()` stores it in its transcript and drops it when it compacts |
 | A stream cut before `message_stop` **throws** | a truncated answer reporting `end_turn` is wrong with no signal |
@@ -432,7 +433,7 @@ summarize.contract();    // the contract tests
 | `output` | projected into the one tool the model may answer through; a non-object `output` (`t.string`, `t.number`, an array) travels wrapped in `{ value }` and comes back unwrapped, because a tool's input must be an object; prose with a fenced JSON block still parses |
 | a schema failure | **one** repair turn naming the issues, then `X_LLM_OUTPUT_INVALID` |
 | `budget` | reserved against the worst case **before** the provider is reached — nothing spent, nothing truncated. The gateway's `actor` / `org` ceilings count the CALLER (`budgetKeysFor(ctx.actor)`) |
-| `cache.semantic` | one store per scope, keyed by embedding; a prompt version bump reaches a different store, so the bump *is* the invalidation. `scope` receives `{ input, ctx }` and **defaults to the calling actor** — the narrowest key, `@ultimat3/query`'s `readAuthority` rule; a shared store is `scope: () => 'global'`, written down |
+| `cache.semantic` | one store per scope, keyed by embedding; a prompt version bump reaches a different store, so the bump *is* the invalidation. `scope` receives `{ input, ctx }` and **defaults to the calling actor**, grants and facts included — the narrowest key, `@ultimat3/query`'s `readAuthority` rule; a shared store is `scope: () => 'global'`, written down |
 | `policy` | the same object every surface evaluates — an MCP call and an HTTP call are denied identically |
 | `vars` | the declared place an `llm()` call loads data, so a reader can see what was sent — the redactor sees it (and every `agent()` tool result), and a `Secret` is refused here |
 
@@ -1051,7 +1052,9 @@ X_EVAL_THRESHOLD: an eval scored below its tolerance
 
 Built-in scorers: `exact`, `contains`, `jsonValid`, `jsonSchemaValid(keys)`,
 `numericTolerance(t)`, `llmJudge({ judge })` — the judge prompt is itself versioned, so a
-judge that drifts is a measuring instrument that lies, and its hash is in the scorer name —
+judge that drifts is a measuring instrument that lies, and its hash is in the scorer name; its whole
+reply must be a decimal from 0 to 1, and any other (`8/10`, `90%`, `7`, a sentence) scores 0, a
+regression against the baseline rather than a guess —
 and `calledTool(name)`, 1 when an agent run called that tool.
 
 ### The agent arm
@@ -1227,6 +1230,13 @@ so it reached every org too — the actors `entity` refuses as `X_TENANCY_ACTOR_
 Outside any request (a script, a boot task) it reads and writes as written, as entity derives
 nothing there either. The backfill path and a single-tenant app opt in by name:
 `postgresVectorStore({ name, dimension, scope: UNSCOPED })`, or `store.scoped(UNSCOPED)`.
+
+A chunk is a slice of your text: in order, the chunks are the text unchanged, less only the
+whitespace at a chunk's edge. A `.`, `!` or `?` ends a sentence only with whitespace behind it, so
+`$19.99`, a version and a link stay whole. Until 2026-12 they were indexed as `$19. 99` and
+`docs. example. com`. **Chunks stored before keep that text until their document is indexed again**:
+one `indexDocument({ store, embedder, document })` per document, with the id it has. It replaces the
+old chunks and prunes what is left over.
 
 `chunkDocument()` is token-aware with overlap and splits at paragraph, then sentence, then hard wrap
 — a fact split across a boundary with no overlap is retrievable by neither chunk. All three

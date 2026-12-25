@@ -21,9 +21,10 @@ import { stripComments } from '../packages/core/src/source-mask';
 import type { Finding } from './lib/log';
 import type { PinTarget } from './lib/pin-edit';
 import { pinRaiseFix, pinRaiseOf } from './lib/pin-edit';
+import type { PinEditSpec } from './lib/pin-edit-main';
 import { ratchetPinMain } from './lib/pin-edit-main';
 import type { PinTable, RatchetGap } from './lib/ratchet';
-import { ratchetGaps } from './lib/ratchet';
+import { ratchetCheck, ratchetGaps } from './lib/ratchet';
 import type { SiteProbe } from './lib/ratchet-sites';
 import { leadSite, newSitesFirst, siteList, siteTarget } from './lib/ratchet-sites';
 import { insideString, sourceStrings } from './lib/source-strings';
@@ -233,15 +234,18 @@ export const realSleepGaps = async (root: string): Promise<readonly RealSleepGap
 export const realSleepFindings = async (root: string): Promise<readonly Finding[]> =>
   (await realSleepGaps(root)).map(realSleepFindingFor);
 
-if (import.meta.main) {
-  await ratchetPinMain({
-    target: REAL_SLEEP_PIN_TARGET,
-    script: SCRIPT,
-    pinsFile: PINS_FILE,
-    pins: REAL_SLEEP_PINS,
-    sites: treeSites,
-    findingFor: realSleepFindingFor,
-    probe: PROBE,
-    clean: 'no package waits for the wall clock in a test above its pin',
-  });
-}
+const RATCHET: PinEditSpec<RealSleepSite> = {
+  target: REAL_SLEEP_PIN_TARGET,
+  script: SCRIPT,
+  pinsFile: PINS_FILE,
+  pins: REAL_SLEEP_PINS,
+  sites: treeSites,
+  findingFor: realSleepFindingFor,
+  probe: PROBE,
+  clean: 'no package waits for the wall clock in a test above its pin',
+};
+
+/** The bare command's answer, for a caller in one process with the others (`preflight-ratchets.ts`). */
+export const check = ratchetCheck(RATCHET);
+
+if (import.meta.main) await ratchetPinMain(RATCHET);

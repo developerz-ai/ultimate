@@ -11,6 +11,7 @@ import { memoryDriver } from './database';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { EntityError } from './errors';
 import type { Tx } from './repo';
+import { updateByNullKey } from './seed-null-key';
 import type { Predicate } from './tenancy';
 import { stampedColumns, touch } from './touch';
 import type { ColumnMap, Insertable, RowPatch } from './types';
@@ -114,8 +115,11 @@ export interface SeedContext {
    * One row whose id the TABLE owns, matched on the natural key `by` names. Reads first so the
    * answer can be `'skipped'`, then writes with a single `on conflict … do update`, which is what
    * settles the race between two containers booting at once — the read is for the report, never
-   * for the decision. On an `appendOnly` entity the write is `on conflict do nothing`: an absent
-   * row is appended, and a stored row the seed would CHANGE is refused (`X_ENTITY_APPEND_ONLY`).
+   * for the decision. A NULL in the key is the exception: `on conflict` never matches one, so a
+   * row already stored is written by its primary key (`seed-null-key.ts`), and two containers that
+   * both insert the FIRST such row leave two. On an `appendOnly` entity the write is `on conflict
+   * do nothing`: an absent row is appended, and a stored row the seed would CHANGE is refused
+   * (`X_ENTITY_APPEND_ONLY`).
    */
   upsert<Row, C extends ColumnMap>(
     entity: EntityCore<Row, C>,
@@ -380,15 +384,23 @@ export const defineSeed = (
             const write: SeedWrite = stored === undefined ? 'inserted' : 'updated';
             // What the caller named, as `db.*.upsertAll` does: `$parse` filled the rest, and a
             // re-run must not reset a column this seed never mentioned to its default.
-            await repo.upsertAll(
-              [touch(entity, stored === undefined ? row : withoutPreserved(row, preserve))],
-              {
-                ...undo,
-                onConflict: key.by,
-                onMatch: 'update',
-                overwrites: seedOverwrites(entity, values, preserve),
-              },
-            );
+            const overwrites = seedOverwrites(entity, values, preserve);
+            const rewritten =
+              stored === undefined
+                ? 0
+                : await updateByNullKey(entity, repo, {
+                    stored,
+                    row,
+                    by: key.by,
+                    overwrites,
+                    undo,
+                  });
+            if (rewritten === 0) {
+              await repo.upsertAll(
+                [touch(entity, stored === undefined ? row : withoutPreserved(row, preserve))],
+                { ...undo, onConflict: key.by, onMatch: 'update', overwrites },
+              );
+            }
             metrics[write === 'inserted' ? 'inserted' : 'updated'] += 1;
             return write;
           },

@@ -8,6 +8,7 @@ import type { LiveSubscription } from './live-contract';
 import { refuseSubscription } from './live-refusal';
 import type { SubscribeArgs } from './live-spend';
 import { liveTenantOf, retenant } from './live-tenant';
+import { isScopeRefusal } from './policy-gate';
 import type { SyncSocket } from './socket';
 import type { SubscriberGate } from './subscriber-gate';
 import type { SubscriptionBook } from './subscription-book';
@@ -31,6 +32,10 @@ export interface ReauthDeps {
  * what is no longer allowed. Survivors are marked desynced so the next flush re-snapshots them
  * under the new actor's row policy. Returns the sids that were dropped — a denial and nothing
  * else, so a caller may tell the client "you may no longer see this" and be right.
+ *
+ * An actor whose SCOPE the live window cannot serve is refused as their subscribe would be: the
+ * subscription ends, the code and its fix go out under the sid, and the node reports it, since it is
+ * the declaration that has to change. Not a denial, so not in the answer.
  *
  * A survivor whose actor now belongs to ANOTHER tenant cannot stay where it is: its window is the
  * old org's. It is re-seated — dropped, subscribed again under the new tenant, and sent that
@@ -74,6 +79,11 @@ export async function reauthorizeSocket(
         { sid: subscription.sid, actor: socket.actor },
         error,
       );
+      if (isScopeRefusal(error)) {
+        deps.unsubscribe(socket.id, subscription.sid);
+        refuseSubscription(socket, subscription.sid, error);
+        continue;
+      }
       failed = { error };
     }
     if (await reseat(deps, socket, subscription, failed)) continue;

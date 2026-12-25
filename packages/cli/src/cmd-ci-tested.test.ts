@@ -66,6 +66,7 @@ const world =
     if (joined.includes(`/commits/${SHA}`)) return commit(subject);
     if (joined.includes(`/commits/${HEAD}`)) return commit('the head');
     if (joined.includes('/pulls/972')) return pull;
+    if (joined.includes('/artifacts')) return JSON.stringify({ total: 1, names: ['verify-part'] });
     if (joined.includes('/runs')) return runsAt(completedAt);
     expect.unreachable(`no reply for: ${joined}`);
   };
@@ -105,7 +106,7 @@ describe('unit · x ci tested', () => {
     expect(() => parseArgs(['ci', '--max-age', '1h'], [ciCommand.spec])).toThrow();
   });
 
-  test('GITHUB_SHA is the commit asked about, and the argv is the three reads', async () => {
+  test('GITHUB_SHA is the commit asked about, and the argv is the five reads', async () => {
     const { runner, ran } = ghTable(world('feat: a change (#972)'));
     const argv = ['ci', 'tested', '--repo', 'developerz-ai/ultimate', '--json'];
     const result = await ciCommand.run(contextFor(argv, runner, { GITHUB_SHA: SHA }));
@@ -116,11 +117,13 @@ describe('unit · x ci tested', () => {
     expect(ran.map((argvOf) => argvOf.slice(0, 2).concat(argvOf[2] ?? []))).toEqual([
       ['gh', 'api', `repos/developerz-ai/ultimate/commits/${SHA}`],
       ['gh', 'api', 'repos/developerz-ai/ultimate/pulls/972'],
+      ['gh', 'api', '-X'],
       ['gh', 'api', `repos/developerz-ai/ultimate/commits/${HEAD}`],
       ['gh', 'api', '-X'],
     ]);
-    expect(ran[3]).toContain('repos/developerz-ai/ultimate/actions/workflows/ci.yml/runs');
-    expect(ran[3]).toContain(`head_sha=${HEAD}`);
+    expect(ran[2]).toContain('repos/developerz-ai/ultimate/actions/workflows/ci.yml/runs');
+    expect(ran[2]).toContain(`head_sha=${HEAD}`);
+    expect(ran[4]).toContain('repos/developerz-ai/ultimate/actions/runs/41/artifacts');
   });
 
   test('with no GITHUB_SHA, HEAD; with no --repo, the checkout own remote', async () => {

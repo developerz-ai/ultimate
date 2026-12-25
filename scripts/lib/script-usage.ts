@@ -1,0 +1,118 @@
+// What a root script takes, read off its own source: the flags its code reads, whether it reads
+// words, and its header, which is its help. Read rather than declared: a list beside the reads is a
+// second source that drifts, and a script without one used to drop a flag it did not know and
+// answer ok. Pure: `args.ts` does the reading and the refusing.
+
+import { nearestName } from '../../packages/core/src/nearest-name';
+import { stripComments } from '../../packages/core/src/source-mask';
+
+/** `value` and `boolean` are the two readers of `args.ts`; a raw `flags.get` says neither. */
+export type FlagKind = 'value' | 'boolean' | 'unknown';
+
+export interface FlagRead {
+  readonly name: string;
+  readonly kind: FlagKind;
+}
+
+export interface ScriptUsage {
+  /** Sorted by name; `--json` is every script's, and never listed. */
+  readonly flags: readonly FlagRead[];
+  /** The script reads its positionals. */
+  readonly words: boolean;
+  /** It reads `args.argv` itself, so a flag it takes several times loses none. */
+  readonly raw: boolean;
+}
+
+/** A word that is one shell word as written, the only kind a refusal repeats. */
+export const INERT = /^[\w./:@,=+-]+$/;
+
+const READER = /\bflag(String|List|Bool)\(\s*(?:[^,()]|\([^()]*\))*,\s*'([a-z][\w-]*)'/g;
+const RAW_READ = /\bflags\s*\.(?:get|has)\(\s*'([a-z][\w-]*)'/g;
+
+/** The flags `source` reads by name, and whether it reads words. Comments are prose. */
+export function usageOf(source: string): ScriptUsage {
+  const code = stripComments(source);
+  const kinds = new Map<string, FlagKind>();
+  for (const match of code.matchAll(RAW_READ)) kinds.set(match[1] ?? '', 'unknown');
+  for (const match of code.matchAll(READER))
+    kinds.set(match[2] ?? '', match[1] === 'Bool' ? 'boolean' : 'value');
+  // `args.ts`'s one reader of a pair: `--write`, and the `--check` that is the default.
+  if (/\basksToWrite\(/.test(code))
+    for (const name of ['check', 'write']) kinds.set(name, 'boolean');
+  kinds.delete('json');
+  const flags = [...kinds].map(([name, kind]) => ({ name, kind }));
+  return {
+    flags: flags.sort((a, b) => (a.name < b.name ? -1 : 1)),
+    words: /\bpositionals\b/.test(code),
+    raw: /\bargs\.argv\b/.test(code),
+  };
+}
+
+/** `--write, --base <value>`: how a refusal and the help list what a script takes. */
+export const spelledFlags = (flags: readonly FlagRead[]): string =>
+  flags.map(({ name, kind }) => `--${name}${kind === 'value' ? ' <value>' : ''}`).join(', ');
+
+export interface Misuse {
+  readonly cause: string;
+  /** The flag that was most likely meant: what the corrected command says instead. */
+  readonly rename?: { readonly from: string; readonly to: string };
+}
+
+const shown = (word: string, prefix = ''): string =>
+  INERT.test(word) ? `${prefix}${word}` : 'a word that is not one shell word';
+
+/** Two edits, not the default three: `--no-write` is three from `--write`, and its opposite. */
+const TYPO_EDITS = 2;
+
+/** The first thing on the command line that nothing would have read, or none. */
+export function misuseOf(
+  usage: ScriptUsage,
+  given: {
+    readonly flags: ReadonlyMap<string, string | boolean>;
+    readonly positionals: readonly string[];
+  },
+): Misuse | undefined {
+  const takes =
+    usage.flags.length === 0 ? 'it takes --json alone' : `it takes ${spelledFlags(usage.flags)}`;
+  const names = usage.flags.map((flag) => flag.name);
+  for (const name of given.flags.keys()) {
+    if (name === 'json' || names.includes(name)) continue;
+    const near = nearestName(name, names, TYPO_EDITS);
+    return {
+      cause: `${shown(name, '--')} is a flag this script does not read, and ignoring it would answer for a run nobody asked for — ${takes}`,
+      ...(near === undefined ? {} : { rename: { from: name, to: near } }),
+    };
+  }
+  for (const { name, kind } of usage.flags) {
+    if (kind !== 'value' || given.flags.get(name) !== true) continue;
+    return {
+      cause: `--${name} takes a value and got none — read as absent, the run would cover something else than what was asked`,
+    };
+  }
+  const [word] = given.positionals;
+  if (word === undefined || usage.words) return undefined;
+  return {
+    cause: `${shown(word)} is a word this script does not read: it would cover what it always covers, whatever was named — ${takes}`,
+  };
+}
+
+/** The header comment, one entry a line, its `//` cut: from the first line after the shebang. */
+export function headerText(source: string): readonly string[] {
+  const lines = source.split('\n');
+  let at = 0;
+  while (at < lines.length && (lines[at]?.startsWith('#!') || lines[at]?.trim() === '')) at += 1;
+  const text: string[] = [];
+  for (; lines[at]?.startsWith('//'); at += 1)
+    text.push((lines[at] ?? '').replace(/^\/\/ ?/, '').trimEnd());
+  return text;
+}
+
+/** The first sentence of the header's first paragraph, joined across its lines. */
+export function headerSentence(source: string): string | undefined {
+  const text = headerText(source);
+  const blank = text.findIndex((line) => line.trim() === '');
+  const joined = (blank === -1 ? text : text.slice(0, blank)).map((line) => line.trim()).join(' ');
+  if (joined === '') return undefined;
+  const end = joined.search(/[.!?](\s|$)/);
+  return end === -1 ? joined : joined.slice(0, end + 1);
+}

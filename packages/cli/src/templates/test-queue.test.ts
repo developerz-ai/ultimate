@@ -1,0 +1,187 @@
+// The first `.enqueue()` an author writes, RUN: a generated slice on a real disk, one enqueue added
+// where an author adds it, then the slice's own generated tests under `bun test`. They were red on
+// X_DRIVER_UNAVAILABLE, for a line that works in `x dev`; reading the emitted text proves nothing.
+
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+// why: Bun has no mkdtemp or recursive remove — a throwaway app root is node:fs's.
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun exposes no path API — nothing native joins a path.
+import { join } from 'node:path';
+import { generate } from '../cmd-generate';
+import { exec } from '../exec';
+import { type ExerciseEntry, editExerciseFile } from '../exercise-entry-edit';
+import { linkOnce } from '../link-fixture';
+import type { GeneratedFile } from './naming';
+import { QUEUE_INSTALLED } from './test-queue';
+
+const SLICE = 'apps/web/app/invoice';
+const JOB = 'import { reindexInvoice } from';
+const NOT_WRITTEN = /throw new NotImplementedError\(\{[\s\S]*?\}\);/;
+
+let root = '';
+
+const write = (path: string, text: string): Promise<number> => Bun.write(join(root, path), text);
+const read = (path: string): Promise<string> => Bun.file(join(root, path)).text();
+
+const edit = async (path: string, from: string | RegExp, to: string): Promise<void> => {
+  const source = await read(path);
+  expect(source).toMatch(from);
+  await write(
+    path,
+    source.replace(from, () => to),
+  );
+};
+
+/** A contract test's file carries its entry; every other file has none. */
+type ExercisedFile = GeneratedFile & { readonly exercise?: ExerciseEntry };
+
+/** Lands the files, and hands each contract test the entry `x g` would have given it. */
+const land = async (files: readonly GeneratedFile[]): Promise<void> => {
+  for (const file of files) {
+    if (typeof file.contents === 'string') await write(file.path, file.contents);
+  }
+  const entries = (files as readonly ExercisedFile[]).flatMap((file) =>
+    file.exercise === undefined ? [] : [file.exercise],
+  );
+  const exercise = 'apps/web/exercise.ts';
+  const before = (await Bun.file(join(root, exercise)).exists()) ? await read(exercise) : undefined;
+  const edited = editExerciseFile(before, entries);
+  if (edited.kind === 'refused') return expect.unreachable('the exercise file was refused');
+  await write(exercise, edited.source);
+};
+
+/** The named generated tests, run the way the app's own steps run them. */
+const suites = async (...paths: readonly string[]): Promise<string> => {
+  const files = paths.map((path) => `./${SLICE}/${path}`);
+  const result = await exec(['bun', 'test', ...files], { cwd: root });
+  return result.ok ? 'green' : `${result.stdout}\n${result.stderr}`;
+};
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), 'x-test-queue-'));
+  // What `bun install` would have linked: this package's own `@ultimat3/*` workspace links.
+  await mkdir(join(root, 'node_modules'), { recursive: true });
+  const framework = join(import.meta.dir, '..', '..', 'node_modules', '@ultimat3');
+  linkOnce(framework, join(root, 'node_modules', '@ultimat3'));
+  await write('bunfig.toml', '[test]\npreload = ["@ultimat3/testing/preload"]\n');
+  await write(
+    'db.ts',
+    `import { database, memoryDriver } from '@ultimat3/entity';
+import { invoice } from './${SLICE}/entity';
+
+export const driver = memoryDriver();
+export const db = database({ invoices: invoice }, { driver });
+`,
+  );
+  const dbModule = join(root, 'db.ts');
+  const slice = generate({ kind: 'resource', name: 'invoice', dbModule });
+  await land(slice);
+  const emitted = (name: string) =>
+    String(slice.find((file) => file.path === `${SLICE}/${name}.ts`)?.contents);
+  const on = {
+    feature: 'invoice',
+    dbModule,
+    sliceEntity: emitted('entity'),
+    sliceRepo: emitted('repo'),
+    sliceErrors: emitted('errors'),
+    slicePolicy: emitted('policy'),
+  };
+  await land(generate({ kind: 'action', name: 'ship-invoice', ...on }));
+  await land(generate({ kind: 'mutator', name: 'rename-invoice', ...on }));
+});
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('unit · the first enqueue leaves the generated tests green', () => {
+  test('in the create and the archive action', async () => {
+    const create = `${SLICE}/actions/create-invoice.ts`;
+    await edit(
+      create,
+      "import * as service from '../service';",
+      `${JOB} '../jobs/reindex-invoice';\nimport * as service from '../service';`,
+    );
+    await edit(
+      create,
+      'return service.create({ ...input, orgId: orgOf(ctx.actor) });',
+      `const orgId = orgOf(ctx.actor);
+    const row = await service.create({ ...input, orgId });
+    await reindexInvoice.enqueue({ id: row.id, orgId });
+    return row;`,
+    );
+    const archive = `${SLICE}/actions/archive-invoice.ts`;
+    await edit(
+      archive,
+      "import * as service from '../service';",
+      `${JOB} '../jobs/reindex-invoice';\nimport * as service from '../service';`,
+    );
+    await edit(
+      archive,
+      'return service.archive(input.id, ctx.now());',
+      `const row = await service.archive(input.id, ctx.now());
+    await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });
+    return row;`,
+    );
+    const actions = ['create-invoice', 'archive-invoice'].flatMap((name) => [
+      `actions/${name}.test.ts`,
+      `actions/${name}.contract.test.ts`,
+    ]);
+    expect(await suites(...actions)).toBe('green');
+  }, 60_000);
+
+  test('in the service, which its own test calls with no action around it', async () => {
+    const service = `${SLICE}/service.ts`;
+    await edit(
+      service,
+      "import * as repo from './repo';",
+      `${JOB} './jobs/reindex-invoice';\nimport * as repo from './repo';`,
+    );
+    await edit(
+      service,
+      'return repo.insert(input);',
+      `const row = await repo.insert(input);
+  await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });
+  return row;`,
+    );
+    expect(await suites('service.test.ts')).toBe('green');
+  }, 60_000);
+
+  for (const [kind, name] of [
+    ['action', 'ship-invoice'],
+    ['mutator', 'rename-invoice'],
+  ] as const) {
+    test(`as the work of a written ${kind}`, async () => {
+      const source = `${SLICE}/actions/${name}.ts`;
+      await edit(
+        source,
+        NOT_WRITTEN,
+        'await reindexInvoice.enqueue({ id: row.id, orgId: row.orgId });\n    return row;',
+      );
+      await edit(
+        source,
+        "import * as repo from '../repo';",
+        `${JOB} '../jobs/reindex-invoice';\nimport * as repo from '../repo';`,
+      );
+      // What the generated comments ask of the author: the test of the unwritten body goes, and so
+      // does the entry's `off` line, which turns the contract's sixteen drawn runs on.
+      const unit = `actions/${name}.test.ts`;
+      await edit(
+        `${SLICE}/${unit}`,
+        "expect(refused).toBeUltimateError('X_NOT_IMPLEMENTED');",
+        'expect(refused).toMatchObject({ id: row.id });',
+      );
+      await edit('apps/web/exercise.ts', /\n {4}off: 'no body yet[^\n]*/, '');
+      expect(await suites(unit, `actions/${name}.contract.test.ts`)).toBe('green');
+    }, 60_000);
+  }
+
+  test('and without the queue each of them is red, so the four above can fail', async () => {
+    for (const path of ['actions/create-invoice.test.ts', 'service.test.ts']) {
+      await edit(`${SLICE}/${path}`, QUEUE_INSTALLED, '');
+      expect(await suites(path)).toContain('X_DRIVER_UNAVAILABLE');
+    }
+  }, 60_000);
+});

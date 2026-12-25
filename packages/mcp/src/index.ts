@@ -124,6 +124,8 @@ export {
   McpRateLimitedError,
 } from './errors-transport';
 export { exposedPrimitives } from './exposed';
+export type { Thrown as McpThrown } from './failure-report';
+export { mcpThrown } from './failure-report';
 export type { ProjectablePrimitive } from './from-action';
 export { deriveAnnotations, toolFrom, toolsFrom, toolsListed } from './from-action';
 export { MCP_IDEMPOTENCY_KEY_ARG } from './idempotency-arg';

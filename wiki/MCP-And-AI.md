@@ -24,7 +24,7 @@ The whole catalog, spelled exactly as each tool must be called; `bunx x mcp tool
 | `queue.depth` | pending, running and failed counts per queue | tailing a worker to see if it keeps up |
 | `manifest.read` | the whole `x.manifest.json`, as text | ten separate reads |
 | `errors.explain` | `X_*` code → cause, exact fix command, docs URL | web search |
-| `docs.search` | `x docs` as a tool: the installed framework docs (packages and wiki) ranked for a task-phrased question, a topic or a symbol; an `X_*` code is redirected to `errors.explain`. Offline (`As of 31.22`) | a web search for the wrong version |
+| `docs.search` | `x docs` as a tool: the installed framework docs (packages and wiki) ranked for a task-phrased question, a topic or a symbol; an `X_*` code is redirected to `errors.explain`. Offline (`As of 31.22`). A wiki page over 24,000 characters is its opening and the topic of each section (`truncated`, `sections`); a section is always whole (`As of 33.4`) | a web search for the wrong version |
 | `verify.narrow` | `{ file }` → the `x verify --changed` plan for that one file: its rule, the steps it selects and the narrowest commands (its tests first). Runs nothing (`As of 31.22`) | the whole gate after a one-line edit |
 | `graph.query` | `{ node }` (a file path, a primitive name or a node id) → every route, action, query, job, MCP tool, published operation, test and budget a change to it reaches, each with the provenance of the edges that reached it — `x impact`'s answer. `{ from, to }` → the chain of edges linking two nodes — `x graph --from --to`'s. An unknown name is `X_GRAPH_NODE_UNKNOWN` naming the nearest three; any other combination of arguments is an `isError` naming the two shapes. Rebuilt per call, so it answers for the code as it is now | grepping importers before an edit, and missing the route that reads it through a query |
 | `db.query` | **read-only** SQL, 100-row default and 1000-row maximum, `EXPLAIN` on request | inventing a query and hoping |
@@ -233,11 +233,18 @@ that is not named like one (a `note`) is echoed back to the caller who sent it, 
 `params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
 nested field set to `true` in the echo, because the dispatcher reads the nested one first.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
-and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, miss }`
+and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, previewing, miss }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed
 to a tool as `door.fields`, never in the action input) and a hook that sends one call to
 `delete_resource` by its arguments — `X_MCP_WRONG_TOOL` naming it on the other two, and the one
-way a read runs there. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }` locates
+way a read runs there. `split.previewing` (`As of 2026-12`) is asked with the same call before the
+framework answers in the tool's place, by its preview or by the confirmation prompt of an unconfirmed
+`live: true` call: a throw is the answer, rendered and audited as the same throw from the tool, so no
+user is asked to approve a call that never runs; returning changes nothing, byte for byte. Throw what
+the tool throws, from one function both call: a confirmed call is decided by the tool alone. It is
+asked only once the policy's actor half has admitted the caller, and never for an action that declares
+`live`: that one refuses in its own preview, so its unconfirmed `live: true` call gets the confirmation
+prompt first. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }` locates
 nothing this caller can see, after the tenant step, with `McpSplitMiss` `{ caller, tool, resource,
 action, params }`: returning keeps the hidden not-found byte for byte, a throw is the answer,
 rendered and audited as a thrown refusal (its `callerFix` under `errorAudience: 'caller'`). It decides only from what the caller may already see plus
@@ -309,8 +316,15 @@ server's own business** (`As of 2026-10`): for the caller audience, a thrown 5xx
 `hasPublicCause` does not list (`X_DB_STATEMENT_FAILED` carries the Postgres message and the
 statement) renders a fixed sentence as its `cause` and `x errors explain <code> --json` (or its
 `callerFix`) as its `fix` — in a tool result and in a `resources/read` error's `data` alike, the
-verdict a production problem document gives. The developer audience keeps both. An app's own error takes the
-same two fields, plus `docs` — declared once with `defineError`:
+verdict a production problem document gives. The developer audience keeps both.
+
+**A route that asks the server in its own process** (`server.handle(body, caller)`, `As of 2026-12`) raises
+the object the tool threw, never an error made from the answer: `const failed = mcpThrown(answer)`, then
+`if (failed !== undefined) throw failed.error`. The monitor counts an object once per request, so the
+failure stays one event, with the tool's stack. `mcpThrown` answers `undefined` when nothing was thrown, when the answer came from another process, and when raising it
+would tell an HTTP client more than the answer did.
+
+An app's own error takes the same two fields, plus `docs` — declared once with `defineError`:
 
 ```ts
 import { defineError } from '@ultimat3/core/page';

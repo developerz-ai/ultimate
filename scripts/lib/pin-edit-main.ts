@@ -4,14 +4,14 @@
 // ratchet grows its own copy of the flag.
 
 import { renderFixShellArg } from '../../packages/core/src/error-render';
-import type { ScriptArgs } from './args';
+import type { KnownFlags, ScriptArgs } from './args';
 import { flagList, parseScriptArgs } from './args';
 import type { ScriptResult } from './log';
 import { report } from './log';
 import type { PinRaise, PinTarget } from './pin-edit';
 import { applyPinRaise, PIN_WHY_PLACEHOLDER, pinRaiseOf } from './pin-edit';
 import type { RatchetSpec } from './ratchet';
-import { ratchetGaps, ratchetMain } from './ratchet';
+import { RATCHET_FLAGS, ratchetGaps, ratchetMain } from './ratchet';
 import { repoRoot } from './run';
 import { ScriptError } from './script-error';
 
@@ -44,11 +44,17 @@ export async function writePins<S extends { readonly path: string }>(
   return raises;
 }
 
+/** A ratchet's two flags and the draft's. A bare `--write-pin` has its own refusal, below. */
+const PIN_EDIT_FLAGS = {
+  names: [...RATCHET_FLAGS.names, 'write-pin'],
+  values: RATCHET_FLAGS.values,
+} satisfies KnownFlags;
+
 /** A ratchet's command: `--write-pin` drafts, everything else is `ratchetMain`. */
 export async function ratchetPinMain<S extends { readonly path: string }>(
   spec: PinEditSpec<S>,
 ): Promise<never> {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), PIN_EDIT_FLAGS);
   if (!args.flags.has('write-pin')) return ratchetMain(spec);
   return report(await writePinResult(spec, args, repoRoot()), args.json);
 }

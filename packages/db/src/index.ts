@@ -289,7 +289,7 @@ export { rowSecurityReachOf } from './row-security-reach-catalog';
 export type { RowSecurityReachWatch } from './row-security-reach-live';
 export { watchRowSecurityReach } from './row-security-reach-live';
 export type { RowSecurityRole } from './row-security-role';
-export { assertRowSecurityBinds } from './row-security-role';
+export { assertRowSecurityBinds, assertServingRoleOwnsNothing } from './row-security-role';
 export {
   APP_ROLE,
   MIGRATOR_ROLE,

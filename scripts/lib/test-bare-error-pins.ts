@@ -106,7 +106,7 @@ export const BARE_ERROR_PINS: Readonly<Record<string, number>> = {
   // failure (socket, network, fetch, bus, walsender close, token service, subscriber, handler, lane
   // task, hostile toString) to prove the node, client or lane isolates, retries or classifies it as
   // a failure rather than a denial.
-  realtime: 34,
+  realtime: 33,
   // why: 11 input(s), never a verdict (plan 101b sweep 8b-3) — components, loaders and meta
   // throwing at the renderer, throwing message/toString getters, and browser APIs that throw
   // (FormData, adoptNode).

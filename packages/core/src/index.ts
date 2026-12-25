@@ -35,6 +35,7 @@ export {
   actorOf,
   agentActor,
   anonymousActor,
+  factNames,
   grantCovers,
   hasRole,
   hasScope,
@@ -43,7 +44,9 @@ export {
   serviceActor,
   userActor,
   withFacts,
+  withheldFacts,
 } from './actor';
+export { actorAuthority, grantAuthority } from './actor-authority';
 export type { AddressClass } from './address-class';
 export {
   addressNetwork,

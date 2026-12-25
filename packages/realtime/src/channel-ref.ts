@@ -4,7 +4,7 @@
 // chunk never carries `@ultimat3/entity`.
 
 import { assertCoded } from '@ultimat3/core/page';
-import { TopicForbiddenError } from './errors';
+import { TopicForbiddenError } from './page-errors';
 
 /** Branded so a raw string can never be published to; `topic()` is the only constructor. */
 export type Topic = string & { readonly __ultimateTopic: unique symbol };

@@ -11,10 +11,10 @@ A service worker is a cache-policy compiler whose input is already declared on e
 ```ts
 // route
 export const config = defineRoute({
-  render:     'isr',                  // static | isr | ssr | stream | spa
+  render:     'isr',                  // static | isr | ssr | stream
   revalidate: { tags: [tag.post] },
   prerender:  () => db.posts.slugs(),
-  offline:    'precache',             // precache | runtime | network-only
+  offline:    'runtime',              // runtime | precache (every visitor fetches it) | network-only
   hydrate:    'visible',              // idle | visible | interaction | never
   budget:     { js: '40kb' },
   meta:       ({ post }) => ({ title: post.title, description: post.excerpt,
@@ -26,23 +26,21 @@ export const config = defineRoute({
 
 | Included | Source |
 |---|---|
-| Every route with `offline: 'precache'` | route table + its `prerender()` URLs |
-| The JS/CSS chunks those routes import | real bundle graph, not a glob |
-| Fonts, icons, and `priority` images they reference | asset graph |
+| Every route with `offline: 'precache'`, once per routed locale | route table. One with params has no single address: each of its pages is kept at the first visit |
+| The JS/CSS chunks those routes import | rendered documents, declared islands, the route's surface; every other one is kept at its first request |
+| The placeholders `pwa.offline.image` and `pwa.offline.font` | `app.config.ts` |
 | The offline fallback route | required (see below) |
-| The app shell for `spa` routes | build output |
 
-Excluded always: `api/` responses, every personal route (a policy, a `stream`, a `no-store`/`private` cache — `network-only`, never stored, `As of 22.3.3`), and any asset over the configured single-file cap. Total precache size is a **budget** — exceeding it fails `x verify` rather than shipping a 40MB install. (Designed, not shipped: `PrecacheManifest.warnings` carries the overrun and nothing reads it, because nothing builds a precache manifest — [#362](https://github.com/developerz-ai/ultimate/issues/362).)
+Excluded always: `api/` responses and every personal route (a policy, a `stream`, a `no-store`/`private` cache — `network-only`, never stored, `As of 22.3.3`). Total precache size is a **warning, not a budget**: past 5 MB `x build --target static` prints it, and the number of files on every build. No `x verify` step fails on either.
 
 ### Runtime strategy from render mode
 
-| `render` | `offline` default | Strategy | Rationale |
+| `render` | `offline` to write (required, no default) | Strategy | Rationale |
 |---|---|---|---|
-| `static` | `precache` | network-first; the precache is the offline copy (`As of 22.3.2` — cache-first served the old deploy's HTML until a hard reload) | the document names this build's hashed assets |
+| `static` | `runtime`; `precache` on the offline document and on a page that has to open unvisited: every visitor fetches it | network-first; the kept page is the offline copy (`As of 22.3.2` — cache-first served the old deploy's HTML until a hard reload) | the document names this build's hashed assets |
 | `isr` | `runtime` | network-first (`As of 22.3.2`; was stale-while-revalidate) | the server's ISR cache is already the stale copy |
 | `ssr` | `network-only` | network, offline fallback on failure | caching a per-request render is a correctness bug |
 | `stream` | `runtime` | network-first for the document, cache-first for chunks | shell freshness matters; chunks are content-hashed |
-| `spa` | `precache` | shell cache-first, data network-only | the shell is static; the data never is |
 
 Overriding `offline` is allowed. Contradictions are **not** rejected `As of 2026-08`: `offline: 'precache'` on an `ssr` route is accepted, and `X_SW_UNCACHEABLE` is a reserved name with no thrower. `X_ROUTE_OFFLINE_MISSING` refuses only an absent or unknown strategy; `X_SW_SCOPE_INVALID` covers only the scope half.
 
@@ -141,4 +139,4 @@ All of them are `route`/`action`/`job` primitives underneath ([`02-primitives.md
 - Never cache an authenticated response without an explicit `offline` field on the route.
 - Never use a timestamp or `latest` as a build ID.
 - Never force-reload a user without a grace period. The `--critical` exception is designed and not wired — see row 5.
-- `x verify` checks: precache budget, fallback presence, SW checksum, retention config, and that every `precache` route is actually prerenderable.
+- What is checked, by which command, and what is not built: [PWA and offline](../../wiki/PWA-And-Offline.md#what-is-checked-and-where).
