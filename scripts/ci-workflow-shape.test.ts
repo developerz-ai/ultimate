@@ -238,6 +238,8 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
       const checkout = steps.findIndex((step) => text(step.uses).startsWith('actions/checkout@'));
       expect(text(steps[checkout + 1]?.uses), name).toBe('./.github/actions/tmp-in-memory');
     }
+    const action = await Bun.file(`${repoRoot()}/.github/actions/tmp-in-memory/action.yml`).text();
+    expect(action).toMatch(/^\s*run: sudo mount -t tmpfs -o mode=1777 tmpfs \/tmp$/m);
   });
 
   // #1328: the base was main's tip at fetch time, so a pull request merged mid-run put its files
