@@ -6,6 +6,12 @@
 import { fnv1a, renderThrowable } from '@ultimat3/core';
 import { TestDatabaseUnavailableError } from './errors';
 import { claimTemplate } from './template-db-claim';
+import {
+  dropClone,
+  openCloneSql,
+  unopenedCloneSql,
+  WorkerDatabaseNotOursError,
+} from './template-db-clone';
 import { connectSql, urlFor } from './template-db-connect';
 import type { TemplateLock } from './template-db-lock';
 import { TemplateLockedError, templateLock } from './template-db-lock';
@@ -13,6 +19,7 @@ import { identifier } from './template-db-mark';
 import { prepareRowSecurity, rowSecurityUrls } from './template-db-roles';
 import { sweepFamily } from './template-db-sweep';
 
+export { cloneSql, dropSql } from './template-db-clone';
 export { urlFor } from './template-db-connect';
 export { lockSql, unlockSql } from './template-db-lock';
 
@@ -99,12 +106,6 @@ export const databaseNameFor = (template: string, worker: number): string =>
 export const templateSql = (template: string): string =>
   `CREATE DATABASE ${identifier(template)} TEMPLATE template0`;
 
-export const cloneSql = (template: string, target: string): string =>
-  `CREATE DATABASE ${identifier(target)} TEMPLATE ${identifier(template)}`;
-
-export const dropSql = (target: string): string =>
-  `DROP DATABASE IF EXISTS ${identifier(target)} WITH (FORCE)`;
-
 export interface TemplateDbDeps {
   /** Opens an admin connection. Injected so the unit tests never need a server. */
   readonly connect: (url: string) => SqlRunner;
@@ -161,14 +162,17 @@ export async function acquireWorkerDatabase(
       // INSIDE the lock: `CREATE DATABASE … TEMPLATE` waits 5 s for every session on the template
       // to leave, then refuses — and the next worker's migration opens one the moment the lock is
       // free. Measured: a clone outside it failed whenever that migration ran past 5 s.
-      await admin.exec(dropSql(database));
-      await admin.exec(cloneSql(template, database));
+      await dropClone(admin, adminUrl, database);
+      await admin.exec(unopenedCloneSql(template, database));
+      await admin.exec(openCloneSql(database));
     } finally {
       await lock.release(template);
     }
     if (first) await sweepFamily(admin, lock, template);
   } catch (error) {
-    if (error instanceof TemplateLockedError) throw error;
+    if (error instanceof TemplateLockedError || error instanceof WorkerDatabaseNotOursError) {
+      throw error;
+    }
     throw new TestDatabaseUnavailableError({
       cause: `could not clone ${template} for worker ${worker}: ${messageOf(error)}`,
     });
@@ -184,8 +188,11 @@ export async function acquireWorkerDatabase(
     url: rowSecurityUrls(config.rowSecurity === true, urlFor(adminUrl, database)).serve,
     drop: async () => {
       const cleanup = connect(adminUrl);
-      await cleanup.exec(dropSql(database));
-      await cleanup.close();
+      try {
+        await dropClone(cleanup, adminUrl, database);
+      } finally {
+        await cleanup.close();
+      }
     },
   });
 }

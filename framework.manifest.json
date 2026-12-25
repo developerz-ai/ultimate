@@ -6646,6 +6646,11 @@
       "at": "scripts/bus-subscribed.ts"
     },
     {
+      "code": "X_TEST_DB_NOT_OURS",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
       "code": "X_TEST_DB_UNAVAILABLE",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"

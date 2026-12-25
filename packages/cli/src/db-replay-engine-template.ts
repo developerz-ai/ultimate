@@ -4,6 +4,7 @@
 
 import type { DbClient } from '@ultimat3/db';
 import { DbError, postgresClient, raw, sql } from '@ultimat3/db';
+import { urlForDatabase } from '@ultimat3/db/url-target';
 import { reapScratch, stampScratch } from './db-replay-scratch-reap';
 
 /** What a prepared scratch is: how to prepare one, and the hash of everything that decides it. */
@@ -99,10 +100,8 @@ async function ensureTemplate(
   const building = `${buildPrefixFor(preparation.key)}${String(process.pid)}`;
   await admin.execute(raw(`create database "${building}" template template0`));
   try {
-    const target = new URL(adminUrl);
-    target.pathname = `/${building}`;
     // `migrate`: no statement timeout — a migration is as long as it is.
-    const client = postgresClient({ url: target.toString(), role: 'migrate' });
+    const client = postgresClient({ url: urlForDatabase(adminUrl, building), role: 'migrate' });
     try {
       await preparation.prepare(client);
     } finally {
@@ -141,9 +140,7 @@ export async function withPreparedPostgres<T>(
         await session.execute(unlockSql(template));
       }
     }
-    const target = new URL(adminUrl);
-    target.pathname = `/${database}`;
-    const client = postgresClient({ url: target.toString() });
+    const client = postgresClient({ url: urlForDatabase(adminUrl, database) });
     try {
       return await work(client);
     } finally {

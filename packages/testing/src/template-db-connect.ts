@@ -1,13 +1,12 @@
 // The admin session of a template database. ONE connection, never a pool: an advisory lock belongs
 // to the session that took it, and a pool may hand the next statement to another.
 
+import { urlForDatabase } from '@ultimat3/db/url-target';
 import type { SqlRunner } from './template-db';
 
-/** Swap the database segment of a Postgres URL, keeping credentials and query parameters. */
+/** Name the database of a Postgres URL, keeping its credentials and its other parameters. */
 export function urlFor(adminUrl: string, database: string): string {
-  const url = new URL(adminUrl);
-  url.pathname = `/${database}`;
-  return url.toString();
+  return urlForDatabase(adminUrl, database);
 }
 
 export function connectSql(url: string, connectionTimeout?: number): Required<SqlRunner> {
