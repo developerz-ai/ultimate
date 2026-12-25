@@ -234,4 +234,27 @@ describe('the uploads in parts that are open', () => {
       expect((await named()).toSorted()).toEqual(['org/o1/a.bin', 'org/o1/b.bin']);
     },
   );
+
+  // Its session can be read in both, or that would be what refuses.
+  test.skipIf(RUNS_AS_ROOT)('nor are the parts of one that can: a refusal, not fewer', async () => {
+    const uploadId = await open('org/o1/a.bin');
+    await disk.multipart?.receivePart?.('org/o1/a.bin', uploadId, 1, new Uint8Array([1]));
+    const parts = async (): Promise<readonly number[]> =>
+      ((await disk.multipart?.listParts('org/o1/a.bin', uploadId)) ?? []).map(
+        ({ partNumber }) => partNumber,
+      );
+    const upload = `${root}/${MULTIPART_DIR}/${uploadId}`;
+    for (const [path, locked, readable] of [
+      [upload, 0o311, 0o755],
+      [`${upload}/1.json`, 0o000, 0o644],
+    ] as const) {
+      await chmod(path, locked);
+      try {
+        expect(codeOf(await catchError(parts))).toBe('X_STORAGE_READ_FAILED');
+      } finally {
+        await chmod(path, readable);
+      }
+    }
+    expect(await parts()).toEqual([1]);
+  });
 });
