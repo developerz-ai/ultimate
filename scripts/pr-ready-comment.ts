@@ -78,12 +78,18 @@ export function newestByPerson(
   const byPeople = [...said.comments, ...said.reviews.filter(asks), ...opened]
     .filter((one) => field(one, 'author', '__typename') !== 'Bot')
     .sort((a, b) => (saidAt(a) < saidAt(b) ? -1 : saidAt(a) > saidAt(b) ? 1 : 0));
+  // Without its time nobody knows whether it is the newest, so it is the one to name, not the last.
+  const untimed = byPeople.find((one) => saidAt(one) === '');
+  if (untimed !== undefined)
+    throw refuse(
+      `something a person wrote carries no time: ${text(field(untimed, 'url')) || 'no link'}`,
+    );
   const node = byPeople.at(-1);
   if (node === undefined) return undefined;
   const url = text(field(node, 'url'));
   const [, kind, id] = LINK.exec(url) ?? [];
-  if (kind === undefined || id === undefined || byPeople.some((one) => saidAt(one) === ''))
-    throw refuse(`something a person wrote has no id or no time (${url || 'no link'})`);
+  if (kind === undefined || id === undefined)
+    throw refuse(`the link of what a person wrote names no id: ${url || 'no link'}`);
   return {
     id,
     what: KINDS[kind as keyof typeof KINDS],

@@ -80,8 +80,19 @@ describe('the newest comment by a person', () => {
     expect(newestByPerson({ ...quiet, reviews: asks }, refuse)?.id).toBe('6');
   });
 
-  test('a comment that names no id is refused: no --read could name it', () => {
-    expect(() => newest(node(1, { url: 'https://github.com/acme/app/pull/7' }))).toThrow('no id');
+  test('one that names no id is refused by its own link: no --read could name it', () => {
+    const url = 'https://github.com/acme/app/pull/7';
+    expect(() => newest(node(1), node(2, { url }))).toThrow(`names no id: ${url}`);
+  });
+
+  test('one without a time is refused by its own link, not by the link of the newest', () => {
+    const untimed = node(1, { createdAt: undefined });
+    expect(() => newest(untimed, node(2))).toThrow(
+      'carries no time: https://github.com/acme/app/pull/7#issuecomment-1',
+    );
+    expect(() => newest(node(2), node(3, { createdAt: undefined, url: undefined }))).toThrow(
+      'carries no time: no link',
+    );
   });
 });
 
