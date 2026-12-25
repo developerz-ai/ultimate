@@ -159,6 +159,7 @@ export function resetErrorReporting(): void {
   release = null;
   environment = undefined;
   enabled = true;
+  reported = new WeakMap();
 }
 
 function environmentNow(): Environment {
@@ -231,8 +232,29 @@ export function errorReport(error: unknown, options: ReportErrorOptions): ErrorR
   };
 }
 
+/** The request an error object was last reported in, and whether as a failure. Keeps none alive. */
+let reported = new WeakMap<object, { readonly requestId: string; readonly failed: boolean }>();
+
 /**
- * The one call every surface makes. It never throws and never rejects: a monitor that is down
+ * Whether this request already reported this very object. A failure can pass two layers that each
+ * report it, a tool and the route that called it, and it is one failure: the first counts.
+ *
+ * Per request, never per process: a promise that failed once at boot throws the same object at
+ * every request after it, and each of those failed. A `warning` hides no `error` that follows it:
+ * a job's retries are the one and its end is the other.
+ */
+function alreadyReported({ error, severity, scope: { requestId } }: ErrorReport): boolean {
+  if (typeof error !== 'object' || error === null || requestId === undefined) return false;
+  const failed = severity !== 'warning';
+  const last = reported.get(error);
+  if (last?.requestId === requestId && (last.failed || !failed)) return true;
+  reported.set(error, { requestId, failed });
+  return false;
+}
+
+/**
+ * The one call every surface makes. An error object is reported once per request, whichever layer
+ * says it first (`alreadyReported`). It never throws and never rejects: a monitor that is down
  * must not turn one failure into two, and the surface that caught this has already logged it.
  */
 export function reportError(error: unknown, options: ReportErrorOptions): void {
@@ -241,7 +263,8 @@ export function reportError(error: unknown, options: ReportErrorOptions): void {
   releaseHeldFailure(error, () => errorReport(error, options));
   if (!enabled) return;
   try {
-    reporters.current().report(errorReport(error, options));
+    const report = errorReport(error, options);
+    if (!alreadyReported(report)) reporters.current().report(report);
   } catch (failure) {
     logger.warn('error reporter failed', {
       source: options.source,
