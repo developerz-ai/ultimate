@@ -3,7 +3,7 @@
 // `packages/cli/e2e/ui-mobile-frame.e2e.test.ts`'s, in a real browser.
 
 import '../theme/ambient';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { renderNodes, withAttr } from '@ultimat3/core/render-nodes';
 import { AppShell } from '../components/AppShell';
 import { BulkBar } from '../components/BulkBar';
@@ -53,16 +53,10 @@ test('the bars a toast stays clear of are marked: the header, the bottom bar, a 
 });
 
 describe('restOnBars', () => {
-  const NAMES = [
-    'document',
-    'ResizeObserver',
-    'addEventListener',
-    'removeEventListener',
-    'requestAnimationFrame',
-    'cancelAnimationFrame',
-  ] as const;
+  const NAMES = ['document', 'ResizeObserver', 'addEventListener', 'removeEventListener'] as const;
   const real = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
   afterEach(() => {
+    jest.useRealTimers();
     NAMES.forEach((name, at) => {
       const was = real[at];
       if (was === undefined) Reflect.deleteProperty(globalThis, name);
@@ -74,7 +68,6 @@ describe('restOnBars', () => {
   const phone = (toasts: { shown: boolean }) => {
     const heard = new Map<string, () => void>();
     const observed: unknown[] = [];
-    const frames = new Map<number, () => void>();
     let resized = (): void => {};
     let reads = 0;
     const box = (top: number, bottom: number) => ({
@@ -113,15 +106,8 @@ describe('restOnBars', () => {
         }
       },
     );
-    stub('requestAnimationFrame', (run: () => void) => frames.set(frames.size + 1, run).size);
-    stub('cancelAnimationFrame', (at: number) => frames.delete(at));
-    const nextFrame = (): void => {
-      const due = [...frames.values()];
-      frames.clear();
-      for (const run of due) run();
-    };
-    const page = { heard, observed, frames, styles, region, nav };
-    return { ...page, nextFrame, resize: () => resized(), reads: () => reads };
+    const page = { heard, observed, styles, region, nav };
+    return { ...page, resize: () => resized(), reads: () => reads };
   };
 
   test('a page with no toast is never measured, however much it scrolls', () => {
@@ -147,26 +133,28 @@ describe('restOnBars', () => {
     expect(upper.styles.get('--toast-rests')).toBe('0px');
   });
 
-  test('a toast that comes is placed at once, and the bars are watched a frame later', () => {
-    const { observed, styles, region, nav, resize, nextFrame } = phone({ shown: true });
+  test('a toast that comes is placed at once, and the bars are watched after the observer’s call', () => {
+    jest.useFakeTimers();
+    const { observed, styles, region, nav, resize } = phone({ shown: true });
     restOnBars(region, 'end');
     resize();
     expect(styles.get('--toast-rests')).toBe('56px');
     // Watched inside the observer's own call, a bar above the region in the document is an error
     // event of the browser's ("ResizeObserver loop completed with undelivered notifications").
     expect(observed).toEqual([region]);
-    nextFrame();
+    jest.runAllTimers();
     expect(observed).toEqual([region, nav]);
   });
 
-  test('stopped before that frame, it watches no bar in it', () => {
-    const { observed, frames, region, resize, nextFrame } = phone({ shown: true });
+  test('stopped before that, it watches no bar any more', () => {
+    jest.useFakeTimers();
+    const { observed, region, resize } = phone({ shown: true });
     const stop = restOnBars(region, 'end');
     resize();
     resize();
-    expect(frames.size).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
     stop();
-    nextFrame();
+    jest.runAllTimers();
     expect(observed).toEqual([]);
   });
 

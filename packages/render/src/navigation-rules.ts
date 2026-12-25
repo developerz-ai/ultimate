@@ -243,11 +243,10 @@ const withoutFragment = (url: string): string => url.split('#')[0] ?? url;
 export function responseVerdict(facts: ResponseFacts): ResponseVerdict {
   const get = facts.method === 'GET';
   const load = (url: string, reason: string): ResponseVerdict => ({ kind: 'load', url, reason });
-  if (facts.opaqueRedirect) {
-    return get
-      ? load(facts.requested, 'a redirect no framework server handed over')
-      : { kind: 'failed', reason: 'a redirect no framework server handed over' };
-  }
+  /** Nothing to show: the browser loads what a GET asked for, and a POST is never re-sent. */
+  const refused = (reason: string): ResponseVerdict =>
+    get ? load(facts.requested, reason) : { kind: 'failed', reason };
+  if (facts.opaqueRedirect) return refused('a redirect no framework server handed over');
   if (facts.status === 204) {
     if (facts.location === null) return { kind: 'stay' };
     // The caller ASSIGNS this to `window.location`, so only http(s) is a place to go: a scheme
@@ -255,8 +254,7 @@ export function responseVerdict(facts: ResponseFacts): ResponseVerdict {
     // refuses it at the source; this is the same rule for an answer something else wrote. The
     // requested url is loaded as a document instead — a POST is never re-sent, so it fails.
     if (!/^https?:\/\/./i.test(facts.location) || !URL.canParse(facts.location)) {
-      const reason = 'a location that is not http(s)';
-      return get ? load(facts.requested, reason) : { kind: 'failed', reason };
+      return refused('a location that is not http(s)');
     }
     if (origin(facts.location) !== origin(facts.requested))
       return load(facts.location, 'another origin');
@@ -275,10 +273,7 @@ export function responseVerdict(facts: ResponseFacts): ResponseVerdict {
   // An error that is not a page (an offline service worker's empty 503, a JSON 404) is nothing to
   // show — handed over, it became a `blob:` URL in the address bar. A GET is the browser's to
   // load (a worker answers a real navigation with its offline page); a POST is never re-sent.
-  if (facts.status >= 400 && !html) {
-    const reason = 'an error answer that is not a page';
-    return get ? load(facts.requested, reason) : { kind: 'failed', reason };
-  }
+  if (facts.status >= 400 && !html) return refused('an error answer that is not a page');
   if (!html) return { kind: 'hand-over' };
   // A POST answered in place IS the page the browser would have shown, whatever rendered it —
   // and when that is another principal's or build's, the caller stops trusting this tab

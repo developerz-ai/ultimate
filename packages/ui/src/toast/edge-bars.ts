@@ -65,24 +65,22 @@ export function restOnBars(region: HTMLElement, edge: ToastEdge): () => void {
     watch();
     place();
   };
-  let frame: number | undefined;
+  let task: ReturnType<typeof setTimeout> | undefined;
   // The region's own size changes with every toast that comes and goes.
   const sizes = new ResizeObserver(() => {
     place();
-    // Bars are watched from the next frame on: one that stands higher in the document than the
-    // region, first watched in here, is the browser's "ResizeObserver loop completed with
+    // The bars wait for the end of the observer's own call: one that stands higher in the document
+    // than the region, first watched in here, is the browser's "ResizeObserver loop completed with
     // undelivered notifications", an error event for the first toast of a page.
-    frame ??= requestAnimationFrame(() => {
-      frame = undefined;
-      watch();
-    });
+    clearTimeout(task);
+    task = setTimeout(watch, 0);
   });
   sizes.observe(region);
   const heard = { capture: true, passive: true };
   addEventListener('scroll', moved, heard);
   addEventListener('resize', moved, heard);
   return () => {
-    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(task);
     sizes.disconnect();
     removeEventListener('scroll', moved, heard);
     removeEventListener('resize', moved, heard);

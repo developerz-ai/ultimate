@@ -38,14 +38,10 @@ export const entryOf = (state: unknown): EntryState | undefined => {
  */
 export function saveEntryScroll(win: Window, rendered: string): void {
   const state = (win.history.state ?? {}) as Record<string, unknown>;
-  const held = entryOf(state)?.doc;
-  if (held !== undefined && held !== rendered) return;
+  const held = entryOf(state);
+  if (held !== undefined && held.doc !== rendered) return;
   // Spread: the entry's modal mark is what lets Escape go Back (`navigation-modal.ts`).
-  const entry: EntryState = {
-    ...entryOf(state),
-    scroll: [win.scrollX, win.scrollY],
-    doc: held ?? rendered,
-  };
+  const entry: EntryState = { ...held, scroll: [win.scrollX, win.scrollY], doc: rendered };
   win.history.replaceState({ ...state, [STATE_KEY]: entry }, '');
 }
 
@@ -60,8 +56,7 @@ export function recordEntry(win: Window, landed: string, doc: string, mode: Hist
   const same =
     mode === 'replace' || (landed === win.location.href && doc === withoutFragment(landed));
   const state = { [STATE_KEY]: { scroll: [0, 0], doc } satisfies EntryState };
-  if (same) win.history.replaceState(state, '', landed);
-  else win.history.pushState(state, '', landed);
+  win.history[same ? 'replaceState' : 'pushState'](state, '', landed);
 }
 
 /**
