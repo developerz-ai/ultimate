@@ -6,8 +6,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
-import { join } from 'node:path'; // why: Bun ships no path API.
+import { dirname, join } from 'node:path'; // why: Bun ships no path API.
 import { ISLAND_CACHE_DIR } from '../packages/cli/src/island-group-cache';
+import { PGLITE_SNAPSHOT_ENV } from '../packages/db/src/pglite';
+import { pgliteVersion, snapshotFile, snapshotKey } from '../packages/db/src/pglite-snapshot';
 import { expr, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
 import { repoRoot } from './lib/run';
 
@@ -43,6 +45,39 @@ describe('unit · ci.yml · each tracked app keeps its built islands between run
     expect(cache?.with?.['restore-keys']).toBe(prefix);
     // An app with no island has nothing to keep; the step is skipped, never an empty save.
     expect(cache?.if).toBe("hashFiles(format('{0}/apps/**/*.island.tsx', matrix.app)) != ''");
+  });
+});
+
+describe('unit · setup composite · the tests` empty database is restored, never built again', () => {
+  const steps = composite.runs?.steps ?? [];
+  const cache = steps.find((step) => text(step.with?.['path']).includes('.snapshot'));
+
+  // `test-setup.ts` names the directory, `pglite-snapshot.ts` the file: a rename in either leaves CI
+  // restoring a path nothing reads, and every first boot is an `initdb` again.
+  test('from where the preload and the driver keep it', () => {
+    const [dir = '', name = ''] = text(cache?.with?.['path']).split('/pglite-');
+    expect(Bun.env[PGLITE_SNAPSHOT_ENV]).toEndWith(`/${dir}`);
+    const file = snapshotFile(dir, snapshotKey('1.2.3'));
+    expect(new Bun.Glob(`${dir}/pglite-${name}`).match(file)).toBe(true);
+  });
+
+  test('keyed on the version bun.lock pins and on the file`s own layout', async () => {
+    const step = steps.find((one) => one.id === 'pglite');
+    const output = join(await mkdtemp(join(tmpdir(), 'pglite-version-')), 'output');
+    try {
+      const ran = Bun.spawnSync(['bash', '-c', text(step?.run)], {
+        cwd: repoRoot(),
+        env: { ...Bun.env, GITHUB_OUTPUT: output },
+        timeout: 30_000,
+      });
+      expect(ran.exitCode).toBe(0);
+      expect(await Bun.file(output).text()).toBe(`version=${await pgliteVersion()}\n`);
+    } finally {
+      await rm(dirname(output), { recursive: true, force: true });
+    }
+    expect(cache?.with?.['key']).toBe(
+      `pglite-snapshot-tests-${expr('steps.pglite.outputs.version')}-${expr("hashFiles('packages/db/src/pglite-snapshot.ts')")}`,
+    );
   });
 });
 
@@ -140,8 +175,12 @@ describe('unit · setup composite · the install cache is keyed on what it holds
     expect(cache).toBeGreaterThanOrEqual(0);
     expect(steps.indexOf(digests[1] ?? {})).toBeGreaterThanOrEqual(0);
     expect(steps.indexOf(digests[1] ?? {})).toBeLessThan(cache);
-    // One cache: a second restore beside it is a second entry, keyed on something else.
-    expect(steps.filter((step) => text(step.uses).startsWith('actions/cache@'))).toHaveLength(1);
+    // One install cache: a second restore beside it is a second entry, keyed on something else.
+    const caches = steps.filter((step) => text(step.uses).startsWith('actions/cache@'));
+    expect(caches.map((step) => text(step.with?.['path']))).toEqual([
+      '~/.bun/install/cache',
+      '.x/cache/pglite-*.snapshot',
+    ]);
     const options = steps[cache]?.with ?? {};
     expect(options['key']).toBe(
       `bun-${expr('runner.os')}-${expr('steps.lock_posix.outputs.digest')}${expr('steps.lock_windows.outputs.digest')}`,
