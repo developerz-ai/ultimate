@@ -391,8 +391,9 @@ describe('unit · ci.yml · what a red part prints', () => {
 });
 
 describe('unit · shell · nothing pipes into a reader that stops early', () => {
-  // `pipesIntoEarlyReader` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines.
-  test('no workflow or action step runs `| head` or `| grep -q`', async () => {
+  // `pipesIntoEarlyReader` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines. A
+  // `grep` that stops at its first hit (`| grep -q`, `| grep -m`) is the same reader, and counts too.
+  test('no workflow or action step runs `| head`', async () => {
     const piped: string[] = [];
     for await (const path of new Bun.Glob('.github/**/*.{yml,yaml}').scan({ cwd: repoRoot() })) {
       const parsed: unknown = Bun.YAML.parse(await Bun.file(`${repoRoot()}/${path}`).text());
@@ -401,7 +402,7 @@ describe('unit · shell · nothing pipes into a reader that stops early', () => 
     expect(piped).toEqual([]);
   });
 
-  test('no shell script runs either', async () => {
+  test('no shell script does either', async () => {
     const piped: string[] = [];
     let read = 0;
     for (const folder of ['docker', '.claude/hooks']) {

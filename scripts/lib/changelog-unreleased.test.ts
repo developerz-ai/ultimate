@@ -47,7 +47,7 @@ describe('unreleasedGap', () => {
     expect(input({ base: written, head: written })?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
   });
 
-  test('tests, their fixtures, a package README and docs owe no line', () => {
+  test('tests, a package README and docs owe no line', () => {
     expect(
       input({
         changed: [
