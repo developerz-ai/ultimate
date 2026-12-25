@@ -189,6 +189,31 @@ export const readsSolid = (inputs: readonly string[]): boolean =>
   inputs.some((path) => SOLID_INPUT.test(path));
 
 /**
+ * The hooks that read the page's outbox. Each names itself at run time, in the error of an island
+ * without a runtime, so the name is in the code wherever the hook is, minified or not.
+ */
+export const OUTBOX_HOOKS: readonly string[] = ['useMutation', 'useOutbox', 'useRefusedWrites'];
+
+const NAMED_HOOK = new RegExp(`(["'\`])(?:${OUTBOX_HOOKS.join('|')})\\1`);
+/** The outbox itself, built by an island of its own (`pageOutbox()`): its channel between tabs. */
+const OWN_OUTBOX = 'ultimate:outbox';
+/** An `import()` of what this build did not make: anything but the relative path of one of its files. */
+const UNSEEN = /\bimport\((?!\s*["'`]\.{1,2}\/[^"'`$]*["'`]\s*\))/;
+
+/**
+ * Whether any island can queue a write, or shows one that is queued: which page boot the app's
+ * documents name (`route-islands.ts`). Read off the code a browser gets, a build's and a prebuilt
+ * store's alike, so a hook a package calls for an island counts, and so does one called through a
+ * variable: the bundler then takes all of them in. Not knowing is a yes: code loaded from elsewhere,
+ * and a name that only stands in the app's own text. (What the build cannot even see is the page's
+ * to answer: `@ultimat3/realtime`'s `boot-reader.ts`.)
+ */
+const queuesWrites = (chunks: readonly { readonly code: string }[]): boolean =>
+  chunks.some(
+    ({ code }) => NAMED_HOOK.test(code) || code.includes(OWN_OUTBOX) || UNSEEN.test(code),
+  );
+
+/**
  * The table every reader is handed. An island may have several forms (`IslandChunk.routes`): the
  * one for the asking route file when there is one, else the self-contained form, which is always
  * there and always right.
@@ -212,6 +237,7 @@ export function islandBundle(
     chunks,
     shared,
     realtime,
+    queuesWrites: realtime.size > 0 && queuesWrites([...chunks, ...shared]),
     resolverFor(routeFile: string): IslandResolve {
       const resolve = (src: string): string => {
         const target = islandFileOf(routeFile, src);

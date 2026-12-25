@@ -105,7 +105,7 @@ export async function webSurface(
           islands,
           styles: styleBundle(),
           scripts: [
-            ...sync.scripts,
+            ...sync.precached(islands.queuesWrites),
             ...(navigation.script === undefined ? [] : [navigation.script]),
           ],
           // The runtime `startServices` installed when `pwa.push` is on: the worker's push
@@ -189,6 +189,7 @@ export async function webSurface(
       root: options.root,
       resolveIsland: (file) => islands.resolverFor(file),
       realtimeIslands: () => islands.realtime,
+      islandsQueue: () => islands.queuesWrites,
       ...(sync.head === undefined ? {} : { sync: sync.head }),
       persisted: sync.persisted,
       ...(navigation.head === undefined ? {} : { navigation: navigation.head }),

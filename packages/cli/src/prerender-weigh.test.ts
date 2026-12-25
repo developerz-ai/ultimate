@@ -168,6 +168,7 @@ async function weighPages(
     shared: [],
     resolverFor: () => () => editor.url,
     realtime: new Map(),
+    queuesWrites: false,
     chunkAt: () => undefined,
     assetAt: () => undefined,
   };

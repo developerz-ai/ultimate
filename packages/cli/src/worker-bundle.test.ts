@@ -13,6 +13,7 @@ import { processRoot } from './process-root-fixture';
 import { SYNC_PATH, SYNC_PROXY_PATTERN } from './sync-url';
 import {
   buildPageBoot,
+  buildReaderBoot,
   buildSyncWorker,
   FRAMEWORK_ASSET_BASE_PATH,
   NAVIGATION_BASE_PATH,
@@ -176,6 +177,46 @@ describe('the page boot', () => {
 
     const stale = await server.fetch(new Request(`http://dev.test${PAGE_BOOT_BASE_PATH}/0000.js`));
     expect(stale.status).toBe(404);
+  });
+
+  test("the reader's carries no outbox, and is lighter by all of it", async () => {
+    const realtime = join(import.meta.dir, '..', '..', 'realtime');
+    const [boot, reader] = await Promise.all([buildPageBoot(realtime), buildReaderBoot(realtime)]);
+    // The outbox's channel between tabs, and a refusal only its replay can meet.
+    for (const own of ['ultimate:outbox', 'X_REPLAY_PRINCIPAL_MISMATCH']) {
+      expect(boot?.code).toContain(own);
+      expect(reader?.code).not.toContain(own);
+    }
+    // Measured 2026-12-25: 96,308 B and 76,928 B. A static import back into the reader's boot is red.
+    expect((boot?.bytes ?? 0) - (reader?.bytes ?? 0)).toBeGreaterThan(18_000);
+  });
+
+  test('both are served, each at its own URL', async () => {
+    const script = (id: string) => ({
+      url: `${PAGE_BOOT_BASE_PATH}/${id}.js`,
+      code: id,
+      bytes: id.length,
+    });
+    const server = httpServer({
+      routes: pageBootRoutes(
+        () => script('aaaa'),
+        () => undefined,
+        () => script('bbbb'),
+      ),
+      role: 'web',
+      config: defineHttpConfig({ dev: true, rateLimit: { scope: 'process' } }),
+    });
+    const get = async (id: string) => {
+      const response = await server.fetch(
+        new Request(`http://dev.test${PAGE_BOOT_BASE_PATH}/${id}.js`),
+      );
+      return response.status === 200 ? await response.text() : response.status;
+    };
+    expect([await get('aaaa'), await get('bbbb'), await get('cccc')]).toEqual([
+      'aaaa',
+      'bbbb',
+      404,
+    ]);
   });
 });
 

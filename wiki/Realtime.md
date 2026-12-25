@@ -211,6 +211,16 @@ an island reaching `@ultimat3/realtime`. It wipes other scopes, restores this pr
 and opens the outbox, so a reload that opens no live hook and writes nothing still replays what
 the previous load queued.
 
+**An app that queues nothing is served a boot without the outbox** (`@ultimat3/realtime/boot-reader`,
+`As of 2026-12-25`): 76.9 kB where the other is 96.3 kB, minified. The build decides it for the whole
+app, from the code of its islands: one that holds `useMutation`, `useOutbox` or `useRefusedWrites`, its
+own or a package's, and every page keeps the boot with the outbox. It keeps it too where it cannot
+know: an island that `import()`s an address, not a file of the build. A script the build never saw is
+the page's to answer: a hook of it looks for the outbox as it is made, and that look has it fetched.
+An app without the outbox may still have a write on
+somebody's disk, from a build that had a writing island. Its page looks once per load, and fetches the
+outbox for that write alone.
+
 **Trade-off: two principals in two tabs of one browser.** The newer page's boot wipes the other principal's rows and queued writes from disk. The older tab keeps its records and its queue in memory, and re-persists them on its next write; if it closes first, what it had queued offline is gone.
 
 ## Live query in the browser, end to end

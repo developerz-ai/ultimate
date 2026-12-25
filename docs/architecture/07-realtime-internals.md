@@ -426,7 +426,7 @@ tab `bye` the old worker and redial.
 | store | IndexedDB (`local-store-idb.ts`), every entry keyed `[scope, type, key]`; scope `p:<principal>` or `anon`; an unscoped page persists nothing. Blocked storage falls back to memory with one `X_LOCAL_STORE_UNAVAILABLE` warning |
 | persister | `record-persister.ts`: the types a private document lists in `<meta name="ultimate-persist">`, from `entity(name, { persist: true })`. Synced rows only, never an overlay. Debounced 250 ms, flushed on `pagehide` and when hidden |
 | outbox | `page-outbox.ts` over `offline-queue.ts`: one queue per principal, replayed **in order** over HTTP with each write's original idempotency key, on socket up, on `online`, and on the service worker's `OUTBOX_DRAIN_MESSAGE`. A retryable failure stops the pass; a refusal is final and rolls back its overlay |
-| boot | `@ultimat3/realtime/boot`, one deferred classic script per private document (`/_x/assets/page-boot/<hash>.js`): wipes every stored scope except the current principal's, restores this principal's rows before the socket connects, and opens the outbox |
+| boot | `@ultimat3/realtime/boot`, one deferred classic script per private document (`/_x/assets/page-boot/<hash>.js`): wipes every stored scope except the current principal's, restores this principal's rows before the socket connects, and opens the outbox. An app no island of which reads the outbox (`packages/cli/src/island-outputs.ts`) is served `@ultimat3/realtime/boot-reader`: the same without it, and a look at the disk for a write an earlier build left |
 | rescope | in-page: wipes the previous scope's rows and queue |
 | sign-out | the response's `Clear-Site-Data: "cache", "storage"` (`@ultimat3/auth`'s `signOutHeaders()`) first; the boot wipe is the second line |
 
