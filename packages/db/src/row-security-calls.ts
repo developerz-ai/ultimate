@@ -17,7 +17,8 @@ const PURE_CALLS =
 const KEYWORDS =
   'select from where and or not in exists any all some values over filter within as on using ' +
   'join lateral when then else is between like ilike returning by having limit offset distinct ' +
-  'union intersect except array row cast interval extract';
+  'union intersect except array row cast interval extract conflict group set sets rollup cube ' +
+  'materialized';
 
 export const UNFRAMED_CALLS: ReadonlySet<string> = new Set([
   ...PURE_CALLS.split(' '),
@@ -37,7 +38,10 @@ const SESSION_INERT_CALLS =
   'array_remove array_append array_prepend array_cat sign div to_regclass has_function_privilege ' +
   'has_table_privilege pg_logical_emit_message websearch_to_tsquery plainto_tsquery to_tsquery ' +
   'to_tsvector ts_rank setweight jsonb_set jsonb_insert jsonb_strip_nulls generate_series ' +
-  'to_timestamp date_bin pg_backend_pid';
+  'to_timestamp date_bin pg_backend_pid uuid_hash uuid_hash_extended percentile_cont ' +
+  'percentile_disc mode json_to_record jsonb_to_record json_to_recordset jsonb_to_recordset ' +
+  'json_array_elements jsonb_array_elements json_array_elements_text jsonb_array_elements_text ' +
+  'json_each jsonb_each json_each_text jsonb_each_text json_object_keys jsonb_object_keys';
 
 const SESSION_INERT: ReadonlySet<string> = new Set([
   ...UNFRAMED_CALLS,
