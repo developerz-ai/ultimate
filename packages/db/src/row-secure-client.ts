@@ -6,6 +6,8 @@
 import { logger } from '@ultimat3/core';
 import { statementAttribution } from './attribution';
 import { type DbClient, type DbConnection, isReservable } from './client';
+import type { LocalSettings } from './local-settings';
+import type { FramedReads } from './prepared-reads';
 import { isPlainRead } from './replica-route';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
 import { callsIn, changesSession } from './row-security-calls';
@@ -157,7 +159,13 @@ export function rowSecureClientWithReach<C extends DbClient>(
     checked = { reading, size: called.size };
     return reading;
   };
-  const wrapped = <T>(text: string, send: (client: DbClient) => Promise<T>): Promise<T> => {
+  const { readFramed } = inner as Partial<FramedReads>; // `postgresClient` has it, PGlite not.
+  /** `inOneFlush` gets the settings and the usual three messages, for a client that can do better. */
+  const wrapped = <T>(
+    text: string,
+    send: (client: DbClient) => Promise<T>,
+    inOneFlush?: (settings: LocalSettings, inThree: () => Promise<T>) => Promise<T>,
+  ): Promise<T> => {
     observe(text);
     if (currentTx() !== undefined) return send(inner);
     const settings = transactionSettings();
@@ -171,12 +179,24 @@ export function rowSecureClientWithReach<C extends DbClient>(
     if (!reachesRowSecurity(text, judged)) return send(inner);
     // `client: inner`, never this proxy: the BEGIN must pin a connection of the real pool. A plain
     // read is `READ ONLY`, so it does not mark a `withReplicaReads` scope as having written.
-    return withTransaction((tx) => send(tx), { client: inner, readOnly: isPlainRead(text) });
+    const readOnly = isPlainRead(text);
+    const inThree = () => withTransaction((tx) => send(tx), { client: inner, readOnly });
+    return readOnly && onlyRowSecurity && inOneFlush !== undefined
+      ? inOneFlush(settings, inThree)
+      : inThree();
   };
+  const read = <T>(fragment: SqlFragment): Promise<readonly T[]> =>
+    wrapped(
+      fragment.text,
+      (client) => client.query<T>(fragment),
+      readFramed && ((settings, inThree) => readFramed<T>(settings, fragment, inThree)),
+    );
   const sends: DbClient = {
-    query: <T>(fragment: SqlFragment) =>
-      wrapped(fragment.text, (client) => client.query<T>(fragment)),
-    one: <T>(fragment: SqlFragment) => wrapped(fragment.text, (client) => client.one<T>(fragment)),
+    query: read,
+    one: async <T>(fragment: SqlFragment) =>
+      readFramed === undefined
+        ? wrapped(fragment.text, (client) => client.one<T>(fragment))
+        : ((await read<T>(fragment))[0] ?? null),
     execute: (fragment: SqlFragment) =>
       wrapped(fragment.text, (client) => client.execute(fragment)),
   };

@@ -248,6 +248,7 @@ export {
   poolerSessionRequired,
   statementBound,
 } from './pooler';
+export type { FramedReads } from './prepared-reads';
 export type { ReadTransactionOptions } from './read-transaction';
 export { withReadTransaction } from './read-transaction';
 export type { ReadOnlyQueryOptions, ReadOnlyQueryResult } from './readonly-query';
