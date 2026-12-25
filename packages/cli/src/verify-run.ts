@@ -36,7 +36,7 @@ import type {
 } from './verify-step';
 import { GATE_COMMAND } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
-import { stepDeadline, stepIdleMs } from './verify-step-deadline';
+import { stepDeadline, stepIdleMs, withinRun } from './verify-step-deadline';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 import { suiteStepDeadline } from './verify-suite-deadline';
 import { verifySummary } from './verify-summary';
@@ -346,12 +346,13 @@ async function runStep(
   // sized only when no written number would replace it anyway.
   const written = [ctx.stepTimeoutMs, floor?.stepTimeoutMs];
   const named = written.some((table) => table !== undefined && Object.hasOwn(table, step.name));
-  const deadline = stepDeadline(
+  const own = stepDeadline(
     step.name,
     written,
     ctx.pace?.factor ?? 1,
     named ? undefined : await suiteStepDeadline(ctx, step.name),
   );
+  const deadline = withinRun(own, ctx.withinMs, Date.now() - startedAt);
   const tag = `${step.name}@${runId}`;
   const guard = guardStep(ctx.runner, tag);
   // And an idle limit inside it: children silent and off-CPU that long are a hang, stopped by the
