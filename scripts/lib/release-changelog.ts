@@ -2,7 +2,7 @@
 // a row in the CHANGELOG.md index — and the date it is stamped with. The
 // changelog half of `scripts/release.ts`, split out so that script stays under the size ceiling.
 
-import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
+import { CHANGELOG_PATH, NOTES_DIR, UNRELEASED_PATH } from './changelog-format';
 import { withReleaseTable } from './changelog-index';
 import { EMPTY_UNRELEASED, pendingBody } from './changelog-pending';
 import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
@@ -22,9 +22,9 @@ export const commitBlock = (subjects: readonly string[]): readonly string[] =>
     : ['### Commits', '', ...subjects.map((subject) => `- ${subject}`), ''];
 
 /**
- * PROMOTE, never append. `docs/changelog/unreleased.md` IS the release notes — hand-written as each
- * change lands, migration and all — so its notes become the version's own file, `CHANGELOG.md` gains
- * the row, and the caller resets it to its title.
+ * PROMOTE, never append. The pending notes ARE the release notes — hand-written as each change
+ * lands, migration and all — so they become the version's own file, `CHANGELOG.md` gains the row,
+ * and the caller removes each note and resets `docs/changelog/unreleased.md` to its title.
  *
  * What appending produced is commit 8fe7c56d — `git show 8fe7c56d:CHANGELOG.md`, this script's own
  * output for `release: 6.0.0`: seven `BREAKING —` entries still under `## [Unreleased]`, a
@@ -60,7 +60,7 @@ export function promoteUnreleased(input: {
       findings: [
         {
           code: 'X_DOC_CHANGELOG_SECTION_INVALID',
-          cause: `${held.file}:${held.line} already holds \`## ${held.heading}\`, so promoting ${UNRELEASED_PATH} to ${input.version} would write a second section for one version`,
+          cause: `${held.file}:${held.line} already holds \`## ${held.heading}\`, so promoting the pending notes to ${input.version} would write a second section for one version`,
           fix: `bun run scripts/release.ts --bump patch --dry-run --json   # a version docs/changelog/ does not hold yet; or delete ${held.file} if that release never shipped`,
           at: `${held.file}:${held.line}`,
         },
@@ -87,9 +87,9 @@ export function promoteUnreleased(input: {
       findings: [
         {
           code: 'X_DOC_CHANGELOG_SECTION_INVALID',
-          cause: `${UNRELEASED_PATH} is empty and no commit landed since the previous tag, so ${input.version} would ship a section that says nothing`,
-          fix: `git log --oneline -20   # write the release notes in ${UNRELEASED_PATH}, then run this again`,
-          at: UNRELEASED_PATH,
+          cause: `no note is pending and no commit landed since the previous tag, so ${input.version} would ship a section that says nothing`,
+          fix: `git log --oneline -20   # write the release notes in a .md file under ${NOTES_DIR}/, then run this again`,
+          at: NOTES_DIR,
         },
       ],
     };

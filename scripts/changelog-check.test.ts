@@ -155,7 +155,7 @@ describe('the unreleased summary row', () => {
     const gaps = check({ changelog: PENDING, upgrading: withRow(1) });
     expect(gaps.map((gap) => gap.kind)).toEqual(['count']);
     expect(gaps[0]?.at).toBe(`${UPGRADING_PATH}:5`);
-    expect(gaps[0]?.detail).toContain('docs/changelog/unreleased.md holds');
+    expect(gaps[0]?.detail).toContain('the pending notes hold');
   });
 });
 

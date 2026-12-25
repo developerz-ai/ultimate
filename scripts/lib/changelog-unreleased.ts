@@ -1,9 +1,10 @@
 // `changelog-check`'s UNRELEASED-ENTRY rule: a change to shipped `packages/*/src` code (no test, no
-// fixture, no README) adds at least one bullet to `docs/changelog/unreleased.md`, compared against
-// where the branch left `origin/main`. The 31.28.0 release PR (#1153) was refused at the last step
-// with `X_CHANGELOG_HIGHLIGHTS_MISSING`: the PRs before it shipped code and wrote no line.
+// fixture, no README) adds at least one bullet to the pending notes, in a file of its own under
+// `docs/changelog/unreleased/` or in `unreleased.md`, compared against where the branch left
+// `origin/main`. The 31.28.0 release PR (#1153) was refused at the last step with
+// `X_CHANGELOG_HIGHLIGHTS_MISSING`: the PRs before it shipped code and wrote no line.
 
-import { UNRELEASED_PATH } from './changelog-format';
+import { NOTES_DIR } from './changelog-format';
 import { BULLET } from './changelog-pending';
 import { type Changelog, UNRELEASED } from './changelog-sections';
 import { CHANGELOG_DIR } from './changelog-store';
@@ -58,7 +59,7 @@ export interface UnreleasedInput {
   readonly labels: readonly string[];
 }
 
-export const UNRELEASED_FIX = `git diff --name-only origin/main -- 'packages/*/src'   # then add to ${UNRELEASED_PATH}, under "### Added", "### Changed" or "### Fixed", one "- " line: what a user of those packages sees; a change no user sees takes the label instead: gh pr edit --add-label no-changelog, then push again (the label is read from the run's event)`;
+export const UNRELEASED_FIX = `git diff --name-only origin/main -- 'packages/*/src'   # then write ${NOTES_DIR}/ and your branch's name, each "/" as "-", with .md: "### Added", "### Changed" or "### Fixed", a blank line, one "- " line: what a user of those packages sees; a change no user sees takes the label instead: gh pr edit --add-label no-changelog, then push again (the label is read from the run's event)`;
 
 /** The one finding this rule makes, or `undefined` when the change owes no line or wrote one. */
 export function unreleasedGap(input: UnreleasedInput): Finding | undefined {
@@ -69,7 +70,7 @@ export function unreleasedGap(input: UnreleasedInput): Finding | undefined {
       cause:
         'this checkout has no origin/main, so the change could not be diffed and whether it owes a line in the changelog is unknown — refused rather than read as owing none',
       fix: 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then rerun: bun run changelog-check --json',
-      at: UNRELEASED_PATH,
+      at: NOTES_DIR,
     };
   }
   if (input.added.some(isReleaseNotes)) return undefined;
@@ -80,8 +81,8 @@ export function unreleasedGap(input: UnreleasedInput): Finding | undefined {
   const more = shipped.length > 5 ? ` and ${String(shipped.length - 5)} more` : '';
   return {
     code: 'X_CHANGELOG_UNRELEASED_EMPTY',
-    cause: `this change edits shipped source (${named}${more}) and adds no line to ${UNRELEASED_PATH}, so the release that ships it has nothing to say about it — the 31.28.0 release PR was refused for exactly that (X_CHANGELOG_HIGHLIGHTS_MISSING)`,
+    cause: `this change edits shipped source (${named}${more}) and adds no note in ${NOTES_DIR}/, so the release that ships it has nothing to say about it — the 31.28.0 release PR was refused for exactly that (X_CHANGELOG_HIGHLIGHTS_MISSING)`,
     fix: UNRELEASED_FIX,
-    at: UNRELEASED_PATH,
+    at: NOTES_DIR,
   };
 }

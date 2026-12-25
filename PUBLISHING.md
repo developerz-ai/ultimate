@@ -356,15 +356,18 @@ appears in the real list by existing on disk, whether or not anyone updates this
 Each is cloned at its HEAD, upgraded by this tree's own `x upgrade` from loopback, and checked before
 and after; only a new red is a finding. The adopter canary asks the same of npm after the release.
 
-**`docs/changelog/unreleased.md` IS the release notes.** Each change adds its bullet there, under
-`### Highlights`, `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or
-`### Security`; with nothing pending the file is its `# Unreleased` title alone. Any other line is
-refused by `bun run changelog-check --json` and by the release. The file merges by union
-(`.gitattributes`), so two branches that each add a bullet keep both when merged locally: a heading
-that doubles is one block in the release, and a note an earlier release holds is not announced twice.
-Step 1 moves the notes to `docs/changelog/<version>.md`, adds its row to the index table in
-`CHANGELOG.md` and resets `unreleased.md` to its title. `CHANGELOG.md` is only the index; notes or a
-release section written into it, or a table row out of step with its file, is
+**The files in `docs/changelog/unreleased/` ARE the release notes.** Each change adds one of its own,
+named like its branch (`-` for each `/`) or its issue: `### Highlights`, `### Added`, `### Changed`, `### Deprecated`,
+`### Removed`, `### Fixed` or `### Security`, a blank line, and its bullets. So no two pull requests
+clash over a note, whatever was released in between. Any other line is refused by
+`bun run changelog-check --json` and by the release. Bullets in `docs/changelog/unreleased.md`, the
+one file all changes shared before, count as well for now; it merges by union, but only on your
+machine, never on GitHub. Step 1 moves every note to `docs/changelog/<version>.md`, adds its row to
+the index table in `CHANGELOG.md`, removes the files it took and resets `unreleased.md` to its title.
+A note that arrives after that waits for the next release, and `release.ts --check` names it
+(`data.pending` with `--json`); it refuses nothing over one.
+`CHANGELOG.md` is only the index; notes or a release section written into it, or a table row out of
+step with its file, is
 `X_DOC_CHANGELOG_SECTION_INVALID` (`bun run scripts/changelog-index.ts --write` repairs a section or
 a row). A release with nothing pending and no commit since the previous tag is **refused** under the
 same code, never published as an empty section.
@@ -414,9 +417,8 @@ that one.
    The counts are checked against that major's own file, `docs/changelog/<major>.0.0.md` —
    `bun run scripts/changelog-check.ts --json`.
 1. `bun run scripts/release.ts --bump patch|minor|major` — bumps every package in lockstep and
-   **promotes** `docs/changelog/unreleased.md` to `docs/changelog/<version>.md`, headed
-   `## X.Y.Z - <date>`, with its row in the `CHANGELOG.md` index, and resets `unreleased.md` to its
-   title. Commit subjects since the
+   **promotes** the pending notes to `docs/changelog/<version>.md`, headed
+   `## X.Y.Z - <date>`, with its row in the `CHANGELOG.md` index, and removes them. Commit subjects since the
    previous tag are appended **inside** that file under
    `### Commits`. Dry it first: `--bump patch --dry-run --json` computes the promotion, refuses on
    the same findings, names the three writes below, and writes nothing.
@@ -527,7 +529,7 @@ Every field of `DueDecision` in `scripts/lib/release-due-rule.ts`, one row each:
 | `inert` | number | window commits that ship nothing |
 | `dueAt` | string | ISO-8601 UTC, when a settling window becomes due |
 | `command` | string | the one command to run next, e.g. `bun run scripts/release.ts --version <next>` |
-| `notes` | array | what `unreleased.md` owes first — a Dependabot-only window: a `### Changed` line per bumped dependency |
+| `notes` | array | what the pending notes owe first — a Dependabot-only window: a `### Changed` line per bumped dependency |
 | `breaking` | array | the verbatim `BREAKING —` lines and `!:` subjects that forced a major, empty on every other decision, and the list the maintainer issue pastes |
 | `headSha` | string | HEAD's SHA when the decision resolved, the anchor an ask body quotes |
 | `windowOpensOn` | string | `YYYY-MM-DD`, on a `major_needs_a_maintainer` decision made before the next major window opens ([Stability](wiki/Stability.md)); the maintainer's call waits for that date |

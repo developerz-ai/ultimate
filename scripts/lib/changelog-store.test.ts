@@ -54,7 +54,13 @@ describe('unit · changelog-store · one list from two places', () => {
   test('a tree with no docs/changelog/ reads no release, and does not throw', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'changelog-store-'));
     made.push(dir);
-    expect(await readChangelogFiles(dir)).toEqual({ index: '', unreleased: '', files: [] });
+    expect(await readChangelogFiles(dir)).toEqual({
+      index: '',
+      unreleased: '',
+      files: [],
+      notes: [],
+      strays: [],
+    });
     expect(await loadChangelog(dir)).toEqual([]);
   });
 
