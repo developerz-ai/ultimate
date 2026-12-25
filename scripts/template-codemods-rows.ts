@@ -26,6 +26,9 @@ const TEST_SHM_WHY =
   'shm_size is room for the hundreds of test databases an app no longer collects: the first acquire of a run drops the old templates of its family. Compose replaces a container whose file differs, so an edit made by x upgrade in one checkout would take the test Postgres, all its databases in RAM, from the runs of the others, and theirs would take it back; wiki/Upgrading.md has the line to add in every checkout at once';
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...['apps/web/app/posts/page.tsx', 'packages/cli/src/templates/shapes/offline.ts'].map(
+    (template) => ({ template, since: '33.3.0', codemod: 'offline-budget' }),
+  ),
   ...['docker/docker-compose.test.yml', 'packages/cli/src/templates/scaffold-test-services.ts'].map(
     (template) => ({ template, since: '33.3.0', none: TEST_SHM_WHY }),
   ),

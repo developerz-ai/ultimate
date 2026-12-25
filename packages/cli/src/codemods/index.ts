@@ -50,6 +50,7 @@ import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
 import { codemod as migrateJobOrdered } from './migrate-job-ordered';
 import { codemod as motionGuardsError } from './motion-guards-error';
+import { codemod as offlineBudget } from './offline-budget';
 import { codemod as onMount } from './on-mount';
 import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod as reproGitignore } from './repro-gitignore';
@@ -142,4 +143,5 @@ export const CODEMODS: readonly Codemod[] = [
   ciFrozenInstall,
   devSessionSecret,
   dockerignoreTests,
+  offlineBudget,
 ];

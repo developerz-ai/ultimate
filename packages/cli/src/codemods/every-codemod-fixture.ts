@@ -37,7 +37,7 @@ import { FORMAT_HOOK_EDITS } from './format-edited-hook';
 import { RULES_FILE } from './helm-alerts-deploy';
 import { MIGRATE_JOB_31_28_LINES } from './migrate-job-stock';
 import { before314, undo } from './scaffold-prose-fixture';
-import { DASHBOARD_33_1 } from './shipped-budgets-fixture';
+import { DASHBOARD_33_1, OFFLINE_33_2 } from './shipped-budgets-fixture';
 
 type Files = Readonly<Record<string, string>>;
 
@@ -365,6 +365,9 @@ const SINCE_33_2: Readonly<Record<string, () => Files>> = {
   'island-budgets': () => ({
     'apps/web/app/dashboard/page.tsx': `export const config = defineRoute({\n${DASHBOARD_33_1}\n});\n`,
     'apps/web/app/dashboard/page.test.ts': "expect(page.config.budget.js).toBe('60kb');\n",
+  }),
+  'offline-budget': () => ({
+    'apps/web/app/posts/page.tsx': `export const config = defineRoute({\n${OFFLINE_33_2}\n});\n`,
   }),
   'dockerignore-tests': () => ({ 'docker/Dockerfile.dockerignore': '**/.env\nnode_modules\n' }),
 };

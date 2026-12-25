@@ -95,7 +95,7 @@ describe('unit · x new --shape offline', () => {
     expect(page).toContain("queued: t('app.post.queued'),");
     expect(page).not.toContain('derivePath');
     // The raise is measured and stated in the page, where the budgets step reads it.
-    expect(page).toContain("budget: { js: '188kb' },");
+    expect(page).toContain("budget: { js: '191kb' },");
     expect(textAt('packages/i18n/catalogs/en.json')).toContain('"queued": ');
   });
 

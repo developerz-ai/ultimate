@@ -38,7 +38,11 @@ export const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only 
   // 87,307 + the island 99,980 + inline 1,507. why: an island keeps what a visitor typed, picked or
   // focused before it mounted (+2,869 B), and the page boot grew by 1,556 B since 32.0.0. The
   // ~3 kB above it is room for a Bun or framework update.
-  budget: { js: '188kb' },`;
+  // raised 188kb → 191kb, measured: 192,634 B (2026-12-25, CI's scaffold smoke on #1914) — the page
+  // boot 96,148 + the island 94,795 + inline 1,691. why: the page boot (+8,841 B) keeps a write
+  // queued offline until it is known to be saved or refused, says which, and never sends a saved
+  // one twice. The ~3 kB of room stays.
+  budget: { js: '191kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 
