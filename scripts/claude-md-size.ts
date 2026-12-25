@@ -46,7 +46,7 @@ export async function claudeMdFindings(
     findings.push({
       code: 'X_CLAUDE_MD_OVERSIZE',
       cause: `CLAUDE.md is ${bytes(top.size)}, over its ${bytes(ROOT_CEILING)} ceiling — every session loads it whole`,
-      fix: 'wc -c CLAUDE.md   # move history and narrative out into docs/history/ and link it — keep rules, the fact table and the command rows — then: bun run scripts/claude-md-size.ts --json',
+      fix: 'wc -c CLAUDE.md   # move history and narrative out into docs/history/ and link it — keep rules and the command rows — then: bun run scripts/claude-md-size.ts --json',
       at: 'CLAUDE.md',
     });
   }

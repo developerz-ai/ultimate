@@ -148,27 +148,28 @@ Both lists: `PRIMITIVE_KINDS` and `PRIMITIVE_FACTORIES` in `packages/core/src/re
 | every error code | [`wiki/Error-Codes.md`](wiki/Error-Codes.md) |
 | every CLI flag | [`wiki/CLI-Reference.md`](wiki/CLI-Reference.md) |
 | tables, with no ORM | `entity()` declares; `postgresDriver()` (`packages/entity/src/pg-driver.ts`) is hand-written SQL |
-| realtime capacity, as measured | [`scripts/bench/results/README.md`](scripts/bench/results/README.md) |
+| realtime capacity, measured | [`bench/results`](scripts/bench/results/README.md) |
 
 ## CI
 
 Free runners only (public repo), under 5 min, one runner per unit; never a lint/typecheck job
 beside the gate, whose parts `verify` merges. Each job's question is the comment above it in
-`ci.yml`; the jobs and every other workflow: [`ci-split.md`](docs/history/ci-split.md#the-jobs-one-line-each).
+`ci.yml`; all jobs and other workflows: [`ci-split.md`](docs/history/ci-split.md#the-jobs-one-line-each).
 
 ## How to work
 
-Act as an independent, proactive senior engineer: do the full job. Don't ask what the code, the
+Act as an independent senior engineer: do the full job. Don't ask what the code, the
 docs or a sensible default answers: decide, then state the decision. Fix, test, document, run the
-gate. Find the root cause; fix what you find along the way. Ask only before an irreversible or outward-facing act the owner
-hasn't already asked for.
+gate. Find the root cause; fix what you find along the way. Ask only before an irreversible or
+outward-facing act the owner hasn't already asked for.
 
 ## Note
 
-No git worktrees in this checkout: a team of subagents shares it, on disjoint file sets.
+No git worktrees in this checkout: a team of subagents shares it, on disjoint file sets. (Another
+repo the owner may be editing on a non-`main` checkout: work in a git worktree there.)
 
-**Many agents, one machine:** a worker runs its own files, the coordinator runs the gate once; heavy runs queue in one memory ledger (`x heavy status`, [guide](wiki/Many-Agents.md)).
+**Many agents, one machine:** a worker runs its own files, the coordinator the gate, once; heavy runs queue in one memory ledger (`x heavy status`, [guide](wiki/Many-Agents.md)).
 
 **Only the top-level agent spawns subagents.** A subagent works and reports back; it never
 delegates ([why](docs/history/feature-workflow.md)). Too large a scope is said in the report;
-widening the split is the top-level agent's call.
+the top-level agent widens the split.
