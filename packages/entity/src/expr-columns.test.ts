@@ -165,6 +165,7 @@ describe('a column of another entity', () => {
   });
 
   // Which of the two is this table's own is not known where they meet, so neither is called foreign.
+  // was: "in eq() is said, and still compared as it always was"
   test.each([
     [
       'after this table`s own',

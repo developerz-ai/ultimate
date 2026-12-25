@@ -64,6 +64,7 @@ describe('unit · the text of an editable amount', () => {
     }
   });
 
+  // was: "in every locale Intl knows"
   test('in every language Intl knows, and in the scripts and regions that write it otherwise', () => {
     const languages = everyLanguage();
     // 245 on ICU 78: a list that came out empty would hold nothing, and so would a tag that fell back.

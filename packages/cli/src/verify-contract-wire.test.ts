@@ -249,6 +249,7 @@ describe('contract-diff · no break on the wire goes untold', () => {
     expect(told(old.manifest, now.manifest)).toBe(false);
   });
 
+  // was: "the two the schemas could not show"
   test('the two the schemas could not show: an instant', async () => {
     const { client, manifest } = build(t.object({}), t.object({ at: t.string }), () => ({}));
     const dated = build(t.object({}), t.object({ at: t.date }), () => ({ at: new Date(AT) }));
