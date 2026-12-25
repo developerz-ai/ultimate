@@ -1,5 +1,5 @@
 // The files a watched run is at: what a worker leaves is read back while it lives, relative to the
-// checkout, and a run nobody watches writes nothing. The last test is the real preload under `bun test`.
+// checkout, and a run nobody watches writes nothing. The last tests are the real preload under `bun test`.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun has no synchronous listing.
@@ -31,6 +31,7 @@ describe('unit · running-files', () => {
 
   test('a run nobody watches, or one that is over, writes nothing', async () => {
     await using tree = tempTree('running-files-');
+    sayRunning('/repo/a.test.ts', undefined);
     sayRunning('/repo/a.test.ts', join(tree.path, 'gone'));
     expect(readdirSync(tree.path)).toEqual([]);
   });
@@ -43,18 +44,23 @@ describe('unit · running-files', () => {
   });
 
   test(
-    'the preload of this repository says it for each file',
+    'the preload of this repository says it for each file, the second of one process too',
     async () => {
       await using tree = tempTree('running-files-');
-      const file = 'scripts/lib/shell-reading.test.ts';
-      const ran = Bun.spawnSync([process.execPath, 'test', `./${file}`], {
+      const [first, second] = ['scripts/lib/shell-reading.test.ts', 'scripts/lib/site-at.test.ts'];
+      const files = [`./${first}`, `./${second}`];
+      const ran = Bun.spawnSync([process.execPath, 'test', ...files], {
         cwd: repoRoot(),
         env: { ...Bun.env, [RUNNING_FILES_ENV]: tree.path },
         timeout: 60_000,
       });
       expect(ran.exitCode).toBe(0);
-      const [pid] = readdirSync(tree.path);
-      expect(await Bun.file(join(tree.path, pid ?? '')).text()).toBe(join(repoRoot(), file));
+      expect(ran.stderr.toString()).toContain('across 2 files');
+      const [pid, ...more] = readdirSync(tree.path);
+      expect(more).toEqual([]);
+      expect(await Bun.file(join(tree.path, pid ?? '')).text()).toBe(
+        join(repoRoot(), second ?? ''),
+      );
     },
     REPO_SCAN_TIMEOUT_MS,
   );

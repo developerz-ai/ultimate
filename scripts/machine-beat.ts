@@ -36,7 +36,6 @@ const slowest = (beats: readonly Beat[], of: 'diskMs' | 'startMs'): string =>
   `${(Math.max(0, ...beats.map((beat) => beat[of])) / 1_000).toFixed(2)} s`;
 const clock = (at: number): string => new Date(at).toISOString().slice(11, 19);
 const took = (beat: Beat): number => beat.diskMs + beat.startMs;
-const late = (beat: Beat): boolean => took(beat) >= SLOW_MS;
 
 /** The test files of the slow beats, those that ran through most of them first. */
 function ranThen(slow: readonly Beat[]): string {
@@ -51,8 +50,8 @@ function ranThen(slow: readonly Beat[]): string {
 }
 
 /** What the beats say about the machine, for a reader who has a red test and no other clue. */
-export function machineSaid(beats: readonly Beat[]): string {
-  const slow = beats.filter(late);
+export function machineSaid(beats: readonly Beat[], slowMs = SLOW_MS): string {
+  const slow = beats.filter((beat) => took(beat) >= slowMs);
   const [first] = slow;
   const last = slow.at(-1);
   const halves = (some: readonly Beat[]): string =>
@@ -65,8 +64,8 @@ export function machineSaid(beats: readonly Beat[]): string {
 }
 
 /** A red command has a line about its machine either way, a green one only when a beat was late. */
-export const speaks = (code: number, beats: readonly Beat[]): boolean =>
-  code !== 0 || beats.some(late);
+export const speaks = (code: number, beats: readonly Beat[], slowMs = SLOW_MS): boolean =>
+  code !== 0 || beats.some((beat) => took(beat) >= slowMs);
 
 /** One beat, writing to `path`. A git that is not there or does not answer is a beat like any other. */
 async function beat(path: string, running: string): Promise<Beat> {
@@ -103,20 +102,35 @@ export async function beatsUntil(
   return beats;
 }
 
-if (import.meta.main) {
-  // A CI job's own folder, on its disk: a /tmp in memory would always keep its pace.
-  const file = join(Bun.env['RUNNER_TEMP'] ?? tmpdir(), `machine-beat-${Bun.randomUUIDv7()}`);
+/** What a run is watched by; each has its value in CI, and a test hands in its own. */
+interface Watch {
+  readonly slowMs?: number;
+  readonly every?: number;
+  /** Where the small file is written: a CI job's own folder, on its disk. A /tmp may be in memory. */
+  readonly disk?: string;
+}
+
+/** Runs `command` to its end with the beat beside it: its exit code, and the line if there is one. */
+export async function runBeside(
+  command: readonly string[],
+  { slowMs, every, disk = Bun.env['RUNNER_TEMP'] ?? tmpdir() }: Watch = {},
+): Promise<{ readonly code: number; readonly said: string | undefined }> {
+  const file = join(disk, `machine-beat-${Bun.randomUUIDv7()}`);
   const running = runningFilesDir();
-  const command = Bun.spawn(Bun.argv.slice(2), {
+  const child = Bun.spawn([...command], {
     env: { ...Bun.env, [RUNNING_FILES_ENV]: running.path },
     stdio: ['inherit', 'inherit', 'inherit'],
     timeout: LONG_RUN_TIMEOUT_MS,
   });
-  const beats = await beatsUntil(command.exited, () => beat(file, running.path));
+  const beats = await beatsUntil(child.exited, () => beat(file, running.path), every);
   rmSync(file, { force: true });
   running.remove();
-  const code = await command.exited;
-  if (speaks(code, beats))
-    console.error(`::notice title=The machine beside this run::${machineSaid(beats)}`);
+  const code = await child.exited;
+  return { code, said: speaks(code, beats, slowMs) ? machineSaid(beats, slowMs) : undefined };
+}
+
+if (import.meta.main) {
+  const { code, said } = await runBeside(Bun.argv.slice(2));
+  if (said !== undefined) console.error(`::notice title=The machine beside this run::${said}`);
   process.exit(code);
 }

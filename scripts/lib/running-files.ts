@@ -21,8 +21,8 @@ export function runningFilesDir(): { readonly path: string; readonly remove: () 
   return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
 }
 
-/** Says that this process runs `file` from now on. */
-export function sayRunning(file: string, dir = Bun.env[RUNNING_FILES_ENV]): void {
+/** Says that this process runs `file` from now on, to a run that is watched. */
+export function sayRunning(file: string, dir: string | undefined): void {
   // Gone when the run was stopped and a worker outlived it.
   if (dir === undefined || !existsSync(dir)) return;
   writeFileSync(join(dir, String(process.pid)), file);
