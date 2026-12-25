@@ -178,6 +178,10 @@ disk answered `exists()` true and `list()` nothing for the same object. **`limit
 integer or a refusal** (`X_INVARIANT`, at the `ListOptions` seam): `limit: 0` used to read back as
 a complete, empty page on the local disk and as `maxKeys: 0` on s3.
 
+**A listing may run while others write and delete.** An object nobody touches is on exactly
+one page of it; one written or deleted meanwhile may be on it or not. The local disk refuses a
+listing it cannot read a part of (`X_STORAGE_LIST_FAILED`) and never answers a shorter one.
+
 **A listing is core's ONE `Page`** — `Page<StorageListEntry>`, the shape an entity `findMany` and
 a query `.page()` answer: `{ rows, nextCursor, hasMore }`, `nextCursor` a string exactly when
 `hasMore` is true. The cursor exists only when another object does — the local and memory disks
