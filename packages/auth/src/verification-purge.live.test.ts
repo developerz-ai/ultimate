@@ -6,6 +6,7 @@ import type { PgExecutor } from '@ultimat3/core';
 import { type DbClient, type PostgresClient, raw } from '@ultimat3/db';
 import { postgresAuthAdapter } from './builtin-adapter';
 import {
+  LIVE_SETUP_MS,
   LIVE_URL,
   type LiveDatabase,
   liveDatabase,
@@ -40,7 +41,7 @@ describe.skipIf(LIVE_URL === '')('live · the sweep beside requests for the same
     database = await liveDatabase('verify_purge');
     requests = database.connect('purge-requests', { max: 2 });
     sweeper = database.connect('purge-sweeper', { max: 2 });
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
     await database?.drop();
   });

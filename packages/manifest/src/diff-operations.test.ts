@@ -130,11 +130,11 @@ describe('unit · an MCP tool description', () => {
 
 // A query's input is published since `s1-t4 #11`, so a committed manifest written before that has
 // none. The side carrying nothing is no evidence — `diff-routes.ts` reads its fields the same way —
-// and every query in every app must not read as `input schema changed` on the first diff after.
+// and every query in every app must not read as a changed input on the first diff after.
 describe('unit · a query input schema', () => {
   const kindsAt = (before: readonly Query[], after: readonly Query[]) =>
     diffManifest(fixtureManifest({ queries: before }), fixtureManifest({ queries: after }))
-      .changes.filter((change) => change.path === 'queries.feed.input')
+      .changes.filter((change) => change.path.startsWith('queries.feed.input'))
       .map((change) => change.kind);
 
   test('a narrowed input is breaking', () => {

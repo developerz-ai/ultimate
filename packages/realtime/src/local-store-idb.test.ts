@@ -3,6 +3,7 @@ import type { UltimateError } from '@ultimat3/core';
 import { type FakeIdbOptions, fakeIndexedDb } from './idb-fake-fixture';
 import type { LocalStore } from './local-store-idb';
 import { memoryLocalStore, openLocalStore, scopeKey } from './local-store-idb';
+import { queuedAs } from './offline-queue-store';
 import { turns } from './turns-fixture';
 
 const quiet = (): { warn: (error: UltimateError) => void; warned: UltimateError[] } => {
@@ -104,6 +105,27 @@ describe('scopeKey', () => {
   });
 });
 
+describe('a delete that says which entry it is about', () => {
+  for (const [kind, open] of [
+    ['memory', async () => memoryLocalStore()],
+    ['indexeddb', () => openLocalStore({ indexedDB: fakeIndexedDb(), warn: quiet().warn })],
+  ] as const) {
+    test(`leaves one queued again since, and takes any when it does not say (${kind})`, async () => {
+      const store: LocalStore = await open();
+      const again = queuedAs(5, { key: 'n1', name: 'addNote', input: {} });
+      await store.writeQueue('p:u1', { puts: [again], deletes: [], nextSeq: 6 });
+      const gone = { puts: [], deletes: ['n1'], nextSeq: 6 };
+      await store.writeQueue('p:u1', { ...gone, seqs: [4] });
+      expect((await store.queue('p:u1'))?.mutations).toEqual([again]);
+      await store.writeQueue('p:u1', { ...gone, seqs: [5] });
+      expect((await store.queue('p:u1'))?.mutations).toEqual([]);
+      await store.writeQueue('p:u1', { puts: [again], deletes: [], nextSeq: 6 });
+      await store.writeQueue('p:u1', gone);
+      expect((await store.queue('p:u1'))?.mutations).toEqual([]);
+    });
+  }
+});
+
 // A quota refusal ABORTS the transaction and fires `abort` alone — no `complete`, no transaction
 // `error`. `done(tx)` listened for the other two, so every write hung, and with it the outbox's
 // `enqueue` and the persister's `flush`.
@@ -133,5 +155,19 @@ describe('a write the browser aborts', () => {
     expect(await outcome(store.writeQueue('p:u1', { puts: [], deletes: [], nextSeq: 2 }))).toBe(
       'rejected QuotaExceededError',
     );
+  });
+
+  // A browser weighs what a transaction PUTS: one that only deletes passes on a full disk, and the
+  // number written beside it was what had the delete refused.
+  test('but a delete by itself puts nothing, so a full disk still forgets a settled write', async () => {
+    const knobs: FakeIdbOptions = {};
+    const disk = fakeIndexedDb(knobs);
+    const store = await openLocalStore({ indexedDB: disk, warn: quiet().warn });
+    const write = queuedAs(1, { key: 'n1', name: 'addNote', input: {} });
+    await store.writeQueue('p:u1', { puts: [write], deletes: [], nextSeq: 2 });
+    knobs.quotaExceeded = true;
+    await store.writeQueue('p:u1', { puts: [], deletes: ['n1'], nextSeq: 3 });
+    const next = await openLocalStore({ indexedDB: disk.reloaded(), warn: quiet().warn });
+    expect(await next.queue('p:u1')).toEqual({ mutations: [], nextSeq: 2 });
   });
 });

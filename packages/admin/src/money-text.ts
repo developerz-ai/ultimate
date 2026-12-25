@@ -20,7 +20,7 @@ export interface AmountText {
   /**
    * Money only: how the amount is written. A LOCALE is decimal text as that locale writes it
    * (`de-DE`), at more places than the currency's where it names them (`de-DE:6`). A number, or
-   * nothing, is MINOR UNITS at that scale: what a form drawn before 2026-12-24 posts, and a script.
+   * nothing, is MINOR UNITS at that scale: what a form 33.2.0 or earlier drew posts, and a script.
    *
    * One posted name for both, so neither version takes one notation for the other: a server from
    * before finds a locale where it wants a number and refuses the post, where the amount alone

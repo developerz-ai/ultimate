@@ -10,6 +10,7 @@ import { type Auth, authenticate, defineAuth, login } from './auth';
 import { FAST_PARAMS } from './auth-fixture';
 import { postgresAuthAdapter } from './builtin-adapter';
 import {
+  LIVE_SETUP_MS,
   LIVE_URL,
   type LiveDatabase,
   liveDatabase,
@@ -36,7 +37,7 @@ beforeAll(async () => {
   db = await liveDatabase('row_held');
   adapter = postgresAuthAdapter(db.connect('web', { max: 3 }));
   auth = defineAuth({ adapter, password: { params: FAST_PARAMS } });
-});
+}, LIVE_SETUP_MS);
 afterAll(async () => {
   if (LIVE_URL !== '') await db.drop();
 });

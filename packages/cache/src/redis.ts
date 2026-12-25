@@ -101,8 +101,12 @@ function assertWithinBudget(key: string, text: string, maxBytes: number): void {
  *
  * The segment names no build. The tag buckets and the fence under it are shared by every build, so a
  * bust clears what each of them stored: scoped per build, a write on the new one left the old one's
- * copy, and a ROLLBACK inside the ttl served what was true before the deploy. It is `dev` because that
- * is what every image of 33.2 wrote under, so the two releases bust, and roll back over, each other.
+ * copy, and a ROLLBACK inside the ttl served what was true before the deploy.
+ *
+ * It is `dev` because 33.2 wrote there with no `APP_VERSION` set, and no shipped image sets one: those
+ * two releases bust, and roll back over, each other. With one, 33.2 wrote under `<prefix>:<APP_VERSION>`.
+ * A pod of it clears that itself on hearing our broadcast; once the last is gone nothing does, so a
+ * rollback inside the ttl deletes those keys first (`wiki/Upgrading.md`).
  *
  * The build is in the VALUE key (`valueKeyOf`). Rename `PostView.author` to `PostView.authorId` and
  * deploy: `JSON.parse` does not validate, and an old pod would hand `parsed.v as T` to a renderer

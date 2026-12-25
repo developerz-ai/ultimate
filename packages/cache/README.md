@@ -283,10 +283,10 @@ fixture entity therefore turns validation on for every later file in the same `b
 
 | Key | Holds |
 |---|---|
-| `<prefix>:<buildId>:c:<key>` | the value, `SET … PX` |
-| `<prefix>:<buildId>:t2:{<entity>}` | members carrying the **collection tag** — `tag('post')` |
-| `<prefix>:<buildId>:t2:{<entity>}:<id>` | members carrying **that row's tag** — `tag('post', '1')` |
-| `<prefix>:<buildId>:e2:{<entity>}` | members carrying **any** tag of the entity — the index |
+| `<prefix>:dev:c2:<build>:<key>` | the value, `SET … PX` |
+| `<prefix>:dev:t2:{<entity>}` | members carrying the **collection tag** — `tag('post')` |
+| `<prefix>:dev:t2:{<entity>}:<id>` | members carrying **that row's tag** — `tag('post', '1')` |
+| `<prefix>:dev:e2:{<entity>}` | members carrying **any** tag of the entity — the index |
 
 Every bucket is a **sorted set**, scored by when its member may be forgotten: the value's expiry
 plus `TAG_GRACE_MS` (60 s), on the writer's clock. Layout and commands: `redis-buckets.ts`.
@@ -334,7 +334,8 @@ the prune and the lease bound them, and a later bust's `UNLINK` of a dead key is
 `maxBytes` answer, on the rung every replica shares.
 
 **A value belongs to its build, a tag bucket to all of them** (`As of 2026-12`). The build is in the
-VALUE key: `BUILD_ID` as the boot resolved it, with `APP_VERSION` when that is set too. Rename
+VALUE key: `APP_VERSION` when it is set, then the `BUILD_ID` the boot resolved, percent-encoded
+(`1.4.0%2Bsha-1`). Rename
 `PostView.author` to `PostView.authorId` and deploy: `JSON.parse` does not validate, so an old pod
 would read the new shape back and hand it to a renderer expecting the old one, an undefined author on
 every cached post for the length of the rolling deploy.
@@ -348,8 +349,13 @@ every cached post for the length of the rolling deploy.
 So a bust by any build clears the copies of all of them, and a rollback inside the ttl never serves
 what was true before the deploy. A deploy starts with a **cold shared tier** and leaves the builds
 still serving theirs; what the old build stored goes with its ttl or the next bust, whichever comes
-first. The `dev` names no build: 33.2 wrote there whatever the image, so the two releases clear, and
-roll back over, each other. Opt out with `redisTier({ buildId: null })` if you version your own payloads.
+first. Opt out with `redisTier({ buildId: null })` if you version your own payloads.
+
+The `dev` names no build. 33.2 wrote there too when `APP_VERSION` was unset, as in every shipped image,
+so the two releases clear, and roll back over, each other. With `APP_VERSION` set it wrote values and
+buckets under `x:<APP_VERSION>`: while a 33.2 pod runs, each release clears its own on hearing the
+other's broadcast. Once the last is gone nothing does, so delete those keys before a rollback inside
+their ttl ([Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading)).
 
 ## Invalidating
 

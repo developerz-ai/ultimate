@@ -166,6 +166,18 @@
   }
 }
 
+// What the bottom bar covers of the window's lower edge, for whatever else sticks there (`BulkBar`).
+// A dialog and a popover are in the top layer, with an edge of their own that no bar covers.
+@include t.respond-down(md) {
+  .with-bottom-nav {
+    --shell-bottom: calc(#{t.touch(bar)} + #{t.safe-area-inset(block-end)});
+
+    :global(:is(dialog, [popover])) {
+      --shell-bottom: 0px;
+    }
+  }
+}
+
 // The phone's bottom bar: the last row, sticky to the bottom edge. In flow, never `fixed`, so the
 // page's height already includes it and the last row of `main` scrolls clear above it.
 .bottomNav {

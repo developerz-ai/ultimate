@@ -64,15 +64,14 @@ export type {
   JobFact,
   JsonValue,
   Manifest,
-  MeterFact,
   MountFact,
   PolicyFact,
   QueryFact,
-  RateLimitFact,
   RouteFact,
   TaskFact,
 } from './schema';
 export { isManifest, MANIFEST_VERSION } from './schema';
+export type { MeterFact, RateLimitFact } from './schema-limits';
 export type {
   SubjectFact,
   SubjectTableFact,

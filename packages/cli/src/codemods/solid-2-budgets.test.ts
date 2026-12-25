@@ -55,7 +55,7 @@ describe('codemod · solid-2-budgets', () => {
     const app = memoryCodemodApp({ [PAGE]: page(old), [TEST]: pinned('156kb') });
     await codemod.run(app);
     expect(app.files[PAGE]).toBe(page(OFFLINE_BUDGET));
-    expect(app.files[TEST]).toBe(pinned('188kb'));
+    expect(app.files[TEST]).toBe(pinned('191kb'));
   });
 
   test('keeps offline caps and measurements the app edited', async () => {

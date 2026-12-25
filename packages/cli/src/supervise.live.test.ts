@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { allowHost, bindFreePorts } from '@ultimat3/testing';
+import { descendantsOf, reap } from './dev-live-fixture';
 
 const FIXTURE = join(import.meta.dir, 'supervise-live-fixture.ts');
 const TIMEOUT_MS = 60_000;
@@ -92,6 +93,26 @@ describe.skipIf(process.platform !== 'linux')('live · supervise · two children
       expect(performance.now() - stoppedAt).toBeLessThan(5_000);
       const freed = Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response() });
       freed.stop(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'stopped while its children still load, it exits 0',
+    async () => {
+      const proc = Bun.spawn([process.execPath, FIXTURE], {
+        env: { ...process.env, PORT: '0', METRICS_PORT: '0', FIXTURE_LOADS: '1' },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      });
+      try {
+        // real-clock: another process starts its children on its own time
+        while (descendantsOf(proc.pid).length < 2) await Bun.sleep(5);
+        proc.kill('SIGTERM');
+        expect(await proc.exited).toBe(0);
+      } finally {
+        await reap([proc.pid, ...descendantsOf(proc.pid)]);
+      }
     },
     TIMEOUT_MS,
   );

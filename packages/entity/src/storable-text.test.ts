@@ -87,13 +87,17 @@ describe('what is said of it: once per column and place, never with the value', 
   test('a filter names it apart: 34.0.0 finds no row by it', async () => {
     const db = database({ talks }, { driver: memoryDriver() });
     const said = await saidBy(async () => {
-      await db.talks.insert({ title: 'ok', tags: [], note: 'ok' });
-      await db.talks.where({ title: CUT }).count();
-      await db.talks.where({ title: CUT }).count();
-      await db.talks.andWhere('title', 'in', ['ok', CUT]).count();
-      await db.talks.andWhere('note', 'like', `${CUT}%`).count();
+      await db.talks.insert({ title: STORED, tags: [], note: STORED });
+      expect(await db.talks.where({ title: CUT }).count()).toBe(1);
+      expect(await db.talks.where({ title: CUT }).count()).toBe(1);
+      expect(await db.talks.andWhere('note', 'like', `${CUT}%`).count()).toBe(1);
     });
     expect(said.map(([column]) => column)).toEqual(['storable_talks.title', 'storable_talks.note']);
+    resetHalfCharacterNotices();
+    const listed = await saidBy(async () => {
+      expect(await db.talks.andWhere('title', 'in', ['ok', CUT]).count()).toBe(1);
+    });
+    expect(listed.map(([column]) => column)).toEqual(['storable_talks.title']);
     for (const [, cause] of said) expect(cause).toContain('34.0.0 finds no row');
   });
 

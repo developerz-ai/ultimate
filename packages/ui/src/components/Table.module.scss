@@ -39,7 +39,8 @@
     background: t.role('bg-soft');
   }
 
-  :global(tbody tr:last-child td) {
+  // A row may start with `<th scope="row">`: its cell ends the table as much as a `td` does.
+  :global(tbody tr:last-child :is(th, td)) {
     border-block-end: 0;
   }
 }

@@ -146,7 +146,7 @@ describe.each(SHAPES)('a password changed during a sign-in, on %s', (_name, shap
   });
 });
 
-test('the refusal is what the caller hears when ending the session fails too', async () => {
+test('what the check threw is what the caller hears when ending the session fails too', async () => {
   const stored = memoryAuthAdapter();
   await stored.createUser({
     id: 'ada',

@@ -334,6 +334,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "public",
       "permissions": [],
       "cacheInvalidates": [],

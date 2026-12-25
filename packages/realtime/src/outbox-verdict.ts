@@ -35,7 +35,7 @@ export const FAULT_PATIENCE_MS = 24 * 60 * 60 * 1000;
  */
 const LAST_ASK_MS = 2 * 60 * 60 * 1000;
 
-/** Sent once, still undecided, and too long ago for its key to be asked under. */
+/** Sent once, still undecided, and so long ago that no ask may be made any more: 22 hours, see above. */
 export const outlived = ({ faultedAt }: QueuedMutation, at: number): boolean =>
   faultedAt !== undefined && at - faultedAt >= FAULT_PATIENCE_MS - LAST_ASK_MS;
 
@@ -53,7 +53,7 @@ export const unanswered = (failure: 'network' | 'body', cause: string): Ultimate
 export const neverSettled = ({ name, error }: QueuedMutation): UltimateError =>
   unanswered(
     'network',
-    `the write "${name}" was sent a day ago and may be saved: the server knows its key for a day, so sending it again could save it twice${error === null ? '' : `. Last answer: ${error.code}, ${error.cause}`}`,
+    `the write "${name}" was sent over 22 hours ago and may be saved: the server forgets its key after a day, so it is not sent again${error === null ? '' : `. Last answer: ${error.code}, ${error.cause}`}`,
   );
 
 /** Answers stamped as the replay of a settled outcome. Beside the error, which core built. */
@@ -114,7 +114,9 @@ export function verdictOn(mutation: QueuedMutation, error: unknown, before: bool
  * Whether the write `error` refused may have been saved all the same: the server failed on it, before
  * its commit or after, nobody heard its answer, or it was sent and then could not be queued. A 4xx is
  * the server's decision, and says no. Ask it of what `mutate` rejects with, before the page offers to
- * send again: that is a second write.
+ * send again: that is a second write. An error with no code of ours is `false` unless it is marked
+ * (`landed-doubt.ts`), which `mutate` does to those it raises once the write has left; `verdictOn`, only
+ * ever asked about a write that has, takes each of them for one in doubt.
  */
 export function mayHaveLanded(error: unknown): boolean {
   if (inDoubt(error)) return true;

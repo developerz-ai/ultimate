@@ -19,6 +19,8 @@ export interface RowSecurityDifference {
   readonly direction: 'missing' | 'stray';
   /** On a `missing` one: the column the table's policy still reads, `tenant:` having moved off it. */
   readonly movedFrom?: string | undefined;
+  /** On a `missing` one: the type its policy still casts the tenant to, the same column's old one. */
+  readonly retypedFrom?: string | undefined;
 }
 
 /**
@@ -41,18 +43,23 @@ export function rowSecurityDifferences(
     ...[...input.recorded]
       .filter((table) => !wanted.has(table))
       .map((table) => ({ table, direction: 'stray' as const })),
-    ...movedPolicies(input).flatMap(({ table }) => {
+    ...movedPolicies(input).flatMap(({ table, column }): RowSecurityDifference[] => {
       const generated = input.written.get(table)?.generated;
-      return generated?.today === true
-        ? [{ table, direction: 'missing' as const, movedFrom: generated.column }]
-        : [];
+      if (generated?.today !== true) return [];
+      return generated.column === column
+        ? [{ table, direction: 'missing', retypedFrom: generated.type }]
+        : [{ table, direction: 'missing', movedFrom: generated.column }];
     }),
   ].sort((a, b) => (a.table < b.table ? -1 : 1));
 }
 
-const causeOf = ({ table, direction, movedFrom }: RowSecurityDifference): string => {
+const causeOf = (difference: RowSecurityDifference): string => {
+  const { table, direction, movedFrom, retypedFrom } = difference;
   if (movedFrom !== undefined) {
     return `the policy of tenant table "${table}" still reads "${movedFrom}", which its entity's tenant: no longer names: a raw sql read is guarded by the old column`;
+  }
+  if (retypedFrom !== undefined) {
+    return `the policy of tenant table "${table}" casts the tenant to ${retypedFrom}, and its entity declares that column another type: Postgres refuses to retype a column a policy reads, so the two change in one migration`;
   }
   return direction === 'missing'
     ? `database.rowSecurity is on and no migration gave tenant table "${table}" its policy: a raw sql read of it still sees every tenant's rows`
@@ -60,13 +67,20 @@ const causeOf = ({ table, direction, movedFrom }: RowSecurityDifference): string
 };
 
 /** The migrations' reading as an error. The repair is the generation the flag is waiting on. */
-export const rowSecurityDrift = (difference: RowSecurityDifference): DbError =>
-  new DbError({
+export const rowSecurityDrift = (difference: RowSecurityDifference): DbError => {
+  const { table, direction, movedFrom, retypedFrom } = difference;
+  return new DbError({
     code: ROW_SECURITY_DRIFT_CODE,
     cause: causeOf(difference),
     fix: 'x db gen "row security"',
-    meta: { table: difference.table, direction: difference.direction },
+    meta: {
+      table,
+      direction,
+      ...(movedFrom === undefined ? {} : { movedFrom }),
+      ...(retypedFrom === undefined ? {} : { retypedFrom }),
+    },
   });
+};
 
 /** Where the statements are, as a command that prints them: the ledger already holds the migration. */
 const statementsOf = (table: string): string => {

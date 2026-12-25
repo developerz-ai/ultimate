@@ -14,7 +14,7 @@ import {
 } from '@ultimat3/core';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { describeSampleGap, sampleGaps } from '@ultimat3/schema/sample';
-import './error-titles';
+import './error-titles-server';
 import { ContractDriftError } from './errors';
 import { EXERCISE_DECLARATIONS_FILE } from './exercise-declarations';
 

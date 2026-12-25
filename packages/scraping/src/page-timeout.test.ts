@@ -38,9 +38,13 @@ describe('unit · pageTimeout', () => {
     expect(read(written)).toEqual({ ms, lines: [] });
   });
 
-  test('longer than a timer holds is the longest one, never a timer that fires at once', () => {
-    expect(read('52w').ms).toBe(MAX_TIMER_MS);
-  });
+  test.each(['52w', '3000000000', 3_000_000_000, Number.MAX_SAFE_INTEGER])(
+    '%p is longer than a timer holds: the longest one, never a timer that fires at once',
+    (written) => {
+      expect(read(written)).toEqual({ ms: MAX_TIMER_MS, lines: [] });
+      expect(read(MAX_TIMER_MS).ms).toBe(MAX_TIMER_MS);
+    },
+  );
 
   test.each(['soon', '', '-5s', '10 parsecs', '1m30'])(
     '%p keeps the default on this major, and is said once',

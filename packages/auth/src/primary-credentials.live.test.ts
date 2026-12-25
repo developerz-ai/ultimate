@@ -20,7 +20,13 @@ import { FAST_PARAMS } from './auth-fixture';
 import { postgresAuthServerStore } from './authorization-server-postgres';
 import { postgresAuthAdapter } from './builtin-adapter';
 import { type Row, SESSION_WITH_USER_COLUMNS, sessionWithUserOf } from './builtin-adapter-rows';
-import { LIVE_URL, type LiveDatabase, liveDatabase, refusal } from './live-database-fixture';
+import {
+  LIVE_SETUP_MS,
+  LIVE_URL,
+  type LiveDatabase,
+  liveDatabase,
+  refusal,
+} from './live-database-fixture';
 import { hashPassword } from './password';
 import { updatePrivileges } from './privileges';
 import { createSession } from './session';
@@ -48,7 +54,7 @@ describe.skipIf(LIVE_URL === '')('live · credentials while the read replica is 
     both = replicatedClient(up, behind);
     adapter = postgresAuthAdapter(both);
     auth = defineAuth({ adapter, password: { params: FAST_PARAMS } });
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
     await primary.drop();
     await standby.drop();

@@ -280,7 +280,20 @@ describe('crashProof: a compensating job, failed for good and killed while it un
       ORDER,
     );
     const unwound = report.boundaries.filter((one) => one.mode === 'forced-fail');
-    expect(unwound.map((one) => [one.at, one.state])).toContainEqual(['compensate:charge', 'dead']);
+    // The first `nack` hands the row back, the last buries it, and the undoing lies between them: a
+    // run undone after its first failure has one `nack`, at the end.
+    expect(unwound.map((one) => [one.at, one.state])).toEqual([
+      ['reserve', 'dead'],
+      ['charge', 'dead'],
+      ['nack', 'dead'],
+      ['unwinding', 'dead'],
+      ['compensate:charge', 'dead'],
+      ['compensate:reserve', 'dead'],
+      ['nack', 'dead'],
+    ]);
+    // Three in the clean run, and in the failed one a `nack` per try: the middle one is crossed,
+    // and shares its kill with the first (`job-crash-points.ts`).
+    expect(report.crossed).toBe(3 + 5 + 3);
     expect(report.divergences).toEqual([]);
   });
 

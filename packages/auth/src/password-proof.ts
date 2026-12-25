@@ -81,7 +81,7 @@ export async function keepOnlyIf(
   try {
     await check();
   } catch (thrown) {
-    // The refusal is what the caller has to hear. The token was handed to nobody, so a row this could
+    // What the check threw is what the caller has to hear. The token was handed to nobody, so a row this could
     // not delete (the store is down, the transaction is over) opens to nobody either.
     await endSession(auth.adapter, issued.session).catch(() => undefined);
     throw thrown;

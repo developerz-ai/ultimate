@@ -12,12 +12,16 @@ import {
   getAction,
   jsonSchemaOf,
 } from '@ultimat3/action';
-import { describeEntities, registeredEntities, sealedFields } from '@ultimat3/entity';
+import {
+  describeEntities,
+  hasEntityRows,
+  registeredEntities,
+  sealedFields,
+} from '@ultimat3/entity';
 import { describeJobs, registeredConsumers, registeredSubjects } from '@ultimat3/jobs';
 import { describeQueries, getQuery, queryHttpPinOf } from '@ultimat3/query';
 import { registeredChannels } from '@ultimat3/realtime';
 import { describeChannels } from '@ultimat3/realtime/server';
-import { toWireOutputSchema } from '@ultimat3/schema';
 import type { ManifestSources } from './build';
 import { policyTreeFact } from './policy-tree';
 import type {
@@ -30,6 +34,7 @@ import type {
 } from './schema';
 import type { SubjectFact } from './schema-subjects';
 import { declaredAdmins } from './sources-admin';
+import { readAnswer } from './sources-rows';
 
 export interface FrameworkSourcesInput {
   readonly app: { readonly name: string; readonly version: string };
@@ -63,15 +68,6 @@ const asJson = (value: object): JsonValue => value as JsonValue;
 const queryInput = (name: string): { readonly input?: JsonValue } => {
   const handle = getQuery(name);
   return handle === undefined ? {} : { input: asJson(jsonSchemaOf(handle.input)) };
-};
-
-/**
- * The row the read's OpenAPI operation and MCP tool publish, through the one narrowing both call.
- * Absent when none is declared or it cannot be introspected: there is no fact to write.
- */
-const queryRows = (name: string): { readonly rows?: JsonValue } => {
-  const row = toWireOutputSchema(getQuery(name)?.rows);
-  return row === undefined ? {} : { rows: asJson(row) };
 };
 
 /**
@@ -181,6 +177,7 @@ export function frameworkSources(input: FrameworkSourcesInput): ManifestSources 
       name: action.name,
       input: asJson(action.input),
       output: asJson(action.output),
+      records: hasEntityRows(getAction(action.name)?.output),
       policy: action.capability,
       permissions: action.permissions,
       ...policyTreeFact(getAction(action.name)?.policy),
@@ -221,7 +218,7 @@ export function frameworkSources(input: FrameworkSourcesInput): ManifestSources 
       cacheTags: query.tags,
       // Written only when true — the reason `mutator` is: absence already means "answers rows".
       ...(query.download ? { download: true as const } : {}),
-      ...queryRows(query.name),
+      ...readAnswer(query.name),
       ...(query.errors === null ? {} : { errors: [...query.errors].sort() }),
       ...queryHttp(query.name),
     })),

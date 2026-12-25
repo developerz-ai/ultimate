@@ -16,7 +16,8 @@ import { appBrowser } from './browser-launcher';
 import type { ShotDriver } from './browser-launcher-port';
 import { BadFlagError } from './errors';
 import type { IslandBrowser } from './island-shot';
-import { ISLAND_SHOT_DIR, runIslandShot, runIslandSweep } from './island-shot';
+import { ISLAND_SHOT_DIR, ISLAND_VERDICT, runIslandShot, runIslandSweep } from './island-shot';
+import { IslandShotsRefusedError } from './island-shot-refusals';
 import { loadIslandStates } from './island-states-load';
 import type { IslandArtifacts, IslandSweepArtifacts } from './island-verdict';
 import {
@@ -26,6 +27,7 @@ import {
   islandSweepSummary,
   islandVerdictJson,
 } from './island-verdict';
+import { msg } from './messages';
 import type { CommandResult } from './output';
 import { quoteArg } from './shell-quote';
 import type { ShotCookiePair } from './shot-cookie';
@@ -260,3 +262,39 @@ export const islandShotResult = (artifacts: IslandArtifacts): CommandResult => (
     verdict: islandVerdictJson(artifacts.verdict),
   },
 });
+
+/**
+ * Several refusals are several findings; `dispatch` makes ONE of whatever is thrown at it. A single
+ * one still goes there, so a run with one refusal reads as it always has. The paths ride along:
+ * the summary sends the reader to verdict.json, and `--out` decides where that is.
+ */
+const tellingEvery = async (run: () => Promise<CommandResult>): Promise<CommandResult> => {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof IslandShotsRefusedError)) throw error;
+    const { dir, indexFile, verdicts } = error.artifacts;
+    const verdictFiles = verdicts
+      .filter((verdict) => verdict.missing.length > 0)
+      .map((verdict) => join(dir, verdict.name, ISLAND_VERDICT));
+    return {
+      ok: false,
+      command: 'shot',
+      summary: islandSweepSummary(error.artifacts),
+      findings: error.findings,
+      lines: [
+        ...verdictFiles.map((path) => msg('cli.shot.island.verdict', { path })),
+        msg('cli.shot.island.index', { path: indexFile }),
+      ],
+      data: { dir, verdictFiles, indexFile },
+    };
+  }
+};
+
+/** `x shot --island <name>`, from its input to what the command answers. */
+export const islandShotOutcome = (input: IslandShotInput): Promise<CommandResult> =>
+  tellingEvery(async () => islandShotResult(await islandShot(input)));
+
+/** `x shot --all-islands`, the same way. */
+export const islandSweepOutcome = (input: IslandSweepInput): Promise<CommandResult> =>
+  tellingEvery(async () => islandSweepResult(await islandSweep(input)));

@@ -1198,6 +1198,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "oauth:consent",
       "permissions": [
         "oauth:consent"
@@ -1247,6 +1248,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "block:create",
       "permissions": [
         "block:create"
@@ -1324,6 +1326,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "public",
       "permissions": [],
       "cacheInvalidates": [],
@@ -1387,6 +1390,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "public",
       "permissions": [],
       "cacheInvalidates": [],
@@ -1425,6 +1429,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "oauth:consent",
       "permissions": [
         "oauth:consent"
@@ -1471,6 +1476,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "public",
       "permissions": [],
       "cacheInvalidates": [],
@@ -1505,6 +1511,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "public",
       "permissions": [],
       "cacheInvalidates": [],
@@ -1545,6 +1552,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "notification:mark-read",
       "permissions": [
         "notification:mark-read"
@@ -1617,6 +1625,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "friend:request",
       "permissions": [
         "friend:request"
@@ -1696,6 +1705,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "friend:respond",
       "permissions": [
         "friend:respond"
@@ -1766,6 +1776,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "message:send",
       "permissions": [
         "message:send"
@@ -1811,6 +1822,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "block:delete",
       "permissions": [
         "block:delete"
@@ -1844,7 +1856,8 @@
         "notification:read"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "liveThread",
@@ -1867,7 +1880,8 @@
         "message:read"
       ],
       "live": true,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     }
   ],
   "channels": [

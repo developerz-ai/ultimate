@@ -16,6 +16,7 @@ import {
   shellExecute,
   stopTestServices,
   TUTORIALS,
+  tutorialResult,
 } from './tutorial-run';
 
 // Reads the real tree, so it runs on the repo-scan backstop — see `REPO_SCAN_TIMEOUT_MS`.
@@ -296,6 +297,7 @@ test('each app the pages made has its test services stopped, and one that stays 
     const file = (app: string) => `${app}/docker/docker-compose.test.yml`;
     await Bun.write(join(start, file('blog')), 'name: blog-test\n');
     await Bun.write(join(start, file('shop')), 'name: shop-test\n');
+    await Bun.write(join(start, file('my $(app)')), 'name: my-app-test\n');
     await Bun.write(join(start, 'notes/readme.md'), 'an app with no services');
     const asked: string[] = [];
     const left = await stopTestServices(start, async (command, cwd) => {
@@ -306,9 +308,31 @@ test('each app the pages made has its test services stopped, and one that stays 
         : { code: 0, output: '', cwd };
     });
     const down = (app: string) => `docker compose -f ${file(app)} down --volumes`;
-    expect(asked.toSorted()).toEqual([down('blog'), down('shop')]);
+    // A directory is a name, never a word of the command: this one is one argument, and runs nothing.
+    const spaced = `docker compose -f '${file('my $(app)')}' down --volumes`;
+    expect(asked.toSorted()).toEqual([spaced, down('blog'), down('shop')]);
     expect(left).toEqual([`${down('shop')} exited 1: no daemon`]);
   } finally {
     await rm(start, { recursive: true, force: true });
   }
+});
+
+test('a stack that would not stop is in the JSON answer too, and turns no page red', () => {
+  const outcome = { findings: [], ran: 12, skipped: ['wiki/T.md:7 (serves until stopped)'] };
+  const left = ['docker compose -f shop/x.yml down --volumes exited 1: no daemon'];
+  const result = tutorialResult(outcome, left);
+  expect(result).toMatchObject({
+    ok: true,
+    data: { ran: 12, skipped: outcome.skipped, stillUp: left },
+  });
+  expect(result.lines).toEqual([
+    '  no-run   wiki/T.md:7 (serves until stopped)',
+    `  still up ${left[0] ?? ''}`,
+  ]);
+  const finding = { code: 'X_DOC_TUTORIAL_DIVERGED', cause: 'c', fix: 'f' };
+  expect(tutorialResult({ ...outcome, findings: [finding] }, [])).toMatchObject({
+    ok: false,
+    summary: 'a page diverged after 12 step(s)',
+    findings: [finding],
+  });
 });

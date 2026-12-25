@@ -66,7 +66,7 @@ Every command in the registry (`registry.ts`), `As of 2026-12`; `x help <command
 | `x design research <url>` | a reference site measured: shots, palette, type, spacing, motion, a `defineTheme()` proposal | writes a report, never app code |
 | `x kit` | writes the managed agent kit under `.claude/` | `app-*` files and `"off"` entries are never touched |
 | `x heavy status\|run -- <command>` | the machine's shared memory ledger, and any command run inside it | [Many agents](../../wiki/Many-Agents.md) |
-| `x clean [--dry-run] [--services]` | removes what test runs leave behind: templates, `.x/cache`, stale probe databases | `--services` stops this checkout's test stack too |
+| `x clean [--dry-run] [--services]` | removes what test runs leave behind: templates, on disk and on the running test Postgres, `.x/cache`, stale probe databases | `--services` stops this checkout's test stack too |
 | `x status [--url <origin>] [--samples n]` | the build each live worker runs, and what each origin's `/readyz` answers | a read, exit 0; `data.unrecorded` names the roles no fleet-wide record covers ([details](../../wiki/CLI-Reference-Ship.md#x-status)) |
 | `x help [<command>]` / `x version` | the usage of one command or all of them; the installed CLI's version | read off the same declarations the parser reads; `--help` and `--version` are the same two |
 

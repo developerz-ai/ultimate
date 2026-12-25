@@ -957,7 +957,8 @@ A driver without `introspect` is `X_MCP_JOB_TOOL_INVALID`.
 `name` is the bare name in `recipes`, `<section>/<name>` elsewhere;
 a miss is `X_MCP_TOOL_UNKNOWN`; with `docsTool: { miss: 'closest' }` it is an answer: `No doc at that URI.`
 (or `No doc named "<name>".`), then `Closest:` and up to three URIs this caller can read when any is
-visible, then `Full list: docs({})`.
+visible, then `Full list: docs({})`. On a `tenant:` server every `docs` call an answer prints names the
+tenant the caller's own call named, so it runs as printed.
 `docs({ q })` inlines the best match (3 points a word in name, title or aliases, 2 in description,
 1 in the body) and names the nearest names on a miss — never an empty answer while a recipe is visible. `q`
 is at most 1000 characters (`X_INPUT_INVALID` beyond); a miss compares its first 16 words. A

@@ -773,7 +773,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "267.5kb"
+        "js": "268.5kb"
       },
       "permissions": [
         "feed:read"
@@ -2027,6 +2027,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -2076,6 +2077,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "invite-link",
       "permissions": [],
       "cacheInvalidates": [
@@ -2136,6 +2138,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:administer",
       "permissions": [
         "org:administer"
@@ -2198,6 +2201,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "run:write",
       "permissions": [
         "run:write"
@@ -2255,6 +2259,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -2313,6 +2318,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -2361,6 +2367,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "run:write",
       "permissions": [
         "run:write"
@@ -2458,6 +2465,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -2590,6 +2598,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -2646,6 +2655,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -2713,6 +2723,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "run:write",
       "permissions": [
         "run:write"
@@ -2787,6 +2798,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "contact:submit",
       "permissions": [],
       "cacheInvalidates": [],
@@ -2859,6 +2871,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:read",
       "permissions": [
         "post:read"
@@ -2999,6 +3012,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:create",
       "permissions": [
         "post:create"
@@ -3051,6 +3065,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "end-session",
       "permissions": [],
       "cacheInvalidates": [],
@@ -3083,6 +3098,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "any JSON value, nested at most 256 levels deep"
       },
+      "records": false,
       "policy": "org:administer",
       "permissions": [
         "org:administer"
@@ -3172,6 +3188,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -3268,6 +3285,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -3402,6 +3420,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:invite",
       "permissions": [
         "org:invite"
@@ -3459,6 +3478,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "run:key",
       "permissions": [
         "run:key"
@@ -3536,6 +3556,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -3660,6 +3681,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:like",
       "permissions": [
         "post:like"
@@ -3738,6 +3760,7 @@
           "additionalProperties": false
         }
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -3777,6 +3800,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -3851,6 +3875,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -3874,6 +3899,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "any JSON value, nested at most 256 levels deep"
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -3915,6 +3941,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "passkey-sign-in",
       "permissions": [],
       "cacheInvalidates": [],
@@ -3939,6 +3966,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "any JSON value, nested at most 256 levels deep"
       },
+      "records": false,
       "policy": "passkey-sign-in",
       "permissions": [],
       "cacheInvalidates": [],
@@ -3991,6 +4019,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -4116,6 +4145,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -4208,6 +4238,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -4246,6 +4277,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -4294,6 +4326,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:administer",
       "permissions": [
         "org:administer"
@@ -4338,6 +4371,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -4389,6 +4423,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:administer",
       "permissions": [
         "org:administer"
@@ -4443,6 +4478,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:administer",
       "permissions": [
         "org:administer"
@@ -4530,6 +4566,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -4579,6 +4616,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -4634,6 +4672,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:read",
       "permissions": [
         "post:read"
@@ -4683,6 +4722,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:invite",
       "permissions": [
         "org:invite"
@@ -4733,6 +4773,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "run:key",
       "permissions": [
         "run:key"
@@ -4907,6 +4948,7 @@
         ],
         "additionalProperties": false
       },
+      "records": true,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -5051,6 +5093,7 @@
         ],
         "additionalProperties": false
       },
+      "records": true,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -5118,6 +5161,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:export",
       "permissions": [
         "post:export"
@@ -5167,6 +5211,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "run:write",
       "permissions": [
         "run:write"
@@ -5250,6 +5295,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -5302,6 +5348,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:read",
       "permissions": [
         "post:read"
@@ -5501,6 +5548,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:read",
       "permissions": [
         "post:read"
@@ -5638,6 +5686,7 @@
         ],
         "additionalProperties": false
       },
+      "records": true,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -5690,6 +5739,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -5729,6 +5779,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "member:self",
       "permissions": [
         "member:self"
@@ -5909,6 +5960,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "org:administer",
       "permissions": [
         "org:administer"
@@ -6034,6 +6086,7 @@
         ],
         "additionalProperties": false
       },
+      "records": false,
       "policy": "post:publish",
       "permissions": [
         "post:publish"
@@ -6075,7 +6128,8 @@
       "live": false,
       "cacheTags": [
         "post"
-      ]
+      ],
+      "records": false
     },
     {
       "name": "liveFeed",
@@ -6107,7 +6161,8 @@
       "subscribes": [
         "posts"
       ],
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "liveRunEvents",
@@ -6145,6 +6200,7 @@
         "run_events"
       ],
       "cacheTags": [],
+      "records": true,
       "rows": {
         "type": "object",
         "properties": {
@@ -6173,7 +6229,8 @@
             ]
           },
           "at": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "message": {
             "type": "string"
@@ -6231,7 +6288,8 @@
         "org:invite"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "orgPosts",
@@ -6255,6 +6313,7 @@
       ],
       "live": false,
       "cacheTags": [],
+      "records": true,
       "rows": {
         "type": "object",
         "properties": {
@@ -6303,7 +6362,8 @@
           "publishedAt": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "date-time"
               },
               {
                 "type": "null"
@@ -6311,10 +6371,12 @@
             ]
           },
           "createdAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -6363,7 +6425,8 @@
       "cacheTags": [
         "comment",
         "post"
-      ]
+      ],
+      "records": false
     },
     {
       "name": "postBySlug",
@@ -6393,7 +6456,9 @@
       "live": false,
       "cacheTags": [
         "post"
-      ]
+      ],
+      "records": false,
+      "single": true
     },
     {
       "name": "postLikesByDay",
@@ -6435,7 +6500,8 @@
         "post:read"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "postRecord",
@@ -6464,6 +6530,7 @@
       ],
       "live": false,
       "cacheTags": [],
+      "records": true,
       "rows": {
         "type": "object",
         "properties": {
@@ -6512,7 +6579,8 @@
           "publishedAt": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "date-time"
               },
               {
                 "type": "null"
@@ -6520,10 +6588,12 @@
             ]
           },
           "createdAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -6569,7 +6639,8 @@
         "post:read"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "postRevisions",
@@ -6598,6 +6669,7 @@
       ],
       "live": false,
       "cacheTags": [],
+      "records": false,
       "rows": {
         "type": "object",
         "properties": {
@@ -6619,7 +6691,8 @@
             ]
           },
           "at": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "actorId": {
             "anyOf": [
@@ -6695,7 +6768,8 @@
         "post:export"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "publicPost",
@@ -6718,7 +6792,8 @@
       "live": false,
       "cacheTags": [
         "blog"
-      ]
+      ],
+      "records": false
     },
     {
       "name": "publicPostSlugs",
@@ -6734,7 +6809,8 @@
       "live": false,
       "cacheTags": [
         "blog"
-      ]
+      ],
+      "records": false
     },
     {
       "name": "publicPosts",
@@ -6757,7 +6833,8 @@
       "live": false,
       "cacheTags": [
         "blog"
-      ]
+      ],
+      "records": false
     },
     {
       "name": "runConnections",
@@ -6780,7 +6857,8 @@
         "run:read"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     },
     {
       "name": "runHealth",
@@ -6813,7 +6891,8 @@
         "run:read"
       ],
       "live": false,
-      "cacheTags": []
+      "cacheTags": [],
+      "records": false
     }
   ],
   "channels": [

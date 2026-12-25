@@ -203,6 +203,15 @@ $lg: map.get(t.$breakpoints, 'lg');
       text-align: start;
     }
 
+    // The tick box's cell, in a row and beside the sort chips: no line of its own, no table padding.
+    .select,
+    .select:first-child {
+      position: static;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
+
     .cell.numeric {
       text-align: end;
     }
@@ -213,6 +222,17 @@ $lg: map.get(t.$breakpoints, 'lg');
       color: t.role('fg-muted');
       font-size: t.text(xs);
       font-weight: t.weight(medium);
+    }
+
+    // A grid makes a block of each child and stretches it: a badge filled the column, and a second
+    // node stood under the label. Each stands in the value's column, as wide as it is in the table.
+    .cell > [data-label] ~ :global(*) {
+      grid-column: 2;
+      justify-self: start;
+    }
+
+    .cell.numeric > [data-label] ~ :global(*) {
+      justify-self: end;
     }
 
     // Every value is a line of the card already: the disclosure has nothing left to hold, and no

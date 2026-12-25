@@ -35,7 +35,8 @@ describe.skipIf(replicationUrl === '')('live · the drill scratch database drop'
       await writing.unsafe('insert into t values (1)');
       // Blocks waiting for the writing transaction to end, with the slot already ACTIVE.
       creating = creator
-        .unsafe("select pg_create_logical_replication_slot('probe_slot', 'pgoutput')")
+        // A slot's name is the whole server's: a run killed here leaves its own, not the next one's.
+        .unsafe(`select pg_create_logical_replication_slot('${database.name}', 'pgoutput')`)
         .catch((error: unknown) => error);
       let active = 0;
       for (let poll = 0; poll < 100 && active === 0; poll += 1) {

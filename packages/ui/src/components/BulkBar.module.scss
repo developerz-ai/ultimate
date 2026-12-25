@@ -12,7 +12,8 @@
 
   &:not([data-count='0']) {
     position: sticky;
-    inset-block-end: 0;
+    // On top of `AppShell`'s bottom bar where there is one: at the same edge it lay behind it.
+    inset-block-end: var(--shell-bottom, 0px);
     z-index: t.z(sticky);
   }
 }

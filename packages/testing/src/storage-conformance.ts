@@ -33,9 +33,7 @@ export const storageDriverConformance: SharedExamples<Subject | Promise<Subject>
   SUITE.examples,
   (subject) => {
     for (const check of STORAGE_DRIVER_CHECKS) {
-      test(check.name, () =>
-        holdTo(SUITE, check, async () => check.run(subjectOf(await subject()))),
-      );
+      test(check.name, () => holdTo(SUITE, check, async () => subjectOf(await subject())));
     }
   },
 );

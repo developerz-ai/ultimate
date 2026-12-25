@@ -41,11 +41,9 @@ export function robotsWatch(
    * clicks only adds load to a server that is already down.
    */
   const unreadable = new Set<string>();
-  const refused = (url: string, thrown: unknown): void => {
+  const refused = (origin: string, thrown: unknown): void => {
     // A cancelled run cancels its own robots read, and that says nothing about the site.
     if (signal?.aborted === true || errorCode(thrown) !== 'X_SCRAPE_ROBOTS_DISALLOWED') return;
-    // The origin and the rule, never the address: a URL a site hands out may hold a token.
-    const { origin } = new URL(url);
     const rule = ruleOf(thrown);
     if (rule === undefined) unreadable.add(origin);
     const key = JSON.stringify([name, origin, rule]);
@@ -56,6 +54,7 @@ export function robotsWatch(
       rule === undefined
         ? `the robots.txt of ${origin} could not be read, which counts as a disallow`
         : `the robots.txt of ${origin} disallows it (${rule})`;
+    // The origin and the rule, never the address: a URL a site hands out may hold a token.
     logger.warn(DISALLOWED_EVENT, {
       code: 'X_SCRAPE_ROBOTS_DISALLOWED',
       origin,
@@ -67,7 +66,9 @@ export function robotsWatch(
   // `async`, so a hand-written gate that throws straight away is caught like one that rejects.
   const ask = async (url: string): Promise<void> => robots.assertAllowed(url);
   return (url) => {
-    if (unreadable.has(URL.parse(url)?.origin ?? '')) return;
-    ask(url).catch((thrown: unknown) => refused(url, thrown));
+    const origin = URL.parse(url)?.origin;
+    // What is no address has no site, and so no robots.txt to ask.
+    if (origin === undefined || unreadable.has(origin)) return;
+    ask(url).catch((thrown: unknown) => refused(origin, thrown));
   };
 }

@@ -16,7 +16,7 @@ import { invoke } from './invoke';
 const KEY = 'note:0001';
 const NAME = 'addNote';
 
-/** The input of three releases. Only `trimmed` changes what `{ text: 'hello' }` or ` hello ` holds. */
+/** The input of three releases of the app, each adding a field with a default to the one before. */
 const plain = t.object({ text: t.string });
 const defaulted = t.object({ text: t.string, visibility: t.string.default('public') });
 const twice = t.object({

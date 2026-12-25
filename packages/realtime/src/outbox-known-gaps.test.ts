@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { pageHarness, resetPage } from './hooks-fixture';
 import type { LocalStore } from './local-store-idb';
-import { dropped, HOUR_MS, note, outboxWorld, type World } from './outbox-world-fixture';
+import { dropped, HOUR_MS, note, outboxWorld, problem, type World } from './outbox-world-fixture';
 import { useMutation } from './use-mutation';
 
 describe('a queued write whose answer was lost', () => {
@@ -32,24 +32,34 @@ describe('a queued write whose answer was lost', () => {
     expect(world.saved).toEqual(['n1', 'n1']);
   });
 
-  test('known gap: on a full disk only the tab that sent it knows, so another one sends it again a day later', async () => {
+  /** A disk that takes puts until `fill`, and deletes throughout. */
+  const fillingDisk = (): { readonly store: LocalStore; fill(): void } => {
     const { local } = world;
     let full = false;
-    const filling: LocalStore = {
-      kind: local.kind,
-      rows: (scope) => local.rows(scope),
-      write: (scope, puts, deletes) => local.write(scope, puts, deletes),
-      queue: (scope) => local.queue(scope),
-      writeQueue: (scope, change) =>
-        full && change.puts.length > 0
-          ? Promise.reject(new DOMException('full', 'QuotaExceededError'))
-          : local.writeQueue(scope, change),
-      wipe: (scope) => local.wipe(scope),
-      wipeOthers: (keep) => local.wipeOthers(keep),
+    return {
+      fill: () => {
+        full = true;
+      },
+      store: {
+        kind: local.kind,
+        rows: (scope) => local.rows(scope),
+        write: (scope, puts, deletes) => local.write(scope, puts, deletes),
+        queue: (scope) => local.queue(scope),
+        writeQueue: (scope, change) =>
+          full && change.puts.length > 0
+            ? Promise.reject(new DOMException('full', 'QuotaExceededError'))
+            : local.writeQueue(scope, change),
+        wipe: (scope) => local.wipe(scope),
+        wipeOthers: (keep) => local.wipeOthers(keep),
+      },
     };
-    const sender = await world.tab({ local: filling });
+  };
+
+  test('known gap: on a full disk only the tab that sent it knows, so another one sends it again a day later', async () => {
+    const disk = fillingDisk();
+    const sender = await world.tab({ local: disk.store });
     await sender.outbox.enqueue(note('n1'));
-    full = true;
+    disk.fill();
     world.answer = (_key, commit) => {
       commit();
       return dropped();
@@ -60,6 +70,21 @@ describe('a queued write whose answer was lost', () => {
     const other = await world.tab();
     await other.outbox.replay();
     expect(world.saved).toEqual(['n1', 'n1']);
+  });
+
+  test('known gap: a refusal the disk was too full for is gone with its page, and the write is sent again', async () => {
+    const disk = fillingDisk();
+    const sender = await world.tab({ local: disk.store });
+    await sender.outbox.enqueue(note('n1'));
+    disk.fill();
+    world.answer = () => problem(403, 'X_FORBIDDEN');
+    await sender.outbox.replay().catch(() => undefined);
+    expect(sender.outbox.refused().map(({ key }) => key)).toEqual(['n1']);
+    sender.close();
+    world.answer = (_key, commit) => commit();
+    const other = await world.tab();
+    await other.outbox.replay();
+    expect(world.saved).toEqual(['n1']);
   });
 
   test('known gap: a clock set back by more than two hours meanwhile makes the day look young', async () => {

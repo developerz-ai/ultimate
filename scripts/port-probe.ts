@@ -10,7 +10,6 @@
 
 import { renderFixShellArg } from '../packages/core/src/error-render';
 import { stripComments } from '../packages/core/src/source-mask';
-import type { CorpusFile } from './lib/corpus';
 import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
 import { PORT_PROBE_PINS, PORT_PROBE_PINS_FILE } from './lib/port-probe-pins';
@@ -28,6 +27,10 @@ const HELPER = /^packages\/testing\/src\/free-port(?:-[\w-]+)?\.(?:test\.)?ts$/;
 /** This rule's own files, which spell the shapes they refuse. */
 const SELF = /^scripts\/port-probe(?:\.test)?\.ts$/;
 
+/** The tracked apps, which `corpus('source')` does not read: their suites boot a real `x dev` too. */
+const APP_GLOBS = ['examples/**/*.{ts,tsx}', 'dummy/**/*.{ts,tsx}'] as const;
+const NOT_SOURCE = /(?:^|\/)(?:node_modules|dist|\.x)\//;
+
 /**
  * What a test runs: test files, fixtures, the harness package, the repo's scripts. A shipped
  * module (`x dev` choosing its own port) answers its own collision with `X_PORT_IN_USE`.
@@ -39,7 +42,7 @@ export const inScope = (path: string): boolean =>
     /-fixture\.tsx?$/.test(path) ||
     path.startsWith('packages/testing/src/') ||
     path.startsWith('scripts/') ||
-    /^packages\/[^/]+\/e2e\//.test(path));
+    /(?:^|\/)e2e\//.test(path));
 
 /** The helper's internals, named outside it: a port probed and released by another spelling. */
 const HELPER_NAME = /\bfreePort(?:ApartFrom|Pair)?\b/g;
@@ -126,10 +129,22 @@ export const portProbeFindingFor = (gap: PortProbeGap): Finding =>
           at: 'scripts/port-probe.ts',
         };
 
-const sourceFiles = async (root: string): Promise<readonly CorpusFile[]> => corpus(root, 'source');
+const appSites = async (root: string): Promise<readonly PortProbeSite[]> => {
+  const paths = APP_GLOBS.flatMap((glob) => [...new Bun.Glob(glob).scanSync({ cwd: root })])
+    .map((found) => found.split('\\').join('/'))
+    .filter((path) => !NOT_SOURCE.test(path) && inScope(path))
+    .sort();
+  const sites: PortProbeSite[] = [];
+  for (const path of paths) {
+    sites.push(...scanPortProbes(path, await Bun.file(`${root}/${path}`).text()));
+  }
+  return sites;
+};
 
-const treeSites = async (root: string): Promise<readonly PortProbeSite[]> =>
-  (await sourceFiles(root)).flatMap((file) => scanPortProbes(file.path, file.source));
+const treeSites = async (root: string): Promise<readonly PortProbeSite[]> => [
+  ...(await corpus(root, 'source')).flatMap((file) => scanPortProbes(file.path, file.source)),
+  ...(await appSites(root)),
+];
 
 const PROBE: SiteProbe<PortProbeSite> = { rescan: scanPortProbes, line: (site) => site.line };
 
