@@ -323,3 +323,5 @@ Compared before the design was fixed, read only (never run): sst/opencode at
   only thing in the callback that tells. It is compared as it is, never normalised (§2.4). `null`
   (the callback has none) is refused only where the metadata promises one; a caller that leaves `iss`
   out is not judged, because an app written before it existed cannot say which of the two it means.
+  It is an argument of its own, not a member of the callback: a member added inside a method's
+  parameter is a break to `scripts/public-api.ts`, a trailing optional argument is none.
