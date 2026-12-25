@@ -458,8 +458,10 @@
  * `http/src/leave-page.ts`, a form that lands on another origin led there by a page. Both are read by
  * the `response` stage, which answers every request without waiting for anything: an `await import()`
  * of the page would put a promise into each answer.
+ * raised 1096 → 1097, measured 1097 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
+ * sidecar as what it changed, which the release phase reads back to the schema it checks against.
  */
-export const MIGRATE_CEILING = 1096;
+export const MIGRATE_CEILING = 1097;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

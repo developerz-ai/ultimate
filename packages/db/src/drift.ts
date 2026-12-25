@@ -3,6 +3,7 @@
 // nothing complains until production. The rendered `X_DB_DRIFT` output is byte-for-byte pinned
 // by the framework contract; `x verify` fails on it and `--json` carries every difference.
 
+import { singleLine } from '@ultimat3/core';
 import { baseClient, type DbClient } from './client';
 import { APPEND_ONLY_DRIFT_CODE, compareAppendOnly } from './drift-append-only';
 import type { DriftDifference, DriftKind } from './drift-findings';
@@ -320,7 +321,11 @@ export function diffSchema(
     if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
     return (a.column ?? '') < (b.column ?? '') ? -1 : 1;
   });
-  return { ok: differences.length === 0, differences };
+  // The names in a cause are a file's or the catalog's: none of them adds a line of its own (`fix:`).
+  return {
+    ok: differences.length === 0,
+    differences: differences.map((one) => ({ ...one, cause: singleLine(one.cause) })),
+  };
 }
 
 /** The kinds that carry their own code — the guarantee each names is the entity's, not a column's. */
