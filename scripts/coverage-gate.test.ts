@@ -292,6 +292,22 @@ describe('a suite that fails alone', () => {
     expect(cause).not.toContain('(pass)');
   });
 
+  test('a file is named once however many of its tests are red, and five files at most', () => {
+    const red = (file: string): readonly string[] => [
+      `${file}.test.ts:`,
+      '(fail) one',
+      '(fail) two',
+    ];
+    const cause = suiteFailure(
+      'cli',
+      1,
+      ['a', 'b', 'c', 'd', 'e', 'f'].flatMap(red).join('\n'),
+    )?.cause;
+    expect(cause).toStartWith(
+      'bun test ./packages/cli failed when run alone in a.test.ts, b.test.ts, c.test.ts, d.test.ts, e.test.ts: (fail) one',
+    );
+  });
+
   test('a hook timeout is named, and a word merely containing the phrase is not', () => {
     const cause = suiteFailure(
       'cli',
