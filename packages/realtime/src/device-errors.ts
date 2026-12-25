@@ -20,16 +20,22 @@ const idArg = (deviceId: string): string => renderFixShellArg(deviceId, '<device
  * another tenant, so a request cannot learn that a device id exists somewhere it may not reach.
  */
 export class DeviceOfflineError extends RealtimeError {
-  /** `false`: nothing ran, retry is safe. `true`: the device may have run the request. */
+  /** `false`: nothing ran, retry is safe. `true`, also when nobody knows: the device may have run it. */
   readonly delivered: boolean;
 
   constructor(args: { path: string; deviceId: string; reason: string; delivered?: boolean }) {
+    const device = JSON.stringify(args.deviceId);
+    const delivered = args.delivered ?? true;
     super({
       code: 'X_DEVICE_OFFLINE',
-      cause: `deviceSocket("${args.path}") holds no open socket for device ${JSON.stringify(args.deviceId)} under the caller's tenant: ${args.reason}`,
-      fix: `x doctor --json   # then retry deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) once the device redials; across replicas every role needs NATS_URL set (or one transport in apps/<app>/runtime.ts)`,
+      cause: delivered
+        ? `deviceSocket("${args.path}") gets no answer from device ${device}, which may have run the request: ${args.reason}`
+        : `deviceSocket("${args.path}") holds no open socket for device ${device} under the caller's tenant: ${args.reason}`,
+      fix: delivered
+        ? `x doctor --json   # then, once the device redials, ask it whether the request ran before deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) sends a write again`
+        : `x doctor --json   # then retry deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) once the device redials; across replicas every role needs NATS_URL set (or one transport in apps/<app>/runtime.ts)`,
     });
-    this.delivered = args.delivered ?? false;
+    this.delivered = delivered;
   }
 }
 

@@ -32,8 +32,14 @@ describe('unit · X_DEVICE_OFFLINE delivery state', () => {
       ...(delivered === undefined ? {} : { delivered }),
     });
 
-  test('defaults to not delivered when the producer says nothing', () => {
-    expect(offline().delivered).toBe(false);
+  test('reads as delivered when the producer says nothing: a retry is safe only when known to be', () => {
+    expect(offline().delivered).toBe(true);
+  });
+
+  test('the fix offers a plain retry only where nothing was handed over', () => {
+    expect(offline(false).fix).toContain('then retry deviceLink.request(');
+    expect(offline(true).fix).toContain('ask it whether the request ran before');
+    expect(offline(true).cause).toContain('may have run the request');
   });
 
   test('reports delivered when the frame was handed over', () => {

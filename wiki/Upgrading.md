@@ -8,7 +8,6 @@
 
 | From → to | Breaking entries | Read |
 |---|---|---|
-| 33.x → 34.0.0 | **1** so far, and **unreleased** — `mcpOAuthClient().exchange`'s callback takes the `iss` an authorization server sends back | the `33.x → 34.0.0` section below. Its entry sits under `[Unreleased]` in `docs/changelog/unreleased.md` until the tag |
 | 32.x → 33.0.0 | **1** — **Bun 1.5.0 as the floor** | [the `33.0.0` section](#32x--3300-entry-by-entry), in order |
 | 31.x → 32.0.0 | **27** — Solid 2 support, stricter verification, signed live cursors, and removals of deprecated entity, realtime and CLI paths | [the `32.0.0` section](#31x--3200-entry-by-entry), in order |
 | 30.x → 31.0.0 | **74** — plan 101 final hardening: an `AuthServerStore` with a required `getCode` and a `pollDevice` that takes the client; a drain that abandoned work exits 70; validation issues capped at 100 and causes at 4 KiB; storage keys, header values and revision-pinned reads; one policy gate for action and query; a paged read capped at 500 rows over the wire; a `PreferenceStore` asked once per 500 recipients; remote MCP tools not re-exposed unless opted in; **a `(tenant, pk)` index on every tenant table that needs one `x db gen`**; an `IsrStore` that may answer with a promise; `localhost` no longer admitted by a wildcard `allowHosts`; span exporters installed by subscribing to `span.end` on the one instrumentation bus; an app's own Sentry transport replacing the `SENTRY_DSN` one, local sinks marked; `jobs.queues` defaulting to `['default']`; OpenTelemetry's stable http, messaging and gen_ai span attributes; a `defineStorage` disk that reports on the bus; OTLP logs and the semconv histograms on every boot; db, entity, policy and cache observer slots replaced by bus events; a database span for every statement in production; a bus installed from `runtime.ts`, never a realtime setter; one `ADAPTER_PORTS` table and core installers on `@ultimat3/core/adapter`; a `SecretSource` port for the master key; `realtime.transport`/`urlEnv` removed from `app.config.ts`; job, event-bus, mail, idempotency, meter and notify installers on each package's `./adapter`, swapped from `runtime.ts`; the rate-limit store, auth limiters, TOTP guard and scrape driver installed the same way, `httpServer` taking no store; one core clock for scraping and flags; admin audit sinks typed by core's `AuditSink`; the AI gateway installed only as `aiGateway`, never through `configureAi`; factories with `belongsTo`/`hasMany`, `buildList`/`createList` and a `create()` that answers the stored row; `runtime.syncAuthenticate` removed, every port a `runtime.ts` field and `<app>/packages/db/factories.ts` linted on `unit`; the audit sink, error reporter and KDF gate installed on `./adapter`, `runtime.storage` a `StorageDriver` and the last four ports `runtime.ts` fields; port suites on `@ultimat3/testing/conformance` only; a malformed uuid refused before the statement; a push subscription that always names its person; no memory delivery ledger outside development; the embedder and semantic cache as `runtime.ts` ports, `configureAi` keeping `redact` only; metric exporters subscribing to `metric.export` on the bus; sign-in routes at `/auth/sso/:provider` for OAuth and SAML alike; the raw-CDP launcher imported from `@ultimat3/scraping/cdp` only; no framework mails — an app declares its own; `noopMetricExporter` deleted; `AuditPrimitive` gaining `'job'` for GDPR erases; the storage quarantine flow replaced by the scanner's `hold` verdict; one retry shape, core's `RetryPolicy`, for the AI gateway, realtime redials and job `jitter`; `setLogSink` replaced by `installLogSink`, which answers its release; realtime's `Row` renamed `LiveRow`; `Surface` and `SURFACES` imported from `@ultimat3/core` only; a `SearchIndex` with a required `list` and a `reindex()` that sweeps what the table lost; `defineApi` the one way to register actions and queries; `x g app`/`package` refusing slice flags; a searchable row's version strictly increasing, advanced by a custom store in its own write; a targeted upload grant refused while a scanner is installed; a write-path search document replacing a tombstone; an instant in a key spelled ISO 8601; every package's `.` barrel cut to the app API, ports on `./adapter` | [the `31.0.0` section](#30x--3100-entry-by-entry), in order |
@@ -72,27 +71,6 @@ x upgrade --only typecheck,lint --json   # here: two steps, and the hop
 ```
 
 To leave only `unit`, `live` and `e2e` to CI, name every other step: `x help verify` lists them in the gate's order.
-
-## 33.x → 34.0.0, entry by entry — **unreleased**
-
-**One entry so far** — `docs/changelog/unreleased.md`'s breaking entries in their order, grouped by
-package, lowest tier first. No legacy path, no codemod, no shim. A later slice appends its rows
-below the last one and never renumbers; each row's changelog line names it as `(#N)` after the
-dash.
-
-### The upgrade, top to bottom
-
-| # | Do | What you see until you do | Entries |
-|---|---|---|---|
-| 1 | pin every `@ultimat3/*` to the one new version and `bun install`; pass `iss` through from the OAuth callback to `mcpOAuthClient().exchange` (`iss: url.searchParams.get('iss')`) | a callback from another authorization server than the one the person was sent to is no longer refused before the code is exchanged (RFC 9207) | 1 |
-
-### Entry by entry
-
-Every package (1).
-
-| # | Surface | Costs you an edit if |
-|---|---|---|
-| 1 | `mcpOAuthClient().exchange` callback takes `iss` | you call `exchange` from an OAuth callback: pass `iss: url.searchParams.get('iss')` to keep the issuer check. Left out, nothing is judged, as before; `mcpIssuerMatches(handshake, iss)` is the check alone |
 
 ## 32.x → 33.0.0, entry by entry
 
