@@ -16,11 +16,14 @@ import {
   one,
   type RenderNode,
   renderNodes,
-  withAttr,
 } from '@ultimat3/core/render-nodes';
 import { FRAMEWORK_CATALOG } from '@ultimat3/i18n';
 import { UI_KEYS } from '../i18n-keys';
+import { iconChevronDown } from '../icons/glyphs/chevron-down';
+import { iconChevronUp } from '../icons/glyphs/chevron-up';
+import { iconChevronsUpDown } from '../icons/glyphs/chevrons-up-down';
 import { DataTable, type DataTableProps } from './DataTable';
+import type { IconGlyph } from './icon-glyph';
 import type { SortState } from './sort-state';
 
 /**
@@ -221,17 +224,17 @@ describe('DataTable', () => {
     });
 
     test('the direction indicator is decoration, and matches the state it indicates', () => {
-      const glyph = (sort: SortState | undefined): unknown =>
-        one(
-          withAttr(byTag(table(sort === undefined ? {} : { sort }), 'span'), 'aria-hidden').filter(
-            (node) => node.props['data-label'] === undefined,
-          ),
-          'indicator',
-        ).props['children'];
+      const drawn = (sort: SortState | undefined): unknown[] => {
+        const nodes = table(sort === undefined ? {} : { sort });
+        const marker = one(byTag(nodes, 'svg'), 'indicator');
+        expect(marker.props['aria-hidden']).toBe('true');
+        return byTag(nodes, 'path').map((path) => path.props['d']);
+      };
+      const paths = (glyph: IconGlyph): unknown[] => glyph.map(([, attrs]) => attrs['d']);
 
-      expect(glyph(undefined)).toBe('↕');
-      expect(glyph({ key: 'name', direction: 'asc' })).toBe('▲');
-      expect(glyph({ key: 'name', direction: 'desc' })).toBe('▼');
+      expect(drawn(undefined)).toEqual(paths(iconChevronsUpDown));
+      expect(drawn({ key: 'name', direction: 'asc' })).toEqual(paths(iconChevronUp));
+      expect(drawn({ key: 'name', direction: 'desc' })).toEqual(paths(iconChevronDown));
     });
   });
 
