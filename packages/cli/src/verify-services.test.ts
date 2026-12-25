@@ -272,30 +272,30 @@ describe('ensureTestServices', () => {
   });
 });
 
+/** Port 1: nobody listens there. A port let go a moment ago is anybody's to take. */
+const NOBODY = 'postgres://u:p@127.0.0.1:1/postgres';
+
 describe('postgresLogin', () => {
   test('a port with no Postgres behind it is unknown, never refused: only a server says no', async () => {
-    const server = Bun.listen({
-      hostname: '127.0.0.1',
-      port: 0,
-      socket: { data: () => undefined },
-    });
-    const url = `postgres://u:p@127.0.0.1:${String(server.port)}/postgres`;
-    server.stop(true);
-    expect(await postgresLogin(url)).toBe('unknown');
+    expect(await postgresLogin(NOBODY)).toBe('unknown');
   });
 });
 
 describe('tcpReachable', () => {
-  test('a listening port answers, and the same port closed does not', async () => {
+  // was: "a listening port answers, and the same port closed does not"
+  test('a listening port answers, and one nobody listens on does not', async () => {
     const server = Bun.listen({
       hostname: '127.0.0.1',
       port: 0,
       socket: { data: () => undefined },
     });
     const url = `postgres://u:p@127.0.0.1:${String(server.port)}/postgres`;
-    expect(await tcpReachable(url)).toBe(true);
-    server.stop(true);
-    expect(await tcpReachable(url)).toBe(false);
+    try {
+      expect(await tcpReachable(url)).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+    expect(await tcpReachable(NOBODY)).toBe(false);
   });
 
   test('a URL that does not parse is unreachable, not a throw', async () => {

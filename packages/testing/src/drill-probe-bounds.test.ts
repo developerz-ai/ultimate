@@ -103,7 +103,8 @@ describe('probeAnswer', () => {
       parked.resolve(new Response(null, { status: 200 }));
       server.stop(true);
     }
-    expect(await probeAnswer(`http://127.0.0.1:${String(port)}/readyz`, 1_000)).toEqual({
+    // Port 1: nobody listens there. The one just let go is anybody's to take.
+    expect(await probeAnswer('http://127.0.0.1:1/readyz', 1_000)).toEqual({
       status: null,
       body: '',
     });

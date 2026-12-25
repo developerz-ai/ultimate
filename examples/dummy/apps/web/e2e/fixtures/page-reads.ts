@@ -87,11 +87,16 @@ export async function readFlag(tab: E2eTab, expression: string): Promise<boolean
   return (await tab.evaluate(`Boolean(${expression})`)) === true;
 }
 
+/** Waits until every island of the page is live, and fails naming one whose mount failed. */
+export async function mounted(tab: E2eTab): Promise<void> {
+  await tab.waitFor(islandsMounted, "the page's islands to mount");
+  const state = await tab.evaluate(islandsMounted);
+  if (typeof state === 'string') fail(state);
+}
+
 /** Click this post's Like once the page's islands are live — never on the server's inert markup. */
 export async function like(tab: E2eTab, postId: string): Promise<void> {
-  await tab.waitFor(islandsMounted, "the page's islands to mount");
-  const mounted = await tab.evaluate(islandsMounted);
-  if (typeof mounted === 'string') fail(mounted);
+  await mounted(tab);
   if (!(await readFlag(tab, clickLike(postId))))
     fail(`no [data-like-button="${postId}"] on the page`);
 }

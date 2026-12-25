@@ -11,11 +11,12 @@ import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only
 import { join } from 'node:path';
 import { paced } from '@ultimat3/core/test-pace';
 import { findChrome, LAUNCHED_CLOSE_MS } from '@ultimat3/scraping/cdp';
-import type { E2eBrowser } from '@ultimat3/testing';
+import type { E2eBrowser, FaultProxy } from '@ultimat3/testing';
 import {
   E2E_BROWSER_OPEN_MS,
   e2eFixtures,
   e2ePage,
+  faultProxy,
   openE2eBrowser,
   openE2eBrowserIfAvailable,
 } from '@ultimat3/testing';
@@ -134,11 +135,13 @@ const chrome = await findChrome(process.env);
 const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const pods: Bun.Subprocess[] = [];
 const browsers: E2eBrowser[] = [];
+const addresses: FaultProxy[] = [];
 
 afterAll(
   async () => {
     for (const pod of pods) pod.kill('SIGTERM');
     for (const browser of browsers) await browser.close();
+    for (const address of addresses) address.close();
     await reapIn(BASE);
     await rm(BASE, { recursive: true, force: true });
   },
@@ -155,10 +158,10 @@ interface Outcome {
 }
 
 /**
- * One `ROLE=web` process of build `id` on `port` (0: any), booted as a container is. A deploy is the
- * old one gone, then the new one on the SAME port and disk: what the open tab sees as a roll.
+ * One `ROLE=web` process of build `id`, booted as a container is, and the port it took. A deploy is
+ * the old one gone, then the new one on the SAME disk; the address the tab knows is `held`'s.
  */
-async function boot(root: string, id: string, port: string): Promise<string> {
+async function boot(root: string, id: string): Promise<number> {
   const previous = pods.at(-1);
   if (previous !== undefined) {
     previous.kill('SIGTERM');
@@ -167,7 +170,7 @@ async function boot(root: string, id: string, port: string): Promise<string> {
   const { DATABASE_URL: _db, S3_ENDPOINT: _s3, NATS_URL: _nats, ...rest } = Bun.env;
   const child = Bun.spawn([process.execPath, 'apps/web/server.ts'], {
     cwd: root,
-    env: { ...rest, NODE_ENV: 'test', ROLE: 'web', PORT: port, METRICS_PORT: '0', BUILD_ID: id },
+    env: { ...rest, NODE_ENV: 'test', ROLE: 'web', PORT: '0', METRICS_PORT: '0', BUILD_ID: id },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -183,8 +186,7 @@ async function boot(root: string, id: string, port: string): Promise<string> {
   const url = /"url":"(?<url>http:[^"]+)"/.exec(started.slice(started.indexOf('ultimate started')))
     ?.groups?.['url'];
   if (url === undefined) return expect.unreachable(`build ${id} did not boot: ${started}`);
-  // `localhost`: a service worker needs a secure context, and that is the insecure origin that is one.
-  return url.replace('127.0.0.1', 'localhost').replace('0.0.0.0', 'localhost').replace(/\/$/, '');
+  return Number(new URL(url).port);
 }
 
 /** Build 0 in a tab, six edited deploys under it, then the click. */
@@ -194,8 +196,20 @@ async function sixDeploys(retain: boolean, realtime = false): Promise<Outcome> {
     await Bun.write(join(root, path), contents);
   }
   await Bun.write(join(root, 'apps/web/site/counter.island.tsx'), island(0, realtime));
-  const base = await boot(root, 'b0', '0');
-  const port = new URL(base).port;
+  let pod = await boot(root, 'b0');
+  // This process holds the tab's address for as long as the tab is open, and the pods change behind
+  // it. A pod's own port is free for the seconds between two pods, and anybody could take it.
+  const held = await faultProxy({
+    target: {
+      hostname: '127.0.0.1',
+      get port() {
+        return pod;
+      },
+    },
+  });
+  addresses.push(held);
+  // `localhost`: a service worker needs a secure context, and that is the insecure origin that is one.
+  const base = `http://localhost:${String(held.port)}`;
   const browser = required ? await openE2eBrowser() : await openE2eBrowserIfAvailable();
   if (browser === undefined)
     return expect.unreachable('a browser was found and then would not open');
@@ -213,7 +227,7 @@ async function sixDeploys(retain: boolean, realtime = false): Promise<Outcome> {
   let build = 0;
   // The harness's own `update()`, handed the deploy the gate's preload hands it: a new BUILD_ID.
   const { update } = e2eFixtures(page, browser.page, async () => {
-    await boot(root, `b${build}`, port);
+    pod = await boot(root, `b${build}`);
   });
   for (let round = 1; round <= DEPLOYS; round += 1) {
     build = round;

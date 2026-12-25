@@ -108,11 +108,8 @@ test('the STARTTLS upgrade is handed to the runtime in the shape it accepts', as
 });
 
 test('a connection refused by nobody listening rejects instead of resolving a dead stream', async () => {
-  const server = startEcho();
-  const port = server.port;
-  server.stop();
-
-  const opened = await bunSmtpStream(target(port)).then(
+  // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
+  const opened = await bunSmtpStream(target(1)).then(
     () => 'resolved',
     () => 'rejected',
   );

@@ -14,10 +14,11 @@ const listenOn = (hostname: string) => {
   }
 };
 
+// was: "a program on %s is seen, and only while it listens"
 test.each([
   ['127.0.0.1', '127.0.0.1'],
   ['::1', '[::1]'],
-] as const)('a program on %s is seen, and only while it listens', (hostname, address) => {
+] as const)('a program on %s is seen, and nobody on an empty port', (hostname, address) => {
   const stranger = listenOn(hostname);
   if (stranger === undefined) return expect(hostname).toBe('::1');
   const { port } = stranger;
@@ -28,7 +29,8 @@ test.each([
   } finally {
     stranger.stop(true);
   }
-  expect(strangersLoopback(port, DEV_BINDING.hostname)).toBeUndefined();
+  // Port 1, not the one just let go: that one is anybody's to take.
+  expect(strangersLoopback(1, DEV_BINDING.hostname)).toBeUndefined();
 });
 
 test('port 0 is nobody’s yet', () => {

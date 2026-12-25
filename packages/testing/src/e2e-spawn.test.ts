@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
 import { answersReady, E2E_APP_STOP_MS, inherited, READY_PROBE_MS, spawnE2eApp } from './e2e-spawn';
-import { loopbackFree } from './free-port';
 
 /** Answers `/readyz`, and `/env` with what it was spawned with — the facts a test can read. */
 const SERVER = `
@@ -311,9 +310,8 @@ describe('unit · the readiness probe asks every address localhost may be', () =
   test('nobody listening, or an app that says 503, is not ready', async () => {
     const port = answer(V4, 0, 503);
     expect(await answersReady(port)).toBe(false);
-    listening.pop()?.stop(true);
-    expect(loopbackFree(port)).toBe(true);
-    expect(await answersReady(port)).toBe(false);
+    // Port 1: nobody listens there. One let go a moment ago is anybody's to take.
+    expect(await answersReady(1)).toBe(false);
   });
 });
 
