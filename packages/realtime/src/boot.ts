@@ -3,8 +3,9 @@
 // last load queued even if islands only read. An app with no island that reads the outbox is served
 // `boot-reader.ts` instead, which carries none of it.
 
+import type { ClientScope } from '@ultimat3/core/page';
 import { CLIENT_OUTBOX_MAX_META } from '@ultimat3/core/page';
-import { type Principal, startBoot } from './page-boot';
+import { startBoot } from './page-boot';
 import { pageOutbox } from './page-outbox';
 import { peekPageRealtime } from './page-store';
 
@@ -33,6 +34,9 @@ function outboxCeiling(): number | undefined {
   const content = doc?.querySelector?.(`meta[name="${CLIENT_OUTBOX_MAX_META}"]`)?.content;
   return typeof content === 'string' ? Number(content) : undefined;
 }
+
+// Declared here, not imported: a type of another module would change `bootPage`'s public declaration.
+type Principal = ClientScope['principal'];
 
 export function bootPage(scope?: { readonly principal: Principal }): Promise<void> {
   return startBoot(outboxOpener(), scope);
