@@ -102,10 +102,14 @@ describe('x doctor · a workflow that runs the gate over one commit', () => {
     await Bun.write(join(tree.path, CI_WORKFLOW_PATH), workflow());
     const result = await reportDoctor(probe({ root: tree.path }));
     expect(result.ok).toBe(true);
-    const { data } = JSON.parse(renderJson(result)) as { data: { warnings: Finding[] } };
+    const { data } = JSON.parse(renderJson(result)) as {
+      data: { warnings: (Finding & { readonly advice?: boolean })[] };
+    };
     const [own] = await ciCheckoutWarnings(tree.path);
     const told = data.warnings.find((one) => one.at === CI_WORKFLOW_PATH);
     expect([told?.cause, told?.fix]).toEqual([own?.cause, own?.fix]);
+    // Nothing is red without it, on this major: `x upgrade` keeps it apart from what an app owes.
+    expect(told?.advice).toBe(true);
   });
 
   test.each([

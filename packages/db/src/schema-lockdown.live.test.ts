@@ -150,9 +150,7 @@ describe.skipIf(!hasPostgres)('live · postgres · who may create where the migr
     }
     await applyScript(migrator, next.up);
     for (const head of heads) {
-      await refused(
-        run(app, plant({ ...head, signature: head.signature.replace('"', '"other_') })),
-      );
+      await refused(run(app, plant({ ...head, signature: `"other_${head.signature.slice(1)}` })));
     }
   });
 

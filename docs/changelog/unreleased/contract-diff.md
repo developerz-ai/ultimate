@@ -1,6 +1,6 @@
 ### Added
 
-- `@ultimat3/cli`: `x upgrade` and `x doctor` name the workflow that gives `contract-diff` nothing to compare. A job in `.github/workflows/` that runs the gate over a checkout of one commit is a warning with the file, the job and the step to paste above the gate; a checkout with `persist-credentials: false` gets a step that brings the job's token. A workflow that fetches its base, or checks out the whole history, is not named (#1977).
+- `@ultimat3/cli`: `x upgrade` and `x doctor` name the workflow that gives `contract-diff` nothing to compare. A job in `.github/workflows/` that runs the gate over a checkout of one commit is named with the file, the job and the step to paste above the gate. It is advice and no edit is owed: `x upgrade` prints it in words of its own and lists it in `data.advice[]`, apart from `doctorWarnings[]`; a checkout with `persist-credentials: false` gets a step that brings the job's token. A workflow that fetches its base, or checks out the whole history, is not named (#1977).
 
 ### Changed
 

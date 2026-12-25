@@ -58,11 +58,12 @@ const asJson = (warning: Finding): JsonValue => ({
   fix: warning.fix,
   ...(warning.docs === undefined ? {} : { docs: warning.docs }),
   ...(warning.at === undefined ? {} : { at: warning.at }),
+  ...(warning.meta?.['advice'] === true ? { advice: true } : {}),
 });
 
 /**
  * The warnings, on a result `x doctor` already decided: `data.warnings[]` (`{ code, cause, fix,
- * docs, at }`) for a machine, a line each for a person. `ok`, the summary and findings stay.
+ * docs, at, advice? }`) for a machine, a line each for a person. `ok`, the summary and findings stay.
  */
 export function withDoctorWarnings(
   result: CommandResult,

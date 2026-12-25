@@ -68,6 +68,8 @@ function warning(path: string, { job, depth, credential, dead }: ShallowGateJob)
     fix: `${credential ? WITH_TOKEN : ALONE}   # in ${quoteArg(singleLine(path))}, job ${quoteArg(singleLine(job))}, above the step that runs the gate`,
     docs: errorDocsUrl(code),
     at: path,
+    // Nothing is red without the line, on this major: `x upgrade` keeps it apart from what is owed.
+    meta: { advice: true },
   };
 }
 
