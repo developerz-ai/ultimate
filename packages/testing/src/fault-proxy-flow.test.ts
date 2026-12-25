@@ -144,6 +144,7 @@ describe('faultProxy at its edges', () => {
       mode: { kind: 'refuse' },
     });
     opened.proxy = proxy;
+    // Let go on purpose: red too if another process takes the port until `pass`, milliseconds later.
     const first = await dial(proxy.port).then(
       () => 'connected',
       () => 'refused',

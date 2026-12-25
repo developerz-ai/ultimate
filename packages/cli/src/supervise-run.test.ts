@@ -85,6 +85,7 @@ describe('unit · runSupervised', () => {
     for (const child of children) child.exit(0);
     expect(await done).toBe(0);
     // The container's probe goes with the supervisor.
+    // Let go on purpose: red too if another process takes the port before this dial, milliseconds later.
     expect(await status(port, '/healthz')).toBe(0);
   });
 });

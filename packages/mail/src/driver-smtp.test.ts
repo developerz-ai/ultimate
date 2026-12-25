@@ -206,11 +206,9 @@ test('a cleartext server without STARTTLS is refused when insecure sending is no
 });
 
 test('a refused connection is a transient send failure, not a bare socket error', async () => {
-  const server = startLocalSmtp();
-  const port = server.port;
-  server.stop();
   const driver = smtpMailDriver({
-    url: `smtp://127.0.0.1:${port}`,
+    // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
+    url: 'smtp://127.0.0.1:1',
     from: FROM,
     allowInsecure: true,
     timeoutMs: 1_000,
