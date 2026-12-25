@@ -62,9 +62,10 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   `statement-funnel.ts` (`sendOn`/`runOn`), `copy-in.ts`, `pool-gate.ts`, `pool-sweep.ts`, `pool-retire.ts`,
   `pool-listeners.ts` and `pool-timer.ts` hold the rest.
 - **`statement-cancel.ts` cancels a POOLED `select` in flight when the ambient `ctx.signal` aborts** (`57014` on the server; `X_ABORTED`, or the coded reason itself). Never a write, never a pin, never a statement sent after the abort. README.
+- **`prepared-reads.ts`: a framed read in one flush**, always `READ ONLY`, every value bound; any doubt is three messages. Full rule: `docs/history/db.md`.
 - **`pool-gate.ts` is the one count of `max`** (`takeSlot`/`freeSlot`), per pool; a wait past `acquireTimeoutMs` is `X_DB_POOL_EXHAUSTED`. Full rule: `docs/history/db.md`.
-- **`pool-sweep.ts`: an unanswered statement retires the pool** (`statementTimeoutMs + UNANSWERED_GRACE_MS`), pooled or pinned; age is ticks that fired, never a clock. Full rule: `docs/history/db.md`.
-- **`pool-pins.ts`: a pin is swept against ITS bound** (a `statement_timeout` it set; the role's after `COMMIT`/`ROLLBACK`); after a miss it sends nothing. `reserve()` passes `reserveWithin` what the gate left of one budget. **`pool-listeners.ts` holds `client.listen`** and re-dials every session on a retirement, with backoff.
+- **`pool-sweep.ts`: an unanswered statement retires the pool**, pooled or pinned; age is ticks that fired, never a clock. Full rule: `docs/history/db.md`.
+- **`pool-pins.ts`: a pin is swept against ITS bound**; after a miss it sends nothing. Same file. **`pool-listeners.ts` holds `client.listen`** and re-dials every session on a retirement, with backoff.
 - **`pooler.ts` owns the pooler**: `postgresClient({ env })` is the one reader; everything after asks `client.pooler`. Never a detection. `pooler.live.test.ts`.
 - **`idleInTransactionMs` is sent beside `statement_timeout`**; a pooler refusing it is `X_DB_POOLER_OPTIONS_REFUSED`. Full rule: `docs/history/db.md`.
 - **`libpq-options.ts` merges the framework's `options` into the operator's**: the framework wins

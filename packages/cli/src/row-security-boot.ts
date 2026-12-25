@@ -8,6 +8,7 @@ import {
   assertRowSecurityBinds,
   db,
   holdMigratorRole,
+  type PostgresClient,
   raw,
   rowSecureClientWithReach,
   serveAsAppRole,
@@ -38,6 +39,9 @@ export async function armRowSecurity(
   const ambient = db();
   if (options.embedded === true) await serveAsAppRole(ambient);
   await assertRowSecurityBinds(ambient);
+  // Every bare read carries a transaction from here on: a part of the pool sends the two in one round
+  // trip. PGlite and a primary with a replica have no such part, and answer as before.
+  (ambient as Partial<PostgresClient>).keepForFramedReads?.();
   // Read as the serving role, before the wrapper: which tables a bare read may skip the framing for,
   // read again on every migration (`SCHEMA_CHANGED_CHANNEL`).
   const reach = await watchRowSecurityReach(ambient);
