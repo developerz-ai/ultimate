@@ -196,14 +196,14 @@ async function sixDeploys(retain: boolean, realtime = false): Promise<Outcome> {
     await Bun.write(join(root, path), contents);
   }
   await Bun.write(join(root, 'apps/web/site/counter.island.tsx'), island(0, realtime));
-  let pod = await boot(root, 'b0');
+  let currentPort = await boot(root, 'b0');
   // This process holds the tab's address for as long as the tab is open, and the pods change behind
   // it. A pod's own port is free for the seconds between two pods, and anybody could take it.
   const held = await faultProxy({
     target: {
       hostname: '127.0.0.1',
       get port() {
-        return pod;
+        return currentPort;
       },
     },
   });
@@ -227,7 +227,7 @@ async function sixDeploys(retain: boolean, realtime = false): Promise<Outcome> {
   let build = 0;
   // The harness's own `update()`, handed the deploy the gate's preload hands it: a new BUILD_ID.
   const { update } = e2eFixtures(page, browser.page, async () => {
-    pod = await boot(root, `b${build}`);
+    currentPort = await boot(root, `b${build}`);
   });
   for (let round = 1; round <= DEPLOYS; round += 1) {
     build = round;
