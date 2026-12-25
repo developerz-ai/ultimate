@@ -45,7 +45,7 @@ ${hydrateRuntime([{ islandId: 'one-1', strategy: 'idle', entry }])}</body></html
 
 const chrome = await findChrome(process.env);
 const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
-/** The runtime looks 1 to 3 s after the failure, and asks at most 3 s after a `retry-after: 1`. */
+/** The runtime looks 1 to 3 s after the failure, and imports as long after that as the answer says. */
 const WAIT_MS = 15_000;
 const TIMEOUT_MS = 2 * WAIT_MS + 4 * DEFAULT_CDP_TIMEOUT_MS;
 
@@ -125,16 +125,16 @@ describe.skipIf(chrome === undefined && !required)('an island whose script did n
   );
 
   test(
-    'gone for good: one look by itself, then only a press asks',
+    'gone for good: one look and one import by itself, then only a press asks',
     async () => {
       await open('gone');
-      await seen(2);
+      await seen(3);
       // real-clock: "and no more" has no event; the runtime would have asked within 3 s.
       await Bun.sleep(3_500);
-      expect(times('entry.js')).toBe(2);
-      await tab().evaluate("void document.querySelector('button').click()");
-      await seen(3);
       expect(times('entry.js')).toBe(3);
+      await tab().evaluate("void document.querySelector('button').click()");
+      await seen(4);
+      expect(times('entry.js')).toBe(4);
     },
     TIMEOUT_MS + 5_000,
   );
