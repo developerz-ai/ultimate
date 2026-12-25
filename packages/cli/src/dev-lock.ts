@@ -365,6 +365,21 @@ async function claimOrClearStale(
   });
 }
 
+/** The refusal of a port somebody holds: who does, and a pair that is free when asked. */
+export async function portInUse(
+  input: Pick<PreflightInput, 'port' | 'hostname' | 'portBound' | 'holder'>,
+): Promise<DevPortInUseError> {
+  const bound = input.portBound ?? isPortBound;
+  return new DevPortInUseError({
+    port: input.port,
+    // A pair, never `port + 1`: `x dev` binds two ports, so the holder is most often another
+    // `x dev` whose sync role already sits on `port + 1`. Asked, because a third may sit on the
+    // next pair, and a fix naming it fails again.
+    suggestion: await freeDevPortPair(input.port, (port) => !bound(port, input.hostname)),
+    holder: await (input.holder ?? portOwner)(input.port),
+  });
+}
+
 /**
  * Run before anything boots, and it CLAIMS: it returns holding the directory, never having merely
  * looked at it.
@@ -407,14 +422,7 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
     // left behind would answer that command with X_DEV_ALREADY_RUNNING naming the process that
     // just exited on it.
     release();
-    throw new DevPortInUseError({
-      port: input.port,
-      // A pair, never `port + 1`: `x dev` binds two ports, so the holder is most often another
-      // `x dev` whose sync role already sits on `port + 1`. Asked, because a third may sit on the
-      // next pair, and a fix naming it fails again.
-      suggestion: await freeDevPortPair(input.port, (port) => !bound(port, input.hostname)),
-      holder: await (input.holder ?? portOwner)(input.port),
-    });
+    throw await portInUse(input);
   }
   return { clearedStale, release };
 };

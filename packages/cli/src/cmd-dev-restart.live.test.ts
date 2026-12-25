@@ -61,6 +61,22 @@ const body = async (url: string): Promise<string> => {
   }
 };
 
+/** Binds `port` as soon as it is free and holds it for `ms`; `true` once it is given back. */
+const takeAndKeep = async (port: number, ms: number): Promise<boolean> => {
+  for (;;) {
+    try {
+      const other = Bun.serve({ port, hostname: 'localhost', fetch: () => new Response('other') });
+      // real-clock: the next child boots on its own time while the port is somebody else's
+      await Bun.sleep(ms);
+      await other.stop(true);
+      return true;
+    } catch {
+      // real-clock: the first child still serves on it, until its drain is over
+      await Bun.sleep(5);
+    }
+  }
+};
+
 // A timed-out test never reaches its `finally`; this is what still reaps its children.
 afterEach(async () => {
   await reapIn(ROOT);
@@ -73,10 +89,10 @@ describe('x dev restarts on a save it cannot serve in process', () => {
       await rm(ROOT, { recursive: true, force: true });
       for (const [path, contents] of Object.entries(FILES))
         await Bun.write(join(ROOT, path), contents);
-      // `--port 0`: the supervisor pins ONE free port, so the second child binds the first's.
+      // `--port 0`: the first child takes a port from the kernel, and the second binds that one.
       // Its own scrape port, and an EPHEMERAL one (`METRICS_PORT=0`): the default 9090 may be a
       // developer's running `x dev`, and a port probed free and then released here is one the
-      // supervisor's own `--port 0` pick could be handed next — the X_PORT_IN_USE this test once
+      // kernel could hand to `--port 0` next — the X_PORT_IN_USE this test once
       // failed on. A port the kernel picks while the web port is held can never equal it.
       const child = Bun.spawn(['bun', BIN, 'dev', '--port', '0', '--json'], {
         cwd: ROOT,
@@ -97,6 +113,9 @@ describe('x dev restarts on a save it cannot serve in process', () => {
         allowHost(new URL(url).host);
         expect(await body(`${url}/greet`)).toContain('greeting one');
 
+        // Somebody takes the port the moment the first child lets it go, and keeps it for longer
+        // than the next one needs to reach it (#1893): that child waits, it never ends `x dev`.
+        const between = takeAndKeep(port, 3_000);
         await Bun.write(join(ROOT, SERVICE), FILES[SERVICE]?.replace('one', 'two') ?? '');
         // The verdict is what the port SERVES, never which `restarting:` line came first: the wait
         // was `waitFor(logs, 'restarting:')` then `toContain(SERVICE)`, so any earlier restart line
@@ -111,6 +130,7 @@ describe('x dev restarts on a save it cannot serve in process', () => {
           served = await body(`${url}/greet`);
         }
         expect(served).toContain('greeting two');
+        expect(await between).toBe(true);
         // Served by a fresh child: an in-process re-import prints no restart line.
         expect(logs.seen()).toContain('restarting: ');
         for (const pid of descendantsOf(child.pid)) started.add(pid);

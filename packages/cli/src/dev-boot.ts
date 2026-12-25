@@ -75,6 +75,8 @@ export interface DevServer {
 export interface StartDevOptions {
   readonly root: string;
   readonly port: number;
+  /** `StartRolesOptions.webPort`: where the web role binds when that is not `port`. */
+  readonly webPort?: () => Promise<number>;
   /**
    * The interface every socket binds (`WebBinding` is one decision): `x dev --host`. Absent is
    * loopback. `/_x` answers a loopback peer and Host whatever this says (`hostRefusal`).
@@ -298,6 +300,7 @@ async function bootDev(
   const running = await startRoles({
     roles: options.roles ?? DEV_ROLES,
     port: options.port,
+    ...(options.webPort === undefined ? {} : { webPort: options.webPort }),
     // Dev-mode whatever the interface: a wider bind is still a development process.
     ...(options.hostname === undefined ? {} : { http: { dev: true, hostname: options.hostname } }),
     ...(options.tls === undefined ? {} : { tls: options.tls }),

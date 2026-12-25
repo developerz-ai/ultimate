@@ -142,7 +142,9 @@ drain cut off a job running past `drain.deadlineMs` with `X_DRAINING` and the ne
 again), printing `restart waits for <n> running job(s) to finish — …` while it waits, `Ctrl-C`
 cutting the wait short at the drain deadline — then drains, releases the port, the lock
 and the embedded Postgres, and exits `75`; the supervisor boots a fresh child on the same port
-(`--port 0` is pinned to one free port before the first boot). Every other save stays the in-process
+(under `--port 0` the first child takes one from the kernel and every later one comes back on it; the
+sync and the metrics port are new each time). A port somebody took in between is waited for, up to
+10 s, then refused as `X_PORT_IN_USE`. Every other save stays the in-process
 reload above, and `Ctrl-C` stops both. `--once` and an embedded `startDev()` are unsupervised: there
 the save is `X_DEV_RESTART_REQUIRED` on `/_x` (or `startDev({ onRestart })` is called). With
 `--json`, each child prints its own ready document. Until 22.12 such a save logged `reloaded` and

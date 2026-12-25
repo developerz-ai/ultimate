@@ -8,6 +8,7 @@
 // a fresh one on the same port. Every other save stays the in-process reload it was — a restart is
 // paid only where nothing else works.
 
+import { isJsonObject } from '@ultimat3/core';
 import type { StalePin } from './app-reload-graph';
 import { devSpec } from './cmd-dev-spec';
 import type { DevChildLeaving, DevDrainMessage } from './dev-child-watch';
@@ -17,9 +18,8 @@ import {
   startDevChildWatch,
   supervisorPid,
 } from './dev-child-watch';
-import { devPortFor } from './dev-port';
+import { DEV_PORT_ENV } from './dev-port';
 import { type RetiringWorker, retireThenDrain } from './dev-restart-retire';
-import { PORT_RANGE } from './flag-number';
 import { msg } from './messages';
 import type { Finding } from './output';
 import { parseArgs } from './parse';
@@ -34,7 +34,7 @@ export const DEV_RESTART_EXIT_CODE = 75;
 /** What `dispatch` exits with for a command that threw: a boot the app's own code refused. */
 const BOOT_FAILED = 1;
 
-/** What the supervisor runs the child with: the argv, its port pinned. */
+/** What the supervisor runs the child with. */
 export interface DevSupervision {
   readonly argv: readonly string[];
 }
@@ -42,76 +42,21 @@ export interface DevSupervision {
 /**
  * Whether this `x …` invocation is a supervised `x dev`, and with what child argv. Not for the
  * child itself, `--once` (it boots, reports and exits — nothing to restart), `--help`, or an argv
- * the parse refuses (`dispatch` reports that, in the child's place). `--port 0` is pinned to one
- * free port here, so a restarted child binds the address the first one printed.
+ * the parse refuses (`dispatch` reports that, in the child's place). `--port 0` stays as typed: the
+ * first child binds it and says what it got (`heard`), so nobody can take the port in between.
  */
 export function devSupervision(
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
-  pickPort: () => number,
 ): DevSupervision | undefined {
   if (argv[0] !== 'dev' || env[DEV_CHILD_ENV] === '1') return undefined;
   try {
     const args = parseArgs(argv, [devSpec]);
     if (args.help || args.flags.get('once') === true) return undefined;
-    return { argv: devPortFor(args, env) === 0 ? withPort(argv, pickPort()) : argv };
+    return { argv };
   } catch {
     return undefined;
   }
-}
-
-/** A port the OS hands out for `0`, released at once — the candidate `freeDevPort` checks. */
-const kernelPort = (): number => {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-  const port = probe.port ?? 0;
-  probe.stop(true);
-  return port;
-};
-
-/** Whether `port` can be bound right now: `Bun.serve` refusing it is the answer, not an error. */
-const portBindable = (port: number): boolean => {
-  try {
-    Bun.serve({ port, fetch: () => new Response() }).stop(true);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** Kernel candidates tried for a free PAIR before the last one is handed back unchecked. */
-const PAIR_ATTEMPTS = 16;
-
-/**
- * A port whose PAIR nothing holds right now — what `--port 0` is pinned to. `x dev` binds the web
- * role on `port` and the sync role on `port + 1` (`syncPortFor`), so a port the kernel says is
- * free proves nothing about its neighbour: asking for one alone failed the boot `X_PORT_IN_USE`
- * on a busy box whenever the neighbour was taken (`cmd-dev-orphan.live.test.ts`, 2026-10-07).
- */
-export function freeDevPort(
-  pick: () => number = kernelPort,
-  bindable: (port: number) => boolean = portBindable,
-): number {
-  let port = 0;
-  for (let attempt = 0; attempt < PAIR_ATTEMPTS; attempt += 1) {
-    port = pick();
-    if (port > 0 && port < PORT_RANGE.max && bindable(port + 1)) return port;
-  }
-  return port;
-}
-
-/** `argv` with every `--port` removed and `--port <port>` appended. */
-function withPort(argv: readonly string[], port: number): readonly string[] {
-  const out: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index] ?? '';
-    if (token === '--port') {
-      index += 1;
-      continue;
-    }
-    if (token.startsWith('--port=')) continue;
-    out.push(token);
-  }
-  return [...out, '--port', String(port)];
 }
 
 /** The child as the loop sees it — `Bun.spawn`'s answer, narrowed so a test can hand one in. */
@@ -126,6 +71,15 @@ export interface DevChild {
 
 /** What a child sends its supervisor once it serves. */
 const BOOTED = 'x-dev-booted';
+
+/** What a child with a web role sends before it: the port that role bound. */
+interface DevPortMessage {
+  readonly type: 'x-dev-port';
+  readonly port: number;
+}
+
+const isDevPortMessage = (message: unknown): message is DevPortMessage =>
+  isJsonObject(message) && message['type'] === 'x-dev-port' && typeof message['port'] === 'number';
 
 /**
  * Asks the child to drain: a `drain` message over IPC, on every platform — on Windows
@@ -166,12 +120,14 @@ export interface SuperviseDevInput {
   readonly spawn?: (
     command: readonly string[],
     env: Record<string, string | undefined>,
+    heard: (message: unknown) => void,
   ) => DevChild;
 }
 
 const spawnInherited = (
   command: readonly string[],
   env: Record<string, string | undefined>,
+  heard: (message: unknown) => void,
 ): DevChild => {
   let booted = false;
   const child = Bun.spawn([...command], {
@@ -179,9 +135,10 @@ const spawnInherited = (
     stdout: 'inherit',
     stderr: 'inherit',
     env,
-    // The channel `stopChild` drains over; the child says one thing back.
+    // The channel `stopChild` drains over; the child says its port and that it came up.
     ipc: (message) => {
       booted ||= message === BOOTED;
+      heard(message);
     },
   });
   return {
@@ -209,6 +166,11 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
   let running = false;
   let restarted = false;
   let stopping = false;
+  /** What the last child that served was on: the next one takes it over, `--port 0` included. */
+  let port: number | undefined;
+  const heard = (message: unknown): void => {
+    if (isDevPortMessage(message)) port = message.port;
+  };
   const stopped = new AbortController();
   const forward = (signal: 'SIGINT' | 'SIGTERM') => (): void => {
     stopping = true;
@@ -225,11 +187,17 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
   process.on('exit', onExit);
   try {
     for (;;) {
-      child = spawn([process.execPath, input.bin, ...input.argv], {
-        ...input.env,
-        [DEV_CHILD_ENV]: '1',
-        [DEV_SUPERVISOR_PID_ENV]: String(process.pid),
-      });
+      child = spawn(
+        [process.execPath, input.bin, ...input.argv],
+        {
+          ...input.env,
+          [DEV_CHILD_ENV]: '1',
+          [DEV_SUPERVISOR_PID_ENV]: String(process.pid),
+          // Said even when there is none: this `x dev` may itself run under another's child.
+          [DEV_PORT_ENV]: port === undefined ? undefined : String(port),
+        },
+        heard,
+      );
       running = true;
       const code = await child.exited;
       running = false;
@@ -282,9 +250,10 @@ export interface ChildRestart {
   /**
    * The worker this child booted, handed over once `startDev` returns: a restart retires it before
    * the drain, so a save never cancels a running job (`dev-restart-retire.ts`). `null` for a child
-   * running no worker role. The supervisor is told the child came up.
+   * running no worker role. The supervisor is told the child came up, and on which `port`: absent
+   * for a child running no web role.
    */
-  readonly adopt: (worker: RetiringWorker | null) => void;
+  readonly adopt: (worker: RetiringWorker | null, port?: number) => void;
 }
 
 /**
@@ -333,9 +302,11 @@ export function childRestart(
         void retire(worker);
       },
     },
-    adopt: (booted) => {
+    adopt: (booted, port) => {
       worker = booted;
-      if (watched !== undefined) process.send?.(BOOTED);
+      if (watched === undefined) return;
+      if (port !== undefined) process.send?.({ type: 'x-dev-port', port } satisfies DevPortMessage);
+      process.send?.(BOOTED);
     },
     exit: () => {
       if (leaving === 'restart') process.exit(DEV_RESTART_EXIT_CODE);

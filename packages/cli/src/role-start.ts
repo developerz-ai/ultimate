@@ -133,6 +133,7 @@ function rateLimitStoreFor(options: StartRolesOptions): RateLimitStore | undefin
  */
 function startWeb(
   options: StartRolesOptions,
+  port: number,
   devices: readonly DeviceMount[],
   mount?: WebSocketMount<SyncWs>,
 ): ServerHandle {
@@ -165,7 +166,7 @@ function startWeb(
     // process emits and the scope of the store it installed are facts only the boot has.
     config: defineHttpConfig(
       mergeHttpConfig(configuredHttp(), {
-        port: options.port,
+        port,
         dev: binding.dev,
         buildId: options.buildId,
         hostname: binding.hostname,
@@ -307,7 +308,14 @@ export async function startRoles(options: StartRolesOptions): Promise<RunningRol
     let releaseSync = prepared?.stop ?? null;
     let server: ServerHandle | null;
     try {
-      server = selected.includes('web') ? startWeb(options, devices.mounts, prepared?.mount) : null;
+      server = selected.includes('web')
+        ? startWeb(
+            options,
+            (await options.webPort?.()) ?? options.port,
+            devices.mounts,
+            prepared?.mount,
+          )
+        : null;
     } catch (error) {
       await releaseSync?.().catch(() => undefined);
       throw error;

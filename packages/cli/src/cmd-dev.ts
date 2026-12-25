@@ -15,7 +15,7 @@ import { startDev } from './dev-boot';
 import { dashboardUrl, devHostFor } from './dev-host';
 import { clearLock, preflight, writeLock } from './dev-lock';
 import { teeDevLog } from './dev-log';
-import { devPortFor } from './dev-port';
+import { claimDevPort, devPortFor, KEPT_PORT_WAIT_MS, keptDevPort } from './dev-port';
 import { childRestart } from './dev-supervisor';
 import { certificateNames } from './dev-tls';
 import { devCertificate } from './dev-tls-cache';
@@ -68,7 +68,10 @@ export const devCommand: CliCommand = {
     const root = requireAppRoot('dev', ctx.cwd).dir;
     // Validated, not `parseInt`'d: `x dev --port abc` handed `NaN` to `Bun.serve`, which binds an
     // arbitrary port — a dev server reachable at an address nothing printed.
-    const port = devPortFor(ctx.args, ctx.env);
+    const asked = devPortFor(ctx.args, ctx.env);
+    // A restart comes back on the port it left, also when that was the kernel's answer to 0.
+    const kept = keptDevPort(asked, ctx.env);
+    const port = kept ?? asked;
     const hostname = devHostFor(ctx.args);
     const roles = selectRoles(flagString(ctx.args, 'role'));
     // BEFORE anything boots. Both failures this catches were reachable and both reported the wrong
@@ -84,6 +87,8 @@ export const devCommand: CliCommand = {
       // refuse a boot that a neighbour on one LAN interface does not actually block.
       hostname,
       embeddedDb: services.db.mode === 'embedded',
+      // A kept port is waited for where it is bound; one just typed is refused here, before a boot.
+      ...(kept === undefined ? {} : { portBound: () => false }),
     });
     // The directory is CLAIMED from here down, so a boot that throws has to give it back — the
     // `releaseBoot` shape, with one acquisition. Without it the first failed `x dev` in a shell
@@ -108,7 +113,8 @@ export const devCommand: CliCommand = {
     const warnMisplaced = misplacedWarner(root);
     const server = await startDev({
       root,
-      port,
+      port: asked,
+      webPort: () => claimDevPort(port, hostname, kept === undefined ? 0 : KEPT_PORT_WAIT_MS),
       hostname,
       ...(tls === undefined ? {} : { tls: { cert: tls.cert, key: tls.key } }),
       roles,
@@ -126,8 +132,9 @@ export const devCommand: CliCommand = {
       untee();
       throw error;
     });
+    const bound = Number(new URL(server.url).port) || port;
     // A restart retires this worker before it drains, so a save never cancels a running job.
-    restart.adopt(server.running.worker);
+    restart.adopt(server.running.worker, server.running.server === null ? undefined : bound);
     await warnMisplaced();
     // A specific non-loopback bind has no loopback listener, and `/_x` answers loopback only.
     const introspect = dashboardUrl(server.url);
@@ -198,7 +205,7 @@ export const devCommand: CliCommand = {
     const claim = (): Promise<void> =>
       writeLock(services.stateDir, {
         pid: process.pid,
-        port,
+        port: bound,
         url: server.url,
         startedAt: new Date().toISOString(),
       });

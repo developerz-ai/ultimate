@@ -88,8 +88,7 @@ export const loopbackFree = (
 /**
  * A free port whose NEIGHBOUR is free too, both ones a browser opens. `x dev` binds the web role on
  * `port` and the sync node on `port + 1`, so a lone free port whose neighbour another process held
- * was an e2e app that listened, failed its sync bind and exited before `/readyz` — the CLI's own
- * `freeDevPort` rule (`dev-supervisor.ts`), which this package cannot import. A candidate is held
+ * was an e2e app that listened, failed its sync bind and exited before `/readyz`. A candidate is held
  * while the next is asked for, as a refused port is, so the walk ends. The candidate itself is held
  * on Bun's dual-stack `::`, which covers both loopbacks; the neighbour is asked of each. Neither
  * is one of `taken` — the ports an earlier, clashed attempt was handed (`bindFreePorts`).

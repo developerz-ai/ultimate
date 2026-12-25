@@ -20,6 +20,12 @@ export const DEV_ROLES: readonly Role[] = ['web', 'sync', 'worker', 'scheduler']
 export interface StartRolesOptions {
   readonly roles: readonly Role[];
   readonly port: number;
+  /**
+   * The web role's port, asked for at the moment it binds; absent, it is `port`. The other roles
+   * still go by `port`: under 0 each takes its own from the kernel, on every restart of `x dev`,
+   * while the web role comes back on the one it had.
+   */
+  readonly webPort?: () => Promise<number>;
   readonly buildId: string;
   readonly runtime: RunningServices;
   /** Routes the web role serves: `/_x`, the actions, the pages. */

@@ -5,13 +5,13 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { tempTree } from '@ultimat3/testing';
 import { DEV_SUPERVISOR_PID_ENV } from './dev-child-watch';
+import { DEV_PORT_ENV } from './dev-port';
 import type { DevChild } from './dev-supervisor';
 import {
   childRestart,
   DEV_CHILD_ENV,
   DEV_RESTART_EXIT_CODE,
   devSupervision,
-  freeDevPort,
   restartFinding,
   restartReason,
   stopChild,
@@ -19,32 +19,25 @@ import {
 } from './dev-supervisor';
 import { settled } from './dev-turns-fixture';
 
-const pick = (): number => 4242;
-
 describe('unit · devSupervision', () => {
   test('`x dev` is supervised with its argv as typed', () => {
-    expect(devSupervision(['dev', '--port', '3001'], {}, pick)).toEqual({
+    expect(devSupervision(['dev', '--port', '3001'], {})).toEqual({
       argv: ['dev', '--port', '3001'],
     });
   });
 
-  test('`--port 0` is pinned to one free port, so a restarted child binds the same one', () => {
-    expect(devSupervision(['dev', '--port', '0', '--json'], {}, pick)?.argv).toEqual([
-      'dev',
-      '--json',
-      '--port',
-      '4242',
-    ]);
-    expect(devSupervision(['dev', '--port=0'], {}, pick)?.argv).toEqual(['dev', '--port', '4242']);
-    expect(devSupervision(['dev'], { PORT: '0' }, pick)?.argv).toEqual(['dev', '--port', '4242']);
+  test('`--port 0` stays as typed: the child binds it, so nobody can take the port before', () => {
+    const argv = ['dev', '--port', '0', '--json'];
+    expect(devSupervision(argv, {})?.argv).toEqual(argv);
+    expect(devSupervision(['dev'], { PORT: '0' })?.argv).toEqual(['dev']);
   });
 
   test('never the child, `--once`, `--help`, another command, or an argv the parse refuses', () => {
-    expect(devSupervision(['dev'], { [DEV_CHILD_ENV]: '1' }, pick)).toBeUndefined();
-    expect(devSupervision(['dev', '--once'], {}, pick)).toBeUndefined();
-    expect(devSupervision(['dev', '--help'], {}, pick)).toBeUndefined();
-    expect(devSupervision(['build'], {}, pick)).toBeUndefined();
-    expect(devSupervision(['dev', '--bogus'], {}, pick)).toBeUndefined();
+    expect(devSupervision(['dev'], { [DEV_CHILD_ENV]: '1' })).toBeUndefined();
+    expect(devSupervision(['dev', '--once'], {})).toBeUndefined();
+    expect(devSupervision(['dev', '--help'], {})).toBeUndefined();
+    expect(devSupervision(['build'], {})).toBeUndefined();
+    expect(devSupervision(['dev', '--bogus'], {})).toBeUndefined();
   });
 });
 
@@ -57,36 +50,6 @@ const fakeChildren = (codes: readonly number[]) => {
   };
   return { spawned, spawn };
 };
-
-describe('unit · freeDevPort picks a free PAIR', () => {
-  test('a candidate whose neighbour is taken is skipped: x dev binds port and port + 1', () => {
-    const candidates = [20_904, 31_000];
-    const taken = new Set([20_905]);
-    expect(
-      freeDevPort(
-        () => candidates.shift() ?? 0,
-        (port) => !taken.has(port),
-      ),
-    ).toBe(31_000);
-  });
-
-  test('the top of the range is never a candidate: its neighbour is not a port', () => {
-    const candidates = [65_535, 40_000];
-    expect(
-      freeDevPort(
-        () => candidates.shift() ?? 0,
-        () => true,
-      ),
-    ).toBe(40_000);
-  });
-
-  test('a real call answers a port whose neighbour binds', () => {
-    const port = freeDevPort();
-    expect(port).toBeGreaterThan(0);
-    const pair = Bun.serve({ port: port + 1, fetch: () => new Response() });
-    pair.stop(true);
-  });
-});
 
 describe('unit · superviseDev', () => {
   test('a restart exit boots the next child with the same argv; any other code is the answer', async () => {
@@ -101,6 +64,28 @@ describe('unit · superviseDev', () => {
     expect(spawned).toHaveLength(3);
     expect(spawned[2]?.command.slice(1)).toEqual(['/x/bin.ts', 'dev', '--port', '1']);
     expect(spawned.every((child) => child.env[DEV_CHILD_ENV] === '1')).toBe(true);
+  });
+
+  // #1893: the port of `--port 0` was picked, let go, and bound seconds later by the first child.
+  test('a restarted child is told the port the one before it served on, the first one none', async () => {
+    const said = [40_681, 40_681, undefined];
+    const given: (string | undefined)[] = [];
+    const spawn = (
+      _command: readonly string[],
+      env: Record<string, string | undefined>,
+      heard: (message: unknown) => void,
+    ): DevChild => {
+      const port = said[given.length];
+      given.push(env[DEV_PORT_ENV]);
+      heard('x-dev-booted');
+      if (port !== undefined) heard({ type: 'x-dev-port', port });
+      const code = given.length < 3 ? DEV_RESTART_EXIT_CODE : 0;
+      return { exited: Promise.resolve(code), kill: () => undefined };
+    };
+    // Set in the environment `x dev` was started from: another one's, and never this one's.
+    const env = { [DEV_PORT_ENV]: '3999' };
+    await superviseDev({ bin: '/x/bin.ts', argv: ['dev', '--port', '0'], env, spawn });
+    expect(given).toEqual([undefined, '40681', '40681']);
   });
 
   // A syntax error in `app.config.ts`, saved under a running `x dev`: the child that read it could
