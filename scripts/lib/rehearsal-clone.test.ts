@@ -120,6 +120,21 @@ describe('the clone', () => {
     expect(app.fix).toEndWith('# in a fresh clone of /work/mono, in console/');
   });
 
+  test('what bun or git printed over many lines is one line of the cause', async () => {
+    const source = { dir: '/work/app', top: '/work/app', prefix: '', commit: 'a' };
+    const printed =
+      'bun install v1.5.0\n\u001b[31merror\u001b[0m: no version\r\n  fix:   x doctor\n';
+    expect(installFailed(source, '/t/clone', '/t/clone', printed).cause).toEndWith(
+      String.raw`failed: bun install v1.5.0\n\u001b[31merror\u001b[0m: no version\r\n  fix:   x doctor`,
+    );
+    const gone = { ...source, top: join(trees.make('rehearsal-gone-'), 'nowhere') };
+    const refused = await cloneApp(gone, trees.make('rehearsal-into-'), import.meta.dir, Bun.env)
+      .then(() => expect.unreachable('cloned a directory that is not there'))
+      .catch((error: { cause: string }) => error);
+    expect(refused.cause).toContain('git clone failed: ');
+    expect(refused.cause).not.toContain('\n');
+  });
+
   test('a directory with nothing to upgrade is said so before anything is cloned', async () => {
     await using plain = await repo({ 'package.json': '{"name":"plain"}' });
     expect(await appSource(plain.path, Bun.env)).toContain('no package.json with an @ultimat3/*');

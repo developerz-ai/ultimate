@@ -7,10 +7,12 @@ import type { SqlRunner } from './template-db';
 import { lockSql, urlFor } from './template-db';
 import { TEMPLATE_RECENT_MS } from './template-db-claim';
 import { connectSql } from './template-db-connect';
+import { LOCK_NOTICE_MS } from './template-db-lock';
 import {
   acquire,
   adminUrl,
   CURRENT,
+  inTime,
   live,
   migrate,
   OLD,
@@ -80,6 +82,21 @@ liveTest(
 );
 
 liveTest(
+  'a template name with a quote in it, of either kind, is locked, built and cloned like any other',
+  () =>
+    onServer(async (server) => {
+      const [stem] = server.family(OLD) as [string];
+      const seen: Record<string, string> = {};
+      for (const quote of ["'", '"']) {
+        const name = server.own(`${stem}${quote}s`);
+        seen[quote] = await outcome(use(name));
+      }
+      expect(seen).toEqual({ "'": 'green', '"': 'green' });
+    }),
+  live,
+);
+
+liveTest(
   'x clean drops what is unused, however the URL spells the database',
   () =>
     onServer(async (server) => {
@@ -112,30 +129,36 @@ liveTest(
       const [name, quick] = server.family(OLD, CURRENT) as [string, string];
       const ELSEWHERE = probeDatabaseName('x_sweep_admin');
       await server.sql.unsafe(`create database "${server.own(ELSEWHERE)}"`);
+      const NOTICE = 'x test: waiting for';
       const said: string[] = [];
+      let heard = Promise.withResolvers<string>();
       const stderr = spyOn(process.stderr, 'write').mockImplementation((chunk) => {
         said.push(String(chunk));
+        if (String(chunk).startsWith(NOTICE)) heard.resolve('said');
         return true;
       });
+      // `bun test` ends a hook at 5 s.
+      expect(LOCK_NOTICE_MS).toBeLessThan(5_000);
       const holders = [adminUrl, urlFor(adminUrl, ELSEWHERE)].map(
         (url) => new Bun.SQL(url, { max: 1 }),
       ) as [Bun.SQL, Bun.SQL];
       try {
         // Held in `postgres` as by a run of this version, then in the admin database as by 33.2.0.
         for (const holder of holders) {
-          const template = holder === holders[0] ? name : quick;
+          const [template, where] = holder === holders[0] ? [name, 'postgres'] : [quick, ELSEWHERE];
           const [{ pid }] = await holder`select pg_backend_pid() as pid`;
           await holder.unsafe(lockSql(template));
           said.length = 0;
+          heard = Promise.withResolvers<string>();
           const run = outcome(use(template, { admin: urlFor(adminUrl, ELSEWHERE) }));
-          await server.sql`select pg_sleep(4.8)`;
-          const lines = said.filter((line) => line.startsWith('x test: waiting for'));
+          expect(await inTime(heard.promise, 'nothing said')).toBe('said');
           await holder.close();
           expect(await run).toBe('green');
+          const lines = said.filter((line) => line.startsWith(NOTICE));
           expect(lines).toHaveLength(1);
           expect(lines[0]).toContain(template);
           expect(lines[0]).toContain(`pid ${pid}`);
-          expect(lines[0]).toContain(`pg_terminate_backend(${pid})`);
+          expect(lines[0]).toContain(`-d ${where} -c 'select pg_terminate_backend(${pid})'`);
         }
         said.length = 0;
         await (await acquire(quick, { migrate })).drop();

@@ -70,9 +70,11 @@
 }
 
 .twisty {
-  display: inline-block;
-  inline-size: t.space(3);
+  display: inline-flex;
+  flex: none;
+  inline-size: 1em;
   color: t.role('fg-muted');
+  font-size: t.text(sm);
 
   &[data-open] {
     transform: rotate(90deg);

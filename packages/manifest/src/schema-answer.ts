@@ -15,14 +15,20 @@ export type ReadAnswer = Pick<QueryFact, 'records' | 'single' | 'rows'>;
 
 /**
  * A row as a file from before these facts holds it: with no word on which of its texts are
- * instants. A member may be NAMED `format`, and its schema is no text.
+ * instants, nor on what a record holds. A member may be NAMED as either keyword is, and stays.
  */
 export function withoutInstants(row: unknown): unknown {
   if (Array.isArray(row)) return row.map(withoutInstants);
   if (!isJsonObject(row)) return row;
+  const { format: _instant, additionalProperties: _held, ...structure } = row;
   return Object.fromEntries(
-    Object.entries(row)
-      .filter(([key, value]) => key !== 'format' || typeof value !== 'string')
-      .map(([key, value]) => [key, withoutInstants(value)]),
+    Object.entries(structure).map(([key, value]) => [
+      key,
+      key === 'properties' && isJsonObject(value)
+        ? Object.fromEntries(
+            Object.entries(value).map(([name, member]) => [name, withoutInstants(member)]),
+          )
+        : withoutInstants(value),
+    ]),
   );
 }

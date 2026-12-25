@@ -94,7 +94,7 @@ export interface QueueChange {
   /**
    * The seq of each of `deletes`, in its order. A higher one under that key is another write, which
    * another tab queued since and was told so: a store shared by tabs leaves it, asked in the transaction
-   * that deletes. One that does not look deletes by key alone, as before.
+   * that deletes. A store that does not read `seqs` deletes by key alone, as before.
    */
   readonly seqs?: readonly number[];
   readonly nextSeq: number;

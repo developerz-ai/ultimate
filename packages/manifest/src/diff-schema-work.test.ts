@@ -43,4 +43,28 @@ describe('unit · the work grows with what a document says, not with how often i
     expect(four).toBeLessThan(three * 1.5);
     expect(four).toBeLessThan(1_000);
   });
+
+  // Each value of one list was held against each of the other: two lists of 2,000 took 8 million
+  // readings. An `enum` may list objects, so a value can count how often it is read.
+  test('a long list of values is read a few times, not once per value of the other', () => {
+    const reads = (length: number): number => {
+      let count = 0;
+      const value = (at: number): object => ({
+        get at() {
+          count += 1;
+          return at;
+        },
+      });
+      const list = (from: number) => ({
+        enum: Array.from({ length }, (_, at) => value(from + at)),
+      });
+      const changes = diffSchema('p', list(0), list(1), 'input');
+      expect(changes.map((change) => change.detail)).toEqual([
+        `value added: {"at":${length}}`,
+        'value removed: {"at":0}',
+      ]);
+      return count;
+    };
+    expect(reads(400)).toBeLessThan(reads(200) * 2.5);
+  });
 });

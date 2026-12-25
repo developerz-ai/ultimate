@@ -60,6 +60,7 @@ export function devSupervision(argv: readonly string[], env: Env): DevSupervisio
   try {
     const args = parseArgs(argv, [devSpec]);
     if (args.help || args.flags.get('once') === true) return undefined;
+    // For its refusal alone: the parse takes `--port abc`, and this is what reads the number.
     devPortFor(args, env);
     return { argv };
   } catch {

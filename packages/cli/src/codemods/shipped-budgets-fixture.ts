@@ -1,5 +1,6 @@
-// The budget blocks 32.0.0 to 33.1.4 wrote, verbatim: what `island-budgets` meets in an app nobody
-// edited. The codemod knows each by its hash, so a letter wrong here is a red test.
+// The budget blocks 32.0.0 to 33.2.0 wrote: what the budget codemods meet in an app nobody edited.
+// Verbatim, but for `OFFLINE_33_2`, which is today's block less what came after it. The codemod
+// knows each by its hash, so a letter wrong here, or changed in the block it is cut from, is a red test.
 
 import { OFFLINE_BUDGET } from '../templates/shapes/offline';
 

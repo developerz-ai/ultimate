@@ -5,7 +5,9 @@
 import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { UI_KEYS } from '../i18n-keys';
+import { iconChevronRight } from '../icons/glyphs/chevron-right';
 import { useUi } from '../theme/context';
+import { Icon } from './Icon';
 import styles from './Tree.module.scss';
 import type { TreeNode } from './tree-view';
 
@@ -106,7 +108,7 @@ export function TreeSelectNode(props: TreeSelectNodeProps): JSX.Element {
           aria-hidden="true"
           data-open={props.isOpen(id) ? '' : undefined}
         >
-          {branch() ? '▸' : ''}
+          {branch() ? <Icon glyph={iconChevronRight} size="sm" /> : null}
         </span>
         <span class={styles['label']}>{props.node.label}</span>
         {props.isLoading(id) ? (

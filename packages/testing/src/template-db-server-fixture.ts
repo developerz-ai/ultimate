@@ -7,7 +7,7 @@ import type { SqlRunner, WorkerDatabase } from './template-db';
 import { acquireWorkerDatabase } from './template-db';
 import type { MarkFields } from './template-db-fixture';
 import { markText } from './template-db-fixture';
-import { literal } from './template-db-mark';
+import { identifier, literal } from './template-db-mark';
 
 export const adminUrl = Bun.env['TEST_DATABASE_URL'] ?? '';
 export const live = { needs: ['postgres'], timeoutMs: 60_000 } as const;
@@ -27,6 +27,22 @@ export interface TemplateServer {
   /** The clock moved: `name` was last used `hours` ago by the server's clock. */
   usedAgo(name: string, hours: number, fields?: Partial<MarkFields>): Promise<void>;
   comment(name: string, text: string): Promise<void>;
+  /**
+   * `'waiting'` once `runs` sessions stand in line for the lock of `name`, by the server's own list;
+   * what `run` answers when it is over before that. No clock: a slow acquire is only seen later.
+   */
+  inLine<T>(run: Promise<T>, name: string, runs?: number): Promise<T | 'waiting' | 'neither'>;
+}
+
+/** What `run` answers, or `late` for one that hangs: far past any acquire, so only that one waits. */
+export async function inTime<T>(run: Promise<T>, late: T): Promise<T> {
+  const over = Promise.withResolvers<T>();
+  const timer = setTimeout(() => over.resolve(late), 20_000);
+  try {
+    return await Promise.race([run, over.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** One migration set of the app: the table says a clone was made from a migrated template. */
@@ -126,6 +142,21 @@ function templateServer(sql: Bun.SQL, owned: Set<string>, oids: Set<string>): Te
       const stem = probeDatabaseName('x_sweep').slice(0, -8);
       return hashes.map((hash) => own(`${stem}${hash}`));
     },
+    async inLine(run, name, runs = 1) {
+      let over = false;
+      const end = (): void => {
+        over = true;
+      };
+      run.then(end, end);
+      for (let look = 0; look < 400 && !over; look += 1) {
+        const [row] = await sql`select count(*)::int as n from pg_locks
+          where locktype = 'advisory' and objsubid = 1 and not granted
+            and ((classid::bigint << 32) | objid::bigint) = hashtext(${name})::bigint`;
+        if (row.n >= runs) return 'waiting';
+        await sql`select pg_sleep(0.05)`;
+      }
+      return over ? run : 'neither';
+    },
     has: async (name) => (await oidOf(name)) !== undefined,
     async markOf(name) {
       const [row] =
@@ -159,7 +190,7 @@ export async function onServer(body: (server: TemplateServer) => Promise<void>):
     // What a sweep renamed and did not get to drop is this run's too.
     for (const oid of oids) owned.add(`ultimate_dropped_template_${oid}`);
     for (const name of owned) {
-      await sql.unsafe(`drop database if exists "${name}" with (force)`);
+      await sql.unsafe(`drop database if exists ${identifier(name)} with (force)`);
     }
     await sql.close();
   }

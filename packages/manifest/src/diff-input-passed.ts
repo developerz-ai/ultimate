@@ -89,8 +89,7 @@ function grown(
   before: readonly unknown[],
   after: readonly unknown[],
 ): readonly GrownEnum[] | undefined {
-  const [old, offered] = [before, after].map((values) => new Set(values.map(canonicalJson)));
-  if (old === undefined || offered === undefined) return undefined;
+  const [old, offered] = [new Set(before.map(canonicalJson)), new Set(after.map(canonicalJson))];
   if (![...old].every((value) => offered.has(value))) return undefined;
   const words = [...offered].filter((value) => !old.has(value));
   return words.length === 0 ? [] : [{ path, words }];

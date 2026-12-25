@@ -9,6 +9,7 @@ import { claimTemplate } from './template-db-claim';
 import { connectSql, urlFor } from './template-db-connect';
 import type { TemplateLock } from './template-db-lock';
 import { TemplateLockedError, templateLock } from './template-db-lock';
+import { identifier } from './template-db-mark';
 import { prepareRowSecurity, rowSecurityUrls } from './template-db-roles';
 import { sweepFamily } from './template-db-sweep';
 
@@ -96,13 +97,13 @@ export const databaseNameFor = (template: string, worker: number): string =>
   fitted(template, `_w${worker}`);
 
 export const templateSql = (template: string): string =>
-  `CREATE DATABASE "${template}" TEMPLATE template0`;
+  `CREATE DATABASE ${identifier(template)} TEMPLATE template0`;
 
 export const cloneSql = (template: string, target: string): string =>
-  `CREATE DATABASE "${target}" TEMPLATE "${template}"`;
+  `CREATE DATABASE ${identifier(target)} TEMPLATE ${identifier(template)}`;
 
 export const dropSql = (target: string): string =>
-  `DROP DATABASE IF EXISTS "${target}" WITH (FORCE)`;
+  `DROP DATABASE IF EXISTS ${identifier(target)} WITH (FORCE)`;
 
 export interface TemplateDbDeps {
   /** Opens an admin connection. Injected so the unit tests never need a server. */

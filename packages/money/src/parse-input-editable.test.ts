@@ -6,17 +6,28 @@ import { formatMoneyDecimal } from './format';
 import { fromMinor, type Money } from './money';
 import { parseAmount } from './parse-input';
 
-/** Every language, alone and in every region, that this runtime formats numbers for by its own name. */
-const everyLocale = (): readonly string[] => {
+/** The runtime formats numbers for `tag` by its own name, not by a shorter one it falls back to. */
+const isOwn = (tag: string): boolean => new Intl.NumberFormat(tag).resolvedOptions().locale === tag;
+
+/** Every language this runtime formats numbers for, in its default script and region. */
+const everyLanguage = (): readonly string[] => {
   const letters = [...'abcdefghijklmnopqrstuvwxyz'];
   const pairs = letters.flatMap((a) => letters.map((b) => `${a}${b}`));
-  const named = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
-  const regions = pairs.map((p) => p.toUpperCase()).filter((r) => named.of(r) !== undefined);
-  return [...pairs, ...pairs.flatMap((pair) => letters.map((c) => `${pair}${c}`))]
-    .filter((language) => Intl.NumberFormat.supportedLocalesOf(language).length > 0)
-    .flatMap((language) => [language, ...regions.map((region) => `${language}-${region}`)])
-    .filter((tag) => new Intl.NumberFormat(tag).resolvedOptions().locale === tag);
+  return [...pairs, ...pairs.flatMap((pair) => letters.map((c) => `${pair}${c}`))].filter(
+    (tag) => Intl.NumberFormat.supportedLocalesOf(tag).length > 0 && isOwn(tag),
+  );
 };
+
+/**
+ * Beside the bare languages: tags with a script, tags with a numeric region, and countries that write
+ * an amount another way than their language does. ICU 78 has 949 tags and 47 ways to write one (marks,
+ * digits, grouping, signs): these and the languages hold each, and all 949 only take longer.
+ */
+const BESIDES = [
+  ...['ff-Adlm-SN', 'kk-Arab-CN', 'pa-Arab-PK', 'sd-Deva-IN', 'sr-Latn-RS', 'uz-Arab-AF'],
+  ...['zh-Hant-TW', 'ar-001', 'en-150', 'es-419'],
+  ...['ar-EG', 'ar-MA', 'bn-IN', 'de-AT', 'de-CH', 'en-DE', 'en-FR', 'en-IN', 'fr-CH', 'pt-PT'],
+];
 
 const LOCALES = [
   'en-US',
@@ -53,18 +64,20 @@ describe('unit · the text of an editable amount', () => {
     }
   });
 
-  test('in every locale Intl knows', () => {
-    const locales = everyLocale();
-    // 827 on ICU 78: a list that came out empty would hold nothing.
-    expect(locales.length).toBeGreaterThan(500);
-    const lost = locales.flatMap((locale) =>
+  // was: "in every locale Intl knows"
+  test('in every language Intl knows, and in the scripts and regions that write it otherwise', () => {
+    const languages = everyLanguage();
+    // 245 on ICU 78: a list that came out empty would hold nothing, and so would a tag that fell back.
+    expect(languages.length).toBeGreaterThan(200);
+    expect(BESIDES.filter((tag) => !isOwn(tag))).toEqual([]);
+    const lost = [...languages, ...BESIDES].flatMap((locale) =>
       ['JPY', 'CHF', 'KWD'].flatMap((currency) => {
         const amount = fromMinor(-123_456_789, currency);
         return Bun.deepEquals(reread(amount, locale), amount) ? [] : [`${locale} ${currency}`];
       }),
     );
     expect(lost).toEqual([]);
-  }, 30_000);
+  });
 
   test('the decimal mark is the one the price beside the box is written with', () => {
     expect(formatMoneyDecimal(fromMinor(1999, 'EUR'), 'de-DE')).toBe('19,99');

@@ -160,7 +160,13 @@ describe('unit · schemas as the framework writes them', () => {
       ['additive', 'input.at', 'member no longer required'],
     ]);
     // The same ten the other way round for a reader.
-    expect(output(before, after).map(([kind]) => kind)).toEqual(Array(10).fill('breaking'));
+    expect(output(before, after)).toEqual(
+      input(before, after).map(([, path, detail]) => [
+        'breaking',
+        path.replace('input', 'output'),
+        detail,
+      ]),
+    );
   });
 
   test('a format loosened to any text takes everything it took', () => {

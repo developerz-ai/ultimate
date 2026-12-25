@@ -4,6 +4,7 @@
 // 33.2.0 takes it. In that order, always. A role that may not open `postgres` has the second alone.
 
 import { UltimateError } from '@ultimat3/core';
+import { psqlTo } from './psql-line';
 import type { SqlRunner } from './template-db';
 import { urlFor } from './template-db-connect';
 import { literal } from './template-db-mark';
@@ -19,10 +20,10 @@ export const LOCK_NOTICE_MS = 4000;
  * turn. The bound is this statement's alone, so a pooler hands it to nobody.
  */
 export const lockSql = (template: string, waitMs: number = LOCK_WAIT_MS): string =>
-  `SELECT set_config('lock_timeout', '${String(waitMs)}', true), pg_advisory_lock(hashtext('${template}'))`;
+  `SELECT set_config('lock_timeout', '${String(waitMs)}', true), pg_advisory_lock(hashtext(${literal(template)}))`;
 
 export const unlockSql = (template: string): string =>
-  `SELECT pg_advisory_unlock(hashtext('${template}'))`;
+  `SELECT pg_advisory_unlock(hashtext(${literal(template)}))`;
 
 /**
  * The row `l` of `pg_locks`, which lists every database's, is the advisory lock on `name`, held or
@@ -55,6 +56,7 @@ async function placeOf(session: SqlRunner): Promise<Place> {
 
 interface Holder {
   readonly pid: string;
+  readonly database: string;
   readonly who: string;
 }
 
@@ -75,19 +77,19 @@ async function holderOf(
   const pid = String(row['pid']);
   const from = `from ${String(row['client'] ?? 'this host')} as "${String(row['app'])}"`;
   const who = `pid ${pid} in database ${database}, connected ${from} since ${String(row['since'])}`;
-  return { pid, who };
+  return { pid, database, who };
 }
 
-const endSql = ({ pid }: Holder): string =>
-  `psql "$TEST_DATABASE_URL" -c 'select pg_terminate_backend(${pid})'`;
+const endSql = (adminUrl: string, { pid, database }: Holder): string =>
+  `${psqlTo(adminUrl, database)} -c 'select pg_terminate_backend(${pid})'`;
 
 /** The wait for a lock ended with its lock still held: by a run that hangs, or was suspended. */
 export class TemplateLockedError extends UltimateError {
-  constructor(what: string, holder: Holder) {
+  constructor(what: string, adminUrl: string, holder: Holder) {
     super({
       code: 'X_TEST_DB_UNAVAILABLE',
       cause: `another run holds the lock of ${what} and does not let go: ${holder.who}`,
-      fix: `${endSql(holder)}   # that run hangs: stop it, or end its connection like this`,
+      fix: `${endSql(adminUrl, holder)}   # that run hangs: stop it, or end its connection like this`,
     });
   }
 }
@@ -141,7 +143,7 @@ export async function templateLock(
       const by = await holderOf(looking, name, waiting);
       if (by === undefined) return;
       process.stderr.write(
-        `x test: waiting for ${what}, in use by ${by.who}. If that run hangs, stop it, or end its connection: ${endSql(by)}\n`,
+        `x test: waiting for ${what}, in use by ${by.who}. If that run hangs, stop it, or end its connection: ${endSql(adminUrl, by)}\n`,
       );
     } finally {
       await looking.close();
@@ -161,7 +163,7 @@ export async function templateLock(
           await place.session.exec(lockSql(name, waitMs));
         } catch (error) {
           const by = await holderOf(place.session, name, place).catch(() => undefined);
-          throw by === undefined ? error : new TemplateLockedError(what, by);
+          throw by === undefined ? error : new TemplateLockedError(what, adminUrl, by);
         } finally {
           clearTimeout(notice);
         }
