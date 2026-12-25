@@ -25,6 +25,10 @@ import { installRegistryLeakGuard } from '../packages/testing/src/registry-leak-
 import { sealNetwork } from '../packages/testing/src/sealed-network';
 import { TEST_PROOF_ENV } from '../packages/testing/src/test-proof';
 import { installTestSealKey } from '../packages/testing/src/test-seal-key';
+import { sayRunning } from './lib/running-files';
+
+// Read by `machine-beat.ts`, and only beside it: which files ran while the runner stood still.
+sayRunning(Bun.main);
 
 // A green test that proved nothing is red here today, and in an app from the next major. Set, never
 // overwritten: a test of the warning starts its child with the other value.
