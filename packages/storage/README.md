@@ -180,7 +180,9 @@ a complete, empty page on the local disk and as `maxKeys: 0` on s3.
 
 **A listing may run while others write and delete.** An object nobody touches is on exactly
 one page of it; one written or deleted meanwhile may be on it or not. The local disk refuses a
-listing it cannot read a part of (`X_STORAGE_LIST_FAILED`) and never answers a shorter one.
+listing it cannot read a part of (`X_STORAGE_LIST_FAILED`) and never answers a shorter one. An object
+that is REPLACED while its directory is read can be missing from that one listing on Linux's `tmpfs`,
+in a directory of thousands: 5,000 files showed it, 50 did not, and ext4 never did.
 
 **A listing is core's ONE `Page`** — `Page<StorageListEntry>`, the shape an entity `findMany` and
 a query `.page()` answer: `{ rows, nextCursor, hasMore }`, `nextCursor` a string exactly when
