@@ -40,7 +40,8 @@ export const CLIENT_BUILD_META = 'x-ultimate-build';
 /**
  * `event.data.type` of the message a service worker posts to its windows when a newer build is
  * waiting (`{ type, to: <build id> }`). Sent by `@ultimat3/pwa`'s emitted `sw.js`, read by an app's
- * update banner — one literal both import, beside the build id it is about.
+ * update banner — one literal both import, beside the build id it is about. Posted TO the worker it
+ * asks for the same answer: the notice goes out once, and a banner mounted later has missed it.
  */
 export const APP_UPDATE_MESSAGE = 'AppUpdateAvailable';
 

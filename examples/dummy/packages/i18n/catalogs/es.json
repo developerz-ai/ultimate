@@ -387,6 +387,7 @@
     "likeRefused": "Tu «me gusta» no se guardó. Recarga la página e inicia sesión de nuevo si te lo pide.",
     "updateAvailable": "Hay una versión nueva lista.",
     "updateAction": "Recargar",
+    "pageOutdated": "Esta página ya no está al día.",
     "ssoUnavailable": "El inicio de sesión único no está disponible ahora.",
     "formRefused": "No se ha podido enviar. Revisa el formulario y vuelve a intentarlo.",
     "formInvalid": "Algunos campos necesitan otra revisión.",

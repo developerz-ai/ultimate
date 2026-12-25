@@ -68,7 +68,7 @@ and every page that states a different floor.
 
 | # | Step |
 |---|---|
-| 1 | `docs/changelog/unreleased.md` on `next`: `- **BREAKING — (#N) Bun <new> is the floor.**` with what the patch moved and what this repository did about each |
+| 1 | a note in `docs/changelog/unreleased/` on `next`: `- **BREAKING — (#N) Bun <new> is the floor.**` with what the patch moved and what this repository did about each |
 | 2 | the matching row in `wiki/Upgrading.md`'s unreleased major section; `bun run changelog-check` |
 | 3 | `bun run verify` — green is the verdict |
 | 4 | `bun run scripts/reference-app-gate.ts` — the three tracked apps, built and gated on the new Bun |

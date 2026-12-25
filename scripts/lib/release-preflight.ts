@@ -4,7 +4,7 @@
 // annotated. Pure — release.ts does the git reads.
 
 import { renderFixShellArg } from '@ultimat3/core';
-import { UNRELEASED_PATH } from './changelog-format';
+import { NOTES_DIR, UNRELEASED_PATH } from './changelog-format';
 import type { Finding } from './log';
 
 /** How many dirty paths a refusal names before it summarises the rest. */
@@ -25,8 +25,8 @@ export const dirtyPaths = (porcelain: string): readonly string[] =>
  * A release rewrites 47 files and commits them as one. Over a dirty tree that commit carries
  * whatever else was in flight, and the edit it mixes with is the one nobody reviewed as a release.
  * `undefined` is a `git status` that could not run: fail closed, because a tree this could not
- * read is not one it knows to be clean. The pending notes are the one file it may find edited: the
- * bump promotes them, and a session whose runner makes the only commit (`.dz/briefs/release-due.md`)
+ * read is not one it knows to be clean. The pending notes are all it may find edited: the bump
+ * promotes them, and a session whose runner makes the only commit (`.dz/briefs/release-due.md`)
  * cannot commit them first.
  */
 export function treeDirtyFindings(
@@ -44,7 +44,9 @@ export function treeDirtyFindings(
       },
     ];
   }
-  const paths = dirtyPaths(porcelain).filter((path) => path !== UNRELEASED_PATH);
+  const paths = dirtyPaths(porcelain).filter(
+    (path) => path !== UNRELEASED_PATH && !path.startsWith(`${NOTES_DIR}/`),
+  );
   if (paths.length === 0) return [];
   const shown = paths.slice(0, DIRTY_PATHS_SHOWN).join(', ');
   const more = paths.length - DIRTY_PATHS_SHOWN;

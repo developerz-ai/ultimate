@@ -8,10 +8,11 @@
  * This island listens to the SERVICE WORKER: `AppUpdateAvailable` (`@ultimat3/pwa`'s
  * `version-skew.ts`), posted to every page it controls on activation and on a skewed answer, and
  * compared against this document's own build meta so the worker announcing the build this page
- * already runs says nothing. The sync node's announcement is the page's SOCKET, and reading it
- * costs `useConnection()` — the socket host, ~77 kB in a chunk of its own under `splitting: false`
- * — so it is read where a live island already holds the socket (`feed.island.tsx`,
- * `like.island.tsx`), never opened here for a banner.
+ * already runs says nothing. The worker says it ONCE, so the banner also asks as it mounts: one
+ * whose script came late would never hear that its page is stale. The sync node's announcement is
+ * the page's SOCKET, and reading it costs `useConnection()` — the socket host, ~77 kB in a chunk of
+ * its own under `splitting: false` — so it is read where a live island already holds the socket
+ * (`feed.island.tsx`, `like.island.tsx`), never opened here for a banner.
  *
  * Plain DOM, no `solid-js`: every `app/` page carries this chunk.
  */
@@ -26,9 +27,8 @@ export interface UpdateBannerProps {
 
 /** The build a worker message announces, when it is one this document is not running. */
 export function announcedBuild(data: unknown, running: string | null): string | null {
-  if (typeof data !== 'object' || data === null) return null;
-  const message = data as { readonly type?: unknown; readonly to?: unknown };
-  if (message.type !== APP_UPDATE_MESSAGE || typeof message.to !== 'string') return null;
+  const message = data as { readonly type?: unknown; readonly to?: unknown } | null;
+  if (message?.type !== APP_UPDATE_MESSAGE || typeof message.to !== 'string') return null;
   return message.to === running ? null : message.to;
 }
 
@@ -37,24 +37,25 @@ export function announcedBuild(data: unknown, running: string | null): string | 
  * left on it would answer for a document that is gone (`X_ISLAND_DISPOSER_MISSING`).
  */
 export function mount(el: HTMLElement, props: UpdateBannerProps): () => void {
-  const listening = new AbortController();
   const running =
     document.querySelector(`meta[name="${CLIENT_BUILD_META}"]`)?.getAttribute('content') ?? null;
-  navigator.serviceWorker?.addEventListener(
-    'message',
-    (event: MessageEvent) => {
-      if (announcedBuild(event.data, running) === null || el.childElementCount > 0) return;
-      const banner = document.createElement('div');
-      banner.setAttribute('role', 'status');
-      banner.dataset['role'] = 'update-available';
-      const reload = document.createElement('button');
-      reload.type = 'button';
-      reload.textContent = props.action;
-      reload.addEventListener('click', () => location.reload());
-      banner.append(`${props.label} `, reload);
-      el.append(banner);
-    },
-    { signal: listening.signal },
-  );
-  return () => listening.abort();
+  const worker = navigator.serviceWorker;
+  const hear = (event: MessageEvent): void => {
+    if (announcedBuild(event.data, running) === null) return;
+    // Said once: the offer stays on the page, and a second notice has nothing to add.
+    stop();
+    const banner = document.createElement('div');
+    banner.setAttribute('role', 'status');
+    banner.dataset['role'] = 'update-available';
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.textContent = props.action;
+    reload.addEventListener('click', () => location.reload());
+    banner.append(`${props.label} `, reload);
+    el.append(banner);
+  };
+  const stop = (): void => worker?.removeEventListener('message', hear);
+  worker?.addEventListener('message', hear);
+  worker?.controller?.postMessage({ type: APP_UPDATE_MESSAGE });
+  return stop;
 }
