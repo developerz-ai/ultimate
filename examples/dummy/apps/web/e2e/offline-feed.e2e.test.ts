@@ -5,7 +5,7 @@
  */
 
 import { FRAMEWORK_SCRIPTS } from '@ultimat3/cli';
-import { expect, test } from '@ultimat3/testing';
+import { e2eBrowser, expect, test } from '@ultimat3/testing';
 
 /** A script the APP ships: the framework's own injected files are not the author's to remove. */
 const APP_SCRIPTS = `script[src]${[...FRAMEWORK_SCRIPTS].map((path) => `:not([src="${path}"])`).join('')}`;
@@ -222,6 +222,112 @@ test('a stale build offers a reload instead of a broken chunk', async ({
   // One look each: the event above IS the wait.
   expect(await page.getByText('A new version is ready.').isVisible()).toBe(true);
   expect(page.url()).toContain('/feed'); // no forced navigation, no lost form state
+});
+
+/**
+ * The page's idle callbacks wait for `runIdle()`, so a test decides when an `idle` island asks for
+ * its script. `Math.random` is 0: the runtime's pauses have one timetable, 1, 2, 4 and 8 s.
+ */
+const HOLD_IDLE = `(() => {
+  const held = [];
+  window.requestIdleCallback = (run) => held.push(run);
+  window.runIdle = () => { for (const run of held.splice(0)) run(); };
+  Math.random = () => 0;
+})()`;
+
+test('a page whose scripts a deploy took away says so, and offers the reload', async ({
+  page,
+  signIn,
+  seed,
+}) => {
+  const { ada } = await seed('dev').pick({ ada: 'member:ada' });
+  await signIn(ada);
+  // The next test deploys, and the browser after it is a new one without this script.
+  await e2eBrowser().session.addInitScript(HOLD_IDLE);
+  await page.goto('/feed');
+  const outdated = page.getByText('This page is out of date.');
+  expect(await outdated.isVisible()).toBe(false);
+
+  // The addresses of a build nobody serves any more: every island of the page is gone for good.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const islands = [...document.querySelectorAll('[data-x-hydrate="idle"]')];
+        for (const el of islands) {
+          const entry = el.getAttribute('data-x-entry') ?? '';
+          el.setAttribute('data-x-entry', entry.replace(/[^/]*$/, 'gone-0.js'));
+        }
+        const seen = new MutationObserver(() => {
+          if (islands.some((el) => el.getAttribute('data-x-failed') !== '404')) return;
+          seen.disconnect();
+          resolve();
+        });
+        seen.observe(document.body, { subtree: true, attributeFilter: ['data-x-failed'] });
+        Reflect.get(window, 'runIdle')();
+      }),
+  );
+  // One look: the mark is there, and the stylesheet needs nothing else.
+  expect(await outdated.isVisible()).toBe(true);
+  expect(await page.getByRole('link', { name: 'Reload' }).isVisible()).toBe(true);
+});
+
+test('an island whose script a deploy cut off comes back, and offers the reload', async ({
+  page,
+  signIn,
+  seed,
+  deploy,
+}) => {
+  const { ada } = await seed('dev').pick({ ada: 'member:ada' });
+  await signIn(ada);
+  // The deploy below has the browser relaunched before the next test, and this script with it.
+  await e2eBrowser().session.addInitScript(HOLD_IDLE);
+  await page.goto('/feed');
+
+  const deployed = deploy.newBuild();
+  // Nobody answers any more, and only now does the page ask for its islands: both are refused.
+  const cutOff = await page.evaluate(async () => {
+    for (let gone = false; !gone; ) {
+      gone = await fetch('/readyz', { cache: 'no-store' }).then(
+        () => false,
+        () => true,
+      );
+    }
+    Reflect.get(window, 'runIdle')();
+    const islands = [...document.querySelectorAll('[data-x-hydrate="idle"]')];
+    await new Promise<void>((resolve) => {
+      const refused = (): boolean => islands.every((el) => el.hasAttribute('data-x-failed'));
+      const seen = new MutationObserver(() => {
+        if (!refused()) return;
+        seen.disconnect();
+        resolve();
+      });
+      seen.observe(document.body, { subtree: true, attributeFilter: ['data-x-failed'] });
+    });
+    return islands.length;
+  });
+  expect(cutOff).toBeGreaterThan(0);
+  await deployed;
+
+  // Nobody presses anything: the page finds the server again by itself. Awaited as the event it is.
+  const offered = await page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        const look = (): void => {
+          const found = document.querySelector('[data-role="update-available"]');
+          const failed = document.querySelectorAll('[data-x-failed]').length;
+          if (found === null || failed > 0) return;
+          seen.disconnect();
+          resolve(found.textContent ?? '');
+        };
+        const seen = new MutationObserver(look);
+        seen.observe(document.body, { childList: true, subtree: true, attributes: true });
+        look();
+      }),
+  );
+  expect(offered).toContain('A new version is ready.');
+  // The rows are the socket's: it is up again too.
+  await expect(page.getByRole(tenancyRow.role, { name: tenancyRow.name })).toBeVisible();
+  expect(page.url()).toContain('/feed');
 });
 
 test('dates render in the member’s zone, not the server’s', async ({ page, signIn, seed }) => {

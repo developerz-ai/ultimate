@@ -1,8 +1,8 @@
 // An island whose chunk request failed once: the next press asks for it again, and mounts, and the
-// runtime asks once by itself. The runtime's own text, its `import()`, its `fetch` and its timers
+// runtime asks by itself. The runtime's own text, its `import()`, its `fetch` and its timers
 // answered here, so that a test decides which request fails and when a moment has passed.
 
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import type { HydrateStrategy } from '@ultimat3/core';
 import { hydrateRuntime } from './hydrate';
 import { FakeElement } from './hydrate-replay-fixture';
@@ -18,18 +18,26 @@ afterEach(() => {
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** `answers`, one a request: the chunk arrives, never arrives, or arrives and its `mount` throws. */
-async function page(strategy: Strategy, answers: readonly ('ok' | 'gone' | 'throws')[]) {
+type Answer = 'ok' | 'gone' | 'throws';
+
+/**
+ * `answers`, one a request: the chunk arrives, never arrives, or arrives and its `mount` throws.
+ * `islands` roots of the one script are on the page.
+ */
+async function page(strategy: Strategy, answers: readonly Answer[], islands = 1) {
   const root = new FakeElement('div');
+  const more = Array.from({ length: islands - 1 }, () => new FakeElement('div'));
+  for (const one of more) one.setAttribute('data-x-entry', '/islands/like.js');
   const button = new FakeElement('button');
   root.appendChild(button);
   root.setAttribute('data-x-entry', '/islands/like.js');
   let asked = 0;
   let mounts = 0;
   let inView: ((entries: readonly { isIntersecting: boolean }[]) => void) | undefined;
-  let idle = (): void => undefined;
+  const idle: (() => void)[] = [];
+  let later: Answer = 'gone';
   globals['__xImport'] = () => {
-    const answer = answers[asked] ?? 'gone';
+    const answer = answers[asked] ?? later;
     asked += 1;
     if (answer === 'gone') return Promise.reject(new TypeError('Failed to fetch'));
     const mount = (): unknown => {
@@ -40,11 +48,12 @@ async function page(strategy: Strategy, answers: readonly ('ok' | 'gone' | 'thro
     return Promise.resolve({ mount });
   };
   globals['document'] = {
-    querySelectorAll: (selector: string) => (selector.includes(`"${strategy}"`) ? [root] : []),
+    querySelectorAll: (selector: string) =>
+      selector.includes(`"${strategy}"`) ? [root, ...more] : [],
     querySelector: () => null,
   };
   globals['requestIdleCallback'] = (go: () => void) => {
-    idle = go;
+    idle.push(go);
   };
   globals['window'] = globals;
   globals['IntersectionObserver'] = class {
@@ -74,7 +83,14 @@ async function page(strategy: Strategy, answers: readonly ('ok' | 'gone' | 'thro
   );
   return {
     root,
+    more,
     looked,
+    /** Timers set and not run yet. */
+    waiting: () => timers.filter(({ ms }) => ms >= 0).length,
+    /** What a request past the last of `answers` gets from here on. */
+    imports: (answer: Answer) => {
+      later = answer;
+    },
     /** What a look at the chunk's own address answers from here on. */
     answering: (status: number, headers: Record<string, string> = {}) => {
       look = () => Promise.resolve(new Response('', { status, headers }));
@@ -94,7 +110,7 @@ async function page(strategy: Strategy, answers: readonly ('ok' | 'gone' | 'thro
       await settle();
     },
     idle: async () => {
-      idle();
+      for (const go of idle) go();
       await settle();
     },
     /** Scrolled out of view, and back into it. */
@@ -188,21 +204,144 @@ test('it waits as long as the refusal says, and asks no second time by itself', 
   expect([p.asked(), p.mounts(), p.pressed()]).toEqual([3, 1, 1]);
 });
 
-test('with no connection the look finds nothing, and a press asks; one that came first wins', async () => {
+/** A server that is away: nobody answers at all, or what stands before it says so. */
+const AWAY: readonly (readonly [string, number | undefined])[] = [
+  ['nobody answers', undefined],
+  ['a proxy answers 502', 502],
+  ['a server on its way down answers 503', 503],
+];
+
+test.each(AWAY)('%s: it looks again until the server is back, then mounts', async (_, status) => {
   const p = await page('idle', ['gone', 'ok']);
+  if (status !== undefined) p.answering(status);
+  await p.idle();
+  // Longer away than any fixed second look would wait for.
+  const pauses: number[] = [];
+  for (let look = 0; look < 7; look += 1) pauses.push((await p.pass()) ?? Number.NaN);
+  expect([p.looked.length, p.asked()]).toEqual([7, 1]);
+  // Twice as long each time, up to a ceiling, and never at a moment every page would share.
+  for (const [look, pause] of pauses.entries()) {
+    const least = Math.min(2 ** look, 16);
+    expect(pause).toBeGreaterThanOrEqual(least);
+    expect(pause).toBeLessThan(3 * least);
+  }
+  p.answering(200);
+  await p.pass();
+  await p.pass();
+  expect([p.asked(), p.mounts(), await p.pass()]).toEqual([2, 1, undefined]);
+  expect(p.root.getAttribute('data-x-failed')).toBeNull();
+});
+
+test('a server that is away and says for how long is not asked before that', async () => {
+  const p = await page('idle', ['gone', 'ok']);
+  p.answering(503, { 'retry-after': '20' });
   await p.idle();
   await p.pass();
-  expect([p.asked(), await p.pass()]).toEqual([1, undefined]);
-  await p.press();
-  expect([p.asked(), p.mounts(), p.pressed()]).toEqual([2, 1, 1]);
+  expect(await p.pass()).toBeGreaterThanOrEqual(22);
+  // A date is no number of seconds: the pause is the runtime's own, never none.
+  p.answering(503, { 'retry-after': 'Fri, 25 Dec 2026 15:12:58 GMT' });
+  await p.pass();
+  expect(await p.pass()).toBeGreaterThanOrEqual(8);
+});
 
+test('the file is there and the import fails again: three more looks, then a press asks', async () => {
+  const p = await page('idle', []);
+  p.answering(200);
+  await p.idle();
+  for (let turn = 0; (await p.pass()) !== undefined; turn += 1) expect(turn).toBeLessThan(20);
+  expect([p.looked.length, p.asked()]).toEqual([4, 5]);
+  await p.press();
+  expect([p.asked(), await p.pass()]).toEqual([6, undefined]);
+});
+
+test('the connection breaks again between the look and the import: it still comes back', async () => {
+  const p = await page('idle', ['gone', 'gone', 'ok']);
+  p.answering(200);
+  await p.idle();
+  for (let turn = 0; (await p.pass()) !== undefined; turn += 1) expect(turn).toBeLessThan(20);
+  expect([p.asked(), p.mounts()]).toEqual([3, 1]);
+});
+
+test('forty islands of one script are one question a pause, and all of them come back', async () => {
+  const p = await page('idle', ['gone'], 40);
+  await p.idle();
+  expect(p.waiting()).toBe(1);
+  for (let look = 0; look < 5; look += 1) await p.pass();
+  expect([p.looked.length, p.waiting()]).toEqual([5, 1]);
+  p.answering(200);
+  p.imports('ok');
+  await p.pass();
+  await p.pass();
+  expect([p.mounts(), p.waiting()]).toEqual([40, 0]);
+});
+
+test('two scripts are asked for each at its own moment', async () => {
+  const p = await page('idle', ['gone'], 2);
+  p.more[0]?.setAttribute('data-x-entry', '/islands/feed.js');
+  await p.idle();
+  const pauses = [await p.pass(), await p.pass()];
+  expect(p.looked.toSorted()).toEqual(['/islands/feed.js', '/islands/like.js']);
+  expect(pauses[0]).not.toBe(pauses[1]);
+});
+
+test('a night with the server gone: one timer, the longest pause, and nothing written', async () => {
+  const p = await page('idle', ['gone'], 8);
+  await p.idle();
+  for (let look = 0; look < 5; look += 1) await p.pass();
+  const marks: string[] = [];
+  const [root] = [p.root];
+  const set = root.setAttribute.bind(root);
+  root.setAttribute = (name: string, value: string) => {
+    marks.push(name);
+    set(name, value);
+  };
+  const said = spyOn(console, 'error');
+  const pauses = new Set<number>();
+  for (let look = 0; look < 1_000; look += 1) {
+    pauses.add((await p.pass()) ?? Number.NaN);
+    if (p.waiting() !== 1) expect.unreachable(`${String(p.waiting())} timers at look ${look}`);
+  }
+  expect(Math.min(...pauses)).toBeGreaterThanOrEqual(16);
+  expect(Math.max(...pauses)).toBeLessThan(48);
+  // No import and no mark while nobody answers: a reporter that watches the mark has one to report.
+  expect([p.asked(), marks, said.mock.calls]).toEqual([8, [], []]);
+  said.mockRestore();
+  p.answering(200);
+  p.imports('ok');
+  await p.pass();
+  await p.pass();
+  expect([p.mounts(), p.waiting()]).toEqual([8, 0]);
+});
+
+test('a script that is gone for good leaves its status in the mark, one that is waited for does not', async () => {
+  const p = await page('idle', []);
+  await p.idle();
+  await p.pass();
+  expect(p.root.getAttribute('data-x-failed')).toBe('Failed to fetch');
+  p.answering(404);
+  await p.pass();
+  await p.pass();
+  // Text, as the DOM keeps it: the stand-in holds the number it was given.
+  expect([String(p.root.getAttribute('data-x-failed')), p.waiting()]).toEqual(['404', 0]);
+});
+
+test('a script that came after a 404 and whose mount threw keeps the reason it threw', async () => {
+  const p = await page('idle', ['gone', 'throws']);
+  p.answering(404);
+  await p.idle();
+  await p.pass();
+  await p.pass();
+  expect(p.root.getAttribute('data-x-failed')).toBe('mount threw');
+});
+
+test('a press that came first wins: the waiting look asks nothing', async () => {
   const pressed = await page('idle', ['gone', 'ok']);
-  pressed.answering(200);
   await pressed.idle();
+  await pressed.pass();
   await pressed.press();
+  expect([pressed.asked(), pressed.mounts(), pressed.pressed()]).toEqual([2, 1, 1]);
   await pressed.pass();
-  await pressed.pass();
-  expect([pressed.asked(), pressed.mounts()]).toEqual([2, 1]);
+  expect([pressed.looked.length, await pressed.pass(), pressed.asked()]).toEqual([1, undefined, 2]);
 });
 
 test('visible: scrolled back into view, or pressed, it asks again; mounted, it is let go of', async () => {

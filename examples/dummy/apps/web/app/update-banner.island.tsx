@@ -8,10 +8,11 @@
  * This island listens to the SERVICE WORKER: `AppUpdateAvailable` (`@ultimat3/pwa`'s
  * `version-skew.ts`), posted to every page it controls on activation and on a skewed answer, and
  * compared against this document's own build meta so the worker announcing the build this page
- * already runs says nothing. The sync node's announcement is the page's SOCKET, and reading it
- * costs `useConnection()` — the socket host, ~77 kB in a chunk of its own under `splitting: false`
- * — so it is read where a live island already holds the socket (`feed.island.tsx`,
- * `like.island.tsx`), never opened here for a banner.
+ * already runs says nothing. The worker says it ONCE, so the banner also asks as it mounts: one
+ * whose script came late would never hear that its page is stale. The sync node's announcement is
+ * the page's SOCKET, and reading it costs `useConnection()` — the socket host, ~77 kB in a chunk of
+ * its own under `splitting: false` — so it is read where a live island already holds the socket
+ * (`feed.island.tsx`, `like.island.tsx`), never opened here for a banner.
  *
  * Plain DOM, no `solid-js`: every `app/` page carries this chunk.
  */
@@ -38,12 +39,14 @@ export function announcedBuild(data: unknown, running: string | null): string | 
  */
 export function mount(el: HTMLElement, props: UpdateBannerProps): () => void {
   const listening = new AbortController();
+  let shown = false;
   const running =
     document.querySelector(`meta[name="${CLIENT_BUILD_META}"]`)?.getAttribute('content') ?? null;
   navigator.serviceWorker?.addEventListener(
     'message',
     (event: MessageEvent) => {
-      if (announcedBuild(event.data, running) === null || el.childElementCount > 0) return;
+      if (shown || announcedBuild(event.data, running) === null) return;
+      shown = true;
       const banner = document.createElement('div');
       banner.setAttribute('role', 'status');
       banner.dataset['role'] = 'update-available';
@@ -56,5 +59,6 @@ export function mount(el: HTMLElement, props: UpdateBannerProps): () => void {
     },
     { signal: listening.signal },
   );
+  navigator.serviceWorker?.controller?.postMessage({ type: APP_UPDATE_MESSAGE });
   return () => listening.abort();
 }

@@ -135,16 +135,26 @@ export function requiredStrategies(
 //
 // `el.__r`: the chunk never ARRIVED, so nothing of the island ran and the next `boot` asks again.
 // A dropped connection is not the page's end; without it one failed request left the island dead
-// until a reload. A visitor asks (a press, a scroll back into view), and the runtime asks ONCE by
-// itself (`el.__a`): an island that draws nothing until it is used, a palette or a toast region, has
-// nothing to press. Once and not in a loop: a chunk a deploy took away is a 404 for good. A `mount()`
-// that threw is not run again.
+// until a reload. A visitor asks (a press, a scroll back into view), and the runtime asks by itself:
+// an island that draws nothing until it is used, a palette or a toast region, has nothing to press.
+// A `mount()` that threw is not run again.
 //
-// It looks at the entry's own answer first, one to three seconds later: an import says only that it
-// failed, and a limit says in `retry-after` when it lets go (no header is `null`, so no wait). The
-// moment is random, or every page that was refused together would knock together. With no connection
-// the look fails and only a visitor asks. The entry may be fine and a chunk it imports the one that
-// failed: the browser asks for that one again too.
+// `look` asks for the entry's own answer first, one to three seconds later: an import says only that
+// it failed, and a limit says in `retry-after` when it lets go (no header is `null`, a date is `NaN`:
+// no wait). The answer decides:
+//   nobody, or a 5xx    the server is away, as in a restart: look again, after a pause twice as long,
+//                       up to 16 to 48 s. Asked once and no more, an island whose script was on its
+//                       way when a deploy began stayed dead behind a server that was back.
+//   a refusal (4xx)     import once and leave it: a chunk a deploy took away is a 404 for good. The
+//                       failure marker then holds the status, so a stylesheet can tell an island that
+//                       is gone from one that is waited for: the banner that offers the reload is an
+//                       island too, and a script of its own could be the one that is missing.
+//   the file            import; failed all the same, the connection broke again or a chunk it imports
+//                       is the one missing (the browser asks for that one again too): three more
+//                       looks, which `el.__a` counts.
+// `ws` holds who waits for which script, so a list of forty islands is ONE question and one timer,
+// however long the server is away. Every pause is random, or all the pages a restart cut off would
+// knock together.
 //
 // Every byte here is on every page with an island, so the text is written short: arrows, spreads and
 // `NodeList.forEach`, which a browser that runs `type="module"` has.
@@ -163,10 +173,16 @@ if(!e)return Promise.resolve();if(el.__x&&!el.__r)return el.__x;el.__r=0;
 var p=el.querySelector(':scope>script[data-x-props]');
 if(!p){p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]');if(p&&p.closest('[data-x-island]'))p=null}
 var props=p?JSON.parse(p.textContent||'{}'):{};
-return el.__x=import(e).then(m=>m.mount(el,props),x=>{el.__r=1;el.__a=el.__a||setTimeout(()=>fetch(e).then(r=>setTimeout(()=>boot(el).catch(hush),r.headers.get('retry-after')*1e3),hush),1e3+2e3*Math.random());throw x}).then(
-r=>{el.removeAttribute('${ISLAND_FAILED_ATTRIBUTE}');el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
-x=>{el.setAttribute('${ISLAND_FAILED_ATTRIBUTE}',x&&x.message||'1');throw x})}
-function each(s,f){document.querySelectorAll(s).forEach(el=>{if(!el.__v){el.__v=1;f(el)}})}
+return el.__x=import(e).then(m=>m.mount(el,props),x=>{el.__r=1;ask(el,e);throw x}).then(
+r=>{el.removeAttribute(F);el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
+x=>{el.setAttribute(F,x&&x.message||'1');throw x})}
+var F='${ISLAND_FAILED_ATTRIBUTE}',ws={};
+function ask(el,e){el.__a>3||(el.__a=-~el.__a,(ws[e]=ws[e]||[]).push(el)>1||look(e,1,0))}
+function look(e,w,s){setTimeout(()=>{(ws[e]=ws[e].filter(l=>l.__r))[0]?fetch(e).then(r=>{
+s=r.headers.get('retry-after')*1e3||0;if(r.status>499)throw s;
+setTimeout(()=>{ws[e].forEach(l=>{r.ok||(l.__a=9);boot(l).catch(()=>r.ok||l.__r&&l.setAttribute(F,r.status))});ws[e]=0},s)
+}).catch(s=>look(e,w<16?w*2:w,+s||0)):ws[e]=0},s+w*(1e3+2e3*Math.random()))}
+function each(s,f){document.querySelectorAll(s).forEach(el=>el.__v||f(el,el.__v=1))}
 function hush(){}
 `.trim();
 // `each` visits an island root ONCE per tab (`el.__v`): the client router (`navigation-swap.ts`)
@@ -184,7 +200,7 @@ function hush(){}
 const RUNTIME_IDLE = `
 each('[data-x-hydrate="idle"]',el=>{
 var go=catchUp(el);
-if('requestIdleCallback'in window)requestIdleCallback(go,{timeout:${IDLE_HYDRATE_TIMEOUT_MS}});else setTimeout(go,1)})
+self.requestIdleCallback?requestIdleCallback(go,{timeout:${IDLE_HYDRATE_TIMEOUT_MS}}):setTimeout(go,1)})
 `.trim();
 
 // Watched until the boot is over, not until it starts: a chunk that never arrived (`el.__r`) is asked
@@ -264,7 +280,7 @@ var off=()=>{done=true;evs.forEach(n=>el.removeEventListener(n,on,true));q=[]};
 var go=()=>{boot(el).then(()=>{var r=q;off();
 r.forEach(e=>{var ev=e[0],c=new ev.constructor(ev.type,ev);aim(el,ev,e[1]).dispatchEvent(c)})},
 ()=>{el.__r?q=[]:off()})};
-var on=ev=>{if(done)return;if(el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!==null){off();return}
+var on=ev=>{if(done)return;if(el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!==null)return off();
 q.push([ev,path(el,ev.target)]);go()};
 evs.forEach(n=>el.addEventListener(n,on,true));return go}
 `.trim();

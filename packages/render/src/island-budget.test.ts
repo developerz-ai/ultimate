@@ -51,8 +51,11 @@ describe('DEFAULT_ISLAND_JS_BYTES', () => {
      * dead until a reload. `visible`, which had no way back at all, pays 184 B in total.
      * 2,197 -> 2,163 on 2026-12-25 (-34 B): the runtime asks once by itself (+146 B in the prelude),
      * and all of it is written in arrows (-180 B), which every browser that runs a module has.
+     * 2,163 -> 2,449 on 2026-12-25 (+286 B, in the prelude): it asks again while the server is away,
+     * once a script and not once an island, and marks a script that is gone for good. Asked once, an
+     * island whose script a deploy cut off stayed dead behind a server that was back.
      */
-    hydrateRuntimeIdle: 2_163,
+    hydrateRuntimeIdle: 2_449,
     /**
      * `DEFAULT_ISLAND_HYDRATE` is `'interaction'` (`route.ts:33`), so THIS is the runtime an island
      * route declaring no `hydrate` actually ships. The budget derivation used `idle` and understated
@@ -88,8 +91,10 @@ describe('DEFAULT_ISLAND_JS_BYTES', () => {
      * Moved 1,963 -> 2,082 on 2026-12-24: a failed chunk request is asked again (+119 B), above.
      *
      * Moved 2,082 -> 2,056 on 2026-12-25: asked once by itself, and written in arrows, above.
+     *
+     * Moved 2,056 -> 2,356 on 2026-12-25: asked again while the server is away (+300 B), above.
      */
-    hydrateRuntimeDefault: 2_056,
+    hydrateRuntimeDefault: 2_356,
   } as const;
 
   /** What the allowance has to clear: the costlier of the two runtimes an island gets unasked. */

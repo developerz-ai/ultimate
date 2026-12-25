@@ -94,6 +94,9 @@ and the app dies with a blank screen and no error anyone can act on.
 // The generated worker posts this to every page it controls, on activation — and this is the
 // whole message, which `version-skew.test.ts` holds the interface to.
 // { type: 'AppUpdateAvailable', to: BUILD_ID }
+// It is posted once. A banner that mounts later asks, after its listener is there, and is answered
+// with the same message:
+// navigator.serviceWorker?.controller?.postMessage({ type: APP_UPDATE_MESSAGE });
 import { detectSkew } from '@ultimat3/pwa/client';
 
 declare const message: { readonly to: string };
