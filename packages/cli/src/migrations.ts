@@ -6,13 +6,13 @@
 // ships no path API, and `join` builds the paths under it.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Migration, SchemaDescription } from '@ultimat3/db';
-import { parseSnapshot } from '@ultimat3/db';
+import type { Migration, SchemaDescription, SidecarJson } from '@ultimat3/db';
+import { sidecarHash, snapshotChange, snapshotJson, snapshotStates } from '@ultimat3/db';
 
 /** Where `x db gen` — the only writer — puts them. App-root-relative, POSIX. */
 export const MIGRATIONS_DIR = 'packages/db/migrations';
 
-/** The schema `<id>` leaves behind, written by `x db gen` so the next one can diff against it. */
+/** What `<id>` changed of the schema, written by `x db gen` so the next one can diff against it. */
 export const snapshotFileName = (id: string): string => `${id}.snapshot.json`;
 
 /** The hash of the entity source `<id>` was generated from. `drift.ts` writes and reads it. */
@@ -40,12 +40,32 @@ export function parseMigrationSql(id: string, sql: string): Migration {
  * the caller's — `x db gen` refuses with `X_MIGRATION_SNAPSHOT_MISSING` when it is the newest
  * migration's, because there is nothing left to diff the entities against.
  */
-async function readSnapshot(dir: string, id: string): Promise<SchemaDescription | undefined> {
+async function sidecarJson(dir: string, id: string): Promise<unknown> {
   const file = Bun.file(join(dir, snapshotFileName(id)));
-  if (!(await file.exists())) return undefined;
-  // Parsed to the last nested field by `@ultimat3/db`, never asserted: `{"tables":[null]}` is
-  // valid JSON and a cast made it a `SchemaDescription` the diff then threw on.
-  return parseSnapshot(await file.json().catch(() => undefined));
+  return (await file.exists()) ? file.json().catch(() => undefined) : undefined;
+}
+
+/**
+ * Writes the state `<id>` leaves as what it changed after `before`, and answers the file's path. Whole
+ * when there is no state to change: the first migration, or one after a hand-written `.sql` alone.
+ */
+export async function writeSnapshot(
+  root: string,
+  id: string,
+  state: SchemaDescription,
+  before: Pick<Migration, 'id' | 'snapshot'> | undefined,
+): Promise<string> {
+  const file = `${MIGRATIONS_DIR}/${snapshotFileName(id)}`;
+  const parent =
+    before?.snapshot === undefined
+      ? undefined
+      : await sidecarJson(join(root, MIGRATIONS_DIR), before.id);
+  const sidecar =
+    before?.snapshot === undefined || parent === undefined
+      ? state
+      : snapshotChange(before.snapshot, state, { after: before.id, base: sidecarHash(parent) });
+  await Bun.write(join(root, file), snapshotJson(sidecar));
+  return file;
 }
 
 /**
@@ -67,14 +87,21 @@ export async function readMigrations(root: string): Promise<readonly Migration[]
   }
   files.sort();
   const migrations: Migration[] = [];
+  const sidecars: SidecarJson[] = [];
   for (const file of files) {
     const id = file.replace(/\.sql$/, '');
-    const text = await Bun.file(join(dir, file)).text();
-    const snapshot = await readSnapshot(dir, id);
-    migrations.push({
-      ...parseMigrationSql(id, text),
-      ...(snapshot === undefined ? {} : { snapshot }),
-    });
+    migrations.push(parseMigrationSql(id, await Bun.file(join(dir, file)).text()));
+    const json = await sidecarJson(dir, id);
+    if (json !== undefined) sidecars.push({ id, json });
   }
-  return migrations;
+  const states = snapshotStates(sidecars);
+  return migrations.map((migration) => {
+    const { snapshot, parent, trouble } = states.get(migration.id) ?? {};
+    return {
+      ...migration,
+      ...(snapshot === undefined ? {} : { snapshot }),
+      ...(parent === undefined ? {} : { snapshotParent: parent }),
+      ...(trouble === undefined ? {} : { snapshotTrouble: trouble }),
+    };
+  });
 }

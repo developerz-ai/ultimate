@@ -55,16 +55,43 @@ Every migration applies inside its own transaction, recorded into `x_migrations`
 
 Its two remedies, in the order they are safe to run: `git checkout -- packages/db/migrations/<id>.snapshot.json`, or, when the file was never written, `rm packages/db/migrations/<id>.* && x db gen "<name>"`. The delete comes first because `x db gen` against the migration that is still there raises this same code. Until 2026-08 the `fix:` said "restore … from version control" alone while `x db migrate`'s `unknown-schema` difference answered `x db gen "snapshot <name>"` — each naming the command that raises the other, with nothing to restore in an app whose sidecar was never written.
 
+#### What a `.snapshot.json` holds
+
+`As of 2026-12-25` only what its migration changed, so a pull request with one new column shows that column's table and not the whole schema:
+
+```json
+{
+  "needs": "@ultimat3/db >=33.4.0",
+  "after": "20261224181019_invites_name_a_guest",
+  "base": "9f2c41d07be3a815",
+  "changed": [{ "schema": "public", "name": "invites", "…": "the whole table" }],
+  "dropped": [{ "schema": "public", "name": "old_invites" }]
+}
+```
+
+| Part | Meaning |
+|---|---|
+| `needs` | the release that reads this form. An older one finds no schema in the file and calls it missing: run `bun install`, and delete nothing |
+| `after`, `base` | the migration it was generated after, and a hash of that one's file. The state is that one's, with this change in it, whatever sorts between them. `base` decides: a renamed migration is found by what it holds |
+| `changed` | each new or changed table, whole |
+| `dropped`, `views` | present only when a table left, or when a view changed (then every view, in the order they build in) |
+
+- **A file with `tables` is the whole schema**, which every release before wrote. It stays valid, and the first new one names the last of them. Nothing to run.
+- **A branch still on an older release** writes whole files. Merged beside new ones they are read as they are, and a fork between the two is found and repaired the same way.
+- **Beside a hand-written `.sql`** goes a copy of the newest `.snapshot.json`, as before: it names the same parent and the same change, so it means the same state.
+- **An older file edited afterwards is named**: `X_MIGRATION_SNAPSHOT_EDITED` from the `drift` step, `x db gen` and `x doctor`, because every later state is made of it. If the edit was meant, `x db gen --merge-fork` records it. A whole file (`tables`) that is not the last of them is the exception: nothing is built on it, so an edit there is not found.
+- **A parent that is gone** is `X_MIGRATION_SNAPSHOT_MISSING`, naming that file.
+
 ### Two branches, one chain — `X_MIGRATION_FORKED`
 
 Two branches that each run `x db gen` from one parent leave valid SQL and a wrong sidecar: the newest `.snapshot.json` has never heard of the other branch's work. `As of 2026-11` every reader refuses that chain before acting on it: `x db gen`, `x db migrate`, `x db reset`, the `drift` step and `x doctor`.
 
 | The chain holds | Fix | What it touches |
 |---|---|---|
-| an object the newest sidecar omits, or one it still records after another migration dropped it | `x db gen --merge-fork` | the newest `.snapshot.json`, then the `.hash` and the schema dump. No `.sql`, so no checksum moves, and it is safe after either migration was applied |
+| an object the newest sidecar omits, or one it still records after another migration dropped it | `x db gen --merge-fork` | the newest `.snapshot.json` (as a rule the two lines that say what it was generated after), then the `.hash` and the schema dump. No `.sql`, so no checksum moves, and it is safe after either migration was applied |
 | two unguarded creates of one table or column, so a replay stops at `42P07` / `42701` | `x db status --json` on **every** database first | remove a migration only if `data.pending` lists it on all of them, then `x db gen --merge-fork`. A migration any database applied stays |
 
-The detector folds the chain: each sidecar adds what it records, each `up` removes what it drops, and what survives is what a replay builds (tables, columns, indexes, foreign keys, checks, views). A migration with no sidecar was written by hand and ends what earlier sidecars can claim. Never answer a fork with a new migration: `create table` for a table the chain already builds is the statement that cannot replay.
+The detector folds the chain: each sidecar adds the state it leaves, each `up` removes what it drops, and what survives is what a replay builds (tables, columns, indexes, foreign keys, checks, views). A migration with no sidecar was written by hand and ends what earlier sidecars can claim. Never answer a fork with a new migration: `create table` for a table the chain already builds is the statement that cannot replay.
 
 `x db gen` also runs one at a time per checkout, `As of 2026-11`: two overlapping runs diffed one sidecar and each wrote every new table. The entities are one registry, so the first run's migration carries a second agent's table too: its summary names the tables, and the later run's names the newest migration. The lock is the machine ledger's, so it is off under `CI`, on Windows and with `ULTIMATE_HEAVY_MEMORY=0`; there, a collision is what `X_MIGRATION_FORKED` reports afterwards.
 

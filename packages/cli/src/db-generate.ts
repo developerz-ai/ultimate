@@ -11,13 +11,13 @@ import type {
   UnrenderedDeclaration,
 } from '@ultimat3/db';
 import {
+  brokenSnapshot,
   DESTRUCTIVE_MARKER,
   declaredSchema,
   generateMigration,
   migrationForked,
   migrationSnapshotMissing,
   ROLLING_UNSAFE_MARKER,
-  snapshotJson,
 } from '@ultimat3/db';
 import { migrationFork } from '@ultimat3/db/schema-dump';
 import { registeredEntities } from '@ultimat3/entity';
@@ -25,7 +25,13 @@ import { describeQueries } from '@ultimat3/query';
 import { loadApp } from './app-load';
 import { replicaIdentityTables } from './db-subscribes';
 import { reconcileSchemaHash, writeSchemaHash } from './drift';
-import { hashFileName, MIGRATIONS_DIR, readMigrations, snapshotFileName } from './migrations';
+import {
+  hashFileName,
+  MIGRATIONS_DIR,
+  readMigrations,
+  snapshotFileName,
+  writeSnapshot,
+} from './migrations';
 import type { Finding } from './output';
 import { appRowSecurity, type RowSecurityWanted } from './row-security-wanted';
 
@@ -37,7 +43,8 @@ export interface GenerateMigrationOptions {
   readonly rollingUnsafe?: boolean | undefined;
   /**
    * `x db gen --merge-fork`, the fix `X_MIGRATION_FORKED` prints. Rewrites the newest sidecar to what
-   * the merged chain builds, and goes on as any run does from there. No `.sql` is touched.
+   * the merged chain builds, and every one that stands on a sidecar edited since; then goes on as any
+   * run does from there. No `.sql` is touched.
    */
   readonly mergeFork?: boolean | undefined;
   /** `database.rowSecurity` and the tenant columns. The app's own unless a test injects one. */
@@ -67,7 +74,10 @@ export interface GeneratedFiles {
   readonly tables?: readonly string[] | undefined;
   /** The newest migration on disk once this run ended: what an empty diff was measured against. */
   readonly newest?: string | undefined;
-  /** How many objects `--merge-fork` put right in the newest sidecar. Absent when it merged none. */
+  /**
+   * What `--merge-fork` put right: the objects corrected in the newest sidecar, plus each sidecar
+   * recorded again because one it stands on was edited. Absent when there was neither.
+   */
   readonly forkRepairs?: number | undefined;
   /** What the source hashes to, whenever this run was in a position to record it. */
   readonly schemaHash?: string | undefined;
@@ -119,35 +129,65 @@ function tablesBetween(before: SchemaDescription, after: SchemaDescription): rea
     .sort();
 }
 
+/** A sidecar `--merge-fork` writes again: the state it records, and the one it is a change of. */
+interface Rewrite {
+  readonly id: string;
+  readonly snapshot: SchemaDescription;
+  readonly parent: Migration | undefined;
+}
+
 interface SettledChain {
   readonly migrations: readonly Migration[];
-  readonly files: readonly string[];
+  /** Oldest first, for each one may be the next one's parent. Nothing is written yet. */
+  readonly rewrites: readonly Rewrite[];
   readonly repairs: number;
 }
 
 /**
- * Before any diff: against a forked chain the diff is wrong in both directions, asking for a second
- * `create table` the replay refuses. Merging only rewrites a sidecar, which no checksum covers; a
- * collision has no such repair, so it is refused even under `--merge-fork`.
+ * Every sidecar on an edited one, down to the last that stands on it: writing one again changes its
+ * file, which the next one names. Their states are right as read, so nothing is read again.
  */
-async function settleFork(
-  root: string,
-  migrations: readonly Migration[],
-  mergeFork: boolean,
-): Promise<SettledChain> {
-  const fork = migrationFork(migrations);
-  if (fork === undefined) return { migrations, files: [], repairs: 0 };
+function standingOnEdited(migrations: readonly Migration[]): readonly Rewrite[] {
+  const byId = new Map(migrations.map((migration) => [migration.id, migration]));
+  const moved = new Set<string>();
+  const rewrites: Rewrite[] = [];
+  for (const { id, snapshot, snapshotParent = '', snapshotTrouble } of migrations) {
+    if (snapshot === undefined) continue;
+    if (snapshotTrouble?.why !== 'changed' && !moved.has(snapshotParent)) continue;
+    moved.add(id);
+    rewrites.push({ id, snapshot, parent: byId.get(snapshotParent) });
+  }
+  return rewrites;
+}
+
+/**
+ * Before any diff: against a forked chain the diff is wrong in both directions, asking for a second
+ * `create table` the replay refuses. Merging only rewrites sidecars, which no checksum covers; a
+ * collision has no such repair, so it is refused even under `--merge-fork`.
+ *
+ * Judged whole before anything is written: a refused run leaves every file as it was.
+ */
+function settleFork(onDisk: readonly Migration[], mergeFork: boolean): SettledChain {
+  // An edit is what `--merge-fork` records. A file that is gone, or of a newer form, it cannot.
+  const broken = brokenSnapshot(
+    mergeFork ? onDisk.filter((one) => one.snapshotTrouble?.why !== 'changed') : onDisk,
+  );
+  if (broken !== undefined) throw broken;
+  const rewrites = standingOnEdited(onDisk);
+  const fork = migrationFork(onDisk);
+  if (fork === undefined) return { migrations: onDisk, rewrites, repairs: rewrites.length };
   if (!mergeFork || fork.collisions.length > 0 || fork.unresolvedIndexes !== undefined) {
     throw migrationForked(fork);
   }
-  const file = `${MIGRATIONS_DIR}/${snapshotFileName(fork.newest)}`;
-  await Bun.write(join(root, file), snapshotJson(fork.merged));
+  const older = rewrites.filter(({ id }) => id !== fork.newest);
+  // After the one before it in the list, which the merged state holds too.
+  const newest = { id: fork.newest, snapshot: fork.merged, parent: onDisk.at(-2) };
   return {
-    migrations: migrations.map((migration) =>
+    migrations: onDisk.map((migration) =>
       migration.id === fork.newest ? { ...migration, snapshot: fork.merged } : migration,
     ),
-    files: [file],
-    repairs: fork.lost.length + fork.stale.length + (fork.staleIndexes?.length ?? 0),
+    rewrites: [...older, newest],
+    repairs: older.length + fork.lost.length + fork.stale.length + (fork.staleIndexes?.length ?? 0),
   };
 }
 
@@ -170,7 +210,7 @@ export async function generateAppMigration(
   }
 
   const onDisk = await readMigrations(root);
-  const settled = await settleFork(root, onDisk, options.mergeFork === true);
+  const settled = settleFork(onDisk, options.mergeFork === true);
   const migrations = settled.migrations;
   const forkFields = settled.repairs === 0 ? {} : { forkRepairs: settled.repairs };
   const current = declaredSchema(migrations);
@@ -180,6 +220,12 @@ export async function generateAppMigration(
     const newest = migrations[migrations.length - 1];
     const id = newest?.id ?? '';
     throw migrationSnapshotMissing(id, join(MIGRATIONS_DIR, snapshotFileName(id)));
+  }
+  // The chain is judged. What the entities ask for is refused further down, over a chain that is
+  // recorded: its fix is another `x db gen`, which would meet the fork again.
+  const settledFiles: string[] = [];
+  for (const { id, snapshot, parent } of settled.rewrites) {
+    settledFiles.push(await writeSnapshot(root, id, snapshot, parent));
   }
 
   const entities = registeredEntities().map((entry) => entry.describe());
@@ -230,7 +276,7 @@ export async function generateAppMigration(
     return {
       outcome: settled.repairs > 0 ? 'fork-merged' : quietOutcome,
       schemaHash: reconciled.hash,
-      files: [...settled.files, ...hashFiles],
+      files: [...settledFiles, ...hashFiles],
       newest: newest.id,
       ...forkFields,
       findings: [],
@@ -242,20 +288,16 @@ export async function generateAppMigration(
   // as `followUp` — its own `.sql` marked `-- transaction: false`, its own sidecars, sorting right
   // after this one. Each file is a ledger row of its own; see `@ultimat3/db`'s `generate-steps.ts`.
   const steps = [migration, ...(migration.followUp === undefined ? [] : [migration.followUp])];
-  const dir = join(root, MIGRATIONS_DIR);
-  const files: string[] = [...settled.files];
+  const files: string[] = [...settledFiles];
   let schemaHash = '';
+  let before: Pick<Migration, 'id' | 'snapshot'> | undefined = migrations.at(-1);
   for (const step of steps) {
-    const sql = `${step.id}.sql`;
-    const snapshot = snapshotFileName(step.id);
-    await Bun.write(join(dir, sql), migrationSql(step));
-    // `snapshotJson`, never `JSON.stringify`: the sidecar is the one migration artefact a
-    // scaffolded app's `biome check .` reads, and its bytes carry their own trailing newline.
-    await Bun.write(join(dir, snapshot), snapshotJson(step.snapshot));
+    const sql = `${MIGRATIONS_DIR}/${step.id}.sql`;
+    await Bun.write(join(root, sql), migrationSql(step));
+    const snapshot = await writeSnapshot(root, step.id, step.snapshot, before);
     schemaHash = await writeSchemaHash(root, step.id);
-    files.push(
-      ...[sql, snapshot, hashFileName(step.id)].map((file) => `${MIGRATIONS_DIR}/${file}`),
-    );
+    files.push(sql, snapshot, `${MIGRATIONS_DIR}/${hashFileName(step.id)}`);
+    before = step;
   }
 
   return {

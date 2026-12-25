@@ -63,6 +63,7 @@ export const DB_OWNED_ERROR_CODES = [
   'X_MIGRATION_LOCK_HEAVY',
   'X_MIGRATION_FORKED',
   'X_DB_POOL_BELOW_CONCURRENCY',
+  'X_MIGRATION_SNAPSHOT_EDITED',
 ] as const;
 
 /**
@@ -70,10 +71,8 @@ export const DB_OWNED_ERROR_CODES = [
  * "a variable this process was given is missing or invalid", and `DATABASE_POOL_MAX` is one — a
  * db-local code for it would be a second answer to a question core already answers.
  *
- * `X_INVARIANT` is core's own "the generic code, for checks that have no dedicated code yet"
- * (`assert()` in `core/src/assert.ts`), borrowed the same way `@ultimat3/money`'s `roundRatio`
- * borrows it: an argument a caller built wrong is not a fact about the ledger or the schema, so
- * none of the `X_MIGRATION_*` codes above describes one.
+ * `X_INVARIANT` is core's generic code (`assert()`), as `@ultimat3/money`'s `roundRatio` borrows it:
+ * an argument a caller built wrong is no fact about the ledger or the schema.
  */
 export const DB_BORROWED_ERROR_CODES = [
   'X_NOT_IMPLEMENTED',
@@ -103,7 +102,7 @@ export const DB_ERROR_TITLES: Readonly<Record<DbOwnedErrorCode, string>> = {
   X_MIGRATE_CONCURRENT: 'another migrator holds the migration lock',
   X_MIGRATION_IRREVERSIBLE: 'this migration cannot be reversed without data loss',
   X_MIGRATION_DESTRUCTIVE: 'this migration destroys data and does not say so',
-  X_MIGRATION_SNAPSHOT_MISSING: 'the newest migration records no schema snapshot',
+  X_MIGRATION_SNAPSHOT_MISSING: "a migration's schema snapshot cannot be read",
   X_MIGRATION_VIEW_DEPENDS: 'a view is compiled against a column this migration retypes',
   X_SQL_UNSAFE: 'SQL was built by string interpolation',
   X_BRANCH_EXISTS: 'that branch database already exists',
@@ -140,6 +139,7 @@ export const DB_ERROR_TITLES: Readonly<Record<DbOwnedErrorCode, string>> = {
   X_MIGRATION_LOCK_HEAVY: 'this migration holds a live table still for a full scan',
   X_MIGRATION_FORKED: 'two branches forked the migration chain',
   X_DB_POOL_BELOW_CONCURRENCY: 'worker pool smaller than its job concurrency plus reserve',
+  X_MIGRATION_SNAPSHOT_EDITED: 'an older snapshot was edited after the next one was generated',
 };
 
 // Registered unconditionally, in one call, so a second package claiming one of db's codes fails
