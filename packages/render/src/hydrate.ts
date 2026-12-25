@@ -167,29 +167,28 @@ export function requiredStrategies(
 // `mountOver` carries a marked one alone into the live island. A value the browser restored on Back
 // fires neither, and is nobody's edit.
 const RUNTIME_PRELUDE = `
-if(!self.${ISLAND_EDITED_PROPERTY}){self.${ISLAND_EDITED_PROPERTY}=1;['input','change'].forEach(n=>addEventListener(n,v=>{if(v.isTrusted)v.target.${ISLAND_EDITED_PROPERTY}=1},true))}
+self.${ISLAND_EDITED_PROPERTY}||(self.${ISLAND_EDITED_PROPERTY}=1,['input','change'].forEach(n=>addEventListener(n,v=>{if(v.isTrusted)v.target.${ISLAND_EDITED_PROPERTY}=1},true)));
 function boot(el){var e=el.getAttribute('data-x-entry');
 if(!e)return Promise.resolve();if(el.__x&&!el.__r)return el.__x;el.__r=0;
 var p=el.querySelector(':scope>script[data-x-props]');
-if(!p){p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]');if(p&&p.closest('[data-x-island]'))p=null}
-var props=p?JSON.parse(p.textContent||'{}'):{};
-return el.__x=import(e).then(m=>m.mount(el,props),x=>{el.__r=1;ask(el,e);throw x}).then(
+if(!p&&(p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]'))&&p.closest('[data-x-island]'))p=0;
+p=JSON.parse(p&&p.textContent||'{}');
+return el.__x=import(e).then(m=>m.mount(el,p),x=>{el.__r=1;ask(el,e);throw x}).then(
 r=>{el.removeAttribute(F);el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
 x=>{el.setAttribute(F,x&&x.message||'1');throw x})}
 var F='${ISLAND_FAILED_ATTRIBUTE}',ws={};
-function ask(el,e){el.__a>3||(el.__a=-~el.__a,(ws[e]=ws[e]||[]).push(el)>1||look(e,1,0))}
-function look(e,w,s){setTimeout(()=>{(ws[e]=ws[e].filter(l=>l.__r))[0]?fetch(e).then(r=>{
+function ask(el,e){el.__a>3||(el.__a=-~el.__a,ws[e]?ws[e].push(el):look(e,1,0,ws[e]=[el]))}
+function look(e,w,s,q){setTimeout(()=>{q.some(l=>l.__r)?fetch(e).then(r=>{
 s=r.headers.get('retry-after')*1e3||0;if(r.status>499)throw s;
-setTimeout(()=>{ws[e].forEach(l=>{r.ok||(l.__a=9);boot(l).catch(()=>r.ok||l.__r&&l.setAttribute(F,r.status))});ws[e]=0},s)
-}).catch(s=>look(e,w<16?w*2:w,+s||0)):ws[e]=0},s+w*(1e3+2e3*Math.random()))}
+setTimeout(()=>{ws[e]=0;q.forEach(l=>{r.ok||(l.__a=9);boot(l).catch(()=>r.ok||l.__r&&l.setAttribute(F,r.status))})},s)
+}).catch(s=>look(e,w<16?w*2:w,+s||0,q)):ws[e]=0},s+w*(1e3+2e3*Math.random()))}
 function each(s,f){document.querySelectorAll(s).forEach(el=>el.__v||f(el,el.__v=1))}
-function hush(){}
 `.trim();
 // `each` visits an island root ONCE per tab (`el.__v`): the client router (`navigation-swap.ts`)
 // re-runs this same runtime over every body it swaps in, and an island it carried across
 // (`data-x-persist`) must not get a second `catchUp` — its listeners would replay every later click
 // twice. One bootstrap path, safe to run again, instead of a second mount API for the router.
-// `hush` above: `boot` rethrows, so every runtime below has to terminate the chain it starts or
+// `boot` rethrows, so every runtime below has to terminate the chain it starts or
 // the page reports an unhandled rejection for a failure it already recorded on the element.
 
 // `idle` hydrates on the browser's schedule, not the visitor's, so its server-rendered controls
@@ -267,22 +266,20 @@ io.observe(el)})
 // and detaches instead of queueing: the press reaches its target natively, once.
 const RUNTIME_CATCH_UP = `
 function path(el,t){var p=[t&&t.tagName];
-for(;t&&t!==el&&t.parentNode;t=t.parentNode)p.unshift([...t.parentNode.children].indexOf(t));
-return t===el?p:null}
+for(;t&&t!=el&&t.parentNode;t=t.parentNode)p.unshift([...t.parentNode.children].indexOf(t));
+return t==el?p:null}
 function aim(el,ev,p){var t=ev.target;if(t&&el.contains(t))return t;
-var x=ev.clientX,h=typeof x==='number'&&ev.detail!==0?document.elementFromPoint(x,ev.clientY):null;
+var x=ev.clientX,h=x!=null&&ev.detail!=0?document.elementFromPoint(x,ev.clientY):null;
 if(h&&el.contains(h))return h;
 for(var n=el,i=0;p&&n&&i<p.length-1;i++)n=n.children[p[i]];
-return p&&n&&n.tagName===p[p.length-1]?n:el}
-function catchUp(el){var evs=(el.getAttribute('data-x-events')||'click').split(' ');
-var q=[],done=false;
-var off=()=>{done=true;evs.forEach(n=>el.removeEventListener(n,on,true));q=[]};
-var go=()=>{boot(el).then(()=>{var r=q;off();
-r.forEach(e=>{var ev=e[0],c=new ev.constructor(ev.type,ev);aim(el,ev,e[1]).dispatchEvent(c)})},
-()=>{el.__r?q=[]:off()})};
-var on=ev=>{if(done)return;if(el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!==null)return off();
+return p&&n&&n.tagName==p[p.length-1]?n:el}
+function catchUp(el){var evs=(el.getAttribute('data-x-events')||'click').split(' '),q=[],done,
+off=()=>{done=1;evs.forEach(n=>el.removeEventListener(n,on,1));q=[]},
+go=()=>{boot(el).then(()=>{var r=q;off();
+r.forEach(([ev,p])=>aim(el,ev,p).dispatchEvent(new ev.constructor(ev.type,ev)))},()=>{el.__r?q=[]:off()})},
+on=ev=>{if(done||el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!=null)return off();
 q.push([ev,path(el,ev.target)]);go()};
-evs.forEach(n=>el.addEventListener(n,on,true));return go}
+evs.forEach(n=>el.addEventListener(n,on,1));return go}
 `.trim();
 
 const RUNTIME_INTERACTION = `
@@ -328,7 +325,10 @@ const runtimeBody = (
     ...RUNTIME_ORDER.filter((strategy) => needed.has(strategy)).map(
       (strategy) => RUNTIME_PARTS[strategy],
     ),
-  ].join('\n');
+  ]
+    // Broken into lines for whoever reads this file: every line ends where none is needed.
+    .map((part) => part.replaceAll('\n', ''))
+    .join('\n');
 
 /** Whether any island the runtime boots is held — a `never` island boots nothing to reveal it. */
 const holds = (directives: readonly IslandDirective[]): boolean =>

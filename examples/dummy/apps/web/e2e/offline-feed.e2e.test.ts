@@ -225,14 +225,47 @@ test('a stale build offers a reload instead of a broken chunk', async ({
 });
 
 /**
- * The page's idle callbacks wait for `runIdle()`, so a test decides when an `idle` island asks for
- * its script. `Math.random` is 0: the runtime's pauses have one timetable, 1, 2, 4 and 8 s.
+ * No island starts until the test says `runIslands()`, held ones included: the hydration runtime is
+ * taken out of the document as it is parsed, and put back word for word (its CSP hash is its text's).
+ * An idle callback comes at once and `Math.random` is 0, so the runtime has one timetable: it looks
+ * 1, 3, 7 and 15 s after a failure.
+ *
+ * `unmarked(mark)` answers `[]` once every island is marked as failed, with exactly `mark` when one is
+ * given, and after ten seconds the islands that are not: a name in the failure, never a page that hangs.
  */
-const HOLD_IDLE = `(() => {
+const HOLD_ISLANDS = `(() => {
+  // Two tests in one browser install it twice; the second copy would hold nothing.
+  if (window.runIslands) return;
   const held = [];
-  window.requestIdleCallback = (run) => held.push(run);
-  window.runIdle = () => { for (const run of held.splice(0)) run(); };
+  new MutationObserver(() => {
+    for (const script of document.querySelectorAll('script[type="module"]:not([src])')) {
+      if (held.done || !script.textContent.includes('data-x-entry')) continue;
+      script.type = 'text/held';
+      held.push(script);
+    }
+  }).observe(document, { childList: true, subtree: true });
+  window.requestIdleCallback = (run) => setTimeout(run, 0);
   Math.random = () => 0;
+  window.runIslands = () => {
+    held.done = true;
+    for (const script of held) {
+      const again = document.createElement('script');
+      again.type = 'module';
+      again.textContent = script.textContent;
+      script.replaceWith(again);
+    }
+    return held.length;
+  };
+  window.unmarked = (mark) => new Promise((resolve) => {
+    const left = () => [...document.querySelectorAll('[data-x-entry]')]
+      .map((el) => [el.getAttribute('data-x-entry'), el.getAttribute('data-x-failed')])
+      .filter(([, failed]) => mark === undefined ? failed === null : failed !== mark)
+      .map((island) => island.join(': '));
+    const answer = () => { seen.disconnect(); resolve(left()); };
+    const seen = new MutationObserver(() => { if (left().length === 0) answer(); });
+    seen.observe(document.body, { subtree: true, attributeFilter: ['data-x-failed'] });
+    setTimeout(answer, 10_000);
+  });
 })()`;
 
 test('a page whose scripts a deploy took away says so, and offers the reload', async ({
@@ -242,30 +275,20 @@ test('a page whose scripts a deploy took away says so, and offers the reload', a
 }) => {
   const { ada } = await seed('dev').pick({ ada: 'member:ada' });
   await signIn(ada);
-  // The next test deploys, and the browser after it is a new one without this script.
-  await e2eBrowser().session.addInitScript(HOLD_IDLE);
+  // It stays for the next test, whose deploy ends this browser and with it the script.
+  await e2eBrowser().session.addInitScript(HOLD_ISLANDS);
   await page.goto('/feed');
   const outdated = page.getByText('This page is out of date.');
   expect(await outdated.isVisible()).toBe(false);
 
   // The addresses of a build nobody serves any more: every island of the page is gone for good.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        const islands = [...document.querySelectorAll('[data-x-hydrate="idle"]')];
-        for (const el of islands) {
-          const entry = el.getAttribute('data-x-entry') ?? '';
-          el.setAttribute('data-x-entry', entry.replace(/[^/]*$/, 'gone-0.js'));
-        }
-        const seen = new MutationObserver(() => {
-          if (islands.some((el) => el.getAttribute('data-x-failed') !== '404')) return;
-          seen.disconnect();
-          resolve();
-        });
-        seen.observe(document.body, { subtree: true, attributeFilter: ['data-x-failed'] });
-        Reflect.get(window, 'runIdle')();
-      }),
-  );
+  const unmarked = await page.evaluate(() => {
+    for (const el of document.querySelectorAll('[data-x-entry]'))
+      el.setAttribute('data-x-entry', '/islands/gone-0.js');
+    const marked = Reflect.get(window, 'unmarked')('404');
+    return Reflect.get(window, 'runIslands')() === 1 ? marked : ['the runtime was not held'];
+  });
+  expect(unmarked).toEqual([]);
   // One look: the mark is there, and the stylesheet needs nothing else.
   expect(await outdated.isVisible()).toBe(true);
   expect(await page.getByRole('link', { name: 'Reload' }).isVisible()).toBe(true);
@@ -279,48 +302,42 @@ test('an island whose script a deploy cut off comes back, and offers the reload'
 }) => {
   const { ada } = await seed('dev').pick({ ada: 'member:ada' });
   await signIn(ada);
-  // The deploy below has the browser relaunched before the next test, and this script with it.
-  await e2eBrowser().session.addInitScript(HOLD_IDLE);
+  await e2eBrowser().session.addInitScript(HOLD_ISLANDS);
   await page.goto('/feed');
 
   const deployed = deploy.newBuild();
-  // Nobody answers any more, and only now does the page ask for its islands: both are refused.
-  const cutOff = await page.evaluate(async () => {
+  // Nobody answers any more, and only now does the page ask for its islands: all are refused.
+  const unmarked = await page.evaluate(async () => {
     for (let gone = false; !gone; ) {
       gone = await fetch('/readyz', { cache: 'no-store' }).then(
         () => false,
         () => true,
       );
     }
-    Reflect.get(window, 'runIdle')();
-    const islands = [...document.querySelectorAll('[data-x-hydrate="idle"]')];
-    await new Promise<void>((resolve) => {
-      const refused = (): boolean => islands.every((el) => el.hasAttribute('data-x-failed'));
-      const seen = new MutationObserver(() => {
-        if (!refused()) return;
-        seen.disconnect();
-        resolve();
-      });
-      seen.observe(document.body, { subtree: true, attributeFilter: ['data-x-failed'] });
-    });
-    return islands.length;
+    const marked = Reflect.get(window, 'unmarked')();
+    return Reflect.get(window, 'runIslands')() === 1 ? marked : ['the runtime was not held'];
   });
-  expect(cutOff).toBeGreaterThan(0);
+  // Up again before anything is judged: a red here is not the next test's red too.
   await deployed;
+  expect(unmarked).toEqual([]);
 
   // Nobody presses anything: the page finds the server again by itself. Awaited as the event it is.
   const offered = await page.evaluate(
     () =>
       new Promise<string>((resolve) => {
+        const failed = (): string[] =>
+          [...document.querySelectorAll('[data-x-failed]')].map(
+            (el) => `${el.getAttribute('data-x-entry')}: ${el.getAttribute('data-x-failed')}`,
+          );
         const look = (): void => {
-          const found = document.querySelector('[data-role="update-available"]');
-          const failed = document.querySelectorAll('[data-x-failed]').length;
-          if (found === null || failed > 0) return;
+          const offer = document.querySelector('[data-role="update-available"]');
+          if (offer === null || failed().length > 0) return;
           seen.disconnect();
-          resolve(found.textContent ?? '');
+          resolve(offer.textContent ?? '');
         };
         const seen = new MutationObserver(look);
         seen.observe(document.body, { childList: true, subtree: true, attributes: true });
+        setTimeout(() => resolve(`no offer after 25 s; failed: ${failed().join(', ')}`), 25_000);
         look();
       }),
   );

@@ -325,12 +325,12 @@ export function defaultHydrate(surface: Surface): HydrateStrategy {
  * (`settings.island.tsx`) is 17,797 B. No `budget.js` under 4096 was reachable by any of them, on
  * any surface, because the allowance is measured above the baseline and not against it.
  *
- * The number: 17,797 (the heaviest island this repo actually ships) + 2,449 (`hydrateRuntimeBytes`
+ * The number: 17,797 (the heaviest island this repo actually ships) + 2,290 (`hydrateRuntimeBytes`
  * for one `idle` directive — `defaultHydrate('app')`, and since 2026-09-22 the costlier of the two
- * runtimes an island gets unasked; `DEFAULT_ISLAND_HYDRATE`'s `'interaction'` is 2,356) =
- * **20,246**. That is the worst case an app reaches without writing a number down. 20,480 is the
- * next whole kilobyte above it, leaving 234 B of headroom and still under 2x 20,246, so a route
- * bundling the same island twice is refused. `island-budget.test.ts` asserts all three. `visible` costs 1,605, so an island route
+ * runtimes an island gets unasked; `DEFAULT_ISLAND_HYDRATE`'s `'interaction'` is 2,199) =
+ * **20,087**. That is the worst case an app reaches without writing a number down. 20,480 is the
+ * next whole kilobyte above it, leaving 393 B of headroom and still under 2x 20,087, so a route
+ * bundling the same island twice is refused. `island-budget.test.ts` asserts all three. `visible` costs 1,532, so an island route
  * that declares it pays less; the default is what the budget has to clear.
  *
  * All three grew by 129 B on 2026-08-21 (from 881 / 615 / 687), when the prelude learned to mark a
@@ -346,8 +346,8 @@ export function defaultHydrate(surface: Surface): HydrateStrategy {
  * arithmetic here rather than the answer alone. As of 2026-11-19 `idle` is 1,943 (+59 B on
  * 2026-10-05, a held island's listeners; +100 B in the shared prelude, `boot` reading the props
  * script inside its own wrapper), and 2,078 since 2026-12-23 (+135 B, the prelude marking what a
- * person edited), and 2,197 since 2026-12-24 (+119 B, a failed chunk request asked again), and 2,449 since
- * 2026-12-25 (asked by itself until the server is back, and the text written in arrows). It is not
+ * person edited), and 2,197 since 2026-12-24 (+119 B, a failed chunk request asked again), and 2,290 since
+ * 2026-12-25 (asked by itself until the server is back, and the text written shorter). It is not
  * derived from Solid's own size on purpose — this package may not import or name `solid-js`
  * (`CLAUDE.md`), so a constant tracking the runtime's version would be a dependency in a comment.
  *

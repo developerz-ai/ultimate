@@ -50,14 +50,20 @@ test('mounting, it asks the worker for the build it has announced already, liste
   const steps: unknown[] = [];
   mountedOver({
     addEventListener: (type: string) => steps.push(type),
+    removeEventListener: (type: string) => steps.push(`no more ${type}`),
     controller: { postMessage: (question: unknown) => steps.push(question) },
   });
-  expect(steps).toEqual(['message', { type: APP_UPDATE_AVAILABLE }]);
+  // The disposer lets go of the worker, which outlives the page.
+  expect(steps).toEqual(['message', { type: APP_UPDATE_AVAILABLE }, 'no more message']);
 });
 
 test('a page no worker controls yet, or a browser without one, is asked nothing', () => {
   const steps: string[] = [];
-  mountedOver({ addEventListener: (type: string) => steps.push(type), controller: null });
+  mountedOver({
+    addEventListener: (type: string) => steps.push(type),
+    removeEventListener: () => undefined,
+    controller: null,
+  });
   mountedOver(undefined);
   expect(steps).toEqual(['message']);
 });
