@@ -9,7 +9,8 @@ description: Bun, the dependency cache and a frozen install — the three steps 
 # workflow's `check` job. `actions/*` followed its major tag until 2026-10 (plan 101, s1-sec L5);
 # a moved `actions/cache@v6` would have run in every job before any check could object. Dependabot's
 # `github-actions` ecosystem updates a SHA pin and rewrites the comment with it (.github/
-# dependabot.yml lists this directory, which the default `/` does not reach), so the pin does not rot.
+# dependabot.yml lists every directory here, `/.github/actions/*`, which the default `/` does not
+# reach), so the pin does not rot.
 #
 # `.github/workflows/release.yml`'s `publish` job — the one holding `id-token: write` — does NOT use
 # this composite: no cache a previous run wrote reaches the job that publishes.
