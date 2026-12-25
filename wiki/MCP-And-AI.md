@@ -647,7 +647,7 @@ Remote MCP tools as this app's actions — the app's `policy`, rate limit, confi
 
 1. `begin(serverUrl)` reads the server's RFC 9728 protected-resource document, then its authorization server's RFC 8414 metadata. It answers `{ authorizeUrl, handshake }`, with PKCE S256 from `@ultimat3/auth` and `resource` per RFC 8707.
 2. Redirect the person to `authorizeUrl`. Keep `handshake` server-side, in the person's session.
-3. On the callback, `exchange(handshake, { code, state })` answers `{ accessToken, refreshToken, expiresIn }`. `refresh(handshake, refreshToken)` answers the same shape; when the server's answer carries no `refresh_token`, `refresh` answers the one it was passed (RFC 6749 §6), never `null`.
+3. On the callback, `exchange(handshake, { code, state, iss })` answers `{ accessToken, refreshToken, expiresIn }`. Pass `iss` as `url.searchParams.get('iss')` gives it, `null` included: a server's metadata can name another server's sign-in page, and `iss` tells whose code came back (RFC 9207). Another issuer, or none where the metadata promises one, is refused and the code goes nowhere. Where something else trades the code, ask `mcpIssuerMatches(handshake, iss)` first. `refresh(handshake, refreshToken)` answers the same shape; when the server's answer carries no `refresh_token`, `refresh` answers the one it was passed (RFC 6749 §6), never `null`.
 4. Store the tokens per connection. Return the access token from `mcpTools({ auth })`, which is read on every call, so a rotated token is never cached.
 
 `begin` refuses, as `X_MCP_REMOTE_REFUSED`, metadata it cannot trust: a document that is not a URL,

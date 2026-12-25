@@ -16,6 +16,7 @@ import { initRepository, newCommand, repositoryFix, SKIPPED } from './cmd-new';
 import type { CommandContext } from './command';
 import type { Runner } from './exec';
 import { exec } from './exec';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 
@@ -101,7 +102,7 @@ describe('unit · x new · the repository it initializes', () => {
       args: parseArgs(['new', 'unsigned-app', '--no-example'], SPECS),
       cwd: parent,
       runner,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     });
     const target = join(parent, 'unsigned-app');
@@ -135,7 +136,7 @@ describe('unit · x new · the repository it initializes', () => {
       args: parseArgs(['new', 'uninit-app', '--no-example'], SPECS),
       cwd: parent,
       runner,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     });
     const target = join(parent, 'uninit-app');
@@ -156,7 +157,7 @@ describe('unit · x new · the repository it initializes', () => {
       args: parseArgs(argv, SPECS),
       cwd: parent,
       runner,
-      env: {},
+      env: NAMED_BROWSER,
       bunVersion: REQUIRED_BUN,
     });
     const withGit = await newCommand.run(ctx(['new', 'repo-app', '--no-example']));

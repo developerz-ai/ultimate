@@ -2,7 +2,7 @@
 // deleted by hand as "stale", a CLI from before the lock. PGlite's close writes by path, so a close
 // over what somebody else had made there destroyed it (2026-12-24).
 
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
@@ -30,8 +30,12 @@ const FLOCK = (await flockBinding()).ok;
 const PROBE_DB = probeDatabaseName('x_replaced');
 
 const trees = tempTrees();
-afterEach(() => setDbClient(undefined));
-afterAll(() => trees.dispose());
+// After each test, never all at the end: a test leaves about 110 MB, and one hook removing what all 17
+// had left took 5.4 s in CI (2026-12-25), past the 5 s a hook has.
+afterEach(async () => {
+  setDbClient(undefined);
+  await trees.dispose();
+});
 
 const save = async (client: DbClient, id: number): Promise<void> => {
   await client.execute(raw('create table if not exists kept (id int primary key)'));

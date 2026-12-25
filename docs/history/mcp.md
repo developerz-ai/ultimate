@@ -312,3 +312,14 @@ Compared before the design was fixed, read only (never run): sst/opencode at
 - **`transport-stdio.ts`'s default `write` is AWAITED** — fd 1 is a pipe, and an unawaited
   `Bun.stdout.write` lost the tail of a 4 MB frame at exit. It is also the loop's only
   back-pressure; only a child-process test can see it.
+
+## `mcpOAuthClient()`: two rules about what a remote's metadata names (`As of 2026-12-25`)
+
+- **`begin` refuses an endpoint that is not `https:`** (loopback `http:` aside, RFC 8252). The
+  authorize URL is rendered as a link, so `javascript:` would run in the app's origin.
+- **`exchange` judges the callback's `iss`** (RFC 9207, `mcpIssuerMatches`). An authorization
+  server's metadata may name ANOTHER server's authorize page. The person says yes there, `state` is
+  right, and that server's code and verifier would go to the first one's token endpoint. `iss` is the
+  only thing in the callback that tells. It is compared as it is, never normalised (§2.4). `null`
+  (the callback has none) is refused only where the metadata promises one; a caller that leaves `iss`
+  out is not judged, because an app written before it existed cannot say which of the two it means.
