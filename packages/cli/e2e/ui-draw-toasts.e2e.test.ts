@@ -1,8 +1,7 @@
 // `drawToasts` beside `Toaster` in a real Chrome, both over the regions a server render left: the
 // same HTML for the same toasts, the same names and politeness for a screen reader, the same place
 // on the screen, and the same answer to the keyboard. The note a write leaves on the next page is
-// on the screen no later than Solid puts it there. Skips with no Chrome, unless
-// E2E_BROWSER_REQUIRED=1.
+// in the list when `mount()` returns. Skips with no Chrome, unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no path API — nothing native joins paths.
 import { join } from 'node:path';
@@ -23,6 +22,8 @@ const { INERT_TOAST_ENV, Toaster, toastStore } = await import('@ultimat3/ui');
 const ISLANDS = { plain: PLAIN_ISLAND, solid: SOLID_ISLAND } as const;
 type Kind = keyof typeof ISLANDS;
 const KINDS = ['plain', 'solid'] as const;
+/** A note as a write leaves it on the page: what `show()` takes, as JSON. */
+type Note = Readonly<Record<string, string>>;
 const fileOf = (kind: Kind): string => `apps/web/site/${kind}.island.tsx`;
 
 interface SassApi {
@@ -56,8 +57,9 @@ describe.skipIf(chrome === undefined && !required)('a toast region with and with
   const page = () => session?.page ?? expect.unreachable('no browser session');
   const read = async (expression: string): Promise<unknown> =>
     JSON.parse(String(await page().evaluate(`JSON.stringify(${expression} ?? null)`)));
-  const visit = async (kind: Kind, search = ''): Promise<void> => {
-    await page().goto(`http://localhost:${String(server?.port)}/${kind}${search}`);
+  const visit = async (kind: Kind, note: Note | null = null): Promise<void> => {
+    const search = `note=${encodeURIComponent(JSON.stringify(note))}`;
+    await page().goto(`http://localhost:${String(server?.port)}/${kind}?${search}`);
     const started = clock.monotonic();
     while ((await read('window.__done')) !== true) {
       if (clock.monotonic() - started > STEP_MS) expect.unreachable(`${kind} never mounted`);
@@ -66,10 +68,13 @@ describe.skipIf(chrome === undefined && !required)('a toast region with and with
     expect(await read('window.__errors')).toEqual([]);
   };
   /** Runs `body` on the page of each kind, and answers what each page said. */
-  const onBoth = async (body: () => Promise<unknown>): Promise<Record<Kind, unknown>> => {
+  const onBoth = async (
+    body: () => Promise<unknown>,
+    note?: Note,
+  ): Promise<Record<Kind, unknown>> => {
     const answers: Partial<Record<Kind, unknown>> = {};
     for (const kind of KINDS) {
-      await visit(kind);
+      await visit(kind, note);
       answers[kind] = await body();
     }
     return answers as Record<Kind, unknown>;
@@ -251,31 +256,23 @@ describe.skipIf(chrome === undefined && !required)('a toast region with and with
   );
 
   test(
-    'a toast is on the page when show() returns, and none is left after the stop',
+    'a write’s note is in the list when mount() returns, a toast when show() does, none after the stop',
     async () => {
-      await visit('plain');
       const count = `document.querySelectorAll('#toasts li').length`;
-      expect(await read(`(window.__polite.show({ message: 'Saved' }), ${count})`)).toBe(1);
-      expect(await read(`(window.__stop(), ${count})`)).toBe(0);
+      const { plain, solid } = await onBoth(
+        async () => ({
+          atMount: await read('window.__mounted'),
+          // One expression, so one task: nothing the page put off has run when the list is read.
+          atShow: await read(`(window.__polite.show({ message: 'Again' }), ${count})`),
+          later: await read(count),
+          stopped: await read(`(window.__stop(), ${count})`),
+        }),
+        { message: 'Saved', tone: 'success' },
+      );
+      expect(plain).toEqual({ atMount: 1, atShow: 2, later: 2, stopped: 0 });
+      // Solid draws at its own flush, after both: 0 and 1 where the line above has 1 and 2.
+      expect(solid).toMatchObject({ later: 2, stopped: 0 });
     },
-    STEP_MS * 2,
-  );
-
-  test(
-    'the note a write leaves on the next page is there no later than Solid puts it there',
-    async () => {
-      const note = `?note=${encodeURIComponent(JSON.stringify({ message: 'Saved', tone: 'success' }))}`;
-      const best: Record<Kind, number> = { plain: Infinity, solid: Infinity };
-      // The best of several turns each: a busy machine makes one visit slow, not all of them.
-      for (let turn = 0; turn < 6; turn += 1) {
-        for (const kind of KINDS) {
-          await visit(kind, note);
-          best[kind] = Math.min(best[kind], Number(await read('window.__seen')));
-        }
-      }
-      expect(best.plain).toBeGreaterThan(0);
-      expect(best.plain).toBeLessThanOrEqual(best.solid);
-    },
-    STEP_MS * 6,
+    STEP_MS * 3,
   );
 });

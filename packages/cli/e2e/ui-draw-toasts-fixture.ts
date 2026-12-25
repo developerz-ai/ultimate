@@ -65,8 +65,8 @@ export function mount(el: HTMLElement): () => void {
 `;
 
 /**
- * The page as a write answers it: its note on the region's host, read by the island. The observer is
- * the document's own first script, so \`__seen\` is when a toast reached the page, on either island.
+ * The page as a write answers it: its note on the region's host, read by the island. `__mounted` is
+ * how many toasts were on the page when `mount()` returned.
  */
 export const documentFor = (page: {
   readonly url: string;
@@ -79,17 +79,15 @@ export const documentFor = (page: {
 window.__errors = [];
 addEventListener('error', (event) => window.__errors.push(String(event.message)));
 addEventListener('unhandledrejection', (event) => window.__errors.push(String(event.reason)));
-new MutationObserver((_, observer) => {
-  if (document.querySelector('ol li') === null) return;
-  window.__seen = performance.now();
-  observer.disconnect();
-}).observe(document, { childList: true, subtree: true });
 </script></head>
 <body><main><button id="before">Before</button></main>
 <div data-note="${Bun.escapeHTML(page.note)}"><div id="toasts">${page.regions}</div></div>
 <script type="module">
 import(${JSON.stringify(page.url)})
-  .then((island) => { window.__stop = island.mount(document.getElementById('toasts')); })
+  .then((island) => {
+    window.__stop = island.mount(document.getElementById('toasts'));
+    window.__mounted = document.querySelectorAll('#toasts li').length;
+  })
   .catch((error) => window.__errors.push(String(error && error.stack ? error.stack : error)))
   .finally(() => { window.__done = true; });
 </script></body></html>`;
