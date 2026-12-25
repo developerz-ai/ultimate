@@ -71,12 +71,12 @@ const built = (rules: Readonly<Record<string, Policy>>, version = '1.0.0'): Mani
   );
 };
 
-/** As 33.2.0 wrote it: the same facts, no `policyTree`, and the id that body hashes to. */
+/** As 33.2.0 wrote it: no `policyTree`, no `records`, and the id that body hashes to. */
 const as332 = (manifest: Manifest): Manifest => {
   const { buildId: _id, ...body } = manifest;
   return buildManifest({
     ...body,
-    actions: body.actions.map(({ policyTree: _tree, ...fact }) => fact),
+    actions: body.actions.map(({ policyTree: _tree, records: _records, ...fact }) => fact),
   });
 };
 

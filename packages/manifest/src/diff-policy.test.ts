@@ -254,6 +254,21 @@ describe('a policy the manifest cannot decide', () => {
     expect(verdict(older(odd.before), odd.after).kinds).toEqual(['cannot tell']);
   });
 
+  // A clause the list lacks is read as an `allow()`'s text, never as a permission, so the example
+  // reads `org:read` or anyone: believed, it would be a verdict on a rule nobody declared.
+  test('an older label that does not name every permission listed beside it is not believed', () => {
+    const { before, after } = moved(or(read, manage), read);
+    const damaged: Manifest = {
+      ...older(before),
+      actions: older(before).actions.map((one) => ({
+        ...one,
+        permissions: ['org:admin', 'org:read'],
+      })),
+    };
+    expect(verdict(older(before), after).kinds).toEqual(['breaking']);
+    expect(verdict(damaged, after).kinds).toEqual(['cannot tell']);
+  });
+
   test('a tree edited by hand into something else is not read as one', () => {
     const { before, after } = moved(or(read, manage), read);
     for (const policyTree of [{ or: 'org:read' }, { xor: [] }, 7, null, { and: [null] }]) {

@@ -1,6 +1,6 @@
 // One table of pages and what a browser answers for them, asked twice: `html-query.test.ts` puts it
 // to the offline read, `real-chrome.e2e.test.ts` to a real Chrome. The expected column is the HTML
-// standard's; `rule` names the part of it, by section of html.spec.whatwg.org.
+// standard's; `rule` names the part of it, by section of html.spec.whatwg.org, or another standard's.
 
 import type { ElementSnapshot } from './target';
 
@@ -275,5 +275,121 @@ export const HTML_PAGE_CASES: readonly HtmlPageCase[] = [
     ),
     selector: 'button, a',
     expected: [{ enabled: false }, { enabled: true }, { enabled: false }],
+  },
+  {
+    rule: '13.2.5.8: a page’s own <svg_> is no <svg>, and is found under its own name',
+    html: page('<svg_>mine</svg_><style_>mine</style_><svg id="real"></svg><svg__>third</svg__>'),
+    selector: 'svg, svg_, style',
+    expected: [
+      { tag: 'svg_', text: 'mine' },
+      { tag: 'svg', attrs: { id: 'real' } },
+    ],
+  },
+  {
+    rule: 'CSS syntax 4.3.11: a name goes on past an escape, and past a letter outside ASCII',
+    html: page(
+      '<svg_:a>1</svg_:a><svg:a>2</svg:a><svg_é>3</svg_é><svgé>4</svgé><xésvg>5</xésvg><p class="5svg">6</p><p class="&quot;svg">7</p>',
+    ),
+    selector: 'svg\\:a, svgé, xésvg, .\\35 svg, .\\"svg',
+    expected: [
+      { tag: 'svg:a', text: '2' },
+      { tag: 'svgé', text: '4' },
+      { tag: 'xésvg', text: '5' },
+      { tag: 'p', text: '6' },
+      { tag: 'p', text: '7' },
+    ],
+  },
+  {
+    rule: '13.2.6.4.7: a <frame> outside a frameset holds nothing of what follows',
+    html: page('<frame><p>one</p>'),
+    selector: 'body > p',
+    expected: texts('one'),
+  },
+  {
+    rule: '13.2.6.5: inside an <svg> an <input> or a <source> holds what is written in it',
+    html: page('<svg><source><g id="a"></g></source><input><g id="b"></g></svg>'),
+    selector: 'source > g, input > g',
+    expected: [{ attrs: { id: 'a' } }, { attrs: { id: 'b' } }],
+  },
+  {
+    rule: 'selectors 6.1: a value holding both kinds of quote is matched as it is',
+    html: page(
+      `<p data-item='{"name":"it&#39;s","sku":"7"}'>a</p><p data-item="it's quot">b</p><p class="5&quot;x4'">c</p><p class="6&quot;x4'">d</p>`,
+    ),
+    selector: `[data-item*='"sku":"7"'], .\\35 \\"x4\\', .\\36 \\22 x4\\'`,
+    expected: texts('a', 'c', 'd'),
+  },
+  {
+    rule: 'CSS syntax 4.3.7: a quote in a selector is a quote, however it is escaped',
+    // The last value is the character the offline matcher writes for a quote (`html-document.ts`).
+    html: page(`<p title='"name"'>a</p><p title="\\&quot;">b</p><p title="\uFDD0">c</p>`),
+    selector: `[title="\\22name\\000022"], [title='\\\\"'], [title='"']`,
+    expected: texts('a', 'b'),
+  },
+  {
+    rule: 'selectors 6.1: and no reference is read out of it, nor put into it',
+    html: page(`<a title="&quot;'">a</a><a title="&amp;amp;">b</a><a title="&amp;">c</a>`),
+    selector: '[title*="quot"], [title="&amp;"]',
+    expected: texts('b'),
+  },
+];
+
+export interface HtmlNameCase {
+  readonly rule: string;
+  readonly html: string;
+  readonly selector: string;
+  /** The accessible name of each match, in document order. */
+  readonly names: readonly string[];
+}
+
+/** What a screen reader is told an element is called: `html-a11y.test.ts` and the same Chrome. */
+export const HTML_NAME_CASES: readonly HtmlNameCase[] = [
+  {
+    rule: 'wai-aria 6.2.4: ids are parted by any run of white space, and an empty one is none',
+    html: page(
+      '<b id="a">A</b><b id="b">B</b><i aria-labelledby="a  b" role="link"></i><i aria-labelledby=" a\n\t" role="link"></i><i aria-labelledby=" " role="link" title="t"></i>',
+    ),
+    selector: 'i',
+    names: ['A B', 'A', 't'],
+  },
+  {
+    rule: 'infra 4.6: a no-break space is part of an id, and parts no two of them',
+    html: page(
+      '<b id="a">A</b><b id="a&nbsp;b">AB</b><i aria-labelledby="a&nbsp;b" role="link"></i><i aria-labelledby="a&nbsp;c" role="link" title="t"></i>',
+    ),
+    selector: 'i',
+    names: ['AB', 't'],
+  },
+  {
+    rule: '4.10.4: `for` names the first element with that id, and an empty one names none',
+    html: page(
+      '<label for="q">Search</label><label for="">Nobody</label><input id="q"><input id="q"><input id="">',
+    ),
+    selector: 'input',
+    names: ['Search', '', ''],
+  },
+  {
+    rule: '4.10.4: a label with no `for` names the first control inside it, and no other',
+    html: page(
+      '<label>Email <input type="hidden"><input></label><label>Name <input><input></label><label>Run <button>x</button><input></label>',
+    ),
+    selector: 'input:not([type="hidden"])',
+    names: ['Email', 'Name', '', ''],
+  },
+  {
+    rule: '4.10.4: a label with a `for` does not name the control it stands round',
+    html: page(
+      '<label for="b">Other <input id="a"></label><label for="c">Gone <input id="b"></label>',
+    ),
+    selector: 'input',
+    names: ['', 'Other'],
+  },
+  {
+    rule: 'accname 4.3.2: every label of a control is said, in document order',
+    html: page(
+      '<label for="q">One</label><label>Two <input id="q"></label><label for="q">Three</label>',
+    ),
+    selector: 'input',
+    names: ['One Two Three'],
   },
 ];

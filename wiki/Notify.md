@@ -46,8 +46,8 @@ export const commentPosted = notifier({
 await commentPosted.enqueue({ params: { commentId, postId, orgId, author } });
 ```
 
-Keyed by the post, three comments in an hour are one queue row: one in-app row, and a digest holding
-the first comment. Nothing warns: a repeat is what a key is for, and only you know whether the second
+Key it by the post instead (`post:${params.postId}`) and three comments in an hour are one queue row:
+one in-app row, and a digest holding the first comment. Nothing warns: a repeat is what a key is for, and only you know whether the second
 enqueue was one. The check to make: a digest whose `group` names everything its `key` names holds one
 event at most.
 

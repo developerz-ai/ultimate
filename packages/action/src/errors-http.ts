@@ -1,25 +1,14 @@
 /**
  * The refusals of the HTTP projection: the declaration an app makes about its actions (a pinned
- * `http.path`, the app's `pathStyle`, the `openapi` block) and a replay under the wrong session. Split from `errors.ts` at its ceiling; the codes and
- * titles are registered in `error-titles.ts`, one registry, imported bare so constructing one of
- * these registers its title first.
+ * `http.path`, the app's `pathStyle`, the `openapi` block) and a replay under the wrong session.
+ * Split from `errors.ts` at its ceiling; the codes and titles are registered in
+ * `error-titles-server.ts`, imported bare so constructing one of these registers its title first.
  */
 
 import { renderCauseValue, UltimateError } from '@ultimat3/core/page';
-import './error-titles';
+import './error-titles-server';
 
-export class ActionHttpPathInvalidError extends UltimateError {
-  constructor(input: { name: string; path: unknown; reason: string; fix?: string }) {
-    super({
-      code: 'X_ACTION_HTTP_PATH_INVALID',
-      cause: `action "${input.name}" pins http.path ${renderCauseValue(input.path)}, which ${input.reason}`,
-      fix:
-        input.fix ??
-        "http: { path: '/orders/:id/refund', method: 'POST' } with input: t.object({ id: t.string }) — every :param a required t.string key of input:; segments of a-z 0-9 . _ ~ -, no *wildcard, no trailing slash, never under /_x; method POST, PUT, PATCH or DELETE",
-      meta: { action: input.name },
-    });
-  }
-}
+export { ActionHttpPathInvalidError } from './errors-client';
 
 /**
  * `deprecated.replacedBy` names an action served at a `:param` template. The successor travels as a

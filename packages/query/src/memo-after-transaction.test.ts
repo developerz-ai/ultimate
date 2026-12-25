@@ -152,17 +152,19 @@ describe('beyond the table', () => {
         const read = () => readOnce(ctx, 'price', async () => price);
         expect(await read()).toBe(10);
         const shown: Promise<number>[] = [];
+        // Moved on by somebody else as it ends, so that what was read inside is no right answer.
+        const after = (now: number) => () => {
+          price = now;
+          shown.push(read());
+        };
         await run(async (tx) => {
-          tx.onCommit?.(() => shown.push(read()));
-          tx.onRollback(() => {
-            price = 11;
-            shown.push(read());
-          });
+          tx.onCommit?.(after(21));
+          tx.onRollback(after(11));
           price = 20;
           expect(await read()).toBe(20);
           if (ends === 'rollback') throw undo;
         }).catch((error: unknown) => expect(error).toBe(undo));
-        expect(await Promise.all(shown)).toEqual([ends === 'commit' ? 20 : 11]);
+        expect(await Promise.all(shown)).toEqual([ends === 'commit' ? 21 : 11]);
       }
     },
   );
@@ -197,7 +199,7 @@ describe('beyond the table', () => {
     });
   });
 
-  test('after a READ-ONLY transaction the next read is the primary`s: a replica may be behind it', async () => {
+  test("after a READ-ONLY transaction the next read is the primary's: a replica may be behind it", async () => {
     const primary = recordingClient().on('select price', { rows: [{ price: 20 }] });
     // Pinned as the real one is: a BEGIN sent through the router would mark the scope as written.
     const pinnable = {

@@ -1,10 +1,10 @@
 /**
  * The meter's two refusals: a period's allowance spent (`X_METER_EXCEEDED`, the caller's), and a
  * declaration or a call-time limit that cannot be counted against (`X_METER_INVALID`, the app's).
- * Codes and titles stay in `error-titles.ts`'s one registration; imported bare for that reason.
+ * Codes and titles stay in `error-titles-server.ts`'s one registration; imported bare for that reason.
  */
 import { renderCauseValue, renderFixShellArg, UltimateError } from '@ultimat3/core/page';
-import './error-titles';
+import './error-titles-server';
 
 export interface MeterExceededInput {
   readonly action: string;

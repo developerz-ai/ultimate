@@ -296,9 +296,16 @@ const CATALOG = {
   'cli.test.bunfigIgnored':
     'bunfig.toml [test] pathIgnorePatterns keeps bun from loading {files}, so no test in it runs — fix: delete the file, or drop the pattern',
   'cli.clean.nothing': 'nothing to clean: no test leftovers under this app',
-  'cli.clean.removed': 'removed {paths} path(s) and {databases} probe database(s)',
+  'cli.clean.removed': 'removed {paths} path(s) and {databases} test database(s)',
   'cli.clean.would':
-    'would remove {paths} path(s) and {databases} probe database(s) — --dry-run removed nothing',
+    'would remove {paths} path(s) and {databases} test database(s) — --dry-run removed nothing',
+  'cli.clean.templates.recent':
+    'used in the last few minutes, and left because a run may still be going: {names}',
+  'cli.clean.templates.refused': 'test template {name} stays: {cause}',
+  'cli.clean.templates.skipped':
+    'no test template was looked for: only DATABASE_URL is set, and x clean does not open it unasked. To look there: TEST_DATABASE_URL="$DATABASE_URL" x clean',
+  'cli.clean.templates.unanswered':
+    'no test template was looked for: the test Postgres of {source} gave no answer ({cause})',
   'cli.env.checked': '{count} declared variable(s), all present and valid',
   'cli.env.invalid': '{count} of {total} declared variable(s) missing or malformed',
   'cli.env.checkedAsProduction': 'checked as production: no ULTIMATE_ENV named',

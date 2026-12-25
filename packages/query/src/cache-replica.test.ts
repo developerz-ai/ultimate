@@ -70,7 +70,7 @@ describe('a tagged entry is filled from the primary', () => {
     expect(client.stats).toMatchObject({ replica: 0, primary: 1 });
   });
 
-  test('a fill is not a write: the visitor`s other reads stay on the replica', async () => {
+  test("a fill is not a write: the visitor's other reads stay on the replica", async () => {
     await withReplicaReads(async (scope) => {
       const ctx = ctxOf({});
       await readThrough(ctx, 'post:1', 60_000, load, [POST]);

@@ -20,11 +20,7 @@ export const jobDriverConformance: SharedExamples<JobDriver | Promise<JobDriver>
   (subject) => {
     for (const check of JOB_DRIVER_CHECKS) {
       const deadline = check.addedInMinor === true ? paced(ADDED_MS) : undefined;
-      test(
-        check.name,
-        () => holdTo(SUITE, check, async () => check.run(await subject())),
-        deadline,
-      );
+      test(check.name, () => holdTo(SUITE, check, subject), deadline);
     }
   },
 );

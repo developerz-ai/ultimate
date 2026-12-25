@@ -38,8 +38,7 @@ import {
 } from '@ultimat3/core/page';
 import type { InferInput, InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import type { Action, StreamAction } from './action';
-import { ContractDriftError, RemoteActionError } from './errors';
-import { ActionHttpPathInvalidError } from './errors-http';
+import { ActionHttpPathInvalidError, ContractDriftError, RemoteActionError } from './errors-client';
 import type { ActionHttp } from './http-path';
 import { issuesFromWire } from './wire-issues';
 

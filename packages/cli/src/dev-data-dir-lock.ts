@@ -45,8 +45,13 @@ export interface DataDirHold {
    * nobody out, and what lies there now may be another process's database.
    */
   isCurrent(): boolean;
-  /** `isCurrent`, and nobody opened the directory since: a CLI from before the lock takes none. */
+  /**
+   * `isCurrent`, and nobody else opened the directory or wrote over it since: a CLI from before the
+   * lock takes none, and neither does a `cp` of a backup.
+   */
   isUntouched(): boolean;
+  /** The control file as `stamp` has it was written by the holder (`dev-data-dir-checkpoint.ts`). */
+  wrote(stamp: string): void;
   release(): void;
 }
 
@@ -55,36 +60,65 @@ const holds = new Map<string, DataDirHold>();
 
 const controlFile = (dataDir: string): string => join(dataDir, 'global/pg_control');
 
-/**
- * PGlite's control file as it stands. PGlite writes it when it opens a directory and when it closes
- * one, and between the two only for a `checkpoint` statement (0.6.3: not for DDL, nor 400 MB of rows).
- */
-export function controlStamp(dataDir: string): string | undefined {
+/** By `ctime`, which every write moves: `cp -a` puts the `mtime` back. */
+function fileStamp(path: string): string | undefined {
   try {
-    const { ino, mtimeNs } = statSync(controlFile(dataDir), { bigint: true });
-    return `${String(ino)}:${String(mtimeNs)}`;
+    const { ino, ctimeNs } = statSync(path, { bigint: true });
+    return `${String(ino)}:${String(ctimeNs)}`;
   } catch {
     return undefined;
   }
 }
 
+/**
+ * PGlite's control file as it stands. PGlite writes it when it opens a directory and when it closes
+ * one, and between the two only for a statement that checkpoints. It has no checkpoints of its own
+ * accord (0.6.3: none past `checkpoint_timeout`, and none past `max_wal_size`).
+ */
+export const controlStamp = (dataDir: string): string | undefined =>
+  fileStamp(controlFile(dataDir));
+
+/**
+ * What no statement writes: Postgres makes the first anew at every open and removes it at a clean
+ * close (PGlite 0.5.10 to 0.6.4), and the second is as old as the database. So another opener shows
+ * in the one and a backup copied over it in the other, whatever this process writes itself.
+ */
+const openerStamp = (dataDir: string): string =>
+  ['postmaster.pid', 'PG_VERSION'].map((name) => fileStamp(join(dataDir, name))).join();
+
 /** `lock` is `undefined` where the lock cannot be taken: opened as before, on `dev.lock`'s word. */
 function holdOf(dataDir: string, lock: number | undefined): DataDirHold {
   const kept = new Map<string, number>();
   if (lock !== undefined) kept.set(lockFile(dataDir), lock);
-  let stamp: string | undefined;
+  let opener: string | undefined;
+  let control: string | undefined;
+  /** Deleted before `opened` could take a descriptor to compare with. */
+  let gone = false;
   let held = true;
   // Compared by descriptor: a deleted file held open keeps its number from the one that follows it.
-  const isCurrent = (): boolean => [...kept].every(([path, fd]) => fileId(path) === fileId(fd));
+  const isCurrent = (): boolean =>
+    !gone && [...kept].every(([path, fd]) => fileId(path) === fileId(fd));
   const hold: DataDirHold = {
     opened: () => {
-      stamp = controlStamp(dataDir);
-      if (held && stamp !== undefined && lock !== undefined && kept.size === 1) {
-        kept.set(controlFile(dataDir), openSync(controlFile(dataDir), 'r'));
+      if (!held) return;
+      const path = controlFile(dataDir);
+      opener = openerStamp(dataDir);
+      control = controlStamp(dataDir);
+      try {
+        if (lock !== undefined && !kept.has(path)) kept.set(path, openSync(path, 'r'));
+      } catch {
+        // Told by the look below: what could not be opened is there, or it is not.
       }
+      gone = control === undefined || fileId(path) === undefined;
     },
     isCurrent,
-    isUntouched: () => isCurrent() && (stamp === undefined || stamp === controlStamp(dataDir)),
+    isUntouched: () =>
+      isCurrent() &&
+      (opener === undefined ||
+        (opener === openerStamp(dataDir) && control === controlStamp(dataDir))),
+    wrote: (stamp) => {
+      control = stamp;
+    },
     release: () => {
       // Once: the number is another file's as soon as it is closed.
       if (!held) return;
@@ -175,7 +209,7 @@ const named = (holder: Holder | undefined): string => {
   const who = `pid ${String(pid)}${command === undefined ? '' : ` (${command})`}`;
   return host === undefined
     ? who
-    : `${who} on ${host}, a container or a machine this folder is shared with,`;
+    : `${who} on ${host} (a container or a machine this folder is shared with)`;
 };
 
 function openElsewhere(dataDir: string, waitedMs: number): DbError {

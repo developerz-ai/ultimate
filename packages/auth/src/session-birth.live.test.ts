@@ -9,7 +9,7 @@ import type { PostgresClient } from '@ultimat3/db';
 import { type Auth, defineAuth } from './auth';
 import { asInProduction } from './auth-fixture';
 import { postgresAuthAdapter } from './builtin-adapter';
-import { LIVE_URL, type LiveDatabase, liveDatabase } from './live-database-fixture';
+import { LIVE_SETUP_MS, LIVE_URL, type LiveDatabase, liveDatabase } from './live-database-fixture';
 import { revokeSessionsCreatedBefore } from './revocation';
 import { createSession, rotateSession } from './session';
 
@@ -31,7 +31,7 @@ describe.skipIf(LIVE_URL === '')('live · a session opened on a replica with a w
       roles: [],
       createdAt: new Date(),
     });
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
     await db.drop();
   });

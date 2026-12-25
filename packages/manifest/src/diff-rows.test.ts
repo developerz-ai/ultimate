@@ -3,6 +3,7 @@
 // `rows: X.$schema` read to breaking, which is what `canonicalJson` inequality would do.
 
 import { describe, expect, test } from 'bun:test';
+import { t, toWireOutputSchema } from '@ultimat3/schema';
 import { diffManifest } from './diff';
 import type { ChangeKind, ManifestChange } from './diff-change';
 import { fixtureManifest, fixtureQuery } from './diff-fixture';
@@ -100,7 +101,7 @@ describe('unit · a promise withdrawn is breaking', () => {
 
   test('required became optional', () => {
     expect(diffRows('rows', ROW, { ...ROW, required: ['id'] })).toEqual([
-      { kind: 'breaking', path: 'rows.title', detail: 'row member no longer required' },
+      { kind: 'breaking', path: 'rows.title', detail: 'member no longer required' },
     ]);
   });
 
@@ -181,5 +182,12 @@ describe('unit · through diffQueries', () => {
   // nothing either way, so it is reported and never fails the gate.
   test('a row appearing is additive', () => {
     expect(rowPaths(read(), read(ROW))).toEqual([['additive', 'queries.feed.rows']]);
+  });
+
+  // Pinned from wiki/Known-Gaps.md: a row is published as its structure (`toWireOutputSchema`).
+  test("known gap: a bound that moves on a query's row is a change nobody is told of", () => {
+    const published = (max: number): JsonValue =>
+      JSON.parse(JSON.stringify(toWireOutputSchema(t.object({ title: t.string.max(max) }))));
+    expect(rowPaths(read(published(80)), read(published(200)))).toEqual([]);
   });
 });

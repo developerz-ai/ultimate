@@ -72,8 +72,9 @@ function guarded(c,cn){
     match:async(req)=>(await matchPage(c,req))||(visited(req)?matchPage(await caches.open(PAGES),req):undefined),
     put:async(req,r)=>{
       if(isPrivate(r)||strayed(req,r))return;
-      // An old pod's page names files this build's precache does not hold: the copy there is better.
-      if(cn===PRECACHE&&!visited(req)&&!ours(r))return;
+      // An old pod's page names files this device does not hold: this build's copy is better, and so is
+      // the offline page. An asset (the runtime cache) is named by its content, whoever answers it.
+      if(cn!==RUNTIME&&!ours(r))return;
       if(visited(req))return putPage(await caches.open(PAGES),req,r);
       return cn===PAGES?putPage(c,req,r):c.put(pageKey(req),plain(r))
     }
@@ -118,7 +119,7 @@ function openCache(cn){return cn===PAGES?Promise.resolve(pagesCache()):caches.op
 function pagesCache(){return{
   match:async(req)=>matchPage(await caches.open(PAGES),req),
   put:async(req,r)=>{
-    if(strayed(req,r))return;
+    if(strayed(req,r)||!ours(r))return;
     if(!isPrivate(r))return putPage(await caches.open(PAGES),req,r);
     const scope=r.headers.get(SCOPE_HEADER);
     // Private with no scope: no principal to file it under, so it is not kept at all.

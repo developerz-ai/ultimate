@@ -5,7 +5,15 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs'; // why: nothing may run between the delete and the call after it.
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { baseClient, type DbClient, pgliteDataDir, raw, setDbClient, sql } from '@ultimat3/db';
+import {
+  baseClient,
+  type DbClient,
+  pgliteClient,
+  pgliteDataDir,
+  raw,
+  setDbClient,
+  sql,
+} from '@ultimat3/db';
 import { tempTrees } from '@ultimat3/testing';
 import { flockBinding } from './heavy-flock';
 import { lazyServices } from './mcp-host-db';
@@ -40,6 +48,8 @@ describe.skipIf(!FLOCK)('unit · the embedded database between two MCP calls', (
       try {
         const first = await lazy.use(async (opened) => {
           await opened.db.execute(raw('create table asked (id int)'));
+          // Its own, so no reason to give the directory up.
+          await opened.db.execute(raw('checkpoint'));
           return clientOf(opened);
         });
         expect(await open()).toBe(true);
@@ -158,7 +168,8 @@ describe.skipIf(!FLOCK)('unit · the embedded database between two MCP calls', (
           seen.push(await open());
           const { client } = startDb(services, {}, false);
           await client.ping();
-          // Past a boot of the call's own, had it begun one.
+          // Past the start of a boot of the call's own, had it begun one: it installs its client
+          // there, ahead of the 0.5 s the database takes to open.
           for (let turn = 0; turn < 50; turn += 1) await Bun.sleep(1); // real-clock: another boot's time
           seen.push(baseClient() === client);
           await client.close();
@@ -187,4 +198,70 @@ describe.skipIf(!FLOCK)('unit · the embedded database between two MCP calls', (
     },
     TIMEOUT_MS,
   );
+});
+
+// Opened with no lock of their own, as every opener is where there is no flock: what keeps two boots
+// apart is `aside` alone.
+describe('unit · two boots of this process`s own over the embedded database', () => {
+  test(
+    'asked for together, they run one after the other, and a call after both',
+    async () => {
+      const { lazy, services } = await app(0);
+      const dataDir = pgliteDataDir(services.db.url);
+      const order: string[] = [];
+      const boot = (id: number) =>
+        lazy.aside(async () => {
+          order.push(`${String(id)} opens`);
+          const client = pgliteClient({ dataDir });
+          await client.execute(raw('create table if not exists kept (id int primary key)'));
+          await client.execute(sql`insert into kept values (${id})`);
+          await client.close();
+          order.push(`${String(id)} closed`);
+        });
+      try {
+        await lazy.use(clientOf);
+        const boots = Promise.all([boot(1), boot(2)]);
+        const rows = await lazy.use(({ db }) =>
+          db.query<{ id: number }>(sql`select id from kept order by id`),
+        );
+        await boots;
+        expect(rows.map((row) => row.id)).toEqual([1, 2]);
+        expect(order).toEqual(['1 opens', '1 closed', '2 opens', '2 closed']);
+      } finally {
+        await lazy.close();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  test('one that failed holds up nobody, and one after the close is refused', async () => {
+    const { lazy } = await app(0);
+    const stop = new RangeError('the boot stops');
+    const failed = lazy.aside(() => Promise.reject(stop)).catch((error: unknown) => error);
+    const second = lazy.aside(async () => 'booted');
+    expect(await failed).toBe(stop);
+    expect(await second).toBe('booted');
+
+    const slow = Promise.withResolvers<void>();
+    const began = Promise.withResolvers<void>();
+    const running = lazy.aside(async () => {
+      began.resolve();
+      await slow.promise;
+    });
+    await began.promise;
+    let late = 0;
+    const waiting = lazy
+      .aside(async () => {
+        late += 1;
+      })
+      .catch((error: unknown) => error);
+    const call = lazy.use(async () => 'used').catch((error: unknown) => error);
+    await lazy.close();
+    // While the boot under way still runs: one that never ends would have held them for good.
+    expect(await waiting).toBeUltimateError('X_DRAINING');
+    expect(await call).toBeUltimateError('X_DRAINING');
+    expect(late).toBe(0);
+    slow.resolve();
+    await running;
+  });
 });

@@ -14,6 +14,7 @@ import { postgresAuthAdapter } from './builtin-adapter';
 import {
   gate,
   heldBefore,
+  LIVE_SETUP_MS,
   LIVE_URL,
   type LiveDatabase,
   liveDatabase,
@@ -57,7 +58,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during a password 
     adapter = postgresAuthAdapter(signingIn);
     auth = over(adapter);
     newHash = await hashPassword(NEW, FAST_PARAMS);
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
     await db.drop();
   });

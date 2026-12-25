@@ -82,7 +82,9 @@ after its first ready probe stops the rollout instead of replacing a working pod
 |---|---|
 | `0` | drained clean |
 | `70` | work abandoned at the deadline, logged `X_SHUTDOWN_TIMEOUT` → [runbook](./06-runbooks.md#x_shutdown_timeout-in-the-logs-on-every-deploy) |
+| `1`, logged `ultimate boot failed` or `ultimate stop failed` | the boot refused, or the process served and its own teardown threw; the line names the error |
 | any other non-zero during boot | the boot refused (a coded error on the last log line) |
+| `143`, or `137` once the grace is over | stopped in its first moments, before the process listens for signals (about 0.3 s for a small app, `As of 2026-12`). Under an init (`init: true`, as the Compose files have it) the signal ends it: `143`. Where the image's entry is PID 1, as in the chart, the kernel drops that first SIGTERM: the container boots on and is killed at the end of its grace, `137` |
 
 Compose derives none of this: `stop_grace_period: 40s` in `docker/docker-compose.prod.yml` is
 sized for the defaults; raise it with `drain.deadlineMs`. Compose rolls `web` and `sync`

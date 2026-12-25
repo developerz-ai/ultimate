@@ -8,6 +8,7 @@ import { canonicalJson, fingerprint, isJsonObject } from '@ultimat3/core';
 import { ManifestDriftError } from './errors';
 import type { Manifest } from './schema';
 import { isManifest } from './schema';
+import { withoutInstants } from './schema-answer';
 
 export const MANIFEST_FILENAME = 'x.manifest.json';
 
@@ -138,24 +139,27 @@ export async function assertNoDrift(input: {
   }
   // Derived from the contents, never read from the file: a body edited by hand is a different id.
   if (onDisk.buildId === input.manifest.buildId) return;
-  if (onDisk.buildId === beforePolicyTree(input.manifest)) return;
+  if (onDisk.buildId === beforeThisMinor(input.manifest)) return;
 
   throw new ManifestDriftError({ path, differences: describeDrift(onDisk, input.manifest) });
 }
 
 /**
- * The id a build older than `policyTree` gave this same code. Such a file is out of date in a field
- * its reader can do without (`readPolicyTree` takes the label apart), so an app that only upgraded
- * is not told that its code moved; the next `x manifest` writes the field.
+ * The id a build older than `policyTree` and the facts of an answer (`schema-answer.ts`) gave this
+ * same code. Such a file is out of date in fields its reader can do without, so an app that only
+ * upgraded is not told that its code moved; the next `x manifest` writes them.
  */
-function beforePolicyTree({ buildId: _own, ...body }: Manifest): string {
-  const without = <T extends { readonly policyTree?: unknown }>(facts: readonly T[]) =>
+function beforeThisMinor({ buildId: _own, ...body }: Manifest): string {
+  const noTree = <T extends { readonly policyTree?: unknown }>(facts: readonly T[]) =>
     facts.map(({ policyTree: _tree, ...fact }) => fact);
   return fingerprint({
     ...body,
-    actions: without(body.actions),
-    queries: without(body.queries),
-    ...(body.channels === undefined ? {} : { channels: without(body.channels) }),
+    actions: noTree(body.actions).map(({ records: _records, ...fact }) => fact),
+    queries: noTree(body.queries).map(({ records: _records, single: _single, ...fact }) =>
+      fact.rows === undefined ? fact : { ...fact, rows: withoutInstants(fact.rows) },
+    ),
+    // A channel's `records` is another fact, its own, and older than all of these.
+    ...(body.channels === undefined ? {} : { channels: noTree(body.channels) }),
   });
 }
 

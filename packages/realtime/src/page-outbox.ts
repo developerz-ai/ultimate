@@ -48,6 +48,7 @@ import {
   type OutboxHandle,
   type OutboxHost,
   type RefusalKeeper,
+  type ResettableOutbox,
 } from './outbox-slot';
 import { type OutboxTabs, type OutboxTabsWindow, outboxTabs } from './outbox-tabs';
 import { refusedWrites } from './outbox-verdict';
@@ -140,9 +141,12 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     rng: options.rng ?? Math.random,
     replay: (answered) => void start(answered).catch(() => undefined),
   });
-  /** Whenever writes wait and no pass runs, a timer is on the one in front, whatever queued it. */
+  /**
+   * Whenever writes wait and no pass runs, a timer is on the one in front, whatever queued it. With none,
+   * it is on the disk while that has yet to take what became of one: a pass tells it again.
+   */
   const askLater = (head: Asked | undefined = held?.queue.head): void => {
-    if (running === undefined) asks.arm(head);
+    if (running === undefined) asks.arm(head ?? (held?.queue.owing ? UNREAD : undefined));
   };
   /** Re-read the durable queue (read-only) and tell this tab's listeners what it holds now. */
   const refreshHeld = async (): Promise<void> => {
@@ -303,7 +307,6 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
       // Only after a pass that reached the end: one stopped by a failure leaves the rest to the
       // timer, or to the next trigger, whichever comes first.
       if (again && report !== undefined && report.stoppedAt === null) {
-        again = false;
         void self.replay().catch(() => undefined);
       }
       again = false;
@@ -314,7 +317,7 @@ export function localOutbox(options: OutboxOptions): PageOutbox {
     return pass;
   };
 
-  const self: PageOutbox & RefusalKeeper = {
+  const self: PageOutbox & RefusalKeeper & ResettableOutbox = {
     enqueue: async (entry) => {
       // WHOSE queue is decided now, before anything is awaited: resolved after the flush below,
       // a write issued under one principal and parked there was queued — and sent — as the next.

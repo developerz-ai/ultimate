@@ -5,7 +5,8 @@ import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { FakeSocket } from './hooks-fixture';
 import type { SyncTarget } from './page-store';
-import { type PortLike, type PortMessage, SocketEngine } from './socket-engine';
+import { SocketEngine } from './socket-engine';
+import type { PortLike, PortMessage } from './socket-port';
 import {
   answeringNode,
   engineFor,

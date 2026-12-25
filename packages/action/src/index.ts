@@ -7,12 +7,6 @@
  * framework died; there is exactly one here, structurally.
  */
 
-// Imported bare, and the one module `sideEffects` lists: a browser that rebuilds a SERVER's refusal
-// (`problemError`, by code) constructs nothing from `errors.ts`, and still has to render the title
-// this package registered. `SIDE_EFFECTS_ANCHORS` carries the argument and `bun run side-effects`
-// enforces it.
-import './error-titles';
-
 /**
  * Types only: the barrel's own declarations name them. Flight control's VALUES are imported from
  * `@ultimat3/core`, which holds the one pipeline for action and query alike; a value re-export

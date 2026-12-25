@@ -51,8 +51,7 @@ export function Page(props: {
       <PageHeading title={t('app.messages.title')} lede={t('app.messages.description')} />
 
       {threads.length === 0 ? (
-        // Honest rather than decorative: the demo seed creates no conversations yet, so this is
-        // what the screen actually shows until it does.
+        // What a new account sees, and the demo's admin: the seed puts only its member in a thread.
         <EmptyState
           icon={<Icon glyph={iconMessageSquare} />}
           title={t('app.messages.empty')}

@@ -35,6 +35,37 @@ describe('unit · template-db', () => {
     expect(names[2]).toBe(`${DEFAULT_TEMPLATE}_w2`);
   });
 
+  test('a name Postgres would cut still gives each worker its own, and never the template itself', () => {
+    const bytes = (name: string): number => new TextEncoder().encode(name).length;
+    for (const template of ['a'.repeat(61), 'a'.repeat(63), 'ş'.repeat(31)]) {
+      const names = [1, 2, 12].map((worker) => databaseNameFor(template, worker));
+      expect(new Set([...names, template]).size).toBe(4);
+      for (const name of names) expect(bytes(name)).toBeLessThanOrEqual(63);
+    }
+    // Two long templates that differ only past the cut are two still.
+    const [one, two] = ['x', 'y'].map((end) => databaseNameFor(`${'a'.repeat(62)}${end}`, 1));
+    expect(one).not.toBe(two);
+    // One that fits is what it always was.
+    expect(databaseNameFor('a'.repeat(60), 1)).toBe(`${'a'.repeat(60)}_w1`);
+  });
+
+  test('a template name Postgres would cut is two templates for two migration sets', async () => {
+    const stem = 'long'.repeat(18);
+    const created: string[] = [];
+    for (const hash of ['3f9a1c2b', 'c41d7e90', '3f9a1c2b']) {
+      const { statements, connect } = recorder();
+      await acquireWorkerDatabase(
+        { adminUrl: ADMIN, templateName: `${stem}_${hash}` },
+        { connect, env: {} },
+      );
+      // The statement after the lock: the template's name is the one thing in quotes.
+      created.push(statements[1]?.split('"')[1] ?? '');
+    }
+    const [one, two, again] = created;
+    expect([one?.length, two?.length, again]).toEqual([63, 63, one]);
+    expect(one).not.toBe(two);
+  });
+
   test('the worker id comes from the test runner environment', () => {
     expect(workerId({ BUN_TEST_WORKER_ID: '3' })).toBe(3);
     expect(workerId({ ULTIMATE_TEST_WORKER: '7' })).toBe(7);

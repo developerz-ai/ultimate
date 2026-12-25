@@ -56,6 +56,36 @@ const nextMajor = (version: string): string => {
   return Number.isInteger(major) ? `${major + 1}.0.0` : '<next-major>.0.0';
 };
 
+/** One breaking change, and what it is of: `actions.publishPost` for `….output.title`. */
+export interface BrokenChange {
+  readonly of: string;
+  readonly path: string;
+  readonly detail: string;
+  /** The base file is too old to say what moved (`diff-answer.ts`): no major repairs that. */
+  readonly unsaid: boolean;
+}
+
+const REGENERATE_BASE =
+  'x manifest   # on the base branch, without this change, and merge that x.manifest.json first: ' +
+  'it says what the old one could not. Red after that too, bump the major in package.json';
+
+/** What is told in full; the rest of what broke is named beside its count. */
+const TOLD_IN_FULL = 10;
+
+/** Everything that broke, each once: a fix that reaches one action of three is a red gate again. */
+function named(changes: readonly BrokenChange[]): string {
+  const byOwner = new Map<string, string[]>();
+  for (const { of, path, detail } of changes) {
+    byOwner.set(of, [...(byOwner.get(of) ?? []), `${path}: ${detail}`]);
+  }
+  const owners = [...byOwner];
+  const full = owners
+    .slice(0, TOLD_IN_FULL)
+    .map(([, [first, ...more]]) => (more.length === 0 ? first : `${first} (+${more.length} more)`));
+  const rest = owners.slice(TOLD_IN_FULL).map(([owner, lines]) => `${owner} (${lines.length})`);
+  return `${full.join('; ')}${rest.length === 0 ? '' : `; and ${rest.join(', ')}`}`;
+}
+
 /**
  * A breaking contract change landed without a version bump.
  *
@@ -74,7 +104,7 @@ const nextMajor = (version: string): string => {
  * such field, so an edit there fails typecheck.
  */
 export class ManifestBreakingError extends UltimateError {
-  constructor(input: { changes: readonly string[]; from: string; to: string }) {
+  constructor(input: { changes: readonly BrokenChange[]; from: string; to: string }) {
     const zeroMajor = input.from.trim().startsWith('0.')
       ? ' (from 0.x that is 1.0.0: a 0.x minor does not satisfy this gate)'
       : '';
@@ -83,10 +113,12 @@ export class ManifestBreakingError extends UltimateError {
       cause:
         input.from === input.to
           ? `${input.changes.length} breaking change(s) against the committed x.manifest.json, ` +
-            `with package.json unchanged at ${input.from}: ${summarize(input.changes)}`
+            `with package.json unchanged at ${input.from}: ${named(input.changes)}`
           : `${input.changes.length} breaking change(s) from ${input.from} to ${input.to} ` +
-            `with no major version bump: ${summarize(input.changes)}`,
-      fix: `bun pm pkg set version=${renderFixShellArg(nextMajor(input.from), '<next-major>.0.0')} && x manifest   # the major bump in package.json, and the manifest that records it${zeroMajor} — or restore the removed contract`,
+            `with no major version bump: ${named(input.changes)}`,
+      fix: input.changes.every(({ unsaid }) => unsaid)
+        ? REGENERATE_BASE
+        : `bun pm pkg set version=${renderFixShellArg(nextMajor(input.from), '<next-major>.0.0')} && x manifest   # the major bump in package.json, and the manifest that records it${zeroMajor} — or restore the removed contract`,
     });
   }
 }

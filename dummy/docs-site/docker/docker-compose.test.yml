@@ -55,6 +55,9 @@ services:
         -c max_connections=400
         -c min_wal_size=32MB
         -c max_wal_size=256MB
+    # Postgres keeps statistics per database here, and a test server holds hundreds: Docker's 64 MB
+    # runs out near 400, and then every connection is refused (53100).
+    shm_size: 256mb
     tmpfs: [/var/lib/postgresql]
     ports: ['127.0.0.1:55838:5432']
     healthcheck:

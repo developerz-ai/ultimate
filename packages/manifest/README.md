@@ -33,8 +33,8 @@ verifyContract({ before: committed, after: manifest });
 |---|---|
 | `routes` | url, render mode, offline strategy, hydrate, revalidate tags, budget, and, `As of 2026-12`, the `permissions` it asks for and the `cache` it may be kept in, `defineAdmin()` pages included. `diffManifest().exposed` lists the pages that opened against an older manifest: never a breaking change, printed by `contract-diff` as `X_ROUTE_EXPOSED` |
 | `entities` | table, columns (type, nullability, PK, FK), named invariants |
-| `actions` | input + output schema, policy label, **required permissions**, cache invalidations, declared rate limit, MCP exposure, `mutator` when it is one |
-| `queries` | input schema, policy label, **required permissions**, live, cache tags, and `rows` — the declared row's wire schema, only when there is one |
+| `actions` | input + output schema, policy label, **required permissions**, cache invalidations, declared rate limit, MCP exposure, `mutator` when it is one, and, `As of 2026-12`, `records`: whether the HTTP body is `{ data, records }` because an entity row stands in the output |
+| `queries` | input schema, policy label, **required permissions**, live, cache tags, and `rows` — the declared row's wire schema, only when there is one. `As of 2026-12` also `records`, `single` (one row, not a list) and `format: 'date-time'` on a row's instants |
 | `channels` | one entry per `channel()`: `name`, `params`, the `catchUp` query a client re-reads on `replay-gap`, the `records` it carries, `events`, `policy` label and `permissions` |
 | `mounts` | one entry per bearer mount: `prefix` and `scopes` (scope → names, sorted). Never `resolveToken`. No key at all for an app with no mount |
 | `admin` | one entry per `defineAdmin()`: `basePath`; each resource's `filters`, `sorts`, `scopes` (`name`, `default`, `count`) and `rowScoped`; each mounted route's `url`, `view`, `entity` and `permissions`. `[]` for an app with no admin. Read off the process's own declarations — the one section the CLI does not inject |
@@ -104,9 +104,80 @@ whole mechanism.
 
 | Class | Examples |
 |---|---|
-| **breaking** | action/query/route/job/**task**/entity/**policy**/**error code** removed; input or output schema changed; **a policy that refuses a caller it served**; **a rate limit was tightened or introduced**; MCP exposure withdrawn; column removed, retyped, or made NOT NULL; **a column sealed, unsealed, or moved from `lookup` to opaque** (sealing removes the field from every output; unsealing leaves stored values ciphertext); **a column's `primaryKey` or `references` changed in either direction**; **an entity's `table` renamed**; **an invariant added**; **a job's `queue` moved or its `retry.attempts` lowered**; **a route's `surface` changed**; live query became non-live; **an admin, an admin resource or an admin route removed; an admin list's filter, sort or scope removed; its default scope moved; a row scope introduced**; **a read's row member removed, retyped or no longer required, or its row no longer published**; **a mount's prefix removed, or a name leaving its cut or moving scope** |
-| **additive** | primitive added; nullable column added; **a column that lost NOT NULL**; **a sealed column moved from opaque to `lookup`** (reported: equal values now store equal strings); **a policy that lets more callers in and refuses none**; **an action under a permission already in use**; **an invariant dropped**; a rate limit loosened or removed; **more retry attempts**; MCP exposure granted; locale added; an admin, resource, route, filter, sort or scope added; a row scope removed; **a read's row member added, or newly required**; **a mount, scope or name added** |
-| **internal** | a policy whose callers did not change (its clauses reordered, an `allow()` relabelled), or that cannot be judged; cache tags changed (actions **and queries**); render mode changed; **a route's `offline`/`hydrate`/`budget`/`revalidateTags`**; **a task's `cron`/`tz`/`enqueues`**; **a job's `retry.backoff`**; **a job's `concurrency`, declared, edited or removed**; job steps reordered; **an error code's owning package**; `buildId` |
+| **breaking** | action/query/route/job/**task**/entity/**policy**/**error code** removed; **an input that refuses a value it took, or takes a left-out one for another; an output member removed, retyped or no longer required, or an output value a reader was not told of**; **a policy that refuses a caller it served**; **a rate limit was tightened or introduced**; MCP exposure withdrawn; column removed, retyped, or made NOT NULL; **a column sealed, unsealed, or moved from `lookup` to opaque** (sealing removes the field from every output; unsealing leaves stored values ciphertext); **a column's `primaryKey` or `references` changed in either direction**; **an entity's `table` renamed**; **an invariant added**; **a job's `queue` moved or its `retry.attempts` lowered**; **a route's `surface` changed**; live query became non-live; **an admin, an admin resource or an admin route removed; an admin list's filter, sort or scope removed; its default scope moved; a row scope introduced**; **a read's row, by the output's rule, or its row no longer published**; **a mount's prefix removed, or a name leaving its cut or moving scope** |
+| **additive** | primitive added; nullable column added; **a column that lost NOT NULL**; **a sealed column moved from opaque to `lookup`** (reported: equal values now store equal strings); **a policy that lets more callers in and refuses none**; **an action under a permission already in use**; **an invariant dropped**; a rate limit loosened or removed; **more retry attempts**; MCP exposure granted; locale added; an admin, resource, route, filter, sort or scope added; a row scope removed; **an output or row member added, or newly required, or fewer values answered**; **an input member added that may be left out, no longer required, or taking more values**; **a mount, scope or name added** |
+| **internal** | a schema's `title`, `description` or `writeOnly`, an output's `default`; a policy whose callers did not change (its clauses reordered, an `allow()` relabelled), or that cannot be judged; cache tags changed (actions **and queries**); render mode changed; **a route's `offline`/`hydrate`/`budget`/`revalidateTags`**; **a task's `cron`/`tz`/`enqueues`**; **a job's `retry.backoff`**; **a job's `concurrency`, declared, edited or removed**; job steps reordered; **an error code's owning package**; `buildId` |
+
+**An input and an output are judged in opposite directions** (`diff-schema.ts`), at every depth, and
+each change names its member: `actions.invite.output.team.email: member removed`.
+
+| Change | Input: is a value refused now? | Output or row: does a reader meet what it was not told of? |
+|---|---|---|
+| member added | additive; **breaking** when required, or when the object took undeclared members | additive |
+| member removed | **breaking**; additive when undeclared members are taken | **breaking** |
+| member now required / no longer required | **breaking** / additive | additive / **breaking** |
+| more values: an `enum` value, `null`, a union variant, a looser bound, a dropped `format` or rule | additive | **breaking** |
+| fewer values | **breaking** | additive |
+| `default` changed | **breaking**: a caller that leaves it out gets another value | internal |
+
+A list is a **set**, so its order is no change, where any order says the same: `required`, `enum`, a
+`type` list, the variants of a tagged union, the rules of `.refine()`. An `anyOf` of literals is
+the `enum` it spells out. A list inside a value (`const`, one entry of an `enum`, a `default`) is
+that value, and is ordered.
+
+**The variants of an untagged union are ordered**, because the parser is: the first that takes a value
+reads it, and drops the members it does not declare. Which one that is, is not worked out. The order
+is free where the kinds of the variants say so, two by two:
+
+| Two variants | Free |
+|---|---|
+| text, number, boolean, `null`, one object, one list | yes. On an action's or a query's input, only `null`, an object, and listed words that are no number, boolean or date: `?at=1` is text, and a list takes any text |
+| `t.date` beside a text or a number; `t.json()` beside an object, a list or a date; two lists | no |
+| two objects | with a tag (`t.discriminatedUnion`, or a required constant of its own in each). On an input also where each requires a member the other does not declare |
+
+Anywhere else a move, an addition or a removal is `a value may be read by another variant now; not
+judged, so counted as breaking`. A single variant that changed is told at its member, `maxLength 80 ->
+40`, never as a variant added.
+
+**An answer is more than its schema** (`diff-answer.ts`). The typed client changes two things off the
+wire, and both are judged:
+
+| What moved | Why it breaks |
+|---|---|
+| `date-time` gained or lost in an output, a union or `t.json()` included | a header names it, and the typed client hands over a `Date` where it was text. Money, a file's URL and any JSON arrive as written |
+| `records`: an entity row joined an output that held none, or left | the body is `{ data, records }`, so a client that reads the body itself finds its members one level down |
+
+What the comparison cannot judge stays **breaking** and says so, `… changed; not judged, so counted
+as breaking`: a `pattern` against another one, a rule whose words changed (the predicate is code), a
+change inside `oneOf` or `not`, several variants that changed at once with no constant member to tell
+them apart, `$ref`, and any keyword `@ultimat3/schema` does not write. Tag a union with `t.discriminatedUnion('kind', …)` and
+each variant is judged by itself: `output[kind=card].brand: member added`.
+
+**An output member added used to be breaking, and for one reader it still is**: a client in another
+language that refuses members it does not know. `openapi.json` says `additionalProperties: false`,
+and some generators take it at its word. The typed client and every client `x client` writes read
+past such a member, unless it is the entity row that turns the body into `{ data, records }`, and so
+does the rule: an entity gaining a column would otherwise cost a major. Where such a client reads your API,
+generate it to ignore unknown members, or move the major yourself when an output grows. The rule
+is about what travels: a value an output no longer answers is additive, and code that still names it
+is for that code's own typecheck to find.
+
+**`diff.deferred` is what this major says and does not refuse**: a break 33.2.0 let pass. `internal`
+here, breaking in 34.0.0, and until then a finding on a green `contract-diff`, printed whole. A read
+whose body gains or loses its envelope, turns from a list to one row, or whose row gains or loses an
+instant; an action whose `records` moved under an unchanged schema; an `enum` that grew by a word
+another variant may take, named with its member. For an input the question is 33.2.0's own
+(`diff-input-passed.ts`): what it passed waits, whatever the reason, and what it refused never does.
+
+A committed file older than these facts is not drift, and is judged by what it says: an action whose
+output changed and carries entity rows now is breaking, since the file cannot say if it did before.
+Its fix is no major: run `x manifest` on the base branch and merge that file first.
+
+Two proofs, and neither trusts the classifier. `diff-schema-proof.test.ts` holds both directions
+against values: random pairs of schemas, a validator of its own, and no pair may be called anything
+but breaking while a value shows the break. `packages/cli/src/verify-contract-wire.test.ts` models
+nothing: two real actions one edit apart behind HTTP's own pipeline, and the typed client of the old
+one calling the new one.
 
 **A policy is judged on its structure, never on the names in it** (`diff-policy.ts`). A permission
 added under `or(...)` lets more callers in; one dropped from it refuses whoever held it alone; under
@@ -127,13 +198,18 @@ every scheduled task reported `internal buildId: content changed` and passed the
 
 One classifier per section, each in its own file: `diff-operations.ts` (actions, queries),
 `diff-policy.ts`, `diff-rate-limit.ts`, `diff-entities.ts`, `diff-work.ts` (jobs, tasks),
-`diff-rows.ts`, `diff-mounts.ts`, `diff-routes.ts`, `diff-admin.ts`, `diff-registries.ts`
-(policies, error codes), over the shared vocabulary in
-`diff-change.ts`. `diff.ts` is the orchestrator and nothing else.
+`diff-answer.ts`, `diff-input.ts` and `diff-rows.ts` over `diff-schema.ts`, `diff-mounts.ts`,
+`diff-routes.ts`, `diff-admin.ts`, `diff-registries.ts` (policies, error codes), over the shared
+vocabulary in `diff-change.ts`. Under `diff-schema.ts`: `-read` (keywords), `-facets` (one node's
+bounds), `-arms` and `-union` (variants), `-order` (whether the variants may change places), `-walk` (direction,
+and the memo: each pair of nodes is compared once, so nested unions cost their size and not its
+power; `diff-schema-work.test.ts` counts the steps). `diff.ts` is the orchestrator and nothing else.
 
 `verifyContract()` is the gate: a breaking change fails unless the app's **major** version
 moved. The version is the app's `package.json` `version`, never `app.config.ts` — `AppConfig`
-has no `version` field. An unparseable version counts as "not bumped" — fail-closed.
+has no `version` field. An unparseable version counts as "not bumped" — fail-closed. Its cause names
+every operation that broke, with its first change and how many more; `x verify --json` lists them all
+in the finding's `meta.changes`, `{ path, detail }` each.
 
 ```
 X_MANIFEST_BREAKING: a published contract was removed or narrowed

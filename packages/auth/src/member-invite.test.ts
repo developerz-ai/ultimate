@@ -6,8 +6,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import { installLogSink } from '@ultimat3/core';
+import type { UserPatch } from './adapter';
 import { type Auth, defineAuth } from './auth';
-import { caught } from './auth-fixture';
+import { adapterWith, caught } from './auth-fixture';
 import { defineMemberInvite, type MemberInviteFlow } from './member-invite';
 import { flow, freshName, inviteToken, mailbox, START, TTL, world } from './member-invite-fixture';
 import type { MemoryAuthAdapter } from './memory-adapter';
@@ -244,6 +245,20 @@ describe('defineMemberInvite — revoke removes only what an invite granted', ()
     });
     expect(revoked.memberRemoved).toBe(false);
     expect((await w.adapter.findUserById('founder'))?.orgId).toBe('org-x');
+  });
+
+  test('nor loses what they may do there, on an adapter whose updateUser takes no third argument', async () => {
+    const w = await world([['founder', 'org-x']]);
+    const held = { roles: ['owner'], permissions: ['org:delete'], scopes: ['tenancy:cross'] };
+    await w.adapter.updateUser('founder', held);
+    const adapter = adapterWith(w.adapter, {
+      updateUser: (id: string, patch: UserPatch) => w.adapter.updateUser(id, patch),
+    });
+    const f = flow();
+    const token = await inviteToken(w, f, 'org-x', 'founder@corp.test');
+    const auth = defineAuth({ adapter, clock: w.clock });
+    await f.accept(auth, { orgId: 'org-x', userId: 'founder', token, roles: ['member'] });
+    expect(await w.adapter.findUserById('founder')).toMatchObject({ orgId: 'org-x', ...held });
   });
 });
 

@@ -239,6 +239,22 @@ describe('unit · template-codemods, a clone that cannot answer', () => {
     expect(outcome.notice).toBeUndefined();
     expect(outcome.findings.map((finding) => finding.at)).toContain(AUTH);
   });
+
+  test('a template git does not track yet is a change: the tag has no text to call it the same', async () => {
+    const held = fakeGit(['v31.27.0', 'v31.26.0'], '', JSON.stringify(SAME));
+    const outcome = await templateCodemodFindings(repoRoot(), {
+      runner: async (command, options) => {
+        const answer = await held(command, options);
+        if (command[1] === 'ls-files') return { ...answer, output: `${AUTH}\n` };
+        return command.at(-1)?.endsWith(AUTH) === true ? { ...answer, ok: false } : answer;
+      },
+      probe: async () => true,
+      changelog: CHANGELOG,
+      rows: [],
+      rendered: SAME,
+    });
+    expect(outcome.findings.map((finding) => finding.at)).toContain(AUTH);
+  });
 });
 
 describe('unit · template-codemods, a change outside templates/', () => {

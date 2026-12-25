@@ -30,7 +30,12 @@ const refusal = async (id: string, up: string): Promise<DbError> => {
 
 describe('a statement the server refuses is told at the migration that holds it', () => {
   test.each([
-    ['20270101000000_typo', 'alter tabel posts add note text;', '42601', 'X_DB_STATEMENT_FAILED'],
+    [
+      '20270101000000_typo',
+      'alter tabel posts\n  add note text;',
+      '42601',
+      'X_DB_STATEMENT_FAILED',
+    ],
     ['20270101000001_gone', 'alter table pots add note text;', '42P01', 'X_DB_SCHEMA_STALE'],
   ])('%s, in a transaction and outside one', async (id, script, state, code) => {
     for (const head of ['', '-- transaction: false\n']) {
@@ -40,6 +45,7 @@ describe('a statement the server refuses is told at the migration that holds it'
         `edit packages/db/migrations/${id}.sql:${head === '' ? 3 : 4} — correct the statement the cause quotes; then: x db migrate`,
       ]);
       expect(error.cause).toStartWith(`migration "${id}": [SQLSTATE ${state}]`);
+      expect(error.cause).toEndWith(`— statement: ${script.slice(0, -1).replace(/\s+/g, ' ')}`);
       expect(sqlState(error)).toBe(state);
     }
   });

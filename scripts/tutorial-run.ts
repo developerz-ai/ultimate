@@ -27,9 +27,10 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { quoteArg } from '../packages/cli/src/shell-quote';
 import { TEST_COMPOSE_PATH } from '../packages/cli/src/templates/scaffold-test-services';
 import { parseScriptArgs } from './lib/args';
-import type { Finding } from './lib/log';
+import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { LONG_RUN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import { strangerEnv } from './lib/stranger-env';
@@ -256,12 +257,28 @@ export async function stopTestServices(
 ): Promise<readonly string[]> {
   const left: string[] = [];
   for await (const file of new Bun.Glob(`*/${TEST_COMPOSE_PATH}`).scan({ cwd: start })) {
-    const down = `docker compose -f ${file} down --volumes`;
+    const down = `docker compose -f ${quoteArg(file)} down --volumes`;
     const { code, output } = await execute(down, start);
     if (code !== 0) left.push(`${down} exited ${String(code)}: ${output.trim().slice(-300)}`);
   }
   return left;
 }
+
+/** The run as either reader gets it: `left` is no finding, and a `--json` reader sees it all the same. */
+export const tutorialResult = (outcome: TutorialReport, left: readonly string[]): ScriptResult => ({
+  ok: outcome.findings.length === 0,
+  script: SCRIPT,
+  summary:
+    outcome.findings.length === 0
+      ? `Getting started and tutorials 1–4 ran as written: ${String(outcome.ran)} step(s), ${String(outcome.skipped.length)} marked no-run`
+      : `a page diverged after ${String(outcome.ran)} step(s)`,
+  findings: outcome.findings,
+  lines: [
+    ...outcome.skipped.map((one) => `  no-run   ${one}`),
+    ...left.map((one) => `  still up ${one}`),
+  ],
+  data: { ran: outcome.ran, skipped: outcome.skipped, stillUp: left },
+});
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2));
@@ -277,21 +294,5 @@ if (import.meta.main) {
     left = await stopTestServices(start, execute);
     await rm(start, { recursive: true, force: true });
   });
-  report(
-    {
-      ok: outcome.findings.length === 0,
-      script: SCRIPT,
-      summary:
-        outcome.findings.length === 0
-          ? `Getting started and tutorials 1–4 ran as written: ${String(outcome.ran)} step(s), ${String(outcome.skipped.length)} marked no-run`
-          : `a page diverged after ${String(outcome.ran)} step(s)`,
-      findings: outcome.findings,
-      lines: [
-        ...outcome.skipped.map((one) => `  no-run   ${one}`),
-        ...left.map((one) => `  still up ${one}`),
-      ],
-      data: { ran: outcome.ran, skipped: outcome.skipped },
-    },
-    args.json,
-  );
+  report(tutorialResult(outcome, left), args.json);
 }

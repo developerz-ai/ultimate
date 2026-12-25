@@ -53,8 +53,9 @@ function partsOf([handle, input]: TaskEnqueueEntry): ReadonlyMap<string, unknown
 }
 
 /**
- * Two entries under one idempotency key are one run, and the second is never queued. Meant, where both
- * ask for the same work. Where they do not, work is lost and only this says so.
+ * Two entries for the same job, tenant and idempotency key are one run, and the second is never
+ * queued. Meant, where both ask for the same work. Where they do not, work is lost and only this
+ * says so.
  */
 function warnKeyShared(
   task: TaskHandle,

@@ -2,7 +2,7 @@
 // each holds, and markup with every tag written out for Bun's own `HTMLRewriter` to match against.
 // The matching is Bun's and the tree is ours, so neither has to be written twice.
 
-import { VOID_TAGS } from './html-rules';
+import { VOID_TAGS, words } from './html-rules';
 import type { HtmlNode } from './html-tree';
 import { parseHtml } from './html-tree';
 
@@ -22,38 +22,65 @@ export interface HtmlDocument {
   readonly entries: readonly HtmlEntry[];
   /** The entries `selector` matches, in document order. */
   select(selector: string): Promise<readonly HtmlEntry[]>;
-  /** The first element with this `id`. */
+  /** The first element with this `id`. An empty one is no id: nothing has it. */
   byId(id: string): HtmlEntry | undefined;
 }
 
 /** The entry's own index, first in its tag. No CSS selector can spell it, and no page's wins. */
 const INDEX = '~';
 
-const attribute = (name: string, value: string): string => {
-  if (!value.includes('"')) return ` ${name}="${value}"`;
-  // References are not decoded by the matcher, so a value keeps its own characters where it can.
-  return value.includes("'")
-    ? ` ${name}="${value.replaceAll('"', '&quot;')}"`
-    : ` ${name}='${value}'`;
-};
+/**
+ * What stands for a `"` in the markup and in a selector both. The matcher decodes no reference, so
+ * `&quot;` would be six characters to it, and a value may hold both kinds of quote. U+FDD0 stands for
+ * no character (Unicode 23.7); one a page writes all the same is read as the replacement character.
+ */
+const QUOTE = '\uFDD0';
+const quoteless = (text: string): string => text.replaceAll(QUOTE, '\uFFFD').replaceAll('"', QUOTE);
 
 /**
- * Elements `HTMLRewriter` reads in a mode of its own: the content of a `<style>` as text, even
- * inside a drawing, and past an `<svg>` it reports no `<title>` that follows an end tag (Bun 1.5.0).
- * The tree has settled all of that, so the matcher sees them under a name with no such meaning.
+ * Elements `HTMLRewriter` has rules of its own for: the content of a `<style>` is text, even inside
+ * a drawing; past an `<svg>` it reports no `<title>` that follows an end tag (Bun 1.5.0); a void
+ * element holds nothing, though one in a drawing does. The tree has settled all of that, so the
+ * matcher sees them under a name with no such meaning: one `_` more than the page wrote, which
+ * keeps a page's own `<svg_>` apart from its `<svg>`.
  */
-const MODAL = 'svg math title style script textarea noscript iframe xmp noembed noframes plaintext';
-const isModal = new RegExp(`^(?:${MODAL.replaceAll(' ', '|')})$`, 'i');
-const plainTag = (tag: string): string => (isModal.test(tag) ? `${tag}_` : tag);
-/** Their names in a selector: not a class, an id, an attribute or a quoted value spelled like one. */
-const MODAL_NAME = new RegExp(
-  `"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|\\[[^\\]"']*|(?<![\\w\\\\.#:-])(?:${MODAL.replaceAll(' ', '|')})(?![\\w-])`,
+const RULED = `(?:${[
+  ...words('svg math title style script textarea noscript iframe xmp noembed noframes plaintext'),
+  ...VOID_TAGS,
+].join('|')})_*`;
+const isRuled = new RegExp(`^${RULED}$`, 'i');
+const plainTag = (tag: string): string => quoteless(isRuled.test(tag) ? `${tag}_` : tag);
+
+const HEX_END = '[\\t\\n\\f\\r ]?';
+/** A `"` as a selector may spell it, and any other escape, so that `\\"` is not read as one. */
+const QUOTES = new RegExp(`(\\\\(?:000022|0{0,3}22(?![\\da-f]))${HEX_END}|\\\\?")|\\\\[^]`, 'gi');
+const IN_NAME = '\\w\\-\\x80-\\uffff';
+/**
+ * The parts of a selector: a quoted value, the rest of an `[attribute`, the name of a ruled element
+ * (not a class, an id or a longer name that holds one) and an escape with the name it is part of.
+ */
+const PARTS = new RegExp(
+  `(["'])((?:(?!\\1)[^\\\\]|\\\\[^])*)\\1|\\[(?:[^\\]"'\\\\]|\\\\[^])*` +
+    `|((?<![${IN_NAME}\\\\.#:])${RULED}(?![${IN_NAME}\\\\]))` +
+    `|(?:\\\\(?:[\\da-f]{1,6}${HEX_END}|[^])[${IN_NAME}]*)+`,
   'gi',
 );
 
+/** `selector` in the spelling of the markup. */
+const inMarkup = (selector: string): string =>
+  selector.replace(PARTS, (part: string, quote?: string, value?: string, tag?: string) => {
+    if (tag !== undefined) return plainTag(tag);
+    const spelled = (value ?? part).replace(QUOTES, (spelling: string, mark?: string) =>
+      mark === undefined ? spelling : QUOTE,
+    );
+    return quote === undefined ? spelled : `${quote}${spelled}${quote}`;
+  });
+
 const openTag = ({ tag, attrs }: HtmlNode, index: number): string => {
-  let written = `<${plainTag(tag)}${attribute(INDEX, String(index))}`;
-  for (const [name, value] of Object.entries(attrs)) written += attribute(name, value);
+  let written = `<${plainTag(tag)} ${INDEX}="${String(index)}"`;
+  for (const [name, value] of Object.entries(attrs)) {
+    written += ` ${quoteless(name)}="${quoteless(value)}"`;
+  }
   return `${written}>`;
 };
 
@@ -105,8 +132,7 @@ export function htmlDocument(html: string): HtmlDocument {
       ends[next] = nodes.length;
       raw.close(next);
       flat.close(next);
-      const tag = nodes[next]?.tag ?? '';
-      if (!VOID_TAGS.has(tag)) markup += `</${plainTag(tag)}>`;
+      markup += `</${plainTag(nodes[next]?.tag ?? '')}>`;
     } else {
       const index = nodes.push(next) - 1;
       raw.open(index);
@@ -138,7 +164,7 @@ export function htmlDocument(html: string): HtmlDocument {
     entries,
     async select(selector): Promise<readonly HtmlEntry[]> {
       const found: HtmlEntry[] = [];
-      const matcher = new HTMLRewriter().on(selector.replace(MODAL_NAME, plainTag), {
+      const matcher = new HTMLRewriter().on(inMarkup(selector), {
         element(match): void {
           const entry = entries[Number(match.getAttribute(INDEX))];
           if (entry !== undefined) found.push(entry);
@@ -150,7 +176,7 @@ export function htmlDocument(html: string): HtmlDocument {
     byId(id): HtmlEntry | undefined {
       // Written from the end, so the first of two with one id is the one that stays.
       ids ??= new Map(entries.toReversed().map((entry) => [entry.node.attrs['id'] ?? '', entry]));
-      return ids.get(id);
+      return id === '' ? undefined : ids.get(id);
     },
   };
 }

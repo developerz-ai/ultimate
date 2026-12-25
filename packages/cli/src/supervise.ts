@@ -34,6 +34,8 @@ export interface ChildHandle {
   readonly pid: number;
   /** The exit code, or `null` for a child a signal killed. */
   readonly exited: Promise<number | null>;
+  /** The signal that ended it, once `exited` settled; `null` for one that exited by itself. */
+  endedBy?(): string | null;
   kill(signal: DrainSignal | 'SIGKILL'): void;
   send(message: DrainMessage): void;
 }
@@ -110,6 +112,8 @@ interface Slot {
   failures: number;
   killed: boolean;
   exit: number | null;
+  /** The signal that ended a child which was still loading: it had nothing open to drain. */
+  loadingEndedBy: string | null;
 }
 
 const spawnBun: SpawnChild = ({ env, onMessage }) => {
@@ -129,6 +133,7 @@ const spawnBun: SpawnChild = ({ env, onMessage }) => {
   return {
     pid: proc.pid,
     exited: proc.exited.then(() => (proc.signalCode === null ? proc.exitCode : null)),
+    endedBy: () => (typeof proc.signalCode === 'string' ? proc.signalCode : null),
     kill: (signal) => (signal === 'SIGKILL' ? bound.abort() : proc.kill(signal)),
     send: (message) => {
       proc.send(message);
@@ -166,8 +171,11 @@ export function supervise(input: SuperviseInput): Supervisor {
     failures: 0,
     killed: false,
     exit: null,
+    loadingEndedBy: null,
   }));
   let stopping: DrainSignal | undefined;
+  /** Every signal the children were sent: a retire's, and the SIGTERM after it. */
+  const asked = new Set<string>();
   let ceiling: unknown;
   let killedAtCeiling = false;
   let failure: ProcessCrashLoopError | 'fatal' | undefined;
@@ -210,7 +218,9 @@ export function supervise(input: SuperviseInput): Supervisor {
       failure !== undefined
         ? 1
         : aggregateExit(
-            slots.map((slot) => slot.exit),
+            // A child with no handler yet is ended by the stop itself: it did as it was told. Judged
+            // here, not at its exit, because a signal to the whole group may end it before `stop`.
+            slots.map((slot) => (asked.has(slot.loadingEndedBy ?? '') ? 0 : slot.exit)),
             killedAtCeiling,
           );
     say(code === 0 ? 'info' : 'warn', 'ultimate processes stopped', { code });
@@ -225,6 +235,7 @@ export function supervise(input: SuperviseInput): Supervisor {
     const upgrade = stopping === 'SIGUSR2' && signal !== 'SIGUSR2';
     if (stopping !== undefined && !upgrade) return;
     stopping = signal;
+    asked.add(signal);
     for (const slot of slots) {
       if (slot.child === undefined) {
         clear(slot);
@@ -273,6 +284,7 @@ export function supervise(input: SuperviseInput): Supervisor {
 
   const onExit = (slot: Slot, code: number | null): void => {
     clear(slot);
+    slot.loadingEndedBy = slot.state === 'starting' ? (slot.child?.endedBy?.() ?? null) : null;
     slot.child = undefined;
     slot.metricsUrl = undefined;
     slot.exit = code;

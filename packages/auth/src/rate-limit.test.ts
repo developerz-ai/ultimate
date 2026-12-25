@@ -376,6 +376,12 @@ describe('a process whose clock is set back an hour', () => {
     expect(await locked()).toBe(true);
   });
 
+  test('asked before any try, it is one lockout from now, not the hour more it was written for', async () => {
+    const { clock, limiter } = await setBack(3);
+    const until = await limiter.lockedUntil('account:ada');
+    expect(until?.getTime()).toBe(clock.now().getTime() + limits.lockoutMs);
+  });
+
   test('attempts still count, as made just now: the rest of the allowance, not a new one', async () => {
     const { clock, limiter, locked } = await setBack(2);
     await limiter.reserve('account:ada');

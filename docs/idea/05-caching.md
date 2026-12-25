@@ -8,23 +8,23 @@ Four tiers, one invalidation graph. You declare what a write touches; the framew
 |---|---|---|---|---|
 | 1 | **Request memo** | one request (AsyncLocalStorage) | ~0 | the same `query` called by three components resolves once |
 | 2 | **In-process LRU** | process lifetime, size-bounded | ~microseconds | hot rows, policy lookups, compiled templates; per-instance, so treat as a probabilistic hit |
-| 3 | **shared** (core's `redisClient()`) | cross-instance; jittered TTL, leased tag sets, keys namespaced by build; a stalled store is a miss within 150 ms, not a hang | ~1ms | shared query results, rendered fragments, session-adjacent data |
+| 3 | **shared** (core's `redisClient()`) | cross-instance; jittered TTL, leased tag sets, the build in each value's key; a stalled store is a miss within 150 ms, not a hang | ~1ms | shared query results, rendered fragments, session-adjacent data |
 | 4 | **CDN / HTTP headers** | client + edge | `Cache-Control`, `ETag`, `stale-while-revalidate` | static + ISR pages, images, assets |
 
 Every tier is read in order 1 → 2 → 3 → origin. A tier is never consulted for a request whose `policy` has not already passed.
 
-**Cache keys carry the read's authority**, so that a cache hit cannot leak across tenants. `As of 2026-11` `cacheKeyFor` in `packages/query/src/cache.ts` is the query name, the authority, a fingerprint of the parsed input and the read's sorted tag keys. The authority comes from `cache: { scope }` through `readAuthority`: `actor` (the default — the narrowest key, always correct), `tenant` (one key per org; an org-less actor narrows back to itself) or `global`. Widening is a written statement about what the rows are, visible in the declaration. Tier 1 is keyed by `Ctx` identity, and tier 3's build-id namespace separates deploys, not tenants — a different problem.
+**Cache keys carry the read's authority**, so that a cache hit cannot leak across tenants. `As of 2026-11` `cacheKeyFor` in `packages/query/src/cache.ts` is the query name, the authority, a fingerprint of the parsed input and the read's sorted tag keys. The authority comes from `cache: { scope }` through `readAuthority`: `actor` (the default — the narrowest key, always correct), `tenant` (one key per org; an org-less actor narrows back to itself) or `global`. Widening is a written statement about what the rows are, visible in the declaration. Tier 1 is keyed by `Ctx` identity, and the build in a tier 3 value's key separates deploys, not tenants — a different problem.
 
 Tier 2 is optional per entry (`local: false` for large or per-tenant-unbounded values). Tier 3 is required for any entry an ISR page depends on, because regeneration happens on a different instance than the write.
 
 ### Tier 3's key layout is the portability
 
-The shared tier speaks plain single-key commands — `GET`, `SET … PX`, `PTTL`, `ZADD`, `ZREMRANGEBYSCORE`, `ZSCAN`, `ZSCORE`, `ZREM`, `UNLINK` — plus one lease script ([`packages/cache/src/redis-buckets.ts`](../../packages/cache/src/redis-buckets.ts)). Every constraint the tier used to fail is answered by the key shape rather than by a server setting, `As of 2026-11`:
+The shared tier speaks plain single-key commands — `GET`, `SET … PX`, `PTTL`, `ZADD`, `ZREMRANGEBYSCORE`, `ZSCAN`, `ZSCORE`, `ZREM`, `UNLINK` — plus one lease script ([`packages/cache/src/redis-buckets.ts`](../../packages/cache/src/redis-buckets.ts)). Every constraint the tier used to fail is answered by the key shape rather than by a server setting, `As of 2026-12`:
 
 | Key | Shape | Why that shape |
 |---|---|---|
 | namespace | `<prefix>:dev` — `x:dev` for every build | the tag buckets live in it, so a write on one build clears the copies of all |
-| value | `<ns>:c2:<build>:<key>`, the build `APP_VERSION` and `BUILD_ID` | capped at `maxValueBytes` (1 MiB). Two builds sharing one Redis never read each other's payloads. `JSON.parse` does not validate, so an old pod reading a renamed field back gets `undefined` on half the fleet for the length of a rolling deploy. `buildId: null` opts out (`<ns>:c:<key>`), for a team that versions its own payloads |
+| value | `<ns>:c2:<build>:<key>`, the build `APP_VERSION+BUILD_ID`, whichever are set, percent-encoded | capped at `maxValueBytes` (1 MiB). Two builds sharing one Redis never read each other's payloads. `JSON.parse` does not validate, so an old pod reading a renamed field back gets `undefined` on half the fleet for the length of a rolling deploy. `buildId: null` opts out (`<ns>:c:<key>`), for a team that versions its own payloads |
 | collection tag bucket | `<ns>:t2:{<entity>}` | `{entity}` is a Redis Cluster **hash tag** |
 | row tag bucket | `<ns>:t2:{<entity>}:<id>` | the same hash tag, so a row's bucket and its collection's land in one slot |
 | entity index | `<ns>:e2:{<entity>}` | every key of the entity — what a collection bust reads; a row bust never does |

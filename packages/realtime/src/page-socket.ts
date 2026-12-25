@@ -22,7 +22,7 @@ import { timeoutScheduler } from './thundering-herd';
 /**
  * How long the dial waits for the page's disk. It waits so that a restored row is shown before a frame
  * can race it, and a disk that takes this long, or never answers, is not worth every live read of the
- * page: a row restored later yields to the server's. The outbox waits on (`local-store-idb.ts`).
+ * page: a row restored later yields to the server's. The outbox waits longer (`local-store-idb.ts`).
  */
 const DISK_WAIT_MS = 20_000;
 
@@ -56,12 +56,12 @@ export function pageSocket(hook: string): LiveClient {
     up = client.connected;
   });
   // After the disk restore, so a restored record is shown before the first frame can race it.
-  let waited: () => void = () => undefined;
-  const longEnough = new Promise<void>((resolve) => {
-    waited = timeoutScheduler(resolve, DISK_WAIT_MS);
+  let cancelWait: () => void = () => undefined;
+  const gaveUp = new Promise<void>((resolve) => {
+    cancelWait = timeoutScheduler(resolve, DISK_WAIT_MS);
   });
-  void Promise.race([page.booted, longEnough]).then(() => {
-    waited();
+  void Promise.race([page.booted, gaveUp]).then(() => {
+    cancelWait();
     client.connect();
   });
   // A new principal gets its own worker — never the previous principal's socket — and redials.
@@ -96,7 +96,7 @@ export function pageSocket(hook: string): LiveClient {
     teardowns.delete(teardown);
     if (page.closeSocket === teardown) page.closeSocket = undefined;
     offRescope();
-    waited();
+    cancelWait();
     if (listens) {
       removeEventListener('pagehide', bye);
       removeEventListener('pageshow', restored);

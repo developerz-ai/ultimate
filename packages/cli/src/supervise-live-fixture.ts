@@ -74,6 +74,8 @@ if (import.meta.main) {
   const env = process.env;
   const place = supervisedChild(env);
   if (place === undefined) process.exit(await superviseFixture(env));
+  // A child whose modules take long to load: no handler, no link, until the test stops it.
+  else if (env['FIXTURE_LOADS'] === '1') setInterval(() => undefined, 1_000);
   else {
     const child = serveFixtureChild(env, place);
     const leave = (): void => {

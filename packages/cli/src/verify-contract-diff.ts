@@ -6,8 +6,8 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { renderFixShellArg } from '@ultimat3/core';
-import type { Manifest, ManifestDiff } from '@ultimat3/manifest';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
+import type { Manifest, ManifestChange, ManifestDiff } from '@ultimat3/manifest';
 import { diffManifest, MANIFEST_FILENAME, parseManifest, verifyContract } from '@ultimat3/manifest';
 import { DEFAULT_REMOTE, fetchFixFor } from './affected-base';
 import { appManifest, readAppManifest } from './app-manifest';
@@ -102,6 +102,8 @@ interface Judgement {
   readonly diff: ManifestDiff;
   /** The break nobody decided on. A breaking change is allowed with a major bump. */
   readonly broken: readonly Finding[];
+  /** What the last release let pass and the next major refuses: said, and nothing goes red. */
+  readonly deferred: readonly Finding[];
   /** A line per policy that moved in a way no manifest can judge: the two rules are the reader's. */
   readonly undecided: readonly string[];
 }
@@ -115,12 +117,51 @@ function judge(before: Manifest, after: Manifest): Judgement {
       fix: 'x policy list --json   # compare the two rules; if a caller is refused now, bump the major in package.json',
     }),
   );
+  const deferred = waiting(diff.deferred ?? []);
   try {
     const { majorBumped } = verifyContract({ before, after });
-    return { diff, broken: [], undecided: majorBumped ? [] : undecided };
+    return majorBumped
+      ? { diff, broken: [], deferred: [], undecided: [] }
+      : { diff, broken: [], deferred, undecided };
   } catch (error) {
-    return { diff, broken: [{ ...findingFrom(error), at: MANIFEST_FILENAME }], undecided };
+    // The cause tells each operation's first break and counts the rest; a script reads them all.
+    const broken = {
+      ...findingFrom(error),
+      at: MANIFEST_FILENAME,
+      meta: { changes: linesOf(diff.breaking) },
+    };
+    return { diff, broken: [broken], deferred, undecided };
   }
+}
+
+const linesOf = (changes: readonly ManifestChange[]) =>
+  changes.map(({ path, detail }) => ({ path, detail }));
+
+/** How many of the changes that wait a cause tells; `meta.changes` holds them all. */
+const TOLD = 10;
+
+/**
+ * A finding and no warning, as `X_ROUTE_EXPOSED` is: a green step's warnings are a number on the
+ * terminal and nothing in CI's summary, and nobody acts on a number before it is red.
+ */
+function waiting(changes: readonly ManifestChange[]): readonly Finding[] {
+  if (changes.length === 0) return [];
+  const told = changes.slice(0, TOLD).map(({ path, detail }) => `${path}: ${detail}`);
+  const rest = changes.length > TOLD ? ` (+${changes.length - TOLD} more)` : '';
+  const code = 'X_MANIFEST_BREAKING';
+  return [
+    {
+      code,
+      cause: msg('cli.verify.contract.deferred', {
+        count: changes.length,
+        changes: `${told.join('; ')}${rest}`,
+      }),
+      fix: msg('cli.verify.contract.deferredFix'),
+      docs: errorDocsUrl(code),
+      at: MANIFEST_FILENAME,
+      meta: { changes: linesOf(changes) },
+    },
+  ];
 }
 
 /** `built` against the committed contract (`committedAppManifest`): the half that can be red. */
@@ -144,7 +185,7 @@ async function againstCommitted(
     // (wiki/Stability.md). It is a FINDING all the same, and the first: a green step's `warnings`
     // are a count on the terminal and nothing at all in CI's summary, its findings print in both.
     ok: broken.length === 0,
-    findings: [...exposed.findings, ...broken],
+    findings: [...exposed.findings, ...broken, ...(judged?.deferred ?? [])],
     ...(notice === undefined ? {} : { output: notice }),
     ...(warnings.length === 0 ? {} : { warnings }),
   };
@@ -184,7 +225,7 @@ export async function contractDiffOutcome(
     ...outcome,
     findings: [
       ...outcome.findings,
-      ...exposed.findings.filter((finding) => !said.has(finding.cause)),
+      ...[...exposed.findings, ...judged.deferred].filter((finding) => !said.has(finding.cause)),
     ],
     output: notice,
     ...(warnings.length === 0 ? {} : { warnings }),

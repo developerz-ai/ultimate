@@ -458,7 +458,7 @@ Renders <time datetime="<ISO instant>"> with text formatted in the context time 
 | `locale` | `string` | — |  |
 | `dateStyle` | `DateStyle` | — |  |
 | `timeStyle` | `DateStyle \| 'none'` | — | `'none'` prints the day alone. Absent, a time is printed whatever `dateStyle` says. |
-| `format` | `DateTimeFormatter` | — |  |
+| `format` | `DateTimeFormatter` | — | Writes the whole text itself, and is never told of `timeStyle="none"`. |
 | `class` | `string` | — |  |
 
 ### DescriptionList

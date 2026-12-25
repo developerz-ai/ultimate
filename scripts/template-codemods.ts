@@ -214,7 +214,8 @@ export async function templateCodemodFindings(
     },
     ...(options.rendered === undefined ? {} : { now: options.rendered }),
   });
-  // A tracked template whose change is its header alone ships nothing (`template-header-only.ts`).
+  // A template whose change is its header alone ships nothing (`template-header-only.ts`). An untracked
+  // one has no text at the tag to compare with, so it always counts.
   const moved = [...lines(diff.output), ...lines(untracked.output)];
   const edited: string[] = [];
   for (const path of moved) {

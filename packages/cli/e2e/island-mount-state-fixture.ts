@@ -77,7 +77,7 @@ export function mount(el: HTMLElement, props: { view: string }): () => void {
   const [size, setSize] = createSignal('s');
   const say = (event: any) => w.__heard.push(event.type + ':' + (event.currentTarget.type === 'checkbox' ? event.currentTarget.checked : event.currentTarget.value));
   const on = (set?: (value: string) => void) => (event: any) => { say(event); set?.(event.currentTarget.value); };
-  const save = () => void fetch('/store', { method: 'POST' });
+  const save = () => { w.__saved = fetch('/store', { method: 'POST' }).then((answer) => answer.text()); };
   const onCheck = (set: (value: boolean) => void) => (event: any) => { say(event); set(event.currentTarget.checked); };
   const views: Record<string, () => any> = {
 ${Object.entries(VIEWS)

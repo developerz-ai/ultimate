@@ -60,12 +60,10 @@ export const config = defineRoute({
   // that does not say this (`@ultimat3/http`'s navigation gate).
   navigation: 'prefetch',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 273,423 B (2026-12-24; x build --target static; was 268,488) — why: the page boot
-  // +4,405 B (90,397 → 94,802): a queued write is asked about by whichever tab is still open, a
-  // replay nobody answers is given up on after 60 s, a write that may have been saved in spite of an
-  // error is said to the person, and a hidden tab stays connected. The feed island +357 B: each row
-  // has a layout, and Like looks like the button it is. Raised 263kb → 267.5kb.
-  budget: { js: '267.5kb' },
+  // measured: 274,557 B (2026-12-25; x build --target static; was 273,423) — why: the page boot
+  // +1,134 B (94,802 → 95,936): what a full disk refused to note about a queued write is written
+  // again, so a write that was saved is not sent a second time. Raised 267.5kb → 268.5kb.
+  budget: { js: '268.5kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

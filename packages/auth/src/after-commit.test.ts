@@ -52,11 +52,11 @@ const sweep = async (failures: number, end: () => void = () => undefined) => {
   ).catch(() => undefined);
   return { asked: () => asked, settled };
 };
-const left = async (): Promise<number> => (await stored.listSessions('ada')).length;
+const left = async (userId = 'ada'): Promise<number> => (await stored.listSessions(userId)).length;
 /** The deletes follow the list by a few turns of the loop. */
-const noneLeft = async (): Promise<boolean> => {
+const noneLeft = async (userId = 'ada'): Promise<boolean> => {
   for (let turn = 0; turn < 100; turn += 1) {
-    if ((await left()) === 0) return true;
+    if ((await left(userId)) === 0) return true;
     await Bun.sleep(0);
   }
   return false;
@@ -114,11 +114,15 @@ describe("the look after a sign-in's own commit", () => {
     const { id } = await register(over(stored), { email, password: PASSWORD });
     let committed = false;
     let asked = 0;
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
     const flaky = adapterWith(stored, {
       findUserByEmail: async (address: string) => {
-        if (committed) asked += 1;
-        if (committed && asked === 1) throw failure;
-        return await stored.findUserByEmail(address);
+        if (!committed) return await stored.findUserByEmail(address);
+        asked += 1;
+        if (asked === 1) throw failure;
+        const found = await stored.findUserByEmail(address);
+        queueMicrotask(answer);
+        return found;
       },
     });
     await withTransaction(
@@ -131,14 +135,15 @@ describe("the look after a sign-in's own commit", () => {
       },
       { client },
     );
-    // real-clock: the retry's own wait, a tenth of a second at most
-    await Bun.sleep(150);
-    return { asked, left: (await stored.listSessions(id)).length };
+    return { id, asked: () => asked, answered };
   };
 
   test('is asked again of a store that did not answer, and the session stands', async () => {
-    const away = dbUnavailable('the server is restarting');
-    expect(await signedIn(away)).toEqual({ asked: 2, left: 1 });
+    const { id, asked, answered } = await signedIn(dbUnavailable('the server is restarting'));
+    await answered;
+    expect(await noneLeft(id)).toBe(false);
+    expect(asked()).toBe(2);
+    expect(await left(id)).toBe(1);
   });
 
   test("ends that person's sessions of the transaction, and nobody else's", async () => {
@@ -171,7 +176,8 @@ describe("the look after a sign-in's own commit", () => {
   });
 
   test('ends the session when the password cannot be asked: it is only asked once the hash changed', async () => {
-    const full = kdfOverloaded(8, 64);
-    expect(await signedIn(full)).toEqual({ asked: 1, left: 0 });
+    const { id, asked } = await signedIn(kdfOverloaded(8, 64));
+    expect(await noneLeft(id)).toBe(true);
+    expect(asked()).toBe(1);
   });
 });

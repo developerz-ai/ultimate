@@ -277,9 +277,10 @@ Such an id says nothing of the order, so each request also carries its `place` i
 driver that would tell rows of one `runAt` apart by `id` orders them by that, and never hands one out
 before its `runAt`.
 
-**Two entries of one occurrence under one key are one run.** The second is never queued. Where their
-inputs differ, `jobs.scheduler.key-shared` (warn, once per task and job) names the task, the job and
-what differs: put it in the job's `idempotencyKey`, or list the job once.
+**Two entries of one occurrence for the same job, tenant and key are one run.** The second is never
+queued. Where their inputs differ, `jobs.scheduler.key-shared` (warn, once per task and job) names the
+task, the job and what differs: put it in the job's `idempotencyKey`, or list the job once. One key in
+two tenants, or of two jobs, is two runs.
 
 With no facade installed, `enqueue` publishes straight to `jobDriver()`; with none of those
 either, it is `X_DRIVER_UNAVAILABLE` at the call, not a silently dropped job. In a test, give the

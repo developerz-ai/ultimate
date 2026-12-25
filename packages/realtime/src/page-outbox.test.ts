@@ -204,6 +204,29 @@ describe('replay triggers that arrive together', () => {
     expect(sent.map((entry) => entry.key)).toEqual(['like:1']);
   });
 
+  test('a write queued while a replay is on the wire is sent by the one pass that follows it', async () => {
+    const { outbox, sent, answerWith } = setup('u1');
+    await outbox.enqueue(like(1));
+    let answer: () => void = () => undefined;
+    answerWith(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ ok: true });
+        }),
+    );
+    const running = outbox.replay();
+    while (sent.length === 0) await Bun.sleep(0);
+    answerWith(async () => ({ ok: true }));
+    await outbox.enqueue(like(2));
+    void outbox.replay();
+    void outbox.replay();
+    answer();
+    expect((await running).sent).toBe(1);
+    for (let turn = 0; turn < 20 && outbox.size > 0; turn += 1) await Bun.sleep(0);
+    expect(sent.map((entry) => entry.key)).toEqual(['like:1', 'like:2']);
+    expect(outbox.size).toBe(0);
+  });
+
   test('a replay after the joined one finished is a pass of its own', async () => {
     const { outbox, sent, answerWith } = setup('u1');
     await outbox.enqueue(like(1));

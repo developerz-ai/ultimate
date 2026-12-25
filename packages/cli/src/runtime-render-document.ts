@@ -35,13 +35,14 @@ type Favicon = AppConfig['site']['favicon'];
 
 /** `site.favicon` by the `config` object that declared it (`declaredFavicon`). */
 const favicons = new WeakMap<object, Favicon>();
-/** The same by root, where the config cannot change under the process: no stat and no import. */
+/** The same by root, in a `settled` process alone, whose config cannot change: no stat, no import. */
 const settledFavicons = new Map<string, Favicon>();
 
 /**
  * `root`'s `site.favicon`, with the config validated once per evaluation of `app.config.ts`, not
- * once per document. Keyed on the exported object, never on the root: a reload evaluates the module
- * again and exports a new one, and a second app exports its own, so neither can read a stale answer.
+ * once per document. Where a save can change it the key is the exported object, never the root: a
+ * reload evaluates the module again and exports a new one, and a second app exports its own, so
+ * neither can read a stale answer.
  */
 async function declaredFavicon(root: string, settled: boolean): Promise<Favicon> {
   if (settled && settledFavicons.has(root)) return settledFavicons.get(root);
