@@ -310,12 +310,16 @@ describe('unit · x retire', () => {
     const kill = (): void => {
       sent += 1;
     };
+    // Such a host gives no handle either. Left out, the real one was opened: on a runner where some
+    // process was 4242, `gone` below met it alive and was refused (main, 2026-12-25).
+    const pin = async (): Promise<undefined> => undefined;
     const refused = await retireProcess({
       pid: 4242,
       wait: true,
       timeoutMs: 1_000,
       platform: 'darwin',
       kill,
+      pin,
       alive: () => true,
       identity: async () => undefined,
     }).catch((caught: unknown) => caught);
@@ -347,6 +351,7 @@ describe('unit · x retire', () => {
       timeoutMs: 1_000,
       platform: 'darwin',
       kill,
+      pin,
       alive: () => false,
       identity: async () => undefined,
     });
