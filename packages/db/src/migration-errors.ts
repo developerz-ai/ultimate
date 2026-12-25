@@ -161,6 +161,20 @@ export const migrationSnapshotParentMissing = (id: string, after: string): DbErr
 };
 
 /**
+ * A sidecar of a form this release does not know. The file is whole and the migration right: only the
+ * install is behind, so nothing here names a command that restores or deletes one.
+ */
+export const migrationSnapshotNewer = (id: string, needs: string): DbError =>
+  new DbError({
+    code: 'X_MIGRATION_SNAPSHOT_MISSING',
+    cause: singleLine(
+      `${id}.snapshot.json was written by a newer release (it needs ${needs}), and the one installed here cannot read it`,
+    ),
+    fix: 'bun install   # brings the release package.json asks for. If package.json still asks for the older one, merge the branch that upgraded it. Delete no migration',
+    meta: { id, needs },
+  });
+
+/**
  * An older sidecar edited by hand, or repaired by `--merge-fork` under a branch stacked on it. The
  * states after it are made of it, so nobody else would say which file moved them.
  */

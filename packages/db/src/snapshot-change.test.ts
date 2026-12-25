@@ -2,12 +2,15 @@
 // parent each one names, and never on a parent that is gone or was edited unsaid.
 
 import { describe, expect, test } from 'bun:test';
+import { unknownSchema } from './drift-findings';
 import type { SchemaDescription, TableDescription } from './introspect';
 import { migrationFork } from './migration-fork';
 import type { Migration } from './migration-ledger';
 import {
   brokenSnapshot,
   type SidecarJson,
+  SNAPSHOT_NEEDS,
+  type SnapshotChange,
   sidecarHash,
   snapshotChange,
   snapshotStates,
@@ -61,8 +64,8 @@ const chain = (
 ): readonly Migration[] => {
   const states = snapshotStates(sidecars);
   return sidecars.map(({ id }) => {
-    const { snapshot, parent } = states.get(id) ?? {};
-    return { id, name: id, up: up[id] ?? '', down: '', snapshot, snapshotParent: parent };
+    const { snapshot, trouble } = states.get(id) ?? {};
+    return { id, name: id, up: up[id] ?? '', down: '', snapshot, snapshotTrouble: trouble };
   });
 };
 
@@ -78,11 +81,12 @@ describe('what a migration changed', () => {
 
   test('holds the new and the changed table whole, and none that stayed', () => {
     expect(change(BASE, WITH_BETAS)).toEqual({
+      needs: SNAPSHOT_NEEDS,
       after: 'a',
       base: 'b',
       changed: [table('base', 'note'), table('betas')],
     });
-    expect(change(BASE, BASE)).toEqual({ after: 'a', base: 'b', changed: [] });
+    expect(change(BASE, BASE).changed).toEqual([]);
   });
 
   test('a dropped table is named, and one of the same name in another schema is not it', () => {
@@ -115,8 +119,10 @@ describe('what a migration changed', () => {
     );
   });
 
-  test('is no whole schema to a reader that knows only those', () => {
+  test('is no whole schema to an older release, and its first line says what that one lacks', () => {
     expect(parseSnapshot(ALPHAS.json)).toBeUndefined();
+    const [, first] = snapshotJson(ALPHAS.json as SnapshotChange).split('\n');
+    expect(first).toBe(`  "needs": "${SNAPSHOT_NEEDS}",`);
   });
 });
 
@@ -137,6 +143,19 @@ describe('a chain read back', () => {
     const fork = migrationFork(changes);
     expect(fork?.lost.map((entry) => entry.name)).toEqual(['alphas']);
     expect(fork).toEqual(migrationFork(whole));
+  });
+
+  // A repository that upgraded while some branches had not: those still write whole schemas.
+  test.each([
+    ['the newest is whole', [INITIAL, ALPHAS, written('3_betas', WITH_BETAS)]],
+    ['the one before it is whole', [INITIAL, written('2_alphas', WITH_ALPHAS), BETAS]],
+  ])('beside a branch on an older release: %s, and it is the same fork', (_, sidecars) => {
+    const fork = migrationFork(chain(sidecars, UPS));
+    expect(fork).toEqual(migrationFork(chain([INITIAL, ALPHAS, BETAS], UPS)));
+    const [, before = ALPHAS] = sidecars;
+    const repaired = after('3_betas', before, WITH_ALPHAS, fork?.merged ?? BASE);
+    expect(migrationFork(chain([INITIAL, before, repaired], UPS))).toBeUndefined();
+    expect(brokenSnapshot(chain([INITIAL, before, repaired], UPS))).toBeUndefined();
   });
 
   test('a merged fork changes the two lines that say where it stands, and is one no more', () => {
@@ -165,7 +184,7 @@ describe('a chain read back', () => {
     expect(states.get('3_betas')).toEqual({ snapshot: WITH_BETAS });
     const child = after('4_note', ALPHAS, WITH_ALPHAS, WITH_ALPHAS);
     expect(snapshotStates([INITIAL, { ...ALPHAS, id: '9_alphas' }, child]).get('4_note')).toEqual({
-      parent: { after: '2_alphas', why: 'gone' },
+      trouble: { after: '2_alphas', why: 'gone' },
     });
   });
 });
@@ -205,6 +224,26 @@ describe('a sidecar that is not what its child was generated after', () => {
     expect(error?.code).toBe('X_MIGRATION_SNAPSHOT_MISSING');
     expect(error?.cause).toContain('2_alphas.snapshot.json');
     expect(error?.fix).toContain('git checkout -- packages/db/migrations/2_alphas.snapshot.json');
+    // The check after a migrate says the same, and not that the newest one wrote no snapshot.
+    const difference = unknownSchema(migrations);
+    expect(difference.cause).toContain('2_alphas.snapshot.json');
+    expect(difference.fix).toBe(error?.fix ?? expect.unreachable('the error has a fix'));
+  });
+
+  test('a form only a newer release reads is that, whatever stands on it, and nothing is deleted', () => {
+    const newer = {
+      id: '2_alphas',
+      json: { ...(ALPHAS.json as object), needs: '@ultimat3/db >=99' },
+    };
+    const migrations = chain([INITIAL, newer, NOTE]);
+    expect(migrations.at(-1)?.snapshot).toBeUndefined();
+    const error = brokenSnapshot(migrations);
+    expect(error?.code).toBe('X_MIGRATION_SNAPSHOT_MISSING');
+    expect(error?.cause).toContain('2_alphas.snapshot.json was written by a newer release');
+    expect(error?.cause).toContain('@ultimat3/db >=99');
+    expect(error?.fix).toStartWith('bun install ');
+    expect(error?.fix).not.toMatch(/\brm\b|git checkout/);
+    expect(unknownSchema(migrations).fix).toBe(error?.fix ?? '');
   });
 
   test('a name a shell would read stays out of the command', () => {

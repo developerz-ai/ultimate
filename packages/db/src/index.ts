@@ -302,11 +302,12 @@ export {
 export type {
   SidecarJson,
   SnapshotChange,
-  SnapshotParentTrouble,
   SnapshotState,
+  SnapshotTrouble,
 } from './snapshot-change';
 export {
   brokenSnapshot,
+  SNAPSHOT_NEEDS,
   sidecarHash,
   snapshotChange,
   snapshotStates,

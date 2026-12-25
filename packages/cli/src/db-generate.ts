@@ -145,8 +145,10 @@ async function recordEdited(
   for (;;) {
     const broken = brokenSnapshot(migrations);
     if (broken === undefined) return { migrations, files };
-    const child = migrations.find((migration) => migration.snapshotParent !== undefined);
-    const parent = migrations.find(({ id }) => id === child?.snapshotParent?.after);
+    const child = migrations.find((migration) => migration.snapshotTrouble !== undefined);
+    const trouble = child?.snapshotTrouble;
+    const parent =
+      trouble?.why === 'changed' ? migrations.find(({ id }) => id === trouble.after) : undefined;
     if (!mergeFork || child?.snapshot === undefined || parent?.snapshot === undefined) throw broken;
     files.push(await writeSnapshot(root, child.id, child.snapshot, parent));
     migrations = await readMigrations(root);

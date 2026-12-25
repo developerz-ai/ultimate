@@ -4076,6 +4076,11 @@
       "at": "packages/db/src/errors.ts"
     },
     {
+      "code": "X_MIGRATION_SNAPSHOT_EDITED",
+      "owner": "db",
+      "at": "packages/db/src/errors.ts"
+    },
+    {
       "code": "X_MIGRATION_SNAPSHOT_MISSING",
       "owner": "db",
       "at": "packages/db/src/errors.ts"

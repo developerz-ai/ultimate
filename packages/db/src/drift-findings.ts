@@ -10,6 +10,7 @@ import { addForeignKey, dropForeignKey, onDeleteRule, validateConstraint } from 
 import type { CheckDescription, ForeignKeyDescription } from './introspect';
 import type { Migration } from './migrate';
 import { addPrimaryKey, dropPrimaryKey } from './primary-key';
+import { brokenSnapshot } from './snapshot-change';
 import { shellInertIdentifier } from './sql';
 
 export type DriftKind =
@@ -228,6 +229,12 @@ export function unexpectedTable(schema: string, table: string): DriftDifference 
  */
 export function unknownSchema(migrations: readonly Migration[]): DriftDifference {
   const newest = [...migrations].sort((a, b) => (a.id < b.id ? -1 : 1)).at(-1);
+  // Its own sidecar is here, and the file it changes the state of is not: that one is named.
+  const broken = newest?.snapshotTrouble === undefined ? undefined : brokenSnapshot(migrations);
+  if (broken !== undefined) {
+    const cause = `${broken.cause}, so what this database owes cannot be established`;
+    return { kind: 'unknown-schema', table: '', column: null, cause, fix: broken.fix };
+  }
   const id = newest?.id ?? '';
   const name = newest?.name ?? 'initial';
   // Both go inside SHELL DOUBLE QUOTES and both are FILENAME text — `parseMigrationSql` takes the

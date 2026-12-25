@@ -61,6 +61,7 @@ Its two remedies, in the order they are safe to run: `git checkout -- packages/d
 
 ```json
 {
+  "needs": "@ultimat3/db >=33.3.0",
   "after": "20261224181019_invites_name_a_guest",
   "base": "9f2c41d07be3a815",
   "changed": [{ "schema": "public", "name": "invites", "…": "the whole table" }],
@@ -70,11 +71,13 @@ Its two remedies, in the order they are safe to run: `git checkout -- packages/d
 
 | Part | Meaning |
 |---|---|
+| `needs` | the release that reads this form. An older one finds no schema in the file and calls it missing: run `bun install`, and delete nothing |
 | `after`, `base` | the migration it was generated after, and a hash of that one's file. The state is that one's, with this change in it, whatever sorts between them. `base` decides: a renamed migration is found by what it holds |
 | `changed` | each new or changed table, whole |
 | `dropped`, `views` | present only when a table left, or when a view changed (then every view, in the order they build in) |
 
 - **A file with `tables` is the whole schema**, which every release before wrote. It stays valid, and the first new one names the last of them. Nothing to run.
+- **A branch still on an older release** writes whole files. Merged beside new ones they are read as they are, and a fork between the two is found and repaired the same way.
 - **Beside a hand-written `.sql`** goes a copy of the newest `.snapshot.json`, as before: it names the same parent and the same change, so it means the same state.
 - **An older file edited afterwards is named**: `X_MIGRATION_SNAPSHOT_EDITED` from the `drift` step, `x db gen` and `x doctor`, because every later state is made of it. If the edit was meant, `x db gen --merge-fork` records it.
 - **A parent that is gone** is `X_MIGRATION_SNAPSHOT_MISSING`, naming that file.

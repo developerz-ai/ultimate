@@ -8,7 +8,7 @@ import type { DbClient } from './client';
 import type { SchemaDescription } from './introspect';
 import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
 import { migrationConflict } from './migration-errors';
-import type { SnapshotParentTrouble } from './snapshot-change';
+import type { SnapshotTrouble } from './snapshot-change';
 import { raw, sql } from './sql';
 import { SQLSTATE, sqlState } from './sqlstate';
 
@@ -27,8 +27,8 @@ export interface Migration {
   readonly checksum?: string | undefined;
   /** The schema this migration leaves behind. `drift.ts` compares the live DB against it. */
   readonly snapshot?: SchemaDescription | undefined;
-  /** Its sidecar stands on one that is gone or was edited (`snapshot-change.ts`). */
-  readonly snapshotParent?: SnapshotParentTrouble | undefined;
+  /** Its sidecar stands on one that is gone or was edited, or is of a newer form (`snapshot-change.ts`). */
+  readonly snapshotTrouble?: SnapshotTrouble | undefined;
 }
 
 export interface LedgerRow {

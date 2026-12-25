@@ -2003,4 +2003,7 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
 - **The hash finds the parent, the name is for people**: a migration renamed to sort after another branch's
   is still found, and a copy beside a hand-written one means the same state.
 - **`changed` and not `tables`**, so an older release refuses the file (`X_MIGRATION_SNAPSHOT_MISSING`) and
-  never takes a change for the whole schema.
+  never takes a change for the whole schema. Its message cannot be changed any more and offers to delete
+  the migration, so the file's first line and that code's page say what is really missing: the install.
+- **`needs` is compared as a whole.** Another value is a form this release does not know, and is refused as
+  a newer release's, so the next change of form has a message of its own from the start.

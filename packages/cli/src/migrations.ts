@@ -96,11 +96,11 @@ export async function readMigrations(root: string): Promise<readonly Migration[]
   }
   const states = snapshotStates(sidecars);
   return migrations.map((migration) => {
-    const { snapshot, parent } = states.get(migration.id) ?? {};
+    const { snapshot, trouble } = states.get(migration.id) ?? {};
     return {
       ...migration,
       ...(snapshot === undefined ? {} : { snapshot }),
-      ...(parent === undefined ? {} : { snapshotParent: parent }),
+      ...(trouble === undefined ? {} : { snapshotTrouble: trouble }),
     };
   });
 }

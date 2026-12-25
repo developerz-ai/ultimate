@@ -4,7 +4,11 @@
 import { isJsonObject } from '@ultimat3/core';
 import type { DbError } from './errors';
 import type { SchemaDescription, TableDescription, ViewDescription } from './introspect';
-import { migrationSnapshotEdited, migrationSnapshotParentMissing } from './migration-errors';
+import {
+  migrationSnapshotEdited,
+  migrationSnapshotNewer,
+  migrationSnapshotParentMissing,
+} from './migration-errors';
 import type { Migration } from './migration-ledger';
 import { parseSnapshot } from './snapshot-parse';
 
@@ -13,8 +17,16 @@ export interface TableName {
   readonly name: string;
 }
 
+/**
+ * The first line of every change. A release before this form finds no schema in the file, says so with
+ * its path, and offers to delete the migration: whoever opens it reads here that the install is behind.
+ * A form this release does not know names another one, and is refused as that (`why: 'newer'`).
+ */
+export const SNAPSHOT_NEEDS = '@ultimat3/db >=33.3.0';
+
 /** What `<id>.snapshot.json` holds, unless there was no state to change: then the whole schema. */
 export interface SnapshotChange {
+  readonly needs: typeof SNAPSHOT_NEEDS;
   /** The migration this one was generated after. For a reader: `base` is what decides. */
   readonly after: string;
   /** `sidecarHash` of that migration's sidecar, so it is found under any name, and an edit is seen. */
@@ -26,16 +38,18 @@ export interface SnapshotChange {
   readonly views?: readonly ViewDescription[] | undefined;
 }
 
-/** Why a state cannot be trusted: the one it was generated after is not here, or was edited since. */
-export interface SnapshotParentTrouble {
-  readonly after: string;
-  readonly why: 'gone' | 'changed';
-}
+/**
+ * Why a state cannot be trusted: the one it was generated after is not here, or was edited since, or
+ * the sidecar is of a form only a newer release reads.
+ */
+export type SnapshotTrouble =
+  | { readonly why: 'gone' | 'changed'; readonly after: string }
+  | { readonly why: 'newer'; readonly needs: string };
 
 export interface SnapshotState {
   /** Absent for a sidecar that does not parse, or one whose parent has no state. */
   readonly snapshot?: SchemaDescription | undefined;
-  readonly parent?: SnapshotParentTrouble | undefined;
+  readonly trouble?: SnapshotTrouble | undefined;
 }
 
 /** A sidecar as it lies on disk: its migration, and its JSON. */
@@ -71,6 +85,7 @@ export function snapshotChange(
   const dropped = was.tables.filter((table) => !kept.has(keyOf(table)));
   const views = is.views ?? [];
   return {
+    needs: SNAPSHOT_NEEDS,
     after: parent.after,
     base: parent.base,
     changed: is.tables.filter((table) => old.get(keyOf(table)) !== JSON.stringify(table)),
@@ -98,20 +113,30 @@ const isTableName = (value: unknown): value is TableName =>
 /** Parsed to the last field, as `parseSnapshot` is: anything else is no change, never half of one. */
 function parseChange(value: unknown): SnapshotChange | undefined {
   if (!isJsonObject(value)) return undefined;
-  const { after, base, changed, dropped, views } = value;
-  if (typeof after !== 'string' || typeof base !== 'string') return undefined;
+  const { needs, after, base, changed, dropped, views } = value;
+  if (needs !== SNAPSHOT_NEEDS || typeof after !== 'string' || typeof base !== 'string')
+    return undefined;
   if (!(dropped === undefined || (Array.isArray(dropped) && dropped.every(isTableName)))) {
     return undefined;
   }
   const stated = parseSnapshot({ tables: changed, ...(views === undefined ? {} : { views }) });
   if (stated === undefined) return undefined;
   return {
+    needs: SNAPSHOT_NEEDS,
     after,
     base,
     changed: stated.tables,
     ...(dropped === undefined ? {} : { dropped }),
     ...(stated.views === undefined ? {} : { views: stated.views }),
   };
+}
+
+/** What a sidecar of another form says it needs: a newer release than this one wrote it. */
+function newerForm(value: unknown): SnapshotTrouble | undefined {
+  const needs = isJsonObject(value) ? value['needs'] : undefined;
+  return typeof needs === 'string' && needs !== SNAPSHOT_NEEDS
+    ? { why: 'newer', needs }
+    : undefined;
 }
 
 interface HeldState extends SnapshotState {
@@ -124,7 +149,7 @@ interface HeldState extends SnapshotState {
 function parentOf(
   change: SnapshotChange,
   earlier: readonly HeldState[],
-): { readonly held?: HeldState | undefined; readonly trouble?: SnapshotParentTrouble | undefined } {
+): { readonly held?: HeldState | undefined; readonly trouble?: SnapshotTrouble | undefined } {
   const named = earlier.find((state) => state.id === change.after);
   const isBase = (state: HeldState): boolean => state.hash() === change.base;
   const same = named !== undefined && isBase(named) ? named : earlier.find(isBase);
@@ -154,7 +179,8 @@ export function snapshotStates(
     const whole = parseSnapshot(json);
     const change = whole === undefined ? parseChange(json) : undefined;
     if (change === undefined) {
-      states.push({ id, hash, snapshot: whole });
+      const trouble = whole === undefined ? newerForm(json) : undefined;
+      states.push({ id, hash, snapshot: whole, ...(trouble === undefined ? {} : { trouble }) });
       continue;
     }
     const { held, trouble } = parentOf(change, states);
@@ -162,28 +188,32 @@ export function snapshotStates(
       id,
       hash,
       snapshot: held?.snapshot === undefined ? undefined : withChange(held.snapshot, change),
-      ...(trouble === undefined ? {} : { parent: trouble }),
+      ...(trouble === undefined ? {} : { trouble }),
     });
   }
   return new Map(
-    states.map(({ id, snapshot, parent }) => [
+    states.map(({ id, snapshot, trouble }) => [
       id,
       {
         ...(snapshot === undefined ? {} : { snapshot }),
-        ...(parent === undefined ? {} : { parent }),
+        ...(trouble === undefined ? {} : { trouble }),
       },
     ]),
   );
 }
 
-/** The first sidecar whose parent is gone or edited: every later state is made of it. */
+/** The first sidecar that cannot be trusted: every later state is made of it. A newer form first. */
 export function brokenSnapshot(migrations: readonly Migration[]): DbError | undefined {
-  const first = [...migrations]
+  const broken = [...migrations]
     .sort((a, b) => (a.id < b.id ? -1 : 1))
-    .find((migration) => migration.snapshotParent !== undefined);
-  if (first?.snapshotParent === undefined) return undefined;
-  const { after, why } = first.snapshotParent;
-  return why === 'gone'
-    ? migrationSnapshotParentMissing(first.id, after)
-    : migrationSnapshotEdited(first.id, after);
+    .flatMap(({ id, snapshotTrouble: trouble }) =>
+      trouble === undefined ? [] : [{ id, trouble }],
+    );
+  const first = broken.find(({ trouble }) => trouble.why === 'newer') ?? broken[0];
+  if (first === undefined) return undefined;
+  const { id, trouble } = first;
+  if (trouble.why === 'newer') return migrationSnapshotNewer(id, trouble.needs);
+  return trouble.why === 'gone'
+    ? migrationSnapshotParentMissing(id, trouble.after)
+    : migrationSnapshotEdited(id, trouble.after);
 }

@@ -44,10 +44,10 @@ async function rewritten(from: string, whole: number): Promise<string> {
 }
 
 const statesOf = async (root: string) =>
-  (await readMigrations(root)).map(({ id, snapshot, snapshotParent }) => ({
+  (await readMigrations(root)).map(({ id, snapshot, snapshotTrouble }) => ({
     id,
     snapshot,
-    snapshotParent,
+    snapshotTrouble,
   }));
 
 const lines = async (root: string): Promise<number> => {
