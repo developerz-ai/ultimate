@@ -110,12 +110,12 @@ describe('mcpOAuthClient', () => {
     const before = sent.length;
     // Compared as they are: a trailing slash is another issuer (RFC 9207 §2.4).
     for (const iss of ['https://honest.test', `${ISSUER}/`, '']) {
-      await expect(oauth.exchange(handshake, { ...callback, iss })).rejects.toMatchObject({
+      await expect(oauth.exchange(handshake, callback, { iss })).rejects.toMatchObject({
         code: 'X_MCP_REMOTE_REFUSED',
       });
     }
     expect(sent.length).toBe(before);
-    const tokens = await oauth.exchange(handshake, { ...callback, iss: ISSUER });
+    const tokens = await oauth.exchange(handshake, callback, { iss: ISSUER });
     expect(tokens.accessToken).toBe('at-1');
   });
 
@@ -125,17 +125,28 @@ describe('mcpOAuthClient', () => {
     expect(handshake.issRequired).toBe(true);
     const callback = { code: 'c', state: handshake.state };
     const before = promised.sent.length;
-    await expect(
-      promised.oauth.exchange(handshake, { ...callback, iss: null }),
-    ).rejects.toMatchObject({ code: 'X_MCP_REMOTE_REFUSED' });
+    await expect(promised.oauth.exchange(handshake, callback, { iss: null })).rejects.toMatchObject(
+      { code: 'X_MCP_REMOTE_REFUSED' },
+    );
     expect(promised.sent.length).toBe(before);
     // An app that does not hand it over yet works as before.
     expect((await promised.oauth.exchange(handshake, callback)).accessToken).toBe('at-1');
 
     const silent = vendor();
     const other = await silent.oauth.begin(MCP);
-    const answer = { code: 'c', state: other.handshake.state, iss: null };
-    expect((await silent.oauth.exchange(other.handshake, answer)).accessToken).toBe('at-1');
+    const answer = { code: 'c', state: other.handshake.state };
+    const tokens = await silent.oauth.exchange(other.handshake, answer, { iss: null });
+    expect(tokens.accessToken).toBe('at-1');
+  });
+
+  test('who names nobody is refused, never taken for one who says nothing', async () => {
+    const { oauth, sent } = vendor();
+    const { handshake } = await oauth.begin(MCP);
+    const before = sent.length;
+    // @ts-expect-error `iss` is what the third argument is for: `null` says the callback had none.
+    const unsaid = oauth.exchange(handshake, { code: 'c', state: handshake.state }, {});
+    await expect(unsaid).rejects.toMatchObject({ code: 'X_MCP_REMOTE_REFUSED' });
+    expect(sent.length).toBe(before);
   });
 
   test('a handshake kept from before it named its issuer takes no `iss` on trust', () => {
