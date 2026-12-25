@@ -4,7 +4,8 @@
 // the top of a list refreshes it once while the same pull mid-list does not. On a second page, a
 // selectable table: its bar rests on top of the bottom bar, and a value looks the same in a card
 // as it does outside of one. Toasts leave the bottom bar, the header and that bar free, and Tab
-// never leaves the focus behind one of the three. Real component CSS:
+// never leaves the focus behind one of the three. A link to a heading stops just under the header,
+// at a desk's width too. Real component CSS:
 // the sheets the island build registered, after the theme and the reset. Skips with no Chrome,
 // unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -19,133 +20,12 @@ import { cdpShotDriver } from '../src/cdp-shot-driver';
 import { buildIslands } from '../src/island-bundle';
 import type { FixtureApp } from '../src/templates/island-fixture';
 import { fixtureAppRoot } from '../src/templates/island-fixture';
+import { documentFor, ISLAND } from './ui-mobile-frame-fixture';
 
 const FILE = 'apps/web/site/frame.island.tsx';
 const VIEWPORT = { width: 390, height: 844 } as const;
+const DESK = { width: 1280, height: 800 } as const;
 const UI = join(import.meta.dir, '..', '..', 'ui', 'src');
-
-const ISLAND = `import {
-  createContext,
-  createEffect,
-  createMemo,
-  createRoot,
-  createSignal,
-  getOwner,
-  onCleanup,
-  runWithOwner,
-  untrack,
-  useContext,
-} from 'solid-js';
-import { render } from '@solidjs/web';
-import {
-  AppShell,
-  Badge,
-  BottomNav,
-  DataTable,
-  Drawer,
-  NavList,
-  PullToRefresh,
-  setSolidRuntime,
-  Toaster,
-  toastStore,
-} from '@ultimat3/ui';
-
-const PLACES = [
-  { label: 'Feed', href: '/feed', icon: '·' },
-  { label: 'Runs', href: '/runs', icon: '·' },
-  { label: 'Settings', href: '/settings', icon: '·' },
-];
-
-const Selectable = (props) => (
-  <AppShell
-    stickyHeader={props.sticky}
-    header={<strong>Frame</strong>}
-    sidebar={<NavList items={PLACES} currentHref="/runs" />}
-    bottomNav={<BottomNav items={PLACES} currentHref="/runs" />}
-  >
-    <p><Badge class="alone">Ready</Badge></p>
-    <DataTable
-      caption="Runs"
-      rows={Array.from({ length: 30 }, (_, i) => ({ id: 'run-' + i }))}
-      rowKey={(row) => row.id}
-      columns={[
-        { key: 'id', header: 'Id', cell: (row) => row.id },
-        { key: 'state', header: 'State', cell: () => <Badge class="carded">Ready</Badge> },
-        { key: 'links', header: 'Links', cell: () => [<a class="one" href="#a">Log</a>, ' ', <a class="two" href="#b">Diff</a>] },
-      ]}
-      selection={{
-        name: 'ids',
-        form: 'bulk',
-        value: { kind: 'keys', keys: [] },
-        label: (row) => 'Select ' + row.id,
-        actions: <button id="stop" type="submit" form="bulk">Stop</button>,
-      }}
-    />
-  </AppShell>
-);
-
-// Mounted beside the shell, as an app mounts the one that outlives its pages.
-const saying = (message, placement) => {
-  const store = toastStore();
-  store.show({ message, dwell: 'sticky' });
-  return <Toaster store={store} label={message} placement={placement} />;
-};
-const Noted = () => (
-  <>
-    <AppShell
-      header={<button type="button" class="account">Account</button>}
-      sidebar={<NavList items={PLACES} currentHref="/feed" />}
-      bottomNav={<BottomNav items={PLACES} currentHref="/feed" />}
-    >
-      <p>Body</p>
-    </AppShell>
-    {saying('Saved')}
-    {saying('Refused', 'block-start-inline-end')}
-  </>
-);
-const Keyed = () => <Selectable sticky />;
-const Both = () => <><Selectable />{saying('Saved')}</>;
-
-export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
-  const Page = { '/table': Selectable, '/keys': Keyed, '/toast': Noted, '/both': Both }[location.pathname];
-  if (Page !== undefined) {
-    render(() => <Page />, el);
-    return;
-  }
-  const [open, setOpen] = createSignal(false);
-  const host = window as unknown as { __refreshes: number };
-  host.__refreshes = 0;
-  render(
-    () => (
-      <AppShell
-        header={<strong>Frame</strong>}
-        sidebar={<NavList items={PLACES} currentHref="/feed" />}
-        bottomNav={<BottomNav items={PLACES} currentHref="/feed" />}
-      >
-        <button type="button" id="open-sheet" onClick={() => setOpen(true)}>Comments</button>
-        <PullToRefresh
-          onRefresh={() => {
-            host.__refreshes += 1;
-            return Promise.resolve();
-          }}
-          onError={() => undefined}
-        >
-          <ul id="rows">
-            {Array.from({ length: 60 }, (_, i) => (
-              <li id={i === 59 ? 'last' : undefined}>Row {i + 1}</li>
-            ))}
-          </ul>
-        </PullToRefresh>
-        <Drawer open={open()} side="block-end" grabber title="Comments" onClose={() => setOpen(false)}>
-          <p>Sheet body</p>
-        </Drawer>
-      </AppShell>
-    ),
-    el,
-  );
-}
-`;
 
 interface SassApi {
   compileString(source: string, options: { readonly url: URL }): { readonly css: string };
@@ -157,29 +37,6 @@ const global = async (relative: string): Promise<string> => {
   const path = join(UI, relative);
   return sass.compileString(await Bun.file(path).text(), { url: Bun.pathToFileURL(path) }).css;
 };
-
-/**
- * The test's one stand-in: headless desktop Chrome answers `(pointer: fine)`, where the pull is
- * deliberately off. Every other media query is the browser's own.
- */
-const COARSE = `<script>
-const realMatch = window.matchMedia.bind(window);
-window.matchMedia = (query) =>
-  query === '(pointer: fine)' ? { matches: false, media: query, addEventListener() {}, removeEventListener() {} } : realMatch(query);
-window.__errors = [];
-addEventListener('error', (event) => window.__errors.push(String(event.message)));
-addEventListener('unhandledrejection', (event) => window.__errors.push(String(event.reason)));
-</script>`;
-
-const documentFor = (url: string, css: string, dir: 'ltr' | 'rtl'): string => `<!doctype html>
-<html lang="en" dir="${dir}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, viewport-fit=cover"><style>${css}</style>${COARSE}</head>
-<body><div id="root"></div><script type="module">
-import(${JSON.stringify(url)})
-  .then((island) => island.mount(document.getElementById('root'), {}))
-  .catch((error) => window.__errors.push(String(error && error.stack ? error.stack : error)))
-  .finally(() => { window.__done = true; });
-</script></body></html>`;
 
 /** A one-finger pull on the list's wrapper, from `y` down by `by` px, as untrusted touch events. */
 const pull = (y: number, by: number): string => `(() => {
@@ -227,9 +84,9 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
 
   const page = () => session?.page ?? expect.unreachable('no browser session');
   const read = (expression: string): Promise<unknown> => page().evaluate(expression);
-  const until = async (expression: string, what: string): Promise<void> => {
+  const until = async (expression: string, what: string, on = page()): Promise<void> => {
     const started = clock.monotonic();
-    while ((await read(expression)) !== true) {
+    while ((await on.evaluate(expression)) !== true) {
       if (clock.monotonic() - started > STEP_MS)
         expect.unreachable(`timed out waiting for ${what}`);
       await clock.sleep(25);
@@ -391,6 +248,50 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
       }
     },
     STEP_MS * 3,
+  );
+
+  test.each([
+    ['a phone', VIEWPORT],
+    ['a desk', DESK],
+  ] as const)(
+    'a link to a heading stops just under the sticky header, on %s',
+    async (_, viewport) => {
+      if (chrome === undefined) return expect.unreachable('no Chrome was found');
+      const own = await cdpShotDriver({ executablePath: chrome, viewport }).open({
+        name: 'ui frame, a fragment',
+        rules: { allowHosts: ['localhost'] },
+        clock,
+        timeoutMs: DEFAULT_CDP_TIMEOUT_MS,
+      });
+      try {
+        await own.page.goto(`http://localhost:${String(server?.port)}/linked`);
+        await until('window.__done === true', 'the island to mount', own.page);
+        // The reset scrolls smoothly: where the link leads to is read at once here.
+        await own.page.evaluate("document.documentElement.style.scrollBehavior = 'auto'");
+        await own.page.click('#jump');
+        await until("location.hash === '#section'", 'the link to be followed', own.page);
+        const landed = JSON.parse(
+          String(
+            await own.page.evaluate(`new Promise((done) => {
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                const bar = document.querySelector('header').closest('[data-edge-bar]');
+                done(JSON.stringify({
+                  top: Math.round(document.getElementById('section').getBoundingClientRect().top),
+                  under: Math.round(bar.getBoundingClientRect().bottom),
+                }));
+              }));
+            })`),
+          ),
+        ) as { top: number; under: number };
+        expect(landed.under).toBeGreaterThan(0);
+        expect(landed.top).toBeGreaterThanOrEqual(landed.under);
+        // What the shell says its header takes, 5rem, and 1rem of air: not that and a margin again.
+        expect(landed.top).toBe(96);
+      } finally {
+        await own.close();
+      }
+    },
+    E2E_BROWSER_OPEN_MS + STEP_MS * 3,
   );
 
   test(
