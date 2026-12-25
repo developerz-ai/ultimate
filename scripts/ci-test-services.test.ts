@@ -140,6 +140,8 @@ test('scaffold-smoke has the new app’s images before that app’s own gate run
   const runs = (ci.jobs?.['scaffold-smoke']?.steps ?? []).map(({ run }) => text(run));
   const pulled = runs.findIndex((run) => run.includes('docker/ci/test-services.sh --pull'));
   expect(runs[pulled]).toContain('COMPOSE_FILE="$RUNNER_TEMP/$APP/docker/docker-compose.test.yml"');
-  expect(runs.findIndex((run) => run.includes('x -- new'))).toBeLessThan(pulled);
+  const created = runs.findIndex((run) => run.includes('x -- new'));
+  expect(created).toBeGreaterThanOrEqual(0);
+  expect(created).toBeLessThan(pulled);
   expect(runs.findIndex((run) => run.includes('scaffold-smoke-steps.ts'))).toBeGreaterThan(pulled);
 });

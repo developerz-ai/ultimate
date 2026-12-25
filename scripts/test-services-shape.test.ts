@@ -39,12 +39,6 @@ const compose = Bun.YAML.parse(await Bun.file(`${root}/${COMPOSE}`).text()) as {
 const services = Object.entries(compose.services ?? {});
 const service = (name: string): Service => compose.services?.[name] ?? {};
 
-/** The image of each service of a compose file. */
-const imagesOf = (yaml: string): readonly string[] =>
-  Object.values(
-    (Bun.YAML.parse(yaml) as { services?: Readonly<Record<string, Service>> }).services ?? {},
-  ).map((spec) => spec.image ?? '');
-
 /** `127.0.0.1:5440:5432` → 5440: the port a suite on the host dials. */
 const hostPort = (published: string): string => published.split(':').at(-2) ?? '';
 
@@ -272,6 +266,11 @@ describe('unit · test services · in RAM, without durability, silent', () => {
 
 describe('unit · test services · one S3 server, wherever this repo starts one', () => {
   const DEV = 'docker/docker-compose.dev.yml';
+  const imagesOf = (yaml: string): readonly string[] =>
+    Object.values(
+      (Bun.YAML.parse(yaml) as { services?: Readonly<Record<string, Service>> }).services ?? {},
+    ).map((spec) => spec.image ?? '');
+
   test('the test stack, the dev stack and a scaffolded app run the same image, and never MinIO', async () => {
     const scaffolded = docsFiles(names('demoapp')).find((file) => file.path === DEV)?.contents;
     const stacks = {
@@ -324,39 +323,6 @@ describe('unit · test services · no compose file this repo ships starts MinIO'
         `${at} names MinIO`,
       ).not.toContain('minio');
     }
-  });
-});
-
-describe('unit · test services · Dependabot moves the scaffold pin with docker/', () => {
-  const composeEntry = async () => {
-    const { updates } = Bun.YAML.parse(await Bun.file(`${root}/.github/dependabot.yml`).text()) as {
-      readonly updates: readonly {
-        readonly 'package-ecosystem': string;
-        readonly directories?: readonly string[];
-        readonly groups?: Readonly<Record<string, { readonly patterns?: readonly string[] }>>;
-      }[];
-    };
-    const compose = updates.find((update) => update['package-ecosystem'] === 'docker-compose');
-    return {
-      directories: compose?.directories ?? [],
-      grouped: Object.values(compose?.groups ?? {}).flatMap((group) => group.patterns ?? []),
-    };
-  };
-
-  test('the docker-compose ecosystem watches both directories and groups the gateway', async () => {
-    const { directories, grouped } = await composeEntry();
-    expect(directories.slice(0, 2)).toEqual(['/docker', '/packages/cli/src/templates/pinned']);
-    expect(grouped).toContain('versity/versitygw');
-  });
-
-  // The copy is held byte for byte (compose-test-stack-copy.test.ts): a pin moved without it is a
-  // red pull request.
-  test('the docs site’s copy is watched beside them, and a group holds each pinned image', async () => {
-    const { directories, grouped } = await composeEntry();
-    expect(directories.slice(2)).toEqual(['/dummy/docs-site/docker']);
-    const pins = `${root}/packages/cli/src/templates/pinned/docker-compose.yml`;
-    const pinned = imagesOf(await Bun.file(pins).text()).map((image) => image.split(':')[0]);
-    expect(pinned.sort()).toEqual(grouped.sort());
   });
 });
 

@@ -86,7 +86,7 @@ updates:
   # The `docker` ecosystem reads Dockerfiles only; the compose files pin their service images by
   # digest beside the tag too (scripts/test-services-shape.test.ts), and a pin nothing moves rots.
   # The scaffold's pins move in the same PR as docker/'s and as the docs site's copy of the test
-  # stack: a group is what spans directories (scripts/test-services-shape.test.ts).
+  # stack: a group is what spans directories (scripts/test-services-dependabot.test.ts).
   - package-ecosystem: docker-compose
     directories: ['/docker', '/packages/cli/src/templates/pinned', '/dummy/docs-site/docker']
     schedule:
