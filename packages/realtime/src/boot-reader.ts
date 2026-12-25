@@ -44,7 +44,7 @@ export function bootReader(
       },
     });
   }
-  return startBoot((_kept, principal) => {
+  return startBoot((principal) => {
     void askForWhatWasLeft(principal(), fetchOnce);
   }, scope);
 }

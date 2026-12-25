@@ -6,23 +6,21 @@ import type { ClientScope } from '@ultimat3/core/page';
 import { pageClient } from '@ultimat3/core/page';
 import { pageLocalStore, scopeKey } from './local-store-idb';
 import { installPageRuntime } from './page-runtime';
-import { BOOT_KEY, BOOT_RELEASE_KEY, type BootHost } from './page-store';
-import { persistedTypes, type RecordPersister, recordPersister } from './record-persister';
-import type { RecordStore } from './record-store';
+import { BOOT_KEY, BOOT_RELEASE_KEY, type BootHost, type InstalledPage } from './page-store';
+import { persistedTypes, recordPersister } from './record-persister';
 
 export type Principal = ClientScope['principal'];
 
 /** The boot's last step, after the restore: a replay settles overlays over the records it restored. */
-export type OpenLast = (kept: RecordPersister | undefined, principal: () => Principal) => void;
+export type OpenLast = (principal: () => Principal) => void;
 
 /** The types the document marks persisted, read back off disk. None marked is no record disk. */
 async function restoreFromDisk(
-  store: RecordStore,
+  page: InstalledPage,
   principal: () => Principal,
   openLast: OpenLast,
 ): Promise<void> {
   const types = persistedTypes();
-  let persister: RecordPersister | undefined;
   try {
     // A sign-out by full navigation (a form post and a redirect) never calls `rescope()`, so the
     // previous principal's rows and queued writes would outlive it on disk. The boot is the one
@@ -37,14 +35,15 @@ async function restoreFromDisk(
     const keep = scopeKey(principal());
     if (keep !== undefined) await disk.wipeOthers(keep);
     if (types.size > 0) {
-      persister = recordPersister({ store, local: await pageLocalStore(), types });
-      await persister.restore();
+      const kept = recordPersister({ store: page.store, local: await pageLocalStore(), types });
+      page.flushRecords = () => kept.flush();
+      await kept.restore();
     }
   } catch (error) {
     // A disk the browser refused (quota, a private window) costs the offline copy, never the page.
     console.error(error);
   }
-  openLast(persister, principal);
+  openLast(principal);
 }
 
 /**
@@ -69,7 +68,7 @@ export function startBoot(
   // Asked each time, never captured: the page's principal is whatever `rescope()` last said.
   const principal = (): Principal =>
     scope === undefined ? pageClient().scope.principal : scope.principal;
-  const booted = restoreFromDisk(page.store, principal, openLast);
+  const booted = restoreFromDisk(page, principal, openLast);
   if (started !== undefined && waiting !== undefined) {
     void booted.then(waiting);
     return started;

@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rescope } from '@ultimat3/core';
+import { CLIENT_PERSIST_META } from '@ultimat3/core/page';
 import { bootPage, runBoot } from './boot';
 import { bootReader, outboxFetcher } from './boot-reader';
 import { holdFirstPaint } from './first-paint-hold';
@@ -115,6 +116,37 @@ describe("the reader's boot", () => {
     await outbox?.ready;
     expect(outbox?.pending().map((entry) => entry.key)).toEqual(['a']);
     expect(installedPage('after').store).toBe(store);
+  });
+});
+
+// A reload inside the persister's 250 ms came back with the write queued and the row it changed gone.
+describe('a queued write is on the disk with the rows it was made over', () => {
+  const page = globalThis as { document?: unknown };
+
+  test.each([
+    ['the boot with the outbox', () => runBoot()],
+    [
+      "the outbox fetched to a page of the reader's boot",
+      async () => {
+        await bootReader(() => undefined);
+        await runBoot();
+      },
+    ],
+  ] as const)('through %s', async (_what, open) => {
+    rescope('u1');
+    const disk = seatDisk(memoryLocalStore());
+    page.document = {
+      querySelector: (selector: string) =>
+        selector.includes(CLIENT_PERSIST_META) ? { content: 'posts' } : null,
+    };
+    const opened = open();
+    delete page.document; // read as the boot starts; without one the outbox arms no listeners
+    await opened;
+    installedPage('adopt').store.adopt('posts', { p1: { id: 'p1', likeCount: 2 } });
+    await seatedOutbox()?.enqueue({ key: 'a', name: 'likePost', input: { id: 'p1' } });
+    // No wait: this is what a reload right after the write finds.
+    expect((await disk.queue('p:u1'))?.mutations.map(({ key }) => key)).toEqual(['a']);
+    expect((await disk.rows('p:u1')).get('posts')).toEqual({ p1: { id: 'p1', likeCount: 2 } });
   });
 });
 

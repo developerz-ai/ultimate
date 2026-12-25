@@ -212,7 +212,7 @@ and opens the outbox, so a reload that opens no live hook and writes nothing sti
 the previous load queued.
 
 **An app that queues nothing is served a boot without the outbox** (`@ultimat3/realtime/boot-reader`,
-`As of 2026-12-25`): 76.9 kB where the other is 96.3 kB, minified. The build decides it for the whole
+`As of 2026-12-25`): 77.0 kB where the other is 96.3 kB, minified. The build decides it for the whole
 app, from the code of its islands: one that holds `useMutation`, `useOutbox` or `useRefusedWrites`, its
 own or a package's, and every page keeps the boot with the outbox. It keeps it too where it cannot
 know: an island that `import()`s an address, not a file of the build. A script the build never saw is

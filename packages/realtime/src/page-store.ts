@@ -45,6 +45,11 @@ export interface PageRealtime {
    * a test reset in ANOTHER copy (`resetPageRealtime`, from an app's island test) can reach it.
    */
   closeSocket: (() => void) | undefined;
+  /**
+   * Writes the persisted rows to the disk now, set by the boot of a page that keeps any. On the page
+   * because the outbox that asks for it may come in a later script (`boot-reader.ts`).
+   */
+  flushRecords?: (() => Promise<void>) | undefined;
 }
 
 /**

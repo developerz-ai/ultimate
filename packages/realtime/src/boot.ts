@@ -6,18 +6,19 @@
 import { CLIENT_OUTBOX_MAX_META } from '@ultimat3/core/page';
 import { type Principal, startBoot } from './page-boot';
 import { pageOutbox } from './page-outbox';
-import type { RecordPersister } from './record-persister';
+import { peekPageRealtime } from './page-store';
 
 /**
  * The outbox opens with the page, not with the first write or live hook: a reload that holds
  * neither must still replay what the previous load queued (on open, `online`, the SW's drain).
- * A queued write flushes the persisted rows first, so both are on disk before a reload can come.
- * Its ceiling is read when this is called: as the boot starts, before anything is awaited.
+ * A queued write flushes the persisted rows first, so both are on disk before a reload can come:
+ * the page's own boot keeps them, whichever script that was.
+ * The ceiling is read when this is called: as the boot starts, before anything is awaited.
  */
-function outboxOpener(): (kept?: RecordPersister) => void {
+function outboxOpener(): () => void {
   const maxQueued = outboxCeiling();
-  return (kept) => {
-    pageOutbox({ beforeEnqueue: kept === undefined ? undefined : () => kept.flush(), maxQueued });
+  return () => {
+    pageOutbox({ beforeEnqueue: async () => peekPageRealtime()?.flushRecords?.(), maxQueued });
   };
 }
 
@@ -43,7 +44,7 @@ export function bootPage(scope?: { readonly principal: Principal }): Promise<voi
  */
 export function runBoot(): Promise<void> {
   const open = outboxOpener();
-  return startBoot(open).then(() => open());
+  return startBoot(open).then(open);
 }
 
 // As a page script it runs itself; imported by a test (no DOM) it waits to be called.
