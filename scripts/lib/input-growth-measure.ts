@@ -186,8 +186,9 @@ async function judge(
     if (ratio < LINEAR_CEILING) return undefined;
     growth = { shape, size, ms, ratio };
     if (!(await keepsGrowing(run, growth, limit, clock, between))) return undefined;
-    // This slow is no spell, and an engine that gave the pattern up answers the next at once.
-    if (ms > SURELY_SLOW_MS) return growth;
+    // An engine that gave the pattern up answers the next at once. Anything quicker is asked again: a
+    // reader that costs a lot can still be linear, and a slow spell multiplies what it costs.
+    if (ms > HOPELESS_MS) return growth;
   }
   return growth;
 }

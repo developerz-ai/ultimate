@@ -119,6 +119,18 @@ describe('what is not', () => {
     expect(long).toBeGreaterThan(12);
   });
 
+  // 2026-12-25, CI: a page read back from another site, linear to 131,072 characters, read as 225 ms
+  // at 32,768 and 32 times a shorter one. That much was believed at once, so nobody asked again.
+  test('a slow spell over one round of a reader that is dear and linear', async () => {
+    let long = 0;
+    const cost = (n: number): number => {
+      long += n > 15_000 ? 1 : 0;
+      return 400 * n * (n > 15_000 && long <= 7 ? 2.2 : 1);
+    };
+    expect(await found(cost)).toEqual([]);
+    expect(long).toBeGreaterThan(7);
+  });
+
   test.each([3, 7, 9, 11, 42, 99, 1234, 5555])(
     'a linear reader on a machine that makes one reading in eight 200 times dearer, seed %d',
     async (from) => {
