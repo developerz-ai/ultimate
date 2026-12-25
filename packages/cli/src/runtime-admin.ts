@@ -83,11 +83,18 @@ async function answer(
   // for `/en/admin/jobs` was a 404 in every locale but the default (adopter-found).
   const path = context.routePath ?? request.url.pathname;
   const matched = app === undefined ? null : adminRouteMatch(app, path);
-  if (app === undefined || matched === null) throw routeNotFound(method, request.url.pathname);
+  // Signed in to the app (`auth: 'required'` saw to that) and nobody to this admin: its own
+  // `auth.actor` answered `null`. A 403 would tell them which screens it has, so they get what an
+  // address it does not declare answers: one throw, after the same work. An operator who lacks a
+  // grant is somebody, and reads the screen's 403.
+  const actor = (await app?.auth.actor(request.raw)) ?? null;
+  if (app === undefined || matched === null || actor === null) {
+    throw routeNotFound(method, request.url.pathname);
+  }
 
   const form = method === 'POST' ? await request.bodyRaw() : null;
   const response = await matched.route.respond({
-    ctx: await app.requestCtx(request.raw),
+    ctx: app.ctx({ actor, requestId: context.requestId }),
     params: matched.params,
     url: request.url.href,
     method,
