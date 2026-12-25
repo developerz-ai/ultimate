@@ -175,9 +175,9 @@ describe('x deploy verify · the build and its window', () => {
   });
 
   test('nothing listening is a tallied sample, not a crash, and names what failed', async () => {
-    const server = origin([[200, BUILD]]);
-    const { url } = server;
-    for (const live of servers.splice(0)) live.stop(true);
+    // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
+    const url = 'http://127.0.0.1:1';
+    allowHost(new URL(url).host);
     const result = await runDeployVerify(
       contextFor(['--url', url, '--build', BUILD, ...FAST], appRoot()),
       frozen(),

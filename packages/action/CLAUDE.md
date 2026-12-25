@@ -197,7 +197,7 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
   pipeline in `packages/core/src/client-flight.ts`. No new code, curve, fence or retry loop here (`bun run flight-copies`).
 - **`ClientFlight` is a TYPE inside `client.ts`, never a value.** Measured,
   minified, from the barrel, **the ONE place for these figures** (`packages/core/CLAUDE.md` points here):
-  `rpc` ≤ 25,468 B (`client-bundle.test.ts`, whose header records each raise); `rpc` + `clientFlight`
+  `rpc` ≤ 22,300 B (`client-bundle.test.ts`, whose header says when it moves); `rpc` + `clientFlight`
   from `@ultimat3/core/page` 32,929 B, 38,416 B from the barrel (2026-11-19).
 - `isTransientFailure`'s inversion, the client graph's import rule, `sideEffects`: still rules, in
   `docs/history/action-client-graph.md` (moved 2026-11-09).

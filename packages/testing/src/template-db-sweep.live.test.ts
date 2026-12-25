@@ -10,6 +10,7 @@ import {
   beforeTakeOf,
   CURRENT,
   connectThrough,
+  inTime,
   live,
   OLD,
   OTHER,
@@ -198,10 +199,9 @@ liveTest(
           if (when === 'after it') await lock();
         });
         const run = use(current, { connect }).then(() => 'returned');
-        const waited = server.sql`select pg_sleep(4)`.then(() => 'still waiting');
-        const first = await Promise.race([run, waited]);
+        const first = await inTime(run, 'still waiting');
         await theirs.unsafe('commit');
-        await Promise.all([run, waited, theirs.close()]);
+        await Promise.all([run, theirs.close()]);
         expect([when, first, taken]).toEqual([when, 'returned', when === 'after it' ? 1 : 0]);
         expect(await server.markOf(old)).toBe('mine now');
         await server.usedAgo(current, 1);

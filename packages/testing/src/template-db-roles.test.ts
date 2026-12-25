@@ -2,9 +2,9 @@
 // the migration runs as the migrator, and the worker is handed a URL that serves as the app role.
 
 import { describe, expect, test } from 'bun:test';
-import { APP_ROLE, MIGRATOR_ROLE } from '@ultimat3/db';
+import { APP_ROLE, MIGRATOR_ROLE, ROW_SECURITY_ROLES_LOCK } from '@ultimat3/db';
 import type { SqlRunner } from './template-db';
-import { acquireWorkerDatabase } from './template-db';
+import { acquireWorkerDatabase, lockSql, unlockSql } from './template-db';
 import { loginSql } from './template-db-roles';
 
 const ADMIN = 'postgres://ultimate:ultimate@localhost:5432/postgres';
@@ -43,12 +43,33 @@ describe('unit · template-db · rowSecurity', () => {
     expect(new URL(db.url).pathname).toBe('/tpl_w1');
   });
 
+  // An advisory lock exists in one database only: taken in the template, it would hold nobody.
+  test('the roles have a lock of their own, on the admin connection and inside the template lock', async () => {
+    const { log, connect } = recorder();
+    await acquireWorkerDatabase(
+      { adminUrl: ADMIN, templateName: 'tpl', rowSecurity: true },
+      { env: { ULTIMATE_TEST_WORKER: '1' }, connect },
+    );
+    const roles = log.flatMap(({ sql }, at) => (/\brole\b/i.test(sql) ? [at] : []));
+    const at = (sql: string): number => log.findIndex((entry) => entry.sql === sql);
+    const [taken, left] = [
+      at(lockSql(ROW_SECURITY_ROLES_LOCK)),
+      at(unlockSql(ROW_SECURITY_ROLES_LOCK)),
+    ];
+    expect([log[taken]?.url, log[left]?.url]).toEqual([ADMIN, ADMIN]);
+    expect(at(lockSql('tpl'))).toBeLessThan(taken);
+    expect(taken).toBeLessThan(Math.min(...roles));
+    expect(Math.max(...roles)).toBeLessThan(left);
+    expect(left).toBeLessThan(at(unlockSql('tpl')));
+  });
+
   test('off: no role is touched and the admin credentials serve, as before', async () => {
     const { log, connect } = recorder();
     const db = await acquireWorkerDatabase(
       { adminUrl: ADMIN, templateName: 'tpl', migrate: async () => undefined },
       { env: { ULTIMATE_TEST_WORKER: '1' }, connect },
     );
+    // Its name holds both roles: no lock of theirs is taken either.
     expect(log.some((entry) => entry.sql.includes(APP_ROLE))).toBe(false);
     expect(new URL(db.url).username).toBe('ultimate');
   });

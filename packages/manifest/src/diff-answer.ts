@@ -1,6 +1,6 @@
 // What a client reads of an operation's 200: its schema, member by member, and the shape of the body
 // around it. An action's output carries both facts in one file; a read's rows are published as
-// their structure, and the envelope, the one row and the instants are facts beside it.
+// their structure, and the envelope, the one row, the instants and what a record holds stand beside it.
 
 import type { ManifestChange } from './diff-change';
 import { diffOutput, diffRows } from './diff-rows';

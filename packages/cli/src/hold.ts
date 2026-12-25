@@ -125,9 +125,10 @@ function armHold(name: string, release: () => Promise<void>, options: HoldOption
         // for a process that had served. Exits whatever the log line does, or that word comes back.
         try {
           if (options.exit !== undefined) logger.fatal('ultimate stop failed', saidOf(name, error));
-        } finally {
-          options.exit?.(STOP_FAILED_EXIT_CODE);
+        } catch {
+          // A sink that is gone has nowhere to say so, and its error must not replace this one.
         }
+        options.exit?.(STOP_FAILED_EXIT_CODE);
         throw error;
       });
       // 70, never 0, when the drain or this release abandoned work: the exit code is the

@@ -47,7 +47,7 @@ A rule marked `†` has its full text in [`docs/history/storage-rules.md`](../..
 | `driver-local-stream.ts` / `driver-s3-sse.ts` / `errors-stream.ts` | the staged local stream; `serverSideEncryption` as s3's signed-PUT headers; the stream codes |
 | `driver-s3-settle.ts` | a lost Complete/PUT answer, settled by a stat (size + S3's etag of the bytes sent: MD5, or MD5-of-part-MD5s `-N`), then for multipart by an abort (204 = was open, nothing stored; 404 = completed, stat again). Neither settles: `X_STORAGE_WRITE_OUTCOME_UNKNOWN`, never `X_STORAGE_PUT_FAILED`. Plain `put()` settles the same way (`settleLostPut`); `isAnswered` (coded, or Bun's `S3Error` unless its code is a dead connection's, `NO_ANSWER`) is what counts as the provider answering. Never resend: Bun already may. A plain PUT is looked for under `bunTypeOf`, the type as Bun stores it |
 | `range.ts` | `get(key, { range })`: screen + `servedRange` (`errors-range.ts`); s3's one-GET read is `driver-s3-range.ts` |
-| `driver-local.ts` | dev default over `Bun.file`, `.meta/` sidecars; listing is `driver-local-list.ts` (`Bun.Glob`, cursor, `listFailed`), removal `driver-local-remove.ts` (a refused unlink vs one already gone) |
+| `driver-local.ts` | dev default over `Bun.file`, `.meta/` sidecars; listing is `driver-local-list.ts` (its own walk, cursor, `listFailed`), removal `driver-local-remove.ts` (a refused unlink vs one already gone) |
 | `driver-local-write.ts` | the local WRITE: staged under `.meta/.tmp/`, renamed marker → sidecar → bytes, `X_STORAGE_KEY_CONFLICT` / `X_STORAGE_PUT_FAILED`, the per-key queue |
 | `driver-local-read.ts` | `headObject`: sidecar + pending marker → trusted, re-checked, or untyped |
 | `driver-local-sidecar.ts` | the sidecar shape and its one parser |
@@ -106,7 +106,8 @@ Gotchas:
 - **A variant key keeps the whole source key** (`hero.png@w640.webp`): two cache identities.
 - **A driver's semantics are `storageDriverConformance`'s** (`@ultimat3/testing/conformance`);
   what only two disks share is pinned in `driver-parity.test.ts`, divergences with their reason. †
-- **The local `list()` globs with `dot: true`, and the `META_DIR` skip is the real filter.** †
+- **The local `list()` walks the tree itself, never `Glob.scan` or a `recursive` `readdir`**: a
+  directory deleted meanwhile holds nothing, any other refusal throws. `mayHold` keeps `META_DIR` out. †
 - **A `list({ limit })` is a positive integer or a refusal** — `resolveListLimit` at the
   `ListOptions` seam, so every disk answers one way. Core's `assert` (`X_INVARIANT`);
   `storageDriverConformance` holds each driver to it.

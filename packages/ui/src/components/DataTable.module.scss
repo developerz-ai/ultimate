@@ -44,7 +44,6 @@ $lg: map.get(t.$breakpoints, 'lg');
 
 .indicator {
   color: t.role('fg-muted');
-  font-size: 0.75em;
 }
 
 // A refetch over rows already on screen: dimmed, never torn down. Same rule and same tokens as

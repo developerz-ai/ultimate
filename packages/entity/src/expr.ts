@@ -55,6 +55,8 @@ export interface Term {
   readonly entity: string;
   readonly path: readonly string[];
   readonly label: string;
+  /** As the author wrote it after `c.`: `price.minor`, `name.trimmed()`. */
+  readonly written: string;
   /** The declared kind; a money part's own is its physical column's. */
   readonly kind: ColumnKind;
   /** The column's row value is decimal TEXT (`bigint()`, `decimal()`), by its declared kind. */
@@ -235,6 +237,7 @@ const expr = (term: Term): ColumnExpr => {
         kind: term.kind,
         decimal: term.decimal,
         label: `trimmed ${term.label}`,
+        written: `${term.written}.trimmed()`,
         sql: (resolve) => `btrim(${term.sql(resolve)})`,
         read: (row) => {
           const value = term.read(row);
@@ -352,6 +355,7 @@ const part = (term: Term, key: string): ColumnExpr =>
     kind: key === 'minor' ? 'integer' : 'char',
     decimal: false,
     label: `${term.label}.${key}`,
+    written: `${term.written}.${key}`,
     sql: (resolve) => resolve([...term.path, key]),
     read: (row) => walk(row, [...term.path, key]),
   });
@@ -362,6 +366,7 @@ const columnTerm = (entity: string, property: string, kind: ColumnKind): Term =>
   kind,
   decimal: DECIMAL_TEXT.has(kind),
   label: property,
+  written: property,
   sql: (resolve) => resolve([property]),
   read: (row) => row[property],
 });

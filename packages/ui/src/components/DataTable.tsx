@@ -14,6 +14,9 @@ import { type AsyncState, finiteCount } from '@ultimat3/core/page';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
+import { iconChevronDown } from '../icons/glyphs/chevron-down';
+import { iconChevronUp } from '../icons/glyphs/chevron-up';
+import { iconChevronsUpDown } from '../icons/glyphs/chevrons-up-down';
 import { useUi } from '../theme/context';
 import { type Accessor, solid } from '../theme/solid-adapter';
 import { type AsyncBranch, asyncBranch, isBusyBranch } from './async-branch';
@@ -29,6 +32,7 @@ import {
 } from './data-table-view';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
+import { Icon } from './Icon';
 import { bindLongPress } from './long-press';
 import { ownedRef } from './owned-ref';
 import { Pagination } from './Pagination';
@@ -58,6 +62,12 @@ export interface Column<Row> {
 
 /** Below `sm`, `cards` restacks each row as a labelled card; `scroll` keeps the scrolling table. */
 export type DataTableNarrow = 'cards' | 'scroll';
+
+const SORT_GLYPHS = {
+  ascending: iconChevronUp,
+  descending: iconChevronDown,
+  none: iconChevronsUpDown,
+} as const;
 
 interface DataTableBaseProps<Row> {
   caption: string;
@@ -312,14 +322,9 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
       />
     );
 
+  // An icon and not a character: an audit cannot judge the contrast of a text that is only a sign.
   const indicator = (key: string): JSX.Element => (
-    <span aria-hidden="true" class={styles['indicator']}>
-      {ariaSortFor(props.sort, key) === 'ascending'
-        ? '▲'
-        : ariaSortFor(props.sort, key) === 'descending'
-          ? '▼'
-          : '↕'}
-    </span>
+    <Icon glyph={SORT_GLYPHS[ariaSortFor(props.sort, key)]} class={styles['indicator']} size="sm" />
   );
 
   /**

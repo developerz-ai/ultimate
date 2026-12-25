@@ -34,7 +34,7 @@ verifyContract({ before: committed, after: manifest });
 | `routes` | url, render mode, offline strategy, hydrate, revalidate tags, budget, and, `As of 2026-12`, the `permissions` it asks for and the `cache` it may be kept in, `defineAdmin()` pages included. `diffManifest().exposed` lists the pages that opened against an older manifest: never a breaking change, printed by `contract-diff` as `X_ROUTE_EXPOSED` |
 | `entities` | table, columns (type, nullability, PK, FK), named invariants |
 | `actions` | input + output schema, policy label, **required permissions**, cache invalidations, declared rate limit, MCP exposure, `mutator` when it is one, and, `As of 2026-12`, `records`: whether the HTTP body is `{ data, records }` because an entity row stands in the output |
-| `queries` | input schema, policy label, **required permissions**, live, cache tags, and `rows` — the declared row's wire schema, only when there is one. `As of 2026-12` also `records`, `single` (one row, not a list) and `format: 'date-time'` on a row's instants |
+| `queries` | input schema, policy label, **required permissions**, live, cache tags, and `rows` — the declared row's wire schema, only when there is one. `As of 2026-12` also `records`, `single` (one row, not a list) `format: 'date-time'` on a row's instants, and what a record in a row holds (`additionalProperties`) |
 | `channels` | one entry per `channel()`: `name`, `params`, the `catchUp` query a client re-reads on `replay-gap`, the `records` it carries, `events`, `policy` label and `permissions` |
 | `mounts` | one entry per bearer mount: `prefix` and `scopes` (scope → names, sorted). Never `resolveToken`. No key at all for an app with no mount |
 | `admin` | one entry per `defineAdmin()`: `basePath`; each resource's `filters`, `sorts`, `scopes` (`name`, `default`, `count`) and `rowScoped`; each mounted route's `url`, `view`, `entity` and `permissions`. `[]` for an app with no admin. Read off the process's own declarations — the one section the CLI does not inject |
@@ -202,8 +202,9 @@ power; `diff-schema-work.test.ts` counts the steps). `diff.ts` is the orchestrat
 `verifyContract()` is the gate: a breaking change fails unless the app's **major** version
 moved. The version is the app's `package.json` `version`, never `app.config.ts` — `AppConfig`
 has no `version` field. An unparseable version counts as "not bumped" — fail-closed. Its cause names
-every operation that broke, with its first change and how many more; `x verify --json` lists them all
-in the finding's `meta.changes`, `{ path, detail }` each.
+every operation that broke: the first ten with their first change and how many more, any after them
+by name and count. `x verify --json` lists every change in the finding's `meta.changes`,
+`{ path, detail }` each.
 
 ```
 X_MANIFEST_BREAKING: a published contract was removed or narrowed

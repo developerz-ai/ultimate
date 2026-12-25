@@ -5,15 +5,17 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { action, resetActions } from '@ultimat3/action';
 import { registerAction } from '@ultimat3/action/loader';
+import { isJsonObject } from '@ultimat3/core';
 import { clearRegistry as clearEntities, entity, text, uuid } from '@ultimat3/entity';
 import { allow } from '@ultimat3/policy';
-import { from, query, resetQueries } from '@ultimat3/query';
+import { from, getQuery, query, resetQueries } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
-import { type AnySchema, type StandardSchemaV1, t } from '@ultimat3/schema';
+import { type AnySchema, type StandardSchemaV1, t, toWireOutputSchema } from '@ultimat3/schema';
 import { buildManifest } from './build';
 import type { ManifestDiff } from './diff';
 import { diffManifest } from './diff';
 import type { Manifest } from './schema';
+import { withoutInstants } from './schema-answer';
 import { frameworkSources } from './sources';
 
 let posts: ReturnType<typeof declared>;
@@ -55,19 +57,15 @@ const reading = <TRow extends object>(
   );
   return manifest();
 };
-/** As 33.2.0 wrote it, before any of these facts. */
-const older = (now: Manifest): Manifest => {
-  const plain = <T>(facts: readonly T[]): readonly T[] =>
-    facts.map(
-      (fact) =>
-        JSON.parse(
-          JSON.stringify(fact, (key, value: unknown) =>
-            key === 'records' || key === 'single' || value === 'date-time' ? undefined : value,
-          ),
-        ) as T,
-    );
-  return { ...now, actions: plain(now.actions), queries: plain(now.queries) };
-};
+/** As 33.2.0 wrote it, before any of these facts: a row as its published structure, no more. */
+const older = (now: Manifest): Manifest => ({
+  ...now,
+  actions: now.actions.map(({ records: _records, ...fact }) => fact),
+  queries: now.queries.map(({ records: _records, single: _single, rows: _rows, ...fact }) => {
+    const rows = toWireOutputSchema(getQuery(fact.name)?.rows);
+    return rows === undefined ? fact : { ...fact, rows: JSON.parse(JSON.stringify(rows)) };
+  }),
+});
 const breaking = (diff: ManifestDiff): readonly string[] =>
   diff.breaking.map((change) => `${change.path}: ${change.detail}`);
 
@@ -145,9 +143,84 @@ describe('unit · what a read answers beside its schema', () => {
     expect(breaking(diffManifest(row(t.string), both))).toEqual([change]);
   });
 
+  test('an instant retyped is told once', () => {
+    const row = (at: AnySchema) => reading(t.object({ at }));
+    const change = (words: string): string => `queries.feed.rows.at: type ${words}`;
+    expect(breaking(diffManifest(row(t.date), row(t.number)))).toEqual([
+      change('date-time -> number'),
+    ]);
+    expect(breaking(diffManifest(row(t.date.nullable()), row(t.number)))).toEqual([
+      change('null | date-time -> number'),
+    ]);
+    // A null and a `Date` where the text was: one member, and one change of its types.
+    expect(breaking(diffManifest(row(t.string), row(t.date.nullable())))).toEqual([
+      change('string -> null | date-time'),
+    ]);
+  });
+
+  // The published structure of a record is an object and no more, so what it holds was seen nowhere.
+  test('what a record holds, retyped at any depth', () => {
+    const log = (of: AnySchema) => reading(t.object({ log: t.record(of) }));
+    const at = 'queries.feed.rows.log.*';
+    const cases: [AnySchema, AnySchema, string][] = [
+      [t.string, t.date, `${at}: type string -> date-time`],
+      [t.date, t.string, `${at}: type date-time -> string`],
+      [t.string, t.number, `${at}: type string -> number`],
+      [
+        t.object({ on: t.array(t.string) }),
+        t.object({ on: t.array(t.date) }),
+        `${at}.on[]: type string -> date-time`,
+      ],
+      [t.record(t.string), t.record(t.date), `${at}.*: type string -> date-time`],
+    ];
+    for (const [was, now, change] of cases) {
+      expect(breaking(diffManifest(log(was), log(now)))).toEqual([change]);
+    }
+    // A bound there is a promise nothing keeps for a row, as it is on any other member.
+    const [short, long] = [log(t.string.max(9)), log(t.string.max(99))];
+    expect(breaking(diffManifest(short, long))).toEqual([]);
+    // A member may be NAMED as the keyword is, and leaves as one.
+    const named = reading(t.object({ additionalProperties: t.string }));
+    expect(breaking(diffManifest(named, reading(t.object({}))))).toEqual([
+      'queries.feed.rows.additionalProperties: member removed',
+    ]);
+  });
+
   test('a file from before these facts says nothing of them', () => {
-    const before = older(reading(t.object({ at: t.string })));
-    const after = reading(t.object({ at: t.date, post: posts.$schema }), true);
+    const log = (of: AnySchema) => t.object({ log: t.record(of) });
+    const before = older(reading(t.object({ at: t.string, held: log(t.string) })));
+    const after = reading(t.object({ at: t.date, held: log(t.date), post: posts.$schema }), true);
     expect(breaking(diffManifest(before, after))).toEqual([]);
+  });
+});
+
+describe('unit · a row in the file: its published structure, and what its client reads beside it', () => {
+  const every = {
+    id: t.uuid,
+    slug: t.string.pattern(/^[a-z]+$/i).max(40),
+    price: t.money.nullable(),
+    size: t.number.int().min(1).default(20).describe('how many'),
+    at: t.date.nullable().optional(),
+    tags: t.array(t.enum(['new', 'hot']), { max: 5 }),
+    due: t.string.refine({ name: 'long', message: 'is long', check: (value) => value.length > 9 }),
+    pay: t.discriminatedUnion(
+      'kind',
+      t.object({ kind: t.literal('card'), on: t.date }),
+      t.object({ kind: t.literal('iban'), bank: t.string.optional() }),
+    ),
+  };
+  const structure = (rows: AnySchema): unknown =>
+    JSON.parse(JSON.stringify(toWireOutputSchema(rows)));
+
+  // Taking them off gives the file 33.2.0 wrote, or an upgrade alone is drift. And one list of
+  // keywords says what a structure is in each of two packages: here they are held to agree.
+  test('both taken off, it is the structure alone, and so is what a record holds', () => {
+    const row = t.object({ ...every, log: t.record(t.object(every)) });
+    const rows = reading(row).queries[0]?.rows;
+    expect(JSON.stringify(rows).match(/date-time/g)).toHaveLength(4);
+    expect(withoutInstants(rows)).toEqual(structure(row));
+    const log = isJsonObject(rows) && isJsonObject(rows['properties']) && rows['properties']['log'];
+    const held = isJsonObject(log) ? log['additionalProperties'] : undefined;
+    expect(withoutInstants(held)).toEqual(structure(t.object(every)));
   });
 });

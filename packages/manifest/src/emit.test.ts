@@ -336,11 +336,17 @@ describe('assertNoDrift · a file written before policyTree', () => {
   });
 });
 
-/** The same for what an answer is on the wire: `records`, `single`, and a row's instants. */
+/** The same for what an answer is on the wire: `records`, `single`, a row's instants and what its records hold. */
 describe('assertNoDrift · a file written before the facts of an answer', () => {
   const at = (format?: string) => ({
     type: 'object',
-    properties: { at: { type: 'string', ...(format === undefined ? {} : { format }) } },
+    properties: {
+      at: { type: 'string', ...(format === undefined ? {} : { format }) },
+      log: {
+        type: 'object',
+        ...(format === undefined ? {} : { additionalProperties: { type: 'string', format } }),
+      },
+    },
   });
   const facts = (now: boolean): ManifestSources => ({
     ...sources,

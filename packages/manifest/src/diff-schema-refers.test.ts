@@ -12,7 +12,7 @@ const tree = (more: object, words = ['a'], required = ['kids']) => ({
   additionalProperties: false,
 });
 const NOTE = { note: { type: 'string' } };
-const OPTIONAL = { kind: 'additive', path: 'p', detail: 'input gained optional members' } as const;
+const OPTIONAL = { kind: 'additive', path: 'p', detail: 'gained optional members' } as const;
 const UNJUDGED = {
   kind: 'breaking',
   path: 'p',

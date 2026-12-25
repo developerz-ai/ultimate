@@ -98,6 +98,59 @@ describe('a key queued again on a full disk', () => {
   });
 });
 
+describe('the key let go of while the disk decides on what took it over', () => {
+  /** One refused write whose key is queued again, that put still on its way until `refuse`. */
+  async function deciding() {
+    const store = new FillingStore();
+    const queue = await OfflineQueue.open(store);
+    await queue.enqueue(like('refused'));
+    await queue.enqueue({ key: 'like:p2', name: 'likePost', input: 'behind it' });
+    await queue.fail('like:p1', denied);
+    const decision = Promise.withResolvers<void>();
+    const write = store.write.bind(store);
+    store.write = async () => {
+      store.write = write;
+      await decision.promise;
+      throw quota();
+    };
+    // Sent once already, by the page: a pass has nothing to write down before it asks again.
+    const again = { ...like('again'), faultedAt: 1 };
+    const told = queue.enqueue(again).then(
+      () => 'queued',
+      () => 'refused',
+    );
+    await settle();
+    const refuse = (): Promise<string> => {
+      decision.resolve();
+      return told;
+    };
+    return { queue, refuse };
+  }
+
+  test('all of them cleared: nothing comes back', async () => {
+    const { queue, refuse } = await deciding();
+    await queue.clear();
+    expect(await refuse()).toBe('refused');
+    expect(queue.all()).toEqual([]);
+  });
+
+  test('refused by the server and dismissed: the refusal of before does not come back', async () => {
+    const { queue, refuse } = await deciding();
+    await queue.fail('like:p1', denied);
+    expect(await queue.dismiss('like:p1')).toBe(true);
+    expect(await refuse()).toBe('refused');
+    expect(queue.all().map(({ key }) => key)).toEqual(['like:p2']);
+  });
+
+  test('and queued once more: that write keeps its place, behind the others', async () => {
+    const { queue, refuse } = await deciding();
+    await queue.fail('like:p1', denied);
+    await queue.enqueue(like('a third time'));
+    expect(await refuse()).toBe('refused');
+    expect(queue.pending().map(({ input }) => input)).toEqual(['behind it', 'a third time']);
+  });
+});
+
 describe('one key queued twice while the disk decides', () => {
   /** The disk answers the first write of the key once `decide` is called. */
   async function twice(refuse: boolean) {

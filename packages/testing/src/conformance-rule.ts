@@ -33,7 +33,7 @@ export interface ConformanceRule<TSubject> {
   run(subject: TSubject): Promise<void>;
 }
 
-/** `@ultimat3/cli`'s own is a tier above: a pasted path has one separator on every machine. */
+/** `@ultimat3/cli`'s own is of this tier, out of reach: a pasted path has one separator everywhere. */
 const toPosix = (path: string): string => path.replaceAll(sep, '/');
 
 /** `Bun.main` is the test file whose tests are running, in a run of many files too. */

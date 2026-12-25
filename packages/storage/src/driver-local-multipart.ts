@@ -5,6 +5,9 @@
 
 // why: Bun has no `mkdir`, no `readdir` and no recursive remove; a session is a directory.
 import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { renderFixShellArg } from '@ultimat3/core';
+import { isGone } from './driver-local-remove';
+import { listFailed, readFailed } from './errors';
 import type { UploadedPart } from './multipart';
 import type { PartStore, StagedSession } from './multipart-staged';
 import { META_DIR } from './path';
@@ -34,23 +37,53 @@ const isSession = (value: unknown): value is StagedSession =>
   'initiated' in value &&
   typeof value.initiated === 'string';
 
-/** A file that is absent or unreadable as JSON is no session: the directory is the disk's own. */
-const readJson = async (path: string): Promise<unknown> => {
-  const file = Bun.file(path);
-  if (!(await file.exists())) return undefined;
-  return file.json().catch(() => undefined);
+/**
+ * `value`, or `absent` where nothing is there any more: an upload ends beside every read of this
+ * directory. A refusal is coded and thrown, for what cannot be read is still open: answered as
+ * nothing, it is never aborted, and its parts stay for good.
+ */
+const present = async <T, A>(
+  root: string,
+  relative: string,
+  value: Promise<T>,
+  absent: A,
+): Promise<T | A> => {
+  try {
+    return await value;
+  } catch (error) {
+    if (isGone(error)) return absent;
+    const path = renderFixShellArg(`${root}/${relative}`, '<the upload directory>');
+    throw readFailed('local', relative, error, `ls -ld ${path}`);
+  }
+};
+
+/** A file as JSON. One that holds none is being written, or was torn: no session, and no part. */
+const jsonAt = async (root: string, relative: string): Promise<unknown> => {
+  const text = await present(root, relative, Bun.file(`${root}/${relative}`).text(), undefined);
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 };
 
 /** Upload ids are the disk's own UUIDs; anything else never names a directory here. */
 const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 export function localPartStore(root: string): PartStore {
-  const dirOf = (uploadId: string): string | undefined =>
-    SESSION_ID.test(uploadId) ? `${root}/${MULTIPART_DIR}/${uploadId}` : undefined;
+  const under = (uploadId: string): string | undefined =>
+    SESSION_ID.test(uploadId) ? `${MULTIPART_DIR}/${uploadId}` : undefined;
+  const dirOf = (uploadId: string): string | undefined => {
+    const relative = under(uploadId);
+    return relative === undefined ? undefined : `${root}/${relative}`;
+  };
+  const namesIn = (relative: string): Promise<readonly string[]> =>
+    present(root, relative, readdir(`${root}/${relative}`), []);
   const sessionAt = async (uploadId: string): Promise<StagedSession | undefined> => {
-    const dir = dirOf(uploadId);
-    if (dir === undefined) return undefined;
-    const session = await readJson(`${dir}/session.json`);
+    const relative = under(uploadId);
+    if (relative === undefined) return undefined;
+    const session = await jsonAt(root, `${relative}/session.json`);
     return isSession(session) ? session : undefined;
   };
 
@@ -72,14 +105,13 @@ export function localPartStore(root: string): PartStore {
     },
 
     async parts(uploadId): Promise<readonly UploadedPart[]> {
-      const dir = dirOf(uploadId);
-      if (dir === undefined) return [];
-      const names = await readdir(dir).catch(() => []);
+      const relative = under(uploadId);
+      if (relative === undefined) return [];
       const parts: UploadedPart[] = [];
-      for (const name of names) {
+      for (const name of await namesIn(relative)) {
         const number = PART_FILE.exec(name)?.[1];
         if (number === undefined) continue;
-        const part = await readJson(`${dir}/${number}.json`);
+        const part = await jsonAt(root, `${relative}/${number}.json`);
         if (isPart(part)) parts.push(part);
       }
       return parts.sort((a, b) => a.partNumber - b.partNumber);
@@ -121,11 +153,20 @@ export function localPartStore(root: string): PartStore {
     },
 
     async sessions(): Promise<readonly (readonly [string, StagedSession])[]> {
-      const ids = await readdir(`${root}/${MULTIPART_DIR}`).catch(() => []);
       const open: (readonly [string, StagedSession])[] = [];
-      for (const uploadId of ids) {
-        const session = await sessionAt(uploadId);
-        if (session !== undefined) open.push([uploadId, session]);
+      try {
+        for (const uploadId of await namesIn(MULTIPART_DIR)) {
+          const session = await sessionAt(uploadId);
+          if (session !== undefined) open.push([uploadId, session]);
+        }
+      } catch (error) {
+        const at = renderFixShellArg(`${root}/${MULTIPART_DIR}`, '<the upload directory>');
+        throw listFailed(
+          'local',
+          MULTIPART_DIR,
+          error,
+          `ls -lR ${at}   # make it readable by this process, then retry`,
+        );
       }
       return open;
     },

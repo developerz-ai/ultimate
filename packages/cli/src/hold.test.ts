@@ -197,13 +197,10 @@ describe('the exit code a hold hands back', () => {
   test('a release that fails exits 1, said as a failed stop, even through a sink that is gone', async () => {
     const codes: number[] = [];
     const lines: string[] = [];
-    const hold = holdUntilShutdown(
-      'probe',
-      () => Promise.reject(dbUnavailable('would not close')),
-      {
-        exit: (code) => codes.push(code),
-      },
-    );
+    const failure = dbUnavailable('would not close');
+    const hold = holdUntilShutdown('probe', () => Promise.reject(failure), {
+      exit: (code) => codes.push(code),
+    });
     const held = hold();
     const sinkGone = new TypeError('sink gone');
     const releaseLogSink = installLogSink((line) => {
@@ -212,7 +209,8 @@ describe('the exit code a hold hands back', () => {
     });
     try {
       void drain('SIGTERM');
-      await expect(held).rejects.toBeInstanceOf(Error);
+      // The release's own error, never the sink's: `HoldOptions.exit` promises it is rethrown.
+      await expect(held).rejects.toBe(failure);
     } finally {
       releaseLogSink();
     }

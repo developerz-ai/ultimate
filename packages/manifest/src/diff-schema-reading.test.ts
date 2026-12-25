@@ -43,6 +43,7 @@ describe('unit · an instant is a Date to the typed client, never the text besid
 
   test('a sender writes text either way, so an input that opens up to any text is wider', () => {
     expect(input(t.date, t.string)).toEqual(['additive']);
+    expect(input(t.date, t.json())).toEqual(['additive']);
     expect(input(t.string, t.date)).toContain('breaking');
   });
 });

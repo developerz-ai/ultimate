@@ -18,7 +18,7 @@ export function diffReferring(
 ): Changes {
   if (same(anyOrder(before), anyOrder(after))) return [];
   if (direction !== 'output' && onlyAddsOptionalMembers(before, after)) {
-    return [{ kind: 'additive', path, detail: 'input gained optional members' }];
+    return [{ kind: 'additive', path, detail: 'gained optional members' }];
   }
   return judged(path, direction, [notJudged('$ref')]);
 }

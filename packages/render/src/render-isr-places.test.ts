@@ -131,6 +131,19 @@ describe('what the visitors have open at a store that hangs', () => {
     expect(world().calls.mostReads).toBeLessThanOrEqual(PARTLY);
   }, 60_000);
 
+  // Eight of them wait for one of the two reads to end, and the store ends neither.
+  test('ten on one page whose reads never come back: 2 s each', async () => {
+    const pod = world().pod();
+    await world().now(pod, '/blog/a');
+    world().at.hangs.add('get');
+    const crowd = Array.from({ length: 10 }, () => world().visit(pod, '/blog/a'));
+    await world().pass(4 * STORE_MS);
+    expect(crowd.map(({ saw, waitedMs }) => [saw, waitedMs])).toEqual(
+      Array(10).fill(['miss', STORE_MS]),
+    );
+    expect(world().calls.open.get('get')).toBe(2);
+  });
+
   test('one object that hangs, asked for by a hundred a second, holds a dozen connections', async () => {
     const pod = world().pod();
     world().at.hungObject = '/blog/hung';
@@ -227,7 +240,6 @@ describe('a store that answers again, though the calls it lost never end', () =>
       world().at.storeMs = 0;
       await world().pass(3 * STORE_MS + AGAIN_MS);
       expect(world().calls.open.get('get')).toBeGreaterThanOrEqual(lost);
-      await hits(pod, PAGES);
       expect(await hits(pod, PAGES)).toBe(PAGES.length);
     },
   );

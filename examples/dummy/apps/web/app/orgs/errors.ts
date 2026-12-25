@@ -23,7 +23,7 @@ export const OrgNotFound = defineError<{
     memberId === undefined
       ? 'sign out and back in so the session carries a live org; ' +
         'in a test, take the org from seed("dev") in scripts/test-setup.ts'
-      : `orgMembers({ orgId: ${JSON.stringify(orgId)} })   # the ids it has now; if the id is your own, sign out and back in`,
+      : `orgMembers({ orgId: ${JSON.stringify(orgId)} })   // the ids it has now; if the id is your own, sign out and back in`,
 });
 
 export const AvatarKeyOutsideOrg = defineError<string>({
@@ -41,7 +41,7 @@ export const AlreadyAMember = defineError<string>({
   status: 409,
   cause: (email) =>
     `${JSON.stringify(email)} is a member of this org, so there is nothing to invite`,
-  fix: 'revokeInvite({ orgId, memberId })   # only to take the seat away first; to change a role, edit the row at /admin/members',
+  fix: 'revokeInvite({ orgId, memberId })   // only to take the seat away first; to change a role, edit the row at /admin/members',
 });
 
 /** An account has one org. Moving is leaving the first, which is that org's to do. */
@@ -51,7 +51,7 @@ export const MemberElsewhere = defineError<string>({
   status: 409,
   cause: (org) =>
     `the signed-in account is a member of ${JSON.stringify(org)}, and an account has one org. The invite was not used`,
-  fix: 'revokeInvite({ orgId, memberId })   # as an admin of the org the account is in now; the link still works after it',
+  fix: 'revokeInvite({ orgId, memberId })   // as an admin of the org the account is in now; the link still works after it',
 });
 
 /**
@@ -66,7 +66,7 @@ export const InviteRefused = defineError({
   status: 409,
   cause:
     'the caller is not signed in, or the link is not live for the address of the account they are signed in to',
-  fix: "inviteMember({ orgId, email, role: 'author' })   # as an admin of the org: a new link, good for the account at that address alone",
+  fix: "inviteMember({ orgId, email, role: 'author' })   // as an admin of the org: a new link, good for the account at that address alone",
 });
 
 export const SeatKept = defineError({
@@ -75,5 +75,5 @@ export const SeatKept = defineError({
   status: 409,
   cause:
     'the member is an owner of the org, or is the one asking, or was invited to be an owner and an admin is asking',
-  fix: 'revokeInvite({ orgId, memberId })   # as an owner for an open invite to be one, else with the id of another member: orgMembers({ orgId }) lists them',
+  fix: 'revokeInvite({ orgId, memberId })   // as an owner for an open invite to be one, else with the id of another member: orgMembers({ orgId }) lists them',
 });

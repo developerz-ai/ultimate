@@ -224,7 +224,8 @@ function visitorCalls() {
       if (since !== losses) return;
     }
   }
-  function mayBegin(calls: Calls): boolean {
+  /** Not a mere question: where all were lost it has them tried again, which may make the room. */
+  function openedFor(calls: Calls): boolean {
     // Calls of another kind may have taken the room since the last of these was lost.
     if (closed(calls)) tryAgain(calls);
     return !closed(calls);
@@ -296,12 +297,12 @@ function visitorCalls() {
   }
   return {
     isHung: (path: string): boolean => hung.has(path),
-    /** Whether each of these may be `asked` about `path` now. */
+    /** Whether each of these may be `asked` about `path` now. Has a kind that was given up on tried again. */
     may(path: string, ...asked: readonly string[]): boolean {
       if (hung.has(path)) return false;
-      const repeats = again === 0;
+      const noRepeatUnderWay = again === 0;
       return asked.every(
-        (one) => mayBegin(callsOf(one)) && (repeats || !lostLately.has(`${one} ${path}`)),
+        (one) => openedFor(callsOf(one)) && (noRepeatUnderWay || !lostLately.has(`${one} ${path}`)),
       );
     },
     /** One call about `path`, answered in time or refused. */
@@ -333,6 +334,7 @@ interface PageReads {
  * `read`, shared by a crowd on one page: one that hangs would cost a connection for each of them. Past
  * `READS_OF_ONE` a visitor waits for the next read: one that begins after they came, never one under way,
  * whose copy may be of before a write they know of. It has its own 2 s, for a store that is slow and well.
+ * What they wait for ends as well: `read` is given up on in time (`visitorCalls`), whatever the store does.
  */
 function sharedReads(read: (path: string) => IsrAnswer<IsrEntry | undefined>) {
   const pages = new Map<string, PageReads>();

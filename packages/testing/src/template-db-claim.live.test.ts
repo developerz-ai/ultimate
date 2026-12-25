@@ -14,6 +14,7 @@ import {
   beforeTakeOf,
   CURRENT,
   connectThrough,
+  inTime,
   live,
   OLD,
   onServer,
@@ -70,9 +71,16 @@ liveTest(
       await use(name);
       const oid = await server.oidOf(name);
       await server.sql`update pg_database set datconnlimit = -2 where datname = ${name}`;
-      const db = await acquire(name);
+      const done: string[] = [];
+      const connect = connectThrough((statement, sql) => {
+        if (statement.includes(`"${name}"`)) done.push(statement.split(' ', 1)[0] ?? '');
+        return sql.unsafe(statement);
+      });
+      const db = await acquire(name, { connect });
       const clone = new Bun.SQL(db.url, { max: 1 });
       try {
+        // Tried, dropped, made, and only then marked; the last is the clone.
+        expect(done).toEqual(['CREATE', 'DROP', 'CREATE', 'COMMENT', 'CREATE']);
         expect([...(await clone`select count(*)::int as n from migrated`)]).toEqual([{ n: 0 }]);
       } finally {
         await clone.close();
@@ -150,10 +158,10 @@ liveTest(
         () => 'green',
         (thrown: unknown) => causeOf(thrown),
       );
-      const waited = server.sql`select pg_sleep(0.5)`.then(() => 'waiting');
-      expect(await Promise.race([acquirer, waited])).toBe('waiting');
+      const seen = await server.inLine(acquirer, old);
       await sweep.unsafe('commit');
       await sweep.close();
+      expect(seen).toBe('waiting');
       expect(await acquirer).toBe('green');
       expect(await server.oidOf(old)).not.toBe(oid);
     }),
@@ -185,11 +193,12 @@ liveTest(
           },
         });
       const first = come('the other database', 1, other);
-      await server.sql`select pg_sleep(0.5)`;
+      const one = await server.inLine(first, name);
       const second = come('the same database', 2, adminUrl);
-      await server.sql`select pg_sleep(0.5)`;
+      const two = await server.inLine(second, name, 2);
       await running.close();
       await Promise.all([first, second]);
+      expect([one, two]).toEqual(['waiting', 'waiting']);
       expect(served).toEqual(['the other database', 'the same database']);
     }),
   live,
@@ -208,10 +217,9 @@ liveTest(
           () => ({ cause: 'acquired', fix: '' }),
           (thrown: { cause: string; fix: string }) => thrown,
         );
-        const waited = server.sql`select pg_sleep(4)`.then(() => ({ cause: 'waiting', fix: '' }));
-        const end = await Promise.race([ended, waited]);
+        const end = await inTime(ended, { cause: 'waiting', fix: '' });
         await frozen.close();
-        await Promise.all([ended, waited]);
+        await ended;
         expect(end.cause).toContain(`pid ${pid}`);
         expect(end.fix).toContain(`pg_terminate_backend(${pid})`);
       }
@@ -228,9 +236,9 @@ liveTest(
       await use(name);
       const older = await holder(other, name);
       const run = use(name, { admin: other }).then(() => 'through');
-      const waited = server.sql`select pg_sleep(1)`.then(() => 'waiting');
-      expect(await Promise.race([run, waited])).toBe('waiting');
+      const seen = await server.inLine(run, name);
       await older.close();
+      expect(seen).toBe('waiting');
       expect(await run).toBe('through');
     }),
   live,
@@ -340,9 +348,9 @@ liveTest(
         seen.add((await server.oidOf(contested)) ?? '');
         await server.usedAgo(contested, 48);
         if (round > 0) await server.usedAgo(current, 1);
-        // Somewhere in the sweep's course, each round at another point of it.
+        // Somewhere in the sweep's course, each round at another point of it, the same in every run.
         const during = async (worker: number, through: string): Promise<void> => {
-          await server.sql`select pg_sleep(random() * 0.15)`;
+          await server.sql`select pg_sleep(${((round * 7 + worker * 5) % 25) * 0.006})`;
           await use(contested, { worker, admin: through });
         };
         const settled = await Promise.allSettled([

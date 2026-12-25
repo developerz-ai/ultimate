@@ -5,6 +5,7 @@
 
 import { renderFixShellArg, stringField } from '@ultimat3/core';
 import type { StorageListEntry } from './driver';
+import { isGone } from './driver-local-remove';
 import { parseSidecar, type Sidecar } from './driver-local-sidecar';
 import { pendingPathOf, sidecarPathOf } from './driver-local-write';
 import { isStorageError, objectNotFound, readFailed } from './errors';
@@ -97,14 +98,23 @@ export async function etagOfFile(root: string, key: string, disk = 'local'): Pro
  *   and reports the bytes' own etag.
  *
  * No path here answers a type or an etag the bytes were not checked against while in doubt.
+ *
+ * Asked with `stat()` and never `exists()`, which answers `false` for a refusal too: a listing left
+ * out every object of a directory this process may not enter.
  */
 export async function headObject(
   root: string,
   key: string,
   trueEtag?: () => string | Promise<string>,
 ): Promise<StorageListEntry | undefined> {
-  const file = Bun.file(`${root}/${key}`);
-  if (!(await file.exists())) return undefined;
+  const stats = await Bun.file(`${root}/${key}`)
+    .stat()
+    .catch((error: unknown) => {
+      // A name no file may have is nowhere on the disk either.
+      if (isGone(error) || stringField(error, 'code') === 'ENAMETOOLONG') return undefined;
+      return refusedRead(root, key, 'local')(error);
+    });
+  if (!stats?.isFile()) return undefined;
   const recorded = await readSidecar(root, key);
   const inDoubt = recorded !== undefined && (await pendingEtag(root, key)) === recorded.etag;
   let sidecar = recorded;
@@ -115,11 +125,11 @@ export async function headObject(
   }
   return {
     key,
-    size: file.size,
+    size: stats.size,
     etag,
     // The recorded instant when the sidecar is trusted, the file's mtime otherwise: one source per
     // object, and the one `put()`/`copy()` returned — on the disk's injected clock.
-    lastModified: new Date(sidecar?.lastModified ?? file.lastModified),
+    lastModified: new Date(sidecar?.lastModified ?? stats.mtimeMs),
     // `''` is an older write's, of a browser's file of no known type: it says nothing here either.
     ...(sidecar?.contentType ? { contentType: sidecar.contentType } : {}),
     ...(sidecar?.cacheControl === undefined ? {} : { cacheControl: sidecar.cacheControl }),

@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { byTag, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
+import { iconChevronRight } from '../icons/glyphs/chevron-right';
 import { DescriptionList } from './DescriptionList';
 import { Timeline } from './Timeline';
 import { Tree } from './Tree';
@@ -47,6 +48,14 @@ describe('Tree', () => {
     const nodes = renderNodes(Tree, { nodes: NODES, label: 'Files', onSelect: (): void => {} });
     // Closed: only the two roots render.
     expect(tabStops(nodes)).toEqual([0, -1]);
+  });
+
+  test('a branch is marked by an icon hidden from a screen reader, and a leaf by none', () => {
+    const nodes = renderNodes(Tree, { nodes: NODES, label: 'Files', onSelect: (): void => {} });
+    expect(byTag(nodes, 'svg').map((marker) => marker.props['aria-hidden'])).toEqual(['true']);
+    expect(byTag(nodes, 'path').map((path) => path.props['d'])).toEqual(
+      iconChevronRight.map(([, attrs]) => attrs['d']),
+    );
   });
 
   test('link mode adds no tab stop and no role: details, summaries and links, 0 B of script', () => {

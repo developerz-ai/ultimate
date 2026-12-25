@@ -35,12 +35,25 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   agree it pins the DIVERGENCE, with the reason — that is the honest form, and it still fails the
   day either half changes.
 
-## Local `list()` and dot keys
+## The local `list()` walks the tree itself
 
-- **The local `list()` globs with `dot: true`, and the `META_DIR` skip is the real filter.**
-  Without `dot`, dot-prefixed keys were missing from the listing while `put`/`get` handled them —
-  and `sweepOrphans` pages through `list()`. Pinned on every disk by `@ultimat3/testing/conformance`'s
-  `storageDriverConformance`.
+- **One directory at a time, opening only those that can hold a key of the prefix** (`As of
+  2026-12`, #1923). It was `Bun.Glob.scan`, which opens every directory, `.meta/` too, and throws
+  `ENOENT` for the whole scan when one is deleted before it is read. That was read as "nobody has
+  written to this disk yet", so a listing answered empty while an upload in parts ended beside it, and
+  `sweepOrphans`, `deleteVariants` and the `assets.retain` sweep go by that listing. Now a directory
+  that is gone holds nothing and the walk goes on. Not a `recursive` `readdir` either: Bun's leaves
+  out a directory refused with `EPERM`, and says nothing.
+- **Every other refusal reaches the caller**, of a directory or of an object's `stat()`: `exists()`
+  answers `false` for `EACCES` too, so `headObject` does not ask it.
+- **`mayHold` is what keeps `.meta/` out of the object namespace**, and dot-prefixed keys are listed.
+  A glob without `dot` left them out while `put`/`get` handled them. Pinned on every disk by
+  `@ultimat3/testing/conformance`'s `storageDriverConformance`.
+- **An object gone between the walk and its `stat()` makes room for the next**, so a page is empty
+  only at the end of the listing.
+- **The open uploads in parts follow the same rule** (`driver-local-multipart.ts`): one that ended
+  while they were read is none, one that cannot be read refuses `listUploads()`, `listParts()` and
+  `abort()`. `abortStaleUploads` aborts what is listed, so what a listing kept to itself stayed for good.
 
 ## `list()` pages
 

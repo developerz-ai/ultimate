@@ -9,7 +9,8 @@ import { generateMigration } from './generate';
 import { introspectSchema } from './introspect';
 import { rowSecureClient } from './row-secure-client';
 import { assertRowSecurityBinds } from './row-security-role';
-import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
+import { APP_ROLE, assumeRole, MIGRATOR_ROLE } from './row-security-roles';
+import { ensureRolesOnServer } from './row-security-roles-fixture';
 import { raw, sql } from './sql';
 import { statementsOf } from './statement-split';
 import { setTransactionSettings } from './transaction-settings';
@@ -51,7 +52,7 @@ describe.skipIf(!hasPostgres)('live · postgres · row security, migrated by x d
   beforeAll(async () => {
     admin = postgresClient({ url: url ?? '', role: 'migrate', profile: { max: 1 } });
     await admin.execute(raw(`drop table if exists ${TABLE}`));
-    await ensureRowSecurityRoles(admin);
+    await ensureRolesOnServer(admin, admin);
     const migration = generateMigration({
       entities: [posts],
       current: { tables: [] },
