@@ -47,6 +47,7 @@ import { failingFiles } from './test-verdict';
 import { reachedWidth } from './test-workers';
 import type { MachinePace } from './verify-pace';
 import { defaultTimeoutArgs, paceEnv } from './verify-pace';
+import { VerifyShardInvalidError } from './verify-shard';
 import type { StepOutcome } from './verify-step';
 import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 
@@ -107,6 +108,12 @@ export interface CoveredRunOptions {
   readonly lease?: MachineLease;
   /** Test files per process. Absent is `COVERAGE_SLICE_FILES`; a test cuts smaller. */
   readonly sliceFiles?: number;
+  /**
+   * Every file of the suite when `files` is one shard of it, dealt in whole slices (`shardFiles`).
+   * The slices are cut from it: cut from the shard's own files they would pack differently, and
+   * measure another number than one machine does.
+   */
+  readonly corpus?: readonly string[];
   /** The machine's pace (`verify-pace.ts`): each test's default and declared deadline stretch by it. */
   readonly pace?: MachinePace;
   /**
@@ -152,8 +159,31 @@ export const coveredArgs = (
   ...files.map(anchored),
 ];
 
+/**
+ * The slices of this run: every one of its corpus, or those a shard was dealt. A shard that holds
+ * part of a slice was cut from another list or by another cap than its corpus is here. Those files
+ * would run nowhere and `x verify merge` would still count them, so that is refused, never skipped.
+ */
+function slicesOf(
+  options: Pick<CoveredRunOptions, 'files' | 'corpus' | 'sliceFiles'>,
+): readonly (readonly string[])[] {
+  const own = new Set(options.files);
+  const slices = coverageSlices(options.corpus ?? options.files, options.sliceFiles).filter(
+    (slice) => slice.every((file) => own.has(file)),
+  );
+  const run = new Set(slices.flat());
+  const dropped = [...own].filter((file) => !run.has(file)).sort();
+  if (dropped.length > 0) {
+    throw new VerifyShardInvalidError({
+      reason: `${String(dropped.length)} of the shard's ${String(own.size)} files would not run, ${String(dropped[0])} first: the shard and its corpus were cut differently`,
+      fix: 'runCovered({ files, corpus, sliceFiles })   // the corpus and the cap `shardFiles` was dealt its groups from',
+    });
+  }
+  return slices;
+}
+
 export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun> {
-  const slices = coverageSlices(options.files, options.sliceFiles);
+  const slices = slicesOf(options);
   const want = Math.max(1, Math.min(Math.trunc(options.workers), slices.length));
   const lease = await options.lease?.(want);
   const width = Math.min(want, lease?.count ?? want);
