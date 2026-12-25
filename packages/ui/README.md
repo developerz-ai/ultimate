@@ -183,6 +183,21 @@ corner is empty when the user comes back.
 The stack rests clear of the bars at its edge of the window: `AppShell`'s sticky header and bottom
 bar, and a selection's `BulkBar`. Put `data-edge-bar` on a bar of your own.
 
+An island whose only reason to load Solid is this region needs none. The server draws the
+`<Toaster>`, empty, and `drawToasts()` keeps that same `<section>` on the store: the same toasts,
+buttons and pauses, for about 7.5 kB in place of a runtime.
+
+```ts
+import { drawToasts, toastStore } from '@ultimat3/ui';
+
+declare const el: HTMLElement;
+declare const dismissLabel: string;
+
+const store = toastStore();
+const region = el.querySelector('section');
+if (region !== null) drawToasts(region, { store, dismissLabel });
+```
+
 A toast never takes focus, never carries the only copy of anything, and carries at most one
 undo-shaped action. The region renders server-side and empty, which is what makes it announce at
 all — a live region created with its content already inside it is not read.
