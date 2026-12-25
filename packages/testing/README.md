@@ -21,6 +21,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 |---|---|
 | `harness.ts` | `describeApp()` / `testApp()` — boot an app in-process with its own database |
 | `template-db.ts` | N workers, N databases, one migrated template, `CREATE DATABASE ... TEMPLATE` |
+| `template-db-clone.ts` | a worker's clone, marked as ours when it is made and dropped only with that mark, or while still unopened: a database that merely has the name is `X_TEST_DB_NOT_OURS`, and stays |
 | `template-db-lock.ts` · `template-db-claim.ts` | one acquire of a template at a time, first come first served, through whichever admin database · the template there, marked as in use, built again if a drop of it was cut off |
 | `template-db-mark.ts` · `template-db-sweep.ts` | which database is provably a template of ours (its name, and a comment with its oid and the server's identity that only its creator writes) · the ones nobody uses, renamed and then dropped: by a run's first acquire its own family's after 4 hours, by `x clean` all after 10 minutes, through `dropTestTemplates(url, { dryRun? })` on its own entry point `@ultimat3/testing/template-sweep` |
 | `determinism.ts` | frozen clock, seeded RNG, seeded uuids, `assertDeterministic` |
@@ -1482,7 +1483,7 @@ verdict. The framework's canary: `src/soak.live.test.ts` (SSR, action, query, 40
 
 ## Errors
 
-`X_TEST_NETWORK_SEALED` `X_TEST_DB_UNAVAILABLE` `X_TEST_NONDETERMINISTIC` `X_TEST_FIXTURE_UNKNOWN`
+`X_TEST_NETWORK_SEALED` `X_TEST_DB_UNAVAILABLE` `X_TEST_DB_NOT_OURS` `X_TEST_NONDETERMINISTIC` `X_TEST_FIXTURE_UNKNOWN`
 `X_TEST_APP_NOT_BOOTED` `X_TEST_FACTORY_TRAIT_UNKNOWN` `X_TEST_FACTORY_NOT_PERSISTED` `X_TEST_REGISTRY_LEAK`
 `X_TEST_ISLAND_NOT_BUILT` `X_TEST_ISLAND_NO_MOUNT` `X_TEST_ISLAND_SELECTOR_UNSUPPORTED`
 `X_TEST_ISLAND_STATES_EMPTY` `X_TEST_ISLAND_STATE_UNKNOWN`

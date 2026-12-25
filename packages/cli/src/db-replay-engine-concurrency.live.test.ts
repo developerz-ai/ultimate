@@ -8,6 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { probeDatabaseName, subscribe } from '@ultimat3/core';
 import type { DbClient } from '@ultimat3/db';
 import { postgresClient, raw, sql } from '@ultimat3/db';
+import { withScratchDatabase } from './db-replay-engine';
 import { templateNameFor, withPreparedScratch } from './db-replay-engine-prepared';
 import { SCRATCH_MARKER } from './db-replay-scratch-reap';
 
@@ -102,6 +103,30 @@ describe.skipIf(!hasPostgres)('withPreparedScratch · concurrency and crashes', 
     );
     expect(builds).toEqual([]);
     expect(await present([templateNameFor(key)])).toEqual([]);
+  }, 60_000);
+
+  // `?dbname=` wins over a URL's path: the migrations were replayed into the database it names.
+  test('a database the admin URL names in its query is never the scratch one', async () => {
+    const elsewhere = probeDatabaseName('x_replay_elsewhere');
+    await admin.execute(raw(`create database "${elsewhere}"`));
+    created.push(elsewhere);
+    const adminUrl = new URL(url ?? '');
+    adminUrl.searchParams.set('dbname', elsewhere);
+    const named = { ...engine, adminUrl: adminUrl.href };
+    const key = hexOf(probeDatabaseName('elsewhere'));
+    keys.push(key);
+    const at = async (client: DbClient) =>
+      (await client.one<{ name: string }>(sql`select current_database()::text as name`))?.name;
+    expect(await withScratchDatabase(named, undefined, at)).toStartWith('x_schema_dump_');
+    expect(await withPreparedScratch(named, undefined, { key, prepare: notes }, at)).toStartWith(
+      'x_scratch_',
+    );
+    const there = postgresClient({ url: adminUrl.href });
+    const [found] = await there.query<{ notes: string | null }>(
+      sql`select to_regclass('notes')::text as notes`,
+    );
+    await there.close();
+    expect(found).toEqual({ notes: null });
   }, 60_000);
 
   test('a killed run’s stamped clone is reaped; unstamped, fresh and foreign ones are not', async () => {

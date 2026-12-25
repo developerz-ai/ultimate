@@ -14,6 +14,8 @@
 ### Fixed
 
 - `@ultimat3/cli`: the `lint` and `typecheck` steps, and `verify.run` with `fix` over MCP, run a Biome and a compiler that are installed, or nothing. In an app with no install they asked npm for packages named `biome` and `tsc`, which are other people's. A tool that is missing is said to be missing, and the fix is `bun install`.
+- `@ultimat3/testing`: `acquireWorkerDatabase` and its `drop()` remove only a database that carries the framework's own mark, or a clone of its own that was never opened. Before, a database that merely had a worker's name was dropped with its sessions. Now that is `X_TEST_DB_NOT_OURS`, and the database stays. **After the upgrade a clone that a killed run of 33.3.0 or older left behind is refused as well**, because it has no mark: the fix names the line that drops it, once per worker (#1962).
+- `@ultimat3/testing`, `@ultimat3/cli`: `?dbname=` or `?database=` in `TEST_DATABASE_URL` no longer puts every test worker, or the scratch database of `x db gen`, into the database it names. With `database.rowSecurity`, `?user=` and `?password=` no longer replace the role the tests are served as (#1961).
 
 ### Changed
 

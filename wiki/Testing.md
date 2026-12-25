@@ -18,7 +18,7 @@ x test unit --workers 4        # one bun test --parallel=4: Bun's workers 1..4
 | Step | Mechanism |
 |---|---|
 | Once per run | `pg_advisory_lock`, then the template database is created and migrated; the first worker builds it, the rest wait on the lock and reuse it |
-| Per worker | `DROP DATABASE IF EXISTS … WITH (FORCE)`, then `CREATE DATABASE … TEMPLATE` the template — Postgres file-copies |
+| Per worker | the clone an earlier run left is dropped, [once its mark proves it is one](#whose-a-workers-database-is), then `CREATE DATABASE … TEMPLATE` the template — Postgres file-copies |
 | Per test file | the worker's database with its DATA reset to the template's (`reusableDatabase`, below) |
 | No `TEST_DATABASE_URL` / `DATABASE_URL` | PGlite in memory behind the same handle |
 | Teardown | `drop()` on the worker's handle. There is no keep-the-database flag, `As of 2026-11` |
@@ -117,6 +117,18 @@ It is renamed to `ultimate_dropped_template_<oid>` in one step, then dropped. Yo
 **One acquire of a template at a time, on the whole server.** Runs take turns, first come first served, also when one reaches the server through another database than the other: the lock is taken in the database `postgres`. Where your role may not open that one, runs through the same database still take turns, and two databases do not exclude each other, as before 33.3.0. A run that waits 4 seconds prints one line naming the connection it waits for; after 10 minutes the wait ends with `X_TEST_DB_UNAVAILABLE`, which names it too.
 
 `x clean --dry-run` names what would go. A template created before 33.3.0 has no mark: `x clean --services` stops the stack and everything in it.
+
+### Whose a worker's database is
+
+A worker's database is dropped with every session on it, before its next clone and by `drop()`. So the framework proves first that it made it: a comment on the clone (`ultimate:test-clone:…`) holds the server's identity, the database's `oid` and its name. A name alone proves nothing.
+
+| A database with a worker's name | What happens |
+|---|---|
+| carries that mark | dropped and cloned again |
+| is a clone whose run was killed before it was marked | dropped: until then it takes no connection, so nobody can have put anything in it |
+| anything else: made by hand, renamed, restored from a dump, or **left by 33.3.0 or older** | it stays as it is, sessions included, and the acquire fails with `X_TEST_DB_NOT_OURS`. The fix is the line that drops it by hand. A run that releases its databases leaves none behind; one that was killed did |
+
+`TEST_DATABASE_URL` may name its database in `?dbname=` or `?database=`: that is where the framework connects to make the clones, and no worker's URL carries it on. With `database.rowSecurity` the same holds for `?user=` and `?password=`.
 
 **`53100 could not resize shared memory segment` while the disk is not full** is a server holding hundreds of databases: Postgres keeps statistics per database in `/dev/shm`, 64 MB in a container by default. The stack `x new` writes sets `shm_size: 256mb` on `postgres`. In an older app, add that line to `docker/docker-compose.test.yml` **in every checkout of the app, before the next `x verify` in any of them**. They share one stack, and `up` replaces a container whose file differs: two checkouts that disagree empty the Postgres under each other's runs, in turn.
 

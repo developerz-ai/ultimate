@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import type { SqlRunner } from './template-db';
 import {
   acquireWorkerDatabase,
-  cloneSql,
   DEFAULT_TEMPLATE,
   databaseNameFor,
   dropSql,
@@ -12,6 +11,7 @@ import {
   urlFor,
   workerId,
 } from './template-db';
+import { openCloneSql, provenCloneSql, unopenedCloneSql } from './template-db-clone';
 
 const ADMIN = 'postgres://user:pw@localhost:5432/postgres?sslmode=disable';
 
@@ -100,8 +100,8 @@ describe('unit · template-db', () => {
     expect(a.database).not.toBe(b.database);
     expect(a.url).not.toBe(b.url);
     expect(a.kind).toBe('postgres');
-    expect(first.statements).toContain(cloneSql(DEFAULT_TEMPLATE, a.database));
-    expect(second.statements).toContain(cloneSql(DEFAULT_TEMPLATE, b.database));
+    expect(first.statements).toContain(unopenedCloneSql(DEFAULT_TEMPLATE, a.database));
+    expect(second.statements).toContain(unopenedCloneSql(DEFAULT_TEMPLATE, b.database));
   });
 
   test('await using drops the worker database when its scope ends', async () => {
@@ -150,8 +150,10 @@ describe('unit · template-db', () => {
     expect(statements).toEqual([
       lockSql(DEFAULT_TEMPLATE),
       templateSql(DEFAULT_TEMPLATE),
+      provenCloneSql(db.database),
       dropSql(db.database),
-      cloneSql(DEFAULT_TEMPLATE, db.database),
+      unopenedCloneSql(DEFAULT_TEMPLATE, db.database),
+      openCloneSql(db.database),
       unlockSql(DEFAULT_TEMPLATE),
     ]);
   });
@@ -184,7 +186,7 @@ describe('unit · template-db', () => {
     );
 
     expect(migrated).toEqual([urlFor(ADMIN, DEFAULT_TEMPLATE)]);
-    expect(statements).toContain(cloneSql(DEFAULT_TEMPLATE, db.database));
+    expect(statements).toContain(unopenedCloneSql(DEFAULT_TEMPLATE, db.database));
   });
 
   // Migrations are idempotent and the advisory lock serialises them, so a migration that fails is
@@ -229,8 +231,43 @@ describe('unit · template-db', () => {
     // as satisfied for a run that cloned straight over a crashed worker's leftover database.
     expect(statements).toContain(dropSql(db.database));
     expect(statements.indexOf(dropSql(db.database))).toBeLessThan(
-      statements.indexOf(cloneSql(DEFAULT_TEMPLATE, db.database)),
+      statements.indexOf(unopenedCloneSql(DEFAULT_TEMPLATE, db.database)),
     );
+  });
+
+  // The server's own word stands between the name and the drop (`template-db-clone.live.test.ts`).
+  test.each([
+    [
+      'is no clone',
+      { errno: 'P0001', message: 'ultimate: no clone of a test template' },
+      {
+        code: 'X_TEST_DB_NOT_OURS',
+        fix: expect.stringContaining(
+          `psql -h localhost -p 5432 -U user -d postgres -c 'DROP DATABASE "${DEFAULT_TEMPLATE}_w1"'`,
+        ),
+      },
+    ],
+    [
+      'was not judged',
+      { errno: '57014', message: 'canceling statement due to statement timeout' },
+      { code: 'X_TEST_DB_UNAVAILABLE', cause: expect.stringContaining('statement timeout') },
+    ],
+  ])('a database that %s is not dropped', async (_what, answer, refused) => {
+    const statements: string[] = [];
+    const connect = (): SqlRunner => ({
+      exec: async (sql: string) => {
+        statements.push(sql);
+        if (sql === provenCloneSql(`${DEFAULT_TEMPLATE}_w1`)) throw answer;
+      },
+      close: async () => undefined,
+    });
+    const acquired = acquireWorkerDatabase(
+      { adminUrl: ADMIN },
+      { connect, env: { BUN_TEST_WORKER_ID: '1' } },
+    );
+    await expect(acquired).rejects.toMatchObject(refused);
+    expect(statements).not.toContain(dropSql(`${DEFAULT_TEMPLATE}_w1`));
+    expect(statements).toContain(unlockSql(DEFAULT_TEMPLATE));
   });
 
   test('teardown drops only this worker database', async () => {
@@ -247,6 +284,13 @@ describe('unit · template-db', () => {
     expect(urlFor(ADMIN, 'ultimate_test_template_w1')).toBe(
       'postgres://user:pw@localhost:5432/ultimate_test_template_w1?sslmode=disable',
     );
+  });
+
+  // Either would win over the path, and every worker would share the database it names (#1961).
+  test('urlFor drops a database the query names', () => {
+    for (const parameter of ['dbname', 'database']) {
+      expect(urlFor(`${ADMIN}&${parameter}=postgres`, 'tpl_w1')).toBe(urlFor(ADMIN, 'tpl_w1'));
+    }
   });
 
   test('with no Postgres configured it falls back to PGlite instead of failing', async () => {

@@ -33,6 +33,7 @@
       "@ultimat3/db/adapter": ["./packages/db/src/adapter.ts"],
       "@ultimat3/db/diagnostics": ["./packages/db/src/diagnostics-entry.ts"],
       "@ultimat3/db/schema-dump": ["./packages/db/src/schema-dump-entry.ts"],
+      "@ultimat3/db/url-target": ["./packages/db/src/url-target.ts"],
       "@ultimat3/entity/adapter": ["./packages/entity/src/adapter.ts"],
       "@ultimat3/entity/record": ["./packages/entity/src/record.ts"],
       "@ultimat3/query/client": ["./packages/query/src/client.ts"],
