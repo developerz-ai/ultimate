@@ -37,7 +37,7 @@ describe('unit · ci.yml · the windows job runs in PowerShell, from a default-a
   const testArgs = steps.flatMap((step) =>
     [
       ...text(step.run).matchAll(
-        /^bun test --isolate (?:--parallel(?:=\d+)? )?(?:--timeout=\d+ )?(.+)$/gm,
+        /^(?:bun run scripts\/machine-beat\.ts )?bun test --isolate (?:--parallel(?:=\d+)? )?(?:--timeout=\d+ )?(.+)$/gm,
       ),
     ].flatMap((m) => (m[1] ?? '').split(' ')),
   );
