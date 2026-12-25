@@ -1,6 +1,5 @@
 {
   "manifestVersion": 1,
-  "buildId": "65c566e291a85dac",
   "app": {
     "name": "docs-site",
     "version": "0.1.0"

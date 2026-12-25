@@ -34,10 +34,12 @@ export interface FrameworkErrorCode {
 /** What `buildId` is computed over: the whole manifest except `buildId` itself. */
 export type FrameworkManifestBody = Omit<FrameworkManifest, 'buildId'>;
 
-/** Top-level key order in the file. Fixed, so reordering a struct literal is not a diff. */
-export const KEY_ORDER: readonly (keyof FrameworkManifest)[] = [
+/**
+ * Top-level key order in the file. Fixed, so reordering a struct literal is not a diff. No `buildId`:
+ * it hashes every other line, so any two branches that touched the file conflicted in it (#1899).
+ */
+export const KEY_ORDER: readonly (keyof FrameworkManifestBody)[] = [
   'version',
-  'buildId',
   'tiers',
   'packages',
   'errorCodes',
@@ -52,8 +54,8 @@ export function frameworkManifestJson(manifest: FrameworkManifest): string {
 
 /**
  * Content hash of the whole body — tiers and package versions included, so any fact that moves
- * moves the hash. Excludes `buildId` itself and runs over the canonical form, so a reader can
- * recompute it from the file alone and catch a hand edit.
+ * moves the hash. Excludes `buildId` itself and runs over the canonical form, so a reader derives it
+ * from the file alone, which holds none.
  *
  * The full 64-hex-char sha256, never a prefix: this file is committed and machine-read, and a
  * truncated digest is a collision the drift gate would read as "fresh" — two different trees
@@ -65,7 +67,10 @@ export function contentHash(body: FrameworkManifestBody): string {
   return hasher.digest('hex');
 }
 
-/** Read and structurally check the committed file. `undefined` when absent or unparseable. */
+/**
+ * Read and structurally check the committed file, its `buildId` derived from its contents.
+ * `undefined` when absent or unparseable.
+ */
 export async function readFrameworkManifest(path: string): Promise<FrameworkManifest | undefined> {
   const file = Bun.file(path);
   if (!(await file.exists())) return undefined;
@@ -75,15 +80,18 @@ export async function readFrameworkManifest(path: string): Promise<FrameworkMani
   } catch {
     return undefined;
   }
-  return isFrameworkManifest(parsed) ? parsed : undefined;
+  if (!isFrameworkManifestBody(parsed)) return undefined;
+  const { buildId: _stored, ...body } = parsed;
+  return { ...body, buildId: contentHash(body) };
 }
 
-function isFrameworkManifest(value: unknown): value is FrameworkManifest {
+function isFrameworkManifestBody(
+  value: unknown,
+): value is FrameworkManifestBody & { readonly buildId?: unknown } {
   if (typeof value !== 'object' || value === null) return false;
   const record = value as Record<string, unknown>;
   return (
     record['version'] === 1 &&
-    typeof record['buildId'] === 'string' &&
     typeof record['tiers'] === 'object' &&
     record['tiers'] !== null &&
     Array.isArray(record['packages']) &&
@@ -101,9 +109,10 @@ export function manifestDrift(
 ): readonly string[] {
   if (onDisk === undefined) return ['file is missing or unreadable'];
   const differences = KEY_ORDER.filter(
-    (key) => key !== 'buildId' && canonicalJson(onDisk[key]) !== canonicalJson(fresh[key]),
+    (key) => canonicalJson(onDisk[key]) !== canonicalJson(fresh[key]),
   ).map((key) => `${key} differs`);
-  // A body that matches under a `buildId` that does not means the file was hand-edited: still drift.
-  if (differences.length === 0 && onDisk.buildId !== fresh.buildId) return ['buildId differs'];
+  // A key `KEY_ORDER` does not name moves the hash and no section.
+  if (differences.length === 0 && onDisk.buildId !== fresh.buildId)
+    return ['a key no section names differs'];
   return differences;
 }

@@ -46,8 +46,8 @@ verifyContract({ before: committed, after: manifest });
 | `permissions` | **derived** from policies + each operation's own list, never declared twice |
 | `locales`, `errorCodes` | catalogs a tool can enumerate |
 
-Plus `manifestVersion` (shape version, so a reader can check compatibility), `app`, and
-`buildId`.
+Plus `manifestVersion` (shape version, so a reader can check compatibility) and `app`. The
+`buildId` of a `Manifest` is not in the file: `readManifest` and `parseManifest` derive it.
 
 An operation's `policy` is its **display label** — a composite renders as
 `and(post:publish, org:administer)`, which is not a permission and matches no grant. Match a grant
@@ -89,8 +89,10 @@ bytes. Enforced, not hoped for:
   filesystem.
 - Object keys are written in a fixed order, not `JSON.stringify` order, so reordering a
   struct literal produces no diff.
-- `buildId` is a sha256 of `canonicalJson` (`@ultimat3/core`) over the body, so it changes if and only if a fact changed —
-  and `verifyBuildId()` re-derives it from the file, catching a hand edit.
+- `buildId` is a sha256 of `canonicalJson` (`@ultimat3/core`) over the body, so it changes if and only if a fact changed.
+- **The file holds no `buildId`.** It would be the one line every change rewrites, so any two branches that touched
+  the manifest conflicted in it, whatever their facts (`manifest-merge.test.ts`). The contents say it. A file an older
+  release wrote still has the line: it is not read, and the next `x manifest` drops it.
 - Job `steps` keep declared order. A job's steps are a sequence, not a set.
 
 A manifest that churns on every build trains reviewers to ignore its diff, which defeats the
@@ -223,7 +225,7 @@ never writes, and it never synthesises a sentence.
 | Group | Exports |
 |---|---|
 | build | `buildManifest(sources)` · `frameworkSources(input)` · `ManifestSources` · `FrameworkSourcesInput` |
-| the file | `emitManifest({ manifest, path? })` · `readManifest(path?)` (`undefined` when absent) · `assertNoDrift({ manifest, path? })` · `verifyBuildId(manifest)` · `isManifest(value)` · `MANIFEST_FILENAME` (`x.manifest.json`) · `MANIFEST_VERSION` (1) · `EmitInput` · `EmitResult` |
+| the file | `emitManifest({ manifest, path? })` · `readManifest(path?)` (`undefined` when absent) · `parseManifest(text)` (the same, for `git show <rev>:x.manifest.json`) · `assertNoDrift({ manifest, path? })` · `verifyBuildId(manifest)` (deprecated) · `isManifest(value)` (a `Manifest` in memory, `buildId` included; read a file with the two before) · `MANIFEST_FILENAME` (`x.manifest.json`) · `MANIFEST_VERSION` (1) · `EmitInput` · `EmitResult` |
 | the shape | `Manifest` and one `*Fact` per section (`RouteFact`, `EntityFact`, `ColumnFact`, `ActionFact`, `QueryFact`, `ChannelFact`, `MountFact`, `AdminFact`, `AdminResourceFact`, `AdminRouteFact`, `AdminScopeFact`, `JobFact`, `ConsumerFact`, `TaskFact`, `SubjectFact`, `SubjectTableFact`, `SubjectTargetFact`, `SubjectTreatmentFact`, `PolicyFact`, `RateLimitFact`, `MeterFact`, `ErrorCodeFact`) · `JsonValue` · core's `RenderMode`, `OfflineStrategy`, `HydrateStrategy`, re-exported |
 | contract | `diffManifest(before, after)` · `verifyContract({ before, after })` · `ManifestDiff` · `ManifestChange` · `ChangeKind` · `VerifyContractInput` · `VerifyContractResult` |
 | graph | `buildGraph` · `impactOf` · `pathBetween` · `findNode` · `nodeId(kind, name)` (`query:postById`) · `GRAPH_VERSION` (1) · `GRAPH_NODE_KINDS` · `AppGraph`, `GraphNode`, `GraphNodeKind`, `GraphEdge`, `EdgeProvenance`, `GraphPath`, `Impact`, `ImpactEntry`, `ModuleFacts`, `ObservedEdge` |
@@ -235,11 +237,11 @@ never writes, and it never synthesises a sentence.
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `X_MANIFEST_DRIFT` | committed file no longer matches the code, or was hand-edited so its `buildId` no longer hashes its own body | `x manifest` |
+| `X_MANIFEST_DRIFT` | committed file no longer matches the code, or was edited by hand; `cause` names the sections | `x manifest` |
 | `X_MANIFEST_BREAKING` | contract broke with no major bump | `bun pm pkg set version=<next-major>.0.0 && x manifest`, or restore the contract |
 | `X_AGENTS_MD_MISSING` | no `AGENTS.md` | write one by hand |
 | `X_AGENTS_MD_TOO_LARGE` | over the byte budget | move facts to `x.manifest.json` |
-| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match its own `buildId` | set the declaration that publishes it to a finite number other than `-0` (`0` for zero), then `x manifest` |
+| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match the manifest it was written from | set the declaration that publishes it to a finite number other than `-0` (`0` for zero), then `x manifest` |
 
 ### Error classes
 

@@ -13,7 +13,7 @@ x manifest [--check] [--no-openapi] [--json]
 | `--check` | boolean | `false` | fail if the committed files are stale instead of rewriting them |
 | `--openapi` / `--no-openapi` | boolean | `true` | also write `openapi.json` |
 
-Regenerates the generated facts: routes, entities, actions, mutators, queries, jobs, tasks, policies, cache tags, MCP tools, budgets, build ID. Never hand-edit the output. Errors: `X_MANIFEST_STALE`, `X_MANIFEST_DRIFT`, `X_MANIFEST_BREAKING`.
+Regenerates the generated facts: routes, entities, actions, mutators, queries, jobs, tasks, policies, cache tags, MCP tools, budgets. Never hand-edit the output. The build ID is a hash of all of them and is in no committed file, so two branches that change different facts merge with plain `git merge`: `--json` answers it as `data.buildId`. A file from an older release still has a `buildId` line; it is not read, and the next run drops it. Errors: `X_MANIFEST_STALE`, `X_MANIFEST_DRIFT`, `X_MANIFEST_BREAKING`.
 
 ## x routes
 

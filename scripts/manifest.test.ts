@@ -224,12 +224,20 @@ describe('unit · the bytes on disk', () => {
 
   // The committed file is the whole point of the path change: a manifest under .x/ was ignored by
   // git, so there was never anything to diff against. Freshness is the gate's job, not this test's.
-  test('the committed manifest exists, parses, and its buildId matches its own body', async () => {
-    const committed = await readFrameworkManifest(join(repoRoot(), DEFAULT_OUT));
+  test('the committed manifest exists, parses, and holds no buildId: a reader derives it', async () => {
+    const path = join(repoRoot(), DEFAULT_OUT);
+    const committed = await readFrameworkManifest(path);
     expect(committed).toBeDefined();
     if (committed === undefined) return;
     expect(contentHash(bodyOf(committed))).toBe(committed.buildId);
+    expect(await Bun.file(path).json()).not.toHaveProperty('buildId');
     expect(DEFAULT_OUT).toBe('framework.manifest.json');
+  });
+
+  test('a buildId left in the file is not read', async () => {
+    const path = join(dir, 'older.json');
+    await Bun.write(path, JSON.stringify({ ...fresh, buildId: 'left-by-a-merge' }));
+    expect(await readFrameworkManifest(path)).toEqual(fresh);
   });
 });
 
@@ -256,11 +264,9 @@ describe('unit · drift names the section that moved', () => {
     expect(manifestDrift(edited, fresh)).toEqual(['packages differs', 'errorCodes differs']);
   });
 
-  // The edit is a structurally valid buildId — full digest length, wrong value — so what this
-  // catches is the mismatch itself and not a shape check that would reject any short string.
-  test('a hand-edited buildId over an unchanged body is still drift', () => {
+  test('a key no section names is drift: it moves the hash alone', () => {
     expect(manifestDrift({ ...fresh, buildId: '0'.repeat(64) }, fresh)).toEqual([
-      'buildId differs',
+      'a key no section names differs',
     ]);
   });
 

@@ -71,7 +71,7 @@ export const deploySpec: CommandSpec = {
     {
       name: 'build',
       type: 'string',
-      summary: "the build that must answer (default: x.manifest.json's buildId)",
+      summary: 'the build that must answer (default: the one x.manifest.json describes)',
       subcommands: ['verify'],
     },
     {
