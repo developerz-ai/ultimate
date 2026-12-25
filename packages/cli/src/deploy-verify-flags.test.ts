@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { isUltimateError } from '@ultimat3/core';
+import { buildManifest } from '@ultimat3/manifest';
 import { REQUIRED_BUN } from './app-root';
 import { deployCommand } from './cmd-deploy';
 import { deploySpec } from './cmd-deploy-spec';
@@ -91,16 +92,17 @@ describe('x deploy verify · flags', () => {
   });
 
   test('--build wins, and the manifest answers without it', async () => {
-    const root = rootWith({ buildId: 'from-manifest' });
+    const { buildId, ...committed } = buildManifest({
+      app: { name: 'demo-app', version: '1.0.0' },
+    });
+    const root = rootWith(committed);
     expect(await readBuild(contextFor(['--build', 'from-ci']), root)).toBe('from-ci');
-    expect(await readBuild(contextFor([]), root)).toBe('from-manifest');
+    expect(await readBuild(contextFor([]), root)).toBe(buildId);
   });
 
   test.each([
     ['no x.manifest.json', null],
-    ['a manifest with no buildId', { routes: {} }],
-    ['a buildId that is not a string', { buildId: 7 }],
-    ['an empty buildId', { buildId: '' }],
+    ['a file that is no manifest', { buildId: 'typed-by-hand' }],
     ['a manifest that is not JSON', 'not json'],
   ] as const)('%s and no --build is refused, and the fix passes one', async (_why, manifest) => {
     const error = await refusalOf(() => readBuild(contextFor([]), rootWith(manifest)));

@@ -59,8 +59,10 @@ by the CLI, not imported.
   because the annotation catches a key that is not on `Manifest` and only the walk catches one that
   is MISSING. `manifestJson` writes those keys and no others while `fingerprint` hashes the whole
   body, so a 14th field would go into the hash and be dropped from the file — after which
-  `assertNoDrift` convicts the committed manifest as HAND_EDITED, a correct refusal with the wrong
-  diagnosis, about a file nobody touched.
+  `assertNoDrift` refuses every file `x manifest` itself writes. **`buildId` is the one key left out
+  on purpose**: a hash of the other lines is a line every change rewrites, so any two branches that
+  touched the file conflicted in it (#1899, `packages/cli/src/manifest-merge.test.ts` runs `git merge`). `parseManifest`
+  derives it; never write another digest of the whole into a committed file.
 - **Every author-declared inner list is sorted**, `routes[].revalidateTags` included (`As of
   2026-08-23`). It was the one collection `buildManifest` left in declaration order, so reordering
   `revalidate: [tag.b, tag.a]` in a route file churned `buildId` and emitted a
@@ -78,7 +80,7 @@ by the CLI, not imported.
   as a separate function and why this one may not be written to disk. **So a fact the document
   cannot hold is refused at build** (`As of 2026-10-02`, `finite-facts.ts`, `X_MANIFEST_FACT_INVALID`
   with `meta.path`): `NaN`, `±Infinity` and `-0` hashed apart from what the file wrote, so a manifest
-  carrying one failed its own `verifyBuildId` and read as drift on every build.
+  carrying one read as drift on every build.
 - Job `steps` keep declared order. Everything else sorts.
 - `permissions` is derived, never a second declared list — and derived from each operation's own
   `permissions`, **never from `policy`**. `policy` is a DISPLAY label: a composite renders as

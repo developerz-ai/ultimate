@@ -31,6 +31,7 @@ export {
   assertNoDrift,
   emitManifest,
   MANIFEST_FILENAME,
+  parseManifest,
   readManifest,
   verifyBuildId,
 } from './emit';

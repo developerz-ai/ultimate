@@ -5,8 +5,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { canonicalJson } from '@ultimat3/core';
-import type { FrameworkManifest, FrameworkManifestBody } from './framework-manifest';
-import { contentHash } from './framework-manifest';
+import type { FrameworkManifestBody } from './framework-manifest';
+import { contentHash, readFrameworkManifest } from './framework-manifest';
 
 /**
  * Every value in the tree that `JSON.stringify` cannot write down, by path. Deliberately a walk
@@ -36,9 +36,8 @@ function foldedByJson(value: unknown, path = '$'): readonly string[] {
   return [];
 }
 
-const committed = (await Bun.file(
-  Bun.fileURLToPath(new URL('../../framework.manifest.json', import.meta.url)),
-).json()) as FrameworkManifest;
+const COMMITTED = Bun.fileURLToPath(new URL('../../framework.manifest.json', import.meta.url));
+const committed = (await Bun.file(COMMITTED).json()) as FrameworkManifestBody;
 
 /** Spelled out rather than derived, so a new top-level fact is a type error here and not a miss. */
 const body: FrameworkManifestBody = {
@@ -67,19 +66,19 @@ describe('unit · the framework manifest hashes through @ultimat3/core, not a co
     expect(source).not.toContain('JSON.stringify(sortKeys');
   });
 
-  test("the committed buildId is core's hash of the committed body", () => {
-    expect(contentHash(body)).toBe(committed.buildId);
+  test("the buildId a reader derives is core's hash of the committed body", async () => {
+    expect((await readFrameworkManifest(COMMITTED))?.buildId).toBe(contentHash(body));
   });
 
   test('and the hash moves when a fact does, so the assertion above is not vacuous', () => {
     const moved: FrameworkManifestBody = { ...body, tiers: { ...body.tiers, '9': ['ghost'] } };
-    expect(contentHash(moved)).not.toBe(committed.buildId);
+    expect(contentHash(moved)).not.toBe(contentHash(body));
   });
 
   /**
    * The precondition for the swap, checked rather than assumed: a manifest fact carrying a `Date`
    * or a `NaN` would be written to disk by `JSON.stringify` as `"…"`/`null` and hashed by core as
-   * `Date(…)`/`NaN`, so the committed `buildId` could never be recomputed from the file.
+   * `Date(…)`/`NaN`, so a reader would derive another `buildId` than the build has.
    */
   test('no manifest fact carries a value JSON.stringify folds', () => {
     expect(foldedByJson(body)).toEqual([]);

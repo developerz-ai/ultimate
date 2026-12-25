@@ -33,7 +33,7 @@ A flag the chosen target never reads — `--tag` on `binary`/`static`, `--out` o
 
 All three are written by `x new`. A missing one is `X_BUILD_ENTRY_MISSING`, whose `fix` names the file and points at a fresh scaffold — the usual cause is an app scaffolded before 1.1.0 wrote `server.ts` and `prerender.ts`, or a deleted `docker/Dockerfile`.
 
-Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize`, `package-shape`, `errors`); if any fail, exits non-zero without building. The content-hash build ID every target shares is `x.manifest.json`'s, written by `x manifest`, not computed here. Errors: `X_BUILD_ENTRY_MISSING`, `X_BUILD_FAILED`, `X_BUILD_OUT_UNSAFE`, `X_CLI_BAD_FLAG`; an unknown `--target` is `X_CLI_UNKNOWN_COMMAND` with `build --target docker` as the suggestion.
+Runs the static verify steps first (`typecheck`, `lint`, `boundaries`, `filesize`, `package-shape`, `errors`); if any fail, exits non-zero without building. The build ID every target shares is a hash of the facts in the app's manifest, computed from the code at each build; `x manifest --json` prints it as `data.buildId`. Errors: `X_BUILD_ENTRY_MISSING`, `X_BUILD_FAILED`, `X_BUILD_OUT_UNSAFE`, `X_CLI_BAD_FLAG`; an unknown `--target` is `X_CLI_UNKNOWN_COMMAND` with `build --target docker` as the suggestion.
 
 With `seo.sitemap.lastmod: 'git'`, `--target docker` writes each page's git date to `apps/web/.sitemap-lastmod.json` for the image to copy, and removes the file when the build ends. `data.warnings` says when a clone is shallow or holds no history (`As of 2026-12`).
 
@@ -167,7 +167,7 @@ x deploy verify --manifests <path> [--json]
 |---|---|---|---|
 | `--url` | string | required for the live check | a bare `http(s)` origin; a path, query or credentials are refused |
 | `--manifests` | string | — | a rendered manifest file or directory (a `--method kustomize` emit, `helm template` output): each probe on a path or port the app boot does not serve is an `X_DEPLOY_PROBE_PATH` **warning** (`data.warnings`), and a worker `preStop` that signals from a hand-written command, or runs `x retire` without `--wait`, is an `X_DEPLOY_PRESTOP_INLINE` one; never the verdict. Only containers on the app's image are judged; `data.otherImages` counts the rest (a database, a sidecar). Alone, `--url` is not needed, and `--build`, `--window`, `--interval`, `--timeout` and `--idle-ok` are refused (`X_CLI_BAD_FLAG`): nothing is sampled, so they would check nothing |
-| `--build` | string | `x.manifest.json`'s `buildId` | the id that must answer: `BUILD_ID`, or whatever CI stamped |
+| `--build` | string | the build ID of what `x.manifest.json` describes | the id that must answer: `BUILD_ID`, or whatever CI stamped |
 | `--window` | string | `60s` | how long consecutive good samples must span. `0`: answered once |
 | `--interval` | string | `5s` | the gap between samples |
 | `--timeout` | string | `10m` | the whole wait, window and queues together |

@@ -426,7 +426,7 @@ that one.
 
    | Written | Why the manifests alone are not enough |
    |---|---|
-   | `framework.manifest.json` (`bun run manifest`) | it embeds every package version — 32 lines a bump moves, `X_MANIFEST_DRIFT` if it does not |
+   | `framework.manifest.json` (`bun run manifest`) | it embeds every package version, one line each, `X_MANIFEST_DRIFT` if it does not |
    | `bun.lock` (`bun run lockfile:fix`) | `bun install` refreshes only a workspace whose own manifest changed, and `--frozen-lockfile` accepts every stale range — 235 facts at 19.3.0 |
    | `wiki/_Footer.md` (the one page that stamps a version) | the footer renders under all 46 wiki pages, so one release moves one line |
 

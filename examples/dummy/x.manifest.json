@@ -1,6 +1,5 @@
 {
   "manifestVersion": 1,
-  "buildId": "48844a95e3cb5884",
   "app": {
     "name": "@postly/root",
     "version": "1.0.0"

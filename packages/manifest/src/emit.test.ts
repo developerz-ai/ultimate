@@ -1,6 +1,6 @@
 // The serialisation and the gate around `x.manifest.json`: fixed key order, what a file that
-// will not parse is allowed to mean, and the two separate ways a committed manifest goes stale —
-// the code moved on, or someone typed into the generated file and left its buildId alone.
+// will not parse is allowed to mean, and the two ways a committed manifest goes stale — the code
+// moved on, or someone typed into the generated file.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive: `mkdtemp`/`rm` give each test a throwaway tree,
@@ -17,10 +17,11 @@ import {
   KEY_ORDER,
   MANIFEST_FILENAME,
   manifestJson,
+  parseManifest,
   readManifest,
-  verifyBuildId,
 } from './emit';
 import type { ActionFact, JsonValue, Manifest } from './schema';
+import { isManifest } from './schema';
 
 const publishPost: ActionFact = {
   name: 'publishPost',
@@ -90,11 +91,9 @@ async function rejectedBy(call: () => Promise<unknown>): Promise<Thrown> {
 
 describe('manifestJson', () => {
   test('writes the top-level keys in KEY_ORDER, not the order the builder happened to use', () => {
-    // `buildManifest` appends `buildId` last; the file puts it second, every time.
     const keys = Object.keys(JSON.parse(manifestJson(fresh)) as Record<string, unknown>);
     expect(keys).toEqual([
       'manifestVersion',
-      'buildId',
       'app',
       'routes',
       'entities',
@@ -116,28 +115,26 @@ describe('manifestJson', () => {
 
   // `KEY_ORDER` is hand-maintained and `fingerprint` hashes the WHOLE body, so a 14th top-level
   // field would be built into the hash and then dropped from the file — after which `assertNoDrift`
-  // convicts the file as HAND_EDITED, a correct refusal with the wrong diagnosis. The same
-  // treatment `ARRAY_SECTIONS` already has, and for the same reason: `satisfies` catches a key that
+  // refuses every file the command itself writes. The same treatment `ARRAY_SECTIONS` already has, and for the same reason: `satisfies` catches a key that
   // does not exist, a walk catches one that is missing.
-  test('KEY_ORDER covers every key a built manifest has — no field can be dropped in silence', () => {
+  test('KEY_ORDER covers every key a built manifest has but its id — no field can be dropped in silence', () => {
     // Both sides as plain strings: `KEY_ORDER` is a union of key literals and `Object.keys` is
     // `string[]`, and `toEqual` infers its expected type from the actual one — so the comparison
     // this test exists to make does not typecheck until the two are read at the same width.
     const ordered: readonly string[] = KEY_ORDER;
-    expect([...ordered].sort()).toEqual(Object.keys(fresh).sort());
+    const { buildId: _id, ...body } = fresh;
+    expect([...ordered].sort()).toEqual(Object.keys(body).sort());
   });
 
-  test('every key of the built manifest survives the round trip to the file', () => {
-    const written = JSON.parse(manifestJson(fresh)) as Record<string, unknown>;
-    expect(Object.keys(written).sort()).toEqual(Object.keys(fresh).sort());
-    // …and the file's own bytes still verify against the hash taken over the whole body.
-    expect(verifyBuildId(written as unknown as Manifest)).toBe(true);
+  test('every fact survives the round trip to the file, and the id is derived from them', () => {
+    expect(JSON.parse(manifestJson(fresh))).not.toHaveProperty('buildId');
+    expect(parseManifest(manifestJson(fresh))).toEqual(fresh);
   });
 
   test('is two-space indented and ends in a newline — it is diffed by git', () => {
     const text = manifestJson(fresh);
     expect(text.endsWith('}\n')).toBe(true);
-    expect(text).toContain('\n  "buildId": ');
+    expect(text).toContain('\n  "app": {');
     expect(text).not.toContain('\n\t');
   });
 });
@@ -159,8 +156,22 @@ describe('readManifest', () => {
   test('valid JSON of the wrong shape reads as undefined', async () => {
     await withTempDir(async (path) => {
       // Parses, and is still not a manifest: no `actions`, `routes` or `entities` to trust.
-      await Bun.write(path, JSON.stringify({ manifestVersion: 1, buildId: 'abc' }));
-      expect(await readManifest(path)).toBeUndefined();
+      for (const wrong of [{ manifestVersion: 1, buildId: 'abc' }, null, [], 7]) {
+        await Bun.write(path, JSON.stringify(wrong));
+        expect(await readManifest(path)).toBeUndefined();
+      }
+    });
+  });
+
+  // Every file an earlier release wrote. The stored id is right in most of them, and wrong in one
+  // that was merged or edited by hand: the contents answer for both.
+  test('a file that still carries a buildId is read, and its id comes from its contents', async () => {
+    await withTempDir(async (path) => {
+      for (const buildId of [fresh.buildId, 'left-by-a-merge', 7]) {
+        await Bun.write(path, JSON.stringify({ ...fresh, buildId }));
+        expect(await readManifest(path)).toEqual(fresh);
+        expect(await assertNoDrift({ manifest: fresh, path })).toBeUndefined();
+      }
     });
   });
 
@@ -207,6 +218,36 @@ describe('readManifest', () => {
     await withTempDir(async (path) => {
       await emitManifest({ manifest: fresh, path });
       expect(await readManifest(path)).toEqual(fresh);
+    });
+  });
+});
+
+// The release before #1899 read the file as `isManifest(JSON.parse(text))` and wrote the id into it.
+describe('going back one release', () => {
+  const releaseBefore = {
+    reads: (text: string): Manifest | undefined => {
+      const parsed: unknown = JSON.parse(text);
+      return isManifest(parsed) ? parsed : undefined;
+    },
+    writes: (manifest: Manifest): string => {
+      const { manifestVersion, ...facts } = JSON.parse(manifestJson(manifest)) as Omit<
+        Manifest,
+        'buildId'
+      >;
+      return JSON.stringify({ manifestVersion, buildId: manifest.buildId, ...facts });
+    },
+  };
+
+  test('it does not read the new file, so its check says so and `x manifest` repairs it', async () => {
+    // `undefined` there is `X_MANIFEST_DRIFT`, "file is missing or unreadable", fix `x manifest`:
+    // never a file read wrong. Requiring the key is what makes that answer, so `isManifest` keeps it.
+    expect(releaseBefore.reads(manifestJson(fresh))).toBeUndefined();
+    const repaired = releaseBefore.writes(fresh);
+    expect(releaseBefore.reads(repaired)?.buildId).toBe(fresh.buildId);
+    // And forward again: the file it wrote is no drift here.
+    await withTempDir(async (path) => {
+      await Bun.write(path, repaired);
+      expect(await assertNoDrift({ manifest: fresh, path })).toBeUndefined();
     });
   });
 });
@@ -321,19 +362,28 @@ describe('assertNoDrift', () => {
   });
 
   // The failure the whole drift gate exists to kill: an agent edits the generated file to say
-  // what it wishes were true and leaves `buildId` alone, so the id still equals a fresh build's.
-  test('a body edited by hand is drift even though its buildId matches the code', async () => {
+  // what it wishes were true. A `buildId` an older release left in the file vouches for nothing.
+  test.each([
+    ['', {}],
+    [' under the buildId of a fresh build', { buildId: fresh.buildId }],
+  ])('a body edited by hand%s is drift, and names the section', async (_how, id) => {
     await withTempDir(async (path) => {
-      const tampered: Manifest = { ...fresh, app: { name: 'acme', version: '99.0.0' } };
-      expect(tampered.buildId).toBe(fresh.buildId);
-      expect(verifyBuildId(fresh)).toBe(true);
-      expect(verifyBuildId(tampered)).toBe(false);
-      await Bun.write(path, manifestJson(tampered));
-
+      const { buildId: _id, ...body } = fresh;
+      const edited = { ...body, ...id, app: { name: 'acme', version: '99.0.0' } };
+      await Bun.write(path, JSON.stringify(edited));
       const thrown = await rejectedBy(() => assertNoDrift({ manifest: fresh, path }));
       expect(thrown.code).toBe('X_MANIFEST_DRIFT');
-      expect(thrown.cause).toContain('hand-edited');
+      expect(thrown.cause).toContain('app differs');
       expect(thrown.fix).toBe('x manifest');
+    });
+  });
+
+  test('a top-level key typed into the file is drift too', async () => {
+    await withTempDir(async (path) => {
+      await Bun.write(path, JSON.stringify({ ...fresh, note: 'by hand' }));
+      const thrown = await rejectedBy(() => assertNoDrift({ manifest: fresh, path }));
+      expect(thrown.code).toBe('X_MANIFEST_DRIFT');
+      expect(thrown.cause).toContain('a key no section names differs');
     });
   });
 });
@@ -397,11 +447,11 @@ describe('emitManifest to stdout', () => {
 /**
  * The consequence of hashing over an INJECTIVE form rather than over what JSON can write down:
  * `buildId` distinguishes `-0`, `NaN` and `±Infinity` where the document cannot, so a fact carrying
- * one round-tripped to a different body than the one hashed and the committed file never verified.
+ * one round-tripped to a different body than the one hashed and the committed file read as drift.
  * `buildManifest` refuses such a fact now (`X_MANIFEST_FACT_INVALID`), so every manifest that
- * exists is one its own file can verify.
+ * exists is one its own file gives back.
  */
-describe('unit · every built manifest verifies through its own written bytes', () => {
+describe('unit · every built manifest comes back from its own written bytes', () => {
   const balance = (amount: JsonValue): ManifestSources => ({
     app: { name: 'acme', version: '1.0.0' },
     actions: [
@@ -423,6 +473,6 @@ describe('unit · every built manifest verifies through its own written bytes', 
 
   test('an ordinary fact round-trips unchanged, which is every fact the framework emits', () => {
     const fresh = buildManifest(balance(0));
-    expect(verifyBuildId(JSON.parse(manifestJson(fresh)) as Manifest)).toBe(true);
+    expect(parseManifest(manifestJson(fresh))).toEqual(fresh);
   });
 });

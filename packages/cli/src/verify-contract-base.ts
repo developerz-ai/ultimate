@@ -3,7 +3,7 @@
 // committed beside a break, so HEAD alone answers "nothing broke" about the commit that broke it.
 
 import type { Manifest } from '@ultimat3/manifest';
-import { isManifest, MANIFEST_FILENAME } from '@ultimat3/manifest';
+import { MANIFEST_FILENAME, parseManifest } from '@ultimat3/manifest';
 import { DEFAULT_BASE, DEFAULT_REMOTE, defaultBase, fetchFixFor } from './affected-base';
 import type { Runner } from './exec';
 import { msg } from './messages';
@@ -18,15 +18,6 @@ export async function gitOut(root: string, runner: Runner, args: readonly string
   const result = await runner(['git', ...args], { cwd: root }).catch(() => undefined);
   return result?.ok === true ? result.stdout : undefined;
 }
-
-export const parsedManifest = (text: string): Manifest | undefined => {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return isManifest(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-};
 
 export interface PublishedBaseline {
   /** The manifest at the baseline. Absent: there is none to read, and `notice` says why. */
@@ -51,7 +42,7 @@ export async function publishedBaseline(
     (await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]))?.trim();
   const at = async (rev: string, notice: string): Promise<PublishedBaseline> => {
     const text = await gitOut(root, runner, ['show', `${rev}:./${file}`]);
-    const manifest = text === undefined ? undefined : parsedManifest(text);
+    const manifest = text === undefined ? undefined : parseManifest(text);
     return manifest === undefined ? { notice } : { manifest, notice };
   };
   const head = await commit('HEAD');

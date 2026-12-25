@@ -16,6 +16,7 @@ import { BUILD_ID_HEADER, probeDatabaseName, sweepProbeDatabases } from '@ultima
 import { dbExecutor, postgresClient } from '@ultimat3/db';
 import type { JobDriver } from '@ultimat3/jobs';
 import { postgresJobDriver } from '@ultimat3/jobs';
+import { buildManifest } from '@ultimat3/manifest';
 import { allowHost } from '@ultimat3/testing';
 import { applyFrameworkSchema } from './framework-schema';
 import { processRoot } from './process-root-fixture';
@@ -24,7 +25,8 @@ const url = Bun.env['TEST_DATABASE_URL'];
 const describeLive = url === undefined ? describe.skip : describe;
 const PROBE_DB = probeDatabaseName('x_deploy_verify_probe');
 const TIMEOUT_MS = 60_000;
-const BUILD = 'b-new';
+const MANIFEST = buildManifest({ app: { name: 'deploy-verify-fixture', version: '1.0.0' } });
+const BUILD = MANIFEST.buildId;
 const BIN = join(import.meta.dir, 'bin.ts');
 // Under `packages/cli/` so the fixture's `@ultimat3/*` imports resolve as the framework's own do.
 const ROOT = processRoot(join(import.meta.dir, '..', '.deploy-verify-fixture'));
@@ -50,7 +52,7 @@ const on = async <R = unknown>(
 
 const FILES: Readonly<Record<string, string>> = {
   'package.json': JSON.stringify({ name: 'deploy-verify-fixture', version: '1.0.0' }),
-  'x.manifest.json': JSON.stringify({ buildId: BUILD }),
+  'x.manifest.json': JSON.stringify(MANIFEST),
   'app.config.ts': `import { defineConfig } from '@ultimat3/core';
 export const config = defineConfig({ name: 'deploy-verify-fixture', jobs: { queues: ['banks'] } });
 `,

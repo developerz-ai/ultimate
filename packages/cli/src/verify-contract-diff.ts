@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderFixShellArg } from '@ultimat3/core';
 import type { Manifest, ManifestDiff } from '@ultimat3/manifest';
-import { diffManifest, MANIFEST_FILENAME, verifyContract } from '@ultimat3/manifest';
+import { diffManifest, MANIFEST_FILENAME, parseManifest, verifyContract } from '@ultimat3/manifest';
 import { DEFAULT_REMOTE, fetchFixFor } from './affected-base';
 import { appManifest, readAppManifest } from './app-manifest';
 import type { Runner } from './exec';
@@ -16,7 +16,7 @@ import { msg } from './messages';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { exposureReport } from './route-exposure';
-import { gitOut, parsedManifest, publishedBaseline } from './verify-contract-base';
+import { gitOut, publishedBaseline } from './verify-contract-base';
 import type { StepOutcome, VerifyStep } from './verify-step';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -78,7 +78,7 @@ export async function committedAppManifest(
   const withBase = (notice: string): string => (base === undefined ? notice : `${base}\n${notice}`);
   const text = await gitOut(root, runner, ['show', `${rev}:./${file}`]);
   if (text !== undefined) {
-    const manifest = parsedManifest(text);
+    const manifest = parseManifest(text);
     if (manifest === undefined) {
       const why = msg('cli.verify.contract.notManifest', { file, rev });
       if (base === undefined) return { notice: why };

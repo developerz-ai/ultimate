@@ -1,5 +1,5 @@
 // A manifest number JSON cannot write back as itself is refused at build. `NaN` hashed as `NaN`
-// and was written as `null`, so a manifest built from it failed its own `verifyBuildId` and the
+// and was written as `null`, so a manifest built from it failed its own `buildId` and the
 // committed file could never match the code (`s1-t4` low, `build.ts` / `emit.ts`).
 
 import { describe, expect, test } from 'bun:test';
@@ -7,8 +7,7 @@ import { isUltimateError } from '@ultimat3/core';
 import type { ManifestSources } from './build';
 import { buildManifest } from './build';
 import { FIXTURE } from './diff-fixture';
-import { manifestJson, verifyBuildId } from './emit';
-import type { Manifest } from './schema';
+import { manifestJson, parseManifest } from './emit';
 
 const refusal = (sources: ManifestSources): unknown => {
   try {
@@ -51,7 +50,6 @@ describe('a number JSON cannot round-trip is refused where the manifest is built
 
   test('a finite manifest still round-trips its own buildId through the written bytes', () => {
     const built = buildManifest(attempts(3));
-    const reread = JSON.parse(manifestJson(built)) as Manifest;
-    expect(verifyBuildId(reread)).toBe(true);
+    expect(parseManifest(manifestJson(built))?.buildId).toBe(built.buildId);
   });
 });
