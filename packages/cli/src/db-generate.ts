@@ -43,7 +43,8 @@ export interface GenerateMigrationOptions {
   readonly rollingUnsafe?: boolean | undefined;
   /**
    * `x db gen --merge-fork`, the fix `X_MIGRATION_FORKED` prints. Rewrites the newest sidecar to what
-   * the merged chain builds, and goes on as any run does from there. No `.sql` is touched.
+   * the merged chain builds, and every one that stands on a sidecar edited since; then goes on as any
+   * run does from there. No `.sql` is touched.
    */
   readonly mergeFork?: boolean | undefined;
   /** `database.rowSecurity` and the tenant columns. The app's own unless a test injects one. */
@@ -73,7 +74,10 @@ export interface GeneratedFiles {
   readonly tables?: readonly string[] | undefined;
   /** The newest migration on disk once this run ended: what an empty diff was measured against. */
   readonly newest?: string | undefined;
-  /** How many objects `--merge-fork` put right in the newest sidecar. Absent when it merged none. */
+  /**
+   * What `--merge-fork` put right: the objects corrected in the newest sidecar, plus each sidecar
+   * recorded again because one it stands on was edited. Absent when there was neither.
+   */
   readonly forkRepairs?: number | undefined;
   /** What the source hashes to, whenever this run was in a position to record it. */
   readonly schemaHash?: string | undefined;
@@ -125,65 +129,65 @@ function tablesBetween(before: SchemaDescription, after: SchemaDescription): rea
     .sort();
 }
 
+/** A sidecar `--merge-fork` writes again: the state it records, and the one it is a change of. */
+interface Rewrite {
+  readonly id: string;
+  readonly snapshot: SchemaDescription;
+  readonly parent: Migration | undefined;
+}
+
 interface SettledChain {
   readonly migrations: readonly Migration[];
-  readonly files: readonly string[];
+  /** Oldest first, for each one may be the next one's parent. Nothing is written yet. */
+  readonly rewrites: readonly Rewrite[];
   readonly repairs: number;
 }
 
 /**
- * Every sidecar that stands on an edited one, written again onto it: under `--merge-fork`, whose user
- * says the files are right as they are. Oldest first, since each one written is another's parent.
+ * Every sidecar on an edited one, down to the last that stands on it: writing one again changes its
+ * file, which the next one names. Their states are right as read, so nothing is read again.
  */
-async function recordEdited(
-  root: string,
-  onDisk: readonly Migration[],
-  mergeFork: boolean,
-): Promise<Pick<SettledChain, 'migrations' | 'files'>> {
-  let migrations = onDisk;
-  const files: string[] = [];
-  for (;;) {
-    const broken = brokenSnapshot(migrations);
-    if (broken === undefined) return { migrations, files };
-    const child = migrations.find((migration) => migration.snapshotTrouble !== undefined);
-    const trouble = child?.snapshotTrouble;
-    const parent =
-      trouble?.why === 'changed' ? migrations.find(({ id }) => id === trouble.after) : undefined;
-    if (!mergeFork || child?.snapshot === undefined || parent?.snapshot === undefined) throw broken;
-    files.push(await writeSnapshot(root, child.id, child.snapshot, parent));
-    migrations = await readMigrations(root);
+function standingOnEdited(migrations: readonly Migration[]): readonly Rewrite[] {
+  const byId = new Map(migrations.map((migration) => [migration.id, migration]));
+  const moved = new Set<string>();
+  const rewrites: Rewrite[] = [];
+  for (const { id, snapshot, snapshotParent = '', snapshotTrouble } of migrations) {
+    if (snapshot === undefined) continue;
+    if (snapshotTrouble?.why !== 'changed' && !moved.has(snapshotParent)) continue;
+    moved.add(id);
+    rewrites.push({ id, snapshot, parent: byId.get(snapshotParent) });
   }
+  return rewrites;
 }
 
 /**
  * Before any diff: against a forked chain the diff is wrong in both directions, asking for a second
- * `create table` the replay refuses. Merging only rewrites a sidecar, which no checksum covers; a
+ * `create table` the replay refuses. Merging only rewrites sidecars, which no checksum covers; a
  * collision has no such repair, so it is refused even under `--merge-fork`.
+ *
+ * Judged whole before anything is written: a refused run leaves every file as it was.
  */
-async function settleFork(
-  root: string,
-  onDisk: readonly Migration[],
-  mergeFork: boolean,
-): Promise<SettledChain> {
-  const recorded = await recordEdited(root, onDisk, mergeFork);
-  const { migrations } = recorded;
-  const fork = migrationFork(migrations);
-  if (fork === undefined) return { ...recorded, repairs: recorded.files.length };
+function settleFork(onDisk: readonly Migration[], mergeFork: boolean): SettledChain {
+  // An edit is what `--merge-fork` records. A file that is gone, or of a newer form, it cannot.
+  const broken = brokenSnapshot(
+    mergeFork ? onDisk.filter((one) => one.snapshotTrouble?.why !== 'changed') : onDisk,
+  );
+  if (broken !== undefined) throw broken;
+  const rewrites = standingOnEdited(onDisk);
+  const fork = migrationFork(onDisk);
+  if (fork === undefined) return { migrations: onDisk, rewrites, repairs: rewrites.length };
   if (!mergeFork || fork.collisions.length > 0 || fork.unresolvedIndexes !== undefined) {
     throw migrationForked(fork);
   }
+  const older = rewrites.filter(({ id }) => id !== fork.newest);
   // After the one before it in the list, which the merged state holds too.
-  const file = await writeSnapshot(root, fork.newest, fork.merged, migrations.at(-2));
+  const newest = { id: fork.newest, snapshot: fork.merged, parent: onDisk.at(-2) };
   return {
-    migrations: migrations.map((migration) =>
+    migrations: onDisk.map((migration) =>
       migration.id === fork.newest ? { ...migration, snapshot: fork.merged } : migration,
     ),
-    files: [...recorded.files, file],
-    repairs:
-      recorded.files.length +
-      fork.lost.length +
-      fork.stale.length +
-      (fork.staleIndexes?.length ?? 0),
+    rewrites: [...older, newest],
+    repairs: older.length + fork.lost.length + fork.stale.length + (fork.staleIndexes?.length ?? 0),
   };
 }
 
@@ -206,7 +210,7 @@ export async function generateAppMigration(
   }
 
   const onDisk = await readMigrations(root);
-  const settled = await settleFork(root, onDisk, options.mergeFork === true);
+  const settled = settleFork(onDisk, options.mergeFork === true);
   const migrations = settled.migrations;
   const forkFields = settled.repairs === 0 ? {} : { forkRepairs: settled.repairs };
   const current = declaredSchema(migrations);
@@ -216,6 +220,12 @@ export async function generateAppMigration(
     const newest = migrations[migrations.length - 1];
     const id = newest?.id ?? '';
     throw migrationSnapshotMissing(id, join(MIGRATIONS_DIR, snapshotFileName(id)));
+  }
+  // The chain is judged. What the entities ask for is refused further down, over a chain that is
+  // recorded: its fix is another `x db gen`, which would meet the fork again.
+  const settledFiles: string[] = [];
+  for (const { id, snapshot, parent } of settled.rewrites) {
+    settledFiles.push(await writeSnapshot(root, id, snapshot, parent));
   }
 
   const entities = registeredEntities().map((entry) => entry.describe());
@@ -266,7 +276,7 @@ export async function generateAppMigration(
     return {
       outcome: settled.repairs > 0 ? 'fork-merged' : quietOutcome,
       schemaHash: reconciled.hash,
-      files: [...settled.files, ...hashFiles],
+      files: [...settledFiles, ...hashFiles],
       newest: newest.id,
       ...forkFields,
       findings: [],
@@ -278,7 +288,7 @@ export async function generateAppMigration(
   // as `followUp` — its own `.sql` marked `-- transaction: false`, its own sidecars, sorting right
   // after this one. Each file is a ledger row of its own; see `@ultimat3/db`'s `generate-steps.ts`.
   const steps = [migration, ...(migration.followUp === undefined ? [] : [migration.followUp])];
-  const files: string[] = [...settled.files];
+  const files: string[] = [...settledFiles];
   let schemaHash = '';
   let before: Pick<Migration, 'id' | 'snapshot'> | undefined = migrations.at(-1);
   for (const step of steps) {

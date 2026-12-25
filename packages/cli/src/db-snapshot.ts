@@ -12,8 +12,8 @@ import { type Finding, findingFrom } from './output';
  * reports nothing: `declaredSchema([])` is the empty schema, which is a real answer and the state a
  * freshly scaffolded app is in before its first generation.
  *
- * One finding, never one per file. Only the NEWEST snapshot is what a diff starts from, so an older
- * migration missing one is a fact about history and not something the author can act on.
+ * One finding, never one per file. An older migration missing a sidecar is a fact about history only
+ * while no later one builds on it: a parent that is gone or was edited moves the newest state too.
  */
 export async function checkMigrationSnapshots(root: string): Promise<readonly Finding[]> {
   const migrations = await readMigrations(root);

@@ -79,7 +79,7 @@ Its two remedies, in the order they are safe to run: `git checkout -- packages/d
 - **A file with `tables` is the whole schema**, which every release before wrote. It stays valid, and the first new one names the last of them. Nothing to run.
 - **A branch still on an older release** writes whole files. Merged beside new ones they are read as they are, and a fork between the two is found and repaired the same way.
 - **Beside a hand-written `.sql`** goes a copy of the newest `.snapshot.json`, as before: it names the same parent and the same change, so it means the same state.
-- **An older file edited afterwards is named**: `X_MIGRATION_SNAPSHOT_EDITED` from the `drift` step, `x db gen` and `x doctor`, because every later state is made of it. If the edit was meant, `x db gen --merge-fork` records it.
+- **An older file edited afterwards is named**: `X_MIGRATION_SNAPSHOT_EDITED` from the `drift` step, `x db gen` and `x doctor`, because every later state is made of it. If the edit was meant, `x db gen --merge-fork` records it. A whole file (`tables`) that is not the last of them is the exception: nothing is built on it, so an edit there is not found.
 - **A parent that is gone** is `X_MIGRATION_SNAPSHOT_MISSING`, naming that file.
 
 ### Two branches, one chain — `X_MIGRATION_FORKED`

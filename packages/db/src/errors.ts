@@ -102,7 +102,7 @@ export const DB_ERROR_TITLES: Readonly<Record<DbOwnedErrorCode, string>> = {
   X_MIGRATE_CONCURRENT: 'another migrator holds the migration lock',
   X_MIGRATION_IRREVERSIBLE: 'this migration cannot be reversed without data loss',
   X_MIGRATION_DESTRUCTIVE: 'this migration destroys data and does not say so',
-  X_MIGRATION_SNAPSHOT_MISSING: 'the newest migration records no schema snapshot',
+  X_MIGRATION_SNAPSHOT_MISSING: "a migration's schema snapshot cannot be read",
   X_MIGRATION_VIEW_DEPENDS: 'a view is compiled against a column this migration retypes',
   X_SQL_UNSAFE: 'SQL was built by string interpolation',
   X_BRANCH_EXISTS: 'that branch database already exists',

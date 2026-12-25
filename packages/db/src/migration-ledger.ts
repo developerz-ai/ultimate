@@ -7,15 +7,12 @@ import { isFixShellSafe } from '@ultimat3/core';
 import type { DbClient } from './client';
 import type { SchemaDescription } from './introspect';
 import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
-import { migrationConflict } from './migration-errors';
+import { APP_MIGRATIONS_DIR, migrationConflict } from './migration-errors';
 import type { SnapshotTrouble } from './snapshot-change';
 import { raw, sql } from './sql';
 import { SQLSTATE, sqlState } from './sqlstate';
 
 export const LEDGER_TABLE = 'x_migrations';
-
-/** Where `x new` puts an app's migrations: this package reads rows, the CLI reads the directory. */
-const APP_MIGRATIONS_DIR = 'packages/db/migrations';
 
 export interface Migration {
   /** Sort key and primary key. `20260726120000_add_publish_at`. */
@@ -27,6 +24,8 @@ export interface Migration {
   readonly checksum?: string | undefined;
   /** The schema this migration leaves behind. `drift.ts` compares the live DB against it. */
   readonly snapshot?: SchemaDescription | undefined;
+  /** The migration whose state its sidecar is a change of. Absent for a whole schema. */
+  readonly snapshotParent?: string | undefined;
   /** Its sidecar stands on one that is gone or was edited, or is of a newer form (`snapshot-change.ts`). */
   readonly snapshotTrouble?: SnapshotTrouble | undefined;
 }

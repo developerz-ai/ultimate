@@ -8,7 +8,8 @@ import { mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { clearRegistry, entity, uuid } from '@ultimat3/entity';
+import { snapshotOf } from '@ultimat3/db';
+import { clearRegistry, entity, registeredEntities, uuid } from '@ultimat3/entity';
 import { isolateEntityRegistry } from '@ultimat3/testing/registry-isolation';
 import { REQUIRED_BUN } from './app-root';
 import { dbCommand } from './cmd-db';
@@ -17,7 +18,7 @@ import { exec } from './exec';
 import { withCheckoutLock } from './heavy';
 import { CI_RUNNER_ENV, HEAVY_DIR_ENV } from './heavy-env';
 import { msg } from './messages';
-import { MIGRATIONS_DIR, readMigrations } from './migrations';
+import { MIGRATIONS_DIR, readMigrations, snapshotFileName, writeSnapshot } from './migrations';
 import { flagBool, parseArgs } from './parse';
 import { SPECS } from './registry';
 import { checkMigrationDrift } from './schema-drift';
@@ -203,6 +204,17 @@ describe('a forked migration chain', () => {
         const moved = Object.keys(after).filter((name) => after[name] !== before[name]);
         expect(moved).toEqual([`${betas}.snapshot.json`]);
         expect(await checkMigrationDrift(root)).toEqual([]);
+
+        // The first one edited: the second is written again, so the third stands on another file too.
+        const first = (await Bun.file(file('20260101000001_initial')).json()) as object;
+        await Bun.write(file('20260101000001_initial'), JSON.stringify({ ...first, note: 1 }));
+        const all = await dbCommand.run(ctxFor(['db', 'gen', '--merge-fork'], root));
+        expect(all.data).toMatchObject({ outcome: 'fork-merged', forkRepairs: 2 });
+        const last = await filesOf(root);
+        expect(Object.keys(last).filter((name) => last[name] !== after[name])).toEqual(
+          ['20260101000001_initial', alphas, betas].map(snapshotFileName),
+        );
+        expect(await checkMigrationDrift(root)).toEqual([]);
       } finally {
         rmSync(root, { recursive: true, force: true });
         restore();
@@ -210,6 +222,65 @@ describe('a forked migration chain', () => {
     },
     REPLAY_MS,
   );
+
+  // The first of four is edited, which `--merge-fork` records; what stands later it cannot put right.
+  test.each([
+    [
+      'two migrations create one table',
+      'X_MIGRATION_FORKED',
+      async (at: (id: string) => string) => {
+        await Bun.write(`${at('4_gammas')}.sql`, 'create table "fork_alphas" ("id" uuid);\n');
+      },
+    ],
+    [
+      'a parent is gone',
+      'X_MIGRATION_SNAPSHOT_MISSING',
+      async (at: (id: string) => string) => rmSync(`${at('3_betas')}.snapshot.json`),
+    ],
+    [
+      'a newer release wrote one',
+      'X_MIGRATION_SNAPSHOT_MISSING',
+      async (at: (id: string) => string) => {
+        const betas = Bun.file(`${at('3_betas')}.snapshot.json`);
+        const json = (await betas.json()) as object;
+        await Bun.write(betas, JSON.stringify({ ...json, needs: '@ultimat3/db >=99' }));
+      },
+    ],
+    [
+      'the newest records none',
+      'X_MIGRATION_SNAPSHOT_MISSING',
+      async (at: (id: string) => string) => rmSync(`${at('4_gammas')}.snapshot.json`),
+    ],
+  ])('--merge-fork refused because %s leaves every file as it was', async (_, code, spoil) => {
+    const restore = isolateEntityRegistry();
+    const root = await appRoot();
+    const at = (id: string): string => join(root, MIGRATIONS_DIR, id);
+    try {
+      const names = ['1_base', '2_alphas', '3_betas', '4_gammas'];
+      const tables = names.map((id) => `fork_${id.slice(2)}`);
+      declare(...tables);
+      const whole = snapshotOf(registeredEntities().map((entry) => entry.describe())).tables;
+      let before: Parameters<typeof writeSnapshot>[3];
+      for (const [index, id] of names.entries()) {
+        const made = tables.slice(0, index + 1);
+        const snapshot = { tables: whole.filter(({ name }) => made.includes(name)) };
+        await Bun.write(`${at(id)}.sql`, `create table "${tables[index]}" ("id" uuid);\n`);
+        await writeSnapshot(root, id, snapshot, before);
+        before = { id, snapshot };
+      }
+      expect(await readMigrations(root)).toHaveLength(4);
+      const first = Bun.file(`${at('1_base')}.snapshot.json`);
+      await Bun.write(first, JSON.stringify({ ...((await first.json()) as object), note: 1 }));
+      await spoil(at);
+      const files = await filesOf(root);
+      const refused = await dbCommand.run(ctxFor(['db', 'gen', '--merge-fork'], root));
+      expect(refused.findings?.map((finding) => finding.code)).toEqual([code]);
+      expect(await filesOf(root)).toEqual(files);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      restore();
+    }
+  });
 
   test('--merge-fork parses for gen and is refused elsewhere', () => {
     expect(flagBool(parseArgs(['db', 'gen', '--merge-fork'], SPECS), 'merge-fork')).toBe(true);

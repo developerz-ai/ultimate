@@ -13,6 +13,9 @@ import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
 import type { MigrationFork } from './migration-fork';
 import { statementExcerpt } from './statement-excerpt';
 
+/** Where `x new` puts an app's migrations: this package names the files, the CLI reads them. */
+export const APP_MIGRATIONS_DIR = 'packages/db/migrations';
+
 /**
  * The migration advisory lock was still held when the wait ran out. `pg_advisory_lock` blocks with
  * no timeout, so a migrator wedged on a partition — or OOM-killed with its backend still alive —
@@ -77,9 +80,7 @@ export const rollbackStepsInvalid = (received: number): DbError =>
 
 /**
  * `packages/db/migrations/0000_initial.snapshot.json` → `packages/db/migrations/0000_initial` —
- * the stem every file that one migration owns shares, so `<stem>.*` is one `rm` argument. Derived
- * from the path the caller passed rather than rebuilt from a directory this package does not know:
- * `db` is tier 1 and where an app keeps its migrations is `@ultimat3/cli`'s answer, not this one's.
+ * the stem every file that one migration owns shares, so `<stem>.*` is one `rm` argument.
  */
 const snapshotStem = (file: string): string => file.replace(/\.snapshot\.json$/, '');
 
@@ -122,7 +123,9 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
     shellSpellable(migrationNameOf(id));
   return new DbError({
     code: 'X_MIGRATION_SNAPSHOT_MISSING',
-    cause: `migration "${id}" records no schema snapshot (${file}), so there is nothing to diff against`,
+    cause: singleLine(
+      `migration "${id}" records no schema snapshot (${file}), so there is nothing to diff against`,
+    ),
     // Two remedies, both commands, in the order they are safe to try. "restore from version
     // control" alone was neither: on a scaffolded app the sidecar was never written, so there is
     // nothing to restore — and the drift this refusal answers named `x db gen` as *its* fix, so
@@ -136,7 +139,7 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
   });
 };
 
-const sidecarOf = (id: string): string => `packages/db/migrations/${id}.snapshot.json`;
+const sidecarOf = (id: string): string => `${APP_MIGRATIONS_DIR}/${id}.snapshot.json`;
 
 /**
  * `id`'s sidecar changes the state of `after`, and that one's sidecar is not here. The same code as a
@@ -147,10 +150,12 @@ export const migrationSnapshotParentMissing = (id: string, after: string): DbErr
   const spellable = [sidecarOf(after), sidecarOf(id), migrationNameOf(id)].every(shellSpellable);
   return new DbError({
     code: 'X_MIGRATION_SNAPSHOT_MISSING',
-    cause: `migration "${id}" records what it changed after "${after}", and no readable ${after}.snapshot.json is here to change`,
+    cause: singleLine(
+      `migration "${id}" records what it changed after "${after}", and no readable ${after}.snapshot.json is here to change`,
+    ),
     fix: spellable
       ? `git checkout -- ${renderFixShellArg(sidecarOf(after), '')}   # or, if that migration is gone for good and no database applied ${id}: ` +
-        `rm packages/db/migrations/${renderFixShellArg(id, '')}.* && x db gen "${renderFixShellArg(migrationNameOf(id), '')}"`
+        `rm ${renderFixShellArg(snapshotStem(sidecarOf(id)), '')}.* && x db gen "${renderFixShellArg(migrationNameOf(id), '')}"`
       : 'git status --short -- "*.snapshot.json"   # shows the sidecar that is gone: restore it, or delete every file of the migration this error names first, unless a database applied it, and rerun x db gen with its description',
     meta: { id, after },
   });
@@ -177,7 +182,9 @@ export const migrationSnapshotNewer = (id: string, needs: string): DbError =>
 export const migrationSnapshotEdited = (id: string, after: string): DbError =>
   new DbError({
     code: 'X_MIGRATION_SNAPSHOT_EDITED',
-    cause: `${after}.snapshot.json is not what it was when "${id}" was generated after it: edited by hand, or merged with another branch since`,
+    cause: singleLine(
+      `${after}.snapshot.json is not what it was when "${id}" was generated after it: edited by hand, or merged with another branch since`,
+    ),
     fix: `git log -p -- ${renderFixShellArg(sidecarOf(after), '"*.snapshot.json"')}   # restore an edit nobody meant. If the file is right as it stands: x db gen --merge-fork, which changes no SQL`,
     meta: { id, after },
   });

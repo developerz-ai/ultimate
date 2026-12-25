@@ -3,7 +3,7 @@
 // compares anything (`drift.ts` decides whether two schemas disagree). A `fix:` is ONE command a shell runs, and a difference names the declared
 // side's spelling, never the catalog's — which is Postgres' rewriting.
 
-import { isFixShellSafe, renderFixShellArg } from '@ultimat3/core';
+import { isFixShellSafe, renderFixShellArg, singleLine } from '@ultimat3/core';
 import { psqlCommand } from './dependent-view';
 import { undeclaredColumnNext } from './drift-errors';
 import { addForeignKey, dropForeignKey, onDeleteRule, validateConstraint } from './foreign-key';
@@ -229,7 +229,7 @@ export function unexpectedTable(schema: string, table: string): DriftDifference 
  */
 export function unknownSchema(migrations: readonly Migration[]): DriftDifference {
   const newest = [...migrations].sort((a, b) => (a.id < b.id ? -1 : 1)).at(-1);
-  // Its own sidecar is here, and the file it changes the state of is not: that one is named.
+  // The newest has trouble: the first sidecar of the chain that cannot be trusted is named.
   const broken = newest?.snapshotTrouble === undefined ? undefined : brokenSnapshot(migrations);
   if (broken !== undefined) {
     const cause = `${broken.cause}, so what this database owes cannot be established`;
@@ -254,9 +254,9 @@ export function unknownSchema(migrations: readonly Migration[]): DriftDifference
     kind: 'unknown-schema',
     table: '',
     column: null,
-    cause:
-      `migration "${id}" records no schema snapshot, so what this database owes ` +
-      'cannot be established',
+    cause: singleLine(
+      `migration "${id}" records no schema snapshot, so what this database owes cannot be established`,
+    ),
     // The same two remedies `X_MIGRATION_SNAPSHOT_MISSING` names, in the same order, because it is
     // the same condition. It used to lead with `x db gen`, which raises that error and whose own
     // fix pointed back here — a cycle a scaffolded app hit on its first `x db migrate`. The

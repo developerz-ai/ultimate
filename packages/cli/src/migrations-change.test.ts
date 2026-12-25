@@ -80,16 +80,11 @@ test('an older sidecar edited by hand is named by drift and by doctor', async ()
   await Bun.write(join(root, 'packages/db/package.json'), '{}\n');
   const [edited = '', child = ''] = (await readMigrations(root)).map(({ id }) => id).slice(-3);
   const json = (await sidecar(root, edited).json()) as Record<string, unknown>;
-  await Bun.write(sidecar(root, edited), JSON.stringify({ ...json, base: 'another' }));
-  // Its own parent is what it was, so only the one after it has something to say.
-  expect(json['base']).not.toBe('another');
+  await Bun.write(sidecar(root, edited), JSON.stringify({ ...json, dropped: [] }));
   for (const findings of [await checkSnapshotDrift(root), await checkMigrationSnapshots(root)]) {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.code).toBe('X_MIGRATION_SNAPSHOT_EDITED');
-    expect(findings[0]?.cause).toContain('.snapshot.json');
+    expect(findings[0]?.cause).toContain(`${edited}.snapshot.json`);
+    expect(findings[0]?.cause).toContain(`"${child}"`);
   }
-  await Bun.write(sidecar(root, edited), JSON.stringify({ ...json, dropped: [] }));
-  const [finding] = await checkSnapshotDrift(root);
-  expect(finding?.cause).toContain(`${edited}.snapshot.json`);
-  expect(finding?.cause).toContain(`"${child}"`);
 });

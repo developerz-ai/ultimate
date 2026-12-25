@@ -13,7 +13,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner of its own, and this path is built to be probed, never opened.
 import { join } from 'node:path';
-import { errorDocsUrl } from '@ultimat3/core';
+import { errorDocsUrl, singleLine } from '@ultimat3/core';
 import type { EntityDescriptionLike, UnrenderedDeclaration } from '@ultimat3/db';
 import {
   brokenSnapshot,
@@ -146,9 +146,11 @@ function repairFix(
  */
 /** A table or view difference names it once: `table "customers" on table "customers"` did not. */
 export const schemaDifferenceCause = (difference: SchemaDifference): string =>
-  difference.part === 'table' || difference.part === 'view'
-    ? `${difference.part} "${difference.table}" ${difference.detail}`
-    : `${difference.part} "${difference.name}" on table "${difference.table}" ${difference.detail}`;
+  singleLine(
+    difference.part === 'table' || difference.part === 'view'
+      ? `${difference.part} "${difference.table}" ${difference.detail}`
+      : `${difference.part} "${difference.name}" on table "${difference.table}" ${difference.detail}`,
+  );
 
 function findingFor(difference: SchemaDifference, repair: Repair): Finding {
   const { fix } = repair;

@@ -52,6 +52,8 @@ export type SnapshotTrouble =
 export interface SnapshotState {
   /** Absent for a sidecar that does not parse, or one whose parent has no state. */
   readonly snapshot?: SchemaDescription | undefined;
+  /** The migration whose state this one is a change of. Absent for a whole schema. */
+  readonly parent?: string | undefined;
   readonly trouble?: SnapshotTrouble | undefined;
 }
 
@@ -191,14 +193,16 @@ export function snapshotStates(
       id,
       asBase,
       snapshot: held?.snapshot === undefined ? undefined : withChange(held.snapshot, change),
+      ...(held === undefined ? {} : { parent: held.id }),
       ...(trouble === undefined ? {} : { trouble }),
     });
   }
   return new Map(
-    states.map(({ id, snapshot, trouble }) => [
+    states.map(({ id, snapshot, parent, trouble }) => [
       id,
       {
         ...(snapshot === undefined ? {} : { snapshot }),
+        ...(parent === undefined ? {} : { parent }),
         ...(trouble === undefined ? {} : { trouble }),
       },
     ]),
