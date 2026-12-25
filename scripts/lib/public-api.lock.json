@@ -7962,6 +7962,7 @@
       "PropertyAsyncError": {"hash":"08ab63ceb6c266a8","shape":{"kind":"class","head":"c45f1659","members":{"name":"68ca80a7"},"ctor":[]}},
       "PropertyFailedError": {"hash":"4ae77b9e43e8d8ed","shape":{"kind":"class","head":"5a815bb3","members":{"input":"2456a234","name":"ffa77ee2"},"ctor":["{input=2456a234,original=2456a234,reason=1fb0a448,run=4e57c805,runs=4e57c805,seed=4e57c805,shrinkSteps=4e57c805}"]}},
       "PropertyOptions": {"hash":"98a73a4a1d183c35","shape":{"kind":"members","head":"d009358e","members":{"maxShrinks":"?4e57c805","runs":"?4e57c805","seed":"?4e57c805"}}},
+      "PushEventFailedError": {"hash":"1e963c576ef4a700","shape":{"kind":"class","head":"4f113ce9","members":{},"ctor":["{failure=b9588ac3,scope=1fb0a448}"]},"released":null},
       "PushNoActiveWorkerError": {"hash":"a42850bc434e529a","shape":{"kind":"class","head":"2aebf480","members":{},"ctor":["4ebc0903"]}},
       "PushWorkerAmbiguousError": {"hash":"6c497cdd7a1231fb","shape":{"kind":"class","head":"3007fcec","members":{},"ctor":["{origin=1fb0a448,scopes=f8639a23}"]}},
       "QueryPlanUnavailableError": {"hash":"1dc908e76bbcda88","shape":{"kind":"class","head":"3d0ad2cf","members":{},"ctor":["473287f8"]}},

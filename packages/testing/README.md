@@ -1350,7 +1350,8 @@ their declarations, and refuses a literal, a missing deadline or a sum without t
 
 `As of 2026-12`. Two free functions over the e2e browser's session, never members of `E2eSession`
 (an app may implement that shape itself): `deliverPush(session, { origin, data, scope?, tab?,
-timeoutMs? })` runs the `push` listener of the page's active service worker on `origin`, and
+timeoutMs? })` runs the `push` listener of the page's active service worker on `origin` and resolves
+once that event is over (a listener that fails is `X_TEST_PUSH_EVENT_FAILED`), and
 `grantPermissions(session, { origin, permissions, context? })` grants what a headless profile never
 grants by itself — `notifications`, without which the listener's `showNotification` rejects.
 
@@ -1363,7 +1364,13 @@ await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
 const origin = new URL(page.url()).origin;
 await grantPermissions(session, { origin, permissions: ['notifications'] });
 await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+const shown = await page.evaluate(
+  'navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((all) => all.map((n) => n.title))',
+);
 ```
+
+Read the notification after it, once. `getNotifications()` deletes what is stored and not on display
+yet, so a read while the listener is still showing one can remove it for good.
 
 `permissions` is the whole set for that origin and context: a later call replaces it, so grant
 `notifications` and `geolocation` in one call. A session the harness did not build is

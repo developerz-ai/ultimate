@@ -88,6 +88,7 @@
 - `@ultimat3/testing`: `reusableDatabase` takes its snapshot in 5 statements, not two a table, and a reset empties only the tables that hold rows. On 65 tables: a snapshot 2.0 to 0.3 s of CPU, a reset 0.3 to 0.1 s (`As of 2026-12-24`).
 - `@ultimat3/time`: `formatRelative()` counts whole calendar units, and says "next month", "last year" or "next week" only where the calendar agrees. 1 January to 31 January is "in 4 weeks", and most dates 7 to 13 days away are "in 1 week".
 - `@ultimat3/ui`: `<RelativeTime>`, and the admin's `relative-time` column, say what `formatRelative()` says, counted on the calendar of the component's `timeZone`. It rounded, in blocks of 30 and 365 days: 23 months ago read "2 years ago", and two midnights ago could read "yesterday".
+- `@ultimat3/testing`: an e2e test whose `push` listener fails is now red at `deliverPush`, with the new `X_TEST_PUSH_EVENT_FAILED` and the worker's own error in its cause. It passed in silence before, or failed later on a notification that never came. It is raised when the listener throws, the work it gives `waitUntil` is refused, the worker stops, or the event is not over within `timeoutMs`. What to do: for `No notification permission has been granted`, call `grantPermissions(session, { origin, permissions: ['notifications'] })` before the push; for any other error, fix the listener. A test about a failing listener expects the code. After `deliverPush`, read the notification once, and drop any loop or wait around that read.
 
 ### Fixed
 
@@ -219,3 +220,4 @@
 - `@ultimat3/testing`: the scrape driver conformance suite accepts a driver that answers a `<select>`'s first option where nothing was chosen, as a browser does.
 - `@ultimat3/ui`, `@ultimat3/money`, `@ultimat3/time`, `@ultimat3/i18n`, `@ultimat3/effects`: an island that shows a price, a date or a component no longer carries core's error titles: about 5.9 kB less each on the reference app, 2.2 kB gzipped (`As of 2026-12-24`).
 - `@ultimat3/ui`: `uiCatalog(t)` cuts the design system's strings once per translator, 266.5 to 0.14 us a call (`As of 2026-12-24`).
+- `@ultimat3/testing`: `deliverPush` resolves once the worker's `push` event is over, not when the browser has taken the message. A test that read the notification back had to start while it was still being shown, and `registration.getNotifications()` deletes a notification that is stored and not on display yet: now and then it was gone for good (#1884).

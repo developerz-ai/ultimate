@@ -1,9 +1,9 @@
-// Single responsibility: the two refusals of `deliverPush(session, …)` (`cdp-e2e-push.ts`) —
-// `X_TEST_PUSH_NO_ACTIVE_WORKER` and `X_TEST_PUSH_WORKER_AMBIGUOUS`. The CODES are declared in
-// `errors.ts`, the package's registry, which re-exports these classes. Split from `errors.ts` at
-// the 500-line ceiling.
+// Single responsibility: the refusals of `deliverPush(session, …)` (`cdp-e2e-push.ts`): no worker to
+// push to, more than one, and a push that was sent and did not end well. Their CODES are declared in
+// `errors.ts`, the package's registry, which re-exports these classes (split at its 500-line ceiling).
 
 import { renderCauseValue, UltimateError } from '@ultimat3/core';
+import type { PushFailure } from './cdp-push-end';
 
 /** One registration a refusal reports: its scope (origin and path only) and its state. */
 export interface ReportedRegistration {
@@ -77,6 +77,66 @@ export class PushWorkerAmbiguousError extends UltimateError {
       code: 'X_TEST_PUSH_WORKER_AMBIGUOUS',
       cause: `${String(input.scopes.length)} active service workers on ${renderCauseValue(input.origin)}: ${input.scopes.map(renderCauseValue).join(', ')}; a push naming only the origin cannot choose, so nothing was sent`,
       fix: "await deliverPush(session, { origin, scope: '<one of the scopes the cause names>', data })",
+    });
+  }
+}
+
+/** How a push that WAS sent failed: as Chrome ended its event, or not ended by the budget. */
+export type PushEventFailure =
+  | PushFailure
+  | {
+      readonly reason: 'late';
+      /** Whether Chrome reported the event as handed to the worker. */
+      readonly dispatched: boolean;
+      readonly errors: readonly string[];
+      readonly budgetMs: number;
+    };
+
+const whatFailed = (failure: PushEventFailure): string => {
+  switch (failure.reason) {
+    case 'status':
+      return `the browser ended its push event as ${renderCauseValue(failure.status)}`;
+    case 'threw':
+      return 'its push listener threw';
+    case 'stopped':
+      return 'it stopped while its push event was running';
+    case 'late':
+      return failure.dispatched
+        ? `its push event had not ended within ${String(failure.budgetMs)}ms (this one, or an earlier one still running there)`
+        : `the browser had not handed it the event within ${String(failure.budgetMs)}ms`;
+  }
+};
+
+/** Chrome's words for a `showNotification` the origin has no permission for. */
+const NO_PERMISSION = 'No notification permission has been granted';
+
+const eventFix = (failure: PushEventFailure): string => {
+  if (failure.errors.some((error) => error.includes(NO_PERMISSION))) {
+    return "await grantPermissions(session, { origin, permissions: ['notifications'] }); await deliverPush(session, { origin, data })";
+  }
+  if (failure.reason === 'late') {
+    return `await deliverPush(session, { origin, data, timeoutMs: ${String(failure.budgetMs * 2)} }) — if the listener was still at work; one that gives waitUntil a promise nothing settles never ends`;
+  }
+  return 'await tab.evaluate("navigator.serviceWorker.ready.then((ready) => ready.active.scriptURL)") — the script whose push listener to fix';
+};
+
+/**
+ * `deliverPush(session, …)` sent the message and the worker's `push` event did not end well: the
+ * listener threw or its `waitUntil` work was refused, the worker stopped, or nothing had ended by
+ * the budget. The worker's own uncaught errors are the cause's last words: a refused
+ * `showNotification` says there that the origin has no permission.
+ */
+export class PushEventFailedError extends UltimateError {
+  constructor(input: { readonly scope: string; readonly failure: PushEventFailure }) {
+    const { errors } = input.failure;
+    const said =
+      errors.length === 0
+        ? 'it reported no error'
+        : `it reported ${errors.map(renderCauseValue).join(', ')}`;
+    super({
+      code: 'X_TEST_PUSH_EVENT_FAILED',
+      cause: `the service worker at ${renderCauseValue(input.scope)} was sent the push, and ${whatFailed(input.failure)}; ${said}`,
+      fix: eventFix(input.failure),
     });
   }
 }
