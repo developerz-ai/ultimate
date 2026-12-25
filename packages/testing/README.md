@@ -679,7 +679,8 @@ the scope ends, a failed test included; `db.drop()` is the same call spelled by 
 
 The first worker creates the template under a Postgres advisory lock and migrates it; every
 worker then clones it copy-on-write, under the same lock — a clone waits only 5 s for a session on
-the template to leave, and the next worker's migration holds one. With no Postgres configured it falls back to PGlite, so
+the template to leave, and the next worker's migration holds one. With `rowSecurity`, the two roles are prepared under a second
+lock, one for all templates: a role belongs to the whole server. With no Postgres configured it falls back to PGlite, so
 `bun test` works on a laptop with nothing installed.
 
 **The gate shards; a bare `bun test` does not.** `As of 2026-08`:

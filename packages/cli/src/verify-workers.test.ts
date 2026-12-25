@@ -2,7 +2,7 @@
 // drives the step engine and this drives one flag reader — and the engine's file is at the line
 // ceiling, so a third bound assertion could not have landed beside it.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun ships no `Bun.*` equivalent for either: `mkdtemp`/`rm` own a throwaway root's lifetime.
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { readWorkers, verifyCommand } from './cmd-verify';
+import * as concurrency from './concurrency-budget';
 import type { Runner } from './exec';
 import type { ParsedArgs } from './parse';
 import { parseArgs } from './parse';
-import { availableCpus, WORKER_CEILING, WORKER_FLOOR } from './test-workers';
+import { WORKER_CEILING, WORKER_FLOOR } from './test-workers';
 import { bareTestStep, resetTestDiscovery } from './verify-tests';
 
 const args = (value: string): ParsedArgs =>
@@ -68,8 +69,19 @@ afterAll(() => {
 });
 
 describe('unit · the width a step names', () => {
-  // A plan of several workers over one file: `1 of 6 workers` read like a machine limit.
-  test.skipIf(availableCpus() < 2)('fewer files than the plan is one worker per file', async () => {
+  const GIB = 1024 ** 3;
+
+  /** What the step says about one file on a machine of four cores and this much memory. */
+  const widthOn = async (gib: number): Promise<string | undefined> => {
+    const env = { ULTIMATE_TEST_SLOTS: '0', ULTIMATE_HEAVY_CORES: '4' };
+    const memory = { bytes: gib * GIB, source: 'machine' } as const;
+    // Handed in: this process may run under a memory cap that holds one worker whatever `env` says.
+    const readings = spyOn(concurrency, 'budgetReadings').mockReturnValue({
+      env,
+      cpu: { cpus: 4, source: 'machine' },
+      memory,
+      budget: concurrency.memoryBudget(env, 4, memory, memory.bytes),
+    });
     const root = await mkdtemp(join(tmpdir(), 'x-verify-width-'));
     try {
       resetTestDiscovery();
@@ -82,15 +94,20 @@ describe('unit · the width a step names', () => {
         stderr: '',
         durationMs: 0,
       });
-      const outcome = await bareTestStep('contract').run({
-        root,
-        runner,
-        env: { ULTIMATE_TEST_MEMORY_BUDGET: '8g', ULTIMATE_TEST_SLOTS: '0' },
-      });
-      expect(outcome.widthReason).toStartWith('1 worker, one per file (plan: ');
+      return (await bareTestStep('contract').run({ root, runner, env })).widthReason;
     } finally {
+      readings.mockRestore();
       resetTestDiscovery();
       await rm(root, { recursive: true, force: true });
     }
+  };
+
+  // A plan of several workers over one file: `1 of 6 workers` read like a machine limit.
+  test('fewer files than the plan is one worker per file', async () => {
+    expect(await widthOn(16)).toStartWith('1 worker, one per file (plan: 3 workers = min(cpu 3, ');
+  });
+
+  test('and on a machine that holds one worker, the machine is what binds', async () => {
+    expect(await widthOn(3)).toStartWith('1 worker = min(');
   });
 });
