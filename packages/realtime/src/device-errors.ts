@@ -12,17 +12,36 @@ export const DEVICE_MAX_DEADLINE_MS = 600_000;
 const idArg = (deviceId: string): string => renderFixShellArg(deviceId, '<deviceId>');
 
 /**
- * No socket is open for this device, for this tenant, on any node. Answered at once — never by
- * waiting out the deadline — and identically for a device of another tenant, so a request cannot
- * learn that a device id exists somewhere it may not reach.
+ * The device could not be reached, for this tenant, on any node: either nothing was handed over (no
+ * socket, a contested socket, too many unanswered requests, or a dropped frame) or the frame was
+ * handed over and no answer will come (the socket closed or this process stopped). `delivered` says
+ * which, so a caller can decide whether retrying a write is safe without reading `cause`. The
+ * refusal is answered at once, never by waiting out the deadline, and is identical for a device of
+ * another tenant, so a request cannot learn that a device id exists somewhere it may not reach.
  */
 export class DeviceOfflineError extends RealtimeError {
-  constructor(args: { path: string; deviceId: string; reason: string }) {
+  /** `false`: nothing ran, retry is safe. `true`, also when nobody knows: the device may have run it. */
+  readonly delivered: boolean;
+  /**
+   * The same for a reader of the serialized error (`--json`, a stored job failure). Set here and not
+   * through `RealtimeError`: every island loads that class, and no browser builds this error.
+   */
+  override readonly meta: Readonly<Record<string, unknown>>;
+
+  constructor(args: { path: string; deviceId: string; reason: string; delivered?: boolean }) {
+    const device = JSON.stringify(args.deviceId);
+    const delivered = args.delivered ?? true;
     super({
       code: 'X_DEVICE_OFFLINE',
-      cause: `deviceSocket("${args.path}") holds no open socket for device ${JSON.stringify(args.deviceId)} under the caller's tenant: ${args.reason}`,
-      fix: `x doctor --json   # then retry deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) once the device redials; across replicas every role needs NATS_URL set (or one transport in apps/<app>/runtime.ts)`,
+      cause: delivered
+        ? `deviceSocket("${args.path}") gets no answer from device ${device}, which may have run the request: ${args.reason}`
+        : `deviceSocket("${args.path}") holds no open socket for device ${device} under the caller's tenant: ${args.reason}`,
+      fix: delivered
+        ? `x doctor --json   # then, once the device redials, ask it whether the request ran before deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) sends a write again`
+        : `x doctor --json   # then retry deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) once the device redials; across replicas every role needs NATS_URL set (or one transport in apps/<app>/runtime.ts)`,
     });
+    this.delivered = delivered;
+    this.meta = { delivered };
   }
 }
 

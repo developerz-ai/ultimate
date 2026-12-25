@@ -158,8 +158,9 @@ export class DeviceHost implements DeviceBusHandlers {
     if (held === undefined) return;
     this.#held.delete(socketId);
     this.#options.hooks?.closed(ws.data, held.reason ?? PEER_CLOSED);
+    // The frame was written to this socket before it closed: the device may have acted on it.
     for (const [id, asked] of held.requests)
-      this.#offline(asked.from, id, 'the device disconnected');
+      this.#offline(asked.from, id, 'the device disconnected', true);
     const key = deviceKey(tenant, grant.deviceId);
     if (this.#byDevice.get(key) !== socketId) return;
     this.#byDevice.delete(key);
@@ -320,8 +321,12 @@ export class DeviceHost implements DeviceBusHandlers {
     return ws.send(JSON.stringify(frame)) !== 0;
   }
 
-  #offline(to: string, id: string, reason: string): void {
-    this.#background(this.#options.bus.reply(to, { kind: 'offline', id, reason }), 'device.reply');
+  /** `delivered` defaults to false: every caller that never handed a frame over says nothing. */
+  #offline(to: string, id: string, reason: string, delivered = false): void {
+    this.#background(
+      this.#options.bus.reply(to, { kind: 'offline', id, reason, delivered }),
+      'device.reply',
+    );
   }
 
   #registrationTtl(): number {

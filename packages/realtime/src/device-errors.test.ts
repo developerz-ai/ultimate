@@ -3,7 +3,11 @@
 // And a wire refusal names the side to update: an unversioned node is the old one, not the agent.
 
 import { describe, expect, test } from 'bun:test';
-import { DeviceRequestTimeoutError, DeviceWireVersionError } from './device-errors';
+import {
+  DeviceOfflineError,
+  DeviceRequestTimeoutError,
+  DeviceWireVersionError,
+} from './device-errors';
 
 const fixFor = (deadlineMs: number): string =>
   new DeviceRequestTimeoutError({ path: '/link', deviceId: 'dev-1', deadlineMs }).fix;
@@ -16,6 +20,40 @@ describe('unit · X_DEVICE_REQUEST_TIMEOUT fix', () => {
   test('never suggests a deadline past the 600000ms ceiling', () => {
     expect(fixFor(400_000)).toContain('{ deadlineMs: 600000 }');
     expect(fixFor(600_000)).toContain('{ deadlineMs: 600000 }');
+  });
+});
+
+describe('unit · X_DEVICE_OFFLINE delivery state', () => {
+  const offline = (delivered?: boolean): DeviceOfflineError =>
+    new DeviceOfflineError({
+      path: '/link',
+      deviceId: 'dev-1',
+      reason: 'the device disconnected',
+      ...(delivered === undefined ? {} : { delivered }),
+    });
+
+  test('reads as delivered when the producer says nothing: a retry is safe only when known to be', () => {
+    expect(offline().delivered).toBe(true);
+  });
+
+  test('the serialized error says it too: a stored failure has no property to read', () => {
+    for (const delivered of [true, false]) {
+      expect(JSON.parse(JSON.stringify(offline(delivered))).meta).toEqual({ delivered });
+    }
+  });
+
+  test('the fix offers a plain retry only where nothing was handed over', () => {
+    expect(offline(false).fix).toContain('then retry deviceLink.request(');
+    expect(offline(true).fix).toContain('ask it whether the request ran before');
+    expect(offline(true).cause).toContain('may have run the request');
+  });
+
+  test('reports delivered when the frame was handed over', () => {
+    expect(offline(true).delivered).toBe(true);
+  });
+
+  test('reports not delivered explicitly', () => {
+    expect(offline(false).delivered).toBe(false);
   });
 });
 
