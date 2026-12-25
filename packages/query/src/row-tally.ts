@@ -1,6 +1,6 @@
 // Single responsibility: what one read's row rule did about its rows, taken together. An error about
-// one row leaves that row out; a rule that answered about none of them fails the read, and an answer
-// a row was left out of is served and never kept.
+// one row leaves that row out; a rule that threw on more rows than it let through fails the read, and
+// an answer a row was left out of is served and never kept.
 
 import { InternalError, isUltimateError } from '@ultimat3/core';
 
@@ -31,28 +31,34 @@ export const isAboutRow = (error: unknown): boolean =>
  * asks it once the last one was asked about. One tally per read, never per row.
  */
 export class RowTally {
-  #answered = false;
-  #threw: { readonly error: unknown } | undefined;
+  #admitted = 0;
+  #failed = 0;
+  #first: { readonly error: unknown } | undefined;
 
   /** The rule said yes or no to a row. */
-  answered(): void {
-    this.#answered = true;
+  answered(admitted: boolean): void {
+    if (admitted) this.#admitted += 1;
   }
 
   /** The rule threw an error about a row, which is left out. */
   threw(error: unknown): void {
-    this.#threw ??= { error };
+    this.#failed += 1;
+    this.#first ??= { error };
   }
 
-  /** The rule threw on every row it was asked about: it is the rule then, not a row. */
+  /**
+   * It is the rule, not a row: it threw on more rows than it let through. A row it refused says
+   * nothing for it, since a rule may refuse before it comes to the part that fails, and a list of
+   * the few it happened to answer about would read as "there are no others".
+   */
   get undecided(): { readonly error: unknown } | undefined {
-    return this.#answered ? undefined : this.#threw;
+    return this.#failed > this.#admitted ? this.#first : undefined;
   }
 
   /** The rows it let through, once it was asked about all of them. Raises when it is `undecided`. */
   settle(rows: readonly object[]): readonly object[] {
     if (this.undecided !== undefined) throw this.undecided.error;
-    if (this.#threw !== undefined) short.add(rows);
+    if (this.#failed > 0) short.add(rows);
     return rows;
   }
 }

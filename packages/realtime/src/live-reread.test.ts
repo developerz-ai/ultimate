@@ -11,7 +11,7 @@ import type { LiveCursor } from './cursor';
 import type { LiveRow } from './json';
 import { liveQueryDefinition } from './live-definition';
 import { LiveQueryRegistry } from './live-query';
-import { REREAD_WIDTH } from './live-reread';
+import { QUERY_READ_WIDTH } from './read-places';
 import { SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
 import { FRAME_LIMITS } from './wire-version';
@@ -124,16 +124,16 @@ beforeEach(() => {
 });
 
 describe('the reads behind a live change', () => {
-  test('are so many at once on a node, however many windows it moved', async () => {
+  test('are so many at once a query, however many of its windows it moved', async () => {
     const registry = node();
-    const rooms = Array.from({ length: REREAD_WIDTH * 3 }, (_, at) => `r${String(at)}`);
+    const rooms = Array.from({ length: QUERY_READ_WIDTH * 3 }, (_, at) => `r${String(at)}`);
     const pages = [];
     for (const room of rooms) pages.push(await open(registry, room));
     reads = 0;
     most = 0;
     await registry.deliver(inserted('a'));
     expect(reads).toBe(rooms.length);
-    expect(most).toBe(REREAD_WIDTH);
+    expect(most).toBe(QUERY_READ_WIDTH);
     for (const { ws } of pages) expect(typesOf(ws)).toEqual(['patch']);
   });
 

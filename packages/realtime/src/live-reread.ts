@@ -1,65 +1,78 @@
 // The read one change asks of a window. A change says THAT the rows moved, never what they are: the
 // feed hands over the stored row, and only the query's `sql` says which of it is shown and how. So
 // the window is read, in its lane, and what moved goes out as the patches between the two reads.
+// Whoever asked for the read: a change, a page that was opened, or a repair.
 
-import { type FlightGate, flightGate } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import type { RowPatch } from './json';
-import type { NamedWrite } from './live-fanout';
+import type { FanoutDeps, FanoutResult } from './live-fanout';
+import { markAll, type NamedWrite, sendMoved } from './live-send';
 import { bridgeChange } from './matcher-bridge';
-import { type QueryEntry, refillWindowInLane } from './query-window';
-import { diffWindows, namePatch } from './window-diff';
-
-/**
- * Reads one node runs at once because of changes, for `REPAIR_WIDTH`'s reason: one write can move
- * every window over its table, and a read for each at the same moment is a queue on the pool that
- * the requests stand behind.
- */
-export const REREAD_WIDTH = 8;
-
-/** One gate per node, by what its registry hands every fanout. */
-const gates = new WeakMap<object, FlightGate>();
-
-function gateOf(node: object): FlightGate {
-  const held = gates.get(node);
-  if (held !== undefined) return held;
-  // No bound on who waits: a lane waits with one read, so there are never more than windows.
-  const gate = flightGate(
-    { maxConcurrent: REREAD_WIDTH, maxQueued: Number.MAX_SAFE_INTEGER },
-    { subject: 'live window reads' },
-  );
-  gates.set(node, gate);
-  return gate;
-}
+import { type Landing, placed, type QueryEntry, readInLane } from './query-window';
+import { namePatch } from './window-diff';
+import { floorHere, placeOf, stateOf } from './window-version';
 
 /** The changes a window's last read returned ahead of the feed: after `from`, up to its own lsn. */
 const ahead = new WeakMap<QueryEntry, { from: string; readonly to: string }>();
 
 /**
- * Reads the window `change` moved, and answers what moved. In the caller's lane, so the rows under
- * the read are the ones its subscribers were last sent.
+ * Reads the window `change` moved, and sends what moved. In the caller's lane, so the rows under the
+ * read are the ones its subscribers were last sent.
  *
  * The rows are as of the READ, which may be later than the change: the window takes the position the
  * read claims, and what the feed still brings from before it is `coveredByRead`'s. A node that claims
  * none reads again for the next change, and finds nothing moved.
  */
-export function moveByRead(
+export async function moveByRead(
+  deps: FanoutDeps,
   entry: QueryEntry,
   change: ChangeEvent,
-  node: object,
-): Promise<readonly RowPatch[]> {
-  return gateOf(node).run(async () => {
-    const before = entry.rows;
-    await refillWindowInLane(entry);
-    if (entry.lsn > change.lsn) ahead.set(entry, { from: change.lsn, to: entry.lsn });
-    else entry.lsn = change.lsn;
-    const id = (change.after ?? change.before)?.id;
-    return diffWindows(before, entry.rows, {
-      lsn: entry.lsn,
-      touched: new Set(id === undefined ? [] : [id]),
-      rowKey: entry.rowKey,
-    });
-  });
+  named: readonly NamedWrite[],
+): Promise<FanoutResult> {
+  const { moved } = await readInLane(entry);
+  if (entry.lsn > change.lsn) ahead.set(entry, { from: change.lsn, to: entry.lsn });
+  else entry.lsn = change.lsn;
+  // The row the change is about is named even as it was: a change to a column no read returns is
+  // still that row's, and another read may have brought its new values already.
+  const { id } = change.after ?? change.before ?? {};
+  const about = id === undefined || moved.some((patch) => patch.id === id) ? [] : nameOf(entry, id);
+  const patches = placed(entry, [...moved, ...about]);
+  return await sendMoved(deps, entry, { patches, at: change.at, writes: byRow(named), named });
+}
+
+/** The row `id` of the window as an `update` of no column; nothing for one it does not hold. */
+function nameOf(entry: QueryEntry, id: string): readonly RowPatch[] {
+  const index = entry.rows.findIndex((row) => row.id === id);
+  const row = entry.rows[index];
+  const { rowKey } = entry;
+  return row === undefined ? [] : [namePatch(row, index, { lsn: placeOf(entry), rowKey })];
+}
+
+/**
+ * A read nobody's change asked for landed on a window pages are open on: each is sent what it moved.
+ *
+ * One that moved rows and no position saw a commit whose change is still to come. Where a cursor names
+ * the position alone it no longer says which rows it stands for, so the retained ring refuses it.
+ */
+export async function landRead(
+  deps: FanoutDeps,
+  entry: QueryEntry,
+  { moved, from }: Landing,
+): Promise<number> {
+  const further = entry.lsn > from;
+  if (further) ahead.set(entry, { from, to: entry.lsn });
+  const retained = further || stateOf(entry).byRead;
+  if (!retained && moved.length > 0) floorHere(deps.source, entry);
+  const at = deps.clock.now().getTime();
+  try {
+    const said = { patches: moved, at, writes: () => [], named: [], retained };
+    return (await sendMoved(deps, entry, said)).sent;
+  } catch (error) {
+    // Told to some, perhaps: nobody here holds the window for certain.
+    markAll(entry);
+    deps.owe?.(entry);
+    throw error;
+  }
 }
 
 /**
@@ -77,12 +90,9 @@ export function coveredByRead(
   if (read === undefined || read.to !== entry.lsn || change.lsn <= read.from) return null;
   read.from = change.lsn;
   if (!keyed || change.op === 'delete' || change.after === null) return [];
-  const { id } = change.after;
-  const index = entry.rows.findIndex((row) => row.id === id);
-  const row = entry.rows[index];
   // Asked of the matcher too: a row of another relation may spell the same id.
-  if (row === undefined || !bridgeChange(entry.shape, entry.matcher, change, entry.rows)) return [];
-  return [namePatch(row, index, entry)];
+  if (!bridgeChange(entry.shape, entry.matcher, change, entry.rows)) return [];
+  return nameOf(entry, change.after.id);
 }
 
 /**

@@ -390,11 +390,14 @@ every projection because `@ultimat3/entity` answers it as a server-only (non-enu
   check `from()` runs over a filter, with `readRelation(name)` for the declared column kinds.
 - `queryRowAdmitted(policy, { actor, input, ctx, query, row }, surface)` is the one question about a row,
   asked here and by the live gate. A rule that throws an error about the row did not admit it: the row is
-  left out, the others are served, and the error is reported once per query, rule and code or class
-  (`query.policy.rule_threw`, with the `id` of the first such row). Which errors those are is a closed
-  list, `isAboutRow` in `row-tally.ts`; any other fails the read. So does a rule that threw on every row
-  it was asked about: `RowTally`, the optional last argument, is how a caller that reads several rows
+  left out, the others are served, and the error is reported per query, rule and code or class
+  (`query.policy.rule_threw`, with the `id` of the row it is met on first), and again every ten minutes
+  while it goes on, with how many `rows` were left out. Which errors those are is a closed
+  list, `isAboutRow` in `row-tally.ts`; any other fails the read. So does a rule that threw on more
+  rows than it let through: `RowTally`, the optional last argument, is how a caller that reads several rows
   hears it. An answer a row was left out of is served and stored nowhere, the request memo included.
+- `commitReader()` asks the database which commits a read begun now would hold (`seen-commits.ts`): the
+  change stream tells of one before other sessions see it, and a `sync` node reads because of it.
 - A rule that reads a column the rows do not carry decides on `undefined`: `query.policy.column_unselected`
   names the query and the column once. Select it, or ask with `'hidden' in row`.
 

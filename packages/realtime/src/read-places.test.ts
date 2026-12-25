@@ -1,0 +1,107 @@
+// Who a read that does not answer may hold up: its own query, and nobody else.
+
+import { describe, expect, test } from 'bun:test';
+import { QUERY_READ_WIDTH, REREAD_WIDTH, ReadPlaces } from './read-places';
+import type { Scheduler } from './thundering-herd';
+import { turns } from './turns-fixture';
+
+const signal = new AbortController().signal;
+const never = (): Promise<never> => new Promise(() => undefined);
+
+/** Timers that go off when the test says so. */
+function timers(): { schedule: Scheduler; fire: () => void; armed: () => number } {
+  let armed: (() => void)[] = [];
+  return {
+    schedule: (run) => {
+      armed.push(run);
+      return () => {
+        armed = armed.filter((held) => held !== run);
+      };
+    },
+    fire: () => {
+      const due = armed;
+      armed = [];
+      for (const run of due) run();
+    },
+    armed: () => armed.length,
+  };
+}
+
+const queries = (count: number) => Array.from({ length: count }, (_, at) => ({ name: `q${at}` }));
+
+describe('the places of a node', () => {
+  test('one query has a few of them, whoever asked, and the others keep theirs', async () => {
+    const places = new ReadPlaces(timers().schedule);
+    const [slow, other] = queries(2);
+    if (slow === undefined || other === undefined) return expect.unreachable('two queries');
+    let begun = 0;
+    for (let at = 0; at < REREAD_WIDTH * 2; at += 1) {
+      void places.run(slow, at % 2 === 0 ? 'rerun' : 'snapshot', signal, () => {
+        begun += 1;
+        return never();
+      });
+    }
+    await turns(1);
+    expect(begun).toBe(QUERY_READ_WIDTH);
+    expect(QUERY_READ_WIDTH).toBeLessThan(REREAD_WIDTH);
+    expect(await places.run(other, 'rerun', signal, async () => 'read')).toBe('read');
+  });
+
+  test('a read that takes long gives the node its place back and keeps its query’s', async () => {
+    const time = timers();
+    const places = new ReadPlaces(time.schedule);
+    const slow = queries(REREAD_WIDTH);
+    for (const query of slow) void places.run(query, 'rerun', signal, never);
+    let read = false;
+    const waiting = places.run({ name: 'other' }, 'rerun', signal, async () => {
+      read = true;
+    });
+    await turns(1);
+    expect(read).toBe(false);
+    time.fire();
+    await waiting;
+    expect(read).toBe(true);
+    // Its own query still counts it.
+    let more = 0;
+    for (let at = 0; at < QUERY_READ_WIDTH; at += 1) {
+      void places.run(slow[0] ?? {}, 'snapshot', signal, () => {
+        more += 1;
+        return never();
+      });
+    }
+    await turns(1);
+    expect(more).toBe(QUERY_READ_WIDTH - 1);
+  });
+
+  test('a read is answered as it settles, and leaves no timer behind', async () => {
+    const time = timers();
+    const places = new ReadPlaces(time.schedule);
+    expect(await places.run({}, 'rerun', signal, async () => 7)).toBe(7);
+    const failed = places.run({}, 'rerun', signal, () =>
+      Promise.reject(new TypeError('no connection')),
+    );
+    await expect(failed).rejects.toThrow('no connection');
+    expect(time.armed()).toBe(0);
+  });
+
+  test('one given up while it waits leaves the line, and never runs', async () => {
+    const places = new ReadPlaces(timers().schedule);
+    const query = {};
+    const given = new AbortController();
+    const answers: ((answer: string) => void)[] = [];
+    const held = Array.from({ length: QUERY_READ_WIDTH }, () =>
+      places.run(query, 'snapshot', signal, () => new Promise((done) => answers.push(done))),
+    );
+    let ran = false;
+    const waiting = places.run(query, 'rerun', given.signal, async () => {
+      ran = true;
+    });
+    await turns(1);
+    given.abort(new RangeError('late'));
+    await expect(waiting).rejects.toThrow('late');
+    for (const answer of answers) answer('read');
+    await Promise.all(held);
+    await turns(1);
+    expect(ran).toBe(false);
+  });
+});

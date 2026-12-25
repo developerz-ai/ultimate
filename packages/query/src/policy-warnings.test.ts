@@ -21,6 +21,7 @@ import {
   ROW_COLUMN_UNSELECTED,
   ROW_RULE_THREW,
   ROW_RULE_UNASKED,
+  reportRowRuleThrew,
   resetPolicyWarnings,
   SCOPE_NODES_UNREAD,
 } from './policy-warnings';
@@ -357,6 +358,20 @@ describe('a row on which the rule throws', () => {
     expect(reporter.events).toHaveLength(1);
   });
 
+  test('is said again while it goes on, with how many were left out since', () => {
+    const met = { row: { id: 'p2' }, error: new TypeError('no author'), surface: 'http' } as const;
+    const minutes = (at: number): number => at * 60_000;
+    for (const at of [0, 1, 5, 9]) reportRowRuleThrew('posts', 'post:read', met, minutes(at));
+    expect(warned.map((line) => line['rows'])).toEqual([1]);
+    reportRowRuleThrew('posts', 'post:read', met, minutes(10));
+    reportRowRuleThrew('posts', 'post:read', met, minutes(11));
+    expect(warned.map((line) => line['rows'])).toEqual([1, 4]);
+    expect(reporter.events).toHaveLength(2);
+    // Another class of error is another line, and counts for itself.
+    reportRowRuleThrew('posts', 'post:read', { ...met, error: new RangeError('x') }, minutes(11));
+    expect(warned.map((line) => line['rows'])).toEqual([1, 4, 1]);
+  });
+
   test('an error with no row in hand is still the caller’s: nothing was decided', async () => {
     const target = posts(
       can<unknown, Post>('post:read', () => {
@@ -382,8 +397,8 @@ describe('a row on which the rule throws', () => {
       });
     });
     const orphans: readonly Post[] = [
-      ...Array.from({ length: 1_100 }, (_, at) => ({ id: `o${at}`, author: null })),
-      { id: 'p1', author: { id: 'me' } },
+      ...Array.from({ length: 900 }, (_, at) => ({ id: `o${at}`, author: null })),
+      ...Array.from({ length: 900 }, (_, at) => ({ id: `p${at}`, author: { id: 'me' } })),
     ];
     const over = (name: string, policy: Policy<unknown, Post>, rows: readonly Post[]) =>
       registerQuery(
@@ -395,9 +410,8 @@ describe('a row on which the rule throws', () => {
           sql: () => from<Post>('posts', rows).orderBy('id').limit(2_000),
         }),
       );
-    expect(idsOf(await runQuery(over('orphans', naming, orphans), {}, { ctx: ctx() }))).toEqual([
-      'p1',
-    ]);
+    const served = await runQuery(over('orphans', naming, orphans), {}, { ctx: ctx() });
+    expect(served).toHaveLength(900);
     expect(reporter.events).toHaveLength(1);
     await runQuery(over('other', byAuthor, POSTS), {}, { ctx: ctx() });
     expect(warned.map((each) => each['query'])).toEqual(['orphans', 'other']);

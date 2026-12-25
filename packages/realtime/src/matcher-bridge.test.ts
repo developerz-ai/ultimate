@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { clearRegistry, entity, text, uuid } from '@ultimat3/entity';
 import type { ChangeEvent } from './changefeed';
 import { formatLsn } from './changefeed';
 import type { LiveRow } from './json';
@@ -209,5 +210,35 @@ describe('a patch carries the result set\u2019s columns, never the table\u2019s'
     );
     // `internalNote` changed and is dropped; `likes` changed and is kept.
     expect(result.patches[0]?.row).toEqual({ id: 'p1', likes: 2 });
+  });
+});
+
+describe('a row that moves to another tenant', () => {
+  entity('bridge_moves', { columns: { id: uuid().primaryKey(), orgId: uuid(), title: text() } });
+  afterAll(() => clearRegistry());
+  const moved: ChangeEvent = {
+    ...update,
+    table: 'bridge_moves',
+    after: { ...before, orgId: 'o2', title: 'theirs now' },
+    orgId: 'o2',
+  };
+  const of = (orgId: string): SubscriptionShape => ({
+    ...shape,
+    entities: ['bridge_moves'],
+    orgId,
+  });
+
+  test('leaves the window of the one it was of, by its id alone', () => {
+    expect(bridgeChange(of('o1'), always, moved, window)?.patches).toEqual([
+      { op: 'delete', id: 'p1', row: null, lsn: formatLsn(9) },
+    ]);
+    // Not one that never held it, nor a third tenant's, nor where the feed cannot say.
+    expect(bridgeChange(of('o1'), always, moved, [])).toBeNull();
+    expect(bridgeChange(of('o3'), always, moved, window)).toBeNull();
+    expect(bridgeChange(of('o1'), always, { ...moved, before: null }, window)).toBeNull();
+  });
+
+  test('is a change like any other to the one it went to', () => {
+    expect(bridgeChange(of('o2'), always, moved, [])?.patches).toHaveLength(1);
   });
 });

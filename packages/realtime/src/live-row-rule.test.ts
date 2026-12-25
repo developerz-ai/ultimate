@@ -151,9 +151,13 @@ describe('a row the rule throws on', () => {
   });
 });
 
-describe('a rule that answers about no row at all', () => {
+describe('a rule that throws on more rows than it lets through', () => {
   test('refuses the subscribe with its error, as the read is refused over HTTP', async () => {
     await expect(screen([usd('a'), usd('b')])).rejects.toBeUltimateError('X_CURRENCY_MISMATCH');
+    resetQueries();
+    await expect(screen([usd('a'), usd('b'), eur('c')])).rejects.toBeUltimateError(
+      'X_CURRENCY_MISMATCH',
+    );
     // An empty list has no row to ask about.
     resetQueries();
     expect((await screen([])).ids).toEqual([]);
@@ -162,7 +166,7 @@ describe('a rule that answers about no row at all', () => {
   test('empties no open screen: it keeps its rows, marked, until the rule answers again', async () => {
     const { change, patches, types, socket, registry } = await screen([eur('a'), eur('b')]);
     await change('update', eur('a'), usd('a'));
-    // The rule answers about b, so this one is the row's.
+    // The rule lets b through, so this one is the row's.
     expect(patches()).toEqual([['delete', 'a']]);
     await change('update', eur('b'), usd('b'));
     expect(patches()).toEqual([['delete', 'a']]);

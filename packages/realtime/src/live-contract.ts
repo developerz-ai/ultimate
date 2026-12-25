@@ -10,7 +10,7 @@
 // decision and every window lookup keyed differently.
 
 import type { Actor } from '@ultimat3/core';
-import type { LiveReadPhase } from '@ultimat3/query';
+import type { commitReader, LiveReadPhase } from '@ultimat3/query';
 import type { LiveCursor } from './cursor';
 import type { JsonValue, LiveRow } from './json';
 import type { IncrementalMatcher } from './matcher-bridge';
@@ -96,6 +96,12 @@ export interface LiveQueryDefinition<R extends LiveRow = LiveRow> {
    * Absent, the registry keys the window by the input as sent.
    */
   queryId?(input: JsonValue): Promise<string>;
+  /**
+   * How to ask which commits a `snapshot` begun now would hold, for a definition that reads the
+   * database its changes come from: the registry holds a change until then (`commit-door.ts`).
+   * Absent, a change is taken to be readable as it arrives.
+   */
+  readonly commits?: typeof commitReader;
 }
 
 /** Who a live subscribe is charged to: the socket's actor, else its address, on the node's clock. */

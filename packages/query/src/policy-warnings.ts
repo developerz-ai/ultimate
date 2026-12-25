@@ -8,6 +8,7 @@ import {
   logger,
   renderFixLiteral,
   reportError,
+  systemClock,
 } from '@ultimat3/core';
 import { scopedFix } from '@ultimat3/policy';
 import type { QueryPolicy, QuerySurface } from './policy-gate';
@@ -28,7 +29,10 @@ const MAX_DETAILS = 20;
 const said = new Map<string, Set<string>>();
 
 /** Test seam: every fact is said again. */
-export const resetPolicyWarnings = (): void => said.clear();
+export const resetPolicyWarnings = (): void => {
+  said.clear();
+  leftOut.clear();
+};
 
 const isNews = (line: string, query: string, detail = ''): boolean => {
   const key = `${line} ${query}`;
@@ -86,21 +90,37 @@ const kindOf = (error: unknown): string => {
   return error instanceof Error ? error.name : typeof error;
 };
 
+/** How long a rule that goes on throwing is counted before it is said again. */
+const SAY_AGAIN_MS = 10 * 60_000;
+
+/** Rows left out since the line was last written, by query, rule and code or class. */
+const leftOut = new Map<string, { said: number; rows: number }>();
+
 /**
- * A rule threw on one row, which was left out: reported once per query, rule and code or class, for
- * the row it was met on first. Never by the message, which may name the row: a table of them is one
- * report.
+ * A rule threw on one row, which was left out: reported per query, rule and code or class, for the
+ * row it is met on first, and again while it goes on, with how many were left out since. Never by the
+ * message, which may name the row: a table of them is one report.
  */
 export function reportRowRuleThrew(
   query: string,
   rule: string,
   met: { readonly row: object; readonly error: unknown; readonly surface: QuerySurface },
+  nowMs: number = systemClock.monotonic(),
 ): void {
-  if (!isNews(ROW_RULE_THREW, query, `${rule} ${kindOf(met.error)}`)) return;
+  const kind = `${rule} ${kindOf(met.error)}`;
+  const key = `${query} ${kind}`;
+  if (isNews(ROW_RULE_THREW, query, kind)) leftOut.set(key, { said: -Infinity, rows: 0 });
+  const count = leftOut.get(key);
+  if (count === undefined) return;
+  count.rows += 1;
+  if (nowMs - count.said < SAY_AGAIN_MS) return;
+  const { rows } = count;
+  leftOut.set(key, { said: nowMs, rows: 0 });
   const id: unknown = Reflect.get(met.row, 'id');
   logger.error(ROW_RULE_THREW, {
     query,
     rule,
+    rows,
     ...(typeof id === 'string' || typeof id === 'number' ? { row: String(id) } : {}),
     ...failureFields(met.error),
   });

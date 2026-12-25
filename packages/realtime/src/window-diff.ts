@@ -8,18 +8,13 @@ export interface WindowDiffOptions {
   readonly lsn: string;
   /** The record key a row travels under; `null` = its `id`. */
   readonly rowKey: ((row: LiveRow) => string) | null;
-  /**
-   * Rows the change behind this read is about. One that stayed as it was is still one `update`, as a
-   * change to a column no read returns always was (`namePatch`).
-   */
-  readonly touched: ReadonlySet<string>;
 }
 
 /** An `update` that changes no column: it says which row a write was about, and carries its `id`. */
 export function namePatch(
   row: LiveRow,
   index: number,
-  { lsn, rowKey }: Pick<WindowDiffOptions, 'lsn' | 'rowKey'>,
+  { lsn, rowKey }: WindowDiffOptions,
 ): RowPatch {
   return { op: 'update', id: row.id, row: { id: row.id }, lsn, index, ...keyOf(row, rowKey) };
 }
@@ -40,7 +35,7 @@ export function diffWindows(
   after: readonly LiveRow[],
   options: WindowDiffOptions,
 ): readonly RowPatch[] {
-  const { lsn, rowKey, touched } = options;
+  const { lsn, rowKey } = options;
   const was = new Map(before.map((row, at) => [row.id, { row, at }]));
   const stays = inPlace(after.map((row) => was.get(row.id)?.at));
   const kept = new Set(after.filter((_row, at) => stays.has(at)).map((row) => row.id));
@@ -57,7 +52,7 @@ export function diffWindows(
       return;
     }
     const columns = changedColumns(held.row, row);
-    if (Object.keys(columns).length === 0 && !touched.has(row.id)) return;
+    if (Object.keys(columns).length === 0) return;
     const named = namePatch(row, index, options);
     patches.push({ ...named, row: { ...named.row, ...columns } });
   });

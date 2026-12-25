@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { ctxOf, userActor } from '@ultimat3/core';
+import { readsPrimary, withReplicaReads } from '@ultimat3/db';
 import { can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { toLiveQuery } from './live';
 import { match } from './matcher';
 import { query } from './query';
-import { sourceFor } from './read';
+import { runQuery, sourceFor } from './read';
 import { registerQuery, resetQueries } from './registry';
 import { from } from './source';
 
@@ -46,6 +47,32 @@ describe('live query descriptor', () => {
     expect(live.reads).toEqual(['posts']);
     expect(live.limit).toBe(50);
     expect(live.sqlText).toContain('order by "createdAt" asc');
+  });
+
+  test('its read is the primary’s, whatever the sql asks for', async () => {
+    const primary: boolean[] = [];
+    const standby = registerQuery(
+      'standbyFeed',
+      query({
+        input: t.object({}),
+        policy: can('feed:read'),
+        live: true,
+        sql: () =>
+          from<Post>('posts', () =>
+            withReplicaReads(() => {
+              primary.push(readsPrimary());
+              return posts;
+            }),
+          )
+            .orderBy('createdAt')
+            .limit(50),
+      }),
+    );
+    const live = await toLiveQuery(standby, {}, { ctx: member, epoch: 'build-1' });
+    await live.execute();
+    // Over HTTP it is the sql's to say.
+    await runQuery(standby, {}, { ctx: member });
+    expect(primary).toEqual([true, false]);
   });
 
   test('policy is evaluated per subscriber, not once per query', async () => {

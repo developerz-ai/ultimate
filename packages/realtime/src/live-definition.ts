@@ -18,6 +18,7 @@ import {
 } from '@ultimat3/core';
 import {
   type AnyQuery,
+  commitReader,
   parsedQueryInput,
   QueryInputInvalidError,
   queryHash,
@@ -198,6 +199,7 @@ export function liveQueryDefinition(
     // it off the resolved matcher. This is the value for a definition asked before `prepare` ran,
     // and it matches nothing rather than guessing an entity.
     entities: [],
+    commits: commitReader,
     queryId,
     prepare: async (input) => {
       const { matcher, rowEntity, rowKey } = await resolve(input);

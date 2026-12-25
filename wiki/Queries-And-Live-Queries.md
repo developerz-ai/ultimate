@@ -333,11 +333,24 @@ the same read says over HTTP.
 | takes a row out of a full window | one, for the row that takes its place |
 | cannot move the window: another table, another tenant, a row its `.where()` leaves out or that sorts past the end of a full window | none |
 | arrives with others, in one tick or while a read runs | one for all of them |
-| moves many windows | one each, eight at a time per `sync` node |
+| moves many windows | one each, eight at a time per `sync` node and four per query |
 
 Measured with Postgres on the same machine and a window of 50 rows: a change that 1,000 open screens
-show took 19 ms, 100 such changes in one tick took one read, and a change that moved 200 windows took
-37 ms.
+show took 9 ms, 100 such changes in one tick took one read, and a change that moved 200 windows of one
+query took 55 ms.
+
+**An open page holds what the same read answers, moments after the write**, whatever happens to that
+read:
+
+| When | Then |
+|---|---|
+| the change is told before other sessions see its commit, as behind a synchronous standby | it waits until a read would hold the commit, one second at most; a commit seen later than that has its windows read once more. The node asks `select pg_current_snapshot()`, once for all the changes that wait |
+| another page opens the window and its read already holds a write whose change is still to come | the pages that are open are sent it too, as patches |
+| the read fails | it is made again after 0.1 s, then at most about a second apart for as long as it fails; many windows owed at once are asked for more slowly |
+| the read does not answer | it is given up after 10 s and made again. It holds one of its own query's four places, and no other query's |
+| a page moves to another `sync` node | it is sent the window whole; that node reads it only if nobody there has it open |
+
+The reads go to the primary, whatever `sql` asks for: a standby may not have the write yet.
 
 | To do | Why |
 |---|---|
@@ -375,7 +388,7 @@ Policy is not a subscribe-time gate that then trusts the stream.
 | Initial snapshot | every row filtered through the same policy |
 | The same query over HTTP, MCP, on the server or by `.page()` | every row filtered through the same policy, `As of 2026-12`: one query serves one set of rows, whichever way it is read |
 | Each incremental patch | re-checked per row. A row that fails is **dropped, never sent** |
-| The rule throws | on one row: that row is dropped. On every row, or with an error that is no row's: the subscribe is refused with it, and a screen already open keeps its rows until the rule answers again ([which errors are a row's](Policies-And-Authz#where-a-policy-is-evaluated)) |
+| The rule throws | on a row: that row is dropped. On more rows than it lets through, or with an error that is no row's: the subscribe is refused with it, and a screen already open keeps its rows until the rule answers again ([which errors are a row's](Policies-And-Authz#where-a-policy-is-evaluated)) |
 | Actor change (role revoked, org left) | the subscription re-evaluates; rows that no longer pass are delivered as `delete` ops |
 | Actor moves to another org | the subscription is re-seated on that org's own window and sent its snapshot: a window is one tenant's, and two orgs never share one |
 | A refused subscription, on the page | `useQuery`'s `failed` state carries the node's error as a branded `UltimateError` — its code, cause and fix — never `X_INTERNAL` |

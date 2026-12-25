@@ -1,6 +1,6 @@
 // Single responsibility: what becomes of a read whose rule throws on a row. An error about the row
 // leaves that row out, and the short answer is nobody's cached one; an error about anything else, or
-// a rule that answered about no row at all, fails the read.
+// a rule that threw on more rows than it let through, fails the read.
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { isolateTiers, lruTier, registerTier, resetTiers } from '@ultimat3/cache';
@@ -151,12 +151,29 @@ describe.each([
     await expect(paginate(target, {}, { first: 1, ctx: ctxOf({ actor }) })).rejects.toThrow(
       TypeError,
     );
-    // Of no row there is nothing to say, and one it answered about is an answer, a refusal too.
+    // Of no row there is nothing to say.
     stored = [];
     expect(await ask(target)).toEqual([]);
-    stored = [usd('a'), usd('b')];
-    refuse = (row) => row.id !== 'a' && byAuthor(row);
-    expect(await ask(target)).toEqual([]);
+  });
+
+  test('so does one that throws on more rows than it lets through', async () => {
+    const target = offers(declared);
+    // It refuses a draft before it comes to the part that fails, and fails on every other row.
+    stored = [usd('draft'), usd('b'), usd('c')];
+    refuse = (row) => row.id !== 'draft' && byAuthor(row);
+    await expect(ask(target)).rejects.toThrow(TypeError);
+    await expect(paginate(target, {}, { first: 5, ctx: ctxOf({ actor }) })).rejects.toThrow(
+      TypeError,
+    );
+    // One row that is broken in a list it answers about, and as many as it lets through: the rows'.
+    stored = [usd('draft'), usd('b'), eur('c')];
+    expect(await ask(target)).toEqual(['c']);
+    stored = [usd('b'), usd('c'), eur('d')];
+    await expect(ask(target)).rejects.toThrow(TypeError);
+    // However many it refused, it let none through.
+    refuse = (row) => (row.id !== 'z' ? false : byAuthor(row));
+    stored = [usd('b'), usd('c'), usd('d'), usd('z')];
+    await expect(ask(target)).rejects.toThrow(TypeError);
   });
 
   test('an answer a row was left out of is not kept: the next read is a read', async () => {
@@ -205,9 +222,9 @@ test('each different error is reported, by its code or class and never by its me
   expect(reporter.events).toHaveLength(4);
 });
 
-test('a page over a long run of rows the rule throws on ends at a row it answered about', async () => {
-  stored = [...Array.from({ length: 5 }, (_, at) => usd(`a${String(at)}`)), eur('z')];
+test('a page that begins with rows the rule throws on goes on to those it lets through', async () => {
+  stored = [usd('a'), usd('b'), eur('y'), eur('z')];
   refuse = byAuthor;
-  const page = await paginate(offers(), {}, { first: 2, ctx: ctxOf({ actor }) });
-  expect(ids(page.rows)).toEqual(['z']);
+  const page = await paginate(offers(), {}, { first: 1, ctx: ctxOf({ actor }) });
+  expect(ids(page.rows)).toEqual(['y']);
 });

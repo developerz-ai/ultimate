@@ -42,14 +42,15 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 | `sql.ts` | `explainQuery()` / `describeSql()` |
 | `validate.ts`, `validate-unknown-keys.ts` | the input parse: `X_INPUT_INVALID`, `issues` + `issuesTruncated` on `meta`; an undeclared key is an issue (#1281) |
 | `cache.ts` · `cache-fill.ts` · `cache-lease.ts` | the read path: the request memo · the fill through tiers · its TTLs |
-| `search.ts` | `search()` — the query FACTORY over an entity's `.searchable()` columns |
+| `search.ts` | `search()`, a query FACTORY over `.searchable()` columns |
 | `source.ts` | `SqlSource` contract + `from()` in-memory reference |
 | `shape.ts` | shared read vocabulary (filters, ordering, seek keys) |
 | `column-kinds.ts` | `kindsOf(relation)`: a column's DECLARED kind, from `QueryShape.entity` |
 | `policy-gate.ts` | **the only** file that asks `@ultimat3/policy` for a decision |
 | `scope-compose.ts`, `scope-tree.ts` | a scope in the source, the rule per row (`RuleChecked`); a live window's (`inLiveScope`) |
-| `policy-warnings.ts` | said once: a policy a read could not apply |
-| `row-tally.ts` | a row rule that throws: the row is out, or the read fails; no store keeps it |
+| `policy-warnings.ts` | a policy a read could not apply |
+| `row-tally.ts` | a row rule that throws: the row is out, or the read fails |
+| `seen-commits.ts` | which commits a read holds |
 | `audit-gate.ts` | `audit: true` — **the only** file that calls an `AuditSink` (core's): one record per call, an audited source per `execute()` |
 | `audit-errors.ts` | `X_QUERY_AUDIT_SINK_MISSING` / `X_QUERY_AUDIT_SINK_FAILED` (titles in `errors.ts`) |
 | `download.ts` | `query({ download })`: the build, the in-process file, the mint, the serve — through `admittedCall` |

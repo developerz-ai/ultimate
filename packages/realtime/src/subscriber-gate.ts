@@ -143,8 +143,8 @@ export class SubscriberGate {
   /**
    * One snapshot, filtered for one subscriber. A failure raises rather than returning the rows it
    * managed to admit: a short result set is indistinguishable from a correct one, and handing it
-   * over is the read silently losing rows. So does a rule that threw on every row it was asked about,
-   * as the same read does over HTTP: that is the rule, and an empty snapshot would say "none".
+   * over is the read silently losing rows. So does a rule that threw on more rows than it let through,
+   * as the same read does over HTTP: that is the rule, and a short snapshot would say "no others".
    */
   async filterRows(
     target: GateTarget,
@@ -239,23 +239,22 @@ export class SubscriberGate {
       }
       return patch;
     }
-    // The rule threw on the row. If it answers about another one it is this row, which leaves the
-    // screen as it leaves the list over HTTP; if about none, the screen stays and is marked.
+    // The rule threw on the row. If it lets as many others through as it throws on, it is this row,
+    // which leaves the screen as it leaves the list over HTTP. If not, the screen stays and is marked.
     if (tally.undecided !== undefined) await this.#askOthers(target, who, patch.id, tally);
     this.#denied(target.qid, who, patch.id);
     return holds ? withdrawn(patch) : null;
   }
 
-  /** The window's other rows, until the rule answers about one. Raises when it answers about none. */
+  /** The window's other rows, all of them, as the list asks over HTTP. Raises when it is the rule. */
   async #askOthers(target: GateTarget, who: Subscriber, id: string, tally: RowTally) {
     for (const row of target.rows) {
-      if (tally.undecided === undefined) return;
       if (row.id !== id) await this.#visible(target, who, row, 'patch', tally);
     }
     this.#settle(target.qid, who, 'patch', tally);
   }
 
-  /** A rule that answered about no row it was asked about is a gate that failed. */
+  /** A rule that threw on more rows than it let through is a gate that failed. */
   #settle(qid: string, who: Subscriber, stage: GateStage, { undecided }: RowTally): void {
     if (undecided === undefined) return;
     this.#failed(qid, who, stage, undefined, undecided.error);

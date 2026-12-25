@@ -22,15 +22,15 @@ export interface ReauthDeps {
   /** The tenant a window is read for; `undefined` when no entry holds that id. */
   tenantOf(qid: string): string | null | undefined;
   /** Subscribe again under the same sid, uncharged — a re-seat is not a new subscription. */
-  resubscribe(args: SubscribeArgs): Promise<{ readonly frame: Frame }>;
+  resubscribe(args: SubscribeArgs): Promise<unknown>;
   /** One more subscription is decided: a caller's deadline measures silence, not their number. */
   decided?(): void;
 }
 
 /**
  * Actor changed mid-connection (login, logout, role change): re-run subscribe-time authz and drop
- * what is no longer allowed. Survivors are marked desynced so the next flush re-snapshots them
- * under the new actor's row policy. Returns the sids that were dropped — a denial and nothing
+ * what is no longer allowed. Survivors are marked desynced, so each is sent its window whole under
+ * the new actor's row policy: the registry does it as this returns. Returns the sids that were dropped — a denial and nothing
  * else, so a caller may tell the client "you may no longer see this" and be right.
  *
  * An actor whose SCOPE the live window cannot serve is refused as their subscribe would be: the
@@ -122,8 +122,8 @@ async function reseat(
     return true;
   }
   try {
-    const { frame } = await deps.resubscribe({ socket, name: definition.name, input, sid });
-    if (!socket.send(frame)) socket.markDesynced(sid);
+    const answer = (frame: Frame): boolean => socket.send(frame);
+    await deps.resubscribe({ socket, name: definition.name, input, sid, answer });
   } catch (error) {
     deps.gate.failedAuthorize(wanted, { sid, actor: socket.actor }, error);
     refuseSubscription(socket, sid, error);

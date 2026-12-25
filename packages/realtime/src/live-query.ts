@@ -9,32 +9,47 @@
 import { type Clock, systemClock, uuidV7 } from '@ultimat3/core';
 import { queryHash } from '@ultimat3/query';
 import type { ChangeEvent } from './changefeed';
+import { CommitDoor } from './commit-door';
 import { type LiveCursor, makeCursor } from './cursor';
 import { CursorTrust, signCursor } from './cursor-sign';
+import { detach, reportDetached } from './detach';
 import { LiveQueryUnknownError } from './errors';
-import type { JsonValue } from './json';
+import { dependencyFailures } from './failure-report';
 import type { LiveQueryDefinition, LiveSubscription, SnapshotResult } from './live-contract';
 import { DeliveryCounts, deliverChange } from './live-deliver';
 import { LiveEntries } from './live-entries';
-import { type FanoutDeps, repairWindow, snapshotFrame } from './live-fanout';
+import { type FanoutDeps, repairSubscriber, repairWindow } from './live-fanout';
 import { floorAfterRead } from './live-floor';
 import type { LiveQueryRegistryOptions } from './live-query-options';
 import { reauthorizeSocket } from './live-reauth';
 import { repairEveryWindow, repairSocket } from './live-repair';
+import { landRead } from './live-reread';
 import { resumeOnto } from './live-resume';
+import { OwedWindows } from './live-retry';
+import { snapshotFrame } from './live-send';
 import { type Charge, type SubscribeArgs, spendOnce } from './live-spend';
 import { liveTenantOf, windowId } from './live-tenant';
-import { fillWindow, noteTraceparent, type QueryEntry } from './query-window';
+import { fillWindow, type Landing, noteTraceparent, type QueryEntry } from './query-window';
+import { ReadPlaces } from './read-places';
 import type { SyncSocket } from './socket';
 import { type Subscriber, SubscriberGate } from './subscriber-gate';
 import { SubscriptionBook, subscriptionKey } from './subscription-book';
 import type { Frame } from './sync-protocol';
+import { timeoutScheduler } from './thundering-herd';
+import { isPlaceHere, type Standing, standing, stateOf } from './window-version';
 
 export {
   DEFAULT_MAX_ENTRIES,
   DEFAULT_MAX_LANE_DEPTH,
   type LiveQueryRegistryOptions,
 } from './live-query-options';
+
+/** One subscribe on its way: what it asked, who asks, and what a read costs it. */
+interface Asked extends SubscribeArgs {
+  readonly sid: string;
+  /** The actor everything here is decided for. One the socket no longer carries is served again. */
+  readonly who: Subscriber;
+}
 
 export class LiveQueryRegistry {
   readonly #definitions = new Map<string, LiveQueryDefinition>();
@@ -49,6 +64,12 @@ export class LiveQueryRegistry {
   readonly #trust: CursorTrust;
   /** What one lane needs, and nothing this class holds beyond it. */
   readonly #fanout: FanoutDeps;
+  /** Windows a page is behind on with no change on its way to say so (`live-retry.ts`). */
+  readonly #owed: OwedWindows;
+  /** Where a change waits until a read would hold it (`commit-door.ts`). */
+  readonly #door: CommitDoor;
+  /** The first definition's that says: every one of them reads the database the changes are of. */
+  #commits: LiveQueryDefinition['commits'];
   #lastLsn = '';
   /**
    * This node's mark for a window read before it held any position: unique to the process, and
@@ -62,11 +83,31 @@ export class LiveQueryRegistry {
     this.#clock = options.clock ?? systemClock;
     this.#gate = new SubscriberGate(options);
     this.#trust = new CursorTrust(options);
-    this.#entries = new LiveEntries(options);
+    const schedule = options.schedule ?? timeoutScheduler;
+    this.#owed = new OwedWindows({
+      pay: (entry) => entry.lock.run(() => repairWindow(this.#fanout, entry)),
+      failures: dependencyFailures('live.reread'),
+      schedule,
+    });
+    const { owe } = this.#owed;
+    this.#entries = new LiveEntries({ ...options, places: new ReadPlaces(schedule), owe });
     // The book owns the caps because it is the only thing that can answer them in O(1).
     this.#book = new SubscriptionBook(options);
-    this.#fanout = { gate: this.#gate, source: options.source, clock: this.#clock };
+    this.#fanout = { gate: this.#gate, source: options.source, clock: this.#clock, owe };
     this.#counts = new DeliveryCounts(options.maxLaneDepth);
+    this.#door = new CommitDoor({
+      reader: () => this.#commits?.(),
+      read: (table) => this.#entries.readersOf(table).size > 0,
+      pass: (change) => this.#pass(change),
+      late: (tables) => {
+        for (const table of tables) {
+          for (const entry of this.#entries.readersOf(table)) entry.stale = true;
+        }
+      },
+      failures: dependencyFailures('live.commits'),
+      schedule,
+      now: () => this.#clock.monotonic(),
+    });
   }
 
   /** `live.rows_denied` for this node: rows a subscriber's policy refused since boot. */
@@ -102,8 +143,8 @@ export class LiveQueryRegistry {
    * at-most-once, and a node that missed eleven changes during a reconnect otherwise holds a window
    * whose lsn never moved, subscribers whose cursors never moved, and therefore nothing that would
    * ever ask for a re-snapshot. The repair lands on the next change the node hears (every stale
-   * window is its target), or at once when the stream said so with no change behind it — a bus
-   * reconnect or a replicator resync calls `repairMarked()` (`sync-bus-handlers.ts`).
+   * window is its target), or shortly without one (`live-retry.ts`), or at once when the stream said
+   * so with no change behind it: a bus reconnect or a replicator resync calls `repairMarked()`.
    *
    * `entity` — the RELATION, as on `ChangeEvent.table` — narrows it to the windows that read it:
    * a filtered write (`updateWhere`/`deleteWhere`) names its table but no row, and staling every
@@ -124,6 +165,7 @@ export class LiveQueryRegistry {
 
   register(definition: LiveQueryDefinition): this {
     this.#definitions.set(definition.name, definition);
+    this.#commits ??= definition.commits;
     return this;
   }
 
@@ -167,12 +209,11 @@ export class LiveQueryRegistry {
     try {
       for (;;) {
         // `authorize`, the read and the row pass all await, and a re-auth that lands under them
-        // re-decides only what is ATTACHED. So a subscription seated for an actor the socket no
-        // longer carries is taken back and served again under the one it does.
-        const actor = args.socket.actor;
-        const served = await this.#subscribeReserved(definition, sid, args, charge);
-        if (args.socket.actor === actor) return served;
-        this.unsubscribe(args.socket.id, sid);
+        // re-decides only what is ATTACHED. So one decided for an actor the socket no longer carries
+        // is seated nowhere, and decided again for the one it does.
+        const who: Subscriber = { sid, actor: args.socket.actor };
+        const served = await this.#subscribeReserved(definition, { ...args, sid, who }, charge);
+        if (served !== null) return served;
       }
     } finally {
       // After the attach on every path, so the slot is only ever given back to a count that has
@@ -183,20 +224,13 @@ export class LiveQueryRegistry {
 
   async #subscribeReserved(
     definition: LiveQueryDefinition,
-    sid: string,
-    args: {
-      socket: SyncSocket;
-      name: string;
-      input: JsonValue;
-      cursor?: LiveCursor | null;
-      traceparent?: string | undefined;
-    },
+    args: Asked,
     charge: Charge,
-  ): Promise<{ subscription: LiveSubscription; frame: Frame }> {
-    await definition.authorize?.({ actor: args.socket.actor, input: args.input });
+  ): Promise<{ subscription: LiveSubscription; frame: Frame } | null> {
+    await definition.authorize?.({ actor: args.who.actor, input: args.input });
     // The window is the subscriber's TENANT's: two orgs on one `(query, input)` are two entries,
     // two reads and two retained rings, so no shared row ever stands between them and a policy.
-    const tenant = liveTenantOf(args.socket.actor);
+    const tenant = liveTenantOf(args.who.actor);
     // The PARSED input's id when the definition can name it: a key the schema strips is no window.
     const queryId = (await definition.queryId?.(args.input)) ?? queryHash(args.name, args.input);
     const qid = windowId(queryId, tenant);
@@ -206,31 +240,28 @@ export class LiveQueryRegistry {
 
     const entry = this.#entries.seat(qid, definition, args.input, tenant, prepared);
     noteTraceparent(entry, args.traceparent);
+    const window = stateOf(entry);
+    window.arriving += 1;
     try {
       // Charged where a read happens, never from the cursor's say-so (`live-spend.ts`).
       const pay = () => spendOnce(definition, args.socket, charge, this.#clock);
-      return await this.#serve(entry, sid, args, pay);
-    } catch (error) {
-      // The entry was born above, before anything could fill it. Everything below can throw — the
+      return await this.#serve(entry, args, pay);
+    } finally {
+      // The entry was born above, before anything could fill it. Everything between can throw — the
       // snapshot, the resume, the window's own read deadline — and `unsubscribe` is the only other
-      // removal path, reachable only through a subscription that in this case was never attached.
+      // removal path, reachable only through a subscription that then was never attached.
+      window.arriving -= 1;
       this.#entries.dropIfUnheld(qid, entry);
-      throw error;
     }
   }
 
   /** The half of a subscribe that runs against a live entry, so its failures can be undone. */
   async #serve(
     entry: QueryEntry,
-    sid: string,
-    args: {
-      socket: SyncSocket;
-      name: string;
-      input: JsonValue;
-      cursor?: LiveCursor | null;
-    },
+    args: Asked,
     pay: () => Promise<void>,
-  ): Promise<{ subscription: LiveSubscription; frame: Frame }> {
+  ): Promise<{ subscription: LiveSubscription; frame: Frame } | null> {
+    const { who } = args;
     const qid = entry.qid;
     const now = this.#clock.now().getTime();
 
@@ -245,13 +276,13 @@ export class LiveQueryRegistry {
     // Nor is a cursor whose `sig` is not its own: its ids are read as rows this subscriber HOLDS,
     // and a forged one is handed that row's `delete`. Asked last, so only a cursor that would
     // otherwise resume is counted. One with no sig at all is refused the same: it is client data.
-    const who: Subscriber = { sid, actor: args.socket.actor };
-    if (
-      args.cursor &&
-      args.cursor.qid === qid &&
-      !entry.stale &&
-      this.#trust.admits(args.cursor, who)
-    ) {
+    const back =
+      args.cursor?.qid === qid && !entry.stale && this.#trust.admits(args.cursor, who)
+        ? args.cursor
+        : undefined;
+    if (back !== undefined && isPlaceHere(entry, back.lsn)) {
+      // Taken before the retained patches are: what moves after it is in neither, and is seen below.
+      let { version } = stateOf(entry);
       const resumed = await resumeOnto(
         {
           source: this.#options.source,
@@ -260,24 +291,32 @@ export class LiveQueryRegistry {
           gate: this.#gate,
           read: async () => {
             await pay();
-            return await this.#read(entry, who);
+            const read = await this.#fill(entry);
+            version = read.version;
+            return await this.#judged(entry, who, read);
           },
-          beforeFill: pay,
+          fill: async () => {
+            await pay();
+            version = (await this.#fill(entry)).version;
+          },
         },
         entry,
         who,
-        args.cursor,
+        back,
         now,
       );
-      const subscription = this.#attachUnlessGone(entry, args.socket, sid, resumed.cursor);
-      return { subscription, frame: resumed.frame };
+      return this.#seat(entry, args, resumed, version);
     }
 
-    await pay();
-    const fresh = await this.#read(entry, who);
-    const cursor = signCursor(makeCursor(qid, fresh.lsn, fresh.rows, now), who);
-    const subscription = this.#attachUnlessGone(entry, args.socket, sid, cursor);
-    return { subscription, frame: snapshotFrame(entry, sid, fresh.rows, cursor) };
+    // A page of another node's, on a window this one keeps level: what it missed cannot be told from
+    // its cursor, and the rows are here, so it is sent them and no read is made or charged.
+    const kept = back !== undefined && entry.applied > 0;
+    if (!kept) await pay();
+    const from = kept ? standing(entry) : await this.#fill(entry);
+    const { rows } = await this.#judged(entry, who, from);
+    const cursor = signCursor(makeCursor(qid, from.lsn, rows, now), who);
+    const frame = snapshotFrame(entry, who.sid, rows, cursor);
+    return this.#seat(entry, args, { cursor, frame }, from.version);
   }
 
   /** Scoped to the socket that asked: a client may only drop its own subscription. */
@@ -291,8 +330,7 @@ export class LiveQueryRegistry {
     if (!entry) return;
     entry.subscribers.delete(subscriptionKey(socketId, sid));
     // An entry with no subscribers stops costing a matcher and a change window.
-    if (entry.subscribers.size !== 0) return;
-    this.#entries.release(subscription.qid);
+    this.#entries.dropIfUnheld(subscription.qid, entry);
   }
 
   unsubscribeSocket(socketId: string): void {
@@ -314,8 +352,8 @@ export class LiveQueryRegistry {
   }
 
   /** Actor changed mid-connection — re-decided per subscription; `live-reauth.ts` owns how. */
-  reauthorize(socket: SyncSocket, decided?: () => void): Promise<readonly string[]> {
-    return reauthorizeSocket(
+  async reauthorize(socket: SyncSocket, decided?: () => void): Promise<readonly string[]> {
+    const dropped = await reauthorizeSocket(
       {
         book: this.#book,
         gate: this.#gate,
@@ -327,10 +365,14 @@ export class LiveQueryRegistry {
       },
       socket,
     );
+    // The windows are as they were, and a change may be long in coming: the new actor is shown its
+    // own rows of them now.
+    if (socket.desynced.size > 0) detach(this.repair(socket), 'live.reauthorize', socket.id);
+    return dropped;
   }
 
   /**
-   * The newest change position this registry has been handed. What a node's snapshot may claim
+   * The newest change position a read here holds. What a node's snapshot may claim
    * (`liveQueryDefinition`'s `lsn`): a read begun after it holds at least that change, and every
    * later change is above it. `''` before the first.
    */
@@ -338,8 +380,13 @@ export class LiveQueryRegistry {
     return this.#lastLsn;
   }
 
+  /** One change off the feed, fanned out once a read would hold it. The frames it became. */
+  deliver(change: ChangeEvent): Promise<number> {
+    return this.#door.arrive(change);
+  }
+
   /** Fan one change out, every query id in its own lane — `live-deliver.ts` owns why. */
-  async deliver(change: ChangeEvent): Promise<number> {
+  async #pass(change: ChangeEvent): Promise<number> {
     if (change.lsn > this.#lastLsn) this.#lastLsn = change.lsn;
     return await deliverChange(
       this.#entries.targets(change.table),
@@ -359,19 +406,34 @@ export class LiveQueryRegistry {
     return repairEveryWindow(this.#fanout, this.#entries);
   }
 
-  #attachUnlessGone(
+  /**
+   * The subscription seated and its frame sent, in one step, so nothing about the window can reach
+   * the page before its rows do. `null` when the socket carries another actor by now.
+   */
+  #seat(
     entry: QueryEntry,
-    socket: SyncSocket,
-    sid: string,
-    cursor: LiveCursor,
-  ): LiveSubscription {
+    { socket, who, answer }: Asked,
+    { cursor, frame }: { readonly cursor: LiveCursor; readonly frame: Frame },
+    version: number,
+  ): { subscription: LiveSubscription; frame: Frame } | null {
+    if (socket.actor !== who.actor) return null;
+    const { sid } = who;
     const subscription = this.#attach(entry, socket, sid, cursor);
-    // The policy pass ran outside the lane, so a change may have been folded into the window
-    // between the rows this subscriber was served and this attach: it is in neither their frame
-    // nor their patch stream. Marked, so the next delivery re-snapshots them out of the window.
-    if (entry.lsn !== cursor.lsn) socket.markDesynced(sid);
+    const refused = answer?.(frame) === false;
+    // The policy pass ran outside the lane, so the window may have moved between the rows this
+    // subscriber was served and this step: what moved is in neither their frame nor their patches.
+    const behind = stateOf(entry).version !== version;
+    if (refused || behind) socket.markDesynced(sid);
     if (socket.closed) this.unsubscribe(socket.id, sid);
-    return subscription;
+    // A refused frame is the drain's. One the caller still has to send goes before the window does.
+    else if (behind && answer === undefined) this.#owed.owe(entry);
+    else if (behind && !refused) {
+      const level = entry.lock.run(() => repairSubscriber(this.#fanout, entry, subscription));
+      detach(level, 'live.level', sid);
+    }
+    // Stale with nobody on it, it was owed to no one until now.
+    if (entry.stale) this.#owed.owe(entry);
+    return { subscription, frame };
   }
 
   #attach(
@@ -405,17 +467,28 @@ export class LiveQueryRegistry {
    * partial pass: a gate that fails raises out of `subscribe`, because a snapshot missing the rows
    * nobody could decide about is a short result set this subscriber would render as the whole one.
    */
-  async #read(entry: QueryEntry, who: Subscriber): Promise<SnapshotResult> {
-    const window = await fillWindow(entry);
+  async #judged(
+    entry: QueryEntry,
+    who: Subscriber,
+    { rows, lsn }: Standing,
+  ): Promise<SnapshotResult> {
+    return { rows: await this.#gate.filterRows(entry, who, rows), lsn };
+  }
+
+  /** The window, read for whoever asks now, with the pages already on it told what that moved. */
+  async #fill(entry: QueryEntry): Promise<Standing> {
+    const window = await fillWindow(entry, (landing) => this.#told(entry, landing));
     const lsn = floorAfterRead(this.#options.source, entry, window, {
       lastLsn: this.#lastLsn,
       origin: this.#origin,
     });
-    // A mark refused while this read was out has no other reader on a quiet query. Still stale: the
-    // sweep's, because re-reading here would charge this subscribe for a read it did not ask for.
-    if (window.landed !== null && !entry.stale) {
-      await entry.lock.run(() => repairWindow(this.#fanout, entry));
-    }
-    return { rows: await this.#gate.filterRows(entry, who, window.rows), lsn };
+    return { rows: window.rows, version: window.version, lsn };
+  }
+
+  /** Never rejects: the page that asked for the read has its rows, whatever befell the others. */
+  async #told(entry: QueryEntry, landing: Landing): Promise<void> {
+    await landRead(this.#fanout, entry, landing).catch((error: unknown) => {
+      reportDetached(error, 'live.land', entry.qid);
+    });
   }
 }

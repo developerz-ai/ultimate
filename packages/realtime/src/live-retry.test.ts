@@ -1,0 +1,238 @@
+// A window behind with no change coming is made right soon, and again until it is: a read that failed,
+// a rule that could not be asked, a database that was away. On timers the test runs.
+
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { type FrozenClock, frozenClock, userActor } from '@ultimat3/core';
+import { RingChangeBuffer } from './change-buffer';
+import { type ChangeEvent, formatLsn } from './changefeed';
+import type { LiveRow } from './json';
+import type { LiveQueryDefinition } from './live-contract';
+import { LiveQueryRegistry } from './live-query';
+import { REREAD_DEADLINE_MS } from './query-window';
+import { SyncSocket, type WsLike } from './socket';
+import { decode, type Frame } from './sync-protocol';
+import type { Scheduler } from './thundering-herd';
+import { turns } from './turns-fixture';
+
+/** Time the test moves: a timer runs when its moment has come, and then only. */
+class Time {
+  readonly clock: FrozenClock = frozenClock(1_000);
+  #now = 0;
+  #timers: { readonly at: number; readonly run: () => void }[] = [];
+  readonly schedule: Scheduler = (run, ms) => {
+    const timer = { at: this.#now + ms, run };
+    this.#timers.push(timer);
+    return () => {
+      this.#timers = this.#timers.filter((held) => held !== timer);
+    };
+  };
+  async pass(ms: number): Promise<void> {
+    const end = this.#now + ms;
+    await turns(2);
+    for (;;) {
+      const [next] = this.#timers.filter(({ at }) => at <= end).sort((a, b) => a.at - b.at);
+      if (next === undefined) break;
+      this.#timers = this.#timers.filter((held) => held !== next);
+      this.clock.advance(Math.max(0, next.at - this.#now));
+      this.#now = Math.max(this.#now, next.at);
+      next.run();
+      await turns(2);
+    }
+    this.clock.advance(end - this.#now);
+    this.#now = end;
+  }
+}
+
+let table: LiveRow[] = [];
+let position = 1;
+let reads = 0;
+/** What stands between a read and the table, by the name of the query. */
+let reading: Record<string, () => Promise<void>> = {};
+let judging: () => void = () => undefined;
+
+const written = (id: string): ChangeEvent => {
+  position += 1;
+  const after = { id };
+  table = [...table, after];
+  const facts = { before: null, orgId: null, at: 1_000, write: null };
+  const lsn = formatLsn(position);
+  return { ...facts, table: 'orders', op: 'insert', after, lsn, txid: String(position) };
+};
+
+const defined = (name: string, registry: () => LiveQueryRegistry): LiveQueryDefinition => ({
+  name,
+  entities: ['orders'],
+  snapshot: async () => {
+    const { lastLsn: lsn } = registry();
+    reads += 1;
+    await reading[name]?.();
+    return { rows: [...table], lsn };
+  },
+  visible: () => {
+    judging();
+    return true;
+  },
+  matcher: () => ({
+    entities: ['orders'],
+    match: () => ({ patches: [], refill: true, reread: true }),
+  }),
+});
+
+function node(...names: readonly string[]): { registry: LiveQueryRegistry; time: Time } {
+  const time = new Time();
+  const registry: LiveQueryRegistry = new LiveQueryRegistry({
+    source: new RingChangeBuffer(),
+    schedule: time.schedule,
+    clock: time.clock,
+  });
+  for (const name of names) registry.register(defined(name, () => registry));
+  return { registry, time };
+}
+
+let sockets = 0;
+async function open(registry: LiveQueryRegistry, name: string, room = 1) {
+  sockets += 1;
+  const frames: Frame[] = [];
+  const ws: WsLike = {
+    send: (data) => frames.push(decode(data)),
+    close: () => undefined,
+    subscribe: () => undefined,
+    unsubscribe: () => undefined,
+    getBufferedAmount: () => 0,
+  };
+  const actor = userActor({ id: 'alice' });
+  const id = `s-${String(sockets)}`;
+  const socket = new SyncSocket({ ws, id, clientBuildId: 'b', serverBuildId: 'b', actor });
+  const answer = (frame: Frame): boolean => socket.send(frame);
+  await registry.subscribe({ socket, name, input: { room }, sid: 'one', answer });
+  return {
+    socket,
+    frames,
+    /** Whether the page holds the table as it is: the last row written is the last one it was sent. */
+    level: () => JSON.stringify(frames.at(-1) ?? null).includes(`"${table.at(-1)?.id ?? ''}"`),
+  };
+}
+
+const refused = (): Promise<never> => Promise.reject(new TypeError('no connection'));
+
+beforeEach(() => {
+  table = [{ id: 'a' }];
+  position = 1;
+  reads = 0;
+  reading = {};
+  judging = () => undefined;
+});
+
+describe('a window whose read failed', () => {
+  test('is read again soon, with no change behind it', async () => {
+    const { registry, time } = node('orders');
+    const page = await open(registry, 'orders');
+    reading['orders'] = refused;
+    await expect(registry.deliver(written('b'))).rejects.toThrow('no connection');
+    reading = {};
+    expect(page.level()).toBe(false);
+    await time.pass(200);
+    expect(page.level()).toBe(true);
+    expect(page.socket.desynced.size).toBe(0);
+    // And then no more.
+    reads = 0;
+    await time.pass(60_000);
+    expect(reads).toBe(0);
+  });
+
+  test('is right within moments of a database that was away, asked seldom while it was', async () => {
+    const { registry, time } = node('orders');
+    const page = await open(registry, 'orders');
+    reading['orders'] = refused;
+    await expect(registry.deliver(written('b'))).rejects.toThrow('no connection');
+    reads = 0;
+    await time.pass(120_000);
+    expect(reads).toBeGreaterThan(100);
+    expect(reads).toBeLessThan(260);
+    reading = {};
+    await time.pass(1_500);
+    expect(page.level()).toBe(true);
+  });
+
+  test('is read again when a read for a page that came failed, though no page asked since', async () => {
+    const { registry, time } = node('orders');
+    const page = await open(registry, 'orders');
+    registry.invalidate();
+    reading['orders'] = refused;
+    await expect(open(registry, 'orders')).rejects.toThrow('no connection');
+    table = [...table, { id: 'missed' }];
+    reading = {};
+    await time.pass(200);
+    expect(page.level()).toBe(true);
+  });
+
+  test('is given up at its deadline, and read on another connection', async () => {
+    const { registry, time } = node('orders');
+    const page = await open(registry, 'orders');
+    reading['orders'] = () => new Promise(() => undefined);
+    const delivered = registry.deliver(written('b'));
+    const outcome = expect(delivered).rejects.toThrow('did not answer');
+    await time.pass(REREAD_DEADLINE_MS);
+    reading = {};
+    await outcome;
+    await time.pass(200);
+    expect(page.level()).toBe(true);
+  });
+
+  test('costs nothing once nobody is on it', async () => {
+    const { registry, time } = node('orders');
+    const page = await open(registry, 'orders');
+    reading['orders'] = refused;
+    await expect(registry.deliver(written('b'))).rejects.toThrow('no connection');
+    registry.unsubscribeSocket(page.socket.id);
+    reads = 0;
+    await time.pass(60_000);
+    expect(reads).toBe(0);
+  });
+});
+
+test('a page whose rule could not be asked is asked for again soon', async () => {
+  const { registry, time } = node('orders');
+  const page = await open(registry, 'orders');
+  // What it asks answered with half an answer.
+  judging = () => void JSON.parse('{');
+  await registry.deliver(written('b'));
+  expect(page.level()).toBe(false);
+  judging = () => undefined;
+  await time.pass(200);
+  expect(page.level()).toBe(true);
+});
+
+test('reads of one query that do not answer hold up no other query', async () => {
+  const { registry, time } = node('slow', 'orders');
+  for (let room = 0; room < 16; room += 1) await open(registry, 'slow', room);
+  const page = await open(registry, 'orders');
+  reading['slow'] = () => new Promise(() => undefined);
+  void Promise.allSettled([registry.deliver(written('b'))]);
+  await time.pass(0);
+  expect(page.level()).toBe(true);
+});
+
+test('a change that went on before its commit was seen has its window read once it is', async () => {
+  const { registry, time } = node('orders');
+  const definition = registry.definition('orders');
+  if (definition === undefined) return expect.unreachable('orders is registered');
+  let seen = false;
+  registry.register({ ...definition, commits: () => async () => () => seen });
+  const page = await open(registry, 'orders');
+  const change = written('b');
+  // What a read holds before the commit is seen.
+  const [committed, before] = [table, table.slice(0, 1)];
+  table = before;
+  const delivered = registry.deliver(change);
+  await time.pass(500);
+  expect(registry.lastLsn).toBe('');
+  await time.pass(600);
+  await delivered;
+  expect(page.frames.map((frame) => frame.type)).toEqual(['snapshot']);
+  table = committed;
+  seen = true;
+  await time.pass(1_000);
+  expect(page.level()).toBe(true);
+  expect(page.frames.at(-1)?.type).toBe('patch');
+});

@@ -14,8 +14,7 @@ const diff = (
   before: readonly LiveRow[],
   after: readonly LiveRow[],
   options: Partial<WindowDiffOptions> = {},
-): readonly RowPatch[] =>
-  diffWindows(before, after, { lsn, touched: new Set(), rowKey: null, ...options });
+): readonly RowPatch[] => diffWindows(before, after, { lsn, rowKey: null, ...options });
 const said = (patches: readonly RowPatch[]) =>
   patches.map((patch) => [patch.op, patch.id, patch.index]);
 
@@ -60,13 +59,6 @@ describe('the patches between two reads of a window', () => {
     ]);
   });
 
-  test('a row the change was about is named, moved by it or not', () => {
-    const touched = new Set(['b', 'gone']);
-    expect(diff(rows('abc'), rows('abc'), { touched })).toEqual([
-      { op: 'update', id: 'b', row: { id: 'b' }, lsn, index: 1 },
-    ]);
-  });
-
   test('each patch carries its own row’s record key, where that is not the id', () => {
     const rowKey = (one: LiveRow): string => (one.id === 'a' ? 'a' : `org:${one.id}`);
     const patches = diff(rows('abc'), [row('c', 1), row('d')], { rowKey });
@@ -82,7 +74,7 @@ describe('the patches between two reads of a window', () => {
     for (let seed = 1; seed <= 500; seed += 1) {
       const next = random(seed);
       const [before, after] = [windowOf(next), windowOf(next)];
-      const patches = diff(before, after, { touched: new Set(['a']) });
+      const patches = diff(before, after);
       expect({ seed, rows: applyPatches(before, patches) }).toEqual({ seed, rows: after });
     }
   });

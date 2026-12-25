@@ -5,6 +5,7 @@
 // matcher. A change touching no registered query costs one predicate check in total.
 
 import { type LiveQuery, match, type Patch } from '@ultimat3/query';
+import { tenantColumnOfTable, tenantIn } from './change-tenant';
 import type { ChangeEvent } from './changefeed';
 import {
   changedColumns,
@@ -49,6 +50,8 @@ export const NO_CHANGE: BridgeResult = { patches: [], refill: false };
 
 export interface IncrementalMatcher {
   readonly entities: readonly string[];
+  /** Its windows are read on a change (`BridgeResult.reread`), never patched from what it carries. */
+  readonly byRead?: boolean;
   /** `rows` is the query's current *pre-policy* window, shared by every subscriber of the qid. */
   match(change: ChangeEvent, rows: readonly LiveRow[]): BridgeResult;
 }
@@ -71,13 +74,25 @@ export function canAffect(shape: SubscriptionShape, change: ChangeEvent): boolea
   return true;
 }
 
+/**
+ * `change` as the window's own tenant meets it: a row that went to another one is a row deleted
+ * here, whatever it holds by now. Known only where the feed carries the row as it was.
+ */
+function asMetIn(orgId: string | null, change: ChangeEvent): ChangeEvent {
+  if (orgId === null || change.op !== 'update' || change.before === null) return change;
+  if (change.orgId === null || change.orgId === orgId) return change;
+  const was = tenantIn(tenantColumnOfTable(change.table), change.before);
+  return was === orgId ? { ...change, op: 'delete', after: null, orgId } : change;
+}
+
 /** Pre-filter, then match. Returns `null` for "skip this subscription" — the common case. */
 export function bridgeChange(
   shape: SubscriptionShape,
   incremental: IncrementalMatcher,
-  change: ChangeEvent,
+  told: ChangeEvent,
   rows: readonly LiveRow[],
 ): BridgeResult | null {
+  const change = asMetIn(shape.orgId, told);
   if (!canAffect(shape, change)) return null;
   const result = heldDeletesOnly(incremental.match(change, rows), rows);
   return result.patches.length === 0 && !result.refill ? null : result;
@@ -124,6 +139,7 @@ export function patchFromChange(change: ChangeEvent): RowPatch | null {
 export function matcherFor(live: LiveQuery, projection?: () => Projection): IncrementalMatcher {
   return {
     entities: live.reads,
+    byRead: projection === undefined,
     match: (change, rows) => {
       // Every row of a relation this query reads is gone: the window cannot be patched, only
       // replaced. `refill` is the matcher's word for exactly that.

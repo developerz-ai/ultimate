@@ -166,6 +166,9 @@ export { assertLiveScope, inLiveScope, readRelation } from './scope-compose';
 /** The query FACTORY over an entity's searchable columns — a `query`, never a ninth primitive. */
 export type { SearchChain, SearchDef, SearchInput, SearchPage } from './search';
 export { search } from './search';
+/** What the change stream may be ahead of: `@ultimat3/realtime` holds a change until a read sees it. */
+export type { SeenCommits } from './seen-commits';
+export { commitReader } from './seen-commits';
 export type { Filter, FilterOp, OrderKey, QueryShape, SeekKey } from './shape';
 export {
   compareRows,

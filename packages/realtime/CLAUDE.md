@@ -80,8 +80,10 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The row policy sees the WHOLE row from the shared window.** A patch whose row the window does not
   hold is WITHHELD (not denied, not a failure). A delta resume onto an unread entry fills it first
   (`entry.lsn === ''`).
-- **No row of a declared live query comes out of a change**: the window is read and the difference sent
-  (`live-reread.ts`, `window-diff.ts`).
+- **No row of a declared live query comes out of a change**: the window is read, once a read would
+  hold its commit (`commit-door.ts`), and the difference sent (`live-reread.ts`).
+- **A window has one VERSION** (`window-version.ts`): `moveRows` alone writes `rows`, and whoever calls
+  it tells every page or marks it. What no change will bring is owed (`live-retry.ts`).
 - **A denial is a decision, as is a rule's error about a row; the rest fails** (`isPolicyDenial`): a denied
   re-check ends, a failed one keeps the subscription (`gateFailures`). †
 - **One serial lane per query id (`WindowLock`) is the only thing that orders a fanout**; a lane at
@@ -90,17 +92,14 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `''`); the lsn guard is for a read that resolved behind a change already folded.
 - **One in-flight read per entry**: cold subscribers join it. The share clears on settle and the
   lane applies the result in generation order.
-- **The shared read carries a deadline and frees the SLOT** (`readDeadlineMs`, 30 s, no "off"): joined
-  callers get `X_TIMEOUT`, never an empty window (`query-window.test.ts`).
+- **The shared read carries a deadline** (`readDeadlineMs`, 30 s, no "off"; a re-read's is 10 s): joined
+  callers get `X_TIMEOUT`. A query has 4 reads out at most (`read-places.ts`).
 - The retained change window stores **pre-policy** patches; resume re-filters them per subscriber,
   outside the lane, against the live window.
 - **`cursor.ids` needs the node's `sig`** (`cursor-sign.ts`, server-only): checked after window
   identity and staleness, before replay. Mismatch/none cold-starts (`cursorsRefused`).
-- **`desynced` is a mark with a reader**: the next delivery re-snapshots out of the shared window,
-  then clears it; `result.refill` is checked BEFORE the mark. A quiet query's three other readers
-  (drain, a landed read, `repairMarked`): `docs/history/realtime.md` (2026-11-09). A bus
-  reconnect or a replicator resync runs `repairMarked` AT ONCE: no change follows either
-  (`sync-bus-repair.test.ts`).
+- **`desynced` is a mark with a reader**: the next delivery, the drain, the retry or `repairMarked` (at
+  once on a bus reconnect or a resync); `result.refill` is checked BEFORE it.
 - **A change the window already holds is refused** (`change.lsn <= entry.lsn`, `staleChanges`).
   **A gap is detected** (`producer` + `seq`, `x.change.-tail`; `SeqGapDetector.#chain`, `replicator-{tail,handover}.ts`). †
 - **`stop()` reads the walsender's goodbye before `Terminate`** (`pg-replication-goodbye.ts`). †

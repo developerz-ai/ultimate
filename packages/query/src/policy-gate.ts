@@ -85,10 +85,10 @@ export function guardQueryReadsRow(
  * read: the caller was admitted, and this row is the one thing they may not see.
  *
  * A rule that THROWS an error about the row (`isAboutRow`) did not say yes to it: that row is
- * dropped, the others are served, and the error is reported once a query. One row somebody wrote (an
+ * dropped, the others are served, and the error is reported (`reportRowRuleThrew`). One row somebody wrote (an
  * author gone, a price in another currency) is no reason to refuse everybody the list it is in. Any
  * other error is raised: it is true of every row, or of none. `tally` hears what the rule did, for a
- * caller that reads several rows: only it can tell a rule that answers about no row at all.
+ * caller that reads several rows: only it can tell a rule that fails from a row that is broken.
  */
 export function queryRowAdmitted(
   policy: QueryPolicy,
@@ -104,7 +104,7 @@ export function queryRowAdmitted(
       { stage: 'input', name, ...rest, row },
       surface,
     );
-    tally?.answered();
+    tally?.answered(refused === undefined);
     return refused === undefined;
   };
   try {

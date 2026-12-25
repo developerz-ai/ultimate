@@ -369,7 +369,7 @@ Solid signal patch — fine-grained, no re-render of the list
 | WAL decode | `replicator` (1 per DB) | ordered by LSN, at-least-once. A stream that ends is restarted by the same process from the last LSN it published, on a jittered backoff; `replicator.running` is `false` until it is back |
 | fanout | NATS | subject = table + tenant (`x.change.<table>.<org>`, under the app's own prefix); no per-socket state on the bus |
 | matcher | `sync` | a change to a table no open window reads costs one lookup |
-| read | `sync` | one per window that moved, however many sockets show it, eight at once per node; none for a row that leaves a window that is not full (`As of 2026-12`) |
+| read | `sync` | one per window that moved, however many sockets show it, eight at once per node and four per query, made once it would hold the change's commit; none for a row that leaves a window that is not full (`As of 2026-12`) |
 | socket | `sync` (stateless, no sticky sessions) | client re-subscribes anywhere; scales on connection count |
 | authz | `policy` on the `query` | evaluated at subscribe **and** re-checked on row delivery — a row that fails the policy is dropped, never sent |
 
@@ -683,8 +683,8 @@ Every frame carries an LSN. The client's last-seen LSN is what makes reconnect a
 
 | Property | Behavior |
 |---|---|
-| Cursor | the highest LSN the client has applied, per subscription. It advances on **every patch**, not only on a snapshot — a cursor whose `at` freezes at the last snapshot fails the lag check, and every client connected longer than `maxLagMs` re-snapshots instead of resuming |
-| Reconnect inside the change buffer window | delta replay from the `sync` node's ring buffer — zero DB work. A ring is complete only from its floor (its first retained change, or the read its window was filled by): a cursor older than that, such as one minted on another node, takes the snapshot |
+| Cursor | the highest LSN the client has applied, per subscription. Opaque to the client: behind the position a live query's names the version of the window (`<position>~<node>.<version>`, `As of 2026-12`), since two reads at one position can differ. It advances on **every patch**, not only on a snapshot — a cursor whose `at` freezes at the last snapshot fails the lag check, and every client connected longer than `maxLagMs` re-snapshots instead of resuming |
+| Reconnect inside the change buffer window | delta replay from the `sync` node's ring buffer — zero DB work. A ring is complete only from its floor (its first retained change, or the read its window was filled by): a cursor older than that takes the snapshot. So does one minted on another node, out of the window this node holds, with no read, when it has it open (`As of 2026-12`) |
 | Reconnect outside the window | one bounded snapshot query at a current LSN. Never WAL history traversal |
 | Cursor unusable and no snapshot path supplied | `X_CURSOR_STALE` |
 | Ordering | LSN is monotonic per DB, so a client can never apply an older change over a newer one |

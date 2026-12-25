@@ -46,7 +46,7 @@ graph TD
 | change feed | `replicator` | per-table, monotonic LSN, bounded ring buffer | memory ∝ buffer window |
 | fanout | NATS | subject `x.change.<table>.<org>` carries no per-socket state | network ∝ changes × `sync` nodes |
 | matcher | `sync` | a change to a table no open window reads costs one map lookup (`LiveEntries.targets`) | CPU ∝ the node's open windows over that table, not subscribers |
-| read | `sync` (`live-reread.ts`) | a patch holds what the query returned, never the stored row (`As of 2026-12`) | one bounded query per window that moved, per node; 8 at once |
+| read | `sync` (`live-reread.ts`) | a patch holds what the query returned, never the stored row (`As of 2026-12`) | one bounded query per window that moved, per node; 8 at once, 4 per query, once it would hold the commit (`commit-door.ts`) |
 | socket + policy | `sync` (stateless) | a row failing policy is never written to the wire | CPU ∝ delivered rows × subscribers |
 | channels | `sync` (`ChannelHub`) | each node derives a declared channel's records from the change stream it already subscribes to; no write names a channel | a ring of recent frames per open topic |
 | one socket per origin | the browser (`socket-engine.ts` in a `SharedWorker`) | one membership per topic across tabs; frames routed only to ports that want them | one socket per origin and principal |
@@ -183,9 +183,9 @@ The shared window is a read-modify-write across awaits — match, read the windo
 |---|---|
 | No fanout ever takes a second lane | holding all of them at once cannot be a cycle, and entering them all up front is what queues two deliveries onto each query id in call order |
 | Each task chains on a settled shadow, never on its own promise | one fanout that threw rejects its own caller; the changes queued behind it still run |
-| A lane that fails desyncs its own subscribers, and `allSettled` lets the rest finish | the window advanced under a fanout that did not, so those subscribers hold a cursor below the change; awaiting one entry before entering the next let a throw skip every entry behind it with nobody desynced |
+| A lane that fails owes its own window, and `allSettled` lets the rest finish | it is read again soon with no change behind it (`live-retry.ts`), and pages are marked if it moved under them; awaiting one entry before entering the next let a throw skip every entry behind it |
 
-The definition's read shares the same lane and the same rule. It happens **once per entry**: a cold subscriber arriving while another's read is in flight joins it rather than issuing a second one, then runs its own policy pass over the result — the read is shared, the authz is not. It is a share and not a cache; the in-flight promise is cleared as it settles, so a subscriber arriving later reads current rows. And the window it produces is assigned in the lane and only ever forwards: a snapshot that resolved after a newer change had already been fanned out is discarded, because writing it back would hand that subscriber rows the fanout has moved past, at a cursor behind the change that would have corrected them.
+The definition's read shares the same lane and the same rule. It happens **once per entry**: a cold subscriber arriving while another's read is in flight joins it rather than issuing a second one, then runs its own policy pass over the result — the read is shared, the authz is not. It is a share and not a cache; the in-flight promise is cleared as it settles, so a subscriber arriving later reads current rows. And the window it produces is assigned in the lane and only ever forwards: a snapshot that resolved after a newer change had already been fanned out is discarded, because writing it back would hand that subscriber rows the fanout has moved past, at a cursor behind the change that would have corrected them. One that does replace the rows sends the pages that are open what it moved, in the same turn of the lane: it may hold a commit whose change is still to come, so the window has a version of its own, which a frame's `lsn` and a cursor carry beside the position (`window-version.ts`).
 
 The one gate pass outside the lane is a resume, and it reads the live window deliberately: the window can only have moved forwards, and a row whose grant was revoked in the meantime is one the pass must refuse rather than replay from the state it had at the cursor's lsn. An entry nothing has read yet has no live window at all, so a resume onto a cold one fills it first — conditional on purpose, because re-reading per resuming subscriber is the cost a delta resume exists to skip in a restart storm.
 
@@ -305,6 +305,7 @@ server:
   2. authorize(actor, input), then resolve the shape
   3. cursor === null              → snapshot frame
      cursor inside the window     → patch frame, re-filtered per subscriber   (zero DB work)
+     cursor of another node       → snapshot frame, out of the window held here (zero DB work)
      cursor outside / over budget → snapshot frame at the current lsn       (one bounded query)
 ```
 
@@ -328,7 +329,7 @@ field read through `list()` stay at the same number, because `decode` builds a w
 | Reconnect inside the buffer window | buffer replay | **0** | the common case: a blip, a laptop lid, a rolling deploy |
 | Reconnect outside the window | snapshot | 1 bounded query per subscription | bounded by `limit`, index-backed |
 | Cold subscribe | snapshot | 1 bounded query | same as any page load |
-| Steady state | matcher + one read per window that moved | 1 bounded query per window, per node, for all the changes that arrive together; none for a row that leaves a window that is not full | 8 at once per node (`REREAD_WIDTH`) |
+| Steady state | matcher + one read per window that moved | 1 bounded query per window, per node, for all the changes that arrive together; none for a row that leaves a window that is not full | 8 at once per node (`REREAD_WIDTH`), 4 per query (`QUERY_READ_WIDTH`) |
 | Buffer sizing | `buffer.window` per query group; default 30s of ops, capped by bytes | memory | tuned by hand — no command reports the window |
 | Never | replaying arbitrary WAL history per client | — | rejected design: it makes reconnect O(history) |
 

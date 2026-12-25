@@ -75,7 +75,7 @@ A rule that reads `row` on a query of the last kind is logged once per query, `q
 | The row | What happens |
 |---|---|
 | lacks a column the rule reads, because `sql` did not select it | the rule sees `undefined`, so `row.hidden !== true` admits it; `query.policy.column_unselected` names the query and the column once. Select the column |
-| makes the rule throw an error about that row (`row.author.id` with no author, two prices in two currencies) | that row is left out on every surface, the live screen included, and the others are served. The error is reported once per query, rule and code or class, `query.policy.rule_threw`, with the `id` of the first such row, and the answer is not cached. Write the rule for the row it can meet |
+| makes the rule throw an error about that row (`row.author.id` with no author, two prices in two currencies) | that row is left out on every surface, the live screen included, and the others are served. The error is reported per query, rule and code or class, `query.policy.rule_threw`, with the `id` of the row it is met on first, and again every ten minutes while it goes on, with `rows`, how many were left out since. The answer is not cached. Write the rule for the row it can meet |
 
 An error is about the row when it is a `TypeError`, `RangeError`, `SyntaxError` or `URIError`, or one of
 `X_CURRENCY_MISMATCH`, `X_CURRENCY_UNKNOWN`, `X_INSTANT_INVALID`, `X_MONEY_INPUT_INVALID`,
@@ -84,8 +84,9 @@ An error is about the row when it is a `TypeError`, `RangeError`, `SyntaxError` 
 - it is any other: a fact, a service or a context this process has not, a closed database, an abort, a
   code of your own. No row is at fault, and code that acts on "there is none" must not be handed a short
   list. To leave a row out, return `false`;
-- the rule threw on every row it was asked about: then it is the rule. A live screen that is open keeps
-  the rows it shows and is brought up to date once the rule answers about a row again;
+- the rule threw on more of the rows it was asked about than it let through: then it is the rule. A row
+  it refused does not count for it, since a rule may refuse before it comes to the part that fails. A
+  live screen that is open keeps the rows it shows and is brought up to date once the rule answers again;
 - it was thrown with `row: null`: nothing was decided about anybody's row.
 
 **`or()` holds when one clause holds, whichever is written first** (`As of 2026-12`). A clause that throws
