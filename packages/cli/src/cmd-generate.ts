@@ -42,6 +42,7 @@ import { resolveCatalogModule } from './i18n-audit';
 import { reproducedFlags } from './invocation-flags';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
+import { fixForReader } from './output-findings';
 import { flagBool, flagList, flagString } from './parse';
 import { quoteArg } from './shell-quote';
 import type { GeneratedFile } from './templates';
@@ -303,7 +304,8 @@ export const generateCommand: CliCommand = {
     const table = names(isEntityKind(kind) ? name : (featureFlag ?? name)).table;
     // `cronJob()` pins its schedule as `<kebab name>.schedule` (`templates/generate-cron-job.ts`).
     const schedule = kind === 'cron-job' ? `${kebab(name)}.schedule` : undefined;
-    const next = findings.length === 0 ? nextSteps(report.written, edited, table, schedule) : [];
+    const steps = findings.length === 0 ? nextSteps(report.written, edited, table, schedule) : [];
+    const next = steps.map((step) => fixForReader(step, ctx.reader));
     return {
       ok: findings.length === 0,
       command: 'g',
@@ -331,8 +333,7 @@ const isEntityKind = (kind: Generator): boolean => kind === 'entity' || kind ===
 
 /**
  * What a run that declared a table owes before the app can read it, in the order it has to
- * happen — each one a command that runs as printed. `bunx x`, never a bare `x`: `bun install`
- * links the binary into `./node_modules/.bin` and nowhere on PATH.
+ * happen. `x …`, as every throw site writes it: `run` spells each for its reader (`cli-runner.ts`).
  *
  * `bun install` leads when a manifest gained a workspace edge: the handle imports the entity from
  * the web workspace, and an edge only a manifest declares is not linked until the install runs.
@@ -345,13 +346,13 @@ export function nextSteps(
   /** A schedule this run declared (`x g cron-job`): fired now, so its first run is not its cron. */
   task?: string,
 ): readonly string[] {
-  const fire = task === undefined ? [] : [`bunx x tasks run ${quoteArg(task)}`];
+  const fire = task === undefined ? [] : [`x tasks run ${quoteArg(task)}`];
   if (!written.some(isEntityModule)) return fire;
   return [
     ...fire,
     ...(edited.some((path) => path.endsWith('package.json')) ? ['bun install'] : []),
-    `bunx x db gen "create ${table}"`,
-    'bunx x db migrate',
+    `x db gen "create ${table}"`,
+    'x db migrate',
     // A page that mounts an island has a byte budget only a build can weigh — measured on `x new`'s
     // app (`RESOURCE_PAGE_BUDGET`), and an app that charges more per document is over it on this
     // run rather than on the next full gate. The step builds itself: the page is newer than the stats.
@@ -363,7 +364,7 @@ export function nextSteps(
  * The command that weighs a page against its budget. One command: `budgets` runs the static build
  * itself when the stats are older than the source, and a just-written page is (plan 101, 21).
  */
-export const MEASURE_PAGE = 'bunx x verify --only budgets';
+export const MEASURE_PAGE = 'x verify --only budgets';
 
 /** The frame `x new` writes: a resource's page renders inside it when the app has one. */
 export const SHELL_MODULE = 'apps/web/shared/shell.tsx';

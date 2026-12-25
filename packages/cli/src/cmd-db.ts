@@ -58,7 +58,8 @@ import { msg } from './messages';
 import { readMigrations } from './migrations';
 import type { CommandResult, Finding } from './output';
 import { findingFrom, renderFinding } from './output';
-import { runnableFix } from './output-findings';
+import type { ReaderOptions } from './output-findings';
+import { fixForReader } from './output-findings';
 import { flagBool, flagString } from './parse';
 import { resolveServices } from './runtime-bindings';
 import { checkSnapshotDrift } from './schema-drift';
@@ -282,9 +283,9 @@ export const driftFindings = (report: DriftReport): readonly Finding[] =>
 const entitiesAhead = (ctx: CommandContext, root: string): Promise<readonly Finding[]> =>
   readsAsProduction(ctx.env) ? Promise.resolve([]) : checkSnapshotDrift(root);
 
-/** A finding as plain lines: these skip the printer that spells `x` as an app runs it. */
-const advice = (finding: Finding): readonly string[] =>
-  renderFinding({ ...finding, fix: runnableFix(finding.fix) }, '  ').split('\n');
+/** A finding as plain lines: these skip the printer that spells `x` as its reader runs it. */
+const advice = (finding: Finding, reader?: ReaderOptions): readonly string[] =>
+  renderFinding({ ...finding, fix: fixForReader(finding.fix, reader) }, '  ').split('\n');
 
 /**
  * `runMigrations` is `serve.ts`'s, unchanged and unwrapped: the developer applying a migration and
@@ -328,7 +329,7 @@ async function runMigrate(
       command: 'db',
       summary,
       findings,
-      lines: [...schemaDumpLines(dump), ...ahead.flatMap(advice)],
+      lines: [...schemaDumpLines(dump), ...ahead.flatMap((finding) => advice(finding, ctx.reader))],
       data: {
         applied: [...pass.applied],
         skipped: pass.skipped,

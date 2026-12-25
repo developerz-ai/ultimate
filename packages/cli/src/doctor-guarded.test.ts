@@ -16,7 +16,7 @@ describe('unit · runDoctor survives a check that throws', () => {
     const failed = findings.find((one) => one.code === 'X_DOCTOR_PROBE_FAILED');
     expect(failed?.cause).toContain('offline fallback');
     expect(failed?.cause).toContain('Unrecognized token');
-    expect(failed?.fix).toBe('bunx x manifest --json');
+    expect(failed?.fix).toBe('x manifest --json');
   });
 
   test('the checks after it still report', async () => {
@@ -47,6 +47,15 @@ describe('unit · reportDoctor', () => {
     const result = await reportDoctor(probe({ mergeDriverUnset: async () => true }));
     expect(result.ok).toBe(true);
     expect(JSON.stringify(result.data)).toContain('X_MERGE_DRIVER_UNSET');
-    expect(JSON.stringify(result.data)).toContain('bunx x merge-driver install');
+    expect(JSON.stringify(result.data)).toContain('x merge-driver install');
+  });
+
+  // A warning is no finding, so the renderer never spells its fix: in an app it said a bare `x`.
+  test('a warning names the command its reader runs, on its line and in --json', async () => {
+    const result = await reportDoctor(probe({ mergeDriverUnset: async () => true }), {
+      runner: 'bunx x',
+    });
+    expect(JSON.stringify(result.data)).toContain('"bunx x merge-driver install"');
+    expect((result.lines ?? []).join('\n')).toContain('bunx x merge-driver install');
   });
 });

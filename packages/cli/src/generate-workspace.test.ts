@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { REQUIRED_BUN } from './app-root';
 import { GENERATORS, generate, generateCommand } from './cmd-generate';
 import type { CommandContext } from './command';
+import type { ReaderOptions } from './output-findings';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 import type { ThrownShape } from './thrown-by-fixture';
@@ -36,7 +37,7 @@ async function repo(extra: Readonly<Record<string, string>> = {}): Promise<strin
   return root;
 }
 
-const run = (argv: readonly string[], cwd: string) =>
+const run = (argv: readonly string[], cwd: string, reader?: ReaderOptions) =>
   generateCommand.run({
     args: parseArgs(argv, SPECS),
     cwd,
@@ -50,6 +51,7 @@ const run = (argv: readonly string[], cwd: string) =>
     }),
     env: {},
     bunVersion: REQUIRED_BUN,
+    ...(reader === undefined ? {} : { reader }),
   } satisfies CommandContext);
 
 const thrown = async (argv: readonly string[], cwd: string): Promise<ThrownShape> =>
@@ -84,8 +86,15 @@ describe('unit · x g app / x g package', () => {
     ).toBe('@acme/admin');
     expect((result.data as { next?: readonly string[] }).next).toEqual([
       'bun install',
-      'bunx x verify --changed --dirty',
+      'x verify --changed --dirty',
     ]);
+  });
+
+  test('the next commands are the reader’s own, in the summary and in data.next', async () => {
+    const result = await run(['g', 'app', 'admin'], await repo(), { runner: 'bunx x' });
+    const next = ['bun install', 'bunx x verify --changed --dirty'];
+    expect((result.data as { next?: readonly string[] }).next).toEqual(next);
+    expect(result.summary).toEndWith(`next: ${next.join(' && ')}`);
   });
 
   test('x g package reads the scope from the root manifest, scoped or bare', async () => {

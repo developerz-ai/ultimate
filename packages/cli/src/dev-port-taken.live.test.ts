@@ -9,6 +9,7 @@ import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only
 import { join } from 'node:path';
 import { paced } from '@ultimat3/core/test-pace';
 import { allowHost, bindFreePorts } from '@ultimat3/testing';
+import { CLI_COMMAND_ENV } from './cli-runner';
 import { descendantsOf, leftovers, pump, reap, reapIn, waitFor } from './dev-live-fixture';
 import { writtenLock } from './dev-lock-file';
 import { processRoot } from './process-root-fixture';
@@ -63,7 +64,8 @@ const documents = (text: string): readonly Record<string, unknown>[] =>
 const dev = (port: number, env: Readonly<Record<string, string>> = {}) =>
   Bun.spawn(['bun', join(import.meta.dir, 'bin.ts'), 'dev', '--port', String(port), '--json'], {
     cwd: ROOT,
-    env: { ...Bun.env, METRICS_PORT: '0', ...env },
+    // A reader whose command is `x` itself, so the fix reads as it was thrown.
+    env: { ...Bun.env, METRICS_PORT: '0', [CLI_COMMAND_ENV]: 'x', ...env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -172,7 +174,7 @@ describe('live · a port another process took before x dev bound it', () => {
       expect(said).toContain(
         lost === 0 ? `:${String(port)} is already bound by ` : `needs port ${String(port + 1)}`,
       );
-      const named = Number(/"fix":"(?:bunx? )?x dev --port (\d+)/.exec(said)?.[1]);
+      const named = Number(/"fix":"x dev --port (\d+)/.exec(said)?.[1]);
       expect(named).toBeGreaterThan(0);
       expect([port - 1, port, port + 1]).not.toContain(named);
       expect(writtenLock(STATE)).toBeUndefined();

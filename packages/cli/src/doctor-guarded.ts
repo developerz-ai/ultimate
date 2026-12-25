@@ -8,7 +8,7 @@ export const probeFailedFinding = (check: string, error: unknown): Finding => ({
   code: 'X_DOCTOR_PROBE_FAILED',
   cause: `the ${check} check could not run: ${renderThrowable(error)}`,
   // `x manifest` loads the app the same way and names the module that fails.
-  fix: 'bunx x manifest --json',
+  fix: 'x manifest --json',
   docs: errorDocsUrl('X_DOCTOR_PROBE_FAILED'),
 });
 
