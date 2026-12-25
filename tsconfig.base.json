@@ -63,6 +63,7 @@
       "@ultimat3/query/loader": ["./packages/query/src/loader.ts"],
       "@ultimat3/realtime/adapter": ["./packages/realtime/src/adapter.ts"],
       "@ultimat3/realtime/boot": ["./packages/realtime/src/boot.ts"],
+      "@ultimat3/realtime/boot-reader": ["./packages/realtime/src/boot-reader.ts"],
       "@ultimat3/realtime/page-runtime": ["./packages/realtime/src/page-runtime.ts"],
       "@ultimat3/realtime/page-runtime-wait": ["./packages/realtime/src/page-runtime-wait.ts"],
       "@ultimat3/realtime/sync-worker": ["./packages/realtime/src/sync-worker.ts"],

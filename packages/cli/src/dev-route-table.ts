@@ -133,7 +133,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
           islands: input.islands(),
           styles: styleBundle(),
           scripts: [
-            ...sync.scripts,
+            ...sync.precached(input.islands().queuesWrites),
             ...(navigation.script === undefined ? [] : [navigation.script]),
           ],
           // The runtime `startServices` installed when `pwa.push` is on: the worker's push
@@ -221,6 +221,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
       ...(input.isr === undefined ? {} : { isr: input.isr }),
       resolveIsland: (file) => input.islands().resolverFor(file),
       realtimeIslands: () => input.islands().realtime,
+      queuesWrites: () => input.islands().queuesWrites,
       ...(sync.head === undefined ? {} : { sync: sync.head }),
       persisted: sync.persisted,
       ...(navigation.head === undefined ? {} : { navigation: navigation.head }),

@@ -33,6 +33,8 @@ export interface DocumentOptions {
    * `resolveIsland` is — `x dev` swaps the bundle on a rebuild. Absent, no island is realtime.
    */
   readonly realtimeIslands?: () => ReadonlyMap<string, IslandRealtime>;
+  /** `IslandBundle.queuesWrites`: which page boot those pages name. Absent, the one with the outbox. */
+  readonly queuesWrites?: () => boolean;
   /**
    * `<link rel="manifest">`, both `theme-color` metas and the apple-touch links — `PwaArtifacts.head`
    * from `pwa-artifacts.ts`, or absent when the app is not installable.

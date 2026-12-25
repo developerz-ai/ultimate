@@ -6,7 +6,7 @@ import { onRescope, pageClient } from '@ultimat3/core/page';
 import { catchUpRead } from './channel-catch-up';
 import { LiveClient } from './client';
 import { DEFAULT_HEARTBEAT_MS } from './client-heartbeat';
-import { peekOutbox } from './outbox-slot';
+import { seatedOutbox } from './outbox-slot';
 import { SyncUnconfiguredError } from './page-errors';
 import { installedPage } from './page-store';
 import {
@@ -50,7 +50,7 @@ export function pageSocket(hook: string): LiveClient {
   let up = false;
   client.onStatus(() => {
     if (client.connected && !up)
-      void peekOutbox()
+      void seatedOutbox()
         ?.replay()
         .catch(() => undefined);
     up = client.connected;

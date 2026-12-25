@@ -7,6 +7,7 @@
 import {
   CLIENT_BUILD_META,
   CLIENT_OUTBOX_MAX_META,
+  CLIENT_OUTBOX_SRC_ATTRIBUTE,
   CLIENT_SYNC_META,
   CLIENT_SYNC_WORKER_META,
 } from '@ultimat3/core';
@@ -18,6 +19,8 @@ export interface ClientSyncHead {
   readonly workerUrl?: string | undefined;
   /** `/_x/assets/page-boot/<hash>.js` — realtime's page boot, when the app has realtime. */
   readonly bootUrl?: string | undefined;
+  /** The same boot without the outbox, for an app no island of which reads one. */
+  readonly readerBootUrl?: string | undefined;
   /** `realtime.maxQueued`: the page outbox's ceiling, which the boot builds it with. */
   readonly outboxMaxQueued?: number | undefined;
 }
@@ -43,9 +46,15 @@ const meta = (name: string, content: string): HeadTag => ({
  * The page boot as one deferred classic script: it runs before every island module that follows it
  * in the document, and ONCE per page — the disk restore and the outbox are the page's job, never
  * each island's. Rendered only where there is a principal to restore for (`dev-render.ts`).
+ *
+ * `queues` is whether any island of the app can queue a write. With none the document names the
+ * reader's boot, and on it where the full one is, for a write an earlier build left on the disk.
  */
-export function clientBootTags(head: ClientSyncHead): readonly HeadTag[] {
-  return head.bootUrl === undefined
-    ? []
-    : [{ kind: 'script', key: 'script:ultimate-boot', attrs: { src: head.bootUrl, defer: true } }];
+export function clientBootTags(head: ClientSyncHead, queues = true): readonly HeadTag[] {
+  if (head.bootUrl === undefined) return [];
+  const src =
+    queues || head.readerBootUrl === undefined
+      ? { src: head.bootUrl }
+      : { src: head.readerBootUrl, [CLIENT_OUTBOX_SRC_ATTRIBUTE]: head.bootUrl };
+  return [{ kind: 'script', key: 'script:ultimate-boot', attrs: { ...src, defer: true } }];
 }

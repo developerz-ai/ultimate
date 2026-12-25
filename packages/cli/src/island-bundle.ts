@@ -130,13 +130,13 @@ export interface IslandBundle {
   /** The shared chunks the entries import — never a `data-x-entry`, always beside one. */
   readonly shared: readonly SharedChunk[];
   /**
-   * The `resolve` a collector is built with, bound to the route file the specifier is relative to.
-   * Every island on that page goes through it, so an unbuildable specifier fails the render rather
-   * than emitting a `data-x-entry` no browser can import.
+   * The `resolve` a collector is built with, bound to the route file a specifier is relative to. An
+   * unbuildable one fails the render: no `data-x-entry` a browser cannot import is ever emitted.
    */
   resolverFor(routeFile: string): IslandResolve;
   /** Every realtime island of THIS app, by file: what a document's page boot and holds are read from. */
   readonly realtime: ReadonlyMap<string, IslandRealtime>;
+  readonly queuesWrites: boolean; // `island-outputs.ts`: which of the two page boots that is
   /** The chunk a URL names — for serving it, and for naming the island a budget finding blames. */
   chunkAt(url: string): IslandChunk | undefined;
   /** An entry OR a shared chunk at `url` — what the `/islands/*` route serves. */

@@ -29,6 +29,7 @@ const islands: IslandBundle = {
   shared: [{ url: '/islands/chunk-2b2b2b2b.js', code: 'b', bytes: 1, importers: [chunk.file] }],
   resolverFor: () => (src: string) => src,
   realtime: new Map(),
+  queuesWrites: false,
   chunkAt: () => undefined,
   assetAt: () => undefined,
 };

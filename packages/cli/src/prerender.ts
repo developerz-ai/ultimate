@@ -275,6 +275,7 @@ export async function prerenderSite(options: PrerenderOptions): Promise<Prerende
     root: options.root,
     resolveIsland: (file: string) => islands.resolverFor(file),
     realtimeIslands: () => islands.realtime,
+    queuesWrites: () => islands.queuesWrites,
     themeHead: theme.head,
     ...(speculation === undefined ? {} : { speculationHead: speculation.head }),
     origin,

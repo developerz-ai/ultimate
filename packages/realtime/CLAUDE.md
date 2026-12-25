@@ -19,9 +19,10 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `offline-queue`, `sync-protocol`, `json`, `cursor`, `errors`, the client half of
   `thundering-herd`). `./server` (`server.ts`) is everything touching `nats`, Postgres, the sync node,
   the hub, the registry or the fanout (`nats` needs `stream/web`, no browser build links it).
-  `packages/cli/src/realtime-browser-barrel.test.ts` bundles a `useLive`-only entry;
-  `barrel-split.test.ts` refuses a name exported from both. `./boot`, `./sync-worker`: page
-  boot and SharedWorker entry; `./adapter` the bus driver's port plus the boot's installer.
+  `packages/cli/src/realtime-browser-barrel.test.ts` bundles one hook's entry;
+  `barrel-split.test.ts` refuses a name in both. `./boot`, `./boot-reader` (no outbox),
+  `./sync-worker`: page and SharedWorker entries; `./adapter` the bus driver's port and
+  its installer.
 - **`error-titles.ts` holds the PAGE codes and titles** (every code a browser raises or receives on
   the wire), **`error-titles-server.ts` the server-only ones** (replication, topology, producer
   conflict — never on the wire); `errors.ts` composes `REALTIME_OWNED_ERROR_CODES` /

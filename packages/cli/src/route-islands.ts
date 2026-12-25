@@ -76,7 +76,7 @@ export function bootScript(
       rendered.has(islandModuleId(`~/${file}`))
     );
   });
-  return reaches ? renderHead(clientBootTags(options.sync)) : '';
+  return reaches ? renderHead(clientBootTags(options.sync, options.queuesWrites?.())) : '';
 }
 
 /** A stream document's boot and hydration scripts: its first flush's, and each hole chunk's. */
