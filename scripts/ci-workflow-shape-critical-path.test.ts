@@ -67,7 +67,13 @@ describe('unit · ci.yml · the changes question costs no install', () => {
 
   test('Bun alone, from .bun-version: no setup composite, and a script that may install nothing', () => {
     expect(uses('./.github/actions/setup')).toBeUndefined();
-    expect(uses('oven-sh/setup-bun@')?.with?.['bun-version-file']).toBe('.bun-version');
+    // Asked for once more when its download is refused (`ci-bun-again.test.ts`).
+    expect(uses('oven-sh/setup-bun@')).toBeUndefined();
+    expect(uses('./.github/actions/bun')?.with).toEqual({
+      'bun-version': `\${{ steps.bun.outputs.version }}`,
+    });
+    expect(text(steps.find((step) => step.id === 'bun')?.run)).toContain('< .bun-version');
+    expect(sparse).toContain('.github/actions/bun');
     const classify = text(steps.find((step) => step.id === 'classify')?.run);
     // Without the flag, Bun fetches a missing import from npm instead of failing on it.
     expect(classify).toContain('bun --no-install run scripts/ci-changes.ts');
