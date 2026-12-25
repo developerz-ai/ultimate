@@ -47,6 +47,7 @@ async function start({ images = [PINNED], refused = 0, daemon = '{"dns":["1.1.1.
   await Bun.write(at('log'), '');
   const run = Bun.spawnSync(['bash', SCRIPT, 'redis', 'postgres'], {
     cwd: tree.path,
+    timeout: 30_000,
     env: {
       PATH: path,
       DOCKER_DAEMON_JSON: at('daemon.json'),
