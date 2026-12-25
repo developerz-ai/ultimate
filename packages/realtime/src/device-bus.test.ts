@@ -25,6 +25,22 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
   return expect.unreachable('the request resolved');
 };
 
+/** The delivery flag an offline refusal carries, read off the error itself, never off prose. */
+const deliveryOf = async (work: Promise<unknown>): Promise<boolean> => {
+  try {
+    await work;
+  } catch (error) {
+    if (isUltimateError(error) && error.code === 'X_DEVICE_OFFLINE') {
+      const delivered = (error as { delivered?: unknown }).delivered;
+      return typeof delivered === 'boolean'
+        ? delivered
+        : expect.unreachable('X_DEVICE_OFFLINE has no delivered flag');
+    }
+    return expect.unreachable(`expected X_DEVICE_OFFLINE, got ${String(error)}`);
+  }
+  return expect.unreachable('the request resolved');
+};
+
 async function fleet() {
   const clock = testClock();
   const timers = manualScheduler(clock);
@@ -95,6 +111,7 @@ describe('unit · addressing a device across nodes', () => {
     web.host?.open(fakeWs(data('s1', ORG_A)));
     await flush();
     expect(await codeOf(worker.bus.request(ORG_B, 'dev-1', {}, 5_000))).toBe('X_DEVICE_OFFLINE');
+    expect(await deliveryOf(worker.bus.request(ORG_B, 'dev-1', {}, 5_000))).toBe(false);
     // Refused at the lookup: the holder is never even asked about another tenant's device.
     expect(published.filter((payload) => payload.includes('"kind":"request"'))).toEqual([]);
   });
@@ -149,6 +166,10 @@ describe('unit · addressing a device across nodes', () => {
     );
     expect(requests(second)).toEqual([]);
     expect(worker.bus.pendingCount).toBe(0);
+    // Contested socket: the frame was never handed over, so a retry is safe.
+    expect(await deliveryOf(worker.bus.request(ORG_A, 'dev-1', { chunk: 3 }, 5_000, 's1'))).toBe(
+      false,
+    );
   });
 
   test('a newer socket on another node closes the older one', async () => {
@@ -196,6 +217,69 @@ describe('unit · addressing a device across nodes', () => {
     expect(timers.pending).toBe(0);
   });
 
+  test('stop() with a pending request reports delivered: the device may have run it', async () => {
+    const { nodeOf } = await fleet();
+    const web = await nodeOf('web1', true);
+    const worker = await nodeOf('worker1', false);
+    web.host?.open(fakeWs(data('s1')));
+    await flush();
+    const stopped = deliveryOf(worker.bus.request(ORG_A, 'dev-1', { cmd: 'wipe' }, 60_000));
+    await flush();
+    worker.bus.stop();
+    expect(await stopped).toBe(true);
+  });
+
+  test('a socket that closes after the request frame was written reports delivered', async () => {
+    const { nodeOf } = await fleet();
+    const web = await nodeOf('web1', true);
+    const worker = await nodeOf('worker1', false);
+    const ws = fakeWs(data('s1'), (closed) => web.host?.close(closed));
+    web.host?.open(ws);
+    await flush();
+    const closed = deliveryOf(worker.bus.request(ORG_A, 'dev-1', { cmd: 'wipe' }, 60_000));
+    await flush();
+    // The frame is on the wire before the close, so the device may have acted on it.
+    expect(ws.sent.some((frame) => (frame as { type?: string }).type === 'request')).toBe(true);
+    ws.close(1000, 'gone');
+    expect(await closed).toBe(true);
+  });
+
+  test('an offline reply from an older node with no delivered field reads as delivered', async () => {
+    const { nodeOf, transport } = await fleet();
+    const web = await nodeOf('web1', true);
+    const worker = await nodeOf('worker1', false);
+    web.host?.open(fakeWs(data('s1')));
+    await flush();
+    // Capture the id the holder received, so the forged reply correlates to this request.
+    const publish = transport.publish.bind(transport);
+    let requestId: string | undefined;
+    transport.publish = (subject, payload) => {
+      const parsed: unknown = JSON.parse(payload);
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        (parsed as { kind?: unknown }).kind === 'request' &&
+        (parsed as { deviceId?: unknown }).deviceId === 'dev-1'
+      ) {
+        requestId = (parsed as { id?: unknown }).id as string | undefined;
+      }
+      return publish(subject, payload);
+    };
+    const older = deliveryOf(worker.bus.request(ORG_A, 'dev-1', { cmd: 'wipe' }, 60_000));
+    await flush();
+    transport.publish = publish;
+    expect(worker.bus.pendingCount).toBe(1);
+    if (requestId === undefined) return expect.unreachable('no request was published');
+    // Exactly an older node's envelope: no `delivered` member at all. Reply over the same bus the
+    // holder uses, so the requester decodes the reply as it would across two nodes.
+    await worker.bus.reply('worker1', {
+      kind: 'offline',
+      id: requestId,
+      reason: 'the device disconnected',
+    });
+    expect(await older).toBe(true);
+  });
+
   test("a closed socket's registration is gone: the next request is offline", async () => {
     const { nodeOf } = await fleet();
     const web = await nodeOf('web1', true);
@@ -206,6 +290,8 @@ describe('unit · addressing a device across nodes', () => {
     ws.close(1000, 'bye');
     await flush();
     expect(await codeOf(worker.bus.request(ORG_A, 'dev-1', {}, 5_000))).toBe('X_DEVICE_OFFLINE');
+    // No socket was open by the time of the request: nothing was handed over.
+    expect(await deliveryOf(worker.bus.request(ORG_A, 'dev-1', {}, 5_000))).toBe(false);
   });
 });
 

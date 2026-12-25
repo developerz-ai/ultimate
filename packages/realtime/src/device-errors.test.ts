@@ -3,7 +3,11 @@
 // And a wire refusal names the side to update: an unversioned node is the old one, not the agent.
 
 import { describe, expect, test } from 'bun:test';
-import { DeviceRequestTimeoutError, DeviceWireVersionError } from './device-errors';
+import {
+  DeviceOfflineError,
+  DeviceRequestTimeoutError,
+  DeviceWireVersionError,
+} from './device-errors';
 
 const fixFor = (deadlineMs: number): string =>
   new DeviceRequestTimeoutError({ path: '/link', deviceId: 'dev-1', deadlineMs }).fix;
@@ -16,6 +20,28 @@ describe('unit · X_DEVICE_REQUEST_TIMEOUT fix', () => {
   test('never suggests a deadline past the 600000ms ceiling', () => {
     expect(fixFor(400_000)).toContain('{ deadlineMs: 600000 }');
     expect(fixFor(600_000)).toContain('{ deadlineMs: 600000 }');
+  });
+});
+
+describe('unit · X_DEVICE_OFFLINE delivery state', () => {
+  const offline = (delivered?: boolean): DeviceOfflineError =>
+    new DeviceOfflineError({
+      path: '/link',
+      deviceId: 'dev-1',
+      reason: 'the device disconnected',
+      ...(delivered === undefined ? {} : { delivered }),
+    });
+
+  test('defaults to not delivered when the producer says nothing', () => {
+    expect(offline().delivered).toBe(false);
+  });
+
+  test('reports delivered when the frame was handed over', () => {
+    expect(offline(true).delivered).toBe(true);
+  });
+
+  test('reports not delivered explicitly', () => {
+    expect(offline(false).delivered).toBe(false);
   });
 });
 

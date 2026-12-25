@@ -142,7 +142,13 @@ export interface BusRequest {
 /** The holder's answer: the device's frame, or "it is not here". */
 export type BusReply =
   | { readonly kind: 'response'; readonly id: string; readonly frame: JsonValue }
-  | { readonly kind: 'offline'; readonly id: string; readonly reason: string };
+  | {
+      readonly kind: 'offline';
+      readonly id: string;
+      readonly reason: string;
+      /** Whether the frame reached the device. Absent from an older node's reply: read as `true`. */
+      readonly delivered?: boolean;
+    };
 
 /** A newer socket for one device opened somewhere: every other holder closes its own. */
 export interface BusClaim {
@@ -205,7 +211,15 @@ export function decodeBusMessage(text: string): BusMessage | undefined {
     return { kind, id, frame: raw['frame'] as JsonValue };
   }
   if (kind === 'offline' && isId(id) && isText(raw['reason'])) {
-    return { kind, id, reason: raw['reason'] };
+    const delivered = raw['delivered'];
+    // An older node has no such field. Read it as delivered: the device may have run the request,
+    // so a caller must not treat the refusal as a safe retry.
+    return {
+      kind,
+      id,
+      reason: raw['reason'],
+      ...(typeof delivered === 'boolean' ? { delivered } : {}),
+    };
   }
   if (kind === 'disconnect') {
     const { from, reason } = raw;

@@ -12,17 +12,24 @@ export const DEVICE_MAX_DEADLINE_MS = 600_000;
 const idArg = (deviceId: string): string => renderFixShellArg(deviceId, '<deviceId>');
 
 /**
- * No socket is open for this device, for this tenant, on any node. Answered at once — never by
- * waiting out the deadline — and identically for a device of another tenant, so a request cannot
- * learn that a device id exists somewhere it may not reach.
+ * The device could not be reached, for this tenant, on any node: either nothing was handed over (no
+ * socket, a contested socket, too many unanswered requests, or a dropped frame) or the frame was
+ * handed over and no answer will come (the socket closed or this process stopped). `delivered` says
+ * which, so a caller can decide whether retrying a write is safe without reading `cause`. The
+ * refusal is answered at once, never by waiting out the deadline, and is identical for a device of
+ * another tenant, so a request cannot learn that a device id exists somewhere it may not reach.
  */
 export class DeviceOfflineError extends RealtimeError {
-  constructor(args: { path: string; deviceId: string; reason: string }) {
+  /** `false`: nothing ran, retry is safe. `true`: the device may have run the request. */
+  readonly delivered: boolean;
+
+  constructor(args: { path: string; deviceId: string; reason: string; delivered?: boolean }) {
     super({
       code: 'X_DEVICE_OFFLINE',
       cause: `deviceSocket("${args.path}") holds no open socket for device ${JSON.stringify(args.deviceId)} under the caller's tenant: ${args.reason}`,
       fix: `x doctor --json   # then retry deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) once the device redials; across replicas every role needs NATS_URL set (or one transport in apps/<app>/runtime.ts)`,
     });
+    this.delivered = args.delivered ?? false;
   }
 }
 
