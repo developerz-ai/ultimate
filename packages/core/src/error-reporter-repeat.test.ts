@@ -8,10 +8,10 @@ import {
   type ErrorSeverity,
   installErrorReporter,
   memoryErrorReporter,
+  REQUESTS_REMEMBERED,
   reportError,
   resetErrorReporting,
 } from './error-reporter';
-import { REQUESTS_REMEMBERED } from './error-reporter-repeat';
 import { InternalError } from './errors';
 
 afterEach(() => {

@@ -8,7 +8,6 @@ import { type Clock, systemClock } from './clock';
 import { tryUseContext } from './context';
 import { DEFAULT_ENVIRONMENT, type Environment, tryResolveEnvironment } from './environment';
 import { renderThrowable } from './error-render';
-import { forgetReports, isRepeat, rememberReport } from './error-reporter-repeat';
 import { localErrorSink } from './error-reporter-sentry';
 import { failureStack } from './error-stack';
 import { ConfigInvalidError, toUltimateError } from './errors';
@@ -160,7 +159,7 @@ export function resetErrorReporting(): void {
   release = null;
   environment = undefined;
   enabled = true;
-  forgetReports();
+  reported = new WeakMap();
 }
 
 function environmentNow(): Environment {
@@ -234,8 +233,46 @@ export function errorReport(error: unknown, options: ReportErrorOptions): ErrorR
 }
 
 /**
+ * How many requests one error object is remembered for. An object thrown for good would otherwise
+ * collect an id per request for as long as the process lives. Past this many between two layers of
+ * one request, that request counts twice.
+ */
+export const REQUESTS_REMEMBERED = 100;
+
+/** For each error object the requests it was reported in, and whether as a failure. */
+let reported = new WeakMap<object, Map<string, boolean>>();
+
+const isObject = (error: unknown): error is object => typeof error === 'object' && error !== null;
+
+/**
+ * Whether this request already reported this very object. A failure can pass two layers that each
+ * report it, a tool and the route that called it, and it is one failure: the first counts.
+ *
+ * Per request, never per process: a promise that failed once at boot throws the same object at
+ * every request after it, and each of those failed. A `warning` hides no `error` that follows it:
+ * a job's retries are the one and its end is the other.
+ */
+function isRepeat({ error, severity, scope: { requestId } }: ErrorReport): boolean {
+  if (!isObject(error) || requestId === undefined) return false;
+  const failed = reported.get(error)?.get(requestId);
+  return failed === true || (failed === false && severity === 'warning');
+}
+
+/** Called once a reporter took the report: one that threw leaves the failure to the next layer. */
+function rememberReport({ error, severity, scope: { requestId } }: ErrorReport): void {
+  if (!isObject(error) || requestId === undefined) return;
+  const requests = reported.get(error) ?? new Map<string, boolean>();
+  requests.set(requestId, severity !== 'warning');
+  if (requests.size > REQUESTS_REMEMBERED) {
+    const [oldest] = requests.keys();
+    if (oldest !== undefined) requests.delete(oldest);
+  }
+  reported.set(error, requests);
+}
+
+/**
  * The one call every surface makes. An error object is reported once per request, whichever layer
- * says it first (`error-reporter-repeat.ts`). It never throws and never rejects: a monitor that is
+ * says it first (`isRepeat`). It never throws and never rejects: a monitor that is
  * down must not turn one failure into two, and the surface that caught this has already logged it.
  */
 export function reportError(error: unknown, options: ReportErrorOptions): void {
@@ -245,10 +282,9 @@ export function reportError(error: unknown, options: ReportErrorOptions): void {
   if (!enabled) return;
   try {
     const report = errorReport(error, options);
-    const failed = report.severity !== 'warning';
-    if (isRepeat(error, report.scope.requestId, failed)) return;
+    if (isRepeat(report)) return;
     reporters.current().report(report);
-    rememberReport(error, report.scope.requestId, failed);
+    rememberReport(report);
   } catch (failure) {
     logger.warn('error reporter failed', {
       source: options.source,
