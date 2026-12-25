@@ -2,7 +2,6 @@
 // lock exists in one database only, and two runs may reach one server through two: so it is taken in
 // `postgres`, which every server has, and in the run's own admin database as well, the only place
 // 33.2.0 takes it. In that order, always. A role that may not open `postgres` has the second alone.
-// The two roles of `rowSecurity` are the server's, not a template's: a lock of the same kind.
 
 import { UltimateError } from '@ultimat3/core';
 import type { SqlRunner } from './template-db';
