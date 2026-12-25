@@ -36,6 +36,15 @@ export function refreshYields(refresh: RefreshRun | undefined, inflight: unknown
   return refresh !== undefined && inflight !== undefined;
 }
 
+/**
+ * Whether the page says it is loading (`data-x-navigating`). Not for a refresh that yields to the
+ * visitor: nobody waits for it. `scheduleRefresh` reads that mark as a visitor's navigation, so
+ * with its own on the page it refused every answer slower than the mark, and asked again (#1997).
+ */
+export function showsProgress(refresh: RefreshRun | undefined): boolean {
+  return refresh?.held === undefined;
+}
+
 /** The swap: a view transition for a new place, a plain call for the same page. */
 export function swapIn(
   win: Window,

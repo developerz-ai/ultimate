@@ -9,7 +9,8 @@ description: Bun, the dependency cache and a frozen install — the three steps 
 # workflow's `check` job. `actions/*` followed its major tag until 2026-10 (plan 101, s1-sec L5);
 # a moved `actions/cache@v6` would have run in every job before any check could object. Dependabot's
 # `github-actions` ecosystem updates a SHA pin and rewrites the comment with it (.github/
-# dependabot.yml lists this directory, which the default `/` does not reach), so the pin does not rot.
+# dependabot.yml lists every directory here, `/.github/actions/*`, which the default `/` does not
+# reach), so the pin does not rot.
 #
 # `.github/workflows/release.yml`'s `publish` job — the one holding `id-token: write` — does NOT use
 # this composite: no cache a previous run wrote reaches the job that publishes.
@@ -30,7 +31,7 @@ runs:
           path="$(command -v "$program")" || continue
           nohup cat "$path" > /dev/null 2>&1 &
         done
-    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+    - uses: ./.github/actions/bun
       with:
         # One exact 1.4 patch, not `latest`. `latest` let a Bun major or minor land unannounced in
         # every job in the repo — a runtime change nobody chose, arriving first in whatever ran next.
@@ -155,10 +156,6 @@ runs:
         # 30-36% faster in parallel (12 cores). `bun.lock` nests the
         # `@babel/helper-module-transforms` subtree again.
         bun-version: '1.5.0'
-        # The download, not the action's own cache of it: 2 s in the jobs that already said so
-        # (release.yml, compat.yml) against 3.1 s to restore the 75 MB entry, and one entry per OS
-        # per pull request held 1.1 GB of the repository's 10 GB cache cap (2026-12-23).
-        no-cache: true
     # The install cache holds the packages bun.lock RESOLVES — its `"packages"` section — and
     # nothing in the `"workspaces"` section above it, which is where a release rewrites every
     # workspace's version. Keyed on the whole file, each release (7 in two days, 2026-11-10/11)

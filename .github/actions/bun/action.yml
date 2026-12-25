@@ -1,0 +1,37 @@
+name: bun
+description: Bun, its download asked for once more when it is refused.
+
+# `setup-bun` asks again by itself for 408, 429 and 5xx, and for nothing else. GitHub answered one
+# download with 403 after 187 ms, while every other job of the run got the same archive (run
+# 51832559730, 2026-12-25), and that one answer made the run red. Asked again, never kept in a cache:
+# the download takes 2 s, restoring the 75 MB entry 3.1 s, one entry per OS per pull request held
+# 1.1 GB of the repository's 10 GB (2026-12-23), and a cache is a server that can refuse too.
+#
+# It repeats the download alone. No test has run by then, and a second refusal is the step's own.
+# `scripts/ci-bun-again.test.ts` holds both steps to one pin and one version.
+
+inputs:
+  bun-version:
+    description: The exact version to install.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: first
+      continue-on-error: true
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+        no-cache: true
+    # PowerShell, which every hosted runner has: the `windows` job runs no bash of ours.
+    - if: steps.first.outcome == 'failure'
+      shell: pwsh
+      run: |
+        Write-Output '::notice::Bun could not be installed; its download is asked for once more in 5 s'
+        Start-Sleep -Seconds 5
+    - if: steps.first.outcome == 'failure'
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+        no-cache: true

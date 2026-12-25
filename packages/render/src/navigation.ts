@@ -45,6 +45,7 @@ import {
   type RefreshRun,
   refreshFailsQuietly,
   refreshYields,
+  showsProgress,
   swapIn,
 } from './navigation-refresh';
 import {
@@ -211,10 +212,10 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     // A route the document names a modal opens NOW, in the click's own task; the answer fills it.
     if (method === 'GET' && navigatingTo !== rendered) modal.loading(url);
     if (options.history !== 'none') scroll.save();
-    const progress = win.setTimeout(
-      () => doc.documentElement.setAttribute(NAVIGATING_ATTRIBUTE, ''),
-      NAVIGATION_PROGRESS_DELAY_MS,
-    );
+    const mark = (): void => doc.documentElement.setAttribute(NAVIGATING_ATTRIBUTE, '');
+    const progress = showsProgress(options.refresh)
+      ? win.setTimeout(mark, NAVIGATION_PROGRESS_DELAY_MS)
+      : undefined;
     /** A streamed answer's rest no page took: cancelled on the way out, so its request ends. */
     let unread: PageRest | null = null;
     try {

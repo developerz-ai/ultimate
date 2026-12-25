@@ -205,14 +205,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           sparse-checkout: |
+            .github/actions/bun
             scripts
             packages/cli/src
             packages/core/src
             packages/schema/src
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # Bun alone, never the setup composite: this job installs nothing.
+      - id: bun
+        run: echo "version=$(tr -d '[:space:]' < .bun-version)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/bun
         with:
-          bun-version-file: .bun-version
-          no-cache: true
+          bun-version: ${{ steps.bun.outputs.version }}
       - name: the paths this diff changed
         env:
           EVENT: ${{ github.event_name }}
