@@ -21,6 +21,9 @@ export interface TableName {
  * The first line of every change. A release before this form finds no schema in the file, says so with
  * its path, and offers to delete the migration: whoever opens it reads here that the install is behind.
  * A form this release does not know names another one, and is refused as that (`why: 'newer'`).
+ *
+ * The FIRST release that reads the form, and no later one: committed files carry this text.
+ * `scripts/snapshot-needs.test.ts` is red when that release goes out under another number.
  */
 export const SNAPSHOT_NEEDS = '@ultimat3/db >=33.3.0';
 
@@ -141,8 +144,8 @@ function newerForm(value: unknown): SnapshotTrouble | undefined {
 
 interface HeldState extends SnapshotState {
   readonly id: string;
-  /** Asked only of a sidecar another one may stand on: a whole one is long. */
-  readonly hash: () => string;
+  /** What a change of this state names as its `base`. Asked only when one may: a whole one is long. */
+  readonly asBase: () => string;
 }
 
 /** The state `change` was generated after, among the `earlier` ones: by what it was, then by name. */
@@ -150,8 +153,8 @@ function parentOf(
   change: SnapshotChange,
   earlier: readonly HeldState[],
 ): { readonly held?: HeldState | undefined; readonly trouble?: SnapshotTrouble | undefined } {
-  const named = earlier.find((state) => state.id === change.after);
-  const isBase = (state: HeldState): boolean => state.hash() === change.base;
+  const named = earlier.find((held) => held.id === change.after);
+  const isBase = (held: HeldState): boolean => held.asBase() === change.base;
   const same = named !== undefined && isBase(named) ? named : earlier.find(isBase);
   if (same?.snapshot !== undefined) return { held: same };
   const { after } = change;
@@ -161,8 +164,8 @@ function parentOf(
 }
 
 /**
- * Every state of a chain, by migration. A sidecar with `tables` is a whole schema, as each was until
- * 33.3; one with `after` is a change of an EARLIER state, never of the one before it in the list. So
+ * Every state of a chain, by migration. A sidecar with `tables` is a whole schema, as each was before
+ * `SNAPSHOT_NEEDS`; one with `after` is a change of an EARLIER state, never of the one before it in the list. So
  * the state of a migration another branch generated knows nothing of the branch it was merged beside,
  * and `migrationFork` finds the two as it always did.
  */
@@ -172,7 +175,7 @@ export function snapshotStates(
   const states: HeldState[] = [];
   for (const { id, json } of [...sidecars].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     let known: string | undefined;
-    const hash = (): string => {
+    const asBase = (): string => {
       known ??= sidecarHash(json);
       return known;
     };
@@ -180,13 +183,13 @@ export function snapshotStates(
     const change = whole === undefined ? parseChange(json) : undefined;
     if (change === undefined) {
       const trouble = whole === undefined ? newerForm(json) : undefined;
-      states.push({ id, hash, snapshot: whole, ...(trouble === undefined ? {} : { trouble }) });
+      states.push({ id, asBase, snapshot: whole, ...(trouble === undefined ? {} : { trouble }) });
       continue;
     }
     const { held, trouble } = parentOf(change, states);
     states.push({
       id,
-      hash,
+      asBase,
       snapshot: held?.snapshot === undefined ? undefined : withChange(held.snapshot, change),
       ...(trouble === undefined ? {} : { trouble }),
     });

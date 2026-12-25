@@ -1,4 +1,4 @@
-// Sidecars on disk: a chain written as whole schemas, as every release before 33.3 did, goes on as
+// Sidecars on disk: a chain written as whole schemas, as every older release did, goes on as
 // changes with no step in between, and both forms are read back to the same states.
 
 import { afterAll, describe, expect, test } from 'bun:test';
