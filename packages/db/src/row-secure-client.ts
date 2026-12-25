@@ -3,6 +3,7 @@
 // `sql`, a report, a repository read — is wrapped in one: BEGIN with the tenant's `set_config`, the
 // statement, COMMIT. One `reachesRowSecurity` proves reads nothing guarded goes as it came.
 
+import { logger } from '@ultimat3/core';
 import { statementAttribution } from './attribution';
 import { type DbClient, type DbConnection, isReservable } from './client';
 import { isPlainRead } from './replica-route';
@@ -69,25 +70,27 @@ const NOT_ASCII = /[^\t\n\r -~]/;
 const MAX_CALLED = 256;
 
 /**
- * May `text` leave its session resolving a name differently (a temporary relation, a
- * `search_path`): any statement naming `temp`, `temporary` or `pg_temp`; any verb but a row read or
- * write or a `set local`; in raw `sql`, any call off the session-inert list (`row-security-calls.ts`),
- * since an app function, a `call` or a `do` block runs DDL it need not spell. A listed name it
- * calls goes into `called`: an app overload of it (`lower(integer)`) is judged against the reading.
- * A trigger a write fires is not read: the one way left, deny-only (the policy answers no row).
+ * What in `text` may leave its session resolving a name differently (a temporary relation, a
+ * `search_path`), in words safe to log, or `undefined`: any statement naming `temp`, `temporary` or
+ * `pg_temp`; any verb but a row read or write or a `set local`; in raw `sql`, any call off the
+ * session-inert list (`row-security-calls.ts`), since an app function, a `call` or a `do` block runs
+ * DDL it need not spell. A listed name it calls goes into `called`: an app overload of it
+ * (`lower(integer)`) is judged against the reading. A trigger a write fires is not read: the one way
+ * left, deny-only (the policy answers no row).
  */
-function mayChangeSession(text: string, called: Set<string>): boolean {
-  if (MAY_CREATE_TEMPORARY.test(text)) return true;
+function sessionChangeIn(text: string, called: Set<string>): string | undefined {
+  if (MAY_CREATE_TEMPORARY.test(text)) return 'a temporary relation';
   const verb = statementVerb(text);
-  if (CONTROL.has(verb) || OWN_STATEMENTS.has(text)) return false;
-  if (!DATA_VERBS.has(verb)) return !SET_LOCAL.test(text);
+  if (CONTROL.has(verb) || OWN_STATEMENTS.has(text)) return undefined;
+  if (!DATA_VERBS.has(verb)) return SET_LOCAL.test(text) ? undefined : `a ${verb} statement`;
   const scanned = stripSqlNoiseKeepingIdentifiers(text);
-  if (NOT_ASCII.test(scanned)) return true;
+  if (NOT_ASCII.test(scanned)) return 'a name outside ASCII';
   const calls = callsIn(scanned);
   for (const call of calls) called.add(call.name);
   // The repository compiles only built-ins it chose (`pg_advisory_xact_lock`, `now`, …).
-  if (statementAttribution() !== undefined) return false;
-  return calls.some(changesSession);
+  if (statementAttribution() !== undefined) return undefined;
+  const call = calls.find(changesSession);
+  return call === undefined ? undefined : `${call.name}()`;
 }
 
 /**
@@ -128,18 +131,26 @@ export function rowSecureClientWithReach<C extends DbClient>(
   // against: a name the app defined too (an overload) turns the skipping off as well.
   const called = new Set<string>();
   let checked: { reading: RowSecurityReach; size: number } | undefined;
+  // Said once, at the first statement that does it: from here on every bare read costs a transaction
+  // of its own, and the answers stay right, so nothing else would show it.
+  const endSkipping = (cause: string): void => {
+    temporary = true;
+    logger.info('db.row_security_skip_ended', { cause });
+  };
   const observe = (text: string): void => {
     if (temporary) return;
     // Past the cap (an alias with a column list reads as a call: `from plans p1(id)`) the names
     // are not kept, and none forgotten may vouch: the skipping is off for good.
-    if (mayChangeSession(text, called) || called.size > MAX_CALLED) temporary = true;
+    const cause = sessionChangeIn(text, called);
+    if (cause !== undefined) endSkipping(cause);
+    else if (called.size > MAX_CALLED) endSkipping(`more than ${MAX_CALLED} names called`);
   };
   const trusted = (reading: RowSecurityReach | undefined): RowSecurityReach | undefined => {
     if (reading === undefined || temporary) return undefined;
     if (checked?.reading === reading && checked.size === called.size) return reading;
     for (const name of called) {
       if (reading.guarded.has(name)) {
-        temporary = true;
+        endSkipping(`${name}(), which the app defines too`);
         return undefined;
       }
     }

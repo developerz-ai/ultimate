@@ -4,6 +4,7 @@
 // framed. The live proof on Postgres is row-secure-client.live.test.ts.
 
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installLogSink } from '@ultimat3/core';
 import { withStatementAttribution } from './attribution';
 import { recordingClient } from './fake';
 import { rowSecureClientWithReach } from './row-secure-client';
@@ -62,9 +63,44 @@ describe('rowSecureClientWithReach · a statement that may change its session', 
     ['a copy', 'copy plans (id) from stdin'],
     ['an alias column list', 'insert into plans (id) select u.id from unnest($1::int[]) as u(id)'],
     ['a refresh', 'refresh materialized view concurrently plans_stats'],
+    ['an upsert', 'insert into plans (id) values ($1) on conflict (id) do update set at = now()'],
+    ['an update of a row', 'update plans set (id, at) = ($1, now()) where id = $2'],
+    ['an ordered aggregate', 'select percentile_cont(0.5) within group (order by n) from plans'],
+    [
+      'grouping sets',
+      'select a, b from plans group by grouping sets ((a), (b)), rollup (a), cube (b)',
+    ],
+    [
+      'a CTE naming its columns',
+      'with recursive tree (id) as (select id from plans) select id from tree',
+    ],
+    ['a materialized CTE', 'with p as not materialized (select id from plans) select id from p'],
+    ['a cast to a sized type', 'select n::numeric(10, 2), name::varchar(20) from plans'],
+    ['a hash of a uuid', 'select sum(uuid_hash_extended(id, 0)) from plans'],
+    ['rows from json', 'select r.id from jsonb_to_recordset($1::jsonb) as r(id uuid)'],
+    ['the elements of json', 'select e from jsonb_array_elements_text($1::jsonb) e'],
   ])('%s leaves it on', async (_, statement) => {
     setTransactionSettings(() => ({ 'x.tenant': 'a' }));
     expect(await framedAfter(statement)).toBe(false);
+  });
+
+  test('the first statement that turns it off is logged, once, by name and never by text', async () => {
+    setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    try {
+      const client = rowSecureClientWithReach(recordingClient(), () => READING);
+      await client.execute(raw("update plans set name = 'secret' where id = lower($1)"));
+      expect(lines).toEqual([]);
+      await client.execute(raw("select make_shadow('secret')"));
+      await client.execute(raw('select make_other()'));
+    } finally {
+      release();
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('db.row_security_skip_ended');
+    expect(lines[0]).toContain('make_shadow');
+    expect(lines[0]).not.toContain('secret');
   });
 
   test('past the cap on distinct names called, the skipping is off for good', async () => {
