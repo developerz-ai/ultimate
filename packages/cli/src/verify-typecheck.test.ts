@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exec } from './exec';
 import { TSC_BUILDERS, TYPECHECK_BUILD_PEAK_MB, typecheckPeakMb } from './heavy-weights';
+import { RUN_INSTALLED } from './installed-tool';
 import * as memoryLimit from './memory-limit';
 import { PARENT_RESERVE_BYTES } from './test-workers';
 import { typecheckArgs, typecheckStep, usesProjectReferences } from './verify-typecheck';
@@ -112,7 +113,7 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
                 return { command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 0 };
               },
             });
-            return widthOf((ran.at(-1) ?? []).slice(1));
+            return widthOf((ran.at(-1) ?? []).slice(RUN_INSTALLED.length));
           };
           const fits = TYPECHECK_BUILD_PEAK_MB * 2 ** 20 + PARENT_RESERVE_BYTES;
           expect(await step(fits)).toEqual(['--builders', String(TSC_BUILDERS)]);
