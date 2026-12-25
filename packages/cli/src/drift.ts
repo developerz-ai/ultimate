@@ -150,7 +150,10 @@ export async function writeSchemaHash(root: string, migrationId: string): Promis
  * upgrade asks for nothing, and a migration merged from a branch on the older release is recorded.
  */
 const isRecorded = (records: readonly MigrationRecord[], { hash, older }: SchemaHashes): boolean =>
-  records.some((record) => record.hash === hash || record.hash === older);
+  holds(records, hash) || holds(records, older);
+
+const holds = (records: readonly MigrationRecord[], hash: string): boolean =>
+  records.some((record) => record.hash === hash);
 
 export interface HashReconciliation {
   readonly hash: string;
