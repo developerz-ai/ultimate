@@ -20,10 +20,11 @@ export function precachedAssetSource(manifest: PrecacheManifest): string {
   return `// Keyed by absolute href, as the install block stores them (new Request(e.url)).
 const PRECACHED_ASSETS=new Map(${JSON.stringify(rows)}.map(([u,i])=>[new URL(u,self.location.origin).href,i]));
 // Content-addressed: the precache first, the bytes cannot differ. Otherwise the network first, so
-// a newer build's bytes at the same URL win online, and the precached copy answers offline.
+// a newer build's bytes at the same URL win online, and the precached copy answers offline. No Vary:
+// a module asks with an Origin, which the install's own request never had.
 async function precachedAsset(req,immutable){
-  const c=await caches.open(PRECACHE);
-  if(immutable){const hit=await c.match(req);return hit||fetch(req)}
-  try{return await fetch(req)}catch(e){const hit=await c.match(req);if(hit)return hit;throw e}
+  const c=await caches.open(PRECACHE);const kept=()=>c.match(req,{ignoreVary:true});
+  if(immutable)return await kept()||fetch(req);
+  try{return await fetch(req)}catch(e){const hit=await kept();if(hit)return hit;throw e}
 }`;
 }

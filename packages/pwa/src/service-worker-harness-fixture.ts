@@ -48,9 +48,14 @@ export class NavigationRequest extends SwRequest {
   }
 }
 
-/** Keyed by absolute URL, exactly as `Cache` is with `ignoreSearch` at its default `false`. */
+/**
+ * Keyed by absolute URL, exactly as `Cache` is with `ignoreSearch` at its default `false`, and a
+ * stored `Vary` is honoured: a hit has to ask with the headers the copy was stored under.
+ */
 export class StubCache {
   readonly entries = new Map<string, Response>();
+  /** The headers each entry was stored under, which its `Vary` is read against. */
+  readonly #askedWith = new Map<string, Headers>();
   /**
    * Keys stored from a response that was `redirected`. A browser refuses such an entry as the
    * answer to a navigation (redirect mode `manual`): the tab gets a network error, not the page.
@@ -66,9 +71,23 @@ export class StubCache {
     return typeof request === 'string' ? new URL(request, SW_ORIGIN).href : request.url;
   }
 
-  async match(request: Request | string): Promise<Response | undefined> {
+  async match(
+    request: Request | string,
+    options: { readonly ignoreVary?: boolean } = {},
+  ): Promise<Response | undefined> {
+    const key = this.#key(request);
+    const held = this.entries.get(key);
+    if (held === undefined) return undefined;
+    if (options.ignoreVary !== true) {
+      const asked = headersOf(request);
+      const stored = this.#askedWith.get(key) ?? new Headers();
+      const names = (held.headers.get('vary') ?? '').split(',').map((name) => name.trim());
+      if (names.some((name) => name !== '' && asked.get(name) !== stored.get(name))) {
+        return undefined;
+      }
+    }
     // A clone, as the real `Cache` hands out: one stored entry answers many requests.
-    return this.entries.get(this.#key(request))?.clone();
+    return held.clone();
   }
 
   /** Reads the WHOLE body before it resolves, as the real `Cache.put` does. */
@@ -77,6 +96,7 @@ export class StubCache {
     // Delete, then set: the real `put` drops the matching entry and appends the new one, so a
     // re-stored URL moves to the END of `keys()` — the order the pages cache's eviction reads.
     this.entries.delete(this.#key(request));
+    this.#askedWith.set(this.#key(request), headersOf(request));
     if (response.redirected) this.redirected.add(this.#key(request));
     else this.redirected.delete(this.#key(request));
     this.entries.set(
@@ -104,6 +124,9 @@ export class StubCache {
     });
   }
 }
+
+const headersOf = (request: Request | string): Headers =>
+  typeof request === 'string' ? new Headers() : request.headers;
 
 /** What the server says: nothing for its own page, or a promise, rejected when nobody answers. */
 type Answer = (request: Request) => Response | undefined | Promise<Response>;

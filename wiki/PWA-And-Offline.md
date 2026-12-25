@@ -107,7 +107,9 @@ have keep what they say. `x build --target static` prints the number of files fe
 **The worker answers a precached asset from the precache**, ahead of every route rule
 (`packages/pwa/src/precached-asset-source.ts`): a content-addressed URL (an island chunk, a
 `/styles/<hash>.css`) from the cache, the network only on a miss; any other precached asset from the
-network, the precache answering offline. Before `31.15.0` nothing read them: an offline document
+network, the precache answering offline. An asset's `Vary` is not read, `As of 2026-12-25`: under a
+CORS policy the server says `vary: origin`, and an island's module asks with an `Origin` the worker's
+own request never had. Before `31.15.0` nothing read them: an offline document
 rendered unstyled beside its own stylesheet, and a precached chunk was downloaded twice.
 
 **Each build's pages cache keeps at most 50 documents** (`PAGES_CACHE_MAX`), the oldest WRITTEN out

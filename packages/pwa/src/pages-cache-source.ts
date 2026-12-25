@@ -55,8 +55,12 @@ function pageKey(req){
   return new Request(url.origin+path+(STATIC_PAGES.has(rule.p)?'':url.search),{headers:req.headers})
 }
 async function matchPage(c,req){
-  const key=pageKey(req);const hit=await c.match(key);
-  if(hit||key===req)return hit;
+  const key=pageKey(req);
+  // An asset: its address is its content, so no header picks another copy. A module asks with an
+  // Origin, and under \`vary: origin\` a copy this worker fetched itself, without one, was a miss.
+  if(key===req)return c.match(req,{ignoreVary:true});
+  const hit=await c.match(key);
+  if(hit)return hit;
   // As the install stored it: a locale's home is spelled with its slash, /en/.
   const url=new URL(key.url);
   return c.match(new Request(url.origin+url.pathname+'/'+url.search,{headers:req.headers}))
