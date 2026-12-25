@@ -27,15 +27,13 @@
 //   bun run scripts/test-discovery.ts [--json]
 
 import { renderFixShellArg } from '@ultimat3/core';
+import { treeFiles } from '../packages/cli/src/tree-files';
 import { parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
 
 const SCRIPT = 'test-discovery';
-
-/** The whole tree, one walk: the refused shape can sit anywhere the gate's ignores do not. */
-const ALL_FILES = '**/*';
 
 // Precedent `scripts/lib/side-effects-scan.ts`: installed packages, build output, the checkout's
 // own metadata and the manifest cache — a shape seeded under one of these is not a test anyone
@@ -96,12 +94,9 @@ export interface DiscoveryScan {
 export function scanTree(root: string): DiscoveryScan {
   const hits: string[] = [];
   let files = 0;
-  // `dot: true`: `.claude/hooks/` holds a suite, and the gate's discovery reads dot-directories
-  // too; a walk blind to them reported nothing about files it never read.
-  for (const found of new Bun.Glob(ALL_FILES).scanSync({ cwd: root, onlyFiles: true, dot: true })) {
-    // scanSync yields host-separator paths on Windows; every other script answers POSIX.
-    const path = found.split('\\').join('/');
-    if (SKIP.test(path)) continue;
+  // Dot-directories too: `.claude/hooks/` holds a suite, and a walk blind to them reported nothing
+  // about files it never read.
+  for (const path of treeFiles(root, (directory) => SKIP.test(directory))) {
     files += 1;
     if (unseenByDiscovery(path)) hits.push(path);
   }
