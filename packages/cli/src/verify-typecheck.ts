@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 // why: Bun ships no path primitive.
 import { dirname, join, resolve } from 'node:path';
 import { typecheckWidthFlags } from './heavy-weights';
+import { notInstalled } from './installed-tool';
 import type { MemoryLimit } from './memory-limit';
 import { detectMemoryLimit } from './memory-limit';
 import type { Finding } from './output';
@@ -134,6 +135,9 @@ export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
   const argv = await plannedTypecheck(ctx.root);
   return runTypecheck(ctx, argv, async (tsc) => {
     const result = await tsc();
+    const [tool = FRAMEWORK_TSC] = argv;
+    const missing = notInstalled(result, { tool, step: 'typecheck', code: 'X_TYPECHECK_FAILED' });
+    if (missing !== undefined) return missing;
     const incomplete = result.ok
       ? []
       : await incompleteReferenceFindings(ctx.root, result.stdout, 'verify');
