@@ -8,6 +8,7 @@ import { chmod } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
+import { readWorkflow, text } from './lib/ci-workflow-read';
 import { runScripts } from './lib/early-pipe';
 import { repoRoot } from './lib/run';
 
@@ -31,9 +32,15 @@ interface Start {
   readonly images?: readonly string[];
   readonly refused?: number;
   readonly daemon?: string;
+  readonly args?: readonly string[];
 }
 
-async function start({ images = [PINNED], refused = 0, daemon = '{"dns":["1.1.1.1"]}' }: Start) {
+async function start({
+  images = [PINNED],
+  refused = 0,
+  daemon = '{"dns":["1.1.1.1"]}',
+  args = ['redis', 'postgres'],
+}: Start) {
   await using tree = tempTree('test-services-');
   const at = (name: string): string => join(tree.path, name);
   const path = `${at('bin')}:${Bun.env['PATH'] ?? ''}`;
@@ -45,7 +52,7 @@ async function start({ images = [PINNED], refused = 0, daemon = '{"dns":["1.1.1.
   }
   await Bun.write(at('daemon.json'), daemon);
   await Bun.write(at('log'), '');
-  const run = Bun.spawnSync(['bash', SCRIPT, 'redis', 'postgres'], {
+  const run = Bun.spawnSync(['bash', SCRIPT, ...args], {
     cwd: tree.path,
     timeout: 30_000,
     env: {
@@ -73,6 +80,13 @@ describe.skipIf(process.platform === 'win32')('unit · how CI starts the test se
     expect(log).toEqual(['reload docker', `["${MIRROR}"] ${PULL}`, 'reload docker', `[] ${UP}`]);
     expect(code).toBe(0);
     // What the runner had in there is still in there.
+    expect(daemon).toEqual({ dns: ['1.1.1.1'], 'registry-mirrors': [] });
+  });
+
+  test('with --pull they are there and nothing is started', async () => {
+    const { code, log, daemon } = await start({ args: ['--pull', 'redis', 'postgres'] });
+    expect(log).toEqual(['reload docker', `["${MIRROR}"] ${PULL}`, 'reload docker']);
+    expect(code).toBe(0);
     expect(daemon).toEqual({ dns: ['1.1.1.1'], 'registry-mirrors': [] });
   });
 
@@ -117,5 +131,15 @@ test('no workflow starts them any other way', async () => {
     }
   }
   expect(around).toEqual([]);
-  expect(through).toBe(6);
+  expect(through).toBe(7);
+});
+
+// Its own gate starts them from Docker Hub, whose limit for anonymous pulls it met twice in December.
+test('scaffold-smoke has the new app’s images before that app’s own gate runs', async () => {
+  const ci = await readWorkflow('ci.yml');
+  const runs = (ci.jobs?.['scaffold-smoke']?.steps ?? []).map(({ run }) => text(run));
+  const pulled = runs.findIndex((run) => run.includes('docker/ci/test-services.sh --pull'));
+  expect(runs[pulled]).toContain('COMPOSE_FILE="$RUNNER_TEMP/$APP/docker/docker-compose.test.yml"');
+  expect(runs.findIndex((run) => run.includes('x -- new'))).toBeLessThan(pulled);
+  expect(runs.findIndex((run) => run.includes('scaffold-smoke-steps.ts'))).toBeGreaterThan(pulled);
 });

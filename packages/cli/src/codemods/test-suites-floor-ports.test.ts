@@ -140,7 +140,12 @@ describe('unit · codemod test-ports', () => {
   // `my-app` hashes to a non-zero offset, so its ports really move.
   const files = testServicesFiles(names('my-app'));
   const env = text(files, TEST_ENV_PATH);
-  const compose = text(files, TEST_COMPOSE_PATH);
+  const pinned = text(files, TEST_COMPOSE_PATH);
+  /** On this app's own ports, with three images by tag alone, as x new wrote them up to 33.4.0. */
+  const compose = pinned.replaceAll(
+    /(image: (?:postgres|redis|nats):\S+)@sha256:[0-9a-f]{64}/g,
+    (_, tag: string) => tag,
+  );
   /** What 31.26.0 wrote: the fixed band starts, and the old compose comment. */
   const OLD_ENV = [
     ...env.split('\n').slice(0, 3),
@@ -206,6 +211,17 @@ describe('unit · codemod test-ports', () => {
     const app = memoryCodemodApp({ [TEST_ENV_PATH]: OLD_ENV, [TEST_COMPOSE_PATH]: compose });
     expect(await testPorts.run(app)).toEqual({ changed: [TEST_ENV_PATH], skipped: [] });
     expect(app.files[TEST_ENV_PATH]).toBe(env);
+  });
+
+  test('an app keeps the images it names: by tag before, by digest where it has them', async () => {
+    const byTag = memoryCodemodApp({ [TEST_ENV_PATH]: OLD_ENV, [TEST_COMPOSE_PATH]: oldCompose() });
+    await testPorts.run(byTag);
+    for (const image of ['postgres:18-alpine', 'redis:8-alpine', 'nats:2-alpine'])
+      expect(byTag.files[TEST_COMPOSE_PATH]).toContain(`image: ${image}\n`);
+
+    const byDigest = memoryCodemodApp({ [TEST_ENV_PATH]: OLD_ENV, [TEST_COMPOSE_PATH]: pinned });
+    expect((await testPorts.run(byDigest)).changed).toEqual([TEST_ENV_PATH]);
+    expect(byDigest.files[TEST_COMPOSE_PATH]).toBe(pinned);
   });
 
   test('the historical image with current compose ports allows the old env to move', async () => {

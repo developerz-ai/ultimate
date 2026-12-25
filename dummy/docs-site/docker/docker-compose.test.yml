@@ -32,7 +32,7 @@ services:
   # it is RAM here.
   postgres:
     <<: *silent
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:ff64c9e3bdf8e2120107d3559de8db314e8305f7e38c5105903c6295876738ff
     environment:
       POSTGRES_USER: docs-site
       POSTGRES_PASSWORD: docs-site-test
@@ -69,7 +69,7 @@ services:
 
   redis:
     <<: *silent
-    image: redis:8-alpine
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     command: ['redis-server', '--save', '', '--appendonly', 'no', '--loglevel', 'nothing']
     tmpfs: [/data]
     ports: ['127.0.0.1:56785:6379']
@@ -82,7 +82,7 @@ services:
   # JetStream's store on the tmpfs; `-l /dev/null` is the only quiet a nats-server has.
   nats:
     <<: *silent
-    image: nats:2-alpine
+    image: nats:2-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     command: ['-js', '-sd', '/data', '-m', '8222', '-l', '/dev/null']
     tmpfs: [/data]
     ports: ['127.0.0.1:54628:4222']

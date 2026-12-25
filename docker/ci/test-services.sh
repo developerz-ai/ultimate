@@ -2,13 +2,20 @@
 # CI only: the test services, or those named, up and healthy, their images through Google's public
 # mirror of Docker Hub. Hub's outages and its limit for anonymous pulls do not reach that one.
 #
-#   docker/ci/test-services.sh [service…]      # COMPOSE_FILE: other compose files, `:` between them
+#   docker/ci/test-services.sh [--pull] [service…]   # COMPOSE_FILE: other compose files, `:` between them
+#
+# `--pull` stops there and starts nothing: `scaffold-smoke` proves that a new app's own gate does that.
 #
 # The mirror is asked while the images are pulled and not after, and only when each is named by its
 # digest: Docker checks what it gets against that, so a mirror can lack an image and never swap one.
 # A pull that breaks off is tried twice more. It is a download, and nothing that was tested.
 set -euo pipefail
 
+up=true
+if [ "${1:-}" = --pull ]; then
+  up=false
+  shift
+fi
 export COMPOSE_FILE="${COMPOSE_FILE:-docker/docker-compose.test.yml}"
 daemon="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 
@@ -38,4 +45,4 @@ for pause in 2 10 none; do
 done
 
 [ -n "$by_tag" ] || mirrors "${before:-[]}"
-docker compose up -d --wait "$@"
+[ "$up" = false ] || docker compose up -d --wait "$@"

@@ -94,7 +94,8 @@ const oldTestEnv = (): Files => {
     ports.forEach((port, index) => {
       text = text.replaceAll(`127.0.0.1:${own[index + 1] ?? ''}`, `127.0.0.1:${port}`);
     });
-    old[path] = text;
+    // Those scaffolds named three images by tag alone.
+    old[path] = text.replace(/(image: (?:postgres|redis|nats):\S+)@sha256:\S+/g, '$1');
   }
   return old;
 };
