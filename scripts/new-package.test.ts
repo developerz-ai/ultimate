@@ -3,8 +3,13 @@
 // yet), and a `--tier` parsed with no guard.
 
 import { describe, expect, test } from 'bun:test';
+// why: a temporary directory to scaffold into; Bun ships no mkdtemp, rm or path API.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PACKAGE_FILES } from '@ultimat3/cli';
 import { errorDocsUrl } from '@ultimat3/core';
+import { writeGenerated } from '../packages/cli/src/write-generated';
 import { checkDocTestPaths } from './doc-test-paths';
 import { registerIn } from './lib/error-code-plan';
 import { allowedTiersFor, TIERS } from './lib/tiers';
@@ -73,6 +78,32 @@ describe('unit · a scaffolded package documents its OWN boundary', () => {
     const paths = packageTemplates('widgets', 1, 'one line').map((file) => file.path);
     for (const required of PACKAGE_FILES) expect(paths).toContain(required);
     expect(paths).toContain('LICENSE');
+  });
+
+  test('its AGENTS.md is a link to the CLAUDE.md written just before it', () => {
+    const files = packageTemplates('widgets', 1, 'one line');
+    const at = files.findIndex((file) => file.path === 'AGENTS.md');
+    expect(files[at]?.link).toBe('CLAUDE.md');
+    expect(files[at - 1]?.path).toBe('CLAUDE.md');
+  });
+
+  test('where Windows refuses a link, its AGENTS.md names the CLAUDE.md, never repeats it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'new-package-link-'));
+    try {
+      const refused = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+      for (const file of packageTemplates('widgets', 1, 'one line')) {
+        if (!file.path.endsWith('.md')) continue;
+        await writeGenerated(dir, file, {
+          platform: 'win32',
+          link: () => Promise.reject(refused),
+        });
+      }
+      // What git writes for a link without `core.symlinks`, and what the link's check accepts there.
+      expect(await Bun.file(join(dir, 'AGENTS.md')).text()).toBe('CLAUDE.md');
+      expect(await Bun.file(join(dir, 'CLAUDE.md')).text()).toContain('@ultimat3/widgets');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   /**

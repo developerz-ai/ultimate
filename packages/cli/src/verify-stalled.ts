@@ -48,6 +48,8 @@ export type StepTimeoutMeta = {
   readonly pace?: number;
   /** Set when the stretched number passed the longest timer that fires, and was cut to it. */
   readonly capped?: true;
+  /** Set when the run had less time left than the step: all it was given (`VerifyContext.withinMs`). */
+  readonly within?: number;
   readonly killed: readonly { readonly pid: number; readonly command: string }[];
   readonly inFlight: readonly StalledRun[];
   /** The runs that had finished before the deadline — the step's progress. */
@@ -224,10 +226,15 @@ const inFlightClause = (runs: readonly StalledRun[], expiry: StepExpiry): string
 const pacedClause = (deadline: StepDeadline): string => {
   const paced =
     deadline.pace === undefined ? '' : ` at this machine's pace, ×${String(deadline.pace)}`;
-  const capped = deadline.capped === true ? ', cut to the longest timer that fires' : '';
-  return paced === '' && capped === ''
+  const cut =
+    deadline.within !== undefined
+      ? `, cut to what was left of the ${String(deadline.within)} ms this run has`
+      : deadline.capped === true
+        ? ', cut to the longest timer that fires'
+        : '';
+  return paced === '' && cut === ''
     ? ''
-    : ` (the declared ${String(deadline.declaredMs)} ms${paced}${capped})`;
+    : ` (the declared ${String(deadline.declaredMs)} ms${paced}${cut})`;
 };
 
 /**
@@ -248,7 +255,11 @@ export const stepTimeoutFinding = (
   // Named only when the step made no progress: then what was in flight is the lead to a hang.
   const stuck = outgrew ? [] : runs.flatMap((run) => run.stuck);
   const rerun = `${command} --only ${step} --json`;
-  const longer = `if it legitimately needs longer, edit x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> }`;
+  // A step the run's own end stopped gets no longer by a larger number of its own.
+  const longer =
+    deadline.within === undefined
+      ? `if it legitimately needs longer, edit x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> }`
+      : 'if it legitimately needs longer, split it over more --shard parts';
   // Each path through `quoteArg`, one argv word apiece: a test file's name is data from the disk,
   // and this line is pasted into a shell.
   const alone = ['bun', 'test', ...stuck.map(testFileArg)].join(' ');
@@ -258,6 +269,7 @@ export const stepTimeoutFinding = (
     declaredMs: deadline.declaredMs,
     ...(deadline.pace === undefined ? {} : { pace: deadline.pace }),
     ...(deadline.capped === undefined ? {} : { capped: deadline.capped }),
+    ...(deadline.within === undefined ? {} : { within: deadline.within }),
     // A child's argv, cut of credentials before a published finding repeats it.
     killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
     // A parallel run's files are confirmed worker stops; a serial run's header is only a lead.
@@ -273,7 +285,9 @@ export const stepTimeoutFinding = (
     code: 'X_VERIFY_STEP_TIMEOUT',
     cause: `step "${step}" did not finish within its ${String(ms)} ms deadline${pacedClause(deadline)}, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${inFlightClause(runs, expiry)}`,
     fix: outgrew
-      ? `${wider}   # it outgrew its deadline at this width, so run it wider; or raise the deadline in x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> } above the declared ${String(deadline.declaredMs)} (a number at pace 1, stretched to this machine like the declared ones)`
+      ? deadline.within === undefined
+        ? `${wider}   # it outgrew its deadline at this width, so run it wider; or raise the deadline in x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> } above the declared ${String(deadline.declaredMs)} (a number at pace 1, stretched to this machine like the declared ones)`
+        : `${wider}   # it outgrew the time this run has at this width, so run it wider; ${longer}`
       : stuck.length > 0
         ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
         : `${rerun}   # reproduce it alone; ${longer}`,

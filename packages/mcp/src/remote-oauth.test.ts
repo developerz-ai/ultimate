@@ -1,10 +1,10 @@
 // `mcpOAuthClient()` against a fake MCP server + authorization server: discovery follows RFC 9728
 // then RFC 8414, the authorize URL carries PKCE S256, `resource` and the client ID metadata
-// document's URL, the exchange sends the verifier and `resource`, and a wrong state never reaches
-// the token endpoint. An issuer that offers no S256 is refused.
+// document's URL, the exchange sends the verifier and `resource`, and a wrong state or another
+// issuer's answer never reaches the token endpoint. An issuer that offers no S256 is refused.
 
 import { describe, expect, test } from 'bun:test';
-import { mcpOAuthClient } from './remote-oauth';
+import { mcpIssuerMatches, mcpOAuthClient } from './remote-oauth';
 
 /** RFC 7636 S256, computed here independently of the code under test. */
 const s256 = (verifier: string): string =>
@@ -97,6 +97,61 @@ describe('mcpOAuthClient', () => {
       code: 'X_MCP_REMOTE_REFUSED',
     });
     expect(sent.length).toBe(before);
+  });
+
+  const PROMISED = { authorization_response_iss_parameter_supported: true };
+
+  test('a code another authorization server gave out never reaches this one (RFC 9207)', async () => {
+    // The metadata names another server's authorize page: its answer says who gave the code.
+    const { oauth, sent } = vendor({ authorization_endpoint: 'https://honest.test/authorize' });
+    const { handshake } = await oauth.begin(MCP);
+    expect(handshake).toMatchObject({ issuer: ISSUER, issRequired: false });
+    const callback = { code: 'c', state: handshake.state };
+    const before = sent.length;
+    // Compared as they are: a trailing slash is another issuer (RFC 9207 §2.4).
+    for (const iss of ['https://honest.test', `${ISSUER}/`, '']) {
+      await expect(oauth.exchange(handshake, callback, { iss })).rejects.toMatchObject({
+        code: 'X_MCP_REMOTE_REFUSED',
+      });
+    }
+    expect(sent.length).toBe(before);
+    const tokens = await oauth.exchange(handshake, callback, { iss: ISSUER });
+    expect(tokens.accessToken).toBe('at-1');
+  });
+
+  test('a missing `iss` is refused where the metadata promises one, and only there', async () => {
+    const promised = vendor(PROMISED);
+    const { handshake } = await promised.oauth.begin(MCP);
+    expect(handshake.issRequired).toBe(true);
+    const callback = { code: 'c', state: handshake.state };
+    const before = promised.sent.length;
+    await expect(promised.oauth.exchange(handshake, callback, { iss: null })).rejects.toMatchObject(
+      { code: 'X_MCP_REMOTE_REFUSED' },
+    );
+    expect(promised.sent.length).toBe(before);
+    // An app that does not hand it over yet works as before.
+    expect((await promised.oauth.exchange(handshake, callback)).accessToken).toBe('at-1');
+
+    const silent = vendor();
+    const other = await silent.oauth.begin(MCP);
+    const answer = { code: 'c', state: other.handshake.state };
+    const tokens = await silent.oauth.exchange(other.handshake, answer, { iss: null });
+    expect(tokens.accessToken).toBe('at-1');
+  });
+
+  test('who names nobody is refused, never taken for one who says nothing', async () => {
+    const { oauth, sent } = vendor();
+    const { handshake } = await oauth.begin(MCP);
+    const before = sent.length;
+    // @ts-expect-error `iss` is what the third argument is for: `null` says the callback had none.
+    const unsaid = oauth.exchange(handshake, { code: 'c', state: handshake.state }, {});
+    await expect(unsaid).rejects.toMatchObject({ code: 'X_MCP_REMOTE_REFUSED' });
+    expect(sent.length).toBe(before);
+  });
+
+  test('a handshake kept from before it named its issuer takes no `iss` on trust', () => {
+    expect(mcpIssuerMatches({}, null)).toBe(true);
+    expect(mcpIssuerMatches({}, ISSUER)).toBe(false);
   });
 
   test('an issuer without S256, or without metadata documents, is refused', async () => {

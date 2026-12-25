@@ -379,6 +379,7 @@
  * `pwa/src/precache-fill-source.ts` (a precache filled again after a deploy that was still rolling out).
  * raised 1929 → 1930, measured 1930 (2026-12-25, #1891): the one on `MIGRATE_CEILING`.
  * raised 1930 → 1931, measured 1931 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
- * raised 1931 → 1932, measured 1932 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1931 → 1933, measured 1933 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
+ * raised 1933 → 1934, measured 1934 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1932;
+export const WEB_ROLE_CEILING = 1934;

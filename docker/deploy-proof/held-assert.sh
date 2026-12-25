@@ -101,7 +101,7 @@ assert_retired() {
   [ -f "$WORK/held-draining" ] \
     || refuse "worker $HELD_WORKER never listed job $HELD_ID in flight while draining: the roll reached it after the held job ended, so the retire carried nothing of this proof's. fix: HOLD_SECONDS=$((HOLD_SECONDS * 2)) bash docker/deploy-proof/run.sh"
   local held
-  held="$(jq -Rr --arg id "$HELD_WORKER" 'fromjson? | select(.msg == "jobs.worker.retiring" and .workerId == $id) | .inFlight' "$WORK/held-pod.log" | head -1)"
+  held="$(jq -Rr --arg id "$HELD_WORKER" 'fromjson? | select(.msg == "jobs.worker.retiring" and .workerId == $id) | .inFlight' "$WORK/held-pod.log" | sed -n 1p)"
   [ -n "$held" ] && [ "$held" -gt 0 ] \
     || refuse "worker $HELD_WORKER on pod $HELD_POD logged no jobs.worker.retiring while holding a job (inFlight '$held'): it drained by SIGTERM, not by the retire. fix: read $WORK/held-pod.log and the worker preStop in packages/cli/src/templates/scaffold-helm-templates.ts"
   grep -q '"jobs.worker.retired"' "$WORK/held-pod.log" \

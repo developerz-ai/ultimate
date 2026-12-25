@@ -1,0 +1,21 @@
+name: fetch-release-tags
+description: The two newest release tags, each at depth 1, for the tests that diff against a release.
+
+# `changelog-check` diffs the guard templates between the two newest release tags and since the
+# newest (`scripts/lib/guard-refresh-git.ts`). Both are fetched once, before the parallel tests that
+# would otherwise each fetch them and race on `.git/shallow.lock`.
+
+runs:
+  using: composite
+  steps:
+    - name: fetch the two newest release tags
+      shell: bash
+      run: |
+        again="$GITHUB_ACTION_PATH/../git-again.sh"
+        # On a line of its own: inside `$( … | … )` of a loop a refusal reads as "no tag".
+        tags="$("$again" ls-remote --tags --refs origin 'v*')"
+        refs=()
+        while read -r tag; do
+          [ -z "$tag" ] || refs+=("+refs/tags/$tag:refs/tags/$tag")
+        done < <(sed 's#.*refs/tags/##' <<< "$tags" | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -2)
+        [ "${#refs[@]}" = 0 ] || "$again" fetch --no-tags --depth=1 origin "${refs[@]}"

@@ -4631,6 +4631,11 @@
       "at": "scripts/pr-ready-verdict.ts"
     },
     {
+      "code": "X_PR_COMMENT_UNREAD",
+      "owner": "scripts",
+      "at": "scripts/pr-ready-comment.ts"
+    },
+    {
       "code": "X_PR_NOT_FOUND",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"

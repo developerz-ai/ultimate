@@ -77,8 +77,16 @@ const REPEATS = 5;
 /** This slow three times over is no pause: the other readings would only cost seconds. */
 const SURELY_SLOW_MS = 100;
 const SURELY_AFTER = 3;
-/** Past this, growth is judged against a shorter input, never a longer one that costs seconds. */
+/** Past this, growth is judged against shorter inputs first: a longer one costs a slow reader seconds. */
 const FURTHER_MS = 60;
+/**
+ * Over `SPAN` and `STEP` together linear is 64, `n^1.5` 512 and `n^2` 4,096. A cache left on the way
+ * adds its factor once, however many sizes lie behind it. On a loaded machine one reading of a linear
+ * page reader went up to 301, so no single round decides (`ROUNDS`).
+ */
+const FAR_CEILING = 256;
+/** A finding is one in every round, each at lengths of its own. */
+const ROUNDS = [0, 0.25, 0.125] as const;
 /** The clock ticks in microseconds: a cost below a few of them is not a divisor. */
 const CLOCK_FLOOR_MS = 0.003;
 
@@ -145,31 +153,39 @@ async function least(
 const over = (large: number, small: number): number => large / Math.max(small, CLOCK_FLOOR_MS);
 
 /**
- * A step — a buffer outgrown, a cache left — costs once and reads as growth between two sizes. What
- * is really steeper than linear is still so over the next four times as much input. With no longer
- * text to ask, this one is read again: a machine slow for one spell is not slow for two.
+ * A step — a buffer outgrown, a cache left — costs once and reads as growth between two sizes, and
+ * beside busy neighbours a cache costs more, for as long as they run. No one step of `STEP` tells it
+ * from `n^1.5` then, so the verdict is the growth over all of them, up to four times as much input.
+ * With no longer text to ask, this one is read again: a machine slow for one spell is not for two.
+ *
+ * A dear reader is asked for shorter texts first, and for the longest once.
  */
 async function keepsGrowing(
   run: Run,
-  { shape, size, ms }: Growth,
+  { shape, size, ms, ratio }: Growth,
   limit: number,
   clock: CpuClock,
   between: number,
 ): Promise<boolean> {
-  const further = size * STEP <= limit && ms < FURTHER_MS;
-  const large = further
-    ? await least(run, shape, size * STEP, limit, clock, between)
-    : Math.min(ms, await least(run, shape, size, limit, clock, between + 0.5));
-  const small = further
-    ? ms
-    : await least(run, shape, Math.ceil(size / STEP), limit, clock, between);
-  return over(large, small) >= STEP_CEILING;
+  const longest = size * STEP;
+  const dear = ms >= FURTHER_MS;
+  if (dear || longest > limit) {
+    const large = Math.min(ms, await least(run, shape, size, limit, clock, between + 0.5));
+    const shorter = await least(run, shape, Math.ceil(size / STEP), limit, clock, between);
+    if (over(large, shorter) < STEP_CEILING) return false;
+    if (longest > limit) return true;
+  }
+  const far = dear
+    ? await once(run, shape.build(longest), clock)
+    : await least(run, shape, longest, limit, clock, between);
+  // `ms / ratio` is what a `SPAN`th of the text cost.
+  return over(far, ms) >= STEP_CEILING && over(far, ms / ratio) >= FAR_CEILING;
 }
 
 /**
- * Whether `shape` really grows faster than linear at `size`, asked again from scratch, and once more
- * where the answer is yes: a reader the engine had not compiled yet, or a neighbour on the machine,
- * makes every reading of one spell dear, the longer ones most. No spell has lasted both rounds.
+ * Whether `shape` really grows faster than linear at `size`, asked again from scratch, and twice
+ * more where the answer is yes: a reader the engine had not compiled yet, or a neighbour on the
+ * machine, makes every reading of one spell dear, the longer ones most.
  */
 async function judge(
   run: Run,
@@ -179,7 +195,7 @@ async function judge(
   clock: CpuClock,
 ): Promise<Growth | undefined> {
   let growth: Growth | undefined;
-  for (const between of [0, 0.25]) {
+  for (const between of ROUNDS) {
     const ms = await least(run, shape, size, limit, clock, between);
     if (ms < FLOOR_MS) return undefined;
     const ratio = over(ms, await least(run, shape, Math.ceil(size / SPAN), limit, clock, between));

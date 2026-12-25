@@ -452,6 +452,7 @@
  * `query/src/cache-fill.ts`: what may fill the shared cache.
  * raised 1721 → 1722, measured 1722 (2026-12-25, #1891): the one on `MIGRATE_CEILING`.
  * raised 1722 → 1723, measured 1723 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
- * raised 1723 → 1724, measured 1724 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1723 → 1725, measured 1725 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
+ * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
  */
-export const SERVING_ROLE_CEILING = 1724;
+export const SERVING_ROLE_CEILING = 1726;

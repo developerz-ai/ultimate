@@ -98,7 +98,7 @@ docker compose -f docker/docker-compose.test.yml down
 | in RAM | every data directory is a tmpfs; `down` leaves nothing, and there is no volume to prune |
 | no durability | Postgres: `fsync`, `synchronous_commit`, `full_page_writes` off. Redis: no snapshot, no AOF |
 | silent | each server logs nothing it can be told not to, and the container log driver is `none` — `docker logs` has nothing to read. Watch one start with `docker compose -f docker/docker-compose.test.yml up postgres` |
-| one definition | CI's `gate` parts start these same services by name; `scripts/test-services-shape.test.ts` holds the three files to each other |
+| one definition | CI's `gate` parts start these same services by name (`docker/ci/test-services.sh`); `scripts/test-services-shape.test.ts` holds the three files to each other |
 
 Start fewer by naming them: `up -d --wait postgres` is all the `unit` step reads.
 

@@ -454,10 +454,14 @@
  * constructs, apart from the server's, so an island carries 3 titles and not 34.
  * raised 1093 → 1094, measured 1094 (2026-12-25, #1919): `db/src/prepared-reads.ts`, a read under row
  * security in one round trip instead of three, reached from `client.ts`, whose pool it takes its part of.
- * raised 1094 → 1095, measured 1095 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
+ * raised 1094 → 1096, measured 1096 (2026-12-25, #1938): `http/src/form-leave.ts` and
+ * `http/src/leave-page.ts`, a form that lands on another origin led there by a page. Both are read by
+ * the `response` stage, which answers every request without waiting for anything: an `await import()`
+ * of the page would put a promise into each answer.
+ * raised 1096 → 1097, measured 1097 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
  * sidecar as what it changed, which the release phase reads back to the schema it checks against.
  */
-export const MIGRATE_CEILING = 1095;
+export const MIGRATE_CEILING = 1097;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';
