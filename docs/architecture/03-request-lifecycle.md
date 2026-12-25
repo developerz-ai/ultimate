@@ -189,6 +189,10 @@ protocols for one primitive. It records the intent instead, and the HTTP project
 303 turns the follow-up into a GET, so a reload does not repost. Setting `location` on
 `ctx.headers` does not work — it lands on the handler's 200, and a browser ignores it.
 
+A form post that lands on **another origin** is answered by a page of this one (`form-leave.ts`, in
+the `response` stage): `form-action 'self'` covers every redirect that answers a form, so a browser
+stops the 303 with the action already run.
+
 ## One trace across HTTP → job → live query
 
 ```

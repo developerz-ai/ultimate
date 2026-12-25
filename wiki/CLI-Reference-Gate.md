@@ -265,7 +265,7 @@ one: an unmeasured budget carries its route in `meta.route` (`X_BUDGET_UNMEASURE
 the file that declares it), while `X_BUDGET_EXCEEDED` carries what the bytes were charged as
 (`meta.jsBytes`, `meta.charged`, `meta.inlineJsBytes`) and spells the route in `cause`.
 `X_VERIFY_STEP_TIMEOUT` carries `meta.step`, `meta.deadlineMs`, the pace-1
-`meta.declaredMs`, optional `meta.pace` and `meta.capped`, `meta.killed: [{pid, command}]`, and
+`meta.declaredMs`, optional `meta.pace`, `meta.capped` and `meta.within`, `meta.killed: [{pid, command}]`, and
 `meta.inFlight: [{command, files, workers, stuck, interrupted?}]`. The timeout names the step,
 not a file in `at`. `interrupted` identifies files still running when the gate stopped their
 workers (a worker that crashed on its own before the stop is not one); `stuck` is a serial run's

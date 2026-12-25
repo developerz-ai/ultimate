@@ -252,7 +252,7 @@ describe('releaseResult · --check', () => {
     const { result, ran } = await release(tree.path, ['--check', '9.9.9']);
     expect(result.ok).toBe(false);
     expect(result.summary).toContain('this repo is not at 9.9.9');
-    expect(result.data).toEqual({ check: '9.9.9', packages: 2 });
+    expect(result.data).toEqual({ check: '9.9.9', packages: 2, pending: [] });
     expect(ran).toEqual([]);
   });
 
@@ -264,6 +264,8 @@ describe('releaseResult · --check', () => {
     expect(result.lines).toEqual([
       `  next      ${FOLDER}/late.md is announced with the next release`,
     ]);
+    // Both workflows read the check as `--json`, which carries no lines.
+    expect(result.data).toMatchObject({ pending: [`${FOLDER}/late.md`] });
   });
 
   test('a value that is not semver is a bad flag, never a scan', async () => {

@@ -1,21 +1,22 @@
-// `changelog-check`'s UNRELEASED-ENTRY rule: a change to shipped `packages/*/src` code (not a test,
-// not a README) adds at least one bullet to the pending notes, in a file of its own under
+// `changelog-check`'s UNRELEASED-ENTRY rule: a change to shipped `packages/*/src` code (no test, no
+// fixture, no README) adds at least one bullet to the pending notes, in a file of its own under
 // `docs/changelog/unreleased/` or in `unreleased.md`, compared against where the branch left
 // `origin/main`. The 31.28.0 release PR (#1153) was refused at the last step with
-// `X_CHANGELOG_HIGHLIGHTS_MISSING` because the PRs before it shipped code and wrote no line.
+// `X_CHANGELOG_HIGHLIGHTS_MISSING`: the PRs before it shipped code and wrote no line.
 
 import { NOTES_DIR } from './changelog-format';
 import { BULLET } from './changelog-pending';
 import { type Changelog, UNRELEASED } from './changelog-sections';
 import { CHANGELOG_DIR } from './changelog-store';
 import type { Finding } from './log';
+import { NEVER_A_RELEASE } from './release-due-ships';
 
 /** The opt-out: a pull-request label, read from the event payload CI already holds. */
 export const NO_CHANGELOG_LABEL = 'no-changelog';
 
-/** Shipped source: under a package's `src/`, and neither a test file nor prose. */
+/** Shipped source: under a package's `src/`, and no test, fixture or prose. */
 export const isShippedSource = (path: string): boolean =>
-  /^packages\/[^/]+\/src\//.test(path) && !/\.test\.[cm]?tsx?$/.test(path) && !path.endsWith('.md');
+  /^packages\/[^/]+\/src\//.test(path) && !NEVER_A_RELEASE.some((pattern) => pattern.test(path));
 
 /** A release's own notes file: the diff that ships the pending notes and empties their file. */
 export const isReleaseNotes = (path: string): boolean =>

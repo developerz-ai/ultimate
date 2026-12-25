@@ -123,9 +123,10 @@ async function checkResult(
         ? `${input.packages} packages are stamped at ${check}, and so is every file derived from them`
         : `${findings.length} finding(s): this repo is not at ${check}`,
     findings,
-    // A change that merged between the bump and its release ships in it, and its note does not.
+    // A change that merged between the bump and its release ships in it, and its note does not. Named
+    // and not refused: between releases a tree at its version holds such notes all the time.
     lines: input.notes.map((note) => `  next      ${note.path} is announced with the next release`),
-    data: { check, packages: input.packages },
+    data: { check, packages: input.packages, pending: input.notes.map((note) => note.path) },
   };
 }
 

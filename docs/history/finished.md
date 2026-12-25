@@ -41,7 +41,7 @@ Each row is a read of the repository or of GitHub; each red one is an `X_FINISHE
 
 `As of 2026-12-23` pending release notes are bullets in [`docs/changelog/unreleased.md`](../changelog/unreleased.md), not one file per change under `.changes/` (#1484, owner's decision): the folder needed a fold, a cleanup and a code of its own.
 
-`As of 2026-12-25` a note is a file of its own again, in `docs/changelog/unreleased/` (#1971): the shared file merges by union on a person's machine and not on GitHub, where every release clashed with every open note. It needs no error code of its own, and `unreleased.md` counts as well for now.
+`As of 2026-12-25` a note is a file of its own again, in `docs/changelog/unreleased/` (#1971, #1983, owner's decision): the shared file merges by union on a person's machine and not on GitHub, where every release clashed with every open note. It needs no error code of its own, and `unreleased.md` counts as well for now.
 
 Two readings are decisions, flagged so a later plan can overturn them in one constant each:
 `FRAMEWORK_ONLY_STEPS` (`scripts/finished-gate.ts`) holds `roadmap` alone, so a tracked app's skip

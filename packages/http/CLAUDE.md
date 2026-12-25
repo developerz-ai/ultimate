@@ -15,7 +15,7 @@ Owned request lifecycle over `Bun.serve`. Tier 2.
 ## Rules — configuration
 
 - **Every numeric knob `defineHttpConfig` resolves is screened** (`port`, `bodyLimitBytes`, `requestTimeoutMs`, `maxInflight`, `trustedProxyHops`) → `X_CONFIG_INVALID` (borrowed). ‡
-- **`MAX_PROXY_HOPS` is exported** — `@ultimat3/cli`'s `trustedHopsFromEnv` imports it; one ceiling.
+- **`MAX_PROXY_HOPS` is exported** for `@ultimat3/cli`'s `trustedHopsFromEnv`: one ceiling.
 - Route `meta.auth` is required. Never default a route to public.
 - **An app declares its half of `HttpConfig` through `configureHttp()`**, and the boot lays its own
   facts over it. `AppHttpConfig` is `Omit<HttpConfigInput, BootOwnedHttpKey>` — derived, so a
@@ -205,11 +205,12 @@ Full rules and their reasons: [`docs/history/http-rate-limit.md`](../../docs/his
 
 | File | Job |
 |---|---|
-| `pipeline.ts` | the ORDER the stages run in — the framework's guarantee — and the one loop that drives a request through them |
-| `stages.ts` | what each stage DOES, one entry per `StageName`, plus the stage vocabulary the other two import |
-| `finalize.ts` | the tail of that lifecycle, guarded: a throw after the handler degrades, never rejects |
+| `pipeline.ts` | the ORDER the stages run in, and the one loop that drives them |
+| `stages.ts` | what each stage DOES, one entry per `StageName`, and the vocabulary |
+| `finalize.ts` | its tail, guarded: a throw after the handler degrades, never rejects |
 | `router.ts` | trie, static > param > wildcard; a segment decoded ONCE (static looked up raw, then decoded), `path-invalid` if it will not. A wildcard takes an EMPTY rest (`/docs` → `/docs/*path`). `route-path.ts` owns segments and `canonicalPath`: `ctx.routePath` is the match's one spelling, `requestAddress(ctx)` what render keys `isr` on |
 | `navigation.ts` | the client router's server half: `context`'s gate after the match (an un-opted prefetch, or a soft GET off the router's `<app>:<surface>` → `204` [+ `x-ultimate-location`], before auth) and `response`'s rewrite of a 3xx to that hand-over, cookies kept |
+| `form-leave.ts`, `leave-page.ts` | `response`'s other rewrite: a form of ours landing on another origin → `/_x/leave`, the page that leads on; target in a `__Host-` cookie |
 | `error-map.ts` | the code → status table, closed: COMPOSES the slices and holds no row of its own |
 | `error-map-http.ts`, `error-map-tier-<0-4>.ts` | the rows, one slice per owning tier. `bun run new-error-code` appends to its `--package`'s slice; a code in two is refused by `error-map.test.ts` |
 | `error-facts.ts` | every RENDERING of a throwable: `factsOf()`, the problem document (issue list, opacity rule, `callerCode`), the three terminal lines |

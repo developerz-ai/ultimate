@@ -364,7 +364,8 @@ clash over a note, whatever was released in between. Any other line is refused b
 one file all changes shared before, count as well for now; it merges by union, but only on your
 machine, never on GitHub. Step 1 moves every note to `docs/changelog/<version>.md`, adds its row to
 the index table in `CHANGELOG.md`, removes the files it took and resets `unreleased.md` to its title.
-A note that arrives after that waits for the next release, and `release.ts --check` names it.
+A note that arrives after that waits for the next release, and `release.ts --check` names it
+(`data.pending` with `--json`); it refuses nothing over one.
 `CHANGELOG.md` is only the index; notes or a release section written into it, or a table row out of
 step with its file, is
 `X_DOC_CHANGELOG_SECTION_INVALID` (`bun run scripts/changelog-index.ts --write` repairs a section or

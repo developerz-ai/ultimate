@@ -356,17 +356,17 @@ production Solid, `As of 2026-08`:
 | `render(() => <p>hello</p>, el)` — the floor, before an author writes a line | 12,588 |
 | a signal, a button and reactive text | 13,663 |
 | `settings.island.tsx`, the heaviest island this repo ships | 17,797 |
-| one directive's hydration runtime at `hydrate: 'idle'`, what an `app/` island gets from `defaultHydrate` | 2,197 |
-| the same at `'interaction'`, which is what an island route declaring no `hydrate` gets | 2,082 |
+| one directive's hydration runtime at `hydrate: 'idle'`, what an `app/` island gets from `defaultHydrate` | 2,163 |
+| the same at `'interaction'`, which is what an island route declaring no `hydrate` gets | 2,056 |
 
-17,797 + 2,197 = **19,994** — the heaviest island this repo ships, plus the costlier of the two
+17,797 + 2,163 = **19,960** — the heaviest island this repo ships, plus the costlier of the two
 runtimes an app pays without writing a number down. `idle` became the costlier on 2026-09-22, when
 it learned to catch a press made before it mounted and replay it through the same `catchUp` as
 `interaction`; what each has grown by since, and why, is in the test named below.
-`DEFAULT_ISLAND_HYDRATE` is `'interaction'` ([`route.ts:34`](src/route.ts)) at 2,082.
+`DEFAULT_ISLAND_HYDRATE` is `'interaction'` ([`route.ts:34`](src/route.ts)) at 2,056.
 
-The default is **20,480** (20kb), the next whole kilobyte above that number: 486 B of headroom,
-and under 2× 19,994 — so a route that bundles the same
+The default is **20,480** (20kb), the next whole kilobyte above that number: 520 B of headroom,
+and under 2× 19,960 — so a route that bundles the same
 island twice is still refused. All three clauses are assertions in
 [`island-budget.test.ts`](src/island-budget.test.ts)'s `DEFAULT_ISLAND_JS_BYTES` block, against the
 measured table above; a default that stopped clearing the floor, or stopped being a ceiling, is red.

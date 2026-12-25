@@ -123,8 +123,28 @@ describe('unit · bun run verify --shard is one CI runner’s slice, and only of
     expect(r.fix).toBe('bun run verify --only unit --shard 1/3 --json');
   });
 
+  test('--within is whole seconds, and what no job can have left is refused', () => {
+    expect(read('--only', 'live', '--within', '420')).toEqual({
+      only: ['live'],
+      withinMs: 420_000,
+    });
+    for (const bad of ['0', '-5', '420s', '', '420000']) {
+      const r = refusal(['--only', 'live', '--within', bad]);
+      expect([bad, r.code]).toEqual([bad, 'X_CLI_BAD_FLAG']);
+      expect(r.fix).toContain('--within 420');
+    }
+  });
+
   test('the flags and the one subcommand are a closed list CI is held to', () => {
-    expect([...VERIFY_FLAGS]).toEqual(['json', 'verbose', 'workers', 'only', 'shard', 'timings']);
+    expect([...VERIFY_FLAGS]).toEqual([
+      'json',
+      'verbose',
+      'workers',
+      'only',
+      'shard',
+      'timings',
+      'within',
+    ]);
     expect([...VERIFY_SUBCOMMANDS]).toEqual(['merge']);
   });
 });

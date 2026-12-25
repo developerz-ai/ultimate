@@ -70,6 +70,16 @@
       "request": "solicitud"
     }
   },
+  "leave": {
+    "title": "Seguimos en {host}",
+    "body": "Sales de este sitio. Si no pasa nada, sigue el enlace.",
+    "action": "Continuar en {host}",
+    "over": {
+      "title": "Este paso ha terminado",
+      "body": "Ya no hay adónde seguir. Si enviaste un formulario, ha llegado: mira la página de la que vienes antes de enviarlo otra vez.",
+      "action": "Ir a la página de inicio"
+    }
+  },
   "validation": {
     "required": "Obligatorio",
     "tooShort": "Usa al menos {min} caracteres",

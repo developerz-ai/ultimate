@@ -54,6 +54,8 @@ describe('unreleasedGap', () => {
         changed: [
           'packages/cache/src/bus.test.ts',
           'packages/cache/src/bus.live.test.ts',
+          'packages/cache/src/bus-fixture.ts',
+          'packages/cache/src/fixtures/bus.ts',
           'packages/cache/src/README.md',
           'packages/cache/README.md',
           'wiki/Caching.md',
@@ -89,6 +91,8 @@ describe('the parts', () => {
     expect(isShippedSource('packages/core/src/a.ts')).toBe(true);
     expect(isShippedSource('packages/ui/src/button.tsx')).toBe(true);
     expect(isShippedSource('packages/core/src/a.test.ts')).toBe(false);
+    expect(isShippedSource('packages/core/src/a-fixture.ts')).toBe(false);
+    expect(isShippedSource('packages/core/src/fixture-reader.ts')).toBe(true);
     expect(isShippedSource('packages/core/package.json')).toBe(false);
     expect(isShippedSource('examples/dummy/packages/core/src/a.ts')).toBe(false);
   });
@@ -176,6 +180,20 @@ describe('unreleasedCheck, over a real repository', () => {
     expect(await code()).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
     await Bun.write(`${dir}/${FOLDER}/mine.md`, '### Fixed\n\n- mine.\n');
     expect(await code()).toBeUndefined();
+  });
+
+  // A branch from before the folder writes to the shared file, while others have files of their own.
+  test('a line in the shared file still answers it beside somebody else’s own note', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/${FOLDER}/theirs.md`, '### Added\n\n- theirs.\n');
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'an earlier change');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');
+    const env = { GITHUB_BASE_REF: 'main' };
+    expect((await unreleasedCheck(dir, env)).finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    await Bun.write(`${dir}/${NOTES}`, WRITTEN);
+    expect((await unreleasedCheck(dir, env)).finding).toBeUndefined();
   });
 
   test('a line main already had does not answer for this change', async () => {

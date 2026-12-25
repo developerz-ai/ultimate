@@ -272,6 +272,42 @@ describe('a suite that fails alone', () => {
     expect(suiteFailure('money', 0, '(fail) not really')).toBeUndefined();
   });
 
+  // 2026-12-25, CI: one of 442 files with such a hook, and the finding did not say which.
+  test('the file of a failure is named, which `(unnamed)` for a hook does not say', () => {
+    const out = [
+      '::group::packages/cli/src/ci-runs.test.ts:',
+      '(pass) unit · runs > cancelled and timed out are not green [0.17ms]',
+      '::endgroup::',
+      '::group::packages/cli/src/dev-hook.test.ts:',
+      '(fail) (unnamed) [5162.15ms]',
+      '  ^ a beforeEach/afterEach hook timed out for this test.',
+      '::endgroup::',
+      '1 tests failed:',
+      '(fail) (unnamed) [5162.15ms]',
+    ].join('\n');
+    const cause = suiteFailure('cli', 1, out)?.cause;
+    expect(cause).toStartWith(
+      'bun test ./packages/cli failed when run alone in packages/cli/src/dev-hook.test.ts: (fail) (unnamed)',
+    );
+    expect(cause).not.toContain('(pass)');
+  });
+
+  test('a file is named once however many of its tests are red, and five files at most', () => {
+    const red = (file: string): readonly string[] => [
+      `${file}.test.ts:`,
+      '(fail) one',
+      '(fail) two',
+    ];
+    const cause = suiteFailure(
+      'cli',
+      1,
+      ['a', 'b', 'c', 'd', 'e', 'f'].flatMap(red).join('\n'),
+    )?.cause;
+    expect(cause).toStartWith(
+      'bun test ./packages/cli failed when run alone in a.test.ts, b.test.ts, c.test.ts, d.test.ts, e.test.ts: (fail) one',
+    );
+  });
+
   test('a hook timeout is named, and a word merely containing the phrase is not', () => {
     const cause = suiteFailure(
       'cli',

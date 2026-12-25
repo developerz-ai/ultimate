@@ -3,10 +3,10 @@
 // exported symbol (hash and shape) in `scripts/lib/public-api.lock.json`. A symbol that is gone, or
 // changed in a way a caller can notice, with no `BREAKING —` changelog entry naming it is
 // X_PUBLIC_API_BREAK_UNDECLARED; an additive change (an optional member or trailing parameter, a
-// parameter that accepts more) is listed as compatible, never reported. REPORT-ONLY this release:
-// a warning in `data.warnings`, exit 0; red under `--strict` and on every branch
-// `REFUSE_ON_BRANCHES` names, and a bump refuses one (`release-api-lock.ts`), before it ships.
-// Compatible changes and declared breaks are recorded with `--write`.
+// parameter that accepts more) is listed as compatible, never reported. Red under `--strict` and in
+// the gate of a change into a branch `REFUSE_ON_BRANCHES` names; elsewhere, a local run among them,
+// a warning in `data.warnings`, exit 0. A bump refuses one too (`release-api-lock.ts`). Compatible
+// changes and declared breaks are recorded with `--write`.
 //
 //   bun run scripts/public-api.ts [--write] [--strict] [--json]
 
@@ -39,10 +39,10 @@ export const BREAK_CODE = 'X_PUBLIC_API_BREAK_UNDECLARED';
 export const UNSCANNED_CODE = 'X_PUBLIC_API_UNSCANNED';
 
 /**
- * The branches a finding is red on. Empty while the rule is report-only (31.x, the release it
- * landed in); `['next']` is the one edit that makes it refuse there, `['next', 'main']` everywhere.
+ * The branches a finding is red on, in the gate of the change itself. While it only warned, #1958
+ * went green past its own warning, and the release rehearsal then refused every pull request after it.
  */
-export const REFUSE_ON_BRANCHES: readonly string[] = [];
+export const REFUSE_ON_BRANCHES: readonly string[] = ['main', 'next'];
 
 export interface PublicApiOptions {
   /** The publishable packages and the tree's version; default `listWorkspaces()`. */
@@ -204,14 +204,15 @@ const warningLine = (finding: Finding): string =>
   `${finding.code} ${finding.cause} — fix: ${finding.fix}`;
 
 /**
- * The `manifest` step's host rule. A host rule can only add findings, so while the rule is
- * report-only it answers none and prints its warnings on stderr, where the gate's log shows them.
+ * The `manifest` step's host rule. A host rule can only add findings, so where the rule does not
+ * refuse it answers none and prints its warnings on stderr, where the gate's log shows them.
  */
 export async function publicApiFindings(
   root: string,
   env: Readonly<Record<string, string | undefined>> = Bun.env,
+  options: PublicApiOptions = {},
 ): Promise<readonly Finding[]> {
-  const { findings } = await publicApiReport(root);
+  const { findings } = await publicApiReport(root, options);
   if (refuses(false, env)) return findings;
   for (const finding of findings) process.stderr.write(`warning: ${warningLine(finding)}\n`);
   return [];
@@ -254,7 +255,7 @@ if (import.meta.main) {
       summary:
         result.findings.length === 0
           ? `${result.symbols} exported symbols match ${LOCK_PATH}${additive(result, write)} — ${ms} ms`
-          : `${result.findings.length} public API finding(s)${red ? '' : ' — report-only, exit 0'}${scanned ? ` over ${result.symbols} symbols` : ''} — ${ms} ms`,
+          : `${result.findings.length} public API finding(s)${red ? '' : ` — a warning here, refused in a pull request into ${REFUSE_ON_BRANCHES.join(' or ')}`}${scanned ? ` over ${result.symbols} symbols` : ''} — ${ms} ms`,
       findings: red ? result.findings : [],
       lines: red ? [] : result.findings.map((finding) => `  warning: ${warningLine(finding)}`),
       data: {
