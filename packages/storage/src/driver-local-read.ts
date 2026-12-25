@@ -5,6 +5,7 @@
 
 import { renderFixShellArg, stringField } from '@ultimat3/core';
 import type { StorageListEntry } from './driver';
+import { isGone } from './driver-local-remove';
 import { parseSidecar, type Sidecar } from './driver-local-sidecar';
 import { pendingPathOf, sidecarPathOf } from './driver-local-write';
 import { isStorageError, objectNotFound, readFailed } from './errors';
@@ -85,9 +86,6 @@ export async function etagOfFile(root: string, key: string, disk = 'local'): Pro
   return hasher.digest('hex').slice(0, 32);
 }
 
-/** Nothing is at the key, and nothing can be: a file is its parent, or no file may have the name. */
-const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
-
 /**
  * One object's facts, or `undefined` when there are no bytes at the key — the bytes file is what
  * makes an object exist, so a sidecar alone (a fresh write that died early) is nothing at all.
@@ -112,7 +110,8 @@ export async function headObject(
   const stats = await Bun.file(`${root}/${key}`)
     .stat()
     .catch((error: unknown) => {
-      if (ABSENT.has(stringField(error, 'code') ?? '')) return undefined;
+      // A name no file may have is nowhere on the disk either.
+      if (isGone(error) || stringField(error, 'code') === 'ENAMETOOLONG') return undefined;
       return refusedRead(root, key, 'local')(error);
     });
   if (!stats?.isFile()) return undefined;

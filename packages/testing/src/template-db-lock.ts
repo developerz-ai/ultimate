@@ -83,22 +83,23 @@ async function holderOf(
 const endSql = (adminUrl: string, { pid, database }: Holder): string =>
   `${psqlTo(adminUrl, database)} -c 'select pg_terminate_backend(${pid})'`;
 
-/** The wait for a template ended with its lock still held: by a run that hangs, or was suspended. */
+/** The wait for a lock ended with its lock still held: by a run that hangs, or was suspended. */
 export class TemplateLockedError extends UltimateError {
-  constructor(template: string, adminUrl: string, holder: Holder) {
+  constructor(what: string, adminUrl: string, holder: Holder) {
     super({
       code: 'X_TEST_DB_UNAVAILABLE',
-      cause: `another run holds the lock of the test template ${template} and does not let go: ${holder.who}`,
+      cause: `another run holds the lock of ${what} and does not let go: ${holder.who}`,
       fix: `${endSql(adminUrl, holder)}   # that run hangs: stop it, or end its connection like this`,
     });
   }
 }
 
 export interface TemplateLock {
-  take(template: string): Promise<void>;
+  /** `what` is what a run that waits says it waits for: the test template of that name. */
+  take(name: string, what?: string): Promise<void>;
   /** `false` when somebody has it: in use. */
   tryTake(template: string): Promise<boolean>;
-  release(template: string): Promise<void>;
+  release(name: string): Promise<void>;
   /** This run's own sessions as SQL, for `lockedByAnotherSql`. */
   readonly pids: string;
   close(): Promise<void>;
@@ -136,13 +137,13 @@ export async function templateLock(
    * Through a connection of its own: the one that waits answers nothing until it is served. A plain
    * line, no `warnTest`: that one says what a test did not prove, and a wait is no fault of a test.
    */
-  const sayWhoHolds = async (template: string, waiting: Place): Promise<void> => {
+  const sayWhoHolds = async (name: string, what: string, waiting: Place): Promise<void> => {
     const looking = connect(adminUrl);
     try {
-      const by = await holderOf(looking, template, waiting);
+      const by = await holderOf(looking, name, waiting);
       if (by === undefined) return;
       process.stderr.write(
-        `x test: waiting for the test template ${template}, in use by ${by.who}. If that run hangs, stop it, or end its connection: ${endSql(adminUrl, by)}\n`,
+        `x test: waiting for ${what}, in use by ${by.who}. If that run hangs, stop it, or end its connection: ${endSql(adminUrl, by)}\n`,
       );
     } finally {
       await looking.close();
@@ -152,17 +153,17 @@ export async function templateLock(
   return {
     pids: shared === undefined ? 'pg_backend_pid()' : `pg_backend_pid(), ${shared.pid}`,
     release: (template) => release(template),
-    async take(template) {
+    async take(name, what = `the test template ${name}`) {
       for (const place of places) {
         const notice = setTimeout(() => {
           // No connection to spare: the end of the wait asks again, on the one it has.
-          sayWhoHolds(template, place).catch(() => undefined);
+          sayWhoHolds(name, what, place).catch(() => undefined);
         }, LOCK_NOTICE_MS);
         try {
-          await place.session.exec(lockSql(template, waitMs));
+          await place.session.exec(lockSql(name, waitMs));
         } catch (error) {
-          const by = await holderOf(place.session, template, place).catch(() => undefined);
-          throw by === undefined ? error : new TemplateLockedError(template, adminUrl, by);
+          const by = await holderOf(place.session, name, place).catch(() => undefined);
+          throw by === undefined ? error : new TemplateLockedError(what, adminUrl, by);
         } finally {
           clearTimeout(notice);
         }

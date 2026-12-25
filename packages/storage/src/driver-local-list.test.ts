@@ -3,9 +3,9 @@
 // empty or a shorter answer.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: Bun has no `chmod`, `mkdtemp`, `readdir` or recursive remove, and a directory that
+// why: Bun has no `chmod`, `mkdir`, `mkdtemp`, `readdir` or recursive remove, and a directory that
 // is deleted or refused is what this file is about.
-import { chmod, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 // why: Bun exposes no `tmpdir()`; `node:os` is the only way to ask the platform where its
 // temporary directory is.
 import { tmpdir } from 'node:os';
@@ -13,8 +13,10 @@ import type { StorageDriver, StorageListEntry } from './driver';
 import { localDriver } from './driver-local';
 import { RUNS_AS_ROOT } from './driver-local-fixture';
 import { listLocalPage, type ReadDirectory } from './driver-local-list';
+import { MULTIPART_DIR } from './driver-local-multipart';
 import { bytesOf, catchError } from './driver-s3-fixture';
 import { isStorageError } from './errors';
+import { abortStaleUploads } from './expire';
 
 let root = '';
 let disk: StorageDriver;
@@ -193,4 +195,66 @@ describe('a refusal is neither an empty nor a shorter listing', () => {
       }
     },
   );
+});
+
+// `abortStaleUploads` aborts what this names, so an upload it leaves out keeps its parts for good.
+describe('the uploads in parts that are open', () => {
+  const open = async (key: string): Promise<string> =>
+    (await disk.multipart?.create(key, { contentType: 'text/plain' })) ?? '';
+  const named = async (): Promise<readonly string[]> =>
+    ((await disk.multipart?.listUploads()) ?? []).map(({ key }) => key);
+
+  test('one that has ended, one not written yet and a file beside them are none', async () => {
+    expect(await named()).toEqual([]);
+    await open('org/o1/a.bin');
+    const at = `${root}/${MULTIPART_DIR}`;
+    await mkdir(`${at}/ended`);
+    await Bun.write(`${at}/half/session.json`, '{"key":"org/o1/h');
+    await Bun.write(`${at}/stray`, 'a file');
+    expect(await named()).toEqual(['org/o1/a.bin']);
+  });
+
+  test.skipIf(RUNS_AS_ROOT)(
+    'what cannot be read is refused, by the sweep that goes by it too, and never "none"',
+    async () => {
+      const uploadId = await open('org/o1/a.bin');
+      await open('org/o1/b.bin');
+      for (const locked of [MULTIPART_DIR, `${MULTIPART_DIR}/${uploadId}`]) {
+        await chmod(`${root}/${locked}`, 0o000);
+        try {
+          expect(codeOf(await catchError(named))).toBe('X_STORAGE_LIST_FAILED');
+          const sweep = abortStaleUploads({ disk, olderThanMs: 0 });
+          expect(codeOf(await catchError(() => sweep))).toBe('X_STORAGE_LIST_FAILED');
+          const abort = disk.multipart?.abort('org/o1/a.bin', uploadId);
+          expect(codeOf(await catchError(async () => abort))).toBe('X_STORAGE_READ_FAILED');
+        } finally {
+          await chmod(`${root}/${locked}`, 0o755);
+        }
+      }
+      expect((await named()).toSorted()).toEqual(['org/o1/a.bin', 'org/o1/b.bin']);
+    },
+  );
+
+  // Its session can be read in both, or that would be what refuses.
+  test.skipIf(RUNS_AS_ROOT)('nor are the parts of one that can: a refusal, not fewer', async () => {
+    const uploadId = await open('org/o1/a.bin');
+    await disk.multipart?.receivePart?.('org/o1/a.bin', uploadId, 1, new Uint8Array([1]));
+    const parts = async (): Promise<readonly number[]> =>
+      ((await disk.multipart?.listParts('org/o1/a.bin', uploadId)) ?? []).map(
+        ({ partNumber }) => partNumber,
+      );
+    const upload = `${root}/${MULTIPART_DIR}/${uploadId}`;
+    for (const [path, locked, readable] of [
+      [upload, 0o311, 0o755],
+      [`${upload}/1.json`, 0o000, 0o644],
+    ] as const) {
+      await chmod(path, locked);
+      try {
+        expect(codeOf(await catchError(parts))).toBe('X_STORAGE_READ_FAILED');
+      } finally {
+        await chmod(path, readable);
+      }
+    }
+    expect(await parts()).toEqual([1]);
+  });
 });

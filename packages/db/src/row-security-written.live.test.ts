@@ -11,7 +11,8 @@ import type { EntityDescriptionLike } from './entity-shape';
 import { type GeneratedMigration, generateMigration } from './generate';
 import type { Migration } from './migrate';
 import { MINE, OTHER } from './row-security-escape-fixture';
-import { APP_ROLE, assumeRole, ensureRowSecurityRoles } from './row-security-roles';
+import { APP_ROLE, assumeRole } from './row-security-roles';
+import { ensureRolesOnServer } from './row-security-roles-fixture';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -89,7 +90,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a tenant policy that is alrea
     server = postgresClient({ url: url ?? '', role: 'migrate', profile: { max: 1 } });
     await server.execute(raw(`create database "${SCRATCH}"`));
     owner = connect();
-    await ensureRowSecurityRoles(owner);
+    await ensureRolesOnServer(server, owner);
     app = connect();
     await assumeRole(app, APP_ROLE);
   });

@@ -30,6 +30,12 @@ import { reserveWithin } from './pool-reserve';
 import { closeRetiredPool, drainReplacedPool } from './pool-retire';
 import { poolSweep, UNANSWERED_GRACE_MS } from './pool-sweep';
 import { type PoolerMode, poolerFromEnv, poolerSessionRequired, poolerWaitFor } from './pooler';
+import {
+  type FramedReads,
+  type PreparedReads,
+  preparedReads,
+  preparedShare,
+} from './prepared-reads';
 import { type SqlFragment, sql } from './sql';
 import { watchAbort } from './statement-cancel';
 import { affectedBy, rowsOf, runOn } from './statement-funnel';
@@ -100,6 +106,15 @@ export interface PostgresClient extends ReservableClient, ListeningClient, CopyI
    * once every queue it serves is known — the boot sized the pool before the app's jobs loaded.
    */
   grow(max: number): boolean;
+  /**
+   * Keep a part of `max` for reads sent with their transaction in one round trip (`readFramed`,
+   * `prepared-reads.ts`): what row security makes of every bare read, so its boot calls this. `false`
+   * when nothing is kept: the role is not one that answers people, the pool is too small to split,
+   * or a pooler is in the path, which may not carry a prepared statement.
+   */
+  keepForFramedReads(): boolean;
+  /** A read and its transaction in one round trip, on the part `keepForFramedReads` kept. */
+  readonly readFramed: FramedReads['readFramed'];
   ping(): Promise<void>;
   close(): Promise<void>;
 }
@@ -129,6 +144,9 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   // The gate rides on it for the same reason: a pin held on a retired pool is no slot of the new one.
   type LivePool = GatedPool & { readonly pool: BunSqlDriver };
   let driver: LivePool | undefined;
+  /** Out of `max`, never on top of it: `max` is what the server is sized against. */
+  let kept = 0;
+  let framed: PreparedReads | undefined;
   /** The pools `grow` replaced, until each is closed: `true` when its work finished first. */
   const replaced = new Set<Promise<boolean>>();
   const listeners = poolListeners(() => connect().pool, options.schedule);
@@ -147,17 +165,36 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
 
   function connect(): LivePool {
     if (driver !== undefined) return driver;
+    const max = profile.max - kept;
+    driver = {
+      pool: open(bunSqlPoolOptions({ ...profile, max })),
+      demand: trackPool(max),
+      gate: poolGate(max, options.schedule),
+    };
+    return driver;
+  }
+
+  function open(poolOptions: Readonly<Record<string, unknown>>): BunSqlDriver {
     const url = connectionUrl(
       { ...options, url: options.url ?? env['DATABASE_URL'], pooler },
       profile,
     );
-    const Factory = bunSqlFactory();
-    driver = {
-      pool: new Factory(url, bunSqlPoolOptions(profile)),
-      demand: trackPool(profile.max),
-      gate: poolGate(profile.max, options.schedule),
-    };
-    return driver;
+    return new (bunSqlFactory())(url, poolOptions);
+  }
+
+  /** The next statement opens a pool of the size in force now; the one in place finishes its work. */
+  function replacePool(): void {
+    // Read-then-clear, as `retire` does: queued statements re-ask and get the new pool, work in
+    // flight settles against the old one's gate and gauge while it drains, and LISTEN moves over.
+    const old = driver;
+    driver = undefined;
+    if (old === undefined) return;
+    old.demand.close();
+    old.gate.handOverWaiting();
+    const draining = drainReplacedPool(old, profile.drainTimeoutMs, options.schedule);
+    replaced.add(draining);
+    void draining.then(() => replaced.delete(draining));
+    listeners.move();
   }
 
   /** A statement went unanswered on `missed`. Its stragglers miss too, and retire nothing newer. */
@@ -213,19 +250,27 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
       const raised = assertPoolProfile({ ...profile, max });
       if (raised.max <= profile.max) return false;
       profile = raised;
-      // Read-then-clear, as `retire` does: queued statements re-ask and get the larger pool, work in
-      // flight settles against the old one's gate and gauge while it drains, and LISTEN moves over.
-      const old = driver;
-      driver = undefined;
-      if (old === undefined) return true;
-      old.demand.close();
-      old.gate.handOverWaiting();
-      const draining = drainReplacedPool(old, profile.drainTimeoutMs, options.schedule);
-      replaced.add(draining);
-      void draining.then(() => replaced.delete(draining));
-      listeners.move();
+      replacePool();
       return true;
     },
+    keepForFramedReads(): boolean {
+      const share = pooler === undefined ? preparedShare(role, profile.max) : 0;
+      if (framed !== undefined || share === 0) return false;
+      kept = share;
+      framed = preparedReads({
+        connections: share,
+        open: () => open({ ...bunSqlPoolOptions({ ...profile, max: share }), prepare: true }),
+        demand: trackPool(share),
+        profile,
+        deadlineMs:
+          profile.statementTimeoutMs === 0 ? 0 : profile.statementTimeoutMs + beyondBoundMs,
+        schedule: options.schedule,
+      });
+      replacePool();
+      return true;
+    },
+    readFramed: (settings, fragment, inThree) =>
+      framed === undefined ? inThree() : framed.readFramed(settings, fragment, inThree),
     copyIn: copyPooled,
     async query<T>(fragment: SqlFragment): Promise<readonly T[]> {
       return rowsOf<T>(await run(fragment));
@@ -335,10 +380,11 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
       // Read before the first await: a pool `grow` replaced holds this client's work too, each
       // bounded from the grow that replaced it.
       const earlier = Promise.all(replaced);
+      const reads = framed?.close();
       try {
         if (closing !== undefined) await drainCurrent(closing);
       } finally {
-        await earlier;
+        await Promise.all([earlier, reads]);
       }
       if ((await earlier).includes(false)) throw drainTimeout(profile.drainTimeoutMs, role);
     },

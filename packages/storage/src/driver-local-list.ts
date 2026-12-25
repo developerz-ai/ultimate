@@ -8,9 +8,9 @@ import type { Dirent } from 'node:fs';
 // too, and throws `ENOENT` for all of them when one is deleted before it is read; the `recursive`
 // of `readdir` leaves out a directory refused with `EPERM`, and nobody hears of it.
 import { readdir } from 'node:fs/promises';
-import { type Page, pageOf, renderFixShellArg, stringField } from '@ultimat3/core';
+import { type Page, pageOf, renderFixShellArg } from '@ultimat3/core';
 import type { StorageListEntry } from './driver';
-import { isMissingFile } from './driver-local-remove';
+import { isGone, isMissingFile } from './driver-local-remove';
 import { listFailed } from './errors';
 import { META_DIR } from './path';
 
@@ -56,8 +56,7 @@ async function keysUnder(
   for (const directory of directories) {
     const entries = await read(`${root}/${directory}`).catch((error: unknown) => {
       // A file where a directory was is that directory gone; where the ROOT should be, a refusal.
-      const replaced = directory !== '' && stringField(error, 'code') === 'ENOTDIR';
-      if (isMissingFile(error) || replaced) return [];
+      if (directory === '' ? isMissingFile(error) : isGone(error)) return [];
       throw error;
     });
     for (const entry of entries) {
