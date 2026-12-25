@@ -47,12 +47,14 @@ describe('unreleasedGap', () => {
     expect(input({ base: written, head: written })?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
   });
 
-  test('tests, a package README and docs owe no line', () => {
+  test('tests, their fixtures, a package README and docs owe no line', () => {
     expect(
       input({
         changed: [
           'packages/cache/src/bus.test.ts',
           'packages/cache/src/bus.live.test.ts',
+          'packages/cache/src/bus-fixture.ts',
+          'packages/cache/src/fixtures/bus.ts',
           'packages/cache/src/README.md',
           'packages/cache/README.md',
           'wiki/Caching.md',
@@ -88,6 +90,8 @@ describe('the parts', () => {
     expect(isShippedSource('packages/core/src/a.ts')).toBe(true);
     expect(isShippedSource('packages/ui/src/button.tsx')).toBe(true);
     expect(isShippedSource('packages/core/src/a.test.ts')).toBe(false);
+    expect(isShippedSource('packages/core/src/a-fixture.ts')).toBe(false);
+    expect(isShippedSource('packages/core/src/fixture-reader.ts')).toBe(true);
     expect(isShippedSource('packages/core/package.json')).toBe(false);
     expect(isShippedSource('examples/dummy/packages/core/src/a.ts')).toBe(false);
   });
