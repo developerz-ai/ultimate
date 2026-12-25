@@ -360,11 +360,11 @@ const CATALOG = {
   ...STATUS_MESSAGES,
   ...RETIRE_MESSAGES,
   'cli.heavy.waiting':
-    'heavy: {label} waits for {need} MB, position {position} of {queued}; {used} of {capacity} MB held by {holders} — leave it running; it starts by itself (bunx x heavy status)',
+    'heavy: {label} waits for {need} MB, position {position} of {queued}; {used} of {capacity} MB held by {holders} — leave it running; it starts by itself ({status})',
   'cli.heavy.waitingAdmission':
-    'heavy: {label} waits for {need} MB, position {position} of {queued}; admission in progress — leave it running; it starts by itself (bunx x heavy status)',
+    'heavy: {label} waits for {need} MB, position {position} of {queued}; admission in progress — leave it running; it starts by itself ({status})',
   'cli.heavy.waitingCpu':
-    'heavy: {label} waits for CPU, position {position} of {queued}: {cpu}; running: {holders} — leave it running; it starts by itself (bunx x heavy status)',
+    'heavy: {label} waits for CPU, position {position} of {queued}: {cpu}; running: {holders} — leave it running; it starts by itself ({status})',
   'cli.heavy.cpu.psi': 'CPU pressure {value}% (new runs wait at {limit}%)',
   'cli.heavy.cpu.runnable': '{value} runnable tasks per core (new runs wait at {limit})',
   'cli.heavy.status.cpu': 'cpu: {cpu} — a new heavy run waits while another is running',
@@ -385,12 +385,10 @@ const CATALOG = {
   // `test-workers.ts`: a step line for a run the machine held below its plan.
   'cli.test.narrowed': 'ran {peak} at once (peak), planned {planned}',
   'cli.test.narrowedWhy':
-    'ran {peak} at once (peak), planned {planned} — the machine allowed no more (bunx x heavy status); plan: {reason}',
+    'ran {peak} at once (peak), planned {planned} — the machine allowed no more ({status}); plan: {reason}',
   // `verify-live.ts`: which test stack the suites got, one line on stderr.
-  'cli.verify.services.line.started':
-    'services: started {project} ({services}) — bunx x clean --services stops it',
-  'cli.verify.services.line.reused':
-    'services: reused {project} — bunx x clean --services stops it',
+  'cli.verify.services.line.started': 'services: started {project} ({services}) — {stop} stops it',
+  'cli.verify.services.line.reused': 'services: reused {project} — {stop} stops it',
   'cli.verify.services.line.shared':
     'services: shared {project} with {other} ({why}) — it stays up for that checkout too',
   'cli.verify.services.why.same-app': 'another checkout of this app',

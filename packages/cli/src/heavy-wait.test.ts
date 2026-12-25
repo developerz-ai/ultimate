@@ -8,6 +8,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { runnableHere } from './cli-runner';
 import { waitLine } from './heavy';
 import { flockBinding } from './heavy-flock';
 import type { LedgerWait } from './heavy-ledger';
@@ -46,7 +47,8 @@ describe('the wait line', () => {
     expect(line).toContain('position 1 of 2');
     expect(line).toContain('gate (/w/app, 90 MB, 3s)');
     expect(line).toContain('leave it running; it starts by itself');
-    expect(line).toContain('bunx x heavy status');
+    // Spelled for whoever runs this process; `cmd-heavy.test.ts` pastes it where nothing is installed.
+    expect(line).toContain(`(${runnableHere('x heavy status')})`);
   });
 
   test('with nobody holding yet it says an admission is under way, never "held by -"', () => {

@@ -345,6 +345,7 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `id` | `string` | — |  |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
+| `confirmContent` | `JSX.Element` | — | What the confirm button shows in place of `confirmLabel`, for words that follow a choice in the dialog: two spans, and a `:has(:checked)` rule that hides one, need no script. The text that shows is the button's name. Read once, as the label is; what is reactive inside it stays so. |
 | `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. With `action` the form posts natively and those controls go with the post; with `onConfirm` nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives their values in its `FormData`. |
 | `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |

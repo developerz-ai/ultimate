@@ -31,11 +31,12 @@ describe('unit · app kit verdict', () => {
     expect(verdict.findings).toEqual([]);
   });
 
-  test('a missing managed file is X_KIT_DRIFT, fixed by bunx x kit', async () => {
+  // was: "a missing managed file is X_KIT_DRIFT, fixed by bunx x kit"
+  test('a missing managed file is X_KIT_DRIFT, fixed by x kit', async () => {
     const { '.claude/agents/audit.md': _gone, ...held } = CLEAN;
     const verdict = await judgeKit(diskOf(held), MANAGED);
     expect(verdict.findings.map((f) => [f.code, f.at, f.fix])).toEqual([
-      ['X_KIT_DRIFT', '.claude/agents/audit.md', 'bunx x kit'],
+      ['X_KIT_DRIFT', '.claude/agents/audit.md', 'x kit'],
     ]);
   });
 
@@ -47,7 +48,7 @@ describe('unit · app kit verdict', () => {
     const [one] = verdict.findings;
     expect(verdict.findings).toHaveLength(1);
     expect(one?.code).toBe('X_KIT_DRIFT');
-    expect(one?.fix.startsWith('bunx x kit')).toBe(true);
+    expect(one?.fix.startsWith('x kit')).toBe(true);
     expect(one?.fix).toContain('.claude/skills/app-feature/SKILL.md');
   });
 
@@ -76,7 +77,7 @@ describe('unit · app kit verdict', () => {
   test('no marker: one X_KIT_DRIFT naming the marker and the fix, whatever the disk holds', async () => {
     const verdict = await judgeKit(diskOf({ '.claude/agents/audit.md': 'edited' }), MANAGED);
     expect(verdict.findings.map((f) => [f.code, f.at, f.fix])).toEqual([
-      ['X_KIT_DRIFT', KIT_MARKER, 'bunx x kit'],
+      ['X_KIT_DRIFT', KIT_MARKER, 'x kit'],
     ]);
   });
 

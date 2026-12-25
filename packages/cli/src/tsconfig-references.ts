@@ -74,13 +74,12 @@ async function referencedPaths(root: string): Promise<ReadonlySet<string> | unde
 
 /**
  * The edit, spelled out: the array to add to, the entry to add, and the command that proves it
- * took. `tsc -b` is the same one the gate's `typecheck` step runs, so a reader who runs the fix
- * runs the check.
+ * took: the gate step that raised it, so a reader who runs the fix runs the check.
  */
 export const unreferencedFinding = (dir: string): Finding => ({
   code: 'X_PACKAGE_UNREFERENCED',
   cause: `packages/${dir} is a published workspace and ${ROOT_TSCONFIG} has no reference to it, so tsc -b never builds it`,
-  fix: `{ "path": "./packages/${dir}" }   // in "references" of ${ROOT_TSCONFIG}, then: bunx tsc -b --pretty false`,
+  fix: `{ "path": "./packages/${dir}" }   // in "references" of ${ROOT_TSCONFIG}, then: x verify --only typecheck`,
   docs: errorDocsUrl('X_PACKAGE_UNREFERENCED'),
   at: ROOT_TSCONFIG,
 });
