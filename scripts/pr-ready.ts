@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // The one merge-readiness question for a pull request, in one call: CI on the head commit finished
 // and green with every required check reported, every review bot's approval in for that commit and
-// none asking for changes, no inline thread left open, and the newest comment by a person named as
-// read. GraphQL plus the base's rulesets through `gh`; the verdict is ./pr-ready-verdict's.
+// none asking for changes, no inline thread left open, and what a person wrote last named as read.
+// GraphQL plus the base's rulesets through `gh`; the verdict is ./pr-ready-verdict's.
 //
-//   bun run scripts/pr-ready.ts <number> [--without-review] [--read <comment id>] [--json]
+//   bun run scripts/pr-ready.ts <number> [--without-review] [--read <id>] [--json]
 
 import { flagBool, parseScriptArgs } from './lib/args';
 import type { Gh, Paging } from './lib/gh-graphql';
@@ -14,7 +14,7 @@ import { report } from './lib/log';
 import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import type { CommentOptions } from './pr-ready-comment';
-import { COMMENT_NODES, newestByPerson, readTheComment } from './pr-ready-comment';
+import { COMMENT_NODES, newestByPerson, readTheComment, SAID } from './pr-ready-comment';
 import type { PrCheck, PrReview, PrSnapshot, PrThread } from './pr-ready-verdict';
 import { prVerdict, readySummary } from './pr-ready-verdict';
 
@@ -25,10 +25,8 @@ const SCRIPT = 'pr-ready';
  * of either (#1782: 156 threads), and a bot's earlier CHANGES_REQUESTED or a late open thread must
  * still be seen. Checks past one page are refused rather than judged on a partial read.
  */
-const REVIEW_NODES =
-  'pageInfo{hasPreviousPage startCursor} nodes{state author{login __typename} commit{oid}}';
-const THREAD_NODES =
-  'totalCount pageInfo{hasNextPage endCursor} nodes{isResolved path line comments(last:1){nodes{author{login __typename}}}}';
+const REVIEW_NODES = `pageInfo{hasPreviousPage startCursor} nodes{state submittedAt commit{oid} ${SAID}}`;
+const THREAD_NODES = `totalCount pageInfo{hasNextPage endCursor} nodes{isResolved path line opened:comments(first:1){nodes{${SAID}}} comments(last:1){nodes{author{login __typename}}}}`;
 
 export const PR_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
 number state isDraft mergeable headRefOid baseRefName
@@ -122,7 +120,8 @@ export function readSnapshot(
             conclusion: text(field(node, 'conclusion')),
           },
   );
-  const reviews = [...earlier, ...list(field(pr, 'reviews', 'nodes'))].map(
+  const reviewNodes = [...earlier, ...list(field(pr, 'reviews', 'nodes'))];
+  const reviews = reviewNodes.map(
     (node): PrReview => ({
       login: text(field(node, 'author', 'login')),
       bot: field(node, 'author', '__typename') === 'Bot',
@@ -153,7 +152,14 @@ export function readSnapshot(
     checks,
     reviews,
     openThreads,
-    comment: newestByPerson([...before, ...list(field(pr, 'comments', 'nodes'))], unreadable),
+    comment: newestByPerson(
+      {
+        comments: [...before, ...list(field(pr, 'comments', 'nodes'))],
+        reviews: reviewNodes,
+        threads,
+      },
+      unreadable,
+    ),
   };
 }
 
@@ -240,7 +246,7 @@ if (import.meta.main) {
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
-        cause: `unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')} — pr-ready takes --without-review, --read <comment id> and --json`,
+        cause: `unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')} — pr-ready takes --without-review, --read <id> and --json`,
         fix: 'bun run scripts/pr-ready.ts <number> --json',
       }),
   });

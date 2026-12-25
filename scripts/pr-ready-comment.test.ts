@@ -1,5 +1,4 @@
-// `scripts/pr-ready-comment.ts`: an ordinary comment is no check, no review and no thread, so
-// nothing counted it. The failure first: a request to hold merges stood as a comment on three pull
+// `scripts/pr-ready-comment.ts`: what a person writes is no check, and nothing counted it. The failure first: a request to hold merges stood as a comment on three pull
 // requests, and all three were merged past it.
 
 import { describe, expect, test } from 'bun:test';
@@ -18,9 +17,30 @@ const node = (id: number, over: Record<string, unknown> = {}) => ({
   body: HOLD,
   ...over,
 });
+const at = (minute: number) => `2026-12-25T13:${String(minute).padStart(2, '0')}:00Z`;
+const review = (id: number, over: Record<string, unknown> = {}) =>
+  node(id, {
+    url: `https://github.com/acme/app/pull/7#pullrequestreview-${String(id)}`,
+    state: 'COMMENTED',
+    submittedAt: at(1),
+    ...over,
+  });
+const thread = (id: number, over: Record<string, unknown> = {}) => ({
+  isResolved: true,
+  opened: {
+    nodes: [
+      node(id, {
+        url: `https://github.com/acme/app/pull/7#discussion_r${String(id)}`,
+        createdAt: at(2),
+        ...over,
+      }),
+    ],
+  },
+});
 const bot = (id: number) => node(id, { author: { login: 'review-bot', __typename: 'Bot' } });
 const refuse = (cause: string) => new Error(cause);
-const newest = (...nodes: readonly unknown[]) => newestByPerson(nodes, refuse);
+const newest = (...comments: readonly unknown[]) =>
+  newestByPerson({ comments, reviews: [], threads: [] }, refuse);
 const options = { withoutReview: false };
 
 describe('the newest comment by a person', () => {
@@ -34,6 +54,32 @@ describe('the newest comment by a person', () => {
     expect(newest(node(4, { author: null }))).toMatchObject({ id: '4', login: 'ghost' });
   });
 
+  test('a review with a text and a thread a person opened count by when they were written', () => {
+    const said = { comments: [node(1)], reviews: [review(2)], threads: [thread(3)] };
+    const id = (over: Partial<typeof said>) => newestByPerson({ ...said, ...over }, refuse)?.id;
+    expect(newestByPerson(said, refuse)).toMatchObject({ id: '3', what: 'thread', earlier: 2 });
+    expect(id({ threads: [] })).toBe('2');
+    // A review is said when it is submitted, not when it was begun.
+    expect(id({ reviews: [review(2, { createdAt: at(0), submittedAt: at(9) })] })).toBe('2');
+    expect(id({ comments: [node(1, { createdAt: at(9) })] })).toBe('1');
+  });
+
+  test('what asks nothing of its own is left out: a reply, a draft review, a bot', () => {
+    const quiet = {
+      comments: [],
+      // Every inline reply posts a review with no text; one not submitted is nobody's word yet.
+      reviews: [
+        review(2, { body: '' }),
+        review(3, { state: 'PENDING', submittedAt: null }),
+        review(4, { author: { login: 'review-bot', __typename: 'Bot' } }),
+      ],
+      threads: [thread(5, { author: { login: 'review-bot', __typename: 'Bot' } })],
+    };
+    expect(newestByPerson(quiet, refuse)).toBeUndefined();
+    const asks = [review(6, { body: '', state: 'CHANGES_REQUESTED' })];
+    expect(newestByPerson({ ...quiet, reviews: asks }, refuse)?.id).toBe('6');
+  });
+
   test('a comment that names no id is refused: no --read could name it', () => {
     expect(() => newest(node(1, { url: 'https://github.com/acme/app/pull/7' }))).toThrow('no id');
   });
@@ -43,25 +89,35 @@ describe('the finding', () => {
   const finding = (read?: string, over: Record<string, unknown> = {}) =>
     commentFindings('7', newest(node(41), node(42, over)), { ...options, read })[0];
 
+  test('it says whether it was a comment, a review or a thread', () => {
+    const cause = (said: Parameters<typeof newestByPerson>[0]) =>
+      commentFindings('7', newestByPerson(said, refuse), options)[0]?.cause;
+    const none = { comments: [], reviews: [], threads: [] };
+    expect(cause({ ...none, reviews: [review(2)] })).toContain('It is review 2 by ana (member)');
+    expect(cause({ ...none, threads: [thread(3)] })).toContain('It is thread 3 by ana (member)');
+  });
+
   test('it prints the comment, who wrote it and when, and the line to run', () => {
     const one = finding();
     expect(one?.code).toBe('X_PR_COMMENT_UNREAD');
     expect(one?.cause).toContain(`comment 42 by ana (member), 2026-12-25T12:31:41Z: "${HOLD}"`);
     expect(one?.cause).toContain('a request to hold the merge');
-    expect(one?.cause).toContain('your own account counts');
+    expect(one?.cause).toContain('what your own account wrote counts');
     expect(one?.fix).toStartWith('bun run scripts/pr-ready.ts 7 --read 42 ');
     expect(fixProblem(one?.fix ?? '')).toBeUndefined();
   });
 
   test('those before it are counted, for naming the newest says that they are read too', () => {
-    expect(finding()?.cause).toEndWith('People wrote 1 before it: gh pr view 7 --comments');
+    expect(finding()?.cause).toEndWith(
+      'People wrote 1 before it: gh pr view 7 --comments, and its threads',
+    );
     const [only] = commentFindings('7', newest(bot(1), node(42)), options);
     expect(only?.cause).toEndWith(`"${HOLD}"`);
   });
 
   test('naming it settles it; a later one asks again, and says the old name is not it', () => {
     expect(finding('42')).toBeUndefined();
-    expect(finding('41')?.cause).toContain('--read 41 is another comment');
+    expect(finding('41')?.cause).toContain('--read 41 is something else');
     expect(commentFindings('7', undefined, { ...options, read: '41' })).toEqual([]);
   });
 

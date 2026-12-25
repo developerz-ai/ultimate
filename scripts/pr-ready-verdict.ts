@@ -1,7 +1,7 @@
 // Whether one pull request may merge, decided purely from one snapshot: open and mergeable, every
 // check on the HEAD commit finished green and every required one reported, every review bot's
-// approval in for that commit and none asking for changes, no inline thread left open, and the newest
-// comment by a person named as read (./pr-ready-comment).
+// approval in for that commit and none asking for changes, no inline thread left open, and what a
+// person wrote last named as read (./pr-ready-comment).
 // `gh pr checks --required` lists the required checks alone, so #1765 merged over 18 findings.
 
 // why: the LEAF module, never the `@ultimat3/cli` barrel — the same import public-api.ts makes.
@@ -45,7 +45,7 @@ export interface PrSnapshot {
   readonly reviews: readonly PrReview[];
   /** The UNRESOLVED threads only. */
   readonly openThreads: readonly PrThread[];
-  /** The newest ordinary comment by a person, when there is one. */
+  /** What a person wrote last, when anybody did. */
   readonly comment: PrComment | undefined;
 }
 
@@ -118,7 +118,7 @@ export function readySummary(pr: PrSnapshot, withoutReview: boolean): string {
   const reviewed = reviewerBots(pr).length > 0;
   const review =
     withoutReview && !reviewed ? 'bot review waived by --without-review' : 'review verdicts in';
-  return `#${String(pr.number)} ready to merge: ${String(pr.checks.length)} check(s) green on ${pr.head.slice(0, 8)}, ${review}, 0 open threads${pr.comment === undefined ? '' : `, comment ${pr.comment.id} read`}`;
+  return `#${String(pr.number)} ready to merge: ${String(pr.checks.length)} check(s) green on ${pr.head.slice(0, 8)}, ${review}, 0 open threads${pr.comment === undefined ? '' : `, ${pr.comment.what} ${pr.comment.id} read`}`;
 }
 
 /** GitHub computes mergeability lazily: `UNKNOWN` is a question it has not answered yet. */
