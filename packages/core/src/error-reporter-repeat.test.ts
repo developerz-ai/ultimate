@@ -11,6 +11,7 @@ import {
   reportError,
   resetErrorReporting,
 } from './error-reporter';
+import { REQUESTS_REMEMBERED } from './error-reporter-repeat';
 import { InternalError } from './errors';
 
 afterEach(() => {
@@ -52,8 +53,8 @@ describe('reportError · one failure, reported by two layers', () => {
   test('is two when another request throws the same object: that one failed as well', () => {
     const { events } = install();
     const shared = boom();
-    for (const id of ['req-1', 'req-2', 'req-1']) inRequest(id, () => say(shared, id));
-    expect(events.map((event) => event.scope.operation)).toEqual(['req-1', 'req-2', 'req-1']);
+    for (const id of ['req-1', 'req-2']) inRequest(id, () => say(shared, id));
+    expect(events.map((event) => event.scope.operation)).toEqual(['req-1', 'req-2']);
   });
 
   test('is two when two objects say the same', () => {
@@ -100,5 +101,54 @@ describe('reportError · one failure, reported by two layers', () => {
       say(error, 'outer');
     });
     expect(events).toHaveLength(1);
+  });
+
+  test('two requests that share the object and overlap are one event each', () => {
+    const { events } = install();
+    const shared = boom();
+    for (const layer of ['inner', 'outer']) {
+      for (const id of ['req-1', 'req-2']) inRequest(id, () => say(shared, `${id} ${layer}`));
+    }
+    expect(events.map((event) => event.scope.operation)).toEqual(['req-1 inner', 'req-2 inner']);
+  });
+
+  test('an object thrown for good is remembered for the latest requests only', () => {
+    const { events } = install();
+    const shared = boom();
+    const ids = Array.from({ length: REQUESTS_REMEMBERED + 1 }, (_, n) => `req-${n}`);
+    for (const id of ids) inRequest(id, () => say(shared, id));
+    for (const id of ['req-1', 'req-0']) inRequest(id, () => say(shared, `${id} again`));
+    const again = events.slice(ids.length).map((event) => event.scope.operation);
+    expect(again).toEqual(['req-0 again']);
+  });
+
+  test('a report the reporter threw on is left to the next layer', () => {
+    const delivered: (string | undefined)[] = [];
+    let down = true;
+    installErrorReporter({
+      report: (event) => {
+        if (down) throw boom();
+        delivered.push(event.scope.operation);
+      },
+    });
+    inRequest('req-1', () => {
+      const error = boom();
+      say(error, 'inner');
+      down = false;
+      say(error, 'outer');
+    });
+    expect(delivered).toEqual(['outer']);
+  });
+
+  test('a reset forgets what was reported', () => {
+    const error = boom();
+    const once = () => {
+      const { events } = install();
+      inRequest('req-1', () => say(error, 'a'));
+      return events.length;
+    };
+    expect(once()).toBe(1);
+    resetErrorReporting();
+    expect(once()).toBe(1);
   });
 });
