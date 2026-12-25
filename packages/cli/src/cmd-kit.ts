@@ -35,7 +35,7 @@ export interface KitRefresh {
 const escapeFinding = (path: string): Finding => ({
   code: 'X_SCAFFOLD_PATH_ESCAPE',
   cause: `${path} resolves outside the app (a symlink on the way leaves it), so x kit did not write it`,
-  fix: 'find .claude -type l -ls   # each link that leaves the app: rm it, make the path a real file or directory, then: bunx x kit',
+  fix: 'find .claude -type l -ls   # each link that leaves the app: rm it, make the path a real file or directory, then: x kit',
   docs: errorDocsUrl('X_SCAFFOLD_PATH_ESCAPE'),
   at: path,
 });

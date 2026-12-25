@@ -77,7 +77,7 @@ export async function catalogFileFindings(root: string): Promise<readonly Findin
         finding(
           'X_CATALOG_UNPARSEABLE',
           `${at} is not valid JSON (${renderThrowable(error)}), so no page importing it loads`,
-          `bunx biome check ${quoteArg(at)}   # names the line to correct`,
+          `bunx @biomejs/biome check ${quoteArg(at)}   # names the line to correct`,
           at,
         ),
       );

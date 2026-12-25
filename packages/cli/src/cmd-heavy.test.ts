@@ -8,7 +8,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { CLI_COMMAND_ENV } from './cli-runner';
 import { CI_RUNNER_ENV } from './heavy-env';
+import { quoteArg } from './shell-quote';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -29,9 +31,10 @@ function ledgerEnv(memory = '100m') {
   return { ...rest, ULTIMATE_HEAVY_DIR: dir, ULTIMATE_HEAVY_MEMORY: memory };
 }
 
-const x = (args: readonly string[], env: Record<string, string | undefined>) => {
+const x = (args: readonly string[], env: Record<string, string | undefined>, cwd?: string) => {
   const child = Bun.spawn(['bun', BIN, ...args], {
     env,
+    ...(cwd === undefined ? {} : { cwd }),
     stdout: 'pipe',
     stderr: 'pipe',
     stdin: 'ignore',
@@ -109,6 +112,33 @@ describe.skipIf(NO_FLOCK)('x heavy run', () => {
     expect(await holder.exited).toBe(143);
     expect(await waiter.exited).toBe(0);
     expect(await new Response(waiter.stdout).text()).toBe('second\n');
+  }, 30_000);
+
+  // The queue serves every repository on the machine, and most hold no `x` of ours: `bunx x` there
+  // is the npm package of that name (#1922).
+  test('where nothing is installed, the hint it prints is this CLI, and runs as pasted', async () => {
+    const env = ledgerEnv();
+    const elsewhere = mkdtempSync(join(tmpdir(), 'heavy-elsewhere-'));
+    dirs.push(elsewhere);
+    await holding(env, 'first');
+    const waiter = x(['heavy', 'run', '--mb', '100', '--', 'sh', '-c', 'true'], env, elsewhere);
+    const { value } = await waiter.stderr.getReader().read();
+    const hint = /.*\((.+ heavy status)\)/.exec(new TextDecoder().decode(value))?.[1];
+    expect(hint).toBe(`bun ${quoteArg(BIN)} heavy status`);
+    const pasted = Bun.spawnSync(['sh', '-c', `${hint} --json`], {
+      env,
+      cwd: elsewhere,
+      timeout: 20_000,
+    });
+    expect(JSON.parse(pasted.stdout.toString()).data.holds[0].label).toBe('first');
+  }, 30_000);
+
+  test('a wrapper that names itself is what the hint names', async () => {
+    const env = { ...ledgerEnv(), [CLI_COMMAND_ENV]: './tools/x' };
+    await holding(env, 'first');
+    const waiter = x(['heavy', 'run', '--mb', '100', '--', 'sh', '-c', 'true'], env);
+    const { value } = await waiter.stderr.getReader().read();
+    expect(new TextDecoder().decode(value)).toContain('(./tools/x heavy status)');
   }, 30_000);
 
   test('kill -9 of the wrapper keeps the reservation until the workload is gone', async () => {
