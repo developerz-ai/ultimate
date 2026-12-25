@@ -224,6 +224,24 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     }
   });
 
+  // A git command that replaces a file waits for the disk to write it. On a runner whose disk takes
+  // half a second for a write, a test that makes a few repositories is past its 5 s (2026-12-25).
+  // Right after the checkout: what a later step had left in /tmp would be hidden by it.
+  test('every job that runs the framework`s own tests keeps /tmp in memory', async () => {
+    const jobs = {
+      ...Object.fromEntries(
+        ['flaky', 'release-rehearsal', 'gate', 'packages'].map((name) => [name, job(name)]),
+      ),
+      'flake-hunt': jobOf(await read('flake-hunt.yml'), 'round'),
+    };
+    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+      const checkout = steps.findIndex((step) => text(step.uses).startsWith('actions/checkout@'));
+      expect(text(steps[checkout + 1]?.uses), name).toBe('./.github/actions/tmp-in-memory');
+    }
+    const action = await Bun.file(`${repoRoot()}/.github/actions/tmp-in-memory/action.yml`).text();
+    expect(action).toMatch(/^\s*run: sudo mount -t tmpfs -o mode=1777 tmpfs \/tmp$/m);
+  });
+
   // #1328: the base was main's tip at fetch time, so a pull request merged mid-run put its files
   // in this run's diff (X_CHANGELOG_UNRELEASED_EMPTY on a scripts-only change). Every fetch of the
   // base goes through the one action, which pins a pull request to its merge commit's first parent.

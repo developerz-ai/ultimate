@@ -54,6 +54,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tmp-in-memory
       # The tests that read origin/main's tip and the two newest release tags find them, as in the
       # gate's parts (`ci.yml`); a missing ref would be a red round that is no flake.
       - uses: ./.github/actions/fetch-base
