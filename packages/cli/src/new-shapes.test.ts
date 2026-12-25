@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { REQUIRED_BUN } from './app-root';
 import { newCommand } from './cmd-new';
 import type { CommandContext } from './command';
+import { NAMED_BROWSER } from './named-browser-fixture';
 import { NEW_SHAPES } from './new-shapes';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
@@ -27,7 +28,7 @@ const contextFor = (argv: readonly string[], cwd: string) =>
       stderr: '',
       durationMs: 0,
     }),
-    env: {},
+    env: NAMED_BROWSER,
     bunVersion: REQUIRED_BUN,
   }) satisfies CommandContext;
 
