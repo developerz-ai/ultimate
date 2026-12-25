@@ -344,14 +344,25 @@ const LITERAL_PIN_SITES = new Set([
   '.github/workflows/release.yml',
   '.github/workflows/deploy-social-demo.yml',
 ]);
-/** compat.yml runs a matrix of Bun versions by design; its value is an expression. */
-const EXPRESSION_PIN_SITES = new Set(['.github/workflows/compat.yml']);
+/**
+ * compat.yml runs a matrix of Bun versions by design. The `bun` composite installs the version it is
+ * handed, and ci.yml's `changes` job hands it `.bun-version`'s (`ci-workflow-shape-critical-path`
+ * holds that). Their value is an expression.
+ */
+const EXPRESSION_PIN_SITES = new Set([
+  '.github/workflows/compat.yml',
+  '.github/workflows/ci.yml',
+  '.github/actions/bun/action.yml',
+]);
 
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-/** Each `oven-sh/setup-bun` step's `with` mapping in a workflow's jobs or a composite's `runs`. */
+/**
+ * The `with` mapping of each step that installs Bun, in a workflow's jobs or a composite's `runs`:
+ * `oven-sh/setup-bun` itself, or the `bun` composite around it.
+ */
 const setupBunSteps = (document: unknown): Readonly<Record<string, unknown>>[] => {
   const doc = record(document);
   return [
@@ -359,7 +370,9 @@ const setupBunSteps = (document: unknown): Readonly<Record<string, unknown>>[] =
     ...Object.values(record(doc['jobs'])).map((job) => record(job)['steps']),
   ]
     .flatMap((steps) => listOf(steps).map(record))
-    .filter((step) => String(step['uses'] ?? '').startsWith('oven-sh/setup-bun@'))
+    .filter((step) =>
+      /^(?:oven-sh\/setup-bun@|\.\/\.github\/actions\/bun$)/.test(String(step['uses'])),
+    )
     .map((step) => record(step['with']));
 };
 
@@ -397,8 +410,8 @@ describe('every setup-bun in .github reads .bun-version or names its patch', () 
         });
       }
     }
-    // A glob matching nothing would pass with nothing checked: six steps across five files today.
-    expect(steps).toBeGreaterThanOrEqual(6);
+    // A glob matching nothing would pass with nothing checked: twelve steps across ten files today.
+    expect(steps).toBeGreaterThanOrEqual(12);
     expect(setupBunVerdict('.github/workflows/x.yml', { 'bun-version': '1.4.4' }, '1.4.4')).toBe(
       'hard-codes 1.4.4: read .bun-version',
     );
