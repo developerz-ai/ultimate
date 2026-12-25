@@ -7,12 +7,13 @@ import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
 import { commentSafe } from './comment-safe';
 import type { ExecResult } from './exec';
 import { execOutput } from './exec';
+import { notInstalled, RUN_INSTALLED } from './installed-tool';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { StepOutcome } from './verify-step';
 
 export const LINT_ARGV = [
-  'bunx',
+  ...RUN_INSTALLED,
   'biome',
   'check',
   '--reporter=json',
@@ -108,6 +109,8 @@ export function lintFindings(stdout: string): readonly Finding[] | undefined {
  */
 export function lintOutcome(result: ExecResult): StepOutcome {
   if (result.ok) return { ok: true, findings: [] };
+  const missing = notInstalled(result, { tool: 'biome', step: 'lint', code: 'X_LINT_FAILED' });
+  if (missing !== undefined) return missing;
   const findings = lintFindings(result.stdout);
   if (findings !== undefined && findings.length > 0) return { ok: false, findings };
   return {

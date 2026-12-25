@@ -65,17 +65,17 @@ describe('unit · x verify · typecheckBin', () => {
       };
       await step?.run({ ...ctx, root, runner });
       // No root `references`: one program, checked by content rather than by date (#450).
-      expect(ran.at(-1)).toEqual(['bunx', 'tsc', '-p', '.', '--pretty', 'false']);
+      expect(ran.at(-1)).toEqual(['bunx', '--no-install', 'tsc', '-p', '.', '--pretty', 'false']);
 
       await Bun.write(join(root, VERIFY_FLOOR_FILE), '{"steps":[],"typecheckBin":"tsgo"}');
       await step?.run({ ...ctx, root, runner });
-      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-p', '.', '--pretty', 'false']);
+      expect(ran.at(-1)).toEqual(['bunx', '--no-install', 'tsgo', '-p', '.', '--pretty', 'false']);
 
       await Bun.write(join(root, 'tsconfig.json'), '{ "references": [{ "path": "./a" }], }');
       await step?.run({ ...ctx, root, runner });
       // A `typecheckBin` is the app's own compiler and runs unchanged: TypeScript 5's `tsc -b`
       // refuses `--builders`. Only the framework's `tsc` is bounded (below).
-      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--pretty', 'false']);
+      expect(ran.at(-1)).toEqual(['bunx', '--no-install', 'tsgo', '-b', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -110,7 +110,9 @@ describe('unit · x verify · typecheckBin', () => {
         };
 
       const alone = await step?.run({ ...ctx, root, runner: answering(ts6305) });
-      expect(ran).toEqual([['bunx', 'tsc', '-b', '--builders', '2', '--pretty', 'false']]);
+      expect(ran).toEqual([
+        ['bunx', '--no-install', 'tsc', '-b', '--builders', '2', '--pretty', 'false'],
+      ]);
       expect(alone?.ok).toBe(false);
       expect(alone?.findings.map((finding) => finding.code)).toEqual([
         'X_TYPECHECK_REFERENCE_INCOMPLETE',
