@@ -52,6 +52,8 @@ export interface HarnessScriptOptions {
   readonly now: string;
   /** The IANA zone every unzoned `Intl.DateTimeFormat` in the page is given. */
   readonly timeZone: string;
+  /** The state names an `until`: no frame counts as quiet before the probe says that it holds. */
+  readonly waits?: boolean | undefined;
 }
 
 /**
@@ -171,14 +173,22 @@ Intl.DateTimeFormat=ShotDTF;
  * then `QUIET_FRAMES` consecutive frames in which nothing started and nothing settled, counted only
  * once the island has MOUNTED or FAILED (#474): an `idle` island mounts in idle time, after frames
  * that were quiet only because nothing had started yet. A page with no island host is not waited on.
+ *
+ * Two more things are waited for after the mount (#1883): the state's `until`, because a timer is
+ * not activity, and any font still loading, because one only the component's own text asks for
+ * starts after the first wait. Either one coming back takes `ready` back. A failed mount waits for
+ * neither.
  */
-const readyScript = (): string => `
+const readyScript = `
 var last=-1;var still=0;
 function answered(){var h=document.querySelector("[data-x-island]");
-return !h||h.hasAttribute("data-x-mounted")||h.hasAttribute("data-x-failed")}
+if(!h||h.hasAttribute("data-x-failed"))return true;
+return h.hasAttribute("data-x-mounted")&&W.reached&&!(document.fonts&&document.fonts.status==="loading")}
+function waiting(){if(answered())return false;still=0;W.ready=false;return true}
+W.reach=function(yes){W.reached=yes;waiting()};
 function tick(){var seen=W.activity;
-if(!answered()){still=0;last=seen}else if(seen===last)still+=1;else{still=0;last=seen}
-if(still>=${QUIET_FRAMES}){W.ready=true;return}
+if(!waiting()){if(seen===last)still+=1;else still=0}
+last=seen;if(still>=${QUIET_FRAMES})W.ready=true;
 requestAnimationFrame(tick)}
 (document.fonts?document.fonts.ready:Promise.resolve()).then(function(){requestAnimationFrame(tick)});
 `;
@@ -186,10 +196,10 @@ requestAnimationFrame(tick)}
 /** The whole prelude, in the one order that works: state, seal, clock, then the readiness watch. */
 export function harnessScript(options: HarnessScriptOptions): string {
   return [
-    `window.${HARNESS_GLOBAL}={harness:true,activity:0,ready:false,unstubbed:[],sockets:[]};`,
+    `window.${HARNESS_GLOBAL}={harness:true,activity:0,ready:false,reached:${options.waits !== true},unstubbed:[],sockets:[]};`,
     sealScript(options.stubs),
     clockScript(options.now, options.timeZone),
-    readyScript(),
+    readyScript,
   ].join('\n');
 }
 
@@ -209,8 +219,10 @@ export function harnessScript(options: HarnessScriptOptions): string {
 export const POPUP_SELECTOR =
   '[role=listbox],[role=menu],[role=dialog],[role=alertdialog],[role=tooltip],dialog[open],:popover-open';
 
-export const readinessProbe = (selector: string): string =>
+export const readinessProbe = (selector: string, reached?: boolean): string =>
   `(function(){var W=window.${HARNESS_GLOBAL}||{};` +
+  // A page served by an `x dev` older than `until` has no `reach`: `settleReadiness` alone waits.
+  (reached === undefined ? '' : `if(W.reach)W.reach(${reached});`) +
   'var host=document.querySelector("[data-x-island]");' +
   `var box=document.querySelector(${JSON.stringify(selector)})||host;` +
   'var r=box?box.getBoundingClientRect():{width:0,height:0,x:0,y:0};' +
@@ -253,3 +265,11 @@ export const readinessProbe = (selector: string): string =>
   // margin running off it asks for a rectangle no content is at.
   'page:{width:Math.round(document.documentElement.scrollWidth),' +
   'height:Math.round(document.documentElement.scrollHeight)}};})()';
+
+/**
+ * A state's `until`, asked from outside: evaluated by the page itself it would need `eval`, which
+ * the page's content policy reports. `true` and `false` come back as they are and anything else as
+ * its text, so a refusal can say that the expression answered an element and not `true`.
+ */
+export const untilExpression = (until: string): string =>
+  `(function(){var v=(\n${until}\n);return v===true||v===false?v:String(v).slice(0,80)})()`;

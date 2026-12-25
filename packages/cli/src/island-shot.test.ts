@@ -259,6 +259,23 @@ describe('unit · the assertions that must hold before a shutter opens', () => {
     );
   });
 
+  test('a state whose `until` stayed false is refused, naming it and the longer wait', () => {
+    const waiting = { ...target, until: 'window.done' };
+    const fault = photographFault(waiting, { ...READY, ready: false, until: { reached: false } });
+    expect(fault?.reason).toContain('"window.done"');
+    expect(fault?.reason).toContain('answered false');
+    expect(fault?.fix).toContain('--settle 8000');
+    expect(photographFault(waiting, { ...READY, until: { reached: true } })).toBeUndefined();
+  });
+
+  test('one that threw is told what the browser said, and to edit the states file', () => {
+    const until = { reached: false, fault: 'failed: SyntaxError: Unexpected token' };
+    const fault = photographFault({ ...target, until: 'p:contains(' }, { ...READY, until });
+    expect(fault?.reason).toContain('SyntaxError: Unexpected token');
+    expect(fault?.fix).toContain('settings.island.states.ts set until of state');
+    expect(fault?.fix).not.toContain('--settle');
+  });
+
   test('every fault names a fix, because a refusal with no repair is a dead end', () => {
     for (const seen of [null, { ...READY, attached: false }, { ...READY, filled: false }]) {
       expect(photographFault(target, seen)?.fix).not.toBe('');

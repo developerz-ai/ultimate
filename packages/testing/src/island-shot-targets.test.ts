@@ -41,6 +41,19 @@ describe(testName('unit', 'islandShotTargets'), () => {
     ]);
   });
 
+  test('carries what a state waits for, and leaves the key off a state that names nothing', () => {
+    const late = defineIslandStates({
+      island: ISLAND,
+      states: [
+        { id: 'results', title: 'results', props: {}, until: 'window.done === true' },
+        { id: 'loading', title: 'loading', props: {} },
+      ],
+    });
+    const [results, , loading] = islandShotTargets(late);
+    expect(results?.until).toBe('window.done === true');
+    expect(loading).not.toHaveProperty('until');
+  });
+
   test('carries the pinned clock onto every picture, never leaving the zone to the host', () => {
     for (const shot of islandShotTargets(manifest)) {
       expect(shot.timeZone).toBe('UTC');
