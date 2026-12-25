@@ -226,15 +226,15 @@ const inFlightClause = (runs: readonly StalledRun[], expiry: StepExpiry): string
 const pacedClause = (deadline: StepDeadline): string => {
   const paced =
     deadline.pace === undefined ? '' : ` at this machine's pace, ×${String(deadline.pace)}`;
-  const capped =
+  const cut =
     deadline.within !== undefined
       ? `, cut to what was left of the ${String(deadline.within)} ms this run has`
       : deadline.capped === true
         ? ', cut to the longest timer that fires'
         : '';
-  return paced === '' && capped === ''
+  return paced === '' && cut === ''
     ? ''
-    : ` (the declared ${String(deadline.declaredMs)} ms${paced}${capped})`;
+    : ` (the declared ${String(deadline.declaredMs)} ms${paced}${cut})`;
 };
 
 /**
