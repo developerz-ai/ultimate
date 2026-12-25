@@ -30,9 +30,22 @@ export interface ChangelogSection {
   readonly filled: boolean;
   /** The lines between this heading and the next `## `, trimmed — the body the gate grades. */
   readonly body: string;
-  /** The same lines untrimmed: `lines[i]` is line `line + 1 + i` of `file`. */
+  /** The same lines untrimmed: `lineOrigin` says where each one stands. */
   readonly lines: readonly string[];
+  /** Where each of `lines` was read from, when that is more than one file (`changelog-notes.ts`). */
+  readonly origins?: readonly LineOrigin[];
 }
+
+export interface LineOrigin {
+  /** Repo-relative. */
+  readonly file: string;
+  /** 1-based. */
+  readonly line: number;
+}
+
+/** Where `section.lines[index]` stands: line `line + 1 + index` of `file`, unless it was read elsewhere. */
+export const lineOrigin = (section: ChangelogSection, index: number): LineOrigin =>
+  section.origins?.[index] ?? { file: section.file, line: section.line + 1 + index };
 
 /** Every section of the changelog, newest first: what `loadChangelog` reads and the rules take. */
 export type Changelog = readonly ChangelogSection[];

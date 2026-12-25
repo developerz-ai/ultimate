@@ -1,9 +1,10 @@
-// Where the changelog LIVES, read as one list: pending notes are `docs/changelog/unreleased.md`,
-// each release's are `docs/changelog/X.Y.Z.md`, and `CHANGELOG.md` is the index, never read for a
-// note. Every rule reads `loadChangelog`, so no rule can read one place while the release writes the
-// other.
+// Where the changelog LIVES, read as one list: pending notes are one file per change under
+// `docs/changelog/unreleased/`, and what `docs/changelog/unreleased.md` still holds; each release's
+// are `docs/changelog/X.Y.Z.md`, and `CHANGELOG.md` is the index, never read for a note. Every rule
+// reads `loadChangelog`, so no rule can read one place while the release writes the other.
 
 import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
+import { type Note, type NotesRead, readNotes, withNotes } from './changelog-notes';
 import { stillPending } from './changelog-pending';
 import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
 import { toPosix } from './posix-path';
@@ -39,24 +40,26 @@ export function newestFirst(a: string, b: string): number {
 }
 
 /**
- * Pure: the notes of `unreleased` no release file holds yet, then every version file's sections,
- * newest first, each section naming the file and line it is read from.
+ * Pure: the notes no release file holds yet, those of `unreleased` and of each change's own file as
+ * one section, then every version file's sections, newest first.
  */
-export function assembleChangelog(unreleased: string, files: readonly ChangelogFile[]): Changelog {
-  const notes = stillPending(
-    unreleased,
-    files.map((file) => file.text),
-  );
-  const pending = parseChangelog(notes, UNRELEASED_PATH).filter(
+export function assembleChangelog(
+  unreleased: string,
+  files: readonly ChangelogFile[],
+  notes: readonly Note[] = [],
+): Changelog {
+  const texts = files.map((file) => file.text);
+  const shared = parseChangelog(stillPending(unreleased, texts), UNRELEASED_PATH).find(
     (section) => section.version === UNRELEASED,
   );
+  const pending = withNotes(shared, notes, texts);
   const released = [...files]
     .sort((a, b) => newestFirst(a.path, b.path))
     .flatMap((file) => parseChangelog(file.text, file.path));
-  return [...pending, ...released];
+  return pending === undefined ? released : [pending, ...released];
 }
 
-export interface ChangelogRead {
+export interface ChangelogRead extends NotesRead {
   /** CHANGELOG.md, empty when absent. */
   readonly index: string;
   /** `docs/changelog/unreleased.md`, empty when absent. */
@@ -64,7 +67,7 @@ export interface ChangelogRead {
   readonly files: readonly ChangelogFile[];
 }
 
-/** The index, the pending notes and every release file, from disk. */
+/** The index, the pending notes, shared and by change, and every release file, from disk. */
 export async function readChangelogFiles(root: string): Promise<ChangelogRead> {
   const text = (path: string): Promise<string> =>
     Bun.file(`${root}/${path}`)
@@ -88,11 +91,12 @@ export async function readChangelogFiles(root: string): Promise<ChangelogRead> {
     index: await text(CHANGELOG_PATH),
     unreleased: await text(UNRELEASED_PATH),
     files: files.sort((a, b) => newestFirst(a.path, b.path)),
+    ...(await readNotes(root)),
   };
 }
 
 /** Every changelog section in the repository at `root`, newest first. */
 export async function loadChangelog(root: string): Promise<Changelog> {
-  const { unreleased, files } = await readChangelogFiles(root);
-  return assembleChangelog(unreleased, files);
+  const { unreleased, files, notes } = await readChangelogFiles(root);
+  return assembleChangelog(unreleased, files, notes);
 }

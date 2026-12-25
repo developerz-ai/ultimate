@@ -5,7 +5,10 @@
 export const CHANGELOG_PATH = 'CHANGELOG.md';
 export const UPGRADING_PATH = 'wiki/Upgrading.md';
 
-/** The one place a pending note waits (`changelog-pending.ts`). */
+/** Where a change's note waits for its release: one file per change (`changelog-notes.ts`). */
+export const NOTES_DIR = 'docs/changelog/unreleased';
+
+/** The one file all changes shared before that. Its notes count as well (`changelog-pending.ts`). */
 export const UNRELEASED_PATH = 'docs/changelog/unreleased.md';
 
 /**

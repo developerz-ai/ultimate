@@ -15,6 +15,7 @@ import { judgesPullRequest, unreleasedCheck } from './changelog-unreleased-git';
 import { run } from './run';
 
 const NOTES = 'docs/changelog/unreleased.md';
+const FOLDER = 'docs/changelog/unreleased';
 const EMPTY = '# Unreleased\n';
 const NOTE = '- The cache bus keeps its subscription across a reconnect.';
 const WRITTEN = `${EMPTY}\n### Fixed\n\n${NOTE}\n`;
@@ -35,7 +36,7 @@ describe('unreleasedGap', () => {
     expect(finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
     expect(finding?.cause).toContain('packages/cache/src/bus.ts');
     expect(finding?.fix).toStartWith('git diff --name-only origin/main');
-    expect(finding?.fix).toContain(`add to ${NOTES}`);
+    expect(finding?.fix).toContain('write docs/changelog/unreleased/');
   });
 
   test('a new line in unreleased.md answers it', () => {
@@ -157,6 +158,24 @@ describe('unreleasedCheck, over a real repository', () => {
     await git(dir, 'add', '.');
     await git(dir, 'commit', '-q', '-m', 'work');
     expect((await unreleasedCheck(dir, {})).finding).toBeUndefined();
+  });
+
+  test('a note in a file of its own answers it, and somebody else’s does not', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/${FOLDER}/theirs.md`, `### Fixed\n\n${NOTE}\n`);
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'an earlier change');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');
+    const code = async () => (await unreleasedCheck(dir, {})).finding?.code;
+    expect(await code()).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    // Moved to another name, or its heading changed: still not a note of this change.
+    await git(dir, 'mv', `${FOLDER}/theirs.md`, `${FOLDER}/moved.md`);
+    expect(await code()).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    await Bun.write(`${dir}/${FOLDER}/moved.md`, `### Changed\n\n${NOTE}\n`);
+    expect(await code()).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    await Bun.write(`${dir}/${FOLDER}/mine.md`, '### Fixed\n\n- mine.\n');
+    expect(await code()).toBeUndefined();
   });
 
   test('a line main already had does not answer for this change', async () => {

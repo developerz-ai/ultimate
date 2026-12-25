@@ -170,8 +170,9 @@ Types: `feat` `fix` `perf` `refactor` `docs` `test` `chore` `ci`. A `!` after th
 breaking change, which for this repo means a major, a `BREAKING —` changelog line and a section in
 `wiki/Upgrading.md` ([cutting a major](docs/architecture/19-cutting-a-major.md)).
 
-Branch from `main`, keep the PR to one change, add its line to `docs/changelog/unreleased.md` when a
-user sees it, fill in the checklist in the PR template — including
+Branch from `main`, keep the PR to one change, add a note when a user
+sees it (a file of its own in `docs/changelog/unreleased/`, named like your branch: a heading such as
+`### Fixed` and its bullets), fill in the checklist in the PR template — including
 the error-code table for any new `X_*` code.
 
 ## 🧭 Where things live

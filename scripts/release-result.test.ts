@@ -3,9 +3,9 @@
 // promotes the pending notes. The subprocesses are a table, so no test here touches this checkout.
 
 import { describe, expect, test } from 'bun:test';
-import { tempTree } from '../packages/testing/src/temp-tree';
+import { TEMP_TREE_GIT_ENV, tempTree } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
-import type { RunResult } from './lib/run';
+import { type RunResult, run } from './lib/run';
 import { type ReleaseDeps, releaseResult } from './release';
 
 const INDEX = [
@@ -19,6 +19,18 @@ const INDEX = [
   '',
 ].join('\n');
 const NOTES = '# Unreleased\n\n### Added\n\n- a thing.\n';
+
+const FOLDER = 'docs/changelog/unreleased';
+
+const git = (cwd: string, ...args: string[]) =>
+  run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    env: { ...Bun.env, ...TEMP_TREE_GIT_ENV },
+  });
+const commit = async (cwd: string, subject: string): Promise<void> => {
+  await git(cwd, 'add', '-A');
+  expect((await git(cwd, 'commit', '-q', '-m', subject)).ok).toBe(true);
+};
 
 const manifest = (name: string, version: string, deps: Record<string, string> = {}): string =>
   `${JSON.stringify({ name, version, dependencies: deps }, null, 2)}\n`;
@@ -223,9 +235,7 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
         ['--bump', 'minor'],
       ]) {
         const { result, codes } = await release(tree.path, argv);
-        expect(result.summary).toBe(
-          'refusing to release: docs/changelog/unreleased.md cannot be promoted',
-        );
+        expect(result.summary).toBe('refusing to release: the pending notes cannot be promoted');
         expect(codes).toEqual([code]);
       }
       const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
@@ -244,6 +254,16 @@ describe('releaseResult · --check', () => {
     expect(result.summary).toContain('this repo is not at 9.9.9');
     expect(result.data).toEqual({ check: '9.9.9', packages: 2 });
     expect(ran).toEqual([]);
+  });
+
+  test('a note that came after the bump is named: its change ships now, the note with the next', async () => {
+    await using tree = tempTree('release-result-');
+    await seed(tree.path);
+    await Bun.write(`${tree.path}/${FOLDER}/late.md`, '### Fixed\n\n- late.\n');
+    const { result } = await release(tree.path, ['--check', '1.2.0']);
+    expect(result.lines).toEqual([
+      `  next      ${FOLDER}/late.md is announced with the next release`,
+    ]);
   });
 
   test('a value that is not semver is a bad flag, never a scan', async () => {
@@ -322,6 +342,82 @@ describe('releaseResult · the bump', () => {
     );
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
+  });
+
+  /** A bump that writes: no compiler and no lockfile over a fixture. */
+  const bump = (root: string, argv: readonly string[]) =>
+    releaseResult(parseScriptArgs(argv), {
+      ...scripted(CLEAN).deps,
+      root,
+      performWrites: async () => ({ writes: [], findings: [] }),
+      writeLock: async () => ({ line: '' }),
+    });
+
+  test('every note of its own is promoted and removed; a rehearsal and a dry run leave it', async () => {
+    await using tree = tempTree('release-result-');
+    await seed(tree.path);
+    const path = `${tree.path}/${FOLDER}/form.md`;
+    await Bun.write(path, '### Fixed\n\n- a form lands.\n');
+    for (const flag of ['--dry-run', '--rehearse']) {
+      expect((await bump(tree.path, ['--version', '1.3.0', flag])).ok).toBe(true);
+      expect(await Bun.file(path).exists()).toBe(true);
+    }
+    expect((await bump(tree.path, ['--version', '1.4.0'])).ok).toBe(true);
+    expect(await Bun.file(`${tree.path}/docs/changelog/1.4.0.md`).text()).toContain(
+      '### Added\n\n- a thing.\n\n### Fixed\n\n- a form lands.\n',
+    );
+    expect(await Bun.file(path).exists()).toBe(false);
+  });
+
+  test('a note the release would lose is refused before a file moves', async () => {
+    await using tree = tempTree('release-result-');
+    await seed(tree.path);
+    await Bun.write(`${tree.path}/${FOLDER}/form.txt`, '### Fixed\n\n- a form lands.\n');
+    const result = await bump(tree.path, ['--bump', 'minor']);
+    expect(result.summary).toBe('refusing to release: the pending notes cannot be promoted');
+    expect(result.findings?.map((one) => one.at)).toEqual([`${FOLDER}/form.txt`]);
+    expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
+  });
+
+  // What the folder is for (#1971). GitHub merges as git does with no merge driver.
+  test('two changes and a release in between merge clean, and the next release holds both', async () => {
+    await using tree = tempTree('release-result-');
+    const { path: root } = tree;
+    const merges = async (write: (name: string) => Promise<unknown>, version: string) => {
+      for (const name of ['one', 'two']) {
+        await git(root, 'switch', '-q', '-c', `${name}-${version}`, 'main');
+        await write(name);
+        await commit(root, name);
+      }
+      await git(root, 'switch', '-q', 'main');
+      expect((await bump(root, ['--version', version])).ok).toBe(true);
+      await commit(root, `release ${version}`);
+      const clean: boolean[] = [];
+      for (const name of ['one', 'two']) {
+        clean.push((await git(root, 'merge', '-q', '--no-edit', `${name}-${version}`)).ok);
+        if (clean.at(-1) === false) await git(root, 'merge', '--abort');
+      }
+      return clean;
+    };
+    await git(root, 'init', '-q', '-b', 'main');
+    await seed(root);
+    await commit(root, 'seed');
+    const own = (name: string) =>
+      Bun.write(`${root}/${FOLDER}/${name}.md`, `### Fixed\n\n- ${name}.\n`);
+    expect(await merges(own, '1.3.0')).toEqual([true, true]);
+    expect((await bump(root, ['--version', '1.4.0'])).ok).toBe(true);
+    expect(await Bun.file(`${root}/docs/changelog/1.4.0.md`).text()).toStartWith(
+      '## 1.4.0 - 2026-09-01\n\n### Fixed\n\n- one.\n- two.\n',
+    );
+    // In the shared file the release alone is enough to clash with either.
+    await Bun.write(`${root}/docs/changelog/unreleased.md`, NOTES.replace('a thing', 'another'));
+    await commit(root, 'release 1.4.0, and a note since');
+    const shared = (name: string) =>
+      Bun.write(
+        `${root}/docs/changelog/unreleased.md`,
+        NOTES.replace('a thing', 'another').replace(/$/, `\n### Fixed\n\n- ${name}.\n`),
+      );
+    expect(await merges(shared, '1.5.0')).toEqual([false, false]);
   });
 
   test('a derived write that fails makes the bump fail, and a rehearsal leaves the changelog alone', async () => {

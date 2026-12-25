@@ -17,7 +17,7 @@ npm view @ultimat3/core version
 ```
 
 A Closed row whose release is newer than the [footer](_Footer)'s is fixed in the repository and in **no published release** yet; if you
-are on an earlier version, treat those rows as open and take the workaround. [`docs/changelog/unreleased.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/changelog/unreleased.md)
+are on an earlier version, treat those rows as open and take the workaround. [`docs/changelog/unreleased/`](https://github.com/developerz-ai/ultimate/tree/main/docs/changelog/unreleased), with `unreleased.md` beside it,
 is the source of truth for what the next release carries, and most of what it fixes was never a row
 here.
 

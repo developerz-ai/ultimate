@@ -17,6 +17,7 @@ import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
 import { CHANGELOG_PATH, UNRELEASED_PATH } from './lib/changelog-format';
 import { highlightFindings } from './lib/changelog-highlights';
+import { type Note, noteFindings } from './lib/changelog-notes';
 import { EMPTY_UNRELEASED, pendingFindings } from './lib/changelog-pending';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -100,7 +101,12 @@ const refusal = (summary: string, findings: readonly Finding[], data?: unknown):
 async function checkResult(
   root: string,
   check: string,
-  input: { readonly changelog: Changelog; readonly today: string; readonly packages: number },
+  input: {
+    readonly changelog: Changelog;
+    readonly today: string;
+    readonly packages: number;
+    readonly notes: readonly Note[];
+  },
 ): Promise<ScriptResult> {
   // The window too (wiki/Stability.md): the same rule the bump ran, so no bump PR merges past it.
   const findings = SEMVER.test(check)
@@ -117,6 +123,8 @@ async function checkResult(
         ? `${input.packages} packages are stamped at ${check}, and so is every file derived from them`
         : `${findings.length} finding(s): this repo is not at ${check}`,
     findings,
+    // A change that merged between the bump and its release ships in it, and its note does not.
+    lines: input.notes.map((note) => `  next      ${note.path} is announced with the next release`),
     data: { check, packages: input.packages },
   };
 }
@@ -159,11 +167,16 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   if (floor.length > 0) return refusal('refusing: no publishable workspace', floor);
 
   const read = await readChangelogFiles(root);
-  const changelog = assembleChangelog(read.unreleased, read.files);
+  const changelog = assembleChangelog(read.unreleased, read.files, read.notes);
   const date = releaseDate(deps.now);
   const check = flagString(args, 'check');
   if (check !== undefined) {
-    return checkResult(root, check, { changelog, today: date, packages: publishable.length });
+    return checkResult(root, check, {
+      changelog,
+      today: date,
+      packages: publishable.length,
+      notes: read.notes,
+    });
   }
 
   const explicit = flagString(args, 'version');
@@ -255,12 +268,13 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   // off the new release file itself, the one the Release body is cut from.
   const unpromotable = unlessRehearsed(rehearse, [
     ...pendingFindings(read.unreleased),
+    ...noteFindings(read),
     ...('findings' in promoted
       ? promoted.findings
       : highlightFindings(parseChangelog(promoted.file.text, promoted.file.path))),
   ]);
   if (unpromotable.length > 0) {
-    return refusal(`refusing to release: ${UNRELEASED_PATH} cannot be promoted`, unpromotable, {
+    return refusal('refusing to release: the pending notes cannot be promoted', unpromotable, {
       version,
       current,
       dryRun,
@@ -295,7 +309,8 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         rewrite: (raw: string) => setChartVersions(raw, version),
         optional: true,
       },
-      // The release's own file, the index row that links it, then the pending notes' file reset.
+      // The release's own file, the index row that links it, then the notes it took: the shared file
+      // reset, each change's own removed. One that arrived since stays, for the next release.
       // A rehearsal stops before this side (`release-rehearse.ts`): it is the release PR's own act.
       ...unlessRehearsed(rehearse, [
         ...('findings' in promoted
@@ -308,6 +323,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
               },
               { path: join(root, CHANGELOG_PATH), rewrite: () => promoted.index },
               { path: join(root, UNRELEASED_PATH), rewrite: () => EMPTY_UNRELEASED },
+              ...read.notes.map((note) => ({ path: join(root, note.path), remove: true as const })),
             ]),
         // The same step as the promotion: a Known-Gaps `main` cell names what was pending,
         // and this release is where it shipped (`doc-unreleased.ts` refuses one left behind).

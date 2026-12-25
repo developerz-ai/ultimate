@@ -4,7 +4,7 @@
 // key proves line 57 and row 57 are the same change.
 
 import { BREAKING_ENTRY, UNRELEASED_PATH, UPGRADING_PATH } from './changelog-format';
-import type { Changelog } from './changelog-sections';
+import { type Changelog, lineOrigin } from './changelog-sections';
 import type { Finding } from './log';
 import { siteAt } from './site-at';
 
@@ -26,7 +26,7 @@ const LISTED = 8;
 export const FIRST_PAIRED_MAJOR = 23;
 
 export interface BreakingLine {
-  /** The file the line is in: `docs/changelog/unreleased.md` or `docs/changelog/X.Y.Z.md`. */
+  /** The file the line is in: a change's own note, `unreleased.md` or `docs/changelog/X.Y.Z.md`. */
   readonly file: string;
   readonly line: number;
   readonly key: number | undefined;
@@ -43,8 +43,7 @@ export function breakingBySection(
       if (!BREAKING_ENTRY.test(text)) return;
       const key = KEYED.exec(text)?.[1];
       found.push({
-        file: section.file,
-        line: section.line + 1 + index,
+        ...lineOrigin(section, index),
         key: key === undefined ? undefined : Number(key),
       });
     });

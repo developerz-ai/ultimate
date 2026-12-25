@@ -1,7 +1,7 @@
-// `docs/changelog/unreleased.md`, where a change's note waits for its release: `# Unreleased`, then
-// a `### ` heading per kind and its bullets. Any other line is refused, never skipped. The file
-// merges by union, so a heading two branches wrote is one block in the release, and a note a
-// release already carries is shipped, not pending.
+// What a pending note looks like: a `### ` heading per kind and its bullets, in a change's own file
+// (`changelog-notes.ts`) or under the title of `docs/changelog/unreleased.md`. Any other line is
+// refused, never skipped. A heading two changes wrote is one block in the release, and a note a
+// release already carries is shipped, not pending: the shared file merges by union.
 
 import { BREAKING_ENTRY, UNRELEASED_PATH } from './changelog-format';
 import type { Finding } from './log';
@@ -38,6 +38,16 @@ export function pendingFindings(text: string): readonly Finding[] {
       },
     ];
   }
+  // A recorded exception (`> **Security exception:** …`) stands between the title and the notes.
+  return misfiled(UNRELEASED_PATH, ['', ...lines.slice(1)], (line) => line.startsWith('> '));
+}
+
+/** Each line of `path` that is no heading of a kind, no bullet under one and no line of a bullet. */
+export function misfiled(
+  path: string,
+  lines: readonly string[],
+  mayLead: (line: string) => boolean = () => false,
+): readonly Finding[] {
   const wrong: { readonly line: number; readonly said: string }[] = [];
   let under: 'title' | 'heading' | 'bullet' = 'title';
   let heading = 0;
@@ -45,7 +55,7 @@ export function pendingFindings(text: string): readonly Finding[] {
     if (under === 'heading') wrong.push({ line: heading, said: 'is a heading with no bullet' });
   };
   for (const [index, line] of lines.entries()) {
-    if (index === 0 || line.trim() === '') continue;
+    if (line.trim() === '') continue;
     const kind = HEADING.exec(line)?.[1]?.trim();
     if (kind !== undefined) {
       bare();
@@ -53,17 +63,16 @@ export function pendingFindings(text: string): readonly Finding[] {
       if (KINDS.includes(kind) || BREAKING_ENTRY.test(line)) continue;
       wrong.push({ line: heading, said: `is not one of ${KINDS.join(', ')}` });
     } else if (BULLET.test(line) && under !== 'title') under = 'bullet';
-    // A recorded exception (`> **Security exception:** …`) stands between the title and the notes.
-    else if (under === 'title' ? !line.startsWith('> ') : !CONTINUATION.test(line)) {
+    else if (under === 'title' ? !mayLead(line) : !CONTINUATION.test(line)) {
       wrong.push({ line: index + 1, said: 'is no bullet under a heading, nor a line of one' });
     }
   }
   bare();
   return wrong.map(({ line, said }) => ({
     code: 'X_DOC_CHANGELOG_SECTION_INVALID',
-    cause: `${UNRELEASED_PATH}:${line} ${said}, so the release would misfile it or lose it`,
-    fix: `edit ${UNRELEASED_PATH}:${line} — a "### Fixed" (or ${KINDS.filter((one) => one !== 'Fixed').join(', ')}) heading, a blank line, then "- what a user sees", then: bun run changelog-check --json`,
-    at: `${UNRELEASED_PATH}:${line}`,
+    cause: `${path}:${line} ${said}, so the release would misfile it or lose it`,
+    fix: `edit ${path}:${line} — a "### Fixed" (or ${KINDS.filter((one) => one !== 'Fixed').join(', ')}) heading, a blank line, then "- what a user sees", then: bun run changelog-check --json`,
+    at: `${path}:${line}`,
   }));
 }
 

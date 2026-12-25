@@ -8,7 +8,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 **Majors 1 through 30 were the pre-stability line**: shipped from 2026-08 under semver, often weeks apart, each with its edit in [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading). v31 started the stability cadence of one major every 90 days (`X_RELEASE_MAJOR_WINDOW`), breaking changes wait on `next` (`X_BREAKING_ON_MAIN`), and fixes, security fixes included, ship on the latest major only â€” [Stability](https://github.com/developerz-ai/ultimate/wiki/Stability).
 
-Not released yet: [`docs/changelog/unreleased.md`](docs/changelog/unreleased.md).
+Not released yet: one file per change in [`docs/changelog/unreleased/`](docs/changelog/unreleased/README.md), and [`docs/changelog/unreleased.md`](docs/changelog/unreleased.md).
 
 ## Releases
 
