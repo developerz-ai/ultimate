@@ -61,7 +61,7 @@ Its two remedies, in the order they are safe to run: `git checkout -- packages/d
 
 ```json
 {
-  "needs": "@ultimat3/db >=33.3.0",
+  "needs": "@ultimat3/db >=33.4.0",
   "after": "20261224181019_invites_name_a_guest",
   "base": "9f2c41d07be3a815",
   "changed": [{ "schema": "public", "name": "invites", "…": "the whole table" }],

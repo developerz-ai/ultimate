@@ -25,7 +25,7 @@ export interface TableName {
  * The FIRST release that reads the form, and no later one: committed files carry this text.
  * `scripts/snapshot-needs.test.ts` is red when that release goes out under another number.
  */
-export const SNAPSHOT_NEEDS = '@ultimat3/db >=33.3.0';
+export const SNAPSHOT_NEEDS = '@ultimat3/db >=33.4.0';
 
 /** What `<id>.snapshot.json` holds, unless there was no state to change: then the whole schema. */
 export interface SnapshotChange {
