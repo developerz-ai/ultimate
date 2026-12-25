@@ -3,7 +3,8 @@
 // classic script at `/_x/assets/sync-worker/<hash>.js`. No other code lives here.
 
 import { browserSocket, dialUrl } from './browser-socket';
-import { messagePort, SocketEngine } from './socket-engine';
+import { SocketEngine } from './socket-engine';
+import { messagePort } from './socket-port';
 
 const engine = new SocketEngine({ dial: (target) => browserSocket(dialUrl(target)) });
 

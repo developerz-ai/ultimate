@@ -15,10 +15,8 @@ import { appBrowser } from './browser-launcher';
 import { DEFAULT_PAGE_TIMEOUT_MS } from './cdp-shot-clock';
 import { againstResult, planAgainst, refuseAgainstWith, runAgainst } from './cmd-shot-against';
 import {
-  islandShot,
-  islandShotResult,
-  islandSweep,
-  islandSweepResult,
+  islandShotOutcome,
+  islandSweepOutcome,
   refuseRouteWithIsland,
   refuseSweepWithIsland,
   refuseSweepWithRoute,
@@ -218,11 +216,9 @@ export async function runShotCommand(
     ...(cookies.length === 0 ? {} : { cookies }),
     boot,
   };
-  if (sweep) return islandSweepResult(await islandSweep(shared));
+  if (sweep) return islandSweepOutcome(shared);
   if (island !== undefined && island !== '') {
-    return islandShotResult(
-      await islandShot({ ...shared, island, ...(state === undefined ? {} : { state }) }),
-    );
+    return islandShotOutcome({ ...shared, island, ...(state === undefined ? {} : { state }) });
   }
   // Built before the boot, for the same reason.
   const driver = await io.browser({

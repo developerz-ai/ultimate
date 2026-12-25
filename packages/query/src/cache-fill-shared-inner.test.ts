@@ -78,7 +78,7 @@ afterEach(() => restoreTiers?.());
 afterAll(restoreTags);
 
 describe.each([
-  ['this process`', undefined],
+  ["this process'", undefined],
   ['a shared', sharedTier],
 ] as const)('in %s tier', (_, shared) => {
   beforeEach(() => {

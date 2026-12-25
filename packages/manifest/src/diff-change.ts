@@ -1,9 +1,9 @@
 // The vocabulary every classifier in the `diff-*` family speaks: one change, its three kinds, and
 // the two shapes every section needs — an index by name and a flat set difference.
 //
-//   breaking  — an existing consumer stops working (a removal, a tightened input, a changed
-//               output, a new or changed policy, a newly REQUIRED permission, a tightened rate
-//               limit — anything that already shipped and now refuses a caller it served)
+//   breaking  — an existing consumer stops working (a removal, a tightened input, an output that
+//               says less than it did, a policy that refuses more, a tightened rate limit —
+//               anything that already shipped and now refuses a caller it served)
 //   additive  — a new capability; nothing that worked stops working
 //   internal  — visible in the file but not in the contract (a description, a cache tag, the
 //               buildId itself)
@@ -22,7 +22,20 @@ export interface ManifestChange {
    * and not because nobody is. `ManifestDiff.undecided` lists them, and a gate reports each.
    */
   readonly undecided?: true;
+  /**
+   * Set on a break no 33.x gate refuses, because 33.2.0 let it pass: `internal` until the next
+   * major, where it is `breaking`. `ManifestDiff.deferred` lists them, and a gate reports each.
+   */
+  readonly deferred?: true;
 }
+
+/** A break told now and refused from the next major: a verdict gets no stricter in a minor. */
+export const deferred = (path: string, detail: string): ManifestChange => ({
+  kind: 'internal',
+  path,
+  detail,
+  deferred: true,
+});
 
 /** A page that answers someone, or may be kept by something, the committed manifest refused. */
 export interface PageExposure {

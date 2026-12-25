@@ -80,7 +80,9 @@ behavesLike(jobDriverConformance, () => {
     expect([code, stderr]).toEqual([0, expect.stringContaining(' 0 fail')]);
     const waits = said.filter((line) => line.includes('waits for that run, and starts when it'));
     expect(waits).toHaveLength(1);
-    expect(waits[0]).toStartWith('jobDriverConformance: this job driver breaks "compensates: a');
+    expect(waits[0]).toStartWith(
+      'jobDriverConformance in told.test.ts: this job driver breaks "co',
+    );
     expect(waits[0]).toContain(' — fix: ');
     expect(waits[0]).toContain('ULTIMATE_TEST_PROOF=strict bun test');
   }, 90_000);

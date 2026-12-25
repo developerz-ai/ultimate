@@ -82,7 +82,7 @@ whole one of which has passed, and the calendar's own word only where that word 
 
 | Unit | One has passed when | The word (`numeric: 'auto'`) is said when |
 |---|---|---|
-| second, minute, hour | elapsed time, under 24 hours apart | under a second is `now` |
+| second, minute, hour | elapsed time, under 24 hours apart. Also a full day apart inside one 25-hour date, where no midnight was crossed: `in 24 hours` | under a second is `now` |
 | day | a local midnight was crossed. 47 hours over two of them is `in 2 days` | `tomorrow` is always the next local date |
 | week | seven midnights | the date is in the next week whether weeks start on a Monday, a Saturday or a Sunday. Else `in 1 week` |
 | month | the day of the month is reached, or the end of a shorter month: 31 January to 28 February is one, 1 to 31 January is `in 4 weeks` | the date is in the next calendar month. 15 January to 10 March is `in 1 month` |

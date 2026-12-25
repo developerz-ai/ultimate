@@ -114,6 +114,10 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.notManifest': '{file} at {rev} is not a manifest: no baseline',
   // The step's warnings, green on `main`: what it could not answer, never read as "nothing broke".
   'cli.verify.contract.notJudged': 'X_MANIFEST_BREAKING was not judged: {why} — fix: {fix}',
+  'cli.verify.contract.deferred':
+    '{count} change(s) that @ultimat3 33.x lets pass and 34.0.0 refuses: {changes}',
+  'cli.verify.contract.deferredFix':
+    "edit package.json: raise the major of your app's own version, then x manifest, if a deployed client reads this; or take the change back",
   'cli.verify.contract.selfCompared':
     '{ref} is not fetched, so this pull request was compared with itself: the {file} it commits describes the code beside it, whatever that broke',
   // The `eval` step over evals no `*.eval.test.ts` scores (`app-evals.ts`).

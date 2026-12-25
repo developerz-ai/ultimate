@@ -11,6 +11,7 @@
 import type { HydrateStrategy, OfflineStrategy, RenderMode } from '@ultimat3/core';
 import type { JsonValue } from '@ultimat3/schema';
 import type { PolicyTree } from './policy-tree';
+import type { MeterFact, RateLimitFact } from './schema-limits';
 import type { SubjectFact } from './schema-subjects';
 
 /**
@@ -179,29 +180,12 @@ export interface EntityFact {
   readonly view?: { readonly materialized: boolean };
 }
 
-/** A declared bucket as the author wrote it — `toBucket`'s input, never its converted output. */
-export interface RateLimitFact {
-  readonly limit: number;
-  readonly windowMs: number;
-}
-
-/**
- * A declared `meter:` as `describe()` publishes it: the counter's name, its period and the zone
- * that period is cut in, and the allowance — `null` when it is resolved per call from `ctx` (a
- * tenant's plan), because no static number exists to publish. `warnAt` is the app's own signal.
- */
-export interface MeterFact {
-  readonly name: string;
-  readonly period: 'hour' | 'day' | 'month';
-  readonly timeZone: 'UTC';
-  readonly limit: number | null;
-  readonly warnAt: number | null;
-}
-
 export interface ActionFact {
   readonly name: string;
   readonly input: JsonValue;
   readonly output: JsonValue;
+  /** The body is `{ data, records }` (`schema-answer.ts`). Absent: a file from before 33.3.0. */
+  readonly records?: boolean;
   /** `PolicyBearing` says each: the display label, every permission, and how they are joined. */
   readonly policy: string | null;
   readonly permissions: readonly string[];
@@ -276,12 +260,14 @@ export interface QueryFact {
    */
   readonly download?: true;
   /**
-   * The declared row, as `@ultimat3/schema`'s `toWireOutputSchema` narrows it: the document the
-   * read's OpenAPI operation and MCP tool publish. Written only when declared and introspectable,
-   * like `subscribes`. `diffQueries` compares members, never the whole schema: an entity gaining a
-   * column must not flip every `rows: X.$schema` read. Present before and absent after is breaking.
+   * The declared row, as `@ultimat3/schema`'s `toWireOutputSchema` narrows it, and `format` where it
+   * is an instant. Written only when declared and introspectable, and compared member by member: an
+   * entity gaining a column must not flip every `rows: X.$schema` read. Gone after is breaking.
    */
   readonly rows?: JsonValue;
+  /** As an action's; and whether the read answers one row, absent for a list. */
+  readonly records?: boolean;
+  readonly single?: true;
   /** The declared refusals, sorted — `ActionFact.errors`, the same rule. */
   readonly errors?: readonly string[];
   /** `ActionFact.http`, the same rule; `method` is always `GET`. */

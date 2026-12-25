@@ -98,8 +98,9 @@ const JOINED = /^(and|or|not|deny)\((.*)\)$/s;
 /**
  * The rule read back out of its label, for a manifest written before the tree was: every label the
  * policy package builds is `and(…)`, `or(…)`, `not(…)`, `deny(…)`, a permission or an `allow()`'s
- * own text. Believed only when it names exactly the permissions listed beside it; a `deny()` whose
- * reason holds a stray bracket does not come apart, and answers `undefined`.
+ * own text. Believed only when it names every permission listed beside it. Counting them settles
+ * that: `parsed` reads a clause the list lacks as an `allow()`'s text, so no other name can be in the
+ * tree. A `deny()` whose reason holds a stray bracket does not come apart, and answers `undefined`.
  */
 function treeOfLabel(label: string, permissions: readonly string[]): PolicyTree | undefined {
   // No combinator: `allow()` lists nothing, and anything else asks for what it lists.

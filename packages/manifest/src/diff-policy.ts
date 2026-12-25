@@ -52,16 +52,21 @@ function both(one: Caller, other: Caller): readonly Caller[] {
   return [...holds].some((name) => lacks.has(name)) ? [] : [{ holds, lacks }];
 }
 
-/** The plainest caller `from` lets through and `to` refuses; `null` when there is none. */
+/**
+ * The plainest caller `from` lets through and `to` refuses; `null` when there is none, `undefined`
+ * when either rule has more than `MAX_CALLERS` ways to pass and nothing was worked out.
+ */
 function refusedBy(from: PolicyTree, to: PolicyTree): Caller | null | undefined {
   const found = callers({ and: [from, { not: to }] }, true);
   if (found === undefined) return undefined;
   const size = (caller: Caller): number => caller.holds.size * MAX_CALLERS + caller.lacks.size;
   const [plainest = null] = [...found].sort(
-    (a, b) => size(a) - size(b) || (described(a) < described(b) ? -1 : 1),
+    (a, b) => size(a) - size(b) || byText(described(a), described(b)),
   );
   return plainest;
 }
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 function described({ holds, lacks }: Caller): string {
   const held = [...holds].sort().join(' and ');

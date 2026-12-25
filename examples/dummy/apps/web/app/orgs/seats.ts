@@ -43,7 +43,7 @@ export const inviteSeat = (acting: Member, input: InviteInput): Promise<MemberRo
 
     if (seat?.active !== true) {
       const org = await orgById(orgId);
-      if (org === null) throw new OrgNotFound(orgId);
+      if (org === null) throw new OrgNotFound({ orgId });
       assertSeatsAvailable(org.planCode, await memberCount(orgId));
     }
     const { role, tz, locale } = input;
@@ -126,7 +126,7 @@ export const leaveOrg = (auth: Auth, acting: Member, id: MemberId): Promise<Leav
   transaction(async () => {
     const { orgId } = acting;
     const named = await memberById(orgId, id);
-    if (named === null) throw new OrgNotFound(orgId);
+    if (named === null) throw new OrgNotFound({ orgId, memberId: id });
     await holdAddress(orgId, normaliseEmail(named.email));
     // Read again under the lock: the person may have accepted while this waited for it.
     const seat = (await memberById(orgId, id)) ?? named;

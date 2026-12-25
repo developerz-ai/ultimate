@@ -80,12 +80,45 @@ export function useMigratedDatabase(): void {
 | `.x/cache` — PGlite initdb snapshots, the Sass cache | snapshots: the newest two stay | the whole folder |
 | a `.x` below the app root (written beside the code by a process started in a source folder, before 27.3.0) | removed | removed |
 | a probe database whose process is dead, with no connection, older than 10 min (`TEST_DATABASE_URL` set) | dropped | dropped |
+| a template on the test Postgres that nobody uses ([below](#old-templates-on-a-test-postgres)) | by the run's first `acquireWorkerDatabase`: its own family's, unused for 4 hours | every one unused for 10 minutes |
 | `.x/pgdata` (the dev database), `.x/storage`, the build output | never touched | never touched |
 | `.x/test-storage/run-<pid>` — the test run's disk (`As of 2026-12`) | removed after the run's last file; a killed run's folder is swept by the next run | — |
 
 **A test run's uploads leave with it** (`As of 2026-12`). The preload claims `.x/test-storage/run-<pid>` and publishes it as `ULTIMATE_TEST_STORAGE_ROOT`; the built-in disk (no `S3_ENDPOINT`, no `defineStorage()`) writes there under `ULTIMATE_ENV=test` by itself. An app's own local disk points at it too: `localDriver({ root: Bun.env.ULTIMATE_TEST_STORAGE_ROOT ?? '.storage' })`. Before, tests wrote to a shared folder nothing removed — one adopter held 14 GB.
 
 Every `.x` path a framework module writes resolves from the APP ROOT (`appStatePath` in `@ultimat3/core`): the nearest `app.config.ts` above the folder the process started in, the test-storage folder included. With none above it — a package's own suite outside any app — that folder itself. A temp directory a framework test makes is removed by the file that made it; `scripts/temp-dir-cleanup.test.ts` refuses one that is not.
+
+### Old templates on a test Postgres
+
+`As of 33.3.0`. An app that names its template after its migrations never clones an old schema, and gets a new template with every migration:
+
+```ts
+import { acquireWorkerDatabase } from '@ultimat3/testing';
+
+export const workerDatabase = (migrationsHash: string, migrate: (url: string) => Promise<void>) =>
+  acquireWorkerDatabase({ templateName: `shop_test_${migrationsHash}`, migrate });
+```
+
+The name without the hash is the **family**. The first acquire of a run drops up to 4 templates of its own family that nobody acquired for 4 hours; the run's other workers do not look. `x clean` drops those of every app, unused for 10 minutes.
+
+**`migrate` must do its work on every call.** A template that went is built again by the next acquire. A `migrate` that remembers it ran (`done ??= run(url)`) leaves that one empty, and the tests fail with `relation … does not exist`.
+
+**What counts as a hash**: 8 or more hex characters, alone between separators, that change from digit to letter or back at least 3 times. A word never does, a word with a number does once, and `20dec2026` twice. Something like `dec24feb25` does count; that costs its template one rebuild, since only a template `acquireWorkerDatabase` made is ever in reach. Use 16 characters of a sha256: 98 in 100 count, of 8 characters 70, and of git's 7 none. A template whose hash does not count waits for `x clean`. A name longer than 63 bytes is shortened, and ends in a hash of all of it.
+
+| A template is dropped only when | Otherwise |
+|---|---|
+| `acquireWorkerDatabase` created it, and its comment (`ultimate:test-template:…`) holds the name and the `oid` of this very database and the identity of this server | it stays. One made by hand, renamed, copied, restored from a dump, commented by you, or created before 33.3.0 is never touched, whatever its name. Where your role may not run `pg_control_system()`, nothing is marked and nothing dropped |
+| its name holds a hash, or `test`, `template` or `tpl` as a word | it is never marked: `app_dev` is a name somebody may work in |
+| nobody is connected to it or has it locked, and no acquire is at work on it, through any database of the server | it stays, and nothing waits for it. The drop is never `FORCE` |
+| it was unused for 4 hours (`x clean`: 10 minutes) by the **server's** clock | it stays. `x clean` names the ones it left for that |
+
+It is renamed to `ultimate_dropped_template_<oid>` in one step, then dropped. You see that name only when a drop was cut off; the next run or `x clean` finishes it.
+
+**One acquire of a template at a time, on the whole server.** Runs take turns, first come first served, also when one reaches the server through another database than the other: the lock is taken in the database `postgres`. Where your role may not open that one, runs through the same database still take turns, and two databases do not exclude each other, as before 33.3.0. A run that waits 4 seconds prints one line naming the connection it waits for; after 10 minutes the wait ends with `X_TEST_DB_UNAVAILABLE`, which names it too.
+
+`x clean --dry-run` names what would go. A template created before 33.3.0 has no mark: `x clean --services` stops the stack and everything in it.
+
+**`53100 could not resize shared memory segment` while the disk is not full** is a server holding hundreds of databases: Postgres keeps statistics per database in `/dev/shm`, 64 MB in a container by default. The stack `x new` writes sets `shm_size: 256mb` on `postgres`. In an older app, add that line to `docker/docker-compose.test.yml` **in every checkout of the app, before the next `x verify` in any of them**. They share one stack, and `up` replaces a container whose file differs: two checkouts that disagree empty the Postgres under each other's runs, in turn.
 
 ## Determinism
 
@@ -1797,7 +1830,7 @@ This table is a hand-synced copy of it ([Contributing](Contributing)).
 | `e2e` | a real browser (raw CDP, no Playwright) against the app, spawned on a throwaway database, when Chrome is on the machine; otherwise its browser cases skip, or refuse under `E2E_BROWSER_REQUIRED=1` |
 | `eval` | a prompt scoring below its committed baseline, or a prompt with no eval at all |
 | `drift` | schema differs from migrations, or a migration is not reversible-or-marked |
-| `contract-diff` | a breaking change to a published action/query without a version bump |
+| `contract-diff` | a breaking change to a published action/query without a version bump: an input that refuses what it took, an output that lost a member or answers a value its readers were not told of. A member added to an output is not one, unless it is the first entity row in it: the body becomes `{ data, records }` |
 | `budgets` | per-route JS bytes; a live hook on a route with no island is `X_LIVE_ROUTE_NO_ISLAND` |
 | `seo` | an indexable `site/` route with no title, or no description a search result can render |
 | `i18n` | a key missing from a locale's catalog, or a catalog no module ever registered |

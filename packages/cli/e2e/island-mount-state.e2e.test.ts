@@ -318,9 +318,17 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
       expect(await heard()).toEqual([]);
 
       // The same page once more, and this time a person is in one field before the mount.
-      await page().focus('select');
-      await page().press('ArrowDown');
-      await back();
+      // Chrome keeps a form's state on its own schedule, and a Back right behind the leaving can find the
+      // state before the choice (#1894). That is the premise and not the case: then once more.
+      for (let tries = 1; ; tries += 1) {
+        await page().focus('select');
+        await page().press('ArrowDown');
+        expect(await read(VALUES)).toEqual(['server', 'closed', false]);
+        await back();
+        const [, kept] = (await read(VALUES)) as readonly unknown[];
+        if (kept === 'closed' || tries === 3) break;
+        await mounted();
+      }
       expect(await read(VALUES)).toEqual(['server', 'closed', false]);
       await page().focus('[name="note"]');
       await page().press('End');

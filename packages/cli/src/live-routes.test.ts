@@ -9,6 +9,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
+import * as realtime from '@ultimat3/realtime';
 import { clearRoutes, defineRoute, island, registerRoute, routeEntries } from '@ultimat3/render';
 import { LIVE_HOOKS, liveHooksIn, liveRouteGaps, liveRouteReport } from './live-routes';
 
@@ -61,9 +62,15 @@ describe('which imports count as reading live rows', () => {
     expect(liveHooksIn(guarded)).toEqual(['hasPageSocket', 'useConnection']);
   });
 
-  test('the hook list is the one the error names', () => {
-    expect([...LIVE_HOOKS]).toContain('useQuery');
-    expect([...LIVE_HOOKS]).toContain('useMutationQueue');
+  // Read from the package, never typed here: five hooks were on neither list until 33.3.0, and a
+  // misspelt entry is a warning that never comes.
+  test('every hook the realtime package exports is one of them', () => {
+    const hooks = Object.keys(realtime).filter((name) => name.startsWith('use'));
+    expect(hooks).toContain('useRefusedWrites');
+    for (const hook of hooks) {
+      expect(liveHooksIn(`import { ${hook} } from '@ultimat3/realtime';`)).toEqual([hook]);
+    }
+    for (const hook of LIVE_HOOKS) expect(hooks).toContain(hook);
   });
 });
 

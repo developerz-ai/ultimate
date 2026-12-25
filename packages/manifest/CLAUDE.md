@@ -37,7 +37,13 @@ by the CLI, not imported.
 | `docs-wiki.ts` | read-only: a shipped `wiki/` directory → `DocEntry[]`, topic `wiki.<Page>#<GitHub anchor>`; `wikiSection` is one whole section. Never reads `Error-Codes.md` |
 | `docs-tokens.ts` | pure: the query/name splitter and the one-suffix stem both sides of `docs-search` share |
 | `docs-synonyms.ts` | pure data: a task word (`paginate`, `poll`, `typing`) → the mechanism that does it (`keyset`, `pollEvery`, `debounce`). Keyed on the word, never the stem |
-| `diff-rows.ts` | a read's row, member by member: removed, retyped or no longer required is breaking, added is additive. Never `canonicalJson` inequality: an entity gaining a column would flip every `rows: X.$schema` read |
+| `diff-schema.ts` | how a JSON Schema moved, member by member and by direction: an input breaks when it refuses a value it took, an output when a member is gone or a value is new to its reader. Not judged means breaking, and the detail says what it was. Never `canonicalJson` inequality: an entity gaining a column would flip every `rows: X.$schema` read |
+| `diff-schema-read.ts` / `diff-schema-facets.ts` / `diff-schema-arms.ts` | what a node holds (types, values, the keywords understood; `asRead`: an output's `date-time` is a type of its own, since the typed client answers a `Date`) · one keyword moved, `wider`, `narrower` or `other` · a union taken apart. A keyword `JsonSchema` gains is a type error in `CONSTRAINTS` until it is given a facet and a row in `diff-schema-rules.test.ts` |
+| `diff-schema-union.ts` / `diff-schema-order.ts` | two unions variant by variant · whether the variants may change places, told by their kinds alone. Never work out which one reads a value: that rule was wrong six times. A new case is "not judged" until no value can fit both |
+| `diff-schema-walk.ts` | direction and memo. Every comparison of a pair of nodes goes through `changesOnce`: without them nested unions are exponential. `diff-schema-work.test.ts` counts steps, never milliseconds |
+| `diff-answer.ts` / `schema-answer.ts` / `sources-rows.ts` | the body around the schema: `records`, `single`, instants on a row · those facts' types · where they are read. A thing the client or the server does by a schema and not by its JSON is a fact here first |
+| `diff-input.ts` / `diff-input-passed.ts` / `diff-rows.ts` | the directions of `diff-schema.ts` by name · what 33.2.0 asked of an input, word for word: where it said yes every break waits for 34.0.0, where it said no none does. Goes with 34.0.0 |
+| `schema-limits.ts` | `RateLimitFact`, `MeterFact`: types only, split from `schema.ts` at the ceiling |
 | `diff-mounts.ts` | a bearer mount's cut, per (scope, name): the one classifier that sees a held token's 404, because the primitive stays registered |
 | `diff-consumers.ts` | the `consumers` section: a consumer removed is breaking (its stream is never read again, nothing throws); every field that moved is internal |
 | `graph.ts` / `graph-schema.ts` | the app graph: `buildGraph` (pure — manifest + injected `ModuleFacts` + observed edges; never a registry or a file), `impactOf`, `pathBetween`, `findNode`. Never written to `x.manifest.json`: a contract that churned on every import. Every edge carries its provenance |
@@ -110,6 +116,7 @@ by the CLI, not imported.
 - **A rule's label in `policies` / `permissions` is judged with its operation** (`ruleLabels`), and so is
   an `enforcedIn` site `action:` / `query:` (internal): a new action under a permission already in use
   was a break nobody could make.
+- **`deferred(path, detail)` (`diff-change.ts`) for a break the last minor let pass**: `internal`, listed in `ManifestDiff.deferred`, printed by `contract-diff` as a finding on a green step. A verdict never gets stricter in a minor. `packages/cli/src/verify-contract-wire.test.ts` is the proof over HTTP: a new rule about what a client reads is tried there.
 - **`isManifest` checks every top-level key, never five and a cast.** `diffManifest` reads
   `before.queries`, `before.jobs`, `before.permissions` and `before.locales` with no guard, so a
   section a truncated or hand-trimmed file happens not to carry was a bare `TypeError` two calls

@@ -203,6 +203,15 @@ $lg: map.get(t.$breakpoints, 'lg');
       text-align: start;
     }
 
+    // The tick box's cell, in a row and beside the sort chips: no line of its own, no table padding.
+    .select,
+    .select:first-child {
+      position: static;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
+
     .cell.numeric {
       text-align: end;
     }

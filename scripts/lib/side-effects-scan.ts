@@ -86,9 +86,10 @@ export function topLevelEffects(source: string): readonly TopLevelEffect[] {
  * errors whose CONSTRUCTORS live in that same file, so importing the constructor imports the
  * registration — anchored by use, and an anchor would be pure weight. The rows below register on
  * behalf of a module that does not import them, which is why nothing anchors them by accident.
- * `action` and `realtime` joined 2026-10-05: a browser rebuilds a server's refusal BY CODE
- * (`problemError`, `refusalError`) and constructs none of their classes, so their titles moved out of
- * `errors.ts` into an anchored `error-titles.ts` and the classes stopped riding along. `http` joined
+ * `realtime` joined 2026-10-05: a browser rebuilds a server's refusal BY CODE (`refusalError`) and
+ * constructs none of its classes, so its titles moved out of `errors.ts` into an anchored
+ * `error-titles.ts` and the classes stopped riding along. `action` joined with it and left on
+ * 2026-12-25 (#1891): the answer brings the title now, and 32 of its 34 were bytes no page read. `http` joined
  * the same day for its SERVER realm; a browser takes an http refusal's title off the problem body.
  *
  * Measured: anchoring the first three costs **0 B** on all four of `examples/dummy`'s islands,
@@ -105,8 +106,6 @@ export const SIDE_EFFECTS_ANCHORS: Readonly<Record<string, string>> = Object.fre
     "registers @ultimat3/schema's error titles, because schema is tier 0 and cannot register its own. What READS them is UltimateError's constructor, which never imports this module — so a shaken build renders every X_VALIDATION_FAILED untitled, in the browser, with nothing to say why.",
   'packages/i18n/src/framework.ts':
     'registers the framework catalog that `t()` falls back to. `t()` is a different module and does not import this one, so without the anchor every framework string renders as its ⟦key⟧ placeholder.',
-  'packages/action/src/error-titles.ts':
-    "registers @ultimat3/action's error titles. What reads them in a browser is core's problemError, rebuilding a server's refusal by code, and it never imports this module — so without the anchor an island that called rpc() renders X_INPUT_INVALID untitled.",
   'packages/realtime/src/error-titles.ts':
     "registers @ultimat3/realtime's error titles. refusalError rebuilds a sync node's refusal by code and page-errors.ts constructs realtime codes, and neither imports this module — so without the anchor a page renders every realtime refusal untitled.",
   'packages/realtime/src/error-titles-server.ts':

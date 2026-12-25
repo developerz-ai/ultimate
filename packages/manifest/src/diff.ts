@@ -45,6 +45,11 @@ export interface ManifestDiff {
    * `internal` for want of a better word. Listed apart, and always listed, as `exposed` is.
    */
   readonly undecided?: readonly ManifestChange[];
+  /**
+   * The breaks a 33.x gate says and does not refuse: 33.2.0 passed them without a word. `internal`
+   * until the next major. Always listed, as `exposed` is.
+   */
+  readonly deferred?: readonly ManifestChange[];
   readonly hasBreaking: boolean;
 }
 
@@ -98,6 +103,7 @@ export function diffManifest(before: Manifest, after: Manifest): ManifestDiff {
     internal: sorted.filter((c) => c.kind === 'internal'),
     exposed: sorted.filter((c) => c.exposes !== undefined),
     undecided: sorted.filter((c) => c.undecided === true),
+    deferred: sorted.filter((c) => c.deferred === true),
     hasBreaking: breaking.length > 0,
   };
 }

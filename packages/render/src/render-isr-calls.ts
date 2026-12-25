@@ -6,22 +6,16 @@
 
 import { runToCompletion } from '@ultimat3/core';
 import {
+  againAfter,
   inTime,
   lostCalls,
   noAnswer,
   pause,
-  STORE_AGAIN_MS,
+  STORE_AGAIN_LATER_MS,
   STORE_ANSWER_MS,
   waitedInVain,
 } from './render-isr-keep';
 import type { IsrAnswer, IsrStore } from './render-isr-store';
-
-/**
- * How many questions may go unanswered before the next waits a minute. A question nobody waits for any more
- * keeps its connection still, for the five minutes a `fetch` has, and a store may be silent for a day.
- */
-const QUESTIONS_AT_FIRST = 8;
-const STORE_AGAIN_LATER_MS = 60_000;
 
 export interface StorePulse {
   /** It did not answer when it was last asked: until it does, no visitor asks it for a page and no bust. */
@@ -37,7 +31,7 @@ export interface StorePulse {
 }
 
 /** A key no page has: what the store is asked to find out whether it answers at all. */
-const NOBODYS_PAGE = 'x-does-the-store-answer';
+export const NOBODYS_PAGE = 'x-does-the-store-answer';
 
 /**
  * One question at a time for everybody, asked by a loop that begins with the controller: so it runs in no
@@ -50,7 +44,7 @@ export function storePulse(store: Pick<IsrStore, 'get'>): StorePulse {
   let unanswered = 0;
   let wanted = Promise.withResolvers<void>();
   let said = Promise.withResolvers<boolean>();
-  /** A question nobody waits for any more was answered after all. */
+  /** A question nobody waits for any more was answered after all, so the next is asked at once. */
   let late = Promise.withResolvers<void>();
 
   async function question(): Promise<boolean> {
@@ -87,8 +81,7 @@ export function storePulse(store: Pick<IsrStore, 'get'>): StorePulse {
       said = Promise.withResolvers();
       told.resolve(well);
       if (!silent) continue;
-      const later = unanswered < QUESTIONS_AT_FIRST ? STORE_AGAIN_MS : STORE_AGAIN_LATER_MS;
-      await Promise.race([pause(later), late.promise]);
+      await Promise.race([pause(againAfter(unanswered)), late.promise]);
     }
   }
   void watch();
@@ -122,7 +115,7 @@ export interface StoreCalls {
   /**
    * One call, a request of the store, by the `name` of the page or the fence it is about. Refused without
    * one while the store is silent, has `name` to answer for still, or has too much of ours already. Made
-   * before the first await when there is room.
+   * before the first await when there is room and no question is being asked.
    */
   ask<T>(asked: string, name: string, call: () => IsrAnswer<T>, waitMs?: number): Promise<T>;
   /** Whether `name` was asked for in vain within the last minute, the store answering all the rest. */

@@ -9,9 +9,10 @@ import { fakeCdpLauncher } from './cdp-fake-fixture';
 import type { ScrapeDriver, ScrapeSession } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
+import { robotsDisallowed } from './error-throws';
 import type { RobotsAnswer, RobotsPolicy } from './robots';
 import { robotsGate } from './robots';
-import { resetRobotsWarnings } from './robots-watch';
+import { resetRobotsWarnings, robotsWatch } from './robots-watch';
 
 const SITE = 'https://shop.test';
 const HOME = `${SITE}/`;
@@ -235,6 +236,27 @@ describe('unit · what is NOT warned about', () => {
     await session.page.click('#in');
     expect(await warnings()).toEqual([]);
     expect(reads).toEqual([]);
+  });
+
+  test('what is no address, by a hand-written gate that refuses everything: nothing is thrown', async () => {
+    const asked: string[] = [];
+    const lines: string[] = [];
+    const watch = robotsWatch({
+      name: 'orders',
+      logger: structuredLogger({ level: 'debug', writer: (line) => lines.push(line) }),
+      robots: {
+        ignoredBecause: undefined,
+        assertAllowed: (url) => {
+          asked.push(url);
+          return Promise.reject(robotsDisallowed(url, 'orders'));
+        },
+      },
+    });
+    watch?.('no address');
+    watch?.(PRIVATE);
+    await settled();
+    expect(asked).toEqual([PRIVATE]);
+    expect(lines).toHaveLength(1);
   });
 
   test('a run that was cancelled: its robots read ended with it and proves nothing', async () => {

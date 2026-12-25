@@ -14,6 +14,7 @@ import { LINT_PEAK_MB, MANIFEST_PEAK_MB, REPO_E2E_PEAK_MB } from './heavy-weight
 import { msg } from './messages';
 import { ISOLATED_WORKER_BYTES, PARENT_RESERVE_BYTES } from './test-workers';
 import { gateMemoryPlan, overlapAllocations, peakReport, sharedBudgetLine } from './verify-memory';
+import type { VerifyStepName } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
 
 const GIB = 1024 ** 3;
@@ -112,8 +113,12 @@ describe('overlapped steps never add up past the memory limit', () => {
       budget: memoryBudget(env, 16, memory, source === 'cgroup' ? 128 * GIB : memory.bytes),
     };
   };
-  const planned = async (input: PoolInput): Promise<readonly string[]> => [
-    ...(await overlapAllocations(VERIFY_STEP_NAMES, input, '/nonexistent', true)).keys(),
+  const planned = async (
+    input: PoolInput,
+    root = '/nonexistent',
+    selected: readonly VerifyStepName[] = VERIFY_STEP_NAMES,
+  ): Promise<readonly string[]> => [
+    ...(await overlapAllocations(selected, input, root, true)).keys(),
   ];
 
   for (const [mode, env] of [
@@ -134,6 +139,37 @@ describe('overlapped steps never add up past the memory limit', () => {
       }
     });
   }
+
+  // In an app the long lane is `x exercise`, and `e2e` waits in the serial one. A whole gate books
+  // more than it holds; `--only` over a heavy step is where the measured sum decides.
+  test('an app: what runs beside exercise fits every cap at its measured peak too', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-overlap-caps-'));
+    const measured: Readonly<Record<string, number>> = {
+      exercise: 919 * MIB,
+      lint: LINT_PEAK_MB * MIB,
+      manifest: MANIFEST_PEAK_MB * MIB,
+    };
+    try {
+      await Bun.write(join(root, 'app.config.ts'), 'export {};\n');
+      for (const selected of [VERIFY_STEP_NAMES, ['live', 'exercise', 'manifest'] as const]) {
+        const overlapped: number[] = [];
+        for (let gib = 2; gib <= 40; gib += 1) {
+          const input = reading(gib, 'cgroup', { GITLAB_CI: 'true' });
+          const steps = await planned(input, root, selected);
+          if (!steps.includes('exercise')) continue;
+          overlapped.push(gib);
+          const together =
+            PARENT_RESERVE_BYTES +
+            ISOLATED_WORKER_BYTES +
+            steps.reduce((sum, name) => sum + (measured[name] ?? 0), 0);
+          expect({ gib, over: together > gib * GIB }).toEqual({ gib, over: false });
+        }
+        expect(overlapped).toContain(8);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   test('a cap with the room still overlaps, and one without runs e2e in its turn', async () => {
     // 7.5 GB of e2e, 1.75 of live and the parent's 1: 10 GB is a quarter short, 12 has the room.

@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { htmlAccessibility } from './html-a11y';
+import { HTML_NAME_CASES } from './html-pages-fixture';
 
 const read = (html: string, selector: string, max = 25) => htmlAccessibility(html, selector, max);
 
@@ -60,6 +61,14 @@ describe('unit · name, in accname order', () => {
   });
 });
 
+describe('unit · a name is the one a browser computes', () => {
+  // The same table is put to a real Chrome by `real-chrome.e2e.test.ts`.
+  test.each(HTML_NAME_CASES.map((row) => [row.rule, row] as const))('%s', async (_rule, row) => {
+    const found = await read(row.html, row.selector);
+    expect(found.map(({ name }) => name)).toEqual([...row.names]);
+  });
+});
+
 describe('unit · names from ancestors and descendants', () => {
   test('a control wrapped in its <label>, and a link whose content is an <img alt>', async () => {
     const html = '<label>Email <input id="e" type="email"></label><a href="/"><img alt="Home"></a>';
@@ -69,9 +78,9 @@ describe('unit · names from ancestors and descendants', () => {
     ]);
   });
 
-  test('a <label for> still wins over the label the control sits in', async () => {
+  test('a <label for> and the label the control sits in are both said', async () => {
     const html = '<label for="q">Search</label><label>Outer <input id="q"></label>';
-    expect((await read(html, '#q'))[0]?.name).toBe('Search');
+    expect((await read(html, '#q'))[0]?.name).toBe('Search Outer');
   });
 });
 

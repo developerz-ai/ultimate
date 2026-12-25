@@ -65,7 +65,7 @@ const actingMember = (actor: CtxActor): Member => {
 export const orgsService = defineService('orgs', (ctx) => ({
   async byId(orgId: OrgId): Promise<OrgView> {
     const org = await orgById(orgId);
-    if (!org) throw new OrgNotFound(orgId);
+    if (!org) throw new OrgNotFound({ orgId });
     return { ...org, seats: seatLimit(org.planCode), seatsUsed: await memberCount(orgId) };
   },
 
@@ -80,9 +80,9 @@ export const orgsService = defineService('orgs', (ctx) => ({
   /** Who is reading the invite to `orgId`, and whether they can accept it. */
   async inviteStanding(orgId: OrgId): Promise<InviteStanding> {
     if (isAnonymous(ctx.actor)) return { state: 'anonymous' };
-    const seat = actorFact(ctx.actor, 'org');
-    if (seat !== undefined) {
-      return { state: seat.id === orgId ? 'member' : 'elsewhere', org: seat.name };
+    const held = actorFact(ctx.actor, 'org');
+    if (held !== undefined) {
+      return { state: held.id === orgId ? 'member' : 'elsewhere', org: held.name };
     }
     const user = await auth.adapter.findUserById(ctx.actor.id);
     return user === null ? { state: 'anonymous' } : { state: 'ready', email: user.email };
@@ -159,14 +159,14 @@ export const orgsService = defineService('orgs', (ctx) => ({
    */
   async memberIn(orgId: OrgId, id: MemberId): Promise<SeatedMember> {
     const member = await memberById(orgId, id);
-    if (!member) throw new OrgNotFound(orgId);
+    if (!member) throw new OrgNotFound({ orgId, memberId: id });
     return member;
   },
 
   async memberById(id: MemberId): Promise<MemberView> {
     const orgId = actingMember(ctx.actor).orgId;
     const member = await memberById(orgId, id);
-    if (!member) throw new OrgNotFound(orgId);
+    if (!member) throw new OrgNotFound({ orgId, memberId: id });
     return member;
   },
 
@@ -175,9 +175,9 @@ export const orgsService = defineService('orgs', (ctx) => ({
    * `memberId` is the actor's, so there is no argument a caller could pass to widen it.
    */
   async me(): Promise<MemberView> {
-    const acting = actingMember(ctx.actor);
-    const member = await memberById(acting.orgId, acting.memberId);
-    if (!member) throw new OrgNotFound(acting.orgId);
+    const { orgId, memberId } = actingMember(ctx.actor);
+    const member = await memberById(orgId, memberId);
+    if (!member) throw new OrgNotFound({ orgId, memberId });
     return member;
   },
 

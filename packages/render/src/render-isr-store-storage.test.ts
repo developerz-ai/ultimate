@@ -85,7 +85,9 @@ describe('storageIsrStore', () => {
     const { disk, objects } = memoryDisk();
     const store = storageIsrStore({ disk });
     const path = LONG[1] ?? '';
-    const name = new TextEncoder().encode(path).toBase64({ alphabet: 'base64url' });
+    const name = new TextEncoder()
+      .encode(path)
+      .toBase64({ alphabet: 'base64url', omitPadding: true });
     await disk.put(`isr/page/${name}`, new TextEncoder().encode(JSON.stringify(entry(path))));
     await store.set(entry(path));
     expect(await store.paths()).toEqual([path]);

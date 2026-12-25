@@ -72,7 +72,9 @@ everything. `api/` routes get no cache rule at all.
 A `static` page is kept under its path: `/pricing/` and `/pricing?utm_source=mail` are answered
 offline by the copy of `/pricing`, and no click id is a copy of its own. Any other page may read its
 query and is kept with it. The precache holds what this build shipped; a page kept because somebody
-visited it, a query of a precached `isr` page included, is one of the `PAGES_CACHE_MAX` (50).
+visited it, a query of a precached `isr` page included, is one of the `PAGES_CACHE_MAX` (50). A page
+an earlier build answered while a deploy rolls out is shown and never kept: offline it would ask for
+files this build's worker does not hold.
 
 ## Version skew — the thing that actually breaks PWAs
 

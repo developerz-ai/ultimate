@@ -21,6 +21,8 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 |---|---|
 | `harness.ts` | `describeApp()` / `testApp()` — boot an app in-process with its own database |
 | `template-db.ts` | N workers, N databases, one migrated template, `CREATE DATABASE ... TEMPLATE` |
+| `template-db-lock.ts` · `template-db-claim.ts` | one acquire of a template at a time, first come first served, through whichever admin database · the template there, marked as in use, built again if a drop of it was cut off |
+| `template-db-mark.ts` · `template-db-sweep.ts` | which database is provably a template of ours (its name, and a comment with its oid and the server's identity that only its creator writes) · the ones nobody uses, renamed and then dropped: by a run's first acquire its own family's after 4 hours, by `x clean` all after 10 minutes, through `dropTestTemplates(url, { dryRun? })` on its own entry point `@ultimat3/testing/template-sweep` |
 | `determinism.ts` | frozen clock, seeded RNG, seeded uuids, `assertDeterministic` |
 | `real-clock.ts` | `realClock()` — `using _real = realClock()` puts the engine's `Date` back until disposed or the test ends, for a library that times itself with `Date.now()` (a NATS reconnect backoff). The RNG stays seeded |
 | `stub.ts` | `stub(action \| llm() \| query \| job)` — the body answers from a script (`stub-script.ts`); see [Test doubles](#test-doubles) |
@@ -1068,7 +1070,8 @@ test('the counter is reactive', async () => {
 
 **An island with a live hook needs a page.** `liveIslandPage()` names the sync target the socket
 dials and hands over the `WebSocket` it dials with; without it the mount is `X_SYNC_UNCONFIGURED`.
-The test is the node: `accept()` the socket, read `frames()`, `deliver()` an answer.
+The test is the node: `accept()` the socket, read `frames()`, `deliver()` an answer. A page nothing
+dials, or a socket nothing subscribes on, is refused by `accept()` (`X_INVARIANT`), never answered.
 
 ```ts
 import { buildIslands } from '@ultimat3/cli';

@@ -1,7 +1,7 @@
-// A browser chunk that reaches the action barrel renders every action code's TITLE — `problemError`
-// rebuilds a server's refusal by code and reads its title from the registry — and carries the error
-// CLASSES only where it constructs one. Built, run and read off the artifact on the Bun that ships,
-// so a `sideEffects` change in `package.json` lands here.
+// What an island pays for this package's error titles (#1891): with a typed call, the titles of the
+// codes a page constructs; without one, none. A refusal the server raised is rendered by the title
+// in its answer. Built, run and read off the artifact on the Bun that ships, so a `sideEffects`
+// change in `package.json` lands here. A server process still registers every one.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no directory-removal API, and the fixture directory is this process's own.
@@ -9,7 +9,10 @@ import { rm } from 'node:fs/promises';
 // why: Bun ships no path API; the entry is written INSIDE the package so `@ultimat3/action`
 // resolves through the workspace exactly as an island's import does.
 import { join } from 'node:path';
+import { describeErrorCode } from '@ultimat3/core';
+import './index';
 import { ACTION_ERROR_TITLES } from './error-titles';
+import { ACTION_SERVER_ERROR_TITLES } from './error-titles-server';
 
 /** Gitignored repo-wide; one directory per process so concurrent runs never delete each other. */
 const FIXTURE_DIR = join(import.meta.dir, '..', '.tmp', `error-titles-${process.pid}`);
@@ -18,24 +21,17 @@ afterAll(async () => {
   await rm(FIXTURE_DIR, { recursive: true, force: true });
 });
 
-/**
- * Bundles an island importing `name` from the barrel, which then constructs the refusal the way
- * `problemError` does — a bare code off the wire — and exports the title the registry answered.
- */
+/** An island over the barrel: `body` is its source, and what it exports is read off the built chunk. */
 async function island(
   name: string,
-): Promise<{ readonly modules: readonly string[]; readonly title: unknown }> {
+  body: string,
+): Promise<{
+  readonly code: string;
+  readonly modules: readonly string[];
+  readonly loaded: Readonly<Record<string, unknown>>;
+}> {
   const entry = join(FIXTURE_DIR, `${name}.ts`);
-  await Bun.write(
-    entry,
-    [
-      `import { ${name} } from '@ultimat3/action';`,
-      "import { UltimateError } from '@ultimat3/core';",
-      `export const held = ${name};`,
-      "export const title = new UltimateError({ code: 'X_INPUT_INVALID', cause: 'c', fix: 'f' }).title;",
-      '',
-    ].join('\n'),
-  );
+  await Bun.write(entry, body);
   const built = await Bun.build({ entrypoints: [entry], target: 'browser', format: 'esm' });
   const output = built.outputs[0];
   if (!built.success || output === undefined) {
@@ -44,31 +40,67 @@ async function island(
   const code = await output.text();
   const chunk = join(FIXTURE_DIR, `${name}.chunk.js`);
   await Bun.write(chunk, code);
-  const loaded: { readonly title?: unknown } = await import(chunk);
   const modules = code
     .split('\n')
     .filter((line) => line.startsWith('// ') && line.includes('packages/action/src/'))
     .map((line) => line.slice(line.indexOf('packages/action/src/') + 'packages/action/'.length));
-  return { modules, title: loaded.title };
+  return { code, modules, loaded: await import(chunk) };
 }
 
-describe('a browser chunk that reaches the action barrel', () => {
-  test('titles a remote action code with no class constructed — the titles module alone', async () => {
-    // `inputSchemaName` constructs no error, so the title can only have come through the barrel.
-    const { modules, title } = await island('inputSchemaName');
-    expect(title).toBe(ACTION_ERROR_TITLES['X_INPUT_INVALID']);
-    expect(modules).toContain('src/error-titles.ts');
-    // The titles are their own module, so a chunk that constructs nothing carries none of the
-    // classes. While the titles lived in `errors.ts` this chunk had to carry that module whole.
+/** One typed call whose server refuses it, and what the page can tell of the refusal. */
+const TYPED_CALL = `import { rpc } from '@ultimat3/action';
+const refusal = {
+  type: 'about:blank', status: 409, code: 'X_IDEMPOTENCY_CONFLICT',
+  title: 'the server says it', detail: 'the key is taken', fix: 'x fix',
+};
+const client = rpc({
+  baseUrl: 'http://app.test',
+  fetch: async () => new Response(JSON.stringify(refusal), {
+    status: 409, headers: { 'content-type': 'application/problem+json' },
+  }),
+});
+export const refused = await client.saveName({ name: '' }).then(() => undefined, (error) => error);
+`;
+
+describe('an island over the action barrel', () => {
+  test('with a typed call: the titles a page constructs, and no other', async () => {
+    const { code, modules, loaded } = await island('typed-call', TYPED_CALL);
+    for (const title of Object.values(ACTION_ERROR_TITLES)) expect(code).toContain(title);
+    const carried = Object.entries(ACTION_SERVER_ERROR_TITLES).filter(([, title]) =>
+      code.includes(title),
+    );
+    expect(carried).toEqual([]);
+    expect(modules).toContain('src/errors-client.ts');
     expect(modules).not.toContain('src/errors.ts');
+    // The server's own words, for a code this chunk has never heard of.
+    expect(loaded['refused']).toMatchObject({
+      name: 'RemoteActionError',
+      code: 'X_IDEMPOTENCY_CONFLICT',
+      title: 'the server says it',
+      cause: 'the key is taken',
+    });
   }, 60_000);
 
-  test('titles it on the typed client too, whose classes are there by use', async () => {
-    // `rpc` is what `examples/dummy`'s `shared/browser-client.ts` imports: `client.ts` constructs
-    // `RemoteActionError` and `ContractDriftError`, so `errors.ts` is in that chunk on purpose.
-    const { modules, title } = await island('rpc');
-    expect(title).toBe(ACTION_ERROR_TITLES['X_INPUT_INVALID']);
-    expect(modules).toContain('src/error-titles.ts');
-    expect(modules).toContain('src/errors.ts');
+  test('with none: no title and no class at all', async () => {
+    const { code, modules } = await island(
+      'no-call',
+      "import { inputSchemaName } from '@ultimat3/action';\nexport const held = inputSchemaName;\n",
+    );
+    expect(modules.filter((module) => module.startsWith('src/err'))).toEqual([]);
+    const all = [
+      ...Object.values(ACTION_ERROR_TITLES),
+      ...Object.values(ACTION_SERVER_ERROR_TITLES),
+    ];
+    expect(all.filter((title) => code.includes(title))).toEqual([]);
   }, 60_000);
+});
+
+test('a server process that imports the package has every title registered, once', () => {
+  const tables = [ACTION_ERROR_TITLES, ACTION_SERVER_ERROR_TITLES];
+  expect(
+    Object.keys(ACTION_ERROR_TITLES).filter((code) => code in ACTION_SERVER_ERROR_TITLES),
+  ).toEqual([]);
+  for (const [code, title] of tables.flatMap((table) => Object.entries(table))) {
+    expect([code, describeErrorCode(code).title]).toEqual([code, title]);
+  }
 });

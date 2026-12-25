@@ -120,7 +120,7 @@ describe('a cached read inside a transaction', () => {
     expect(await stored()).toBe(999);
   });
 
-  test('does not lead or join another visitor`s load of the same key', async () => {
+  test("does not lead or join another visitor's load of the same key", async () => {
     const outside = Promise.withResolvers<number>();
     const visitor = readThrough(ctxOf({}), 'plan', 60_000, () => outside.promise, [PLAN]);
     await withTransaction(async () => {
@@ -182,8 +182,8 @@ describe('the request memo across a transaction', () => {
   });
 });
 
-describe('the memory transaction, which an app`s unit tests run on', () => {
-  test('publishes nothing either, and its reads are not the request`s after a rollback', async () => {
+describe("the memory transaction, which an app's unit tests run on", () => {
+  test("publishes nothing either, and its reads are not the request's after a rollback", async () => {
     const ctx = ctxOf({});
     await memoryTransactor()
       .run(async () => {

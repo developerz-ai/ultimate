@@ -18,21 +18,21 @@ export interface GuardChange {
 
 /**
  * The shipped guards a list of changed paths touches. A changed module that is no shipped guard is a
- * helper spliced into guards (`guard-local-binding.ts`): it changes every guard that imports it —
- * `importers(stem)` names them. A stem that is neither (a guard since deleted) changes nothing an
+ * helper spliced into guards (`guard-local-binding.ts`): it changes every guard that carries it —
+ * `carriers(stem)` names them. A stem that is neither (a guard since deleted) changes nothing an
  * app can refresh.
  */
 export function changedGuards(
   paths: readonly string[],
   shipped: readonly string[],
-  importers: (stem: string) => readonly string[],
+  carriers: (stem: string) => readonly string[],
 ): readonly string[] {
   const changed = new Set<string>();
   for (const path of paths) {
     const stem = TEMPLATE_FILE.exec(path.trim())?.[1];
     if (stem === undefined) continue;
     if (shipped.includes(stem)) changed.add(stem);
-    else for (const name of importers(stem)) if (shipped.includes(name)) changed.add(name);
+    else for (const name of carriers(stem)) if (shipped.includes(name)) changed.add(name);
   }
   return [...changed].sort();
 }

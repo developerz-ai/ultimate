@@ -315,10 +315,15 @@ export interface ProblemDocument {
 /**
  * The fix a hidden document carries: the code's own registry entry, nothing off the throwable.
  * `FRAMEWORK_CODE` gates it for `factsOf`'s reason — this is a command a reader pastes, and `code`
- * is a string field off a value this package did not build.
+ * is a string field off a value this package did not build. Spelt like `factsOf`'s line: this one
+ * replaces it, so an install that reached only that one served two spellings of one command.
  */
 const explainFix = (code: string): string =>
-  FRAMEWORK_CODE.test(code) ? `x errors explain ${code} --json` : 'x errors list --json';
+  spellFix(
+    FRAMEWORK_CODE.test(code)
+      ? `x errors explain ${renderFixShellArg(code, '<the code above>')} --json`
+      : 'x errors list --json',
+  );
 
 /** The title a caller gets for a failure the framework cannot name. */
 const INTERNAL_TITLE = 'unhandled server error';

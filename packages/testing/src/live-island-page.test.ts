@@ -77,6 +77,29 @@ describe('liveIslandPage', () => {
     expect((refused as { fix: string }).fix).toContain('globals: { WebSocket: page.WebSocket }');
   });
 
+  // An idle loop runs 200 turns in about a millisecond, and a dial may wait on a file or a fetch.
+  test('accept() waits for the dial in real time, however many turns the loop makes of it', async () => {
+    const opened = open();
+    const dialling = (async () => {
+      for (let turn = 0; turn < 250; turn += 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      return useQuery({ name: 'feed', live: true }, {});
+    })();
+    const socket = await opened.accept();
+    expect(socket.frames().map((frame) => frame.type)).toEqual(['hello', 'subscribe']);
+    (await dialling).release();
+  });
+
+  test('accept() on a socket nothing subscribes on is refused, never answered', async () => {
+    const opened = open();
+    new opened.WebSocket('ws://localhost:3001');
+    const refused = await opened.accept().catch((error: unknown) => error);
+    expect(refused).toBeUltimateError('X_INVARIANT');
+    expect((refused as { cause: string }).cause).toContain('subscribed to nothing');
+    expect((refused as { fix: string }).fix).toStartWith('page.sockets[0]?.open()');
+  });
+
   test('the sync target is the caller’s when it names one', async () => {
     const { sockets } = open({ url: 'ws://sync.test:9', buildId: 'b7' });
     useQuery({ name: 'feed', live: true }, {});

@@ -13,6 +13,7 @@ import {
 } from './rate-limit';
 import {
   postgresAuthLimiter,
+  SQL_AUTH_LOCKED_UNTIL,
   SQL_AUTH_PURGE,
   SQL_AUTH_REFUND,
   SQL_AUTH_TAKE,
@@ -200,6 +201,16 @@ describe('the postgres auth limiter', () => {
     expect(await limiter.purgeExpired()).toBe(7);
     expect(calls[0]?.sql).toBe(SQL_AUTH_PURGE);
     expect(calls[0]?.params).toEqual([NOW.getTime(), 60_000]);
+  });
+
+  // `now()` is when the enclosing transaction began: in one held open, an attempt would be stamped,
+  // and a lockout judged over, by an instant long past.
+  test('no statement reads the clock of the transaction around it', () => {
+    const timed = [SQL_AUTH_TAKE, SQL_AUTH_REFUND, SQL_AUTH_LOCKED_UNTIL, SQL_AUTH_PURGE];
+    for (const statement of timed) {
+      expect(statement).toContain('statement_timestamp()');
+      expect(statement).not.toMatch(/\bnow\(\)|\b(?:current|transaction)_timestamp\b/i);
+    }
   });
 
   test('the install statements are idempotent, because the boot runs them on every start', () => {

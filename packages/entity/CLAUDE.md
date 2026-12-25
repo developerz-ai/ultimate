@@ -5,8 +5,8 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 
 ## Boundary
 
-- May import `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/db`, `@ultimat3/time` (its
-  `isValidTimeZone`) and `@ultimat3/money` (its `exponentOf`). Nothing else.
+- May import `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/db`, `@ultimat3/time` and
+  `@ultimat3/money` (its `exponentOf` and `isValidCurrency`). Nothing else.
 - `db` is tier 1, which lets the Postgres driver live **here**: `Driver` and its production
   implementation in one place ([`01-package-map.md`](../../docs/architecture/01-package-map.md)).
 - No `drizzle-orm`: `postgresDriver()` (`pg-driver.ts`/`pg-sql.ts`) is hand-written SQL;

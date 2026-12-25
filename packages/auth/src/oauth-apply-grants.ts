@@ -53,7 +53,7 @@ export async function applyGrants(
   // Out of every org, and an owner in none is not refused by `verifyApiKey`: the keys end with the
   // membership, first and in its one statement. Stopped after it, the person is in no org with no
   // role, and the next sign-in writes what the seam names.
-  const out = left && user.orgId !== null && (grants.orgId ?? null) === null;
+  const out = left && (grants.orgId ?? null) === null;
   if (out && !(await removeFromOrg(auth, user.id, user.orgId))) return null;
   const patched = await auth.adapter.updateUser(user.id, patch, {
     orgId: out ? null : user.orgId,

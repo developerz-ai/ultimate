@@ -20,7 +20,8 @@ import { handOver, holdsLock } from './dev-lock-file';
 import { teeDevLog } from './dev-log';
 import { strangerFinding, strangersLoopback } from './dev-loopback';
 import { devPortFor } from './dev-port';
-import { childRestart } from './dev-supervisor';
+import { DEV_PORT_TAKEN_EXIT_CODE, endedByAnotherPort, PORT_PICKED } from './dev-port-taken';
+import { childRestart, DEV_CHILD_ENV, sayStateDir } from './dev-supervisor';
 import { certificateNames } from './dev-tls';
 import { devCertificate } from './dev-tls-cache';
 import { holdWhileBooting } from './hold';
@@ -84,6 +85,14 @@ export const devCommand: CliCommand = {
     // `fix:` named `x dev`. Neither is discoverable from the message; both are trivial once the
     // preflight has the state directory and the port in front of it.
     const services = resolveServices(root, ctx.env);
+    // `--port 0`, picked by the supervisor: a port another process took first is its to pick again.
+    // Nothing is printed for a port nobody chose, so `--json` still answers with one document.
+    const picked = ctx.env[DEV_CHILD_ENV] === PORT_PICKED;
+    const pickAgain = (error: unknown): never => {
+      if (picked && endedByAnotherPort(error)) process.exit(DEV_PORT_TAKEN_EXIT_CODE);
+      throw error;
+    };
+    sayStateDir(ctx.env, services.stateDir);
     const { clearedStale, lock, release } = await preflight({
       stateDir: services.stateDir,
       supervisor: supervisorPid(ctx.env),
@@ -92,8 +101,14 @@ export const devCommand: CliCommand = {
       // refuse a boot that a neighbour on one LAN interface does not actually block.
       hostname,
       embeddedDb: services.db.mode === 'embedded',
-    });
+      picked,
+    }).catch(pickAgain);
     const strangers = strangersLoopback(port, hostname);
+    // Another program's page at half of `localhost`, on a port nobody chose: moved, not warned about.
+    if (picked && strangers !== undefined) {
+      release('supervisor');
+      process.exit(DEV_PORT_TAKEN_EXIT_CODE);
+    }
     // The directory is CLAIMED from here down, so a boot that throws has to give it back — the
     // `releaseBoot` shape, with one acquisition. Without it the first failed `x dev` in a shell
     // refuses every later one with a pid that is no longer running.
@@ -161,7 +176,11 @@ export const devCommand: CliCommand = {
         // Supervised, a save this process cannot serve is a drain and an exit for a fresh child.
         ...restart.options,
       }).catch((error: unknown) => {
-        release();
+        const again = picked && endedByAnotherPort(error);
+        if (again) logger.info('x dev found its port taken and starts on another', { port });
+        // Asked, never `isDraining()`: a boot that fails past the web role's bind drains by itself.
+        if (restart.stopped()) release('nobody');
+        else release(again || restart.restarting() ? 'supervisor' : undefined);
         untee();
         throw error;
       });
@@ -172,7 +191,7 @@ export const devCommand: CliCommand = {
     const once = ctx.args.flags.get('once') === true;
     const { app, hold } = once
       ? { app: await boot(), hold: undefined }
-      : await holdWhileBooting('dev', boot, { exit: restart.exit });
+      : await holdWhileBooting('dev', boot, { exit: restart.exit }).catch(pickAgain);
     const { server } = app;
     // A restart retires this worker before it drains, so a save never cancels a running job.
     restart.adopt(server.running.worker);

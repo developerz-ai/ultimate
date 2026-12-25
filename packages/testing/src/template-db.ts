@@ -3,15 +3,25 @@
 // transaction-rollback wrapper (which breaks anything that commits), no shared schema with a
 // `truncate` between tests (which serialises the suite and still leaks sequences).
 
-import { renderThrowable } from '@ultimat3/core';
+import { fnv1a, renderThrowable } from '@ultimat3/core';
 import { TestDatabaseUnavailableError } from './errors';
+import { claimTemplate } from './template-db-claim';
+import { connectSql, urlFor } from './template-db-connect';
+import type { TemplateLock } from './template-db-lock';
+import { TemplateLockedError, templateLock } from './template-db-lock';
 import { prepareRowSecurity, rowSecurityUrls } from './template-db-roles';
+import { sweepFamily } from './template-db-sweep';
+
+export { urlFor } from './template-db-connect';
+export { lockSql, unlockSql } from './template-db-lock';
 
 export type DbKind = 'postgres' | 'pglite';
 
 export interface SqlRunner {
   /** Run a statement that returns nothing. */
   exec(sql: string): Promise<void>;
+  /** Run one that answers rows. Without it no old template is looked for, and none is dropped. */
+  query?(sql: string): Promise<readonly Readonly<Record<string, unknown>>[]>;
   close(): Promise<void>;
 }
 
@@ -65,15 +75,25 @@ export function workerId(env: Readonly<Record<string, string | undefined>>, pid 
   return pid === 0 ? 0 : pid % 1024;
 }
 
-export const databaseNameFor = (template: string, worker: number): string =>
-  `${template}_w${worker}`;
+/** Postgres's NAMEDATALEN - 1. */
+const NAME_BYTES = 63;
 
-/** Swap the database segment of a Postgres URL, keeping credentials and query parameters. */
-export function urlFor(adminUrl: string, database: string): string {
-  const url = new URL(adminUrl);
-  url.pathname = `/${database}`;
-  return url.toString();
+/**
+ * `name` and `end` as one name Postgres keeps whole. It cuts a longer one at 63 bytes without a word,
+ * and cut there two migration sets are one template, and every worker's clone one database: such a
+ * name gives up what is past the limit for a hash of all of it.
+ */
+function fitted(name: string, end = ''): string {
+  const fits = (whole: string): boolean => new TextEncoder().encode(whole).length <= NAME_BYTES;
+  if (fits(name + end)) return name + end;
+  const tail = `_${fnv1a(name).toString(16).padStart(8, '0')}${end}`;
+  const kept = [...name];
+  while (!fits(kept.join('') + tail)) kept.pop();
+  return kept.join('') + tail;
 }
+
+export const databaseNameFor = (template: string, worker: number): string =>
+  fitted(template, `_w${worker}`);
 
 export const templateSql = (template: string): string =>
   `CREATE DATABASE "${template}" TEMPLATE template0`;
@@ -84,45 +104,28 @@ export const cloneSql = (template: string, target: string): string =>
 export const dropSql = (target: string): string =>
   `DROP DATABASE IF EXISTS "${target}" WITH (FORCE)`;
 
-/** hashtext-based advisory lock: one worker migrates the template, the rest wait for it. */
-export const lockSql = (template: string): string =>
-  `SELECT pg_advisory_lock(hashtext('${template}'))`;
-
-export const unlockSql = (template: string): string =>
-  `SELECT pg_advisory_unlock(hashtext('${template}'))`;
-
 export interface TemplateDbDeps {
   /** Opens an admin connection. Injected so the unit tests never need a server. */
   readonly connect: (url: string) => SqlRunner;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly pid?: number;
+  /** How long another run may keep the template's lock. Defaults to `LOCK_WAIT_MS`. */
+  readonly lockWaitMs?: number;
 }
-
-const defaultConnect = (url: string): SqlRunner => {
-  // Bun.SQL is the blessed Postgres client; no driver package, no pool config to get wrong.
-  const sql = new Bun.SQL(url);
-  return {
-    exec: async (statement: string) => {
-      await sql.unsafe(statement);
-    },
-    close: async () => {
-      await sql.close();
-    },
-  };
-};
 
 /**
  * Give this worker its own database. The first caller creates and migrates the template; every
  * caller clones it. Returns a PGlite-backed handle when no Postgres is configured, so `bun test`
- * works on a laptop with nothing installed.
+ * works on a laptop with nothing installed. The first acquire of a run also drops the templates of its
+ * own family that nobody used for hours (`template-db-sweep.ts`).
  */
 export async function acquireWorkerDatabase(
   config: TemplateDbConfig = {},
   deps: Partial<TemplateDbDeps> = {},
 ): Promise<DisposableWorkerDatabase> {
   const env = deps.env ?? (Bun.env as Readonly<Record<string, string | undefined>>);
-  const connect = deps.connect ?? defaultConnect;
-  const template = config.templateName ?? DEFAULT_TEMPLATE;
+  const connect = deps.connect ?? connectSql;
+  const template = fitted(config.templateName ?? DEFAULT_TEMPLATE);
   const worker = workerId(env, deps.pid ?? process.pid);
   const database = databaseNameFor(template, worker);
   const adminUrl = config.adminUrl ?? env['TEST_DATABASE_URL'] ?? env['DATABASE_URL'];
@@ -138,16 +141,13 @@ export async function acquireWorkerDatabase(
   }
 
   const admin = connect(adminUrl);
+  let lock: TemplateLock | undefined;
   try {
-    await admin.exec(lockSql(template));
+    lock = await templateLock(admin, adminUrl, connect, deps.lockWaitMs);
+    await lock.take(template);
+    let first = false;
     try {
-      try {
-        await admin.exec(templateSql(template));
-      } catch (error) {
-        // Tolerated for the CREATE alone: "already exists" means another worker got here first, or
-        // a Postgres that outlives one run still holds last run's template.
-        if (!alreadyExists(error)) throw error;
-      }
+      first = await claimTemplate(admin, template, () => createTemplate(admin, template));
       // Outside that tolerance on purpose, and unconditional. A template found rather than created
       // is not a migrated one — skipping here clones the first run's schema forever, on every
       // server that is not a fresh CI container. Migrations are idempotent and the advisory lock
@@ -163,15 +163,18 @@ export async function acquireWorkerDatabase(
       await admin.exec(dropSql(database));
       await admin.exec(cloneSql(template, database));
     } finally {
-      await admin.exec(unlockSql(template));
+      await lock.release(template);
     }
+    if (first) await sweepFamily(admin, lock, template);
   } catch (error) {
-    await admin.close();
+    if (error instanceof TemplateLockedError) throw error;
     throw new TestDatabaseUnavailableError({
       cause: `could not clone ${template} for worker ${worker}: ${messageOf(error)}`,
     });
+  } finally {
+    await lock?.close();
+    await admin.close();
   }
-  await admin.close();
 
   return disposable({
     kind: 'postgres',
@@ -184,6 +187,19 @@ export async function acquireWorkerDatabase(
       await cleanup.close();
     },
   });
+}
+
+/** Whether this call made it. */
+async function createTemplate(admin: SqlRunner, template: string): Promise<boolean> {
+  try {
+    await admin.exec(templateSql(template));
+    return true;
+  } catch (error) {
+    // Tolerated for the CREATE alone: "already exists" means another worker got here first, or
+    // a Postgres that outlives one run still holds last run's template.
+    if (!alreadyExists(error)) throw error;
+    return false;
+  }
 }
 
 /** The handle with its `drop` as the async disposer, so `await using` is the one release spelling. */

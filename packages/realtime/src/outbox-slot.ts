@@ -65,16 +65,22 @@ export interface OutboxHandle extends Partial<RefusalKeeper> {
   refresh(): Promise<void>;
   /** Settles once the current principal's queue is open. */
   readonly ready: Promise<void>;
-  /** For a test reset: it sends nothing more, and no timer of its own is left. A tab never needs it. */
+}
+
+/**
+ * What the slot holds beside the handle, for `resetPageRealtime` alone, which may be another bundle's
+ * copy: `close` leaves nothing to send and no timer. Not on `OutboxHandle`, where an app would see it.
+ */
+export interface ResettableOutbox extends OutboxHandle {
   close?(): void;
 }
 
 /** Where the page keeps it: shared by every bundle on the page, as the record store is. */
 export const OUTBOX_KEY: unique symbol = Symbol.for('ultimate.outbox');
-export type OutboxHost = { [OUTBOX_KEY]?: OutboxHandle };
+export type OutboxHost = { [OUTBOX_KEY]?: ResettableOutbox };
 
 /** The outbox the page boot opened, or `undefined` on a page with no boot (nothing persisted). */
-export function peekOutbox(): OutboxHandle | undefined {
+export function peekOutbox(): ResettableOutbox | undefined {
   return (globalThis as OutboxHost)[OUTBOX_KEY];
 }
 

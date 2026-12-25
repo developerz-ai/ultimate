@@ -14,6 +14,7 @@ import {
   cloneApp,
   holdsSecrets,
   installDirs,
+  installFailed,
   NO_PUSH,
 } from './rehearsal-clone';
 import { requireDisk, snapshotTree } from './rehearsal-pack';
@@ -99,6 +100,24 @@ describe('the clone', () => {
     await Bun.write(join(app, 'bun.lock'), '');
     expect(installDirs(into, app)).toEqual([clone, app]);
     expect(installDirs(into, clone)).toEqual([clone]);
+  });
+
+  test('an install that failed names which of the two it was, in the checkout it came from', () => {
+    const source = {
+      dir: '/work/mono/console',
+      top: '/work/mono',
+      prefix: 'console/',
+      commit: 'a',
+    };
+    const said = (cwd: string) => installFailed(source, '/t/clone/console', cwd, 'error: E404');
+    const [root, app] = [said('/t/clone'), said('/t/clone/console')];
+    expect(root.cause).toBe(
+      '/work/mono/console: bun install in /work/mono, as committed, failed: error: E404',
+    );
+    expect(app.cause).toContain('bun install in /work/mono/console, as committed, failed');
+    expect([root.code, app.code]).toEqual(['X_REHEARSAL_UNBUILT', 'X_REHEARSAL_UNBUILT']);
+    expect(root.fix).toEndWith('# in a fresh clone of /work/mono, at its root');
+    expect(app.fix).toEndWith('# in a fresh clone of /work/mono, in console/');
   });
 
   test('a directory with nothing to upgrade is said so before anything is cloned', async () => {

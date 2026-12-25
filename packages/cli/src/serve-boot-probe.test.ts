@@ -46,6 +46,24 @@ describe('unit · the boot probe listener', () => {
     expect(page.headers.get('retry-after')).toBe('5');
   });
 
+  test.each(['web', 'sync'] as const)(
+    'a port another process has is X_PORT_IN_USE for ROLE=%s, its fix moving PORT',
+    async (role) => {
+      const holder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+      stops.push(() => holder.stop(true));
+      const taken = holder.port ?? expect.unreachable('the holder opened no TCP port');
+      const port = role === 'web' ? taken : taken - 1;
+      let refused: unknown;
+      try {
+        openBootProbe({ role, hostname: '127.0.0.1', port, env: {} });
+      } catch (error) {
+        refused = error;
+      }
+      expect(refused).toBeUltimateError('X_PORT_IN_USE');
+      expect(refused).toMatchObject({ fix: expect.stringMatching(/^PORT=\d+ ROLE=/) });
+    },
+  );
+
   test('stop() frees the port at once for the real listener, and twice is harmless', async () => {
     const { probe, port } = await opened({ role: 'web', hostname: '127.0.0.1' });
     probe.stop();

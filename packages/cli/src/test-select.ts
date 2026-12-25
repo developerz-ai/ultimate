@@ -115,6 +115,9 @@ export function filterPath(raw: string, root: string): string {
   return isPathUnder(root, path) ? posixRelative(root, path) : path;
 }
 
+/** A test file by its name, with or without the line an editor or a runner puts after it. */
+const TEST_FILE = /\.test\.tsx?(?::\d+){0,2}$/;
+
 /**
  * The positional now means exactly one thing — one of the six test types — a deliberate breaking
  * change from the old free-text filter positional. `undefined` means "every type," today's
@@ -126,7 +129,7 @@ export function readType(raw: string | undefined, root: string): TestType | unde
   if (known.includes(raw)) return raw as TestType;
   const suggestion = nearestName(raw, known);
   // `x test apps/web/app/post/service.test.ts`, as every other runner reads it: the files asked for.
-  if (suggestion === undefined && raw.includes('/')) {
+  if (suggestion === undefined && (raw.includes('/') || TEST_FILE.test(raw))) {
     throw new BadFlagError({
       flag: 'type',
       command: 'test',

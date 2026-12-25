@@ -16,6 +16,7 @@ import {
 import type { IdbDatabaseLike, IdbFactoryLike, IdbRequestLike } from './idb-types';
 import { survivingStore } from './local-store-closed';
 import type { QueueChange, QueuedMutation, QueueState } from './offline-queue';
+import { isMeant } from './offline-queue-store';
 import { LocalStoreUnavailableError } from './page-errors';
 
 /** One persisted row, by record type and record key. */
@@ -107,7 +108,9 @@ export class MemoryLocalStore implements LocalStore {
   }
   async writeQueue(scope: string, change: QueueChange): Promise<void> {
     const held = this.#queues.get(scope) ?? { mutations: new Map(), nextSeq: 1 };
-    for (const key of change.deletes) held.mutations.delete(key);
+    change.deletes.forEach((key, at) => {
+      if (isMeant(change, at, held.mutations.get(key))) held.mutations.delete(key);
+    });
     for (const put of change.puts) held.mutations.set(put.key, structuredClone(put));
     held.nextSeq = Math.max(held.nextSeq, change.nextSeq);
     this.#queues.set(scope, held);
@@ -199,9 +202,17 @@ class IdbLocalStore implements LocalStore {
     const tx = this.db.transaction(OUTBOX, 'readwrite');
     const store = tx.objectStore(OUTBOX);
     const floor = await answer(store.get(seqSlot(scope)));
-    for (const key of change.deletes) store.delete(mutationKey(scope, key));
+    for (const [at, key] of change.deletes.entries()) {
+      const slot = mutationKey(scope, key);
+      const there = await answer(store.get(slot));
+      if (isMeant(change, at, there as QueuedMutation | undefined)) store.delete(slot);
+    }
     for (const put of change.puts) store.put(put, mutationKey(scope, put.key));
-    store.put(Math.max(typeof floor === 'number' ? floor : 1, change.nextSeq), seqSlot(scope));
+    // Not beside a delete alone: a full disk lets a transaction through that puts nothing, and refused
+    // the delete of a saved write for this number, which only an entry on the disk can use up.
+    if (change.puts.length > 0 || change.deletes.length === 0) {
+      store.put(Math.max(typeof floor === 'number' ? floor : 1, change.nextSeq), seqSlot(scope));
+    }
     await done(tx);
   }
   async wipe(scope: string): Promise<void> {

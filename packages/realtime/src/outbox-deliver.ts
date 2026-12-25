@@ -67,7 +67,9 @@ export function delivery(init: DeliveryInit): (held: Held) => MutationSender {
      * reported the same way.
      */
     const refuse = async ({ key }: QueuedMutation, error: unknown): Promise<void> => {
-      await queue.fail(key, toQueueError(error));
+      // A full disk must not cost the person the news: memory holds the refusal (`#refused`), and a page
+      // that reads the old copy later asks again under the key.
+      await queue.fail(key, toQueueError(error)).catch(() => undefined);
       countRefusal();
       if (isUltimateError(error)) warn(error);
       init.moved(scope);
@@ -124,7 +126,8 @@ export function delivery(init: DeliveryInit): (held: Held) => MutationSender {
       // The principal changed while this was on the wire: its store and its twins are already
       // gone, and what is on the page now is somebody else's.
       if (queue.abandoned) return;
-      await queue.ack(key);
+      // As in `refuse`: saved is saved, whether or not the disk can forget it.
+      await queue.ack(key).catch(() => undefined);
       init.moved(scope);
       const store = overlays();
       try {

@@ -197,7 +197,8 @@ const dataSnapshotOf = async (options: PgliteOptions) =>
  * Where a TEST run keeps the post-`initdb` snapshot of a boot that names no `snapshotDir`, set by
  * the framework's own preload (`scripts/test-setup.ts`): a suite that boots `pgliteClient()` in
  * every file pays `initdb` once per PGlite version, not once per file (4 s of CPU against 0.8 s).
- * Never under an injected `load`: that driver is handed exactly the options its test expects.
+ * Not read under an injected `load`: that driver is handed exactly the options its test expects, a
+ * `snapshotDir` of its own among them.
  */
 export const PGLITE_SNAPSHOT_ENV = 'ULTIMATE_TEST_PGLITE_SNAPSHOTS';
 

@@ -189,6 +189,6 @@ const SUITE = {
 export const stepStoreConformance: SharedExamples<StepStoreSubject | Promise<StepStoreSubject>> =
   sharedExamples(SUITE.examples, (subject) => {
     for (const check of STEP_STORE_CHECKS) {
-      test(check.name, () => holdTo(SUITE, check, async () => check.run(await subject())));
+      test(check.name, () => holdTo(SUITE, check, subject));
     }
   });

@@ -23,8 +23,9 @@ export interface LoginIdentity {
   readonly key: string;
   readonly find: () => Promise<AuthUser | null>;
   /**
-   * The account `find` answered, as it is now, by the read that found it: an adapter is asked nothing
-   * this sign-in did not ask already. By id where its address changed since.
+   * The account `find` answered, read again as it is now. An email is looked up by that email once
+   * more, so an adapter is asked no question this sign-in did not ask already, and by id only where
+   * the address has changed since. A handle's account is read by id, as `find` read it.
    */
   readonly again: (userId: string) => Promise<AuthUser | null>;
 }

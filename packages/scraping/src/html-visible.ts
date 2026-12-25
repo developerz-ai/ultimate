@@ -80,11 +80,20 @@ export const markupVisible = (node: HtmlNode): boolean =>
 export const markupEnabled = ({ tag, attrs }: HtmlNode): boolean =>
   !(attrs['disabled'] !== undefined && DISABLEABLE.has(tag)) && attrs['aria-disabled'] !== 'true';
 
-/** Whether a screen reader is told of the element: nothing round it hides it either. */
-export function markupAnnounced(node: HtmlNode): boolean {
-  if (veiled(node)) return false;
-  for (let at: HtmlNode | undefined = node; at !== undefined; at = at.parent) {
-    if (at.attrs['aria-hidden'] === 'true' || !displayed(at)) return false;
-  }
-  return true;
-}
+const pruned = new WeakMap<HtmlNode, boolean>();
+/** Whether the element, or anything round it, takes it out of the tree a screen reader is given. */
+const hiddenWhole = (node: HtmlNode | undefined): boolean => {
+  if (node === undefined) return false;
+  const known = pruned.get(node);
+  if (known !== undefined) return known;
+  const answer =
+    node.attrs['aria-hidden'] === 'true' || !displayed(node) || hiddenWhole(node.parent);
+  pruned.set(node, answer);
+  return answer;
+};
+
+/**
+ * Whether a screen reader is told of the element: not where it or anything round it has `hidden`,
+ * `aria-hidden` or `display: none`, nor under `visibility: hidden` until a `visible` inside it.
+ */
+export const markupAnnounced = (node: HtmlNode): boolean => !veiled(node) && !hiddenWhole(node);

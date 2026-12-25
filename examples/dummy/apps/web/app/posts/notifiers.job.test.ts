@@ -6,6 +6,7 @@
  * comment is one mail however many times its notification runs.
  */
 
+import { db } from '@postly/db';
 import { expect, jobTest } from '@ultimat3/testing';
 import { createComment } from './actions/create-comment';
 import { commentPosted } from './jobs/comment-posted';
@@ -71,5 +72,31 @@ jobTest(
     await runJobs.drain();
 
     expect(mail.outbox()).toEqual([]);
+  },
+);
+
+jobTest(
+  'an author who left the org is told nothing about a comment on the post they left behind',
+  async ({ seed, actorFor, runJobs, mail, push }) => {
+    const { post, ada, kenji } = await seed('dev').pick({
+      post: 'post:tenancy', // Ada's
+      ada: 'member:ada',
+      kenji: 'member:kenji',
+    });
+    await push.subscribe(String(ada.userId));
+    // What `leaveOrg` leaves of her: the row her posts point at, with no account behind it.
+    await db.members.update(ada.id, { active: false, userId: null }, { orgId: post.orgId });
+
+    await createComment.as(actorFor(kenji), {
+      postId: post.id,
+      orgId: post.orgId,
+      body: 'Is this still how it works?',
+    });
+    const { executions } = await runJobs.drain();
+
+    // It ran, and found nobody: a run that failed would mail nobody as well.
+    expect(executions.map(({ outcome }) => outcome)).toEqual(['completed']);
+    expect(mail.outbox()).toEqual([]);
+    expect(push.sent()).toEqual([]);
   },
 );

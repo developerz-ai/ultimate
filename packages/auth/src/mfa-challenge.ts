@@ -41,7 +41,10 @@ interface MfaChallenge {
   readonly passwords?: readonly string[] | undefined;
 }
 
-/** What a challenge says of the password: neither it nor its hash. `null` is no password. */
+/**
+ * What a challenge says of the password: the SHA-256 of its stored hash, never that hash. `null` is no
+ * password.
+ */
 const passwordDigest = (hash: string | null): string => sha256Hex(hash ?? '');
 
 const isDigests = (value: unknown): value is readonly string[] =>

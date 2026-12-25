@@ -17,6 +17,9 @@ const BUILD = /[?&]__x_build=([^&]*)$/;
 /** Outside a build (a test, a script) there is one copy, under the page's own key. */
 export const NO_BUILD = 'dev';
 
+/** The page `key` is a copy of, whichever build's. */
+export const pageOf = (key: string): string => key.replace(BUILD, '');
+
 export interface BuildPages {
   /** The store as this build sees it: its own pages, by their own keys. */
   readonly store: IsrStore;
@@ -27,24 +30,18 @@ export interface BuildPages {
 }
 
 export function buildPages(shared: IsrStore, build: string): BuildPages {
-  if (build === NO_BUILD) {
-    return {
-      store: shared,
-      held: async () => ({ mine: await shared.paths(), others: [] }),
-      shared,
-    };
-  }
-  const suffix = `__x_build=${encodeURIComponent(build)}`;
-  const keyOf = (path: string): string => `${path}${path.includes('?') ? '&' : '?'}${suffix}`;
-  const keyed = (entry: IsrEntry): IsrEntry => ({ ...entry, path: keyOf(entry.path) });
+  const suffix = build === NO_BUILD ? undefined : `__x_build=${encodeURIComponent(build)}`;
   const isMine = (key: string): boolean => BUILD.exec(key)?.[0].slice(1) === suffix;
   const held = async () => {
     const keys = await shared.paths();
     return {
-      mine: keys.filter(isMine).map((key) => key.replace(BUILD, '')),
+      mine: keys.filter(isMine).map(pageOf),
       others: keys.filter((key) => !isMine(key)),
     };
   };
+  if (suffix === undefined) return { store: shared, held, shared };
+  const keyOf = (path: string): string => `${path}${path.includes('?') ? '&' : '?'}${suffix}`;
+  const keyed = (entry: IsrEntry): IsrEntry => ({ ...entry, path: keyOf(entry.path) });
   const { tagFence } = shared;
   return {
     held,

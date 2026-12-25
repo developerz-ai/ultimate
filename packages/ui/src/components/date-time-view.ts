@@ -30,7 +30,10 @@ export interface DateTimeViewOptions {
   dateStyle?: DateStyle | undefined;
   /** `'none'` prints the day alone. Absent, a time is printed whatever `dateStyle` says. */
   timeStyle?: DateStyle | 'none' | undefined;
-  /** Override for tests or a custom calendar. */
+  /**
+   * Override for tests or a custom calendar. It writes the whole text: it is handed the styles that
+   * were given and never `'none'`, so the day alone is its own to print.
+   */
   format?: DateTimeFormatter | undefined;
 }
 

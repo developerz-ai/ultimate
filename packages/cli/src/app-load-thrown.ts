@@ -5,7 +5,7 @@
 // why: Bun ships no path API; the root is compared as an absolute path.
 import { resolve } from 'node:path';
 import { failureStack, renderThrowable } from '@ultimat3/core';
-import { missingExportFinding } from './app-load-missing-export';
+import { missingExports } from './app-load-missing-export';
 import type { SourcePlace } from './app-load-unresolved';
 import { codeFrame, placed } from './app-load-unresolved';
 import { commentSafe } from './comment-safe';
@@ -51,7 +51,8 @@ async function lineAt(root: string, place: SourcePlace): Promise<string | undefi
 /**
  * A coded error's own cause and fix, at the app line that made the refused call. `can('post:wirte')`
  * and `$view(['gone'])` were told at `apps/web/api/index.ts`, the first module that reaches them,
- * and a fix saying "in the file this finding names" named the wrong one.
+ * and a fix saying "in the file this finding names" named the wrong one. `undefined` where it has no
+ * such line: the caller tells it as it is, at the module whose import failed.
  */
 function codedPlace(error: unknown, root: string): Finding | undefined {
   const finding = findingFrom(error, root);
@@ -60,25 +61,26 @@ function codedPlace(error: unknown, root: string): Finding | undefined {
 }
 
 /**
- * What `importing file` threw, told at the app line that threw it; `undefined` when nothing in the
- * throw says more than its message does.
+ * One scan's reading of what `importing file` threw, told at the app line that threw it; `undefined`
+ * when nothing in the throw says more than its message does.
  */
-export async function moduleScopeFinding(
-  error: unknown,
-  file: string,
+export function moduleScopeFindings(
   root: string,
-): Promise<Finding | undefined> {
-  if (isUltimateErrorShape(error)) return codedPlace(error, root);
-  const missing = await missingExportFinding(error, file, root);
-  if (missing !== undefined) return missing;
-  const place = firstAppFrame(error, root);
-  if (place === undefined) return undefined;
-  const text = await lineAt(root, place);
-  return {
-    code: 'X_APP_MODULE_LOAD_FAILED',
-    cause: `${placed(place)} threw while it was imported: ${renderThrowable(error)}`,
-    fix: `edit ${commentSafe(place.file)}:${String(place.line)} — module scope runs on import: move the read into the function that uses it, or guard the value; then: x manifest --json`,
-    at: placed(place),
-    ...(text === undefined ? {} : { frame: codeFrame(text, place) }),
+): (error: unknown, file: string) => Promise<Finding | undefined> {
+  const missingExport = missingExports(root);
+  return async (error, file) => {
+    if (isUltimateErrorShape(error)) return codedPlace(error, root);
+    const missing = await missingExport(error, file);
+    if (missing !== undefined) return missing;
+    const place = firstAppFrame(error, root);
+    if (place === undefined) return undefined;
+    const text = await lineAt(root, place);
+    return {
+      code: 'X_APP_MODULE_LOAD_FAILED',
+      cause: `${placed(place)} threw while it was imported: ${renderThrowable(error)}`,
+      fix: `edit ${commentSafe(place.file)}:${String(place.line)} — module scope runs on import: move the read into the function that uses it, or guard the value; then: x manifest --json`,
+      at: placed(place),
+      ...(text === undefined ? {} : { frame: codeFrame(text, place) }),
+    };
   };
 }

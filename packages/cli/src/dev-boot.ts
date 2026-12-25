@@ -20,6 +20,7 @@ import { devPanels } from './dev-dashboard';
 import { createInvalidationLog } from './dev-dashboard-invalidations';
 import { declareDevEnvironment, needsDevEnvironmentDeclaration } from './dev-environment';
 import { dialableUrl } from './dev-host';
+import { portTaken } from './dev-lock';
 import { createStatementLedger } from './dev-n-plus-one';
 import type { DevState } from './dev-rebuild';
 import { buildGeneration, devRebuilder } from './dev-rebuild';
@@ -28,6 +29,7 @@ import { createTraceRecorder } from './dev-traces';
 import { watchTree } from './dev-watch-tree';
 import { armFailureCapture } from './failure-capture-boot';
 import { FRAME_STYLE } from './island-harness';
+import { isAddressInUse } from './metrics-endpoint';
 import { appExtensions } from './migration-extensions';
 import type { Finding } from './output';
 import { plainRoutes } from './plain-routes';
@@ -45,6 +47,7 @@ import { metricsPortFor, releaseBoot } from './serve';
 import type { ListenerTls } from './serve-env-tls';
 import { loopFacts, loopFinding, loopNotice } from './statement-loop';
 import { logDevProcesses } from './supervise-boot';
+import { DEV_BINDING } from './web-binding';
 
 export interface DevServer {
   readonly url: string;
@@ -330,6 +333,12 @@ async function bootDev(
     // `DATABASE_REPLICA_URL` — which is every embedded boot by construction, since PGlite has no
     // standby — so this key does not exist on a homework app's boot at all.
     ...(replicaOverride === undefined ? {} : { overrides: replicaOverride }),
+  }).catch(async (error: unknown): Promise<never> => {
+    // The web role's bind, the one listener of this boot that throws Bun's bare error: the preflight
+    // found the port free, and the boot took seconds to reach it.
+    if (!isAddressInUse(error)) throw error;
+    const hostname = options.hostname ?? DEV_BINDING.hostname;
+    throw await portTaken({ port: options.port, hostname });
   });
   acquired.push(() => running.stop());
 

@@ -77,12 +77,16 @@ const everyRow = async (batches: AsyncIterable<readonly Member[]>): Promise<read
   return rows;
 };
 
-/** The org's owners who gave a phone: who a quota alert is texted to. `(orgId, role)` is indexed. */
+/**
+ * The org's owners who hold their seat and gave a phone: who a quota alert is texted to. Somebody
+ * asked back has the phone they left with and has accepted nothing. `(orgId, role)` is indexed.
+ */
 export const textableOwners = async (orgId: OrgId): Promise<readonly Member[]> =>
   (
     await everyRow(
       db.members
-        .where({ orgId, role: 'owner', active: true })
+        .where({ orgId, role: 'owner' })
+        .andWhere('userId', 'is-not-null', null)
         .orderBy('id')
         .inBatches(MEMBER_BATCH),
     )

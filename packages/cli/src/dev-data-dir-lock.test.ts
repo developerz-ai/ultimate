@@ -7,7 +7,7 @@ import { rm } from 'node:fs/promises'; // why: `Bun.file().delete()` reports a m
 import { join } from 'node:path';
 import { isUltimateError } from '@ultimat3/core';
 import { tempTrees } from '@ultimat3/testing';
-import { dataDirWanted, holdDataDir, lostDataDir } from './dev-data-dir-lock';
+import { controlStamp, dataDirWanted, holdDataDir, lostDataDir } from './dev-data-dir-lock';
 import { flockBinding } from './heavy-flock';
 
 // flock(2) does not exist on Windows, where a directory is opened as before (`heavy-flock.ts`).
@@ -159,11 +159,14 @@ console.log(kept.pid)`,
     const dir = dataDir();
     const control = join(dir, 'global/pg_control');
     await Bun.write(control, 'opened');
+    await Bun.write(join(dir, 'postmaster.pid'), 'opened');
     const hold = await holdDataDir(dir);
     hold.opened();
-    // A `checkpoint` of its own writes there too: still its own, but a close is left out.
+    // Written in place: by somebody else, until the holder says that it was a checkpoint of its own.
     await Bun.write(control, 'a checkpoint');
-    expect([hold.isCurrent(), lostDataDir()]).toEqual([true, undefined]);
+    expect([hold.isUntouched(), lostDataDir()]).toEqual([false, undefined]);
+    hold.wrote(controlStamp(dir) ?? expect.unreachable('no control file'));
+    expect([hold.isUntouched(), lostDataDir()]).toEqual([true, undefined]);
     await rm(dir, { recursive: true });
     if (instead !== undefined) await Bun.write(control, instead);
     expect([hold.isCurrent(), lostDataDir()]).toEqual([false, dir]);
@@ -172,12 +175,23 @@ console.log(kept.pid)`,
     expect(lostDataDir()).toBeUndefined();
   });
 
+  test('deleted before the hold could look at it: the holder is told, not refused', async () => {
+    const dir = dataDir();
+    const hold = await holdDataDir(dir);
+    hold.opened();
+    expect([hold.isCurrent(), lostDataDir()]).toEqual([false, dir]);
+    expect(await dataDirWanted(dir)).toBe(true);
+    hold.release();
+  });
+
   test('a holder on another host is named with it: its pid means nothing here', async () => {
     const dir = dataDir();
     const hold = await holdDataDir(dir);
     await Bun.write(`${dir}.lock`, '32 3f2a9c x mcp serve');
     const refused = await refusalOf(holdDataDir(dir, undefined, 0));
-    expect(refused.cause).toStartWith('pid 32 (x mcp serve) on 3f2a9c, a container or a machine');
+    expect(refused.cause).toStartWith(
+      'pid 32 (x mcp serve) on 3f2a9c (a container or a machine this folder is shared with) has the ',
+    );
     expect(refused.fix).toStartWith('cat ');
     hold.release();
   });

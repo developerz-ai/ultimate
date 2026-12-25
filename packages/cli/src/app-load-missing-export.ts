@@ -143,17 +143,15 @@ async function repairOf(name: string, one: Importer, type: boolean): Promise<str
     : `x docs ${quoteArg(name)}   # no @ultimat3 package exports it: the topics name what does; then ${edit}`;
 }
 
-/** `undefined` for a throw that is not one: `file` is the app module whose import failed. */
-export async function missingExportFinding(
-  error: unknown,
-  file: string,
+/** What one message says, told for the app module whose import failed with it. */
+type Explained = (file: string) => Finding;
+
+async function explain(
   root: string,
-): Promise<Finding | undefined> {
-  const message = stringField(error, 'message') ?? '';
-  const [, name, module] = MISSING_EXPORT.exec(message) ?? [];
-  const [, passed, specifier] = MISSING_REEXPORT.exec(message) ?? [];
-  const word = name ?? passed;
-  if (word === undefined) return undefined;
+  word: string,
+  where: { readonly module?: string | undefined; readonly specifier?: string | undefined },
+): Promise<Explained> {
+  const { module, specifier } = where;
   const base = resolve(root);
   // By the module, or by the specifier: another file may write the same one of a module that is right.
   const importers = await importersOf(word, base, async (one) =>
@@ -169,18 +167,39 @@ export async function missingExportFinding(
       : (PACKAGE.exec(asked)?.[1] ?? posixRelative(realPath(base), realPath(asked)));
   // An importer in no source of the app's: a package asked another one. The word is all there is.
   if (first === undefined) {
-    return {
+    return (file) => ({
       code: 'X_APP_MODULE_LOAD_FAILED',
       cause: `${file} does not load: ${from} exports no "${word}", and a module it reaches imports that name`,
       fix: `grep -rnwF --include='*.ts' --include='*.tsx' --exclude-dir=node_modules -e ${quoteArg(word)} .   # the import to edit: ${commentSafe(from)} exports no such name`,
       at: file,
-    };
+    });
   }
   const type = await exportsType(first.module, word);
-  return {
+  const finding: Finding = {
     code: 'X_APP_MODULE_LOAD_FAILED',
     cause: `${importers.map(at).join(', ')} import${importers.length === 1 ? 's' : ''} "${word}" from ${from}, which exports ${type ? 'a type of that name and no value' : 'no such name'}`,
     fix: await repairOf(word, first, type),
     at: at(first),
+  };
+  return () => finding;
+}
+
+/**
+ * One scan's explanations; `undefined` for a throw that is not one. A module the whole app reaches
+ * fails every module that reaches it, with one message: the app's sources are read once for it.
+ */
+export function missingExports(
+  root: string,
+): (error: unknown, file: string) => Promise<Finding | undefined> {
+  const explained = new Map<string, Promise<Explained>>();
+  return async (error, file) => {
+    const message = stringField(error, 'message') ?? '';
+    const [, name, module] = MISSING_EXPORT.exec(message) ?? [];
+    const [, passed, specifier] = MISSING_REEXPORT.exec(message) ?? [];
+    const word = name ?? passed;
+    if (word === undefined) return undefined;
+    const told = explained.get(message) ?? explain(root, word, { module, specifier });
+    explained.set(message, told);
+    return (await told)(file);
   };
 }

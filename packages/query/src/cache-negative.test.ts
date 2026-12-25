@@ -77,7 +77,7 @@ describe('cache.negativeTtlMs', () => {
     expect(tier.leases).toEqual([60_000]);
   });
 
-  test('a non-positive negativeTtlMs is refused at declaration, by the tier`s rule', () => {
+  test("a non-positive negativeTtlMs is refused at declaration, by the tier's rule", () => {
     for (const negativeTtlMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() =>
         query({

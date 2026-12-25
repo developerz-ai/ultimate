@@ -7,6 +7,7 @@ import {
   beginWork,
   configureLifecycle,
   drain,
+  installLogSink,
   onShutdown,
   resetLifecycle,
   systemClock,
@@ -192,6 +193,40 @@ describe('holdUntilShutdown', () => {
  * kubelet a process stopped cleanly after a shutdown hook had been abandoned mid-write.
  */
 describe('the exit code a hold hands back', () => {
+  // The process had served, and its log said `ultimate boot failed`.
+  test('a release that fails exits 1, said as a failed stop, even through a sink that is gone', async () => {
+    const codes: number[] = [];
+    const lines: string[] = [];
+    const hold = holdUntilShutdown(
+      'probe',
+      () => Promise.reject(dbUnavailable('would not close')),
+      {
+        exit: (code) => codes.push(code),
+      },
+    );
+    const held = hold();
+    const sinkGone = new TypeError('sink gone');
+    const releaseLogSink = installLogSink((line) => {
+      lines.push(line);
+      throw sinkGone;
+    });
+    try {
+      void drain('SIGTERM');
+      await expect(held).rejects.toBeInstanceOf(Error);
+    } finally {
+      releaseLogSink();
+    }
+    expect(codes).toEqual([1]);
+    const [line = '', ...more] = lines.filter((one) => one.includes('"level":"fatal"'));
+    expect(more).toEqual([]);
+    expect(JSON.parse(line)).toMatchObject({
+      msg: 'ultimate stop failed',
+      name: 'probe',
+      code: 'X_DB_UNAVAILABLE',
+      cause: expect.stringContaining('would not close'),
+    });
+  });
+
   test('a shutdown hook abandoned at the deadline exits 70', async () => {
     configureLifecycle({ deadlineMs: 20, readinessGraceMs: 0 });
     onShutdown('slow-flush', () => new Promise<void>(() => {}), { phase: 'close' });

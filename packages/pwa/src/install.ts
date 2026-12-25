@@ -145,7 +145,7 @@ const ownTouchPoints = (): number =>
 
 /**
  * Safari never fires `beforeinstallprompt`; the only install path is Share → Add. An iPad sends a
- * Mac's user agent, and is told from one by its touch screen: no Mac has any touch points.
+ * Mac's user agent, and is told from one by its touch screen: no Mac has more than one touch point.
  */
 export function iosInstallGuidance(
   userAgent: string,

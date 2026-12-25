@@ -175,6 +175,35 @@ describe('X_MCP_USER_CONFIRMATION_REQUIRED: the text and meta.retry_with are one
     expect(ok(await send(mcp, call.tool, call.args))).toBe(true);
   });
 
+  // 2,048 bytes over the envelope fields and the params together, the params first to go.
+  test.each<[string, { ticket: number; note: number }, { ticket: boolean; params: boolean }]>([
+    ['both, where they fit together', { ticket: 600, note: 1300 }, { ticket: true, params: true }],
+    [
+      'the envelope alone, where each fits and the two do not',
+      { ticket: 600, note: 1500 },
+      { ticket: true, params: false },
+    ],
+    [
+      'the params alone, where the envelope is past it by itself',
+      { ticket: 2100, note: 1500 },
+      { ticket: false, params: true },
+    ],
+  ])('the echo holds %s, and the text still names every argument', async (_name, sizes, echoed) => {
+    const mcp = server({
+      split: { fields: { ticket: { description: 'The ticket.', required: true } } },
+    });
+    const params = { id: 'c1', note: 'n'.repeat(sizes.note) };
+    const ticket = 't'.repeat(sizes.ticket);
+    const { text, meta } = refusalOf(
+      await send(mcp, 'delete_resource', { ...original, params, ticket }),
+    );
+    const retry = meta['retry_with'] as Args;
+    expect({ ticket: 'ticket' in retry, params: 'params' in retry }).toEqual(echoed);
+    const call = spelled(text, { params, ticket });
+    expect(call.args).toEqual({ ...original, params, ticket, confirmed_by_user: true });
+    expect(ok(await send(mcp, call.tool, call.args))).toBe(true);
+  });
+
   test('a nested confirmed_by_user: false is read first, so the text overrides it there', async () => {
     const mcp = server();
     // `purge` declares the field, `remove` does not: the dispatcher reads the nested one for both.
@@ -289,6 +318,34 @@ describe('the docs tool: a recipe nobody has points at a listing that runs', () 
     expect(listingOf(missed.text)).toEqual({ project: 'acme/app' });
     const listed = refusalOf(await send(mcp, 'docs', listingOf(missed.text)));
     expect(listed.text).toContain('find-one');
+  });
+
+  test("so does the listing of miss: 'closest', with a nearest recipe or with none", async () => {
+    const docsTool = { miss: 'closest' } as const;
+    const { server: some } = defineAppMcp({ tenant: byProject, tools: [FIND], recipes, docsTool });
+    const none = defineAppMcp({
+      tenant: byProject,
+      tools: [FIND],
+      extraRecipes: () => [],
+      docsTool,
+    }).server;
+    for (const [mcp, head] of [
+      [some, 'No doc named "nope". Closest:\n- docs://recipes/find-one  Find one\n'],
+      [none, 'No doc named "nope".\n'],
+    ] as const) {
+      const missed = refusalOf(await send(mcp, 'docs', { project: 'acme/app', name: 'nope' }));
+      expect(missed.text).toBe(`${head}Full list: docs({ project: "acme/app" })\n`);
+      expect(ok(await send(mcp, 'docs', listingOf(missed.text)))).toBe(true);
+    }
+  });
+
+  test('and so does each recipe a search names: the line is the call that reads it', async () => {
+    const { server: mcp } = defineAppMcp({ tenant: byProject, tools: [FIND], recipes });
+    const missed = refusalOf(await send(mcp, 'docs', { project: 'acme/app', q: 'zzzz' }));
+    expect(missed.text).toStartWith('No recipe matches "zzzz". Nearest:\n- docs({');
+    expect(listingOf(missed.text)).toEqual({ project: 'acme/app', name: 'find-one' });
+    const read = refusalOf(await send(mcp, 'docs', listingOf(missed.text)));
+    expect(read.text).toStartWith('# Find one');
   });
 
   test('on any other it stays docs({})', async () => {

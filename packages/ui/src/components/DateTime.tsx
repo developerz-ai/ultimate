@@ -22,6 +22,7 @@ export interface DateTimeProps {
   dateStyle?: DateStyle | undefined;
   /** `'none'` prints the day alone. Absent, a time is printed whatever `dateStyle` says. */
   timeStyle?: DateStyle | 'none' | undefined;
+  /** Writes the whole text itself, and is never told of `timeStyle="none"`. */
   format?: DateTimeFormatter | undefined;
   class?: string | undefined;
 }

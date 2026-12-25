@@ -9,7 +9,7 @@ import { expect, test } from 'bun:test';
 import { db } from '@postly/db';
 import { orgId as toOrgId } from '@postly/domain';
 import { ctxOf, runWithContext } from '@ultimat3/core';
-import { allDigestRecipients, digestRecipients } from './repo';
+import { allDigestRecipients, digestRecipients, textableOwners } from './repo';
 
 /**
  * Process-wide, like the store: `--rerun-each` evaluates this module again in the same process,
@@ -95,4 +95,23 @@ test('an org past one page of members gets every one: no silent 50-row cut', asy
   expect(await digestRecipients(toOrgId(orgId))).toHaveLength(51);
   const everyOrg = await inAJob(() => allDigestRecipients());
   expect(everyOrg.filter((member) => member.orgId === orgId)).toHaveLength(51);
+});
+
+test('a quota alert is texted to owners who hold their seat, never to one who only was invited', async () => {
+  const orgId = nextId();
+  const owner = (name: string, seat: { userId: string | null; active?: boolean; phone?: string }) =>
+    db.members.insert({
+      orgId,
+      email: `${name}-${issued}@postly.dev`,
+      name,
+      role: 'owner',
+      ...seat,
+    });
+  await owner('seated', { userId: nextId(), phone: '+14155550101' });
+  await owner('no-phone', { userId: nextId() });
+  await owner('left', { userId: null, active: false, phone: '+14155550102' });
+  // Left, then asked back: `inviteSeat` reactivates the same row, phone and all, for nobody yet.
+  await owner('asked-back', { userId: null, phone: '+14155550103' });
+
+  expect((await textableOwners(toOrgId(orgId))).map((row) => row.name)).toEqual(['seated']);
 });

@@ -6,7 +6,7 @@
 // selectable but not default — it takes a replication slot on a shared database, which is not
 // something every `x dev` in a team should do to the same server by simply starting.
 
-import { ctxOf, logger, markReady } from '@ultimat3/core';
+import { ctxOf, isUltimateError, logger, markReady, UltimateError } from '@ultimat3/core';
 import { dbExecutor } from '@ultimat3/db';
 import type { RateLimitStore, Route, ServerHandle, WebSocketMount } from '@ultimat3/http';
 import {
@@ -31,8 +31,10 @@ import type { SyncWs } from '@ultimat3/realtime/server';
 import { loadAppConfig } from './app-config-load';
 import { errorPageHook } from './error-pages';
 import { RuntimeDriverSplitError } from './errors';
+import { portPairAfter, syncPortFor } from './flag-number';
 import {
   DEFAULT_METRICS_PORT,
+  isAddressInUse,
   rolePorts,
   startMetricsEndpoint,
   whenMetricsPortTaken,
@@ -54,6 +56,7 @@ import { startRetentionFallback } from './runtime-purge-fallback';
 import { type RunningServices, releaseOrThrow } from './runtime-services';
 import { inlineScriptSources } from './script-csp';
 import { bootWarningConcernsAny } from './serve-boot-warnings';
+import { quoteArg } from './shell-quote';
 import { inlineStyleSources } from './style-csp';
 import { syncConnectSources } from './sync-url';
 import { trustedHopsFromEnv } from './trusted-hops';
@@ -205,6 +208,29 @@ function startWeb(
 }
 
 /**
+ * A container's port, taken. Its number is the platform's to route, so the fix moves `PORT` in the
+ * role's environment; `x dev`'s refusals name another pair to try, and a pod has no `x dev`.
+ */
+export class RolePortInUseError extends UltimateError {
+  constructor(input: { readonly role: 'web' | 'sync'; readonly port: number }) {
+    const { role, port } = input;
+    const listens = role === 'sync' ? syncPortFor(port) : port;
+    super({
+      code: 'X_PORT_IN_USE',
+      cause: `ROLE=${role} listens on port ${listens}${role === 'sync' ? ' (PORT + 1)' : ''}, and another process on this host or in this pod already does`,
+      fix: `PORT=${quoteArg(String(portPairAfter(port)))} ROLE=${quoteArg(role)} bun apps/web/server.ts   # set PORT in this role's environment, and route the platform to it`,
+      meta: { role, port: listens },
+    });
+  }
+}
+
+/** `error` as a container is told it, when it says the port was taken; anything else untouched. */
+const deployed = (error: unknown, role: 'web' | 'sync', port: number): unknown =>
+  isAddressInUse(error) || (isUltimateError(error) && error.code === 'X_PORT_IN_USE')
+    ? new RolePortInUseError({ role, port })
+    : error;
+
+/**
  * The one moment the boot can still see both answers.
  *
  * `startServices` captures the drivers it built; `loadApp` imports the app's modules after it, and
@@ -310,7 +336,7 @@ export async function startRoles(options: StartRolesOptions): Promise<RunningRol
       server = selected.includes('web') ? startWeb(options, devices.mounts, prepared?.mount) : null;
     } catch (error) {
       await releaseSync?.().catch(() => undefined);
-      throw error;
+      throw dev ? error : deployed(error, 'web', options.port);
     }
     if (server !== null) {
       const web = server;
@@ -319,7 +345,11 @@ export async function startRoles(options: StartRolesOptions): Promise<RunningRol
     if (prepared !== null) started.push(async () => await releaseSync?.());
 
     const sync: RunningSync | null =
-      prepared === null ? null : await prepared.listen(server === null ? null : server.url());
+      prepared === null
+        ? null
+        : await prepared.listen(server?.url() ?? null).catch((error: unknown): never => {
+            throw dev ? error : deployed(error, 'sync', options.port);
+          });
     if (sync !== null) releaseSync = sync.stop;
 
     const workerOptions = selected.includes('worker')

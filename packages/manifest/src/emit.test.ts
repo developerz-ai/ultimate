@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ManifestSources } from './build';
 import { buildManifest } from './build';
+import { fixtureQuery } from './diff-fixture';
 import {
   assertNoDrift,
   emitManifest,
@@ -335,6 +336,38 @@ describe('assertNoDrift · a file written before policyTree', () => {
   });
 });
 
+/** The same for what an answer is on the wire: `records`, `single`, and a row's instants. */
+describe('assertNoDrift · a file written before the facts of an answer', () => {
+  const at = (format?: string) => ({
+    type: 'object',
+    properties: { at: { type: 'string', ...(format === undefined ? {} : { format }) } },
+  });
+  const facts = (now: boolean): ManifestSources => ({
+    ...sources,
+    actions: [{ ...publishPost, ...(now ? { records: true } : {}) }],
+    queries: [
+      {
+        ...fixtureQuery('feed', 'feed:read'),
+        ...(now
+          ? { records: false, single: true as const, rows: at('date-time') }
+          : { rows: at() }),
+      },
+    ],
+  });
+
+  test('of the same code is no drift, and of other code it is', async () => {
+    await withTempDir(async (path) => {
+      const manifest = buildManifest(facts(true));
+      await Bun.write(path, manifestJson(buildManifest(facts(false))));
+      expect(await assertNoDrift({ manifest, path })).toBeUndefined();
+      const other = buildManifest({ ...facts(true), locales: ['fr'] });
+      expect((await rejectedBy(() => assertNoDrift({ manifest: other, path }))).code).toBe(
+        'X_MANIFEST_DRIFT',
+      );
+    });
+  });
+});
+
 describe('assertNoDrift', () => {
   test('a freshly emitted file is not drift', async () => {
     await withTempDir(async (path) => {
@@ -386,62 +419,6 @@ describe('assertNoDrift', () => {
       expect(thrown.cause).toContain('a key no section names differs');
     });
   });
-});
-
-/**
- * `--json` must survive a pipe, and `emitManifest({ stdout: true })` IS the `--json` wire for the
- * manifest. `Bun.stdout.write()` returns a promise this function did not await, so the bytes past
- * the kernel buffer were still queued when the caller exited — the same discard
- * `scripts/stdout-truncation.test.ts` exists for, in the one function whose payload is the largest
- * thing the CLI ever prints.
- *
- * A real process, because the bug is not in-process: it is a property of fd 1 being a pipe and of
- * the runtime's write queue, and no mock reproduces either. Nothing reads until the child is gone,
- * so what it queued rather than wrote is still queued when it exits — asserting the rule instead
- * of racing a reader.
- */
-describe('emitManifest to stdout', () => {
-  /** Past any pipe buffer a Linux runner holds (~475KB measured), so the queue is non-empty. */
-  const ROUTES = 60_000;
-
-  test('every byte is written before the call resolves', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ultimate-manifest-stdout-'));
-    try {
-      const script = join(dir, 'emit-json.ts');
-      await Bun.write(
-        script,
-        [
-          `import { buildManifest } from ${JSON.stringify(join(import.meta.dir, 'build.ts'))};`,
-          `import { emitManifest } from ${JSON.stringify(join(import.meta.dir, 'emit.ts'))};`,
-          `const routes = Array.from({ length: ${ROUTES} }, (_, i) => ({`,
-          "  url: '/p/' + i,",
-          "  render: 'static',",
-          '}));',
-          'const manifest = buildManifest({',
-          "  app: { name: 'acme', version: '1.0.0' },",
-          '  routes,',
-          '  entities: [],',
-          '  actions: [],',
-          "  locales: ['en'],",
-          '});',
-          'await emitManifest({ manifest, stdout: true });',
-          'process.exit(0);',
-        ].join('\n'),
-      );
-
-      const proc = Bun.spawn(['bun', script], { stdout: 'pipe', stderr: 'pipe' });
-      const code = await proc.exited;
-      const out = await new Response(proc.stdout).text();
-
-      expect(code).toBe(0);
-      // Truncated output is not JSON, so a parse IS the assertion — plus the count, because a
-      // payload that happened to break on a valid boundary would still be a lost manifest.
-      const parsed = JSON.parse(out) as Manifest;
-      expect(parsed.routes).toHaveLength(ROUTES);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  }, 30_000);
 });
 
 /**

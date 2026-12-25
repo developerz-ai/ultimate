@@ -3,7 +3,7 @@
 // after a later visit this build answered, with a bound, and never from another build.
 
 import { describe, expect, test } from 'bun:test';
-import { BUILD_ID_HEADER, CLIENT_NAVIGATION_HEADER } from '@ultimat3/core';
+import { BUILD_ID_HEADER, CLIENT_NAVIGATION_HEADER, CLIENT_SCOPE_HEADER } from '@ultimat3/core';
 import type { ServiceWorkerConfig } from './service-worker';
 import { generateServiceWorker } from './service-worker';
 import { config, SW_ORIGIN, SwRequest, swHarness } from './service-worker-harness-fixture';
@@ -278,4 +278,47 @@ test('a page an old pod answered on a visit does not replace the precached one',
   sw.goOffline();
   // The old build's page names a stylesheet this device does not have.
   expect(await visit(sw, '/pricing')).toBe('/pricing of new');
+});
+
+// `/blog?page=2` and `/news` are in no precache, so nothing better stood in the way of the old build's,
+// and offline it came with a stylesheet nobody has.
+describe('a page an old pod answered on a visit, of those kept because somebody visited them', () => {
+  const VISITED: readonly PwaRoute[] = [
+    ...ROUTES,
+    { path: '/blog', surface: 'site', mode: 'isr', offline: 'precache' },
+    { path: '/feed', surface: 'app', mode: 'stream', offline: 'runtime', personal: true },
+  ];
+  const lastMember = { ...config.offline, personalPages: 'last-member' as const };
+  const scoped = (build: string) => (request: Request) => {
+    const answer = pod(build)(request);
+    if (!request.url.includes('/feed')) return answer;
+    answer.headers.set(CLIENT_SCOPE_HEADER, 'scope-a');
+    answer.headers.set('cache-control', 'private, no-store');
+    return answer;
+  };
+  test.each<[string, string, ServiceWorkerConfig]>([
+    ['a query of a precached page', '/blog?page=2', config],
+    ['a page of no precache', '/news', config],
+    ['a query, last-member', '/blog?page=2', { ...config, offline: lastMember }],
+    ['a page of no precache, last-member', '/news', { ...config, offline: lastMember }],
+    ["a member's own page", '/feed', { ...config, offline: lastMember }],
+  ])('%s: neither kept nor put over the copy of this build', async (_what, path, over) => {
+    const { pathname } = new URL(path, SW_ORIGIN);
+    const sw = swHarness();
+    sw.load(generateServiceWorker(VISITED, over, 'new').source);
+    sw.answerWith(scoped('new'));
+    await sw.install();
+    await sw.activate();
+    sw.answerWith(scoped('old'));
+    expect(await visit(sw, path)).toBe(`${pathname} of old`);
+    sw.goOffline();
+    expect(await visit(sw, path)).toBe('/offline of new');
+    sw.goOnline();
+    sw.answerWith(scoped('new'));
+    await visit(sw, path);
+    sw.answerWith(scoped('old'));
+    await visit(sw, path);
+    sw.goOffline();
+    expect(await visit(sw, path)).toBe(`${pathname} of new`);
+  });
 });

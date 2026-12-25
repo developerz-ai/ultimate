@@ -103,11 +103,13 @@ const storeFor = (ctx: Ctx): Store => {
 export const MAX_SIBLING_KEYS = MAX_IDS_PER_STATEMENT * 4;
 
 /**
- * The first page of ids is read whole. Rows gone stale are read back 8 at a time, then 64, then 512:
- * a loop that writes, or fills a cache entry, on every iteration and looks two rows up in it read the
- * whole page once per iteration, the page's rows squared.
+ * The first page of ids is read whole. Rows gone stale are read back 8 at a time, then 64, then 512,
+ * then all a bucket holds: a loop that writes, or fills a cache entry, on every iteration and looks
+ * two rows up in it read the whole page once per iteration, the page's rows squared.
  */
 const REOPENED_WIDTH = 8;
+/** Each later read of the same page asks for this many times the ids of the last. */
+const WIDENS_BY = 8;
 
 /**
  * Newest wins, oldest goes. A `Map` iterates in insertion order, so its first key is the oldest
@@ -338,7 +340,7 @@ export const preloadedFindById = <Row>(
   const target = bucket ?? emptyBucket(store, read, MAX_SIBLING_KEYS);
   store.preloaded.set(scope, target);
   preload(read, target, keptWindow(read, ids, filedAt, target.width));
-  target.width = Math.min(target.width * REOPENED_WIDTH, MAX_SIBLING_KEYS);
+  target.width = Math.min(target.width * WIDENS_BY, MAX_SIBLING_KEYS);
   const answer = target.rows.get(filedAt);
   return answer === undefined ? undefined : answered<Row>(answer);
 };

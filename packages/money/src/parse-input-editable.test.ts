@@ -6,6 +6,18 @@ import { formatMoneyDecimal } from './format';
 import { fromMinor, type Money } from './money';
 import { parseAmount } from './parse-input';
 
+/** Every language, alone and in every region, that this runtime formats numbers for by its own name. */
+const everyLocale = (): readonly string[] => {
+  const letters = [...'abcdefghijklmnopqrstuvwxyz'];
+  const pairs = letters.flatMap((a) => letters.map((b) => `${a}${b}`));
+  const named = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
+  const regions = pairs.map((p) => p.toUpperCase()).filter((r) => named.of(r) !== undefined);
+  return [...pairs, ...pairs.flatMap((pair) => letters.map((c) => `${pair}${c}`))]
+    .filter((language) => Intl.NumberFormat.supportedLocalesOf(language).length > 0)
+    .flatMap((language) => [language, ...regions.map((region) => `${language}-${region}`)])
+    .filter((tag) => new Intl.NumberFormat(tag).resolvedOptions().locale === tag);
+};
+
 const LOCALES = [
   'en-US',
   'de-DE',
@@ -40,6 +52,19 @@ describe('unit · the text of an editable amount', () => {
       expect(reread(amount, locale)).toEqual(amount);
     }
   });
+
+  test('in every locale Intl knows', () => {
+    const locales = everyLocale();
+    // 827 on ICU 78: a list that came out empty would hold nothing.
+    expect(locales.length).toBeGreaterThan(500);
+    const lost = locales.flatMap((locale) =>
+      ['JPY', 'CHF', 'KWD'].flatMap((currency) => {
+        const amount = fromMinor(-123_456_789, currency);
+        return Bun.deepEquals(reread(amount, locale), amount) ? [] : [`${locale} ${currency}`];
+      }),
+    );
+    expect(lost).toEqual([]);
+  }, 30_000);
 
   test('the decimal mark is the one the price beside the box is written with', () => {
     expect(formatMoneyDecimal(fromMinor(1999, 'EUR'), 'de-DE')).toBe('19,99');

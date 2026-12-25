@@ -99,8 +99,8 @@ export const SIDE_EFFECTS_UNDECLARED: readonly string[] = [
  *
  * A list and not a predicate, for the reason `SIDE_EFFECTS_ANCHORS` is one: whether anything needs
  * the effect WITHOUT the bindings is a question about readers elsewhere, which no scan of the module
- * can answer. That is why `action`'s and `realtime`'s titles live in a LISTED `error-titles.ts`,
- * anchored by the barrel, while the classes in `errors.ts` are unlisted: `refusalError` rebuilds a
+ * can answer. That is why `realtime`'s titles live in a LISTED `error-titles.ts`, anchored by the
+ * barrel, while the classes in `errors.ts` are unlisted: `refusalError` rebuilds a
  * sync node's refusal by code and `realtime`'s `page-errors.ts` constructs codes the titles module
  * registers without importing it — and the other packages' `errors.ts` stay listed until each is
  * split the same way. `X_SIDE_EFFECTS_BY_USE_STALE` refuses a row that the array also lists, that names a

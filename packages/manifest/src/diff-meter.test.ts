@@ -4,7 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { diffMeter } from './diff-meter';
-import type { ActionFact, MeterFact } from './schema';
+import type { ActionFact } from './schema';
+import type { MeterFact } from './schema-limits';
 
 const fact = (meter?: Partial<MeterFact> | null): ActionFact => ({
   name: 'createPost',

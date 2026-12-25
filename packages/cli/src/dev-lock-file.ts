@@ -17,7 +17,11 @@ export interface DevLock {
   readonly pid: number;
   readonly port: number;
   readonly url: string;
-  /** ISO 8601. Only ever printed — a stale lock is decided by the pid, never by the clock. */
+  /**
+   * ISO 8601: the claim, the boot or the hand-over it was last written for. A fresh one tells a
+   * command that asks this holder to wait for its boot (`askDev`). A stale lock is decided by the
+   * pid, never by the clock.
+   */
   readonly startedAt: string;
   /** The holder's OS start time (`dev-lock-identity.ts`): a reused pid does not match it. */
   readonly started?: string;
@@ -185,8 +189,10 @@ export const writeLock = async (stateDir: string, lock: DevLock): Promise<void> 
  * `lock` to the supervisor it names, for the time between its child and the next: stamped now, so a
  * command that asks the holder waits for the boot (`askDev`). Without one, there is nobody to hold it.
  */
-export const handOver = (stateDir: string, { supervisor, ...lock }: DevLock): void => {
+export const handOver = (stateDir: string, held: DevLock): void => {
   if (!holdsLock(stateDir)) return;
+  // `started` is this process's: beside the supervisor's pid it says that pid was reused.
+  const { supervisor, started: _started, ...lock } = held;
   if (supervisor === undefined) clearLock(stateDir);
   else putLock(stateDir, { ...lock, ...supervisor, startedAt: new Date().toISOString() });
 };

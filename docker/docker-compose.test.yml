@@ -65,6 +65,9 @@ x-postgres: &postgres
     POSTGRES_PASSWORD: ultimate
     POSTGRES_DB: postgres
     POSTGRES_INITDB_ARGS: *postgres-initdb
+  # Postgres keeps statistics per database here, and a test server holds hundreds: Docker's 64 MB
+  # runs out near 400, and then every connection is refused (53100, #1886). A limit, not a cost.
+  shm_size: 256mb
   tmpfs: [/var/lib/postgresql/data]
   healthcheck:
     # `-h 127.0.0.1`, never the unix socket: the entrypoint boots a TEMPORARY server to run initdb,
@@ -128,6 +131,7 @@ services:
       - |
         pg_basebackup -h postgres -U ultimate -D "$$PGDATA" -X stream -R --no-sync
         exec postgres -D "$$PGDATA"
+    shm_size: 256mb
     tmpfs: [/var/lib/postgresql/data]
     ports: ['127.0.0.1:15434:5432']
     healthcheck:

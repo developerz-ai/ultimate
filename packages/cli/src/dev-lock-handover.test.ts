@@ -2,11 +2,11 @@
 // between, only the supervisor's own child takes it back, and a child that could not boot returns it.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { drain, resetLifecycle } from '@ultimat3/core';
 import { tempTrees } from '@ultimat3/testing';
 import { type PreflightInput, preflight, writeLock } from './dev-lock';
 import { handOver, writtenLock } from './dev-lock-file';
 import { startedOf } from './dev-lock-identity';
+import { liveDevLockChecked } from './dev-lock-live';
 
 const trees = tempTrees();
 afterAll(() => trees.dispose());
@@ -40,6 +40,16 @@ describe('unit · the dev lock between two children of one x dev', () => {
     expect(Date.now() - Date.parse(lock?.startedAt ?? '')).toBeLessThan(60_000);
   });
 
+  test('one whose start the OS would not say has no start: the child`s read as a reused pid', async () => {
+    const dir = trees.make('dev-handover-');
+    const child = { ...BASE, pid: process.pid, startedAt: '', supervisor: { pid: SUPERVISOR } };
+    // Another process's start than the supervisor's, whatever clock tick the two really began on.
+    await writeLock(dir, { ...child, started: '1' });
+    handOver(dir, { ...child, started: '1' });
+    expect(writtenLock(dir)?.started).toBeUndefined();
+    expect((await liveDevLockChecked(dir))?.pid).toBe(SUPERVISOR);
+  });
+
   test('another x dev is refused then: it used to win the claim and end the first one', async () => {
     const dir = await between();
     const refused = await preflight(input(dir)).catch((error: unknown) => error);
@@ -66,6 +76,24 @@ describe('unit · the dev lock between two children of one x dev', () => {
     expect(writtenLock(dir)?.waiting).toBeUndefined();
   });
 
+  test('a child whose picked port is taken leaves it to the supervisor that picks again', async () => {
+    const taken: PreflightInput = {
+      ...input(trees.make('dev-handover-')),
+      supervisor: SUPERVISOR,
+      portBound: () => true,
+      holder: async () => ({}),
+    };
+    const refused = await preflight({ ...taken, picked: true }).catch((error: unknown) => error);
+    expect(refused).toBeUltimateError('X_PORT_IN_USE');
+    expect(writtenLock(taken.stateDir)).toMatchObject({ pid: SUPERVISOR, port: 4123 });
+    // A typed one ends `x dev`: nobody is left to hold it.
+    const typed = { ...taken, stateDir: trees.make('dev-handover-') };
+    expect(await preflight(typed).catch((error: unknown) => error)).toBeUltimateError(
+      'X_PORT_IN_USE',
+    );
+    expect(writtenLock(typed.stateDir)).toBeUndefined();
+  });
+
   test('a first child, and one told to stop, leave no lock behind', async () => {
     const first = trees.make('dev-handover-');
     (await preflight({ ...input(first), supervisor: SUPERVISOR })).release();
@@ -73,12 +101,7 @@ describe('unit · the dev lock between two children of one x dev', () => {
 
     const stopped = await between();
     const { release } = await preflight({ ...input(stopped), supervisor: SUPERVISOR });
-    try {
-      await drain('test');
-      release();
-      expect(writtenLock(stopped)).toBeUndefined();
-    } finally {
-      resetLifecycle();
-    }
+    release('nobody');
+    expect(writtenLock(stopped)).toBeUndefined();
   });
 });

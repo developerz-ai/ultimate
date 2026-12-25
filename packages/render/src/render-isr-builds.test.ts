@@ -7,6 +7,7 @@ import type { CacheTag } from '@ultimat3/cache';
 import { isolateGraph, resetGraph, tag } from '@ultimat3/cache';
 import { clearRoutes, describePages } from './registry';
 import { isrController } from './render-isr';
+import { NO_BUILD } from './render-isr-builds';
 import { isrKeyIn, isrRouteWith } from './render-isr-fixture';
 import type { IsrStore, MemoryIsrStore } from './render-isr-store';
 import { memoryIsrStore } from './render-isr-store';
@@ -35,11 +36,11 @@ afterAll(() => {
   restoreGraph();
 });
 
-/** A pod of `build`; `33.2` keyed no build, which is what the build `dev` still does. */
+/** A pod of `build`; `33.2` keyed no build, which is what a controller without one still does. */
 function pod(build: string, store: IsrStore = shared) {
   const isr = isrController({
     store,
-    buildId: build === '33.2' ? 'dev' : build,
+    buildId: build === '33.2' ? NO_BUILD : build,
     routes: describePages,
     now: () => clock,
     // What each pod remembers is its own; here they share one process, so no graph: the store alone.
@@ -136,6 +137,56 @@ test.each<[string, Partial<RevalidateConfig>, readonly (boolean | undefined)[]]>
   expect(shared.paths()).toHaveLength(2);
   expect(await next.isr.revalidateByTags([postTag])).toEqual([KEY]);
   expect(shared.paths().map((key) => shared.get(key)?.stale)).toEqual([...marked]);
+});
+
+// 33.2 held a page once, whichever build had rendered it, so one mark was enough.
+describe('one page named by itself', () => {
+  test('is marked in the copy of every build, and no other page is', async () => {
+    routeWith();
+    const other = isrKeyIn('/blog/b');
+    await pod('one').isr.serve(other, () => 'another page');
+    for (const build of ['33.2', 'one', 'two']) await pod(build).visit();
+    expect(await pod('two').isr.markStale(KEY)).toBe(true);
+    expect(await pod('one').visit()).toBe('stale: one at 10');
+    expect(await pod('33.2').visit()).toBe('stale: 33.2 at 10');
+    expect((await pod('one').isr.serve(other, () => 'rendered again')).state).toBe('hit');
+  });
+
+  test('is said to be held when only another build has it', async () => {
+    routeWith();
+    await pod('one').visit();
+    expect(await pod('two').isr.markStale(KEY)).toBe(true);
+    expect(await pod('two').isr.markStale(isrKeyIn('/blog/none'))).toBe(false);
+  });
+
+  test('by the graph, under a tag no route has: the same', async () => {
+    routeWith();
+    for (const build of ['one', 'two']) await pod(build).visit();
+    const next = isrController({
+      store: shared,
+      buildId: 'two',
+      routes: describePages,
+      isrDependents: () => [KEY],
+    });
+    expect(await next.revalidateByTags([tag('member')])).toEqual([KEY]);
+    expect(shared.paths().map((key) => shared.get(key)?.stale)).toEqual([true, true]);
+  });
+});
+
+test('every page forgotten: of every build', async () => {
+  routeWith();
+  for (const build of ['33.2', 'one', 'two']) await pod(build).visit();
+  await pod('two').isr.forgetAll();
+  expect(shared.paths()).toEqual([]);
+});
+
+test('a controller without a build names its own pages alone', async () => {
+  routeWith();
+  await pod('two').visit();
+  const old = pod('33.2');
+  await old.visit();
+  expect(await old.isr.revalidateByTags([postTag])).toEqual([KEY]);
+  expect(shared.paths().map((key) => shared.get(key)?.stale)).toEqual([true, true]);
 });
 
 test('the pages of a route the bust does not own stay, whoever rendered them', async () => {

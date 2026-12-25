@@ -13,7 +13,7 @@ import {
 } from '@ultimat3/action';
 import type { AppConfig } from '@ultimat3/core';
 import { isDraining, logger, renderThrowable, resolveRole } from '@ultimat3/core';
-import type { PgliteClient, PoolProfile, PostgresClient } from '@ultimat3/db';
+import type { PgliteClient, PoolProfile, PostgresClient, SqlFragment } from '@ultimat3/db';
 import {
   baseClient,
   currentTx,
@@ -38,6 +38,7 @@ import {
   setJobsFacade,
 } from '@ultimat3/jobs';
 import { loadAppConfig } from './app-config-load';
+import type { Session } from './dev-data-dir-checkpoint';
 import type { DataDirHold } from './dev-data-dir-lock';
 import { applyLockedSchema, ensureSchema } from './framework-schema-apply';
 import { appExtensions } from './migration-extensions';
@@ -107,11 +108,13 @@ function embeddedClient(services: DevServices): PgliteClient {
   // a second thing to keep right when the form changes.
   const dataDir = pgliteDataDir(services.db.url);
   let hold: DataDirHold | undefined;
-  let closed = false;
+  let opened: Promise<void> | undefined;
+  let closing: Promise<void> | undefined;
   const open = async (): Promise<readonly string[]> => {
-    // A statement left over from before the close would open the directory again, for nobody to
-    // give back.
-    if (closed) throw dbUnavailable(`the client of the embedded database at ${dataDir} is closed`);
+    // A statement from before the close would open the directory again, for nobody to give back.
+    if (closing !== undefined) {
+      throw dbUnavailable(`the client of the embedded database at ${dataDir} is closed`);
+    }
     const [{ liveDevLockChecked, refuseBesideDev }, { holdDataDir }] = await Promise.all([
       import('./dev-lock-live'),
       import('./dev-data-dir-lock'),
@@ -131,35 +134,55 @@ function embeddedClient(services: DevServices): PgliteClient {
     });
     // The boot this runs inside: what `close` compares with is the directory as that left it. A boot
     // that fails is told to the statement that asked for it, not here.
-    void client
-      .ping()
-      .then(() => hold?.opened())
-      .catch(() => undefined);
+    opened = client.ping().then(
+      () => hold?.opened(),
+      () => undefined,
+    );
     // Linked at boot, from the app's own migrations: PGlite cannot `create extension` one it was not
     // handed, and the schema dump's scratch replay already asks this same reader — an app that
     // replayed in the gate and failed in `x dev` was the two disagreeing.
     return appExtensions(services.root);
   };
   const client = pgliteClient({ dataDir, extensions: open });
+  /** A checkpoint writes what the hold compares, so the hold is told which write is its own. */
+  const sent = async <T>(session: Session, { text }: SqlFragment, send: () => Promise<T>) => {
+    if (!/\b(?:checkpoint|database|tablespace|pg_backup_start)\b/i.test(text)) return send();
+    const { sendCheckpoint } = await import('./dev-data-dir-checkpoint');
+    await client.ping().then(() => opened);
+    return hold === undefined ? send() : sendCheckpoint(session, hold, dataDir, send);
+  };
+  // The object itself, never a copy: the client knows an open transaction by its connection.
+  const watched = <S extends Session>(session: S): S => {
+    const { query, execute } = session;
+    return Object.assign(session, {
+      query: <T>(asked: SqlFragment) => sent(session, asked, () => query<T>(asked)),
+      execute: (asked: SqlFragment) => sent(session, asked, () => execute(asked)),
+    });
+  };
+  const close = async (): Promise<void> => {
+    try {
+      // PGlite's close writes by path, over whatever another process has made there since: it
+      // destroyed that database (2026-12-24). Left as a kill leaves it, this one's rows are in
+      // its log, and the next opener reads them back.
+      if (hold?.isUntouched() === false) {
+        logger.warn('the embedded database was left without a clean close', {
+          dataDir,
+          cause:
+            'it was deleted, written over (a backup copied there), or opened by another process, while this one had it open, and a close would write over what is there now',
+        });
+      } else await client.close();
+    } finally {
+      hold?.release();
+      hold = undefined;
+    }
+  };
   return {
-    ...client,
-    close: async () => {
-      closed = true;
-      try {
-        // PGlite's close writes by path, over whatever another process has made there since: it
-        // destroyed that database (2026-12-24). Left as a kill leaves it, this one's rows are in
-        // its log, and the next opener reads them back.
-        if (hold?.isUntouched() === false) {
-          logger.warn('the embedded database was left without a clean close', {
-            dataDir,
-            cause:
-              'it was deleted, or opened by another process (or a `checkpoint` ran), while this one had it open, and a close would write over what is there now',
-          });
-        } else await client.close();
-      } finally {
-        hold?.release();
-        hold = undefined;
-      }
+    ...watched(client),
+    reserve: async () => watched(await client.reserve()),
+    // Once, for every caller: a second one wrote over what somebody else had made there by then.
+    close: () => {
+      closing ??= close();
+      return closing;
     },
   };
 }

@@ -23,7 +23,14 @@ import { rehearseApp } from './lib/rehearsal-app';
 import type { Subject } from './lib/rehearsal-checks';
 import { readBytes, runChecks, runDoctor } from './lib/rehearsal-checks';
 import type { AppSource, Env } from './lib/rehearsal-clone';
-import { appSource, changesIn, cloneApp, commitClone, installDirs } from './lib/rehearsal-clone';
+import {
+  appSource,
+  changesIn,
+  cloneApp,
+  commitClone,
+  installDirs,
+  installFailed,
+} from './lib/rehearsal-clone';
 import { hopTo } from './lib/rehearsal-hop';
 import type { PackedTree } from './lib/rehearsal-pack';
 import { packTree, requireDisk } from './lib/rehearsal-pack';
@@ -112,13 +119,7 @@ async function prepareApp(world: World, source: AppSource, into: string): Promis
       [process.execPath, 'install', ...(locked ? ['--frozen-lockfile'] : [])],
       { cwd, env, timeoutMs: LONG_RUN_TIMEOUT_MS },
     );
-    if (!install.ok) {
-      throw new ScriptError({
-        code: 'X_REHEARSAL_UNBUILT',
-        cause: `${source.dir}: bun install of the committed app failed: ${install.output.slice(-600)}`,
-        fix: 'bun install --frozen-lockfile   # in a fresh clone of the app',
-      });
-    }
+    if (!install.ok) throw installFailed(source, root, cwd, install.output);
   }
   const subject: Subject = { root, app: existsSync(join(root, APP_CONFIG_FILE)), env };
   return {

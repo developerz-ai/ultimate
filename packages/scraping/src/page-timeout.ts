@@ -46,8 +46,7 @@ export function pageTimeoutMs(
   if (pageTimeout === undefined) return fallback;
   const ms = typeof pageTimeout === 'number' ? pageTimeout : written(pageTimeout);
   if (ms !== undefined) {
-    const whole = finiteCount('the scrape definition', 'pageTimeout', ms, 1);
-    return typeof pageTimeout === 'number' ? whole : Math.min(whole, MAX_TIMER_MS);
+    return Math.min(finiteCount('the scrape definition', 'pageTimeout', ms, 1), MAX_TIMER_MS);
   }
   const text = JSON.stringify(clamped(String(pageTimeout)));
   const key = JSON.stringify([name, text]);

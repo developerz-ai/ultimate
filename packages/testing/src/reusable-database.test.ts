@@ -179,7 +179,7 @@ describe('unit · reusable database', () => {
   );
 
   test(
-    'forty more tables cost no more statements, to snapshot or to reset',
+    'forty more tables cost no more statements; filled in the template, one insert each to reset',
     async () => {
       const before = await snapshotDatabase(client);
       const small = [
@@ -195,6 +195,16 @@ describe('unit · reusable database', () => {
         ];
         expect(wide).toEqual(small);
         expect(Math.max(...wide)).toBeLessThanOrEqual(8);
+        // Filled by a test, they are emptied by the same one statement. Filled in the TEMPLATE, they are
+        // still read in one, and written back by an insert each.
+        for (const name of names) await client.execute(raw(`insert into ${name} default values`));
+        expect(await counted((counting) => restoreDatabase(counting, before))).toBe(small[1] ?? 0);
+        for (const name of names) await client.execute(raw(`insert into ${name} default values`));
+        const filled = await snapshotDatabase(client);
+        expect(await counted(snapshotDatabase)).toBe(small[0] ?? 0);
+        expect(await counted((counting) => restoreDatabase(counting, filled))).toBe(
+          (small[1] ?? 0) + names.length,
+        );
       } finally {
         await client.execute(raw(`drop table ${names.join(', ')}`));
       }

@@ -59,8 +59,9 @@ function ladderFor(clock: Clock): Ladder {
 
 /**
  * The stack to ask here. Inside a fill the answer becomes part of an entry everyone is served, so
- * the nearer tiers are passed by: another server's bust clears the shared one before this process
- * hears of it, and `request-memo` hears only of its own request's.
+ * `request-memo` is passed by, which hears only of its own request's busts. With a shared tier so is
+ * every nearer one: another server's bust clears the shared one before this process hears of it. With
+ * no shared tier the process's own are asked, for its bust reaches them.
  *
  * One per fill's beginning, never the ladder's own: a stack joins the load in flight for a key, and
  * one an earlier fill began may have read its rows before the bust this one came after.

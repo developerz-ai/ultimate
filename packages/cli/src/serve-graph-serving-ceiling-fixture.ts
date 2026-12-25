@@ -450,5 +450,6 @@
  * boot line (`api-key-postgres.ts`, `adapter-gaps.ts`), `uuid-spelling.ts`. render ×6: an `isr` page over a
  * store two builds share or that is down (`render-isr-{age,builds,busts,calls,edges,keep}.ts`).
  * `query/src/cache-fill.ts`: what may fill the shared cache.
+ * raised 1721 → 1722, measured 1722 (2026-12-25, #1891): the one on `MIGRATE_CEILING`.
  */
-export const SERVING_ROLE_CEILING = 1721;
+export const SERVING_ROLE_CEILING = 1722;

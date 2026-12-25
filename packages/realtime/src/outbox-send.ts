@@ -73,8 +73,8 @@ async function askTheApp(
     if (!isUltimateError(error)) return undefined;
     const coded = error.code !== 'X_CLIENT_TRANSPORT_FAILED';
     // One that says "later", a 429, has not said no.
-    const stopped = isStrangersNo(error) && classifyThrown(error) === undefined;
-    return coded || stopped ? { named, coded } : undefined;
+    const blocked = isStrangersNo(error) && classifyThrown(error) === undefined;
+    return coded || blocked ? { named, coded } : undefined;
   }
 }
 

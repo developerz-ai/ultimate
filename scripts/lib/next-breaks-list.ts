@@ -148,6 +148,19 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ],
     removes: [{ path: 'packages/jobs/src/execute-result.ts', symbol: 'cancelled' }],
   },
+  {
+    ids: '#1888',
+    title: '`contract-diff` refuses what 33.x lets pass and announces',
+    change:
+      "a query whose rows gain or lose an entity row or a date, one that answers one row instead of a list, an action whose body turned into `{ data, records }`, and an `enum` of an input that gained a word another variant of its union may take: the step prints them on 33.x and fails on them; raise your app's own major with the change, or take it back",
+    sources: [
+      { path: 'packages/manifest/src/diff-change.ts', anchor: 'export const deferred = ' },
+      {
+        path: 'packages/manifest/src/diff-input-passed.ts',
+        anchor: 'What 33.2.0 asked of an input before it called a change breaking',
+      },
+    ],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

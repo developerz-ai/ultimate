@@ -43,7 +43,14 @@ describe('docs', () => {
  * reader somewhere that cannot work.
  */
 describe('X_MANIFEST_BREAKING says something a reader can act on', () => {
-  const changes = ['actions.publishPost: action removed'];
+  const changes = [
+    {
+      of: 'actions.publishPost',
+      path: 'actions.publishPost',
+      detail: 'action removed',
+      unsaid: false,
+    },
+  ];
 
   test('the first-fire shape does not describe a comparison that moved', () => {
     // `from === to` is GUARANTEED here, not an edge case: the drift gate forces the committed

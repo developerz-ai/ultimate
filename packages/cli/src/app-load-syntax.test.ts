@@ -279,7 +279,7 @@ describe('the app load', () => {
       await write('node_modules/.keep', '');
       await write(
         'apps/web/app/x/service.ts',
-        `// the queue\nimport * as x from '@ultimat3/${name}';\nexport const y = x;\n`,
+        `// import { x } from '@ultimat3/${name}';\nimport * as x from '@ultimat3/${name}';\nexport const y = x;\n`,
       );
       const [finding] = await load();
       rmSync(join(root, 'node_modules'), { recursive: true, force: true });

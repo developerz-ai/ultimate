@@ -6,7 +6,8 @@
 import { browserSocket, dialUrl } from './browser-socket';
 import type { ClientSocket } from './client-contract';
 import type { SyncTarget } from './page-store';
-import { messagePort, type PortLike, type PortMessage, SocketEngine } from './socket-engine';
+import { SocketEngine } from './socket-engine';
+import { messagePort, type PortLike, type PortMessage } from './socket-port';
 import { type Scheduler, timeoutScheduler } from './thundering-herd';
 
 export interface SocketHostOptions {

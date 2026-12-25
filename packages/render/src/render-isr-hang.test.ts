@@ -1,6 +1,7 @@
 // What a page store that hangs is left holding. A call it never answers keeps its connection long after
 // anybody waits for it, and a process has 256 of those for everything it fetches: so what the busts have
-// open is counted here, whatever is written, however long it lasts.
+// open is counted here, whatever is written, however long it lasts. What the visitors have open:
+// `render-isr-places.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import { isrKeyIn } from './render-isr-fixture';
@@ -227,37 +228,6 @@ describe('calls that are never answered, the store being well for every new one'
     await world().pass(1_000, 50);
     expect(next.ended).toBe('confirmed');
   });
-});
-
-describe('what the renders have open at a store that hangs for them alone', () => {
-  test.each<[string, StoreCall]>([
-    ['every page write', 'set'],
-    ['the fence', 'sample'],
-  ])(
-    '%s: a bound under the 256 a process has, and pages are kept again after it',
-    async (_w, call) => {
-      routesOf({ tags: [post], ttl: '1m' });
-      const pod = world().pod('one', world().store, PAGES);
-      await world().filled(pod, PAGES);
-      await world().pass(2 * MINUTE, MINUTE);
-      world().at.hangs.add(call);
-      for (let second = 0; second < 120; second += 1) {
-        for (let one = 0; one < 10; one += 1) {
-          world().visit(pod, PAGES[(second * 10 + one) % PAGES.length] ?? '/blog/0');
-        }
-        await world().pass(1_000, 500);
-      }
-      // What was begun within the two seconds before the bound was reached comes on top.
-      expect(world().calls.most).toBeLessThanOrEqual(128 + 40);
-      world().at.hangs.delete(call);
-      // The dead calls never end: their places come back all the same.
-      await world().pass(5 * MINUTE + 2 * AGAIN_MS, 1_000);
-      await world().now(pod, '/blog/0');
-      await world().pass(1_000);
-      expect((await world().now(pod, '/blog/0')).saw).toBe('hit');
-    },
-    60_000,
-  );
 });
 
 describe('a store that refuses', () => {

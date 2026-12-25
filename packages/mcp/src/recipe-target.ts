@@ -147,12 +147,19 @@ export class RecipeTarget {
     return invalid(`${door.name} → ${resource}/${action}`, lines);
   }
 
-  /** `docs({})` as this caller has to send it: with the tenant its own call named, when it named one. */
-  listingCall(caller: McpCaller): string {
+  /**
+   * A `docs` call as this caller has to send it, with the tenant its own call named when it named
+   * one: the listing, or the recipe `name`. Every answer that prints a call prints this one.
+   */
+  docsCall(caller: McpCaller, name?: string): string {
     const arg = this.#tenantArg;
-    return arg === undefined || caller.tenant === undefined
-      ? 'docs({})'
-      : `docs({ ${arg}: ${JSON.stringify(caller.tenant)} })`;
+    const args = [
+      ...(arg === undefined || caller.tenant === undefined
+        ? []
+        : [`${arg}: ${JSON.stringify(caller.tenant)}`]),
+      ...(name === undefined ? [] : [`name: '${name}'`]),
+    ];
+    return args.length === 0 ? 'docs({})' : `docs({ ${args.join(', ')} })`;
   }
 
   /** A schema as `tools/list` publishes it: the tenant arg beside its own fields, never required. */

@@ -29,7 +29,8 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 | `path-style-miss.ts` | `explainActionPathMiss` — `@ultimat3/http`'s `hooks.explainMiss`: a POST under the style this app does not serve is `X_CONTRACT_DRIFT` naming the one it does |
 | `api-declaration.ts` | `defineApi({ http, openapi })` held process-wide for the boot and `x manifest` |
 | `errors-http.ts` | the three HTTP-declaration refusals |
-| `error-titles.ts` | every code's title, the one `registerErrorCodes` |
+| `errors-client.ts`, `error-titles.ts` | what the typed client constructs, all an island carries |
+| `error-titles-server.ts` | every other title |
 | `client.ts` | typed RPC client (browser-safe: no server imports) — dispatches through core's `clientTransport` |
 | `record-wire.ts` | the action's 200 on the HTTP projection: `carriesRecords` (from the output schema), either body + `x-ultimate-dates`. Server-only — `client.ts` never imports it |
 | `wire-issues.ts` | the ONE reader of a problem document's `issues` member — an untrusted array back into `@ultimat3/schema`'s `ValidationIssue` shape |
@@ -41,7 +42,7 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 | `native-answer.ts`, `action-answer.ts` | `native:` — a form POST's 303 + one-read flash (`useActionAnswer`, `useSubmissionId`; the id is `ctx.submission.id` in the handler); HTTP projection only |
 | `form-key.ts`, `form-gate.ts`, `form-wait.ts` | `useFormKey()`: a rendered form's signed Idempotency-Key; a copy of a native post waits for it and lands where it did |
 | `landing-secret.ts` | which landings may rest |
-| `native-download.ts`, `errors-download.ts`, `error-titles-server.ts` (its server-only title, out of the island chunk) | `native: { download }` — the same post answered a `200` text attachment (`no-store`, no flash), the name neutralised by `safeDownloadName`; `X_ACTION_DOWNLOAD_INVALID` |
+| `native-download.ts`, `errors-download.ts` | `native: { download }` — the same post answered a `200` text attachment (`no-store`, no flash), the name neutralised by `safeDownloadName`; `X_ACTION_DOWNLOAD_INVALID` |
 | `job-handle.ts` | the `.job()` projection: an action as a queueable payload. **Not** consumed by `@ultimat3/jobs` — see Invariants |
 | `contract-test.ts` | assertions `x g action` emits |
 | `exercise.ts` | the fourth contract assertion: run loop, verdict, `exerciseContract` |

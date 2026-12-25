@@ -14,6 +14,7 @@ import { postgresAuthAdapter } from './builtin-adapter';
 import {
   gate,
   heldBefore,
+  LIVE_SETUP_MS,
   LIVE_URL,
   type LiveDatabase,
   liveDatabase,
@@ -48,7 +49,7 @@ describe.skipIf(LIVE_URL === '')('live · leaving an org ends the keys held in i
     adapter = postgresAuthAdapter(db.connect('requests'));
     auth = defineAuth({ adapter, providers: ['github'] });
     invites = flow();
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
     await db.drop();
   });

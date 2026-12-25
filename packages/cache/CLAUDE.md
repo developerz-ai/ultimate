@@ -150,9 +150,11 @@ Tier 1. Tagged caching + THE invalidation graph.
 - **The fake holds plain commands as state and never runs Lua** (`redis-fake-fixture.ts`): values,
   sorted sets, `UNLINK`. An `EVAL` other than the lease script throws. Every claim about what a
   script DOES belongs in `redis.live.test.ts`.
-- **The build is in the VALUE key only** (`valueKeyOf`; `BUILD_ID` as booted, `+ APP_VERSION`), the tag
-  buckets, index and fence are every build's (`namespaceFor`, always `x:dev`: 33.2's, whatever the
-  image): a bust by one build clears all, so a rollback inside the ttl serves nothing old.
+- **The build is in the VALUE key only** (`valueKeyOf`; `APP_VERSION`, then `+` the `BUILD_ID` as booted,
+  whichever there are), the tag buckets, index and fence are every build's (`namespaceFor`, always
+  `x:dev`): a bust by one build clears all, so a rollback inside the ttl serves nothing old. 33.2 shares
+  `x:dev` only with no `APP_VERSION`; with one it is under `x:<APP_VERSION>`, cleared by its own pods on
+  our broadcast and by nothing once they are gone.
   `buildId: null` opts out (`x:c:`). `redis-builds.test.ts`.
 - **Redis down is a slow miss, never a hang** (`redis-deadline.ts`). Every value-path command gets
   `commandTimeoutMs` (150 ms); one miss parks the value path `REDIS_PARK_MS` (5 s) — commands refuse
@@ -227,7 +229,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `byte-length.ts` | `utf8ByteLength`: UTF-8 length counted off code units, no `TextEncoder` copy |
 | `lru.ts` | byte-budgeted LRU (linked list + map + tag index) |
 | `value-codec.ts` | the one value encoding every tier stores and decodes |
-| `redis.ts` | the shared tier over core's `redisClient()` (`@ultimat3/core/redis`, never `Bun.redis`), build-namespaced keys, the value budget, the write/bust order |
+| `redis.ts` | the shared tier over core's `redisClient()` (`@ultimat3/core/redis`, never `Bun.redis`), the build in each value's key, the value budget, the write/bust order |
 | `redis-pubsub.ts` | `redisPubSub`/`redisPubSubAt`: invalidations between replicas over Redis pub/sub, resubscribe on every connect, each command bounded, a refused resubscribe retried on a backoff |
 | `redis-deadline.ts` | `withinDeadline`: a per-command deadline (150 ms, `commandTimeoutMs`), a 5 s park of the value path after one is missed, and the bust view that skips the park on its own 1,000 ms |
 | `cdn.ts` | `Cache-Control`/`Surrogate-Key` emission, `surrogateKeys`, the purge key list, the `PurgeDriver` seam |

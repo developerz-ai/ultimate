@@ -35,8 +35,8 @@ if (local !== undefined) {
 // handoff above, so the supervisor and its children are the app's own CLI.
 // Imported only for `dev`: every other command's process must not load, or register, anything more.
 if (Bun.argv[2] === 'dev') {
-  const { devSupervision, freeDevPort, superviseDev } = await import('./dev-supervisor');
-  const supervision = devSupervision(Bun.argv.slice(2), Bun.env, freeDevPort);
+  const { devSupervision, superviseDev } = await import('./dev-supervisor');
+  const supervision = devSupervision(Bun.argv.slice(2), Bun.env);
   if (supervision !== undefined) {
     process.exit(
       await superviseDev({

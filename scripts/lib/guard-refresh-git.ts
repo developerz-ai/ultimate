@@ -28,7 +28,7 @@ export interface GuardRefreshOptions {
   /** The shipped guard names; the CLI's `SHIPPED` list unless a test names its own. */
   readonly shipped?: readonly string[];
   /** The guards that carry a helper stem; read off the tree unless a test answers. */
-  readonly importers?: (stem: string) => Promise<readonly string[]>;
+  readonly carriers?: (stem: string) => Promise<readonly string[]>;
 }
 
 /** The bounded, non-interactive git every read here goes through. */
@@ -115,7 +115,7 @@ export async function releaseBounds(
  * The shipped guards whose text holds `./guard-<stem>`, read off the working tree: imported, or read
  * as text (`new URL('./guard-<stem>.ts', …)`), by the guard or by a helper it carries.
  */
-export const treeImporters =
+export const treeCarriers =
   (root: string, shipped: readonly string[]) =>
   async (stem: string): Promise<readonly string[]> => {
     const texts = new Map<string, string>();
@@ -190,7 +190,7 @@ export async function guardRefreshFindings(
     options.probe ?? remoteTagProbe(root),
   );
   if ('finding' in bounds) return [bounds.finding];
-  const importersOf = options.importers ?? treeImporters(root, shipped);
+  const carriersOf = options.carriers ?? treeCarriers(root, shipped);
   const ranges: { readonly from: string; readonly to: string | undefined }[] = [
     ...(bounds.previous === undefined ? [] : [{ from: bounds.previous, to: bounds.latest }]),
     { from: bounds.latest, to: undefined },
@@ -203,7 +203,7 @@ export async function guardRefreshFindings(
     const helpers = new Map<string, readonly string[]>();
     for (const path of paths) {
       const stem = /guard-([a-z0-9-]+)\.ts$/.exec(path)?.[1];
-      if (stem !== undefined && !shipped.includes(stem)) helpers.set(stem, await importersOf(stem));
+      if (stem !== undefined && !shipped.includes(stem)) helpers.set(stem, await carriersOf(stem));
     }
     const guards = changedGuards(paths, shipped, (stem) => helpers.get(stem) ?? []);
     if (guards.length > 0) changes.push({ ...range, guards });

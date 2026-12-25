@@ -5,6 +5,7 @@
 import { assert } from '@ultimat3/core';
 import type { Frame } from '@ultimat3/realtime';
 import { decode, encode, installRealtime, resetPageRealtime } from '@ultimat3/realtime';
+import { type RetryBudget, retryUntil } from './retry';
 
 /** One connection the island opened. The test is the server: it opens, delivers and reads. */
 export interface PageSocket {
@@ -28,7 +29,8 @@ export interface LiveIslandPage extends Disposable {
   /**
    * Wait for the island to dial, accept, and answer the socket once the client has subscribed: the
    * dial comes some turns after the mount, so `sockets[0]?.open()` beside it reaches no socket and
-   * the test asserts nothing. A page nothing dials is refused, never answered.
+   * the test asserts nothing. A page nothing dials is refused, never answered, and so is a socket
+   * nothing subscribes on.
    */
   accept(): Promise<PageSocket>;
 }
@@ -40,15 +42,11 @@ export interface LiveIslandPageOptions {
   readonly buildId?: string;
 }
 
-/** The turns the page's disk restore, then the client's first frames, may take on a loaded machine. */
-const TURNS = 200;
-
-/** Until `done()`, or `TURNS` macrotasks: turns are counted, so a frozen clock changes nothing. */
-async function within(done: () => boolean): Promise<void> {
-  for (let turn = 0; turn < TURNS && !done(); turn += 1) {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  }
-}
+/**
+ * What the dial, then the client's first frames, may each take: the mount's own reads are behind them.
+ * Real milliseconds between looks, because turns are no wait: an idle loop runs 200 of them in one.
+ */
+const ARRIVAL: RetryBudget = { timeout: 1_000, interval: 10 };
 
 /** Install the page. Call before the mount, and dispose after the island. */
 export function liveIslandPage(options: LiveIslandPageOptions = {}): LiveIslandPage {
@@ -102,15 +100,27 @@ export function liveIslandPage(options: LiveIslandPageOptions = {}): LiveIslandP
     sync: { url: options.url ?? 'ws://localhost:3001', buildId: options.buildId ?? 'test' },
   });
   const accept = async (): Promise<PageSocket> => {
-    await within(() => sockets.length > 0);
-    const socket = sockets.at(-1);
+    const { last: socket } = await retryUntil(
+      async () => sockets.at(-1),
+      (dialled) => dialled !== undefined,
+      ARRIVAL,
+    );
     assert(
       socket !== undefined,
       'accept() waited for a socket and nothing on this page dialled one',
       'mountIsland({ …, globals: { WebSocket: page.WebSocket } }) before page.accept(), over an island that calls a live hook (useQuery(ref, input) on a live: true query, useChannel)',
     );
     socket.open();
-    await within(() => socket.frames().some((frame) => frame.type === 'subscribe'));
+    const { matched } = await retryUntil(
+      async () => socket.frames().some((frame) => frame.type === 'subscribe'),
+      Boolean,
+      ARRIVAL,
+    );
+    assert(
+      matched,
+      'accept() opened the socket this page dialled, and the client subscribed to nothing on it',
+      'page.sockets[0]?.open() for an island that holds a socket and reads nothing live; otherwise page.accept() after what makes it read: the props, or the click, its live hook waits for',
+    );
     return socket;
   };
   return { WebSocket: TestSocket, sockets, accept, [Symbol.dispose]: resetPageRealtime };

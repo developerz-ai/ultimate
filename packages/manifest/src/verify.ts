@@ -5,6 +5,7 @@
 
 import type { ManifestDiff } from './diff';
 import { diffManifest } from './diff';
+import { UNSAID } from './diff-answer';
 import { ManifestBreakingError } from './errors';
 import type { Manifest } from './schema';
 
@@ -35,13 +36,32 @@ export function verifyContract(input: VerifyContractInput): VerifyContractResult
   const ok = !diff.hasBreaking || majorBumped;
 
   if (!ok) {
+    const names = [input.before, input.after].flatMap(declaredNames);
     throw new ManifestBreakingError({
-      changes: diff.breaking.map((c) => `${c.path}: ${c.detail}`),
+      changes: diff.breaking.map(({ path, detail }) => ({
+        of: ownerOf(path, names),
+        path,
+        detail,
+        unsaid: detail === UNSAID,
+      })),
       from: input.before.app.version,
       to: input.after.app.version,
     });
   }
   return { diff, majorBumped, ok };
+}
+
+/** Every operation, job and entity by the path its changes start with. */
+const declaredNames = (manifest: Manifest): readonly string[] =>
+  (['actions', 'queries', 'channels', 'jobs', 'tasks', 'entities'] as const).flatMap((section) =>
+    (manifest[section] ?? []).map(({ name }) => `${section}.${name}`),
+  );
+
+/** What a change is of: the longest name its path starts with, since a job's may hold a dot. */
+function ownerOf(path: string, names: readonly string[]): string {
+  const own = names.filter((name) => path === name || path.startsWith(`${name}.`));
+  const longest = own.reduce((one, other) => (other.length > one.length ? other : one), '');
+  return longest === '' ? path.split('.').slice(0, 2).join('.') : longest;
 }
 
 /** Major component of a semver string, or -1 when it cannot be parsed. */

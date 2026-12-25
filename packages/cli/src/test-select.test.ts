@@ -86,6 +86,9 @@ describe('unit · readType', () => {
     expect(fixOf(`/work/app/${file}`)).toBe(`x test --filter ${file}`);
     expect(fixOf(`${file}:12`)).toBe(`x test --filter ${file}`);
     expect(fixOf(`/work/app/${file}:12:5`)).toBe(`x test --filter ${file}`);
+    // A file by its name alone, as a runner prints it and as somebody types it.
+    expect(fixOf('service.test.ts')).toBe('x test --filter service.test.ts');
+    expect(fixOf('card.test.tsx:12:5')).toBe('x test --filter card.test.tsx');
     // Another checkout's file: told as it was typed, never as a path that climbs out of this one.
     expect(fixOf('/work/app-two/a.test.ts')).toBe('x test --filter /work/app-two/a.test.ts');
   });

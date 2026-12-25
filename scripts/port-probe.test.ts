@@ -3,6 +3,7 @@
 // answers, and the tree itself: this file is the build error the gate's `unit` step runs.
 
 import { describe, expect, test } from 'bun:test';
+import { tempTree } from '@ultimat3/testing';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { checkPortProbes, portProbeFindingFor, portProbeGaps, scanPortProbes } from './port-probe';
 
@@ -77,6 +78,24 @@ describe('scanPortProbes', () => {
     expect(scan(PROBE, 'packages/cli/src/cmd-dev-boot-fixture.ts')).toHaveLength(1);
     expect(scan(PROBE, 'packages/testing/src/e2e-spawn.ts')).toHaveLength(1);
     expect(scan(PROBE, 'scripts/scaffold-admin.ts')).toHaveLength(1);
+  });
+});
+
+describe('what the guard reads', () => {
+  test('a tracked app’s suites are read like a package’s, their `e2e/` helpers with them', async () => {
+    await using tree = tempTree('port-probe-');
+    const write = (path: string, text: string) => Bun.write(`${tree.path}/${path}`, text);
+    await write('packages/x/src/a.ts', 'export const a = 1;\n');
+    await write('examples/dummy/apps/web/e2e/boot.e2e.test.ts', PROBE.join('\n'));
+    await write('dummy/site/apps/web/e2e/fixtures/boot.ts', PROBE.join('\n'));
+    // An app's own module, and what it installed, are not what a test runs.
+    await write('dummy/site/apps/web/server.ts', PROBE.join('\n'));
+    await write('dummy/site/node_modules/x/a.test.ts', PROBE.join('\n'));
+    const gaps = await portProbeGaps(tree.path);
+    expect(gaps.map(({ pkg, found }) => [pkg, found])).toEqual([
+      ['dummy', 1],
+      ['examples', 1],
+    ]);
   });
 });
 

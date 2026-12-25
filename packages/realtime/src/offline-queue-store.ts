@@ -91,8 +91,18 @@ export interface OfflineQueueOptions {
 export interface QueueChange {
   readonly puts: readonly QueuedMutation[];
   readonly deletes: readonly string[];
+  /**
+   * The seq of each of `deletes`, in its order. A higher one under that key is another write, which
+   * another tab queued since and was told so: a store shared by tabs leaves it, asked in the transaction
+   * that deletes. One that does not look deletes by key alone, as before.
+   */
+  readonly seqs?: readonly number[];
   readonly nextSeq: number;
 }
+
+/** Is `held`, what a store has under the key deleted `at`, the entry `change` means? */
+export const isMeant = ({ seqs }: QueueChange, at: number, held?: QueuedMutation): boolean =>
+  (held?.seq ?? 0) <= (seqs?.[at] ?? Number.POSITIVE_INFINITY);
 
 /** Durability seam: IndexedDB in the browser (`page-outbox.ts`), memory in tests. */
 export interface QueueStore {
@@ -108,7 +118,7 @@ export interface QueueStore {
 export function adopted(
   held: Iterable<QueuedMutation>,
   disk: readonly QueuedMutation[],
-  refused: ReadonlySet<string>,
+  refused: Pick<ReadonlySet<string>, 'has'>,
 ): readonly QueuedMutation[] {
   const read = disk.filter(({ key }) => !refused.has(key));
   const unseen = new Map(read.map((mutation) => [mutation.key, mutation]));
@@ -141,7 +151,9 @@ export class MemoryQueueStore implements QueueStore {
   }
 
   async write(change: QueueChange): Promise<void> {
-    for (const key of change.deletes) this.#mutations.delete(key);
+    change.deletes.forEach((key, at) => {
+      if (isMeant(change, at, this.#mutations.get(key))) this.#mutations.delete(key);
+    });
     for (const mutation of change.puts) this.#mutations.set(mutation.key, { ...mutation });
     this.#nextSeq = Math.max(this.#nextSeq, change.nextSeq);
   }

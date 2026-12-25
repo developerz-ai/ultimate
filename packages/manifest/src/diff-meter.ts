@@ -3,7 +3,8 @@
 // in the diff can see it — `diff-rate-limit.ts`'s reason, one period longer.
 
 import type { ManifestChange } from './diff-change';
-import type { ActionFact, MeterFact } from './schema';
+import type { ActionFact } from './schema';
+import type { MeterFact } from './schema-limits';
 
 type MeterReading = MeterFact | 'none' | 'unreadable';
 

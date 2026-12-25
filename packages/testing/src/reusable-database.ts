@@ -14,10 +14,12 @@
 // replica`), so an insert-only guard on an evidence table does not refuse the reset the way it
 // refuses a test.
 //
-// A FIXED NUMBER OF STATEMENTS, whatever the schema's size. Asked table by table, the snapshot cost
-// more than the boot it follows: 1.7 s of CPU and 90 statements over a fresh scaffold's 44 tables,
-// beside a 1.1 s boot, once per test process; and truncating all 44 cost every file 0.12-0.29 s
-// (measured 2026-12-24, PGlite 0.5.17). `reusable-database.test.ts` pins the counts.
+// A FIXED NUMBER OF STATEMENTS, whatever the schema's size, and in a restore one insert more for each
+// table the TEMPLATE holds rows in: a table only a test filled is emptied with the rest. Asked table
+// by table, the snapshot cost more than the boot it follows: 1.7 s of CPU and 90 statements over a
+// fresh scaffold's 44 tables, beside a 1.1 s boot, once per test process; and truncating all 44 cost
+// every file 0.12-0.29 s (measured 2026-12-24, PGlite 0.5.17). `reusable-database.test.ts` pins the
+// counts.
 //
 // What it does NOT undo: DDL a test ran (a table it created stays; one it dropped stays gone). A
 // test that changes the schema opens its own database.

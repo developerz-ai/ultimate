@@ -69,7 +69,7 @@ The reference is split by family; every command heading keeps its anchor on the 
 | `x i18n` | add, sync, check, split catalogs | shipped |
 | `x mail preview <id>` | render a mail's declared `preview` in every locale, nothing sent | shipped |
 | `x test <type>` | run one of the six test types, or the whole suite | shipped |
-| `x clean [--dry-run] [--services]` | remove what test runs leave behind: migrated test templates, `.x/cache`, stray `.x` folders, stale probe databases; `--services` stops this checkout's test stack and lists the machine's others | shipped |
+| `x clean [--dry-run] [--services]` | remove what test runs leave behind: migrated test templates, on disk and on the running test Postgres, `.x/cache`, stray `.x` folders, stale probe databases; `--services` stops this checkout's test stack and lists the machine's others | shipped |
 | `x affected` | the workspaces a diff can have broken, transitively | shipped |
 | `x graph [--from <a> --to <b>]` · `x impact <file\|primitive\|entity>` | the app as one typed graph, each edge `declared`, `import` or `observed` · what an edit reaches | shipped |
 | `x client vendor <name>` · `x client customer --out <dir>` | one OpenAPI compiler, two clients: a third party's document into `apps/web/clients/<name>/` (`outbound()` + `t` schemas), or the app's own published document into a client with no framework import | shipped |

@@ -100,8 +100,8 @@ describe('two builds, one Redis', () => {
   });
 });
 
-// Every image of 33.2 wrote under `x:dev`, whatever its build. Upgraded and then rolled back, it reads
-// that again; and while both releases run, each has to clear what the other wrote.
+// With no `APP_VERSION`, 33.2 wrote under `x:dev` whatever its build. Upgraded and then rolled back, it
+// reads that again; and while both releases run, each has to clear what the other wrote.
 describe('a pod of 33.2 on the same Redis', () => {
   const [value, buckets] = ['x:dev:c:feed', ['x:dev:t2:{post}:1', 'x:dev:e2:{post}']] as const;
 
@@ -120,7 +120,36 @@ describe('a pod of 33.2 on the same Redis', () => {
     await build(client, 'new').set('feed', ['a'], { tags: [post] });
     for (const bucket of buckets) expect(client.members(bucket)).toHaveLength(1);
   });
+
+  // It wrote under `x:<APP_VERSION>`, which no bust here can name. Its own pods clear it on hearing
+  // ours, for the frame names another scope (`broadcast.test.ts`); a rollback once they are gone has
+  // to delete it by hand, as `wiki/Upgrading.md` says.
+  test('what one with an APP_VERSION stored is its own to clear', async () => {
+    const client = fakeRedis();
+    await client.send('SET', ['x:1.4.0:c:feed', '{"v":["10"],"t":["post:1"]}', 'PX', '300000']);
+    await client.send('ZADD', ['x:1.4.0:t2:{post}:1', '9e15', 'x:1.4.0:c:feed']);
+    Bun.env['APP_VERSION'] = '1.4.0';
+    const tier = redisTier({ client, rng: () => 0 });
+    expect(tier.scope).toBe('x:dev');
+    expect((await tier.invalidateTags([post])).keys).toEqual([]);
+    expect(await client.get('x:1.4.0:c:feed')).not.toBeNull();
+  });
 });
+
+// The app's name for a key is what is left of it, however long the prefix is and whatever is in it.
+test.each([
+  ['a build', 'v1', 'app:eu:dev:c2:v1:query:feed:1'],
+  ['no build', null, 'app:eu:c:query:feed:1'],
+])(
+  'under a prefix of its own, with %s, a bust tells the key the app used',
+  async (_w, id, stored) => {
+    const client = fakeRedis();
+    const tier = redisTier({ client, prefix: 'app:eu', buildId: id, rng: () => 0 });
+    await tier.set('query:feed:1', ['a'], { tags: [post] });
+    expect(client.sent.findLast((entry) => entry[0] === 'SET')?.[1]).toBe(stored);
+    expect((await tier.invalidateTags([post])).keys).toEqual(['query:feed:1']);
+  },
+);
 
 describe('which build a tier writes for', () => {
   // `runtime.ts` builds its tier while the app loads, before the boot has worked out the build.

@@ -46,8 +46,9 @@ const overdue = new Set<string>();
 const MAX_OVERDUE = 1_000;
 
 /**
- * Whether `page` ran past `floorMs` when it was last rendered. Such a page goes behind the others of its
- * route wherever they share: it would hold its place to the limit again, and take it back each time.
+ * Whether `page` ran past `floorMs` and no render of it has ended well since. Such a page goes behind
+ * the others of its route wherever they share: it would hold its place to the limit again, and take it
+ * back each time.
  */
 export const ranOutOfTime = (page: string): boolean => overdue.has(page);
 
@@ -111,11 +112,12 @@ const goesFirst = (one: Unwatched, other: Unwatched): boolean =>
  * gets less than the visitor who waits for it. A request with no deadline (`requestTimeoutMs: 0`)
  * sets none here either, for as long as somebody waits.
  *
- * `waiting` is who it is for. Once all of them have left it has `floorMs` at most, and runs on as one of
- * `MAX_UNWATCHED_RENDERS` of its `route`. Past those the one that BEGAN last gives way, whichever was
- * left last: a page slower than its visitors' patience is left late by every one of them, and by the
- * other rule a trickle of dropped requests kept it from ever being stored. One that somebody joins since
- * is watched again. `NOBODY`: it has `floorMs` at least and an end. Omitted, it is its caller's own.
+ * `waiting` is who it is for. Once all of them have left it keeps the limit it has, or gets one of
+ * `floorMs` if it had none, and runs on as one of `MAX_UNWATCHED_RENDERS` of its `route`. Past those a
+ * page that ran out of its time before gives way first, and of the others the one that BEGAN last,
+ * whichever was left last: a page slower than its visitors' patience is left late by every one of them,
+ * and by the other rule a trickle of dropped requests kept it from ever being stored. One that somebody
+ * joins since is watched again. `NOBODY`: it has `floorMs` at least and an end. Omitted, it is its caller's own.
  */
 export async function renderKept<T>(
   page: string,

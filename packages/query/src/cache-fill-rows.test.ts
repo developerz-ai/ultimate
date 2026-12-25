@@ -158,7 +158,7 @@ describe('a row the request read before a bust is in no entry', () => {
   });
 
   // Its own fence is sampled once the tiers have answered, so it cannot see a bust from before that.
-  test('nor when that bust is another process`s, and only the shared tier has heard of it', async () => {
+  test("nor when that bust is another process's, and only the shared tier has heard of it", async () => {
     const shared = sharedTier();
     const gate = Promise.withResolvers<void>();
     registerTier({
@@ -225,13 +225,15 @@ describe('a row the request read before a bust is in no entry', () => {
     expect((await visitor(2))?.name).toBe('new');
   });
 
-  test('with this process` tiers alone, hearing of it clears the entry', async () => {
+  // Until then the row the page preloaded is as good as any: nothing here says it has changed.
+  test("with this process' tiers alone, hearing of it clears the entry", async () => {
     await inRequest(async (ctx) => {
       await postgresRepo(books).findMany();
-      await writer(1);
+      expect((await cachedWriter(ctx, 1))?.name).toBe('old');
       await elsewhere();
-      await cachedWriter(ctx, 2);
+      expect((await cachedWriter(ctx, 2))?.name).toBe('old');
     });
+    expect((await visitor(2))?.name).toBe('old');
     await bust();
     expect((await visitor(2))?.name).toBe('new');
   });
@@ -315,7 +317,7 @@ describe('and a fill still batches', () => {
     expect(reads()).toBe(1);
   });
 
-  test.each(['this process`', 'a shared'])(
+  test.each(["this process'", 'a shared'])(
     'fills started together: one statement, in %s tier',
     async (where) => {
       if (where === 'a shared') registerTier(sharedTier());
@@ -331,8 +333,8 @@ describe('and a fill still batches', () => {
     readThrough(ctx, `writer:${String(n)}`, 300_000, () => writer(n), [tag('writer', idAt(n))]);
 
   test.each([
-    ['this process`', 'one tag', cachedWriter],
-    ['this process`', 'a tag per row', perRow],
+    ["this process'", 'one tag', cachedWriter],
+    ["this process'", 'a tag per row', perRow],
     ['a shared', 'one tag', cachedWriter],
     ['a shared', 'a tag per row', perRow],
   ] as const)(
@@ -358,13 +360,13 @@ describe('and a fill still batches', () => {
       await shared.invalidateTags([WRITER]);
       const again = await Promise.all(rows.map((_, at) => cachedWriter(ctx, at + 1)));
       expect(new Set(again.map((row) => row?.name))).toEqual(new Set(['old', 'new']));
-      // The first is this process`s own copy, until it hears of the bust.
+      // The first is this process's own copy, until it hears of the bust.
       expect(again.filter((row) => row?.name === 'old')).toHaveLength(1);
     });
     statements(1 + REOPENED);
   });
 
-  test('the request`s own bust between two of them: the row from after it, and three statements more', async () => {
+  test("the request's own bust between two of them: the row from after it, and three statements more", async () => {
     registerTier(sharedTier());
     const names: (string | undefined)[] = [];
     await inRequest((ctx) =>

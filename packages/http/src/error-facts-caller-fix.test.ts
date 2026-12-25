@@ -77,6 +77,18 @@ describe('a hidden 5xx carries no fix off the throwable', () => {
     expect(JSON.stringify(foreign)).not.toContain('reboot');
   });
 
+  test('that line is spelt as this process’s reader runs it, like every other one served', () => {
+    const undo = installFixSpelling((fix) => fix.replace(/^x /, 'bunx x '));
+    try {
+      expect(toProblem(new TypeError('boom')).fix).toBe('bunx x errors explain X_INTERNAL --json');
+      expect(toProblem(leaky('X_DB_STATEMENT_FAILED')).fix).toBe(
+        'bunx x errors explain X_DB_STATEMENT_FAILED --json',
+      );
+    } finally {
+      undo();
+    }
+  });
+
   test('a declared callerFix is the caller’s own line and still goes out', () => {
     const document = toProblem(leaky('X_DB_STATEMENT_FAILED', 'retry in a minute'));
     expect(document.fix).toBe('retry in a minute');

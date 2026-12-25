@@ -82,8 +82,8 @@ unitTest('the window picker offers the three presets, the default week current',
   expect(view.text).toContain(t('app.runs.health.range.week'));
 });
 
-/** A run of ada's org that started at `startedAt`, with the connection it needs. */
-async function startedAt(...instants: readonly string[]): Promise<void> {
+/** One run of ada's org per instant, started then, on a connection made for them. */
+async function insertRunsAt(...instants: readonly string[]): Promise<void> {
   const actor = demoActorFor(DEFAULT_DEMO_MEMBER);
   const orgId = String(actor.orgId);
   const site = await connectSite.as(actor, { orgId, label: 'Ledger', credential: 'x' });
@@ -107,7 +107,7 @@ unitTest(
     await seed('dev').pick({ ada: 'member:ada' });
     // 09:00 on the 2nd to 09:00 on the 3rd in New York is 14:00 to 14:00 UTC, half-open.
     const [first, last] = ['2026-11-02T14:00:00.000Z', '2026-11-03T13:59:59.000Z'];
-    await startedAt('2026-11-02T13:59:59.000Z', first, last, '2026-11-03T14:00:00.000Z');
+    await insertRunsAt('2026-11-02T13:59:59.000Z', first, last, '2026-11-03T14:00:00.000Z');
     const { data } = await renderRoute(page, {
       ...request,
       url: 'https://example.test/runs/health?from=2026-11-02T09:00&to=2026-11-03T09:00',

@@ -231,6 +231,81 @@ describe('a bust the store has not confirmed', () => {
   );
 });
 
+test("the other build's copy of a page marked by itself, while the store is down: told once it is back", async () => {
+  routesOf({ tags: [post] });
+  await world().now(world().pod('one'), '/blog/a');
+  const next = world().pod('two');
+  await world().now(next, '/blog/a');
+  world().at.refuses.add('any');
+  let ended = '';
+  next.isr.markStale(isrKeyIn('/blog/a')).catch((error: Error) => {
+    ended = error.message;
+  });
+  await world().pass(MINUTE);
+  expect(ended).toContain('refused');
+  world().at.refuses.clear();
+  await world().pass(2 * AGAIN_MS);
+  expect((await world().now(world().pod('one'), '/blog/a')).saw).toBe('stale');
+  expect((await world().now(world().pod('two'), '/blog/a')).saw).toBe('stale');
+});
+
+test("nor is it settled by its own build's copy while the listing alone is refused", async () => {
+  routesOf({ tags: [post] });
+  await world().now(world().pod('one'), '/blog/a');
+  const next = world().pod('two');
+  await world().now(next, '/blog/a');
+  world().at.refuses.add('paths');
+  next.isr.markStale(isrKeyIn('/blog/a')).catch(() => undefined);
+  await world().pass(4 * AGAIN_MS);
+  world().at.refuses.clear();
+  await world().pass(2 * AGAIN_MS);
+  expect((await world().now(world().pod('one'), '/blog/a')).saw).toBe('stale');
+});
+
+describe('a page marked by itself', () => {
+  test('is fresh again once it is rendered, though the listing for the other builds is refused', async () => {
+    routesOf({ tags: [post] });
+    const pod = world().pod();
+    await world().now(pod, '/blog/a');
+    world().at.refuses.add('paths');
+    let said: unknown;
+    void pod.isr.markStale(isrKeyIn('/blog/a')).then((held) => (said = held));
+    await turns();
+    expect(said).toBe(true);
+    expect((await world().now(pod, '/blog/a')).saw).toBe('stale');
+    for (let half = 0; half < 20; half += 1) {
+      await world().pass(30_000, 1_000);
+      expect((await world().now(pod, '/blog/a')).saw).toBe('hit');
+    }
+    world().at.refuses.clear();
+    await world().pass(2 * AGAIN_MS);
+    // Confirmed, so the store is listed no more.
+    world().calls.begun.length = 0;
+    await world().pass(5 * MINUTE, 1_000);
+    expect(world().calls.begun).toEqual([]);
+  });
+
+  test('is confirmed after 2 s though the listing takes longer, and that marks the others', async () => {
+    routesOf({ tags: [post] });
+    await world().now(world().pod('one'), '/blog/a');
+    const next = world().pod('two');
+    await world().now(next, '/blog/a');
+    world().at.hangs.add('paths');
+    let said: unknown;
+    void next.isr.markStale(isrKeyIn('/blog/a')).then(
+      (held) => (said = held),
+      () => (said = 'reported'),
+    );
+    await world().pass(STORE_MS);
+    expect(said).toBe(true);
+    await world().pass(1_000);
+    world().at.hangs.clear();
+    world().land('paths');
+    await turns();
+    expect((await world().now(world().pod('one'), '/blog/a')).saw).toBe('stale');
+  });
+});
+
 // A confirmation is of what came before it: the bust behind it may have failed by then.
 describe('one bust confirmed while a newer one is not', () => {
   /** The books alone, over a store whose listing waits for `list`, and refuses while `down`. */
@@ -277,14 +352,18 @@ describe('one bust confirmed while a newer one is not', () => {
   });
 
   test('of a page', async () => {
-    const { at, busts, owes } = books();
+    const { at, busts, owes, list } = books();
     const first = busts.mark('/blog/a');
+    await turns();
     at.down = true;
     await busts.mark('/blog/a').catch(() => undefined);
+    list();
     await first;
     expect(owes()).toBe(true);
     at.down = false;
     await world().pass(AGAIN_MS);
+    list();
+    await turns();
     expect(owes()).toBe(false);
   });
 });
@@ -307,6 +386,47 @@ test('a page a bust is owed for goes, though a write of it since says that none 
   busts.doubt('/a', async () => true);
   at.down = false;
   await world().pass(AGAIN_MS);
+  expect(disk.get('/a')?.stale).toBe(true);
+});
+
+test('the listing for the other builds is owed until it was made, and no longer', async () => {
+  const at = { down: true, listed: 0 };
+  const disk = memoryIsrStore();
+  const held = async () => {
+    at.listed += 1;
+    return at.down ? Promise.reject(new TypeError('refused')) : { mine: [], others: [] };
+  };
+  const pages: BuildPages = { store: disk, held, shared: disk };
+  const pulse = storePulse(disk);
+  const busts = storeBusts({ pages, pulse, purges: () => false, ownedBy: () => undefined });
+  await busts.mark('/a');
+  at.down = false;
+  await world().pass(2 * AGAIN_MS);
+  expect(at.listed).toBe(2);
+  // Told again of something else, the store is not listed for it.
+  busts.doubt('/b', async () => false);
+  await world().pass(2 * AGAIN_MS);
+  expect(busts.owes('/b', [], busts.count())).toBe(false);
+  expect(at.listed).toBe(2);
+});
+
+// The write in doubt came after the bust, the copy the listing found may not have.
+test('a bust under way takes a page down, though a write of it in doubt says that none came since', async () => {
+  const disk = memoryIsrStore();
+  const listing = Promise.withResolvers<void>();
+  const held = async () => {
+    await listing.promise;
+    return { mine: ['/a'], others: [] };
+  };
+  const pages: BuildPages = { store: disk, held, shared: disk };
+  const pulse = storePulse(disk);
+  const busts = storeBusts({ pages, pulse, purges: () => false, ownedBy: () => () => true });
+  disk.set({ path: '/a', html: 'v1', hash: '', generatedAt: 0, ttlMs: null, stale: false });
+  const bust = busts.bust([post]);
+  await turns();
+  busts.doubt('/a', async () => true);
+  listing.resolve();
+  await bust;
   expect(disk.get('/a')?.stale).toBe(true);
 });
 

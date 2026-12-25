@@ -224,7 +224,7 @@ export function roundTrips(inner: RedisLike): RedisLike & { trips(): number } {
 
 /**
  * `buildId: null` and `rng: () => 0` are the two things a wire assertion needs pinned: the
- * namespace carries the build id by default, and the lease is spread by default.
+ * value key carries the build by default, and the lease is spread by default.
  */
 export function tierFor(client: RedisLike, extra: RedisTierOptions = {}): CacheTier {
   return redisTier({ client, buildId: null, rng: () => 0, ...extra });

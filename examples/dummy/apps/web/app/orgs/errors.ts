@@ -6,14 +6,24 @@
 
 import { defineError } from '@ultimat3/core/page';
 
-export const OrgNotFound = defineError<string>({
+/** One 404 for the org and for a member of it: the two are read together, by the org's id. */
+export const OrgNotFound = defineError<{
+  readonly orgId: string;
+  /** The id that was asked for, where the org is there and it is the member that is not. */
+  readonly memberId?: string;
+}>({
   code: 'X_ORG_NOT_FOUND',
   title: 'no such organisation',
   status: 404,
-  cause: (orgId) => `organisation ${JSON.stringify(orgId)} does not exist`,
-  fix:
-    'sign out and back in so the session carries a live org; ' +
-    'in a test, take the org from seed("dev") in scripts/test-setup.ts',
+  cause: ({ orgId, memberId }) =>
+    memberId === undefined
+      ? `organisation ${JSON.stringify(orgId)} does not exist`
+      : `organisation ${JSON.stringify(orgId)} has no member ${JSON.stringify(memberId)}`,
+  fix: ({ orgId, memberId }) =>
+    memberId === undefined
+      ? 'sign out and back in so the session carries a live org; ' +
+        'in a test, take the org from seed("dev") in scripts/test-setup.ts'
+      : `orgMembers({ orgId: ${JSON.stringify(orgId)} })   # the ids it has now; if the id is your own, sign out and back in`,
 });
 
 export const AvatarKeyOutsideOrg = defineError<string>({

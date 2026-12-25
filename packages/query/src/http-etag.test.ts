@@ -75,7 +75,7 @@ describe('query({ etag: true }) over HTTP', () => {
     expect(again.headers.get('cache-control')).toBe('private, no-cache');
   });
 
-  test('another actor`s validator does not match, even over the same rows', async () => {
+  test("another actor's validator does not match, even over the same rows", async () => {
     const mine = (await get(serve(feed(), reader('u1')))).headers.get('etag') ?? '';
     const theirs = await get(serve(feed(), reader('u2')), mine);
     expect(theirs.status).toBe(200);

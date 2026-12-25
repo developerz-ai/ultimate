@@ -183,9 +183,9 @@ export function useMutation(mutator: MutatorLike): Mutate {
     // call (`issued`): asked for after a principal change, the outbox is the next principal's, and
     // a write handed to it then would be queued, and sent, as them.
     //
-    // `sent`: when its POST left, and nobody has answered it. The outbox asks about it for only as long
+    // `sentAt`: when its POST left, and nobody has answered it. The outbox asks about it for only as long
     // as the server remembers its key; refused here, the caller is told that it may be saved.
-    const enqueue = async (outbox: OutboxHandle, sent?: number): Promise<void> => {
+    const enqueue = async (outbox: OutboxHandle, sentAt?: number): Promise<void> => {
       try {
         if (pageClient().scope.epoch !== issued) {
           throw new OfflineQueueAbandonedError({ name: mutator.name });
@@ -195,7 +195,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
           name: mutator.name,
           input,
           ...(http === undefined ? {} : { http }),
-          ...(sent === undefined ? {} : { faultedAt: sent }),
+          ...(sentAt === undefined ? {} : { faultedAt: sentAt }),
         });
       } catch (error) {
         page.store.drop(key);
@@ -203,7 +203,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
         if (!isUltimateError(error) || error.code !== 'X_OFFLINE_QUEUE_ABANDONED') {
           writes.failed += 1;
         }
-        throw sent === undefined ? error : doubtful(error);
+        throw sentAt === undefined ? error : doubtful(error);
       }
     };
     /** The write is the outbox's: queued under its key, behind what is already there, replayed. */
@@ -268,8 +268,8 @@ export function useMutation(mutator: MutatorLike): Mutate {
       /** The records the answer carried, `type:key` — what the overlay may be settled against. */
       const carried = new Set<string>();
       // A browser that says it is offline lets nothing out: a POST that fails now was never sent.
-      const sent = knownOffline() ? undefined : Date.now();
-      let taken = false;
+      const sentAt = knownOffline() ? undefined : Date.now();
+      let answeredOk = false;
       try {
         output = await page.services.send({
           method: wire.method,
@@ -278,7 +278,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
           idempotencyKey: key,
           onEnvelope: (envelope) => carriedBy(envelope, carried),
           onResponse: (response) => {
-            taken = response.ok;
+            answeredOk = response.ok;
           },
         });
       } catch (error) {
@@ -293,7 +293,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
         // write is refused like any other, never held in a memory queue a reload would silently lose.
         const outbox = failure === 'network' ? await bootedOutbox(page) : undefined;
         if (outbox !== undefined) {
-          await enqueue(outbox, sent);
+          await enqueue(outbox, sentAt);
           return undefined;
         }
         if (failure === 'body') {
@@ -309,7 +309,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
         // nothing about it is this page's failure to report.
         if (!isSuperseded(error)) writes.failed += 1;
         // Whatever threw over a 2xx, the write behind it is saved.
-        throw taken ? doubtful(error) : error;
+        throw answeredOk ? doubtful(error) : error;
       } finally {
         count(writes, mutator.name, -1);
       }

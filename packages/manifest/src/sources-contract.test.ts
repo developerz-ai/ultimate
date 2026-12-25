@@ -3,7 +3,8 @@
 // reaches. A registry of its own, so the sibling `sources.test.ts`'s exact name lists stay exact.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { defineApi, resetActions, t } from '@ultimat3/action';
+import { action, defineApi, resetActions, t } from '@ultimat3/action';
+import { registerAction } from '@ultimat3/action/loader';
 import { clearRegistry as clearEntities, entity, text, uuid } from '@ultimat3/entity';
 import { consumer, resetJobs, resetTasks } from '@ultimat3/jobs';
 import { allow } from '@ultimat3/policy';
@@ -48,6 +49,30 @@ afterEach(() => {
 
 afterAll(() => {
   clearEntities();
+});
+
+describe('ActionFact', () => {
+  test('known gap: what a streaming action yields is in no fact, so its change is told to nobody', () => {
+    const facts = (stream: StandardSchemaV1<unknown, unknown>) => {
+      resetActions();
+      const [input, output] = [t.object({}), t.object({ id: t.string })];
+      const send = action({
+        input,
+        output,
+        stream,
+        policy: allow('public'),
+        async *handle() {
+          yield {};
+          return { id: 'a' };
+        },
+      });
+      registerAction('send', send);
+      return frameworkSources({ app: APP }).actions;
+    };
+    const before = facts(t.object({ word: t.string }));
+    expect(before).toHaveLength(1);
+    expect(facts(t.object({ word: t.date, at: t.number }))).toEqual(before);
+  });
 });
 
 describe('QueryFact.rows', () => {

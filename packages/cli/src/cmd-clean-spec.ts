@@ -6,7 +6,7 @@ import type { CommandSpec } from './parse';
 export const cleanSpec: CommandSpec = {
   name: 'clean',
   summary:
-    'remove what test runs leave behind: migrated test templates, .x/cache, stray .x folders, stale probe databases; --services stops the test stack too',
+    'remove what test runs leave behind: migrated test templates, on disk and on the running test Postgres, .x/cache, stray .x folders, stale probe databases; --services stops the test stack too',
   usage: 'x clean [--dry-run] [--services] [--json]',
   requiresApp: true,
   flags: [

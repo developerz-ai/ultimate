@@ -272,6 +272,28 @@ describe('unit · a form keeps the meaning it was drawn with', () => {
     }
   });
 
+  // Same row, moved on by somebody else: writing the drawn amount back would now show.
+  test('opened before the deploy, untouched: a price changed since by another stays changed', async () => {
+    for (const [stored, moved, box] of [
+      [USD, { minor: 2500, currency: 'USD' }, '25.00'],
+      [
+        { minor: 2, currency: 'USD', scale: 6 },
+        { minor: 7, currency: 'USD', scale: 6 },
+        '0.000007',
+      ],
+    ] as const) {
+      const id = await planAt(stored);
+      const form = { ...(await before(id, stored)), title: 'Other' };
+      await db.plans.update(id, { price: moved });
+      const stale = await ask(edit(id), 'en', form);
+      expect(stale.status).toBe(409);
+      const again = (await browserForm(stale.html)).entries;
+      expect([again['title'], again['price']]).toEqual(['Other', box]);
+      expect((await ask(edit(id), 'en', again)).status).toBe(303);
+      expect(await priceOf(id)).toEqual(moved);
+    }
+  });
+
   test('opened before the deploy, changed: still minor units, as its box said', async () => {
     const id = await planAt(USD);
     const form = { ...(await before(id, USD)), price: '2500' };

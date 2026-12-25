@@ -2,13 +2,15 @@
 // `c.a.eq(c.b)`. Each row is judged by the app and by the migration's CHECK on PGlite, and the two
 // answers must be one.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { logger } from '@ultimat3/core';
 import { generateMigration, pgliteClient, raw, sql, sqlState, statementsOf } from '@ultimat3/db';
 import { plainDate } from '@ultimat3/time';
 import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import { bigint, date, decimal } from './columns-data';
+import { whereColumns } from './counter';
 import { entity } from './entity';
-import { invariantColumns } from './expr';
+import { type ColumnExpr, type Expr, type InvariantColumns, invariantColumns } from './expr';
 import { invariant } from './invariants';
 import { clearRegistry } from './registry';
 
@@ -144,5 +146,47 @@ describe('two columns with no order both sides agree on are refused where the ru
     expect(rule.toSql((path) => path.join('_'))).toBe('price_minor >= cost_minor');
     expect(rule.holds({ price: { minor: 5 }, cost: { minor: 5 } })).toBe(true);
     expect(rule.holds({ price: { minor: 4 }, cost: { minor: 5 } })).toBe(false);
+  });
+});
+
+describe('a column of another entity', () => {
+  const plans = entity('cols_plans', {
+    columns: { id: uuid().primaryKey(), seats: integer(), limit: integer() },
+  });
+  const columns = () => ({ id: uuid().primaryKey(), seats: integer(), used: integer() });
+  const teams = (name: string, rule: (c: InvariantColumns<ReturnType<typeof columns>>) => Expr) =>
+    entity(name, { columns: columns(), invariants: (c) => [invariant('team_rule', rule(c))] });
+
+  // Both tables have a `seats`, so the CHECK read the team's own and nothing said so.
+  test('is no bound: refused where the rule is written, naming both', () => {
+    expect(() => teams('cols_teams', (c) => c.seats.atLeast(whereColumns(plans).seats))).toThrow(
+      'seats is a column of cols_plans, and this rule is written for cols_teams',
+    );
+  });
+
+  test('in eq() is said, and still compared as it always was', () => {
+    const warn = spyOn(logger, 'warn');
+    try {
+      const rule = (other: ColumnExpr) =>
+        teams('cols_equal_teams', (c) => c.used.eq(other)).$describe().invariants[0]?.sql;
+      expect(rule(whereColumns(plans).seats.trimmed())).toBe('used = btrim(seats)');
+      expect(warn.mock.calls).toEqual([
+        [
+          'entity.invariant.foreign_column',
+          {
+            cause: expect.stringContaining('seats is a column of cols_plans, and this rule is'),
+            fix: expect.stringMatching(/^c\.used\.eq\(c\.seats\) {3}# /),
+          },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('two reads of one entity`s columns are the same table', () => {
+    const c = whereColumns(plans);
+    const rule = c.limit.atLeast(whereColumns(plans).seats);
+    expect(rule.toSql((path) => path.join('_'))).toBe('limit >= seats');
   });
 });

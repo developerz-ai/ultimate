@@ -231,8 +231,31 @@ describe('the gate over what is written', () => {
     const error = rowSecurityDrift(difference);
     expect(error.code).toBe('X_DB_ROW_SECURITY_DRIFT');
     expect(error.cause).toContain('still reads "org_id"');
+    // What a program reads: a table that never had a policy says neither.
+    expect(error.meta).toEqual({ table: 'posts', direction: 'missing', movedFrom: 'org_id' });
     expect(error.fix).toBe('x db gen "row security"');
     expect(judged([asMigration(TODAY)], 'org_id')).toEqual([]);
+  });
+
+  test('a policy that casts to the type the column had is drift, and not a moved tenant', () => {
+    const retyped = {
+      ...posts('org_id'),
+      columns: [column('id', true), { ...column('org_id'), kind: 'text' }],
+    };
+    const found = rowSecurityDifferences([retyped], current([asMigration(TODAY)]), on('org_id'));
+    expect(found).toEqual([{ table: 'posts', direction: 'missing', retypedFrom: 'uuid' }]);
+    const [difference] = found;
+    if (difference === undefined) return expect.unreachable('a retyped tenant was not reported');
+    const error = rowSecurityDrift(difference);
+    expect(error.cause).not.toContain('no longer names');
+    expect(error.cause).toContain('casts the tenant to uuid');
+    expect(error.meta).toEqual({ table: 'posts', direction: 'missing', retypedFrom: 'uuid' });
+    // The generation its fix names is the repair: the policy lets go, the column changes, it returns.
+    const { up } = next([asMigration(TODAY)], retyped, 'org_id', { rollingUnsafe: true });
+    expect(up).toContain('drop policy');
+    expect(up).toContain('alter column "org_id"');
+    expect(up.indexOf('drop policy')).toBeLessThan(up.indexOf('alter column "org_id"'));
+    expect(up.indexOf('alter column "org_id"')).toBeLessThan(up.indexOf('::text)'));
   });
 
   test('an app that was green on an older release stays green', () => {

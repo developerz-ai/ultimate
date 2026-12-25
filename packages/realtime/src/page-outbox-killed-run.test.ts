@@ -205,7 +205,7 @@ describe('a write still running on the server', () => {
     expect(timers.map((one) => one.at)).toEqual([7_500, 11_250]);
   });
 
-  // was: 'a server that says it for good is asked for a day and no longer; the write is kept'
+  // was: "a server that says it for good is asked for a day and no longer; the write is kept"
   test('a server that says it for good is asked for a day and no longer; the person is told', async () => {
     const outbox = open();
     await outbox.enqueue(note('n1', 'milk'));

@@ -59,9 +59,10 @@ export interface IsrTagFence {
 }
 
 /**
- * What an app backs with its own storage. Nobody waits longer than 2 s for an answer, and a call that is
- * given up on goes on: one that lands late is allowed for. Every call but `get` is made outside the
- * request's own signal and deadline, so a store over a database keeps a page whose visitor has left.
+ * What an app backs with its own storage. No visitor and no write waits longer than 2 s for one answer
+ * (a write goes on while the store goes on answering), and a call that is given up on goes on: one that
+ * lands late is allowed for, a listing for 30 s. Every call but a visitor's own `get` is made outside
+ * the request's signal and deadline, so a store over a database keeps a page whose visitor has left.
  */
 export interface IsrStore {
   /**

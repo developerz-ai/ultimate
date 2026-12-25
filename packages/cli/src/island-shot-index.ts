@@ -3,6 +3,8 @@
 // so every rule about what the index must carry is a unit test. The caller does the writing.
 
 import type { IslandShotTarget, IslandState, IslandStatesManifest } from '@ultimat3/testing';
+import type { IslandRefusal } from './island-shot-refusals';
+import { refusedLines } from './island-shot-refusals';
 import type { IslandStateShot, IslandVerdict } from './island-verdict';
 
 /** Markdown, because the reader is a coding agent: it greps, and it renders in a review. */
@@ -22,6 +24,8 @@ export interface IslandIndexInput {
    * the question the verdict already publishes, and the two would drift the first time one moved.
    */
   readonly blind: readonly string[];
+  /** Why a picture is not there. Absent: every one was taken, or nothing says why. */
+  readonly refusals?: readonly IslandRefusal[] | undefined;
 }
 
 /** The pictures one state was owed, in declaration order, whatever landed on disk. */
@@ -86,6 +90,7 @@ const stateSection = (
   manifest: IslandStatesManifest,
   verdict: IslandVerdict,
   state: IslandState,
+  refusals: readonly IslandRefusal[],
 ): readonly string[] => {
   const problems = problemsOf(verdict, state.id);
   const notes = notesOf(verdict, state.id);
@@ -98,6 +103,7 @@ const stateSection = (
   }
   lines.push(
     `- verdict: ${problems.length === 0 ? 'ok' : `FAILED — ${problems.join('; ')}`}`,
+    ...refusedLines(refusals, targetsOf(verdict, state.id)),
     ...notes.map((note) => `- note: ${note}`),
     '',
     `- re-run: \`x shot --island ${manifest.name} --state ${state.id} --json\``,
@@ -106,7 +112,10 @@ const stateSection = (
   return lines;
 };
 
-const islandSection = (pair: IslandIndexPair): readonly string[] => {
+const islandSection = (
+  pair: IslandIndexPair,
+  refusals: readonly IslandRefusal[],
+): readonly string[] => {
   const photographed = new Set(pair.verdict.expected.map((target) => target.state));
   return [
     `## ${pair.manifest.name} — ${pair.verdict.ok ? 'ok' : 'FAILED'}`,
@@ -115,7 +124,7 @@ const islandSection = (pair: IslandIndexPair): readonly string[] => {
     '',
     ...pair.manifest.states
       .filter((state) => photographed.has(state.id))
-      .flatMap((state) => stateSection(pair.manifest, pair.verdict, state)),
+      .flatMap((state) => stateSection(pair.manifest, pair.verdict, state, refusals)),
   ];
 };
 
@@ -149,7 +158,7 @@ export function renderIslandIndex(input: IslandIndexInput): string {
     '',
     ...input.blind.map((blind) => `- ${blind}`),
     '',
-    ...input.pairs.flatMap(islandSection),
+    ...input.pairs.flatMap((pair) => islandSection(pair, input.refusals ?? [])),
   ];
   return `${lines.join('\n').trimEnd()}\n`;
 }

@@ -31,6 +31,9 @@ describe('a topic spelled outside the declaration', () => {
     expect(kinds("subscribeChannelEvents('posts', { id }, handler);")).toEqual([
       'literal:subscribeChannelEvents(',
     ]);
+    expect(kinds("await nextChannelEvent('posts', { id }, { after });")).toEqual([
+      'literal:nextChannelEvent(',
+    ]);
   });
 
   test('a topic joined with + or a ${} template is reported as BUILT', () => {

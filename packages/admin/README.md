@@ -403,7 +403,7 @@ A money field posts three names. `<field>` is the amount, `<field>.currency` its
 | `price.scale` | `price` is | Posted by |
 |---|---|---|
 | a locale: `en`, `de-DE` (`de-DE:6` where the row holds more places than the currency has) | decimal text in that locale: `19.99`, `19,99` | a form this version drew |
-| nothing, or a number | minor units at that scale, whole digits only: `1999` | a script, a test, a form drawn before `As of 2026-12-24` |
+| nothing, or a number | minor units at that scale, whole digits only: `1999` | a script, a test, a form 33.2.0 or an earlier version drew |
 
 So `price=1999&price.currency=USD` is $19.99, as it always was, and a form opened before a deploy
 and sent after it means what it showed. `25.00` or `2,500` sent that way is refused, and the box comes

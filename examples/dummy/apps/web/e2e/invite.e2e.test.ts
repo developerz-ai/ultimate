@@ -113,7 +113,6 @@ describe.skipIf(noBrowser)('an invite', () => {
     await tab.waitFor(`${LIN_ROW} === ''`, 'lin to leave the roster');
 
     // The old link, opened by the account it seated: signed in, and refused.
-    await signInAs(browser.session, app, 'ada');
     await tab.pointerClick(SIGN_OUT);
     await tab.waitFor("location.pathname === '/'", 'ada to be signed out again');
     await tab.goto(link);

@@ -25,7 +25,10 @@ const stripped = async (response: Response): Promise<Response> =>
 
 const ORIGIN = 'https://app.test';
 const realFetch = globalThis.fetch;
+/** What each run of the action wrote: a text twice is a write made twice. */
 let saved: string[];
+/** The keys the app has run a write under. */
+let ran: Set<string>;
 /** Requests that left the page. */
 let asked: number;
 /** What stands between the page and the app. */
@@ -50,7 +53,10 @@ async function network(input: string, init: RequestInit): Promise<Response> {
   }
 }
 
-/** As `@ultimat3/action` answers, 25.0.0 to today: a body it cannot read is refused by code. */
+/**
+ * As `@ultimat3/action` answers, 25.0.0 to today: a body it cannot read is refused by code, and a write
+ * is run once per key. One that comes with no key is run each time it comes.
+ */
 async function app(request: Request): Promise<Response> {
   if (request.method === 'GET') return page();
   let input: { readonly text: string };
@@ -59,8 +65,10 @@ async function app(request: Request): Promise<Response> {
   } catch {
     return problem(422, 'X_BODY_INVALID');
   }
-  const known = saved.includes(input.text);
+  const key = request.headers.get('idempotency-key');
+  const known = key !== null && ran.has(key);
   if (!known) saved.push(input.text);
+  if (key !== null) ran.add(key);
   const answer = output();
   if (answer.headers.get(REPLAYED) !== null) answer.headers.set(REPLAYED, known ? '1' : '0');
   return answer;
@@ -78,6 +86,7 @@ const keyed = (): Response =>
 
 beforeEach(() => {
   saved = [];
+  ran = new Set();
   asked = 0;
   output = keyed;
   gateway = (request, next) => next(request);

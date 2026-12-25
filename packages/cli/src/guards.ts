@@ -241,7 +241,10 @@ async function runGuardModule(
   }
   const broken: Finding[] = [];
   const candidates: Finding[] = [];
-  /** A shipped guard's `severity: 'warning'` on ONE finding: how it starts to see more on `main`. */
+  /**
+   * A shipped guard's `severity: 'warning'` on ONE finding: how it starts to see more on `main`. An
+   * app's `"error"` row does not lift it: that app was green before the guard saw this.
+   */
   const reported: Finding[] = [];
   for (const candidate of returned as readonly unknown[]) {
     // Reading a candidate can throw on its own — a getter that raises, a proxy that refuses — and
@@ -265,7 +268,7 @@ async function runGuardModule(
   const gating = await dropAllowed(candidates, rows, allow.read);
   const listed = await dropAllowed(reported, rows, allow.read);
   const allowed = gating.allowed + listed.allowed;
-  // The app's row (`guards/shipped.json`) over a built-in's own severity, either way.
+  // The app's row (`guards/shipped.json`) over the severity the GUARD declares, either way.
   const reportOnly = mode === 'warning' || (mode !== 'error' && exported.severity === 'warning');
   if (reportOnly) return { findings: broken, warnings: [...gating.kept, ...listed.kept], allowed };
   // A gating guard under its `guardBaseline` (`verify-guard-baseline.ts`): a broken finding is

@@ -335,6 +335,15 @@ describe('a seat taken away', () => {
     expect(await auth.adapter.listSessions(MARA)).toEqual([]);
   });
 
+  test('of a member the org does not have is refused by that id, not as a missing org', async () => {
+    const refused = await leave(LIN).catch((error: unknown) => error);
+    expect(refused).toBeUltimateError('X_ORG_NOT_FOUND');
+    expect(refused).toMatchObject({
+      cause: `organisation "${ACME}" has no member "${LIN}"`,
+      fix: expect.stringContaining('orgMembers({'),
+    });
+  });
+
   test('is never one’s own, and never a seated owner’s', async () => {
     await expect(leave(OWNER_SEAT)).rejects.toBeUltimateError('X_ORG_SEAT_KEPT');
     const { id } = await invite('lin@postly.example', 'owner');

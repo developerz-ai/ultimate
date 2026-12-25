@@ -8,6 +8,7 @@ import {
   type Ctx,
   configureLifecycle,
   ctxOf,
+  drain,
   installLogSink,
   lifecycleState,
   markReady,
@@ -166,6 +167,74 @@ describe('holdWhileBooting', () => {
     expect(interrupted[0]).toContain('X_LIFECYCLE_DRAINED');
     expect(lines.some((line) => line.includes('"level":"error"'))).toBe(false);
     expect(sigtermListeners()).toBe(before);
+  });
+
+  // A stop that landed while a failed boot was closing its pool: exit 0 is right, it was asked for,
+  // but `code: uncoded` was all the log ever said of the failure.
+  test('an interrupted boot`s line says the error it met', async () => {
+    configureLifecycle({ deadlineMs: 200 });
+    const refusal = new TypeError('the tenant table is missing');
+    const codes: number[] = [];
+    const lines: string[] = [];
+    const releaseLogSink = installLogSink((line) => {
+      lines.push(line);
+    });
+    try {
+      await holdWhileBooting(
+        'probe',
+        async () => {
+          process.emit('SIGTERM', 'SIGTERM');
+          throw refusal;
+        },
+        { exit: (code) => codes.push(code) },
+      ).catch(() => undefined);
+    } finally {
+      releaseLogSink();
+    }
+    const [line = '', ...more] = lines.filter((one) => one.includes('interrupted by shutdown'));
+    expect(more).toEqual([]);
+    expect(JSON.parse(line)).toMatchObject({
+      level: 'info',
+      code: 'uncoded',
+      error: 'TypeError: the tenant table is missing',
+    });
+    expect(codes).toEqual([0]);
+  });
+
+  // The web role's `stop()` IS a drain, so a boot that threw after that role was up unwound into one:
+  // `ROLE=web` exited 0 for a boot that had failed, and its error was printed nowhere.
+  test('a boot whose own unwinding drained is refused by its error, and never exits 0', async () => {
+    const before = sigtermListeners();
+    const codes: number[] = [];
+    const refusal = new TypeError('a later step refused');
+    const outcome = await holdWhileBooting(
+      'probe',
+      async () => {
+        await drain('manual');
+        throw refusal;
+      },
+      { exit: (code) => codes.push(code) },
+    ).catch((error: unknown) => error);
+    expect(outcome).toBe(refusal);
+    expect(codes).toEqual([]);
+    expect(sigtermListeners()).toBe(before);
+  });
+
+  // A web pod's drain waits out its readiness grace before the first hook runs: the boot meets the
+  // stop in there, before any hook could have told it who asked.
+  test('a boot stopped inside the readiness grace is an interrupted one, exit 0', async () => {
+    configureLifecycle({ deadlineMs: 200, readinessGraceMs: 30 });
+    const codes: number[] = [];
+    await holdWhileBooting(
+      'probe',
+      async () => {
+        process.emit('SIGTERM', 'SIGTERM');
+        markReady();
+        return { stop: async () => undefined };
+      },
+      { exit: (code) => codes.push(code) },
+    ).catch(() => undefined);
+    expect(codes).toEqual([0]);
   });
 
   test('a boot that fails with no drain under way still rethrows, and never exits 0', async () => {

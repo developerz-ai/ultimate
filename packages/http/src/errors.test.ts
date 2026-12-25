@@ -45,7 +45,9 @@ describe('routeNotFound', () => {
       "'/bookings/[id]/edit'",
     );
     expect(routeIn('/orgs/3/bookings/5')).toBe("'/orgs/[id]/bookings/[id2]'");
-    // A year, a version and a slug that only starts with a digit are not ids.
+    // A year is a parameter as well: no app writes a page per year.
+    expect(routeIn('/archive/2024')).toBe("'/archive/[id]'");
+    // A version and a slug that only starts with a digit are not ids.
     expect(routeIn('/v2/docs')).toBe('/v2/docs');
     expect(routeIn('/blog/3-ways-to-book')).toBe('/blog/3-ways-to-book');
   });

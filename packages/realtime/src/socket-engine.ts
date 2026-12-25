@@ -23,9 +23,6 @@ import {
   timeoutScheduler,
 } from './thundering-herd';
 
-// The port seam is its own module; these are the names every host already imports from here.
-export { messagePort, type PortLike, type PortMessage } from './socket-port';
-
 export interface SocketEngineOptions {
   /** Dials the real socket. Production: `browserSocket(dialUrl(target))`. */
   readonly dial: (target: SyncTarget) => ClientSocket;

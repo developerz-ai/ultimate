@@ -22,16 +22,16 @@ describe('changedGuards', () => {
     expect(changedGuards(paths, SHIPPED, () => [])).toEqual(['bare-error']);
   });
 
-  test('a changed helper is every guard that imports it', () => {
-    const importers = (stem: string) =>
+  test('a changed helper is every guard that carries it', () => {
+    const carriers = (stem: string) =>
       stem === 'local-binding' ? ['native-confirm', 'raw-fetch'] : [];
-    expect(changedGuards([`${T}/guard-local-binding.ts`], SHIPPED, importers)).toEqual([
+    expect(changedGuards([`${T}/guard-local-binding.ts`], SHIPPED, carriers)).toEqual([
       'native-confirm',
       'raw-fetch',
     ]);
   });
 
-  test('a deleted guard, no longer shipped and imported by none, changes nothing', () => {
+  test('a deleted guard, no longer shipped and carried by none, changes nothing', () => {
     expect(changedGuards([`${T}/guard-gone.ts`], SHIPPED, () => [])).toEqual([]);
   });
 });

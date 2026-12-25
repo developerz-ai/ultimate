@@ -2,7 +2,7 @@
 // of the app's source: the locales are `@ultimat3/i18n`'s `loadAppCatalogs` answer, and a module
 // that will not import is a finding keyed by its app-root-relative path.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 // why: `node:` and not Bun: Bun has no API for a temporary directory (`mkdtempSync` + `tmpdir`) and
 // none for a recursive delete (`rmSync`). `node:path` comes with them — `Bun.write` takes the
 // joined path, but only `node:path` can build one.
@@ -41,6 +41,36 @@ describe('unit · loadApp', () => {
     } finally {
       configureLocales(before);
     }
+  });
+
+  // One bad import in a module the whole app reaches fails every module that reaches it. Each one
+  // read every source of the app again: 63 s for 1,000 modules, of a load that takes one.
+  test('a bad import that every module reaches is looked for once, however many reach it', async () => {
+    const dir = tempRoot('x-app-load-shared-import-');
+    const walks = async (pages: number): Promise<number> => {
+      const app = join(dir, String(pages));
+      await Bun.write(join(app, 'apps/web/shared/leaf.ts'), 'export const zz = 1;\n');
+      const layout = "import { gone } from './leaf';\nexport const layout = gone;\n";
+      await Bun.write(join(app, 'apps/web/shared/layout.ts'), layout);
+      for (let page = 0; page < pages; page += 1) {
+        const importer = "export { layout } from '../shared/layout';\n";
+        await Bun.write(join(app, `apps/web/app/p${String(page)}.ts`), importer);
+      }
+      const scan = spyOn(Bun.Glob.prototype, 'scan');
+      try {
+        const { findings } = await loadApp(app);
+        expect(findings.map((one) => one.at)).toEqual(
+          Array.from({ length: pages + 1 }, () => 'apps/web/shared/layout.ts:1'),
+        );
+        return scan.mock.calls.length;
+      } finally {
+        scan.mockRestore();
+      }
+    };
+    // The first load of a process also walks for what it then keeps, so it is not one of the two.
+    await walks(1);
+    const few = await walks(2);
+    expect(await walks(6)).toBe(few);
   });
 
   test('an app that declares catalogs is its own declaration, read once at load', async () => {

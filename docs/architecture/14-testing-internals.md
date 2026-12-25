@@ -8,10 +8,12 @@
 
 | Phase | Mechanism | Constraint |
 |---|---|---|
-| Lock | `pg_advisory_lock(hashtext(template))`, held through the clone | a clone outside it fails when the next worker's migration keeps a session on the template past Postgres's 5 s wait |
+| Lock | `pg_advisory_lock(hashtext(template))`, held through the clone, in the database `postgres` and in the admin database (`template-db-lock.ts`): an advisory lock exists in one database only, and 33.2.0 takes the second alone. The holder is named after 4 s of waiting, in a line on stderr, and after 10 minutes, which end the wait | a clone outside it fails when the next worker's migration keeps a session on the template past Postgres's 5 s wait |
 | Build the template | `CREATE DATABASE "ultimate_test_template" TEMPLATE template0`; "already exists" is tolerated | a template can outlive a run |
+| Mark | `COMMENT ON DATABASE`: its name, its oid, the server's identity and time (`template-db-mark.ts`, `template-db-claim.ts`) | started only by the acquire that created it; a found one is renewed, never marked. A copy on this server has another oid, one on another server another identity |
 | Migrate | the `migrate` callback, on every acquire | unconditional: a template found rather than created may hold an older schema |
 | Clone | `DROP DATABASE IF EXISTS "ultimate_test_template_wN" WITH (FORCE)`, then `CREATE DATABASE … TEMPLATE "ultimate_test_template"` | file-level copy, no SQL replay |
+| Sweep | a run's first acquire only, after the lock is free: up to 4 marked templates of the same family, unused for 4 hours (`template-db-sweep.ts`). One `DO` statement renames the template and checks mark, sessions and locks again under the database's own lock; then the drop | a `DROP` cannot be undone or conditioned, a rename can: the name is free or in use, never half gone. No `FORCE`, nothing waited for past 1 s of lock |
 | No admin URL | no `TEST_DATABASE_URL` or `DATABASE_URL`: a PGlite handle, `pglite://memory/<name>` | `bun test` works with nothing installed |
 | Reset between files | none here. `reusableDatabase(open)` is the opt-in: it restores a snapshot on each later acquire | it does not undo DDL a test ran |
 | Teardown | `drop()`, or `await using`: `DROP DATABASE IF EXISTS … WITH (FORCE)` | no `--keep-db` flag exists |

@@ -68,7 +68,7 @@ describe('with a shared tier, the inner one is not answered by a nearer', () => 
     registerTier(shared);
   });
 
-  test('which another server`s bust has not reached yet', async () => {
+  test("which another server's bust has not reached yet", async () => {
     expect(await inRequest(inner)).toBe(0);
     await elsewhere();
     expect(await inRequest(card)).toBe(1);
@@ -135,7 +135,7 @@ describe('with a shared tier, the inner one is not answered by a nearer', () => 
 });
 
 // `request-memo` is a tier of one request, and a bust clears only the one of the request that ran it.
-describe('with this process` tiers alone', () => {
+describe("with this process' tiers alone", () => {
   beforeEach(() => {
     registerTier(memoTier());
     registerTier(lruTier());
@@ -206,7 +206,7 @@ describe('an answer asked after a bust, that holds one from before it', () => {
     });
   };
 
-  test('its own request`s', async () => {
+  test("its own request's", async () => {
     const row = (ctx: Ctx) => readOnce(ctx, 'row', table);
     const mid = (ctx: Ctx) => readOnce(ctx, 'mid', () => row(ctx));
     expect(await filledAfter(mid, async (ctx) => void (await row(ctx)))).toBe(1);

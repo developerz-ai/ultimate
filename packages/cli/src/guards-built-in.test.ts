@@ -141,6 +141,34 @@ describe('unit · guards/shipped.json — one row per shipped guard', () => {
     );
   });
 
+  // A finding a shipped guard newly sees ships as a warning, and an app that pinned the guard to
+  // `"error"` was green before it: neither the default nor the pin fails the gate over it.
+  test('a severity on ONE finding lists that one and gates its siblings, whatever the row says', async () => {
+    const page = [
+      'export const Page = (props: { open: boolean }) => (',
+      '  <main>',
+      '    <h1>Welcome back</h1>',
+      "    <p>{props.open ? 'Close the panel' : null}</p>",
+      '  </main>',
+      ');',
+      '',
+    ].join('\n');
+    for (const row of [{}, { 'untranslated-string': 'error' }]) {
+      await withApp(
+        { [SHIPPED_GUARD_CONFIG]: config(row), 'apps/web/site/page.tsx': page },
+        async (root) => {
+          const report = await guardReport(root);
+          expect(report.findings.map((one) => one.at)).toEqual(['apps/web/site/page.tsx:3']);
+          expect(report.warnings.map((one) => one.at)).toEqual(['apps/web/site/page.tsx:4']);
+          expect(codes([...report.findings, ...report.warnings])).toEqual([
+            'X_UNTRANSLATED_STRING',
+            'X_UNTRANSLATED_STRING',
+          ]);
+        },
+      );
+    }
+  });
+
   test('a row the gate cannot read is red, never ignored', async () => {
     await withApp({ [SHIPPED_GUARD_CONFIG]: config({ 'raw-fecth': 'off' }) }, async (root) => {
       const findings = (await guardReport(root)).findings;

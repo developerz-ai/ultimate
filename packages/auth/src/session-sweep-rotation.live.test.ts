@@ -11,6 +11,7 @@ import { type Auth, authenticate, defineAuth } from './auth';
 import { postgresAuthAdapter } from './builtin-adapter';
 import {
   gate,
+  LIVE_SETUP_MS,
   LIVE_URL,
   type LiveDatabase,
   liveDatabase,
@@ -39,7 +40,7 @@ describe.skipIf(LIVE_URL === '')('live · a sweep beside a rotation in an open t
     rotating = db.connect('rotate');
     adapter = postgresAuthAdapter(sweeping);
     auth = defineAuth({ adapter });
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
     await db.drop();
   });

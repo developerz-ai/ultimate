@@ -87,7 +87,9 @@ export interface IsrController {
   regenerate(path: string, render: IsrRenderFn): Promise<IsrEntry>;
   /**
    * The page's fence is marked at once; the store's answer (`false`: it held no such page) arrives
-   * when the store does — a shared store is a round trip. Refused, it is repeated until confirmed.
+   * when the store does — a shared store is a round trip, and a listing, which finds the copies of the
+   * other builds. Refused, it is repeated until confirmed; the listing alone, it is no refusal: those copies
+   * are marked once it is made.
    */
   markStale(path: string): Promise<boolean>;
   /**
@@ -101,8 +103,8 @@ export interface IsrController {
   inflight(): number;
   store(): IsrStore;
   /**
-   * Every page this controller stores or is rendering, forgotten: flights evicted, fences marked,
-   * the store emptied — so the next request renders, never joining a render begun before. `x dev`'s
+   * Every page the store holds, whichever build's, or this controller is rendering, forgotten: flights
+   * evicted, fences marked, the store emptied — so the next request renders, never joining a render begun before. `x dev`'s
    * rebuild calls it on a save.
    */
   forgetAll(): Promise<void>;

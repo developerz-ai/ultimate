@@ -2,6 +2,7 @@
 // `diff-policy.ts`'s, which a channel's subscribe is judged by too.
 
 import { canonicalJson, isMcpExposed } from '@ultimat3/core';
+import { diffActionAnswer, diffReadAnswer } from './diff-answer';
 import type { ManifestChange } from './diff-change';
 import { diffScalar, index } from './diff-change';
 import { diffInput } from './diff-input';
@@ -9,7 +10,6 @@ import { diffMeter } from './diff-meter';
 import { diffPolicy } from './diff-policy';
 import { diffRateLimit } from './diff-rate-limit';
 import { diffDeclaredErrors } from './diff-registries';
-import { diffRows } from './diff-rows';
 import type { ActionFact, HttpPinFact, QueryFact } from './schema';
 
 export function diffActions(
@@ -28,10 +28,8 @@ export function diffActions(
       changes.push({ kind: 'breaking', path, detail: 'action removed' });
       continue;
     }
-    changes.push(...diffInput(`${path}.input`, action.input, next.input, 'input schema changed'));
-    if (canonicalJson(action.output) !== canonicalJson(next.output)) {
-      changes.push({ kind: 'breaking', path: `${path}.output`, detail: 'output schema changed' });
-    }
+    changes.push(...diffInput(`${path}.input`, action.input, next.input));
+    changes.push(...diffActionAnswer(path, action, next));
     changes.push(...diffPolicy(path, action, next));
     // Through `isMcpExposed`, not the raw field: `before` is a file parsed from disk, so an
     // older or hand-trimmed manifest can carry an absent, `null` or non-boolean `expose` that
@@ -114,23 +112,9 @@ export function diffQueries(
     // Both sides or neither: a manifest committed before queries published their input carries
     // none, and a side with nothing on it is no evidence of a change (`diff-routes.ts`'s rule).
     if (query.input !== undefined && next.input !== undefined) {
-      changes.push(...diffInput(`${path}.input`, query.input, next.input, 'input schema changed'));
+      changes.push(...diffInput(`${path}.input`, query.input, next.input));
     }
-    // `rows` on `before` proves its writer knew the field, and `after` is always this build, so a
-    // row gone from `after` is the published 200 falling back to `items: {}`: breaking, no version
-    // needed. Absent on `before` is ambiguous (older file, or newly declared) and only widens.
-    // Members, never `canonicalJson`: see `diff-rows.ts`.
-    if (query.rows !== undefined && next.rows !== undefined) {
-      changes.push(...diffRows(`${path}.rows`, query.rows, next.rows));
-    } else if (query.rows !== undefined) {
-      changes.push({
-        kind: 'breaking',
-        path: `${path}.rows`,
-        detail: 'row no longer published; the 200 is untyped',
-      });
-    } else if (next.rows !== undefined) {
-      changes.push({ kind: 'additive', path: `${path}.rows`, detail: 'row published' });
-    }
+    changes.push(...diffReadAnswer(path, query, next));
     changes.push(...diffPolicy(path, query, next));
     changes.push(...diffHttpPin(path, query.http, next.http));
     changes.push(...diffDeclaredErrors(path, query.errors, next.errors));

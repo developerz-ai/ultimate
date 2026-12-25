@@ -29,7 +29,10 @@ export interface OpenedDb {
 export interface LazyServices {
   readonly services: DevServices;
   use<T>(run: (opened: OpenedDb) => Promise<T>): Promise<T>;
-  /** `run`, a boot of this process's own over the same embedded directory, with this one closed. */
+  /**
+   * `run`, a boot of this process's own over the same embedded directory, with this one closed. One
+   * at a time, in the order asked for.
+   */
   aside<T>(run: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
@@ -143,6 +146,12 @@ export function lazyServices(input: {
   let closed = false;
   let idle: ReturnType<typeof setInterval> | undefined;
   let steppedAside: Promise<unknown> = Promise.resolve();
+  const ended = Promise.withResolvers<void>();
+  /** `boot`, or the close of this host: a boot that never ends held up what waited for it for good. */
+  const waitFor = async (boot: Promise<unknown>): Promise<void> => {
+    await Promise.race([boot, ended.promise]);
+    if (closed) throw closedHost();
+  };
 
   const start = async () => {
     // The release before this boot, whatever it answered: it reported its own failure.
@@ -207,7 +216,7 @@ export function lazyServices(input: {
       if (closed) throw closedHost();
       for (let seen: unknown; seen !== steppedAside; ) {
         seen = steppedAside;
-        await seen;
+        await waitFor(steppedAside);
       }
       // Counted in the turn of that last look, and through the look for a holder: `aside` that found
       // nobody then booted beside a call about to open the same directory.
@@ -223,10 +232,16 @@ export function lazyServices(input: {
       }
     },
     async aside<T>(run: () => Promise<T>): Promise<T> {
+      if (closed) throw closedHost();
       if (!embedded) return run();
+      // After the one before it, whatever that answered: no `users` count shows a boot under way.
+      const before = steppedAside;
       const booted = (async () => {
-        while (users > 0) await Bun.sleep(YIELD_POLL_MS);
+        await waitFor(before);
+        while (users > 0 && !closed) await Bun.sleep(YIELD_POLL_MS);
         await release();
+        // Closed while this waited: what `run` starts would have nobody left to stop it.
+        if (closed) throw closedHost();
         return run();
       })();
       // A call that comes meanwhile waits, then finds what `run` started: its lock names this process.
@@ -236,6 +251,7 @@ export function lazyServices(input: {
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
+      ended.resolve();
       // Never a boot in order to stop one, and never a throw on the way out of a release that failed.
       await release();
     },

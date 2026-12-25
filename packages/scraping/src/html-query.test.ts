@@ -48,7 +48,9 @@ describe('unit · what is this read’s own', () => {
   });
 
   test('a selector the engine has no word for is refused, never an empty answer', async () => {
-    await expect(queryHtml('<p>x</p>', 'p::before')).rejects.toThrow();
+    await expect(queryHtml('<p>x</p>', 'p::before')).rejects.toMatchObject({
+      name: 'HTMLRewriterError',
+    });
   });
 
   test.each([
@@ -100,6 +102,15 @@ describe('unit · what is this read’s own', () => {
       (size) =>
         `<p id="t">${'word '.repeat(size / 10)}</p><a aria-labelledby="${'t '.repeat(size / 4)}">`,
     ],
+    ['fields each in a label of its own', repeated('<label>a <input></label>')],
+    [
+      'fields each named by a label that is not round it',
+      numbered((at) => `<label for=i${at}>a</label><input id=i${at}>`),
+    ],
+    [
+      'one field with many labels',
+      (size) => `<input id=i>${repeated('<label for=i>a</label>')(size)}`,
+    ],
   ])(
     'time grows with the page and not with its square: %s',
     async (_what, page) => {
@@ -110,7 +121,10 @@ describe('unit · what is this read’s own', () => {
           const before = process.cpuUsage();
           await queryHtml(html, '*');
           await htmlAccessibility(html, 'a', 25);
-          best = Math.min(best, process.cpuUsage(before).user);
+          await htmlAccessibility(html, 'input', size);
+          // Both: the kernel splits a short run between them by its tick, and either alone reads 0.
+          const { user, system } = process.cpuUsage(before);
+          best = Math.min(best, user + system);
         }
         return best;
       };

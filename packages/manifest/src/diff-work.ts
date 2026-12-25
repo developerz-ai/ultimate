@@ -5,7 +5,7 @@
 import { canonicalJson } from '@ultimat3/core';
 import type { ManifestChange } from './diff-change';
 import { diffScalar, index } from './diff-change';
-import { diffInput } from './diff-input';
+import { diffPayload } from './diff-input';
 import type { JobFact, TaskFact } from './schema';
 
 export function diffJobs(
@@ -24,15 +24,7 @@ export function diffJobs(
       changes.push({ kind: 'breaking', path, detail: 'job removed' });
       continue;
     }
-    // An optional property added is additive: every in-flight payload still parses.
-    changes.push(
-      ...diffInput(
-        `${path}.input`,
-        job.input,
-        next.input,
-        'input schema changed; in-flight payloads will not parse',
-      ),
-    );
+    changes.push(...diffPayload(`${path}.input`, job.input, next.input));
     // The same failure as a removal, from the worker's side: a fleet subscribed to the old queue
     // keeps running and stops receiving this job, and the rows pile up where nobody drains them.
     changes.push(

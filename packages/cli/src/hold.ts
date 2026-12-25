@@ -7,9 +7,10 @@ import {
   DRAIN_TIMEOUT_EXIT_CODE,
   drain,
   drainExitCode,
+  failureFields,
   installSignalHandlers,
   isDraining,
-  isUltimateError,
+  type LogFields,
   logger,
   onShutdown,
   systemClock,
@@ -17,8 +18,9 @@ import {
 
 export interface HoldOptions {
   /**
-   * What to call once the release is done, with the exit code: `0`, or `DRAIN_TIMEOUT_EXIT_CODE`
-   * (70) when the drain or the release abandoned work. Omit and nothing is called.
+   * What to call once the release is done, with the exit code: `0`, `DRAIN_TIMEOUT_EXIT_CODE` (70)
+   * when the drain or the release abandoned work, or 1 when the release threw, which is logged
+   * first and rethrown after. Omit and nothing is called.
    *
    * There is exactly one caller: `runRole` in `serve.ts`, which is what `apps/web/server.ts`
    * awaits — the one entry point with nothing above it to end the process. `bin.ts` ends in
@@ -67,12 +69,28 @@ interface ArmedHold {
   readonly hold: () => Promise<void>;
   /** Uninstall the handlers and the hook without waiting for any shutdown — a boot that failed. */
   readonly disarm: () => void;
+  /** Whether the drain that ran was asked for from outside. Known once its `accept` phase began. */
+  readonly told: () => boolean;
 }
+
+/** What a hold hands `exit` when its release threw: the error is on the log line before it. */
+export const STOP_FAILED_EXIT_CODE = 1;
+
+/** A failure on a hold's line: the code by which alerts group it, then the whole of what it says. */
+const saidOf = (name: string, error: unknown): LogFields => ({
+  name,
+  code: 'uncoded',
+  ...failureFields(error),
+});
+
+/** `drain()`'s own word for a stop nobody signalled: `ServerHandle.stop()`, a failed boot's unwind. */
+const UNSIGNALLED = 'manual';
 
 /** The signal handlers and the `accept` hook, installed NOW; the release waits for `hold()`. */
 function armHold(name: string, release: () => Promise<void>, options: HoldOptions): ArmedHold {
   const uninstall = installSignalHandlers({ exit: false });
   let unregister = (): void => {};
+  let told = false;
   // The hook's own `reason`, not a stopwatch of ours: `deadlineAt` is the instant core computed
   // when the drain began, on the same real monotonic clock, so what is left of the drain's budget
   // is read off the drain's own number and never off a second one of the same length.
@@ -80,6 +98,7 @@ function armHold(name: string, release: () => Promise<void>, options: HoldOption
     unregister = onShutdown(
       `cli:${name}:hold`,
       (reason) => {
+        told = reason.signal !== UNSIGNALLED;
         resolve(reason.deadlineAt);
       },
       { phase: 'accept' },
@@ -101,7 +120,16 @@ function armHold(name: string, release: () => Promise<void>, options: HoldOption
         name,
         release,
         releaseBudgetMs(deadlineAt - systemClock.monotonic()),
-      );
+      ).catch((error: unknown): never => {
+        // Said here, where it is known to be the stop: past `runRole` it read `ultimate boot failed`,
+        // for a process that had served. Exits whatever the log line does, or that word comes back.
+        try {
+          if (options.exit !== undefined) logger.fatal('ultimate stop failed', saidOf(name, error));
+        } finally {
+          options.exit?.(STOP_FAILED_EXIT_CODE);
+        }
+        throw error;
+      });
       // 70, never 0, when the drain or this release abandoned work: the exit code is the
       // platform's only record that a write may be half done (core's `drainExitCode`).
       options.exit?.(released ? drainExitCode() : DRAIN_TIMEOUT_EXIT_CODE);
@@ -114,6 +142,7 @@ function armHold(name: string, release: () => Promise<void>, options: HoldOption
       unregister();
       uninstall();
     },
+    told: () => told,
   };
 }
 
@@ -149,19 +178,19 @@ export async function holdWhileBooting<T extends { stop(): Promise<void> }>(
     // A boot that failed BECAUSE a drain began under it — a rollout superseding a pod still
     // booting, whose server then met `markReady()`'s `X_LIFECYCLE_DRAINED` — is a pod doing what
     // it was told: finish the drain, say so once at info, exit `drainExitCode()`. It printed a stack trace and
-    // exited non-zero, twice a week in production, paging on a normal rollout. A failure with no
-    // drain under way is still the boot's own refusal, rethrown untouched.
-    if (isDraining() && options.exit !== undefined) {
-      await drain();
-      armed.disarm();
-      logger.info('ultimate boot interrupted by shutdown', {
-        name,
-        code: isUltimateError(error) ? error.code : 'uncoded',
-      });
+    // exited non-zero, twice a week in production, paging on a normal rollout.
+    //
+    // Joined before it is judged: the drain names who asked in its `accept` phase, which a web pod
+    // reaches only past its readiness grace. One nobody asked for is this boot's own unwinding — a
+    // web server's `stop()` is a drain — and its failure is the refusal, rethrown untouched: read
+    // as a stop, `ROLE=web` exited 0 for a boot that had failed.
+    if (isDraining() && options.exit !== undefined) await drain();
+    armed.disarm();
+    if (armed.told() && options.exit !== undefined) {
+      // The error with it: a boot can fail by itself and meet the stop on its way out.
+      logger.info('ultimate boot interrupted by shutdown', saidOf(name, error));
       // The drain's own answer, never a literal 0: 70 when it abandoned work at its deadline.
       options.exit(drainExitCode());
-    } else {
-      armed.disarm();
     }
     // Unreachable past a real `process.exit`; a test's `exit` spy returns, and the caller still
     // sees the boot's error rather than an app that never booted.
