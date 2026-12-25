@@ -51,11 +51,11 @@ export const ISLAND_HOLD_ATTRIBUTES =
 // shown in two islands is rebuilt by whichever island holds its writer — a queued write's overlay
 // is restored inside THAT island's mount — so a reader revealed at its own mount painted the
 // record without it (#506, measured in `offline-like.e2e.test.ts`). A failed mount counts as
-// settled (`hush`): its server markup is shown rather than hidden forever.
+// settled: its server markup is shown rather than hidden forever.
 export const RUNTIME_HOLD = `
 var hs=[];document.querySelectorAll('[${ISLAND_HOLD_ATTRIBUTE}]').forEach(el=>{
 if(!el.__h){el.__h=1;hs.push(el)}});
 if(hs.length){var t,r=()=>{clearTimeout(t);hs.forEach(el=>{el.removeAttribute('${ISLAND_HOLD_ATTRIBUTE}');
 el.style.removeProperty('visibility');el.style.removeProperty('animation')})};
-t=setTimeout(r,${ISLAND_HOLD_MS});Promise.all(hs.map(el=>boot(el).then(null,hush))).then(r)}
+t=setTimeout(r,${ISLAND_HOLD_MS});Promise.all(hs.map(el=>boot(el).then(null,()=>{}))).then(r)}
 `.trim();

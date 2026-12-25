@@ -138,6 +138,16 @@ resolves empty, is the worker's own fetch as before. The preload is the browser'
 carries no `X-Ultimate-Build`, so skew is read off the answer: another build's document posts
 `AppUpdateAvailable` and the worker stops stamping its id — what a `409` did, in one round trip.
 
+**The notice is posted once, so a banner asks as it mounts**, `As of 2026-12`. An island whose script
+came late had no listener yet when the worker took over, and its page was never offered the reload.
+Post `{ type: APP_UPDATE_MESSAGE }` to `navigator.serviceWorker.controller` after adding the `message`
+listener; the worker answers that page with the same message, naming the build the server answered
+with last. Compare `to` with the page's own build as before: a page that is current is told its own.
+
+The banner's own script can be the one a deploy took away. The hydration runtime then marks the island
+`data-x-failed="404"`, and nothing else on the page can speak: render the offer to reload inside the
+banner's island, hidden, and let a stylesheet show it under `[data-x-failed='404']`.
+
 **The install fill is throttled**, `As of 2026-09`: `PRECACHE_CONCURRENCY` (4) entries in flight,
 never every entry at once — the fill runs on the first visit, on the connection the first click needs.
 An entry whose answer carries another build's `X-Ultimate-Build` is not stored, `As of 2026-10-02`:

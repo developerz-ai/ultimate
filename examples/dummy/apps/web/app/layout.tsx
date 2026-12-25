@@ -80,7 +80,13 @@ export function Layout(props: {
         </form>
       </header>
 
-      <props.banner label={t('errors.updateAvailable')} action={t('errors.updateAction')} />
+      <props.banner label={t('errors.updateAvailable')} action={t('errors.updateAction')}>
+        {/* A deploy can take the banner's own script away, and then nothing is left on the page to
+              offer the reload. This is there from the start, and the stylesheet alone shows it. */}
+        <p class={styles.outdated} data-role="outdated" role="status">
+          {t('errors.pageOutdated')} <a href={props.here}>{t('errors.updateAction')}</a>
+        </p>
+      </props.banner>
 
       <main class={styles.main}>{props.children}</main>
 

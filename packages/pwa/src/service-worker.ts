@@ -204,7 +204,8 @@ const RETAINED=${JSON.stringify(retainedCaches(retained))};
 const NEVER_CACHE=${JSON.stringify(neverCache)};
 const BUILD_HEADER=${JSON.stringify(BUILD_ID_HEADER)};
 const SCOPE_HEADER=${JSON.stringify(CLIENT_SCOPE_HEADER)};
-let SKEWED=false;`.trim();
+let SKEWED='';
+let SERVER=BUILD_ID;`.trim();
 }
 
 function retainedCaches(buildIds: readonly string[]): readonly string[] {
@@ -326,7 +327,7 @@ self.addEventListener('fetch',(event)=>{
   // A navigation's preload is the browser's own request, so it carries no build id: skew is read
   // off the ANSWER instead (seenBuild), which is the new build's document in one round trip.
   const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;
-  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>healSkew(req,res));
+  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>{if(!rule.a&&FROM_NETWORK.has(res))heard(res);return healSkew(req,res)});
   event.respondWith(answer);
   // After the answer, never before it: a visit THIS build served is when a missing entry can be had.
   if(isVisit(req))event.waitUntil(answer.then((res)=>{if(res.ok&&ours(res))return refill(FROM_NETWORK.has(res))}).catch(()=>{}));
@@ -339,10 +340,17 @@ function passThrough(event){
   if(event.request.mode!=='navigate'||!event.preloadResponse)return;
   event.respondWith(net(event.request,event.preloadResponse));
 }
-function seenBuild(res){
+// The build of the server's latest answer. Never a cached copy's, nor an asset's: the browser's own
+// cache hands those over with the headers they were stored with.
+function heard(res){
   const server=res.headers.get(BUILD_HEADER);
+  if(server!==null)SERVER=server;
+  return server
+}
+function seenBuild(res){
+  const server=heard(res);
   if(SKEWED||server===null||server===BUILD_ID)return;
-  SKEWED=true;
+  SKEWED=server;
   self.clients.matchAll({type:'window'}).then((cs)=>{for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server})}).catch(()=>{});
 }
 function withBuild(headers){
@@ -360,7 +368,7 @@ async function healSkew(req,res){
   // waiting worker takes over only when every client is released, and the refusal page is
   // what the client is now holding, so the app that would post skip-waiting never runs.
   // Answering the request for real is what breaks that loop.
-  SKEWED=true;
+  SKEWED=server;
   const cs=await self.clients.matchAll({type:'window'});
   for(const c of cs)c.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:server});
   return fetch(new Request(req,{headers:withBuild(req.headers)}));
@@ -375,6 +383,12 @@ async function healSkew(req,res){
  * Silent, too: no rejection, no request, no log. The worker answers it by telling EVERY open tab
  * to drain (`drainOutbox`), because the outbox lives in the pages, not here.
  *
+ * `AppUpdateAvailable` is a QUESTION here, answered with the build the server named last (`SERVER`),
+ * this worker's own until it names one. The notice itself goes out once, and an island that mounted
+ * after it never heard that its page was stale. Not `SKEWED`, which holds the first other build for
+ * good: while a deploy rolls, a server on its way out answers too, and every page of the new build
+ * would be offered a reload that leads to itself.
+ *
  * Gated on the capability, because `drainOutbox` is only emitted with `backgroundSyncSource`. An
  * unconditional branch would answer the message with a `ReferenceError` inside `waitUntil`, which
  * the page that sent it cannot catch, in every app that leaves `backgroundSync` off.
@@ -387,6 +401,7 @@ function messageBlock(backgroundSync: boolean): string {
 self.addEventListener('message',(event)=>{
   const d=event.data||{};
   if(d.type==='skip-waiting')self.skipWaiting();
+  if(d.type===${JSON.stringify(APP_UPDATE_MESSAGE)})event.source&&event.source.postMessage({type:${JSON.stringify(APP_UPDATE_MESSAGE)},to:SERVER});
   if(d.type==='build-id')event.source&&event.source.postMessage({type:'build-id',buildId:BUILD_ID});
   if(d.type===${JSON.stringify(CLEAR_PAGES_MESSAGE)})event.waitUntil(clearPages().then(()=>event.source&&event.source.postMessage({type:${JSON.stringify(PAGES_CLEARED_MESSAGE)}})));${flush}
 });`.trim();

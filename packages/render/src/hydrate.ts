@@ -53,8 +53,9 @@ export const IDLE_HYDRATE_TIMEOUT_MS = 2_000;
 export const ISLAND_MOUNTED_ATTRIBUTE = 'data-x-mounted';
 
 /**
- * Set by the runtime when `mount()` REJECTED, to the error's message. A failed island and one still
- * loading are the two states an agent most needs to tell apart, and with a success marker alone
+ * Set by the runtime when `mount()` REJECTED, to the error's message, or when the chunk never
+ * arrived: to the status the server refused it with (`404`), else to the import's message. A failed
+ * island and one still loading are the two states an agent most needs to tell apart, and with a success marker alone
  * they are the same absence.
  */
 export const ISLAND_FAILED_ATTRIBUTE = 'data-x-failed';
@@ -135,16 +136,26 @@ export function requiredStrategies(
 //
 // `el.__r`: the chunk never ARRIVED, so nothing of the island ran and the next `boot` asks again.
 // A dropped connection is not the page's end; without it one failed request left the island dead
-// until a reload. A visitor asks (a press, a scroll back into view), and the runtime asks ONCE by
-// itself (`el.__a`): an island that draws nothing until it is used, a palette or a toast region, has
-// nothing to press. Once and not in a loop: a chunk a deploy took away is a 404 for good. A `mount()`
-// that threw is not run again.
+// until a reload. A visitor asks (a press, a scroll back into view), and the runtime asks by itself:
+// an island that draws nothing until it is used, a palette or a toast region, has nothing to press.
+// A `mount()` that threw is not run again.
 //
-// It looks at the entry's own answer first, one to three seconds later: an import says only that it
-// failed, and a limit says in `retry-after` when it lets go (no header is `null`, so no wait). The
-// moment is random, or every page that was refused together would knock together. With no connection
-// the look fails and only a visitor asks. The entry may be fine and a chunk it imports the one that
-// failed: the browser asks for that one again too.
+// `look` asks for the entry's own answer first, one to three seconds later: an import says only that
+// it failed, and a limit says in `retry-after` when it lets go (no header is `null`, a date is `NaN`:
+// no wait). The answer decides:
+//   nobody, or a 5xx    the server is away, as in a restart: look again, after a pause twice as long,
+//                       up to 16 to 48 s. Asked once and no more, an island whose script was on its
+//                       way when a deploy began stayed dead behind a server that was back.
+//   a refusal (4xx)     import once and leave it: a chunk a deploy took away is a 404 for good. The
+//                       failure marker then holds the status, so a stylesheet can tell an island that
+//                       is gone from one that is waited for: the banner that offers the reload is an
+//                       island too, and a script of its own could be the one that is missing.
+//   the file            import; failed all the same, the connection broke again or a chunk it imports
+//                       is the one missing (the browser asks for that one again too): three more
+//                       looks, which `el.__a` counts.
+// `ws` holds who waits for which script, so a list of forty islands is ONE question and one timer,
+// however long the server is away. Every pause is random, or all the pages a restart cut off would
+// knock together.
 //
 // Every byte here is on every page with an island, so the text is written short: arrows, spreads and
 // `NodeList.forEach`, which a browser that runs `type="module"` has.
@@ -157,23 +168,28 @@ export function requiredStrategies(
 // `mountOver` carries a marked one alone into the live island. A value the browser restored on Back
 // fires neither, and is nobody's edit.
 const RUNTIME_PRELUDE = `
-if(!self.${ISLAND_EDITED_PROPERTY}){self.${ISLAND_EDITED_PROPERTY}=1;['input','change'].forEach(n=>addEventListener(n,v=>{if(v.isTrusted)v.target.${ISLAND_EDITED_PROPERTY}=1},true))}
+self.${ISLAND_EDITED_PROPERTY}||(self.${ISLAND_EDITED_PROPERTY}=1,['input','change'].forEach(n=>addEventListener(n,v=>{if(v.isTrusted)v.target.${ISLAND_EDITED_PROPERTY}=1},true)));
 function boot(el){var e=el.getAttribute('data-x-entry');
 if(!e)return Promise.resolve();if(el.__x&&!el.__r)return el.__x;el.__r=0;
 var p=el.querySelector(':scope>script[data-x-props]');
-if(!p){p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]');if(p&&p.closest('[data-x-island]'))p=null}
-var props=p?JSON.parse(p.textContent||'{}'):{};
-return el.__x=import(e).then(m=>m.mount(el,props),x=>{el.__r=1;el.__a=el.__a||setTimeout(()=>fetch(e).then(r=>setTimeout(()=>boot(el).catch(hush),r.headers.get('retry-after')*1e3),hush),1e3+2e3*Math.random());throw x}).then(
-r=>{el.removeAttribute('${ISLAND_FAILED_ATTRIBUTE}');el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
-x=>{el.setAttribute('${ISLAND_FAILED_ATTRIBUTE}',x&&x.message||'1');throw x})}
-function each(s,f){document.querySelectorAll(s).forEach(el=>{if(!el.__v){el.__v=1;f(el)}})}
-function hush(){}
+if(!p&&(p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]'))&&p.closest('[data-x-island]'))p=0;
+p=JSON.parse(p&&p.textContent||'{}');
+return el.__x=import(e).then(m=>m.mount(el,p),x=>{el.__r=1;ask(el,e);throw x}).then(
+r=>{el.removeAttribute(F);el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
+x=>{el.setAttribute(F,el.__r&&el.__a>9?el.__a:x&&x.message||'1');throw x})}
+var F='${ISLAND_FAILED_ATTRIBUTE}',ws={};
+function ask(el,e){el.__a>3||(el.__a=-~el.__a,ws[e]?ws[e].push(el):look(e,1,0,ws[e]=[el]))}
+function look(e,w,s,q){setTimeout(()=>{q.some(l=>l.__r)?fetch(e).then(r=>{
+s=r.headers.get('retry-after')*1e3||0;if(r.status>499)throw s;
+setTimeout(()=>{ws[e]=0;q.forEach(l=>{r.ok||(l.__a=r.status);boot(l).catch(()=>{})})},s)
+}).catch(s=>look(e,w<16?w*2:w,+s||0,q)):ws[e]=0},s+w*(1e3+2e3*Math.random()))}
+function each(s,f){document.querySelectorAll(s).forEach(el=>el.__v||f(el,el.__v=1))}
 `.trim();
 // `each` visits an island root ONCE per tab (`el.__v`): the client router (`navigation-swap.ts`)
 // re-runs this same runtime over every body it swaps in, and an island it carried across
 // (`data-x-persist`) must not get a second `catchUp` — its listeners would replay every later click
 // twice. One bootstrap path, safe to run again, instead of a second mount API for the router.
-// `hush` above: `boot` rethrows, so every runtime below has to terminate the chain it starts or
+// `boot` rethrows, so every runtime below has to terminate the chain it starts or
 // the page reports an unhandled rejection for a failure it already recorded on the element.
 
 // `idle` hydrates on the browser's schedule, not the visitor's, so its server-rendered controls
@@ -184,7 +200,7 @@ function hush(){}
 const RUNTIME_IDLE = `
 each('[data-x-hydrate="idle"]',el=>{
 var go=catchUp(el);
-if('requestIdleCallback'in window)requestIdleCallback(go,{timeout:${IDLE_HYDRATE_TIMEOUT_MS}});else setTimeout(go,1)})
+self.requestIdleCallback?requestIdleCallback(go,{timeout:${IDLE_HYDRATE_TIMEOUT_MS}}):setTimeout(go,1)})
 `.trim();
 
 // Watched until the boot is over, not until it starts: a chunk that never arrived (`el.__r`) is asked
@@ -251,22 +267,20 @@ io.observe(el)})
 // and detaches instead of queueing: the press reaches its target natively, once.
 const RUNTIME_CATCH_UP = `
 function path(el,t){var p=[t&&t.tagName];
-for(;t&&t!==el&&t.parentNode;t=t.parentNode)p.unshift([...t.parentNode.children].indexOf(t));
-return t===el?p:null}
+for(;t&&t!=el&&t.parentNode;t=t.parentNode)p.unshift([...t.parentNode.children].indexOf(t));
+return t==el?p:null}
 function aim(el,ev,p){var t=ev.target;if(t&&el.contains(t))return t;
-var x=ev.clientX,h=typeof x==='number'&&ev.detail!==0?document.elementFromPoint(x,ev.clientY):null;
+var x=ev.clientX,h=x!=null&&ev.detail!=0?document.elementFromPoint(x,ev.clientY):null;
 if(h&&el.contains(h))return h;
 for(var n=el,i=0;p&&n&&i<p.length-1;i++)n=n.children[p[i]];
-return p&&n&&n.tagName===p[p.length-1]?n:el}
-function catchUp(el){var evs=(el.getAttribute('data-x-events')||'click').split(' ');
-var q=[],done=false;
-var off=()=>{done=true;evs.forEach(n=>el.removeEventListener(n,on,true));q=[]};
-var go=()=>{boot(el).then(()=>{var r=q;off();
-r.forEach(e=>{var ev=e[0],c=new ev.constructor(ev.type,ev);aim(el,ev,e[1]).dispatchEvent(c)})},
-()=>{el.__r?q=[]:off()})};
-var on=ev=>{if(done)return;if(el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!==null){off();return}
+return p&&n&&n.tagName==p[p.length-1]?n:el}
+function catchUp(el){var evs=(el.getAttribute('data-x-events')||'click').split(' '),q=[],done,
+off=()=>{done=1;evs.forEach(n=>el.removeEventListener(n,on,1));q=[]},
+go=()=>{boot(el).then(()=>{var r=q;off();
+r.forEach(([ev,p])=>aim(el,ev,p).dispatchEvent(new ev.constructor(ev.type,ev)))},()=>{el.__r?q=[]:off()})},
+on=ev=>{if(done||el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!=null)return off();
 q.push([ev,path(el,ev.target)]);go()};
-evs.forEach(n=>el.addEventListener(n,on,true));return go}
+evs.forEach(n=>el.addEventListener(n,on,1));return go}
 `.trim();
 
 const RUNTIME_INTERACTION = `
@@ -312,7 +326,10 @@ const runtimeBody = (
     ...RUNTIME_ORDER.filter((strategy) => needed.has(strategy)).map(
       (strategy) => RUNTIME_PARTS[strategy],
     ),
-  ].join('\n');
+  ]
+    // Broken into lines for whoever reads this file: every line ends where none is needed.
+    .map((part) => part.replaceAll('\n', ''))
+    .join('\n');
 
 /** Whether any island the runtime boots is held — a `never` island boots nothing to reveal it. */
 const holds = (directives: readonly IslandDirective[]): boolean =>
