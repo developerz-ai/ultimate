@@ -18,6 +18,16 @@
   }
 }
 
+// What it covers there, for what the page scrolls to (`reset.scss`): one row, or the three its
+// buttons wrap to on a phone.
+html:has(.bar:not([data-count='0'])) {
+  --edge-selection: #{t.touch(bar)};
+
+  @include t.respond-down(md) {
+    --edge-selection: calc(3 * #{t.touch(bar)});
+  }
+}
+
 .count {
   margin: 0;
   color: t.role('fg-strong');
