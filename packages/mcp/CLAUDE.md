@@ -256,8 +256,8 @@ import. The CLI wires it.
 - `transport-stdio.ts` never writes stdout except the wire (diagnostics → stderr) and caps one
   message at `DEFAULT_STDIO_LINE_LIMIT` (1 MiB, bytes): one `-32600` frame, the rest of that line discarded.
   Full rule: `docs/history/mcp.md`.
-- **`mcpOAuthClient().begin` refuses an endpoint that is not `https:`** (loopback `http:` aside,
-  RFC 8252): the authorize URL is rendered as a link, so `javascript:` would run in the app's origin.
+- **`mcpOAuthClient()`: `begin` refuses an endpoint that is not `https:`** (loopback aside), as a
+  `javascript:` link would run in the app's origin; `exchange` judges `iss`: `docs/history/mcp.md`.
 - New mutating tool ⇒ set `destructive: true`, or it is metered as cheap read chatter.
 - **Invalid arguments are an `isError` RESULT (`X_INPUT_INVALID`), `As of 22.10`** — clients hide a
   `-32602` from the model. Audit outcome stays `invalid-args`. `-32602` only for a call that is not

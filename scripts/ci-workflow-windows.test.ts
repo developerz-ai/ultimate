@@ -66,9 +66,13 @@ describe('unit · ci.yml · the windows job runs in PowerShell, from a default-a
     ) as { readonly runs?: { readonly steps?: readonly Step[] } };
     // The `lock_*` steps compute the install cache's key (`ci-workflow-shape-caches.test.ts`
     // holds them): one command in both shells, so the install is the only run that differs.
-    const runs = (composite.runs?.steps ?? []).filter(
+    const commands = (composite.runs?.steps ?? []).filter(
       (step) => step.run !== undefined && !text(step.id).startsWith('lock_'),
     );
+    // A step for Linux alone never runs on Windows, so it may hold no install the others lack.
+    const linuxOnly = commands.filter((step) => text(step.if) === "runner.os == 'Linux'");
+    expect(linuxOnly.filter((step) => text(step.run).includes('install'))).toEqual([]);
+    const runs = commands.filter((step) => !linuxOnly.includes(step));
     const onWindows = runs.filter((step) => text(step.if) !== "runner.os != 'Windows'");
     expect(onWindows.map((step) => step.shell)).toEqual(['pwsh']);
     expect(onWindows.map((step) => text(step.if))).toEqual(["runner.os == 'Windows'"]);
