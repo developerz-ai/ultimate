@@ -120,7 +120,7 @@ either: reads and writes run on `@ultimat3/entity`'s hand-written `postgresDrive
 |---|---|
 | `packages/db/migrations/<id>.sql` | the `up`, then a lone `-- down` line, then the reverse |
 | `packages/db/migrations/<id>.snapshot.json` | the schema this migration leaves behind — what the *next* `x db gen` diffs against |
-| `packages/db/migrations/<id>.hash` | the hash `x verify`'s `drift` step checks: the loaded entity **registry** plus every non-test file under `packages/db/src` — the registry half sees what `describe()` means, the source half sees a seed or helper edit |
+| `packages/db/migrations/<id>.hash` | the hash `x verify`'s `drift` step checks: the loaded entity **registry** plus the files under `packages/db/src` — the registry half sees what `describe()` means, the source half sees a seed or SQL kept as text. Left out are the tests and what only tests import: `*.test.ts`, `*.fixture.ts`, `*-fixture.ts` and a folder called `testing/` |
 
 **Plus the schema dump** — `packages/db/schema/`, the whole schema as SQL, one file per table, rewritten on every `x db gen` and `x db migrate` and held by the `drift` step (`X_SCHEMA_DUMP_DRIFT`). Layout, limits and what it is not: [Migrations and backfills → The schema dump](Migrations-And-Backfills#the-schema-dump).
 
@@ -140,10 +140,11 @@ unappliable.
 **The schema dump against the newest snapshot** (`As of 2026-11-02`, `drift`, no database) is `X_DB_DRIFT`: a column in `packages/db/schema/04_tables/<t>.sql` no snapshot records means an applied migration was edited and regenerated. A table hand-written SQL names is exempt.
 
 **`X_DB_DRIFT` has two detectors, and each answers what the other cannot.** `x verify`'s `drift`
-step hashes the loaded entity **registry** plus the bytes of every non-test file under
-`packages/db/src` against the `.hash` sidecars — no database, so it runs in a CI with nothing
+step hashes the loaded entity **registry** plus the bytes of the files under `packages/db/src`
+against the `.hash` sidecars — no database, so it runs in a CI with nothing
 listening, and it catches "you edited an entity and never generated". The registry half sees an
-entity declared under `apps/`; the source half sees a seed or helper edit. Bytes, not meaning: a
+entity declared under `apps/`; the source half sees a seed edit, and no test helper's: name one
+`*.fixture.ts` or keep it in `testing/`. Bytes, not meaning: a
 formatter pass over `packages/db/src` after `x db gen` moves the hash too, and `x db gen` answers
 "no migration needed" and re-records it. `x db migrate` diffs
 the live catalog against the `x_migrations` ledger — a database, so it runs only where one is open,

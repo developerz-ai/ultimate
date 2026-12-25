@@ -12,6 +12,7 @@ import type { Runner } from './exec';
 import { exec } from './exec';
 import { notInstalled, RUN_INSTALLED } from './installed-tool';
 import { VERIFY_STEPS } from './verify-checks';
+import { VERIFY_FLOOR_FILE } from './verify-floor';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -26,17 +27,24 @@ const bare = (): string => {
 
 /** `bunx` as this Bun has it, with no tool of this repository on its PATH; a name nobody has. */
 const real: Runner = ([, ...words], { cwd }) =>
-  exec(['bunx', ...words.map((word) => (word === 'biome' || word === 'tsc' ? NOBODYS : word))], {
+  exec(['bunx', ...words.map((word) => (TOOLS.includes(word) ? NOBODYS : word))], {
     cwd,
     env: { PATH: dirname(Bun.which('bunx') ?? '') },
   });
+const TOOLS = ['biome', 'tsc', 'tsgo'];
 const NOBODYS = 'x-tool-nobody-publishes';
 
 describe('the gate in an app with no install', () => {
-  test.each(['lint', 'typecheck'] as const)(
-    '%s fetches nothing, and says what is missing',
-    async (name) => {
+  // was: "%s fetches nothing, and says what is missing"
+  test.each([
+    ['lint', 'biome', {}],
+    ['typecheck', 'tsc', {}],
+    ['typecheck', 'tsgo', { typecheckBin: 'tsgo' }],
+  ] as const)(
+    '%s fetches nothing, and names %s as missing',
+    async (name, tool, floor) => {
       const root = bare();
+      await Bun.write(join(root, VERIFY_FLOOR_FILE), JSON.stringify({ steps: [], ...floor }));
       const asked: (readonly string[])[] = [];
       const runner: Runner = (command, options) => {
         asked.push(command);
@@ -44,10 +52,10 @@ describe('the gate in an app with no install', () => {
       };
       const step = VERIFY_STEPS.find((one) => one.name === name);
       const outcome = await step?.run({ root, runner, env: {} });
-      expect(asked.map((command) => command.slice(0, 2))).toEqual([[...RUN_INSTALLED]]);
+      expect(asked.map((command) => command.slice(0, 3))).toEqual([[...RUN_INSTALLED, tool]]);
       expect(outcome?.ok).toBe(false);
       expect(outcome?.findings).toHaveLength(1);
-      expect(outcome?.findings[0]?.cause).toContain('is not installed here');
+      expect(outcome?.findings[0]?.cause).toStartWith(`${tool} is not installed here`);
       expect(outcome?.findings[0]?.fix).toStartWith('bun install   # then: x verify --only ');
     },
     30_000,

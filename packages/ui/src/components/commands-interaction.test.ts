@@ -6,7 +6,15 @@
 
 import '../theme/ambient';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
+import {
+  attachRef,
+  byTag,
+  fire,
+  nodesOf,
+  one,
+  renderNodes,
+  withAttr,
+} from '@ultimat3/core/render-nodes';
 import { syncRuntime } from '../browser-fake-fixture';
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
@@ -151,6 +159,23 @@ describe('ConfirmDialog, in an island', () => {
     await Promise.resolve();
     expect(calls).toBe(1);
     expect(closed).toBe(0);
+  });
+
+  test('the confirm button holds its content in place of the label, and nothing else names it', () => {
+    const words = { inert: true, type: 'span', props: { id: 'words', children: 'Withdraw both' } };
+    const confirmOf = (more: Record<string, unknown>) =>
+      one(
+        byTag(renderNodes(ConfirmDialog, { ...base, action: '/x', ...more }), 'button').filter(
+          ({ props }) => props['type'] === 'submit' && props['formmethod'] === undefined,
+        ),
+        'the confirm button',
+      );
+    const shown = confirmOf({ confirmContent: words });
+    expect(withAttr(nodesOf(shown.props['children']), 'id', 'words')).toHaveLength(1);
+    expect(JSON.stringify(shown.props['children'])).not.toContain(base.confirmLabel);
+    expect(shown.props['aria-label']).toBeUndefined();
+    expect(shown.props['aria-labelledby']).toBeUndefined();
+    expect(JSON.stringify(confirmOf({}).props['children'])).toContain(base.confirmLabel);
   });
 
   test('an empty confirm label is refused before anything renders', () => {

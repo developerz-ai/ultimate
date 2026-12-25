@@ -31,6 +31,13 @@ export const DB_PACKAGE = join('packages', 'db');
 const SCHEMA_GLOB = 'packages/db/src/**/*.ts';
 
 /**
+ * Code only tests import, by its name: `rows.fixture.ts`, `rows-fixture.ts`, or anything in a folder
+ * called `testing`. None of it reaches a database, and one more helper for a test used to ask for a
+ * migration, then collide with every open branch that brought one. `*.test.ts` was never hashed.
+ */
+const TEST_CODE = /[.-]fixture\.ts$|\/testing\//;
+
+/**
  * What the app's entities declare, as the registry describes them — the half `SCHEMA_GLOB` cannot
  * see. `x new` puts an entity at `apps/web/app/<feature>/entity.ts` and `packages/db/src/schema.ts`
  * merely re-exports it, so a column added there moved NO byte the glob reads: three generated
@@ -49,20 +56,36 @@ async function declaredSchemaJson(root: string): Promise<string> {
   return canonicalJson(describeEntities());
 }
 
+interface SchemaHashes {
+  readonly hash: string;
+  /** The same schema with `TEST_CODE` in it, which is what a sidecar holds from before 2026-12-25. */
+  readonly older: string;
+}
+
 /**
- * Content hash of the whole schema: the entity registry first, then every non-test file under
- * `packages/db/src`, order-independent per file path. Both halves, because they answer different
- * questions — the registry is what reaches the database, and the glob is what catches a seed or a
- * helper moving under it (which is what `reconcileSchemaHash` exists to re-record).
+ * Content hash of the whole schema: the entity registry first, then every file under
+ * `packages/db/src` but the tests and their helpers, order-independent per file path. Both halves,
+ * because they answer different questions — the registry is what reaches the database, and the glob
+ * is what catches a seed or SQL kept as text moving under it (which is what `reconcileSchemaHash`
+ * exists to re-record).
  */
 export async function schemaHash(root: string): Promise<string> {
+  return (await schemaHashes(root)).hash;
+}
+
+async function schemaHashes(root: string): Promise<SchemaHashes> {
   const glob = new Bun.Glob(SCHEMA_GLOB);
   const sources: SchemaSource[] = [];
   for await (const path of glob.scan({ cwd: root, absolute: false })) {
     if (path.includes('.test.')) continue;
     sources.push({ path, text: await Bun.file(join(root, path)).text() });
   }
-  return hashSchemaSources(await declaredSchemaJson(root), sources);
+  const declared = await declaredSchemaJson(root);
+  const schema = sources.filter(({ path }) => !TEST_CODE.test(path.replaceAll('\\', '/')));
+  return {
+    hash: hashSchemaSources(declared, schema),
+    older: hashSchemaSources(declared, sources),
+  };
 }
 
 /** One file under `SCHEMA_GLOB`: its path relative to the app root, as the OS spelled it. */
@@ -121,11 +144,15 @@ export async function writeSchemaHash(root: string, migrationId: string): Promis
 }
 
 /**
- * "Some migration recorded this hash" — the one predicate, read by the check below AND by the
+ * "Some migration recorded this schema" — the one predicate, read by the check below AND by the
  * reconcile above it. Two spellings would let `x db gen` report the sidecar written while
- * `x verify` still reports drift over the same two files.
+ * `x verify` still reports drift over the same two files. The older form of the hash counts too: an
+ * upgrade asks for nothing, and a migration merged from a branch on the older release is recorded.
  */
-const isRecorded = (records: readonly MigrationRecord[], hash: string): boolean =>
+const isRecorded = (records: readonly MigrationRecord[], { hash, older }: SchemaHashes): boolean =>
+  holds(records, hash) || holds(records, older);
+
+const holds = (records: readonly MigrationRecord[], hash: string): boolean =>
   records.some((record) => record.hash === hash);
 
 export interface HashReconciliation {
@@ -136,7 +163,7 @@ export interface HashReconciliation {
 
 /**
  * Re-record the sidecar for a migration that is already the right one. Neither half of the hash is
- * DDL-only — `SCHEMA_GLOB` covers every non-test file under `packages/db/src`, and the registry
+ * DDL-only — `SCHEMA_GLOB` covers a seed and a comment under `packages/db/src`, and the registry
  * carries invariants and tags a diff can leave empty — so an edit can move the hash with no
  * statement behind it, and `X_DB_DRIFT`'s `fix:` has to have somewhere to
  * land or the instruction is unfollowable. The caller owes the proof that the DDL genuinely did not
@@ -150,8 +177,9 @@ export async function reconcileSchemaHash(
   root: string,
   migrationId: string,
 ): Promise<HashReconciliation> {
-  const hash = await schemaHash(root);
-  if (isRecorded(await recordedHashes(root), hash)) return { hash, written: false };
+  const hashes = await schemaHashes(root);
+  const { hash } = hashes;
+  if (isRecorded(await recordedHashes(root), hashes)) return { hash, written: false };
   await Bun.write(join(root, MIGRATIONS_DIR, hashFileName(migrationId)), `${hash}\n`);
   return { hash, written: true };
 }
@@ -175,7 +203,7 @@ export async function checkSourceDrift(
   declaredEntities: DeclaredEntityCount = () => countDeclaredEntities(root),
 ): Promise<readonly Finding[]> {
   if (!existsSync(join(root, DB_PACKAGE))) return [];
-  const current = await schemaHash(root);
+  const current = await schemaHashes(root);
   const records = await recordedHashes(root);
   const latest = records.at(-1);
   if (latest === undefined) {
@@ -204,7 +232,7 @@ export async function checkSourceDrift(
   return [
     {
       code: 'X_DB_DRIFT',
-      cause: `schema hashes to ${current}, newest migration ${latest.file} recorded ${latest.hash}`,
+      cause: `schema hashes to ${current.hash}, newest migration ${latest.file} recorded ${latest.hash}`,
       fix: 'x db gen "describe the change"',
       docs: errorDocsUrl('X_DB_DRIFT'),
       at: `${DB_PACKAGE}/src`,

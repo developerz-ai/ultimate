@@ -149,8 +149,8 @@ describe('unit · x g entity writes a repo over the typed handle', () => {
     // The edges the two new imports are: db reads the entity, the slice reads the handle.
     expect(await read('packages/db/package.json')).toContain('"@gen/web": "0.0.0"');
     expect(await read('apps/web/package.json')).toContain('"@gen/db": "0.0.0"');
-    // Each one runs as printed, in the order it has to happen.
-    const next = ['bun install', 'bunx x db gen "create widgets"', 'bunx x db migrate'];
+    // In the order it has to happen; `dispatch` is what spells `x` for the reader.
+    const next = ['bun install', 'x db gen "create widgets"', 'x db migrate'];
     expect(nextOf(result.data)).toEqual(next);
     expect(result.summary).toEndWith(`next: ${next.join(' && ')}`);
   });
@@ -195,6 +195,16 @@ describe('unit · x g entity writes a repo over the typed handle', () => {
     expect(run.ok).toBe(true);
   }, 60_000);
 
+  test('the next commands are the reader’s own, in the summary and in data.next', async () => {
+    const result = await generateCommand.run({
+      ...contextFor('widget'),
+      reader: { runner: 'bunx x' },
+    });
+    const next = ['bun install', 'bunx x db gen "create widgets"', 'bunx x db migrate'];
+    expect(nextOf(result.data)).toEqual(next);
+    expect(result.summary).toEndWith(`next: ${next.join(' && ')}`);
+  });
+
   test('a second entity lands in key order, and owes no install', async () => {
     await generated('widget');
     const result = await generateCommand.run(contextFor('gadget'));
@@ -202,7 +212,7 @@ describe('unit · x g entity writes a repo over the typed handle', () => {
     expect(await read(HANDLE_FILE)).toContain(
       'const entities = {\n  // One entry per line: branches that each add one merge cleanly (x merge-driver).\n  gadgets: gadget,\n  widgets: widget,\n};',
     );
-    expect(nextOf(result.data)).toEqual(['bunx x db gen "create gadgets"', 'bunx x db migrate']);
+    expect(nextOf(result.data)).toEqual(['x db gen "create gadgets"', 'x db migrate']);
   });
 
   test('a handle with no entity set is X_DB_HANDLE_UNREGISTERED, naming both lines', async () => {

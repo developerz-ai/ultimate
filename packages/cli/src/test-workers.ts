@@ -5,6 +5,7 @@
 
 import { assert, UltimateError } from '@ultimat3/core';
 import type { TestType } from '@ultimat3/testing';
+import { runnableHere } from './cli-runner';
 import type { CpuLimit } from './cpu-limit';
 import { detectCpuLimit } from './cpu-limit';
 import { coreCap } from './heavy-cores';
@@ -204,7 +205,7 @@ export function workerFigure(bytes: number | undefined): number {
   assert(
     Number.isFinite(bytes) && bytes > 0,
     `a per-worker figure of ${String(bytes)} bytes is not a positive finite size`,
-    'bunx x heavy status   # then delete worker-peaks/ in the ledger directory it names',
+    'x heavy status   # then delete worker-peaks/ in the ledger directory it names',
   );
   return bytes;
 }
@@ -352,7 +353,9 @@ export const fileBoundWidth = (files: number, reason: string): string =>
  * Never "held by another run": the core cap narrows a run on a machine with nobody else on it.
  */
 export const reachedWidth = (peak: number, planned: number, reason: string): string =>
-  peak < planned ? msg('cli.test.narrowedWhy', { peak, planned, reason }) : reason;
+  peak < planned
+    ? msg('cli.test.narrowedWhy', { peak, planned, reason, status: runnableHere('x heavy status') })
+    : reason;
 
 /**
  * The width alone, for `cpus` cores and `total` bytes with no local core ceiling — the public
