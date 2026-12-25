@@ -6,8 +6,15 @@
 // why: Bun has no lstat, and a link must be told from the file it points at.
 import { lstatSync } from 'node:fs';
 import { NOTES_DIR, UNRELEASED_PATH } from './changelog-format';
-import { misfiled, stillPending } from './changelog-pending';
-import { type ChangelogSection, type LineOrigin, parseChangelog } from './changelog-sections';
+import { BULLET, misfiled, stillPending } from './changelog-pending';
+import {
+  type Changelog,
+  type ChangelogSection,
+  type LineOrigin,
+  lineOrigin,
+  parseChangelog,
+  UNRELEASED,
+} from './changelog-sections';
 import type { Finding } from './log';
 import { toPosix } from './posix-path';
 
@@ -27,6 +34,8 @@ export interface NotesRead {
 const NAME = /^[^/.][^/]*\.md$/;
 /** Says what a note looks like, and keeps the folder there when a release has taken every note. */
 const README = `${NOTES_DIR}/README.md`;
+/** What a file browser or an editor leaves. `.gitignore` names them, so git would never show one. */
+const LITTER = /^\.DS_Store$|\.sw[op]$/;
 
 /** Whether `path` (repo-relative) is a change's note. */
 export const isNote = (path: string): boolean =>
@@ -50,7 +59,7 @@ export async function readNotes(root: string): Promise<NotesRead> {
     const path = `${NOTES_DIR}/${name}`;
     if (isNote(path) && lstatSync(`${root}/${path}`).isFile()) {
       notes.push({ path, text: await Bun.file(`${root}/${path}`).text() });
-    } else if (path !== README) strays.push(path);
+    } else if (path !== README && !LITTER.test(name)) strays.push(path);
   }
   return { notes, strays };
 }
@@ -76,23 +85,33 @@ const lost = (path: string, said: string): Finding => ({
 
 /**
  * The pending section with every note in it: the shared file's lines first, then each note's, less
- * what `released` already holds. Each line keeps the place it is from.
+ * what is in `shipped` already. Each line keeps the place it is from.
  */
 export function withNotes(
   shared: ChangelogSection | undefined,
   notes: readonly Note[],
-  released: readonly string[],
+  shipped: ReadonlySet<string>,
 ): ChangelogSection | undefined {
   if (notes.length === 0) return shared;
   const lines = [...(shared?.lines ?? [])];
   const from = (shared?.line ?? 0) + 1;
   const origins: LineOrigin[] = lines.map((_, at) => ({ file: UNRELEASED_PATH, line: from + at }));
   for (const note of notes) {
-    for (const [at, line] of stillPending(note.text, released).split('\n').entries()) {
+    for (const [at, line] of stillPending(note.text, shipped).split('\n').entries()) {
       lines.push(line);
       origins.push({ file: note.path, line: at + 1 });
     }
   }
   const whole = parseChangelog(['# Unreleased', ...lines].join('\n'), UNRELEASED_PATH)[0];
   return whole === undefined ? shared : { ...whole, line: shared?.line ?? whole.line, origins };
+}
+
+/** Every file that still holds a pending note, the shared one included. */
+export function pendingPaths(changelog: Changelog): readonly string[] {
+  const section = changelog.find((one) => one.version === UNRELEASED);
+  if (section === undefined) return [];
+  const held = section.lines.flatMap((line, at) =>
+    BULLET.test(line) ? [lineOrigin(section, at).file] : [],
+  );
+  return [...new Set(held)];
 }

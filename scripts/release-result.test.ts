@@ -252,20 +252,27 @@ describe('releaseResult · --check', () => {
     const { result, ran } = await release(tree.path, ['--check', '9.9.9']);
     expect(result.ok).toBe(false);
     expect(result.summary).toContain('this repo is not at 9.9.9');
-    expect(result.data).toEqual({ check: '9.9.9', packages: 2, pending: [] });
+    expect(result.data).toMatchObject({ check: '9.9.9', packages: 2 });
     expect(ran).toEqual([]);
   });
 
   test('a note that came after the bump is named: its change ships now, the note with the next', async () => {
     await using tree = tempTree('release-result-');
-    await seed(tree.path);
+    await seed(tree.path, { notes: '# Unreleased\n' });
+    expect((await release(tree.path, ['--check', '1.2.0'])).result.data).toMatchObject({
+      pending: [],
+    });
+    await Bun.write(`${tree.path}/docs/changelog/unreleased.md`, NOTES);
     await Bun.write(`${tree.path}/${FOLDER}/late.md`, '### Fixed\n\n- late.\n');
     const { result } = await release(tree.path, ['--check', '1.2.0']);
-    expect(result.lines).toEqual([
-      `  next      ${FOLDER}/late.md is announced with the next release`,
-    ]);
+    const late = ['docs/changelog/unreleased.md', `${FOLDER}/late.md`];
+    expect(result.lines).toEqual(
+      late.map((path) => `  next      ${path} is announced with the next release`),
+    );
     // Both workflows read the check as `--json`, which carries no lines.
-    expect(result.data).toMatchObject({ pending: [`${FOLDER}/late.md`] });
+    expect(result.data).toMatchObject({ pending: late });
+    // Named, and nothing refused over it.
+    expect(JSON.stringify(result.findings)).not.toContain('docs/changelog/unreleased');
   });
 
   test('a value that is not semver is a bad flag, never a scan', async () => {

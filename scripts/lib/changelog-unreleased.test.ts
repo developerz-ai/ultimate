@@ -37,6 +37,8 @@ describe('unreleasedGap', () => {
     expect(finding?.cause).toContain('packages/cache/src/bus.ts');
     expect(finding?.fix).toStartWith('git diff --name-only origin/main');
     expect(finding?.fix).toContain('write docs/changelog/unreleased/');
+    // `feat/x.md` would be a folder there, which no release reads.
+    expect(finding?.fix).toContain('each "/" as "-"');
   });
 
   test('a new line in unreleased.md answers it', () => {

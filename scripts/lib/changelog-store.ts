@@ -5,7 +5,7 @@
 
 import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
 import { type Note, type NotesRead, readNotes, withNotes } from './changelog-notes';
-import { stillPending } from './changelog-pending';
+import { shippedBullets, stillPending } from './changelog-pending';
 import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
 import { toPosix } from './posix-path';
 
@@ -48,11 +48,11 @@ export function assembleChangelog(
   files: readonly ChangelogFile[],
   notes: readonly Note[] = [],
 ): Changelog {
-  const texts = files.map((file) => file.text);
-  const shared = parseChangelog(stillPending(unreleased, texts), UNRELEASED_PATH).find(
+  const shipped = shippedBullets(files.map((file) => file.text));
+  const shared = parseChangelog(stillPending(unreleased, shipped), UNRELEASED_PATH).find(
     (section) => section.version === UNRELEASED,
   );
-  const pending = withNotes(shared, notes, texts);
+  const pending = withNotes(shared, notes, shipped);
   const released = [...files]
     .sort((a, b) => newestFirst(a.path, b.path))
     .flatMap((file) => parseChangelog(file.text, file.path));

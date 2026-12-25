@@ -17,7 +17,7 @@ import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
 import { CHANGELOG_PATH, UNRELEASED_PATH } from './lib/changelog-format';
 import { highlightFindings } from './lib/changelog-highlights';
-import { type Note, noteFindings } from './lib/changelog-notes';
+import { noteFindings, pendingPaths } from './lib/changelog-notes';
 import { EMPTY_UNRELEASED, pendingFindings } from './lib/changelog-pending';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -105,9 +105,9 @@ async function checkResult(
     readonly changelog: Changelog;
     readonly today: string;
     readonly packages: number;
-    readonly notes: readonly Note[];
   },
 ): Promise<ScriptResult> {
+  const pending = pendingPaths(input.changelog);
   // The window too (wiki/Stability.md): the same rule the bump ran, so no bump PR merges past it.
   const findings = SEMVER.test(check)
     ? [
@@ -125,8 +125,8 @@ async function checkResult(
     findings,
     // A change that merged between the bump and its release ships in it, and its note does not. Named
     // and not refused: between releases a tree at its version holds such notes all the time.
-    lines: input.notes.map((note) => `  next      ${note.path} is announced with the next release`),
-    data: { check, packages: input.packages, pending: input.notes.map((note) => note.path) },
+    lines: pending.map((path) => `  next      ${path} is announced with the next release`),
+    data: { check, packages: input.packages, pending },
   };
 }
 
@@ -172,12 +172,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   const date = releaseDate(deps.now);
   const check = flagString(args, 'check');
   if (check !== undefined) {
-    return checkResult(root, check, {
-      changelog,
-      today: date,
-      packages: publishable.length,
-      notes: read.notes,
-    });
+    return checkResult(root, check, { changelog, today: date, packages: publishable.length });
   }
 
   const explicit = flagString(args, 'version');

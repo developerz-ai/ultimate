@@ -77,7 +77,7 @@ raw task saying the lane has no `next` branch. `cannot_tell` is never read as gr
    full page, so read `&page=2` before saying none) and look for the title
    `chore: release <next>` or `release: <next>`, `<next>` being `data.next`. One open is that release in
    flight: change nothing, and say so.
-2. Write the notes in `docs/changelog/unreleased.md`, under its title: `### Highlights`
+2. Write the notes in `docs/changelog/unreleased/release-<next>.md`: `### Highlights`
    first (at most five plain bullets a user cares about), then `### Added`, `### Changed` or `### Fixed`
    over what `data.shipping` lists. A Dependabot-only window names each bumped runtime dependency and
    its new range under `### Changed`. Beside each change's own note it is all the bump accepts already edited.

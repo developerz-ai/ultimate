@@ -1,7 +1,7 @@
 # Pending release notes
 
-One file per change, named like its branch or its issue: `form-leaves-the-site.md`. In it a heading
-per kind, a blank line, and what a user sees:
+One file per change, right in this folder, named like its branch (`-` for each `/`) or its issue:
+`fix-form-leaves-the-site.md`. In it a heading per kind, a blank line, and what a user sees:
 
 ```markdown
 ### Fixed

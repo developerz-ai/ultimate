@@ -76,13 +76,16 @@ export function misfiled(
   }));
 }
 
+/** The bullets the release files hold. Read once for all pending notes: both lists only grow. */
+export const shippedBullets = (released: readonly string[]): ReadonlySet<string> =>
+  new Set(released.flatMap((one) => one.split('\n').filter((line) => BULLET.test(line))));
+
 /**
  * `text` with each note a release file already holds blanked, line numbers kept, and each heading
  * that leaves empty. A union merge across a release brings shipped notes back, and promoting them
  * would announce them twice.
  */
-export function stillPending(text: string, released: readonly string[]): string {
-  const shipped = new Set(released.flatMap((one) => one.split('\n').filter((l) => BULLET.test(l))));
+export function stillPending(text: string, shipped: ReadonlySet<string>): string {
   let dropped = false;
   const lines = text.split('\n').map((line) => {
     if (line.trim() !== '' && !CONTINUATION.test(line)) dropped = shipped.has(line);

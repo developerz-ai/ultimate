@@ -59,7 +59,7 @@ export interface UnreleasedInput {
   readonly labels: readonly string[];
 }
 
-export const UNRELEASED_FIX = `git diff --name-only origin/main -- 'packages/*/src'   # then write ${NOTES_DIR}/ and your branch's name with .md: "### Added", "### Changed" or "### Fixed", a blank line, one "- " line: what a user of those packages sees; a change no user sees takes the label instead: gh pr edit --add-label no-changelog, then push again (the label is read from the run's event)`;
+export const UNRELEASED_FIX = `git diff --name-only origin/main -- 'packages/*/src'   # then write ${NOTES_DIR}/ and your branch's name, each "/" as "-", with .md: "### Added", "### Changed" or "### Fixed", a blank line, one "- " line: what a user of those packages sees; a change no user sees takes the label instead: gh pr edit --add-label no-changelog, then push again (the label is read from the run's event)`;
 
 /** The one finding this rule makes, or `undefined` when the change owes no line or wrote one. */
 export function unreleasedGap(input: UnreleasedInput): Finding | undefined {

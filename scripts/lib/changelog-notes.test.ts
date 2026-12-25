@@ -4,7 +4,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { symlinkSync } from 'node:fs'; // why: Bun makes no symbolic link.
 import { tempTrees } from '../../packages/testing/src/temp-tree';
-import { isNote, noteFindings, readNotes } from './changelog-notes';
+import { isNote, noteFindings, pendingPaths, readNotes } from './changelog-notes';
 import { breakingBySection } from './changelog-pairing';
 import { pendingBody } from './changelog-pending';
 import { assembleChangelog, loadChangelog, versionFile } from './changelog-store';
@@ -42,6 +42,18 @@ describe('readNotes', () => {
     const dir = await tree({ [`${DIR}/1971-b.md`]: FIXED, [`${DIR}/99-a.md`]: FIXED });
     const { notes } = await readNotes(dir);
     expect(notes.map((one) => one.path)).toEqual([`${DIR}/99-a.md`, `${DIR}/1971-b.md`]);
+  });
+
+  test('what a file browser or an editor left is no stray: git shows neither', async () => {
+    const dir = await tree({
+      [`${DIR}/a.md`]: FIXED,
+      [`${DIR}/.DS_Store`]: 'x',
+      [`${DIR}/.a.md.swp`]: 'x',
+      [`${DIR}/.a.md`]: FIXED,
+    });
+    const read = await readNotes(dir);
+    expect(read.notes.map((one) => one.path)).toEqual([`${DIR}/a.md`]);
+    expect(read.strays).toEqual([`${DIR}/.a.md`]);
   });
 
   test('what is no note is named, never skipped, and a link is not followed', async () => {
@@ -131,6 +143,19 @@ describe('the pending section', () => {
       [note('a.md', FIXED)],
     );
     expect(pending?.filled).toBe(false);
+  });
+
+  test('names each file that holds a note, and none a release has emptied', () => {
+    const notes = [note('a.md', FIXED), note('b.md', '### Fixed\n\n- from b.\n')];
+    expect(pendingPaths(assembleChangelog(shared, [], notes))).toEqual([
+      SHARED,
+      `${DIR}/a.md`,
+      `${DIR}/b.md`,
+    ]);
+    expect(
+      pendingPaths(assembleChangelog('# Unreleased\n', [release('- a form lands.\n')], notes)),
+    ).toEqual([`${DIR}/b.md`]);
+    expect(pendingPaths(assembleChangelog('# Unreleased\n', []))).toEqual([]);
   });
 
   test('is read from disk by every rule', async () => {

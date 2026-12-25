@@ -357,7 +357,7 @@ Each is cloned at its HEAD, upgraded by this tree's own `x upgrade` from loopbac
 and after; only a new red is a finding. The adopter canary asks the same of npm after the release.
 
 **The files in `docs/changelog/unreleased/` ARE the release notes.** Each change adds one of its own,
-named like its branch or its issue: `### Highlights`, `### Added`, `### Changed`, `### Deprecated`,
+named like its branch (`-` for each `/`) or its issue: `### Highlights`, `### Added`, `### Changed`, `### Deprecated`,
 `### Removed`, `### Fixed` or `### Security`, a blank line, and its bullets. So no two pull requests
 clash over a note, whatever was released in between. Any other line is refused by
 `bun run changelog-check --json` and by the release. Bullets in `docs/changelog/unreleased.md`, the

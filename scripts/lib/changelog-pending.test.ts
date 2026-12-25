@@ -4,7 +4,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
 import { UNRELEASED_PATH } from './changelog-format';
-import { EMPTY_UNRELEASED, pendingBody, pendingFindings, stillPending } from './changelog-pending';
+import {
+  EMPTY_UNRELEASED,
+  pendingBody,
+  pendingFindings,
+  shippedBullets,
+  stillPending,
+} from './changelog-pending';
 import { repoRoot, run } from './run';
 
 const body = (text: string): string => pendingBody(text.split('\n').slice(1));
@@ -48,15 +54,17 @@ describe('unit · changelog-pending · a note a release holds is shipped', () =>
 
   test('it and the heading it leaves empty go, and every other line keeps its number', () => {
     const text = '# Unreleased\n\n### Added\n\n- new\n\n### Fixed\n\n- old\n  its second line\n';
-    const left = stillPending(text, [RELEASE]);
+    const left = stillPending(text, shippedBullets([RELEASE]));
     expect(left.split('\n')).toHaveLength(text.split('\n').length);
     expect(left.trimEnd()).toBe('# Unreleased\n\n### Added\n\n- new');
   });
 
   test('a note no release holds stays, beside one that shipped', () => {
     const text = '# Unreleased\n\n### Fixed\n\n- old\n  its second line\n- old, but longer\n';
-    expect(body(stillPending(text, [RELEASE]))).toBe('### Fixed\n\n- old, but longer');
-    expect(stillPending(text, [])).toBe(text);
+    expect(body(stillPending(text, shippedBullets([RELEASE])))).toBe(
+      '### Fixed\n\n- old, but longer',
+    );
+    expect(stillPending(text, shippedBullets([]))).toBe(text);
   });
 });
 
@@ -129,8 +137,8 @@ describe('two real branches that each add a note merge with no conflict', () => 
     const old = '# Unreleased\n\n### Fixed\n\n- old\n';
     const text = await merged(old, EMPTY_UNRELEASED, `${old}- new\n`);
     expect(bullets(text)).toEqual(['- new', '- old']);
-    expect(body(stillPending(text, ['## 1.0.0 - 2026-11-10\n\n### Fixed\n\n- old\n']))).toBe(
-      '### Fixed\n\n- new',
-    );
+    expect(
+      body(stillPending(text, shippedBullets(['## 1.0.0 - 2026-11-10\n\n### Fixed\n\n- old\n']))),
+    ).toBe('### Fixed\n\n- new');
   });
 });
