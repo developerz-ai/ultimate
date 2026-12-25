@@ -32,7 +32,7 @@ import { isRow, type JsonValue, type LiveRow } from './json';
 import type { LiveQueryDefinition, SnapshotResult } from './live-contract';
 import { liveRecords } from './live-record-type';
 import { type IncrementalMatcher, matcherFor } from './matcher-bridge';
-import { authorizeWithPolicy, visibleWithPolicy } from './policy-gate';
+import { authorizeWithPolicy, talliedRowGate } from './policy-gate';
 
 export interface LiveDefinitionOptions {
   /**
@@ -237,7 +237,7 @@ export function liveQueryDefinition(
     // with no actor is the anonymous reader, keyed by its address as an unauthenticated HTTP read is.
     spend: ({ actor, clientAddress, nowMs }) =>
       spendQueryLimit(target, { actor: actor ?? anonymousActor(), clientAddress, nowMs }),
-    visible: visibleWithPolicy(target.policy, {
+    visible: talliedRowGate(target.policy, {
       query: name,
       ctx: options.ctx,
       relation: relationOf,

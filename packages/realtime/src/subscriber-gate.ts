@@ -280,7 +280,7 @@ export class SubscriberGate {
     tally: RowTally,
   ): Promise<boolean> {
     try {
-      // `tally` is `visibleWithPolicy`'s to write; a definition of an app's own never sees it.
+      // `tally` is `talliedRowGate`'s to write; a definition of an app's own never sees it.
       const asked = { actor: who.actor, row, input: target.input, tally };
       return await target.definition.visible(asked);
     } catch (error) {

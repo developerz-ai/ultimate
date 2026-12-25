@@ -85,10 +85,19 @@ function rowInScope(
  * Row gate for `LiveQueryDefinition.visible`: the subscriber's scope, then the rule. Called once per
  * subscriber per row — never once per query. The row travels as `row`, the same field an HTTP or job
  * row rule reads: a predicate is written once as `({ actor, row }) => …` and works on every surface.
- * `tally` is `subscriber-gate.ts`'s, which reads off it whether the rule answered about any row. A row
- * out of scope is not on it: the same read over HTTP never returns that one.
  */
 export function visibleWithPolicy<R extends LiveRow = LiveRow>(
+  policy: QueryPolicy,
+  options: GateOptions,
+): (args: { actor: Actor | null; row: R; input: JsonValue }) => Promise<boolean> {
+  return talliedRowGate<R>(policy, options);
+}
+
+/**
+ * The same gate with `subscriber-gate.ts`'s `tally`, which reads off it whether the rule answered about
+ * any row. A row out of scope is not on it: the same read over HTTP never returns that one.
+ */
+export function talliedRowGate<R extends LiveRow = LiveRow>(
   policy: QueryPolicy,
   options: GateOptions,
 ): (args: { actor: Actor | null; row: R; input: JsonValue; tally?: RowTally }) => Promise<boolean> {
