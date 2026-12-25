@@ -1,0 +1,25 @@
+name: tmp-in-memory
+description: /tmp in memory, so that no test waits for the runner's disk.
+
+# On ext4 a file that replaces another by a rename goes to the disk at once, and the rename waits
+# for it; so do the truncate and the remove of a file just written. git replaces its config, its
+# index and its refs with every command, so a test with a repository or two of its own waits for the
+# disk 24 times. A runner's disk is quick as a rule. One of 21 stood still for 100 s (2026-12-25),
+# up to 7.2 s for one small write, and in `packages (4/8)` two such tests had been past their 5 s in
+# one job.
+#
+# Measured on a disk with a runner's mount options, its writes held for 1.5 s each: the same two,
+# `affected-base` and `schema-drift-rule`, were red five times in five, the first at 0.5 s already.
+# In memory both took their usual time, under a second. ext4's `noauto_da_alloc` was not enough: git
+# also asks for its packs to be on the disk.
+#
+# What the tests keep there: 0.9 GB at most, in `gate (e2e-1)`, with 7 GB of 16 free at the tightest
+# moment of the nine parts measured. The size, half of the memory, is a limit and not a reservation:
+# a test that fills it reads "no space left on device", and the runner lives.
+
+runs:
+  using: composite
+  steps:
+    - name: /tmp in memory
+      shell: bash
+      run: sudo mount -t tmpfs -o mode=1777 tmpfs /tmp
