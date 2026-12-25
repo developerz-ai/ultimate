@@ -9,34 +9,16 @@ SolidJS, where **the primary developer is an AI agent**. The promise: **reduce t
 problems the author has to worry about** — every decision the framework makes is one an agent does
 not have to.
 
-This repo is the framework: the `@ultimat3/*` packages, the `x` CLI, the docs, the wiki, three
-tracked apps — the reference app (`examples/dummy`), the deployed demo
-(`dummy/social-media-clone`) and the docs site (`dummy/docs-site`), each gated on its own
-`expectedRed` table. CLI binary `x`, npm scope
-`@ultimat3`, imports `@ultimat3/<pkg>`.
+This repo is the framework: the `@ultimat3/*` packages, the `x` CLI, the docs, the wiki and three
+tracked apps, each gated on its own `expectedRed` table.
 
 **Status:** released, every package in lockstep. Semver covers the primitive shapes, the `x` CLI,
 the tier table and the `X_*` codes; from v31 one major per 90 days (`X_RELEASE_MAJOR_WINDOW`),
 breaks wait on `next` (`X_BREAKING_ON_MAIN`): [`wiki/Stability.md`](wiki/Stability.md).
 
-**This page states no version number, on purpose.** Every fact below is a command. What each
-answer means:
-[`PUBLISHING.md`](PUBLISHING.md#facts-as-commands); history:
-[`publishing-and-provenance.md`](docs/history/publishing-and-provenance.md).
-
-| Fact | Read it yourself |
-|---|---|
-| the stamped version, per workspace | `bun run scripts/list-workspaces.ts --json` — `.data[].version` |
-| the whole repository is at one version | `bun run scripts/release.ts --check <version>` |
-| the workflow names every publishable workspace | `bun run scripts/release-workflow.ts --json` |
-| every one is on npm at that version, attested | `bun run scripts/registry-audit.ts --json` |
-| what npm serves | `npm view @ultimat3/core version` |
-| provenance on a release | `npm view @ultimat3/core@<version> dist.attestations _npmUser` |
-| the tag is **annotated** and on the remote | `git ls-remote --tags origin 'refs/tags/v<version>*'` — `git tag -a` only |
-| the GitHub Release exists | `gh release view v<version> --json tagName,isDraft,publishedAt` |
-| the OIDC trusted publisher is attached | `NPM_CONFIG_OTP=<code> bun run scripts/trust-publishers.ts --check --json` |
-| the `v*` tag rule and no reviewers on `npm-publish` | `gh api repos/developerz-ai/ultimate/environments/npm-publish --jq '.protection_rules, .deployment_branch_policy'` · `gh api repos/developerz-ai/ultimate/environments/npm-publish/deployment-branch-policies` — by hand, an admin token |
-| which majors shipped, and what each breaks | `ls docs/changelog/` · [`wiki/Upgrading.md`](wiki/Upgrading.md) |
+**This page states no version number, on purpose.** Every release fact is a command: what is
+stamped, on npm, attested, tagged, released:
+[`PUBLISHING.md`](PUBLISHING.md#facts-as-commands).
 
 ## Design axioms (override any instinct that conflicts)
 
@@ -48,15 +30,11 @@ answer means:
 6. **Static path never pays for the app path.** Separate bundle graphs, hard boundaries.
 7. **Deploy anywhere = containers only.** Zero platform primitives in the framework.
 8. **Ultimate ships mechanism; your app ships convention.** Mechanisms and *structural* conventions
-   ship — the same for a bank and a blog. *Business* conventions never do. Primitives are functions
-   returning values, so an app encodes its own by wrapping one: no fork, no patch, no plugin API.
-   [`docs/idea/19-mechanism-not-convention.md`](docs/idea/19-mechanism-not-convention.md).
-9. **Useful, then efficient.** Working function first; bytes and milliseconds second. A route or
-   island budget is a measurement, not a ceiling to game: when real function costs bytes, raise the
-   budget by the measured amount, with the number and the reason in the same diff
-   (`bun run budget-raises`, `X_BUDGET_RAISE_UNSTATED`). Never cut or stub a feature, or leave it
-   `X_NOT_IMPLEMENTED`, to hold a figure. Bytes that buy no function are still a defect. Axiom 6 is
-   not traded.
+   ship; *business* conventions never do, an app wraps a primitive for its own
+   ([why](docs/idea/19-mechanism-not-convention.md)).
+9. **Useful, then efficient.** Working function first. Never cut or stub a feature, or leave it `X_NOT_IMPLEMENTED`, to hold
+   a budget: raise it by the measured amount, number and reason in the same diff
+   (`bun run budget-raises`). Bytes that buy no function are still a defect. Axiom 6 is not traded.
 
 ## Finding code: ulsp
 
@@ -64,33 +42,25 @@ Ask the `ulsp` MCP server before a grep and read loop: `explore` for where somet
 
 ## Commands
 
-Run everything from the repo root.
+Run everything from the repo root. Release rehearsal, coverage, the app gate, a new package, schema
+dumps and lockfile ranges: [`CONTRIBUTING.md`](CONTRIBUTING.md#-less-often).
 
 | Task | Command |
 |---|---|
 | install | `bun install` |
 | fresh clone to running | `bun run setup` — idempotent; safe to re-run after every pull |
-| **the gate** | `bun run verify` — `x verify` at the repo root, 21 steps: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. Green = shippable; list: `VERIFY_STEP_NAMES`, `packages/cli/src/verify-step.ts` |
-| the gate, locally on a small machine | `bun run verify:fast` — the steps that need no database, browser or test run; CI's runners gate the suites |
-| typecheck | `bun run typecheck` (queues; one compiler per checkout) · start over: `bun run typecheck:clean` |
-| lint | `bun run lint` · fix: `bun run lint:fix` |
+| **the gate** | `bun run verify` — `x verify` at the repo root. Green = shippable; its steps: `VERIFY_STEP_NAMES`, `packages/cli/src/verify-step.ts`. Many cores for minutes: CI runs it on every push |
+| **the gate, on your machine** | `bun run verify:fast` — the steps that need no database, browser or test run; CI's runners gate the suites |
+| typecheck · lint | `bun run typecheck` (queues; one compiler per checkout) · `bun run lint`, fix: `bun run lint:fix` |
 | test (all) | `bun run test` — every framework suite, opt-in ones included |
-| test (one file) | `bun test ./packages/core/src/errors.test.ts` — **always `./`**: bare `packages/<pkg>` is a substring filter, also running `examples/dummy/packages/<pkg>` under the wrong config |
+| test (one file) | `bun test ./packages/core/src/errors.test.ts [-t '<name>']` — **always a path, and `./`**: a bare `-t` loads every file, a bare `packages/<pkg>` is a substring filter, also running `examples/dummy/packages/<pkg>` under the wrong config |
 | test services | `docker compose -f docker/docker-compose.test.yml up -d --wait`, then `set -a; . docker/test-services.env; set +a` — in RAM; unset, live suites skip |
-| test (one name) | `bun test ./packages/core/src/errors.test.ts -t '<name>'` — **always with a path** (a bare `-t` loads every file) |
 | before reporting | `bun run preflight [<paths>]` — cheap ratchets, touched units' coverage, serve-graph on a moved src file: one verdict |
 | before merging a PR | `bun run scripts/pr-ready.ts <n>` — head-commit + required checks, each bot's approval on the head, open threads, mergeable, what a person wrote last named with `--read <id>`: one verdict (`--required` is not it) |
-| rehearse a release on real apps | `heavy bun run release:rehearse --app <dir>` — clones, upgrades to this tree, reports what is newly red |
-| coverage, per unit | `bun run coverage` — 30 packages, `create-ultimate` and `scripts/` · `bun run coverage:package <pkg>` |
-| **the app gate** | `bun run scripts/reference-app-gate.ts` — builds the three apps (`x build --target static`), then verifies. `--app <dir>` gates one |
-| a new error code | `bun run new-error-code <CODE> --package <pkg> --title '…' --cause '…' --fix '…' (--status <n> \| --off-socket) [--browser \| --server-only]` — registration + `wiki/Error-Codes-<pkg>.md` row + HTTP status. Tier ≤ 4: one of pair 1, tier 5 none; realtime: one of pair 2. A script's code: `--script scripts/<f>.ts`, no `--package` (never-ships list + row) |
-| new framework package | `bun run scripts/new-package.ts <name> --tier <n>` |
-| regenerate manifest | `bun run manifest` |
-| both tracked apps' schema dumps | `bun run schema-dumps` regenerates `packages/db/schema/` in each · `--check` only reports |
-| stale `@ultimat3/*` ranges in `bun.lock` | `bun run lockfile` reports, `bun run lockfile:fix` edits |
+| a new error code | `/add-error-code`, or `bun run new-error-code -h` — registration, wiki row and HTTP status in one command |
 | the CLI, in-repo | `bun run x -- <args>`; an app command takes `--cwd examples/dummy` (at the root: `X_NOT_IN_APP`) |
 | dev MCP server | `bun run x -- mcp serve --cwd examples/dummy` — routes, schema, policies, tests, logs, read-only SQL: ask it before grepping |
-| **every guard** | [`docs/architecture/guards.md`](docs/architecture/guards.md) — generated from each guard's header by `bun run scripts/guards-doc.ts --write`, drift refused by `--check` |
+| **every guard** | [`docs/architecture/guards.md`](docs/architecture/guards.md), generated from their headers |
 
 ## Layout
 
@@ -99,16 +69,14 @@ packages/       the framework — one package per responsibility, tiered (see be
 examples/dummy/ the reference app: every primitive, once, idiomatically
 dummy/social-media-clone/  the deployed demo app: its image published from green main
 dummy/docs-site/  the wiki as a static site
-docs/idea/      what and why — the design spec
+docs/idea/      what and why — the design spec; README.md is its index, as in every docs/ folder
 docs/architecture/  how it's built — internals
 docs/ops/       running an app for real — PaaS → Compose → K8s, secrets, observability, runbooks
 docs/history/   why things are the way they are — decision records moved out of this file
 docs/plans/     dated execution plans; status.yml per plan
 wiki/           the reference manual, the one documentation source (GitHub wiki + `dummy/docs-site`)
-scripts/        setup, verify, guards, manifest, release, bench
-docker/         Dockerfile + compose + helm
-llms.txt        the machine-readable repo map
-framework.manifest.json  GENERATED facts: every package, tier, X_* code and its file. `bun run manifest`; never hand-edited (X_MANIFEST_DRIFT)
+scripts/ docker/  setup, verify, guards, manifest, release, bench; Dockerfile, compose, helm
+framework.manifest.json  GENERATED: every package, tier, X_* code and its file. `bun run manifest`; never hand-edited
 ```
 
 ## Package tiers — imports may only go DOWN
@@ -134,24 +102,17 @@ Declared sideways edges, one line each ([record](docs/history/tier-decisions.md)
 - `cli → testing` — already a runtime dependency of the CLI.
 - `create-ultimate → cli` — tier 6, and its only permitted import.
 
-The FLOOR is enforced too: a package above the tier its imports allow needs a `FLOOR_ABOVE` row
-saying what moving it down would legalise (`X_TIER_FLOOR_UNDECLARED` / `X_TIER_FLOOR_STALE`).
-Adding a package picks its tier first; one that fits no tier is a design to fix, never a wider
-table.
+A package above the tier its imports allow needs a `FLOOR_ABOVE` row (`X_TIER_FLOOR_UNDECLARED`).
+One that fits no tier is a design to fix, never a wider table.
 
 ## The eight primitives
 
 `entity` · `policy` · `action` · `mutator` · `query` · `job` · `route` · `task`
 
 Everything in the framework is one of these. **A feature that fits none doesn't ship.** No ninth. Canonical shapes: [`docs/idea/02-primitives.md`](docs/idea/02-primitives.md).
-`PRIMITIVE_KINDS` in [`packages/core/src/registrar.ts`](packages/core/src/registrar.ts) is the
-executable list, pinned at eight by `registrar.test.ts`.
-
 A new capability arrives as a **factory over an existing primitive**, never a new kind of thing:
-`llm()` returns an `action`, `backfill()` returns a `job`
-([`docs/history/primitive-factories.md`](docs/history/primitive-factories.md)). The factories are
-a list, never a count or ordinal: `PRIMITIVE_FACTORIES` in the same file, held complete by
-`scripts/primitive-factories.test.ts`.
+`llm()` returns an `action`, `backfill()` returns a `job` ([why](docs/history/primitive-factories.md)).
+Both lists: `PRIMITIVE_KINDS` and `PRIMITIVE_FACTORIES` in `packages/core/src/registrar.ts`.
 
 ## Non-negotiables
 
@@ -159,7 +120,7 @@ a list, never a count or ordinal: `PRIMITIVE_FACTORIES` in the same file, held c
 - **No new dependencies** without a strong reason stated in the PR — the bar is [`docs/idea/18-build-vs-wrap.md`](docs/idea/18-build-vs-wrap.md).
 - **No `any`.** Biome fails the build. Use `unknown` + a schema parse.
 - **Never throw a bare `Error`.** Subclass `UltimateError` with a code, a cause, and an executable `fix:`. Codes are `X_SCREAMING_SNAKE` and stable forever once shipped. In tests too: `expect.unreachable` states a test's verdict (`scripts/test-bare-error.ts`); a `new Error` handed to the code under test is input, not a verdict.
-- **SRP.** One file, one job. Target < 200 LOC, hard ceiling ~500: split before it.
+- **One file, one job.** Target < 200 LOC, hard ceiling ~500: split before it.
 - **Named exports only.** No default exports. `src/index.ts` re-exports the public API explicitly — no blind `export *`.
 - **`import type` / `export type`** for type-only imports (`verbatimModuleSyntax` is on).
 - **Tests next to source** as `<file>.test.ts`. A test that can't fail isn't a test.
@@ -171,22 +132,18 @@ a list, never a count or ordinal: `PRIMITIVE_FACTORIES` in the same file, held c
 
 ## Conventions
 
-- File names `kebab-case.ts`. Single quotes, semicolons, 2-space indent, 100 cols, trailing commas — Biome owns this.
+- File names `kebab-case.ts`. Biome owns the format.
 - A 1–4 line header comment per file stating its single responsibility. Comments explain **why**, never what.
-- Every package carries `README.md` (public API) + `CLAUDE.md` (boundary, deps, commands), with `AGENTS.md` a link to it. This file stays ≤ 16 KB and a package's ≤ 24 KB or its pin (`bun run scripts/claude-md-size.ts`): history goes to `docs/history/`.
-- Route files: `page.tsx` on `site/`/`app/` — the directory is the URL. `registerRoute()` enforces it (`X_ROUTE_FILE_INVALID`). `api/` holds no route file: actions and queries via `defineApi()`. `site/` never imports `app/` (`X_BOUNDARY_SITE_TO_APP`).
-- i18n catalogs: a file or a dir of namespace files per locale. An **app's** are `packages/i18n/catalogs/*` (`x i18n check` audits them); the **framework's own** is `packages/i18n/src/catalogs/en.json` (the `boundaries` step audits it, `X_CATALOG_KEY_UNREACHABLE`).
+- Every package carries `README.md` (public API) + `CLAUDE.md` (boundary, deps, commands), with `AGENTS.md` a link to it. This file stays ≤ 12,000 bytes and a package's ≤ 24 KB or its pin (`bun run scripts/claude-md-size.ts`): history goes to `docs/history/`.
+- Route files: `page.tsx` on `site/`/`app/`; `api/` holds none. `site/` never imports `app/`. i18n catalogs: `packages/i18n/catalogs/*` in an app. Both in full: [`00-conventions.md`](docs/architecture/00-conventions.md#files-and-modules).
 - Docs style: lead with the rule, fragments over sentences, tables for any ≥3-row structure, no meta-framing, no trailing summary. Date load-bearing claims `As of 2026-07`.
 
 ## Where things live
 
 | Need | Go to |
 |---|---|
-| the design rationale | [`docs/idea/`](docs/idea/README.md) |
-| how a subsystem actually works | [`docs/architecture/`](docs/architecture/README.md) |
 | the coding contract in full | [`docs/architecture/00-conventions.md`](docs/architecture/00-conventions.md) |
 | **adding a feature, step by step** | [`docs/architecture/15-adding-a-feature.md`](docs/architecture/15-adding-a-feature.md) |
-| running an app in production | [`docs/ops/`](docs/ops/README.md) |
 | which rung of the scale ladder a claim belongs to | [`docs/idea/17-scale-ladder.md`](docs/idea/17-scale-ladder.md) |
 | every error code | [`wiki/Error-Codes.md`](wiki/Error-Codes.md) |
 | every CLI flag | [`wiki/CLI-Reference.md`](wiki/CLI-Reference.md) |
@@ -202,15 +159,13 @@ beside the gate, whose parts `verify` merges. Each job's question is the comment
 ## How to work
 
 Act as an independent, proactive senior engineer: do the full job. Don't ask what the code, the
-docs or a sensible default answers: decide, then state the decision. Finish the
-work: fix, test, document, run the gate. Find the root cause; fix
-what you find along the way. Ask only before an irreversible or outward-facing act the owner
+docs or a sensible default answers: decide, then state the decision. Fix, test, document, run the
+gate. Find the root cause; fix what you find along the way. Ask only before an irreversible or outward-facing act the owner
 hasn't already asked for.
 
 ## Note
 
-No git worktrees in this checkout: a team of subagents shares it, on disjoint file sets. (Another
-repo the owner may be editing on a non-`main` checkout: work in a git worktree there.)
+No git worktrees in this checkout: a team of subagents shares it, on disjoint file sets.
 
 **Many agents, one machine:** a worker runs its own files, the coordinator runs the gate once; heavy runs queue in one memory ledger (`x heavy status`, [guide](wiki/Many-Agents.md)).
 

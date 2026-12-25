@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-// Enforce a byte ceiling on `CLAUDE.md`: 16 KB for the root file, 24 KB for a package's, and a
+// Enforce a byte ceiling on `CLAUDE.md`: 12,000 for the root file, 24 KB for a package's, and a
 // per-file pin (a ratchet that refuses growth only) for the package files already above it. A
-// slash command under `.claude/commands/` gets the root's 16 KB: `/feature` reached 38 KB, most of
+// slash command under `.claude/commands/` gets 16 KB: `/feature` reached 38 KB, most of
 // it restating `CLAUDE.md`, and the whole file is read on every invocation.
 //
 // Every session loads the root file whole. It reached 64 KB, ~70% of it history, before plan 101
 // slice 17 f moved that history to `docs/history/`; nothing stopped it growing back but a sentence.
+// 12,000 since 2026-12-25, from 16 KB: what the smallest loader takes before it cuts the file off.
 //
 //   bun run scripts/claude-md-size.ts [--json]
 
@@ -19,7 +20,7 @@ import { report } from './lib/log';
 import { repoRoot } from './lib/run';
 
 const SCRIPT = 'claude-md-size';
-export const ROOT_CEILING = 16 * 1024;
+export const ROOT_CEILING = 12_000;
 export const PACKAGE_CEILING = 24 * 1024;
 export const COMMAND_CEILING = 16 * 1024;
 

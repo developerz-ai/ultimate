@@ -16,6 +16,13 @@ Rationale lives in [`../idea/00-thesis.md`](../idea/00-thesis.md). This file is 
 | Static never pays for app | A byte added to `site/` needs a justification in the PR. |
 | Containers only | No cloud-vendor primitive enters the framework. Ever. |
 
+**Useful, then efficient, in full.** Working function first; bytes and milliseconds second. A route or
+island budget is a measurement, not a ceiling to game: when real function costs bytes, raise the
+budget by the measured amount, with the number and the reason in the same diff
+(`bun run budget-raises`, `X_BUDGET_RAISE_UNSTATED`). Never cut or stub a feature, or leave it
+`X_NOT_IMPLEMENTED`, to hold a figure. Bytes that buy no function are still a defect. Axiom 6 is
+not traded.
+
 ## Package tiers
 
 Imports go **down only**. Never sideways within a tier, never upward. Enforced by `bun run boundaries`; a violation names the importing file, the imported module and the allowed tiers.
@@ -71,6 +78,9 @@ packages/<name>/
 | Type imports | `import type` / `export type` — `verbatimModuleSyntax` is on. |
 | Tests | `<file>.test.ts`, next to the source. |
 | Comments | Explain **why**. Never what. |
+
+- Route files: `page.tsx` on `site/`/`app/` — the directory is the URL. `registerRoute()` enforces it (`X_ROUTE_FILE_INVALID`). `api/` holds no route file: actions and queries via `defineApi()`. `site/` never imports `app/` (`X_BOUNDARY_SITE_TO_APP`).
+- i18n catalogs: a file or a dir of namespace files per locale. An **app's** are `packages/i18n/catalogs/*` (`x i18n check` audits them); the **framework's own** is `packages/i18n/src/catalogs/en.json` (the `boundaries` step audits it, `X_CATALOG_KEY_UNREACHABLE`).
 
 ## Types
 

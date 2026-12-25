@@ -31,6 +31,17 @@ directory.
 | `docker compose -f docker/docker-compose.test.yml up -d --wait` | the test services: two Postgres servers (pgvector, and one with `wal_level=logical`), Redis, NATS, an S3 gateway — all in RAM, no fsync, no logs. `down` leaves nothing |
 | `set -a; . docker/test-services.env; set +a` | points the suites at them (`TEST_*_URL`). Without it every live suite skips; with it `bun run verify` runs what CI runs |
 
+## 🧰 Less often
+
+| Task | Command |
+|---|---|
+| rehearse a release on real apps | `heavy bun run release:rehearse --app <dir>` — clones, upgrades to this tree, reports what is newly red |
+| coverage, per unit | `bun run coverage` — 30 packages, `create-ultimate` and `scripts/` · `bun run coverage:package <pkg>` |
+| **the app gate** | `bun run scripts/reference-app-gate.ts` — builds the three apps (`x build --target static`), then verifies. `--app <dir>` gates one |
+| new framework package | `bun run scripts/new-package.ts <name> --tier <n>` |
+| both tracked apps' schema dumps | `bun run schema-dumps` regenerates `packages/db/schema/` in each · `--check` only reports |
+| stale `@ultimat3/*` ranges in `bun.lock` | `bun run lockfile` reports, `bun run lockfile:fix` edits |
+
 ## ✅ The gate
 
 **`bun run scripts/verify.ts` — green means shippable.** CI runs exactly this. There is no second
