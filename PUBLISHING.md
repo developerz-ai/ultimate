@@ -44,8 +44,7 @@ does not. Read the state — `bun run scripts/release-workflow.ts --json` for th
 ## Facts, as commands
 
 No page in this repository states a release fact as a number. Each one is a command: run the
-right-hand column, never quote the left. The root `CLAUDE.md` carries the commands alone; this is
-what each answer means.
+right-hand column, never quote the left. The root `CLAUDE.md` links here.
 
 | Fact | Read it yourself |
 |---|---|

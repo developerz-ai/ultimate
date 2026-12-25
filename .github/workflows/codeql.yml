@@ -5,7 +5,16 @@ name: codeql
 # and a half days, ~7 minutes each, docs-only pushes included — and nothing in the tree said so.
 # Here it skips a diff of prose alone (`paths-ignore`, the same on both events, so `main` and a pull
 # request watch the same paths), a newer push to a pull request cancels the older run, and the
-# weekly schedule default setup kept stays.
+# schedule default setup kept stays.
+#
+# A pull request ANALYSES WHAT IT CHANGED, over a database of the whole tree that the daily run on
+# main leaves in the Actions cache; the queries are the same, and a push to main and the daily run
+# still read everything. Before: 8-13 minutes for any diff, 195 s of them extracting 13,935 files
+# again, and on 13 of 19 pull request heads of 2026-12-25 this was the last check to end, up to six
+# minutes after `ci`. The two variables are how the pinned action spells the feature its default
+# setup has on; if a bump drops them, or the cache has no base, the whole tree is analysed as before.
+# The base is the daily run's alone: one from every push, at about 1.1 GB each, filled the 10 GB cache
+# in November. `actions-cache.yml` deletes the older ones an hour and a half later.
 #
 # Default setup must be OFF for this file's uploads to be accepted: the two conflict. The switch is
 # a repository setting this file cannot flip (`gh api -X PATCH
@@ -28,7 +37,7 @@ on:
       - 'wiki/**'
       - '**/*.md'
   schedule:
-    - cron: '13 4 * * 1'
+    - cron: '13 4 * * *'
   workflow_dispatch:
 
 # A pull request's newer push supersedes its older run; a push to main never cancels anything — it
@@ -47,6 +56,9 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    env:
+      CODEQL_ACTION_OVERLAY_ANALYSIS: ${{ github.event_name != 'push' }}
+      CODEQL_ACTION_OVERLAY_ANALYSIS_CODE_SCANNING_JAVASCRIPT: ${{ github.event_name != 'push' }}
     strategy:
       fail-fast: false
       matrix:
