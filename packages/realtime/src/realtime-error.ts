@@ -16,17 +16,11 @@ import type { RealtimeErrorCode } from './errors';
  * included, on every error it has ever thrown — including the ones `toWireError` puts on the wire.
  */
 export class RealtimeError extends UltimateError {
-  constructor(opts: {
-    code: RealtimeErrorCode;
-    cause: string;
-    fix: string;
-    meta?: Readonly<Record<string, unknown>>;
-  }) {
+  constructor(opts: { code: RealtimeErrorCode; cause: string; fix: string }) {
     super({
       code: opts.code,
       cause: opts.cause,
       fix: opts.fix,
-      meta: opts.meta,
     });
   }
 }
