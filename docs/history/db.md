@@ -2000,3 +2000,20 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
 ### `pool-pins.ts`, moved out of `packages/db/CLAUDE.md`
 
 - **`pool-pins.ts`: a pin is swept against ITS bound** (a `statement_timeout` it set; the role's after `COMMIT`/`ROLLBACK`); after a miss it sends nothing. `reserve()` passes `reserveWithin` what the gate left of one budget.
+
+## A sidecar holds what its migration changed (2026-12-25, #1937)
+
+- **By its parent, never by its place in the list.** Laid over the state before it in the list, the newest
+  sidecar of two merged branches would hold both, and a fork that matters could pass: a foreign key to a
+  table the other branch dropped. By its parent it is the file it used to be, so `migrationFork` and every
+  other reader see exactly the states they saw.
+- **`base` is a hash of the parent's JSON**, not of its bytes (a formatter may move them) nor of the parsed
+  schema (a newer parser may add a field). It holds the parent's own `base`, so an edit anywhere in the
+  chain of changes is seen by the next file. Whole files before the last one are not covered.
+- **The hash finds the parent, the name is for people**: a migration renamed to sort after another branch's
+  is still found, and a copy beside a hand-written one means the same state.
+- **`changed` and not `tables`**, so an older release refuses the file (`X_MIGRATION_SNAPSHOT_MISSING`) and
+  never takes a change for the whole schema. Its message cannot be changed any more and offers to delete
+  the migration, so the file's first line and that code's page say what is really missing: the install.
+- **`needs` is compared as a whole.** Another value is a form this release does not know, and is refused as
+  a newer release's, so the next change of form has a message of its own from the start.

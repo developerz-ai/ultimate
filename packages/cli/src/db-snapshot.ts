@@ -3,7 +3,7 @@
 // refuses before writing anything. `@ultimat3/db` owns both the condition (`declaredSchema`) and
 // the wording, so this check and that refusal cannot disagree about one directory.
 
-import { declaredSchema, migrationSnapshotMissing } from '@ultimat3/db';
+import { brokenSnapshot, declaredSchema, migrationSnapshotMissing } from '@ultimat3/db';
 import { MIGRATIONS_DIR, readMigrations, snapshotFileName } from './migrations';
 import { type Finding, findingFrom } from './output';
 
@@ -12,11 +12,13 @@ import { type Finding, findingFrom } from './output';
  * reports nothing: `declaredSchema([])` is the empty schema, which is a real answer and the state a
  * freshly scaffolded app is in before its first generation.
  *
- * One finding, never one per file. Only the NEWEST snapshot is what a diff starts from, so an older
- * migration missing one is a fact about history and not something the author can act on.
+ * One finding, never one per file. An older migration missing a sidecar is a fact about history only
+ * while no later one builds on it: a parent that is gone or was edited moves the newest state too.
  */
 export async function checkMigrationSnapshots(root: string): Promise<readonly Finding[]> {
   const migrations = await readMigrations(root);
+  const broken = brokenSnapshot(migrations);
+  if (broken !== undefined) return [{ ...findingFrom(broken), at: MIGRATIONS_DIR }];
   if (declaredSchema(migrations) !== undefined) return [];
   const id = migrations[migrations.length - 1]?.id ?? '';
   const file = `${MIGRATIONS_DIR}/${snapshotFileName(id)}`;

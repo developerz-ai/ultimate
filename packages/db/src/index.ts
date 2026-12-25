@@ -306,6 +306,19 @@ export {
   SLOW_STATEMENT_WINDOW_MS,
   slowStatementLog,
 } from './slow-statement-log';
+export type {
+  SidecarJson,
+  SnapshotChange,
+  SnapshotState,
+  SnapshotTrouble,
+} from './snapshot-change';
+export {
+  brokenSnapshot,
+  SNAPSHOT_NEEDS,
+  sidecarHash,
+  snapshotChange,
+  snapshotStates,
+} from './snapshot-change';
 export { snapshotJson } from './snapshot-json';
 export { parseSnapshot } from './snapshot-parse';
 export type { SqlFragment } from './sql';
