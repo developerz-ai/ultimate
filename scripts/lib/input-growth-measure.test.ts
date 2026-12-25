@@ -106,6 +106,19 @@ describe('what is not', () => {
     expect(long).toBeGreaterThan(6);
   });
 
+  // 2026-12-25, CI: a page of nested `<div>`, linear to 64 KB, read as 34 times at 4,096 characters
+  // and as growing over the four times longer text too.
+  test('a slow spell over both questions of one round', async () => {
+    let long = 0;
+    const cost = (n: number): number => {
+      long += n > 4_000 ? 1 : 0;
+      const dear = long <= 12 ? (n > 16_000 ? 5 : n > 4_000 ? 2.2 : 1) : 1;
+      return 60 * n * dear;
+    };
+    expect(await found(cost)).toEqual([]);
+    expect(long).toBeGreaterThan(12);
+  });
+
   test.each([3, 7, 9, 11, 42, 99, 1234, 5555])(
     'a linear reader on a machine that makes one reading in eight 200 times dearer, seed %d',
     async (from) => {

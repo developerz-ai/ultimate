@@ -30,6 +30,19 @@ const pidOf = async (browser: E2eBrowser): Promise<number> => {
   return id ?? expect.unreachable('Chrome named no browser process');
 };
 
+/** Resolves once `pid` is no process any more; the test's own deadline is the bound. */
+const ended = async (pid: number): Promise<void> => {
+  for (;;) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    // real-clock: how soon another process ends is its own
+    await Bun.sleep(10);
+  }
+};
+
 const works = async (browser: E2eBrowser | undefined): Promise<void> => {
   if (browser === undefined) return expect.unreachable('the lease handed out no browser');
   const tab = await browser.session.newTab();
@@ -74,7 +87,10 @@ describe.skipIf(noBrowser)('a leased browser that died', () => {
     'killed, it is replaced by ONE new browser, for two suites asking at the same moment too',
     async () => {
       const dead = (await first.opened) ?? expect.unreachable('the first lease opened nothing');
-      process.kill(await pidOf(dead), 'SIGTERM');
+      const pid = await pidOf(dead);
+      process.kill(pid, 'SIGTERM');
+      // Dead, and not only told to: on a busy runner its page still answered 36 ms later.
+      await ended(pid);
       await first.release();
 
       const [one, two] = [leases.lease(KEY, open), leases.lease(KEY, open)];
