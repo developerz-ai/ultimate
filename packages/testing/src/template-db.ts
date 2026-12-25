@@ -154,7 +154,7 @@ export async function acquireWorkerDatabase(
       // serialises them, so a failure here is a real failure and `alreadyExists` (a substring match
       // on the message) would read `relation "x_jobs" already exists` as success.
       const roles = config.rowSecurity === true;
-      if (roles) await prepareRowSecurity(connect, urlFor(adminUrl, template));
+      if (roles) await prepareRowSecurity(lock, connect, urlFor(adminUrl, template));
       const migrateUrl = rowSecurityUrls(roles, urlFor(adminUrl, template)).migrate;
       if (config.migrate !== undefined) await config.migrate(migrateUrl);
       // INSIDE the lock: `CREATE DATABASE … TEMPLATE` waits 5 s for every session on the template

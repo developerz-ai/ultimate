@@ -289,7 +289,13 @@ export type { RowSecurityReachWatch } from './row-security-reach-live';
 export { watchRowSecurityReach } from './row-security-reach-live';
 export type { RowSecurityRole } from './row-security-role';
 export { assertRowSecurityBinds } from './row-security-role';
-export { APP_ROLE, MIGRATOR_ROLE, rowSecurityRolesSql, serveAsAppRole } from './row-security-roles';
+export {
+  APP_ROLE,
+  MIGRATOR_ROLE,
+  ROW_SECURITY_ROLES_LOCK,
+  rowSecurityRolesSql,
+  serveAsAppRole,
+} from './row-security-roles';
 export { sameTenantKeyName } from './same-tenant';
 export { announceSchemaChange, SCHEMA_CHANGED_CHANNEL } from './schema-changed';
 export { SIBLING_SCOPE_WAIT_MS } from './sibling-turn';

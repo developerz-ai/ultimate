@@ -12,6 +12,14 @@ export const APP_ROLE = 'x_app';
 export const MIGRATOR_ROLE = 'x_migrator';
 
 /**
+ * The advisory lock to hold around `rowSecurityRolesSql()` on a server somebody else may prepare at
+ * the same time: a role belongs to the whole server, and two sessions that alter one together end
+ * in `tuple concurrently updated`. An advisory lock exists in one database only, so take it where
+ * the others take it, never in the database the statements run in.
+ */
+export const ROW_SECURITY_ROLES_LOCK = `${APP_ROLE}, ${MIGRATOR_ROLE}`;
+
+/**
  * The statements, in order. Created only when absent (`create role` has no `if not exists`),
  * attributes re-asserted every time so a role an operator altered by hand is put back. The
  * bootstrap user may switch into both. Text, so a runner with no `DbClient` (`@ultimat3/testing`'s

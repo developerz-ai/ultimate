@@ -2,8 +2,14 @@
 // `@ultimat3/db` declares, made able to log in, the migrator migrating and the app role serving. The
 // bootstrap user (`ultimate`, a superuser) would see every tenant's rows, so a suite never serves as it.
 
-import { APP_ROLE, MIGRATOR_ROLE, rowSecurityRolesSql } from '@ultimat3/db';
+import {
+  APP_ROLE,
+  MIGRATOR_ROLE,
+  ROW_SECURITY_ROLES_LOCK,
+  rowSecurityRolesSql,
+} from '@ultimat3/db';
 import type { SqlRunner } from './template-db';
+import type { TemplateLock } from './template-db-lock';
 
 type RowSecurityRole = typeof APP_ROLE | typeof MIGRATOR_ROLE;
 
@@ -26,18 +32,27 @@ export function asRole(url: string, role: RowSecurityRole): string {
  * Run in the TEMPLATE, before it is migrated: roles are the cluster's, but the schema grants and
  * the default privileges that make a migrator's later table reachable live in the database, and
  * every clone inherits them.
+ *
+ * The caller holds its template's lock, which stops nobody with another template: the roles have a
+ * lock of their own, taken through the same admin sessions. Always the template's first.
  */
 export async function prepareRowSecurity(
+  lock: TemplateLock,
   connect: (url: string) => SqlRunner,
   templateUrl: string,
 ): Promise<void> {
-  const runner = connect(templateUrl);
+  await lock.take(ROW_SECURITY_ROLES_LOCK, `the roles ${APP_ROLE} and ${MIGRATOR_ROLE}`);
   try {
-    for (const statement of rowSecurityRolesSql()) await runner.exec(statement);
-    await runner.exec(loginSql(APP_ROLE));
-    await runner.exec(loginSql(MIGRATOR_ROLE));
+    const runner = connect(templateUrl);
+    try {
+      for (const statement of rowSecurityRolesSql()) await runner.exec(statement);
+      await runner.exec(loginSql(APP_ROLE));
+      await runner.exec(loginSql(MIGRATOR_ROLE));
+    } finally {
+      await runner.close();
+    }
   } finally {
-    await runner.close();
+    await lock.release(ROW_SECURITY_ROLES_LOCK);
   }
 }
 
