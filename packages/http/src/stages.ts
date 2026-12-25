@@ -27,6 +27,7 @@ import {
   unauthenticated,
 } from './errors';
 import { recordFault, UNMATCHED_ROUTE } from './fault-report';
+import { leadOn, leaveRoute } from './form-leave';
 import type { ServerHooks } from './hooks';
 import { acceptsHtml } from './html-render';
 import { type LagSampler, processLagSampler } from './lag-shed';
@@ -46,7 +47,13 @@ import type { UltimateRequest } from './request';
 import { noteHandlerTimings, requestTimings, serverTimingValue } from './request-timings';
 import { addVary, applySecurityHeaders, problem, redirect } from './response';
 import { canonicalPath } from './route-path';
-import { matchRoute, type Route, type RouteHandler, type RouteTable } from './router';
+import {
+  type MatchResult,
+  matchRoute,
+  type Route,
+  type RouteHandler,
+  type RouteTable,
+} from './router';
 import { logSlowRequest, slowThresholdMs } from './slow-request-log';
 import { validateBody } from './validate';
 
@@ -115,6 +122,10 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
   // What a route marked `rateLimitScope: 'process'` is counted in. No store named: a memory of its
   // own, beside the installed one and never instead of it.
   const processLimiter = rateLimiter({ config: config.rateLimit });
+  // The one address this package answers itself, before the app's table: a route there cannot take it.
+  const own = leaveRoute(config.basePath);
+  const matchOwn = (method: string, path: string): MatchResult | undefined =>
+    method === own.method && path === own.path ? { ok: true, route: own, params: {} } : undefined;
   const wrapped = new Map<Route, RouteHandler>();
   const wrap = compose(input.middleware);
   for (const route of input.table.routes) wrapped.set(route, wrap(route.handler));
@@ -165,7 +176,7 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
       const pathname = stripBasePath(ctx.url.pathname, config.basePath);
       const routed = routeLocalePrefix(pathname, ctx, config.basePath);
       if (routed instanceof Response) return routed;
-      const match = matchRoute(input.table, ctx.method, routed);
+      const match = matchOwn(ctx.method, routed) ?? matchRoute(input.table, ctx.method, routed);
       if (!match.ok) {
         if (match.reason === 'not-found') {
           throw hooks.explainMiss?.(ctx.method, pathname) ?? routeNotFound(ctx.method, pathname);
@@ -399,11 +410,12 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
     },
 
     response: (request, ctx) => {
-      // First, so everything below lands on the answer the router actually gets.
+      // First, so everything below lands on the answer the router, or a form's browser, actually gets.
       const handedOver =
         ctx.response === undefined
           ? undefined
-          : redirectForRouter(request.raw, ctx.response, ctx.url);
+          : (redirectForRouter(request.raw, ctx.response, ctx.url) ??
+            leadOn(request.raw, ctx.response, ctx, config.basePath));
       if (handedOver !== undefined) ctx.response = handedOver;
       const response = ctx.response;
       if (response === undefined) return undefined;

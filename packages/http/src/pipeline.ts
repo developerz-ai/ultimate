@@ -104,7 +104,7 @@ export const PIPELINE_STAGES: readonly StageDoc[] = [
   {
     name: 'response',
     phase: 'finalize',
-    why: 'after every stage that decides a header: a redirect answered to a client-router request becomes 204 + x-ultimate-location (the router follows it once, never fetch), then CORS, security headers, server-timing and the accumulated context headers are merged onto whatever the stages produced',
+    why: 'after every stage that decides a header: a redirect answered to a client-router request becomes 204 + x-ultimate-location (the router follows it once, never fetch), one that answers a form post and leaves this origin becomes the page that leads on (form-action stops the redirect itself), then CORS, security headers, server-timing and the accumulated context headers are merged onto whatever the stages produced',
   },
   {
     name: 'compress',

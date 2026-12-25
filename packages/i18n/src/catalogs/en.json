@@ -70,6 +70,16 @@
       "request": "request"
     }
   },
+  "leave": {
+    "title": "Going on to {host}",
+    "body": "You are leaving this site. If nothing happens, follow the link.",
+    "action": "Continue to {host}",
+    "over": {
+      "title": "This step has ended",
+      "body": "There is nothing to lead on to any more. If you sent a form, it has arrived: look at the page you came from before you send it again.",
+      "action": "Go to the start page"
+    }
+  },
   "validation": {
     "required": "Required",
     "tooShort": "Use at least {min} characters",

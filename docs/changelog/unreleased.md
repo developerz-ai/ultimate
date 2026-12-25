@@ -8,3 +8,7 @@
 ### Changed
 
 - `@ultimat3/cli`, `@ultimat3/http`: a script, a stylesheet or an icon of the build is served without asking who wants it. Each one read the session and wrote the shared rate limit, for a file already in memory, and answered 500 when either failed: its island stayed dead. The `assets` limit is counted in each process's memory now, by address and no longer by signed-in person. Behind a proxy, set `TRUSTED_PROXY_HOPS`, or all visitors share one allowance. A route of yours that reads nothing can say `rateLimitScope: 'process'` too (#1934).
+
+### Fixed
+
+- `@ultimat3/http`: a form that lands on another origin (a payment page, an identity provider, an OAuth client) arrives there when the browser sends it itself: with scripts off, or pressed before the client router has loaded. The baseline `form-action 'self'` stopped the redirect after the action had run, and the person saw nothing happen. The answer is now a page of your origin, `/_x/leave`, that leads on. In a test, the `Location` of such a post is that page and no longer the target (#1938).
