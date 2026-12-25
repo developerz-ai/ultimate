@@ -79,7 +79,7 @@ Run everything from the repo root.
 | test services | `docker compose -f docker/docker-compose.test.yml up -d --wait`, then `set -a; . docker/test-services.env; set +a` — in RAM; unset, live suites skip |
 | test (one name) | `bun test ./packages/core/src/errors.test.ts -t '<name>'` — **always with a path** (a bare `-t` loads every file) |
 | before reporting | `bun run preflight [<paths>]` — cheap ratchets, touched units' coverage, serve-graph on a moved src file: one verdict |
-| before merging a PR | `bun run scripts/pr-ready.ts <n>` — head-commit + required checks, each bot's approval on the head, open threads, mergeable: one verdict (`--required` is not it) |
+| before merging a PR | `bun run scripts/pr-ready.ts <n>` — head-commit + required checks, each bot's approval on the head, open threads, mergeable, what a person wrote last named with `--read <id>`: one verdict (`--required` is not it) |
 | rehearse a release on real apps | `heavy bun run release:rehearse --app <dir>` — clones, upgrades to this tree, reports what is newly red |
 | coverage, per unit | `bun run coverage` — 30 packages, `create-ultimate` and `scripts/` · `bun run coverage:package <pkg>` |
 | **the app gate** | `bun run scripts/reference-app-gate.ts` — builds the three apps (`x build --target static`), then verifies. `--app <dir>` gates one |
@@ -173,7 +173,7 @@ a list, never a count or ordinal: `PRIMITIVE_FACTORIES` in the same file, held c
 
 - File names `kebab-case.ts`. Single quotes, semicolons, 2-space indent, 100 cols, trailing commas — Biome owns this.
 - A 1–4 line header comment per file stating its single responsibility. Comments explain **why**, never what.
-- Every package carries `README.md` (public API) + `CLAUDE.md` (boundary, deps, commands). This file stays ≤ 16 KB and a package's ≤ 24 KB or its pin (`bun run scripts/claude-md-size.ts`): history goes to `docs/history/`.
+- Every package carries `README.md` (public API) + `CLAUDE.md` (boundary, deps, commands), with `AGENTS.md` a link to it. This file stays ≤ 16 KB and a package's ≤ 24 KB or its pin (`bun run scripts/claude-md-size.ts`): history goes to `docs/history/`.
 - Route files: `page.tsx` on `site/`/`app/` — the directory is the URL. `registerRoute()` enforces it (`X_ROUTE_FILE_INVALID`). `api/` holds no route file: actions and queries via `defineApi()`. `site/` never imports `app/` (`X_BOUNDARY_SITE_TO_APP`).
 - i18n catalogs: a file or a dir of namespace files per locale. An **app's** are `packages/i18n/catalogs/*` (`x i18n check` audits them); the **framework's own** is `packages/i18n/src/catalogs/en.json` (the `boundaries` step audits it, `X_CATALOG_KEY_UNREACHABLE`).
 - Docs style: lead with the rule, fragments over sentences, tables for any ≥3-row structure, no meta-framing, no trailing summary. Date load-bearing claims `As of 2026-07`.

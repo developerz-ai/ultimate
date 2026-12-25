@@ -29,6 +29,7 @@ import { withHeavy } from '../packages/cli/src/heavy';
 import { TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { E2E_PATH_GLOBS } from '../packages/cli/src/verify-tests';
+import { failedTests } from './flake-hunt-parse';
 import { flagBool, flagString, parseScriptArgs } from './lib/args';
 import type { PartDocument, UnitPart } from './lib/coverage-parts';
 import {
@@ -169,7 +170,11 @@ export function suiteFailure(
   const lines = stderr.split('\n').map((line) => line.trim());
   const failed = lines
     .filter((line) => /^\(fail\)|^error:|^::error\b|\btimed out\b/.test(line))
+    .filter((line) => !line.startsWith('(pass)'))
     .slice(0, 12);
+  // A test's name does not say its file, and a hook that ran out of time has only `(unnamed)`: with
+  // hundreds of files in one run, nobody finds that one again.
+  const files = [...new Set(failedTests(stderr).map(({ file }) => file))].slice(0, 5);
   // The assertion's own diff — what the test RECEIVED — is the half that names the cause; a CI
   // flake reported as `error: expect(received).toEqual(expected)` alone cannot be root-caused.
   const diff = lines.filter((line) => /^(?:[-+]\s|Expected:|Received:)/.test(line)).slice(0, 24);
@@ -181,7 +186,7 @@ export function suiteFailure(
       : [];
   return {
     code: 'X_TEST_FAILED',
-    cause: `bun test ${unit.test} failed when run alone${failed.length > 0 ? `: ${failed.join('; ')}` : ''}${diff.length > 0 ? ` — the assertion's diff: ${diff.join(' | ')}` : ''}${tail.length > 0 ? ` — exit ${String(exitCode)}, and the run ended: ${tail.join(' | ')}` : ''}`,
+    cause: `bun test ${unit.test} failed when run alone${files.length > 0 ? ` in ${files.join(', ')}` : ''}${failed.length > 0 ? `: ${failed.join('; ')}` : ''}${diff.length > 0 ? ` — the assertion's diff: ${diff.join(' | ')}` : ''}${tail.length > 0 ? ` — exit ${String(exitCode)}, and the run ended: ${tail.join(' | ')}` : ''}`,
     fix: `bun test ${quoteArg(unit.test)}   # fix what it reports — a suite green only beside other packages depends on something another package registered first`,
   };
 }

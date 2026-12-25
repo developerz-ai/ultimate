@@ -90,7 +90,8 @@ export function answersNatively(target: AnyAction): boolean {
  * never starting `//` (`hostlessPath`). A SCHEME-LESS target that resolves to another origin —
  * `//evil.test`, `/\evil.test`, `\\evil.test`, a leading space — is a path built from a request
  * value that a browser reads as a host: never followed. An absolute `http(s):` URL is the app's own
- * explicit choice (an OAuth client's callback) and kept as written; any other scheme is refused.
+ * explicit choice (an OAuth client's callback) and kept as written — `@ultimat3/http` leads the
+ * browser there by a page, for `form-action 'self'` stops the 303; any other scheme is refused.
  */
 function landing(to: string, here: URL): string | undefined {
   if (!URL.canParse(to, here)) return undefined;

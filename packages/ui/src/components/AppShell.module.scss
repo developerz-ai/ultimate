@@ -123,6 +123,12 @@
   inset-block-start: 0;
 }
 
+// What the header covers of the window's upper edge, for what the page scrolls to (`reset.scss`).
+// Stated, because CSS cannot read one box's height from another: a header of one line, and some air.
+html:has(.sticky) {
+  --edge-start: calc(#{t.space(16)} + #{t.space(4)});
+}
+
 // From `md` the sidebar is the inline-start column; below it, the popover panel further down.
 // Every `[popover]` gets a UA style — fixed, centred, bordered, hidden while closed — so the
 // in-flow box undoes each, and is what an engine without popovers shows at every width.
@@ -169,6 +175,10 @@
 // What the bottom bar covers of the window's lower edge, for whatever else sticks there (`BulkBar`).
 // A dialog and a popover are in the top layer, with an edge of their own that no bar covers.
 @include t.respond-down(md) {
+  html:has(.with-bottom-nav) {
+    --edge-end: calc(#{t.touch(bar)} + #{t.safe-area-inset(block-end)});
+  }
+
   .with-bottom-nav {
     --shell-bottom: calc(#{t.touch(bar)} + #{t.safe-area-inset(block-end)});
 
