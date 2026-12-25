@@ -15,6 +15,8 @@ export interface IslandShotTarget {
   readonly viewport: IslandViewport;
   /** CSS selector to crop to. Absent means the island's host element. */
   readonly target?: string;
+  /** Expression the page must answer `true` to before the picture. Absent: the state names none. */
+  readonly until?: string;
   readonly timeZone: string;
   readonly now: string;
   /** `<name>/<state>-<theme>.png` — flat and mechanical, because the reader GUESSES this path. */
@@ -84,6 +86,7 @@ export function islandShotTargets(
       theme,
       viewport: state.viewport,
       ...(target === undefined ? {} : { target }),
+      ...(state.until === undefined ? {} : { until: state.until }),
       timeZone: manifest.timeZone,
       now: manifest.now,
       file: islandShotFile(manifest.name, state.id, theme),

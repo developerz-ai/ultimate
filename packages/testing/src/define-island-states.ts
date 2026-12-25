@@ -113,6 +113,7 @@ function normalizeState(
     ...(state.note === undefined ? {} : { note: state.note }),
     props: state.props,
     routes,
+    ...(state.until === undefined ? {} : { until: state.until }),
     viewport: usableViewport(state.viewport) ?? inherited,
     themes: usableThemes(state.themes),
   };

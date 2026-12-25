@@ -56,6 +56,7 @@
 - `@ultimat3/testing`: `liveIslandPage().accept()` waits for the island to dial, opens the socket and answers it once the client has subscribed.
 - `@ultimat3/testing`: `stepStoreConformance` holds a step store of yours to replacing the event and the correlation key of a step written twice. One that does not is a test warning, red from the next major.
 - `@ultimat3/ui`: `<DateTime timeStyle="none">` prints the day alone. A `dateStyle` by itself still prints a time beside it.
+- `@ultimat3/testing`, `@ultimat3/cli`: a state in `*.island.states.ts` can name `until`, an expression the page must answer `true` to before its picture is taken. A state a timer leads to, such as a debounced search, was photographed while it was still waiting. One that is not `true` when `--settle` ends is refused as `X_SHOT_ISLAND_UNPHOTOGRAPHABLE`, with what it answered.
 
 ### Changed
 
@@ -222,3 +223,4 @@
 - `@ultimat3/ui`, `@ultimat3/money`, `@ultimat3/time`, `@ultimat3/i18n`, `@ultimat3/effects`: an island that shows a price, a date or a component no longer carries core's error titles: about 5.9 kB less each on the reference app, 2.2 kB gzipped (`As of 2026-12-24`).
 - `@ultimat3/ui`: `uiCatalog(t)` cuts the design system's strings once per translator, 266.5 to 0.14 us a call (`As of 2026-12-24`).
 - `@ultimat3/testing`: `deliverPush` resolves once the worker's `push` event is over, not when the browser has taken the message. A test that read the notification back had to start while it was still being shown, and `registration.getNotifications()` deletes a notification that is stored and not on display yet: now and then it was gone for good (#1884).
+- `@ultimat3/cli`: `x shot --island` waits for a font that starts loading after the mount. The component was measured, or photographed, in the fallback font. A font that never finishes loading inside `--settle` is a refusal now (`X_SHOT_ISLAND_UNPHOTOGRAPHABLE`), where the picture was taken before.

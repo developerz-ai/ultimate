@@ -95,6 +95,7 @@ export function harnessPage(input: HarnessPageInput): string {
       stubs: input.state.routes,
       now: input.target.now,
       timeZone: input.target.timeZone,
+      waits: input.state.until !== undefined,
     })}</script>`,
     '</head><body>',
     // The props script INSIDE the island's element, as the render walk writes it for a page.

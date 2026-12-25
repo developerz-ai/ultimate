@@ -61,10 +61,13 @@ export async function settleIslands(
  * Quiet AND answered: the island mounted or failed. `ready` alone was not enough (#474) — an island
  * on the `idle` strategy mounts up to `IDLE_HYDRATE_TIMEOUT_MS` after the page went quiet, in idle
  * time the activity counter never sees, so a busy machine read `mounted: false` and reported "did
- * not finish mounting" with most of the window unused.
+ * not finish mounting" with most of the window unused. And the state's `until` holds NOW: a page
+ * that was ready once is not proof of it (#1883).
  */
 const readinessSettled = (answer: IslandReadiness | null): boolean =>
-  answer?.ready === true && (answer.failed !== null || (answer.mounted && painted(answer)));
+  answer?.ready === true &&
+  (answer.failed !== null ||
+    (answer.mounted && answer.until?.reached !== false && painted(answer)));
 
 /**
  * Mounted is not drawn: a toast region mounts empty and its notes arrive a beat later (a timer,

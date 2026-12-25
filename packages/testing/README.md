@@ -1249,6 +1249,8 @@ export const settingsStates = defineIslandStates({
       props: { quota: { used: 120, limit: 100 } },
       routes: [{ match: 'GET /api/quota', respond: { kind: 'json', body: { used: 120 } } }],
       themes: ['dark'],                      // both, when the key is absent
+      // when a timer leads to the state, wait until this answers true:
+      // until: "document.querySelector('p')?.textContent === 'Three results'",
     },
   ],
 });

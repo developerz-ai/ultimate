@@ -130,6 +130,14 @@ describe('unit · the prelude seals the network and pins the clock', () => {
     expect(source).toContain('Intl.DateTimeFormat=ShotDTF');
   });
 
+  test('a state with an `until` starts as not reached, and its expression stays out of the page', () => {
+    const until = "document.querySelector('p')?.textContent === '</script>'";
+    const waiting = harnessPage({ target, state: { ...state, until }, entry: '/islands/a.js' });
+    expect(waiting).toContain('ready:false,reached:false');
+    expect(waiting).not.toContain('textContent ===');
+    expect(page()).toContain('ready:false,reached:true');
+  });
+
   test('readiness is quiet, not zero in flight', () => {
     const source = script();
     // Counting frames with an unchanged ACTIVITY counter, never waiting for nothing in flight: a
