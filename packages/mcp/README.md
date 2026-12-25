@@ -445,6 +445,7 @@ defineAppMcp({
 | meta surface | `groups` beside `tools` adds resources to `list_resources`; a boot group's name is a duplicate |
 | the resolver throws | the request fails: `tools/list` `-32603` + `{ code, fix }`, `tools/call` an `isError` result — every name alike, so no name is an oracle. Never a smaller catalog |
 | rate limit | a runtime name is unknown to the pre-dispatch classifier, so it bills the `write` bucket (fail closed) |
+| the same tool answered again | keep the tools you build. A `runtimeTool()` is copied and frozen when it is built, so this server checks its scope and words its line in `list_resources` once, not on every request. The caller, the names of the whole request and a confirmation gate are asked every time. A tool built anew per request works the same and is checked anew |
 
 ### One token across tenants: `tenant:`
 

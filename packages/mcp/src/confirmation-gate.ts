@@ -48,8 +48,15 @@ export function withConfirmations(
   );
 }
 
+/**
+ * Does a kept `registeredGate` wrapper still carry the label of what is declared by now? The label
+ * is all that can go stale: the wrapper asks the gate itself at call time.
+ */
+export const gateLabelCurrent = (wrapper: AnyMcpTool): boolean =>
+  (wrapper.confirms === true) === (toolGateFor(wrapper.name) !== undefined);
+
 /** `tool`, asking the gate registered for its name per call. Same order as `gate` below. */
-function registeredGate(tool: AnyMcpTool): AnyMcpTool {
+export function registeredGate(tool: AnyMcpTool): AnyMcpTool {
   return {
     ...tool,
     // The catalog's label reads what is declared by now; the refusal below reads the call's truth.

@@ -2,11 +2,12 @@
 //
 // Only `runtimeTool()` values pass (so every runtime tool borrows a declared permission); each one's
 // `scope` is held to the boot `scopes:` map exactly as `withScopes` holds a static tool; and each is
-// wrapped by the registered confirmation gate a static tool gets. Per request, never cached.
+// wrapped by the registered confirmation gate a static tool gets. The catalog is asked per request,
+// never cached; what one tool's own declaration decides is kept with that tool.
 
 import { renderCauseValue } from '@ultimat3/core';
 import { McpCatalogUnresolvedError } from './catalog-errors';
-import { withConfirmations } from './confirmation-gate';
+import { gateLabelCurrent, registeredGate } from './confirmation-gate';
 import type { McpResourceGroups } from './meta-surface';
 import type { AnyMcpTool, McpCaller } from './registry';
 import type { McpRuntimeTool } from './runtime-tool';
@@ -33,26 +34,49 @@ export function appCatalogSource(
   catalog: McpCatalog,
   scopes: McpScopes | undefined,
 ): McpCatalogSource {
-  return async (caller) => checked(await catalog(caller), scopes);
+  // Per server, because `scopes` is: another server checks the same tool against its own map.
+  const accepted: Accepted = new WeakMap();
+  return async (caller) => checked(await catalog(caller), scopes, accepted);
 }
 
-function checked(resolved: McpRuntimeCatalog, scopes: McpScopes | undefined): McpResolvedCatalog {
+/**
+ * The runtime tools this server accepted, as it serves them. An app that keeps the tools it built
+ * answers the same ones on the next request, and a `runtimeTool()` is copied and frozen when it is
+ * built, so nothing here depends on the caller or can change but the gate's label, which is asked
+ * again. A refusal is never kept: it is worked out, and worded, on every request.
+ */
+type Accepted = WeakMap<McpRuntimeTool, AnyMcpTool>;
+
+/** Test-only probe. A count that climbs once per REQUEST rather than once per tool is the memo gone. */
+let checks = 0;
+export const checkedToolCount = (): number => checks;
+
+function checked(
+  resolved: McpRuntimeCatalog,
+  scopes: McpScopes | undefined,
+  accepted: Accepted,
+): McpResolvedCatalog {
   if (typeof resolved !== 'object' || resolved === null || !Array.isArray(resolved.tools)) {
     throw new McpCatalogUnresolvedError({
       cause: 'the catalog resolver answered something other than { tools: runtimeTool()[] }',
     });
   }
   const tools = resolved.tools.map((entry, index): AnyMcpTool => {
+    const kept = accepted.get(entry);
+    if (kept !== undefined && gateLabelCurrent(kept)) return kept;
+    checks += 1;
     const tool = builtRuntimeTool(entry);
     if (tool === undefined) {
       throw new McpCatalogUnresolvedError({
         cause: `catalog entry ${index} was not built by runtimeTool(), so it carries no declared permission`,
       });
     }
-    return scoped(tool, entry.scope, scopes);
+    const served = registeredGate(scoped(tool, entry.scope, scopes));
+    accepted.set(entry, served);
+    return served;
   });
   return {
-    tools: withConfirmations(tools, undefined),
+    tools,
     ...(resolved.groups === undefined ? {} : { groups: resolved.groups }),
   };
 }
