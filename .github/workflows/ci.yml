@@ -551,6 +551,10 @@ jobs:
             needs: none
           # gate-matrix:end
     steps:
+      # First, so nothing that follows is missing from it. The gate below ends itself a minute before
+      # this job does, and says in which test, at what pace of the machine. One GitHub cancels does not.
+      - name: when this job ends
+        run: echo "JOB_ENDS=$(($(date +%s) + 600))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -650,8 +654,8 @@ jobs:
           mkdir -p "$parts"
           doc="$parts/${PART}.attempt-${GITHUB_RUN_ATTEMPT}.json"
           status=0
-          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} --json \
-            > "$doc" || status=$?
+          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} \
+            --within "$((JOB_ENDS - $(date +%s) - 60))" --json > "$doc" || status=$?
           echo "the part's document: $(wc -c < "$doc") bytes, uploaded as verify-part-${PART}-attempt-${GITHUB_RUN_ATTEMPT}"
           table="$(jq -r '
             (.steps // [])[]

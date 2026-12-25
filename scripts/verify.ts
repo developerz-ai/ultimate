@@ -7,12 +7,17 @@
 //
 //   bun run scripts/verify.ts [--json] [--verbose] [--workers N] [--only <step>[,<step>…]]
 //   bun run scripts/verify.ts --only unit --shard i/n [--timings file]   # one CI runner's slice
+//   bun run scripts/verify.ts --only live --within 420                   # stopped by then, and named
 //   bun run scripts/verify.ts merge <part.json…> [--json]                # the parts, as one verdict
 //
-// The last two are how CI runs this gate on several runners and still gets ONE verdict: each part
-// is `--only` (and `--shard` for the parallel suites), and `merge` is red for a step no part ran.
+// `--shard` and `merge` are how CI runs this gate on several runners and still gets ONE verdict: each
+// part is `--only` (and `--shard` for the parallel suites), and `merge` is red for a step no part ran.
 // `x verify` has both, but refuses the repo root (`X_NOT_IN_APP`) and carries no host checks, so
 // they are spelled here too — same readers, same merge, this file's `HOST_CHECKS` under them.
+//
+// `--within` is what is left of the part's job, in seconds. A step that hangs, or runs on a slow
+// machine, is stopped inside it and named with its test file and the pace; a job GitHub cancels names
+// neither.
 //
 // `--workers` is the CLI's own flag, passed through: the test steps shard over `cpus` by default,
 // and on a shared machine that width was measured to take the whole gate down (OOM-killed twice
@@ -323,6 +328,7 @@ if (import.meta.main) {
                 pace: measurePace(),
                 ...(gate.only === undefined ? {} : { only: gate.only }),
                 ...(gate.workers === undefined ? {} : { workers: gate.workers }),
+                ...(gate.withinMs === undefined ? {} : { withinMs: gate.withinMs }),
                 ...progress,
                 ...(gate.shard === undefined
                   ? {}
