@@ -58,7 +58,10 @@ describe('unit · the CPU the idle limit reads', () => {
     'a real parent’s reaped count holds the CPU of the child it waited for',
     async () => {
       // Spins on its OWN CPU time, not the wall clock: a loaded machine still gives it 300 ms of it.
-      const busy = 'while (process.cpuUsage().user < 300_000) {}';
+      // With work between the readings: a reading is a system call, and a loop of nothing else spends
+      // several times as long in the kernel as it counts here.
+      const busy =
+        'let sum = 0; while (process.cpuUsage().user < 300_000) for (let at = 0; at < 2_000_000; at += 1) sum += Math.sqrt(at);';
       const parent = Bun.spawn(
         [
           process.execPath,
