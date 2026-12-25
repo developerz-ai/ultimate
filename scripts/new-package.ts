@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-// Scaffold a framework package from the contract's templates: the same eight files, the same
+// Scaffold a framework package from the contract's templates: the same files, the same
 // package.json shape, a real error class and two tests that would catch a regression.
 //
 //   bun run scripts/new-package.ts seo --tier 1 --description "Metadata, sitemaps, robots"
@@ -15,6 +15,7 @@ import { frameworkVersion, renderFixShellArg } from '@ultimat3/core';
 // The leaf, not the CLI barrel: the floor the shipped `x` enforces, and what `x new` writes as an
 // app's `engines.bun` (`scaffold-repo.ts`) — the source `scripts/bun-pin.test.ts` reads it from.
 import { REQUIRED_BUN } from '../packages/cli/src/app-root';
+import { writeGenerated } from '../packages/cli/src/write-generated';
 import { flagString, parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
@@ -33,6 +34,8 @@ const license = (): string => readFileSync(join(repoRoot(), 'LICENSE'), 'utf-8')
 interface Template {
   readonly path: string;
   readonly contents: string;
+  /** The sibling this file is a relative symlink to; `contents` is then that file's own text. */
+  readonly link?: string;
 }
 
 const upper = (name: string): string => name.toUpperCase().split('-').join('_');
@@ -80,6 +83,18 @@ export function packageJson(name: string, description: string): string {
 
 export function packageTemplates(name: string, tier: number, description: string): Template[] {
   const Name = pascal(name);
+  const brief = `# @ultimat3/${name} — boundary
+
+Tier ${tier}. May import tiers ${allowedTiersFor(tier)}. Never sideways, never upward.
+
+| Rule | Detail |
+|---|---|
+| Exports | \`src/index.ts\`, explicit, no \`export *\` |
+| Errors | \`src/errors.ts\`, subclass \`UltimateError\`, never a bare \`Error\` |
+| Files | one responsibility each, < 200 lines, tests beside the source |
+
+Commands: \`bun test ./packages/${name}/\` (the \`./\` matters: a bare path is a substring filter), \`bunx tsc --noEmit -p tsconfig.json\`.
+`;
   return [
     {
       path: 'package.json',
@@ -138,21 +153,9 @@ Tier ${tier}. May import tiers ${allowedTiersFor(tier)} only — enforced by
 \`X_${upper(name)}_INVALID\`
 `,
     },
-    {
-      path: 'CLAUDE.md',
-      contents: `# @ultimat3/${name} — boundary
-
-Tier ${tier}. May import tiers ${allowedTiersFor(tier)}. Never sideways, never upward.
-
-| Rule | Detail |
-|---|---|
-| Exports | \`src/index.ts\`, explicit, no \`export *\` |
-| Errors | \`src/errors.ts\`, subclass \`UltimateError\`, never a bare \`Error\` |
-| Files | one responsibility each, < 200 lines, tests beside the source |
-
-Commands: \`bun test ./packages/${name}/\` (the \`./\` matters: a bare path is a substring filter), \`bunx tsc --noEmit -p tsconfig.json\`.
-`,
-    },
+    { path: 'CLAUDE.md', contents: brief },
+    // Under the name other agents load. After its target, as `writeGenerated` needs.
+    { path: 'AGENTS.md', contents: brief, link: 'CLAUDE.md' },
     {
       path: 'src/errors.ts',
       contents: `// The X_* codes owned by @ultimat3/${name}. Each names the exact change that resolves it.
@@ -418,7 +421,7 @@ if (import.meta.main) {
   }
   for (const file of files) {
     if (existsSync(join(dir, file.path))) continue;
-    await Bun.write(join(dir, file.path), file.contents);
+    await writeGenerated(dir, file);
   }
 
   // The build graph is part of the scaffold, not a follow-up: a package outside the root

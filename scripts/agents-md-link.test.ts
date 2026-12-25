@@ -1,12 +1,13 @@
-// `AGENTS.md` is a relative symlink to `CLAUDE.md` in the repository root and in each tracked app,
-// by the owner's ruling of 2026-11-03: one source, so the two files cannot drift. Any other symlink
-// in an app root is refused, because Windows checks one out as a text file naming its target.
+// `AGENTS.md` is a relative symlink to `CLAUDE.md` in the repository root, in each tracked app (by
+// the owner's ruling of 2026-11-03) and in each package: one source, so the two files cannot drift,
+// under the name each agent loads by itself. Any other symlink in an app root is refused, because
+// Windows checks one out as a text file naming its target.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun.file() follows a link, so only lstat/readlink can say a root entry IS one, and to what.
 import { lstat, readlink } from 'node:fs/promises';
 // why: Bun ships no path-join API; the checkout is opened with the host's separator.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { GATED_APPS } from './lib/gated-apps';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
@@ -15,8 +16,13 @@ setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 const LINK = 'AGENTS.md';
 const TARGET = 'CLAUDE.md';
 
-/** Repo-relative directories that carry the pair: the root, then every gated app. */
-const DIRS: readonly string[] = ['.', ...GATED_APPS.map((app) => app.dir)];
+/** Every package with a brief: `package-shape` asks each for one, so a new package is in here. */
+const PACKAGES = [...new Bun.Glob(`packages/*/${TARGET}`).scanSync({ cwd: repoRoot() })]
+  .map((path) => dirname(path))
+  .sort();
+
+/** Repo-relative directories that carry the pair: the root, every gated app, every package. */
+const DIRS: readonly string[] = ['.', ...GATED_APPS.map((app) => app.dir), ...PACKAGES];
 
 /**
  * What the entry is on this checkout. Git for Windows without `core.symlinks` writes a link as a
@@ -33,6 +39,10 @@ async function linkState(path: string): Promise<string> {
 }
 
 describe('AGENTS.md', () => {
+  test('the packages are read: an empty list would check none', () => {
+    expect(PACKAGES).toContain(join('packages', 'core'));
+  });
+
   for (const dir of DIRS) {
     test(`${join(dir, LINK)} is a relative symlink to ${TARGET}`, async () => {
       // fix: cd <dir> && ln -sf CLAUDE.md AGENTS.md — merge anything only AGENTS.md said first.

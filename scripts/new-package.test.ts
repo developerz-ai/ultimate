@@ -75,6 +75,13 @@ describe('unit · a scaffolded package documents its OWN boundary', () => {
     expect(paths).toContain('LICENSE');
   });
 
+  test('its AGENTS.md is a link to the CLAUDE.md written just before it', () => {
+    const files = packageTemplates('widgets', 1, 'one line');
+    const at = files.findIndex((file) => file.path === 'AGENTS.md');
+    expect(files[at]?.link).toBe('CLAUDE.md');
+    expect(files[at - 1]).toEqual({ path: 'CLAUDE.md', contents: files[at]?.contents ?? '' });
+  });
+
   /**
    * The `docs:` line is the assertion that CHANGED, and it changed because it was wrong: this
    * template wrote `https://ultimate.dev/errors/<code>` into every package it ever scaffolded and
