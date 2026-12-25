@@ -3,6 +3,7 @@
 // and one `narrower` among them is enough to refuse something. Which of the two breaks a caller is
 // the direction's question, asked in `diff-schema.ts`.
 
+import { canonicalJson } from '@ultimat3/core';
 import type { SchemaObject } from './diff-schema-read';
 import {
   INSTANT,
@@ -55,8 +56,10 @@ export function listed(values: readonly unknown[]): string {
 
 /** Two lists compared as sets: what left narrows, what arrived widens. */
 function setFacets(noun: string, before: readonly unknown[], after: readonly unknown[]): Facet[] {
-  const missing = (from: readonly unknown[], among: readonly unknown[]): readonly unknown[] =>
-    from.filter((value) => !among.some((other) => same(value, other)));
+  const missing = (from: readonly unknown[], among: readonly unknown[]): readonly unknown[] => {
+    const held = new Set(among.map(canonicalJson));
+    return from.filter((value) => !held.has(canonicalJson(value)));
+  };
   const [added, removed] = [missing(after, before), missing(before, after)];
   const s = (values: readonly unknown[]): string => (values.length === 1 ? noun : `${noun}s`);
   return [
@@ -138,9 +141,10 @@ export function boundFacets(before: SchemaObject, after: SchemaObject): readonly
     const [was, now] = [boundOf(before, key, none), boundOf(after, key, none)];
     if (was === now || (key === 'minLength' && Math.max(was, now) === 1 && saidByFormat)) return [];
     const words = (value: number): string => (value === none ? 'none' : String(value));
+    const tighter = key.startsWith('min') ? now > was : now < was;
     return [
       {
-        relation: now < was === key.startsWith('min') ? 'wider' : 'narrower',
+        relation: tighter ? 'narrower' : 'wider',
         detail: `${key} ${words(was)} -> ${words(now)}`,
       },
     ];

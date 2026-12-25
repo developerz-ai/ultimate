@@ -341,7 +341,7 @@ async function claimOrClearStale(
 }
 
 /** The refusal of a taken web port, whoever met it: this preflight, or the bind seconds later. */
-export async function portTaken(
+export async function portTakenError(
   input: Pick<PreflightInput, 'port' | 'hostname' | 'portBound' | 'holder'>,
 ): Promise<DevPortInUseError> {
   const bound = input.portBound ?? isPortBound;
@@ -406,7 +406,7 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
     // left behind would answer that command with X_DEV_ALREADY_RUNNING naming the process that
     // just exited on it.
     release(input.picked === true ? 'supervisor' : undefined);
-    throw await portTaken(input);
+    throw await portTakenError(input);
   }
   return { clearedStale, lock: mine, release };
 };

@@ -28,7 +28,7 @@ export const diffPayload = (path: string, before: unknown, after: unknown): Chan
 function asPassed(path: string, before: unknown, after: unknown, changes: Changes): Changes {
   if (!changes.some((change) => change.kind === 'breaking')) return changes;
   if (onlyAddsOptionalMembers(before, after)) {
-    return [{ kind: 'additive', path, detail: 'input gained optional members' }];
+    return [{ kind: 'additive', path, detail: 'gained optional members' }];
   }
   const grown = grownEnums(path, before, after);
   if (grown === undefined) return changes;
@@ -40,9 +40,15 @@ function asPassed(path: string, before: unknown, after: unknown, changes: Change
   );
 }
 
-/** The words that did it: of the lists below `path`, or of all where none is. */
+/**
+ * The words that did it: of the lists at `path` or below it, or of all where none is. A change names
+ * the variant it is in and a record's values, and a list's path has neither.
+ */
 function wordsOf(path: string, grown: readonly GrownEnum[]): string {
-  const below = grown.filter((one) => one.path.startsWith(path));
+  const at = path.replace(/\[[^\]]+\]|\.\*/g, '');
+  const below = grown.filter(
+    (one) => one.path === at || one.path.startsWith(`${at}.`) || one.path.startsWith(`${at}[]`),
+  );
   const added = (below.length === 0 ? grown : below).map(
     (one) => `${one.words.join(', ')} added at ${one.path}`,
   );

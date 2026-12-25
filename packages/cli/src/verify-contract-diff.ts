@@ -124,7 +124,7 @@ function judge(before: Manifest, after: Manifest): Judgement {
       ? { diff, broken: [], deferred: [], undecided: [] }
       : { diff, broken: [], deferred, undecided };
   } catch (error) {
-    // The cause tells each operation's first break and counts the rest; a script reads them all.
+    // The cause tells the first break of ten operations and counts the rest; a script reads them all.
     const broken = {
       ...findingFrom(error),
       at: MANIFEST_FILENAME,

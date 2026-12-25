@@ -6,7 +6,8 @@
 import { registerErrorCodes, registerErrorRetry } from '@ultimat3/core/page';
 
 /**
- * `X_RPC_FAILED` is action's: an action is where the typed client speaks.
+ * `X_RPC_FAILED` is here though the typed client speaks in a page: nothing throws it since 21.0.0, and
+ * an answer with no problem document is core's `X_CLIENT_TRANSPORT_FAILED` (`toUltimateError`).
  * Authz codes are absent on purpose — `ActionDeniedError` re-uses the policy decision's code.
  */
 export const ACTION_SERVER_ERROR_TITLES: Readonly<Record<string, string>> = {

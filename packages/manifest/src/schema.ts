@@ -260,13 +260,15 @@ export interface QueryFact {
    */
   readonly download?: true;
   /**
-   * The declared row, as `@ultimat3/schema`'s `toWireOutputSchema` narrows it, and `format` where it
-   * is an instant. Written only when declared and introspectable, and compared member by member: an
-   * entity gaining a column must not flip every `rows: X.$schema` read. Gone after is breaking.
+   * The declared row, as `@ultimat3/schema`'s `toWireOutputSchema` narrows it, with `format` where
+   * it is an instant and what a record holds (`sources-rows.ts`). Written only when declared and
+   * introspectable, and compared member by member: an entity gaining a column must not flip every
+   * `rows: X.$schema` read. Gone after is breaking.
    */
   readonly rows?: JsonValue;
-  /** As an action's; and whether the read answers one row, absent for a list. */
+  /** As an action's. */
   readonly records?: boolean;
+  /** The read answers one row; absent for a list of them. */
   readonly single?: true;
   /** The declared refusals, sorted — `ActionFact.errors`, the same rule. */
   readonly errors?: readonly string[];

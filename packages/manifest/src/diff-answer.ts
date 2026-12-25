@@ -6,6 +6,7 @@ import { canonicalJson } from '@ultimat3/core';
 import type { ManifestChange } from './diff-change';
 import { deferred } from './diff-change';
 import { diffOutput, diffRows } from './diff-rows';
+import { INSTANT } from './diff-schema-read';
 import type { ActionFact, QueryFact } from './schema';
 import { withoutInstants } from './schema-answer';
 
@@ -39,17 +40,21 @@ export function diffActionAnswer(path: string, before: ActionFact, after: Action
   return [...output, told ? deferred(at, detail) : { kind: 'breaking', path: at, detail }];
 }
 
+/** A change as `rows` tells it: an instant is a text there, and its place among the types moves. */
+const asText = ({ path, detail }: ManifestChange): string =>
+  [path, ...new Set(detail.replaceAll(INSTANT, 'string').split(' ').sort())].join(' ');
+
 export function diffReadAnswer(path: string, before: QueryFact, after: QueryFact): Changes {
   const at = `${path}.rows`;
   const rows = rowChanges(at, withoutInstants(before.rows), withoutInstants(after.rows));
   // No `records` is a file from before these facts: a side with nothing on it is no evidence.
   if (before.records === undefined || after.records === undefined) return rows;
-  const said = new Set(rows.map((change) => `${change.path} ${change.detail}`));
+  const said = new Set(rows.filter(({ kind }) => kind === 'breaking').map(asText));
   const instants =
     before.rows === undefined || after.rows === undefined
       ? []
       : diffRows(at, before.rows, after.rows).filter(
-          (change) => change.kind === 'breaking' && !said.has(`${change.path} ${change.detail}`),
+          (change) => change.kind === 'breaking' && !said.has(asText(change)),
         );
   const single = after.single === true;
   return [

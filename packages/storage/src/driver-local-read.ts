@@ -85,6 +85,9 @@ export async function etagOfFile(root: string, key: string, disk = 'local'): Pro
   return hasher.digest('hex').slice(0, 32);
 }
 
+/** Nothing is at the key, and nothing can be: a file is its parent, or no file may have the name. */
+const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
+
 /**
  * One object's facts, or `undefined` when there are no bytes at the key — the bytes file is what
  * makes an object exist, so a sidecar alone (a fresh write that died early) is nothing at all.
@@ -97,14 +100,22 @@ export async function etagOfFile(root: string, key: string, disk = 'local'): Pro
  *   and reports the bytes' own etag.
  *
  * No path here answers a type or an etag the bytes were not checked against while in doubt.
+ *
+ * Asked with `stat()` and never `exists()`, which answers `false` for a refusal too: a listing left
+ * out every object of a directory this process may not enter.
  */
 export async function headObject(
   root: string,
   key: string,
   trueEtag?: () => string | Promise<string>,
 ): Promise<StorageListEntry | undefined> {
-  const file = Bun.file(`${root}/${key}`);
-  if (!(await file.exists())) return undefined;
+  const stats = await Bun.file(`${root}/${key}`)
+    .stat()
+    .catch((error: unknown) => {
+      if (ABSENT.has(stringField(error, 'code') ?? '')) return undefined;
+      return refusedRead(root, key, 'local')(error);
+    });
+  if (!stats?.isFile()) return undefined;
   const recorded = await readSidecar(root, key);
   const inDoubt = recorded !== undefined && (await pendingEtag(root, key)) === recorded.etag;
   let sidecar = recorded;
@@ -115,11 +126,11 @@ export async function headObject(
   }
   return {
     key,
-    size: file.size,
+    size: stats.size,
     etag,
     // The recorded instant when the sidecar is trusted, the file's mtime otherwise: one source per
     // object, and the one `put()`/`copy()` returned — on the disk's injected clock.
-    lastModified: new Date(sidecar?.lastModified ?? file.lastModified),
+    lastModified: new Date(sidecar?.lastModified ?? stats.mtimeMs),
     // `''` is an older write's, of a browser's file of no known type: it says nothing here either.
     ...(sidecar?.contentType ? { contentType: sidecar.contentType } : {}),
     ...(sidecar?.cacheControl === undefined ? {} : { cacheControl: sidecar.cacheControl }),
