@@ -70,6 +70,14 @@ export interface IslandStateDecl {
   readonly props: Readonly<Record<string, unknown>>;
   /** Fixtures for whatever the component fetches on its own. */
   readonly routes?: readonly IslandRouteStub[];
+  /**
+   * Expression the page must answer `true` to before the picture is taken, and nothing but `true`:
+   * `document.querySelector('p')?.textContent === 'Three results'`. For a state a TIMER leads to (a
+   * debounced search): a request is waited for on its own, a pending timer is not. It is asked of
+   * the whole document many times over, so it names what only the finished state has, and it reads
+   * and never changes the page.
+   */
+  readonly until?: string;
   readonly viewport?: IslandViewport;
   /** Both, unless the state is only meaningful in one of them. */
   readonly themes?: readonly IslandTheme[];
@@ -95,6 +103,7 @@ export interface IslandState {
   readonly note?: string;
   readonly props: Readonly<Record<string, unknown>>;
   readonly routes: readonly IslandRouteStub[];
+  readonly until?: string;
   readonly viewport: IslandViewport;
   readonly themes: readonly IslandTheme[];
 }

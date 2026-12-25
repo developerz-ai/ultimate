@@ -49,10 +49,19 @@ export interface IslandBox {
   readonly height: number;
 }
 
+/** What a state's `until` answered at the last look. */
+export interface UntilAnswer {
+  readonly reached: boolean;
+  /** What it did instead of answering `true` or `false`: it threw, or it answered something else. */
+  readonly fault?: string | undefined;
+}
+
 /** What `readinessProbe` answers. Parsed, never cast: a page can return anything at all. */
 export interface IslandReadiness {
   readonly harness: boolean;
   readonly ready: boolean;
+  /** Asked beside the probe, for a state that names one. */
+  readonly until?: UntilAnswer | undefined;
   readonly unstubbed: readonly string[];
   /**
    * `"WS <url>"` / `"SSE <url>"` for every socket a component constructed — recorded, never
