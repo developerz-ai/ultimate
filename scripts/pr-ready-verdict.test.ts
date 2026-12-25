@@ -23,6 +23,7 @@ const ready = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({
   checks: [green(), { name: 'macos', status: 'COMPLETED', conclusion: 'SKIPPED' }],
   reviews: [bot('APPROVED')],
   openThreads: [],
+  comment: undefined,
   ...over,
 });
 
@@ -192,6 +193,9 @@ describe('the verdict', () => {
   test('the summary names a waived review as waived, never as verdicts in', () => {
     const human = { login: 'owner', bot: false, state: 'APPROVED', commit: HEAD };
     expect(readySummary(ready(), false)).toContain('review verdicts in');
+    const said = { login: 'ana', association: '', at: '', url: '', body: 'ok', earlier: 0 };
+    const comment = { id: '42', ...said };
+    expect(readySummary(ready({ comment }), false)).toEndWith('0 open threads, comment 42 read');
     const waived = readySummary(ready({ reviews: [human] }), true);
     expect(waived).toContain('bot review waived by --without-review');
     expect(waived).not.toContain('verdicts in');

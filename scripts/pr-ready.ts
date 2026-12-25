@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // The one merge-readiness question for a pull request, in one call: CI on the head commit finished
 // and green with every required check reported, every review bot's approval in for that commit and
-// none asking for changes, no inline thread left open. GraphQL plus the base's rulesets through
-// `gh`; the verdict is ./pr-ready-verdict's.
+// none asking for changes, no inline thread left open, and the newest comment by a person named as
+// read. GraphQL plus the base's rulesets through `gh`; the verdict is ./pr-ready-verdict's.
 //
-//   bun run scripts/pr-ready.ts <number> [--without-review] [--json]
+//   bun run scripts/pr-ready.ts <number> [--without-review] [--read <comment id>] [--json]
 
 import { flagBool, parseScriptArgs } from './lib/args';
 import type { Gh, Paging } from './lib/gh-graphql';
@@ -13,6 +13,8 @@ import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
+import type { CommentOptions } from './pr-ready-comment';
+import { COMMENT_NODES, newestByPerson, readTheComment } from './pr-ready-comment';
 import type { PrCheck, PrReview, PrSnapshot, PrThread } from './pr-ready-verdict';
 import { prVerdict, readySummary } from './pr-ready-verdict';
 
@@ -34,6 +36,7 @@ baseRef{branchProtectionRule{requiredStatusCheckContexts}}
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:${PAGE}){totalCount nodes{__typename ...on CheckRun{name status conclusion} ...on StatusContext{context state}}}}}}}
 reviews(last:${PAGE}){${REVIEW_NODES}}
 reviewThreads(first:${PAGE}){${THREAD_NODES}}
+comments(last:${PAGE}){${COMMENT_NODES}}
 }}}`;
 
 /** The page of reviews before `$before`, the oldest last read. */
@@ -44,6 +47,11 @@ reviews(last:${PAGE},before:$before){${REVIEW_NODES}}
 /** The page of threads after `$after`, the newest last read. */
 export const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){
 reviewThreads(first:${PAGE},after:$after){${THREAD_NODES}}
+}}}`;
+
+/** The page of comments before `$before`, the oldest last read. */
+export const COMMENTS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$before:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){
+comments(last:${PAGE},before:$before){${COMMENT_NODES}}
 }}}`;
 
 /** A status context's states that are not yet a result. */
@@ -57,24 +65,25 @@ const unreadable = (cause: string): ScriptError =>
 
 export type { Gh } from './lib/gh-graphql';
 
-/** How each list pages: reviews backwards from the newest, threads forwards from the oldest. */
-const paging = (key: 'reviews' | 'reviewThreads', number: number): Paging => ({
+/** How each list pages: threads forwards from the oldest, the others backwards from the newest. */
+const paging = (key: 'reviews' | 'reviewThreads' | 'comments', number: number): Paging => ({
   at: ['data', 'repository', 'pullRequest', key],
-  direction: key === 'reviews' ? 'backward' : 'forward',
-  what: key === 'reviews' ? 'reviews' : 'threads',
+  direction: key === 'reviewThreads' ? 'forward' : 'backward',
+  what: key === 'reviewThreads' ? 'threads' : key,
   subject: `#${String(number)}`,
   fail: unreadable,
 });
 
 /**
  * gh's GraphQL answer as a snapshot; anything not shaped like one is refused, never read as green.
- * `earlier` is the reviews older than the answer's own page, oldest first, and `later` the threads
- * after its own page, in order (`prReady` reads both).
+ * `earlier` is the reviews older than the answer's own page, oldest first, `later` the threads
+ * after its own page, in order, and `before` the comments older than its own (`prReady` reads all).
  */
 export function readSnapshot(
   answer: unknown,
   earlier: readonly unknown[] = [],
   later: readonly unknown[] = [],
+  before: readonly unknown[] = [],
 ): PrSnapshot {
   const pr = field(answer, 'data', 'repository', 'pullRequest');
   const number = field(pr, 'number');
@@ -144,6 +153,7 @@ export function readSnapshot(
     checks,
     reviews,
     openThreads,
+    comment: newestByPerson([...before, ...list(field(pr, 'comments', 'nodes'))], unreadable),
   };
 }
 
@@ -169,7 +179,7 @@ export function rulesetChecks(rules: unknown): string[] {
 
 export async function prReady(
   number: number,
-  options: { readonly withoutReview: boolean },
+  options: CommentOptions,
   gh: Gh,
 ): Promise<{ readonly snapshot: PrSnapshot; readonly findings: Finding[] }> {
   const { owner, name } = await ghRepo(gh, unreadable);
@@ -200,8 +210,16 @@ export async function prReady(
   const later = await pagesAfter(answer, paging('reviewThreads', number), (after) =>
     graphql(THREADS_QUERY, '-f', `after=${after}`),
   );
-  // Reviews were read newest page first: reversed, the oldest leads.
-  const read = readSnapshot(answer, older.reverse().flat(), later.flat());
+  const comments = await pagesAfter(answer, paging('comments', number), (before) =>
+    graphql(COMMENTS_QUERY, '-f', `before=${before}`),
+  );
+  // Reviews and comments were read newest page first: reversed, the oldest leads.
+  const read = readSnapshot(
+    answer,
+    older.reverse().flat(),
+    later.flat(),
+    comments.reverse().flat(),
+  );
   const rules =
     read.base === ''
       ? []
@@ -218,11 +236,11 @@ export async function prReady(
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
-    names: ['without-review'],
+    names: ['without-review', 'read'],
     refuse: (unknown) =>
       new ScriptError({
         code: 'X_CLI_BAD_FLAG',
-        cause: `unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')} — pr-ready takes --without-review and --json`,
+        cause: `unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')} — pr-ready takes --without-review, --read <comment id> and --json`,
         fix: 'bun run scripts/pr-ready.ts <number> --json',
       }),
   });
@@ -237,7 +255,10 @@ if (import.meta.main) {
   const root = repoRoot();
   const { snapshot, findings } = await prReady(
     number,
-    { withoutReview: flagBool(args, 'without-review') },
+    {
+      withoutReview: flagBool(args, 'without-review'),
+      read: readTheComment(args.flags.get('read')),
+    },
     (words) => run(['gh', ...words], { cwd: root }),
   );
   const ok = findings.length === 0;
