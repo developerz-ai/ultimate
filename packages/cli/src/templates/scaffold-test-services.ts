@@ -5,7 +5,7 @@
 
 import { fnv1a } from '@ultimat3/core';
 import type { GeneratedFile, NameSet } from './naming';
-import { S3_GATEWAY_IMAGE } from './pinned-images';
+import { NATS_IMAGE, POSTGRES_IMAGE, REDIS_IMAGE, S3_GATEWAY_IMAGE } from './pinned-images';
 
 export const TEST_COMPOSE_PATH = 'docker/docker-compose.test.yml';
 export const TEST_ENV_PATH = 'docker/test-services.env';
@@ -88,7 +88,7 @@ services:
   # it is RAM here.
   postgres:
     <<: *silent
-    image: postgres:18-alpine
+    image: ${POSTGRES_IMAGE}
     environment:
       POSTGRES_USER: ${app.kebab}
       POSTGRES_PASSWORD: ${app.kebab}-test
@@ -125,7 +125,7 @@ services:
 
   redis:
     <<: *silent
-    image: redis:8-alpine
+    image: ${REDIS_IMAGE}
     command: ['redis-server', '--save', '', '--appendonly', 'no', '--loglevel', 'nothing']
     tmpfs: [/data]
     ports: ['127.0.0.1:${ports.redis}:6379']
@@ -138,7 +138,7 @@ services:
   # JetStream's store on the tmpfs; \`-l /dev/null\` is the only quiet a nats-server has.
   nats:
     <<: *silent
-    image: nats:2-alpine
+    image: ${NATS_IMAGE}
     command: ['-js', '-sd', '/data', '-m', '8222', '-l', '/dev/null']
     tmpfs: [/data]
     ports: ['127.0.0.1:${ports.nats}:4222']

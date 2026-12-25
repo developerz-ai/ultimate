@@ -97,8 +97,9 @@ Tier 4. Imports `@ultimat3/core`, `schema`, `i18n`, `money`, `time` (each in `pa
 | `src/roving.ts` | the pure rules of a keyboard group: navigable set, tab stop, who keeps their own arrows |
 | `src/components/async-branch.ts` | the one `(pending, failed, empty, ready)` decision, plus the `reserve` box both the placeholder and the loaded content land in |
 | `src/toast/toast-state.ts` | the toast queue's pure rules: dedupe, the visible cap, and what a tick may spend |
-| `src/toast/toast-store.ts` | the same queue with a clock and the three pause holds; `ToastEnv` is the injected host |
-| `src/toast/use-toasts.ts` | the Solid shell: the store's queue in a signal, subscribed from an effect so a server render never does |
+| `src/toast/toast-store.ts` | the same queue with a clock and the three pause holds |
+| `src/toast/use-toasts.ts` | the store's queue in a signal, subscribed from an effect |
+| `src/components/draw-toasts.ts` | `Toaster` with no Solid: change `Toast`'s markup in both |
 | `src/form/form-touch.ts` | touched and dirty — progress through a form, never a second copy of its values |
 | `src/tokens/contrast-pairs.ts` | every pairing a component renders, with its AA floor; read by `defineTheme()` and by `contrast.test.ts` |
 | `src/form/field-path.ts` | the one path grammar, both directions — pure, and deliberately free of `../errors` so mapping an issue costs no chunk the error registry |

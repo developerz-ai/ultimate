@@ -5,7 +5,12 @@
 
 import type { NameSet } from '../templates/naming';
 import { names } from '../templates/naming';
-import { S3_GATEWAY_IMAGE } from '../templates/pinned-images';
+import {
+  NATS_IMAGE,
+  POSTGRES_IMAGE,
+  REDIS_IMAGE,
+  S3_GATEWAY_IMAGE,
+} from '../templates/pinned-images';
 import {
   TEST_COMPOSE_PATH,
   TEST_ENV_PATH,
@@ -21,6 +26,19 @@ import { readText } from './engine-edits';
 // Fixed-port scaffolds shipped this pin. Keep it independent of future scaffold image bumps.
 const FIXED_PORTS_IMAGE =
   'versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316';
+
+/**
+ * The images those scaffolds named by tag alone, each beside today's pin. An app keeps the ones it
+ * has: this moves ports, never the server an app tests against.
+ */
+const TAG_ALONE = [
+  [POSTGRES_IMAGE, 'postgres:18-alpine'],
+  [REDIS_IMAGE, 'redis:8-alpine'],
+  [NATS_IMAGE, 'nats:2-alpine'],
+] as const;
+
+const withTags = (text: string): string =>
+  TAG_ALONE.reduce((out, [pin, tag]) => out.replace(`image: ${pin}`, `image: ${tag}`), text);
 
 /** The compose comment the old scaffold wrote, and today's. */
 const OLD_NOTE =
@@ -105,8 +123,9 @@ export const codemod: Codemod = {
     const files: PortFile[] = [];
     for (const { path, contents } of testServicesFiles(name)) {
       if (typeof contents !== 'string') continue;
-      const old = before(contents, name);
-      files.push({ path, today: contents, old, file: await readText(app, path) });
+      const file = await readText(app, path);
+      const today = file?.text === contents ? contents : withTags(contents);
+      files.push({ path, today, old: before(today, name), file });
     }
     if (!files.every(isMovable)) return heldBack(files);
     const changed: string[] = [];

@@ -29,7 +29,26 @@ const OFFLINE_RUNTIME_WHY =
 const PATCH_COMMENT_WHY =
   "a comment only: a patch holds the row as the window's read returned it, where the comment said that the changed row is narrowed. The generated test asserts what it did and is green on either release";
 
+const IMAGES_BY_DIGEST_WHY =
+  'a new app names its Postgres, Redis and NATS by tag and digest; an existing app keeps the images it names, since which server it runs is its own choice, and Compose would replace a container the runs of its other checkouts still use';
+
+const TEST_PORTS_KEEPS_IMAGES_WHY =
+  'it moves the same ports in the same files; what changed is that it reads three image names by tag alone too, as the scaffolds before 33.4.0 wrote them, so no app that ran it has anything left to move';
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...[
+    'docker/docker-compose.dev.yml',
+    'docker/docker-compose.test.yml',
+    'packages/cli/src/templates/pinned-images.ts',
+    'packages/cli/src/templates/scaffold-container-compose.ts',
+    'packages/cli/src/templates/scaffold-docs.ts',
+    'packages/cli/src/templates/scaffold-test-services.ts',
+  ].map((template) => ({ template, since: '33.4.0', none: IMAGES_BY_DIGEST_WHY })),
+  {
+    template: 'packages/cli/src/codemods/test-ports.ts',
+    since: '33.4.0',
+    none: TEST_PORTS_KEEPS_IMAGES_WHY,
+  },
   ...['apps/web/app/auth/authenticator.ts', 'packages/cli/src/templates/scaffold-auth.ts'].map(
     (template) => ({ template, since: '33.4.0', codemod: 'dev-viewer-cause' }),
   ),

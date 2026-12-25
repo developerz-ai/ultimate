@@ -52,7 +52,9 @@ jobs:
   analyze:
     name: analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A whole scan takes 12 to 15 minutes; the one that also writes the base was cut off at 20 with 76
+    # of 89 queries done (2026-12-25).
+    timeout-minutes: 45
     permissions:
       contents: read
       security-events: write

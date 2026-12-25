@@ -344,16 +344,34 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
         String(
           await read(`(() => {
             const box = (name) => document.querySelector('.' + name).getBoundingClientRect();
+            const label = (name) =>
+              document.querySelector('.' + name).closest('td').querySelector('[data-label]').getBoundingClientRect().left;
+            const cost = document.querySelector('.asked-cost').closest('td');
+            const { paddingInlineEnd, borderInlineEndWidth } = getComputedStyle(cost);
             return JSON.stringify({
+              numeric: box('asked-cost > button').width, numericRight: box('asked-cost > button').right,
+              columnRight: cost.getBoundingClientRect().right - parseFloat(paddingInlineEnd) - parseFloat(borderInlineEndWidth),
+              labels: [label('asked'), label('asked-cost')],
               alone: box('alone').width, carded: box('carded').width,
-              left: ['carded', 'one', 'two'].map((name) => box(name).left),
+              buttonAlone: box('asked-alone > button').width, button: box('asked > button').width,
+              left: ['carded', 'one', 'two', 'asked > button'].map((name) => box(name).left),
             });
           })()`),
         ),
-      ) as { alone: number; carded: number; left: number[] };
+      ) as Record<
+        'alone' | 'carded' | 'buttonAlone' | 'button' | 'numeric' | 'numericRight' | 'columnRight',
+        number
+      > & { left: number[]; labels: number[] };
       expect(card.alone).toBeGreaterThan(0);
       expect(card.carded).toBe(card.alone);
+      // `ConfirmDialog` has no box of its own: its button is the cell's to place.
+      expect(card.buttonAlone).toBeGreaterThan(0);
+      expect(card.button).toBe(card.buttonAlone);
       expect(new Set(card.left).size).toBe(1);
+      // In a numeric column the button ends where the numbers end, and the label stays at the start.
+      expect(card.numeric).toBe(card.buttonAlone);
+      expect(card.numericRight).toBeCloseTo(card.columnRight, 1);
+      expect(card.labels[1]).toBe(card.labels[0]);
       // Beside the label, not under it.
       expect(card.left[0]).toBeGreaterThan(VIEWPORT.width / 3);
     },
