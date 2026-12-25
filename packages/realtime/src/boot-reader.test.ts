@@ -178,7 +178,7 @@ describe('the script it adds', () => {
     page.document = {
       createElement: () => ({ src: '' }),
       head: {
-        append: (script: { readonly src: string }) => {
+        append: (script: { readonly src: string; onerror?: () => void }) => {
           added.push(script.src);
           last = script;
         },

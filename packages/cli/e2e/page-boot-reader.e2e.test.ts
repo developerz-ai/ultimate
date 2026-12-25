@@ -144,13 +144,14 @@ describe.skipIf(chrome === undefined && !required)('a page boot without the outb
       });
   }
 
-  /** Until this browser's disk holds no write. Asked here: `waitFor` takes a promise for a yes. */
+  /** Until this browser's disk holds no write. */
   async function gone(tab: E2eTab): Promise<void> {
-    for (let waited = 0; waited < STEP_MS; waited += 100) {
-      if ((await tab.evaluate(ON_DISK)) === 0) return;
-      await Bun.sleep(100);
-    }
-    expect.unreachable(`a write is still on the disk after ${STEP_MS} ms; sent: ${sent.length}`);
+    // `waitFor` takes a promise for a yes, so each look asks the disk and reads the last answer.
+    await tab.waitFor(
+      `(${ON_DISK}.then((left) => { globalThis.__left = left; }), globalThis.__left === 0)`,
+      'the disk to hold no write',
+      STEP_MS,
+    );
   }
 
   async function open(shows: string): Promise<E2eTab> {
