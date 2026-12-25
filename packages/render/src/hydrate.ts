@@ -135,8 +135,15 @@ export function requiredStrategies(
 //
 // `el.__r`: the chunk never ARRIVED, so nothing of the island ran and the next `boot` asks again.
 // A dropped connection is not the page's end; without it one failed request left the island dead
-// until a reload. Only a visitor asks (a press, a scroll back into view), never a timer: a chunk
-// a deploy took away is one 404 a press, not a loop. A `mount()` that threw is not run again.
+// until a reload. A visitor asks (a press, a scroll back into view), and `again` asks ONCE by itself:
+// an island that draws nothing until it is used, a palette or a toast region, has nothing to press.
+// Once and not in a loop: a chunk a deploy took away is a 404 for good. A `mount()` that threw is
+// not run again.
+//
+// `again` looks at the entry's own answer first, one to three seconds later: an import says only
+// that it failed, and a limit says in `retry-after` when it lets go. The moment is random, or every
+// page that was refused together would knock together. Offline it waits for `online`. The entry may
+// be fine and a chunk it imports the one that failed: the browser asks for that one again too.
 //
 // `el.__x` resolves to whatever `mount()` returned. An island's `mount` may return `() => void`,
 // its disposer (Solid's `render` answers one); the runtime keeps it there and
@@ -152,11 +159,17 @@ if(!e)return Promise.resolve();if(el.__x&&!el.__r)return el.__x;el.__r=0;
 var p=el.querySelector(':scope>script[data-x-props]');
 if(!p){p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]');if(p&&p.closest('[data-x-island]'))p=null}
 var props=p?JSON.parse(p.textContent||'{}'):{};
-return el.__x=import(e).then(function(m){return m.mount(el,props)},function(x){el.__r=1;throw x}).then(
+return el.__x=import(e).then(function(m){return m.mount(el,props)},function(x){el.__r=1;if(!el.__a){el.__a=1;again(el,e)}throw x}).then(
 function(r){el.removeAttribute('${ISLAND_FAILED_ATTRIBUTE}');el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
 function(x){el.setAttribute('${ISLAND_FAILED_ATTRIBUTE}',x&&x.message||'1');throw x})}
 function each(s,f){Array.prototype.forEach.call(document.querySelectorAll(s),function(el){if(!el.__v){el.__v=1;f(el)}})}
 function hush(){}
+function again(el,e){var t,d,
+ask=function(){if(d)return;d=1;clearTimeout(t);removeEventListener('online',ask);if(el.__r)boot(el).catch(hush)},
+wait=function(f,s){t=setTimeout(f,(s+2*Math.random())*1000)};
+addEventListener('online',ask);
+wait(function(){if(el.__r)fetch(e).then(function(r){var s=+r.headers.get('retry-after');
+if(r.ok)ask();else if(s||r.status>499)wait(ask,s||1)}).catch(hush)},1)}
 `.trim();
 // `each` visits an island root ONCE per tab (`el.__v`): the client router (`navigation-swap.ts`)
 // re-runs this same runtime over every body it swaps in, and an island it carried across
