@@ -1,5 +1,10 @@
 {
   "mcpServers": {
+    "ulsp": {
+      "type": "stdio",
+      "command": "ulsp",
+      "args": ["serve", "--mcp"]
+    },
     "ultimate-dev": {
       "command": "bun",
       "args": [
