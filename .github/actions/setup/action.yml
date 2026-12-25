@@ -18,6 +18,18 @@ description: Bun, the dependency cache and a frozen install — the three steps 
 runs:
   using: composite
   steps:
+    # The runner's image is on a disk that fetches a block the first time it is read. The first start
+    # of `helm` took 1.2 to 3.4 s on seven of eight runners and 0.1 s from then on, `node` up to 2 s
+    # (2026-12-25), and it fell to whichever test came first, which has 5 s for everything. Read here
+    # once, beside the steps below; nothing waits for it.
+    - name: read the image's programs that tests start
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        for program in node helm; do
+          path="$(command -v "$program")" || continue
+          nohup cat "$path" > /dev/null 2>&1 &
+        done
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         # One exact 1.4 patch, not `latest`. `latest` let a Bun major or minor land unannounced in
