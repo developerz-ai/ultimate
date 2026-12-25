@@ -2,9 +2,17 @@
 // answers with whichever settles first. Once all of it is on the record, the turns each kind of step
 // takes decided instead: a job that had shipped an order cancelled it after its next sleep.
 
+import { ambientClock } from '@ultimat3/core';
 import { isReservedStepName } from './errors-saga';
 import type { StepRecord } from './steps-store';
-import { loopTurn, watchedWait } from './watched-wait';
+import { promisesRun, watchedWait } from './watched-wait';
+
+/**
+ * How long the end of a body waits for a record on its way. One takes milliseconds, and 300 more when
+ * it is written again: past this the store is in trouble, and the attempt's own bounds are the ones that
+ * count.
+ */
+const LANDS_WITHIN_MS = 500;
 
 interface Entry {
   readonly name: string;
@@ -32,8 +40,12 @@ export interface StepOrder {
   given(): number;
   /** Until the answer of `name` may go to the body: after each step completed before it. */
   answer(name: string, askedAt: number): Promise<void>;
-  /** Until every answer an earlier attempt recorded, and this body asks for, has been given. */
-  replays(): Promise<void>;
+  /**
+   * For whatever ends a body, a failure or a park: until the body has the answer of every step completed
+   * before it, one whose record is on its way included. At once, it would beat an answer the run had, or
+   * will find on its record. Those that ask here leave in the order they came, and never reject.
+   */
+  settled(): Promise<void>;
 }
 
 export function stepOrder(signal: AbortSignal): StepOrder {
@@ -41,13 +53,14 @@ export function stepOrder(signal: AbortSignal): StepOrder {
   const byName = new Map<string, Entry>();
   const waiting = new Map<Entry, () => void>();
   const wait = watchedWait();
+  /** `settled`'s own: a wait is one caller's at a time. */
+  const quiet = watchedWait();
+  let ending: Promise<void> = Promise.resolve();
   /** Every entry before it has been given, or passed over. */
   let head = 0;
   /** Passed over: a later one was given, and nobody had asked for these. A step inside a step never is. */
   const passed = new Set<Entry>();
   let given = 0;
-  let replaysGiven = 0;
-  let replaysWaiting = 0;
   let pumping = false;
 
   const add = (name: string, at: number, replayed: boolean): Entry => {
@@ -65,7 +78,7 @@ export function stepOrder(signal: AbortSignal): StepOrder {
     entry.state = 'given';
     head = entry.index + 1;
     given += 1;
-    if (entry.replayed) replaysGiven += 1;
+    quiet.changed();
   };
 
   const first = (): Entry | undefined => {
@@ -87,29 +100,52 @@ export function stepOrder(signal: AbortSignal): StepOrder {
   };
 
   /**
-   * One answer a turn, the earliest first: a turn is all the body needs to act on one, so what it asks
-   * for next takes its own place in the order before the one after it is given.
+   * One answer at a time, the earliest first: once every promise chained on it has run, the body has
+   * acted on it, and what it asks for next takes its own place in the order. Never a turn of the loop:
+   * the answers a run has are given before anything that comes from outside, a refusal or a timeout.
    */
   const pump = async (): Promise<void> => {
     while (waiting.size > 0) {
-      await loopTurn();
+      await promisesRun();
       const entry = next();
       if (entry?.state === 'writing') {
         // Bounded by the store's own patience, and by the attempt: a store that is gone ends the lease.
+        // One before it that is asked for meanwhile is on the record, and does not wait for this write.
         signal.addEventListener('abort', wait.changed);
-        await wait.until(() => entry.state !== 'writing' || signal.aborted);
+        await wait.until(() => entry.state !== 'writing' || next() !== entry || signal.aborted);
         signal.removeEventListener('abort', wait.changed);
-        if (entry.state === 'writing') entry.state = 'recorded';
+        if (signal.aborted && entry.state === 'writing') entry.state = 'recorded';
         continue;
       }
       const answer = entry === undefined ? undefined : waiting.get(entry);
       if (entry === undefined || answer === undefined) continue;
       waiting.delete(entry);
-      if (entry.replayed) replaysWaiting -= 1;
       give(entry);
       answer();
     }
     pumping = false;
+  };
+
+  const everyoneBefore = async (endsAt: number): Promise<void> => {
+    // One that ends in this very moment first: a sleep whose time had come before the attempt began.
+    await promisesRun();
+    const end = entries.length;
+    const owed = (): boolean => {
+      const entry = next();
+      if (entry === undefined || entry.index >= end) return false;
+      return entry.state !== 'writing' || !signal.aborted;
+    };
+    for (let before = -1; before !== given || owed(); ) {
+      before = given;
+      if (owed()) {
+        signal.addEventListener('abort', quiet.changed);
+        const inTime = await quiet.until(() => !owed(), endsAt - ambientClock().monotonic());
+        signal.removeEventListener('abort', quiet.changed);
+        if (!inTime) return;
+      }
+      // What the body does with the last of them, and what that asks for.
+      await promisesRun();
+    }
   };
 
   const settle = (name: string, state: 'recorded' | 'gone'): void => {
@@ -117,6 +153,7 @@ export function stepOrder(signal: AbortSignal): StepOrder {
     if (entry?.state !== 'writing') return;
     entry.state = state;
     wait.changed();
+    quiet.changed();
   };
 
   return {
@@ -148,20 +185,18 @@ export function stepOrder(signal: AbortSignal): StepOrder {
       if (passed.delete(entry)) head = Math.min(head, entry.index);
       // Nothing was given since the body asked for this one, and nothing before it is left to ask for.
       else if (passed.size === 0 && given === askedAt && first() === entry) return give(entry);
-      if (entry.replayed) replaysWaiting += 1;
       await new Promise<void>((answered) => {
         waiting.set(entry, answered);
+        wait.changed();
         if (pumping) return;
         pumping = true;
         void pump();
       });
     },
-    async replays() {
-      for (;;) {
-        const before = replaysGiven;
-        await loopTurn();
-        if (replaysWaiting === 0 && replaysGiven === before) return;
-      }
+    settled() {
+      const endsAt = ambientClock().monotonic() + LANDS_WITHIN_MS;
+      ending = ending.then(() => everyoneBefore(endsAt));
+      return ending;
     },
   };
 }

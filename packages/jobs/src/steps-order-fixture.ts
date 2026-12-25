@@ -14,8 +14,8 @@ import {
   inFlightRig,
   LEASE_MS,
   MINUTE,
+  onRecord,
 } from './steps-in-flight-rig-fixture';
-import type { StepRecord } from './steps-store';
 
 const DAY = 24 * HOUR;
 
@@ -162,28 +162,13 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
     expect(said(run)).toEqual(['steady']);
   });
 
-  /** Steps of an attempt that ran elsewhere: `[name, completedAt]`, as another release wrote them. */
-  const written = (run: Awaited<ReturnType<typeof flow>>, rows: readonly [string, number][]) =>
-    Promise.all(
-      rows.map(([name, completedAt]) =>
-        run.driver.steps.put({
-          runId: run.runId,
-          name,
-          status: 'completed',
-          output: name,
-          startedAt: completedAt - 1,
-          completedAt,
-          attempts: 1,
-        } satisfies StepRecord),
-      ),
-    );
   const either = ({ step }: JobRunArgs<object>) =>
-    Promise.race([step.run('x', () => 'x'), step.run('y', () => 'y')]);
+    Promise.race([step.run('x', onRecord), step.run('y', onRecord)]);
 
   test(`${label}: the rows of a release before this one answer in the order they were completed`, async () => {
     const at = (await harness.now(await harness.driver())) - MINUTE;
     const run = await races(either);
-    await written(run, [
+    await run.written([
       ['x', at + 7],
       ['y', at],
     ]);
@@ -194,7 +179,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
   test(`${label}: and those that share an instant answer the same way each time`, async () => {
     const at = (await harness.now(await harness.driver())) - MINUTE;
     const run = await races(either);
-    await written(run, [
+    await run.written([
       ['y', at],
       ['x', at],
     ]);
@@ -209,15 +194,15 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       const reached = async (): Promise<string> => {
         await time.flush(6);
         return Promise.race([
-          step.run('z', () => 'z'),
-          step.run('x', () => 'x'),
-          step.run('y', () => 'y'),
+          step.run('z', onRecord),
+          step.run('x', onRecord),
+          step.run('y', onRecord),
         ]);
       };
-      const [won] = await Promise.all([reached(), step.run('beside', () => 'beside')]);
+      const [won] = await Promise.all([reached(), step.run('beside', onRecord)]);
       return won;
     });
-    await written(run, [
+    await run.written([
       ['y', at],
       ['x', at + 1],
       ['beside', at + 2],
@@ -231,7 +216,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
   test(`${label}: nor when the answer is that of two steps`, async () => {
     const at = (await harness.now(await harness.driver())) - MINUTE;
     const run = await flow(async ({ step }, effects) => {
-      const both = Promise.all([step.run('fare', () => 0), step.run('room', () => 0)]);
+      const both = Promise.all([step.run('fare', onRecord), step.run('room', onRecord)]);
       effects.push(
         await Promise.race([
           step.sleep('give up', '30d').then(() => 'gave up'),
@@ -239,7 +224,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
         ]),
       );
     });
-    await written(run, [
+    await run.written([
       ['fare', at],
       ['room', at + 1],
     ]);
@@ -295,7 +280,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
     const pages = gate();
     const vendor = gate();
     const run = await flow(async ({ step }, effects) => {
-      await Promise.race([step.run('quote', () => 'quote'), step.sleep('give up', '30d')]);
+      await Promise.race([step.run('quote', onRecord), step.sleep('give up', '30d')]);
       await step.run('pages', () => pages.opened);
       await Promise.all([
         step.run('charge', async () => {
@@ -305,10 +290,10 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
         step.sleep('cooling', '1h'),
       ]);
     });
-    await written(run, [['quote', at]]);
+    await run.written([['quote', at]]);
     const first = await run.attempt();
     await run.idle(first.watched);
-    await time.advance(LEASE_MS + 1_000, 1_000);
+    await run.pass(LEASE_MS + 1_000, 1_000);
     pages.open();
     await until(async () => (await run.step('cooling')) !== undefined);
     await run.idle(first.watched);
@@ -323,7 +308,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
   test(`${label}: nor is a failure the body caught after that said to be unheard`, async () => {
     const at = (await harness.now(await harness.driver())) - MINUTE;
     const run = await flow(async ({ step }) => {
-      await Promise.race([step.run('quote', () => 'quote'), step.sleep('give up', '30d')]);
+      await Promise.race([step.run('quote', onRecord), step.sleep('give up', '30d')]);
       const refused = step.run('charge', async () => {
         await time.flush(10);
         throw new CarrierDown();
@@ -331,7 +316,7 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       await refused.catch(() => 'the body goes on');
       await step.sleep('cooling', '1h');
     });
-    await written(run, [['quote', at]]);
+    await run.written([['quote', at]]);
     const execution = await (await run.attempt()).done;
     expect([execution.outcome, execution.error]).toEqual(['suspended', undefined]);
     expect([await run.step('charge'), (await run.row()).lastError]).toEqual([
@@ -346,11 +331,11 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       effects.push(
         await Promise.race([
           step.sleep('give up', '30d').then(() => 'gave up'),
-          step.run('quote', () => 'quote'),
+          step.run('quote', onRecord),
         ]),
       );
     });
-    await written(run, [['quote', at]]);
+    await run.written([['quote', at]]);
     const first = await run.attempt();
     await until(() => first.watched.ended !== undefined);
     expect([(await first.done).outcome, run.effects]).toEqual(['completed', ['quote']]);

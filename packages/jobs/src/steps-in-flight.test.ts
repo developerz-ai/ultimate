@@ -9,6 +9,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
+import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
 
 const clock = frozenClock('2026-12-23T00:00:00.000Z');
@@ -27,4 +28,5 @@ describe('a step still running when its body is over, on the memory driver', () 
   stepsLeftBehind('memory', harness);
   stepsHeldAround('memory', harness);
   stepsInOrder('memory', harness);
+  stepsThatLose('memory', harness);
 });

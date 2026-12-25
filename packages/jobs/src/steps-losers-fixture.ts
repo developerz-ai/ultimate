@@ -1,0 +1,262 @@
+// A race whose winner is on the record is not lost to its loser on a later replay: whatever fails at
+// once, a step or what is held around one, comes after the answers the run already has. One set of
+// scenarios on every store, beside `steps-order-fixture.ts`.
+
+import { expect, test } from 'bun:test';
+import type { JobRunArgs } from './job';
+import { limiter } from './limiter';
+import { withLimiter } from './limiter-spend';
+import { withLock } from './lock';
+import type { EndingsHarness } from './saga-endings-fixture';
+import {
+  CarrierDown,
+  gate,
+  HOUR,
+  inFlightRig,
+  MINUTE,
+  onRecord,
+} from './steps-in-flight-rig-fixture';
+
+export function stepsThatLose(label: string, harness: EndingsHarness): void {
+  const { time } = harness;
+  const { until, flow } = inFlightRig(harness);
+  const vendor = () => limiter('vendor', { concurrency: 1 });
+  type Run = Awaited<ReturnType<typeof flow>>;
+
+  /** What the run has of the loser when the attempt begins, and who else is at work meanwhile. */
+  const unfinished = (status: 'failed' | 'started') => (run: Run, at: number) =>
+    run.driver.steps.put({ runId: run.runId, name: 'bad', status, startedAt: at, attempts: 1 });
+  const busy =
+    (hold: (work: () => Promise<void>) => Promise<unknown>) => async (): Promise<void> => {
+      const taken = gate();
+      void hold(async () => {
+        taken.open();
+        await new Promise(() => undefined);
+      });
+      await taken.opened;
+    };
+  const nothing = async (): Promise<void> => undefined;
+  const never = (): Promise<never> => new Promise(() => undefined);
+
+  const LOSERS = [
+    {
+      what: 'a once step that failed',
+      lose: ({ step }: JobRunArgs<object>) => step.run('bad', never, { once: true }),
+      before: unfinished('failed'),
+    },
+    {
+      what: 'a once step that was cut',
+      lose: ({ step }: JobRunArgs<object>) => step.run('bad', never, { once: true }),
+      before: unfinished('started'),
+    },
+    {
+      what: 'a step that fails again',
+      lose: ({ step }: JobRunArgs<object>) =>
+        step.run('bad', () => {
+          throw new CarrierDown();
+        }),
+      before: nothing,
+    },
+    {
+      what: 'a limiter with no place left',
+      lose: ({ step }: JobRunArgs<object>) => withLimiter(vendor(), () => step.run('bad', never)),
+      before: busy((work) => withLimiter(vendor(), work)),
+    },
+    {
+      what: 'a lock somebody holds',
+      lose: ({ step }: JobRunArgs<object>) =>
+        withLock('ledger', () => step.run('bad', never), { ttl: '30s', wait: 0 }),
+      before: busy((work) => withLock('ledger', work, { ttl: '30s' })),
+    },
+    {
+      // No step, so it cannot wait: the answers have to be there before the network's.
+      what: 'a call of its own that fails',
+      lose: () =>
+        time.flush(3).then(() => {
+          throw new CarrierDown();
+        }),
+      before: nothing,
+    },
+  ] as const;
+
+  for (const { what, lose, before } of LOSERS) {
+    for (const [where, rows] of [
+      ['a step beside the race', 1],
+      ['300 steps beside it', 300],
+    ] as const) {
+      test(`${label}: ${what} does not beat the answer on the record, with ${where}`, async () => {
+        const names = Array.from({ length: rows }, (_, row) => `beside ${row}`);
+        const run = await flow(async (args, effects) => {
+          const beside = names.map((name) => args.step.run(name, onRecord));
+          const race = Promise.race([lose(args), args.step.run('good', onRecord)]);
+          const [won] = await Promise.all([race, ...beside]);
+          effects.push(String(won));
+          await args.step.sleep('one', '1h');
+        });
+        const at = (await harness.now(run.driver)) - MINUTE;
+        await run.written([
+          ...names.map((name, row) => [name, at + row] as const),
+          ['good', at + rows],
+        ]);
+        await before(run, at);
+        const first = await run.attempt();
+        await until(() => first.watched.ended !== undefined);
+        expect([(await first.done).outcome, run.effects]).toEqual(['suspended', ['good']]);
+      });
+    }
+  }
+
+  // The step inside is on the record and never asked for again: whatever follows it waits a turn.
+  test(`${label}: nor after a step that was run inside another`, async () => {
+    const run = await flow(async ({ step }, effects) => {
+      await step.run('outer', onRecord);
+      const branch = async (): Promise<string> => {
+        await step.run('good', onRecord);
+        return step.run('better', onRecord).then((answer) => Promise.resolve(answer));
+      };
+      effects.push(await Promise.race([step.run('bad', never, { once: true }), branch()]));
+      await step.sleep('one', '1h');
+    });
+    const at = (await harness.now(run.driver)) - MINUTE;
+    await run.written([
+      ['inner', at],
+      ['outer', at + 1],
+      ['good', at + 2],
+      ['better', at + 3],
+    ]);
+    await unfinished('failed')(run, at);
+    const execution = await (await run.attempt()).done;
+    expect([execution.outcome, run.effects]).toEqual(['suspended', ['better']]);
+  });
+
+  // The next step is refused as it is asked for: the worker is going, and the row goes back anyway.
+  test(`${label}: nor does a step refused because a deploy has begun`, async () => {
+    const run = await flow(async ({ step }, effects) => {
+      const race = Promise.race([step.run('bad', never), step.run('good', onRecord)]);
+      const [won] = await Promise.all([race, step.run('beside', onRecord)]);
+      effects.push(won);
+    });
+    const at = (await harness.now(run.driver)) - MINUTE;
+    await run.written([
+      ['beside', at],
+      ['good', at + 1],
+    ]);
+    const first = await run.attempt();
+    run.drain();
+    await until(() => first.watched.ended !== undefined);
+    expect(run.effects).toEqual(['good']);
+  });
+
+  // Its time had come before this attempt began: only the record of that is still on the wire.
+  for (const { what, lose, before } of LOSERS.filter(({ what }) => /once|limiter/.test(what))) {
+    test(`${label}: ${what} does not beat a sleep whose time has come, its record not written yet`, async () => {
+      const run = await flow(async (args, effects) => {
+        const { step } = args;
+        const refused = lose(args);
+        const late = step.sleep('give up', '1h').then(() => 'gave up');
+        effects.push(await Promise.race([refused, late]));
+        await step.sleep('one', '1h');
+      });
+      const at = (await harness.now(run.driver)) - HOUR;
+      await before(run, at);
+      const slept = {
+        status: 'sleeping',
+        startedAt: at,
+        wakeAt: at + MINUTE,
+        attempts: 1,
+      } as const;
+      const { steps } = run.driver;
+      const { put } = steps;
+      await put.call(steps, { ...slept, runId: run.runId, name: 'give up' });
+      steps.put = async (record, fence) => {
+        await time.flush(5);
+        await put.call(steps, record, fence);
+      };
+      const execution = await (await run.attempt()).done;
+      expect([execution.outcome, run.effects]).toEqual(['suspended', ['gave up']]);
+    });
+  }
+
+  // Neither has an answer to wait for, so the first to end is the first to be heard.
+  test(`${label}: nor a sleep that parked before it failed`, async () => {
+    const run = await flow(async ({ step }) => {
+      await step.run('before', onRecord);
+      const late = step.sleep('give up', '1h').then(() => 'gave up');
+      await Promise.race([late, step.run('bad', never, { once: true })]);
+    });
+    const at = await harness.now(run.driver);
+    await run.written([
+      ['a', at - 2],
+      ['before', at - 1],
+    ]);
+    await unfinished('failed')(run, at);
+    const slept = { status: 'sleeping', startedAt: at, wakeAt: at + HOUR, attempts: 1 } as const;
+    await run.driver.steps.put({ ...slept, runId: run.runId, name: 'give up' });
+    expect((await (await run.attempt()).done).outcome).toBe('suspended');
+  });
+
+  // Whoever ends the body waits for the records before it, and no longer than a record may take.
+  for (const [what, end, outcome] of [
+    ['a sleep', ({ step }: JobRunArgs<object>) => step.sleep('one', '1h'), 'suspended'],
+    [
+      'a failure',
+      ({ step }: JobRunArgs<object>) =>
+        step.run('bad', () => {
+          throw new CarrierDown();
+        }),
+      'retried',
+    ],
+  ] as const) {
+    test(`${label}: a record the store never answers does not turn ${what} into a timeout`, async () => {
+      const run = await flow(
+        (args) => Promise.all([args.step.run('charge', () => 'charged'), end(args)]),
+        { timeout: MINUTE },
+      );
+      const { steps } = run.driver;
+      const { put } = steps;
+      steps.put = (record, fence) =>
+        record.name === 'charge' ? never() : put.call(steps, record, fence);
+      const execution = await run.endsWithin(await run.attempt(), 2 * MINUTE);
+      expect([execution.outcome, execution.error?.includes('X_JOB_TIMEOUT') ?? false]).toEqual([
+        outcome,
+        false,
+      ]);
+    });
+  }
+
+  // On the first attempt too: it ended, was recorded, and only waits for a slower record before it.
+  test(`${label}: nor does a failure beat a step that ended before it, its answer held back`, async () => {
+    const landed = gate();
+    const fail = gate();
+    const slow = gate();
+    const run = await flow(async ({ step }, effects) => {
+      const race = Promise.race([
+        step.run('bad', async () => {
+          await fail.opened;
+          throw new CarrierDown();
+        }),
+        step.run('good', () => time.flush(2).then(() => 'good')),
+      ]);
+      const [won] = await Promise.all([race, step.run('slow', () => 0)]);
+      effects.push(won);
+      await step.sleep('one', '1h');
+    });
+    const { steps } = run.driver;
+    const { put } = steps;
+    steps.put = async (record, fence) => {
+      if (record.name === 'slow') await slow.opened;
+      await put.call(steps, record, fence);
+      if (record.name === 'good') landed.open();
+    };
+    const first = await run.attempt();
+    await landed.opened;
+    fail.open();
+    await run.idle(first.watched);
+    slow.open();
+    await until(() => first.watched.ended !== undefined);
+    expect([(await first.done).outcome, run.effects]).toEqual(['suspended', ['good']]);
+    await run.elapse(HOUR + MINUTE);
+    expect((await (await run.attempt()).done).outcome).toBe('completed');
+    expect(run.effects).toEqual(['good', 'good']);
+  });
+}

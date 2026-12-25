@@ -18,6 +18,15 @@ export interface WatchedWait {
 /** One turn of the event loop: every promise chained on what has settled has run by then. */
 export const loopTurn = (): Promise<void> => new Promise<void>((next) => setImmediate(next));
 
+/**
+ * Every promise chained on what has settled has run, and no timer and no I/O has: whoever waits for this
+ * is still ahead of an answer from the network. For a caller inside a promise job, as all of ours are.
+ */
+export const promisesRun = (): Promise<void> =>
+  // why: Bun has no hook of its own behind the promise jobs; setImmediate lets I/O in, queueMicrotask
+  // runs between them.
+  new Promise<void>((next) => process.nextTick(next));
+
 /** `work`'s answer, or `undefined` once `limitMs` has passed without one. It never rejects. */
 export async function within<T>(work: Promise<T>, limitMs: number): Promise<T | undefined> {
   const wait = watchedWait();

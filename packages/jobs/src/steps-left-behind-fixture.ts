@@ -58,8 +58,7 @@ export function stepsLeftBehind(
     expect(first.watched.ended).toBeUndefined();
     run.drain();
     // Before the hand-back, with time for the answer to come back.
-    await time.advance(HAND_BACK_MS / 2, 50);
-    await until(() => first.watched.ended !== undefined);
+    await run.endsWithin(first, HAND_BACK_MS - 100);
     await run.handBack();
     const { state, attempt, lastError } = await run.row();
     return { logins, settled, state, attempt, lastError, outcome: (await first.done).outcome };
@@ -104,8 +103,7 @@ export function stepsLeftBehind(
     await until(async () => (await run.step('ship')) === 'failed:1');
     await run.idle(first.watched);
     run.drain();
-    await time.advance(HAND_BACK_MS / 5, 50);
-    await until(() => first.watched.ended !== undefined);
+    await run.endsWithin(first, HAND_BACK_MS / 2);
     expect([(await first.done).outcome, (await run.row()).attempt]).toEqual(['retried', 1]);
     await run.elapse(MINUTE);
     expect((await (await run.attempt()).done).outcome).toBe('completed');
@@ -148,10 +146,11 @@ export function stepsLeftBehind(
     });
   }
 
-  // The attempt has work of its own between the body's end and the wait: the last progress value.
-  test.skipIf(!operator)(
-    `${label}: nor in the moment before the attempt has begun to wait`,
-    async () => {
+  // The attempt has work of its own between the body's end and the wait: the last progress value. A
+  // store that keeps none has no such moment, so there the case is not registered: a skipped test is
+  // one that something missing kept from running, and `x.verify.json` counts those.
+  if (operator) {
+    test(`${label}: nor in the moment before the attempt has begun to wait`, async () => {
       const reserve = gate();
       const refused = gate();
       const run = await flow(async ({ step, progress }, effects) => {
@@ -173,7 +172,8 @@ export function stepsLeftBehind(
       let reports = 0;
       surface.recordProgress = async (...value) => {
         reports += 1;
-        if ((await run.step('validate')) === 'failed:1') {
+        // The first goes out as it is reported, the second once the body is over.
+        if (reports === 2) {
           reserve.open();
           await refused.opened;
         }
@@ -181,9 +181,9 @@ export function stepsLeftBehind(
       };
       const { done } = await run.attempt();
       await done;
-      expect([reports > 0, run.effects]).toEqual([true, []]);
-    },
-  );
+      expect([reports, run.effects]).toEqual([2, []]);
+    });
+  }
 
   test(`${label}: a failed job waits one lease for its sibling, not the rest of its timeout`, async () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
@@ -204,10 +204,9 @@ export function stepsLeftBehind(
     const first = await run.attempt();
     await until(async () => (await run.step('fetch')) === 'failed:1');
     await run.idle(first.watched);
-    await time.advance(LEASE_MS - 1_000, 1_000);
+    await run.pass(LEASE_MS - 1_000, 1_000);
     const before = first.watched.ended?.outcome;
-    await time.advance(1_000, 100);
-    await until(() => first.watched.ended !== undefined);
+    await run.endsWithin(first, 5_000);
     const said = warn.mock.calls.filter(([line]) => line === 'jobs.step.abandoned');
     warn.mockRestore();
     expect([before, (await run.row()).state]).toEqual([undefined, 'dead']);
@@ -419,8 +418,8 @@ export function stepsLeftBehind(
       await run.idle(first.watched);
       charge.open();
       await until(() => finds > 2);
-      await time.advance(MINUTE, 1_000);
-      await until(() => first.watched.ended !== undefined);
+      await run.pass(MINUTE, 1_000);
+      await run.endsWithin(first, 5_000);
       expect((await first.done).outcome).toBe('suspended');
     });
   }
@@ -444,7 +443,7 @@ export function stepsLeftBehind(
     };
     const first = await run.attempt();
     await until(async () => (await run.step('charge'))?.startsWith('started') === true);
-    await time.advance(MINUTE, 1_000);
+    await run.pass(MINUTE, 1_000);
     await time.flush(30);
     wire.open();
     expect((await first.done).outcome).toBe('retried');

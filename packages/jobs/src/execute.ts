@@ -246,7 +246,9 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
         jobId: claimed.id,
         runId: claimed.runId,
       });
-    const work = inRunScope(() => inJobRun(cancel.signal, body, ended.signal));
+    const work = inRunScope(() =>
+      inJobRun(cancel.signal, body, { over: ended.signal, answered: runner.answered }),
+    );
 
     result = await (handle.timeoutMs === undefined
       ? work

@@ -79,11 +79,11 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
           await order.answer(step, askedAt);
           return answer;
         } catch (error) {
+          // Either may end the body: what is on the record goes first, or a race that had its answer
+          // would wait out the sleep that lost it, and one whose loser fails again would fail.
+          await order.settled();
           if (isStepSuspension(error)) {
             parked.add(error);
-            // A park ends the body: what is on the record already goes first, or a race that had its
-            // answer would wait out the sleep that lost it.
-            await order.replays();
           } else if (signal.aborted) {
             interrupted = true;
           } else if (bodyReturned() && options.recordable()) {

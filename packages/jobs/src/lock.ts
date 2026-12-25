@@ -12,7 +12,7 @@ import type { HeldLease, LeaseStore } from './leases';
 import { LockLostError, LockNotAcquiredError, LockStoreMissingError } from './lock-errors';
 import type { IntervalScheduler, RenewalTimer } from './renewal-timer';
 import { startRenewalTimer } from './renewal-timer';
-import { holdingForSteps } from './step-scope';
+import { askingAround, holdingForSteps } from './step-scope';
 
 /** Between two acquire attempts while another holder has the key. Never above `wait`'s remainder. */
 export const DEFAULT_LOCK_POLL_MS = 100;
@@ -111,16 +111,10 @@ export async function withLock<T>(
   const holder = uuidV7(clock);
   // Stamped BEFORE the acquire that won: the store dates the expiry at its statement.
   let renewedAt = nowMs(clock);
-  const lease = await acquire(
-    store,
-    key,
-    holder,
-    { ttlMs, waitMs, pollMs },
-    clock,
-    options.signal,
-    (sentAt) => {
+  const lease = await askingAround(() =>
+    acquire(store, key, holder, { ttlMs, waitMs, pollMs }, clock, options.signal, (sentAt) => {
       renewedAt = sentAt;
-    },
+    }),
   );
 
   const controller = new AbortController();

@@ -9,6 +9,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
+import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
 
 const url = Bun.env['TEST_REDIS_URL'] ?? '';
@@ -49,5 +50,6 @@ describe.skipIf(url === '')(
     stepsLeftBehind('redis', harness, { operator: false });
     stepsHeldAround('redis', harness);
     stepsInOrder('redis', harness);
+    stepsThatLose('redis', harness);
   },
 );

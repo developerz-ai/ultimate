@@ -20,6 +20,9 @@ import {
 } from './steps-in-flight-rig-fixture';
 import { jobWorker } from './worker';
 
+/** The event one scenario waits for and sends. */
+const APPROVED = 'approved';
+
 export function stepsInFlight(label: string, harness: EndingsHarness): void {
   const { time } = harness;
   const { until, flow } = inFlightRig(harness);
@@ -154,7 +157,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     const run = await flow(
       async ({ step }, effects) => {
         const [approval] = await Promise.all([
-          step.waitForEvent('approval', 'approved', { schema: t.object({ by: t.string }) }),
+          step.waitForEvent('approval', APPROVED, { schema: t.object({ by: t.string }) }),
           step.sleep('cooling-off', '1h'),
         ]);
         effects.push(approval?.by ?? 'timed out');
@@ -172,7 +175,7 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     // Asked again at the wait's own poll, not only when the sleep is over.
     expect((parked.resumeAt ?? 0) - (await harness.now(run.driver))).toBeLessThanOrEqual(MINUTE);
     busClock.advance(10 * MINUTE);
-    await bus.publish('approved', { by: 'ann' });
+    await bus.publish(APPROVED, { by: 'ann' });
     busClock.advance(HOUR);
     await run.elapse(10 * MINUTE);
     expect((await (await run.attempt()).done).outcome).toBe('suspended');
@@ -294,11 +297,10 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     const first = await run.attempt();
     await until(async () => (await run.step('pause')) !== undefined);
     await run.idle(first.watched);
-    await time.advance((timeout ?? LEASE_MS) - 1_000, 1_000);
+    await run.pass((timeout ?? LEASE_MS) - 1_000, 1_000);
     const before = first.watched.ended?.outcome;
-    // Past the bound, and not a millisecond more: what is left is the store's own time.
-    await time.advance(1_000, 100);
-    await until(() => first.watched.ended !== undefined);
+    // Past the bound, and what the store took before the wait began.
+    await run.endsWithin(first, 5_000);
     const { outcome } = await first.done;
     const said = warn.mock.calls.filter(([line]) => line === 'jobs.step.abandoned');
     warn.mockRestore();

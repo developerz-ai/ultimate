@@ -36,6 +36,7 @@ import type { UnwindOptions } from './steps-unwind';
 import { compensationStack } from './steps-unwind';
 import { waitForEventStep } from './steps-wait';
 import { stepWrites } from './steps-write';
+import { loopTurn } from './watched-wait';
 
 export type {
   CompensateContext,
@@ -133,6 +134,8 @@ export interface StepRunner {
    * of it starts or is recorded any more. Not asked of a run that is about to unwind.
    */
   leave(bounds: LeaveBounds): Promise<LeftBehind>;
+  /** Until the body has every answer the run has for it: what a refusal outside a step comes after. */
+  answered(): Promise<void>;
   /**
    * The run's steps as this attempt holds them — what the claim handed over or the first list
    * read, plus every write since — oldest first; `undefined` until it has read them. What a
@@ -326,7 +329,8 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       if (open && hydrated?.get(name)?.error === undefined) {
         // Its replays first, and a turn of the loop: a body that did not await this step has returned
         // by then, and is judged by what it did await.
-        await order.replays();
+        await order.settled();
+        await loopTurn();
         if (!bodyReturned()) refused = true;
       }
       const why = halted(name);
@@ -460,6 +464,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     usedNames: () => [...used],
     replayedNames: () => [...replayed],
     leave: inFlight.leave,
+    answered: order.settled,
     known: () =>
       hydrated === undefined
         ? undefined

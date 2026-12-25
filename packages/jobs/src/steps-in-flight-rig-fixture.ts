@@ -33,6 +33,9 @@ export class CarrierDown extends Error {
 }
 
 /** A promise opened by hand: a step ends when the test says, never when a timer does. */
+/** The function of a step that is on the record: calling it is the failure. */
+export const onRecord = (): string => expect.unreachable('it is on the record already');
+
 export function gate(): { readonly opened: Promise<void>; open(): void } {
   let open = (): void => undefined;
   const opened = new Promise<void>((resolve) => {
@@ -103,6 +106,28 @@ export function inFlightRig(harness: EndingsHarness) {
     const claim = (workerId = 'w') =>
       driver.claim({ queues: ['default'], limit: 1, visibilityTimeoutMs: LEASE_MS, workerId });
     let held: { readonly claimed: ClaimedJob; readonly worker: AbortController } | undefined;
+    /**
+     * Time goes by, with a round trip to the store before each step of it: moved by itself, all of it
+     * was spent before a busy server had answered once, and the wait it was for began after.
+     */
+    const pass = async (ms: number, step: number): Promise<void> => {
+      for (let gone = 0; gone < ms; gone += step) {
+        await driver.steps.list(runId);
+        await time.advance(Math.min(step, ms - gone), step);
+      }
+    };
+    const settlesWithin = async <T>(work: Promise<T>, limitMs: number, step = 50): Promise<T> => {
+      let over = false;
+      const watched = work.finally(() => {
+        over = true;
+      });
+      watched.catch(() => undefined);
+      for (let spent = 0; !over; spent += step) {
+        if (spent >= limitMs) expect.unreachable(`not over after ${limitMs} ms`);
+        await pass(step, step);
+      }
+      return watched;
+    };
 
     return {
       driver,
@@ -120,6 +145,21 @@ export function inFlightRig(harness: EndingsHarness) {
       },
       cancel: () => driver.tenantJobs?.cancel({ jobId: id, tenantId: ORG }),
       runId,
+      /** Steps of an attempt that ran elsewhere: `[name, completedAt]`, as another release wrote them. */
+      written: (rows: readonly (readonly [string, number])[]) =>
+        Promise.all(
+          rows.map(([name, completedAt]) =>
+            driver.steps.put({
+              runId,
+              name,
+              status: 'completed',
+              output: name,
+              startedAt: completedAt - 1,
+              completedAt,
+              attempts: 1,
+            }),
+          ),
+        ),
       /** One claim run by a worker whose clock is `behindMs` behind the store's. */
       attempt: async (behindMs = 0) => {
         const [claimed] = await claim();
@@ -152,21 +192,11 @@ export function inFlightRig(harness: EndingsHarness) {
           await handBack(driver, [held.claimed], { delayMs: 0, workerId: 'w' });
       },
       elapse: (ms: number) => harness.elapse(driver, ms),
-      /**
-       * How the attempt ended, with no more than `limitMs` gone by. A round trip to the store goes
-       * between two moves of the clock: a real server's first answer came when all of it was spent.
-       */
-      endsWithin: async (
-        { done, watched }: { readonly done: Promise<JobExecution>; readonly watched: Watched },
-        limitMs: number,
-      ) => {
-        for (let spent = 0; watched.ended === undefined; spent += 50) {
-          if (spent >= limitMs) expect.unreachable(`still running after ${limitMs} ms`);
-          await driver.steps.list(runId);
-          await time.advance(50, 50);
-        }
-        return done;
-      },
+      pass,
+      settlesWithin,
+      /** How the attempt ended, with no more than `limitMs` gone by. */
+      endsWithin: ({ done }: { readonly done: Promise<JobExecution> }, limitMs: number) =>
+        settlesWithin(done, limitMs),
       /**
        * The attempt either ended or had every chance to: what a body over beside a running step
        * does next, with no timer moved.

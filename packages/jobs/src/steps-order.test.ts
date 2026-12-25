@@ -60,6 +60,33 @@ test('nor does a store that never answers, once the attempt is over', async () =
   expect(said).toEqual(['second']);
 });
 
+test('a record on its way holds back no answer that is on the record before it', async () => {
+  const order = stepOrder(new AbortController().signal);
+  const step = { runId: 'r', status: 'completed', startedAt: 1, attempts: 1 } as const;
+  order.recorded([
+    { ...step, name: 'before', completedAt: 1 },
+    { ...step, name: 'asked for later', completedAt: 2 },
+    { ...step, name: 'after', completedAt: 3 },
+  ]);
+  const said: string[] = [];
+  const answered = (name: string): void => {
+    void order.answer(name, -1).then(() => said.push(name));
+  };
+  answered('after');
+  await turns();
+  order.stamp('on its way', 4);
+  order.stamp('behind it', 5);
+  order.landed('behind it');
+  answered('behind it');
+  await turns();
+  answered('asked for later');
+  await turns();
+  expect(said).toEqual(['after', 'asked for later']);
+  order.landed('on its way');
+  await turns();
+  expect(said).toEqual(['after', 'asked for later', 'behind it']);
+});
+
 test('steps one after another are answered at once', async () => {
   const order = stepOrder(new AbortController().signal);
   const steps = Array.from({ length: 50 }, (_, index) => ({

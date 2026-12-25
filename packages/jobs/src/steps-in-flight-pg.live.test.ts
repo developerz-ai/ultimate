@@ -15,6 +15,7 @@ import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsHeldAround } from './steps-held-around-fixture';
 import { stepsInFlight } from './steps-in-flight-fixture';
 import { stepsLeftBehind } from './steps-left-behind-fixture';
+import { stepsThatLose } from './steps-losers-fixture';
 import { stepsInOrder } from './steps-order-fixture';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
@@ -75,4 +76,5 @@ describe.skipIf(url === '')('live · postgres · a step still running when its b
   stepsLeftBehind('real pg', harness);
   stepsHeldAround('real pg', harness);
   stepsInOrder('real pg', harness);
+  stepsThatLose('real pg', harness);
 });

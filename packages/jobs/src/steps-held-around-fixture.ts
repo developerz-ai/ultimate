@@ -26,15 +26,14 @@ const codeOf = (call: Promise<unknown>): Promise<string> =>
   );
 
 export function stepsHeldAround(label: string, harness: EndingsHarness): void {
-  const { time } = harness;
   const { until, flow } = inFlightRig(harness);
 
   /**
    * The stranger asks until it is let in, with time moving: the release is sent as the step ends and
    * not waited for, and a slot freed under a question is asked for again after a pause.
    */
-  const letIn = (ask: () => Promise<unknown>): Promise<void> =>
-    until(async () => (await time.settles(codeOf(ask()), 5_000, 5)) === 'let in');
+  const letIn = (run: Awaited<ReturnType<typeof flow>>, ask: () => Promise<unknown>) =>
+    until(async () => (await run.settlesWithin(codeOf(ask()), 5_000, 5)) === 'let in');
 
   /** Who holds something for the steps inside it, and what a stranger is told while it is held. */
   const vendor = () => limiter('vendor', { concurrency: 1 });
@@ -86,7 +85,7 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
       wire.open();
       expect((await first.done).outcome).toBe('retried');
       expect(during).toBe(busy);
-      await letIn(stranger);
+      await letIn(run, stranger);
     });
 
     test(`${label}: ${name} is given back at the bound, whatever the step does`, async () => {
@@ -106,10 +105,10 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
       const first = await run.attempt();
       await until(async () => (await run.step('bad')) === 'failed:1');
       await run.idle(first.watched);
-      await time.advance(LEASE_MS, 1_000);
-      await until(() => first.watched.ended !== undefined);
+      await run.pass(LEASE_MS, 1_000);
+      await run.endsWithin(first, 5_000);
       warn.mockRestore();
-      await letIn(stranger);
+      await letIn(run, stranger);
     });
 
     test(`${label}: ${name} is given back once the job is done, whatever the step does`, async () => {
@@ -124,7 +123,7 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
         ).catch(() => 'the body goes on');
       }, declared());
       expect((await (await run.attempt()).done).outcome).toBe('completed');
-      await letIn(stranger);
+      await letIn(run, stranger);
     });
   }
 
@@ -170,7 +169,7 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
     });
     const { done } = await run.attempt();
     await refused.opened;
-    await letIn(() => withLimiter(vendor(), () => 'in'));
+    await letIn(run, () => withLimiter(vendor(), () => 'in'));
     outside.open();
     expect((await done).outcome).toBe('completed');
   });

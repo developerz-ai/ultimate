@@ -154,6 +154,7 @@ A sleep or a wait ends the run for now. The job goes back once the steps running
 | A [`limiter`](#concurrency-rate-limits-queues-retry) or a [`withLock`](#a-lock--withlock) around them | when one of them fails or sleeps, held until the others have ended, or until the attempt has. Given back as soon as the function answers: a `Promise.race` gives it back with its loser still running |
 | A `Promise.race` over them | answers on every replay what it answered first. Not against work that is no step (a timer, a `fetch`: put it in a step), nor where the body catches a step's failure, since that step runs again. A run that was started on 33.3.0 can still answer differently after the upgrade, as it could before |
 | `x jobs cancel` | ends the wait at the next heartbeat, 10 s at most, and aborts the step's signal |
+| A step nobody awaits | the steps that complete after it are answered after it. While the store has not answered its record they wait, and a job with a `timeout` can run out of it: `await` every step |
 | A deploy | the wait goes on inside the worker's [drain budget](Deployment#graceful-drain-on-sigterm). A step that ends in it is recorded; one still running at its end runs again on the next worker at once, whatever sleep it was beside. The attempt is not counted, unless the body had failed: that failure is what goes back |
 | A compensated run that failed for good | waits 5 s, then undoes what completed: see below |
 

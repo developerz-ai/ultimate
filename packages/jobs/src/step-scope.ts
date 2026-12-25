@@ -15,6 +15,8 @@ interface JobScope {
   readonly ends: readonly AbortSignal[];
   /** Aborted once the attempt is over, a completed one too, whose own end above never is. */
   readonly over: AbortSignal | undefined;
+  /** `StepRunner.answered` of the attempt. */
+  readonly answered: (() => Promise<void>) | undefined;
   /** Whoever holds something for the steps started here, each as its steps still running. */
   readonly holders: readonly Set<Promise<void>>[];
 }
@@ -24,13 +26,16 @@ const scope = asyncContext<JobScope>('a job run');
 const ends = (): readonly AbortSignal[] => scope.get()?.ends ?? [];
 
 /** Run a job's body under its attempt's own end. `execute.ts` is the one caller. */
-export const inJobRun = <T>(end: AbortSignal, body: () => T, over?: AbortSignal): T =>
-  scope.run({ step: undefined, ends: [end], over, holders: [] }, body);
+export const inJobRun = <T>(
+  end: AbortSignal,
+  body: () => T,
+  { over, answered }: Partial<Pick<JobScope, 'over' | 'answered'>> = {},
+): T => scope.run({ step: undefined, ends: [end], over, answered, holders: [] }, body);
 
 /** Run one step body with its name in flight, under its ceiling. `steps-write.ts` is the one caller. */
 export const inStep = <T>(name: string, ceiling: AbortSignal, body: () => T): T => {
   const at = scope.get();
-  const within = { over: at?.over, holders: at?.holders ?? [] };
+  const within = { over: at?.over, answered: at?.answered, holders: at?.holders ?? [] };
   return scope.run({ ...within, step: name, ends: [...ends(), ceiling] }, body);
 };
 
@@ -121,6 +126,21 @@ export async function asStep<T>(work: () => Promise<T>): Promise<T> {
   } finally {
     for (const steps of holders) steps.delete(ended);
     over();
+  }
+}
+
+/**
+ * Ask for something held around steps, a lock or a limiter's place. A refusal comes after the answers
+ * the run already has, as a step's own failure does (`steps-in-flight.ts`): at once, it beat the one a
+ * race was decided by on the attempt before. Inside a step it is that step's to wait.
+ */
+export async function askingAround<T>(ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask();
+  } catch (error) {
+    const at = scope.get();
+    if (at?.step === undefined) await at?.answered?.();
+    throw error;
   }
 }
 

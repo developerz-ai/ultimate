@@ -144,11 +144,22 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 
 ## The order a replay answers in
 
-- **Steps on the record are answered in the order they completed, one a turn** (`steps-order.ts`,
+- **Steps on the record are answered in the order they completed, one at a time** (`steps-order.ts`,
   2026-12-25). On a replay each kind of step took a number of microtasks of its own, so a
   `Promise.race([waitForEvent, sleep('3d')])` whose sleep came due later could answer differently: an
   order was shipped, then cancelled. Live answers follow the same order, or the first replay would differ
   from the attempt that wrote it: a record on its way to the store holds back the ones after it.
+- **Between two answers the promise jobs run out, and never a turn of the loop** (`promisesRun`,
+  `process.nextTick`). With `setImmediate` there, a refused lock, a timeout or a failed `fetch` got in
+  between a winner on the record and its turn.
+- **Whatever ends a body comes after every step completed before it** (`StepOrder.settled`): a step that
+  fails, a park, and a `withLimiter` or `withLock` that refuses outside a step (`askingAround`). A loser
+  that failed at once on the replay, a `once` one above all, killed jobs that had passed the race: 6 of
+  6 on Postgres and Redis, all done on 33.3.0. Those ends leave in the order they came. They wait 500 ms at
+  most for a record on its way: past it the attempt's own bounds count, not a `timeout` spent waiting.
+- **An answer waits for the records before it without a bound.** A bound would let it overtake one that
+  lands later, and the next replay would differ. The price: a step nobody awaits, its record never
+  answered, holds the later ones until the lease is lost or `timeout` fails the job.
 - **`completedAt` is strictly increasing within a run** (`stamp`): `max(now, latest + 1)`. Two steps end in
   one millisecond, and the next worker's clock may be behind. No column was added: rows of an earlier
   release sort by the same instant, ties by `startedAt`, then by name.

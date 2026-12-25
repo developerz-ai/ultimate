@@ -142,10 +142,11 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
    * this job, another worker claimed the same `runId`, and a late `put` would hand it a step it
    * never ran — or overwrite one it did. The write is refused, and refusing it unwinds the body.
    */
-  const send = async (record: StepRecord, by: StepWriter): Promise<void> => {
-    const refused = refusal(record.name, by);
+  const assertOpen = (step: string, by: StepWriter): void => {
+    const refused = refusal(step, by);
     if (refused !== undefined) throw refused;
-    await persist(record);
+  };
+  const landed = (record: StepRecord): void => {
     options.remember(record);
     order.landed(record.name);
   };
@@ -157,8 +158,11 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
       : { ...record, completedAt: order.stamp(record.name, record.completedAt ?? now()) };
 
   const put = async (record: StepRecord, by: StepWriter = 'body'): Promise<void> => {
+    const done = placed(record, by);
     try {
-      await send(placed(record, by), by);
+      assertOpen(done.name, by);
+      await persist(done);
+      landed(done);
     } catch (error) {
       order.gone(record.name);
       throw error;
@@ -181,7 +185,9 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     const done = placed(ran, by);
     for (let tries = 1; ; tries += 1) {
       try {
-        return await send(done, by);
+        assertOpen(done.name, by);
+        await persist(done);
+        return landed(done);
       } catch (error) {
         if (tries >= RECORD_TRIES || refusedWrite(error)) {
           order.gone(done.name);
@@ -189,12 +195,8 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
         }
       }
       await ambientClock().sleep(RECORD_PAUSE_MS * tries);
-      const landed = await store.get(runId, done.name).catch((): undefined => undefined);
-      if (landed?.status === 'completed') {
-        options.remember(done);
-        order.landed(done.name);
-        return;
-      }
+      const kept = await store.get(runId, done.name).catch((): undefined => undefined);
+      if (kept?.status === 'completed') return landed(done);
     }
   };
 
