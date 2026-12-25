@@ -3,8 +3,10 @@
 // bootstrap `ultimate` is a superuser and would see every row. Skips unless `TEST_DATABASE_URL`.
 
 import { describe, expect, test } from 'bun:test';
-import { enableRowSecuritySql } from '@ultimat3/db';
-import { acquireWorkerDatabase, dropSql } from './template-db';
+import { enableRowSecuritySql, ROW_SECURITY_ROLES_LOCK } from '@ultimat3/db';
+import { acquireWorkerDatabase, dropSql, lockSql } from './template-db';
+import { acquire, live, onServer } from './template-db-server-fixture';
+import { liveTest } from './test-types';
 
 const adminUrl = Bun.env['TEST_DATABASE_URL'] ?? '';
 const A = '00000000-0000-4000-8000-0000000000a1';
@@ -47,3 +49,47 @@ describe.skipIf(adminUrl === '')('live · template-db · rowSecurity', () => {
     }
   }, 30_000);
 });
+
+/** Every template of its own, as files of one run or runs of two apps have; what each ended with. */
+const startTogether = (names: readonly string[]): Promise<readonly string[]> =>
+  Promise.all(
+    names.map((name) =>
+      acquire(name, { rowSecurity: true }).then(
+        async (db) => {
+          await db.drop();
+          return 'green';
+        },
+        (thrown: { cause?: unknown }) => String(thrown.cause),
+      ),
+    ),
+  );
+
+liveTest(
+  'four templates that start together all get the roles, which are one server-wide pair',
+  () =>
+    onServer(async (server) => {
+      const names = server.family('1a2b3c4d', '2b3c4d5e', '3c4d5e6f', '4d5e6f7a');
+      for (let round = 0; round < 3; round += 1) {
+        expect(await startTogether(names)).toEqual(names.map(() => 'green'));
+      }
+    }),
+  live,
+);
+
+liveTest(
+  'a run that never lets go of the roles is named, and by them',
+  () =>
+    onServer(async (server) => {
+      const [name] = server.family('5e6f7a8b') as [string];
+      await using holder = new Bun.SQL(adminUrl, { max: 1 });
+      const [{ pid }] = await holder`select pg_backend_pid() as pid`;
+      await holder.unsafe(lockSql(ROW_SECURITY_ROLES_LOCK));
+      const refused = await acquire(name, { rowSecurity: true, lockWaitMs: 500 }).then(
+        () => 'green',
+        (thrown: { cause?: unknown }) => String(thrown.cause),
+      );
+      expect(refused).toContain('another run holds the lock of the roles x_app and x_migrator');
+      expect(refused).toContain(`pid ${pid}`);
+    }),
+  live,
+);

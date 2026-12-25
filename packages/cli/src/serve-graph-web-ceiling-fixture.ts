@@ -378,6 +378,7 @@
  * `SERVING_ROLE_CEILING`, `mcp/src/retry-call.ts` (the call a refusal prints is the one that runs) and
  * `pwa/src/precache-fill-source.ts` (a precache filled again after a deploy that was still rolling out).
  * raised 1929 → 1930, measured 1930 (2026-12-25, #1891): the one on `MIGRATE_CEILING`.
- * raised 1930 → 1931, measured 1931 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1930 → 1931, measured 1931 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
+ * raised 1931 → 1932, measured 1932 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1931;
+export const WEB_ROLE_CEILING = 1932;

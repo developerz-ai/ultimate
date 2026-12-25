@@ -452,10 +452,12 @@
  * counted on the calendar.
  * raised 1092 → 1093, measured 1093 (2026-12-25, #1891): `action/src/errors-client.ts`, the refusals a page
  * constructs, apart from the server's, so an island carries 3 titles and not 34.
- * raised 1093 → 1094, measured 1094 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
+ * raised 1093 → 1094, measured 1094 (2026-12-25, #1919): `db/src/prepared-reads.ts`, a read under row
+ * security in one round trip instead of three, reached from `client.ts`, whose pool it takes its part of.
+ * raised 1094 → 1095, measured 1095 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
  * sidecar as what it changed, which the release phase reads back to the schema it checks against.
  */
-export const MIGRATE_CEILING = 1094;
+export const MIGRATE_CEILING = 1095;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

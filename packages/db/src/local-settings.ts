@@ -71,12 +71,12 @@ export function beginBatch(
   return sql`${raw(begin)}; select ${join(calls)}`.text;
 }
 
-/** The same batch bound, `$1..$n`: what telemetry shows for it (`statement-shown.ts`). */
-function boundBatch(begin: string, settings: LocalSettings): SqlFragment {
+/** Every setting in one `select`, bound: `$1..$n`. Not for none, which is no statement. */
+export function settingsSql(settings: LocalSettings): SqlFragment {
   const calls = Object.entries(settings).map(
     ([name, value]) => sql`set_config(${name}, ${value}, true)`,
   );
-  return sql`${raw(begin)}; select ${join(calls)}`;
+  return sql`select ${join(calls)}`;
 }
 
 /**
@@ -96,5 +96,5 @@ export async function beginWith(
     return;
   }
   // The spliced values go on the wire only: spans, events and error excerpts read the bound twin.
-  await connection.execute(sentAs(raw(batch), boundBatch(begin, settings)));
+  await connection.execute(sentAs(raw(batch), sql`${raw(begin)}; ${settingsSql(settings)}`));
 }
