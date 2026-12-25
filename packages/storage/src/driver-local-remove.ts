@@ -8,6 +8,10 @@ import { deleteFailed } from './errors';
 /** `ENOENT` is the one delete failure that means "already in the desired state". */
 export const isMissingFile = (error: unknown): boolean => stringField(error, 'code') === 'ENOENT';
 
+/** The path is not there, or a file took the place of a directory on it. Never a refusal. */
+export const isGone = (error: unknown): boolean =>
+  isMissingFile(error) || stringField(error, 'code') === 'ENOTDIR';
+
 /**
  * A directory at an object's path is OTHER keys' parent (`c` beside `c/d`), never an object: no
  * bytes are stored at the key, so deleting it is deleting an absent key. Asked only after an

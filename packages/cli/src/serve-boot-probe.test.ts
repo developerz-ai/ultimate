@@ -68,6 +68,7 @@ describe('unit · the boot probe listener', () => {
     const { probe, port } = await opened({ role: 'web', hostname: '127.0.0.1' });
     probe.stop();
     probe.stop();
+    // Let go on purpose: red too if another process takes the port before this bind, microseconds later.
     const real = Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response('served') });
     // Announced as every framework listener is, so the test seal lets this process call itself.
     const unmark = markListening(real.url.origin);

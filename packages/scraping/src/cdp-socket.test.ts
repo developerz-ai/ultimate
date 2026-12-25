@@ -177,10 +177,8 @@ describe('unit · the remote CDP leg dials its own WebSocket', () => {
   });
 
   test('a dial nobody answers closes the transport with the refusal', async () => {
-    const vacant = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
-    const port = vacant.port;
-    vacant.stop(true);
-    const socket = cdpSocket(`ws://127.0.0.1:${String(port)}/`);
+    // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
+    const socket = cdpSocket('ws://127.0.0.1:1/');
     const closed = heard(socket);
     socket.transport.send('{}');
     expect(await closed).toBe('<closed>');

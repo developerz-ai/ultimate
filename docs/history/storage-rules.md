@@ -51,6 +51,9 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   `@ultimat3/testing/conformance`'s `storageDriverConformance`.
 - **An object gone between the walk and its `stat()` makes room for the next**, so a page is empty
   only at the end of the listing.
+- **The open uploads in parts follow the same rule** (`driver-local-multipart.ts`): one that ended
+  while they were read is none, one that cannot be read refuses `listUploads()`, `listParts()` and
+  `abort()`. `abortStaleUploads` aborts what is listed, so what a listing kept to itself stayed for good.
 
 ## `list()` pages
 
