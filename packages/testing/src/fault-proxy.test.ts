@@ -176,6 +176,7 @@ describe('faultProxy', () => {
   test('refuse stops listening, and pass listens again on the same port', async () => {
     const { proxy } = await start();
     const port = proxy.port;
+    // Let go on purpose: red too if another process takes the port until `pass`, milliseconds later.
     await proxy.set({ kind: 'refuse' });
     const refused = await dial(port).then(
       () => 'connected',
@@ -190,8 +191,8 @@ describe('faultProxy', () => {
   });
 
   test('a dial the real service refuses is counted and cut', async () => {
-    const { echo, proxy } = await start();
-    echo.stop();
+    // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
+    const { proxy } = await start({ target: { hostname: '127.0.0.1', port: 1 } });
     const client = await dial(proxy.port);
     await client.closed;
     expect(proxy.counts().upstreamFailed).toBe(1);

@@ -16,7 +16,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { E2eApp, E2eTab } from '@ultimat3/testing';
 import { E2E_GOTO_MS, E2E_TAB_OPEN_MS } from '@ultimat3/testing';
-import { everyCount, like, queuedOnDisk, requestsSince, until } from './fixtures/page-reads';
+import {
+  everyCount,
+  like,
+  mounted,
+  queuedOnDisk,
+  requestsSince,
+  until,
+} from './fixtures/page-reads';
 import type { AcceptanceBrowser } from './fixtures/postly';
 import {
   ACCEPTANCE_CLOSE_MS,
@@ -102,6 +109,8 @@ describe.skipIf(noBrowser)('a like taken offline', () => {
       'navigator.serviceWorker && navigator.serviceWorker.controller',
       'the service worker to take control',
     );
+    // And every island live: one whose code is not here when the network goes cannot fetch it later.
+    await mounted(tab);
 
     await session.offline(true);
     await like(tab, POSTS.timezones.id);

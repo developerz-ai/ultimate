@@ -151,16 +151,15 @@ describe('startDrillLoad', () => {
   });
 
   test('a refused connection is unanswered, never a status', async () => {
-    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-    const port = server.port;
-    server.stop(true);
-    allowHost(`127.0.0.1:${String(port)}`);
+    // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
+    const base = 'http://127.0.0.1:1';
+    allowHost(new URL(base).host);
     let stop: () => void = () => undefined;
     const enough = new Promise<void>((resolve) => {
       stop = resolve;
     });
     const load = startDrillLoad({
-      base: `http://127.0.0.1:${String(port)}`,
+      base,
       targets: [{ method: 'GET', path: '/' }],
       lanes: 1,
       requestBoundMs: 2_000,

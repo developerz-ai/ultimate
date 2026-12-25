@@ -144,16 +144,21 @@ describe('alive, processesIn and the reaper', () => {
 });
 
 describe('listening', () => {
-  test('a bound port answers; the same port, released, does not', async () => {
+  // was: "a bound port answers; the same port, released, does not"
+  test('a bound port answers; one nobody listens on does not', async () => {
     const server = Bun.listen({
       hostname: '127.0.0.1',
       port: 0,
       socket: { data: () => undefined },
     });
     const { port } = server;
-    expect(await listening(port)).toBe(true);
-    expect((await leftovers(sandbox, port)).port).toBe(true);
-    server.stop(true);
-    expect(await listening(port)).toBe(false);
+    try {
+      expect(await listening(port)).toBe(true);
+      expect((await leftovers(sandbox, port)).port).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+    // Port 1, not the one just let go: that one is anybody's to take.
+    expect(await listening(1)).toBe(false);
   });
 });

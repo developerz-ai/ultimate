@@ -14,6 +14,7 @@ import {
   type SyncNode,
   syncNode,
 } from '@ultimat3/realtime/server';
+import { faultProxy } from '../../packages/testing/src/fault-proxy';
 import { BENCH_CHANNEL, BENCH_ROOM, probeChange } from './restart-bench-channel';
 import { type ClientStats, newClientStats, runClient } from './restart-bench-client';
 import { summarizeSeq, unrepairedFindings } from './restart-bench-seq';
@@ -22,8 +23,8 @@ const BENCH_TOPIC = BENCH_CHANNEL.topic({ room: BENCH_ROOM });
 
 const CLIENTS = 24;
 
-/** Paces polls of real sockets: TCP delivery, the clients' reconnect timers, a port's release. */
-// real-clock: real WebSockets over the kernel's TCP stack, and a port the OS frees on its own time
+/** Paces polls of real sockets: TCP delivery, the clients' reconnect timers. */
+// real-clock: real WebSockets over the kernel's TCP stack
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -52,19 +53,7 @@ interface BenchNode {
   stop(): Promise<void>;
 }
 
-/** Binds `open`, retrying a bounded number of times — the restart rebinds a port just released. */
-async function listenWithRetry<T>(open: () => T, attempts = 100): Promise<T> {
-  for (let i = 0; i < attempts - 1; i += 1) {
-    try {
-      return open();
-    } catch {
-      await sleep(50);
-    }
-  }
-  return open();
-}
-
-async function startNode(port: number): Promise<BenchNode> {
+async function startNode(): Promise<BenchNode> {
   const sockets = new SocketRegistry();
   const transport = new InProcessTransport();
   const hub = new ChannelHub({ transport, sockets });
@@ -80,20 +69,18 @@ async function startNode(port: number): Promise<BenchNode> {
     accept: new AcceptBudget({ perSecond: 500, burst: 2000 }),
   });
   await node.start();
-  const server = await listenWithRetry(() =>
-    Bun.serve({
-      port,
-      fetch: (request, bunServer) => node.fetch(request, bunServer),
-      websocket: node.websocket,
-    }),
-  );
+  const server = Bun.serve({
+    port: 0,
+    fetch: (request, bunServer) => node.fetch(request, bunServer),
+    websocket: node.websocket,
+  });
   let seq = 0;
   return {
     hub,
     // Bun types `port` as optional because a unix-socket server has none. This one bound TCP, so
     // the fallback is unreachable — and if it ever were not, dialling port 0 fails the subscribe
     // wait loudly rather than passing on an unconnected swarm.
-    port: server.port ?? port,
+    port: server.port ?? 0,
     publish: async (): Promise<number> => {
       seq += 1;
       hub.deliverChange(probeChange(seq, Date.now()));
@@ -148,9 +135,18 @@ const allReceived = (swarm: Swarm, count: number): boolean =>
 
 describe('live · restart-bench seq accounting over real sockets', () => {
   test('every frame delivered is zero gaps, and a node restart under the swarm is still zero', async () => {
-    let node = await startNode(0);
-    const port = node.port;
-    const swarm = startSwarm(port);
+    let node = await startNode();
+    // The address the swarm knows is held here across the restart, and the node changes behind it. A
+    // port the first node lets go is free until the second binds it, and anybody could take it.
+    const held = await faultProxy({
+      target: {
+        hostname: '127.0.0.1',
+        get port() {
+          return node.port;
+        },
+      },
+    });
+    const swarm = startSwarm(held.port);
     try {
       expect(await waitFor(() => subscribed(node))).toBe(true);
       for (let i = 0; i < 8; i += 1) await node.publish();
@@ -167,7 +163,7 @@ describe('live · restart-bench seq accounting over real sockets', () => {
       // The restart: this node's publisher counter dies with it and the next one starts at 1, which
       // is the exact stream a naive "greater than the last one seen" counter reads as a lost frame.
       await node.stop();
-      node = await startNode(port);
+      node = await startNode();
       expect(await waitFor(() => subscribed(node))).toBe(true);
       for (let i = 0; i < 8; i += 1) await node.publish();
       expect(await waitFor(() => allReceived(swarm, 16))).toBe(true);
@@ -183,11 +179,12 @@ describe('live · restart-bench seq accounting over real sockets', () => {
       expect(unrepairedFindings(afterRestart)).toEqual([]);
     } finally {
       await stopSwarm(swarm, node);
+      held.close();
     }
   }, 60_000);
 
   test('a frame the node drops is counted once per client AND repaired: zero unrepaired', async () => {
-    const node = await startNode(0);
+    const node = await startNode();
     const swarm = startSwarm(node.port);
     try {
       expect(await waitFor(() => subscribed(node))).toBe(true);

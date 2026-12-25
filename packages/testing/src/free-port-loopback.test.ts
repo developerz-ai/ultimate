@@ -17,6 +17,7 @@ describe('loopbackFree', () => {
     } finally {
       holder.stop(true);
     }
+    // Let go on purpose: red too if another process takes the port before this line, microseconds later.
     expect(loopbackFree(port, ['127.0.0.1'])).toBe(true);
   });
 
