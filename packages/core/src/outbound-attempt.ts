@@ -21,7 +21,7 @@ import {
   outboundUnreachable,
 } from './outbound-errors';
 import type { HopCall } from './outbound-hops';
-import { redactedLocation, sendHops } from './outbound-hops';
+import { redirectTarget, sendHops } from './outbound-hops';
 import type { WatchedFailure } from './outbound-read';
 import { watchedBody } from './outbound-read';
 import { refusalHeadersOf } from './outbound-refusal-headers';
@@ -162,9 +162,7 @@ async function refusalOf(
     call.refusalHeaders === undefined ? undefined : refusalHeadersOf(call.refusalHeaders, headers);
   if (status >= 300 && status < 400) {
     await body.cancel().catch(() => undefined);
-    const location = headers.get('location');
-    const where = location === null ? 'nowhere' : redactedLocation(location, url);
-    return outboundRedirected(site, status, where);
+    return outboundRedirected(site, status, redirectTarget(headers.get('location'), url));
   }
   if (isRetryableStatus(status)) {
     const after = retryAfterSecondsOf(headers.get('retry-after'), headers.get('date'));

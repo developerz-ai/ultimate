@@ -5,7 +5,7 @@
 
 import type { DialResolve } from './outbound-dial';
 import { publicUrlRefusal, screenDial } from './outbound-dial';
-import type { OutboundSite } from './outbound-errors';
+import type { OutboundSite, RedirectTarget } from './outbound-errors';
 import {
   outboundHostBlocked,
   outboundRedirected,
@@ -51,12 +51,23 @@ export function redactedPath(pathname: string): string {
   return `/${first}/…(${String(rest.join('/').length)} chars)`;
 }
 
-/** Where a URL points, for a cause or `meta`: origin and the redacted path, never the query. */
-export const redactedUrl = (url: URL): string => `${url.origin}${redactedPath(url.pathname)}`;
+/** Where a URL of the APP's points, for a cause or `meta`: origin and the redacted path. */
+const redactedUrl = (url: URL): string => `${url.origin}${redactedPath(url.pathname)}`;
 
-/** A `Location` header, redacted as `redactedUrl`; one no parser reads is named, never echoed. */
-export const redactedLocation = (location: string, base: URL): string =>
-  URL.canParse(location, base) ? redactedUrl(new URL(location, base)) : 'an unparseable Location';
+/**
+ * Where a URL the OTHER side chose points: its origin and nothing after it. A one-time link keeps
+ * its value in the path, the query, the fragment or the userinfo, so not even a first segment.
+ */
+const remoteOrigin = (url: URL): string =>
+  url.origin === 'null' ? 'an address with no origin' : url.origin;
+
+/** A `Location` header, or the URL a transport ended on, as a refusal may say it. */
+export const redirectTarget = (location: string | null, from: URL): RedirectTarget => {
+  if (location === null) return { location: 'nowhere' };
+  if (!URL.canParse(location, from)) return { location: 'an unparseable Location' };
+  const next = new URL(location, from);
+  return { location: remoteOrigin(next), sameOrigin: next.origin === from.origin };
+};
 
 interface Target {
   readonly url: string;
@@ -71,8 +82,10 @@ interface Target {
 async function targetFor(call: HopCall, url: URL, hop: number): Promise<Target> {
   if (call.dial === 'named' && hop === 0) return { url: url.href };
   const refusal = publicUrlRefusal(url, call.local);
-  if (refusal !== undefined)
-    throw outboundHostBlocked(call.site, `${redactedUrl(url)}: ${refusal}`);
+  if (refusal !== undefined) {
+    const named = hop === 0 ? redactedUrl(url) : remoteOrigin(url);
+    throw outboundHostBlocked(call.site, `${named}: ${refusal}`);
+  }
   const verdict = await screenDial(url, { resolve: call.resolve });
   if ('refused' in verdict) {
     throw outboundHostBlocked(
@@ -128,7 +141,7 @@ export async function sendHops(call: HopCall, signal: AbortSignal): Promise<Resp
     // A transport that ignored `redirect: 'manual'` dialled a hop no screen saw: never its answer.
     if (response.redirected) {
       await discard(response);
-      throw outboundTransportRedirected(call.site, redactedLocation(response.url, url));
+      throw outboundTransportRedirected(call.site, redirectTarget(response.url, url));
     }
     const location = response.headers.get('location');
     if (!isRedirect(response.status) || location === null || call.redirect === 'error') {
@@ -136,13 +149,10 @@ export async function sendHops(call: HopCall, signal: AbortSignal): Promise<Resp
     }
     await discard(response);
     // A Location no parser reads is still the vendor's answer: a redirect, never "no response".
-    if (!URL.canParse(location, url)) {
-      throw outboundRedirected(call.site, response.status, redactedLocation(location, url));
+    if (!URL.canParse(location, url) || hop + 1 > OUTBOUND_MAX_REDIRECTS) {
+      throw outboundRedirected(call.site, response.status, redirectTarget(location, url));
     }
     const next = new URL(location, url);
-    if (hop + 1 > OUTBOUND_MAX_REDIRECTS) {
-      throw outboundRedirected(call.site, response.status, redactedUrl(next));
-    }
     if (next.origin !== url.origin) {
       headers = Object.fromEntries(
         Object.entries(headers).filter(([name]) => CROSS_ORIGIN_KEPT.has(name.toLowerCase())),
