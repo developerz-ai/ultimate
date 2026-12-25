@@ -48,6 +48,20 @@ describe('unit · exerciseFloorVerdict', () => {
     expect(verdict.warnings.some((line) => line.startsWith('X_STATEMENTS_OVER_BUDGET'))).toBe(true);
   });
 
+  test('an unjudged tenant proof is a warning under any floor, never a finding', () => {
+    const open = {
+      kind: 'job',
+      name: 'digest',
+      outcome: 'reached',
+      tenant: { verdict: 'proven', unjudged: 'x_users: the call acts as nobody' },
+    } as FloorRecord;
+    for (const floor of [undefined, { unprovenMax: 0, statementsMax: 100 }]) {
+      const verdict = exerciseFloorVerdict([open], floor);
+      expect(verdict.findings).toEqual([]);
+      expect(verdict.warnings.some((line) => line.includes('job digest'))).toBe(true);
+    }
+  });
+
   test('unprovenMax 0: the seed failure is red beside the ratio it explains, naming the entity', () => {
     const verdict = exerciseFloorVerdict([SEED_FAILED], { unprovenMax: 0 });
     expect(codes(verdict)).toEqual(['X_EXERCISE_UNPROVEN_ABOVE_FLOOR', 'X_EXERCISE_SEED_FAILED']);

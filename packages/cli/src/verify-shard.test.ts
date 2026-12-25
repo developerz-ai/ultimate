@@ -146,6 +146,44 @@ describe('unit · the split', () => {
   });
 });
 
+// A file's function coverage is the best ONE process reached, so an app's unit step hands the
+// processes of its coverage run as groups, and no runner gets half of one.
+describe('unit · files that go together are dealt together', () => {
+  const groups = Array.from({ length: 9 }, (_, i) => corpus.slice(i * 3, i * 3 + 3)).filter(
+    (group) => group.length > 0,
+  );
+  const files = groups.flat();
+  const deal = (total: number, timings?: Record<string, number>) =>
+    Array.from({ length: total }, (_, i) =>
+      shardFiles(files, { index: i + 1, total }, timings, groups),
+    );
+
+  test('every group is on exactly one shard, whole, and the shards are the corpus once', () => {
+    for (const total of [1, 2, 4]) {
+      const shards = deal(total);
+      expect(shards.flatMap((shard) => shard.files).sort()).toEqual([...files].sort());
+      for (const group of groups) {
+        const holding = shards.filter((shard) => group.some((file) => shard.files.includes(file)));
+        expect(holding).toHaveLength(1);
+        expect(holding[0]?.files).toEqual(expect.arrayContaining([...group]));
+      }
+      expect(new Set(shards.map((shard) => shard.corpusHash))).toEqual(
+        new Set([corpusHash(files)]),
+      );
+    }
+  });
+
+  test('a group costs the sum of its files, and one the timings do not know their median', () => {
+    const [first = [], second = []] = groups;
+    // The second group is three slow files, so it goes first, alone, to shard 1.
+    const slow = Object.fromEntries(second.map((file) => [file, 1000]));
+    const known = Object.fromEntries(files.map((file) => [file, 10]));
+    const [one, two] = deal(2, { ...known, ...slow });
+    expect(one?.files).toEqual([...second].sort());
+    expect(two?.files).toEqual(expect.arrayContaining([...first]));
+  });
+});
+
 // CI deals its shards on a COMMITTED weights file (`scripts/lib/ci/test-weights.json`), so the
 // weighted deal must be as reproducible as round-robin: every runner and a laptop, one answer.
 describe('unit · the weighted split is a pure function of (files, weights, n)', () => {

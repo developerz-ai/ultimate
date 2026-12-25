@@ -299,6 +299,7 @@ export {
 /** The ONE page shape — `nextCursor` is `null` exactly when `hasMore` is false (25.0.0). */
 export type { Page } from './cursor-page';
 export { pageOf } from './cursor-page';
+export { cutText } from './cut-text';
 export { compareDecimalText } from './decimal-order';
 // `errors:` on an action and a query: the rule both share, since the two packages are one tier.
 export type { DeclaredErrorsOwner, DeclaredErrorVerdict, ErrorStatusOf } from './declared-errors';
@@ -426,6 +427,7 @@ export {
   fixFor,
   hasErrorCode,
   InternalError,
+  installFixSpelling,
   isFixShellSafe,
   isThrownError,
   isUltimateError,
@@ -445,6 +447,7 @@ export {
   retryFor,
   SCHEMA_ERROR_CODE_TITLES,
   singleLine,
+  spellFix,
   statedDelayMs,
   stringField,
   toUltimateError,

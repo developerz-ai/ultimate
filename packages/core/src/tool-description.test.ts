@@ -36,7 +36,7 @@ describe('toolDescription', () => {
 
   test('a declared errors: list ends whichever lead was chosen — the own description kept', () => {
     expect(toolDescription({ name: 'p', description: 'own' }, ['X_FORBIDDEN', 'X_NOT_FOUND'])).toBe(
-      'own Declared refusals: X_FORBIDDEN, X_NOT_FOUND.',
+      'own. Declared refusals: X_FORBIDDEN, X_NOT_FOUND.',
     );
     expect(toolDescription({ name: 'p' }, ['X_FORBIDDEN'])).toBe(
       'Run the "p" action. Declared refusals: X_FORBIDDEN.',

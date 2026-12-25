@@ -12,6 +12,7 @@ import { SCOPE_PARAM, SORT_PARAM } from './list-request';
 import type { AdminListRequest } from './list-scope';
 import type { AdminFilter, FilterOp } from './registry';
 import type { AdminResource } from './resource';
+import { NO_SCOPE } from './resource-list';
 import type { WidgetContext } from './widget-value';
 import { optionLabel } from './widgets';
 
@@ -174,8 +175,9 @@ export function AdminFilterBar(props: AdminFilterBarProps): JSX.Element | null {
   return (
     <search>
       <form class={styles['filters']} method="get" action={props.action}>
-        {request.scope === undefined || request.scope === null ? null : (
-          <input type="hidden" name={SCOPE_PARAM} value={request.scope} />
+        {/* `null` is "no scope, not even the default": left out, Apply would bring the default back. */}
+        {request.scope === undefined ? null : (
+          <input type="hidden" name={SCOPE_PARAM} value={request.scope ?? NO_SCOPE} />
         )}
         {request.sort === undefined ? null : (
           <input

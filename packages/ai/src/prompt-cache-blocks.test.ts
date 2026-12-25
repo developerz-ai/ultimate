@@ -45,7 +45,8 @@ describe('Anthropic Messages wire', () => {
       { type: 'text', text: RUN },
     ]);
     expect(body['messages']).toEqual([
-      { role: 'user', content: 'Resolve order 7.' },
+      // A block, as it was when it was the tail: the mark moved on, what the model read did not.
+      { role: 'user', content: [{ type: 'text', text: 'Resolve order 7.' }] },
       {
         role: 'assistant',
         content: [
@@ -163,7 +164,9 @@ describe('Anthropic Messages wire', () => {
     expect(marks(withOwn(1))).toBe(4);
     const two = withOwn(2);
     expect(marks(two)).toBe(4);
-    expect((two['messages'] as { content: unknown }[])[1]?.content).toBe('thinking');
+    expect((two['messages'] as { content: unknown }[])[1]?.content).toEqual([
+      { type: 'text', text: 'thinking' },
+    ]);
     // 3 theirs: then the system block's; the tail keeps the one that is left.
     const three = withOwn(3);
     expect(marks(three)).toBe(4);
@@ -171,7 +174,9 @@ describe('Anthropic Messages wire', () => {
     // 4 theirs: none of ours.
     const four = withOwn(4);
     expect(marks(four)).toBe(4);
-    expect((four['messages'] as { content: unknown }[])[2]?.content).toBe('go on');
+    expect((four['messages'] as { content: unknown }[])[2]?.content).toEqual([
+      { type: 'text', text: 'go on' },
+    ]);
   });
 
   test('an empty stable part is never sent as an empty block, and never marked', () => {

@@ -6,7 +6,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { pageClient } from '@ultimat3/core/page';
 import { FakeSocket, signal } from './hooks-fixture';
 import { resetPageRealtime } from './index';
+import { memoryLocalStore } from './local-store-idb';
 import { OUTBOX_KEY } from './outbox-slot';
+import { localOutbox } from './page-outbox';
 import { installPageRuntime } from './page-runtime';
 import { hasPageSocket, pageSocket, resetPageSocket } from './page-socket';
 import { BOOT_KEY, BOOT_RELEASE_KEY, pageRealtime, peekPageRealtime } from './page-store';
@@ -69,6 +71,33 @@ describe('resetPageRealtime', () => {
 
     expect(closed).toBe(1);
     expect(peekPageRealtime()).toBeUndefined();
+  });
+
+  // A queued write is asked about by a timer: left armed, it sent the last test's write into the next
+  // one, whose `fetch` counts what it is given.
+  test("lets go of the page's outbox: nothing it queued is sent after", async () => {
+    const armed = new Set<() => void>();
+    const sent: string[] = [];
+    const outbox = localOutbox({
+      local: memoryLocalStore(),
+      principal: () => 'u1',
+      overlays: () => undefined,
+      send: async ({ key }) => void sent.push(key),
+      schedule: (run) => {
+        armed.add(run);
+        return () => armed.delete(run);
+      },
+    });
+    Object.defineProperty(globalThis, OUTBOX_KEY, { value: outbox, configurable: true });
+    await outbox.enqueue({ key: 'n1', name: 'addNote', input: {} });
+    expect(armed.size).toBe(1);
+
+    resetPageRealtime();
+
+    expect(armed.size).toBe(0);
+    await outbox.replay();
+    expect(sent).toEqual([]);
+    expect(armed.size).toBe(0);
   });
 
   test('is safe on a page nothing touched, and twice', () => {

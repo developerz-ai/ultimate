@@ -242,6 +242,31 @@ export async function consumeBound(
   runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
   input: ConsumeVerificationInput,
 ): Promise<ConsumedVerification> {
+  const { purpose, identifier, address, tokenHash } = soughtBy(input);
+  const record = await runtime.store.takeVerification(purpose, identifier, tokenHash);
+  if (record === null || !redeems(record, tokenHash, runtime.clock)) {
+    throw verificationInvalid(input.purpose);
+  }
+  return { record, address };
+}
+
+/**
+ * Whether `consumeVerification` would accept this token now, with nothing spent. `undefined`: the
+ * store has no `findVerification`, so only consuming can tell. Internal, for a flow that refuses
+ * for a reason of its own before the consume and may give it to the holder of the link alone.
+ */
+export async function verificationHeld(
+  runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
+  input: ConsumeVerificationInput,
+): Promise<boolean | undefined> {
+  if (runtime.store.findVerification === undefined) return undefined;
+  const { purpose, identifier, tokenHash } = soughtBy(input);
+  const record = await runtime.store.findVerification(purpose, identifier, tokenHash);
+  return record !== null && record.consumedAt === null && redeems(record, tokenHash, runtime.clock);
+}
+
+/** The row a token names, and what its digest is bound to. */
+function soughtBy(input: ConsumeVerificationInput) {
   const purpose = verificationPurpose(input.purpose);
   // Normalised on the way OUT as well as in, or a link issued for `ada@x.test` is unredeemable by
   // a form that posted `Ada@X.test` — one door, one key.
@@ -249,19 +274,17 @@ export async function consumeBound(
   // Asked once, and handed back: the account a sign-in looks up is the address this digest proved.
   const address = addressOfKey(purpose, identifier);
   const tokenHash = tokenDigest(input.token, address, purpose.signIn === true);
-  const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
-  if (record === null) throw verificationInvalid(input.purpose);
-  // Kept for the seam, not for the blessed adapters: `VerificationStore` is implementable by an
-  // app, and one that ignores the third argument would otherwise redeem any token. Constant-time
-  // because this package never compares a secret — or a digest of one — with `===`.
-  if (!timingSafeEqual(tokenHash, record.tokenHash)) {
-    throw verificationInvalid(input.purpose);
-  }
-  if (runtime.clock.now().getTime() >= record.expiresAt.getTime()) {
-    throw verificationInvalid(input.purpose);
-  }
-  return { record, address };
+  return { purpose: purpose.name, identifier, address, tokenHash };
 }
+
+/**
+ * The hash is compared again for the seam, not for the blessed adapters: `VerificationStore` is
+ * implementable by an app, and one that ignores the third argument would otherwise redeem any
+ * token. Constant-time because this package never compares a secret, or a digest of one, with `===`.
+ */
+const redeems = (record: AuthVerification, tokenHash: string, clock: Clock): boolean =>
+  timingSafeEqual(tokenHash, record.tokenHash) &&
+  clock.now().getTime() < record.expiresAt.getTime();
 
 export interface DefineVerificationPurposeInput {
   /** The store key's first half and the name a consume must repeat. Unique, process-wide. */

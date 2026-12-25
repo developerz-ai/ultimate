@@ -80,7 +80,8 @@ own is not memoized and evicts nothing.
 ctx it calls straight through. An async `fn` hands every concurrent caller one promise, and a
 rejection is dropped so the next call retries. Each wrapper owns its key space, and its entries
 count against the same 8 MiB. The value is held by reference (it never leaves the request), not
-through the codec below.
+through the codec below. It cannot see a transaction: called inside one for a row that transaction
+writes, it keeps the value for the request after a rollback.
 
 ```ts
 import { memoPerRequest } from '@ultimat3/cache';
@@ -99,21 +100,27 @@ export function renamed(id: string): void {
 **`.forget(...args)` drops one entry.** It takes the call's own arguments, so the key is still
 derived in one place, and gives the entry's bytes back to the bound. A no-op outside a ctx.
 
-**Cached values: JSON + `Date` + `bigint` + `Map` + `Set` — the same shape from every tier.**
+**Cached values: JSON + `Date`, `bigint`, `Map`, `Set`, bytes, `URL` — the same shape from every tier.**
 Every tier (the memo and the LRU included) stores the value as text through one codec
 (`value-codec.ts`) and decodes a fresh copy on each hit, so:
 
 | You write | Every tier answers |
 |---|---|
-| a `Date`, a `bigint`, a `Map`, a `Set` (at any depth) | the same type back |
-| a plain object, array, string, number, boolean, `null` | JSON semantics: `NaN`/`Infinity` → `null`, `undefined` members dropped |
-| a class instance | a plain object — its prototype is not stored |
+| a `Date`, a `bigint`, a `Map`, a `Set`, a `URL` (at any depth) | the same type back |
+| a `Uint8Array`, a `Buffer`, any other typed array, an `ArrayBuffer`, a `DataView` | the same type back, a copy of the bytes it covered |
+| a number, `NaN`, `±Infinity` and `-0` included; `undefined` in an array | the same value back |
+| a plain object, array, string, boolean, `null` | JSON semantics: a member that is `undefined` or a function is dropped |
+| a class instance | a plain object — its prototype is not stored; one with a `toJSON` is what that returned |
+| an `Error`, a `RegExp`, a `Promise`, a `Blob`… | a plain object without its content, and one `cache.value.lossy` warning per kind (`X_CACHE_VALUE_UNENCODABLE`); the next major refuses the write |
 | a cycle, a `toJSON` that throws, nesting past `MAX_CACHE_VALUE_DEPTH` (512), a `bigint` past `MAX_CACHE_BIGINT_DIGITS` (4096 chars) | `X_CACHE_VALUE_UNENCODABLE`, at the write — a value is stored and readable, or refused |
 
 A hit is never the object that was written, nor the one another reader got: mutating it changes
 nothing in the cache. An app key spelled `$x` (or `$$x`…) is escaped on the way in. The stored text
 is `x1:` + JSON; only marked text is revived, so a Redis entry written as plain JSON before the
-codec reads back exactly as stored — never revived, never renamed.
+codec reads back exactly as stored — never revived, never renamed. A text holding bytes, a `URL`, a
+number JSON has no text for or `undefined` in an array is `x2:` instead: a pod on 33.2.0 or older
+sharing the store reads it as a miss and loads the real value, and its own entries are read as they
+always were.
 
 **`ttlMs` is positive and finite, in every tier.** Omit it for the tier's default; anything else
 is `X_CACHE_TTL_INVALID`. There is no "never expires" and no "do not cache" — `0` used to mean the
@@ -326,13 +333,23 @@ the prune and the lease bound them, and a later bust's `UNLINK` of a dead key is
 (1 MiB) of encoded UTF-8, refused with `X_CACHE_TOO_LARGE` before any bucket is joined — the LRU's
 `maxBytes` answer, on the rung every replica shares.
 
-**`buildId` defaults to `appVersion()`** (`APP_VERSION`, else `dev`), so two builds sharing one
-Redis cannot read each other's payloads. Rename `PostView.author` to `PostView.authorId` and
-deploy: `JSON.parse` does not validate, so the old pod reads the new shape back and hands it to a
-renderer expecting the old one — an undefined author on every cached post, on half the fleet, for
-the length of the rolling deploy. The cost of the default is a **cold shared tier per deploy**,
-which is the cheaper of the two. Opt out with `redisTier({ buildId: null })` if you version
-your own payloads.
+**A value belongs to its build, a tag bucket to all of them** (`As of 2026-12`). The build is in the
+VALUE key: `BUILD_ID` as the boot resolved it, with `APP_VERSION` when that is set too. Rename
+`PostView.author` to `PostView.authorId` and deploy: `JSON.parse` does not validate, so an old pod
+would read the new shape back and hand it to a renderer expecting the old one, an undefined author on
+every cached post for the length of the rolling deploy.
+
+| | Key | Who reads it |
+|---|---|---|
+| value | `x:dev:c2:<build>:<key>` | that build |
+| tag bucket, entity index, fence | `x:dev:t2:…`, `x:dev:e2:…`, `x:dev:g:…` | every build |
+| value under `buildId: null` | `x:c:<key>`, its buckets under `x:` | every tier that opts out |
+
+So a bust by any build clears the copies of all of them, and a rollback inside the ttl never serves
+what was true before the deploy. A deploy starts with a **cold shared tier** and leaves the builds
+still serving theirs; what the old build stored goes with its ttl or the next bust, whichever comes
+first. The `dev` names no build: 33.2 wrote there whatever the image, so the two releases clear, and
+roll back over, each other. Opt out with `redisTier({ buildId: null })` if you version your own payloads.
 
 ## Invalidating
 
@@ -451,11 +468,11 @@ private fan-out options and `receiveInvalidationBroadcast` is the only caller th
 A receiver that re-broadcast would be a storm bounded by nothing. Inbound, a **shared** read tier
 (one with a `fence`, as `redisTier` has) is skipped, `As of 2026-11-19`, **only when the sender
 cleared the same keys**: `fn`'s second argument (`SharedTierScopes`, tier name → `CacheTier.scope`,
-the Redis namespace — per build) names what its bust cleared, the frame carries it, and
+the Redis namespace, every build's) names what its bust cleared, the frame carries it, and
 `receiveInvalidationBroadcast(wireTags, sender)` skips a fenced tier whose `scope` equals the
-sender's. Another build's frame on a rolling deploy (`x:v1` vs `x:v2`), a frame naming no scope (an
-older pod), or a fenced tier with no `scope` is busted — a skipped bust is a stale row for the TTL.
-Within one build, a second bust per replica deleted what readers had refilled since.
+sender's. A frame naming another namespace (a 33.2 pod with an `APP_VERSION`), a frame naming no scope
+(an older pod), or a fenced tier with no `scope` is busted — a skipped bust is a stale row for the TTL.
+Under one scope, a second bust per replica deleted what readers had refilled since.
 The in-process tiers and the edge are still cleared. A failed send lands in
 `report.errors` under `tier: "broadcast"` and the write that triggered the bust still succeeds.
 What happens to that bust is the sender's (`@ultimat3/cli` keeps the refused tags, bounded, and

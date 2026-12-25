@@ -113,3 +113,10 @@ export const CLIENT_NAVIGATION_REFUSED_HEADER = 'x-ultimate-refused';
  * Said here because the router reads past it: the page after an answer is the page before it.
  */
 export const ACTION_ANSWER_PARAM = 'x_answer';
+
+/**
+ * The hidden field a rendered form carries its key in (`@ultimat3/action`'s `useFormKey`). Said here
+ * because the router's draft compares a form by its hidden fields and must read past this one: the
+ * key is new at every render, the form is not.
+ */
+export const FORM_KEY_FIELD = 'x_form_key';

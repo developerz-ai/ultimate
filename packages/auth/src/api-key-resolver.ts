@@ -8,6 +8,7 @@ import {
   type ApiKeyActorOptions,
   type ApiKeyVerifyStore,
   apiKeyActor,
+  type VerifyApiKeyOptions,
   verifyApiKey,
 } from './api-keys';
 import type { PolicyActor } from './policy-bridge';
@@ -24,6 +25,8 @@ export interface ApiKeyCaller {
 }
 
 export interface ApiKeyResolverOptions extends ApiKeyActorOptions {
+  /** Whether a key's owner is in the key's org: `VerifyApiKeyOptions.memberOf`, which says when. */
+  readonly memberOf?: VerifyApiKeyOptions['memberOf'];
   readonly clock?: Clock | undefined;
 }
 
@@ -42,7 +45,7 @@ export function apiKeyResolver(
 ): (token: string) => Promise<ApiKeyCaller | null> {
   return async (token) => {
     try {
-      const verified = await verifyApiKey(store(), token, options.clock ?? systemClock);
+      const verified = await verifyApiKey(store(), token, options.clock ?? systemClock, options);
       const actor = apiKeyActor(verified, options);
       return { actor, scopes: new Set(actor.scopes) };
     } catch (thrown) {

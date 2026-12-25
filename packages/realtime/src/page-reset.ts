@@ -3,7 +3,7 @@
 // see. So this acts on what every copy shares — the page object and the page globals on `globalThis`.
 
 import { pageClient } from '@ultimat3/core/page';
-import { OUTBOX_KEY } from './outbox-slot';
+import { OUTBOX_KEY, peekOutbox } from './outbox-slot';
 import { closePageSockets } from './page-socket';
 import { BOOT_KEY, BOOT_RELEASE_KEY, PAGE_KEY, peekPageRealtime } from './page-store';
 import { uninstallRealtime } from './reactivity';
@@ -19,6 +19,7 @@ const PAGE_KEYS: readonly symbol[] = [PAGE_KEY, OUTBOX_KEY, BOOT_KEY, BOOT_RELEA
  */
 export function resetPageRealtime(): void {
   peekPageRealtime()?.closeSocket?.();
+  peekOutbox()?.close?.();
   closePageSockets();
   uninstallRealtime();
   for (const key of PAGE_KEYS) Reflect.deleteProperty(globalThis, key);

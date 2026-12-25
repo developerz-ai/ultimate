@@ -4,9 +4,10 @@
  * because "the server's timezone" is never the answer to "what time is it for the user".
  */
 
-import { assertLocale, cachedFormatter } from '@ultimat3/core';
-import { differenceMs, type Instant } from './instant';
-import { daysBetween, isoDateInZone } from './zoned';
+import { assertLocale, cachedFormatter } from '@ultimat3/core/page';
+import type { Instant } from './instant';
+import { distance } from './relative';
+import { isoDateInZone } from './zoned';
 import { assertTimeZone, type TimeZone } from './zones';
 
 export type DateTimeStyle = 'short' | 'medium' | 'long' | 'full';
@@ -111,52 +112,23 @@ export interface FormatRelativeOptions extends FormatContext {
   style?: 'long' | 'short' | 'narrow';
 }
 
-const DAY_MS = 86_400_000;
-
-/** Under a day apart: elapsed time, largest unit first. */
-const CLOCK_UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
-  ['hour', 3_600_000],
-  ['minute', 60_000],
-  ['second', 1000],
-];
-
-/** A day or more apart: calendar days in the zone, largest unit first. */
-const CALENDAR_UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
-  ['year', 365],
-  ['month', 30],
-  ['week', 7],
-  ['day', 1],
-];
-
 /**
- * `in 3 days` / `2 hours ago`, picking the largest unit that fits.
+ * `in 3 days` / `2 hours ago` / `next month`: the largest unit a whole one of which has passed, on
+ * the calendar of `zone` from a day apart (`distance`, `relative.ts`), which is why this takes a
+ * zone like every other formatter here.
  *
- * From a day apart, the number is CALENDAR days in `zone` — local midnights crossed, the count
- * `daysBetween` gives — never elapsed milliseconds truncated. "Tomorrow" is a statement about the
- * calendar: 47 hours ahead is two midnights away, and `trunc(47 / 24)` called it tomorrow. That is
- * why this takes a zone like every other formatter here; which day an instant falls on has no
- * answer without one.
+ * A word is said only where it is true. `numeric: 'auto'` calls one whole month "next month"
+ * whatever month it lands in, so where the calendar disagrees the number is written instead:
+ * "in 1 month".
  */
 export function formatRelative(at: Instant, options: FormatRelativeOptions): string {
   const zone = zoneOf(options);
-  const delta = differenceMs(options.now, at);
-  const formatter = relativeFormatterFor(
+  const { unit, count, word } = distance(options.now, at, zone);
+  return relativeFormatterFor(
     options.locale,
-    options.numeric ?? 'auto',
+    word ? (options.numeric ?? 'auto') : 'always',
     options.style ?? 'long',
-  );
-  const magnitude = Math.abs(delta);
-  // `days === 0` a full day apart is 24 real hours inside one 25-hour local day: no midnight was
-  // crossed, so it is hours — "today" would be the calendar's answer to a question about elapsed
-  // time.
-  const days = magnitude >= DAY_MS ? daysBetween(options.now, at, zone) : 0;
-  for (const [unit, size] of CALENDAR_UNITS) {
-    if (Math.abs(days) >= size) return formatter.format(Math.trunc(days / size), unit);
-  }
-  for (const [unit, ms] of CLOCK_UNITS) {
-    if (magnitude >= ms) return formatter.format(Math.trunc(delta / ms), unit);
-  }
-  return formatter.format(0, 'second');
+  ).format(count, unit);
 }
 
 const relativeCache = new Map<string, Intl.RelativeTimeFormat>();

@@ -32,7 +32,7 @@ import. The CLI wires it.
 | `oauth-server.ts` | `mcpAuthorizationServer`: `@ultimat3/auth`'s `authorizationServer` bound to one endpoint's `resource` (default and required by `resolveToken`), its `oauth` block, `mcp.auth.<event>` lines. No protocol rule lives here |
 | `transport-stdio.ts` · `stdio-lines.ts` | NDJSON on stdin/stdout for `x mcp serve`: ≤ 16 calls run, ≤ 64 queued; the reader keeps reading at the cap, so `notifications/cancelled` and `ping` are always heard |
 | `app-tools.ts` | `defineAppMcp` — a generated app's own MCP surface, one call |
-| `runtime-*` · `*-catalog.ts` · `tenant*.ts` | `catalog:` (`runtimeTool()`, checked, merged per request) · `tenant:` (`list_tenants`); codes in `catalog-errors.ts` |
+| `runtime-*` · `*-catalog.ts` · `tenant*.ts` | `catalog:` (`runtimeTool()` checked once, merged per call) · `tenant:` (`list_tenants`); codes in `catalog-errors.ts` |
 | `app-tool.ts` | the authored `tools: { name: {...} }` record → `ProjectablePrimitive` |
 | `projectable.ts` | a real `action`/`query` → `ProjectablePrimitive`; the ONE adapter both the sweep and the written-out list use |
 | `exposed.ts` | `include: 'exposed'` — the action/query registries → primitives |
@@ -46,6 +46,7 @@ import. The CLI wires it.
 | `meta-split*.ts` · `meta-host.ts` | `'meta-split'`: dispatchers, effect boot check · `split:` (fields, `stricter`) · dispatch (wrong tool, stricter door, preview) · the server half both meta doors call |
 | `list-params.ts` | `listParams` whitelist → the schema `manage_resource` enforces (flat keys: `status_eq`) |
 | `meta-errors.ts` · `framework-error.ts` · `failure-report.ts` | meta boot refusals · a thrown value rendered · logged, and reported once |
+| `retry-call.ts` | the call a refusal spells: `fix` text and `meta` off ONE argument list (#1875) |
 | `server-voice.ts` · `surface-budget.ts` | `instructions`, `errorAudience`, the invalid-args RESULT · `tools/list`/`list_resources` size, measured and budgeted |
 | `job-*` · `recipe*` · `remote-*` | `jobTool`/`job_status` · `recipes:`/`docs` · `mcpTools`/`mcpClient`/`tools.lock.json` — [history](../../docs/history/mcp.md) |
 
@@ -102,7 +103,8 @@ import. The CLI wires it.
   never `code.startsWith('X_')` (`asFrameworkError` puts the code in a command). Full rule: `docs/history/mcp.md`.
 - **`catalog(caller)` runs per `tools/list`/`tools/call`**, never cached; a duplicate or a throw fails
   the REQUEST (`X_MCP_CATALOG_*`), never a smaller list. **`tenant` runs first on a call**: `null` =
-  the hidden-tool answer, a throw `X_MCP_TENANT_UNRESOLVED`; its actor is the caller from there on.
+  the hidden-tool answer; a thrown 4xx of the APP's own, never 404, is the answer, audited `refused`
+  (`isTenantRefusal`), any other throw `X_MCP_TENANT_UNRESOLVED`. Its actor is the caller from there on.
 - Resolve order is visibility → scope → args → policy. Validating first leaks a schema;
   running the policy first decides a refusal from attacker-supplied input.
 - **A key's membership of a declared schema is `Object.hasOwn(properties, key)`**, never an index
@@ -114,7 +116,7 @@ import. The CLI wires it.
   The not-found branch carries no `data` (a catalog there enumerates it). `resource-security.test.ts`
   is the contract, for hand-built resources AND `defineAppMcp({ resources })`.
 - **Every provider call is inside a `try`** (an injected `read` thunk can throw ENOENT): a framework
-  error keeps its code/cause/fix, anything else is `-32603`. Full rule: `docs/history/mcp.md`.
+  error keeps its code/cause/fix, anything else is `-32603`.
 - **A declared `pattern` is compiled once per schema NODE, never per `tools/call`** — a `WeakMap`
   keyed on the node (never on the pattern string, which grows forever), caching an uncompilable
   pattern's `null` too. `compiledPatternCount()` is the test-only probe; `validate-args.test.ts`
@@ -122,7 +124,7 @@ import. The CLI wires it.
   `lastIndex` reset.
 - **`format` is NOT in the wire subset** (`wire.ts` types it `never`): its meaning is
   `@ultimat3/schema`'s; `pattern` is kept. `validate-args-subset.test.ts` asserts every published
-  keyword is enforced. Full rule: `docs/history/mcp.md`.
+  keyword is enforced.
 - **A hand-written app tool parses its own input**, in the slot `invoke` puts it: parse, then
   `guardAction()`, then `handle`. A projected action re-parses inside `invoke`; `app-tool.ts` had no second
   parse, so `handle` was handed whatever the wire subset let through — typed `InferOutput<TInput>`,
@@ -154,7 +156,7 @@ import. The CLI wires it.
   the line is written, then the decision handed on, unawaited; a throwing hook changes no answer
   (`mcp.audit-hook.failed`). Core's `AuditSink` = what a primitive DID; `onAudit` = what the gate
   decided, refused tokens included (`mcp.auth.<reason>`). The route reads `server.audit`.
-- **A `--` comment ends at the first CR *or* LF** (`readonly-sql.ts`): why in `docs/history/mcp.md`.
+- **A `--` comment ends at the first CR *or* LF** (`readonly-sql.ts`).
 - `security.test.ts` and `app-security.test.ts` are the executable contract for all of the
   above — the first over hand-built tools (each gate in isolation), the second over what an app
   actually declares (`defineAppMcp` projecting real actions and queries). Extend them, never
@@ -166,7 +168,7 @@ import. The CLI wires it.
 - Exposure is declared at the primitive, never in `defineAppMcp`. A primitive NAMED in
   `actions:`/`queries:` without `mcp: { expose: true }` is `X_MCP_TOOL_UNDECLARED` at boot;
   `include: 'exposed'` sweeps the registries and skips. Both lists go through **one**
-  `toolsListed` call, so one boot names every offender. Why: `docs/history/mcp.md`.
+  `toolsListed` call, so one boot names every offender.
 - `actions:`/`queries:` take the **real primitives** (`actions: [publishPost]`), adapted by
   `projectable.ts` into the same `ProjectablePrimitive` the sweep builds. `ProjectablePrimitive`
   stays in the union for programmatic catalogs (`@ultimat3/admin`); `isAction`/`isQuery` read each
@@ -200,8 +202,8 @@ import. The CLI wires it.
   second claim, exactly as `ToolRegistry.register` throws on a second tool name — one package
   cannot answer "this name is taken" two ways. `Map.set` made the answer whichever provider was
   wired last, and a `ultimate://` URI is quoted in AGENTS.md files.
-- **`\'` inside a string literal is refused** (`readonly-sql.ts`) — why: `docs/history/mcp.md`.
-- **An unterminated run is refused, never swallowed** (`readonly-sql.ts`, all four delimiters, `X_MCP_QUERY_REJECTED`) — why: `docs/history/mcp.md`.
+- **`\'` inside a string literal is refused** (`readonly-sql.ts`).
+- **An unterminated run is refused, never swallowed** (`readonly-sql.ts`, all four delimiters, `X_MCP_QUERY_REJECTED`).
 - **`into` is a write keyword.** `SELECT ... INTO <table>` is `CREATE TABLE AS` in another spelling:
   a DDL write with a read LEADER, so nothing else in the scan sees it. Layer 2's `BEGIN READ ONLY`
   refuses it on the wired path — the point is that this layer must not be the thing that waves it
@@ -248,7 +250,7 @@ import. The CLI wires it.
   args REFUSE (`X_INPUT_INVALID`), never `run()`: an action's parse drops unknown keys. First
   registered answers in-app; any server without its own asks it. Proof: `scripts/ai-tool-confirmation.test.ts`.
 - **`transport-stdio.ts`'s default `write` is AWAITED** — fd 1 is a pipe; unawaited, a 4 MB
-  frame lost its tail at exit. Full rule: `docs/history/mcp.md`.
+  frame lost its tail at exit.
 - **A schema property lands through `Object.defineProperty` too** (`wire-schema.ts`, the twin of
   `validate-args.ts`'s `put`): a `__proto__` field never vanishes. Full rule: `docs/history/mcp.md`.
 - `transport-stdio.ts` never writes stdout except the wire (diagnostics → stderr) and caps one

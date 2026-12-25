@@ -45,7 +45,13 @@ import { recordRetired, retirePlan } from './retired';
 import type { MovedAside } from './retype-dependents';
 import { moveDependentsAside } from './retype-dependents';
 import { moveKeysAside, retypedColumns, retypedIn } from './retype-keys';
-import { rowSecurityAfter, rowSecurityPlan } from './row-security-plan';
+import {
+  movePolicies,
+  ownPolicies,
+  renewPolicies,
+  rowSecurityAfter,
+  rowSecurityPlan,
+} from './row-security-plan';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
 import { sqlType } from './sql-type';
@@ -395,6 +401,8 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   // Then each tenant table's policy, both directions (`row-security-plan.ts`), on tables that exist.
   const rowSecurity = rowSecurityInput(options.entities, current, options.rowSecurity);
   rowSecurityPlan(plan, rowSecurity);
+  movePolicies(preAlters, plan, rowSecurity);
+  renewPolicies(concurrent, rowSecurity);
 
   // Dead last in `up`, and it is the only placement that is right for every arm: the table has to
   // exist, and a `create table` in this same migration is the reason it might not. It is ordered
@@ -421,7 +429,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   //
   // `current`, not the entities alone: an `assert` whose CHECK a previous migration recorded is a
   // loss only because THIS plan drops it, and the recorded schema is the only thing that knows.
-  const unrendered = unrenderedOf(options.entities, current);
+  const unrendered = [...unrenderedOf(options.entities, current), ...ownPolicies(rowSecurity)];
   // Dropped ahead of every table statement and created after the last one: a view compiled against
   // a column this migration retypes or drops is `0A000`/`2BP01` otherwise.
   const viewed = viewPlan(views, current, [...preAlters.up, ...plan.up]);

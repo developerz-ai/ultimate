@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // Print the npm dist-tag a release publishes under, read against what the registry's `latest`
-// names now. `.github/workflows/release.yml` passes it to `npm publish --tag`, so a release of an
-// older major never moves `latest` (wiki/Stability.md).
+// names now, or refuse: only the latest major is released (wiki/Stability.md).
+// `.github/workflows/release.yml` asks before it publishes, and passes the tag to `npm publish`.
 //
-//   bun run scripts/dist-tag.ts --version 29.4.1 [--json]     (--json: the tag is .data.tag)
+//   bun run scripts/dist-tag.ts --version 33.2.1 [--json]     (--json: the tag is .data.tag)
 
 // why: the LEAF modules, never the `@ultimat3/cli` barrel, as registry-audit.ts imports them.
 import { quoteArg } from '../packages/cli/src/shell-quote';
@@ -73,8 +73,8 @@ if (import.meta.main) {
         findings: [
           {
             code: 'X_CLI_BAD_FLAG',
-            cause: '--version must be the semver version about to be published (e.g. 29.4.1)',
-            fix: 'bun run scripts/dist-tag.ts --version 29.4.1 --json',
+            cause: '--version must be the semver version about to be published (e.g. 33.2.1)',
+            fix: 'bun run scripts/dist-tag.ts --version 33.2.1 --json',
             at: 'scripts/dist-tag.ts',
           },
         ],

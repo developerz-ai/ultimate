@@ -215,8 +215,7 @@ async function issueTitlesAt(
   const listed = await gh(args, root).catch(() => undefined);
   if (listed?.ok !== true) return undefined;
   // `parsePrIssues` is tolerant by contract: a body that is not rows at all reads as `[]`, and
-  // `[]` reads as "none open". Here the two are different facts, so the shape is probed first
-  // — the `bump-pr.ts` pattern.
+  // `[]` reads as "none open". Here the two are different facts, so the shape is probed first.
   let rows: unknown;
   try {
     rows = JSON.parse(listed.output);

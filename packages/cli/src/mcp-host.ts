@@ -7,22 +7,8 @@
 // or prints inside a `fix:` an operator runs — the dev log, a per-role log, the committed
 // manifest — and string concatenation would answer a different path on a Windows checkout.
 import { join } from 'node:path';
-import {
-  agentActor,
-  isUltimateError,
-  renderThrowable,
-  retryMemo,
-  UltimateError,
-} from '@ultimat3/core';
-import type { DbClient } from '@ultimat3/db';
-import {
-  ensureReadOnlyRole,
-  isLedgerMissing,
-  migrate,
-  pendingMigrations,
-  readLedger,
-  readOnlyQuery,
-} from '@ultimat3/db';
+import { agentActor, isUltimateError, renderThrowable, UltimateError } from '@ultimat3/core';
+import { isLedgerMissing, migrate, pendingMigrations, readLedger } from '@ultimat3/db';
 import { inspectJobList, inspectQueues } from '@ultimat3/jobs';
 import { impactOf, MANIFEST_FILENAME, pathBetween } from '@ultimat3/manifest';
 import type {
@@ -37,7 +23,6 @@ import type {
 import { DEV_SCOPES, devHost, devMcpServer, frameworkIntrospection } from '@ultimat3/mcp';
 import { loadApp } from './app-load';
 import { appManifest, policyFacts } from './app-manifest';
-import { loadAppRuntime } from './app-runtime';
 import { loadAppGraph, resolveNode } from './cmd-graph-load';
 import { declareDevEnvironment, needsDevEnvironmentDeclaration } from './dev-environment';
 import { liveDevLockChecked } from './dev-lock-live';
@@ -46,16 +31,15 @@ import type { Runner } from './exec';
 import { assertExplainTarget, devNotRunning, narrowVerify, searchDocs } from './mcp-agent-host';
 import { databaseTarget } from './mcp-db-target';
 import { explainErrorCode } from './mcp-errors';
+import { type LazyServices, lazyServices } from './mcp-host-db';
 import { readLogTail } from './mcp-host-logs';
 import { type ShellRunInput, shellRunner, shellTests, shellVerify } from './mcp-host-shell';
 import { requestStatements } from './mcp-request-statements';
 import { type UiCapabilities, uiCapabilities } from './mcp-ui';
 import { readMigrations } from './migrations';
 import { plainAppRoutes, routeRows } from './route-table';
-import type { DevServices, Env } from './runtime-bindings';
-import { resolveServices } from './runtime-bindings';
-import type { RunningServices } from './runtime-services';
-import { startServices } from './runtime-services';
+import type { Env } from './runtime-bindings';
+import { devServerFor } from './shot-server';
 
 export interface DevHostInput {
   readonly root: string;
@@ -87,58 +71,6 @@ export function localCaller(): McpCaller {
   };
 }
 
-// ── the lazily booted services ───────────────────────────────────────────────
-
-export interface LazyServices {
-  readonly services: DevServices;
-  running(): Promise<RunningServices>;
-  close(): Promise<void>;
-}
-
-/**
- * The database boots on FIRST USE, once, and is shared: answering `routes.list` must not pay a
- * PGlite boot. Same resolver and same drivers as `x dev` — a dev-only second driver is exactly the
- * bug that design exists to prevent. Exported as the boot seam a test can drive without a server.
- */
-export function lazyServices(input: DevHostInput): LazyServices {
-  const services = resolveServices(input.root, input.env);
-  // `retryMemo`, not `??=`: a boot that REJECTED is not an answer to keep. A Postgres that refused
-  // one connection wedged every later tool call in the session with that first error, and the only
-  // way out was restarting the host — `startServices` unwinds everything it started before it
-  // rejects, so there is nothing left over for a second attempt to collide with.
-  // `[]`: this host starts no role, so it only ever publishes to the bus and never waits for it.
-  // The app's `runtime.ts`, read per attempt as `x dev` reads it: its ports, its clock, its key.
-  const boot = retryMemo(async () =>
-    startServices(services, input.env, await loadAppRuntime(input.root), 'apply', []),
-  );
-  let closed = false;
-  return {
-    services,
-    running(): Promise<RunningServices> {
-      // A boot started after close() would hold the PGlite data directory for the life of the
-      // process with nobody left to stop it — the host is closed, so the call is the bug.
-      if (closed) {
-        // Core's code for work that arrives after shutdown: nothing is missing from this build.
-        throw new UltimateError({
-          code: 'X_DRAINING',
-          cause:
-            'an MCP tool needed the database after this host closed, and a closed host is not reopened',
-          fix: 'x mcp serve --transport stdio   # a new session: a closed host is replaced, never reused',
-          retry: 'terminal',
-        });
-      }
-      return boot.get();
-    },
-    async close(): Promise<void> {
-      if (closed) return;
-      closed = true;
-      // `started()` and never `get()`: closing must not BOOT a database in order to stop one. A
-      // boot that rejected has nothing to stop, and close() must not throw on the way out.
-      await (await boot.started()?.catch(() => undefined))?.stop();
-    },
-  };
-}
-
 /**
  * Migration ids on disk that the ledger does not record. Both halves are the framework's own —
  * `readMigrations` is the list `ROLE=migrate` applies and `pendingMigrations` is the filter
@@ -148,52 +80,20 @@ export function lazyServices(input: DevHostInput): LazyServices {
 async function pendingIds(root: string, lazy: LazyServices): Promise<readonly string[]> {
   const migrations = await readMigrations(root);
   if (migrations.length === 0) return [];
-  const { db } = await lazy.running();
   // No ledger table means nothing has been applied. `ensureLedger` would create it, and a dry run
   // is not allowed to write. Only that condition: a permission denied or an unreachable server is
   // a ledger nobody read, and answering it with `[]` reports every migration as pending against a
   // database whose state this tool never saw.
-  const ledger = await readLedger(db).catch((error: unknown) => {
-    if (!isLedgerMissing(error)) throw error;
-    return [];
-  });
+  const ledger = await lazy.use(({ db }) =>
+    readLedger(db).catch((error: unknown) => {
+      if (!isLedgerMissing(error)) throw error;
+      return [];
+    }),
+  );
   return pendingMigrations(ledger, migrations).map((migration) => migration.id);
 }
 
 // ── the capabilities ─────────────────────────────────────────────────────────
-
-/**
- * `db.query`'s layers 1–2 against a real client: a SELECT-only role assumed inside a
- * `BEGIN READ ONLY` transaction with a statement timeout, then the rows shaped into the tool's
- * column-major form. Layer 3 (`assertReadOnlyQuery`) and layer 4 (the caps) run in the tool,
- * before and after this — a second copy here would be a second place to keep right.
- *
- * Exported as the seam a test drives with a recording client, so the statement sequence is
- * asserted without booting a database.
- */
-export async function readOnlyRows(
-  db: DbClient,
-  sql: string,
-  limits: QueryLimits,
-  role: string | null,
-): Promise<QueryRows> {
-  const { rows, guards } = await readOnlyQuery<Record<string, unknown>>(sql, {
-    client: db,
-    role,
-    timeoutMs: limits.timeoutMs,
-    // One row past the ceiling: the tool needs to know there was more. Asked of the *server*,
-    // through the cursor the pinned read-only transaction already makes available, so a
-    // `select * from events` cannot be paged into this process before layer 4 gets to drop it.
-    // Wrapping the statement in `select * from (…) limit n` instead would change the meaning of
-    // a statement carrying its own LIMIT and fail outright on `EXPLAIN` and `SHOW`.
-    maxRows: limits.maxRows + 1,
-  });
-  const columns = Object.keys(rows[0] ?? {});
-  // `EXPLAIN` and `SHOW` are commands, not cursorable, so they arrive whole — the slice is the
-  // only bound they have.
-  const kept = rows.slice(0, limits.maxRows + 1);
-  return { columns, rows: kept.map((row) => columns.map((column) => row[column])), guards };
-}
 
 /**
  * `db.migrate`'s answer to a foreign throw. The fix is the REGISTERED one (`mcp-errors.ts`), never
@@ -222,31 +122,17 @@ function capabilities(
 ): DevCapabilities {
   const { root } = input;
   const shell: ShellRunInput = { ...input, declared };
-  // Layer 1 is seven idempotent DDL statements, and `db.query` is a tool an agent calls in a
-  // loop — resolve the role once per process and reuse the answer, `null` included. A FAILED
-  // resolution is not an answer: `??=` kept the rejection, so a statement timeout on the DDL
-  // meant every later `db.query` in the session refused with it instead of trying again.
-  //
-  // It asks `lazy.running()` for the client rather than closing over one: this runs before any
-  // boot has happened, and the boot is memoised, so it is the same connection `runQuery` uses.
-  const readOnlyRole = retryMemo(async () => ensureReadOnlyRole((await lazy.running()).db));
 
   return {
     database: databaseTarget(lazy.services, input.env),
 
-    async runQuery(sql: string, limits: QueryLimits): Promise<QueryRows> {
-      const { db } = await lazy.running();
-      // A managed Postgres may refuse CREATE ROLE; `ensureReadOnlyRole` answers null and the
-      // layer is reported absent in `guards` rather than quietly assumed present.
-      return readOnlyRows(db, sql, limits, await readOnlyRole.get());
-    },
+    runQuery: (sql: string, limits: QueryLimits) => lazy.use(({ read }) => read(sql, limits)),
 
     // `db.query`'s layers 1–2 again, behind `x explain`'s production refusal: with `analyze` the
     // plan is executed, so a production database is refused before any connection is opened.
     async explainQuery(statement: string, limits: QueryLimits): Promise<QueryRows> {
       assertExplainTarget(lazy.services, input.env);
-      const { db } = await lazy.running();
-      return readOnlyRows(db, statement, limits, await readOnlyRole.get());
+      return lazy.use(({ read }) => read(statement, limits));
     },
 
     searchDocs: (query: string, limit: number) => searchDocs(input, query, limit),
@@ -263,9 +149,9 @@ function capabilities(
     async runMigrations(branch: string, dryRun: boolean) {
       const before = await pendingIds(root, lazy);
       if (dryRun) return { branch, applied: [], pending: before };
-      const { db } = await lazy.running();
+      const migrations = await readMigrations(root);
       try {
-        await migrate({ migrations: await readMigrations(root), client: db });
+        await lazy.use(({ db }) => migrate({ migrations, client: db }));
       } catch (error) {
         // Thrown, not returned: `server.ts` renders any X_* error as the three-line
         // code/cause/fix result, which is what an agent needs to act without a round trip. The
@@ -279,12 +165,13 @@ function capabilities(
     },
 
     async queueDepth() {
-      const { jobs } = await lazy.running();
-      const report = await inspectQueues(jobs);
-      // `stats()` counts states, and a job is `failed` only until it is retried or dead-lettered;
-      // the honest count comes from the job list. Same reading as /_x's queues panel.
-      const failed =
-        jobs.introspect === undefined ? [] : await inspectJobList(jobs, { state: 'failed' });
+      const { report, failed } = await lazy.use(async ({ jobs }) => ({
+        report: await inspectQueues(jobs),
+        // `stats()` counts states, and a job is `failed` only until it is retried or
+        // dead-lettered; the honest count comes from the job list. As /_x's queues panel reads it.
+        failed:
+          jobs.introspect === undefined ? [] : await inspectJobList(jobs, { state: 'failed' }),
+      }));
       return report.queues.map((queue) => ({
         queue: queue.queue,
         pending: queue.ready + queue.delayed,
@@ -350,7 +237,13 @@ export async function createDevMcpServer(input: DevHostInput): Promise<CliMcpSer
   // The plain `runtime.ts` routes, read once: `routes.list` answers the table `x routes` prints.
   const plain = await plainAppRoutes(input.root);
   const lazy = lazyServices(input);
-  const ui = uiCapabilities({ root: input.root, env: input.env });
+  // The scratch server a picture is of boots in this process, over the same embedded database and
+  // ambient ports: this host's own go first, or its release would take the new server's with it.
+  const ui = uiCapabilities({
+    root: input.root,
+    env: input.env,
+    boot: () => lazy.aside(() => devServerFor(input.root, input.env, 0)),
+  });
   const introspection = frameworkIntrospection({
     routes: () => routeRows(plain).map((row) => row.json),
     policies: () => policyFacts(),

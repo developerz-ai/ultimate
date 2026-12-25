@@ -124,6 +124,7 @@ describe('unit · outbound · retry', () => {
         1,
       ]);
       expect(error.meta?.['location']).toBe('an unparseable Location');
+      expect(error.meta).not.toHaveProperty('sameOrigin');
     }
   });
 

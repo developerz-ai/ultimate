@@ -437,5 +437,18 @@
  * `storage/src/metadata-header.ts`.
  * raised 1673 → 1674, measured 1674 (2026-12-24): `entity/src/driver-reference-targets.ts`, on the entity
  * barrel: which stored row a custom store's same-tenant reference is judged by.
+ * raised 1674 → 1687, measured 1687 (2026-12-24, the issue sweep): the eight on `MIGRATE_CEILING`, and
+ * `auth/src/unverified-account.ts` (who may join an account nobody proved),
+ * `realtime/src/channel-principal-topics.ts` (one caller's share of a node's topics),
+ * `render/src/form-element.ts` (a form field's value on a server page),
+ * `render/src/kept-render.ts` (the limit a page kept for everybody renders under) and
+ * `storage/src/copy-condition.ts` (one meaning of a copy's conditions on every disk).
+ * raised 1687 → 1721, measured 1721 (2026-12-24, sweep round 3): the seventeen on `MIGRATE_CEILING`, and
+ * seventeen of this role's. auth ×10: access that ends when it should (`after-commit.ts`,
+ * `password-proof.ts`, `org-removal.ts`, `oauth-apply-grants.ts`, `verification-purge.ts`), read from the
+ * primary and on the store's clock (`primary-client.ts`, `store-clock.ts`), the adapter's api keys and its
+ * boot line (`api-key-postgres.ts`, `adapter-gaps.ts`), `uuid-spelling.ts`. render ×6: an `isr` page over a
+ * store two builds share or that is down (`render-isr-{age,builds,busts,calls,edges,keep}.ts`).
+ * `query/src/cache-fill.ts`: what may fill the shared cache.
  */
-export const SERVING_ROLE_CEILING = 1674;
+export const SERVING_ROLE_CEILING = 1721;

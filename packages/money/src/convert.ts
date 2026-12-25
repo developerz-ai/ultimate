@@ -4,7 +4,7 @@
  * and every converted amount records which rate produced it.
  */
 
-import { type Clock, systemClock } from '@ultimat3/core';
+import { type Clock, systemClock } from '@ultimat3/core/page';
 import { assertCurrency, exponentOf } from './currency';
 import { rateMissing, rateUnusable } from './errors';
 import { type Fraction, factorFraction } from './factor';

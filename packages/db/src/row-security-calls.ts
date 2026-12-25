@@ -17,7 +17,8 @@ const PURE_CALLS =
 const KEYWORDS =
   'select from where and or not in exists any all some values over filter within as on using ' +
   'join lateral when then else is between like ilike returning by having limit offset distinct ' +
-  'union intersect except array row cast interval extract';
+  'union intersect except array row cast interval extract conflict group set sets rollup cube ' +
+  'materialized';
 
 export const UNFRAMED_CALLS: ReadonlySet<string> = new Set([
   ...PURE_CALLS.split(' '),
@@ -37,18 +38,34 @@ const SESSION_INERT_CALLS =
   'array_remove array_append array_prepend array_cat sign div to_regclass has_function_privilege ' +
   'has_table_privilege pg_logical_emit_message websearch_to_tsquery plainto_tsquery to_tsquery ' +
   'to_tsvector ts_rank setweight jsonb_set jsonb_insert jsonb_strip_nulls generate_series ' +
-  'to_timestamp date_bin pg_backend_pid';
+  'to_timestamp date_bin pg_backend_pid uuid_hash uuid_hash_extended percentile_cont ' +
+  'percentile_disc mode json_to_record jsonb_to_record json_to_recordset jsonb_to_recordset ' +
+  'json_array_elements jsonb_array_elements json_array_elements_text jsonb_array_elements_text ' +
+  'json_each jsonb_each json_each_text jsonb_each_text json_object_keys jsonb_object_keys';
 
 const SESSION_INERT: ReadonlySet<string> = new Set([
   ...UNFRAMED_CALLS,
   ...SESSION_INERT_CALLS.split(' '),
 ]);
 
-/** Words after which a name and `(` are a relation and its columns. */
-const COLUMN_LIST_LEADS: ReadonlySet<string> = new Set(['into', 'copy', 'as']);
+/**
+ * What a name and its `(` follow when they are a relation and its columns, or, after `::`, a type
+ * and its size.
+ */
+const NO_CALL_LEADS: ReadonlySet<string> = new Set([
+  'into',
+  'copy',
+  'as',
+  'with',
+  'recursive',
+  '::',
+]);
 
-/** One token at a time, each consumed once: a quoted identifier, a word, or one other character. */
-const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|\s+|[\s\S]/y;
+/** What a parenthesis opens with when it is a query: the name after its `)` is its alias. */
+const QUERIES: ReadonlySet<string> = new Set(['select', 'values', 'with']);
+
+/** One token at a time, each consumed once: a quoted identifier, a word, a cast, or a character. */
+const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|::|\s+|[\s\S]/y;
 
 /** One call the text makes: its name lowercased, and whether a schema qualified it. */
 export interface CallMade {
@@ -58,8 +75,8 @@ export interface CallMade {
 
 /**
  * Every call `scanned` (literals and comments blanked) makes, in order. One pass, linear: a name is
- * a call when the next token that is not whitespace is `(` — unless `into`, `copy` or `as` came
- * before it, where a `(` opens a column list (`insert into t (id)`, `as u(id)`).
+ * a call when the next token that is not whitespace is `(`, unless what came before it makes that a
+ * column list (`insert into t (id)`, `as u(id)`, `(values (1)) v(id)`) or a size (`::numeric(10,2)`).
  */
 export function callsIn(scanned: string): readonly CallMade[] {
   const made: CallMade[] = [];
@@ -67,18 +84,26 @@ export function callsIn(scanned: string): readonly CallMade[] {
   let qualified = false;
   let lead = '';
   let previous = '';
+  /** The first word in each parenthesis still open, and in the one closed last. */
+  const opened: string[] = [];
+  let closed = '';
   TOKEN.lastIndex = 0;
   while (TOKEN.lastIndex < scanned.length) {
     const token = TOKEN.exec(scanned)?.[0] ?? '';
     if (/^\s/.test(token)) continue;
-    if (token === '(' && name !== undefined && !COLUMN_LIST_LEADS.has(lead)) {
+    if (token === '(' && name !== undefined && !NO_CALL_LEADS.has(lead)) {
       made.push({ name, qualified });
     }
+    if (token === '(') opened.push('');
+    else if (token === ')') closed = opened.pop() ?? '';
+    else if (previous === '(') opened[opened.length - 1] = token.toLowerCase();
     const word = token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token;
     const isName = token.startsWith('"') || /^[A-Za-z_]/.test(token);
     name = isName ? word.toLowerCase() : undefined;
     qualified = isName && previous === '.';
-    if (isName && !qualified) lead = previous.toLowerCase();
+    if (isName && !qualified) {
+      lead = previous === ')' && QUERIES.has(closed) ? 'as' : previous.toLowerCase();
+    }
     previous = token;
   }
   return made;

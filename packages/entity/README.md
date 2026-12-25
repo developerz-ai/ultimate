@@ -50,7 +50,7 @@ directly — `output: PostView` — and the projected type flows on to the clien
 | Keys are checked twice | unknown key ⇒ `tsc` error, and `X_INVARIANT_VIOLATED` at declaration for a JS caller |
 | Values are the columns' | each key is parsed by the column that declared it; no second copy of the rule |
 | Nothing is invented | a view projects a row that exists — an absent required key is missing data, not a default |
-| It is an input too | `input: posts.$view(['title'])` publishes `maxLength` and refuses past it with one issue PER KEY — `path: ['title']`, a `rule` from the column's fact (`string.max` `{ max }`, `enum` `{ values }`, `required`, else `type` `{ type }`) and the column's own sentence (`expected at most 200 characters, got 300`) — so a form binds it to the field. There is no `$input.pick()`: this is it |
+| It is an input too | `input: posts.$view(['title'])` publishes `maxLength` and refuses past it with one issue PER KEY — `path: ['title']`, a `rule` from the column's fact (`string.max` `{ max }`, `enum` `{ values }`, `required`, else `type` `{ type }`) and the column's own sentence (`expected at most 200 characters, got 300`) — so a form binds it to the field. There is no `$input.pick()`: this is it. A generated input (`x exercise`, `.contract()`) draws what each column's `$parse` takes: a calendar day for `date()`, digits that fit for `decimal()`, an http address for `url()`, the declared schema for `json(schema)` (`As of 2026-12`) |
 | `$name` | `posts.view.id_title_coverUrl_status` — stable, and legal as an OpenAPI `components.schemas` key |
 | It projects | a view carries the schema IR (`node`) the same way every `t.*` schema does, so `output: PostView` reaches OpenAPI, the MCP tool's `outputSchema` and the typed client — `As of 2026-09-05`; before that it validated fine and was refused at registration with `X_SCHEMA_UNSUPPORTED`, so every app re-declared its outputs as `t.object`. Column kinds publish the ROW value's shape: `bigint()`/`decimal()` are strings, `date()` is a `YYYY-MM-DD` string, `money()` is `{ minor, currency, scale? }`, `enumerated()` is an `enum`, a nullable column is `anyOf: [<type>, null]` and still required |
 
@@ -279,9 +279,8 @@ identifier.
 
 **What is not adoptable yet**, `As of 2026-08`: a `numeric` money column with no currency column
 beside it (`money()` is two columns by construction — declare it `decimal()` and keep the currency
-in the app), a Postgres `enum` TYPE (`enumerated()` emits a CHECK, not a `CREATE TYPE`), a
-composite type, and a live query over a renamed column — `@ultimat3/realtime` rebuilds a row from
-the physical names alone and would deliver `ghLogin` where the repository says `githubLogin`.
+in the app), a Postgres `enum` TYPE (`enumerated()` emits a CHECK, not a `CREATE TYPE`), and a
+composite type.
 
 ## Branded ids
 
@@ -359,6 +358,9 @@ export const publishable = entity('publishable', {
   ],
 });
 ```
+
+`eq` and `atLeast` take a column of the same row as well as a value: `c.endsAt.atLeast(c.startsAt)` is
+`check (ends_at >= starts_at)`, over two numbers, two instants or two days (`As of 2026-12`).
 
 A `satisfies(fn, [...])` that could be written this way should be: only one of the two reaches the
 database, and `x verify` reports the other as a rule the database does not know.
@@ -526,7 +528,7 @@ visibility, never its page.
 | Never a float | `sum`/`avg` answer decimal **text** whatever the column was (the sum of a million `integer` rows is not an `integer`, and `Number()` past 2^53 loses digits); money answers `MoneyValue` in integer minor units; `min`/`max` answer the row's own type |
 | Empty set | `null` in every function, which is what SQL answers — a `0` would claim rows were seen. `count()` is `0`, and that is the distinction |
 | `avg` | one fixed scale (6 digits), rounded half away from zero from the exact rational, so both drivers land on one number — at any magnitude: Postgres' own `avg(bigint)` keeps about sixteen significant digits, so the statement does the integer arithmetic itself (`averageSql`, `As of 2026-11`) |
-| Refused | `min`/`max` on `text` (ordering is the database's collation there and JS code-unit order here); `avg` over money (every answer would be a silent rounding of a fraction of a minor unit — `sum()` and `count()` instead, dividing where the rounding is a decision); an amount covering more than one currency **or scale**; a money total past ±2^53 minor units |
+| Refused | `min`/`max` on `text` (ordering is the database's collation there and JS code-unit order here); `avg` over money (every answer would be a silent rounding of a fraction of a minor unit — `sum()` and `count()` instead, dividing where the rounding is a decision); an amount covering more than one currency **or scale** (a scale that is the currency's own is none, `As of 2026-12`); a money total past ±2^53 minor units |
 | `approximateCount()` | `reltuples` out of `pg_class`, constant time, because `count(*)` walks every visible row and no index can make it cheaper. The whole **table** — a filtered chain, every tenant-scoped entity and every soft-deleting one (`reltuples` counts the deleted rows) are `X_APPROXIMATE_COUNT_FILTERED`, and `null` means the table has never been analysed |
 
 ## The operator vocabulary
@@ -785,9 +787,9 @@ export const find = async (orgId: string, q: string) => {
 | a document has a **version** | the row's `onUpdateNow()` instant, epoch ms. A searchable entity indexed by anything declares one — `updatedAt: timestamp().defaultNow().onUpdateNow()` — or `searchDocumentOf` and `reindex()` refuse (`X_INVARIANT_VIOLATED`) |
 | the version is STRICTLY increasing per row | a write of a searchable entity — a soft delete included — stores its version no earlier than the stored one + 1 ms: Postgres `greatest($now, updated_at + interval '1 millisecond')` in the `update` and the upsert's `on conflict` set; the memory driver in its merge (`advanceVersion`); a `defineDriver` store in ITS write, atomically per row — `DriverRepo.update`'s `advance` argument, and `advanceVersion(entity, stored, merged, (p) => plan.set.includes(p))` in its own `upsert` (`entityDriverConformance` refuses a store that skips either). So two writes inside one millisecond are two versions, and the index keeps the second. The column may run ahead of the clock by a millisecond per same-ms write. Other entities' `onUpdateNow()` columns are the clock's reading, unchanged |
 | keep only newer | an index applies a document only when its version is newer than what it holds for that id: a document, or the tombstone `remove(scope, ids, version)` leaves (a delete's: past the row's last version and no earlier than its instant). Equal = replay. EXCEPT a `committed` document — the write path's, `index(docs, { committed: true })` — which replaces a tombstone whatever its version: a key deleted and written again is live at once, inside one millisecond too. `reindex`'s reads are not `committed`, so a stale read never brings a deleted row back |
-| the write path | while an external index is installed (`runtime.ts`'s `searchIndex`, `installSearchIndex`), every COMMITTED write of a searchable entity reaches it: `insert`/`insertAll`/`upsertAll`/`update`/transition/`updateAll` index the rows written, `delete`/`deleteAll` (soft or hard) remove them — whatever the key: `id`, another column, composite. Taken when the write runs, merged per key per transaction (a removal then a document of one key sends both, in that order; a document then a removal, the removal), sent at COMMIT on one chain per index, so the index hears this process's writes in commit order (`search-mirror-batch.ts`). No bus subscription: a rollback indexes nothing |
+| the write path | while an external index is installed (`runtime.ts`'s `searchIndex`, `installSearchIndex`), every COMMITTED write of a searchable entity reaches it: `insert`/`insertAll`/`upsertAll`/`update`/transition/`updateAll` index the rows written, `delete`/`deleteAll` (soft or hard) remove them — whatever the key: `id`, another column, composite. Taken when the write runs, merged per key per transaction (a removal then a document of one key sends both, in that order; a document then a removal, the removal), sent at COMMIT on one chain per index, so the index hears this process's writes in commit order (`search-mirror-batch.ts`, `search-mirror-send.ts`). No bus subscription: a rollback indexes nothing |
 | the rows of a delete or filtered write | the driver hands them over (`returning *` on Postgres) ONLY for a searchable entity under an external index — every other write stays a count |
-| a failed mirror never fails the write | logged as `entity.search-index.write-failed` (`entity`, `op`, `code`, `cause`, `fix`); `reindex()` (`@ultimat3/jobs`) is the repair, its sweep removing what the table lost |
+| a failed mirror never fails the write | logged as `entity.search-index.write-failed` (`entity`, `op`, `code`, `cause`, `fix`), a call unanswered for `SEARCH_INDEX_DEADLINE_MS` (30 s) too, so one hung socket never holds the writes behind it; each is work in flight a drain waits for, and a stop that could not writes one line per index with the rows not answered; `reindex()` (`@ultimat3/jobs`) is the repair, its sweep removing what the table lost |
 | not mirrored, logged the same way | a delete or filtered write past `MAX_ASSERTED_ROWS` rows: Postgres counts first and sends no `returning *` past it (memory and `defineDriver` stores the same) |
 | the built-in index costs nothing | under `postgresSearchIndex()` a write sends the statement it always did: no `returning`, no read |
 
@@ -1419,7 +1421,7 @@ is the 33.x answer.
 | refuses every statement after a failed one in a transaction, and its commit | the rest is kept | `X_DB_STATEMENT_FAILED` (`25P02`), then `X_DB_TRANSACTION_ABORTED`. A nested `run` or a lock's callback is a savepoint |
 
 `'warn'` writes one `log.record` line per constraint, `entity.memory.parity`, with the cause and the
-fix. Not judged in either: a unique on other SQL (said once per
+fix; a key further down a cascade that refuses the whole delete is the one named. Not judged in either: a unique on other SQL (said once per
 index), and a row whose parent does not exist, which is accepted. Prove those in a `.live.test.ts`.
 
 `memoryJournal()` answers the open memory transaction of this async chain, or `undefined` — the
@@ -1648,7 +1650,8 @@ Nothing new to write: the relation is the `references()` the column already decl
 | Served to | a lookup with the same scope key, the same client, and no write since — to any entity — the preload statement *is* the statement it was widened from |
 | Scope | the tenant predicate and `deleted_at is null` are in the preload statement, so a page's ids can never resolve rows outside the reader's own scope |
 | Fresh | read again after 5 s, 250 ms after a cache bust elsewhere, and at once after this request's own bust or the end of a transaction it read in — so a job may poll a row with `findById` (`As of 2026-12`). A raw `db().execute()` write is not seen: bust its tag, or read through the chain |
-| A write | drops everything preloaded, before the statement goes out: a `countedIn` trigger or an `onDelete` action rewrites rows of an entity the statement never named. The next lookup reads its own statement; the one after a write-free stretch preloads again, so a loop that writes every iteration reads each row once, never the rest of the page |
+| A write | drops everything preloaded, before the statement goes out: a `countedIn` trigger or an `onDelete` action rewrites rows of an entity the statement never named. The next lookup reads its own statement; the ones after it preload 8 ids, then 64, then 512, so a loop that writes every iteration never reads the page again on each |
+| A cache fill | takes no row read before the moment its caller names (`cacheFill` / `mayFill`, `preload-freshness.ts`): `@ultimat3/query` names the last one no process has busted the entry's tags since |
 | Held | the ids, never the rows; keyed by context identity, so it dies with the request |
 | Declines to the old statement | no request in scope, an id no page indexed, a key that resolved to nothing |
 | Switched off | `postgresDriver({ jitPreload: false })`, where the driver is constructed — the one switch. Not an `app.config.ts` key: nothing reads config at the seam that builds a repository |

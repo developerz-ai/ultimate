@@ -23,12 +23,12 @@ import type {
   PostId,
 } from '@postly/domain';
 import type { AgentTranscript } from '@ultimat3/ai';
-import type { UploadGrant, UploadRequest } from '@ultimat3/storage';
 import type {
-  AvatarAttached,
   InviteInput,
+  InviteStanding,
   MemberView,
   OrgView,
+  SeatedMember,
   UpgradeReceipt,
 } from '../app/orgs/entity';
 import type {
@@ -83,6 +83,12 @@ export interface PostsService {
 export interface OrgsService {
   byId(orgId: OrgId): Promise<OrgView>;
   invite(input: InviteInput): Promise<MemberView>;
+  /** An invite nobody has accepted, in a NAMED org; `null` once it is accepted or withdrawn. */
+  openInvite(orgId: OrgId, memberId: MemberId): Promise<MemberView | null>;
+  /** Who is reading the invite to `orgId`, and whether they can accept it. */
+  inviteStanding(orgId: OrgId): Promise<InviteStanding>;
+  /** Withdraws an invite, or removes the member who accepted it: their sessions end. */
+  leave(memberId: MemberId): Promise<{ member: MemberView; memberRemoved: boolean }>;
   upgrade(plan: PlanCode): Promise<UpgradeReceipt>;
   /**
    * Every field optional: `savePreferences`'s bulk save writes all four, but the mutators `setTheme`
@@ -98,24 +104,19 @@ export interface OrgsService {
     /** The WHOLE row: the preference actions answer it as a record the page store adopts. */
   }): Promise<MemberRow>;
   /** A member and their org, read inside a NAMED org — what a background run acts for. */
-  actingFor(orgId: OrgId, memberId: MemberId): Promise<{ member: MemberView; org: OrgView }>;
+  actingFor(orgId: OrgId, memberId: MemberId): Promise<{ member: SeatedMember; org: OrgView }>;
   /** A member inside a NAMED org, no acting member needed: what a job reads. */
-  memberIn(orgId: OrgId, memberId: MemberId): Promise<MemberView>;
+  memberIn(orgId: OrgId, memberId: MemberId): Promise<SeatedMember>;
   memberById(memberId: MemberId): Promise<MemberView>;
   /**
-   * The acting member's own row. No argument, for the reason `grantAvatarUpload` has none: the
-   * member is the actor's, so there is no value a caller could pass to widen it. The one read of
+   * The acting member's own row. No argument: the member is the actor's, so there is no value a
+   * caller could pass to widen it. The one read of
    * the `tz`/`locale` columns the digest schedules off, for a surface that has the actor and not
    * the row — `packages/mcp`'s `digestPreview` is the caller.
    */
   me(): Promise<MemberView>;
-  /**
-   * A presigned PUT for the acting member's own avatar. No `orgId` parameter on purpose: the key
-   * is derived from the actor's org, so there is no value a caller could pass to widen it.
-   */
-  grantAvatarUpload(request: UploadRequest): Promise<UploadGrant>;
-  /** The granted upload, scanned and attached as the acting member's one avatar. */
-  attachAvatar(key: string): Promise<AvatarAttached>;
+  /** A new avatar is in place for the acting member: the earlier ones go, its copies are queued. */
+  avatarAttached(): Promise<void>;
   /** The acting member's avatar as a short-lived signed URL, `null` until they upload one. */
   avatarUrl(): Promise<string | null>;
   /** A NAMED org's owners with a phone on file, no acting member needed: what `quotaAlert` texts. */

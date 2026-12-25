@@ -25,11 +25,12 @@ import { type AdminBatchResult, type BatchSelection, batchPlan, runAdminBatch } 
 import { BATCH_IDS_FIELD, BATCH_SELECTION_FIELD } from './batch-bar';
 import { batchEnqueue } from './batch-job';
 import { posted } from './control-text';
-import { listHref, pageRequestOf } from './list-request';
+import { pageRequestOf } from './list-request';
 import { findRow } from './list-scope';
 import { confirmationToken } from './permissions';
 import type { AdminAction } from './registry';
 import type { AdminResource } from './resource';
+import { rowPath } from './row-path';
 import { type AdminRouteRequest, type AdminRouteResponse, framed, refused } from './screen-frame';
 import type { ValidationIssue } from './validate';
 
@@ -40,7 +41,7 @@ const RUN_STEP = 'run';
 export const AFTER_FIELD = 'after';
 
 const rowHref = (app: AdminApp, resource: AdminResource, id: string): string =>
-  `${app.basePath}${resource.path}/${id}`;
+  rowPath(`${app.basePath}${resource.path}`, id);
 
 /** A posted name repeated once per value — the checked rows. */
 const postedList = (form: Readonly<Record<string, unknown>>, name: string): readonly string[] => {
@@ -183,7 +184,9 @@ function batchResult(
   again: readonly (readonly [string, string])[],
   all: boolean,
 ): AdminRouteResponse {
-  const list = listHref(app.basePath, resource);
+  // Where the batch was posted: the list the operator was looking at, its scope and filters kept.
+  const { pathname, search } = new URL(request.url);
+  const list = `${pathname}${search}`;
   const terms: readonly (readonly [string, number])[] = [
     ['admin.batch.done', result.done],
     ['admin.batch.refused', result.refused],
@@ -220,11 +223,7 @@ function batchResult(
         // The rest of an "all matching" batch: the same post, from where this one stopped — or,
         // for a set-based one, the same post again: the set it reads has already shrunk. Never
         // for checked rows: posting `all` would widen them to every row the list matches.
-        <form
-          class={styles['actionForm']}
-          method="post"
-          action={new URL(request.url).pathname + new URL(request.url).search}
-        >
+        <form class={styles['actionForm']} method="post" action={list}>
           <input type="hidden" name={OPERATION_FIELD} value={BATCH_OPERATION} />
           <input type="hidden" name="name" value={action.name} />
           <input type="hidden" name={BATCH_SELECTION_FIELD} value="all" />

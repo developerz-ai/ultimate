@@ -4,15 +4,15 @@
 
 // why: no Bun native joins a path; `Bun.write` takes one already joined.
 import { join } from 'node:path';
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount, isUltimateError } from '@ultimat3/core';
 import { systemClock } from '@ultimat3/core/adapter';
 import type { IslandShotTarget, IslandViewport } from '@ultimat3/testing';
 import { islandStatesFile } from '@ultimat3/testing';
-import type { CaptureClip, ShotDriver, ShotSession } from './browser-launcher-port';
+import type { CaptureClip, ShotDriver, ShotPage, ShotSession } from './browser-launcher-port';
 import { ISLAND_HARNESS_PATH } from './island-harness';
-import { readinessProbe } from './island-harness-script';
+import { readinessProbe, untilExpression } from './island-harness-script';
 import { IslandRequestUnstubbedError, IslandUnphotographableError } from './island-shot-errors';
-import type { IslandReadiness, IslandStateShot } from './island-verdict';
+import type { IslandReadiness, IslandStateShot, UntilAnswer } from './island-verdict';
 import { parseReadiness } from './island-verdict';
 import { quoteArg } from './shell-quote';
 import { blankShotReason } from './shot-blank';
@@ -62,6 +62,9 @@ const hostFix = (target: IslandShotTarget): string =>
 const cropFix = (target: IslandShotTarget): string =>
   `in ${islandStatesFile(target.island)} set target to a selector the component really renders, or widen the state's props`;
 
+const untilFix = (target: IslandShotTarget): string =>
+  `in ${islandStatesFile(target.island)} set until of state ${JSON.stringify(target.state)} to an expression that answers true once the state is drawn, and false until then`;
+
 /**
  * The first assertion that does not hold, in the order a failure is most useful in — or
  * `undefined`, which is the only way a shutter opens. Each clause names a fact the picture would
@@ -102,10 +105,20 @@ export function photographFault(
   if (!seen.mounted) {
     return { reason: 'did not finish mounting inside the settle window', fix: settle };
   }
+  if (seen.until?.reached === false) {
+    const { fault } = seen.until;
+    return {
+      reason: `never reached its \`until\` ${JSON.stringify(target.until)} inside the settle window: at the last look it ${fault ?? 'answered false'}`,
+      fix:
+        fault === undefined
+          ? `${settle}   # or correct until in ${islandStatesFile(target.island)}`
+          : untilFix(target),
+    };
+  }
   if (!seen.ready) {
     return {
       reason:
-        'never went quiet: something kept starting or settling requests for the whole settle window',
+        'never went quiet: something kept starting or settling requests, or loading a font, for the whole settle window',
       fix: settle,
     };
   }
@@ -203,6 +216,27 @@ const quietly = async (stop: () => Promise<void>): Promise<void> => {
 };
 
 /**
+ * One look at the state's `until`. A throw is no refusal yet: `document.querySelector('p').textContent`
+ * throws until there is a `p`. The last one is kept, because it is the only place the browser says
+ * that the expression does not parse.
+ */
+async function askUntil(
+  page: ShotPage,
+  until: string | undefined,
+): Promise<UntilAnswer | undefined> {
+  if (until === undefined) return undefined;
+  try {
+    const answer = await page.evaluate(untilExpression(until));
+    return answer === true || answer === false
+      ? { reached: answer }
+      : { reached: false, fault: `answered ${JSON.stringify(answer)}, and only true counts` };
+  } catch (error) {
+    const said = isUltimateError(error) ? error.cause : String(error);
+    return { reached: false, fault: `failed: ${said}` };
+  }
+}
+
+/**
  * One address, one full page load, one picture. Never a client-side switch between states: the
  * previous state's fixtures, its resolved resources and its mounted DOM would ride into the next
  * picture, which is the one way a screenshot tool can lie about its own subject.
@@ -243,12 +277,14 @@ export async function captureIslandState(
     // readiness is not the repair: it photographs a state the component would never reach.
     await page.colorScheme(target.theme);
     await page.goto(url, { timeout: options.timeoutMs });
-    const expression = readinessProbe(target.target ?? '[data-x-island]');
-    const probe = (): Promise<IslandReadiness | null> =>
-      page
-        .evaluate(expression)
+    const probe = async (): Promise<IslandReadiness | null> => {
+      const until = await askUntil(page, target.until);
+      const seen = await page
+        .evaluate(readinessProbe(target.target ?? '[data-x-island]', until?.reached))
         .then(parseReadiness)
         .catch(() => null);
+      return seen === null ? null : { ...seen, until };
+    };
     const seen = await settleReadiness(probe, {
       windowMs: options.settleMs,
       pollMs: SETTLE_POLL_MS,

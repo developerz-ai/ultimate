@@ -37,8 +37,8 @@ const renamedTo = async (url: string): Promise<readonly unknown[]> =>
 let sql: typeof SqlFixture;
 beforeAll(async () => {
   sql = await import('./tenant-proof-sql-fixture');
-  await import('./tenant-proof-holes-fixture');
-  await import('./tenant-proof-sweep-fixture');
+  const holes = await import('./tenant-proof-holes-fixture');
+  holes.declareForThisFile(Object.values(await import('./tenant-proof-sweep-fixture')));
 });
 
 beforeEach(resetTenantApp);

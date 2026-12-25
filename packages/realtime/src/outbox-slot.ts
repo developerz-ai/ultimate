@@ -4,6 +4,7 @@
 
 import type { ActionPin } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
+import type { WireError } from './sync-protocol';
 
 export interface OutboxEntry {
   /** The idempotency key the write was first attempted under — the SAME key on every replay. */
@@ -16,10 +17,37 @@ export interface OutboxEntry {
    * replays it there.
    */
   readonly http?: ActionPin | undefined;
+  /**
+   * Epoch ms it was first sent, when it was and its answer was lost: it may be saved, and the outbox
+   * asks about it for only as long as the server remembers its key. Absent: never sent.
+   */
+  readonly faultedAt?: number | undefined;
 }
 
-/** What a hook asks of the outbox the boot opened: queue a write, list them, replay them. */
-export interface OutboxHandle {
+/** A queued write the server refused for good: what the user made, and why it was not taken. */
+export interface RefusedWrite extends OutboxEntry {
+  readonly error: WireError;
+  /**
+   * It may have been saved all the same: the server failed on it rather than said no, or an answer to
+   * it was lost and nothing has said since what became of it. Have the person look before they send it
+   * again, or it is there twice. `error.cause` does not say so: production masks the cause of a 5xx.
+   */
+  readonly mayHaveLanded?: true;
+}
+
+/** The refused half of an outbox. The framework's own always has it. */
+export interface RefusalKeeper {
+  /** The writes a replay was refused for good, in queue order: kept on disk until dismissed. */
+  refused(): readonly RefusedWrite[];
+  /** Forget one refused write: the page has shown it, or sent it again as a new one. */
+  dismiss(key: string): Promise<void>;
+}
+
+/**
+ * What a hook asks of the outbox the boot opened: queue a write, list them, replay them. The
+ * refused half is optional here: an app's own double, written before it existed, still fits.
+ */
+export interface OutboxHandle extends Partial<RefusalKeeper> {
   enqueue(entry: OutboxEntry): Promise<void>;
   replay(): Promise<unknown>;
   pending(): readonly OutboxEntry[];
@@ -37,6 +65,8 @@ export interface OutboxHandle {
   refresh(): Promise<void>;
   /** Settles once the current principal's queue is open. */
   readonly ready: Promise<void>;
+  /** For a test reset: it sends nothing more, and no timer of its own is left. A tab never needs it. */
+  close?(): void;
 }
 
 /** Where the page keeps it: shared by every bundle on the page, as the record store is. */

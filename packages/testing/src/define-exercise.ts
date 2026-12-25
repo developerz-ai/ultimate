@@ -14,12 +14,15 @@ import type { SeedFactory } from './seed-graph-plan';
 /**
  * 39's option type — `{ actor, input?, runs? }` or `{ off: '<reason>' }` — and the pass's own
  * `statements: { max, why }`: the ceiling one call is held to, `STATEMENTS_MAX` when omitted; and
- * `empty: '<why>'`: why a reach with no statement and no effect is right (`X_EXERCISE_EMPTY_REACH`).
+ * `empty: '<why>'`: why a reach with no statement and no effect is right (`X_EXERCISE_EMPTY_REACH`);
+ * and `globalUsers: '<why>'`: why every tenant may read the framework's `x_users` through it, which
+ * no entity declares and so none can say `global` of. Without it, another tenant's user is a leak.
  */
 export type ExerciseOverride =
   | (ExerciseActorOptions & {
       readonly statements?: ExerciseStatementCeiling;
       readonly empty?: string;
+      readonly globalUsers?: string;
     })
   | ExerciseOffOptions;
 
@@ -108,6 +111,14 @@ const blankCeiling = (name: string): UltimateError =>
     fix: `defineExercise({ ${renderFixLiteral(name, '<name>')}: { statements: { max: <n>, why: '<why one call sends that many>' } } })   # in apps/web/exercise.ts`,
   });
 
+/** And for a directory: `globalUsers` with no stated reason to show every tenant's users. */
+const blankGlobal = (name: string): UltimateError =>
+  new UltimateError({
+    code: 'X_CONTRACT_EXERCISE_UNDECLARED',
+    cause: `defineExercise() lets every tenant read x_users through ${renderCauseValue(name)} with a blank globalUsers, so the exception is silent`,
+    fix: `defineExercise({ ${renderFixLiteral(name, '<name>')}: { globalUsers: '<why every tenant may read a user through it>' } })   # in apps/web/exercise.ts`,
+  });
+
 /** The entry's ceiling, held to a whole count ≥ 1 and a stated reason. */
 const checkCeiling = (name: string, override: ExerciseOverride): void => {
   if ('off' in override || override.statements === undefined) return;
@@ -133,6 +144,7 @@ export function defineExercise(
         override.empty,
         `defineExercise({ ${at}: { empty: '<why it reads nothing>' } })`,
       );
+      if (override.globalUsers?.trim().length === 0) throw blankGlobal(name);
     }
     entries.set(name, override);
   }

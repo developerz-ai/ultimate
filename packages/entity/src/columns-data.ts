@@ -135,6 +135,18 @@ export interface DecimalOptions {
 }
 
 /**
+ * The decimals a generated input is drawn from: one, nothing, the finest and both ends the column
+ * holds. A list and no pattern, because `numeric(2, 2)` holds no whole digit and no regex says so
+ * beside the scale. `1` first — the minimal sample — where a whole digit fits.
+ */
+const decimalSamples = (precision = 24, scale = 6): readonly string[] => {
+  const whole = precision - scale;
+  const finest = scale === 0 ? '1' : `0.${'1'.padStart(scale, '0')}`;
+  const most = `${whole === 0 ? '0' : '9'.repeat(whole)}${scale === 0 ? '' : `.${'9'.repeat(scale)}`}`;
+  return [...new Set([whole === 0 ? finest : '1', '0', finest, most, `-${most}`])];
+};
+
+/**
  * `numeric(p, s)`, whose row type is the exact decimal STRING Postgres returns. Money is the one
  * decimal this framework has an opinion about (integer minor units plus a currency, always); this
  * is every other one — a tax rate, an FX rate, a measurement — where the precision is the column's
@@ -202,7 +214,10 @@ export const decimal = (options: DecimalOptions = {}): Column<string> => {
       }
       return canonicalDecimal(text, scale);
     },
-    precision === undefined || scale === undefined ? {} : { precision, numericScale: scale },
+    {
+      ...(precision === undefined || scale === undefined ? {} : { precision, numericScale: scale }),
+      sampledAs: { kind: 'enum', values: decimalSamples(precision, scale) },
+    },
   );
 };
 

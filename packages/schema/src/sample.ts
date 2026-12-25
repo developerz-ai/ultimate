@@ -10,6 +10,7 @@ import { tryIntrospect } from './provider';
 import type { Draw } from './sample-draw';
 import {
   BY_FORMAT,
+  drawnFromPattern,
   formatValue,
   lengthMiss,
   minimalDraw,
@@ -45,13 +46,15 @@ function sampleObject(node: SchemaNode, draw: Draw): Record<string, unknown> {
 
 function sampleString(node: SchemaNode, draw: Draw): string {
   // A format value is already the exact shape its validator wants; padding or drawing it would
-  // break the only thing that makes it valid.
-  return formatValue(node) ?? draw.string(node);
+  // break the only thing that makes it valid — unless its pattern is that validator.
+  const fixed = formatValue(node);
+  return fixed === undefined || drawnFromPattern(node, fixed) ? draw.string(node) : fixed;
 }
 
 /** The walk itself. Every choice the node leaves open is the draw's. */
 function sampleFor(node: SchemaNode, draw: Draw): unknown {
   if (node.nullable === true && draw.nullable(node)) return null;
+  if (node.sampledAs !== undefined) return sampleFor(node.sampledAs, draw);
   switch (node.kind) {
     case 'string':
       return sampleString(node, draw);
@@ -127,6 +130,7 @@ export function sampleGaps(schema: StandardSchemaV1): readonly string[] {
 
 function gapsIn(node: SchemaNode, path: string): string[] {
   if (node.nullable === true) return [];
+  if (node.sampledAs !== undefined) return gapsIn(node.sampledAs, path);
   if (node.kind === 'object') {
     const properties = node.properties ?? {};
     const out: string[] = [];
@@ -159,6 +163,7 @@ export function describeSampleGap(schema: StandardSchemaV1, path: string): strin
 
 function nodeAt(node: SchemaNode | undefined, path: string): SchemaNode | undefined {
   if (node === undefined) return undefined;
+  if (node.sampledAs !== undefined) return nodeAt(node.sampledAs, path);
   if (path === '' || path === ROOT_PATH) return node;
   const [head, ...rest] = path.split('.');
   // `path` is the caller's, so the own-property read the format table takes.

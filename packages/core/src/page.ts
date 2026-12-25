@@ -40,6 +40,9 @@ export type { ConflictPolicy, Row } from './conflict-policy';
 // Registry-free: it merges two rows and throws nothing, so the page's record store settles a
 // write under a conflict policy without loading the error table.
 export { resolveConflict } from './conflict-policy';
+// What the design system, money, time and i18n read to format: one of them on the barrel put both
+// titles tables in every island that shows a price or a date (`packages/ui/src/core-page-entry.test.ts`).
+export { DEFAULT_LOCALE } from './default-locale';
 // An app's error module is shared by its actions and its islands: declared from here, an island
 // that throws one code carries the class and the declaration, never the barrel's titles tables
 // (`define-error-bytes.test.ts`). The app's `error-declared` guard refuses the barrel import.
@@ -53,6 +56,7 @@ export { defineError } from './define-error';
 export { errorDocsUrl, hasErrorCode, registerErrorCodes } from './error-codes';
 export {
   renderCauseValue,
+  renderFixLiteral,
   renderFixShellArg,
   renderThrowable,
   stringField,
@@ -64,7 +68,12 @@ export { fillWire } from './fill-wire';
 export { finiteCount, finiteOption } from './finite-option';
 export { isSuperseded } from './generation-fence';
 export { uuidV7 } from './ids';
+export { assertLocale, cachedFormatter, canonicalLocale } from './intl-cache';
+export { isIsoDateTime } from './iso-date';
 export { isJsonObject } from './json-object';
+export type { Direction } from './locale-direction';
+export { directionOf } from './locale-direction';
+export { localizePath } from './locale-path';
 export type { OutboxDrainMessage } from './outbox-drain';
 export { OUTBOX_DRAIN_MESSAGE } from './outbox-drain';
 export {
@@ -85,6 +94,7 @@ export {
   CLIENT_SCOPE_META,
   CLIENT_SYNC_META,
   CLIENT_SYNC_WORKER_META,
+  FORM_KEY_FIELD,
   principalScopeName,
 } from './page-meta';
 export type { RecordEnvelope, RecordRows } from './record-envelope';
@@ -92,6 +102,7 @@ export { decodeRecordEnvelope, RECORDS_HEADER } from './record-envelope';
 export type { PageClient, RecordSink } from './record-sink';
 export { pageClient } from './record-sink';
 export { fillTemplate, templateParams } from './route-path-template';
+export { safeUrl } from './safe-url';
 export { onSessionLost, sessionIsLost } from './session-lost';
 export { isSessionRefusalCode } from './session-refusal';
 // The key the theme boot script reads and the toggle island writes.

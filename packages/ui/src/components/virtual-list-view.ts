@@ -2,7 +2,7 @@
 // position shows, where the reader is anchored, and whether they are at the end. No DOM — the
 // component measures and these decide, so every rule here is tested without a browser.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 
 /** Rows rendered before and after the visible ones, so a fast scroll lands on drawn rows. */

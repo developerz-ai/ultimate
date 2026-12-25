@@ -321,13 +321,16 @@ defineAppMcp({
   once any grouped tool declares an effect; until then its `'meta-split'` answer serves `'meta'`, so
   an app written before the split boots as it did.
 - **Wrong dispatcher → `X_MCP_WRONG_TOOL`** (an `isError` result, audited `invalid-args`): the cause
-  says `wrong_tool_for_action` and names the tool that runs it (`meta.use_tool`). Nothing ran.
+  says `wrong_tool_for_action` and names the tool that runs it (`meta.use_tool`). Nothing ran. The
+  `fix` spells the call with the caller's other top-level arguments, the tenant included.
 - **`delete_resource`**: `live` absent or `false` answers the framework's preview, which runs nothing —
   `{ preview: true, ran: false, resource, action, params, commit_with: { live: true,
   confirmed_by_user: true } }`, audited `previewed`. An action whose own input declares `live`
   authors its preview instead: it is handed `live: false` and runs. `live: true` runs only with
   `confirmed_by_user: true` (the user approved the change, directly or by authorizing the task);
-  anything else is `X_MCP_USER_CONFIRMATION_REQUIRED`, audited `unconfirmed`. Both flags are read
+  anything else is `X_MCP_USER_CONFIRMATION_REQUIRED`, audited `unconfirmed`, whose `fix` text and
+  `meta.retry_with` are the same call (`retry-call.ts`): the tenant and the envelope fields in both,
+  and one the framework will not echo is named in the text alone. Both flags are read
   top-level or from `params` (nested wins) and never handed to an action that does not declare them.
   Neither is `required` by the schema — the dispatcher is the one gate, so a call carrying both only
   inside `params` is read, not refused as `X_INPUT_INVALID` (#798).
@@ -445,6 +448,7 @@ defineAppMcp({
 | meta surface | `groups` beside `tools` adds resources to `list_resources`; a boot group's name is a duplicate |
 | the resolver throws | the request fails: `tools/list` `-32603` + `{ code, fix }`, `tools/call` an `isError` result — every name alike, so no name is an oracle. Never a smaller catalog |
 | rate limit | a runtime name is unknown to the pre-dispatch classifier, so it bills the `write` bucket (fail closed) |
+| the same tool answered again | keep the tools you build. A `runtimeTool()` is copied and frozen when it is built, so this server checks its scope and words its line in `list_resources` once, not on every request. The caller, the names of the whole request and a confirmation gate are asked every time. A tool built anew per request works the same and is checked anew |
 
 ### One token across tenants: `tenant:`
 
@@ -454,13 +458,28 @@ tenant it acts in under `tenant.arg`. The step runs first on a call:
 1. the arg is read and **stripped** — no tool's schema or handler ever sees it (`X_MCP_TENANT_INVALID`
    at boot for a tool declaring it). Missing or empty: `X_MCP_TENANT_REQUIRED`, whose fix is `list_tenants({})` (or the `discover` tool).
 2. `resolve({ person, value })` answers the call's actor, a `kind: 'agent'` — or `null`, which is
-   **byte-for-byte the hidden-tool answer**: no 403, no echo of the value. A throw (or a non-agent
-   actor) is `X_MCP_TENANT_UNRESOLVED`, never "not a member".
+   **byte-for-byte the hidden-tool answer**: no 403, no echo of the value. A throw of the app's own
+   4xx is the answer (below). Any other throw (or a non-agent actor) is `X_MCP_TENANT_UNRESOLVED`,
+   never "not a member".
 3. that actor IS the caller for every gate, the confirmation, the policy and `ctx.actor.orgId` — so
    the tenancy guards see one org per call — and the audit line carries `tenant`.
 
 `list_tenants` (no arg, no scope) serves `list({ person })`; `tools/list` publishes the arg as a
 required string on every other tool.
+
+**Hidden, refused openly, or failed** (`isTenantRefusal`, `As of 2026-12`, #1877):
+
+| `resolve` | the caller reads | audited |
+|---|---|---|
+| answers `null` | the hidden-tool answer: this tenant might not exist | `hidden` |
+| throws the app's own 4xx, never a 404: `defineError({ status: 402 })`, or a code `registerErrorStatus` gave one | that error as itself: code, cause, `callerFix`, declared `meta`, docs — on every tool, `list_resources` and `describe_resource` too | `refused`, at `warn` |
+| throws anything else: a plain `Error`, a 5xx, a framework code (`X_NOT_FOUND`, `X_FORBIDDEN`), the app's own 404, a remote service's answer | `X_MCP_TENANT_UNRESOLVED`, and under `errorAudience: 'caller'` nothing of the throw | `failed`, at `error` |
+
+An open refusal confirms the tenant exists, so throw one only to a person you have proven to be a
+member: no paid plan, suspended, locked. Code beneath the lookup raises framework codes without
+knowing this caller, and a 404 of your own would tell a tenant that exists from one that does not
+(`null` never does), so neither is taken for a refusal. To refuse with one, wrap it:
+`throw new PlanRequired(undefined, { sourceError: error })`.
 
 **Which calls may name no tenant** (`tenant-discover.ts`, `As of 2026-11`). By default one tool,
 `list_tenants`. Two options change that, both checked at boot (`X_MCP_TENANT_INVALID`):
@@ -715,7 +734,7 @@ handed on. What an action or query DID still reaches core's `auditSink` port (`s
 
 | `event.kind` | When | Carries |
 |---|---|---|
-| `tool-call` | every `tools/call` outcome (`ok`, `hidden`, `scope-denied`, `refused`, `policy-denied`, `invalid-args`, `unconfirmed`, `previewed`, `failed`) — `refused` (at `warn`) is the pre-dispatch one: a `tenant:` server's call that named no tenant (`X_MCP_TENANT_REQUIRED`), answered before any tool ran. A `tenant.resolve` that throws or answers a non-agent is `X_MCP_TENANT_UNRESOLVED`, and lands in `failed` | `tool`, `outcome`, `caller`, `scope?`, `code?` |
+| `tool-call` | every `tools/call` outcome (`ok`, `hidden`, `scope-denied`, `refused`, `policy-denied`, `invalid-args`, `unconfirmed`, `previewed`, `failed`) — `refused` (at `warn`) is the pre-dispatch one: a `tenant:` server's call that named no tenant (`X_MCP_TENANT_REQUIRED`), or one whose `tenant.resolve` threw the app's own 4xx (its own `code`), answered before any tool ran. Any other throw, or a non-agent answer, is `X_MCP_TENANT_UNRESOLVED`, and lands in `failed` | `tool`, `outcome`, `caller`, `scope?`, `code?` |
 | `resource-read` | every `resources/read` outcome | `uri`, `outcome`, `caller`, `scope?`, `code?` |
 | `auth-refused` | a missing or rejected token, a non-agent actor, an address past its failure allowance, a cross-origin `Origin` (`origin-refused`, before the token is read) — also logged `mcp.auth.<reason>` at `warn`, except `missing-token` at `info` (OAuth discovery opens with one), the line's `address` its network (an IPv6 /64, `addressNetwork`), the event's `facts` the full one | `reason`, `status` (401/403/429), `facts` |
 
@@ -979,7 +998,7 @@ lists resources per caller — what `extraRecipes` is built on.
 | `X_MCP_ARGS_INVALID` | no longer raised on the wire (22.10); `McpArgsInvalidError` stays exported |
 | `X_MCP_SURFACE_OVER_BUDGET` | `assertMcpSurfaceBudget` measured a surface over its declared ceiling |
 | `X_MCP_TENANT_REQUIRED` | a call on a `tenant:` server names no tenant (missing or empty `tenant.arg`); refused before dispatch, `list_tenants({})` names the values — `refused`, at `warn` |
-| `X_MCP_TENANT_UNRESOLVED` | `tenant.resolve` threw or answered a non-agent actor — never "not a member", which is the hidden-tool answer |
+| `X_MCP_TENANT_UNRESOLVED` | `tenant.resolve` threw something that is not the app's own 4xx, or answered a non-agent actor — never "not a member", which is the hidden-tool answer |
 | `X_MCP_TENANT_INVALID` | `tenant.arg` is not a plain name, or a tool's own input already declares it; or `tenant.discover` / `tenant.optional` names a tool some caller cannot reach by that name — at boot |
 | `X_MCP_IDEMPOTENCY_KEY_SHADOWED` | an idempotent action's input declares `idempotencyKey`, the reserved retry-key argument |
 | `X_MCP_PROTOCOL` | malformed envelope, unknown method, bad auth header |

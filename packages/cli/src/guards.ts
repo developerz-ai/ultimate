@@ -241,6 +241,8 @@ async function runGuardModule(
   }
   const broken: Finding[] = [];
   const candidates: Finding[] = [];
+  /** A shipped guard's `severity: 'warning'` on ONE finding: how it starts to see more on `main`. */
+  const reported: Finding[] = [];
   for (const candidate of returned as readonly unknown[]) {
     // Reading a candidate can throw on its own — a getter that raises, a proxy that refuses — and
     // `findingProblem` is total only for values it can read. Per candidate, so one unreadable
@@ -248,7 +250,11 @@ async function runGuardModule(
     try {
       const problem = findingProblem(candidate);
       if (problem !== undefined) broken.push(findingInvalid(path, problem));
-      else candidates.push(findingOf(candidate as Record<string, unknown>, path));
+      else {
+        const finding = candidate as Record<string, unknown>;
+        const listed = mode !== undefined && finding['severity'] === 'warning';
+        (listed ? reported : candidates).push(findingOf(finding, path));
+      }
     } catch (error) {
       broken.push(findingInvalid(path, `it could not be read: ${messageOf(error)}`));
     }
@@ -256,14 +262,20 @@ async function runGuardModule(
   // The ONE place an allow row applies, so every shipped guard honours it with no code of its own.
   // Only a built-in: the app's own guard is the app's to edit.
   const rows = mode === undefined ? undefined : allow.rows[guardNameOf(path)];
-  const { kept: held, allowed } = await dropAllowed(candidates, rows, allow.read);
+  const gating = await dropAllowed(candidates, rows, allow.read);
+  const listed = await dropAllowed(reported, rows, allow.read);
+  const allowed = gating.allowed + listed.allowed;
   // The app's row (`guards/shipped.json`) over a built-in's own severity, either way.
   const reportOnly = mode === 'warning' || (mode !== 'error' && exported.severity === 'warning');
-  if (reportOnly) return { findings: broken, warnings: held, allowed };
+  if (reportOnly) return { findings: broken, warnings: [...gating.kept, ...listed.kept], allowed };
   // A gating guard under its `guardBaseline` (`verify-guard-baseline.ts`): a broken finding is
-  // never counted against it — the contract fails either way.
-  const judged = judgeGuardBaseline(path, held, baseline);
-  return { findings: [...broken, ...judged.findings], warnings: judged.notices, allowed };
+  // never counted against it — the contract fails either way — and a reported one never gates.
+  const judged = judgeGuardBaseline(path, gating.kept, baseline);
+  return {
+    findings: [...broken, ...judged.findings],
+    warnings: [...judged.notices, ...listed.kept],
+    allowed,
+  };
 }
 
 /**

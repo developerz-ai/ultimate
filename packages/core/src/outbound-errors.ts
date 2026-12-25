@@ -205,16 +205,26 @@ export function outboundHostBlocked(site: OutboundSite, reason: string): Ultimat
   });
 }
 
+/** What a refusal says of a redirect: where it pointed, and whether that is where it came from. */
+export interface RedirectTarget {
+  readonly location: string;
+  /** Absent when the answer named no address a parser reads. */
+  readonly sameOrigin?: boolean;
+}
+
+const whereOf = ({ location, sameOrigin }: RedirectTarget): string =>
+  sameOrigin === true ? `${location}, the same origin` : location;
+
 export function outboundRedirected(
   site: OutboundSite,
   status: number,
-  location: string,
+  target: RedirectTarget,
 ): UltimateError {
   return new UltimateError({
     code: 'X_OUTBOUND_REDIRECTED',
-    cause: `${siteLabel(site)} answered ${String(status)} towards ${location}, and redirects are not followed by default`,
-    fix: `outbound({ url, vendor: '${site.vendor}', redirect: 'follow' })   # or call the Location the cause names directly`,
-    meta: { ...siteMeta(site), status, location },
+    cause: `${siteLabel(site)} answered ${String(status)} towards ${whereOf(target)}, and redirects are not followed by default`,
+    fix: `outbound({ url, vendor: '${site.vendor}', redirect: 'follow' })   # or call the address the vendor documents: the cause names the Location's origin only`,
+    meta: { ...siteMeta(site), status, ...target },
   });
 }
 
@@ -222,12 +232,15 @@ export function outboundRedirected(
  * The app's transport (`deps.fetch`) followed a hop itself: no screen saw it, so its answer is not
  * the vendor's to trust. No `status` in `meta`, so `outboundResponse()` never rebuilds it as that 2xx.
  */
-export function outboundTransportRedirected(site: OutboundSite, reached: string): UltimateError {
+export function outboundTransportRedirected(
+  site: OutboundSite,
+  target: RedirectTarget,
+): UltimateError {
   return new UltimateError({
     code: 'X_OUTBOUND_TRANSPORT_REDIRECTED',
-    cause: `${siteLabel(site)}: the transport passed as deps.fetch followed a redirect itself, towards ${reached}, ignoring init.redirect ('manual')`,
+    cause: `${siteLabel(site)}: the transport passed as deps.fetch followed a redirect itself, towards ${whereOf(target)}, ignoring init.redirect ('manual')`,
     fix: `fetch(url, init)   # in the transport given to outbound(): pass init through unchanged, and let outbound({ url, vendor: '${site.vendor}', redirect: 'follow' }) take each hop`,
-    meta: { ...siteMeta(site), location: reached },
+    meta: { ...siteMeta(site), ...target },
   });
 }
 

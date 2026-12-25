@@ -1,15 +1,15 @@
 // A coverage build of an island: lines a map can name, the map on the chunk, Babel's lines kept —
-// and none of it reaching the shipped build or the group cache it is reused from.
+// and none of it reaching the shipped build, which shares the group cache and never an entry.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: Bun ships no directory-exists probe and no way to set an mtime.
-import { existsSync, utimesSync } from 'node:fs';
+// why: Bun ships no directory-exists probe, no synchronous listing and no way to set an mtime.
+import { existsSync, readdirSync, utimesSync } from 'node:fs';
 // why: Bun ships no recursive delete.
 import { rm } from 'node:fs/promises';
 // why: Bun ships no path API.
 import { join } from 'node:path';
 import { buildIslands } from './island-bundle';
-import { ISLAND_CACHE_DIR } from './island-group-cache';
+import { groupKey, ISLAND_CACHE_DIR } from './island-group-cache';
 import { processRoot } from './process-root-fixture';
 import { transformIslandTsx } from './solid-loader';
 
@@ -52,20 +52,63 @@ describe('buildIslands({ coverage: true })', () => {
     expect(covered.code).not.toContain('function Badge');
   });
 
-  test('a coverage build is never written to the group cache, nor read from it', async () => {
-    // Older than the build, or `writeGroup` reads the fixture as edited mid-build and stores nothing.
+  /** Older than the build, or `writeGroup` reads the fixture as edited mid-build and stores nothing. */
+  const settled = (): void => {
     const past = new Date(Date.UTC(2020, 0, 1));
     for (const path of [ISLAND, 'apps/web/app', 'apps/web', 'apps', '.']) {
       utimesSync(join(ROOT, path), past, past);
     }
-    await buildIslands(ROOT, { only: ISLAND, coverage: true });
-    expect(existsSync(join(ROOT, ISLAND_CACHE_DIR))).toBe(false);
-    const shipped = (await buildIslands(ROOT, { only: ISLAND })).chunks[0];
-    // The shipped build IS stored — the control that makes the first assertion mean something.
-    expect(existsSync(join(ROOT, ISLAND_CACHE_DIR))).toBe(true);
+  };
+  const entries = (): readonly string[] =>
+    existsSync(join(ROOT, ISLAND_CACHE_DIR)) ? readdirSync(join(ROOT, ISLAND_CACHE_DIR)) : [];
+
+  test('a coverage build is cached apart from the shipped one, and neither is served as the other', async () => {
+    settled();
     const covered = (await buildIslands(ROOT, { only: ISLAND, coverage: true })).chunks[0];
-    expect(covered?.map).toBeDefined();
-    expect(covered?.code).not.toBe(shipped?.code);
+    expect(entries()).toHaveLength(1);
+    const shipped = (await buildIslands(ROOT, { only: ISLAND })).chunks[0];
+    expect(entries()).toHaveLength(2);
+    expect(shipped?.map).toBeUndefined();
+    expect(shipped?.code).not.toBe(covered?.code);
+    // The second of each is a hit: no third entry, and the bytes and the map as they were built.
+    const again = (await buildIslands(ROOT, { only: ISLAND, coverage: true })).chunks[0];
+    expect(again).toEqual(covered);
+    expect(again?.map).toBeDefined();
+    expect((await buildIslands(ROOT, { only: ISLAND })).chunks[0]).toEqual(shipped);
+    expect(entries()).toHaveLength(2);
+  });
+
+  test('a hit is read from the entry, and an edited island is a miss', async () => {
+    settled();
+    await buildIslands(ROOT, { only: ISLAND, coverage: true });
+    const path = join(ROOT, ISLAND_CACHE_DIR, entries()[0] ?? 'none');
+    const entry = (await Bun.file(path).json()) as { chunks: { map: string }[] };
+    await Bun.write(
+      path,
+      JSON.stringify({ ...entry, chunks: entry.chunks.map((one) => ({ ...one, map: 'kept' })) }),
+    );
+    const hit = (await buildIslands(ROOT, { only: ISLAND, coverage: true })).chunks[0];
+    expect(hit?.map).toBe('kept');
+    await Bun.write(join(ROOT, ISLAND), SOURCE.replace("'n='", "'m='"));
+    const edited = (await buildIslands(ROOT, { only: ISLAND, coverage: true })).chunks[0];
+    expect(edited?.map).not.toBe('kept');
+    expect(edited?.code).toContain('m=');
+  });
+
+  test('the map names its sources from the directory the build ran in, so another one is a miss', () => {
+    const parts = {
+      group: [ISLAND],
+      splitting: false,
+      environment: 'e',
+      compiler: 'c',
+      persists: undefined,
+    };
+    const keys = [
+      groupKey(parts),
+      groupKey({ ...parts, coverageFrom: '/app' }),
+      groupKey({ ...parts, coverageFrom: '/app/packages/web' }),
+    ];
+    expect(new Set(keys).size).toBe(3);
   });
 });
 

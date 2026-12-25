@@ -7,6 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Clock } from '@ultimat3/core';
 import { lruTier } from './lru';
+import type { RedisLike } from './redis';
 import type { FakeRedis } from './redis-fake-fixture';
 import { fakeRedis, tierFor } from './redis-fake-fixture';
 import type { CacheTag } from './tags';
@@ -219,4 +220,38 @@ describe('what the fence costs on the wire', () => {
     expect(tokens).toHaveLength(4);
     expect(new Set(tokens).size).toBe(2);
   });
+});
+
+// Pinned from wiki/Known-Gaps.md. A bust moves the generation first and deletes the values last; a fill
+// that begins between the two samples the new generation and is still answered with the old value.
+test('known gap: an entry built from another one while that one is being busted keeps the old rows', async () => {
+  const client = fakeRedis();
+  const held = deferred<void>();
+  const deleting = deferred<void>();
+  const slow: RedisLike = {
+    get: (key) => client.get(key),
+    set: (key, value) => client.set(key, value),
+    send: async (command, args) => {
+      if (command === 'UNLINK') {
+        deleting.resolve();
+        await held.promise;
+      }
+      return client.send(command, args);
+    },
+  };
+  const owned = { ttlMs: 60_000, tags: [tag('post')] };
+  const shared = tierFor(client);
+  await shared.set('inner', 'old rows', owned);
+  const bust = tierFor(slow).invalidateTags(owned.tags);
+  await deleting.promise;
+  const card = await cacheStack([shared]).read(
+    'card',
+    async () => (await shared.get<string>('inner'))?.value ?? 'new rows',
+    owned,
+  );
+  held.resolve();
+  await bust;
+  expect(card).toBe('old rows');
+  expect(await shared.get('inner')).toBeUndefined();
+  expect((await shared.get<string>('card'))?.value).toBe('old rows');
 });

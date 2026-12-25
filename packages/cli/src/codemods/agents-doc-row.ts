@@ -5,7 +5,8 @@
 import { AGENTS_MD_MAX_BYTES } from '@ultimat3/manifest';
 import { parseVerifyFloor, VERIFY_FLOOR_FILE } from '../verify-floor';
 import type { CodemodApp, CodemodResult } from './codemod';
-import { readText } from './engine-edits';
+import type { SnippetEdit } from './engine-edits';
+import { editSnippets, mergeResults, readText } from './engine-edits';
 
 /** Where an app keeps its brief: the scaffold writes CLAUDE.md, and some apps moved it. */
 const BRIEFS = ['CLAUDE.md', 'AGENTS.md'] as const;
@@ -71,4 +72,39 @@ export async function editAgentsDocRow(
   }
   await app.write(target.path, stored);
   return { changed: [target.path], skipped: [] };
+}
+
+/**
+ * Snippet edits of the brief, each edit's `owes` asked of CLAUDE.md and AGENTS.md together: a brief
+ * of one line that points at the other lacks nothing the other says. Each is made in every brief
+ * holding its text; one neither holds is asked once, of the brief that holds the others.
+ */
+export async function editBrief(
+  app: CodemodApp,
+  edits: readonly SnippetEdit[],
+): Promise<CodemodResult> {
+  const held: { path: string; text: string }[] = [];
+  for (const path of BRIEFS) {
+    const file = await readText(app, path);
+    if (file !== undefined) held.push({ path, text: file.text });
+  }
+  const whole = held.map((brief) => brief.text).join('\n');
+  const home = held.find(({ text }) => edits.some((edit) => text.includes(edit.from))) ?? held[0];
+  const results: CodemodResult[] = [];
+  for (const brief of held) {
+    const mine = edits.filter(({ from }) =>
+      held.some(({ text }) => text.includes(from)) ? brief.text.includes(from) : brief === home,
+    );
+    results.push(
+      await editSnippets(
+        app,
+        brief.path,
+        mine.map((edit) => {
+          const { owes } = edit;
+          return owes === undefined ? edit : { ...edit, owes: () => owes(whole) };
+        }),
+      ),
+    );
+  }
+  return mergeResults(results);
 }

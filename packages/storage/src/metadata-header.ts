@@ -11,7 +11,7 @@ export const HEADER_VALUE = /^[\x20-\x7e]*$/;
 const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 export const METADATA_FIX =
-  'name each field with letters, digits and hyphens, and keep values printable ASCII — encodeURIComponent(value) anything else';
+  'put(key, body, { metadata: { title: encodeURIComponent(title) } })   # values printable ASCII, names of letters, digits and hyphens; decodeURIComponent(value) where it is read';
 
 /**
  * The first field no header can carry. A value is the app's data, so it is described and never

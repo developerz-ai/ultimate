@@ -1,6 +1,7 @@
 // The one ordered list of codemods `x upgrade` runs, in run order (`since`, then `id`). A codemod
 // module not listed here is refused by `index.test.ts`; `scripts/template-codemods.ts` refuses a
-// scaffold-owned template change with no codemod (or no written reason) for the next release.
+// scaffold-owned template change with no codemod for the next release, and a codemod repaired under
+// a `since` already released, unless a row there says why.
 
 import { codemod as advisoryOverrides } from './advisory-overrides';
 import { codemod as agentKit } from './agent-kit';
@@ -134,11 +135,11 @@ export const CODEMODS: readonly Codemod[] = [
   verifyFloorRoadmap,
   dependabotGroup,
   runtimePin,
-  advisoryOverrides,
   ciAlarmRepo,
+  islandBudgets,
+  advisoryOverrides,
   ciDeadPlan,
   ciFrozenInstall,
   devSessionSecret,
   dockerignoreTests,
-  islandBudgets,
 ];

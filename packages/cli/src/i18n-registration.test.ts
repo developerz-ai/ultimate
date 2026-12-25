@@ -15,13 +15,13 @@ import {
 import { UNDECLARED_LOCALES } from '@ultimat3/i18n/app-catalogs';
 import { VERIFY_STEPS } from './cmd-verify';
 import { CLI_ORIGIN, type DuplicateInstall } from './duplicate-packages';
+import { checkRegistration } from './i18n-registration';
 import {
-  checkRegistration,
   isLoudMiss,
   loudMiss,
   missingKeyFindings,
   withPlaceholdersMissing,
-} from './i18n-registration';
+} from './i18n-registration-keys';
 
 const shipped: Readonly<Record<Locale, Catalog>> = {
   en: flattenCatalog({ app: { play: { title: 'Play' } }, site: { home: { title: 'Home' } } }),
@@ -167,6 +167,7 @@ describe('unit · checkRegistration', () => {
     });
 
     expect(report).toEqual({
+      defaultLocale: 'en',
       ok: true,
       findings: [],
       unregistered: 0,
@@ -302,7 +303,14 @@ describe('unit · a mounted admin’s DERIVED keys are audited per locale', () =
       }
       return { findings: [], locales: UNDECLARED_LOCALES };
     });
-    expect(report.findings).toHaveLength(2);
+    expect(report.findings.map(({ code, at }) => [code, at])).toEqual([
+      ['X_CATALOG_MISSING_KEYS', 'packages/i18n/catalogs/en.json'],
+      ['X_CATALOG_MISSING_KEYS', 'packages/i18n/catalogs/es.json'],
+    ]);
+    // Sync wrote it, so naming the sync again was the loop: the string is an edit.
+    for (const { at, fix } of report.findings) {
+      expect(fix).toStartWith(`edit ${at}:1 — replace "⟦admin.orgs.title⟧" with the string`);
+    }
   });
 
   test('every derived key defined is silence', async () => {
@@ -374,10 +382,9 @@ describe('unit · a placeholder is not a translation', () => {
     const corrected = withPlaceholdersMissing(report(catalogs), catalogs);
     expect(corrected.locales[0]?.missing).toEqual(['app.play.title']);
     expect(corrected.ok).toBe(false);
-    // And it reaches the gate as the same finding a genuinely absent key would.
-    expect(missingKeyFindings(corrected).map((finding) => finding.code)).toEqual([
-      'X_CATALOG_MISSING_KEYS',
-    ]);
+    // And it reaches the gate under the code a genuinely absent key has.
+    const findings = missingKeyFindings({ root: '', report: corrected, catalogs, from: 'en' });
+    expect(findings.map((finding) => finding.code)).toEqual(['X_CATALOG_MISSING_KEYS']);
   });
 
   test('a catalog of real strings is untouched — the correction adds nothing on a pass', () => {

@@ -5,6 +5,8 @@ export const OPS_MESSAGES = {
   'cli.token.created': 'issued {prefix} with {count} scope(s) — the token is printed once, below',
   'cli.token.plaintext': '  {token}',
   'cli.token.once': '  shown once: only its hash is stored, and no command prints it again',
+  'cli.token.ownerElsewhere':
+    'user {user} is in org {org}, not in {orgId}: this token is refused until they are in {orgId}, unless the app gives apiKeyResolver a memberOf that says they are',
   'cli.token.listed': '{count} token(s) owned by {owner}',
   'cli.token.row': '  {prefix}  {name}  {scopes}  {state}',
   'cli.token.unnamed': '(no name)',

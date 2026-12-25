@@ -21,7 +21,7 @@ export function jobsOperator(): JobsOperator {
     throw new DriverUnavailableError({
       driver: 'none',
       cause: 'the jobs dashboard was asked for rows and this process installed no queue',
-      fix: 'installJobDriver(memoryJobDriver())   // in a test, from @ultimat3/jobs/adapter — or run the app through x dev or the container entry, which install the queue',
+      fix: "x dev   # it installs the queue, as the container entry does; in a test: beforeAll(() => swapAdapter('jobs', memoryJobDriver()))",
     });
   }
   // Jobs' own guard: one refusal (X_JOB_INTROSPECTION_UNSUPPORTED) for every operator surface.

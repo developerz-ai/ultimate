@@ -22,9 +22,10 @@ import {
   MIGRATION_LOCK_KEY,
   MIGRATION_LOCK_WAIT_MS,
   raw,
+  setLocal,
   withTransaction,
 } from '@ultimat3/db';
-import { nextSchemaStep, readFrameworkCatalog } from './framework-schema-plan';
+import { missingIndexes, nextSchemaStep, readFrameworkCatalog } from './framework-schema-plan';
 import {
   frameworkSchemaHash,
   nextStamp,
@@ -116,7 +117,9 @@ interface LostStep {
  * is missing is read AGAIN under it, so what another migrator just applied is not applied twice.
  *
  * Two `lock_timeout`s: the lock wait is the migrator's own (`MIGRATION_LOCK_WAIT_MS`), and every
- * DDL statement after it is `DDL_LOCK_TIMEOUT_MS`.
+ * DDL statement after it is `DDL_LOCK_TIMEOUT_MS`. No `statement_timeout`, whichever role asked: the
+ * `migrate` pool has none, but `x db migrate` runs as whatever ROLE the shell has, and an index that
+ * takes longer to build than a request may run would be refused on every try.
  */
 async function runStep(
   client: DbClient,
@@ -128,6 +131,7 @@ async function runStep(
   try {
     const done = await withTransaction(
       async (tx) => {
+        await setLocal(tx, { statement_timeout: '0' });
         await tx.execute(raw(`set local lock_timeout = ${Math.round(MIGRATION_LOCK_WAIT_MS)}`));
         await tx.execute(raw(`select pg_advisory_xact_lock(${MIGRATION_LOCK_KEY})`));
         await tx.execute(raw(`set local lock_timeout = ${DDL_LOCK_TIMEOUT_MS}`));
@@ -150,6 +154,24 @@ async function runStep(
     if (!lostLock(met.error)) throw refusal;
     return { refusal, cause: renderThrowable(met.error) };
   }
+}
+
+/**
+ * Says which indexes this apply is about to build again: one a hand dropped or renamed since this
+ * build was applied, or one a concurrent build left INVALID. Rebuilt in silence, whatever removed
+ * it would remove it again, and every read it served meanwhile scanned the table unnoticed.
+ */
+async function warnLostIndexes(client: DbClient, mine: StampEntry): Promise<void> {
+  const stamped = stampIsMine(await readStamp(client), mine);
+  const lost = missingIndexes(await readFrameworkCatalog(client)).filter(
+    (index) => stamped || index.invalid,
+  );
+  if (lost.length === 0) return;
+  logger.warn('ultimate framework index rebuilt', {
+    indexes: lost.map(({ name, table, invalid }) => ({ name, table, invalid })),
+    cause:
+      'the framework declares them and this database had lost them: dropped or renamed since this build was applied, or left INVALID by a create index concurrently that failed',
+  });
 }
 
 /**
@@ -176,6 +198,8 @@ export async function applyLockedSchema(
   );
   const sleep = options.sleep ?? Bun.sleep;
   const ran = new Set<string>();
+  if ((await pendingStep(client, mine, ran)).length === 0) return;
+  await warnLostIndexes(client, mine);
   let lost = 0;
   while ((await pendingStep(client, mine, ran)).length > 0) {
     const step = await runStep(client, mine, ran);

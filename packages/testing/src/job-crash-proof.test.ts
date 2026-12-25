@@ -232,7 +232,7 @@ describe('crashProof: what the process reports is not the job’s effect', () =>
 });
 
 describe('crashProof: a compensating job, failed for good and killed while it unwinds', () => {
-  const saga = (undo: () => Promise<unknown>) =>
+  const saga = (undo: () => Promise<unknown>, attempts = 1) =>
     declare(
       'saga',
       async ({ step }) => {
@@ -247,7 +247,7 @@ describe('crashProof: a compensating job, failed for good and killed while it un
           },
         });
       },
-      { compensates: true, attempts: 1 },
+      { compensates: true, attempts },
     );
 
   test('each compensator runs once, last in first out, at every boundary', async () => {
@@ -264,6 +264,23 @@ describe('crashProof: a compensating job, failed for good and killed while it un
       'compensate:reserve',
       'nack',
     ]);
+    expect(report.divergences).toEqual([]);
+    // Killed after its last step, on its only try: it had finished, and nothing is undone.
+    const finished = report.boundaries.filter((one) => one.mode === 'clean');
+    expect(finished.map((one) => [one.at, one.state])).toEqual([
+      ['reserve', 'dead'],
+      ['charge', 'done'],
+      ['ack', 'done'],
+    ]);
+  });
+
+  test('a job with tries left is failed on each of them, and undone after the last', async () => {
+    const report = await crashProof(
+      saga(() => call('refund'), 3),
+      ORDER,
+    );
+    const unwound = report.boundaries.filter((one) => one.mode === 'forced-fail');
+    expect(unwound.map((one) => [one.at, one.state])).toContainEqual(['compensate:charge', 'dead']);
     expect(report.divergences).toEqual([]);
   });
 

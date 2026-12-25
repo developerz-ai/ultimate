@@ -28,6 +28,7 @@ import {
 } from '@ultimat3/action';
 import type { Actor } from '@ultimat3/core';
 import {
+  cutText,
   isAgentOffered,
   isUltimateError,
   stringField,
@@ -311,7 +312,7 @@ export const OWN_CAUSE_CHARS = 1_000;
 export const OWN_FIX_CHARS = 500;
 
 const clip = (text: string, chars: number): string =>
-  text.length <= chars ? text : `${text.slice(0, chars - 1)}…`;
+  text.length <= chars ? text : `${cutText(text, chars - 1)}…`;
 
 /**
  * `discloseFailure`'s verdict, rendered as the `tool_result` line — the same rule a hive member's

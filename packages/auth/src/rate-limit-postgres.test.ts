@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
+import { asInProduction } from './auth-fixture';
 import {
   type AuthRateLimitPolicy,
   assertAuthLimiterPolicy,
@@ -132,13 +133,44 @@ describe('the postgres auth limiter', () => {
     expect(calls[0]?.params).toEqual(['ip:203.0.113.7', 41, NOW.getTime(), 60_000, 5]);
   });
 
+  // Replicas share the row and no clock, so in a running app every statement asks the database's; a
+  // suite's frozen clock is the exception, and `test` is how it is told.
+  test('outside a test every statement asks the database for the instant, and answers it', async () => {
+    const at = NOW.getTime() + 3_600_000;
+    const { exec, calls } = executor([
+      [{ admitted: true, locked_until_ms: '0', at_ms: String(at) }],
+      [{ admitted: false, locked_until_ms: String(at + 90_000), at_ms: String(at) }],
+      [],
+      [],
+      [{ removed: '0' }],
+    ]);
+    const limiter = await asInProduction(() =>
+      postgresAuthLimiter({ executor: exec, clock, policy }),
+    );
+    const taken = await limiter.reserve('account:ada');
+    expect(taken).toEqual({ key: 'account:ada', atMs: at });
+    const refused = await limiter.reserve('account:ada').catch((error: unknown) => error);
+    // Ninety seconds on the clock the deadline is on, not an hour and ninety on this pod's.
+    expect(isUltimateError(refused) ? refused.cause : '').toContain('90');
+    await limiter.refund(taken);
+    await limiter.lockedUntil('account:ada');
+    await limiter.purgeExpired();
+    expect(calls.map(({ params }) => params)).toEqual([
+      ['account:ada', null, 60_000, 300_000, 5],
+      ['account:ada', null, 60_000, 300_000, 5],
+      ['account:ada', at, null, 60_000, 5],
+      ['account:ada', null, 300_000],
+      [null, 60_000],
+    ]);
+  });
+
   // The statement filters on the caller's clock, so an empty answer IS "not locked" — there is no
   // second comparison here to get wrong.
   test('no row back is not locked', async () => {
     const { exec, calls } = executor([[]]);
     const limiter = postgresAuthLimiter({ executor: exec, clock, policy });
     expect(await limiter.lockedUntil('account:ada')).toBeNull();
-    expect(calls[0]?.params).toEqual(['account:ada', NOW.getTime()]);
+    expect(calls[0]?.params).toEqual(['account:ada', NOW.getTime(), 300_000]);
   });
 
   // A count over a second table reads the statement's snapshot, which predates any wait: the
@@ -160,15 +192,14 @@ describe('the postgres auth limiter', () => {
     );
   });
 
-  // Every instant in these tables is written from the caller's clock, so the purge must ask the
-  // same one: measured against the server's, the offset between them deletes LIVE lockouts.
-  test('the purge asks the injected clock, never the server', async () => {
+  // The purge must ask the clock the takes were stamped by: measured against another, the offset
+  // between the two deletes LIVE lockouts. Here that is the suite's.
+  test('the purge asks the clock the takes do', async () => {
     const { exec, calls } = executor([[{ removed: '7' }]]);
     const limiter = postgresAuthLimiter({ executor: exec, clock, policy });
     expect(await limiter.purgeExpired()).toBe(7);
     expect(calls[0]?.sql).toBe(SQL_AUTH_PURGE);
     expect(calls[0]?.params).toEqual([NOW.getTime(), 60_000]);
-    expect(SQL_AUTH_PURGE).not.toContain('now()');
   });
 
   test('the install statements are idempotent, because the boot runs them on every start', () => {
@@ -207,6 +238,6 @@ describe('the postgres auth limiter', () => {
   // admits `maxAttempts` twice across a boundary under the same declared numbers.
   test('attempts are instants, never a counter', () => {
     expect(SQL_AUTH_LIMIT_TABLES).toContain('attempts_ms     bigint[] not null');
-    expect(SQL_AUTH_TAKE).toContain('at_ms > $2::bigint - $3::bigint');
+    expect(SQL_AUTH_TAKE).toContain('unnest(x_auth_lockouts.attempts_ms) as at_ms');
   });
 });

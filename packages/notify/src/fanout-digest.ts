@@ -1,5 +1,6 @@
-// The digest branch of the fan-out: append every allowed recipient's event to its window, and let
-// whichever run OPENED a window own the flush.
+// The digest branch of the fan-out, in two turns of its agenda: append every allowed recipient's
+// event to its window at the channel's own turn, and let whichever run OPENED a window own its
+// flush, when the window ends. What stands between the two is every other channel's own business.
 //
 // Exactly one run opens a given window, so exactly one sleeps on it — which is what stops fifty
 // events in one hour from scheduling fifty flushes of the same digest.
@@ -10,13 +11,13 @@ import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
 import type { EventGate } from './fanout-gate';
 import { allowedBy, eventGate } from './fanout-gate';
-import type { Walk } from './fanout-walk';
+import type { Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { ResolvedDelivery } from './plan';
 import { notifyStores, requireDigest } from './stores';
 
-export interface DigestFlush<Params> {
+export interface DigestDelivery<Params> {
   readonly walk: Walk<Params>;
   readonly channel: NotifyChannel<Params>;
   readonly delivery: ResolvedDelivery<Params>;
@@ -30,18 +31,28 @@ interface Drained {
   readonly batch: StepOutput<readonly NotifyEvent<unknown>[]>;
 }
 
-export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<void> {
+/** The slot of each recipient, its group asked of the event once per turn. */
+const slotsOf = <Params>({
+  walk,
+  channel,
+  delivery,
+}: DigestDelivery<Params>): ((recipient: string) => DigestSlot) => {
+  const group = delivery.group?.(walk.event) ?? walk.plan.name;
+  return (recipient) => ({
+    recipient,
+    notifier: walk.plan.name,
+    channel: channel.name,
+    group,
+  });
+};
+
+/** The append, at the channel's turn: the flush of what it opened, or nothing when it only joined. */
+export async function openDigest<Params>(input: DigestDelivery<Params>): Promise<Turn | undefined> {
   const { walk, channel, delivery, wants } = input;
   const { plan, event, ctx, runId, step, tally } = walk;
   const windowMs = delivery.digestMs ?? 0;
   const digest = requireDigest(plan.name);
-  const group = delivery.group?.(event) ?? plan.name;
-  const slotFor = (recipient: string): DigestSlot => ({
-    recipient,
-    notifier: plan.name,
-    channel: channel.name,
-    group,
-  });
+  const slotFor = slotsOf(input);
 
   // The windows this run opened, by recipient: each owner's OWN window end, because two recipients'
   // windows need not close together and the drain takes the window it names.
@@ -91,15 +102,28 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
       lastEndsAt = Math.max(lastEndsAt, bucket.endsAt);
     }
   }
-  if (owned.size === 0) return;
+  if (owned.size === 0) return undefined;
+  return {
+    at: lastEndsAt,
+    sleep: `digest-wait:${channel.name}`,
+    flush: true,
+    run: () => flushDigest(input, owned),
+  };
+}
 
-  const remaining = lastEndsAt - ctx.now().getTime();
-  if (remaining > 0) await step.sleep(`digest-wait:${channel.name}`, remaining);
-  // Asked again now the window has closed. The run usually parked above and came back as another
-  // pass, with a gate of its own; one still in the pass that appended would read its old answer.
+/** The flush, once every window in `owned` has ended: each drained, then sent as one delivery. */
+async function flushDigest<Params>(
+  input: DigestDelivery<Params>,
+  owned: ReadonlyMap<string, number>,
+): Promise<undefined> {
+  const { walk, channel, delivery } = input;
+  const { plan, ctx, step, tally } = walk;
+  const digest = requireDigest(plan.name);
+  const slotFor = slotsOf(input);
+  // Asked again now the window has closed: a gate of its own, whatever the append's answered.
   const stillWants = eventGate(walk, delivery);
 
-  index = 0;
+  let index = 0;
   for (const chunk of chunksOf(walk.audience)) {
     // Named by the chunk's place in the frozen AUDIENCE, exactly as `deliver:<channel>:chunk-<n>`.
     // Over the owners still allowed, one opt-out before a retry moved everybody up a place: the
@@ -157,7 +181,7 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
             // never the run's maximum: two runs whose maxima coincide would share one key.
             claim: {
               notifier: plan.name,
-              key: `digest:${group}:${String(endsAt)}`,
+              key: `digest:${slotFor(recipient.id).group}:${String(endsAt)}`,
               recipient: recipient.id,
               channel: channel.name,
             },
@@ -177,6 +201,7 @@ export async function flushDigest<Params>(input: DigestFlush<Params>): Promise<v
     });
     countStep(tally, counts);
   }
+  return undefined;
 }
 
 /**

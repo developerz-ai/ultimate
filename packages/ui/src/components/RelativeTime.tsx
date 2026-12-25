@@ -41,6 +41,7 @@ export function RelativeTime(props: RelativeTimeProps): JSX.Element {
       {relativeTimeText({
         value: props.value,
         locale: props.locale ?? ui.locale,
+        timeZone: props.timeZone ?? ui.timeZone,
         ...(props.now === undefined ? {} : { now: props.now }),
         ...(props.numeric === undefined ? {} : { numeric: props.numeric }),
       })}

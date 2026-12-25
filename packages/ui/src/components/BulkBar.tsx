@@ -6,7 +6,7 @@
 // with scripting off it is the same control in the same form as the row boxes.
 
 import type { JSX } from '@solidjs/web';
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

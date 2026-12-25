@@ -73,6 +73,12 @@ export const CREATE_POST: MutatorLike = {
 type SaveState = 'idle' | 'sent' | 'failed';
 
 /**
+ * The same text again this soon is a double click: two writes, each under a key of its own, so two
+ * rows. Never a lock: an edited form is another row, and a save that stalls can be tried again.
+ */
+const DOUBLE_CLICK_MS = 1_000;
+
+/**
  * Presentation only: the action owns validation server-side, so the form never re-implements the
  * invariant — a blank title fails at the boundary, not in the DOM.
  */
@@ -83,15 +89,23 @@ function PostFormBody(props: PostFormProps): JSX.Element {
   // Both release with the component: \`useMutation\`'s count and \`useOutbox\`'s subscription.
   const create = useMutation(CREATE_POST);
   const outbox = useOutbox();
+  let last = { text: '', at: 0 };
 
   // A refusal — the server's, or \`fromDecimal\`'s for an amount that is not a number — rejects
   // here and is \`retry\`. A write the network could not take resolves: it is in the outbox now.
   const send = async (): Promise<void> => {
+    const save = { text: '', at: performance.now() };
     try {
       const price = fromDecimal(amount(), props.currency);
-      await create({ title: title(), price: { minor: price.minor, currency: price.currency } });
+      const input = { title: title(), price: { minor: price.minor, currency: price.currency } };
+      save.text = JSON.stringify(input);
+      if (save.text === last.text && save.at - last.at < DOUBLE_CLICK_MS) return;
+      last = save;
+      await create(input);
       setState('sent');
     } catch {
+      // Not saved: the same text again is a second try, never a double click.
+      save.text = '';
       setState('failed');
     }
   };
@@ -185,7 +199,7 @@ const BASE = {
     submit: 'Save',
     saved: 'Saved',
     queued: 'Saved on this device. It will send when you are back online.',
-    retry: 'That did not save. Try again.',
+    retry: 'Not saved. Check what you entered, then try again.',
   },
 } satisfies PostFormProps;
 
@@ -210,7 +224,7 @@ export const postFormStates = defineIslandStates({
           submit: 'Änderungen speichern',
           saved: 'Änderungen gespeichert',
           queued: 'Auf diesem Gerät gespeichert. Wird gesendet, sobald Sie wieder online sind.',
-          retry: 'Das konnte nicht gespeichert werden. Bitte erneut versuchen.',
+          retry: 'Nicht gespeichert. Bitte die Eingaben prüfen und erneut versuchen.',
         },
       } satisfies PostFormProps,
     },
@@ -312,13 +326,40 @@ describeIslandState(postFormStates, 'idle', island, (mounted) => {
     expect(mounted().text('[data-role="status"]')).toBe('Saved');
   });
 
+  /** Another title: the text just saved, sent again this soon, is a double click. */
+  const retitle = (title: string): void => {
+    const field = mounted().find('input[aria-label="Title"]');
+    if (field !== null) field.value = title;
+    expect(mounted().fire(field, 'input')).toBe(true);
+  };
+
+  test('a double click is one write', async () => {
+    const before = calls.length;
+    retitle('Second post');
+    mounted().fire('form', 'submit', { preventDefault: () => {} });
+    mounted().fire('form', 'submit', { preventDefault: () => {} });
+    for (let tick = 0; tick < 20; tick += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    expect(calls).toHaveLength(before + 1);
+  });
+
   test('a refusal reaches retry, and is never queued for a replay', async () => {
     refuse = true;
+    retitle('Third post');
     expect(mounted().fire('form', 'submit', { preventDefault: () => {} })).toBe(true);
     await statusSettled(mounted());
 
-    expect(mounted().text('[data-role="status"]')).toBe('That did not save. Try again.');
+    expect(mounted().text('[data-role="status"]')).toBe(
+      'Not saved. Check what you entered, then try again.',
+    );
     expect(mounted().find('[data-role="status"]')?.getAttribute('data-queued')).toBe('0');
+
+    // The same text, sent again at once: a second try, never a double click.
+    refuse = false;
+    expect(mounted().fire('form', 'submit', { preventDefault: () => {} })).toBe(true);
+    await statusSettled(mounted());
+    expect(mounted().text('[data-role="status"]')).toBe('Saved');
   });
 });
 

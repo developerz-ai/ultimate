@@ -239,6 +239,23 @@ describe('a written-out list of real primitives projects like the registry sweep
       ['orgPost', 'Read with the "orgPost" query. Declared refusals: X_NOT_FOUND.'],
     ]);
   });
+
+  test("the refusals are a sentence of their own, whether or not the app's text ended one", () => {
+    const listed = (name: string, description: string) =>
+      registerQuery(
+        name,
+        query({
+          input: t.object({}),
+          policy: can('post:read'),
+          mcp: { expose: true, description },
+          errors: ['X_NOT_FOUND'],
+          sql: () => from<{ id: string }>('posts', [{ id: 'p1' }]),
+        }),
+      );
+    const queries = [listed('bare', 'List the posts'), listed('ended', 'List the posts.')];
+    const said = 'List the posts. Declared refusals: X_NOT_FOUND.';
+    expect(defineAppMcp({ queries }).tools.map((tool) => tool.description)).toEqual([said, said]);
+  });
 });
 
 describe('the listed primitive runs through the ONE authz path', () => {

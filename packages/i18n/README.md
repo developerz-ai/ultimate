@@ -14,7 +14,7 @@ strings: format those with `Intl` via [@ultimat3/money](../money) and [@ultimat3
 | Catalog shape | `catalog.ts` | nested authoring → flat dot-keys |
 | Split catalogs | `catalog-files.ts` | a locale's namespace files joined, each key in one file |
 | Placeholders + plurals | `interpolate.ts` | `{var}`, CLDR categories via `Intl.PluralRules` |
-| Locale resolution | `locales.ts` | supported set, `normalizeLocale`, `negotiateLocale` |
+| Locale resolution | `locales.ts` | supported set, `normalizeLocale`, `negotiateLocale`: exact tag, spelled script, language, then the script the tag implies (`zh-CN` → `zh-Hans`) |
 | Request locale | `context.ts` | resolved once, read from ALS — never passed by hand |
 | Enforcement | `extract.ts` | `x verify` fails on a missing key in a shipped locale |
 

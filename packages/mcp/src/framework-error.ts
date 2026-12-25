@@ -12,6 +12,7 @@ import {
   isUltimateError,
   renderFixShellArg,
   singleLine,
+  spellFix,
   stringField,
 } from '@ultimat3/core';
 import { statusFor } from '@ultimat3/http';
@@ -123,7 +124,7 @@ export function renderFrameworkError(
   const lines = [
     head,
     `  cause: ${singleLine(shown.cause)}`,
-    `  fix:   ${singleLine(fixFor(shown, audience))}`,
+    `  fix:   ${singleLine(spellFix(fixFor(shown, audience)))}`,
   ];
   if (error.docs !== undefined) lines.push(`  docs:  ${singleLine(error.docs)}`);
   return lines.join('\n');

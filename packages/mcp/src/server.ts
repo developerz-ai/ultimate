@@ -3,7 +3,7 @@
 // and an already-resolved caller, and returns a response or `null` for a notification.
 // Both transports (http, stdio) and every test drive this one function.
 
-import { fixFor } from '@ultimat3/core';
+import { fixFor, spellFix } from '@ultimat3/core';
 import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { LOG_ONLY_AUDITOR, mcpAuditor } from './audit-hook';
@@ -324,7 +324,9 @@ export class McpServer {
         );
       }
       if (step.kind === 'refused') {
-        return thrownResponse(id, name, step.error, caller, this.voice.errorAudience, this.audit);
+        const { error, outcome } = step;
+        const { errorAudience } = this.voice;
+        return thrownResponse(id, name, error, caller, errorAudience, this.audit, outcome);
       }
       who = step.caller;
       rawArgs = step.args;
@@ -402,7 +404,7 @@ export class McpServer {
         return errorResponse(id, INVALID_REQUEST, `missing scope: ${resolved.scope}`, {
           code: denial.code,
           scope: resolved.scope,
-          fix: fixFor(denial, audience),
+          fix: spellFix(fixFor(denial, audience)),
           docs: denial.docs,
         });
       }

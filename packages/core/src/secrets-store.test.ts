@@ -2,12 +2,13 @@
 // seam: which key wins, what happens when there is none, and — the load-bearing one — that a real
 // environment variable is never overwritten by the committed file.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive: `mkdtemp`/`rm` build and remove the throwaway app roots.
 import { chmod, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defineEnv, type EnvSchema } from './env';
+import { defineEnv, type EnvSchema, resetEnvWarnings } from './env';
+import { installLogSink } from './logger';
 import { masterKeyPath, SECRETS_KEY_ENV, SECRETS_KEY_FILE } from './secret-source';
 import { generateMasterKey, sealSecrets } from './secrets';
 import {
@@ -52,6 +53,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(base, { recursive: true, force: true });
 });
+
+afterEach(resetEnvWarnings);
 
 describe('unit · finding the master key', () => {
   test('the env var wins over the key file — that is what makes one image run everywhere', async () => {
@@ -216,6 +219,26 @@ describe('unit · installSecrets is the one path to defineEnv', () => {
       SESSION_SECRET: { type: 'string', secret: true },
     } as const satisfies EnvSchema;
     expect(defineEnv(schema, { env, redact: false }).SESSION_SECRET).toBe('s3cr3t');
+  });
+
+  test('a sealed value of only spaces is warned about by name, as one from the shell is', async () => {
+    const root = await appRoot({ values: { SEALED_BLANK: '   ' }, keyFile: KEY });
+    const env: Record<string, string | undefined> = { ROLE: 'web' };
+    await installSecrets({ root, env });
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    try {
+      const schema = { SEALED_BLANK: { type: 'string', secret: true } } as const;
+      expect(defineEnv(schema, { env, redact: false }).SEALED_BLANK).toBe('   ');
+    } finally {
+      release();
+    }
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? '{}')).toMatchObject({
+      level: 'warn',
+      code: 'X_ENV_MISSING',
+      keys: ['SEALED_BLANK'],
+    });
   });
 
   // The whole reason a platform can override a committed value: same image, different deploy.

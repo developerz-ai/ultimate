@@ -292,9 +292,7 @@ export class MetaSurface {
   listResources(caller: McpCaller): readonly MetaResource[] {
     const out: MetaResource[] = [];
     for (const [name, group] of sorted(this.#groups)) {
-      const actions = this.#visibleActions(group, caller).map(
-        (tool): MetaAction => ({ ...headOf(tool), params: oneLineParams(schemaOf(tool)) }),
-      );
+      const actions = this.#visibleActions(group, caller).map(actionOf);
       if (actions.length > 0) out.push({ name, description: group.description, actions });
     }
     return out;
@@ -352,6 +350,22 @@ export function schemaOf(tool: AnyMcpTool): JsonSchema {
   return tool.listParams === undefined
     ? tool.inputSchema
     : listParamsSchema(tool.listParams, tool.inputSchema);
+}
+
+/** Every action's row of the catalog, kept with its tool: nothing in it depends on the caller. */
+const rows = new WeakMap<AnyMcpTool, MetaAction>();
+
+/** Test-only probe. A count that climbs once per REQUEST rather than once per tool is the memo gone. */
+let described = 0;
+export const describedActionCount = (): number => described;
+
+function actionOf(tool: AnyMcpTool): MetaAction {
+  const kept = rows.get(tool);
+  if (kept !== undefined) return kept;
+  described += 1;
+  const row = { ...headOf(tool), params: oneLineParams(schemaOf(tool)) };
+  rows.set(tool, row);
+  return row;
 }
 
 function headOf(tool: AnyMcpTool): Omit<MetaAction, 'params'> {

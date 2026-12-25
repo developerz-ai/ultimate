@@ -158,7 +158,11 @@ function desync(bus: SyncBus, table: string, replicated = true): number {
   // Channels too: their seq is minted from what this node sees, so the hole is invisible
   // to a ring that would otherwise replay across it as complete history.
   const channelGaps = bus.hub.invalidate();
-  logger.warn('live.change_gap', { table, desynced: marked, channelGaps });
+  const said = { table, desynced: marked, channelGaps };
+  // Both count who OWES a re-read, told yet or not, so two zeros is a node nobody was on: on a roll
+  // it can start before the new replicator, whose first word is then a gap. Nothing to act on.
+  if (marked === 0 && channelGaps === 0) logger.info('live.change_gap', said);
+  else logger.warn('live.change_gap', said);
   return marked;
 }
 

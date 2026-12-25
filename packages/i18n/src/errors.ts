@@ -3,7 +3,7 @@
  * Every throw carries a stable code, a cause, and a command that fixes it.
  */
 
-import { registerErrorCodes, renderFixShellArg, UltimateError } from '@ultimat3/core';
+import { registerErrorCodes, renderFixShellArg, UltimateError } from '@ultimat3/core/page';
 
 export const I18N_ERROR_CODES = [
   'X_LOCALE_UNSUPPORTED',

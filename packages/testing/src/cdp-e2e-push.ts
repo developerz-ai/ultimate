@@ -5,16 +5,20 @@
 //
 // Chrome answers `ServiceWorker.deliverPushMessage` for an origin or a registration id it does not
 // know and delivers nothing, so the registration is resolved HERE from what the browser reported,
-// and a push with no single active worker to land on is refused before anything is sent.
+// and a push with no single active worker to land on is refused before anything is sent. It answers
+// that call before the listener is done, so the push's END is followed too (`cdp-push-end.ts`).
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
 import type { E2eSession } from './cdp-e2e-session';
 import { sessionPortOf, tabPortOf } from './cdp-ports';
+import type { PushFailure } from './cdp-push-end';
+import { pushEnds } from './cdp-push-end';
 import type { ReportedRegistration } from './errors';
 import {
   FixtureUnavailableError,
+  PushEventFailedError,
   PushNoActiveWorkerError,
   PushWorkerAmbiguousError,
 } from './errors';
@@ -36,8 +40,9 @@ export interface DeliverPushOptions {
    */
   readonly tab?: E2eTab | undefined;
   /**
-   * The whole call's budget, counted from the call: enabling the domain on the tab, then waiting for
-   * a worker still installing or activating. Default: the session's load budget.
+   * The whole call's budget, counted from the call: enabling the domains on the tab, waiting for a
+   * worker still installing or activating, then for its `push` event to end. Default: the session's
+   * load budget.
    */
   readonly timeoutMs?: number | undefined;
 }
@@ -110,6 +115,7 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
   const { connection } = options;
   const now = options.now ?? (() => performance.now());
   const watchers = new Map<string, Watcher>();
+  const ends = pushEnds(connection);
 
   // A tab gone is its watcher gone, a tab named by `tab` included: the open-tab sweep below reaches
   // only pushes that name none, so a suite naming its tab kept one watcher per disposed tab.
@@ -165,7 +171,10 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
         session,
         // The connection's own per-call deadline, never the first caller's: a push that joins
         // later may have longer, and each caller is bounded by its own race below.
-        enabled: connection.send('ServiceWorker.enable', {}, session).then(() => undefined),
+        enabled: Promise.all([
+          connection.send('ServiceWorker.enable', {}, session),
+          ends.observe(session),
+        ]).then(() => undefined),
         scopes: new Map(),
         versions: new Map(),
         retired: [],
@@ -310,21 +319,53 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
         budgetMs,
       });
     }
-    await connection.send(
-      'ServiceWorker.deliverPushMessage',
-      { origin, registrationId, data: push.data },
-      watcher.session,
-    );
+    // Followed from before it is sent: an end reported ahead of this call's answer still counts.
+    const followed = ends.follow(watcher.session, registrationId, push.data);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failure: PushFailure | 'late' | undefined;
+    try {
+      await connection.send(
+        'ServiceWorker.deliverPushMessage',
+        { origin, registrationId, data: push.data },
+        watcher.session,
+      );
+      const late = new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), Math.max(0, deadline - now()));
+      });
+      failure = await Promise.race([followed.over, late]);
+    } finally {
+      clearTimeout(timer);
+      followed.stop();
+    }
+    if (failure === undefined) return;
+    throw new PushEventFailedError({
+      scope: shown(watcher.scopes.get(registrationId) ?? ''),
+      failure:
+        failure === 'late'
+          ? {
+              reason: 'late',
+              dispatched: followed.dispatched(),
+              errors: followed.errors(),
+              budgetMs,
+            }
+          : failure,
+    });
   };
 }
 
 /**
  * Delivers a push message to the active service worker registered on `origin` in the session's
  * browser — its `push` listener runs with `event.data.text() === data` — with no push service or
- * subscription. Waits, inside `timeoutMs`, for a worker still activating; none by then is
+ * subscription, and resolves once that event is OVER: what the listener put in `waitUntil` is done,
+ * so a notification it shows can be read. Read it only then: `registration.getNotifications()`
+ * during the event can delete the notification being shown, for good.
+ *
+ * Waits, inside `timeoutMs`, for a worker still activating; none by then is
  * `X_TEST_PUSH_NO_ACTIVE_WORKER`, more than one with no `scope` is `X_TEST_PUSH_WORKER_AMBIGUOUS`,
- * and either way nothing is sent. A listener that shows a notification also needs the origin's
- * notification permission, which a headless profile never grants by itself.
+ * and either way nothing is sent. A listener that throws, whose `waitUntil` work is refused, or that
+ * has not ended by the deadline is `X_TEST_PUSH_EVENT_FAILED` with the worker's own error. One that
+ * shows a notification also needs the origin's notification permission, which a headless profile
+ * never grants by itself. Pushes that overlap on one registration resolve together.
  */
 export async function deliverPush(session: E2eSession, options: DeliverPushOptions): Promise<void> {
   const port = sessionPortOf(session, 'deliverPush');

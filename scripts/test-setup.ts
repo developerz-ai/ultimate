@@ -17,6 +17,7 @@ import { installTabA11yAudit } from '../packages/testing/src/e2e-a11y-tabs';
 import { onFileBoundary } from '../packages/testing/src/file-boundary';
 import { registerFrameworkFixtures } from '../packages/testing/src/framework-fixtures';
 import '../packages/testing/src/matchers';
+import { PGLITE_SNAPSHOT_ENV } from '../packages/db/src/pglite';
 import { installRenderLoader } from '../packages/render/src/module-loader';
 import { installModuleMockBoundary } from '../packages/testing/src/module-mock-boundary';
 import { installPerTestReset } from '../packages/testing/src/per-test-reset';
@@ -33,6 +34,11 @@ Bun.env[TEST_PROOF_ENV] ??= 'strict';
 // mint one, and none is `X_SEAL_KEY_MISSING` on a clone with no `.secrets.key`. A test whose
 // SUBJECT is the missing key deletes the variable itself and restores it.
 installTestSealKey();
+
+// About 150 test files boot an embedded Postgres of their own, and each ran `initdb`. One snapshot of
+// the empty cluster, checksummed and keyed by PGlite's version, serves them all; no file's data is
+// ever in it, since it is written before the booting caller's first statement.
+Bun.env[PGLITE_SNAPSHOT_ENV] ??= `${import.meta.dir}/../.x/cache`;
 
 const seed = Number.parseInt(Bun.env['ULTIMATE_TEST_SEED'] ?? '', 10);
 const now = Bun.env['ULTIMATE_TEST_NOW'];

@@ -9,6 +9,7 @@ import type { MetaIssue } from '@ultimat3/seo';
 import { llmsDescriptionIssues, validateMeta } from '@ultimat3/seo';
 import { readAppSources } from './app-boundaries';
 import { routeParamWarnings } from './app-boundaries-params';
+import { misplacedRouteWarnings } from './app-boundaries-route-files';
 import { loadAppConfig } from './app-config-load';
 import { devImportFindings } from './app-dev-imports';
 import { loadApp } from './app-load';
@@ -30,7 +31,7 @@ import { guardReport, guardWarningLine } from './guards';
 import { catalogFindings } from './i18n-registration';
 import { isrQueryAdvice } from './isr-query-advice';
 import { lintOutcome } from './lint-findings';
-import { liveRouteFindings } from './live-routes';
+import { liveRouteReport } from './live-routes';
 import { blockedByLoad } from './load-findings';
 import { msg } from './messages';
 import { checkLockHeavyMigrations } from './migration-lock-check';
@@ -115,6 +116,7 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
       const guards = await guardReport(ctx.root, sources);
       const warnings = guards.warnings.map(guardWarningLine);
       warnings.push(...(await routeParamWarnings(sources)));
+      warnings.push(...(await misplacedRouteWarnings(ctx.root)));
       return {
         ...fromFindings([
           ...(await appBoundaryFindings(ctx.root, sources)),
@@ -284,12 +286,13 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
       // Reached only over a clean load (`blockedByLoad`): a route a broken module never registered
       // is the load's finding on `manifest`, never one `X_BUDGET_UNMEASURED` per route here.
       const { manifest } = await appManifest(ctx.root);
+      const live = await liveRouteReport(ctx.root);
       const outcome = fromFindings([
         ...checkDocumentStyles(documentSurfaces()),
         // The third rider, and the same question this step already asks one level down: what
         // JavaScript does this route's document boot? A live read with no island is a route
         // whose answer is "none", which no suite can fail on — the page renders, at 200.
-        ...(await liveRouteFindings(ctx.root)),
+        ...live.findings,
         // The fourth: a data read in an async Page rather than in `load` (`async-pages.ts`).
         ...asyncPageFindings(),
         ...(measured.findings.length > 0
@@ -299,11 +302,10 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
             })),
       ]);
       // A budget no build can weigh is a warning: as step output it was printed on a red run only.
-      const warnings = unweighedBudgetWarnings(
-        report?.unmeasured ?? [],
-        manifest.routes,
-        declaredFileOf,
-      );
+      const warnings = [
+        ...live.warnings.map(guardWarningLine),
+        ...unweighedBudgetWarnings(report?.unmeasured ?? [], manifest.routes, declaredFileOf),
+      ];
       const output = [measured.output, outcome.output]
         .filter((line) => line !== undefined)
         .join('\n');

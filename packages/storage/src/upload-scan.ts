@@ -41,10 +41,10 @@ async function removeAll(disk: StorageDriver, keys: readonly string[]): Promise<
   return removed;
 }
 
-/** `sha256:<hex>` of the attempt, streamed: the revision of an upload whose disk keeps no etag. */
-async function digestOf(disk: StorageDriver, attempt: StorageObject): Promise<string> {
+/** `sha256:<hex>` of an object, streamed: which bytes it holds where its etag does not say. */
+export async function digestOf(disk: StorageDriver, object: StorageObject): Promise<string> {
   const hasher = new Bun.CryptoHasher('sha256');
-  const body = await disk.stream(attempt.key);
+  const body = await disk.stream(object.key);
   for await (const chunk of body) hasher.update(chunk);
   return `sha256:${hasher.digest('hex')}`;
 }

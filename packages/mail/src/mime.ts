@@ -159,7 +159,7 @@ export function encodeAddressPhrase(address: string, lead = CONTINUATION_LEAD): 
     : phrase;
   // Measured as it would be sent: the escapes count towards the line too.
   if (!isPureAscii(phrase) || hasUnfoldableRun(quoted, lead)) {
-    return `${encodedWords(phrase, lead)} <${match[1] ?? ''}>`;
+    return `${encodedWords(unquoted(phrase), lead)} <${match[1] ?? ''}>`;
   }
   return quoted === phrase ? address : `${quoted} <${match[1] ?? ''}>`;
 }
@@ -172,10 +172,14 @@ export function encodeAddressPhrase(address: string, lead = CONTINUATION_LEAD): 
 const PHRASE_SPECIALS = /[(),:;<>@[\]\\"]/;
 
 /** A phrase that is already one whole quoted-string is the caller's own quoting, left alone. */
-function needsQuoting(phrase: string): boolean {
-  if (/^"(?:[^"\\]|\\.)*"$/.test(phrase)) return false;
-  return PHRASE_SPECIALS.test(phrase);
-}
+const QUOTED_PHRASE = /^"(?:[^"\\]|\\.)*"$/;
+
+const needsQuoting = (phrase: string): boolean =>
+  !QUOTED_PHRASE.test(phrase) && PHRASE_SPECIALS.test(phrase);
+
+/** The name inside a quoted phrase. An encoded word is text: quotes sent inside one are displayed. */
+const unquoted = (phrase: string): string =>
+  QUOTED_PHRASE.test(phrase) ? phrase.slice(1, -1).replace(/\\(.)/g, '$1') : phrase;
 
 /**
  * Whether the MAILBOX half of an address carries a byte this package cannot put on the wire.

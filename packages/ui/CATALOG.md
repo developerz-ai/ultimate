@@ -457,7 +457,7 @@ Renders <time datetime="<ISO instant>"> with text formatted in the context time 
 | `timeZone` | `TimeZone` | — | Overrides the context zone. Use for "in the venue's local time" displays. |
 | `locale` | `string` | — |  |
 | `dateStyle` | `DateStyle` | — |  |
-| `timeStyle` | `DateStyle` | — |  |
+| `timeStyle` | `DateStyle \| 'none'` | — | `'none'` prints the day alone. Absent, a time is printed whatever `dateStyle` says. |
 | `format` | `DateTimeFormatter` | — |  |
 | `class` | `string` | — |  |
 

@@ -4,7 +4,7 @@
 // discover at request time that they don't fit is a truncation bug waiting to happen; the
 // assembler fills to a declared ceiling and reports what it dropped.
 
-import { finiteCount, finiteOption } from '@ultimat3/core';
+import { cutText, finiteCount, finiteOption } from '@ultimat3/core';
 import type { Embedder } from './embeddings';
 import { embedBatched, embedOne } from './embeddings';
 import { neutraliseFences } from './prompt-fence';
@@ -154,8 +154,10 @@ function cutToBudget(run: string, size: number): readonly string[] {
   let rest = run;
   while (rest !== '') {
     const fit = Math.max(1, Math.floor((rest.length * size) / estimateChunkTokens(rest)));
-    pieces.push(rest.slice(0, fit));
-    rest = rest.slice(fit);
+    // A one-unit budget facing a surrogate pair takes the pair: half of it is no text to embed.
+    const piece = cutText(rest, fit) || rest.slice(0, 2);
+    pieces.push(piece);
+    rest = rest.slice(piece.length);
   }
   return pieces;
 }

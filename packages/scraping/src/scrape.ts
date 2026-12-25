@@ -130,9 +130,9 @@ export interface ScrapeDefinition<I, Row> {
     | ((input: I, ctx: Ctx) => string | undefined | Promise<string | undefined>)
     | undefined;
   readonly retry?: RetryPolicy | undefined;
-  /** Per attempt, whole-run. `'5m'` or ms. */
+  /** Per attempt, whole-run. `'5m'`, `'1h30m'` or ms. */
   readonly timeout?: string | number | undefined;
-  /** Per browser operation. `'30s'` or ms. */
+  /** Per browser operation, default 30 s. The same grammar as `timeout`: `'30s'`, `'1m30s'` or ms. */
   readonly pageTimeout?: string | number | undefined;
   /** Kill the browser after this much silence from it. See `watchdog.ts`. */
   readonly watchdog?: { readonly idleMs?: number; readonly graceMs?: number } | undefined;

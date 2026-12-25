@@ -50,7 +50,9 @@ export const commentPosted = notifier({
     const post = await ctx.posts.inOrg(orgId, toPostId(input.postId));
     if (post === null || post.authorId === input.commenterId) return [];
     const author = await ctx.orgs.memberIn(orgId, toMemberId(post.authorId));
-    return [{ id: author.id, to: author.email, locale: author.locale, tz: author.tz }];
+    // A device is subscribed by an account, so the account is who is told. Who left holds no seat.
+    if (author.userId === null) return [];
+    return [{ id: author.userId, to: author.email, locale: author.locale, tz: author.tz }];
   },
   deliver: [
     // Every browser the author subscribed (settings → notifications), each in the locale it

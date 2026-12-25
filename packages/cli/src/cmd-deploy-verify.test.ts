@@ -3,6 +3,7 @@
 
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { BUILD_ID_HEADER } from '@ultimat3/core';
+import { buildManifest } from '@ultimat3/manifest';
 import { allowHost } from '@ultimat3/testing';
 import { runDeployVerify } from './cmd-deploy-verify';
 import {
@@ -199,13 +200,32 @@ describe('x deploy verify · the build and its window', () => {
     expect(server.asked[0]?.get('pragma')).toBe('no-cache');
   });
 
-  test('the build defaults to x.manifest.json', async () => {
-    const server = origin([[200, BUILD]]);
+  test('the build defaults to the one x.manifest.json describes', async () => {
+    const manifest = buildManifest({ app: { name: 'demo-app', version: '1.0.0' } });
+    const server = origin([[200, manifest.buildId]]);
     const result = await runDeployVerify(
-      contextFor(['--url', server.url, '--window', '0'], appRoot({ buildId: BUILD })),
+      contextFor(['--url', server.url, '--window', '0'], appRoot(manifest)),
       frozen(),
     );
-    expect(result.data).toMatchObject({ build: BUILD });
+    expect(result.data).toMatchObject({ build: manifest.buildId });
     expect(result.ok).toBe(true);
+  });
+
+  // What serves is a build of the code; the committed file says something else.
+  test('a committed manifest that is not the code’s names a build that never answers', async () => {
+    const code = buildManifest({ app: { name: 'demo-app', version: '1.1.0' } });
+    const { buildId: _id, ...stale } = buildManifest({
+      app: { name: 'demo-app', version: '1.0.0' },
+    });
+    // The second as an older release or a hand edit leaves it: the code's id over other contents.
+    for (const committed of [stale, { ...stale, buildId: code.buildId }]) {
+      const server = origin([[200, code.buildId]]);
+      const result = await runDeployVerify(
+        contextFor(['--url', server.url, ...FAST], appRoot(committed)),
+        frozen(),
+      );
+      expect(result.ok).toBe(false);
+      expect(codes(result)).toEqual(['X_DEPLOY_BUILD_MISMATCH']);
+    }
   });
 });

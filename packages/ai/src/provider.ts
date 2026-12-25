@@ -15,6 +15,8 @@ import type { PromptCacheHint, SystemPrompt } from './prompt-cache';
 import { systemText } from './prompt-cache';
 import type { ProviderOptions } from './provider-options';
 import type { SamplingWire } from './sampling';
+import type { AiThinking } from './thinking-blocks';
+import { thinkingTokenEstimate } from './thinking-blocks';
 import type { LlmTool, LlmToolCall } from './tools';
 
 /**
@@ -46,6 +48,12 @@ export type AiContentBlock =
 export interface AiMessage {
   readonly role: 'user' | 'assistant';
   readonly content: string | readonly AiContentBlock[];
+  /**
+   * The thinking an assistant turn came with, which the Messages API wants back beside the turn's
+   * tool calls (`./thinking-blocks`). Written by `anthropicProvider()` on `GenerateResult.turn` and
+   * read by it alone; send it back unedited, with every message before it unchanged, or leave it out.
+   */
+  readonly thinking?: AiThinking;
 }
 
 /**
@@ -153,6 +161,11 @@ export interface GenerateResult {
   readonly provider?: string;
   readonly text: string;
   readonly toolCalls: readonly LlmToolCall[];
+  /**
+   * The assistant message to replay when the answer came with thinking: `text` and `toolCalls` as
+   * the blocks they were, and the thinking between them. Absent, the two fields say everything.
+   */
+  readonly turn?: AiMessage;
   readonly stopReason: StopReason;
   /** Required, not optional: a provider that forgets it turns a refusal into a silent empty answer. */
   readonly stopDetails: StopDetails | undefined;
@@ -225,7 +238,11 @@ const completionCeiling = (request: GenerateRequest): number =>
 export function estimateInputTokens(request: GenerateRequest): number {
   const body = request.messages.map(messageText).join(' ');
   const text = estimateTextTokens(body) + estimateTextTokens(systemText(request.system));
-  return text + mediaTokenEstimate(request.messages);
+  return (
+    text +
+    mediaTokenEstimate(request.messages) +
+    thinkingTokenEstimate(request.messages, request.model)
+  );
 }
 
 /**

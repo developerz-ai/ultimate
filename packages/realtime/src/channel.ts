@@ -14,19 +14,14 @@ import {
 } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import { authorizeChannel } from './channel-authz';
-import { type Bridge, unsubscribeWhenOpen } from './channel-bridge';
+import { TopicBridges } from './channel-bridge';
 import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
-import { channelSubject, sendChannelEvent } from './channel-publish';
+import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
 import type { ChannelSubscribeTarget } from './channel-wire';
-import {
-  isPolicyDenial,
-  SubscriptionLimitError,
-  TopicForbiddenError,
-  TransportUnavailableError,
-} from './errors';
+import { isPolicyDenial, SubscriptionLimitError, TopicForbiddenError } from './errors';
 import type { Transport } from './fanout';
 import type { JsonObject } from './json';
 import type { SocketRegistry, SyncSocket } from './socket';
@@ -44,6 +39,11 @@ export interface ChannelHubOptions {
    * admits unbounded distinct names inside one tenant, and a per-socket cap bounds nothing.
    */
   readonly maxTopicsPerNode?: number;
+  /**
+   * Distinct topics one caller may hold on this node, across all of its sockets: an actor, or the
+   * network of an address with nobody signed in. Default `DEFAULT_MAX_TOPICS_PER_ACTOR` (2,048).
+   */
+  readonly maxTopicsPerActor?: number;
   /** Scope the hub to these declarations. Omitted = every `channel()` registered in the process. */
   readonly channels?: readonly Channel[];
   /** The node context a channel policy is evaluated under, as a live query's is. */
@@ -58,9 +58,6 @@ export const MAX_CHANNEL_PARAM_LENGTH = 128;
 /** `#settle`'s "nobody has decided this seat yet": distinct from `null`, which is an actor. */
 const UNDECIDED = Symbol('undecided');
 
-/** Distinct topics one node bridges before `X_SUBSCRIPTION_LIMIT`. */
-export const DEFAULT_MAX_TOPICS_PER_NODE = 10_000;
-
 /**
  * Deny by default: a channel name no `channel()` declared is refused, so an authz hole is a typed
  * error at subscribe time, never a topic somebody forgot to guard.
@@ -68,17 +65,14 @@ export const DEFAULT_MAX_TOPICS_PER_NODE = 10_000;
 export class ChannelHub {
   readonly #transport: Transport;
   readonly #sockets: SocketRegistry;
-  readonly #bridges = new Map<string, Bridge>();
+  readonly #bridges: TopicBridges;
   /**
    * Topics this socket has asked for and not yet joined. Weakly keyed, so it needs no teardown
    * path of its own: a socket that dies mid-subscribe takes its claims with it.
    */
   readonly #claimed = new WeakMap<SyncSocket, number>();
   readonly #maxTopicsPerSocket: number;
-  readonly #maxTopicsPerNode: number;
   #guardFailures = 0;
-  /** Set by `close()`. Read by `#open`, which is the only thing that can reach a late subscription. */
-  #closed = false;
   /**
    * `null` serves every registered channel — the default, so a host passes nothing. A list scopes
    * this hub to exactly those declarations (a test, a node that serves a subset).
@@ -102,14 +96,17 @@ export class ChannelHub {
       'maxTopicsPerSocket',
       options.maxTopicsPerSocket ?? 64,
     );
-    this.#maxTopicsPerNode = finiteOption(
-      'ChannelHub',
-      'maxTopicsPerNode',
-      options.maxTopicsPerNode ?? DEFAULT_MAX_TOPICS_PER_NODE,
-    );
     this.#latched = new DenialLatch(this.#maxTopicsPerSocket, 'maxTopicsPerSocket');
     this.#ctx = options.ctx ?? ctxOf();
     this.#logs = new ChannelLogs(options.sockets, options.ringSize);
+    this.#bridges = new TopicBridges({
+      transport: options.transport,
+      maxTopicsPerNode: options.maxTopicsPerNode,
+      maxTopicsPerActor: options.maxTopicsPerActor,
+      deliver: (name, payload) => options.sockets.deliver(name, decode(payload)),
+      // The ring goes with the last local member; a later subscriber starts a new epoch.
+      closed: (name) => this.#logs.close(name),
+    });
     this.#only =
       options.channels === undefined ? null : new Map(options.channels.map((c) => [c.name, c]));
   }
@@ -303,17 +300,17 @@ export class ChannelHub {
     }
     // Refused before the guard runs and before a transport subscription is opened: a node that is
     // out of topics has nothing to decide, and the answer must not depend on who asked.
-    const bridge = this.#reserve(name);
+    const bridge = this.#bridges.reserve(socket, name);
     this.#claimed.set(socket, claimed + 1);
     try {
       await authorize();
-      await this.#open(name, bridge);
+      await this.#bridges.open(name, bridge);
     } catch (error) {
       // The slot this subscribe took, given back on the one path that will never fill it — and
       // given back to the bridge this subscribe actually reserved. `close()` clears the table, so
       // a later subscribe may have put a DIFFERENT bridge under this name in the meantime, and
       // decrementing that one's refs releases a topic somebody else is holding.
-      this.#release(name, bridge);
+      this.#bridges.release(socket, name, bridge);
       throw error;
     } finally {
       const held = this.#claimed.get(socket) ?? 1;
@@ -324,7 +321,7 @@ export class ChannelHub {
     // membership this socket's close will give back, so the reference taken above has to go now or
     // it is a bridge nothing will ever release.
     if (socket.topics.has(name)) {
-      this.#release(name, bridge);
+      this.#bridges.release(socket, name, bridge);
       return;
     }
     // Through the registry, never `socket.subscribeTopic` directly: membership and the index the
@@ -340,7 +337,7 @@ export class ChannelHub {
     const suspended = this.#suspended.get(socket)?.delete(name) === true;
     if (!suspended && !socket.topics.has(name)) return;
     if (!suspended) this.#sockets.leaveTopic(socket, name);
-    this.#release(name);
+    this.#bridges.release(socket, name);
   }
 
   /** Every topic this socket holds a seat on — the delivered ones and the suspended ones. */
@@ -357,7 +354,12 @@ export class ChannelHub {
    * SUSPENDED, so nothing is delivered on it until a later pass (the next re-auth, or the client's
    * own beat) decides. Returns the topics dropped — denials and nothing else.
    */
-  async onActorChange(socket: SyncSocket, actor: Actor | null): Promise<readonly Topic[]> {
+  async onActorChange(
+    socket: SyncSocket,
+    actor: Actor | null,
+    /** Called after each seat, so the caller's deadline measures one answer and not their number. */
+    decided?: () => void,
+  ): Promise<readonly Topic[]> {
     socket.actor = actor;
     // A new session re-decides everything, the latched denials included.
     this.#latched.clear(socket);
@@ -366,6 +368,7 @@ export class ChannelHub {
       const target = this.#logs.target(name);
       if (target === undefined) continue;
       if ((await this.#decide(socket, name, target, actor)) === 'denied') dropped.push(name);
+      decided?.();
     }
     return dropped;
   }
@@ -407,93 +410,6 @@ export class ChannelHub {
   }
 
   async close(): Promise<void> {
-    // Set BEFORE the table is walked, because the table is not the whole story: a reservation an
-    // in-flight `subscribe` has not opened yet is `sub === null`, so `unsubscribeWhenOpen` does
-    // nothing to it and `clear()` drops the entry. That open then lands on a `Bridge` nothing can
-    // name — `#release` looks the topic up, misses and returns — and its handler keeps calling
-    // `deliver` for the life of the process. The same orphan the `Bridge` comment describes, one
-    // state earlier, so the open that creates the subscription has to be the thing that closes it.
-    this.#closed = true;
-    for (const bridge of this.#bridges.values()) unsubscribeWhenOpen(bridge);
-    this.#bridges.clear();
-  }
-
-  /**
-   * The node's slot for this topic, taken synchronously. One bridge per topic per node, refcounted
-   * across sockets — and the refcount includes the subscribes still deciding, so the count the node
-   * cap reads is the count that will exist.
-   */
-  #reserve(name: Topic): Bridge {
-    const existing = this.#bridges.get(name);
-    if (existing) {
-      existing.refs += 1;
-      return existing;
-    }
-    if (this.#bridges.size >= this.#maxTopicsPerNode) {
-      throw new SubscriptionLimitError({
-        scope: 'node',
-        id: 'topics',
-        limit: this.#maxTopicsPerNode,
-        knob: 'maxTopicsPerNode',
-      });
-    }
-    const created: Bridge = { sub: null, refs: 1 };
-    this.#bridges.set(name, created);
-    return created;
-  }
-
-  /** Opens the reserved bridge once, and shares the in-flight open with everyone else waiting. */
-  async #open(name: Topic, bridge: Bridge): Promise<void> {
-    // Published into the bridge before it is awaited: that is what makes a second subscriber join
-    // this open instead of starting a second one the table can never reach again.
-    bridge.sub ??= this.#transport.subscribe(channelSubject(name), (payload) => {
-      this.#sockets.deliver(name, decode(payload));
-    });
-    const opening = bridge.sub;
-    try {
-      await opening;
-    } catch (error) {
-      // Forgotten once answered: kept, it refused every later subscriber while any seat held it.
-      if (bridge.sub === opening) bridge.sub = null;
-      throw error;
-    }
-    // The hub shut down while the transport was answering. `close()` either never saw this bridge
-    // or saw it with nothing to close, so this is the last reference to the subscription: it closes
-    // here or never. The entry goes with it, so a second post-close subscribe opens and closes its
-    // own rather than double-unsubscribing this one's handle.
-    if (this.#closed) {
-      unsubscribeWhenOpen(bridge);
-      if (this.#bridges.get(name) === bridge) this.#bridges.delete(name);
-      // RAISED, not returned. Returning let `subscribe` fall through to `joinTopic`, so the socket
-      // became a member of a topic nothing on this node is bridged to: silent for the life of the
-      // connection, with no error on either side and nothing telling the client to redial. The
-      // same refusal the transport itself answers when it is gone, because from the client's side
-      // that is what happened — this node's bus for that topic is closed.
-      throw new TransportUnavailableError({
-        transport: 'channel',
-        reason: `the hub closed while "${name}" was opening`,
-        // The reader is a browser websocket client, which cannot run a CLI — so pure command
-        // advice would be worse than prose here. The shape that satisfies axiom 4 anyway is
-        // `http/src/error-map.ts`'s: a command that SHIPS (`x errors explain`, unlike the planned
-        // `x logs tail`) for whoever is holding a terminal, then the instruction as a comment.
-        fix: 'x errors explain X_TRANSPORT_UNAVAILABLE --json   # then reconnect and resubscribe: this node is draining',
-      });
-    }
-  }
-
-  /**
-   * `expected` is the bridge the caller reserved. Without it a release looks the topic up by name,
-   * and after a `close()` cleared the table that name may hold a bridge a LATER subscribe opened.
-   */
-  #release(name: Topic, expected?: Bridge): void {
-    const bridge = this.#bridges.get(name);
-    if (!bridge) return;
-    if (expected !== undefined && bridge !== expected) return;
-    bridge.refs -= 1;
-    if (bridge.refs > 0) return;
-    unsubscribeWhenOpen(bridge);
-    this.#bridges.delete(name);
-    // The ring goes with the last local member; a later subscriber starts a new epoch.
-    this.#logs.close(name);
+    this.#bridges.close();
   }
 }

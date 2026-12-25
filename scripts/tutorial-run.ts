@@ -1,18 +1,22 @@
 #!/usr/bin/env bun
-// Enforce, on a scratch scaffold built from this checkout, that tutorials 1–4 run as written: each
-// `bash` fence in page order, and the `✓`/`✗` summary line of the `text` fence after it is a line
-// the run printed. A tutorial nobody runs drifts a line at a time — Tutorial 2, run command by
-// command on 2026-11-02, did not end green, and every guard in this repo read it as prose.
+// Enforce, on a scratch scaffold built from this checkout, that Getting started and tutorials 1–4
+// run as written: each `bash` and `diff` fence in page order, held to the output the page shows. A
+// page nobody runs drifts a line at a time — Tutorial 2, run command by command on 2026-11-02, did
+// not end green, and until 2026-12-24 Getting started edited files no scaffold has.
 //
 // WHAT RUNS: every bash fence, in one shell session per fence that carries its directory to the
 // next, except one marked `<!-- no-run: why -->` on the line above (a server that runs until
-// stopped, a step needing Docker). `…` in an expected line is the page marking that span variable
-// — a timing, a timestamp; every other character is held literally. A fence is held to its exit
-// code too: zero, unless the page's own summary for it starts with `✗`.
+// stopped, a step needing Docker). It must exit zero, unless the page's own summary for it starts
+// with `✗`. Every diff fence is applied to the file its `+++ b/<path>` names: each line it removes
+// or keeps must be there.
 //
-// THE ONE SUBSTITUTION: `bunx create-ultimate` runs this checkout's `create-ultimate`, then points
-// the new app's `@ultimat3/*` ranges at `packages/*` (`scaffold-smoke-overrides.ts`), so the run
-// proves this tree rather than the last published release.
+// WHAT IS HELD: a `text` fence after a command by its `✓`/`✗` summary lines, a `json` fence by the
+// whole output. `…` is the page marking a span variable — a timing, an id; the rest is literal.
+//
+// TWO SUBSTITUTIONS. `bunx create-ultimate` runs this checkout's `create-ultimate`, then points the
+// new app's `@ultimat3/*` ranges at `packages/*` (`scaffold-smoke-overrides.ts`), so the run proves
+// this tree rather than the last published release. `bun run dev` returns once the server says it is
+// ready and leaves it up for the fences after it, until the page ends.
 //
 // NOT IN `ci`: its own workflow, `.github/workflows/tutorial-run.yml`, on a push to `main` touching
 // a tutorial or a generator. It installs and gates a scaffold several times; ci's clock does not pay.
@@ -23,20 +27,25 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TEST_COMPOSE_PATH } from '../packages/cli/src/templates/scaffold-test-services';
 import { parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { LONG_RUN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import { strangerEnv } from './lib/stranger-env';
-import type { TutorialStep } from './lib/tutorial-steps';
-import { matchesSummary, summaryLines, tutorialSteps } from './lib/tutorial-steps';
+import type { TutorialEdit, TutorialStep } from './lib/tutorial-steps';
+import { applyEdit, matchesSummary, summaryLines, tutorialSteps } from './lib/tutorial-steps';
 
 const SCRIPT = 'tutorial-run';
 const RERUN = 'bun run scripts/tutorial-run.ts --json';
 const CWD_MARK = '__TUTORIAL_RUN_CWD__';
 
-/** The pages, in the order a reader takes them: each starts in the app the one before it left. */
+/**
+ * The pages, in the order a reader takes them. Getting started scaffolds an app of its own, and so
+ * does tutorial 1; tutorials 2–4 each start in the app the one before them left.
+ */
 export const TUTORIALS: readonly string[] = [
+  'wiki/Getting-Started.md',
   'wiki/Tutorial-01-First-App.md',
   'wiki/Tutorial-02-First-Feature.md',
   'wiki/Tutorial-03-Auth-And-Admin.md',
@@ -59,6 +68,10 @@ export interface StepRun {
 
 export type Execute = (command: string, cwd: string) => Promise<StepRun>;
 
+/** How often a call to a restarting server is asked again, and how many times. */
+const RESTART_POLL_MS = 500;
+const RESTART_POLLS = 60;
+
 /** `bunx create-ultimate <name> …` as this checkout's generator, with the app pointed at `packages/*`. */
 export function fromCheckout(command: string, root: string): string {
   return command.replace(/\bbunx create-ultimate\b([^\n;&|]*)/g, (_whole, rest: string) => {
@@ -68,6 +81,25 @@ export function fromCheckout(command: string, root: string): string {
   });
 }
 
+const SERVES = /\bbun run dev\b/;
+
+/**
+ * `bun run dev` for a fence that has others after it. The log goes to a file, never this shell's
+ * pipe, which the server would hold open for as long as it runs. The wait is bounded, and a server
+ * that died or never got ready is stopped and its log printed: that is the page's failure to show.
+ */
+const SERVE_DEV = `serve_dev() {
+  local log server; log="$(mktemp)"
+  bun run dev >"$log" 2>&1 & server=$!
+  for _ in $(seq 600); do
+    if grep -q '^✓ dev ready' "$log"; then cat "$log"; rm "$log"; return 0; fi
+    kill -0 "$server" 2>/dev/null || break
+    sleep 0.2
+  done
+  kill "$server" 2>/dev/null || true
+  cat "$log"; rm "$log"; return 1
+}`;
+
 /** The real shell: one `bash` per fence, its final directory read back through an EXIT trap. */
 export const shellExecute =
   (root: string): Execute =>
@@ -75,7 +107,8 @@ export const shellExecute =
     const script = [
       `trap 'printf "\\n${CWD_MARK}%s\\n" "$PWD"' EXIT`,
       'set -eo pipefail',
-      fromCheckout(command, root),
+      SERVE_DEV,
+      fromCheckout(command, root).replace(SERVES, 'serve_dev'),
     ].join('\n');
     const result = await run(['bash', '-c', script], {
       cwd,
@@ -94,6 +127,25 @@ export const shellExecute =
     };
   };
 
+/** A diff fence, applied in the app the page is in. */
+export async function editFile(edit: TutorialEdit, cwd: string): Promise<StepRun> {
+  const file = Bun.file(join(cwd, edit.file));
+  const refused = (output: string): StepRun => ({ code: 1, output, cwd });
+  if (edit.file === '') return refused('the diff fence names no file: open it with `+++ b/<path>`');
+  if (edit.hunks.length === 0) {
+    return refused(`the diff fence for ${edit.file} has no @@ line, so it edits nothing: add one`);
+  }
+  if (!(await file.exists())) return refused(`the app has no ${edit.file}`);
+  const edited = applyEdit(await file.text(), edit);
+  if ('stoppedAt' in edited) {
+    return refused(
+      `${edit.file} does not hold the hunk's lines exactly once, first: ${edited.stoppedAt}`,
+    );
+  }
+  await Bun.write(file, edited.text);
+  return { code: 0, output: '', cwd };
+}
+
 /** Why one run is not what its page says, or `undefined` when it is. */
 export function divergence(step: TutorialStep, ran: StepRun): string | undefined {
   const printed = summaryLines(ran.output);
@@ -101,6 +153,9 @@ export function divergence(step: TutorialStep, ran: StepRun): string | undefined
   if (missing.length > 0) {
     const shown = printed.length === 0 ? 'no ✓/✗ line' : printed.slice(-3).join(' | ');
     return `the page shows "${missing[0]}", and the run printed ${shown}`;
+  }
+  if (step.answer !== undefined && !matchesSummary(step.answer, [ran.output.trim()])) {
+    return `the page shows it answering ${step.answer}, and it answered ${ran.output.trim() || 'nothing'}`;
   }
   const failing = step.expected.some((line) => line.startsWith('✗'));
   if (ran.code !== 0 && !failing) {
@@ -121,6 +176,7 @@ export async function runTutorials(
   pages: readonly { readonly path: string; readonly text: string }[],
   execute: Execute,
   start: string,
+  pollMs = RESTART_POLL_MS,
 ): Promise<TutorialReport> {
   const steps = pages.flatMap((page) => tutorialSteps(page.path, page.text));
   if (steps.length === 0) {
@@ -140,14 +196,38 @@ export async function runTutorials(
   let cwd = start;
   let ran = 0;
   const skipped: string[] = [];
+  // The app a fence left its server running in, and the page that did.
+  let serving: { readonly cwd: string; readonly path: string } | undefined;
+  const stopServer = async (): Promise<void> => {
+    if (serving !== undefined) await execute('bunx x stop', serving.cwd);
+    serving = undefined;
+  };
   for (const step of steps) {
     const at = `${step.path}:${String(step.line)}`;
+    if (serving !== undefined && serving.path !== step.path) await stopServer();
     if (step.skip !== undefined) {
       skipped.push(`${at} (${step.skip})`);
       continue;
     }
-    const result = await execute(step.command, cwd);
+    const once = (): Promise<StepRun> =>
+      step.edit === undefined ? execute(step.command, cwd) : editFile(step.edit, cwd);
+    let result = await once();
+    // A saved edit restarts `x dev` by itself. A reader waits for its ready line; a call made at
+    // once meets a closed port or the code from before the edit, so it is asked again.
+    if (serving !== undefined && step.answer !== undefined) {
+      for (
+        let poll = 0;
+        poll < RESTART_POLLS && divergence(step, result) !== undefined;
+        poll += 1
+      ) {
+        await Bun.sleep(pollMs);
+        result = await once();
+      }
+    }
     ran += 1;
+    if (SERVES.test(step.command) && result.code === 0) {
+      serving = { cwd: result.cwd, path: step.path };
+    }
     const why = divergence(step, result);
     if (why !== undefined) {
       const finding: Finding = {
@@ -156,11 +236,31 @@ export async function runTutorials(
         fix: `${RERUN}   # then edit ${at} and the text fence below it to what the run printed, or fix the generator or command that printed it`,
         at,
       };
+      await stopServer();
       return { findings: [finding], ran, skipped };
     }
     cwd = result.cwd;
   }
+  await stopServer();
   return { findings: [], ran, skipped };
+}
+
+/**
+ * Stops the test services each app under `start` left up for its next gate: there is no next one, and
+ * without the compose file nothing names the stack any more. By that file, whose `name:` is that app's
+ * alone. Answers one line per stack that would not stop.
+ */
+export async function stopTestServices(
+  start: string,
+  execute: Execute,
+): Promise<readonly string[]> {
+  const left: string[] = [];
+  for await (const file of new Bun.Glob(`*/${TEST_COMPOSE_PATH}`).scan({ cwd: start })) {
+    const down = `docker compose -f ${file} down --volumes`;
+    const { code, output } = await execute(down, start);
+    if (code !== 0) left.push(`${down} exited ${String(code)}: ${output.trim().slice(-300)}`);
+  }
+  return left;
 }
 
 if (import.meta.main) {
@@ -170,20 +270,26 @@ if (import.meta.main) {
     TUTORIALS.map(async (path) => ({ path, text: await Bun.file(join(root, path)).text() })),
   );
   const start = await mkdtemp(join(tmpdir(), 'tutorial-run-'));
-  // Removed before the report: `report` exits the process, so a `finally` after it never runs.
-  const outcome = await runTutorials(pages, shellExecute(root), start).finally(() =>
-    rm(start, { recursive: true, force: true }),
-  );
+  const execute = shellExecute(root);
+  let left: readonly string[] = [];
+  // Before the report: `report` exits the process, so a `finally` after it never runs.
+  const outcome = await runTutorials(pages, execute, start).finally(async () => {
+    left = await stopTestServices(start, execute);
+    await rm(start, { recursive: true, force: true });
+  });
   report(
     {
       ok: outcome.findings.length === 0,
       script: SCRIPT,
       summary:
         outcome.findings.length === 0
-          ? `tutorials 1–4 ran as written: ${String(outcome.ran)} step(s), ${String(outcome.skipped.length)} marked no-run`
-          : `a tutorial diverged after ${String(outcome.ran)} step(s)`,
+          ? `Getting started and tutorials 1–4 ran as written: ${String(outcome.ran)} step(s), ${String(outcome.skipped.length)} marked no-run`
+          : `a page diverged after ${String(outcome.ran)} step(s)`,
       findings: outcome.findings,
-      lines: outcome.skipped.map((one) => `  no-run   ${one}`),
+      lines: [
+        ...outcome.skipped.map((one) => `  no-run   ${one}`),
+        ...left.map((one) => `  still up ${one}`),
+      ],
       data: { ran: outcome.ran, skipped: outcome.skipped },
     },
     args.json,

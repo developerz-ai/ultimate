@@ -19,6 +19,7 @@ import { diffConsumers } from './diff-consumers';
 import { diffEntities } from './diff-entities';
 import { diffMounts } from './diff-mounts';
 import { diffActions, diffQueries } from './diff-operations';
+import { ruleLabels } from './diff-policy';
 import { diffErrorCodes, diffPolicies } from './diff-registries';
 import { diffRoutes } from './diff-routes';
 import { diffSubjects } from './diff-subjects';
@@ -39,6 +40,11 @@ export interface ManifestDiff {
    * empty or not; optional for a diff written by hand.
    */
   readonly exposed?: readonly ManifestChange[];
+  /**
+   * The policies that moved in a way the manifest cannot judge: neither breaking nor additive, and
+   * `internal` for want of a better word. Listed apart, and always listed, as `exposed` is.
+   */
+  readonly undecided?: readonly ManifestChange[];
   readonly hasBreaking: boolean;
 }
 
@@ -71,9 +77,16 @@ export function diffManifest(before: Manifest, after: Manifest): ManifestDiff {
   changes.push(...diffConsumers(before.consumers ?? [], after.consumers ?? []));
   changes.push(...diffSubjects(before.subjects ?? [], after.subjects ?? []));
   changes.push(...diffEntities(before.entities, after.entities));
-  changes.push(...diffPolicies(before.policies, after.policies));
+  // Both registries list each rule's label beside the permissions, and a label is judged with the
+  // operation that carries it: `and(a, b)` leaving the list is not a permission removed.
+  const labels = ruleLabels(
+    [before, after].flatMap((one) => [...one.actions, ...one.queries, ...(one.channels ?? [])]),
+  );
+  const policies = (one: Manifest) => one.policies.filter((p) => !labels.has(p.permission));
+  const permissions = (one: Manifest) => one.permissions.filter((name) => !labels.has(name));
+  changes.push(...diffPolicies(policies(before), policies(after)));
   changes.push(...diffErrorCodes(before.errorCodes, after.errorCodes));
-  changes.push(...diffNamedSet('permissions', before.permissions, after.permissions));
+  changes.push(...diffNamedSet('permissions', permissions(before), permissions(after)));
   changes.push(...diffNamedSet('locales', before.locales, after.locales, 'additive'));
 
   const sorted = [...changes].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -84,6 +97,7 @@ export function diffManifest(before: Manifest, after: Manifest): ManifestDiff {
     additive: sorted.filter((c) => c.kind === 'additive'),
     internal: sorted.filter((c) => c.kind === 'internal'),
     exposed: sorted.filter((c) => c.exposes !== undefined),
+    undecided: sorted.filter((c) => c.undecided === true),
     hasBreaking: breaking.length > 0,
   };
 }

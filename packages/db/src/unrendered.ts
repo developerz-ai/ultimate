@@ -18,7 +18,7 @@ export interface UnrenderedDeclaration {
   readonly kind: 'default' | 'invariant';
   /** The physical table it was declared on. */
   readonly table: string;
-  /** The column or the invariant it was declared on. */
+  /** The column or the invariant it was declared on, or the tenant policy an owner wrote. */
   readonly name: string;
   /** What was declared and why nothing was written. One line. */
   readonly cause: string;

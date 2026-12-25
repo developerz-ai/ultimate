@@ -17,6 +17,7 @@ import {
   writeActionAnswer,
 } from './action-answer';
 import { defOf } from './invoke';
+import { holdsSecret } from './landing-secret';
 import type { NativeDownload } from './native-download';
 import { downloadResponse } from './native-download';
 
@@ -125,6 +126,26 @@ function formPage(req: UltimateRequest): string | undefined {
 const isRefusal = (facts: { readonly code: string; readonly status: number }): boolean =>
   facts.status >= 400 && facts.status < 500 && facts.code !== 'X_UNAUTHENTICATED';
 
+/** Where an accepted post landed, before its id is put on it: what a copy of the post is given. */
+export interface Landing {
+  readonly to: string;
+  readonly status: RedirectStatus;
+  readonly id: string;
+}
+
+export interface NativeOutcome {
+  readonly response: Response;
+  /** Only when landing there again IS the answer, and the address may rest: see `keepable`. */
+  readonly landing?: Landing;
+}
+
+/** What the answer's own headers say so far; the rate limit's are this request's, never the action's. */
+const headersSaid = (headers: Headers): string =>
+  JSON.stringify([...headers].filter(([name]) => !name.startsWith('ratelimit-')));
+
+/** Whether landing at `to` again says all the first answer said, and `to` may rest in the store. */
+const keepable = (to: string): boolean => withSubmission(to, '') !== undefined && !holdsSecret(to);
+
 /**
  * Run the call and answer the browser. A `setRedirect()` inside `handle` still wins for success —
  * the one per-request fact `success(output)` or `download(output)` cannot see (a sign-in's `next`).
@@ -136,8 +157,9 @@ export async function answerNatively(
   call: () => Promise<unknown>,
   /** The input the route read: the form's text coerced toward the schema, the URL's values with it. */
   submitted: unknown,
-): Promise<Response> {
+): Promise<NativeOutcome> {
   const id = newSubmissionId();
+  const saidBefore = headersSaid(req.ctx.headers);
   let output: unknown;
   try {
     // The handler runs as an answer to THIS post: `ctx.submission.id` is the id the redirect will
@@ -168,22 +190,27 @@ export async function answerNatively(
     );
     const response = answered(to, id, 303, refusal);
     response.headers.set(CLIENT_NAVIGATION_REFUSED_HEADER, '1');
-    return response;
+    return { response };
   }
+  // A cookie or a header the handler wrote (a session, `Clear-Site-Data`) is part of its answer.
+  const whole = headersSaid(req.ctx.headers) === saidBefore;
   const asked = takeRedirect(req.ctx);
   const success = { action: name, outcome: 'success' } as const;
-  if (asked !== undefined) return answered(asked.location, id, asked.status, success);
+  const landed = (to: string, status: RedirectStatus): NativeOutcome => {
+    const response = answered(to, id, status, success);
+    return whole && keepable(to) ? { response, landing: { to, status, id } } : { response };
+  };
+  if (asked !== undefined) return landed(asked.location, asked.status);
   // The file IS the answer: nothing lands, so no id and no flash rides with it.
   const file = native.download?.(output);
-  if (file !== undefined) return downloadResponse(name, file);
+  if (file !== undefined) return { response: downloadResponse(name, file) };
   // Committed: an unfollowable target still answers, on the form's page, else the site's root.
-  return answered(
-    landing(native.success(output), req.url) ?? formPage(req) ?? '/',
-    id,
-    303,
-    success,
-  );
+  return landed(landing(native.success(output), req.url) ?? formPage(req) ?? '/', 303);
 }
+
+/** A copy of an accepted post (`form-gate.ts`): the same page, the same id, and the flash says so. */
+export const landAgain = (name: string, { to, status, id }: Landing): Response =>
+  answered(to, id, status, { action: name, outcome: 'success', repeated: true });
 
 /**
  * The redirect carrying the submission's id, with its flash. A target that is not a path on this

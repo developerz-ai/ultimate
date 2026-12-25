@@ -23,9 +23,9 @@ export interface ActorChangeDeps {
 /** The `onActor` a grant sweep calls once per socket whose grant was refreshed. */
 export function actorChangeHandler(
   deps: ActorChangeDeps,
-): (socketId: string, actor: Actor) => Promise<void> {
+): (socketId: string, actor: Actor, decided?: () => void) => Promise<void> {
   const hasRoster = (name: Topic): boolean => deps.hub.channelOf(name)?.channel.events === true;
-  return async (socketId, actor) => {
+  return async (socketId, actor, decided) => {
     const socket = deps.sockets.get(socketId);
     if (!socket) return;
     const rooms = new Set(deps.hub.topicsOf(socket).filter(hasRoster));
@@ -33,7 +33,7 @@ export function actorChangeHandler(
     // registry re-decides every live subscription (refusing each one it drops under its sid)
     // and desyncs the survivors, so the next delivery re-snapshots them under the new
     // authority rather than the old window.
-    for (const name of await deps.hub.onActorChange(socket, actor)) {
+    for (const name of await deps.hub.onActorChange(socket, actor, decided)) {
       // A dropped seat is SAID: unsaid, the client kept rendering the channel as live.
       const sid = deps.channelSids.sidOf(socket, name);
       deps.channelSids.delete(socket, name);
@@ -51,6 +51,6 @@ export function actorChangeHandler(
       if (deps.presence && rooms.has(name))
         detach(deps.presence.leave(name, socket.id), 'presence.leave', name);
     }
-    await deps.registry.reauthorize(socket);
+    await deps.registry.reauthorize(socket, decided);
   };
 }

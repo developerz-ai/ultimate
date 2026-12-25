@@ -50,10 +50,10 @@ describe('unit · nextSchemaStep', () => {
   const plan = async (stamped = true) =>
     nextSchemaStep({ catalog: await readFrameworkCatalog(client), stamped, ran: NONE });
   /** Run `ddl`, read the plan, and put the schema back. */
-  const planAfter = async (ddl: string) => {
+  const planAfter = async (...ddl: readonly string[]) => {
     await client.execute(raw('begin'));
     try {
-      await client.execute(raw(ddl));
+      for (const statement of ddl) await client.execute(raw(statement));
       return (await plan()).map(({ target }) => target);
     } finally {
       await client.execute(raw('rollback'));
@@ -84,13 +84,15 @@ describe('unit · nextSchemaStep', () => {
     ).toEqual([{ kind: 'column', table: 'x_jobs', name: 'progress' }]);
   });
 
-  test('a missing table comes back whole, with the indexes that follow it', async () => {
-    expect(await planAfter('drop table x_idempotency')).toEqual([
-      { kind: 'table', name: 'x_idempotency' },
-      { kind: 'index', name: 'x_idempotency_created_at_idx', table: 'x_idempotency' },
-      { kind: 'column', table: 'x_idempotency', name: 'tx_bound' },
-      { kind: 'column', table: 'x_idempotency', name: 'redacted' },
-    ]);
+  test('a missing table comes back whole, with the indexes and columns that follow it', async () => {
+    const own = FRAMEWORK_STATEMENTS.map(({ target }) => target).filter(
+      (target) =>
+        (target.kind === 'table' && target.name === 'x_idempotency') ||
+        ('table' in target && target.table === 'x_idempotency'),
+    );
+    expect(new Set(own.map(({ kind }) => kind))).toEqual(new Set(['table', 'index', 'column']));
+    expect(own[0]?.kind).toBe('table');
+    expect(await planAfter('drop table x_idempotency')).toEqual(own);
   });
 
   test('superseded unique indexes leave with the one that replaces them, never before it', async () => {
@@ -101,6 +103,21 @@ describe('unit · nextSchemaStep', () => {
       { kind: 'drop-index', name: 'x_jobs_name_idempotency_live_idx' },
       { kind: 'index', name: 'x_jobs_name_tenant_idempotency_live_idx', table: 'x_jobs' },
     ]);
+  });
+
+  test('an INVALID index is dropped in a step of its own, so its rebuild lets reads through', async () => {
+    const invalid = (name: string) =>
+      `update pg_index set indisvalid = false where indexrelid = '${name}'::regclass`;
+    expect(await planAfter(invalid('x_accounts_user_id_idx'))).toEqual([
+      { kind: 'drop-index', name: 'x_accounts_user_id_idx' },
+    ]);
+    // Before the superseded one leaves with it: `if not exists` would find the INVALID one there.
+    expect(
+      await planAfter(
+        'create index x_jobs_name_idempotency_live_idx on x_jobs (name)',
+        invalid('x_jobs_name_tenant_idempotency_live_idx'),
+      ),
+    ).toEqual([{ kind: 'drop-index', name: 'x_jobs_name_tenant_idempotency_live_idx' }]);
   });
 
   test('a setting a hand reset, or changed, is written again', async () => {

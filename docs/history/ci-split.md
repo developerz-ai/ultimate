@@ -64,15 +64,15 @@ servers a `services:` block cannot start.
 
 | Job | Runners | What one runner does |
 |---|---|---|
-| `gate` | 13 | one part of the framework gate: `unit`, `contract` and `job` in seven shards against one Postgres, `live` in three against every server, `e2e` in two, `static` (the compiler, then the static steps beside `eval`) — as of 2026-12-23, below |
+| `gate` | 13 | one part of the framework gate: `unit`, `contract` and `job` in seven shards against one Postgres, `live` in three against every server, `e2e` in two, `static` (the compiler, then the static steps beside `eval`) — as of 2026-12-24, below |
 | `verify` | 1 | `x verify merge` over the parts — the framework gate's verdict. `release.yml` reads the whole run's conclusion, which includes it (2026-10-03) |
 | `reference-app-verify` | 3 | one tracked app: build, gate, ratchet — the docs site the third since 2026-11-06 (plan 101, 42-adopt-docs-site) |
 | `scaffold-smoke` | 5 | one scaffold per runner: default, `--no-example`, and one per `x new --shape` (`api`, `blog`, `dashboard` since 2026-11-06), held to `NEW_SHAPES` by `scripts/ci-workflow-shape.test.ts` |
-| `packages` | 6 + 1 | each unit tested and covered alone; `cli` cut into weight-band parts, three on 2026-12-23, a shard each, the other 32 units on three more; `packages (merge)` folds the parts and judges `cli` (2026-11-17 and 2026-12-23, below) |
+| `packages` | 8 + 1 | each unit tested and covered alone; `cli` cut into weight-band parts, four on 2026-12-24, a shard each, the other 32 units on four more; `packages (merge)` folds the parts and judges `cli` (2026-11-17 and 2026-12-24, below) |
 | `container` | 1 | unchanged |
 | `deploy-proof` | 1 | `main`, and a pull request whose diff touches a deciding path (2026-11-19, below) |
 | `fault-drills` | 1 | `x drill` on `examples/dummy` against one Postgres: `pg-blackhole`, `worker-sigkill`, `web-sigterm` — added 2026-11-06, below |
-| `release-rehearsal` | 1 | pull requests only: on a diff touching `scripts/`, the CLI's templates, codemods or upgrade, or any `package.json`, `release.ts --bump minor --rehearse` stamps the next minor in the runner's checkout (never committed) and the version-sensitive suites run against it — a test that bakes the current version breaks here, not on the release PR (added 2026-11-15) |
+| `release-rehearsal` | 2 | pull requests only: on a diff touching `scripts/`, the CLI's templates, codemods or upgrade, or any `package.json`, `release.ts --bump minor --rehearse` stamps the next minor in the runner's checkout (never committed) and the version-sensitive suites run against it — a test that bakes the current version breaks here, not on the release PR (added 2026-11-15; two shards since 2026-12-24) |
 | `windows` | 1 | native Windows in PowerShell: lint, typecheck, a path-heavy unit subset, a scaffold smoke — added 2026-10-05, below |
 | `changes` | 1 | can this diff reach the six jobs that read no prose? — added 2026-11-07, below |
 | `tested` | 1 | a push only: did a green pull-request run already test this tree? Skipped on every other event since 2026-12-23, below |
@@ -515,16 +515,87 @@ OpenSSF Scorecard, 2026-12-22: Token-Permissions 0, Dangerous-Workflow 0, Pinned
 | top-level writes: `actions-cache.yml`, `bench.yml`, `wiki.yml` (and `issues` in `registry-audit.yml`) | fixed: `permissions: {}` at the top, the grant on the job |
 | job-level writes: `next-sync.yml`, `release-tag.yml`, `security-channel.yml` | needed, and warnings only. What was wrong beside them is fixed: a job whose token moves the repository no longer runs a dependency's install script (`bench` split in two; the advisory and prune jobs take Bun alone) |
 | "untrusted checkout": `deploy-docs-site.yml`, `deploy-social-demo.yml`, `release-tag.yml` | false positive. The check reads the `ref` and not the job's `if`: each needs a green `ci` run, started by a push or a dispatch, of this repository, on `main` (or a release line). A fork's pull request starts none of them; the test evaluates each `if` against one. The score stays 0 on all three until the ref is spelt another way, which would buy no safety |
-| `npm install -g npm@11.5.2` in `release.yml` | kept: `npm install` takes no hash, the version is exact, and that job is the publisher |
+| `npm install -g npm@11.5.2` in `release.yml` | fixed 2026-12-24: the tarball is downloaded, held to a committed sha512 and installed `--offline`; npm bundles its own dependencies, so that one file is all of it. Scorecard matches `npm install` by name and may still list the line |
+
+## Weights from eleven runs, not one, 2026-12-24
+
+The first green runs on the 2026-12-23 layout: 51397808847, 51443991086, 51492580464, 51493047633,
+51494474961, 51496632857, 51497574031, 51513053128, 51518377204, 51521944069, 51528462502. Seconds
+per job; a merge (`verify` 13–30, `packages (merge)` 11–19) follows the first three rows:
+
+| Job | Range (mean) |
+|---|---|
+| `packages (1/6)`, `cli#1/3` beside three small units | 230–371 (274) |
+| the other five `packages` shards | 142–266 (196) |
+| `gate (e2e-2)` / `gate (e2e-1)` | 224–260 (245) / 97–132 (112) |
+| `gate (unit-N)`, the slowest of seven in each run | 211–266 (232) |
+| `reference-app-verify (examples/dummy)` | 211–287 (239), `e2e` 137–179 of it |
+| `windows` | 153–259 (228) |
+| `deploy-proof`, when due | 250–284 (265), beside the gate |
+| set-up, any Ubuntu job | checkout 3–5, setup 4–6, release tags 1–2, services 7–9 past setup |
+
+A pull request's first attempt took 294–486 s, mean 376. All eight ended in `packages (merge)`, seven
+of them behind `cli#1/3`. Set-up has nothing left to give and no two jobs build the same app: the
+time was in three deals made on weights that were stale or missing.
+
+| Change | Why |
+|---|---|
+| `scripts/lib/ci/test-weights.json` is each file's median over the eleven runs (`scripts/test-weights.ts` takes one directory a run) | it was one run of 2026-11-16: 850 of 5,082 files unknown to it, 365 of them `cli`'s. One runner is up to 35% off the mean, so one run is one draw. `test-timings-*` artifacts are kept 7 days, as the documents they pair with |
+| a part of a cut unit is weighed by its files' weights alone, `PART_MS` 525 s of them | the parts cost 970, 704 and 564 core-seconds, 1.32, 1.25 and 1.26 of what they weigh on fresh weights, at 116, 513 and 713 files: the 0.89 s a file added on 2026-12-23 had fitted the stale weights, and it moved the cut onto the heaviest part |
+| `packages` 6 → 8 shards; `cli` is four parts of ~140 s | on six, three parts of ~188 s left the slowest runner past five minutes with its queue and merge |
+| `e2e` dealt on `scripts/lib/ci/e2e-weights.json` | no CI part times an `e2e` file, so the two shards were cut by count: 86 and 223 s of suite, `upgrade` (85 s) and `six-deploys` (52 s) in one. Dealt: 155 and 155 |
+
+The same files run as often: over one tree, the seven, three and two gate shards and the 36
+scheduled coverage units hold the same multiset of paths on the old weights and the new
+(5,007 `unit`, 23 `contract`, 62 `job`, 275 `live`, 69 `e2e`, 5,363 under coverage).
+
+`cli` folded from its four parts on one machine reads 96.5% lines and 94.79% functions, over its pin
+(95 / 94.3); three parts read 94.86% functions on CI.
+
+Expected, not yet run on a runner: 6,000 draws from the runs' own queues and runner factors.
+
+| Layout | Wall, mean / p90 | `verify` | `packages (merge)` | under 300 s |
+|---|---|---|---|---|
+| before | 340 / 379 | 295 | 335 | 8% |
+| after | 288 / 312 | 272 | 258 | 77% |
+
+Runners: 36 → 38 jobs on a pull request away from the scaffold code.
+
+Not done:
+
+| What | Why |
+|---|---|
+| `reference-app-verify (examples/dummy)` in two, its `e2e` sharded | ~4 s of mean wall for a runner, and `x verify` judges a mostly skipped suite on a whole run only, so the split would lose a check |
+| `windows` in two | ~6 s for a second Windows runner that repeats 35 s of checkout and setup |
+| `scaffold-typecheck-shapes.contract.test.ts`, 39 s | one file is one worker: the shard that holds it waits ~25 s for it alone. Two parts in `SCAFFOLD_PARTS` end that |
+
+## One release line, 2026-12-24
+
+Only the latest major is released, from `main`. The lane an older major had (`release/<major>.x` in
+two triggers, a check in `release-tag.yml`, `scripts/lib/release-lane.ts`) is gone. What refuses an
+older major now:
+
+| Where | Refuses |
+|---|---|
+| `release-tag.yml`, trigger and `if` | cuts from `main` alone. `workflow_run` runs main's copy, so it holds an old line whose own `ci.yml` still runs |
+| `release.yml` `check` | a tag whose commit is not on `main` (a prerelease: `main` or `next`), and a version whose major is under npm's `latest` (`scripts/dist-tag.ts`, `X_RELEASE_VERSION_INVALID`), both before the publish job |
+| `scripts/release.ts` | a bump on any `release/*` branch (`X_RELEASE_BRANCH_NAME`), or of an older major than `origin/main` stamps |
+
+`servingTag` still answers `maint-<major>` for a tree on an older major. That is the daily audit's:
+answered `latest`, its fix line on an old checkout would be `npm dist-tag add … latest`
+(`scripts/registry-audit-maint.test.ts`). Nothing publishes under it.
+
+A tag runs its own copy of `release.yml`. One pushed by hand on an old line, and dispatched there by
+hand, still publishes under that line's `maint-<major>`, never `latest`; no file on `main` can stop it.
 
 ## The other workflows
 
 Moved out of root `CLAUDE.md` on 2026-11-03 to make room for the facts `AGENTS.md` carried alone
-when it became a symlink to `CLAUDE.md`. `ci.yml` runs on pushes to `main`, `next` and `release/*`.
+when it became a symlink to `CLAUDE.md`. `ci.yml` runs on pushes to `main` and `next`.
 
 | Workflow | Trigger → what it does |
 |---|---|
-| `release-tag.yml` | green `ci` push of a release commit to `main` or `release/*` at an untagged version → annotated tag, Release, `release.yml` dispatched |
+| `release-tag.yml` | green `ci` push of a release commit to `main` at an untagged version → annotated tag, Release, `release.yml` dispatched |
 | `release.yml` | that dispatch or a **published** Release → npm via OIDC, after `check` |
 | `registry-audit.yml` | daily → a `registry-drift` issue on disagreement, retitled to the current gap, closed by the next clean run |
 | `actions-cache.yml` | daily (05:37 UTC; hourly until 2026-12-23, below) + dispatch → `scripts/actions-cache-prune.ts --apply`: deletes cache entries a newer one supersedes; one `actions-cache` issue while over the 8 GB budget, closed by the next clean run (added 2026-11-18, when CodeQL's ~1.1 GB overlay base per `main` push filled the 10 GB cap) |
@@ -541,4 +612,4 @@ when it became a symlink to `CLAUDE.md`. `ci.yml` runs on pushes to `main`, `nex
 | `compat.yml` | weekly (Sat 03:41 UTC) + dispatch → the gate's `unit` and `live` on Bun latest and canary, Postgres 16/17/18 and Solid's newest 1.x, 30 jobs; one `compat` issue per red cell, closed by its next green run (`scripts/compat.ts`). Not a gate; `issues: write` on the filing job alone; its conclusion is `scripts/health.ts`'s `compat` row (added 2026-11-16) |
 | `ci-nightly.yml` | a scheduled `ci` run on `main` finishing → one `ci-nightly` issue naming the red jobs, retitled and commented each red night, closed by the next green one; no checkout (added 2026-11-27) |
 | `codeql.yml` | push to `main` or a PR, prose (`docs/**`, `wiki/**`, `**/*.md`) ignored, weekly (Mon 04:13 UTC) → CodeQL for `javascript-typescript` and `actions`; replaces the repository's default setup, which must be switched off once it lands (added 2026-11-27) |
-| `next-sync.yml` | weekly (Mon 04:41 UTC) + dispatch → merges `main` into `next`, pushes, dispatches `ci.yml` there (a job-token push starts no workflow); a conflict, or a merge carrying `.github/workflows/` changes the job token may not push, fails the run and opens one `next-sync: main is not merged into next` issue (with the maintainer's exact push command), closed by the next clean run; an optional `NEXT_SYNC_TOKEN` secret (contents + workflows write) lets it push those too. `contents: write` + `actions: write` on the merge job (no install, no repo code), `issues: write` on the report job alone (added 2026-11-16) |
+| `next-sync.yml` | weekly (Sun 04:41 UTC) + dispatch → merges `main` into `next`, pushes, dispatches `ci.yml` there (a job-token push starts no workflow); a conflict, or a merge carrying `.github/workflows/` changes the job token may not push, fails the run and opens one `next-sync: main is not merged into next` issue (with the maintainer's exact push command), closed by the next clean run; an optional `NEXT_SYNC_TOKEN` secret (contents + workflows write) lets it push those too. The merge job reads only; `contents: write` + `actions: write` on the push job (no repo code), `issues: write` on the report job (added 2026-11-16). A blocked week stays red: #1747 would have ended it green with the issue open, so a hand-closed issue read as a healthy `next`, and the reason given, a required check, is not so (`main` requires `verify` and the review) |

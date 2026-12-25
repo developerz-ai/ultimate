@@ -112,6 +112,7 @@ unitTest(
       member: {
         id: '00000000-0000-4000-8000-00000000e103',
         orgId: ORG,
+        userId: '00000000-0000-4000-8000-00000000e104',
         email: 'owner@acme.example',
         name: 'Owner',
         role: 'owner',

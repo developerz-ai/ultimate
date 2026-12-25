@@ -103,46 +103,58 @@ export const corpusHash = (files: readonly string[]): string => {
 /** Per-file durations in ms — `{ "path": ms }`, as in Bun's `--timings` file's `files`. */
 export type Timings = Readonly<Record<string, number>>;
 
+/** What a file costs by `timings`; one they do not know, their median. Without timings, 1. */
+function costBy(files: readonly string[], timings: Timings): (file: string) => number {
+  const known = files
+    .map((file) => timings[file])
+    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
+    .sort((a, b) => a - b);
+  const median = known.length === 0 ? 1 : (known[Math.floor(known.length / 2)] as number);
+  return (file) => {
+    const ms = Object.hasOwn(timings, file) ? timings[file] : undefined;
+    return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : median;
+  };
+}
+
 /**
- * Which files shard `index` of `total` runs. Round-robin over the sorted list by default — every
- * shard gets a slice of every directory. With `timings`, greedy longest-first: each file, slowest
- * first (ties by path), goes to the shard with the least total so far (ties to the lowest index);
- * a file the timings do not know is costed at their median, so a new file cannot pile onto one job.
+ * Which files shard `index` of `total` runs. Greedy longest-first: each group, costliest first (ties
+ * by path), goes to the shard with the least total so far (ties to the lowest index). A group costs
+ * the sum of its files by `timings`; a file they do not know costs their median, so a new file
+ * cannot pile onto one job. Without timings every file costs the same.
+ *
+ * `groups` are files no split may part, and default to one file each — without timings that is
+ * round-robin over the sorted list. An app's unit step hands the processes of its coverage run
+ * (`coverageSlices`): a file's function coverage is the best ONE process reached, so its tests on
+ * two runners would read lower than on one.
  */
 export function shardFiles(
   files: readonly string[],
   spec: ShardSpec,
-  timings?: Timings,
+  timings: Timings = {},
+  groups: readonly (readonly string[])[] = [...new Set(files)].map((file) => [file]),
 ): ShardFacts {
   const sorted = [...new Set(files)].sort();
-  const hash = corpusHash(sorted);
-  let picked: string[];
-  if (timings === undefined) {
-    picked = sorted.filter((_, position) => position % spec.total === spec.index - 1);
-  } else {
-    const known = sorted
-      .map((file) => timings[file])
-      .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
-      .sort((a, b) => a - b);
-    const median = known.length === 0 ? 1 : (known[Math.floor(known.length / 2)] as number);
-    const cost = (file: string): number => {
-      const ms = Object.hasOwn(timings, file) ? timings[file] : undefined;
-      return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : median;
-    };
-    const order = [...sorted].sort((a, b) => cost(b) - cost(a) || (a < b ? -1 : a > b ? 1 : 0));
-    const loads = Array.from({ length: spec.total }, () => 0);
-    const owner = new Map<string, number>();
-    for (const file of order) {
-      let best = 0;
-      for (let shard = 1; shard < spec.total; shard += 1) {
-        if ((loads[shard] as number) < (loads[best] as number)) best = shard;
-      }
-      loads[best] = (loads[best] as number) + cost(file);
-      owner.set(file, best);
-    }
-    picked = sorted.filter((file) => owner.get(file) === spec.index - 1);
+  const cost = costBy(sorted, timings);
+  const order = groups
+    .map((group) => ({
+      first: [...group].sort()[0] ?? '',
+      group,
+      cost: group.reduce((sum, file) => sum + cost(file), 0),
+    }))
+    .sort((a, b) => b.cost - a.cost || (a.first < b.first ? -1 : a.first > b.first ? 1 : 0));
+  const loads = Array.from({ length: spec.total }, () => 0);
+  const picked = new Set<string>();
+  for (const { group, cost: load } of order) {
+    const lightest = loads.indexOf(Math.min(...loads));
+    loads[lightest] = (loads[lightest] as number) + load;
+    if (lightest === spec.index - 1) for (const file of group) picked.add(file);
   }
-  return { index: spec.index, total: spec.total, corpusHash: hash, files: picked };
+  return {
+    index: spec.index,
+    total: spec.total,
+    corpusHash: corpusHash(sorted),
+    files: sorted.filter((file) => picked.has(file)),
+  };
 }
 
 /** A timings file, or a refusal naming it — a CI job must not silently fall back to round-robin. */

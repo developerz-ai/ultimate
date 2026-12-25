@@ -1,4 +1,4 @@
-// The one ordered list: every `codemods/<id>.ts` beside it is in it once, ids are unique, each
+// The one ordered list: every `codemods/<id>.ts` beside it is in it once under that id, each
 // `since` is a plain release, and the list is written in the order the engine runs it.
 
 import { describe, expect, test } from 'bun:test';
@@ -21,7 +21,9 @@ describe('unit · codemods, the list', () => {
       // A helper a codemod imports (`runtime-pin-lines.ts`) exports none, and is no codemod.
       if (module.codemod === undefined) continue;
       files.push(file);
-      listed.push(CODEMODS.filter((codemod) => module.codemod === codemod).length);
+      // By its file's name: `scripts/template-codemods-repaired.ts` finds a codemod's module by its id.
+      const named = CODEMODS.filter((codemod) => `${codemod.id}.ts` === file);
+      listed.push(named.filter((codemod) => module.codemod === codemod).length);
     }
     expect(files.length).toBeGreaterThan(0);
     expect(Object.fromEntries(files.map((file, i) => [file, listed[i]]))).toEqual(

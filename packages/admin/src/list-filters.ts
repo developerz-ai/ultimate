@@ -155,6 +155,33 @@ function scalarOf(field: AdminField, raw: unknown): Scalar | Refusal {
 const isRefusal = (value: unknown): value is Refusal =>
   typeof value === 'object' && value !== null && 'cause' in value;
 
+/** The kinds that hold whole numbers, whichever control draws them: a range, a text box, a key. */
+const WHOLE_KINDS: ReadonlySet<string> = new Set(['integer', 'bigint']);
+/** The entity's own spelling of one (`operand-value.ts`): what it accepts is never refused here. */
+const WHOLE = /^\s*[+-]?\d+\s*$/;
+
+/**
+ * A number with a fraction, asked of a whole-number column — or one spelled so the entity reads it
+ * as such (`1e1`). Text that is no number stays: it equals no row, as text that is no uuid does.
+ */
+const isFractionOf = (field: AdminField, value: Scalar): boolean => {
+  if (!WHOLE_KINDS.has(field.columnKind ?? '')) return false;
+  if (typeof value === 'number') return !Number.isInteger(value);
+  return (
+    typeof value === 'string' &&
+    value.trim() !== '' &&
+    !WHOLE.test(value) &&
+    Number.isFinite(Number(value))
+  );
+};
+
+/** One value of the field's own type, refused HERE: past it, the entity calls it a broken row. */
+const checkedScalar = (field: AdminField, raw: unknown): Scalar | Refusal => {
+  const value = scalarOf(field, raw);
+  if (isRefusal(value) || !isFractionOf(field, value)) return value;
+  return { cause: `takes a whole number, got ${typeof raw === 'number' ? raw : shown(raw)}` };
+};
+
 const filterValueOf = (
   field: AdminField,
   op: FilterOp,
@@ -164,7 +191,7 @@ const filterValueOf = (
     const list: readonly unknown[] = Array.isArray(raw) ? raw : [raw];
     const out: string[] = [];
     for (const one of list) {
-      const scalar = scalarOf(field, one);
+      const scalar = checkedScalar(field, one);
       if (isRefusal(scalar)) return scalar;
       out.push(String(scalar));
     }
@@ -175,7 +202,7 @@ const filterValueOf = (
   if (op === 'is-null') {
     return TRUTH.get(last) ?? { cause: `takes true or false, got ${shown(last)}` };
   }
-  return scalarOf(field, last);
+  return checkedScalar(field, last);
 };
 
 export interface AskedFilter {

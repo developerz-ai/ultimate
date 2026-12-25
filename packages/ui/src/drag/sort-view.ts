@@ -3,7 +3,7 @@
 // every rule is tested under `dir="rtl"` with plain numbers.
 
 import type { Direction } from '@ultimat3/core';
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 
 /** One column of a board, or the single group of a list. `id` is what `onMove` names. */

@@ -123,9 +123,11 @@ Tier 1. Tagged caching + THE invalidation graph.
   skew between pods; never score by the bare expiry. Changing the layout bumps the segment (`t2`)
   rather than migrating.
 - **Every tier stores codec TEXT, never the caller's object** (`value-codec.ts`: JSON + tagged
-  `Date`/`bigint`/`Map`/`Set`, app `$x` keys escaped). One shape whichever tier hit, no shared
+  `Date`/`bigint`/`Map`/`Set`/bytes/`URL`/`NaN`…, app `$x` keys escaped). One shape whichever tier hit, no shared
   mutable reference; a cycle, depth > 512 or a bigint > 4096 chars is `X_CACHE_VALUE_UNENCODABLE`
-  at the write. Only `x1:`-marked text is revived; unmarked (pre-codec) is plain `JSON.parse`.
+  at the write. Only marked text is revived; unmarked (pre-codec) is plain `JSON.parse`. `x1:` is the
+  first four tags, byte for byte; any later tag writes `x2:`, a miss to an older pod. A new tag takes a
+  new mark. A built-in no tag carries (`Error`, `RegExp`) warns once per kind (`cache.value.lossy`).
 - **`CacheTier.set` REJECTS, never throws synchronously** — `lruTier`/`memoTier` are
   `async` for that alone.
 - **A bust has no script.** `readBucket` pages `ZSCAN … COUNT 1000` — never a score/offset
@@ -148,8 +150,10 @@ Tier 1. Tagged caching + THE invalidation graph.
 - **The fake holds plain commands as state and never runs Lua** (`redis-fake-fixture.ts`): values,
   sorted sets, `UNLINK`. An `EVAL` other than the lease script throws. Every claim about what a
   script DOES belongs in `redis.live.test.ts`.
-- **The Redis namespace carries the build id by default** (`namespaceFor`, `appVersion()`);
-  `buildId: null` opts out. Changing the layout is a cold cache.
+- **The build is in the VALUE key only** (`valueKeyOf`; `BUILD_ID` as booted, `+ APP_VERSION`), the tag
+  buckets, index and fence are every build's (`namespaceFor`, always `x:dev`: 33.2's, whatever the
+  image): a bust by one build clears all, so a rollback inside the ttl serves nothing old.
+  `buildId: null` opts out (`x:c:`). `redis-builds.test.ts`.
 - **Redis down is a slow miss, never a hang** (`redis-deadline.ts`). Every value-path command gets
   `commandTimeoutMs` (150 ms); one miss parks the value path `REDIS_PARK_MS` (5 s) — commands refuse
   unsent, one clock read, no state machine. A bust NEVER parks and gets 1,000 ms: a skipped bust is
@@ -163,9 +167,9 @@ Tier 1. Tagged caching + THE invalidation graph.
   its own connection, and every connect unsubscribes before it subscribes (Bun keeps the old
   listener: a bare re-subscribe delivers twice) — `redis-pubsub.test.ts`. The inbound half cannot
   re-emit (only it passes `emit: false`), and **skips a shared read tier only for the sender's own
-  scope** (`shared-scopes.ts`): a fenced tier whose `CacheTier.scope` (redis: its namespace, per
-  build) equals what the frame's `SharedTierScopes` names. No scope on either side, or another
-  build's, is a bust — a rolling deploy's two namespaces each need theirs (`broadcast.test.ts`). The edge is still purged. An undeclared inbound tag goes to `report.errors`, never a
+  scope** (`shared-scopes.ts`): a fenced tier whose `CacheTier.scope` (redis: its namespace, every
+  build's) equals what the frame's `SharedTierScopes` names. No scope on either side, or another
+  namespace, is a bust (`broadcast.test.ts`). The edge is still purged. An undeclared inbound tag goes to `report.errors`, never a
   throw.
 - **A `cdn` tier holding `noopPurgeDriver()` reports `skipped`, never keys** (`isNoopPurgeDriver`,
   in `cdn.ts`). **`report.cdn` is what depends; `report.tiers` is what cleared** — `busted` is built

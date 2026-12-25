@@ -70,6 +70,10 @@ export class FakeElement {
     this.attributes.set(name, value);
   }
 
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+
   /** No test here hands an island props, so the wrapper holds no props script. */
   querySelector(): null {
     return null;

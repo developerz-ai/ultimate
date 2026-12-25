@@ -161,6 +161,8 @@ describe('a supervised x dev child stops when what it serves is gone', () => {
         });
         await goneWithin(worker, GONE_WITHIN_MS);
         expect(await supervisor.exited).toBe(1);
+        // Never the database's own refusal: it goes a moment before the root does.
+        expect(logs.seen()).not.toContain('X_DB_UNAVAILABLE');
         expect(logs.seen()).toContain('X_DEV_ROOT_GONE');
       });
     },

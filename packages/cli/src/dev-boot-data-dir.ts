@@ -6,6 +6,7 @@
 import { existsSync, renameSync } from 'node:fs';
 import { renderThrowable } from '@ultimat3/core';
 import { pgliteClient, pgliteDataDir, sql } from '@ultimat3/db';
+import { holdDataDir } from './dev-data-dir-lock';
 import type { Finding } from './output';
 import type { ServiceBinding } from './runtime-bindings';
 
@@ -16,7 +17,7 @@ export const asideName = (dataDir: string, now: Date): string =>
     .replace(/[-:]/g, '')
     .replace(/\.\d+Z$/, 'Z')}`;
 
-/** Whether PGlite opens `dataDir` and answers one statement. Costs a PGlite boot. */
+/** Whether PGlite opens `dataDir` and answers one statement. Costs a PGlite boot. The caller holds it. */
 export async function pgliteOpens(
   dataDir: string,
   extensions: () => Promise<readonly string[]>,
@@ -41,10 +42,32 @@ export interface StartOverOptions<T> {
 }
 
 /**
+ * `dataDir` renamed, when it is this process's to judge and does not open: where it went. Held over
+ * both, and asked for once: a directory another process has open does not open here either, and
+ * was moved from under it.
+ */
+async function setAside(
+  dataDir: string,
+  { opens, now }: Pick<StartOverOptions<unknown>, 'opens' | 'now'>,
+): Promise<string | undefined> {
+  const hold = await holdDataDir(dataDir, undefined, 0).catch(() => undefined);
+  if (hold === undefined) return undefined;
+  try {
+    if (await opens(dataDir)) return undefined;
+    const aside = asideName(dataDir, now());
+    renameSync(dataDir, aside);
+    return aside;
+  } finally {
+    hold.release();
+  }
+}
+
+/**
  * `start()`, and when it fails over an embedded directory that exists and does not open by itself,
  * that directory renamed aside and `start()` once more. Every other failure — an external database,
- * a first boot with nothing on disk, a directory that opens — is rethrown untouched: moving a
- * developer's data is only ever the answer to that data being unreadable. Renamed, never deleted.
+ * a first boot with nothing on disk, a directory that opens or that another process has open — is
+ * rethrown untouched: moving a developer's data is only ever the answer to that data being
+ * unreadable. Renamed, never deleted.
  */
 export async function startOverUnopenable<T>(
   binding: ServiceBinding,
@@ -55,9 +78,9 @@ export async function startOverUnopenable<T>(
   } catch (error) {
     if (binding.mode !== 'embedded') throw error;
     const dataDir = pgliteDataDir(binding.url);
-    if (!existsSync(dataDir) || (await options.opens(dataDir))) throw error;
-    const aside = asideName(dataDir, options.now());
-    renameSync(dataDir, aside);
+    if (!existsSync(dataDir)) throw error;
+    const aside = await setAside(dataDir, options);
+    if (aside === undefined) throw error;
     const notice: Finding = {
       code: 'X_DEV_DATA_UNOPENABLE',
       cause: `the embedded database at ${dataDir} would not open (${renderThrowable(error)}), so it was moved to ${aside} and this boot started an empty one — the app's tables and rows are in the moved directory, not in this database`,

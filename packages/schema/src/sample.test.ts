@@ -4,7 +4,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { AnySchema } from './builder';
-import { describeSampleGap, SAMPLE_ITEMS_MAX, sampleGaps, sampleInput } from './sample';
+import { nodeToJsonSchema } from './json-schema';
+import type { SchemaNode } from './node';
+import { arbitrary, describeSampleGap, SAMPLE_ITEMS_MAX, sampleGaps, sampleInput } from './sample';
 import { SAMPLE_FIXTURES } from './sample-fixture';
 import { t } from './t';
 
@@ -207,6 +209,47 @@ describe('sampleGaps', () => {
     expect(describeSampleGap(schema, 'contact')).toBe('contact (needs at least 30 characters)');
     expect(describeSampleGap(schema, 'site')).toBe('site (needs at most 10 characters)');
     expect(describeSampleGap(schema, 'id')).toBe('id');
+  });
+
+  test('a slug or a cursor whose bounds or pattern the fixed sample misses is drawn from its pattern', () => {
+    // Their pattern IS their validator, so unlike an email's a value walked from it is one.
+    for (const schema of [
+      t.slug.min(10),
+      t.slug.max(3),
+      t.slug.min(40).max(60),
+      t.slug.pattern(/^[a-z]{12}$/),
+      t.cursor.min(20),
+      t.cursor.max(2),
+      t.cursor.pattern(/^c_[0-9a-f]{16}$/),
+    ]) {
+      expect(accepts(schema)).toBe(true);
+      expect(sampleGaps(schema)).toEqual([]);
+      for (let seed = 0; seed < 25; seed += 1) {
+        for (let run = 0; run < 16; run += 1) {
+          const value = arbitrary(schema, { seed, run });
+          expect([seed, run, value, schema.safeParse(value).issues]).toEqual([
+            seed,
+            run,
+            value,
+            undefined,
+          ]);
+        }
+      }
+    }
+  });
+
+  test('a node that says less than its parser is sampled from what it declares instead', () => {
+    // An entity's `decimal()` column: a bare string on the wire, digits to its parser.
+    const node: SchemaNode = { kind: 'string', sampledAs: { kind: 'enum', values: ['1.25'] } };
+    const stating = (stated: SchemaNode): AnySchema => ({ ...t.string, node: stated });
+    expect(sampleInput(stating(node))).toBe('1.25');
+    expect(arbitrary(stating(node), { seed: 3, run: 9 })).toBe('1.25');
+    expect(sampleInput(stating({ ...node, nullable: true }))).toBeNull();
+    // Its gaps are the declared node's own, and nothing of it is published.
+    const unmet = stating({ ...node, sampledAs: { kind: 'string', pattern: '^(?!a)b$' } });
+    expect(sampleGaps(unmet)).toEqual(['(the input)']);
+    expect(describeSampleGap(unmet, '(the input)')).toContain('must match');
+    expect(nodeToJsonSchema(node)).toEqual({ type: 'string' });
   });
 
   test('a schema with no IR owes nothing — there is nothing to be missing', () => {

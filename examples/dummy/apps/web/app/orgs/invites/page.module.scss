@@ -1,0 +1,34 @@
+// The roster: one row per person, their state beside them and the way out at the end.
+
+.roster {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  li {
+    align-items: center;
+    border-block-end: 1px solid rgb(var(--color-line));
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding-block-end: var(--space-3);
+  }
+
+  // On a phone the state and the way out share the second line, one at each end.
+  form {
+    margin-inline-start: auto;
+  }
+}
+
+.person {
+  display: grid;
+  flex: 1 1 22rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  max-inline-size: 28rem;
+}

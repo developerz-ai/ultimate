@@ -3,6 +3,7 @@
 // anything thrown as a failure and logs it, and a redirect is an ordinary answer, not a failure.
 
 import { logger } from '@ultimat3/core';
+import { withPrimaryReads } from '@ultimat3/db';
 import type { RedirectIntent, RequestContext, RouteParams } from '@ultimat3/http';
 import { asCtx, requestAddress, takeRedirect, withAnonymousRequest } from '@ultimat3/http';
 import type { RenderResult, RouteData, RouteEntry } from '@ultimat3/render';
@@ -114,18 +115,6 @@ const isRedirectMarker = (entry: IsrEntry): boolean => {
 };
 
 /**
- * A redirect means the key holds no page. Deleting drops the stale copy, so the next request is a
- * miss and decides again. `markStale` records an invalidation of the key AFTER the regeneration's
- * fence was sampled, and the controller refuses to store a render its fence no longer covers — so
- * the marker this producer returns is never published, and never served from the store.
- */
-async function dropPage(isr: IsrController, key: string): Promise<void> {
-  // Awaited, so the producer returns only once a shared store has dropped it too.
-  await isr.store().delete(key);
-  await isr.markStale(key);
-}
-
-/**
  * `isr`: a store hit is answered WITHOUT `load` — resolving it before the mode choice, as every
  * other mode does, made each hit cost a full SSR's database work. So `load` and its redirect live
  * inside the producer, which runs on a miss and on a stale page's regeneration.
@@ -168,7 +157,7 @@ export async function isrOutcome(arrived: IsrRequest): Promise<IsrOutcome> {
   let decided: RedirectIntent | undefined;
   // `{ html, status }`, never the bare string: the entry stores the status beside the HTML and
   // serves it on every hit, so a 404 under `isr` is a 404 for its whole TTL.
-  const served = await isr.serve(key, () =>
+  const render = () =>
     withAnonymousRequest(ctx, new URL(data.url), async (scope) => {
       const loaded = await routeDataFor(entry.config, data);
       const to = takeRedirect(scope);
@@ -182,10 +171,16 @@ export async function isrOutcome(arrived: IsrRequest): Promise<IsrOutcome> {
       // Set by THIS request's producer only. On a stale page it runs behind the answer, and when it
       // has already decided by the time `serve` returns, the redirect is still this request's own.
       decided = to;
-      await dropPage(isr, key);
-      return { html: '', status: to.status };
-    }),
-  );
+      // A redirect means the key holds no page: the marker is never stored, and `noStore` drops the
+      // stale copy too, so the next request is a miss and decides again.
+      return { html: '', status: to.status, noStore: true };
+    });
+  // A page on a tag is kept until that tag is busted, so it is rendered from the primary: a standby
+  // that has not replayed the write behind the bust would store the old page again, for good when
+  // the page has no ttl. One with a ttl alone promises its ttl, and stays on the replica.
+  const tags = entry.config.revalidate?.tags;
+  const kept = tags !== undefined && tags.length > 0;
+  const served = await isr.serve(key, () => (kept ? withPrimaryReads(render) : render()));
   if (decided !== undefined) return { kind: 'redirect', to: decided };
   if (!isRedirectMarker(served.entry)) return { kind: 'page', result: served.result };
   return ownOutcome(request);

@@ -1,10 +1,11 @@
 name: release-tag
 
-# Merging the release PR IS the release. When ci.yml passes on the push of a RELEASE COMMIT to main
-# (or to `release/<major>.x`, an older major's line: no fix ships there, wiki/Stability.md)
-# — its subject matches `scripts/lib/release-subject.ts` (`chore: release X.Y.Z (#N)`) — and the
-# version it stamps has no tag yet, this workflow cuts that release as a maintainer used to by hand: the ANNOTATED tag on the commit ci.yml judged, the GitHub Release with that version's
-# docs/changelog/ file as its notes, and a dispatch of release.yml at the tag.
+# Merging the release PR IS the release. When ci.yml passes on the push of a RELEASE COMMIT to main,
+# and to no other branch (only the latest major is released, wiki/Stability.md), and the version it
+# stamps has no tag yet, this workflow cuts that release as a maintainer used to by hand: the
+# ANNOTATED tag on the commit ci.yml judged, the GitHub Release with that version's docs/changelog/
+# file as its notes, and a dispatch of release.yml at the tag. A release commit is one whose subject
+# matches `scripts/lib/release-subject.ts` (`chore: release X.Y.Z (#N)`).
 #
 # The hand step is what went wrong, for humans and the bot alike: a lightweight tag (which
 # `--follow-tags` never pushes and release-preflight refuses), a Release cut before the bump
@@ -33,9 +34,10 @@ on:
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [ci]
     types: [completed]
-    # Exactly `release/<major>.x` (`+`: one or more of the preceding character), never `release/*`:
-    # a bump branch named `release/31.1.0` was tagged off main's history (#1054).
-    branches: [main, 'release/[0-9]+.x']
+    # `workflow_run` runs main's copy of this file, so this line holds every branch, an older major's
+    # `release/<major>.x` with its own ci.yml included: only the latest major is released; land the
+    # fix on main. A bump branch named `release/31.1.0` was once tagged off main's history (#1054).
+    branches: [main]
 
 # No workflow-level concurrency: every ci.yml completion on main starts this workflow, and a group
 # keeps ONE pending run — a third arrival cancels the pending one whatever `cancel-in-progress`
@@ -54,7 +56,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      (github.event.workflow_run.head_branch == 'main' || (startsWith(github.event.workflow_run.head_branch, 'release/') && endsWith(github.event.workflow_run.head_branch, '.x'))) &&
+      github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (startsWith(github.event.workflow_run.head_commit.message, 'chore: release ') ||
        startsWith(github.event.workflow_run.head_commit.message, 'release: '))
@@ -109,34 +111,6 @@ jobs:
             echo "cut=true" >> "$GITHUB_OUTPUT"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      # Fixes ship on the latest major only (SECURITY.md). A release cut from an older major's line
-      # anyway may only be a patch of it under `maint-<major>`: it never moves `latest`. Held HERE
-      # because workflow_run always runs main's copy of this file, while release.yml runs from the
-      # tag and an old line carries its own tag's scripts: this is the one check every line meets,
-      # whatever its age. `scripts/dist-tag.ts` is the question release.yml asks before it
-      # publishes, asked before the tag exists. Its refusal prints no tag, which fails this check
-      # too. `scripts/lib/release-lane.ts` is the local rule.
-      - name: an older major's line releases under maint-<major>, never latest
-        id: lane
-        if: steps.release.outputs.cut == 'true' && github.event.workflow_run.head_branch != 'main'
-        env:
-          BRANCH: ${{ github.event.workflow_run.head_branch }}
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          major="${BRANCH#release/}"
-          major="${major%.x}"
-          if ! [[ "$major" =~ ^[0-9]+$ && "$VERSION" =~ ^${major}\.[0-9]+\.[1-9][0-9]*$ ]]; then
-            echo "::error::$VERSION is not a patch of ${major}.x, the only release $BRANCH may carry. Fixes ship on the latest major only, so cut it there: git switch main && bun run scripts/release.ts --bump patch --dry-run --json"
-            exit 1
-          fi
-          tag="$(bun run scripts/dist-tag.ts --version "$VERSION" --json | jq -r '.data.tag // empty' || true)"
-          if [ "$tag" != "maint-${major}" ]; then
-            echo "::error::$VERSION from $BRANCH would publish under '${tag}', not maint-${major}, and an older major never moves latest. Read why: bun run scripts/dist-tag.ts --version $VERSION --json"
-            exit 1
-          fi
-          echo "ok: $VERSION from $BRANCH publishes under maint-${major}"
 
       # Every file the version is stamped in, not the manifests alone — the same question
       # release.yml asks before it publishes, asked before anything irreversible exists.
@@ -214,15 +188,13 @@ jobs:
         if: steps.tag.outputs.created == 'true'
         env:
           NOTES: ${{ needs.prepare.outputs.notes }}
-          # Said either way: GitHub's default marks the newest Release latest, a 32.x patch too.
-          LATEST: ${{ github.event.workflow_run.head_branch == 'main' }}
         run: |
           set -euo pipefail
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
-          gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" --latest="${LATEST}" \
+          gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" --latest \
             --notes-file "$RUNNER_TEMP/notes.md" || {
             # A re-run would find the tag and stop, so the rest of the cut is named here.
-            echo "::error::v${VERSION} is tagged but has no Release. Finish by hand: bun run scripts/release-notes.ts --version ${VERSION} --json | jq -r .data.notes > notes.md && gh release create v${VERSION} --verify-tag --title v${VERSION} --latest=${LATEST} --notes-file notes.md && gh workflow run release.yml --ref v${VERSION} -f version=${VERSION}"
+            echo "::error::v${VERSION} is tagged but has no Release. Finish by hand: bun run scripts/release-notes.ts --version ${VERSION} --json | jq -r .data.notes > notes.md && gh release create v${VERSION} --verify-tag --title v${VERSION} --latest --notes-file notes.md && gh workflow run release.yml --ref v${VERSION} -f version=${VERSION}"
             exit 1
           }
 

@@ -7,7 +7,7 @@ import type { ApiEntry, ApiPackage } from './public-api-emit';
 import { dtsPathOf, emitDeclarations, packageEntries } from './public-api-emit';
 import type { ApiSnapshot } from './public-api-lock';
 import { shapeOf } from './public-api-shape';
-import { digest, symbolReader } from './public-api-symbols';
+import { digest, SHAPE_ONLY, symbolReader } from './public-api-symbols';
 
 export type Surface =
   | { readonly ok: true; readonly entries: readonly ApiEntry[]; readonly tree: ApiSnapshot }
@@ -17,11 +17,11 @@ export type Surface =
 export function symbolsOf(texts: Readonly<Record<string, string>>): Record<string, ApiSymbol> {
   const out: Record<string, ApiSymbol> = {};
   for (const [name, text] of Object.entries(texts)) {
-    // `inherits` lines are the parents' text, `binds` lines where a reviewed name is declared:
-    // shape only, so a parent's edit is never the child's and no lock entry moves with them.
+    // Another symbol's text or names: shape only, so its edit is never this one's and no lock
+    // entry moves with it.
     const own = text
       .split('\n')
-      .filter((line) => !line.startsWith('inherits ') && !line.startsWith('binds '))
+      .filter((line) => !SHAPE_ONLY.test(line))
       .join('\n');
     out[name] = { hash: digest(own), shape: shapeOf(text) };
   }

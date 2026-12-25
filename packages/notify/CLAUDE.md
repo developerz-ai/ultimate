@@ -91,6 +91,15 @@ opens the window and owns the flush; an elapsed open window is sealed and the ap
 its `drain` is still a delete, so the seam is unchanged (`digestStoreConformance` in `@ultimat3/testing/conformance` (`notify-stores-conformance-postgres.live.test.ts`)
 runs one suite against both stores).
 
+**The fan-out is one agenda in time order** (`As of 2026-12-24`, `fanout.ts`). A `Turn` is due at
+`open.at + wait` (a delivery) or at its window's end (a flush, answered by `openDigest`). Both are
+instants the steps recorded, so a replay walks the same agenda. The flush used to run inside its
+channel's own turn, so every channel after a digest waited the window out. Step names are the replay
+key and did not change (`wait:<channel>`, `digest-wait:<channel>`): `fanout-agenda.test.ts` finishes
+runs 33.2.0 parked, from the steps it stored. The sleep is asked for even when its instant is past,
+or a finished run shows a step still asleep. An owned window holds other runs' events, so a failure
+that would end the run (`endsRun`) is held until the owed flushes are done, then thrown.
+
 **A digest append is ONE STEP PER RECIPIENT, and idempotent per appender** (`As of 2026-10-05`).
 The append pass was one `step.run`, and a step that fails part-way re-runs WHOLE: recipients already
 appended read `opened: false` from the window they had opened and it was never drained, and a window
@@ -114,9 +123,9 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 |---|---|
 | `notifier.ts` | the declaration, and the `job()` it builds |
 | `plan.ts` | the declaration types, and the resolved plan every duration is normalised into |
-| `fanout.ts` | the run body: audience, wait order, delivery |
+| `fanout.ts` | the run body: audience, the agenda, delivery |
 | `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences |
-| `fanout-digest.ts` · `fanout-walk.ts` | the digest branch, and the state both halves share |
+| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share |
 | `attempt.ts` | claim → send → settle, once |
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |
 | `ledger.ts` · `ledger-pg.ts` | the delivery ledger, memory and Postgres |
@@ -128,7 +137,7 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `retention.ts` | the three sweeps, read off the installed seam |
 | `errors.ts` | this package's `X_NOTIFY_*` codes and their titles |
 | `native-push.ts` | `nativePush()`: every device of a person, dead tokens dropped, bad tokens counted, a credential refusal ending its provider's fan-out, refusals coded |
-| `apns.ts` · `fcm.ts` | one device's send per provider: credential, wire shape, answer |
+| `apns.ts` · `fcm.ts` | one device's send per provider: credential, wire shape, answer. An `apns-collapse-id` is at most 64 BYTES: a longer tag, or one no header can carry, goes as core's `fingerprint` |
 | `native-jwt.ts` · `token-cache.ts` · `native-transport.ts` | ES256/RS256 over WebCrypto; one credential per lifetime; the env key read and the refusal read back |
 | `push-message.ts` | a visible push rendered, a data-only push screened to ids |
 | `push-device.ts` · `push-device-pg.ts` | the device seam, memory and Postgres (`x_push_devices`) |

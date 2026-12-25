@@ -2,7 +2,7 @@
 // every debounced keystroke, so a no-JS form round-trip and a live filter narrow the list the
 // same way — two matchers would eventually disagree, and the user would see the list flicker.
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 
 export interface ComboboxOption {
   /** The text the field takes when the suggestion is picked — and what the form submits. */

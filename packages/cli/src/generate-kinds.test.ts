@@ -28,6 +28,21 @@ describe('readKind', () => {
     expect(thrown.fix).toBe('x g resource invoice');
   });
 
+  test.each([
+    ['page', { name: 'about' }, 'x g route about'],
+    ['model', { name: 'invoice' }, 'x g entity invoice'],
+    ['api', { name: 'publish', feature: 'post' }, 'x g action publish --feature post'],
+    ['cron', {}, 'x g cron-job'],
+  ])('another tool’s word, %s, reaches the generator that writes it', (raw, typed, fix) => {
+    expect(thrownBy(() => readKind(raw, typed)).fix).toStartWith(fix);
+  });
+
+  test('a mail is written by hand: the refusal says so and opens its page', () => {
+    const thrown = thrownBy(() => readKind('mail', { name: 'reminder', feature: 'post' }));
+    expect(thrown.cause).toContain('a mail has no generator');
+    expect(thrown.fix).toBe('x docs mail.mail');
+  });
+
   // A factory with no generator is a decision on the record (`generate-factories.ts`): asked for by
   // name, the refusal says it, rather than reading as a typo of some generator.
   test('a factory no generator writes is refused with the reason it has none', () => {
@@ -185,7 +200,9 @@ describe('assertLiveSupported', () => {
       assertLiveSupported('resource', true, 'post');
     });
     expect(thrown.code).toBe('X_CLI_BAD_FLAG');
-    expect(thrown.fix).toBe('x g query post-feed --feature post --live');
+    expect(thrown.fix).toBe(
+      'x g resource post   # with the columns typed, less --live; a second live read, once it is there: x g query post-feed --feature post --live',
+    );
   });
 
   test('--live on any other non-query generator is refused too', () => {

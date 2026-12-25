@@ -20,7 +20,7 @@ describe('unit · codemod ci-frozen-install', () => {
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 
-  test('a bare bun install step is frozen; any other install, and any other workflow, is kept', async () => {
+  test('a bare bun install step is frozen; one inside a command is listed, and any other workflow is kept', async () => {
     const steps = (install: string) =>
       `      - run: ${install}\n      - name: again\n        run: ${install}\n`;
     const own = [
@@ -34,11 +34,14 @@ describe('unit · codemod ci-frozen-install', () => {
       [CI_WORKFLOW_PATH]: `${steps('bun install')}${own}`,
       [relock]: steps('bun install'),
     });
-    expect(await codemod.run(app)).toEqual({ changed: [CI_WORKFLOW_PATH], skipped: [] });
+    const { changed, skipped } = await codemod.run(app);
+    expect(changed).toEqual([CI_WORKFLOW_PATH]);
+    expect(skipped.map((one) => one.path)).toEqual([CI_WORKFLOW_PATH]);
+    expect(skipped[0]?.reason).toContain('bun install && bun run build');
     expect(app.files[CI_WORKFLOW_PATH]).toBe(`${steps('bun install --frozen-lockfile')}${own}`);
     // A workflow that writes the lockfile needs the install that does.
     expect(app.files[relock]).toBe(steps('bun install'));
-    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped });
   });
 
   // The declaration it writes is legal between statements and nowhere else: after `if (…)` the file
@@ -85,6 +88,15 @@ describe('unit · codemod ci-frozen-install', () => {
     const app = memoryCodemodApp({ [SETUP]: `${note}${FROZEN_SETUP_EDIT.from}` });
     expect((await codemod.run(app)).changed).toEqual([SETUP]);
     expect(app.files[SETUP]).toBe(`${note}${FROZEN_SETUP_EDIT.to}`);
+  });
+
+  test('an app whose bunfig.toml freezes every install owes nothing', async () => {
+    const app = memoryCodemodApp({
+      'bunfig.toml': '[install]\nfrozenLockfile = true\n',
+      [SETUP]: FROZEN_SETUP_EDIT.from,
+      [CI_WORKFLOW_PATH]: '      - run: bun install\n',
+    });
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 
   test('an install named in a string alone is no install', async () => {

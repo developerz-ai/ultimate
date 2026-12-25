@@ -17,6 +17,7 @@ import { applyFrame, type ClientFrameTarget } from './client-frames';
 import { liveHandle } from './client-handle';
 import { DEFAULT_HEARTBEAT_MS, Heartbeat } from './client-heartbeat';
 import { failed, RefusedDials, refusesSession, reportToConsole } from './client-refusal';
+import { SubscribeRetries } from './client-retries';
 import { ClientStatus } from './client-status';
 import type { JsonObject, JsonValue } from './json';
 import { type Registration, RowWindows, unnamedType } from './live-rows';
@@ -48,7 +49,7 @@ export class LiveClient {
   readonly #onError: (error: unknown) => void;
   readonly #registrations = new Map<string, Registration>();
   /** A refused registration's armed re-subscribe, by sid — the node said when it may succeed. */
-  readonly #retries = new Map<string, () => void>();
+  readonly #retries: SubscribeRetries;
   readonly #windows: RowWindows;
   readonly #channels: ChannelBook;
   readonly #heartbeat: Heartbeat;
@@ -71,6 +72,10 @@ export class LiveClient {
     this.#clock = options.clock ?? systemClock;
     this.#onError = options.onError ?? reportToConsole;
     this.store = options.store ?? new RecordStore();
+    this.#retries = new SubscribeRetries(
+      options.scheduler ?? timeoutScheduler,
+      options.rng ?? Math.random,
+    );
     this.#windows = new RowWindows(this.store);
     this.#channels = new ChannelBook({
       store: this.store,
@@ -212,7 +217,6 @@ export class LiveClient {
   #offline(): void {
     this.#heartbeat.stop();
     // The reopen replays every registration, so a timer left armed would send one twice.
-    for (const cancel of this.#retries.values()) cancel();
     this.#retries.clear();
     this.#status.set({ connected: false });
     // Told once, not two ways: a `useConnection().offline` that flips while a live window still
@@ -300,8 +304,7 @@ export class LiveClient {
       if (!open) return;
       open = false;
       this.#registrations.delete(sid);
-      this.#retries.get(sid)?.();
-      this.#retries.delete(sid);
+      this.#retries.cancel(sid);
       close();
       listeners.clear();
       this.#send({
@@ -358,30 +361,20 @@ export class LiveClient {
       registration: (sid) => this.#registrations.get(sid),
       windows: this.#windows,
       channels: this.#channels,
+      buildId: this.#options.buildId,
       // The client's clock, never `Date.now()`: a cursor's `at` is what decides a delta resume
       // against a re-snapshot, so the frame path reads the same clock every other path does.
       now: () => this.#clock.now().getTime(),
       setUpdate: (buildId) => this.#status.set({ update: buildId }),
       followHeartbeat: (intervalMs) => this.#heartbeat.follow(intervalMs),
       scheduleReconnect: (afterMs) => this.#scheduleReconnect(afterMs),
-      retryLater: (registration, afterMs) => this.#retryLater(registration, afterMs),
+      // `#retryNow` holds it to a registration still held and refused on an open socket.
+      retryLater: (registration, afterMs) =>
+        this.#retries.later(registration, afterMs, () => this.#retryNow(registration)),
       closeSocket: (code, reason) => this.#socket?.close(code, reason),
       refused: (error) => this.#deny(error),
       report: (error) => this.#onError(error),
     };
-  }
-
-  /**
-   * Ask again once the node's stated delay has passed — a rate-limited subscribe, whose bucket
-   * refills. `#retryNow` holds it to a registration still held and refused on an open socket.
-   */
-  #retryLater(registration: Registration, afterMs: number): void {
-    this.#retries.get(registration.sid)?.();
-    const cancel = (this.#options.scheduler ?? timeoutScheduler)(() => {
-      this.#retries.delete(registration.sid);
-      this.#retryNow(registration);
-    }, afterMs);
-    this.#retries.set(registration.sid, cancel);
   }
 
   /** The re-subscribe itself, timed or asked for (`LiveHandle.retry`). Cancels a pending timer. */
@@ -389,8 +382,7 @@ export class LiveClient {
     if (this.#refused.standing) this.wake();
     const held = this.#registrations.get(registration.sid) === registration;
     if (!held || !this.#status.connected || registration.state !== 'failed') return false;
-    this.#retries.get(registration.sid)?.();
-    this.#retries.delete(registration.sid);
+    this.#retries.cancel(registration.sid);
     registration.state = 'loading';
     registration.error = undefined;
     registration.notify();

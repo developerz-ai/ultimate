@@ -106,6 +106,49 @@ describe('unit · x token create', () => {
     expect(await labelIn({ ULTIMATE_ENV: 'production' }, ['--env', 'stage'])).toBe('stage');
   });
 
+  test('an owner in another org is warned about: that token is refused from its first use', async () => {
+    const { adapter, command } = fixture();
+    const user = (id: string, orgId: string | null) =>
+      adapter.createUser({
+        id,
+        email: `${id}@example.com`,
+        passwordHash: null,
+        orgId,
+        roles: [],
+        createdAt: clock.now(),
+      });
+    await user('here', 'org-1');
+    await user('there', 'org-2');
+    await user('nowhere', null);
+    const create = async (...argv: string[]) => {
+      const result = await command.run(
+        ctxFor(appRoot(), ['token', 'create', '--scopes', 'a:b', ...argv]),
+      );
+      const data = result.data as { token: string; warnings?: string[] };
+      const works = await verifyApiKey(adapter, data.token, clock).then(
+        () => true,
+        () => false,
+      );
+      return { works, warnings: data.warnings ?? [], human: renderHuman(result) };
+    };
+    const refused = await create('--user', 'there', '--org', 'org-1');
+    expect(refused.works).toBe(false);
+    expect(refused.warnings).toEqual([
+      'user there is in org org-2, not in org-1: this token is refused until they are in org-1, unless the app gives apiKeyResolver a memberOf that says they are',
+    ]);
+    expect(refused.human).toContain(`! ${refused.warnings[0]}`);
+    // Said of no token that works: an owner in the org, in none yet, and a key without both.
+    for (const argv of [
+      ['--user', 'here', '--org', 'org-1'],
+      ['--user', 'nowhere', '--org', 'org-1'],
+      ['--user', 'there'],
+      ['--org', 'org-1'],
+    ]) {
+      const { works, warnings } = await create(...argv);
+      expect({ argv, works, warnings }).toEqual({ argv, works: true, warnings: [] });
+    }
+  });
+
   test('refuses no scopes, a wildcard, a bad env label and a bad --days before opening a store', async () => {
     const { opened, command } = fixture();
     const root = appRoot();

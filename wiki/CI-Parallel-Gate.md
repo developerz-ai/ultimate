@@ -52,6 +52,11 @@ x verify --only unit --shard 2/4 --json > part-unit-2.json
   reproducible as round-robin. A per-run cache (`.x/test-timings.json`) restored in one job and not
   another splits two ways — `merge` names the file that ran twice or nowhere. Stale timings cost
   balance, never a verdict.
+- **An app's `unit` step deals whole processes, not files.** Its suite runs as processes of at most
+  16 files, the tests of a directory together, and a file's function coverage is the best one process
+  reached. So a runner gets whole processes, by the sum of their files' timings (by their number of
+  files without any), and `merge` prints the number one machine prints. An app with fewer processes
+  than shards leaves a shard empty, which is no error.
 - The part's JSON carries `data.shard` (`index`, `total`, and per step the `corpusHash` of the whole
   list plus the `files` this shard ran), and each step carries the same facts as `steps[].shard`.
 - A shard whose slice is empty, or ran only skipped tests, is not red: the zero-tests floor
@@ -121,11 +126,13 @@ This repository's own `ci.yml` commits the rows instead, `As of 2026-12-23`: a j
 matrix is a job every part waits on, 20-46 s before the first test. `bun run scripts/ci-gate-matrix.ts
 --write` takes the plan's groups and `needs`, cuts each into the shards its measured time asks for
 (seven unit, three live, two e2e), puts `typecheck` with `static` and names each row's test services;
-`scripts/ci-workflow-shape.test.ts` is red while the rows are not its answer. Every shard passes `--timings scripts/lib/ci/test-weights.json`, the per-file
-wall ms of one green run's unit parts, written by `bun run scripts/test-weights.ts <artifacts-dir>`
-(the download command is its header) and held canonical by
-`scripts/lib/ci/test-weights.test.ts`. As of 2026-11-16, from run 43903381662's own timings: three
-round-robin shards 378/343/207 s, three weighted 309 each, four weighted 232 each.
+`scripts/ci-workflow-shape.test.ts` is red while the rows are not its answer. Every shard passes `--timings <weights>`, the file its row
+names: `scripts/lib/ci/test-weights.json`, each file's median wall ms over the last ten or so green
+runs, written by `bun run scripts/test-weights.ts <artifacts-dir>…` (one directory a run; the download
+command is its header) and held canonical by `scripts/lib/ci/test-weights.test.ts`;
+`scripts/lib/ci/e2e-weights.json` for the two `e2e` shards, which no CI part times. `As of 2026-12-24`
+seven weighted `unit` shards are predicted at 146-152 s each, and two `e2e` shards at 155 s where a
+split by count ran 86 and 223 s.
 
 ### How much of the gate a commit owes
 
@@ -295,6 +302,7 @@ admitted step's peak sum to no more than it. A step that does not fit runs in it
 | `REPO_E2E_PEAK_MB` | 7,680 | `e2e` at this repository's root, whole process tree |
 | `MANIFEST_PEAK_MB` | 4,864 | the `manifest` step, one `tsc` over every test source |
 | `LINT_PEAK_MB` | 2,112 | `biome check .` |
+| `EXERCISE_PEAK_MB` | 1,024 | an app's `exercise` beside its serial suites |
 | `GATE_PARENT_PEAK_MB` | 1,024 | the gate's own process |
 
 **`typecheck` narrows to the limit too**, less 704 MiB for the parent (`typecheckWidthFlags`): two

@@ -3,8 +3,16 @@
 // beside a `t()` call in a scaffolded page was green on `x verify`, and `x i18n check` cannot see
 // it either: a literal that is in no catalog is a literal the catalog audit has no key for.
 
+// why: a template is built synchronously, and Bun reads a file only asynchronously.
+import { readFileSync } from 'node:fs';
 import { guardCode } from './guard';
 import type { GeneratedFile } from './naming';
+
+/** The reader of what a page types, carried as its own text: a guard imports nothing but types. */
+const TYPED_STRINGS = readFileSync(
+  new URL('./guard-untranslated-string-scan.ts', import.meta.url),
+  'utf8',
+);
 
 /**
  * Derived from the guard's name, never written as a literal — the same rule `x g guard` follows.
@@ -20,11 +28,19 @@ const source =
 // a text node, and an attribute a user reads or hears (\`aria-label\`, \`title\`, \`alt\`, …).
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
 // step — nothing registers this file, so nothing can forget to.
+//
+// REPORTED, not refused: a string inside \`{…}\` (\`{open ? 'Close' : 'Open'}\`), and text beside a
+// child element or in a tag whose attributes hold a \`>\`. Only what reads as words: never a class
+// name, a key, an id, a unit or a code sample.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
 /** The app owns the codes its own conventions raise — this one is named for the guard. */
 const CODE = '${CODE}';
+
+${TYPED_STRINGS}
+/** A finding this guard only reports: \`severity\` keeps it off the gate's red. */
+type Reported = Finding & { readonly severity?: 'warning' };
 
 /**
  * \`<tag …>text</tag>\`, matched on the CLOSING tag rather than on the next \`<\`.
@@ -155,16 +171,19 @@ const SPLIT_CATALOG =
 export function untranslatedStrings(
   files: readonly SourceFile[],
   catalog = FLAT_CATALOG,
-): readonly Finding[] {
-  const findings: Finding[] = [];
+): readonly Reported[] {
+  const findings: Reported[] = [];
   for (const file of files) {
     const text = blank(file.source);
+    /** Where a refused string stands: its element, or an attribute's opening quote. */
+    const refused = new Set<number>();
     for (const match of text.matchAll(ELEMENT)) {
       // A code sample is input, never prose a locale restates; an entity is punctuation.
       if (CODE_ELEMENT.test(match[1] ?? '')) continue;
       const written = withoutExpressions(match[2] ?? '');
       // Decoded before judging: \`&amp; &lt;&gt;\` is punctuation, never words.
       if (!PROSE.test(decode(written, 'dropped'))) continue;
+      refused.add(match.index);
       const typed = decode(written, 'shown').trim();
       findings.push({
         code: CODE,
@@ -177,12 +196,29 @@ export function untranslatedStrings(
       const name = match[1] ?? 'title';
       const typed = (match[2] ?? match[3] ?? match[4] ?? match[5] ?? '').trim();
       if (!PROSE.test(typed)) continue;
+      refused.add(match.index + match[0].search(/["']/));
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, match.index)} renders the typed string "\${typed}" as its \${name} — it is in no catalog, so every locale but the one it was typed in reads it verbatim\`,
         fix: \`add a key for "\${typed}" to \${catalog}, write it as \${name}={t('…')} in \${file.path}, then: x verify --only boundaries\`,
         at: \`\${file.path}:\${lineOf(text, match.index)}\`,
       });
+    }
+    for (const string of typedStrings(file.source)) {
+      const { attribute, element, expression, index, name } = string;
+      if (refused.has(attribute ? index : element) && (attribute || !expression)) continue;
+      const read = (unknown: 'shown' | 'dropped'): string =>
+        expression ? string.text : decode(string.text, unknown);
+      if (!isCopy(read('dropped'), string)) continue;
+      const typed = read('shown').trim().replaceAll(/\\s+/g, ' ');
+      const at = \`\${file.path}:\${lineOf(file.source, index)}\`;
+      const finding = {
+        code: CODE,
+        cause: \`\${at} renders the typed string "\${typed}" \${attribute ? \`as its \${name}\` : \`inside <\${name}>\`} — it is in no catalog, so every locale but the one it was typed in reads it verbatim\`,
+        fix: \`add a key for "\${typed}" to \${catalog}, put \${expression ? "t('…')" : "{t('…')}"} in its place in \${file.path}, then: x verify --only boundaries\`,
+        at,
+      };
+      findings.push({ ...finding, severity: 'warning' });
     }
   }
   return findings;
@@ -270,6 +306,16 @@ unitTest('a typed aria-label is refused, and a t() call in one is not', () => {
   expect(findings[0]?.cause).toContain('aria-label');
   expect(untranslatedStrings(file("<button aria-label={t('app.report.download')} />"))).toEqual([]);
   expect(untranslatedStrings(file("const title = 'Not an attribute';"))).toEqual([]);
+});
+
+// Inside \`{…}\` the same words are listed and fail nothing; a key, a class or a unit is not listed.
+unitTest('a string typed inside an expression is reported, and only as a warning', () => {
+  const page =
+    "<p class={open ? 'row is open' : 'row'}>{open ? 'Close it' : t('app.open')}{unit ?? 'kg'}</p>";
+  const [finding, ...rest] = untranslatedStrings(file(page));
+  expect(rest).toEqual([]);
+  expect(finding?.severity).toBe('warning');
+  expect(finding?.cause).toContain('Close it');
 });
 
 unitTest('one word character is a symbol, not a sentence', () => {

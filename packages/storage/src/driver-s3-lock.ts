@@ -4,7 +4,7 @@
 // vocabulary. A plain `put()` never comes here: it stays on the Bun client.
 
 import { assert, describeValue } from '@ultimat3/core';
-import { DEFAULT_CONTENT_TYPE, type PutOptions } from './driver';
+import { contentTypeOf, type PutOptions } from './driver';
 import { type S3Refusal, type S3WireOptions, sendSigned, xmlField } from './driver-s3-signed';
 import { sseHeaders } from './driver-s3-sse';
 import { HEADER_VALUE, METADATA_FIX, unsendableField } from './metadata-header';
@@ -34,7 +34,7 @@ export function putHeaders(bytes: Uint8Array, options: PutOptions): Record<strin
 /** What describes the object rather than one body: a PUT's headers, and a multipart Create's. */
 export function objectHeaders(options: PutOptions): Record<string, string> {
   const headers: Record<string, string> = {
-    'content-type': options.contentType ?? DEFAULT_CONTENT_TYPE,
+    'content-type': contentTypeOf(options),
     ...sseHeaders(options),
   };
   if (options.cacheControl !== undefined) {

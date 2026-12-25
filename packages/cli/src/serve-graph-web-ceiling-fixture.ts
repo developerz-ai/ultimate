@@ -373,5 +373,9 @@
  * the thirty-six on `SERVING_ROLE_CEILING`, against a figure that stood two above its measurement.
  * raised 1879 → 1880, measured 1880 (2026-12-24): `entity/src/driver-reference-targets.ts`, on the entity
  * barrel: which stored row a custom store's same-tenant reference is judged by.
+ * raised 1880 → 1893, measured 1893 (2026-12-24, the issue sweep): the thirteen on `SERVING_ROLE_CEILING`.
+ * raised 1893 → 1929, measured 1929 (2026-12-24, sweep round 3): the thirty-four on
+ * `SERVING_ROLE_CEILING`, `mcp/src/retry-call.ts` (the call a refusal prints is the one that runs) and
+ * `pwa/src/precache-fill-source.ts` (a precache filled again after a deploy that was still rolling out).
  */
-export const WEB_ROLE_CEILING = 1880;
+export const WEB_ROLE_CEILING = 1929;

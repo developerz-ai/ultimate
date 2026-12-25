@@ -105,11 +105,26 @@ describe('a floored e2e step on a machine with no browser', () => {
   });
 
   test('each platform installs with its own package manager, command first', () => {
-    expect(browserInstallCommand('linux')).toBe(
+    expect(browserInstallCommand('linux', { arch: 'x64', root: false })).toBe(
       'curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get install -y /tmp/google-chrome.deb',
     );
     expect(browserInstallCommand('darwin')).toBe('brew install --cask google-chrome');
     expect(browserInstallCommand('win32')).toBe('winget install --id Google.Chrome -e');
+  });
+
+  // The amd64 package on an arm64 machine is `package architecture (amd64) does not match`.
+  test('an arm64 Linux machine is given the arm64 package', () => {
+    const command = browserInstallCommand('linux', { arch: 'arm64', root: false });
+    expect(command).toContain('google-chrome-stable_current_arm64.deb');
+    expect(command).not.toContain('amd64');
+  });
+
+  // Root on Linux is a container: no sudo there, no apt lists to resolve the package's libraries
+  // from, and in a slim image no curl.
+  test('root is given a line that runs in a fresh container', () => {
+    expect(browserInstallCommand('linux', { arch: 'x64', root: true })).toBe(
+      'apt-get update && apt-get install -y curl && curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y /tmp/google-chrome.deb',
+    );
   });
 
   test('not floored, not an app, or something ran: the outcome is untouched', async () => {

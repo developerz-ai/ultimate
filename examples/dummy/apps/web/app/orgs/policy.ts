@@ -3,8 +3,8 @@
  * the MCP tools cannot drift from the web app — they evaluate the same `Policy` objects.
  */
 
-import { mayAdministerOrg, mayInvite, memberOf } from '@postly/core';
-import type { OrgId } from '@postly/domain';
+import { mayAdministerOrg, mayGrant, mayInvite, memberOf } from '@postly/core';
+import type { MemberRole, OrgId } from '@postly/domain';
 import { can, definePermissions } from '@ultimat3/policy';
 
 /**
@@ -26,10 +26,16 @@ export interface OrgScope {
   readonly orgId: OrgId;
 }
 
-/** Admins and owners manage the roster. */
-export const orgInvite = can<OrgScope>('org:invite', ({ actor, input }) => {
+/** An invite names the role it gives; the roster and a removal name none. */
+export interface RosterScope extends OrgScope {
+  readonly role?: MemberRole;
+}
+
+/** Admins and owners manage the roster, and only an owner makes another owner. */
+export const orgInvite = can<RosterScope>('org:invite', ({ actor, input }) => {
   const member = memberOf(actor);
-  return member !== null && mayInvite(member, input.orgId);
+  if (member === null || !mayInvite(member, input.orgId)) return false;
+  return input.role === undefined || mayGrant(member, input.role);
 });
 
 /** Billing is owner-only: an admin runs the blog, the owner signs the contract. */

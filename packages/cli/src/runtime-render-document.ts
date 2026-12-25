@@ -3,7 +3,8 @@
 // mode and answering with what it rendered; every mode's document is built here, once.
 
 import { actionPathStyle } from '@ultimat3/action';
-import { escapeHtml } from '@ultimat3/core';
+import type { AppConfig } from '@ultimat3/core';
+import { escapeHtml, isJsonObject } from '@ultimat3/core';
 import type { RouteParams } from '@ultimat3/http';
 import { currentLocale } from '@ultimat3/i18n';
 import type { IslandCollector, RouteData, RouteEntry } from '@ultimat3/render';
@@ -21,7 +22,7 @@ import {
 } from '@ultimat3/render';
 import type { HoleSink } from '@ultimat3/render/server';
 import { ROOT_ELEMENT_ID, renderComponent, siteAssetTable } from '@ultimat3/render/server';
-import { loadAppConfig } from './app-config-load';
+import { APP_CONFIG_EXPORT, appConfigExport, loadAppConfig } from './app-config-load';
 import type { DocumentOptions } from './document-options';
 import { routeQuery } from './isr-query-guard';
 import { navigationTagsOf } from './page-navigation';
@@ -30,19 +31,50 @@ import { bootScript, collectorFor } from './route-islands';
 import { linkHeader, preloadTagsOf, preloadUrls } from './route-islands-preload';
 import { styleBundle } from './style-bundle';
 
+type Favicon = AppConfig['site']['favicon'];
+
+/** `site.favicon` by the `config` object that declared it (`declaredFavicon`). */
+const favicons = new WeakMap<object, Favicon>();
+/** The same by root, where the config cannot change under the process: no stat and no import. */
+const settledFavicons = new Map<string, Favicon>();
+
+/**
+ * `root`'s `site.favicon`, with the config validated once per evaluation of `app.config.ts`, not
+ * once per document. Keyed on the exported object, never on the root: a reload evaluates the module
+ * again and exports a new one, and a second app exports its own, so neither can read a stale answer.
+ */
+async function declaredFavicon(root: string, settled: boolean): Promise<Favicon> {
+  if (settled && settledFavicons.has(root)) return settledFavicons.get(root);
+  const exported = await appConfigExport(root, APP_CONFIG_EXPORT);
+  if (isJsonObject(exported) && favicons.has(exported)) return favicons.get(exported);
+  const favicon = (await loadAppConfig(root))?.site.favicon;
+  if (isJsonObject(exported)) favicons.set(exported, favicon);
+  if (settled) settledFavicons.set(root, favicon);
+  return favicon;
+}
+
 /**
  * The app-wide favicon head, from `site.favicon`: the content-hashed URL `asset('assets/….svg')`
- * returns and `/assets/*` serves, never the raw path. Per render, never frozen at boot.
+ * returns and `/assets/*` serves, never the raw path. Per render, never frozen at boot. `settled` is
+ * a process whose files never change, a container: there the declaration is read once.
  */
-export async function appFaviconHead(root: string): Promise<string | undefined> {
-  const favicon = (await loadAppConfig(root))?.site.favicon;
+export async function appFaviconHead(root: string, settled = false): Promise<string | undefined> {
+  const favicon = await declaredFavicon(root, settled);
   if (favicon === undefined) return undefined;
   const url = siteAssetTable(root).resolve(favicon).url;
   return `<link rel="icon" type="image/svg+xml" href="${escapeHtml(url)}">`;
 }
 
 /** `DocumentOptions`, plus the app root the app's own favicon is resolved against per render. */
-export type RenderOptions = DocumentOptions & { readonly root?: string };
+export type RenderOptions = DocumentOptions & {
+  readonly root?: string;
+  /**
+   * This process's app never changes: each `static` document is kept after its first render
+   * (`static-document.ts`), and the app's config is read once. The container sets it; `x dev` never
+   * does, since a save changes the page, its stylesheet's URL and its islands'.
+   */
+  readonly memoStatic?: boolean;
+};
 
 /** What a route's `meta(data)` is given. `url` is a string because that is what `ld.*` embeds. */
 export interface DevRouteData extends Record<string, unknown> {
@@ -111,8 +143,9 @@ export const headFor = async (
     // One mechanism per document: the router prefetches for itself, the browser for the rest.
     (router.length === 0 ? (options.speculationHead ?? '') : '') +
     // The app's own favicon: one link, every document, the URL the table resolves NOW.
-    ((options.root === undefined ? options.faviconHead : await appFaviconHead(options.root)) ??
-      '') +
+    ((options.root === undefined
+      ? options.faviconHead
+      : await appFaviconHead(options.root, options.memoStatic)) ?? '') +
     // Per locale: each links its own locale's manifest (`PwaArtifacts.headFor`).
     (typeof options.pwaHead === 'function'
       ? options.pwaHead(meta.locale)

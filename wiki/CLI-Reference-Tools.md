@@ -13,7 +13,7 @@ x manifest [--check] [--no-openapi] [--json]
 | `--check` | boolean | `false` | fail if the committed files are stale instead of rewriting them |
 | `--openapi` / `--no-openapi` | boolean | `true` | also write `openapi.json` |
 
-Regenerates the generated facts: routes, entities, actions, mutators, queries, jobs, tasks, policies, cache tags, MCP tools, budgets, build ID. Never hand-edit the output. Errors: `X_MANIFEST_STALE`, `X_MANIFEST_DRIFT`, `X_MANIFEST_BREAKING`.
+Regenerates the generated facts: routes, entities, actions, mutators, queries, jobs, tasks, policies, cache tags, MCP tools, budgets. Never hand-edit the output. The build ID is a hash of all of them and is in no committed file, so two branches that change different facts merge with plain `git merge`: `--json` answers it as `data.buildId`. A file from an older release still has a `buildId` line; it is not read, and the next run drops it. Errors: `X_MANIFEST_STALE`, `X_MANIFEST_DRIFT`, `X_MANIFEST_BREAKING`.
 
 ## x routes
 
@@ -336,7 +336,7 @@ Read `manual` entries with a non-empty `files[]` first, run `x upgrade`, then do
 
 ### x upgrade codemods
 
-**Codemods.** A file `x new` wrote is the app's; when a release changes the template, a codemod (`packages/cli/src/codemods/<id>.ts`, `since` = the release whose template change it carries) moves the app's copy. The hop runs every codemod whose `since` lies after `from` and at or before `to`, in version then id order, before any gate stage, and leaves the edits uncommitted beside the pins. Mechanical or nothing: a file the app edited is listed in `skipped[]` with its diff and never overwritten. `x upgrade codemods --from <version>` runs the same list by hand — for a hop an older CLI drove, which applied none:
+**Codemods.** A file `x new` wrote is the app's; when a release changes the template, a codemod (`packages/cli/src/codemods/<id>.ts`, `since` = the release whose template change it carries, or the later one that repaired it) moves the app's copy. The hop runs every codemod whose `since` lies after `from` and at or before `to`, in version then id order, before any gate stage, and leaves the edits uncommitted beside the pins. Mechanical or nothing: a file the app edited is listed in `skipped[]` with its diff and never overwritten. `x upgrade codemods --from <version>` runs the same list by hand — for a hop an older CLI drove, which applied none:
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
@@ -509,7 +509,7 @@ The states come from a sibling `<name>.island.states.ts` beside the island, and 
 |---|---|---|
 | `--island <name>` | required | the manifest's own `name`. A route positional beside it is refused — they are two different subjects, not two spellings of one |
 | `--state <id>` | every declared state | one state. An id the manifest does not declare is refused by name, with the known ids |
-| `--settle` | `2000` | the readiness window. Ready is **quiet**, not idle: fonts, then N consecutive frames with an unchanged network-activity counter — never "nothing in flight", which never comes for a fixture declared `pending`. Inside the window the capture also waits for the island to PAINT: mounted with a 0x0 box, or a box with nothing in it, keeps polling, so a component that draws after its mount (a toast region whose notes arrive on a timer) is photographed drawn, `As of 2026-11-30`. One that never paints is refused when the window ends, as before |
+| `--settle` | `2000` | the readiness window. Ready is **quiet**, not idle: fonts, then N consecutive frames with an unchanged network-activity counter — never "nothing in flight", which never comes for a fixture declared `pending`. Inside the window the capture also waits for the island to PAINT: mounted with a 0x0 box, or a box with nothing in it, keeps polling, so a component that draws after its mount (a toast region whose notes arrive on a timer) is photographed drawn, `As of 2026-11-30`. After the mount it also waits for a font that is still loading, and for the state's `until` to answer `true` when it names one. One that never paints is refused when the window ends, as before |
 | `--all-islands` | off | **every** island in the app, in every state each declares. Its own spelling and never `--island` with no value: the parser refuses a bare `--island` ("expects a value"), so "every island" had no form a reader could type that could not be read as a mistyped name. Naming it beside `--island`, beside `--state` or beside a route positional is refused by name |
 
 Everything else — `--out`, `--timeout`, `--browser`, `--cdp-url`, `--allow-hosts` — is the route shot's, unchanged. Pictures land at `.x/shot/island/<name>/<state>-<theme>.png`, one per state per theme, beside a `verdict.json` of the same shape and an `index.md` one level up.
@@ -709,7 +709,7 @@ Every flag is read before the database opens: a refusal costs no boot.
 
 | Form | Does |
 |---|---|
-| `x merge-driver install` | writes `merge.x-registry.*` and `merge.x-generated.*` into `.git/config`; `data.installed: false` outside a git checkout. `bun run setup` runs it; `x doctor` warns `X_MERGE_DRIVER_UNSET` where it never ran |
+| `x merge-driver install` | writes `merge.x-registry.*` and `merge.x-generated.*` into `.git/config`; `data.installed: false` outside a git checkout. Writes only what differs, so worktrees of one clone may run it at once. `bun run setup` runs it; `x doctor` warns `X_MERGE_DRIVER_UNSET` where it never ran |
 | `x merge-driver run` | what git invokes, with its temporary files. Exit 0 merged; exit 1 left the markers in the file and reports `X_MERGE_UNRESOLVED` |
 
 ## x logs

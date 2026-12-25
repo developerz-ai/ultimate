@@ -436,10 +436,11 @@ describe('the default keeps the old answer and says so once', () => {
     await db.orgs.delete(id(2));
     expect([await db.tasks.count(), await db.bills.count()]).toEqual([2, 1]);
     expect(seen.map((each) => [each['subject'], each['code']])).toEqual([
-      ['mp_tasks_owner_id_fkey', undefined],
+      // The bill refuses the first delete whole, its task's cascade with it; the second one cascades.
       ['mp_bills_owner_id_fkey', 'X_DB_FOREIGN_KEY_VIOLATION'],
+      ['mp_tasks_owner_id_fkey', undefined],
     ]);
-    expect(String(seen[0]?.['cause'])).toContain('Postgres deletes them with it');
+    expect(String(seen[1]?.['cause'])).toContain('Postgres deletes them with it');
   });
 
   test('a transaction carried on after a caught failure commits, and is warned about', async () => {

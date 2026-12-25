@@ -387,6 +387,10 @@ select run_id, name, status, output, attempts, error,
  * `$12` is an unfenced write: a transfer between drivers, with no row on this one to hold yet.
  * Answers one row when the write landed, none when the fence refused it.
  *
+ * The record is replaced, `event` and `correlation_key` with it: a step is retried by the build that is
+ * deployed by then, and the mark that it is owed an undo (`OWES_UNDO`), or the event a wait is woken
+ * by, is what THAT build declares.
+ *
  * The fence LOCKS the row it reads (`for share`): a plain read let a claim commit between the
  * fence and the write, so a step landed under a claim already lost. The claim's
  * `for update skip locked` passes the row over until this statement ends, and a claim already
@@ -411,6 +415,7 @@ select $1::uuid, $2, $3, $4::jsonb, to_timestamp($5::bigint / 1000.0),
 on conflict (run_id, name) do update
    set status = excluded.status, output = excluded.output,
        completed_at = excluded.completed_at, wake_at = excluded.wake_at,
+       event = excluded.event, correlation_key = excluded.correlation_key,
        attempts = excluded.attempts, error = excluded.error
 returning 1 as written
 `.trim();

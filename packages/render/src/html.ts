@@ -90,13 +90,14 @@ const ATTRIBUTE_ALIASES: ReadonlyMap<string, string> = new Map([
   ['htmlFor', 'for'],
 ]);
 
-/** Props the tree consumes rather than emits. `innerHTML` is emitted as content, not an attribute. */
+/** Props the tree consumes rather than emits: each is the element's content, not an attribute. */
 const NON_ATTRIBUTES: ReadonlySet<string> = new Set([
   'children',
   'ref',
   'key',
   'innerHTML',
   'textContent',
+  'innerText',
 ]);
 
 /**
@@ -150,12 +151,30 @@ export function styleValue(value: unknown): string | null {
 }
 
 /**
+ * `['card', open && 'open', { wide: true }]` → `card open wide`: what Solid's `class` takes, a list,
+ * an object of names, and either inside the other. A later word on a name is the last one.
+ */
+export function classValue(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return String(value);
+  const names = new Map<string, boolean>();
+  const read = (item: unknown): void => {
+    if (Array.isArray(item)) for (const one of item) read(one);
+    else if (typeof item === 'object' && item !== null) {
+      for (const [name, on] of Object.entries(item)) names.set(name, Boolean(on));
+    } else if (typeof item === 'string' || typeof item === 'number') names.set(String(item), true);
+  };
+  read(value);
+  const on = [...names].filter(([name, shown]) => shown && name !== '').map(([name]) => name);
+  return on.length === 0 ? null : on.join(' ');
+}
+
+/**
  * What a prop NAME means, decided once: the name every check below reads off is a pure function of
  * the string, and a big page asks the same five names a million times. `null` = never emitted.
  */
 interface NameVerdict {
   readonly attribute: string;
-  readonly kind: 'plain' | 'style' | 'url';
+  readonly kind: 'plain' | 'style' | 'class' | 'url';
   /** The lowercased spelling `safeUrl` is keyed on. */
   readonly folded: string;
 }
@@ -170,7 +189,7 @@ function judgeName(name: string): NameVerdict | null {
   const attribute = ATTRIBUTE_ALIASES.get(name) ?? name;
   const folded = attribute.toLowerCase();
   if (REFUSED_ATTRIBUTES.has(folded)) return null;
-  if (attribute === 'style') return { attribute, kind: 'style', folded };
+  if (attribute === 'style' || attribute === 'class') return { attribute, kind: attribute, folded };
   return { attribute, kind: URL_BEARING_ATTRIBUTES.has(folded) ? 'url' : 'plain', folded };
 }
 
@@ -204,6 +223,10 @@ export function attributePair(name: string, value: unknown): string | null {
   if (verdict.kind === 'style') {
     const style = styleValue(value);
     return style === null ? null : `style="${escapeHtml(style)}"`;
+  }
+  if (verdict.kind === 'class') {
+    const names = classValue(value);
+    return names === null ? null : `class="${escapeHtml(names)}"`;
   }
   const text = typeof value === 'string' ? value : String(value);
   // Escaping makes a value inert inside the quotes; it cannot make a SCHEME inert, because

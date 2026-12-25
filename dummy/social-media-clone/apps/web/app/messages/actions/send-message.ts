@@ -1,7 +1,7 @@
 // Sending a message. An `action`, not a mutator: a sent message is not convergent — replaying it
 // produces a SECOND message, because two identical lines a second apart are a real thing a person
 // does. Nothing here may be replayed by a rebase, so there is no local twin to write. What tells a
-// second line from a double click is the composer: it mints the message's id, once per page.
+// second line from a double click is the form key the thread's page carries (`useFormKey`).
 //
 // `t` comes from @ultimat3/action, not @ultimat3/schema: an action file imports one package.
 
@@ -20,8 +20,9 @@ export const sendMessage = action({
     // and as a Postgres CHECK. A `min(1)` here would be a second, weaker copy that passes for a
     // body of three spaces.
     body: t.string.max(BODY_MAX),
-    // The id this composer minted for its message. The page runs no script, so a double click is
-    // two requests: both carry it, and the primary key keeps the first.
+    // An id the caller minted, so a send repeated under it is one message: the primary key keeps
+    // the first. The composer sent one until it carried a form key, and a page opened before that
+    // still does.
     id: t.optional(t.uuid),
   }),
   output: t.object({

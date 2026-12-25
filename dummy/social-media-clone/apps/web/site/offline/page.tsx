@@ -12,9 +12,9 @@
 import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
+import { EmptyState, Icon } from '@ultimat3/ui';
 import { iconWifiOff } from '@ultimat3/ui/icons/wifi-off';
 import { AppShell } from '../../shared/ui/app-shell';
-import { EmptyState } from '../../shared/ui/empty-state';
 import styles from './page.module.scss';
 
 export const config = defineRoute({
@@ -37,7 +37,7 @@ export function Page(): JSX.Element {
     <AppShell>
       <h1 class={styles.title}>{t('app.offline.title')}</h1>
       <EmptyState
-        glyph={iconWifiOff}
+        icon={<Icon glyph={iconWifiOff} />}
         title={t('app.offline.description')}
         description={t('app.offline.help')}
       />

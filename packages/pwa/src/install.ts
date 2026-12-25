@@ -50,6 +50,8 @@ export interface InstallHost {
   readonly userAgent: string;
   /** True when already running as an installed app. */
   readonly standalone: boolean;
+  /** `navigator.maxTouchPoints`, what tells an iPad from a Mac. Absent, the browser's own is read. */
+  readonly maxTouchPoints?: number;
   readonly now: () => number;
 }
 
@@ -115,7 +117,7 @@ export function installController(options: InstallOptions): InstallController {
   return {
     canInstall,
     installed,
-    iosGuidance: iosInstallGuidance(host.userAgent, host.standalone),
+    iosGuidance: iosInstallGuidance(host.userAgent, host.standalone, host.maxTouchPoints),
 
     async prompt(): Promise<InstallOutcome> {
       if (deferred === null) return 'unavailable';
@@ -135,10 +137,23 @@ export function installController(options: InstallOptions): InstallController {
 }
 
 const IOS_UA = /iphone|ipad|ipod/i;
+/** What Safari on an iPad has said since iPadOS 13, unless the visitor asks for the mobile site. */
+const MAC_UA = /macintosh/i;
 
-/** Safari never fires `beforeinstallprompt`; the only install path is Share → Add. */
-export function iosInstallGuidance(userAgent: string, standalone: boolean): IosGuidance | null {
-  if (standalone || !IOS_UA.test(userAgent)) return null;
+const ownTouchPoints = (): number =>
+  (globalThis as { navigator?: { maxTouchPoints?: number } }).navigator?.maxTouchPoints ?? 0;
+
+/**
+ * Safari never fires `beforeinstallprompt`; the only install path is Share → Add. An iPad sends a
+ * Mac's user agent, and is told from one by its touch screen: no Mac has any touch points.
+ */
+export function iosInstallGuidance(
+  userAgent: string,
+  standalone: boolean,
+  maxTouchPoints: number = ownTouchPoints(),
+): IosGuidance | null {
+  if (standalone) return null;
+  if (!IOS_UA.test(userAgent) && !(MAC_UA.test(userAgent) && maxTouchPoints > 1)) return null;
   return {
     platform: 'ios',
     instructionKey: 'pwa.install.ios.instruction',

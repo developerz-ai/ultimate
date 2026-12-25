@@ -35,14 +35,14 @@ export interface ReleaseWriteSpec {
 }
 
 /**
- * `framework.manifest.json` embeds every package's version, so it drifts on every bump — 32 lines
- * at 19.3.0, the 31 versions plus the `buildId` that hashes them.
+ * `framework.manifest.json` embeds every package's version, so it drifts on every bump — 31 lines
+ * at 19.3.0, one per package.
  */
 export const MANIFEST_WRITE: ReleaseWriteSpec = {
   kind: 'manifest',
   at: 'framework.manifest.json',
   command: 'bun run manifest',
-  subject: 'every package version and the buildId that hashes them',
+  subject: 'every package version',
   code: 'X_MANIFEST_DRIFT',
 };
 
@@ -119,7 +119,7 @@ export const performedWriteLine = (write: ReleaseWrite): string =>
  *
  * v19.3.0 is why this exists. `--check 19.3.0` answered `31 packages are stamped at 19.3.0` on the
  * tag's own tree and the gate then refused it: `framework.manifest.json` embeds every package
- * version (32 lines), `bun.lock` recorded 235 facts at 19.2.0, and `wiki/_Footer.md:8` still
+ * version, `bun.lock` recorded 235 facts at 19.2.0, and `wiki/_Footer.md:8` still
  * stamped v19.2.0. Nothing published, and the three writes were made by hand afterwards.
  */
 export async function performReleaseWrites(

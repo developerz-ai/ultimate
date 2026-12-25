@@ -3,8 +3,8 @@
 
 // why: Bun exposes no path-join primitive; the manifest sits at the app root.
 import { join } from 'node:path';
-import { renderCauseValue, stringField } from '@ultimat3/core';
-import { MANIFEST_FILENAME } from '@ultimat3/manifest';
+import { renderCauseValue } from '@ultimat3/core';
+import { MANIFEST_FILENAME, readManifest } from '@ultimat3/manifest';
 import { parseDuration } from '@ultimat3/time';
 import type { CommandContext } from './command';
 import { BadFlagError } from './errors';
@@ -69,21 +69,19 @@ export function readOrigin(
   return parsed.origin;
 }
 
-/** `--build`, else the manifest's: what `x build --target docker` stamped when CI stamped nothing. */
+/**
+ * `--build`, else the committed manifest's, derived from its contents: what `x build --target
+ * docker` stamped when CI stamped nothing.
+ */
 export async function readBuild(ctx: CommandContext, root: string): Promise<string> {
   const given = flagString(ctx.args, 'build');
   if (given !== undefined && given.trim() !== '') return given;
-  const file = Bun.file(join(root, MANIFEST_FILENAME));
-  // A manifest that is not JSON is one that names no build: refused below, never a raw SyntaxError.
-  const manifest: unknown = (await file.exists())
-    ? await file.json().catch(() => undefined)
-    : undefined;
-  const buildId = stringField(manifest, 'buildId');
-  if (typeof buildId === 'string' && buildId !== '') return buildId;
+  const manifest = await readManifest(join(root, MANIFEST_FILENAME));
+  if (manifest !== undefined) return manifest.buildId;
   throw new BadFlagError({
     flag: 'build',
     command: VERIFY_COMMAND,
-    reason: `not given, and ${MANIFEST_FILENAME} names no buildId`,
+    reason: `not given, and ${MANIFEST_FILENAME} is missing or unreadable, so no build id can be read from it`,
     fix: 'x deploy verify --url https://app.example.com --build "$BUILD_ID" --json',
   });
 }

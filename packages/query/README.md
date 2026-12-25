@@ -272,7 +272,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `sql.ts` | `explainQuery()` — the generated SQL, verbatim |
 | `audit-gate.ts` | `audit: true` — the only file that calls an `AuditSink`; one record per call, an audited source per `execute()` |
 | `audit-errors.ts` | `X_QUERY_AUDIT_SINK_MISSING` / `X_QUERY_AUDIT_SINK_FAILED` |
-| `cache.ts` | request memo + tag-keyed tier, one invalidation graph |
+| `cache.ts` · `cache-fill.ts` | request memo · tag-keyed tiers, one invalidation graph |
 | `source.ts` | the `SqlSource` contract + `from()`, the in-memory reference |
 | `column-kinds.ts` | `kindsOf(relation)` — the declared kind of each column, which every comparison is decided by |
 | `sealed-shape.ts` | a live read may not filter or order on a `.sealed()` column — refused at subscribe |
@@ -294,7 +294,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `shape` | the matcher patches from the shape, never by re-parsing SQL |
 | `reads` | entities + tags this read depends on — the change-feed filter |
 | `policy` | evaluated **per subscriber**, on subscribe and on every fanout |
-| cursor | reconnect state: epoch + query hash + version + seek key |
+| cursor | `resume()`'s own state: epoch, query hash, version, seek key. The sync node reads none of it ([below](#cursor-tradeoff-the-reconnect-risk-stated-plainly)) |
 
 ### `subscribes:` — the one fact about a live read nothing can derive
 
@@ -334,12 +334,22 @@ reads relations the shape's single `entity` cannot name.
 
 ### Cursor tradeoff (the reconnect risk, stated plainly)
 
-A cursor is not a snapshot. Resume re-runs the **bounded** query from the seek key
-(`limit` rows, one indexed keyset read) instead of replaying a per-subscriber change
-log, so a sync node holds no history and reconnect cost is O(limit). The price: the
-cursor cannot prove that rows sorting *before* it are unchanged, so any epoch change —
-new build, new policy, new schema — forces a full refetch instead of a resume. Bounded
-server memory bought with an occasional extra page fetch.
+A cursor is not a snapshot, and it names no build. The sync node keeps the last changes of each window
+and answers a page that reconnects from them (`As of 2026-12`, `packages/realtime/src/cursor.ts`):
+
+| The page's cursor | The answer |
+|---|---|
+| within what this node kept of the window | the changes since, with no read of the database |
+| older than what this node kept, over 5 minutes old, more than 250 changes behind, or without this app's signature | one bounded read, `limit` rows |
+
+So a deploy alone forces no refetch. A pod that has just started answers with a read, because it kept
+nothing yet; one whose window another page has already filled may answer with changes only, and the page
+keeps the rows it holds, as the build before sent them. No setting changes that: `APP_VERSION` moves the
+epoch below and nothing else here. The price of the first answer is memory, at most 1,024 changes or
+1 MiB a window and 64 MiB a node.
+
+`LiveQuery.resume()`, `initialCursor()` and `advance()` are another scheme, an epoch and a seek key.
+Nothing in the framework calls them.
 
 ## A sealed column never rides on a row
 
@@ -571,7 +581,7 @@ position no re-read returns.
 A **live** read is served that way too, and `SqlSource.total()` is how it says so: the same read
 with no cursor and no window, ordered `<declared keys>, "id" asc`. `sourceFor` calls it for
 `surface: 'live'` and for nothing else, so the initial window, the patch positions the matcher
-computes and the keyset re-read a reconnect resumes with are one ordering. A source that does not
+computes and the read a reconnect falls back to are one ordering. A source that does not
 implement `total()` is left alone — it already serves one order it can be resumed in.
 
 ## NULL
@@ -694,9 +704,33 @@ round trip. A rejection is evicted — a failed read is not the request's answer
 | request memo (`readOnce`) | **every** query, `cache:` or not | the request — a `Ctx`'s identity is the key; at most `MEMO_MAX_BYTES` (8 MiB) per ctx, oldest evicted (a job attempt reading page after page) |
 | tag-keyed tier (`readThrough`) | a query that declares `cache:` | `ttlMs`, or until an `invalidates` fan-out drops the tag |
 
+**Inside an open transaction no tier is read or written** (`As of 2026-12`). The source answers, on the
+transaction's own connection: an entry cached before would hide the write just made, and what the
+read sees may be rolled back, so storing it served every visitor a row that never existed. The memo
+keeps such a read under `@ultimat3/db`'s `transactionRevision()`: asked twice with no write between,
+it is one statement; after a write, a lock or a rollback it is read again. An entry a transaction
+invalidates is dropped once the root commits, and is left alone by a rollback. A read that wants the
+cache is made before the transaction opens. The memory transaction an app's tests run in: the same,
+with no memo.
+
+**Once a transaction the request read in is over, nothing it kept from before answers it again**
+(`As of 2026-12`): each query is read once more, from the primary and past the tiers, then memoized as
+usual. So a request never goes back to a row older than one it was shown, however the transaction
+ended, a COMMIT whose answer was lost included. A transaction it only WROTE in does not count, as a
+write outside one does not: `fresh: true` reads past a write. The repository wraps many single writes
+in a transaction of its own, and a loop of those would read what it checks against once per turn.
+
+**With a read replica, an entry on a tag is filled from the primary** (`As of 2026-12`). It is kept
+until its tag is busted, and a standby that has not replayed the write behind the bust would refill
+it with the old row for the whole lease. The cost is one primary read per miss: 300 visitors on
+three cold keys are three. An entry with no tag promises its `ttlMs` alone and is filled from the
+replica. A read that is not cached asks the replica too, until a transaction the request read in is
+over: from then on it asks the primary, as above.
+
 **`requestMemo(ctx)` returns `MemoFlights`** (`@ultimat3/cache`), not a `Map` — `get`, `has`,
-`publish`, `bytes` over `memoFlights(ctx, 'query')`, the one per-ctx memo store. A caller that wrote
-`requestMemo(ctx).set(…)`/`.delete(…)` no longer compiles: publish with `readFresh(ctx, key, run)`,
+`publish`, `bytes` over `memoFlights(ctx, 'query')`, the one per-ctx memo store. Once a
+transaction the request read in is over, the name is a new one (`query:1`, then `query:2`). A caller
+that wrote `requestMemo(ctx).set(…)`/`.delete(…)` no longer compiles: publish with `readFresh(ctx, key, run)`,
 and let a rejection evict itself. A held read is charged by `approxBytes` — a bounded sample of
 the rows (≈2 µs for 50 or 500 rows), never a `JSON.stringify` (≈155 µs / 1.5 ms).
 

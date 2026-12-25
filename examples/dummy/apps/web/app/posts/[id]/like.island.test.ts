@@ -43,7 +43,10 @@ const PROPS = {
   likeCount: 2,
   labels: {
     like: 'Like',
-    likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
+    likes: {
+      locale: 'en',
+      catalog: { 'app.post.likes_one': '{count} like', 'app.post.likes_other': '{count} likes' },
+    },
     queued: 'Queued',
     refused: 'Your like was not saved.',
     update: 'A new version is ready.',

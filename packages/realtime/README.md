@@ -111,7 +111,7 @@ class — stay on `.`.
 | wire | `.` | `PROTOCOL_VERSION` (3), `encode`, `decode`, `Frame` |
 | the node | `./server` | `syncNode` / `listenSyncNode` (`sync` role) |
 | a socket's identity | `./server` | `SyncAuthenticator`, `SyncGrant`, `GrantBook`, `sweepGrants`, `DEFAULT_REAUTH_INTERVAL_MS` |
-| hooks | `.` | `useQuery` (and `pollEvery` for its `poll`), `useRecord`, `useRecords` (by key, or a whole type: `RecordSelection`), `useRecordChanges`, `useMutation`, `useMutationQueue`, `useOutbox`, `useConnection`, `useChannel`, `usePresence`, `hasPageSocket`, `installRealtime`, `resetPageRealtime` (tests) |
+| hooks | `.` | `useQuery` (and `pollEvery` for its `poll`), `useRecord`, `useRecords` (by key, or a whole type: `RecordSelection`), `useRecordChanges`, `useMutation`, `useMutationQueue`, `useOutbox`, `useRefusedWrites` (type `RefusedWrite`), `mayHaveLanded`, `useConnection`, `useChannel`, `usePresence`, `hasPageSocket`, `installRealtime`, `resetPageRealtime` (tests) |
 | channel records, no replicator | `./server` | `recordPublisher` — an app's committed rows as channel `records`, sequenced per producer ([below](#channel-records-with-no-replicator)) |
 | channels | `.` | `channel`, `channelRef`, `ChannelHandle`, `topic`, `readPresence`, the channel frame types; `registeredChannels`, and `clearChannels` / `restoreChannels(snapshot)` (tests — `@ultimat3/testing`'s file boundary restores the snapshot) |
 | first paint | `.` | `holdFirstPaint`, `FIRST_PAINT_HOLD_MS` (1 s) — what the island bootstrap awaits before `mount`, for an island that reads the store or the outbox: the boot's restore and the open outbox, capped (#506). An island taking only `useChannel` / `usePresence` / `useConnection` never awaits it and is never hidden, nor is one taking `useQuery` / `useRecord` in an app that declares no `persist: true` entity |
@@ -301,6 +301,7 @@ import {
   useQuery,
   useRecord,
   useRecords,
+  useRefusedWrites,
 } from '@ultimat3/realtime';
 
 declare const orgId: string;
@@ -327,16 +328,26 @@ const like = useMutation(LIKE_POST);                                // await lik
 const connection = useConnection();                                 // .offline .online .reconnectAt .updateAvailable
 const writes = useMutationQueue();                                  // .pending .failed
 const outbox = useOutbox();                                         // .size — queued, not yet sent
+const refused = useRefusedWrites();                                 // .writes, .dismiss(key) — refused on replay
 const feedChannel = useChannel(orgFeed, { orgId }, { onEvent });   // records → the store; events → onEvent
 const room = usePresence(orgFeed, { orgId });                      // the channel's roster
 ```
 
 **One socket per origin and principal**: the page's socket lives in a `SharedWorker`
-(`@ultimat3/realtime/sync-worker`, bundled by `x build`) shared by every tab; with no worker the
-same engine runs in-page. Writes that find no network go to the page's outbox — overlay kept — and
+(`@ultimat3/realtime/sync-worker`, bundled by `x build`) shared by every tab; with no worker,
+or one whose script the server no longer has (a deploy), the same engine runs in-page. Writes that find no network go to the page's outbox — overlay kept — and
 replay over HTTP, under their original idempotency keys, when the socket comes back; `useOutbox().size`
 counts them until the server takes each one, so an island's "sent when you reconnect" notice reads
-the queue itself. The outbox is
+the queue itself. A replay the server refuses for good leaves the queue and is `useRefusedWrites()`'s,
+input and error, until dismissed; `mayHaveLanded: true` on one says it may be saved all the same.
+`mayHaveLanded(error)` asks the same of what an online `mutate` rejects with.
+**The queue's promise is written atop `page-outbox.ts`: saved once, or the person is told.**
+An answer that may pass keeps its place (`outbox-verdict.ts`) and is asked about again, never before
+its `Retry-After`: every open tab keeps the time and one of them asks (`outbox-ask-again.ts`). An
+answer that has not come in 60 s is no longer waited for, and a `2xx` that is not the app's is no
+answer (`outbox-send.ts`). A write sent and undecided for 22 h is never sent again: the server
+knows its key for 24 h, and a clock may be off. An action that is not `idempotent` has no key there:
+queue a `mutator()`, or a lost answer runs it twice. The outbox is
 the page boot's (`@ultimat3/realtime/boot`): an island only reads it off the page. On a page the
 CLI renders no boot for (no scope tag, so nothing on it persists) the island's runtime chunk opens
 no outbox, and such a write is refused like any other — rejected, overlay taken back — never held
@@ -480,11 +491,13 @@ wire.
 | changes queued in one live window's lane | 1,024 (`DEFAULT_MAX_LANE_DEPTH`) | `new LiveQueryRegistry({ maxLaneDepth })` | nothing refused: the change is shed for that window, which is staled and re-read by the next queued change; counted as `registry.changesShed` |
 | how long one entry's SHARED snapshot read may hold its slot | 30s | `new LiveQueryRegistry({ readDeadlineMs })` | `X_TIMEOUT`, to that read's caller AND every subscriber joined to it |
 | channel topics per socket | 64 | `new ChannelHub({ maxTopicsPerSocket })` | `X_SUBSCRIPTION_LIMIT` |
+| distinct channel topics per actor (anonymous: per network), across its sockets | 2,048 (`DEFAULT_MAX_TOPICS_PER_ACTOR`) | `new ChannelHub({ maxTopicsPerActor })` | `X_SUBSCRIPTION_LIMIT` |
 | distinct channel topics per node | 10,000 | `new ChannelHub({ maxTopicsPerNode })` | `X_SUBSCRIPTION_LIMIT` |
 | outbound bytes buffered on one socket | 1 MiB | `syncNode({ maxBufferedBytes })` | the frame is dropped and `send` answers `false` |
 | dropped frames before that socket is closed | 32 | `syncNode({ maxDroppedFrames })` | close `1013` (`overloaded`), reason `backpressure` |
 | time one socket may route no frame | 120s | `syncNode({ idleTimeoutMs })` | close `4001` (`idle`), reason `idle timeout` |
 | time one grant's `refresh()` may hold the re-auth pass | 10s (10 000 ms) | `syncNode({ grantRefreshDeadlineMs })` | reported and skipped: the grant stays expired and is asked again next pass |
+| time a renewed socket's channels and live queries may go without one being re-decided | the same 10s | the same option | reported, and that socket is closed `1008`: it dials again and every seat is decided afresh |
 | retained patch bytes per node | 64 MiB | `new RingChangeBuffer({ maxBytes, maxBytesPerQuery })` | eviction, then a re-snapshot on resume |
 | array lengths and `input` nesting in a frame | `FRAME_LIMITS` | none — a hard ceiling | `X_PROTOCOL_VERSION` |
 
@@ -601,7 +614,9 @@ A browser's curve is `browserBackoff` — the same core curve, `equal` jitter, c
 comes back is reached within seconds, and so is the `update-available` it carries. The socket
 engine (one per origin, in the `SharedWorker`) keeps none of it across pages: a page arriving while
 the node is down dials at once on a fresh curve, and the last page leaving forgets the target, so
-the next build's page never dials with the old build id.
+the next build's page never dials with the old build id. While it waits out the slot a draining node
+gave it, it answers a tab's `open` with a close, so the tab goes on asking and the slot is kept. It
+forgets `update-available` at each `hello` of the node, which repeats the notice if it still holds.
 
 ### A live read joins its caller's trace
 
@@ -621,7 +636,7 @@ below (`heartbeatMs` on the internal `LiveClient`; `0` disables the pass).
 
 | Property | Behaviour |
 |---|---|
-| Default | `DEFAULT_HEARTBEAT_MS`, 10s — a third of the default presence ttl, until the node names its own on its `hello` reply (`hello.heartbeatMs` = `min(ttl / 3, idle / 4)`, floored at 1 s): the client follows that for the life of the socket, and the SharedWorker engine reaps a tab on the longer of the two. The client's own number: `realtime.heartbeatMs` in `app.config.ts` was deleted 2026-08-19 because nothing read it |
+| Default | `DEFAULT_HEARTBEAT_MS`, 10s — a third of the default presence ttl, until the node names its own on its `hello` reply (`hello.heartbeatMs` = `min(ttl / 3, idle / 4)`, floored at 1 s): the client follows that for the life of the socket, and the SharedWorker engine judges a tab on the longer of the two: silent for three beats it is asked (a hidden tab's timers run once a minute), and let go of when it does not answer either. The client's own number: `realtime.heartbeatMs` in `app.config.ts` was deleted 2026-08-19 because nothing read it |
 | One beat | a `hello` — which carries no cursors at all; `HelloFrame` has no resume list, so a beat and an opening frame are byte-identical — plus one subscribe frame per topic held |
 | Why the topics | on the node, repeating the subscribe frame **is** the presence heartbeat; presence has no frame of its own in either direction |
 | Not a deploy check | `update-available` answers a skew between the build the client claims — the `hello`'s `buildId`, or `?build=` on the dial; every hello is read and the latest one is the record — and the node's own. A client says the same build on every beat and the node's never moves while the socket is open, so every `hello` on one socket answers the same forever. A client hears about a deploy on the socket it opens against the **new** node |
@@ -652,7 +667,8 @@ wire twice by a reconnect that raced an ack.
 
 `localOutbox({ warn })` — where a disk that refused the queue is said
 (`X_LOCAL_STORE_UNAVAILABLE`, default `console.warn`); the outbox then queues in memory for that
-principal.
+principal. `localOutbox({ send })` — an app's own transport, taken at its word: it resolves for a write
+that is saved and for no other, and its fourth argument aborts once nobody waits for the answer.
 
 `maxQueued` — the outbox's ceiling, on `pageOutbox({ maxQueued })` (the page's outbox: the first
 call in a tab builds it) or `localOutbox({ maxQueued })`, and carried to every queue the outbox

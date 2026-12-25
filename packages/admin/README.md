@@ -317,7 +317,9 @@ per new group fleet-wide (`xmax = 0`). Install it beside any other reporter with
 `chainErrorReporters`. Stores: `postgresErrorGroupsStore()`, `memoryErrorGroupsStore()`;
 retention `errorGroupsPurgeTarget(store, { olderThanMs })`. The screens are the barrel's:
 `pages: errorGroupsPages({ store, navGroup? })` mounts `/admin/errors` behind `errors:read`
-(`ERRORS_READ`).
+(`ERRORS_READ`). **The groups are the whole deployment's**: a group records no tenant, so whoever
+holds `errors:read` reads every org's errors. Grant it to the operators of the system, never to an
+org's own admin role.
 
 `/admin/audit` is the whole trail, 100 entries per page, newest first, behind one native GET form:
 `?entity=`, `?actor=`, `?outcome=`, `?since=`, `?until=` (an instant with an offset or `Z`, a
@@ -394,6 +396,19 @@ const { resource, page, ctx, actor, authz, request, scope, counts } = list;
 `Widget` takes the field and the raw row value, not pre-derived props: the internal
 `widgetProps()` is the guard (money is minor units, a timestamp has an IANA zone) and the component
 calls it, so there is no way to render a cell that skipped it.
+
+A money field posts three names. `<field>` is the amount, `<field>.currency` its currency, and
+`<field>.scale` says how the amount is written:
+
+| `price.scale` | `price` is | Posted by |
+|---|---|---|
+| a locale: `en`, `de-DE` (`de-DE:6` where the row holds more places than the currency has) | decimal text in that locale: `19.99`, `19,99` | a form this version drew |
+| nothing, or a number | minor units at that scale, whole digits only: `1999` | a script, a test, a form drawn before `As of 2026-12-24` |
+
+So `price=1999&price.currency=USD` is $19.99, as it always was, and a form opened before a deploy
+and sent after it means what it showed. `25.00` or `2,500` sent that way is refused, and the box comes
+back with the stored amount (empty on a create), never with text it would now read as dollars. The other way round, a server from before refuses the new
+form's amount (a locale is no scale) and stores nothing.
 
 ### Mounting it yourself
 
@@ -531,7 +546,7 @@ shape already is, written down once so two apps do not invent two layouts. `x g 
 | field type + widget | `$meta.kind`, refined by `values` (select) and `references` (reference) |
 | one line vs prose | `text({ max })` has a length; `text()` does not |
 | read-only | a **generated** default (`uuid()`, `defaultNow()`, `onUpdateNow()`) or a key column |
-| filters, sort | `$meta.index` / `unique` / `primaryKey` — never an unindexed column, except the label (the list's search box); a `money()` column sorts by currency, then minor (amounts compare only within a currency) |
+| filters, sort | `$meta.index` / `unique` / `primaryKey`, and the column an `entity({ indexes })` entry opens with — the one after the tenant when it opens with that (`As of 2026-12`; a btree or a `gin_trgm_ops` one, not a partial index or an expression) — never an unindexed column, never a `sensitive` or `hidden` one, except the label (the list's search box); a `money()` column sorts by currency, then minor (amounts compare only within a currency) |
 | row address | `$primaryKey[0]`, composite keys included |
 | validation | `$schema`, the entity's own Standard Schema |
 | write-only | `.sealed()` — in `secretFields`, and in no list a reader iterates |
@@ -543,6 +558,7 @@ shape already is, written down once so two apps do not invent two layouts. `x g 
 | Rule | Where |
 |---|---|
 | Money is `{ minor, currency }` — a float throws `X_ADMIN_FIELD_UNSUPPORTED` | `widgetProps` |
+| An amount is typed as the list shows it: `19.99`, or `19,99` in German, never minor units. Text that is no amount is refused at its box, with the reason | `money-text.ts` |
 | A timestamp never renders without an IANA zone | `assertZone` |
 | Pagination is keyset — `AdminListQuery` has no `offset` field | `pagination.ts` |
 | A cursor is signed by `@ultimat3/core` and scoped to its resource — a forged or borrowed one is page one, never another table's position | `pagination.ts` |

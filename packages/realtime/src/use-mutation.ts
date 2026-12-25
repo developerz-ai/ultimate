@@ -12,6 +12,7 @@ import {
   uuidV7,
 } from '@ultimat3/core/page';
 import type { JsonValue } from './json';
+import { doubtful } from './landed-doubt';
 import { knownOffline, type OutboxHandle, peekOutbox } from './outbox-slot';
 import { OfflineQueueAbandonedError, ServerRenderLiveError } from './page-errors';
 import { enterLane, installedPage, type PageWrites, pageRealtime } from './page-store';
@@ -181,7 +182,10 @@ export function useMutation(mutator: MutatorLike): Mutate {
     // And the hook has an await of its own — the POST — so WHOSE write this is was decided at the
     // call (`issued`): asked for after a principal change, the outbox is the next principal's, and
     // a write handed to it then would be queued, and sent, as them.
-    const enqueue = async (outbox: OutboxHandle): Promise<void> => {
+    //
+    // `sent`: when its POST left, and nobody has answered it. The outbox asks about it for only as long
+    // as the server remembers its key; refused here, the caller is told that it may be saved.
+    const enqueue = async (outbox: OutboxHandle, sent?: number): Promise<void> => {
       try {
         if (pageClient().scope.epoch !== issued) {
           throw new OfflineQueueAbandonedError({ name: mutator.name });
@@ -191,6 +195,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
           name: mutator.name,
           input,
           ...(http === undefined ? {} : { http }),
+          ...(sent === undefined ? {} : { faultedAt: sent }),
         });
       } catch (error) {
         page.store.drop(key);
@@ -198,7 +203,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
         if (!isUltimateError(error) || error.code !== 'X_OFFLINE_QUEUE_ABANDONED') {
           writes.failed += 1;
         }
-        throw error;
+        throw sent === undefined ? error : doubtful(error);
       }
     };
     /** The write is the outbox's: queued under its key, behind what is already there, replayed. */
@@ -262,6 +267,9 @@ export function useMutation(mutator: MutatorLike): Mutate {
       let output: unknown;
       /** The records the answer carried, `type:key` — what the overlay may be settled against. */
       const carried = new Set<string>();
+      // A browser that says it is offline lets nothing out: a POST that fails now was never sent.
+      const sent = knownOffline() ? undefined : Date.now();
+      let taken = false;
       try {
         output = await page.services.send({
           method: wire.method,
@@ -269,6 +277,9 @@ export function useMutation(mutator: MutatorLike): Mutate {
           body: wire.body,
           idempotencyKey: key,
           onEnvelope: (envelope) => carriedBy(envelope, carried),
+          onResponse: (response) => {
+            taken = response.ok;
+          },
         });
       } catch (error) {
         const failure = transportFailure(error);
@@ -282,7 +293,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
         // write is refused like any other, never held in a memory queue a reload would silently lose.
         const outbox = failure === 'network' ? await bootedOutbox(page) : undefined;
         if (outbox !== undefined) {
-          await enqueue(outbox);
+          await enqueue(outbox, sent);
           return undefined;
         }
         if (failure === 'body') {
@@ -297,7 +308,8 @@ export function useMutation(mutator: MutatorLike): Mutate {
         // A write superseded by a principal change DID land; it is the previous principal's, and
         // nothing about it is this page's failure to report.
         if (!isSuperseded(error)) writes.failed += 1;
-        throw error;
+        // Whatever threw over a 2xx, the write behind it is saved.
+        throw taken ? doubtful(error) : error;
       } finally {
         count(writes, mutator.name, -1);
       }
@@ -307,7 +319,7 @@ export function useMutation(mutator: MutatorLike): Mutate {
       } catch (error) {
         // A custom merge that answered no row: the server's truth stands, and the caller is told.
         page.store.drop(key);
-        throw error;
+        throw doubtful(error);
       }
       return output;
     } finally {

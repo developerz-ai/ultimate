@@ -12,12 +12,13 @@ import {
   requestDeadlineMs,
 } from '@ultimat3/action';
 import type { AppConfig } from '@ultimat3/core';
-import { logger, renderThrowable, resolveRole } from '@ultimat3/core';
+import { isDraining, logger, renderThrowable, resolveRole } from '@ultimat3/core';
 import type { PgliteClient, PoolProfile, PostgresClient } from '@ultimat3/db';
 import {
   baseClient,
   currentTx,
   dbExecutor,
+  dbUnavailable,
   pgliteClient,
   pgliteDataDir,
   poolerFromEnv,
@@ -37,6 +38,7 @@ import {
   setJobsFacade,
 } from '@ultimat3/jobs';
 import { loadAppConfig } from './app-config-load';
+import type { DataDirHold } from './dev-data-dir-lock';
 import { applyLockedSchema, ensureSchema } from './framework-schema-apply';
 import { appExtensions } from './migration-extensions';
 import type { DevServices } from './runtime-bindings';
@@ -93,6 +95,76 @@ export interface RunningQueue {
 }
 
 /**
+ * The embedded client, which has its directory to itself. PGlite takes one opener and no lock of its
+ * own, and a second one lost every row (2026-12-24), so both are asked at the moment it opens, ahead
+ * of the first byte: is it a live `x dev`'s (refused, `dev.lock`), and has another process still got
+ * it open (waited for, `dev-data-dir-lock.ts`). Here, and not at each caller, so no command can
+ * forget; one that can do better beside `x dev` asks first. Both modules are loaded on this path
+ * alone: `dev-*` is no container's.
+ */
+function embeddedClient(services: DevServices): PgliteClient {
+  // `pgliteDataDir` is `@ultimat3/db`'s own reader of the `pglite://` form; a second parser here is
+  // a second thing to keep right when the form changes.
+  const dataDir = pgliteDataDir(services.db.url);
+  let hold: DataDirHold | undefined;
+  let closed = false;
+  const open = async (): Promise<readonly string[]> => {
+    // A statement left over from before the close would open the directory again, for nobody to
+    // give back.
+    if (closed) throw dbUnavailable(`the client of the embedded database at ${dataDir} is closed`);
+    const [{ liveDevLockChecked, refuseBesideDev }, { holdDataDir }] = await Promise.all([
+      import('./dev-lock-live'),
+      import('./dev-data-dir-lock'),
+    ]);
+    const refuseDev = async (): Promise<void> => {
+      // The holder boots through here too, over the lock it took first.
+      if ((await liveDevLockChecked(services.stateDir))?.pid !== process.pid) {
+        await refuseBesideDev(services.stateDir);
+      }
+    };
+    await refuseDev();
+    // Kept from a boot that failed after it: the client asks again on its next statement.
+    hold ??= await holdDataDir(dataDir, async () => {
+      // A process told to stop does not wait out another one first.
+      if (isDraining()) throw dbUnavailable(`this process stops, and ${dataDir} is still in use`);
+      await refuseDev();
+    });
+    // The boot this runs inside: what `close` compares with is the directory as that left it. A boot
+    // that fails is told to the statement that asked for it, not here.
+    void client
+      .ping()
+      .then(() => hold?.opened())
+      .catch(() => undefined);
+    // Linked at boot, from the app's own migrations: PGlite cannot `create extension` one it was not
+    // handed, and the schema dump's scratch replay already asks this same reader — an app that
+    // replayed in the gate and failed in `x dev` was the two disagreeing.
+    return appExtensions(services.root);
+  };
+  const client = pgliteClient({ dataDir, extensions: open });
+  return {
+    ...client,
+    close: async () => {
+      closed = true;
+      try {
+        // PGlite's close writes by path, over whatever another process has made there since: it
+        // destroyed that database (2026-12-24). Left as a kill leaves it, this one's rows are in
+        // its log, and the next opener reads them back.
+        if (hold?.isUntouched() === false) {
+          logger.warn('the embedded database was left without a clean close', {
+            dataDir,
+            cause:
+              'it was deleted, or opened by another process (or a `checkpoint` ran), while this one had it open, and a close would write over what is there now',
+          });
+        } else await client.close();
+      } finally {
+        hold?.release();
+        hold = undefined;
+      }
+    },
+  };
+}
+
+/**
  * The boot's own client, and the AMBIENT one, which are deliberately not always the same object.
  *
  * `setDbClient` receives the replicated pair when `DATABASE_REPLICA_URL` names a standby, so an
@@ -140,15 +212,7 @@ export function startDb(
   const profile = pool ?? poolMaxFromEnv(env);
   const client =
     binding.mode === 'embedded'
-      ? // `pgliteDataDir` is `@ultimat3/db`'s own reader of the `pglite://` form; a second parser
-        // here is a second thing to keep right when the form changes.
-        // Linked at boot, from the app's own migrations: PGlite cannot `create extension` one it
-        // was not handed, and the schema dump's scratch replay already asks this same reader — an
-        // app that replayed in the gate and failed in `x dev` was the two disagreeing.
-        pgliteClient({
-          dataDir: pgliteDataDir(binding.url),
-          extensions: () => appExtensions(services.root),
-        })
+      ? embeddedClient(services)
       : postgresClient({ url: tls(binding.url), profile, env });
   let attached: ReturnType<typeof attachReplica>;
   try {

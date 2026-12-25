@@ -14,6 +14,7 @@ import { FILTER_PREFIX } from './list-filters';
 import { CURSOR_PARAM } from './list-request';
 import { adminLookup } from './relations';
 import type { AdminResource } from './resource';
+import { rowPath } from './row-path';
 import { type AdminScreen, framed, lookupHref, refused } from './screen-frame';
 
 const TERM_PARAM = 'term';
@@ -135,7 +136,7 @@ export function lookupScreen(app: AdminApp, resource: AdminResource): AdminScree
                 <a
                   href={
                     asked.back === null
-                      ? `${app.basePath}${resource.path}/${option.id}`
+                      ? rowPath(`${app.basePath}${resource.path}`, option.id)
                       : picked(asked.back, option.id)
                   }
                 >

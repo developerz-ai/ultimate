@@ -9,6 +9,7 @@
 import type { Clock } from '@ultimat3/core';
 import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
+import { noteOpened } from './after-commit';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 import {
@@ -73,15 +74,6 @@ export interface CookieJar {
   get(name: string): string | undefined;
   set(name: string, value: string, attributes?: Readonly<Record<string, unknown>>): void;
   delete(name: string): void;
-}
-
-export interface SessionDevice {
-  readonly sessionId: string;
-  readonly ip: string | null;
-  readonly userAgent: string | null;
-  readonly lastSeenAt: Date;
-  readonly createdAt: Date;
-  readonly current: boolean;
 }
 
 export interface SessionExpiry {
@@ -163,6 +155,7 @@ export async function createSession(
     userAgent: input.userAgent ?? null,
     mfaSatisfied: input.mfaSatisfied ?? false,
   });
+  noteOpened(session);
   return { session, token: `${id}.${secret}` };
 }
 
@@ -312,23 +305,6 @@ export async function revokeOtherSessions(
   keepSessionId: string,
 ): Promise<number> {
   return await endUserSessions(runtime.store, userId, keepSessionId);
-}
-
-/** What the "your devices" screen renders. Never includes the token hash. */
-export async function listDevices(
-  runtime: SessionRuntime,
-  userId: string,
-  currentSessionId?: string,
-): Promise<readonly SessionDevice[]> {
-  const sessions = await runtime.store.listSessions(userId);
-  return sessions.map((session) => ({
-    sessionId: session.id,
-    ip: session.ip,
-    userAgent: session.userAgent,
-    lastSeenAt: session.lastSeenAt,
-    createdAt: session.createdAt,
-    current: session.id === currentSessionId,
-  }));
 }
 
 export interface SessionCookieOptions {

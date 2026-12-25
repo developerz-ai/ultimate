@@ -20,8 +20,9 @@ import { DEV_IDP_AUTHORIZE_PATH, signInRoutes } from './sign-in-routes';
 const ORIGIN = 'http://localhost:3000';
 const ORG = '00000000-0000-4000-8000-00000000d0c1';
 const MARA = DEV_PERSONAS['mara'];
-/** The persona's subject IS the seeded member's id: what Postly's sessions are keyed on. */
-const MEMBER = MARA?.sub ?? '';
+/** The account the issuer vouches for, and the seat that names it. */
+const ACCOUNT = MARA?.sub ?? '';
+const MEMBER = seedId('member:mara');
 
 // Before as well as after: the persona's subject is a SEED id, and a suite that ran earlier in this
 // process may have left the seeded member behind.
@@ -68,11 +69,11 @@ describe('the development sign-in', () => {
     await db.members.insert({
       id: MEMBER,
       orgId: ORG,
-      userId: MEMBER,
+      userId: ACCOUNT,
       email: MARA.email,
       name: 'Mara',
     });
-    expect(await auth.adapter.findUserById(MEMBER)).toBeNull();
+    expect(await auth.adapter.findUserById(ACCOUNT)).toBeNull();
 
     const jar = new Map([['postly_demo_member', 'mara']]);
     const started = await hop(server, '/auth/sso/dev', jar);
@@ -93,14 +94,15 @@ describe('the development sign-in', () => {
     const actor = await runWithContext(ctxOf({}), () =>
       authenticate({ cookie: (name) => jar.get(name) ?? null, header: () => null }),
     );
-    expect(MEMBER).toBe(seedId('member:mara'));
-    expect(actor?.id).toBe(MEMBER);
-    expect((await auth.adapter.findUserById(MEMBER))?.emailVerifiedAt ?? null).not.toBeNull();
+    expect(ACCOUNT).toBe(seedId('user:mara'));
+    expect(actor?.id).toBe(ACCOUNT);
+    expect(actorFact(actor ?? undefined, 'memberId')).toBe(MEMBER);
+    expect((await auth.adapter.findUserById(ACCOUNT))?.emailVerifiedAt ?? null).not.toBeNull();
     expect(actorFact(actor ?? undefined, 'org')?.id).toBe(ORG);
   });
 
   // Two tabs racing their first sign-in: both find no `x_users` row and both create it under the
-  // member's id. The loser reads the winner's row back instead of failing a valid sign-in.
+  // seat's account id. The loser reads the winner's row back instead of failing a valid sign-in.
   test('two concurrent first sign-ins for one persona both seat the same member', async () => {
     const auth = postlyAuth({ adapter: memoryAuthAdapter() });
     if (MARA === undefined) return expect.unreachable('DEV_PERSONAS names mara');
@@ -108,17 +110,17 @@ describe('the development sign-in', () => {
     await db.members.insert({
       id: MEMBER,
       orgId: ORG,
-      userId: MEMBER,
+      userId: ACCOUNT,
       email: MARA.email,
       name: 'Mara',
     });
     const seat = seatMember(() => Promise.resolve(auth));
-    const claims = { sub: MEMBER, email: MARA.email, email_verified: true };
+    const claims = { sub: ACCOUNT, email: MARA.email, email_verified: true };
     const both = runWithContext(ctxOf({}), () => Promise.all([seat(claims), seat(claims)]));
     expect(await both).toEqual([{}, {}]);
     // `?? null`: a missing row reads `undefined`, which `.not.toBeNull()` would pass.
-    const user = await auth.adapter.findUserById(MEMBER);
-    expect(user?.id).toBe(MEMBER);
+    const user = await auth.adapter.findUserById(ACCOUNT);
+    expect(user?.id).toBe(ACCOUNT);
     expect(user?.emailVerifiedAt ?? null).not.toBeNull();
   });
 
@@ -129,8 +131,8 @@ describe('the development sign-in', () => {
     const consented = await hop(server, started.headers.get('location') ?? '', jar);
     const done = await hop(server, consented.headers.get('location') ?? '', jar);
     expect(done.status).toBe(303);
-    // No member row: nothing was provisioned under the member's id.
-    expect(await auth.adapter.findUserById(MEMBER)).toBeNull();
+    // No member row: nothing was provisioned under the account the seat would name.
+    expect(await auth.adapter.findUserById(ACCOUNT)).toBeNull();
   });
 
   test('outside development and test there is no issuer and no dev provider', async () => {

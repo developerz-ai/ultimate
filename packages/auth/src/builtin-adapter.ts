@@ -3,11 +3,12 @@
 // drive it without a database. Rows arrive as `unknown` and are read through the small typed
 // readers in `builtin-adapter-rows.ts` — no `any`, and a renamed column fails a round trip.
 
-import { type Clock, type Page, pageOf, systemClock } from '@ultimat3/core';
-import { type DbClient, db, keyset, raw, sql } from '@ultimat3/db';
+import { type Clock, type Page, systemClock } from '@ultimat3/core';
+import { type DbClient, db, sql } from '@ultimat3/db';
 import type {
   ApiKeyListing,
   ApiKeyPage,
+  ApiKeyStore,
   AuthAccount,
   AuthAdapter,
   AuthApiKeyRecord,
@@ -19,44 +20,29 @@ import type {
   SessionPatch,
   SessionWithUser,
   StoredMfaSecret,
+  UserInOrg,
   UserPatch,
   UserQuery,
 } from './adapter';
-import { apiKeyCursorScope } from './api-key-listing';
+import { clientNow } from './after-commit';
+import { postgresApiKeyStore } from './api-key-postgres';
 import {
   type Row,
   SESSION_WITH_USER_COLUMNS,
   sessionWithUserOf,
   text,
   toAccount,
-  toApiKey,
-  toApiKeyListing,
   toSession,
   toUser,
   toVerification,
 } from './builtin-adapter-rows';
 import { usersUniqueViolation } from './builtin-adapter-violation';
-import { apiKeyName } from './display-name';
 import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
+import { onPrimary } from './primary-client';
+import { defaultAuthTimeFrom } from './store-clock';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
-
-/**
- * What Postgres's `uuid` input reads: 32 hex digits in either case, a hyphen allowed after any
- * group of four, the whole optionally in braces (`{…}`). The capture is the digits without braces.
- */
-const UUID_INPUT = /^\{?([0-9a-f]{4}(?:-?[0-9a-f]{4}){7})\}?$/i;
-
-/**
- * An id in the one spelling Postgres answers with — lowercase 8-4-4-4-12 — or `null` for a string
- * the `uuid` type would refuse. Braces must pair, as they must for Postgres.
- */
-const canonicalUuid = (id: string): string | null => {
-  const match = UUID_INPUT.exec(id);
-  if (match === null || id.startsWith('{') !== id.endsWith('}')) return null;
-  const hex = (match[1] ?? '').replaceAll('-', '').toLowerCase();
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-};
+import { canonicalUuid } from './uuid-spelling';
 
 /**
  * A patch column is written as `case when <set> then <value> else <column> end` rather than
@@ -67,6 +53,12 @@ export class PostgresAuthAdapter implements AuthAdapter {
   readonly name = 'builtin-postgres';
   readonly #client: DbClient | undefined;
   readonly #clock: Clock;
+  /**
+   * Every read here decides who somebody is or what they may do, and a replica may not have replayed
+   * the reset or the revocation that changed the answer. So all of them ask the primary, but the one
+   * that does not decide: `findUsersByIds`, the names a page shows.
+   */
+  readonly #db: DbClient = onPrimary(() => this.#routed);
   readonly #passkeys: Required<PasskeyStore> = postgresPasskeyStore(() => this.#db);
   // The passkey members are `passkey-postgres.ts`'s, bound once: closures over the store, no `this`.
   readonly putPasskey: PasskeyStore['putPasskey'] = this.#passkeys.putPasskey;
@@ -84,6 +76,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
     this.#passkeys.putPasskeyEvidence;
   readonly listPasskeyEvidence: PasskeyStore['listPasskeyEvidence'] =
     this.#passkeys.listPasskeyEvidence;
+  readonly #apiKeys: Required<ApiKeyStore> = postgresApiKeyStore(() => this.#db);
 
   /**
    * `client` omitted, every call resolves the ambient `db()` when it runs, never once here: a
@@ -97,8 +90,8 @@ export class PostgresAuthAdapter implements AuthAdapter {
     this.#clock = clock;
   }
 
-  get #db(): DbClient {
-    return this.#client ?? db();
+  get #routed(): DbClient {
+    return this.#client === undefined ? db() : clientNow(this.#client);
   }
 
   /** A write to `x_users`, with the table's own unique violations answered as this package's. */
@@ -143,7 +136,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
       ),
     ];
     if (wanted.length === 0) return [];
-    const rows = await this.#db.query<Row>(
+    const rows = await this.#routed.query<Row>(
       sql`select * from x_users where id = any(${wanted}::uuid[])`,
     );
     return inIdOrder(wanted, rows.map(toUser));
@@ -178,7 +171,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return toUser(row);
   }
 
-  async updateUser(id: string, patch: UserPatch): Promise<AuthUser | null> {
+  async updateUser(id: string, patch: UserPatch, from?: UserInOrg): Promise<AuthUser | null> {
     const row = await this.#writeUser(
       'updateUser',
       sql`
@@ -204,6 +197,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
         external_id = case when ${patch.externalId !== undefined}
           then ${patch.externalId ?? null} else external_id end
       where id = ${id}
+        and (${from === undefined} or org_id is not distinct from ${from?.orgId ?? null}::uuid)
       returning *`,
     );
     return row === null ? null : toUser(row);
@@ -234,6 +228,42 @@ export class PostgresAuthAdapter implements AuthAdapter {
          set recovery_code_hashes = array_remove(recovery_code_hashes, ${codeHash})
        where id = ${userId} and ${codeHash} = any(recovery_code_hashes)
       returning id`);
+    return row !== null;
+  }
+
+  /**
+   * A row somebody else's transaction holds is left alone: the hash there still opens the account, and
+   * a wait here keeps a connection for a write the next sign-in can make as well.
+   */
+  async replacePasswordHash(userId: string, expected: string, next: string): Promise<boolean> {
+    const row = await this.#db.one<Row>(sql`
+      with free as (
+        select id from x_users
+         where id = ${userId} and password_hash = ${expected}
+           for no key update skip locked
+      )
+      update x_users set password_hash = ${next} from free
+       where x_users.id = free.id and x_users.password_hash = ${expected}
+      returning x_users.id`);
+    return row !== null;
+  }
+
+  /**
+   * One statement, so a key and the membership it was issued under end together or not at all. A member
+   * is in no org after it, where nothing refuses a key of an org they were in earlier: those go too.
+   */
+  async removeFromOrg(userId: string, orgId: string, at: Date): Promise<boolean> {
+    const row = await this.#db.one<Row>(sql`
+      with member as (
+        update x_users set org_id = null, roles = '{}', permissions = '{}', scopes = '{}'
+         where id = ${userId} and org_id = ${orgId}
+        returning id
+      ), keys as (
+        update x_api_keys set revoked_at = ${at}
+         where user_id = ${userId} and revoked_at is null
+           and (org_id = ${orgId} or (org_id is not null and exists (select 1 from member)))
+      )
+      select id from member`);
     return row !== null;
   }
 
@@ -268,14 +298,24 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return row === null ? null : toSession(row);
   }
 
+  /**
+   * Born no later than the database's now: `revokeSessionsCreatedBefore` asks this column, and a session
+   * from a replica an hour ahead outlived the sweep an incident is answered with.
+   */
   async createSession(session: AuthSession): Promise<AuthSession> {
-    await this.#db.execute(sql`
+    const { createdAt } = session;
+    const born =
+      defaultAuthTimeFrom() === 'store'
+        ? sql`least(${createdAt}::timestamptz, statement_timestamp())`
+        : sql`${createdAt}`;
+    const row = await this.#db.one<Row>(sql`
       insert into x_sessions (id, user_id, token_hash, created_at, absolute_expires_at,
                               last_seen_at, ip, user_agent, mfa_satisfied)
-      values (${session.id}, ${session.userId}, ${session.tokenHash}, ${session.createdAt},
+      values (${session.id}, ${session.userId}, ${session.tokenHash}, ${born},
               ${session.absoluteExpiresAt}, ${session.lastSeenAt}, ${session.ip},
-              ${session.userAgent}, ${session.mfaSatisfied})`);
-    return session;
+              ${session.userAgent}, ${session.mfaSatisfied})
+      returning *`);
+    return row === null ? session : toSession(row);
   }
 
   async updateSession(id: string, patch: SessionPatch): Promise<AuthSession | null> {
@@ -393,18 +433,11 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   /**
-   * `consumed_at` is the injected clock's instant, bound — never the server's `now()`, which made
-   * the stamp the one instant in this package no test could move and no `Clock` agreed with.
-   *
-   * One conditional UPDATE, and every part of the predicate is load-bearing. `consumed_at is null`
-   * on the UPDATE itself is what makes redemption single-use under concurrency — inside the
-   * subselect alone, two racing redemptions both pick the row and both consume it. `token_hash`
-   * is what keeps a wrong guess from consuming anything: a consume that happens before the
-   * comparison turns any unauthenticated POST into a way to kill the victim's emailed link. The
-   * predicate compares the digest and never the token, so it leaks what a `=` on a hash leaks.
-   * `order by created_at desc limit 1` addresses exactly one row: `unique (purpose, identifier)`
-   * (`tables.ts`) already allows only one, but an unbounded `update … where` consumes every row
-   * that matches, so a table missing that constraint would redeem links nobody presented.
+   * `consumed_at` is the injected clock's instant, never the server's `now()`. One conditional UPDATE. `consumed_at is null` on the UPDATE itself makes redemption single-use:
+   * inside the subselect alone, two racing redemptions both pick the row. `token_hash` keeps a wrong
+   * guess from consuming anything, or any unauthenticated POST could kill the victim's emailed link;
+   * it is the digest, so the predicate leaks what a `=` on a hash leaks. `limit 1` addresses one row
+   * even where a table lacks `unique (purpose, identifier)` (`tables.ts`).
    */
   async takeVerification(
     purpose: string,
@@ -424,58 +457,32 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return row === null ? null : toVerification(row);
   }
 
-  async putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
-    const { name: given, ...rest } = record;
-    const name = apiKeyName(given);
-    await this.#db.execute(sql`
-      insert into x_api_keys (id, prefix, key_hash, user_id, org_id, scopes, expires_at, created_at,
-                              name)
-      values (${record.id}, ${record.prefix}, ${record.keyHash}, ${record.userId},
-              ${record.orgId}, ${[...record.scopes]}, ${record.expiresAt}, ${record.createdAt},
-              ${name})`);
-    return name === null ? rest : { ...rest, name };
+  async findVerification(purpose: string, identifier: string, tokenHash: string) {
+    const live = sql`select * from x_verifications where purpose = ${purpose}
+      and identifier = ${identifier} and consumed_at is null and token_hash = ${tokenHash}`;
+    const row = await this.#db.one<Row>(live);
+    return row === null ? null : toVerification(row);
   }
 
-  async findApiKeyById(id: string): Promise<AuthApiKeyRecord | null> {
-    const row = await this.#db.one<Row>(sql`select * from x_api_keys where id = ${id}`);
-    return row === null ? null : toApiKey(row);
+  // The api key members are `api-key-postgres.ts`'s. Methods, as they shipped: a field would win over
+  // the method a subclass overrides it with, and the override would never run.
+  putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
+    return this.#apiKeys.putApiKey(record);
   }
-
-  async listApiKeys(ownerId: string): Promise<readonly AuthApiKeyRecord[]> {
-    const rows = await this.#db.query<Row>(sql`
-      select * from x_api_keys where user_id = ${ownerId} or org_id = ${ownerId}
-      order by created_at desc, id desc`);
-    return rows.map(toApiKey);
+  findApiKeyById(id: string): Promise<AuthApiKeyRecord | null> {
+    return this.#apiKeys.findApiKeyById(id);
   }
-
-  async listApiKeysByOrg(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>> {
-    const keys = keyset({
-      scope: apiKeyCursorScope(orgId),
-      keys: [
-        { column: raw('created_at'), kind: 'timestamptz', direction: 'desc' },
-        { column: raw('id collate "C"'), kind: 'text', direction: 'desc' },
-      ],
-      ...page,
-    });
-    // Column by column: the hash is never read for a list.
-    const rows = await this.#db.query<Row>(sql`
-      select id, prefix, user_id, org_id, scopes, last_used_at, expires_at, revoked_at, created_at,
-             name, ${keys.select}
-      from x_api_keys where org_id = ${orgId} and ${keys.where}
-      order by ${keys.orderBy} limit ${keys.limit}`);
-    const found = keys.page(rows);
-    return pageOf(found.rows.map(toApiKeyListing), found.nextCursor);
+  listApiKeys(ownerId: string): Promise<readonly AuthApiKeyRecord[]> {
+    return this.#apiKeys.listApiKeys(ownerId);
   }
-
-  async touchApiKey(id: string, at: Date): Promise<void> {
-    await this.#db.execute(sql`update x_api_keys set last_used_at = ${at} where id = ${id}`);
+  listApiKeysByOrg(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>> {
+    return this.#apiKeys.listApiKeysByOrg(orgId, page);
   }
-
-  async revokeApiKey(id: string, at: Date): Promise<boolean> {
-    const changed = await this.#db.execute(
-      sql`update x_api_keys set revoked_at = ${at} where id = ${id} and revoked_at is null`,
-    );
-    return changed > 0;
+  touchApiKey(id: string, at: Date): Promise<void> {
+    return this.#apiKeys.touchApiKey(id, at);
+  }
+  revokeApiKey(id: string, at: Date): Promise<boolean> {
+    return this.#apiKeys.revokeApiKey(id, at);
   }
 }
 

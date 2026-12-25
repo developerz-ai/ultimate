@@ -79,9 +79,9 @@ describe('unit · app boundaries', () => {
       file('apps/web/app/orders/page.tsx', "import { db } from '@acme/db';"),
     ]);
     expect(findings[0]?.code).toBe('X_BOUNDARY_ROUTE_TO_DB');
-    // Every fix is a line a caller can paste: a command first, the rest behind a `#`. No slice to
-    // read from: a new one is what it costs.
-    expect(findings[0]?.fix).toStartWith('x g resource orders');
+    // Every fix is a line a caller can paste: a command first, the rest behind a `#`. What it is
+    // for each app is run to green in `app-boundaries-route-db.test.ts`.
+    expect(findings[0]?.fix).toStartWith('x g entity order ');
   });
 
   // A slice's `repo.ts` is the typed handle one hop away: a page reading it skips the query that
@@ -131,7 +131,7 @@ describe('unit · app boundaries', () => {
       'x g query post-read --feature post ',
     );
     expect(fixOf('apps/web/app/page.tsx', './post/repo')).toStartWith(
-      'x g query <name> --feature post ',
+      'x g query post-read --feature post ',
     );
     expect(fixOf('apps/web/app/shop/page.tsx', '../po; id/repo')).toStartWith(
       "x g query shop --feature 'po; id' ",

@@ -42,10 +42,13 @@ export function rowSecurityInput(
       ? []
       : [{ table: tenant.table, column: tenant.column, type: sqlType(column.kind) }];
   });
-  const recorded = new Set(
-    current.tables
-      .filter((table) => table.rowSecurity === true && declared.has(table.name))
-      .map((table) => table.name),
+  const guarded = current.tables.filter(
+    (table) => table.rowSecurity === true && declared.has(table.name),
   );
-  return { enabled: option.enabled, tenantTables, recorded };
+  return {
+    enabled: option.enabled,
+    tenantTables,
+    recorded: new Set(guarded.map((table) => table.name)),
+    written: current.tenantPolicies ?? new Map(),
+  };
 }

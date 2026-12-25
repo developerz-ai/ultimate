@@ -41,6 +41,19 @@ return 1
 `.trim();
 
 /**
+ * Where a value lives: `c2:<build>:<key>`, or `c:<key>` for a tier that names no build, which is also
+ * where 33.2 wrote every value. The id is escaped, so its `:` never moves into the key.
+ */
+export const valueKeyOf = (ns: string, build: string | null, key: string): string =>
+  build === null ? `${ns}:c:${key}` : `${ns}:c2:${encodeURIComponent(build)}:${key}`;
+
+/** The key the app used for a bucket's member, whichever build wrote it. */
+export const nameOf = (ns: string, member: string): string => {
+  const stored = member.slice(ns.length + 1);
+  return stored.slice(stored.indexOf(':', stored.startsWith('c2:') ? 3 : 0) + 1);
+};
+
+/**
  * The key layout. `t2:` is a TAG's bucket and `e2:` its ENTITY's index — one key is never both, or a
  * row bust over-reaches. The `2` is the sorted-set generation: a v30 pod's `t:`/`e:` plain sets
  * never collide with these on a shared server, and expire on their own lease.
@@ -55,7 +68,6 @@ export function bucketLayout(ns: string) {
       : `${ns}:t2:{${owned.entity}}:${owned.id}`;
   const entityKey = (entity: string): string => `${ns}:e2:{${entity}}`;
   return {
-    valueKey: (key: string): string => `${ns}:c:${key}`,
     /** The bare collection tag's bucket — the one a collection bust sweeps but never reads. */
     collectionBucketOf: (entity: string): string => tagKey({ entity }),
     /** A write joins its tag's bucket plus its entity's index. */

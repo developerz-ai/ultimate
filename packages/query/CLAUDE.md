@@ -4,7 +4,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 
 ## Boundary
 
-- May import: `core`, `schema` (t0), `cache`, `i18n`, `time` (t1), `entity`, `policy`, `http` (t2).
+- May import: `core`, `schema` (t0), `cache`, `db`, `i18n`, `time` (t1), `entity`, `policy`, `http` (t2).
 - Never import: `action`, `jobs`, `realtime` (sideways), or any tier 4-5 package.
 - Reads only. A query that writes is an `action` in the wrong file.
 
@@ -41,7 +41,7 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
 | `input-shape.ts` | what a read's `input:` may be, given that its route is a query STRING |
 | `sql.ts` | `explainQuery()` / `describeSql()` |
 | `validate.ts`, `validate-unknown-keys.ts` | the input parse: `X_INPUT_INVALID`, `issues` + `issuesTruncated` on `meta`; an undeclared key is an issue (#1281) |
-| `cache.ts` | the read path: the request memo, and the fill through `@ultimat3/cache`'s registered tiers |
+| `cache.ts` · `cache-fill.ts` | the read path: the request memo · the fill through tiers |
 | `search.ts` | `search()` — the query FACTORY over an entity's `.searchable()` columns |
 | `source.ts` | `SqlSource` contract + `from()` in-memory reference |
 | `shape.ts` | shared read vocabulary (filters, ordering, seek keys) |
@@ -270,22 +270,21 @@ Owns the `query` primitive: reads, live reads, cursors, the incremental matcher.
   hashes `parsedQueryInput(query, raw)`.
 - **A cache key carries the read's AUTHORITY**: `readAuthority(actor, scope)` is its one producer and
   `cacheKeyFor`'s fourth argument is required. `scope` defaults to `'actor'`; `'tenant'` with no
-  `orgId` (`undefined`, `''` or `null` — `orgless()`) narrows to the actor. The authority is JSON.
+  `orgId` (`orgless()`) narrows to the actor. The authority is JSON.
   **`'actor'` carries the grant set** (sorted roles, scopes, permissions, `onBehalfOf`): one id is
   not one grant set (`cache-authority.test.ts`).
 - **`cache.ttlMs` is judged at `query()`** (`X_QUERY_CACHE_TTL_INVALID`). A `cache:` read always
   expires: `def.cache.ttlMs ?? DEFAULT_READ_CACHE_TTL_MS` (60 s); an unset TTL is OMITTED so the tier
   defaults.
-- **A fill is FENCED, by `@ultimat3/cache`'s fence inside `cacheStack.read`** — never a second
-  one here (`cache-fence.test.ts`).
-- **This package owns NO cache store**: a `cache:` read fills
-  `cacheStack(registeredTiers(), { clock })`. Never reintroduce a store, never call
-  `tier.invalidateTags()` here. A tier refusal degrades the cache, never the read.
-- **The read path reads NO clock** — it hands the stack a relative `ttlMs` (`read-tier.test.ts`).
-- **A process that registered no tier reads uncached** — correct, and slower.
-- **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs on
-  every call before the memo. Moving the memo above it would be an authz bypass.
-- **`fresh: true` skips the memo on the way in and publishes to it on the way out.**
+- **A fill is FENCED inside `cacheStack.read`**, never a second time here (`cache-fence.test.ts`).
+- **This package owns NO cache store**: a `cache:` read fills `cacheStack(registeredTiers(), { clock })`,
+  uncached with none registered. Never call `tier.invalidateTags()` here.
+- **The read path reads NO clock**: a relative `ttlMs`.
+- **In a transaction: no tier, the memo keyed by `transactionRevision()` (memory's: none); over, one READ in moves it on** (`eraOf`).
+- **A tagged fill reads the primary** (`withPrimaryReads`), an untagged one the replica; neither takes a row from before a bust (`quietSince`), nor, nested, a near tier's.
+- **The memo holds an execution, never a decision**: `buildSource` (parse, guard, `sql()`) runs first,
+  on every call. The memo above it would be an authz bypass.
+- **`fresh: true` skips the memo on the way in, publishes on the way out.**
 
 ## Commands
 

@@ -9,7 +9,7 @@
 // `errors.ts` imports this file bare, so a chunk that constructs a `UiError` still registers its
 // titles first — anchored by use, exactly as `scripts/lib/side-effects-scan.ts` describes.
 
-import { registerErrorCodes } from '@ultimat3/core';
+import { registerErrorCodes } from '@ultimat3/core/page';
 
 // Unconditional like every other package: every code here is ui's own, and a second package
 // claiming one has to throw X_ERROR_CODE_DUPLICATE at import. Taking the process down there is the

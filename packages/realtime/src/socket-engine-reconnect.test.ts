@@ -6,6 +6,13 @@ import { frozenClock } from '@ultimat3/core';
 import { FakeSocket } from './hooks-fixture';
 import type { SyncTarget } from './page-store';
 import { type PortLike, type PortMessage, SocketEngine } from './socket-engine';
+import {
+  answeringNode,
+  engineFor,
+  openPage,
+  PlayedTime,
+  sharedWorker,
+} from './socket-stack-fixture';
 import { BROWSER_RECONNECT_MAX_MS, browserBackoff } from './thundering-herd';
 
 /** Far above any reconnect delay, so the beat and the reaper are told apart from the redial. */
@@ -94,6 +101,26 @@ describe('SocketEngine — the reconnect schedule', () => {
     expect(pending?.live).toBe(false);
     r.servers.at(-1)?.close(1006);
     expect(r.redials.at(-1)?.ms).toBe(r.redials[0]?.ms);
+  });
+
+  // A network that swallows the handshake: a browser lets one hang for minutes. A page alone gives the
+  // worker up and starts another; with two, the worker always has one left, and its dial went on.
+  test('a dial nothing answers is given up on, and both tabs are live on the next one', async () => {
+    const time = new PlayedTime();
+    const { dials, dial } = answeringNode(time);
+    let swallowed = 0;
+    const engine = engineFor(time, () => {
+      if (swallowed === 1) return dial();
+      swallowed += 1;
+      return new FakeSocket();
+    });
+    const worker = sharedWorker(engine);
+    const tabs = [openPage(time, { worker })];
+    await time.play(7_000);
+    tabs.push(openPage(time, { worker }));
+    await time.play(60_000);
+    expect(dials).toHaveLength(1);
+    expect(tabs.map((tab) => tab.connected)).toEqual([true, true]);
   });
 
   test('the last page leaving forgets the target, so the next page dials its own build', () => {

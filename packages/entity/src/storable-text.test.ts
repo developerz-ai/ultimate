@@ -3,6 +3,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { t } from '@ultimat3/schema';
 import { enumerated, text, url, uuid } from './columns';
+import { arrayOf } from './columns-data';
 import { memoryDriver } from './database';
 import { entity } from './entity';
 import { database } from './index';
@@ -20,6 +21,21 @@ describe('a string cut mid-emoji', () => {
     expect(parse).toThrow('X_INVARIANT_VIOLATED');
     expect(() => text({ max: 10 }).$parse(CUT)).toThrow('half of a surrogate pair');
     expect(() => url().$parse(`https://a.example/${CUT}`)).toThrow('half of a surrogate pair');
+    expect(() => arrayOf(text()).$parse(['ok', CUT])).toThrow('half of a surrogate pair');
+  });
+
+  test('is no row to a filter, and a range by it names the check to make first', async () => {
+    const talks = entity('storable_talks', { columns: { id: uuid().primaryKey(), title: text() } });
+    const db = database({ talks }, { driver: memoryDriver() });
+    await db.talks.insert({ title: 'Hi \uFFFD' });
+    expect(await db.talks.where({ title: CUT }).count()).toBe(0);
+    expect(await db.talks.andWhere('title', 'in', ['ok', CUT]).count()).toBe(0);
+    expect(await db.talks.andWhere('title', 'like', `${CUT}%`).count()).toBe(0);
+    const ranged = await db.talks
+      .andWhere('title', 'gte', CUT)
+      .count()
+      .catch((error: unknown) => error);
+    expect(String((ranged as { fix?: unknown }).fix)).toContain('!value.isWellFormed()');
   });
 
   test('never reaches a row through insert, update or a default', async () => {

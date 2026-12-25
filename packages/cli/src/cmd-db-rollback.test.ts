@@ -1,6 +1,7 @@
 // `x db rollback [--steps n]`: the `-- down` half every generated migration carries, run by a
 // command — on the embedded database of a checkout with no `x dev`, refused outside development
 // until the operator names each migration, and never over a migration that has no `down`.
+// slow: three cases each migrate a real embedded database, boot it again to roll back, and replay the schema dump.
 
 import { describe, expect, test } from 'bun:test';
 // why: `node:fs`/`node:os` — Bun has no temp-directory API; `node:path` — no Bun path joiner.

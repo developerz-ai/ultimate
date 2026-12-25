@@ -49,7 +49,12 @@ export const PostCard = (props: PostCardProps): JSX.Element => {
           <span>{t('site.blog.by', { name: props.post.authorName })}</span>
           <Show when={props.post.publishedAt}>
             {(publishedAt) => (
-              <DateTime value={publishedAt()} timeZone={props.zone} dateStyle="medium" />
+              <DateTime
+                value={publishedAt()}
+                timeZone={props.zone}
+                dateStyle="medium"
+                timeStyle="none"
+              />
             )}
           </Show>
           <span>{t('app.post.likes', { count: props.post.likeCount })}</span>

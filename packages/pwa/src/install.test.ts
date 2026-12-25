@@ -79,6 +79,37 @@ describe('iosInstallGuidance', () => {
     expect(iosInstallGuidance(IOS_UA, true)).toBe(null);
     expect(iosInstallGuidance('Chrome/130', false)).toBe(null);
   });
+
+  // Since iPadOS 13 Safari sends a Mac's user agent, and it fires no `beforeinstallprompt` either:
+  // an iPad had neither a button nor the steps. A Mac has no touch screen.
+  const MAC_UA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
+
+  test('an iPad that says it is a Mac gets the steps, and a Mac does not', () => {
+    expect(iosInstallGuidance(MAC_UA, false, 5)?.platform).toBe('ios');
+    expect(iosInstallGuidance(MAC_UA, true, 5)).toBe(null);
+    expect(iosInstallGuidance(MAC_UA, false, 0)).toBe(null);
+    // A touch laptop is no iPad.
+    expect(iosInstallGuidance('Mozilla/5.0 (Windows NT 10.0) Chrome/130', false, 10)).toBe(null);
+    const on = (maxTouchPoints: number) =>
+      installController({ host: { ...fakeHost(() => 0, MAC_UA), maxTouchPoints } }).iosGuidance
+        ?.platform;
+    expect([on(5), on(0)]).toEqual(['ios', undefined]);
+  });
+
+  test('a host that names no touch points has the browser’s own read', () => {
+    const own = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5, configurable: true });
+    try {
+      expect(installController({ host: fakeHost(() => 0, MAC_UA) }).iosGuidance?.platform).toBe(
+        'ios',
+      );
+    } finally {
+      if (own === undefined) Reflect.deleteProperty(navigator, 'maxTouchPoints');
+      else Object.defineProperty(navigator, 'maxTouchPoints', own);
+    }
+    expect(installController({ host: fakeHost(() => 0, MAC_UA) }).iosGuidance).toBe(null);
+  });
 });
 
 describe('after the app is installed', () => {

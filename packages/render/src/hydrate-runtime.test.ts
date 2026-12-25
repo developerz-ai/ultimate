@@ -91,6 +91,7 @@ describe('the interaction runtime, executed', () => {
         name === 'data-x-entry' ? Bun.pathToFileURL(island).href : null,
       // Every real element has one, and `boot` marks the mount outcome through it.
       setAttribute: (): void => undefined,
+      removeAttribute: (): void => undefined,
       // No props script inside the wrapper either.
       querySelector: (): unknown => null,
       // This element is both the island root and every event's target, and it has no children — so
@@ -225,6 +226,7 @@ describe('the mount markers, executed', () => {
     __x?: Promise<unknown>;
     getAttribute(name: string): string | null;
     setAttribute(name: string, value: string): void;
+    removeAttribute(name: string): void;
     // An idle island catches early presses for replay, so the runtime attaches capture listeners
     // to it. No event is fired in this block; the markers are the whole subject.
     addEventListener(name: string, fn: unknown): void;
@@ -285,6 +287,9 @@ describe('the mount markers, executed', () => {
       getAttribute: (name) => attributes.get(name) ?? null,
       setAttribute: (name, value) => {
         attributes.set(name, value);
+      },
+      removeAttribute: (name) => {
+        attributes.delete(name);
       },
       querySelector: () => null,
       addEventListener: () => undefined,

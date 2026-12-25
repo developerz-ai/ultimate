@@ -105,3 +105,20 @@ describe('defineExercise({ name: { statements } }) moves one ceiling, with a rea
     ).toBeDefined();
   });
 });
+
+describe('defineExercise({ name: { globalUsers } }) opens x_users to every tenant, with a reason', () => {
+  test('the why is kept on the entry, beside what it already says', () => {
+    const entry = { globalUsers: 'platform staff look up any account', runs: 2 };
+    expect(defineExercise({ people: entry }).entries.get('people')).toEqual(entry);
+  });
+
+  test('a blank why is X_CONTRACT_EXERCISE_UNDECLARED, naming the line to write', () => {
+    try {
+      defineExercise({ people: { globalUsers: '  ' } });
+      expect.unreachable('a blank globalUsers was accepted');
+    } catch (error) {
+      expect(error).toBeUltimateError('X_CONTRACT_EXERCISE_UNDECLARED');
+      expect(error).toMatchObject({ fix: expect.stringContaining('globalUsers') });
+    }
+  });
+});

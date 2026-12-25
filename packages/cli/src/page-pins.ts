@@ -1,23 +1,22 @@
-// The pins a rendered document stamps (`@ultimat3/render`'s `clientPinTags`): every registered
-// action and query that declares `http: { path }`, read off the registries per render, so a
-// browser caller reaching one by NAME goes where the declaration put it — nothing restated.
+// The pins a rendered document stamps (`clientPinTags`): every registered action and query with
+// `http: { path }`, read off the registries per render, so a call by NAME goes where it is served.
+// Never `describeActions()`, which converts both schemas of each to JSON Schema: cheap enough to
+// hold no answer that a reload could leave stale.
 
-import { actionHttpPinOf, describeActions, getAction } from '@ultimat3/action';
+import { actionHttpPinOf, listActions } from '@ultimat3/action';
 import type { ActionPin, ClientPins } from '@ultimat3/core';
-import { describeQueries, getQuery, queryHttpPinOf } from '@ultimat3/query';
+import { listQueries, queryHttpPinOf } from '@ultimat3/query';
 
 export function servedPins(): ClientPins {
   const actions: Record<string, ActionPin> = {};
-  for (const { name } of describeActions()) {
-    const target = getAction(name);
-    const pin = target === undefined ? undefined : actionHttpPinOf(target);
-    if (pin !== undefined) actions[name] = pin;
+  for (const target of listActions()) {
+    const pin = actionHttpPinOf(target);
+    if (pin !== undefined) actions[target.name] = pin;
   }
   const queries: Record<string, string> = {};
-  for (const { name } of describeQueries()) {
-    const target = getQuery(name);
-    const pin = target === undefined ? undefined : queryHttpPinOf(target);
-    if (pin !== undefined) queries[name] = pin.path;
+  for (const target of listQueries()) {
+    const pin = queryHttpPinOf(target);
+    if (pin !== undefined) queries[target.name] = pin.path;
   }
   return { actions, queries };
 }

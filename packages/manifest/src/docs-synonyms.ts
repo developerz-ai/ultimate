@@ -1,6 +1,6 @@
 // Task words → the mechanism that does the task. An agent asks "paginate with a cursor", never
 // "keyset"; this table is that bridge. Pure data, read by `docs-search.ts`, held by
-// `docs-synonyms.test.ts` (ten task questions, and every target a name the shipped tree carries).
+// `docs-synonyms.test.ts` (task questions, and every target a name the shipped tree carries).
 
 /**
  * Keyed on the query's own lowercased word, NOT its stem: `typing` stems to `typ`, which `type`
@@ -20,6 +20,8 @@ const ROWS: readonly (readonly [readonly string[], readonly string[]])[] = [
   [['newest', 'latest'], ['latestby']],
   [['typing', 'keystroke', 'keystrokes'], ['debounce']],
   [['advisory', 'mutex'], ['lockkeys']],
+  // Two rows whose ranges must not meet: a lock on the room, then a look, then the insert.
+  [['overlap', 'overlaps', 'overlapping', 'booking', 'bookings'], ['lockkeys']],
   [['denormalize', 'denormalise', 'denormalized', 'denormalised'], ['countedin']],
 ];
 

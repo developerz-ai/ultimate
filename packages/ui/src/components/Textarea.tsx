@@ -2,7 +2,7 @@
 // supported, with `rows` as the floor — no resize observer, no JS.
 
 import type { JSX } from '@solidjs/web';
-import { finiteOption } from '@ultimat3/core';
+import { finiteOption } from '@ultimat3/core/page';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Textarea.module.scss';

@@ -18,9 +18,10 @@
 import { join as joinPath } from 'node:path';
 // The POSIX variants resolve specifiers against import-graph keys, which are POSIX on every host.
 import { dirname, join, normalize, relative } from 'node:path/posix';
-import { ADAPTER_PORTS, errorDocsUrl, SURFACES } from '@ultimat3/core';
+import { ADAPTER_PORTS, errorDocsUrl } from '@ultimat3/core';
 import type { BoundaryRule, ImportGraph, ImportRef } from '@ultimat3/render';
 import { checkSurfaceBoundary, importGraph, surfaceOf } from '@ultimat3/render';
+import { databaseReadFix, subjectOf } from './app-boundaries-route-db';
 import { loaderImportFindings } from './app-loader-imports';
 import { commentSafe } from './comment-safe';
 import { scanRuntimeImports, stripShebang } from './import-scan';
@@ -234,27 +235,7 @@ const surfaceFindings = (graph: ImportGraph): readonly Finding[] =>
   });
 
 /**
- * The surface names, from `@ultimat3/render`'s own list rather than a copy: a resource can never
- * be called one, because the directory carrying that name is the surface itself.
- */
-const SURFACE_NAMES: ReadonlySet<string> = new Set<string>(SURFACES);
-
-/**
- * `apps/web/app/posts/service.ts` → `posts`: the primitive a generator would be told to make.
- *
- * `undefined` at a surface ROOT, where the directory above the file is the surface. The old
- * answer there was the surface's own name, so `X_BOUNDARY_ROUTE_TO_DB` on `apps/web/site/page.tsx`
- * said `x g query site` — a runnable line that generates seven files and a `sites` table for a
- * landing page whose only problem is one import. A fix that does the wrong thing successfully is
- * worse than one that refuses, so the caller names the file and asks for a name instead.
- */
-function subjectOf(path: string): string | undefined {
-  const parent = path.split('/').at(-2);
-  return parent === undefined || SURFACE_NAMES.has(parent) ? undefined : parent;
-}
-
-/**
- * `x g query posts` where the path names a resource, `x g query <name>` where it names a surface.
+ * `x g action posts` where the path names a resource, `x g action <name>` where it names a surface.
  * The placeholder form is the shape `MissingPositionalError` already hands out (`x g route
  * <name>`) and the one the `errors` step leaves unjudged in that slot — an open positional, where
  * a reader substituting a word makes the line run. The path rides in the `#` comment because a
@@ -265,37 +246,10 @@ function subjectOf(path: string): string | undefined {
  * goes through `commentSafe`. `<name>` alone stays literal: it is a placeholder a reader replaces,
  * and `'<name>'` would be pasted as a resource actually called that.
  */
-const generate = (kind: 'query' | 'action', path: string, then: string): string => {
+const generateAction = (path: string, then: string): string => {
   const subject = subjectOf(path);
   const named = subject === undefined ? '<name>' : quoteArg(subject);
-  return `x g ${kind} ${named}   # ${then} ${commentSafe(path)}`;
-};
-
-/** The slice a route's import lands in, or `undefined` for a package like `@acme/db`. */
-const sliceOfImport = (path: string, specifier: string): string | undefined => {
-  // Resolved already where `scan` knew the file, and still relative where it did not.
-  const target = specifier.startsWith('.') ? normalize(join(dirname(path), specifier)) : specifier;
-  const [, surface, slice, rest] = /^apps\/[^/]+\/([^/]+)\/([^/]+)\/(.+)$/.exec(target) ?? [];
-  return surface !== undefined && SURFACE_NAMES.has(surface) && rest !== undefined
-    ? slice
-    : undefined;
-};
-
-/**
- * A read through a database import. Into a slice, the query belongs there: without `--feature` a
- * singular name wrote 14 files, a new entity and a table nobody asked for. A route named for its
- * slice takes `<slice>-read`, since a query named as the entity collides with its import. With no
- * slice to read, a new one is what the fix has to name.
- */
-const routeToDbFix = (path: string, specifier: string): string => {
-  if (surfaceOf(path) === 'site') return siteReadFix(path, specifier);
-  const then = `then call it from ${commentSafe(path)}`;
-  const subject = subjectOf(path);
-  const named = subject === undefined ? '<name>' : quoteArg(subject);
-  const slice = sliceOfImport(path, specifier);
-  if (slice === undefined) return `x g resource ${named}   # ${then}`;
-  const query = subject === slice || subject === `${slice}s` ? quoteArg(`${slice}-read`) : named;
-  return `x g query ${query} --feature ${quoteArg(slice)}   # ${then}`;
+  return `x g action ${named}   # ${then} ${commentSafe(path)}`;
 };
 
 /** A package's `./adapter` subpath: the installers `runtime.ts` and the boot own, never an app module. */
@@ -319,6 +273,7 @@ const portOf = (specifier: string): string => {
  */
 function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
   const findings: Finding[] = [];
+  const paths = new Set(scanned.map((file) => file.path));
   for (const file of scanned) {
     for (const specifier of file.imports) {
       // `file.imports` is runtime imports only: `import type { Gateway }` from an adapter is fine.
@@ -337,7 +292,10 @@ function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
         findings.push({
           code: 'X_BOUNDARY_ROUTE_TO_DB',
           cause: `route imports the database ("${specifier}")${isRepoSpecifier(specifier) ? ', through a repo' : ''} — routes call actions and queries`,
-          fix: routeToDbFix(file.path, specifier),
+          fix:
+            surfaceOf(file.path) === 'site'
+              ? siteReadFix(file.path, specifier)
+              : databaseReadFix(file.path, specifier, paths),
           docs: errorDocsUrl('X_BOUNDARY_ROUTE_TO_DB'),
           at: file.path,
         });
@@ -346,7 +304,7 @@ function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
         findings.push({
           code: 'X_BOUNDARY_SERVICE_TO_HTTP',
           cause: `service imports HTTP ("${specifier}") — a service that knows about requests cannot be reused by a job`,
-          fix: generate('action', file.path, 'read the request there and pass plain values to'),
+          fix: generateAction(file.path, 'read the request there and pass plain values to'),
           docs: errorDocsUrl('X_BOUNDARY_SERVICE_TO_HTTP'),
           at: file.path,
         });

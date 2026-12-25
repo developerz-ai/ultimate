@@ -48,16 +48,21 @@ import {
   selectSeeds,
 } from './db-seed';
 import { runGeneratedSeed } from './db-seed-generate';
+import { holdDataDir } from './dev-data-dir-lock';
 import { refuseBesideDev, refuseEmbeddedWriteBesideDev } from './dev-lock-live';
 import { MissingSubcommandError, UnknownCommandError } from './errors';
 import { type HeavyChild, withCheckoutLock } from './heavy';
 import { withJobDriver } from './jobs-driver';
+import { readsAsProduction } from './mcp-db-target';
 import { msg } from './messages';
 import { readMigrations } from './migrations';
 import type { CommandResult, Finding } from './output';
-import { findingFrom } from './output';
+import { findingFrom, renderFinding } from './output';
+import { runnableFix } from './output-findings';
 import { flagBool, flagString } from './parse';
 import { resolveServices } from './runtime-bindings';
+import { checkSnapshotDrift } from './schema-drift';
+import { recordDumpRewrite, schemaTouchedAt } from './schema-dump-drift-rewrite';
 
 export { DB_SUBCOMMANDS } from './cmd-db-spec';
 
@@ -270,15 +275,26 @@ export const driftFindings = (report: DriftReport): readonly Finding[] =>
   report.differences.map((difference) => findingFrom(driftError(difference)));
 
 /**
+ * What the entities declare and no migration records: "✓ migrations applied" over one of these was
+ * read as "the database has my column". Advice on `main`, so the verdict stays the pass's own. Not
+ * asked in production, where this command is a release step over the migrations an image ships.
+ */
+const entitiesAhead = (ctx: CommandContext, root: string): Promise<readonly Finding[]> =>
+  readsAsProduction(ctx.env) ? Promise.resolve([]) : checkSnapshotDrift(root);
+
+/** A finding as plain lines: these skip the printer that spells `x` as an app runs it. */
+const advice = (finding: Finding): readonly string[] =>
+  renderFinding({ ...finding, fix: runnableFix(finding.fix) }, '  ').split('\n');
+
+/**
  * `runMigrations` is `serve.ts`'s, unchanged and unwrapped: the developer applying a migration and
  * the release-phase container applying it run the same function, over the same file list, through
  * the same ledger, and verify the same post-condition — the live schema against that ledger. A
  * database that migrated cleanly and still disagrees is the failure this command exists to
  * surface, and only a check that opened the connection can see it.
  *
- * The *source* half — an entity edited with no migration generated — is `x verify`'s `drift` step
- * (`checkSourceDrift`) and is deliberately not repeated here: two reporters of one condition is the
- * duplication this package's own rule forbids, and that one needs no database at all.
+ * The *source* half — an entity edited with no migration generated — is `x verify`'s `drift` step.
+ * Here it is `entitiesAhead`: that step's own finding, said beside the verdict and never part of it.
  */
 async function runMigrate(
   ctx: CommandContext,
@@ -293,7 +309,10 @@ async function runMigrate(
     // Applied here, or by the `x dev` that holds the embedded database (`db-migrate-pass.ts`).
     const pass = await migratePass(root, ctx.env);
     // A hand-written or pulled migration reaches the dump here, with no `x db gen` in between.
+    const touchedAt = schemaTouchedAt(root);
     const dump = await refreshSchemaDump(root, ctx.env);
+    // Under a gate's step, which `drift` follows: the gate says what this repaired.
+    await recordDumpRewrite(root, ctx.env, dump, touchedAt);
     // The half a snapshot cannot hold: a trigger, function, view, type or sequence this database
     // carries and no migration creates. Asked only when the replay produced a catalog to ask
     // against — without one there is nothing that says what the migrations create.
@@ -303,18 +322,20 @@ async function runMigrate(
       ...objects.map((difference) => findingFrom(driftError(difference))),
       ...(dump.finding === undefined ? [] : [dump.finding]),
     ];
+    const ahead = await entitiesAhead(ctx, root);
     return {
       ok: findings.length === 0,
       command: 'db',
       summary,
       findings,
-      lines: schemaDumpLines(dump),
+      lines: [...schemaDumpLines(dump), ...ahead.flatMap(advice)],
       data: {
         applied: [...pass.applied],
         skipped: pass.skipped,
         appVersion: pass.appVersion,
         durationMs: pass.durationMs,
         schemaDump: schemaDumpJson(dump),
+        ahead: ahead.map(({ code, cause, fix }) => ({ code, cause, fix })),
       },
     };
   } catch (error) {
@@ -348,10 +369,17 @@ async function runReset(ctx: CommandContext, root: string): Promise<CommandResul
   // loss mid-write, not a reset. The dev lock is the one fact that says someone holds it.
   await refuseBesideDev(services.stateDir);
   const dataDir = join(services.stateDir, 'pgdata');
-  await rm(dataDir, { recursive: true, force: true });
-  // From the migrated template when it can be had (`db-reset-template.ts`); the migrate below runs
-  // either way, so a template that could not be laid down costs time, never a different database.
-  await layTemplate(root, dataDir);
+  // And so has any other command, and an MCP session between two calls: each is waited for, or its
+  // close would write into the directory laid down below.
+  const hold = await holdDataDir(dataDir);
+  try {
+    await rm(dataDir, { recursive: true, force: true });
+    // From the migrated template when it can be had (`db-reset-template.ts`); the migrate below runs
+    // either way, so a template that could not be laid down costs time, never a different database.
+    await layTemplate(root, dataDir);
+  } finally {
+    hold.release();
+  }
   return runMigrate(ctx, root, msg('cli.db.reset.done'));
 }
 

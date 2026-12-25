@@ -3,7 +3,7 @@
 // `apiKeyResolver` accepts. The plaintext is shown once, by `create`, and never logged; `list`
 // answers `describeApiKey`'s shape, which holds no hash and no secret.
 
-import type { ApiKeyStore, ApiKeySummary } from '@ultimat3/auth';
+import type { ApiKeySummary, ApiKeyVerifyStore, AuthApiKeyRecord } from '@ultimat3/auth';
 import { describeApiKey, issueApiKey, postgresAuthAdapter, revokeApiKey } from '@ultimat3/auth';
 import { type Clock, systemClock, tryResolveEnvironment } from '@ultimat3/core';
 import { requireAppRoot } from './app-root';
@@ -24,7 +24,7 @@ import { flagList, flagString } from './parse';
 import { openAppQueue } from './runtime-boot-ports';
 
 export interface OpenTokenStore {
-  readonly store: ApiKeyStore;
+  readonly store: ApiKeyVerifyStore;
   close(): Promise<void>;
 }
 
@@ -105,12 +105,27 @@ function createInput(ctx: CommandContext, clock: Clock) {
   };
 }
 
+/**
+ * What `verifyApiKey` will say of a key whose owner is in another org: no, from its first use. Told
+ * and not refused: an app that keeps membership in a table of its own answers for itself.
+ */
+async function ownerElsewhere(
+  store: ApiKeyVerifyStore,
+  { userId, orgId }: AuthApiKeyRecord,
+): Promise<readonly string[]> {
+  if (userId === null || orgId === null) return [];
+  const org = (await store.findUserById(userId))?.orgId ?? orgId;
+  return org === orgId ? [] : [msg('cli.token.ownerElsewhere', { user: userId, org, orgId })];
+}
+
 async function create(ctx: CommandContext, open: OpenToken, root: string, clock: Clock) {
   // Issued before the store opens: `issueApiKey` refuses a wildcard scope or a bad env label, and
   // a refusal must not cost a database boot.
   const issued = issueApiKey(createInput(ctx, clock));
   const handle = await open(root, ctx);
+  let warnings: readonly string[];
   try {
+    warnings = await ownerElsewhere(handle.store, issued.record);
     await handle.store.putApiKey(issued.record);
   } finally {
     await handle.close();
@@ -119,8 +134,16 @@ async function create(ctx: CommandContext, open: OpenToken, root: string, clock:
   // The plaintext once per render: the human one prints `lines`, `--json` prints `data`. Never in
   // the summary, which both print.
   return ok('token', msg('cli.token.created', { prefix: key.prefix, count: key.scopes.length }), {
-    lines: [msg('cli.token.plaintext', { token: issued.plaintext }), msg('cli.token.once')],
-    data: { token: issued.plaintext, key: summaryJson(key) },
+    lines: [
+      msg('cli.token.plaintext', { token: issued.plaintext }),
+      msg('cli.token.once'),
+      ...warnings.map((warning) => `! ${warning}`),
+    ],
+    data: {
+      token: issued.plaintext,
+      key: summaryJson(key),
+      ...(warnings.length === 0 ? {} : { warnings }),
+    },
   });
 }
 

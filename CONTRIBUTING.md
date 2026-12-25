@@ -3,16 +3,17 @@
 Ultimate has **one blessed path per job**. A contribution that adds a second way to do something
 that already works will be declined — that ambiguity is the tax agents pay.
 
-Something small to start with: issues labelled
+Something small to start with, when one is open: issues labelled
 [`good first issue`](https://github.com/developerz-ai/ultimate/labels/good%20first%20issue), each
-naming its file and the failing test to write. Who reviews and merges, and what the maintainer bot
+naming its file and the failing test to write. A fix lands on `main`: no older major takes one
+([Stability](wiki/Stability.md)). Who reviews and merges, and what the maintainer bot
 may decide: [GOVERNANCE.md](GOVERNANCE.md). Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## 🚀 Setup
 
 ```sh
 bun run setup    # bun version check, install, .env.development.local
-bun run verify   # the gate: 21 steps, one command, no --only and no --skip. Green = shippable
+bun run verify   # the gate: 21 steps, one command. Green = shippable
 ```
 
 Requirements: **Bun >= 1.5.0** (`engines.bun` in `package.json`). Nothing else. No Node, no Docker,
@@ -26,7 +27,7 @@ directory.
 | `bun run verify` | the CI gate, locally |
 | `bun run test` | every package's tests, opt-in suites included; `examples/` is gated by its own `x verify` |
 | `bunx tsc --noEmit -p packages/<pkg>/tsconfig.json` | one package's types, when `tsc -b` stops in another project; the package's `tsconfig.json` excludes its tests, so `bun run scripts/test-typecheck-gate.ts` checks those |
-| `bun run scripts/help.ts` | the full script catalogue |
+| `bun run scripts/help.ts` | the scripts used most. Every guard, with what it refuses: [`docs/architecture/guards.md`](docs/architecture/guards.md) |
 | `docker compose -f docker/docker-compose.test.yml up -d --wait` | the test services: two Postgres servers (pgvector, and one with `wal_level=logical`), Redis, NATS, an S3 gateway — all in RAM, no fsync, no logs. `down` leaves nothing |
 | `set -a; . docker/test-services.env; set +a` | points the suites at them (`TEST_*_URL`). Without it every live suite skips; with it `bun run verify` runs what CI runs |
 
@@ -49,13 +50,16 @@ nothing to check here is reported as skipped (`-`), never as passed.
 | `errors` | an empty/advice-only `fix:`, a shipped code missing from `wiki/Error-Codes.md`, or a documented code no source declares |
 | `unit` | any failing test that is not one of the typed suites below; a flake is a failure |
 | `contract` `live` `job` `e2e` `eval` | any failing `*.<type>.test.ts` suite (or any test under `e2e/`) |
+| `exercise` | an action, query or job that fails when run once on generated rows |
 | `drift` | an app schema that no migration recorded |
 | `contract-diff` | a breaking change to a published action without a version bump |
 | `budgets` | per-route JS bytes or LCP over the declared limit, and a route that reads a live hook with no island to receive the rows (`X_LIVE_ROUTE_NO_ISLAND`) |
+| `seo` `i18n` `policy` | a page with no title or description; a missing or unreachable catalog key; an action or query with no policy, or a permission no role grants |
 | `manifest` | the manifest differs from what the code produces, or cannot be generated |
 | `roadmap` | a milestone status marker out of sync, or a shipped milestone naming no verifiable artifact |
 
-There is no `--only` and no `--skip`: "green" has to mean the same thing for everyone (axiom 5).
+`--only <steps>` runs a part and prints `NOT A GATE RUN`; there is no `--skip`. "Green" has to mean the same
+thing for everyone (axiom 5).
 
 ## 📦 Import tiers (a build error, not a preference)
 
@@ -68,8 +72,8 @@ edge is listed in `scripts/lib/tiers.ts`, never upward.
 | 1 | `i18n` `money` `time` `cache` `seo` `db` `storage` `flags` | 0 |
 | 2 | `entity` `policy` `http` `auth` | 0–1 |
 | 3 | `action` `query` `jobs` `realtime` | 0–2 |
-| 4 | `render` `pwa` `mcp` `ai` `manifest` `mail` `ui` `notify` | 0–3 |
-| 5 | `admin` `testing` `cli` `scraping` | 0–4 |
+| 4 | `render` `pwa` `mcp` `ai` `manifest` `mail` `ui` `notify` `scraping` | 0–3 |
+| 5 | `admin` `testing` `cli` `effects` | 0–4 |
 
 ```sh
 bun run scripts/boundaries.ts --json
@@ -144,7 +148,7 @@ It scaffolds the seven contract files, an `UltimateError` subclass, and two pass
 1. Add the package to the tier table in `scripts/lib/tiers.ts` (the generator places it, you
    confirm the tier is the lowest one its real imports allow).
 2. Write `README.md` (what it owns, its public API, why it exists) and `CLAUDE.md` (boundary, deps,
-   commands, under 40 lines).
+   commands, at most 24 KB: `bun run scripts/claude-md-size.ts`).
 3. Add it to the publish-order table in `PUBLISHING.md`. `.github/workflows/release.yml` needs no
    edit: its publish list is derived from `scripts/list-workspaces.ts`. Lockstep versioning means it
    releases with everything else — after its one-time bootstrap publish, which
@@ -176,7 +180,6 @@ the error-code table for any new `X_*` code.
 |---|---|
 | `packages/*/src` | the framework, one responsibility per file |
 | `scripts/` | repo automation in Bun TS; `scripts/lib/` is the reusable half |
-| `bin/` | 5–15 line shell shims over the scripts |
 | `docker/` | one image, N roles, plus the Helm chart |
 | `docs/idea/` | the design documents the code is accountable to |
 | `.github/` | CI, the OIDC release workflow, issue and PR templates |

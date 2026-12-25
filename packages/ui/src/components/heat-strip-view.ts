@@ -2,7 +2,7 @@
 // never a colour), its shape per tone — so a cell reads in greyscale and to a colour-blind eye —
 // and the refusal of two cells under one key in a row, which would make two nodes one.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 import type { Tone } from './variants';
 

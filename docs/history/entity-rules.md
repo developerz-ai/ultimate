@@ -40,7 +40,10 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   and FK actions rewrite rows a statement never named (`forgetPreloaded` in `writing()`;
   `jit-preload-db-writes.test.ts`), keyed by id, bounded (`MAX_SIBLING_KEYS`, oldest page first). One switch:
   `postgresDriver({ jitPreload: false })` — never an `app.config.ts` key. Shared pieces live in
-  `batch-read.ts`.
+  `batch-read.ts`. Rows gone stale are read back 8 ids at a time, then 64, then 512 (`REOPENED_WIDTH`):
+  two lookups and a write per iteration read the page's rows squared. A cache fill takes a row only when
+  no process has busted the entry's entities since it was read (`quietSince`, `packages/query/src/cache-fill.ts`),
+  and none from a replica into an entry on a tag.
 
 ## Cursor codec
 

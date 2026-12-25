@@ -81,7 +81,11 @@ describe('unit · codemod ci-weekly-schedule', () => {
       "  pull_request:\n  schedule:\n    - cron: '41 2 * * *'\n",
     );
     const app = stock(own);
-    expect(await codemod.run(app)).toEqual({ changed: [DEPENDABOT_PATH], skipped: [] });
+    const { changed, skipped } = await codemod.run(app);
+    expect(changed).toEqual([DEPENDABOT_PATH]);
+    // Nobody hears of a red run of theirs, so the job that says so is offered, never written.
+    expect(skipped.map((one) => one.path)).toEqual([CI_WORKFLOW_PATH]);
+    expect(skipped[0]?.diff).toContain('+  alarm:');
     expect(app.files[CI_WORKFLOW_PATH]).toBe(own);
   });
 

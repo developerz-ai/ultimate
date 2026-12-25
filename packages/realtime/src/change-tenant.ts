@@ -3,11 +3,15 @@
 // the write-ahead-log decoder, the in-process replicator, `recordPublisher` — and every live window
 // ask here, so "which column is the tenant" has one answer: `@ultimat3/entity`'s.
 
-import { entityForTable } from '@ultimat3/entity';
+import { entityForTable, registeredEntities } from '@ultimat3/entity';
 
 /** The tenant property of the entity stored in `table`, or `null` for an untenanted one. */
 export const tenantColumnOfTable = (table: string): string | null =>
   entityForTable(table)?.$tenantColumn ?? null;
+
+/** Is `name` the tenant property of any entity this process declares? */
+export const isTenantColumn = (name: string): boolean =>
+  registeredEntities().some((entry) => entry.core?.$tenantColumn === name);
 
 /**
  * The tenant `row` names in `column`, as the text an actor's `orgId` is. An integer tenant column

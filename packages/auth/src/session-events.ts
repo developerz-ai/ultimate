@@ -118,6 +118,14 @@ export async function endSession(
   return await store.deleteSession(session.id);
 }
 
+/**
+ * A sweep, run twice. One DELETE sees one snapshot: where an open transaction is rotating a session it
+ * waits for the old row, finds it gone, and never saw the replacement. The second begins after that
+ * transaction ended and does. Costs one indexed statement per revocation.
+ */
+export const sweptTwice = async (sweep: () => Promise<number>): Promise<number> =>
+  (await sweep()) + (await sweep());
+
 /** Every session of one user, `keepSessionId` excepted: announced, then deleted. */
 export async function endUserSessions(
   store: Pick<SessionStore, 'deleteSessionsForUser' | 'deleteOtherSessions'>,
@@ -125,7 +133,9 @@ export async function endUserSessions(
   keepSessionId: string | null,
 ): Promise<number> {
   await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
-  return keepSessionId === null
-    ? await store.deleteSessionsForUser(userId)
-    : await store.deleteOtherSessions(userId, keepSessionId);
+  return await sweptTwice(() =>
+    keepSessionId === null
+      ? store.deleteSessionsForUser(userId)
+      : store.deleteOtherSessions(userId, keepSessionId),
+  );
 }

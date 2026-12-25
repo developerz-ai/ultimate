@@ -35,20 +35,20 @@ import { machineLease, suiteWeight } from './test-slots';
 import { failingFiles } from './test-verdict';
 import type { WorkerPlan } from './test-workers';
 import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
-import { runCovered } from './verify-coverage-run';
+import { coverageSlices, runCovered } from './verify-coverage-run';
 import { judgeE2eBrowser, withE2eApp } from './verify-e2e';
-import { factoryFindings } from './verify-factories';
 import { readVerifyFloor } from './verify-floor';
 import { withTestServices } from './verify-live';
 import type { MachinePace } from './verify-pace';
 import { paceEnv } from './verify-pace';
-import { seedFindings } from './verify-seeds';
 import { shardFiles } from './verify-shard';
 import type { ChangedTestSelection, StepOutcome, VerifyContext, VerifyStep } from './verify-step';
 import { fromExec, fromFindings } from './verify-step';
 import { testStepCommand } from './verify-test-command';
 import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 import { runParallel } from './verify-test-run';
+import type { UnitProbes } from './verify-unit-probes';
+import { unitProbes } from './verify-unit-probes';
 import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /**
@@ -238,9 +238,19 @@ const keptFiles = async (ctx: FileSelecting, type: TestType): Promise<readonly T
   return selected === undefined ? all : narrowToApp(all, ctx.root, selected.scope).kept;
 };
 
-/** `ctx.shard`'s slice of `paths`, or `undefined` when this run is not sharded. */
-const sliceOf = (ctx: FileSelecting, paths: readonly string[]) =>
-  ctx.shard === undefined ? undefined : shardFiles(paths, ctx.shard, ctx.shard.timings);
+/** Whether this step measures an app's coverage: a subset cannot hold the whole tree's floor. */
+const isCovered = (ctx: FileSelecting, type: TestType): boolean =>
+  type === 'unit' && isApp(ctx.root) && selectionFor(ctx, type) === undefined;
+
+/**
+ * `ctx.shard`'s slice of `paths`, or `undefined` when this run is not sharded. A covered step deals
+ * the processes of its coverage run whole, so n runners measure what one machine does.
+ */
+const sliceOf = (ctx: FileSelecting, type: TestType, paths: readonly string[]) => {
+  if (ctx.shard === undefined) return undefined;
+  const groups = isCovered(ctx, type) ? coverageSlices(paths) : undefined;
+  return shardFiles(paths, ctx.shard, ctx.shard.timings, groups);
+};
 
 /**
  * The files this step RUNS: `--changed`'s selection, then `--shard`'s slice — the list the step's
@@ -251,10 +261,14 @@ export async function stepTestFiles(
   type: TestType,
 ): Promise<readonly string[]> {
   const paths = (await keptFiles(ctx, type)).map((file) => file.path);
-  return sliceOf(ctx, paths)?.files ?? paths;
+  return sliceOf(ctx, type, paths)?.files ?? paths;
 }
 
-const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome> => {
+const runType = async (
+  ctx: VerifyContext,
+  type: TestType,
+  beside?: UnitProbes['jobs'],
+): Promise<StepOutcome> => {
   const selected = selectionFor(ctx, type);
   const discoveredFiles = await keptFiles(ctx, type);
   // An unsharded serial suite runs the files discovery kept, never its type's whole glob: the glob
@@ -273,10 +287,8 @@ const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome>
   // Under `--shard`, this job runs its slice and says which — `x verify merge` checks the slices.
   // An EMPTY slice is a pass with zero tests, never the serial fallback below (which would run
   // the whole type): the zero-tests floor is `merge`'s to apply, on the summed counts.
-  const shard = sliceOf(
-    ctx,
-    discoveredFiles.map((file) => file.path),
-  );
+  const paths = discoveredFiles.map((file) => file.path);
+  const shard = sliceOf(ctx, type, paths);
   if (shard !== undefined && shard.files.length === 0) {
     return { ok: true, findings: [], workers: 0, tests: { ran: 0, skipped: 0 }, shard };
   }
@@ -308,15 +320,16 @@ const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome>
       : files.length < plan.workers
         ? fileBoundWidth(files.length, plan.reason)
         : plan.reason;
-  // A subset cannot hold the whole tree's coverage floor: only a full unit run is judged.
-  if (type === 'unit' && isApp(ctx.root) && selected === undefined) {
+  if (isCovered(ctx, type)) {
     return coveredUnit(ctx, {
       files: files.map((file) => file.path),
+      corpus: paths,
       workers,
       widthReason,
       shard,
       lease,
       pace: ctx.pace,
+      beside,
     });
   }
   const outcome = await runParallel({
@@ -349,23 +362,27 @@ const coveredUnit = async (
   ctx: VerifyContext,
   run: {
     readonly files: readonly string[];
+    readonly corpus: readonly string[];
     readonly workers: number;
     readonly widthReason: string;
     readonly shard: ReturnType<typeof shardFiles> | undefined;
     readonly lease: ReturnType<typeof machineLease> | undefined;
     readonly pace: MachinePace | undefined;
+    readonly beside: UnitProbes['jobs'] | undefined;
   },
 ): Promise<StepOutcome> => {
   const { coverage, ...outcome } = await runCovered({
     root: ctx.root,
     runner: ctx.runner,
     files: run.files,
+    corpus: run.corpus,
     workers: run.workers,
     isolate: ctx.isolate === true,
     widthReason: run.widthReason,
     ...(run.lease === undefined ? {} : { lease: run.lease }),
     ...(ctx.env === undefined ? {} : { env: ctx.env }),
     ...(run.pace === undefined ? {} : { pace: run.pace }),
+    ...(run.beside === undefined ? {} : { beside: run.beside }),
     // Orders the slices longest-first and learns this run's per-file durations (`test-timings.ts`).
     timings: join(ctx.root, TEST_TIMINGS_FILE),
   });
@@ -440,21 +457,19 @@ const summaryOf = (type: TypedTest): string =>
   Object.hasOwn(SUMMARIES, type) ? SUMMARIES[type] : `${type} tests`;
 
 /**
- * The unit suite, and beside it an app's factory lint (`verify-factories.ts`) and seed run
- * (`verify-seeds.ts`): a factory or a seed row its entity refuses is found here, with the entity's
- * own code, not by every test that uses it or inside e2e's X_E2E_APP_FAILED. The two are separate
- * children run at once, so the step pays the slower one. Under `--shard` only slice 1 runs them,
- * so `x verify merge` reports each finding once.
+ * The unit suite, and an app's factory lint and seed run on its pool's idle end
+ * (`verify-unit-probes.ts`). Under `--shard` only slice 1 runs them, so `x verify merge` reports
+ * each finding once.
  */
 const unitStep = async (ctx: VerifyContext): Promise<StepOutcome> => {
-  const suite = await runType(ctx, 'unit');
-  if (!isApp(ctx.root) || (ctx.shard !== undefined && ctx.shard.index !== 1)) return suite;
-  const [factories, seeds] = await Promise.all([
-    factoryFindings(ctx.root, ctx.runner),
-    seedFindings(ctx.root, ctx.runner),
-  ]);
-  if (factories.length === 0 && seeds.length === 0) return suite;
-  return { ...suite, ok: false, findings: [...factories, ...seeds, ...suite.findings] };
+  if (!isApp(ctx.root) || (ctx.shard !== undefined && ctx.shard.index !== 1)) {
+    return runType(ctx, 'unit');
+  }
+  const probes = unitProbes(ctx.root, ctx.runner);
+  const suite = await runType(ctx, 'unit', probes.jobs);
+  const findings = await probes.findings();
+  if (findings.length === 0) return suite;
+  return { ...suite, ok: false, findings: [...findings, ...suite.findings] };
 };
 
 const stepFor = (type: TestType): VerifyStep => {

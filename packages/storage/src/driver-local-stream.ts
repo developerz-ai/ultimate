@@ -6,7 +6,7 @@
 import { mkdir } from 'node:fs/promises';
 import { type Clock, isUltimateError, renderFixShellArg } from '@ultimat3/core';
 import { pumpBounded } from './byte-pump';
-import { DEFAULT_CONTENT_TYPE, type StorageObject } from './driver';
+import { contentTypeOf, type StorageObject } from './driver';
 import type { Sidecar } from './driver-local-sidecar';
 import { commitObject, STAGING_DIR } from './driver-local-write';
 import { putFailed } from './errors';
@@ -39,7 +39,7 @@ export async function putLocalStream(
   try {
     const lastModified = clock.now();
     const sidecar: Sidecar = {
-      contentType: options.contentType ?? DEFAULT_CONTENT_TYPE,
+      contentType: contentTypeOf(options),
       etag: staged.etag,
       cacheControl: options.cacheControl,
       metadata: options.metadata,

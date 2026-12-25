@@ -11,10 +11,12 @@ import {
   systemClock,
   trimTrailingSlashes,
 } from '@ultimat3/core';
+import { assertCopySource, copiedOntoItself } from './copy-condition';
 import {
   assertListOptions,
   assertPutOptions,
   type CopyOptions,
+  contentTypeOf,
   DEFAULT_CONTENT_TYPE,
   etagOf,
   type ListOptions,
@@ -54,7 +56,6 @@ import {
   sidecarPathOf,
 } from './driver-local-write';
 import { checksumMismatch, getTooLarge, objectNotFound } from './errors';
-import { objectChanged } from './errors-promote';
 import { withStagedMultipart } from './multipart-staged';
 import {
   assertObjectLockOptions,
@@ -226,7 +227,7 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         }
         const lastModified = clock.now();
         const sidecar: Sidecar = {
-          contentType: putOptions?.contentType ?? DEFAULT_CONTENT_TYPE,
+          contentType: contentTypeOf(putOptions),
           etag: etagOf(bytes),
           cacheControl: putOptions?.cacheControl,
           metadata: putOptions?.metadata,
@@ -341,12 +342,12 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
           // type is the same durable lie. The hash is streamed, and only for a pair in doubt.
           const entry = await headObject(root, source, () => etagOfFile(root, source, registered));
           if (entry === undefined) throw objectNotFound(registered, source);
-          if (options?.ifMatch !== undefined && entry.etag !== options.ifMatch) {
-            throw objectChanged(source, options.ifMatch, entry.etag);
-          }
+          const contentType = entry.contentType ?? DEFAULT_CONTENT_TYPE;
+          if (source === destination) return copiedOntoItself({ ...entry, contentType }, options);
+          assertCopySource(entry, options);
           const lastModified = clock.now();
           const sidecar: Sidecar = {
-            contentType: entry.contentType ?? DEFAULT_CONTENT_TYPE,
+            contentType,
             etag: entry.etag,
             cacheControl: entry.cacheControl,
             metadata: entry.metadata,
@@ -359,13 +360,14 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
             disk: registered,
             body: Bun.file(filePath(source)),
             sidecar,
+            ifAbsent: options?.ifAbsent,
           }).catch(async (error: unknown) => {
             // The queue is this process's: another process can still take the source mid-copy.
             if (!(await Bun.file(filePath(source)).exists()))
               throw objectNotFound(registered, source);
             throw error;
           });
-          return { ...entry, key: destination, contentType: sidecar.contentType, lastModified };
+          return { ...entry, key: destination, contentType, lastModified };
         });
       },
 

@@ -9,8 +9,14 @@ export type PortMessage =
   | { readonly t: 'open'; readonly target: SyncTarget }
   | { readonly t: 'frame'; readonly data: string }
   | { readonly t: 'close'; readonly code: number }
-  /** The tab is going away (`pagehide`, a principal change): release the port itself. */
-  | { readonly t: 'bye' };
+  /**
+   * The port itself is let go of. A tab says it going away (`pagehide`, a principal change); the
+   * engine says it of a tab that answered nothing, which may yet be there to hear it.
+   */
+  | { readonly t: 'bye' }
+  /** Engine to tab: are you there? Answered off the message, whatever the tab's timers are held to. */
+  | { readonly t: 'ping' }
+  | { readonly t: 'pong' };
 
 /** The part of a `MessagePort` the engine uses — so a test hands in a `MessageChannel` port. */
 export interface PortLike {
@@ -30,6 +36,8 @@ export interface AttachedPort {
   /** Its `hello` waits for the node's first word on this socket. */
   unanswered: boolean;
   lastSeen: number;
+  /** Asked whether it is there, and not heard from since. */
+  pinged: boolean;
   /** Channel topics this port wants. */
   readonly topics: Set<string>;
   /** Engine sid → the add frame, for the live queries this port holds. */

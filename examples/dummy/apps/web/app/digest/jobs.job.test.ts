@@ -4,24 +4,24 @@
  * read it, and one blipped send re-sends one member. The old per-member delivery re-ran that
  * window query and its own member row once per reader, which is the N+1 pinned here.
  *
- * `sendDigest` installs a queue because it enqueues; the delivery tests deliberately do not, so
- * `send()` falls back to an inline send and the outbox counts deliveries rather than enqueues.
+ * Both jobs run over an in-memory queue, as a worker does: `send()` puts each reader's mail on it,
+ * so what a delivery sent is what it queued.
  */
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { localDateIn } from '@postly/core';
 import { type Ctx, ctxOf, frozenClock } from '@ultimat3/core';
 import { applyFlagSnapshot } from '@ultimat3/flags';
-import type { RateLimitStore } from '@ultimat3/http';
-import { memoryRateLimitStore } from '@ultimat3/http';
-import { installRateLimitStore, resetRateLimitStore } from '@ultimat3/http/adapter';
 import type { JobDriver, StepRunner, StepStore } from '@ultimat3/jobs';
-import { memoryJobDriver as createQueue, memoryStepStore, stepRunner } from '@ultimat3/jobs';
+import {
+  memoryJobDriver as createQueue,
+  memoryStepStore,
+  stepRunner,
+  withLimiter,
+} from '@ultimat3/jobs';
 import { installJobDriver } from '@ultimat3/jobs/adapter';
-import type { MailDriver, MailMessage, SendResult, SentMail } from '@ultimat3/mail';
-import { memoryMailDriver as createOutbox, driverUnavailable } from '@ultimat3/mail';
-import { installMailDriver } from '@ultimat3/mail/adapter';
-import { deliverDigest } from './jobs/deliver-digest';
+import { driverUnavailable, type MailMessage, sendMailJob } from '@ultimat3/mail';
+import { deliverDigest, digestDeliveries } from './jobs/deliver-digest';
 import { digestEnabled, sendDigest } from './jobs/send-digest';
 
 const TINTA = '00000000-0000-4000-8000-00000000e001';
@@ -117,40 +117,31 @@ const contextFor = (
   });
 
 /**
- * A transport blip at a chosen position in the fan-out. `mail.failOnce` can only fail the NEXT
- * send, and a failure on the FIRST member cannot tell a per-member step from one step around the
- * whole loop — both re-send from the top. So the failure has to land mid-loop.
+ * The queue a worker runs over, and what a delivery put on it. `failOn` loses one send at a chosen
+ * position in the fan-out: a failure on the FIRST member cannot tell a per-member step from one
+ * step around the whole loop, since both re-send from the top, so it has to land mid-loop.
  */
-interface BlippingMail {
-  outbox(): readonly SentMail[];
-  restore(): void;
-}
-
-const mailFailingOn = (nth: number): BlippingMail => {
-  const memory = createOutbox();
-  let sends = 0;
-  const driver: MailDriver = {
-    name: 'test',
-    send(message: MailMessage): Promise<SendResult> {
-      sends += 1;
-      if (sends === nth)
-        return Promise.reject(driverUnavailable('the provider blipped on purpose'));
-      return memory.send(message);
-    },
-  };
-  // The install answers its own undo, which puts back whatever was installed before it.
-  const release = installMailDriver(driver);
-  return { outbox: () => memory.outbox(), restore: release };
-};
-
-// `deliverDigest` spends a FLEET budget and refuses a per-process store under it. The boot installs
-// the shared Postgres one; a delivery test stands in one store this process shares, and puts the
-// default back after.
-let releaseRateLimit = (): void => {};
+let mails: MailMessage[] = [];
+let failOn = NEVER;
+let releaseQueue = (): void => {};
 beforeEach(() => {
-  releaseRateLimit = installRateLimitStore({ ...memoryRateLimitStore(), scope: 'shared' });
+  const queue = createQueue();
+  let sends = 0;
+  mails = [];
+  failOn = NEVER;
+  releaseQueue = installJobDriver({
+    ...queue,
+    enqueue: async (request) => {
+      if (request.name === sendMailJob.name) {
+        sends += 1;
+        if (sends === failOn) throw driverUnavailable('the queue blipped on purpose');
+        mails.push(request.input as MailMessage);
+      }
+      return await queue.enqueue(request);
+    },
+  });
 });
-afterEach(() => releaseRateLimit());
+afterEach(() => releaseQueue());
 
 const runnerOn = (store: StepStore, jobName: string): StepRunner =>
   stepRunner({ runId: RUN, jobName, store });
@@ -180,16 +171,10 @@ test('the fan-out belongs to no org and the delivery belongs to exactly one', ()
 
 test('one window read and one member read, however many readers the group holds', async () => {
   const reads = noReads();
-  const mail = mailFailingOn(NEVER);
   const runner = runnerOn(memoryStepStore(), 'deliverDigest');
-
-  try {
-    expect(await deliver(runner, reads, [summary('raii'), summary('batching')])).toEqual({
-      sent: MADRID_MEMBERS.length,
-    });
-  } finally {
-    mail.restore();
-  }
+  expect(await deliver(runner, reads, [summary('raii'), summary('batching')])).toEqual({
+    sent: MADRID_MEMBERS.length,
+  });
 
   // Four readers, three statements. The old per-member delivery cost eight for the same mail.
   expect(reads.windows).toEqual([{ orgId: TINTA, since: SLOT_AT - 86_400_000 }]);
@@ -203,64 +188,53 @@ test('one window read and one member read, however many readers the group holds'
     ...MADRID_MEMBERS.map((row) => `send:${row.id}`),
   ]);
   // The Tokyo member shares the org and not the window: a different group mails them.
-  expect(mail.outbox().map((sent) => sent.message.to[0])).toEqual(
-    [...MADRID_MEMBERS].reverse().map((row) => row.email),
-  );
+  expect(mails.map((sent) => sent.to[0])).toEqual(MADRID_MEMBERS.map((row) => row.email));
 });
 
 test('a blip on the third member re-sends the third, not the first two', async () => {
   const store = memoryStepStore();
   const reads = noReads();
-  const mail = mailFailingOn(3);
   const posts = [summary('raii')];
 
-  try {
-    await expect(deliver(runnerOn(store, 'deliverDigest'), reads, posts)).rejects.toBeUltimateError(
-      'X_MAIL_DRIVER_UNAVAILABLE',
-    );
-    expect(mail.outbox()).toHaveLength(2); // 1 and 2 got theirs before the blip
+  failOn = 3;
+  await expect(deliver(runnerOn(store, 'deliverDigest'), reads, posts)).rejects.toBeUltimateError(
+    'X_MAIL_DRIVER_UNAVAILABLE',
+  );
+  expect(mails).toHaveLength(2); // 1 and 2 got theirs before the blip
 
-    const retry = runnerOn(store, 'deliverDigest');
-    await deliver(retry, reads, posts);
+  const retry = runnerOn(store, 'deliverDigest');
+  await deliver(retry, reads, posts);
 
-    expect(retry.replayedNames()).toEqual([
-      'load-posts',
-      'load-org',
-      'load-recipients',
-      `send:${id(1)}`,
-      `send:${id(2)}`,
-    ]);
-    expect(mail.outbox()).toHaveLength(MADRID_MEMBERS.length);
-    // The three reads above the loop are replayed with it, so the blip costs no statements.
-    expect(reads.windows).toHaveLength(1);
-    expect(reads.recipients).toBe(1);
-    expect(reads.orgs).toBe(1);
-  } finally {
-    mail.restore();
-  }
+  expect(retry.replayedNames()).toEqual([
+    'load-posts',
+    'load-org',
+    'load-recipients',
+    `send:${id(1)}`,
+    `send:${id(2)}`,
+  ]);
+  expect(mails.map((sent) => sent.to[0])).toEqual(MADRID_MEMBERS.map((row) => row.email));
+  // The three reads above the loop are replayed with it, so the blip costs no statements.
+  expect(reads.windows).toHaveLength(1);
+  expect(reads.recipients).toBe(1);
+  expect(reads.orgs).toBe(1);
 });
 
 test('the window opens at the PREVIOUS slot, which is 23 hours on a spring-forward day', async () => {
   const reads = noReads();
-  const mail = mailFailingOn(NEVER);
   const runner = runnerOn(memoryStepStore(), 'deliverDigest');
   /** 09:00 CEST on 2026-03-29 — the morning after Madrid's clocks went forward. */
   const springForward = Date.parse('2026-03-29T07:00:00.000Z');
 
-  try {
-    await deliverDigest.run({
-      input: { orgId: TINTA, zone: MADRID, localDate: '2026-03-29', slotAt: springForward },
-      step: runner.step,
-      ctx: contextFor(reads, [summary('raii')]),
-      attempt: 1,
-      finalAttempt: false,
-      progress: () => undefined,
-      jobId: 'job-digest-dst',
-      runId: RUN,
-    });
-  } finally {
-    mail.restore();
-  }
+  await deliverDigest.run({
+    input: { orgId: TINTA, zone: MADRID, localDate: '2026-03-29', slotAt: springForward },
+    step: runner.step,
+    ctx: contextFor(reads, [summary('raii')]),
+    attempt: 1,
+    finalAttempt: false,
+    progress: () => undefined,
+    jobId: 'job-digest-dst',
+    runId: RUN,
+  });
 
   // 08:00Z is the 28th's own 09:00 slot. `slotAt - 86_400_000` is 07:00Z — an hour BEFORE it,
   // so every post published in that hour would go out in this digest and the one before it.
@@ -309,14 +283,8 @@ test('the fan-out enqueues the same slots on a late attempt as on the first', as
 
 test('an empty window costs one statement and mails nobody', async () => {
   const reads = noReads();
-  const mail = mailFailingOn(NEVER);
   const runner = runnerOn(memoryStepStore(), 'deliverDigest');
-
-  try {
-    expect(await deliver(runner, reads, [])).toEqual({ sent: 0 });
-  } finally {
-    mail.restore();
-  }
+  expect(await deliver(runner, reads, [])).toEqual({ sent: 0 });
 
   expect(runner.usedNames()).toEqual(['load-posts']);
   expect(reads).toEqual({
@@ -324,7 +292,7 @@ test('an empty window costs one statement and mails nobody', async () => {
     recipients: 0,
     orgs: 0,
   });
-  expect(mail.outbox()).toHaveLength(0);
+  expect(mails).toHaveLength(0);
 });
 
 test('the ops kill switch stops the fan-out from scheduling anything', async () => {
@@ -410,40 +378,29 @@ test('the fan-out enqueues one delivery per (org, zone), each in its own step', 
 });
 
 test('a delivery past the mail vendor budget is refused before its first step', async () => {
-  // A fleet store with nothing left: every take refused, an hour to refill.
-  const spent: RateLimitStore = {
-    scope: 'shared',
-    take: (_key, bucket) =>
-      Promise.resolve({
-        allowed: false,
-        limit: bucket.capacity,
-        remaining: 0,
-        resetAtMs: SLOT_AT + 3_600_000,
-        retryAfterSeconds: 3_600,
-      }),
-    peek: () => Promise.resolve({ remaining: 0, retryAfterSeconds: 3_600 }),
-    reset: () => Promise.resolve(),
-  };
-  const releaseSpent = installRateLimitStore(spent);
+  // The whole minute, spent by other deliveries.
+  for (let start = 0; start < 600; start += 1) await withLimiter(digestDeliveries, () => undefined);
   const reads = noReads();
   const store = memoryStepStore();
-  try {
-    await expect(
-      deliver(runnerOn(store, 'deliverDigest'), reads, [summary('raii')]),
-    ).rejects.toBeUltimateError('X_RATE_LIMITED');
-  } finally {
-    releaseSpent();
-  }
+  await expect(
+    deliver(runnerOn(store, 'deliverDigest'), reads, [summary('raii')]),
+  ).rejects.toBeUltimateError('X_RATE_LIMITED');
   // Refused AHEAD of the steps: nothing read, nothing recorded, so the deferred run replays nothing.
   expect(reads.windows).toEqual([]);
   expect(await store.list(RUN)).toEqual([]);
 });
 
 test('a delivery over a per-process store is refused, not counted ten times over', async () => {
-  resetRateLimitStore();
+  // A queue that keeps no leases for the fleet: ten workers would each spend a budget of their own.
+  const { leases: _none, ...queue } = createQueue();
+  const release = installJobDriver(queue);
   const reads = noReads();
-  await expect(
-    deliver(runnerOn(memoryStepStore(), 'deliverDigest'), reads, [summary('raii')]),
-  ).rejects.toBeUltimateError('X_RATE_LIMIT_NOT_SHARED');
+  try {
+    await expect(
+      deliver(runnerOn(memoryStepStore(), 'deliverDigest'), reads, [summary('raii')]),
+    ).rejects.toBeUltimateError('X_JOB_CONCURRENCY_UNENFORCEABLE');
+  } finally {
+    release();
+  }
   expect(reads.windows).toEqual([]);
 });

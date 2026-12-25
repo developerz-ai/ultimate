@@ -3,7 +3,11 @@
 // writes them, under this app's own ports. A file the app already holds is its own.
 
 import { names } from '../templates/naming';
-import { testServicesFiles } from '../templates/scaffold-test-services';
+import {
+  TEST_COMPOSE_PATH,
+  TEST_ENV_PATH,
+  testServicesFiles,
+} from '../templates/scaffold-test-services';
 import { appName } from './agents-dev-mcp';
 import type { Codemod, CodemodResult } from './codemod';
 import { mergeResults, readText, writeIfAbsent } from './engine-edits';
@@ -19,7 +23,15 @@ export const codemod: Codemod = {
   async run(app) {
     if (!(await app.exists(DB_HOST))) return { changed: [], skipped: [] };
     const kebab = appName((await readText(app, 'package.json'))?.text ?? '');
-    if (kebab === undefined) return { changed: [], skipped: [] };
+    if (kebab === undefined) {
+      const absent: string[] = [];
+      for (const path of [TEST_COMPOSE_PATH, TEST_ENV_PATH]) {
+        if (!(await app.exists(path))) absent.push(path);
+      }
+      if (absent.length === 0) return { changed: [], skipped: [] };
+      const reason = `it declares no name of lowercase letters, digits and hyphens, and the test stack is called after it, so nothing was written at ${absent.join(' or ')}: the live suites have no server until something answers at TEST_DATABASE_URL`;
+      return { changed: [], skipped: [{ path: 'package.json', reason }] };
+    }
     const results: CodemodResult[] = [];
     for (const file of testServicesFiles(names(kebab))) {
       if (typeof file.contents === 'string') {

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'; // why: Bun has no mkdtemp.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
-import { currentLogStream, setLogStream } from '@ultimat3/core';
+import { currentLogStream, setLogStream, spellFix } from '@ultimat3/core';
 import { REQUIRED_BUN } from './app-root';
 import { dispatch, sinkFor, typedWords } from './dispatch';
 import { loadErrorCatalog } from './error-catalog';
@@ -271,5 +271,27 @@ describe('unit · a command learns who reads its fix lines', () => {
     );
     expect(out).not.toContain('bunx x manifest');
     expect(out).toContain('x manifest');
+  });
+});
+
+// An HTTP body, the overlay, an MCP answer and a log line are rendered by packages that know no
+// reader. While a command runs in an app they say `bunx x`, and after it nothing is left behind.
+describe('unit · what a running command renders names the reader’s own `x`', () => {
+  test.each([
+    ['in an app, whose install links x', true, 'bunx x routes --json'],
+    ['anywhere else', false, 'x routes --json'],
+  ])('%s', async (_where, linked, fix) => {
+    const root = made(realpathSync(mkdtempSync(`${tmpdir()}/x-spelling-`)));
+    if (linked) await Bun.write(`${root}/node_modules/.bin/x`, '');
+    const during: string[] = [];
+    const code = await dispatch({
+      argv: ['help'],
+      cwd: root,
+      env: {},
+      bunVersion: REQUIRED_BUN,
+      write: () => during.push(spellFix('x routes --json')),
+    });
+    expect([code, during[0]]).toEqual([0, fix]);
+    expect(spellFix('x routes --json')).toBe('x routes --json');
   });
 });

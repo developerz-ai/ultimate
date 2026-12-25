@@ -3,22 +3,15 @@
 // Driven against a fake `DevHost` so nothing here boots a database.
 
 import { describe, expect, test } from 'bun:test';
-import { NotImplementedError } from '@ultimat3/core';
 import { READONLY_ROLE, recordingClient } from '@ultimat3/db';
 import type { DatabaseTarget, DevHost, JsonRpcResponse, McpServer, ToolArgs } from '@ultimat3/mcp';
 import { devTools, mcpServer, resolveQueryLimits } from '@ultimat3/mcp';
 import { expectDocsLink } from './docs-link-fixture';
 import { loadCodeFixes } from './error-fixes';
-import type { Runner } from './exec';
 import { databaseTarget } from './mcp-db-target';
 import { explainErrorCode } from './mcp-errors';
-import {
-  DEV_TOOL_SCOPES,
-  lazyServices,
-  localCaller,
-  migrateFailed,
-  readOnlyRows,
-} from './mcp-host';
+import { DEV_TOOL_SCOPES, localCaller, migrateFailed } from './mcp-host';
+import { lazyServices, readOnlyRows } from './mcp-host-db';
 import type { DevServices } from './runtime-bindings';
 
 /** Every tool `@ultimat3/mcp` ships for dev, in `tools/list` order. */
@@ -430,22 +423,15 @@ describe('unit · the database target', () => {
   });
 });
 
-const noRunner: Runner = (command) => {
-  throw new NotImplementedError({
-    cause: `a subprocess in this test (${command.join(' ')}) is not implemented in this build`,
-    fix: 'x mcp tools --json',
-  });
-};
-
 describe('unit · the lazily booted services', () => {
   // Work that arrives after the host shut down — core's X_DRAINING, never "not implemented":
   // nothing is missing from this build, the host is on its way out.
   test('a tool call after close() is refused instead of booting a database nobody stops', async () => {
-    const lazy = lazyServices({ root: '/tmp/nonexistent-app', env: {}, runner: noRunner });
+    const lazy = lazyServices({ root: '/tmp/nonexistent-app', env: {} });
     await lazy.close();
     let refused: unknown;
     try {
-      await lazy.running();
+      await lazy.use(() => expect.unreachable('a closed host opened a database'));
     } catch (error) {
       refused = error;
     }
@@ -454,7 +440,7 @@ describe('unit · the lazily booted services', () => {
   });
 
   test('close() is idempotent, so both transports may call it on the way out', async () => {
-    const lazy = lazyServices({ root: '/tmp/nonexistent-app', env: {}, runner: noRunner });
+    const lazy = lazyServices({ root: '/tmp/nonexistent-app', env: {} });
     await lazy.close();
     await lazy.close();
     expect(lazy.services.db.url).toContain('pglite://');

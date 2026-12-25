@@ -436,8 +436,22 @@
  * (`driver-enqueue.ts`, `driver-pg-{next-run-sql,settle,stranded}.ts`, `worker-chores.ts`), the
  * steps a run still owes (`steps-{owed,write}.ts`, `settle-miss.ts`), `limiter-grant.ts`. And
  * `policy/src/non-answer.ts`, a rule that answered neither yes nor no.
+ * raised 1067 → 1075, measured 1075 (2026-12-24, the issue sweep, new files named against main): eight.
+ * action ×5: one submission per rendered form (`form-{gate,key,wait}.ts`, `landing-secret.ts`) and the
+ * lease that ends a killed run's key (`idempotency-lease.ts`). `db/src/transaction-revision.ts`, which
+ * stretch of a transaction a read belongs to. jobs ×2: a job no index registered
+ * (`job-unregistered.ts`), and what a process with no queue is told (`no-queue.ts`).
+ * raised 1075 → 1092, measured 1092 (2026-12-24, sweep round 3, new files named against main): seventeen.
+ * money ×9 (`packages/money/src`, whole): entity's `aggregate.ts` asks it for a currency's own scale, so an
+ * amount that states that scale is summed with one that does not. entity ×2: a CHECK over two columns
+ * (`expr-columns.ts`) and a search index call that is given up (`search-mirror-send.ts`). http ×2: the
+ * clock a shared limit is timed by (`rate-limit-clock.ts`), a tenant refusal the app wrote
+ * (`tenant-refusal.ts`). `action/src/idempotency-request.ts`: a retry compared by what was sent.
+ * `jobs/src/worker-takeover.ts`: the steps read again once a claim over another worker's is committed.
+ * `db/src/row-security-written.ts`: which tenant policies a release wrote. `time/src/relative.ts`: units
+ * counted on the calendar.
  */
-export const MIGRATE_CEILING = 1067;
+export const MIGRATE_CEILING = 1092;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

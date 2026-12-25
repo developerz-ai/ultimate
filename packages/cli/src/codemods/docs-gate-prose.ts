@@ -1,10 +1,11 @@
 // 31.22.0: the app's CLAUDE.md states the refusal rule in one line, the Repos row names the two
 // repo guards that report, and the paragraph `bunx x verify` already says of itself is gone.
-// Prose the app may have reworded: each edit lands where the text stands as `x new` wrote it.
+// Prose the app may have reworded: each edit lands where the text stands as `x new` wrote it, and a
+// brief that names neither repo guard is listed with their row.
 
+import { editBrief } from './agents-doc-row';
 import type { Codemod } from './codemod';
 import type { SnippetEdit } from './engine-edits';
-import { editSnippets } from './engine-edits';
 
 const lines = (...text: readonly string[]): string => text.join('\n');
 
@@ -30,6 +31,7 @@ export const DOCS_GATE_EDITS: readonly SnippetEdit[] = [
       "| Repos | a `repo.ts` reads through the typed handle, never a `sql` literal it can express; reported, not refused: an `await` per loop turn outside `expectedQueryLoop('<why>', fn)`, a bare `.all()` (it stops at 50 rows: say `.limit(n)`) | `guards/repo-raw-sql.ts`, `guards/repo-await-in-loop.ts`, `guards/repo-unbounded.ts` |",
     ),
     optional: true,
+    owes: (text) => !text.includes('repo-await-in-loop') || !text.includes('repo-unbounded'),
   },
   {
     from: lines(
@@ -49,5 +51,5 @@ export const codemod: Codemod = {
   id: 'docs-gate-prose',
   since: '31.22.0',
   summary: 'CLAUDE.md: the refusal rule in one line, the Repos row with its reporting guards',
-  run: (app) => editSnippets(app, 'CLAUDE.md', DOCS_GATE_EDITS),
+  run: (app) => editBrief(app, DOCS_GATE_EDITS),
 };

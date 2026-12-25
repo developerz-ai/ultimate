@@ -67,6 +67,8 @@ describe('unit · a second embedded writer beside x dev is refused with the fix 
     [['jobs', 'pause', 'default'], 'x jobs pause default'],
     [['jobs', 'retry', 'job_1'], 'x jobs retry job_1'],
     [['auth', 'seal-mfa'], 'x auth seal-mfa'],
+    // A read the holder did not answer: without its filter the line pasted is another read.
+    [['jobs', 'list', '--queue', 'a b', '--json'], "x jobs list '--queue=a b'"],
   ])('x %j', async (argv, resumed) => {
     expect(await refusalOf(argv)).toEqual({
       code: 'X_DEV_ALREADY_RUNNING',

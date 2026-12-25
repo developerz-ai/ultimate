@@ -171,6 +171,9 @@ export class MessageStream {
   private stopDetails: StopDetails | undefined;
   private usage: TokenUsage = ZERO_USAGE;
   private readonly pending = new Map<number, PendingTool>();
+  /** Each block by its index, grown delta by delta: what `content()` lists. */
+  private readonly blocks = new Map<number, Record<string, unknown>>();
+  private blocksWhole = true;
   private stopped = false;
   /** `message_start` arrived: the provider has billed the prompt from here on. */
   private started = false;
@@ -248,6 +251,15 @@ export class MessageStream {
     };
   }
 
+  /**
+   * Every block as a non-streamed response would have listed it, thinking and its signature
+   * included — or `undefined` when a frame named no block, so the list cannot be known whole.
+   */
+  content(): readonly unknown[] | undefined {
+    if (!this.blocksWhole) return undefined;
+    return [...this.blocks].sort(([a], [b]) => a - b).map(([, block]) => block);
+  }
+
   private payloadOf(frame: SseFrame): Record<string, unknown> {
     let parsed: unknown;
     try {
@@ -280,12 +292,28 @@ export class MessageStream {
   private onBlockStart(payload: Record<string, unknown>): readonly StreamChunk[] {
     const block = asRecord(payload['content_block']);
     const index = asIndex(payload['index']);
-    if (block === undefined || index === undefined) return [];
+    if (block === undefined || index === undefined) {
+      this.blocksWhole = false;
+      return [];
+    }
+    this.blocks.set(index, { ...block });
     if (block['type'] !== 'tool_use') return [];
     const id = typeof block['id'] === 'string' ? block['id'] : '';
     const name = typeof block['name'] === 'string' ? block['name'] : '';
     this.pending.set(index, { id, name, json: '' });
     return [];
+  }
+
+  /** Write one delta's field onto its block: text grows, a signature arrives whole. */
+  private grow(at: unknown, field: 'text' | 'thinking' | 'signature', part: string): void {
+    const index = asIndex(at);
+    const block = index === undefined ? undefined : this.blocks.get(index);
+    if (block === undefined) {
+      this.blocksWhole = false;
+      return;
+    }
+    const before = field === 'signature' ? undefined : block[field];
+    block[field] = typeof before === 'string' ? before + part : part;
   }
 
   private onBlockDelta(payload: Record<string, unknown>): readonly StreamChunk[] {
@@ -294,6 +322,7 @@ export class MessageStream {
     const text = delta['text'];
     if (delta['type'] === 'text_delta' && typeof text === 'string') {
       this.text += text;
+      this.grow(payload['index'], 'text', text);
       this.streamedChars += text.length;
       return [{ type: 'text', text }];
     }
@@ -302,7 +331,13 @@ export class MessageStream {
       // Deliberately NOT appended to `text`: thinking is not the answer, and a caller that
       // concatenated every chunk would otherwise ship the reasoning to the user.
       this.streamedChars += thinking.length;
+      this.grow(payload['index'], 'thinking', thinking);
       return [{ type: 'thinking', text: thinking }];
+    }
+    const signature = delta['signature'];
+    if (delta['type'] === 'signature_delta' && typeof signature === 'string') {
+      this.grow(payload['index'], 'signature', signature);
+      return [];
     }
     const partial = delta['partial_json'];
     const index = asIndex(payload['index']);
@@ -334,6 +369,7 @@ export class MessageStream {
     }
     const call: LlmToolCall = { id: tool.id, name: tool.name, input };
     this.toolCalls.push(call);
+    this.blocks.set(index, { type: 'tool_use', ...call });
     return [{ type: 'tool-call', call }];
   }
 

@@ -10,7 +10,7 @@ import { chmodSync, mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs
 import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { loadPgliteDriver, type PgliteDriver } from './pglite';
+import { loadPgliteDriver, PGLITE_SNAPSHOT_ENV, type PgliteDriver } from './pglite';
 import {
   forgetSnapshot,
   pgliteVersion,
@@ -273,6 +273,72 @@ describe('loadPgliteDriver · snapshotDir', () => {
       version: version('9.9.6'),
     });
     expect(fake.boots.every((boot) => boot.restored === undefined)).toBe(true);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe('a test run names one directory for every boot that names none', () => {
+  let before: string | undefined;
+  beforeEach(() => {
+    before = Bun.env[PGLITE_SNAPSHOT_ENV];
+    Bun.env[PGLITE_SNAPSHOT_ENV] = dir;
+  });
+  afterEach(() => {
+    if (before === undefined) delete Bun.env[PGLITE_SNAPSHOT_ENV];
+    else Bun.env[PGLITE_SNAPSHOT_ENV] = before;
+  });
+
+  test('the first boot writes the empty cluster there, and the next one starts from it', async () => {
+    const version = (await pgliteVersion()) ?? expect.unreachable('PGlite is installed');
+    const key = keyFor(version);
+    forgetSnapshot(key);
+    const first = await loadPgliteDriver();
+    try {
+      await first.query('create table mine ()');
+      expect(readdirSync(dir)).toEqual([`pglite-${key}.snapshot`]);
+      // The proof that a later boot reads the file: one only this test could have put there.
+      const dumped = await first.dumpDataDir?.('none');
+      await writeSnapshot(snapshotFile(dir, key), key, dumped ?? expect.unreachable('it dumps'));
+      forgetSnapshot(key);
+      const next = await loadPgliteDriver();
+      try {
+        const found = await next.query("select to_regclass('mine')::text as name");
+        expect(found.rows).toEqual([{ name: 'mine' }]);
+      } finally {
+        await next.close();
+      }
+    } finally {
+      await first.close();
+    }
+  }, 60_000);
+
+  test('nothing a caller wrote is in it: a second boot is an empty cluster', async () => {
+    const version = (await pgliteVersion()) ?? expect.unreachable('PGlite is installed');
+    forgetSnapshot(keyFor(version));
+    const first = await loadPgliteDriver();
+    await first.query('create table mine ()');
+    await first.close();
+    const next = await loadPgliteDriver();
+    try {
+      const found = await next.query("select to_regclass('mine')::text as name");
+      expect(found.rows).toEqual([{ name: null }]);
+    } finally {
+      await next.close();
+    }
+  }, 60_000);
+
+  test('an injected module is handed no snapshot, and writes none', async () => {
+    const seen: unknown[] = [];
+    class Fake {
+      constructor(_dir?: string, options?: object) {
+        seen.push(Object.keys(options ?? {}));
+      }
+      query = async () => ({ rows: [] });
+      dumpDataDir = async () => blobOf('never written');
+      close = async () => undefined;
+    }
+    await loadPgliteDriver({ load: async () => ({ PGlite: Fake }), version: async () => '9.9.9' });
+    expect(seen).toEqual([['parsers']]);
     expect(readdirSync(dir)).toEqual([]);
   });
 });

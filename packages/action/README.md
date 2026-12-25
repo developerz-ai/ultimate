@@ -255,7 +255,8 @@ An action may answer in pieces before it answers. `stream: <chunk schema>` besid
 A refusal before `handle` starts (policy, input, rate limit) is the ordinary problem response, not
 a stream. A chunk its schema refuses, or `stream:` beside a handle that is not a generator, is
 `X_ACTION_STREAM_INVALID`: one `error` frame, then close. A client that leaves cancels the body and
-aborts `ctx.signal`. Every typed-client method carries `.stream`, because the name-only `rpc` proxy
+aborts `ctx.signal`. A client that reads slowly slows the handler: past 64 KiB
+unread it waits at its `yield`, and a small answer still finishes with nobody reading. Every typed-client method carries `.stream`, because the name-only `rpc` proxy
 cannot see a declaration: +2,064 B per island that uses `rpc` (measured 2026-11-06).
 
 ## `native:` — a browser form's answer
@@ -275,7 +276,7 @@ this site the same id is the redirect's `?x_answer=<id>` and the flash cookie's 
 `useSubmissionId()` reads it on the page, clearing nothing; a landing on another origin carries
 neither the id nor a flash, so only the handler and the refusal see it. The page reader needs the
 request's own context, as `useActionAnswer` does: inside a scope derived from it, it is `X_NO_REQUEST`. A `page.tsx` form posting to an action
-with no `native` is an `X_NATIVE_FORM_UNANSWERED` warning on `main` at `x verify` (the
+with no `native`, whose handler reaches no `setRedirect()`, is an `X_NATIVE_FORM_UNANSWERED` warning on `main` at `x verify` (the
 `manifest` step), a refusal planned for `next`.
 
 ```ts
@@ -290,6 +291,17 @@ export const createPost = action({
   handle: async ({ input }) => ({ id: input.title }),
 });
 ```
+
+**One submission per rendered form.** `load` returns `formKey: useFormKey()` and the form carries
+`<input type="hidden" name={FORM_KEY_FIELD} value={data.formKey ?? ''} />`, the name from
+`@ultimat3/core/page`. A double click then
+writes once with no script on the page: the copy waits for the first post, or arrives within 10
+seconds of it, and is answered the same `303`, whatever the first write changed for the policy;
+`useActionAnswer` reads `{ outcome: 'success', repeated: true }`. An edited, refused or failed form,
+and the same one sent later or from another org, runs. The key rides on the installed idempotency
+store, which has to have `endLost`; it needs no `idempotent: true`, and is `null` on a `static` or
+`isr` page. What it does not cover, and when to leave it out:
+[`wiki/Actions.md`](../../wiki/Actions.md#one-submission-per-rendered-form).
 
 `native.download(output)`, beside `success`, answers the same post with the output as a small
 text file instead: `{ filename, type, body }` (`type` one of `NATIVE_DOWNLOAD_TYPES`, `body` at
@@ -680,7 +692,7 @@ export const { request: requestPostCover, confirm: confirmPostCover } = uploadFl
 | the org is the **actor's** | an actor with none is `X_TENANCY_ACTOR_ORG_REQUIRED` before anything is signed |
 | `target` is both halves' `row:` loader | the `policy` judges the row the `id` names, once per call, before anything is signed or moved. A rule over the permission alone (`can('post:update')`) lets any holder attach to any post an `id` names: carry the column the rule reads (`authorId`) and check it |
 | one `policy` for both halves | whoever may not attach to this row may not upload for it either |
-| a doubled `confirm` answers the attached object | `X_STORAGE_ALREADY_PROMOTED` is caught and the object it names returned — only ever this row's key. `attached` runs on **every** successful confirm, a retry included, so a first call whose bytes moved but whose row write failed is completed by the retry: keep it idempotent |
+| a doubled `confirm` answers the attached object, two that overlap included | `X_STORAGE_ALREADY_PROMOTED` is caught and the object it names returned — only ever this row's key. `attached` runs on **every** successful confirm, a retry included, so a first call whose bytes moved but whose row write failed is completed by the retry: keep it idempotent |
 
 ## Determinism + idempotency
 
@@ -830,12 +842,22 @@ export function counted(inner: IdempotencyStore, onSettle: () => void): Idempote
 }
 ```
 
-**The stored payload fingerprint is keyed.** `requestHash` is `keyedFingerprint(input, …)` from
+**The same request is what was sent, or what it parsed to.** A retry repeats its bytes, and the input
+they parse to changes with the schema: compared by the parse alone, a release that added a field with a
+default answered the retry of a saved write `X_IDEMPOTENCY_CONFLICT`. So a record keeps both where they
+differ (`r1:<key id>:<sent><parsed>`), and either one matching is a replay; another payload matches
+neither. A route that calls `withIdempotency` itself passes `{ sent: raw }` beside its parsed input.
+A record of 33.2 or before holds the parsed form alone, and so does one whose parse changed nothing.
+What is sent now is held against that only where the parse leaves it as it came and at most adds to it:
+a schema that turns 10 into 1000 would otherwise take a payment of 1000 for the one it kept as 1000. A
+sent value that cannot be printed, or prints as another does (a `File`, one that holds itself, one over
+200 levels deep), is told by its parse alone.
+
+**The stored payload fingerprint is keyed.** `requestHash` is `keyedFingerprint(…)` from
 `@ultimat3/core`: `h1:<key id>:<HMAC-SHA-256/128>` under a key derived from the app's signing
 secret (`ULTIMATE_CURSOR_SECRET` / `configureCursorSigning`), never a bare hash — the row lives a
 day, and an unkeyed hash of an input holding a short account or ID number is brute-forced offline
-from a table read. A row fingerprinted by a pre-22.5.1 build (16 bare hex characters) is still
-compared exactly until it ages out. A row keyed under a secret this process does not hold (a
+from a table read. A store keeps it as given, 60 characters at most. A row keyed under a secret this process does not hold (a
 rotation inside the window) is answered on its status alone — replay, never re-run — and logs
 `action.idempotency.fingerprint-unverifiable`: a mismatched body under that key is not diagnosed
 for that window, and no honest retry gets a false 409.
@@ -870,6 +892,24 @@ configureIdempotency({ scope: 'shared' });
 ```
 
 A keyed handler runs past the request deadline on a fresh signal, so its replay answers success, up to a hard ceiling: twice `requestTimeoutMs` by default (`idempotencyCeilingMs()`, 60 s), or `configureIdempotency({ scope, ceilingMs })`. Past it the handler is aborted and the key replays `X_IDEMPOTENCY_RUN_CEILING`.
+
+**A run whose process was killed holds its key for its lease, not for the window** (`As of 2026-12`).
+`withIdempotency` hands `reserve(key, requestHash, leaseMs)` the longest that run can go on, its
+ceiling plus 15 s to record its end; the store keeps it in the record and judges it on its own clock,
+so no other process's clock or ceiling does. After it, whoever sends the key is told
+`X_IDEMPOTENCY_REPLAYED_FAILURE`: the first attempt may have committed, and it is never run again
+under that key. The store closes the record in one statement (`endLost`), fenced on the reservation's
+id: a run that was only slow keeps its answer and cannot touch a record that is no longer its own.
+
+| A store of your own | Then |
+|---|---|
+| passes `leaseMs` on, answers `lapsed`, `settledMs`, and has `endLost` | as above. All four are optional: an older store still compiles |
+| does not | a killed process holds its key for the window (409), as before, and `useFormKey()` protects nothing |
+
+A replay carries `x-ultimate-replayed: 1`, a replayed FAILURE too: final, so a client stops sending
+it. `X_IDEMPOTENCY_CONFLICT` carries `meta.reason`: `in-flight` clears by itself, `payload-mismatch`
+never does. Behind a read replica a replay also marks the request as one that wrote, so the page that
+follows is not read from a replica that lacks the row.
 
 `configureIdempotency({ scope: 'shared' })` over a per-process store — or over a store that
 declares no scope at all — is `X_IDEMPOTENCY_NOT_SHARED` at `registerAction`, before the socket
@@ -938,7 +978,7 @@ its `onCommit` (memory).
 | Rule | Why |
 |---|---|
 | the deadline is `reclaimAfterMs: () => number`, **required** on the Postgres store | it is the app's `requestTimeoutMs`, declared (`configureHttp`) after the boot built the store — so it is read per reservation, and `requestDeadlineMs` is the reader. `0` is "no deadline": nothing is reclaimed before the window. The memory store defaults to the same reader |
-| it frees only a record whose settle was BOUND to a transaction (`x_idempotency.tx_bound`) | a handler with no transaction around it keeps the old rule — reserve, run and settle are three commits, "died before the write" and "wrote, then died before the settle" are one row, and that row answers 409 for the whole window rather than risk the second charge |
+| it frees only a record whose settle was BOUND to a transaction (`x_idempotency.tx_bound`) | a handler with no transaction around it keeps the old rule — reserve, run and settle are three commits, "died before the write" and "wrote, then died before the settle" are one row, and that row is never run again: 409 while its lease lasts, then `X_IDEMPOTENCY_REPLAYED_FAILURE` |
 | the reservation and a recorded failure always go through the pool | a duplicate sees the first at once, and a failure outlives its rollback |
 | `origin: () => client` is **required** on the Postgres store | a transaction opened on ANOTHER database (`withTransaction(fn, { client: shard })`) has no `x_idempotency`; its record is settled on the pool, as an autocommit handler's is |
 | a finished transaction binds nothing | a promise chain the body forgot to await still finds the scope's handle; the settle then runs at once (`liveTxConnection`), never as a commit hook that a rollback already dropped |

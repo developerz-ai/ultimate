@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "buildId": "adba77098184fa3828425465717799a8e69a5550464fd33dbd55900e3e81e2f3",
   "tiers": {
     "0": [
       "core",
@@ -5252,11 +5251,6 @@
       "at": "scripts/release-due.ts"
     },
     {
-      "code": "X_RELEASE_LANE_PATCH_ONLY",
-      "owner": "scripts",
-      "at": "scripts/lib/release-lane.ts"
-    },
-    {
       "code": "X_RELEASE_MAJOR_WINDOW",
       "owner": "scripts",
       "at": "scripts/lib/major-window.ts"
@@ -6913,6 +6907,11 @@
     },
     {
       "code": "X_TEST_PROPERTY_FAILED",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_EVENT_FAILED",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
     },

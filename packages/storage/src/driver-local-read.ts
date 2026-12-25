@@ -120,7 +120,8 @@ export async function headObject(
     // The recorded instant when the sidecar is trusted, the file's mtime otherwise: one source per
     // object, and the one `put()`/`copy()` returned — on the disk's injected clock.
     lastModified: new Date(sidecar?.lastModified ?? file.lastModified),
-    ...(sidecar?.contentType === undefined ? {} : { contentType: sidecar.contentType }),
+    // `''` is an older write's, of a browser's file of no known type: it says nothing here either.
+    ...(sidecar?.contentType ? { contentType: sidecar.contentType } : {}),
     ...(sidecar?.cacheControl === undefined ? {} : { cacheControl: sidecar.cacheControl }),
     ...(sidecar?.metadata === undefined ? {} : { metadata: sidecar.metadata }),
   };

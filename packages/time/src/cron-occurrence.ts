@@ -3,7 +3,7 @@
  * converted once with `fromZoned` so DST gaps and overlaps resolve correctly.
  */
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { type CronExpression, matchesDay, parseCronOnce } from './cron-parse';
 import { cronInvalid } from './errors';
 import { fromEpochMs, type Instant } from './instant';

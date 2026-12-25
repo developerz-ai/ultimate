@@ -119,6 +119,21 @@ export const STORAGE_READ_CHECKS: readonly StorageCheck[] = [
     },
   },
   {
+    name: 'a key copied onto itself answers the object as it is',
+    addedInMinor: true,
+    async run({ disk }) {
+      const key = `${scopeOf()}self`;
+      const put = await disk.put(key, bytesOf('copy-me'), { contentType: 'image/png' });
+      const copied = await disk.copy(key, key);
+      expect([copied.key, copied.size, copied.etag]).toEqual([key, 7, put.etag]);
+      expect(textOf((await disk.get(key)).bytes)).toBe('copy-me');
+      const stale = () => disk.copy(key, key, { ifMatch: '"another"' });
+      expect(await refusalOf(stale)).toBe('X_STORAGE_OBJECT_CHANGED');
+      const absent = `${key}-none`;
+      expect(await refusalOf(() => disk.copy(absent, absent))).toBe('X_STORAGE_NOT_FOUND');
+    },
+  },
+  {
     name: 'a copy pinned to a revision the source moved past is refused and writes nothing',
     async run({ disk }) {
       const scope = scopeOf();

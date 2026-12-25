@@ -23,7 +23,7 @@ describe('s3Driver', () => {
       });
       expect(put.key).toBe('org/org-1/a.txt');
       expect(put.size).toBe(5);
-      expect(put.contentType).toBe('text/plain');
+      expect(put.contentType).toBe('text/plain;charset=utf-8');
 
       // Simulate the provider assigning an etag and a lastModified after the write.
       const entry = fake.store.get('org/org-1/a.txt');

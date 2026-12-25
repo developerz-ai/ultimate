@@ -6,10 +6,11 @@
 // table below is the elements whose mapping needs neither, and every other element answers no
 // role — the answer a `<div onclick>` must get, which is the defect this read finds.
 
-import type { NameContext } from './html-a11y-context';
-import { nameContexts } from './html-a11y-context';
-import { queryHtml } from './html-query';
-import type { AxNode, ElementSnapshot } from './target';
+import type { HtmlDocument, HtmlEntry } from './html-document';
+import { htmlDocument } from './html-document';
+import type { HtmlNode } from './html-tree';
+import { markupAnnounced, markupEnabled } from './html-visible';
+import type { AxNode } from './target';
 
 /** Input `type` → role. Absent and unknown types are text fields, as in a browser. */
 const INPUT_ROLES: Readonly<Record<string, string>> = {
@@ -79,124 +80,103 @@ const nonEmpty = (value: string | undefined): string | undefined => {
 };
 
 /** The element's role: the first token of an explicit `role`, else the implicit one, else none. */
-export function roleOf(element: ElementSnapshot): string {
-  const explicit = nonEmpty(own(element.attrs, 'role'))?.split(' ')[0]?.toLowerCase();
+function roleOf({ tag, attrs }: HtmlNode): string {
+  const explicit = nonEmpty(attrs['role'])?.split(' ')[0]?.toLowerCase();
   if (explicit !== undefined) return explicit;
-  const { tag, attrs } = element;
-  if (tag === 'a' || tag === 'area') return own(attrs, 'href') === undefined ? '' : 'link';
-  if (tag === 'img') return own(attrs, 'alt') === '' ? '' : 'image';
+  if (tag === 'a' || tag === 'area') return attrs['href'] === undefined ? '' : 'link';
+  if (tag === 'img') return attrs['alt'] === '' ? '' : 'image';
   if (tag === 'select') {
-    const size = Number(own(attrs, 'size') ?? '0');
-    return own(attrs, 'multiple') !== undefined || size > 1 ? 'listbox' : 'combobox';
+    return attrs['multiple'] !== undefined || Number(attrs['size'] ?? '0') > 1
+      ? 'listbox'
+      : 'combobox';
   }
   if (tag === 'input') {
-    const type = (own(attrs, 'type') ?? 'text').toLowerCase();
+    const type = (attrs['type'] ?? 'text').toLowerCase();
     if (type === 'hidden') return '';
     return own(INPUT_ROLES, type) ?? 'textbox';
   }
   return own(TAG_ROLES, tag) ?? '';
 }
 
-/**
- * `[id="…"]`, never `#…`: an id may hold characters a bare `#` selector reads as syntax. An id
- * carrying a quote or a backslash cannot be written safely, and resolves to nothing.
- */
-const byId = (id: string): string | undefined => (/["\\]/.test(id) ? undefined : `[id="${id}"]`);
-
-const textById = async (html: string, id: string): Promise<string | undefined> => {
-  const selector = byId(id);
-  return selector === undefined ? undefined : (await queryHtml(html, selector))[0]?.text;
+/** A person hears a name. A page can name one text ten thousand times, and each time it is said. */
+const LONGEST_NAME = 65_536;
+const joined = (entries: readonly (HtmlEntry | undefined)[]): string => {
+  let name = '';
+  for (const entry of entries) {
+    if (name.length > LONGEST_NAME) break;
+    name += ` ${entry?.text ?? ''}`;
+  }
+  return name;
 };
 
-/** `<label for=id>` text, for a labelable control that carries an id. */
-const labelFor = async (html: string, element: ElementSnapshot): Promise<string | undefined> => {
-  const id = own(element.attrs, 'id');
-  if (id === undefined || /["\\]/.test(id)) return undefined;
-  const labels = await queryHtml(html, `label[for="${id}"]`);
-  return nonEmpty(labels.map((label) => label.text).join(' '));
-};
+/** `<label for=id>` first, then the label the control sits INSIDE: accname §4.3.2 D names both. */
+function labelOf(document: HtmlDocument, { node, index }: HtmlEntry): string | undefined {
+  const labels = document.entries.filter((entry) => entry.node.tag === 'label');
+  const { id } = node.attrs;
+  const named = labels.filter((label) => id !== undefined && label.node.attrs['for'] === id);
+  const around = labels.findLast((label) => label.index < index && index < label.end);
+  return nonEmpty(joined(named)) ?? nonEmpty(around?.text);
+}
 
-const NO_CONTEXT: NameContext = { label: undefined, alts: [] };
-
-const nativeName = async (
-  html: string,
-  element: ElementSnapshot,
-  role: string,
-  context: NameContext,
-): Promise<string | undefined> => {
-  const { tag, attrs } = element;
-  const type = (own(attrs, 'type') ?? '').toLowerCase();
+function nativeName(document: HtmlDocument, entry: HtmlEntry, role: string): string | undefined {
+  const { tag, attrs } = entry.node;
+  const type = (attrs['type'] ?? '').toLowerCase();
   if (tag === 'img' || tag === 'area' || (tag === 'input' && type === 'image')) {
-    return nonEmpty(own(attrs, 'alt'));
+    return nonEmpty(attrs['alt']);
   }
   if (tag === 'input' && (type === 'submit' || type === 'reset' || type === 'button')) {
     const fallback = type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : undefined;
-    return nonEmpty(own(attrs, 'value')) ?? fallback;
+    return nonEmpty(attrs['value']) ?? fallback;
   }
   if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-    // `<label for>` first, then the label the control sits INSIDE — both are HTML's label
-    // association (accname §4.3.2 D), and the wrapping form is the commoner one.
-    const label = (await labelFor(html, element)) ?? nonEmpty(context.label);
+    const label = labelOf(document, entry);
     if (label !== undefined) return label;
   }
+  if (!NAMED_FROM_CONTENT.has(role)) return undefined;
   // Content includes a descendant image's `alt`: `<a href="/"><img alt="Home"></a>` is "Home".
-  return NAMED_FROM_CONTENT.has(role)
-    ? nonEmpty([element.text, ...context.alts].join(' '))
-    : undefined;
-};
+  const images = document.entries
+    .slice(entry.index + 1, entry.end)
+    .map(({ node }) => (node.tag === 'img' ? (node.attrs['alt'] ?? '') : ''));
+  return nonEmpty([entry.text, ...images].join(' '));
+}
 
 /** The accessible name, in the order accname walks the sources. `''` when nothing names it. */
-export async function nameOf(
-  html: string,
-  element: ElementSnapshot,
-  role: string,
-  context: NameContext = NO_CONTEXT,
-): Promise<string> {
-  const { attrs } = element;
-  const labelledBy = nonEmpty(own(attrs, 'aria-labelledby'));
-  if (labelledBy !== undefined) {
-    const parts: string[] = [];
-    for (const id of labelledBy.split(' ')) {
-      const text = nonEmpty(await textById(html, id));
-      if (text !== undefined) parts.push(text);
-    }
-    if (parts.length > 0) return parts.join(' ');
-  }
-  const label = nonEmpty(own(attrs, 'aria-label'));
-  if (label !== undefined) return label;
-  const native = await nativeName(html, element, role, context);
-  if (native !== undefined) return native;
-  const title = nonEmpty(own(attrs, 'title'));
-  if (title !== undefined) return title;
-  return role === 'textbox' || role === 'searchbox'
-    ? (nonEmpty(own(attrs, 'placeholder')) ?? '')
-    : '';
+function nameOf(document: HtmlDocument, entry: HtmlEntry, role: string): string {
+  const { attrs } = entry.node;
+  const labels = nonEmpty(attrs['aria-labelledby'])?.split(' ') ?? [];
+  const labelledBy = joined(labels.map((id) => document.byId(id)));
+  const text = role === 'textbox' || role === 'searchbox';
+  return (
+    nonEmpty(labelledBy) ??
+    nonEmpty(attrs['aria-label']) ??
+    nativeName(document, entry, role) ??
+    nonEmpty(attrs['title']) ??
+    (text ? nonEmpty(attrs['placeholder']) : undefined) ??
+    ''
+  );
 }
 
 /**
- * Every match's node, in document order, at most `max`. A node the markup hides (`hidden`,
- * `aria-hidden`, an inline `display: none`) is IGNORED with nothing computed, which is the answer a
- * browser's pruned subtree gives — `markupVisible`, the one definition of visible offline.
+ * Every match's node, in document order, at most `max`. One the markup hides — itself or anything
+ * round it: `hidden`, `aria-hidden`, an inline `display: none` — is IGNORED with nothing computed,
+ * which is the answer a browser's pruned subtree gives.
  */
 export async function htmlAccessibility(
   html: string,
   selector: string,
   max: number,
 ): Promise<readonly AxNode[]> {
-  const out: AxNode[] = [];
-  // Same pass order as `queryHtml`, so entry `index` describes the same match.
-  const contexts = await nameContexts(html, selector);
-  for (const [index, element] of (await queryHtml(html, selector)).slice(0, max).entries()) {
-    if (!element.visible) {
-      out.push({ role: '', name: '', ignored: true });
-      continue;
-    }
-    const role = roleOf(element);
-    const name = await nameOf(html, element, role, contexts[index] ?? NO_CONTEXT);
-    const disabled =
-      !element.enabled &&
-      (DISABLEABLE.has(element.tag) || own(element.attrs, 'aria-disabled') !== undefined);
-    out.push({ role, name, ...(disabled ? { disabled: true } : {}), ignored: false });
-  }
-  return out;
+  const document = htmlDocument(html);
+  return (await document.select(selector)).slice(0, max).map((entry): AxNode => {
+    const { node } = entry;
+    if (!markupAnnounced(node)) return { role: '', name: '', ignored: true };
+    const role = roleOf(node);
+    const told = DISABLEABLE.has(node.tag) || node.attrs['aria-disabled'] !== undefined;
+    return {
+      role,
+      name: nameOf(document, entry, role),
+      ...(told && !markupEnabled(node) ? { disabled: true } : {}),
+      ignored: false,
+    };
+  });
 }

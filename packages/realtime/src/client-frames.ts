@@ -33,13 +33,15 @@ export interface ClientFrameTarget {
   readonly windows: RowWindows;
   /** The declared channels this client holds: their cursors, their handlers, their catch-up. */
   readonly channels: ChannelBook;
+  /** The build this page was served. */
+  readonly buildId: string;
   /** The client's clock. A cursor carries `at`, and nothing here may read `Date.now()`. */
   now(): number;
   /** A newer build is live; the app decides when to reload. */
   setUpdate(buildId: string | null): void;
   /** The node named the beat this socket must keep (`hello.heartbeatMs`). */
   followHeartbeat(intervalMs: number): void;
-  /** A refused registration the node said may succeed later: subscribe it again after `afterMs`. */
+  /** A refusal the node said may pass: ask again, `afterMs` at the soonest. */
   retryLater(registration: Registration, afterMs: number): void;
   /** The node assigned this socket its own delay before closing it. */
   scheduleReconnect(afterMs: number | null): void;
@@ -82,6 +84,7 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
       registration.cursor = frame.cursor;
       registration.state = 'live';
       registration.error = undefined;
+      registration.refusals = 0;
       const { entity, rows, keys, writes } = frame;
       target.windows.snapshot(registration, entity ?? null, rows, keys, writes);
       return;
@@ -102,6 +105,7 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
           registration.cursor = frame.sig === undefined ? next : { ...next, sig: frame.sig };
         }
         registration.state = 'live';
+        registration.refusals = 0;
         // The writes the frame names settle in the window's own batch, as a `records` frame's do.
         target.windows.patch(registration, frame.patches, frame.writes);
         return;
@@ -124,7 +128,8 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
         return;
       }
       failed(registration, refusal);
-      // A refusal that states when it may succeed (a rate limit's refill) is not final.
+      // A refusal that states when it may succeed (a rate limit's refill, a database that is away
+      // for a moment) is not final; one that states nothing is a decision, and stands.
       const after = frame.error.retryAfterSeconds;
       if (after !== undefined) target.retryLater(registration, after * 1000);
       return;
@@ -152,8 +157,10 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
       target.channels.gap(frame);
       return;
     case 'hello':
-      // The node's reply. It carries one instruction — how often to beat — and a node that names
-      // none (an older build) leaves the client on its own default.
+      // The node's reply. The notice of another build comes behind it, if there is one: a node on this
+      // page's own has none to give, and takes back what the one before it said. The rest is one
+      // instruction, how often to beat, and a node that names none leaves the client on its default.
+      if (frame.buildId === target.buildId) target.setUpdate(null);
       if (frame.heartbeatMs !== undefined) target.followHeartbeat(frame.heartbeatMs);
       return;
     case 'subscribe':

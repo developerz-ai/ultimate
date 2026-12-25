@@ -75,7 +75,7 @@ export interface NotifierDefinition<Params> {
         args: RecipientArgs<NoInfer<Params>>,
       ) => Promise<readonly Recipient[]> | readonly Recipient[])
     | undefined;
-  /** At least one. Order does not matter — the fan-out sorts by `wait`. */
+  /** At least one. Order does not matter: each fires at its own `wait`, a digest when its window ends. */
   readonly deliver: readonly ChannelDelivery<NoInfer<Params>>[];
   readonly queue?: string | undefined;
   readonly retry?: RetryPolicy | undefined;
@@ -115,8 +115,7 @@ function resolve<Params>(
       group: delivery.digest?.group,
     };
   });
-  // Ascending, so the fan-out sleeps the delta between one channel and the next. A stable sort
-  // keeps two channels with the same wait in declaration order, which is the order their step
+  // Ascending: the order the fan-out's agenda starts in (`fanout.ts`). A stable sort keeps two channels with the same wait in declaration order, which is the order their step
   // names appear in a trace.
   return [...resolved].sort((a, b) => a.waitMs - b.waitMs);
 }

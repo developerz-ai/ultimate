@@ -1,9 +1,5 @@
 // `exportPosts`, the posts slice's `exportRows()` job — one primitive per file, the layout `x g` writes.
 //
-// Work that must outlive the request that caused it. `publishPost` enqueues this in the same
-// transaction as the publish, so a rolled-back publish never mails anybody and a committed one
-// always does.
-//
 // `t` comes from @ultimat3/jobs, not @ultimat3/schema: a job file imports one package.
 
 import { orgId as toOrgId } from '@postly/domain';

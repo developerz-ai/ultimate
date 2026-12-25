@@ -1,6 +1,5 @@
-// The conversation list, rendered. Same reason as the inbox's test: the seed creates no
-// conversations, so the empty branch is the only branch this screen has ever taken — and it used to
-// throw X_UI_RUNTIME_MISSING on it, behind a gate nobody could get past to see.
+// The conversation list, rendered. Same reason as the inbox's test: the demo user's list is seeded,
+// so the empty one is what only a new account sees.
 //
 // The page module is imported DYNAMICALLY: Bun loads a file's static imports before executing any
 // of them, so a static import would compile before `@ultimat3/render` installs the `.tsx` loader.

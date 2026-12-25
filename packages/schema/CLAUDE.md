@@ -240,4 +240,11 @@ Gotchas:
 - `sample.ts`, `sample-draw.ts` and `sample-seeded.ts` are the `./sample` subpath, never re-exported
   from `src/index.ts` (axiom 6: `t` is in every bundle graph).
 - Module order: `sample-draw → sample-seeded → sample`, reading `node` and `provider`.
+- **`SchemaNode.sampledAs` is what a node is drawn from in its place**, for a node that says less than
+  its parser holds: whoever builds both states it (`@ultimat3/entity`'s `url()`, `decimal()`,
+  `json(schema)`), so a draw is right where the schema is known, never by a guess here. `json-schema.ts`
+  does not read it: never published. `packages/entity/src/view-samples.test.ts` hands 400 draws of every
+  column kind back to the column's own parser.
+- A fixed format value stands even where a bound or a pattern refuses it (`sampleGaps` names it), but
+  for `slug` and `cursor`: their pattern IS their validator, so theirs is walked.
 - `seededDraw` is mulberry32 over the seed it is handed. It never uses `Math.random` or the clock.

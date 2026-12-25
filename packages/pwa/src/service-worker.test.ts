@@ -50,7 +50,9 @@ describe('generateServiceWorker', () => {
     const a = generateServiceWorker(routes, config, 'build-1');
     const b = generateServiceWorker(routes, config, 'build-1');
     expect(a.source).toBe(b.source);
-    expect(a.source).not.toContain('Date.now()');
+    // No moment of generation in the text: `sw.js` compared byte by byte is how a browser tells
+    // a new build. The worker may read the clock itself, when it runs.
+    expect(a.source).not.toMatch(/\b1[6-9]\d{11}\b|\b20\d\d-\d\d-\d\dT/);
   });
 
   /**

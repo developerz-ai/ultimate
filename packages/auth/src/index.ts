@@ -23,6 +23,7 @@ export type {
   SessionStore,
   SessionWithUser,
   StoredMfaSecret,
+  UserInOrg,
   UserPatch,
   UserStore,
   VerificationStore,
@@ -39,6 +40,7 @@ export type {
   IssuedApiKey,
   ParsedApiKey,
   VerifiedApiKey,
+  VerifyApiKeyOptions,
 } from './api-keys';
 export {
   API_KEY_TOUCH_MS,
@@ -220,7 +222,7 @@ export {
   totpStep,
   verifyTotp,
 } from './mfa';
-export type { CompleteMfaOptions } from './mfa-challenge';
+export type { CompleteMfaOptions, MfaChallengeOptions } from './mfa-challenge';
 // `mfaRequired` itself is deliberately absent: the only X_MFA_REQUIRED worth throwing carries a
 // challenge this package sealed, and `mfaChallengeRequired` is what seals one.
 export {
@@ -484,6 +486,8 @@ export {
   sha256Hex,
 } from './tokens';
 export { findUsersByIds, MAX_USERS_BY_IDS } from './users-by-ids';
+export type { VerificationsPurgeOptions, VerificationsPurgeTarget } from './verification-purge';
+export { VERIFICATION_RETENTION_MS, verificationsPurgeTarget } from './verification-purge';
 export type {
   ConsumeVerificationInput,
   DefineVerificationPurposeInput,

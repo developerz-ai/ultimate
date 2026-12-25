@@ -2,7 +2,7 @@
 // already stamped on the document, then the app's `theme.defaultMode` (the OS for `'system'`). Every side effect
 // goes through an injected `ThemeEnv`, so this is testable without a DOM and reusable on the server.
 
-import { THEME_STORAGE_KEY } from '@ultimat3/core';
+import { THEME_STORAGE_KEY } from '@ultimat3/core/page';
 import { invalidThemeError, runtimeMissingError } from '../errors';
 import type { Theme } from '../tokens/tokens';
 

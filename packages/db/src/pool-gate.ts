@@ -51,7 +51,7 @@ export interface GatedPool {
  * `select` only, as core's `X_ABORTED`: a write or a pin keeps its place, since a click followed by a navigation must
  * keep landing (`abandonment()`). A scope already aborted when it asks is not watched at all.
  */
-function scopeExit(statement: string | undefined): QueueExit | undefined {
+export function scopeExit(statement: string | undefined): QueueExit | undefined {
   const ctx = tryUseContext();
   if (ctx === undefined || ctx.signal.aborted) return undefined;
   const { signal } = ctx;

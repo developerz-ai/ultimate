@@ -199,41 +199,45 @@ describe('a wall time inside a spring-forward gap', () => {
     );
   });
 
-  test('the answer is one set of instants, whichever instant it is asked from', () => {
-    const HOUR = 3_600_000;
-    for (const [zone, change, gapMs] of [
-      [BERLIN, '2026-03-29T01:00:00Z', HOUR],
-      [HOWE, '2026-10-03T15:30:00Z', HOUR / 2],
-    ] as const) {
+  const HOUR = 3_600_000;
+  const CHANGES = [
+    [BERLIN, '2026-03-29T01:00:00Z', HOUR],
+    [HOWE, '2026-10-03T15:30:00Z', HOUR / 2],
+  ] as const;
+  // A test each: together they ask over three thousand times, which is past one test's time limit
+  // on a busy machine.
+  const CASES = [
+    '30 2 * * *',
+    '15,30 2 * * *',
+    '0 3 * * *',
+    '10 * * * *',
+    '*/20 * * * *',
+    '*/20 2 * * *',
+    '5,45 1-3 * * *',
+  ].flatMap((cron) => CHANGES.map(([zone, change, gapMs]) => ({ cron, zone, change, gapMs })));
+
+  test.each(CASES)(
+    'the answer is one set of instants, whichever instant it is asked from: $cron in $zone',
+    ({ cron, zone, change, gapMs }) => {
       const at = fromIso(change).getTime();
       const from = at - 2 * HOUR;
       const until = at + 3 * HOUR;
-      for (const cron of [
-        '30 2 * * *',
-        '15,30 2 * * *',
-        '0 3 * * *',
-        '10 * * * *',
-        '*/20 * * * *',
-        '*/20 2 * * *',
-        '5,45 1-3 * * *',
-      ]) {
-        const expected: number[] = [];
-        for (let ms = from; ms <= until; ms += 60_000) {
-          const here = fromIso(new Date(ms).toISOString());
-          // What the clock would have read had it not moved: the slots the gap swallowed.
-          const unmoved = fromIso(new Date(ms - gapMs).toISOString());
-          const swallowed = ms >= at && ms < at + gapMs && wallMatches(cron, zone, unmoved, gapMs);
-          if (matchesCron(cron, here, zone) || swallowed) expected.push(ms);
-        }
-        for (let ms = from; ms < until - HOUR; ms += 60_000) {
-          const next = nextCronOccurrence(cron, zone, fromIso(new Date(ms).toISOString()));
-          const wanted = expected.find((slot) => slot > ms);
-          if (wanted === undefined) expect(next.getTime()).toBeGreaterThan(until);
-          else expect([cron, zone, ms, next.getTime()]).toEqual([cron, zone, ms, wanted]);
-        }
+      const expected: number[] = [];
+      for (let ms = from; ms <= until; ms += 60_000) {
+        const here = fromIso(new Date(ms).toISOString());
+        // What the clock would have read had it not moved: the slots the gap swallowed.
+        const unmoved = fromIso(new Date(ms - gapMs).toISOString());
+        const swallowed = ms >= at && ms < at + gapMs && wallMatches(cron, zone, unmoved, gapMs);
+        if (matchesCron(cron, here, zone) || swallowed) expected.push(ms);
       }
-    }
-  });
+      for (let ms = from; ms < until - HOUR; ms += 60_000) {
+        const next = nextCronOccurrence(cron, zone, fromIso(new Date(ms).toISOString()));
+        const wanted = expected.find((slot) => slot > ms);
+        if (wanted === undefined) expect(next.getTime()).toBeGreaterThan(until);
+        else expect([cron, zone, ms, next.getTime()]).toEqual([cron, zone, ms, wanted]);
+      }
+    },
+  );
 
   /** `cron` against the wall clock `at` reads plus `ms`: the reading inside a gap no instant has. */
   function wallMatches(cron: string, zone: string, at: Parameters<typeof toZoned>[0], ms: number) {

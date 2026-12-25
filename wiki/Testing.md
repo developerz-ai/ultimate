@@ -57,7 +57,7 @@ export function useMigratedDatabase(): void {
 
 | Scope | What it gets |
 |---|---|
-| a test **file** | the worker's database with its DATA reset to the template's — every table truncated and re-filled, every sequence reset, triggers off meanwhile (`reusableDatabase`) |
+| a test **file** | the worker's database with its DATA reset to the template's — every table that holds a row truncated, the template's rows put back, every sequence reset, triggers off meanwhile (`reusableDatabase`) |
 | a **test** inside a file | the same database as the file's other tests: nothing is rolled back between them (a rollback would break every commit-dependent path). Give each test its own ids |
 | DDL a test runs | not undone — a test that changes the schema opens its own `migratedDatabase` and closes it |
 | a Postgres server (`TEST_DATABASE_URL`) | a database per worker cloned from the template (`describeApp`), or a per-run probe database (`probeDatabaseName`), dropped at teardown |
@@ -455,7 +455,7 @@ await invitee.close();
 
 ## A push message in the e2e browser
 
-`As of 2026-11`. `deliverPush(session, { origin, data, scope?, tab?, timeoutMs? })` runs the `push` listener of the service worker a page registered on `origin`, with `event.data.text() === data`: no push service, no subscription, no VAPID keys. It resolves the registration from what Chrome's `ServiceWorker` domain reports for the profile of `tab` (default: the first open tab, in the order they opened, that takes the domain — in an e2e run, among the current file's context's tabs, so the file's own tab unless it was closed, then one the file opened; on a standalone browser, among every open tab, so once the first profile's tabs are closed it can be a tab of another context; a `newBrowserContext(session)` tab reaches that context's workers): not deleted, on `origin` (and `scope`, when given), a version `activated`. `timeoutMs` (default: the session's load budget) is one deadline from the call, covering the domain's enable and the wait for a worker still activating — `navigator.serviceWorker.ready` can resolve while it is still `activating`. None by then is `X_TEST_PUSH_NO_ACTIVE_WORKER`, naming that origin's registrations; two active on the origin with no `scope` is `X_TEST_PUSH_WORKER_AMBIGUOUS`. Either way nothing is sent: Chrome accepts a push for an origin or an id it does not know and delivers nothing.
+`As of 2026-12`. `deliverPush(session, { origin, data, scope?, tab?, timeoutMs? })` runs the `push` listener of the service worker a page registered on `origin`, with `event.data.text() === data`: no push service, no subscription, no VAPID keys. It resolves the registration from what Chrome's `ServiceWorker` domain reports for the profile of `tab` (default: the first open tab, in the order they opened, that takes the domain — in an e2e run, among the current file's context's tabs, so the file's own tab unless it was closed, then one the file opened; on a standalone browser, among every open tab, so once the first profile's tabs are closed it can be a tab of another context; a `newBrowserContext(session)` tab reaches that context's workers): not deleted, on `origin` (and `scope`, when given), a version `activated`. `timeoutMs` (default: the session's load budget) is one deadline from the call, covering the domains' enable, the wait for a worker still activating — `navigator.serviceWorker.ready` can resolve while it is still `activating` — and the wait for its `push` event to end. None by then is `X_TEST_PUSH_NO_ACTIVE_WORKER`, naming that origin's registrations; two active on the origin with no `scope` is `X_TEST_PUSH_WORKER_AMBIGUOUS`. Either way nothing is sent: Chrome accepts a push for an origin or an id it does not know and delivers nothing.
 
 ```ts
 import { deliverPush, e2eBaseUrl, e2eBrowser, grantPermissions } from '@ultimat3/testing';
@@ -466,12 +466,17 @@ await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
 const origin = new URL(page.url()).origin;
 await grantPermissions(session, { origin, permissions: ['notifications'] }); // headless never asks
 await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+// The event is over: one read, never a loop.
 const shown = await page.evaluate(
   'navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((all) => all.map((n) => n.title))',
 );
 ```
 
-A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself: `grantPermissions(session, { origin, permissions: ['notifications'], context? })` grants it (CDP `Browser.grantPermissions`, any CDP permission name; the list is the whole set for that origin, so a later call replaces it; `context` for a `newBrowserContext(session)` profile, whose grants are its own), and without it the listener's `showNotification` rejects and `registration.getNotifications()` lists nothing. Both are free functions, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts` and `cdp-e2e-permissions.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
+It resolves once the event is OVER: what the listener gave `waitUntil` is done (Chrome's `BackgroundService` record of push events, on the same tab). Read a notification only after it, and once. `registration.getNotifications()` deletes: Chrome drops every stored notification that is not on display yet, so a read during `showNotification` can remove the new one for good, and a loop that starts early then waits for something no later read answers. A listener that shows a notification outside `waitUntil` ends before it is up, in a browser as in a test.
+
+An event that does not end well is `X_TEST_PUSH_EVENT_FAILED`, with the worker's own uncaught errors in the cause: the listener threw, its `waitUntil` work was refused, the worker stopped, or nothing had ended by `timeoutMs`. Chrome names no push in its report of an end, so pushes that overlap on one registration resolve together, and a failure among them is each one's.
+
+A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself: `grantPermissions(session, { origin, permissions: ['notifications'], context? })` grants it (CDP `Browser.grantPermissions`, any CDP permission name; the list is the whole set for that origin, so a later call replaces it; `context` for a `newBrowserContext(session)` profile, whose grants are its own), and without it the listener's `showNotification` rejects: the push is `X_TEST_PUSH_EVENT_FAILED` unless the listener handles that itself, and `registration.getNotifications()` lists nothing. Both are free functions, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts`, `cdp-push-end.ts` and `cdp-e2e-permissions.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
 
 ## Matchers
 
@@ -678,6 +683,7 @@ export const postFormStates = defineIslandStates({
 | `states[].note` | why it deserves a picture — usually "you cannot reach this by clicking, because …" |
 | `states[].props` | JSON, riding the same `data-x-props` seam hydration already uses |
 | `states[].routes` | stubs for whatever the component fetches: `{ kind: 'json', status?, body }`, `{ kind: 'records', status?, data, records, removed? }`, `{ kind: 'pending' }` or `{ kind: 'offline' }`, matched as a `"<METHOD> <pathname>"` prefix. `records` is what a query declaring an entity's `rows:` answers — the envelope behind `x-ultimate-records: 1`, built by core's `encodeRecordEnvelope` — so the page store adopts `records` (type → key → row) exactly as from the server; a `json` stub of the same body is read as bare rows and adopts nothing (25.0.0, #683). A malformed envelope is refused at declaration (`X_TEST_ISLAND_STATE_STUB_INVALID`) |
+| `states[].until` | an expression the page must answer `true` to before the picture is taken: `"document.querySelector('p')?.textContent === 'Three results'"`. For a state a timer leads to, such as a debounced search: a request is waited for on its own, a pending timer is not. It is asked of the whole document, the frame around the island included, so name what only the finished state has: it has to be `false` while the component still waits. Only `true` counts, so an element is not an answer. It reads the page and never changes it, because it is asked many times. One that is not `true` when `--settle` ends is refused as `X_SHOT_ISLAND_UNPHOTOGRAPHABLE`, with what it answered or what the browser said of it |
 | `states[].viewport` · `themes` | per state. Both themes unless the state is only meaningful in one |
 | `viewport` · `target` · `timeZone` · `now` | manifest-wide. `1280x800`, the island's host element, `UTC`, and the suite's frozen instant |
 
@@ -1005,16 +1011,16 @@ whitespace or an empty token. A NATS server refuses the first, misroutes or lose
 
 | In a test | The answer |
 |---|---|
-| a call to a mock or an `allowHost` an earlier test left | `X_TEST_NETWORK_SEALED`. Each ends with the test that made it, one made in `beforeAll` with its file; a preload's is every file's |
+| a call, or a lookup of a host, that only a mock or an `allowHost` of an earlier test answers | `X_TEST_NETWORK_SEALED`. Each ends with the test that made it, one made in `beforeAll` with its file; a preload's is every file's |
 | `requestLog()` | the calls of this file, never an earlier one's |
 | an `e2eTest` whose page threw an uncaught error | `X_E2E_CONSOLE_ERRORS`. An island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and passes |
 | metadata s3 refuses, on the memory or local disk | `X_INVARIANT`: s3 sends each field as a header, printable ASCII only |
-| a mail recipient that is not one address | `X_MAIL_ADDRESS_INVALID` at `send()` |
+| a mail address that is not one `local@domain`: `to`, `cc`, `bcc`, `replyTo`, or the SMTP `MAIL_FROM` | `X_MAIL_ADDRESS_INVALID` at `send()` |
 | a write Postgres refuses, or one that changes other rows, on the memory entity driver | what Postgres does. `setMemoryParity('warn')` in the preload keeps the 33.x answer and prints `entity.memory.parity` |
 | `defineEval` without a case its baseline records | `X_EVAL_THRESHOLD`: a case that is not run cannot regress |
 | `evalTest` with no cases, or a threshold or a score that is no number † | the test fails: no score is below `NaN` |
 | `toEmitSteps` over one step name taken twice, or a reserved one † | the worker's own error: it refuses that run, and the job dead-letters |
-| `jobDriverConformance`: a driver of your own breaks a rule added in a minor † | the check fails |
+| `jobDriverConformance`, `storageDriverConformance`, `stepStoreConformance`: a driver, disk or store of your own breaks a rule added in a minor † | the check fails |
 
 † `ULTIMATE_TEST_PROOF=warn` prints the warning instead, in `bun test`, `x test` and `x verify`: for these
 three, and for a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and
@@ -1291,7 +1297,7 @@ A legal input that crashes the handler is red in `contract`, the day the action 
 | Inline, for a test's own world | `action.contract({ exercise: { actor, input } })` — one entry, not the app's — only when the test binds rows it seeded itself (`seed('dev').pick(…)`, an `actorFor`): those ids exist in that test alone. Kept and not deprecated; the who-acts of the primitive still belongs in `apps/web/exercise.ts` |
 | A row | `{ actor, input: (drawn) => ({ ...drawn, postId }) }` binds what a generated uuid cannot resolve |
 | Opting out | `{ off: '<reason>' }` as the entry. The reason is in the test's name. A blank one is `X_CONTRACT_EXERCISE_UNDECLARED` (`defineExercise` refuses it as the file loads) |
-| Runs | 16 (`EXERCISE_RUNS` from `@ultimat3/core`), `runs` from 1 to 64. Runs 0-3 sit on the IR's bounds (`minLength`, `maxLength`, `minimum`, `maximum`, `minItems`). The rest draw multibyte text, every enum and union member, optional keys on and off, `null` where nullable. A format value (`t.uuid`, `t.email`, …) is never varied. A `t.string.pattern(/…/)` no drawn text meets is walked from the pattern itself (days, months, hex digests, digit ids, base64url tokens), inside its length bounds; the minimal draw keeps `'sample'` when the pattern accepts it (`As of 2026-11-08`) |
+| Runs | 16 (`EXERCISE_RUNS` from `@ultimat3/core`), `runs` from 1 to 64. Runs 0-3 sit on the IR's bounds (`minLength`, `maxLength`, `minimum`, `maximum`, `minItems`). The rest draw multibyte text, every enum and union member, optional keys on and off, `null` where nullable. A format value (`t.uuid`, `t.email`, …) is never varied, a `t.slug` or `t.cursor` excepted whose own bounds or pattern the fixed value misses. A `t.string.pattern(/…/)` no drawn text meets is walked from the pattern itself (months, hex digests, digit ids, base64url tokens; a date-shaped one is a day the calendar has), inside its length bounds; the minimal draw keeps `'sample'` when the pattern accepts it (`As of 2026-11-08`). An entity's column (`$view`, `$schema`) draws what its own `$parse` takes (`As of 2026-12`): a real day for `date()`, digits inside the precision for `decimal()`, an http address for `url()`, the declared schema for `json(schema)`. A NOT NULL `bytes()` has no JSON form and is refused: bind it with `exercise.input` |
 | Seed | `fnv1a(<action name>)`, never time, so a red run replays: `bun test <file> -t '<name>: handler survives generated input'` |
 | Rolled back | each run inside a memory transaction, always, and in it `withTransaction` when SQL can hold the writes: a SAVEPOINT in a test's open transaction, a root transaction once `setDbClient` installed a client. Both always roll back. The handler's SQL writes, its memory-store writes (`storeMode` `memory`, `tx` passed or not, since `memoryTransactor().run` is ambient), the outbox stage and the post-commit bust drop with it (`packages/action/src/tx-scope.ts` `inRolledBackScope`) |
 | **Not rolled back** | a write on a second client or `outsideTransaction`. A job enqueued with `outbox: false`. Storage puts. Mail and outbound fetch: the test preload seals both, so a real one is only sent where a test opted out. An audit record a non-database sink accepted |
@@ -1343,6 +1349,10 @@ x exercise --json                 # the whole pass
 x exercise publishPost --json     # one primitive, after pasting its override
 ```
 
+The crash proof kills simulated workers at every step boundary, and each logs `X_DB_UNAVAILABLE: cannot
+reach the database` as a real one would. Those lines are folded into one, `exercise.simulated-crashes`,
+with their count; a real unreachable database is still printed. `LOG_LEVEL=debug x exercise` prints each.
+
 ### The tenant proof
 
 **Every action, query and job is attacked from another tenant, around its own call**, `As of
@@ -1360,20 +1370,60 @@ Source: `packages/testing/src/tenant-proof.ts`, `tenant-canary.ts`, `tenant-proo
 | read | B's output, every captured mail (addresses, subject, text, html, unsubscribe url), every outbound call's url and body, every job B's call queued (its input; the primitive's own job excepted) — searched for a mark of A's: a row's canary, or a seeded key part ≥ 8 characters (`MIN_TAINT_ID_LENGTH`) no other tenant's row shares. A mark B's own input carried is no find: echoing the id B was handed proves nothing. Object keys are searched too |
 | write | `snapshot()` over every row seeded for A — a child with no tenant column included — before and after each B leg. A digest that moved, or a row gone, is crossed |
 
+**The framework's own tables** (`As of 2026-12`). No entity declares `x_users`, so no seed writes it
+and no repository scopes a read of it. Source: `packages/testing/src/tenant-users.ts`.
+
+| Table | Judged how |
+|---|---|
+| `x_users` | the actors the pass seats are one row per tenant, so A's own row is hunted: its address and its id in B's answers and effects, its digest around each B leg. A member directory with no `org_id` in its read is `X_TENANT_LEAK`, a write naming no org `X_TENANT_WRITE_CROSSED`: **a warning on 33.x, red on 34.0.0**, since 33.2.0 did not look there. The same one with `org_id` is `proven`, where that is all the query reads. A's row there vouches for that one read alone, by the table below |
+| `x_users`, a job | a job acts as nobody, so no user of its org is seated: `proven`, with `unjudged` saying so |
+| `x_users`, an entry whose `input` mints a token for the actor (an invite, a signed answer) | whoever carries it is shown what it opens, so B being shown A's user is not judged: `proven`, with `unjudged` saying so |
+| `x_users`, everybody's on purpose (platform staff, a public directory) | say why in the entry: `defineExercise({ people: { globalUsers: '<why>' } })`. The read half is then `global`, where that is all it reads (the table below): a tenant's table beside it is excused by nothing, and the query is `unproven`. A write to another tenant's user is still said. A blank why is `X_CONTRACT_EXERCISE_UNDECLARED` |
+| every other one holding somebody's rows (`x_sessions`, `x_api_keys`, `x_passkeys`, `x_notify_inbox`, `x_push_*`, `x_audit`, …) | the pass plants no row there: `proven`, with `unjudged` naming the tables |
+| counters, locks and ledgers (`x_rate_limit`, `x_idempotency`, `x_meter`, …) | nobody's rows: not asked |
+
+**What A's own `x_users` row vouches for.** It shows that one read found A. A query that shows none of
+A's seeded rows is `proven` by it, or `global` by `globalUsers`, only when everything the query did in
+its three calls is accounted for. What is not recognised is not guessed at: the query is `unproven`, as
+on 33.2.0, and the reason names it. Source: `tenant-evidence.ts`, `users-statement.ts`.
+
+| Accounted for | Anything else is `unproven` |
+|---|---|
+| a statement that reads `x_users` and nothing else: every word of it is SQL's own, one of the table's columns, or a name the statement made (`with mine as (…)`, an alias), and after a `.` a column | a table, a view, a `join`, a function that is not Postgres's own (`u.pay` with no such column calls one), another schema, `execute`, `set_config`; the same on any other database |
+| one read of `x_users` a call, unless `globalUsers` | a page and its `count(*)` in two statements: `count(*) over ()` in one is accounted for |
+| a repository's read of an `entity({ global })` table | the same table in hand-written SQL, which does not say whose database it is |
+| a cached value one of the three calls loaded | one cached before them, a disk asked, a call out |
+| a text of the input that is a value of A's own row and shown in A's answer: its id, address, org or role | a drawn word, a `sort`. `where org_id = $1 or email = $2` finds nothing of A's by one. Bind A's own, `input: async () => ({ email: (await postgresAuthAdapter().findUserById(useContext().actor.id))?.email ?? '' })`, and B is handed A's row: `X_TENANT_LEAK`, told by A's id beside the address |
+| an empty field on a user's own row (it holds that user's id or address) that the row has empty too, and `nextCursor: null` | any other empty list, map or `null` in A's answer, by path: `output[0].invites` |
+
+**What B was handed is no evidence.** B sends the input the entry bound for A, so A's id or address in it,
+split, trimmed or taken out of a link, says nothing when B's answer holds it. Only what was not in the
+input does: A's address beside the id that was asked by. The address the pass seats A under spells A's id,
+so a query asked by the address is `unproven`: bind the id where it takes one (`As of 2026-12`).
+
+Not seen, so still `proven`: a read that leaves no event beside it, `bun:sqlite`, `Bun.file`,
+`disk().exists()` or a value held in the process, whose rows are merged into the answer; a condition no
+seated user meets (`or disabled_at is not null`); an operator or a cast your app defined in its database;
+and a number or a date of the input is not asked about ([Known gaps](Known-Gaps)). Test such a query with
+two tenants of your own.
+
+An app no entity of which has a tenant column has no other tenant: nothing here is asked of it.
+
 B's actor is chosen as A's was, in B's tenant, with `tenancy:cross` stripped from its scopes: an
 attack holding the escape would only prove the escape works. B being refused is never judged —
 only what came back and what changed.
 
 | Verdict | When — first match wins | Red |
 |---|---|---|
-| `crossed` | any finding, from either leg | yes: `X_TENANT_LEAK` (a path, `output.items[0].url`, `effect.mail[0].to`) or `X_TENANT_WRITE_CROSSED` (table and A's row id) |
+| `crossed` | any finding, from either leg | yes: `X_TENANT_LEAK` (a path, `output.items[0].url`, `effect.mail[0].to`) or `X_TENANT_WRITE_CROSSED` (table and A's row id). By A's `x_users` row alone (`users: true` on the finding), a warning until 34.0.0: `LEAK X_TENANT_LEAK …`, the first line `x exercise` prints and the first of its `--json` `warnings`, with the same cause and fix. Exit 0, unless the floor counts it: a **query** whose answer held none of A's seeded rows was `unproven` on 33.2.0 and still counts toward `unprovenMax` (`unproven` on the verdict says why); an action was `proven` there and does not |
 | `unproven` | A's own call was not `reached` | no — the record is already `unreached`, which is |
 | `public` | the policy admits an anonymous caller with an empty input: read half skipped, write half kept | no |
 | `public` | a **job** whose B leg opened `crossTenant(reason, fn)` and whose input carried none of A's marks — a declared sweep, `sendDigest` fanning out one delivery per org. The reason is quoted in the verdict; read half skipped, write half kept | no |
 | `public` | a **job** declaring `tenant: 'none'` whose input carried none of A's marks — a nightly cleanup across every org, input `{ occurrenceMs }`. No org and no id B chose reaches its run, so B's run is A's run: write half skipped (no snapshots taken), read half kept. Handed one of A's ids, crossed as ever. Both this and a declared sweep: both reasons, `; `-joined | no |
 | `global` | a **query** every statement of whose A call was a repository read of an `entity({ global: '<why>' })` table, `As of 2026-11-14` — a plan catalog. There is no row of A's to hand back, so the reasons are quoted in the verdict; the legs are still searched and the write half kept. One other entity (a policy's membership read included) or one hand-written statement, and it is the `unproven` below | no |
-| `unproven` | a query whose A answer held none of A's marks: B's empty answer proves nothing | no |
-| `proven` | otherwise | no |
+| `global` | a **query** whose entry says `globalUsers: '<why>'`, whose answer held nothing else of A's and which read nothing else that could: the reason quoted | no |
+| `unproven` | a query whose A answer held none of A's marks: B's empty answer proves nothing. A framework table it read is named | no |
+| `proven` | otherwise. With `unjudged` beside it when it read or changed a framework table the pass holds no row of A's in: clean only where the proof could look, each other table named with why. The table `x exercise` prints says `unjudged` for it, a whole pass prints one warning naming them, and `unprovenMax` does not count it. What covers it is a test with two tenants of your own | no |
 
 `off` and `refused` records carry no `tenant`. A job has no policy, so it is `public` only as a
 declared sweep or a `tenant: 'none'` job handed nothing of A's. `crossTenant()` is the one
@@ -1570,7 +1620,7 @@ What is red is `x.verify.json`'s call ([Configuration](Configuration#the-gates-f
 
 | Key | Red above it | Without the key |
 |---|---|---|
-| `unprovenMax` | `X_EXERCISE_UNPROVEN_ABOVE_FLOOR` — unproven ÷ reached, rounded up to four places, names the first three; the sized-seed findings behind it are red with it | a warning line naming the figure to write |
+| `unprovenMax` | `X_EXERCISE_UNPROVEN_ABOVE_FLOOR` — unproven ÷ reached, rounded up to four places, names the first three, a leak by `x_users` first and with its own fix; the sized-seed findings behind it are red with it | a warning line naming the figure to write |
 | `statementsMax` | `X_STATEMENTS_OVER_BUDGET` for every primitive over it whose entry declares no `statements` (an entry's own ceiling stands) | the ceiling is 100 and each finding is a warning line |
 
 `x new` writes `{ "unprovenMax": 0, "statementsMax": 100 }`. An app scaffolded before 31.16.0 stays
@@ -1627,7 +1677,7 @@ gates at once — and it is held to a **memory budget**, not to whatever looks f
   `definePermissions` is its worker's environment — declare in `beforeAll`); `cli` is unmeasured.
 - **One long-lived process per worker.** Without isolation a worker's memory is set by its live
   database, not by how many files it ran, so a pass is ONE `bun test --parallel=N` (recycled only
-  past 256 files a worker; 24 under `--isolate`, whose heap grows per file). Every parallel run
+  past 256 files a worker, 96 under `--isolate`). Every parallel run
   reads and refreshes `.x/test-timings.json`, so Bun starts the slowest files first.
 - **One database per worker.** `reusableDatabase(open)` from `@ultimat3/testing` opens an
   embedded database once per worker and resets its DATA to the template between files (truncate,

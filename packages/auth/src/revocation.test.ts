@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { frozenClock, installLogSink } from '@ultimat3/core';
 import { issueApiKey, verifyApiKey } from './api-keys';
 import { type Auth, defineAuth } from './auth';
+import { adapterWith } from './auth-fixture';
 import { AuthError } from './errors';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
 import { updatePrivileges } from './privileges';
@@ -18,7 +19,7 @@ import {
   revokeSessionsCreatedBefore,
   revokeUserSessions,
 } from './revocation';
-import { createSession, rotateSession } from './session';
+import { createSession, revokeOtherSessions, rotateSession } from './session';
 import { onSessionEvent, type SessionEvent } from './session-events';
 
 const START = 1_700_000_000_000;
@@ -358,4 +359,50 @@ describe('revocation', () => {
     expect(rotated.session.id).not.toBe(session1.session.id);
     expect((await adapter.listSessions('alice')).map((s) => s.id)).toEqual([rotated.session.id]);
   });
+});
+
+/**
+ * What one DELETE cannot see: a session an open transaction was rotating, committed while the sweep
+ * waited for the old row. `session-sweep-rotation.live.test.ts` has the real one.
+ */
+test('every sweep takes a session that appeared while it ran, and counts it', async () => {
+  const { auth, adapter } = await setup();
+  await adapter.deleteSessionsCreatedBefore(new Date(START + 1));
+  const methods = [
+    'deleteSessionsForUser',
+    'deleteOtherSessions',
+    'deleteSessionsForOrg',
+    'deleteSessionsCreatedBefore',
+  ] as const;
+  const late = () => createSession(auth.sessions, { userId: 'alice' });
+  const racing = defineAuth({
+    clock: auth.clock,
+    adapter: adapterWith(
+      adapter,
+      Object.fromEntries(
+        methods.map((method) => {
+          let first = true;
+          const sweep = Reflect.get(adapter, method, adapter) as (...a: unknown[]) => unknown;
+          const run = async (...args: unknown[]) => {
+            const swept = await sweep.apply(adapter, args);
+            if (first) await late();
+            first = false;
+            return swept;
+          };
+          return [method, run];
+        }),
+      ),
+    ),
+  });
+  const sweeps = [
+    () => revokeUserSessions(racing, 'alice', 'probe'),
+    () => revokeOtherSessions(racing.sessions, 'alice', 'another-session'),
+    () => revokeOrgSessions(racing, 'org-1', 'probe'),
+    () => revokeSessionsCreatedBefore(racing, new Date(START + 1), 'probe'),
+  ];
+  for (const sweep of sweeps) {
+    await late();
+    expect(await sweep()).toBe(2);
+    expect(await adapter.listSessions('alice')).toEqual([]);
+  }
 });

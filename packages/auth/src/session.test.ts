@@ -8,7 +8,6 @@ import {
   createSession,
   DEFAULT_SESSION_POLICY,
   idleSlideMs,
-  listDevices,
   readSessionCookie,
   revokeOtherSessions,
   revokeSession,
@@ -90,20 +89,22 @@ describe('session', () => {
     expect(error.code).toBe('X_UNAUTHENTICATED');
   });
 
-  test('revocation removes the session from the device list', async () => {
+  test('revocation removes the session from the ones the user holds', async () => {
     const rt = runtime();
     const first = await createSession(rt, { userId: 'user-1', userAgent: 'laptop' });
     rt.clock.advance(1_000);
     const second = await createSession(rt, { userId: 'user-1', userAgent: 'phone' });
 
-    expect(await listDevices(rt, 'user-1')).toHaveLength(2);
+    expect(await rt.store.listSessions('user-1')).toHaveLength(2);
 
     expect(await revokeSession(rt, first.session.id)).toBe(true);
-    const devices = await listDevices(rt, 'user-1', second.session.id);
-    expect(devices).toHaveLength(1);
-    expect(devices[0]?.sessionId).toBe(second.session.id);
-    expect(devices[0]?.userAgent).toBe('phone');
-    expect(devices[0]?.current).toBe(true);
+    const left = await rt.store.listSessions('user-1');
+    expect(left.map(({ id, userAgent }) => [id, userAgent])).toEqual([
+      [second.session.id, 'phone'],
+    ]);
+    // And what the refused cookie's `fix:` names is that call, on the adapter an app holds.
+    const refused = await caught(() => verifySession(rt, first.token));
+    expect(refused.fix).toStartWith('await auth.adapter.listSessions(userId)');
   });
 
   test('the cookie carries every attribute the __Host- prefix requires', () => {
@@ -283,8 +284,8 @@ describe('revokeOtherSessions', () => {
 
     expect(await revokeOtherSessions(rt, 'user-1', phone.session.id)).toBe(2);
 
-    const left = await listDevices(rt, 'user-1');
-    expect(left.map((device) => device.sessionId)).toEqual([phone.session.id]);
+    const left = await rt.store.listSessions('user-1');
+    expect(left.map((session) => session.id)).toEqual([phone.session.id]);
     // The session that asked still verifies; the two it killed no longer do.
     expect((await verifySession(rt, phone.token)).id).toBe(phone.session.id);
     expect((await caught(() => verifySession(rt, laptop.token))).code).toBe('X_UNAUTHENTICATED');
@@ -297,7 +298,7 @@ describe('revokeOtherSessions', () => {
     const rt = runtime();
     const only = await createSession(rt, { userId: 'user-1' });
     expect(await revokeOtherSessions(rt, 'user-1', only.session.id)).toBe(0);
-    expect(await listDevices(rt, 'user-1')).toHaveLength(1);
+    expect(await rt.store.listSessions('user-1')).toHaveLength(1);
   });
 
   test('a session id that is not this user’s keeps nothing, so every device goes', async () => {
@@ -307,7 +308,7 @@ describe('revokeOtherSessions', () => {
     await createSession(rt, { userId: 'user-1', userAgent: 'phone' });
 
     expect(await revokeOtherSessions(rt, 'user-1', 'not-a-session-of-theirs')).toBe(2);
-    expect(await listDevices(rt, 'user-1')).toEqual([]);
+    expect(await rt.store.listSessions('user-1')).toEqual([]);
   });
 });
 

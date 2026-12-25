@@ -2,7 +2,7 @@
 // order, where the active row moves on a key, what a pick does to the chosen values, and which
 // option lists are refused. Pure, so the listbox and the no-script `<select>` read one answer.
 
-import { renderCauseValue } from '@ultimat3/core';
+import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
 import type { RankableOption } from './rank-options';
 import { rankOptions } from './rank-options';

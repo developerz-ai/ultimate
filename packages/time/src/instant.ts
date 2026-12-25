@@ -4,7 +4,7 @@
  * value. Zones exist only at the edge, in `format.ts` and `zoned.ts`.
  */
 
-import { type Clock, systemClock } from '@ultimat3/core';
+import { type Clock, systemClock } from '@ultimat3/core/page';
 import { isIsoDateTime } from '@ultimat3/schema';
 import { instantInvalid } from './errors';
 

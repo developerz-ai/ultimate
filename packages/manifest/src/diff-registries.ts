@@ -33,8 +33,8 @@ export function diffPolicies(
         (from, to) => `description "${from}" -> "${to}"`,
       ),
     );
-    // Same direction as an operation's permissions: a NEW enforcement site refuses callers that
-    // reached that surface yesterday; one dropped widens access and is reported, never fatal.
+    // A NEW enforcement site refuses callers that reached that surface yesterday; one dropped widens
+    // access and is reported, never fatal.
     changes.push(...diffEnforcedIn(path, policy.enforcedIn, next.enforcedIn));
   }
   for (const policy of after) {
@@ -49,6 +49,13 @@ export function diffPolicies(
   return changes;
 }
 
+/**
+ * `action:<name>` and `query:<name>`: the operation carries its own policy, and its own line says
+ * whether a caller is refused. Read here as well, a new action under a permission already in use
+ * was a break nobody could make, and a rule that widened was reported as one more.
+ */
+const isOperation = (site: string): boolean => /^(action|query):/.test(site);
+
 function diffEnforcedIn(
   path: string,
   before: readonly string[],
@@ -60,16 +67,20 @@ function diffEnforcedIn(
     ...after
       .filter((site) => !beforeSet.has(site))
       .map((site) => ({
-        kind: 'breaking' as const,
+        kind: isOperation(site) ? ('internal' as const) : ('breaking' as const),
         path: `${path}.enforcedIn.${site}`,
-        detail: 'now enforced here; callers that reached this surface are refused',
+        detail: isOperation(site)
+          ? 'now enforced here'
+          : 'now enforced here; callers that reached this surface are refused',
       })),
     ...before
       .filter((site) => !afterSet.has(site))
       .map((site) => ({
-        kind: 'additive' as const,
+        kind: isOperation(site) ? ('internal' as const) : ('additive' as const),
         path: `${path}.enforcedIn.${site}`,
-        detail: 'no longer enforced here; access widened',
+        detail: isOperation(site)
+          ? 'no longer enforced here'
+          : 'no longer enforced here; access widened',
       })),
   ];
 }

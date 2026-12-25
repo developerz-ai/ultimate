@@ -10,7 +10,8 @@ Series: **1** · [2 — first feature](Tutorial-02-First-Feature) · [3 — auth
 
 | Need | Version | Check |
 |---|---|---|
-| Bun | ≥ 1.5.0 (from 33.0.0); ≥ 1.4.4 for an app still on 32.x | `bun --version` |
+| Bun | ≥ 1.5.0 | `bun --version` |
+| Chrome or Chromium | any; [the gate](#the-gate-first-thing) drives it, the app does not need it | `bunx x doctor`, inside the app, names the one it found or the command that installs it |
 | Docker | only for [tutorial 5](Tutorial-05-Deploy-Free) | `docker --version` |
 | Postgres | never, locally | — |
 
@@ -24,11 +25,11 @@ bunx create-ultimate myapp
 **Unpinned on purpose.** Pinning the tutorial to a version pins readers to a scaffold that stops matching this page on the next tag; `README.md` and `llms.txt` drop the pin for the same reason. To reproduce a specific release, add `@<version>` and read that release's tag of this page.
 
 ```text
-  213 files in /tmp/tmp.XXXXXXXX/myapp
+  197 files in /tmp/tmp.XXXXXXXX/myapp
 ✓ created myapp — next: cd myapp && bun run setup && bun run dev
 ```
 
-`As of 2026-11-03`; `--no-example` writes 181.
+`As of 2026-12-24`; `--no-example` writes 164.
 
 Counts are a derived fact — `x new --dry-run --json` lists every file, and one added template moves the number.
 
@@ -40,7 +41,7 @@ cd myapp && bun run setup
 setup complete — next: bun run dev
 ```
 
-`bun run setup` is `bun install`, `x merge-driver install`, an `.env.development.local` touch, `x db gen "initial"`, `x db migrate`, `x db seed`, then `x manifest` — so the database is migrated and `x.manifest.json` exists before the gate asks for either. `x new` installs nothing, so this is not optional.
+`bun run setup` is `bun install`, `x merge-driver install`, an `.env.development.local` touch, `x db gen "initial"`, `x db migrate`, `x db seed`, then `x manifest` — so the database is migrated and `x.manifest.json` exists before the gate asks for either. `x new` installs nothing, so this is not optional: without it `bun run dev` answers `x: command not found`.
 
 `x` is a workspace dependency, not a global install. `bunx x <command>` resolves `node_modules/.bin/x`; the `package.json` scripts (`bun run verify`, `bun run dev`) resolve the same binary. A globally installed `x` (`bun link`, `bun add -g`) run inside the app **hands over** to that same file, `As of 2026-09-05`, and says so on stderr: a global copy carries its own `@ultimat3/entity` with an empty registry, and it wrote a zero-entity manifest under a green exit code before it did. `ULTIMATE_KEEP_GLOBAL_CLI=1` is the opt-out — [`@ultimat3/cli`'s README](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/README.md) has the measurement.
 
@@ -61,6 +62,11 @@ shape. Measured on fresh scaffolds of this tree, `As of 2026-11-05`:
 ```bash
 bun run verify
 ```
+
+**No Chrome on this machine?** Then this first run is red on one step, `e2e`, with
+`X_VERIFY_E2E_BROWSER_MISSING`: the scaffold's end-to-end tests drive a real browser. Run the command
+its `fix:` prints (Debian and Ubuntu: `curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get install -y /tmp/google-chrome.deb`;
+the others: [Installation](Installation#the-browser-the-gate-drives)), then `bun run verify` again.
 
 The app's own gate is `x verify`, alone. Its `budgets` step weighs `.x/build-stats.json`, and on a
 fresh scaffold no such file exists yet, so the step runs `x build --target static` itself first
@@ -180,13 +186,13 @@ Four roles in one process, isolation simulated rather than skipped. `replicator`
 
 ### Why no Docker
 
-`.env.development` ships every service key **empty**, and empty means embedded:
+`.env.development` names no service — each key is **empty** or absent, and both mean embedded:
 
-```bash
+```ini
 DATABASE_URL=
 NATS_URL=
-S3_ENDPOINT=
 PORT=3000
+SESSION_SECRET=dev-only-not-a-real-secret
 ROLE=web
 ```
 
@@ -200,7 +206,7 @@ Nothing in the framework branches on `if (dev)` — only the driver behind the s
 
 ## What each directory is
 
-```
+```text
 myapp/
 ├── app.config.ts            the one config file — names env KEYS, never values
 ├── apps/
@@ -257,14 +263,14 @@ That is the scaffold **with** the example slice, which declares one entity. `x n
 ## The routes are clean
 
 `x routes` on a fresh scaffold reports four file routes and no findings, plus the admin's
-screens. `As of 2026-10`, read off the templates `x new` writes:
+screens. `As of 2026-12-24`, on a fresh scaffold:
 
 | path | surface | render | hydrate | offline | declared by |
 |---|---|---|---|---|---|
 | `/` | site | static | never | precache | `apps/web/site/page.tsx` |
 | `/offline` | site | static | never | precache | `apps/web/site/offline/page.tsx` |
-| `/dashboard` | app | ssr | visible | runtime | `apps/web/app/dashboard/page.tsx` |
-| `/posts` | app | ssr | visible | runtime | `apps/web/app/posts/page.tsx` |
+| `/dashboard` | app | stream | visible | runtime | `apps/web/app/dashboard/page.tsx` |
+| `/posts` | app | stream | visible | runtime | `apps/web/app/posts/page.tsx` |
 
 The admin has no page file: `apps/admin/app/admin/admin.ts` declares `defineAdmin()`, which mounts
 `/admin` and a list, detail and form per entity. Those rows name the call and the permissions that

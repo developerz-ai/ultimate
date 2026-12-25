@@ -71,7 +71,7 @@ describe('the invalidation frame across a rolling deploy', () => {
     expect(older).toEqual(['post:1']);
   });
 
-  test("a peer frame naming THIS build's scope skips the shared tier", async () => {
+  test('a peer frame naming this very scope skips the shared tier', async () => {
     const { transport, busts } = boot('x:v2');
     await transport.publish(
       CACHE_INVALIDATE_SUBJECT,
@@ -81,7 +81,7 @@ describe('the invalidation frame across a rolling deploy', () => {
     expect(busts).toEqual([]);
   });
 
-  test("a peer frame from another build busts this build's shared tier", async () => {
+  test('a peer frame naming another namespace busts the shared tier', async () => {
     const { transport, busts } = boot('x:v1');
     await transport.publish(
       CACHE_INVALIDATE_SUBJECT,

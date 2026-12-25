@@ -14,7 +14,7 @@ export const admin = defineAdmin({ entities: adminEntitiesOf(db), db });
 |---|---|---|
 | `entities` | required — `adminEntitiesOf(db)` is "every entity the handle serves" | name them: `entities: [posts, users]` |
 | `db` | the app's `database()` handle; each resource reads through its own table — tenancy, soft delete and sealing are the handle's | `resources: { <entity>: { repo } }` for one resource. Neither is `X_ADMIN_REPO_UNBOUND` at declaration |
-| `auth.actor` | the actor the HTTP pipeline resolved for the request | `auth: { actor: (request) => … }` |
+| `auth.actor` | the actor the HTTP pipeline resolved for the request | `auth: { actor: (request) => … }`. Answer `null` for somebody who is no operator, a customer say: to them the admin does not exist |
 | `auth.authz` | `roleAuthz()` — the role map decides each permission by name, so the admin is closed until a role grants `admin:read` and `<entity>:read` | `policyAuthz({ policies })` for row- or tenant-reading rules; `singlePolicyAuthz(policy)` when one grant runs the whole admin |
 | `resources.<entity>` | derived: list columns, filters, sorts, label | `listFields`, `labelField`, `columns`, `scopes`, `count` (a tile on `/admin` — [below](#the-home)), `rows`, `fields.<name>.sensitive`, `permission` (the noun `<noun>:read\|write\|delete` is named after; default the entity's name) |
 | `basePath` | `/admin` | `basePath: '/back-office'` |
@@ -34,7 +34,7 @@ export const admin = defineAdmin({ entities: adminEntitiesOf(db), db });
 | `/admin/jobs` · `/admin/jobs/runs` · `/queues` · `/tasks` · `/workers` | the jobs dashboard every admin carries — [below](#the-jobs-dashboard) | row actions and the batch bar, as any resource |
 | `/admin/<page path>` | a `pages:` entry | — |
 
-A refusal is a 403 document naming the permission, and an audit entry. Anonymous is the pipeline's own 401 (or the app's sign-in redirect). Every admin document is `noindex, nofollow` and carries no `og:*` / `twitter:*` tag. A row action lands on its row (303); a batch answers a page of counts (200).
+A refusal is a 403 document naming the permission, and an audit entry. Anonymous is the pipeline's own 401 (or the app's sign-in redirect). A signed-in caller your `auth.actor` answers `null` for gets the ordinary 404 on every address, declared or not. Every admin document is `noindex, nofollow` and carries no `og:*` / `twitter:*` tag. A row action lands on its row (303); a batch answers a page of counts (200).
 
 ## The home
 
@@ -61,7 +61,7 @@ A count reads no row, so it is not audited. Upgrading from a release that counte
 
 | On the page | Source | Notes |
 |---|---|---|
-| Filter bar | one control per derived filter: text → `contains`, enum → a select of the entity's own values, boolean, number/date/timestamp → a from–to range, reference → a picker | the label field is always first — it is the list's search box. Money, JSON, sealed and tenant columns are never filters |
+| Filter bar | one control per derived filter: text → `contains`, enum → a select of the entity's own values, boolean, number/date/timestamp → a from–to range, reference → a picker | derived for an enum, a boolean, a reference, and a column an index serves: a unique one, a key, or the one an `entity({ indexes })` entry opens with (after the tenant; not a partial index or an expression, `As of 2026-12`). The label field is always first — it is the list's search box. Money, JSON, sealed and tenant columns are never filters |
 | Scope tabs | `scopes: { open: { where, default?, count? } }` | at most one `default`; a count is read only for a scope that sets `count: true` |
 | Reference cells | the TARGET resource's `labelField`, linked to the row | one read per referenced resource per page, never one per row |
 | Computed columns | `columns: { age: { value, render } }` | `render`: `badge`, `relative-time`, `money`, `truncate`, `link`, `json`, or a component |
@@ -73,11 +73,11 @@ A count reads no row, so it is not audited. Upgrading from a release that counte
 |---|---|
 | `?f.<field>=<value>` | the field's default operator (`contains` for text, `eq` otherwise) |
 | `?f.<field>.<op>=<value>` | `eq` `neq` `contains` `gt` `gte` `lt` `lte` `in` (repeat the parameter) `is-null` (`true` / `false`) — the ones the field's shape answers |
-| `?scope=<name>` | a declared scope; absent is the default; `*` is no scope at all — what a related card's link opens. A scope may not be declared as `*` |
+| `?scope=<name>` | a declared scope; absent is the default; `*` is no scope at all — what a related card's link and a home tile open. The filter bar, the paging links and the way back from a batch keep it. A scope may not be declared as `*` |
 | `?sort=<field>:<asc\|desc>` | a sortable field. A `money()` column sorts by currency, then minor (`As of 2026-11-19`): amounts compare only within a currency, so each currency is a group, and the id breaks ties; it answered 500 `X_INVARIANT_VIOLATED` before |
 | `?cursor=<signed>` | keyset position on `(sort, id)`: any number of rows sharing a sort value, and NULLs (last ascending, first descending), are reached both ways |
 
-An unknown field, operator, sort, scope or parameter — or a value that is not the column's type (a number is decimal digits: no blank, hex or exponent; a date is one the calendar has) — is `X_ADMIN_FILTER_INVALID`: a 400 naming what the list answers, never the unfiltered list. The MCP list tool takes the same grammar (`scope`, `where: [{ field, op?, value }]`).
+An unknown field, operator, sort, scope or parameter — or a value that is not the column's type (a number is decimal digits: no blank, hex or exponent, and no fraction on a whole-number column; a date is one the calendar has) — is `X_ADMIN_FILTER_INVALID`: a 400 naming what the list answers, never the unfiltered list. The MCP list tool takes the same grammar (`scope`, `where: [{ field, op?, value }]`).
 
 **A view lists read-only.** An entity declared `view: { sql }` ([Entities and migrations](Entities-And-Migrations#views)) offers `list`, `detail` and `search` and nothing else: no `new` or `edit` route, no create, edit or delete button, no `admin.<entity>.create`/`update`/`delete` MCP tool — for an actor holding every permission too, because its rows are Postgres' to derive. An `operations` override naming a write on one is `X_ADMIN_VIEW_WRITE` at `defineAdmin`, before any route exists. `As of 2026-11`.
 
@@ -199,6 +199,7 @@ export const admin = defineAdmin({
 | Rule | Detail |
 |---|---|
 | Who | `admin:read` plus `errors:read` (`ERRORS_READ`). Grant it in the role map, or the `policy` step is `X_PERMISSION_UNGRANTED` |
+| Whose errors | **every org's.** A group folds the same failure across the deployment and records no tenant, so `errors:read` shows the message, stack and request id of an error any org hit. It is a permission for the people who run the system: never put it in a role an org's own admin holds |
 | The store | the one the app's sink writes (`@ultimat3/admin/error-groups`): `postgresErrorGroupsStore()` (`x_error_groups`, applied at boot), `memoryErrorGroupsStore()` in tests. Installing the sink → [Observability](Observability#error-groups) |
 | A row | code, source, operation, the cause's first line, first and last seen, count, status (`open`, `resolved`, `ignored`; a resolved group that recurs re-opens). The detail shows the redacted sample: release, environment, request and trace ids, meta, stack |
 | Labels | `admin.errors.*` keys in the app's catalogs: `title`, `detail.title`, `empty`, `missing`, `back`, `count`, `filter.status`, `status.<status>`, `field.<code\|count\|environment\|first\|last\|operation\|release\|request\|source\|status\|trace>` |
@@ -374,7 +375,8 @@ The `/_x` **dev** dashboard is a standalone page with no stylesheet pipeline, so
 | Theme | follows the OS; explicit `localStorage` choice wins; applied before first paint → [Theming](Theming) |
 | Strings | every label through `t()`. `labelKey` fields in the permission and field tables exist so no view holds a sentence. Every key a declaration derives — branding, nav, titles, fields, sections, scopes, columns, action labels (`labelKey`, absent: `admin.action.<name>`) and their input fields — is `admin.catalogKeys()`; `x verify`'s `i18n` step asks each app catalog for exactly that list (`X_CATALOG_MISSING_KEYS`) → [I18n](I18n) |
 | Timestamps | the admin refuses to render a timestamp without an IANA zone; the actor's zone comes from the session → [Timezones and dates](Timezones-And-Dates) |
-| Money columns | `{ minor, currency }` formatted with `Intl.NumberFormat`; the raw minor value on hover → [Money](Money) |
+| Money columns | `{ minor, currency }` formatted with `Intl.NumberFormat` → [Money](Money) |
+| Money in a form | typed as the list shows it, in the operator's locale (`As of 2026-12-24`): `19.99` or `25` in English, `19,99` in German, `1500` for yen, `1.234` for a dinar. It was minor units before: `25` stored 25 cents. What is stored is unchanged. Text that is no amount is a 422 with the reason at its box. A post without `<field>.scale` (a script, a test, a form opened before the upgrade) is still minor units, whole digits only |
 
 ## Render modes
 

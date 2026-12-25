@@ -14,25 +14,14 @@ import {
   pushWired,
 } from '@ultimat3/core';
 import { appConfigExport, loadAppConfig } from './app-config-load';
+import { ENV_SCHEMA_EXPORT } from './app-env-export';
 import type { AppSecretFacts } from './framework-env';
 import { appEnvExample, configOwes, FRAMEWORK_SECRETS } from './framework-env';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 
-/**
- * The one export name the CLI looks for. `defineEnv()` returns the resolved VALUES, so the
- * declaration it validated is unreachable from its result — an app that wants `.env.example`,
- * `x env check` and the drift gate names the record it passed in:
- *
- * ```ts
- * export const envSchema = { DATABASE_URL: { type: 'url', … } } satisfies EnvSchema;
- * export const env = defineEnv(envSchema);
- * ```
- *
- * An app that exports no `envSchema` declares no environment, so there is nothing to project and
- * nothing to drift — every check here reports nothing rather than inventing a requirement.
- */
-export const ENV_SCHEMA_EXPORT = 'envSchema';
+// Beside the reader of what it names. A `cmd-*-spec.ts` imports the leaf: `x help` loads every spec.
+export { ENV_SCHEMA_EXPORT };
 
 const ENV_TYPES = new Set(['string', 'url', 'number', 'integer', 'port', 'boolean', 'enum']);
 

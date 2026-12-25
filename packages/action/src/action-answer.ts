@@ -96,7 +96,15 @@ export interface ActionAnswerIssue {
 }
 
 export type ActionAnswer =
-  | { readonly action: string; readonly outcome: 'success' }
+  | {
+      readonly action: string;
+      readonly outcome: 'success';
+      /**
+       * `true` when this post was a copy of one already accepted (`useFormKey`) and wrote nothing.
+       * A double click reads it too: the browser showed the answer to its second post.
+       */
+      readonly repeated?: true;
+    }
   | {
       readonly action: string;
       readonly outcome: 'refusal';
@@ -218,7 +226,10 @@ export function parseActionAnswer(raw: string | null): ActionAnswer | null {
   const action = Reflect.get(value, 'action');
   const outcome = Reflect.get(value, 'outcome');
   if (typeof action !== 'string' || action === '') return null;
-  if (outcome === 'success') return { action, outcome };
+  if (outcome === 'success') {
+    const repeated = Reflect.get(value, 'repeated') === true;
+    return repeated ? { action, outcome, repeated } : { action, outcome };
+  }
   const code = Reflect.get(value, 'code');
   if (outcome !== 'refusal' || typeof code !== 'string' || !/^X_[A-Z0-9_]+$/.test(code)) {
     return null;

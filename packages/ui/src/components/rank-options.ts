@@ -2,7 +2,7 @@
 // `normalizeQuery`, so `SearchableSelect` and anything else ranking labels (`CommandPalette`) fold
 // case and accents by the one rule `Combobox` already uses, and retain no listbox to get it.
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount } from '@ultimat3/core/page';
 import { COMBOBOX_LIMIT, normalizeQuery } from './combobox-filter';
 
 /** The text a ranker reads: the visible label, its second line, and words the label never shows. */

@@ -234,6 +234,9 @@ const inList = <Row>(
 
 const RANGE = new Set(['gt', 'gte', 'lt', 'lte']);
 
+/** The two `isStorableText` refuses: a NUL, and half of a surrogate pair. */
+const UNSTORABLE = "value.includes('\\u0000') || !value.isWellFormed()";
+
 /** What each kind orders, and the edit for an operand it cannot. */
 const RANGE_EDITS: ReadonlyMap<ColumnKind, { readonly noun: string; readonly check: string }> =
   new Map([
@@ -249,8 +252,8 @@ const RANGE_EDITS: ReadonlyMap<ColumnKind, { readonly noun: string; readonly che
     ['numeric', { noun: 'a number', check: '!Number.isFinite(Number(value))' }],
     ['boolean', { noun: 'a boolean', check: "typeof value !== 'boolean'" }],
     ['date', { noun: 'a calendar date', check: 'Number.isNaN(Date.parse(value))' }],
-    ['text', { noun: 'storable text', check: "value.includes('\\u0000')" }],
-    ['char', { noun: 'storable text', check: "value.includes('\\u0000')" }],
+    ['text', { noun: 'storable text', check: UNSTORABLE }],
+    ['char', { noun: 'storable text', check: UNSTORABLE }],
   ]);
 
 /** No row: the empty list both drivers already answer nothing for. */

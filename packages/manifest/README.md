@@ -46,13 +46,18 @@ verifyContract({ before: committed, after: manifest });
 | `permissions` | **derived** from policies + each operation's own list, never declared twice |
 | `locales`, `errorCodes` | catalogs a tool can enumerate |
 
-Plus `manifestVersion` (shape version, so a reader can check compatibility), `app`, and
-`buildId`.
+Plus `manifestVersion` (shape version, so a reader can check compatibility) and `app`. The
+`buildId` of a `Manifest` is not in the file: `readManifest` and `parseManifest` derive it.
 
 An operation's `policy` is its **display label** — a composite renders as
 `and(post:publish, org:administer)`, which is not a permission and matches no grant. Match a grant
 against `permissions`; matching on `policy` reports every non-trivially-guarded operation as
 enforcing nothing.
+
+`policyTree`, on an action, a query or a channel, is how those permissions are joined:
+`{ "or": ["org:read", { "and": ["org:list", "org:admin"] }] }`, with `true` for an `allow()`, `false`
+for a `deny()` and `{ "not": … }`. Written for a composite rule only: one permission, or none, is
+already whole in `policy` and `permissions`. A committed file older than the field is not drift.
 
 ## The app graph — `buildGraph`, `impactOf`, `pathBetween`
 
@@ -84,8 +89,10 @@ bytes. Enforced, not hoped for:
   filesystem.
 - Object keys are written in a fixed order, not `JSON.stringify` order, so reordering a
   struct literal produces no diff.
-- `buildId` is a sha256 of `canonicalJson` (`@ultimat3/core`) over the body, so it changes if and only if a fact changed —
-  and `verifyBuildId()` re-derives it from the file, catching a hand edit.
+- `buildId` is a sha256 of `canonicalJson` (`@ultimat3/core`) over the body, so it changes if and only if a fact changed.
+- **The file holds no `buildId`.** It would be the one line every change rewrites, so any two branches that touched
+  the manifest conflicted in it, whatever their facts (`packages/cli/src/manifest-merge.test.ts`). The contents say it. A file an older
+  release wrote still has the line: it is not read, and the next `x manifest` drops it.
 - Job `steps` keep declared order. A job's steps are a sequence, not a set.
 
 A manifest that churns on every build trains reviewers to ignore its diff, which defeats the
@@ -97,17 +104,29 @@ whole mechanism.
 
 | Class | Examples |
 |---|---|
-| **breaking** | action/query/route/job/**task**/entity/**policy**/**error code** removed; input or output schema changed; policy changed; **an operation gained a required permission**; **a policy gained an enforcement site**; **a rate limit was tightened or introduced**; MCP exposure withdrawn; column removed, retyped, or made NOT NULL; **a column sealed, unsealed, or moved from `lookup` to opaque** (sealing removes the field from every output; unsealing leaves stored values ciphertext); **a column's `primaryKey` or `references` changed in either direction**; **an entity's `table` renamed**; **an invariant added**; **a job's `queue` moved or its `retry.attempts` lowered**; **a route's `surface` changed**; live query became non-live; **an admin, an admin resource or an admin route removed; an admin list's filter, sort or scope removed; its default scope moved; a row scope introduced**; **a read's row member removed, retyped or no longer required, or its row no longer published**; **a mount's prefix removed, or a name leaving its cut or moving scope** |
-| **additive** | primitive added; nullable column added; **a column that lost NOT NULL**; **a sealed column moved from opaque to `lookup`** (reported: equal values now store equal strings); a required permission dropped; an enforcement site dropped; **an invariant dropped**; a rate limit loosened or removed; **more retry attempts**; MCP exposure granted; locale added; an admin, resource, route, filter, sort or scope added; a row scope removed; **a read's row member added, or newly required**; **a mount, scope or name added** |
-| **internal** | cache tags changed (actions **and queries**); render mode changed; **a route's `offline`/`hydrate`/`budget`/`revalidateTags`**; **a task's `cron`/`tz`/`enqueues`**; **a job's `retry.backoff`**; **a job's `concurrency`, declared, edited or removed**; job steps reordered; **an error code's owning package**; `buildId` |
+| **breaking** | action/query/route/job/**task**/entity/**policy**/**error code** removed; input or output schema changed; **a policy that refuses a caller it served**; **a rate limit was tightened or introduced**; MCP exposure withdrawn; column removed, retyped, or made NOT NULL; **a column sealed, unsealed, or moved from `lookup` to opaque** (sealing removes the field from every output; unsealing leaves stored values ciphertext); **a column's `primaryKey` or `references` changed in either direction**; **an entity's `table` renamed**; **an invariant added**; **a job's `queue` moved or its `retry.attempts` lowered**; **a route's `surface` changed**; live query became non-live; **an admin, an admin resource or an admin route removed; an admin list's filter, sort or scope removed; its default scope moved; a row scope introduced**; **a read's row member removed, retyped or no longer required, or its row no longer published**; **a mount's prefix removed, or a name leaving its cut or moving scope** |
+| **additive** | primitive added; nullable column added; **a column that lost NOT NULL**; **a sealed column moved from opaque to `lookup`** (reported: equal values now store equal strings); **a policy that lets more callers in and refuses none**; **an action under a permission already in use**; **an invariant dropped**; a rate limit loosened or removed; **more retry attempts**; MCP exposure granted; locale added; an admin, resource, route, filter, sort or scope added; a row scope removed; **a read's row member added, or newly required**; **a mount, scope or name added** |
+| **internal** | a policy whose callers did not change (its clauses reordered, an `allow()` relabelled), or that cannot be judged; cache tags changed (actions **and queries**); render mode changed; **a route's `offline`/`hydrate`/`budget`/`revalidateTags`**; **a task's `cron`/`tz`/`enqueues`**; **a job's `retry.backoff`**; **a job's `concurrency`, declared, edited or removed**; job steps reordered; **an error code's owning package**; `buildId` |
+
+**A policy is judged on its structure, never on the names in it** (`diff-policy.ts`). A permission
+added under `or(...)` lets more callers in; one dropped from it refuses whoever held it alone; under
+`and(...)` it is the other way round. The change names a caller it was decided on: `callers with
+connector:manage and without org:read are refused now`. A file without `policyTree` is judged from
+its label, which every built-in combinator writes in a form that comes apart again.
+
+What cannot be judged is in `diff.undecided`, `internal` and never breaking or additive: one
+permission asked for twice (each `can()` may carry a condition, and a condition is code no manifest
+holds), a `Policy` the app wrote itself, a rule with more than 4,096 ways through. `contract-diff`
+prints each as a warning. A condition that changed under an unchanged label is not in the file at
+all, so nothing is said of it.
 
 Every top-level section is classified, and that is checked rather than promised:
 `diff.test.ts` walks `ARRAY_SECTIONS` from `schema.ts` and fails on a section nothing reads. Two
 of them — `tasks` and `errorCodes` — were unread until 2026-08, along with ten fields, so deleting
 every scheduled task reported `internal buildId: content changed` and passed the gate.
 
-One classifier per section, each in its own file: `diff-operations.ts` (actions, queries,
-permissions), `diff-rate-limit.ts`, `diff-entities.ts`, `diff-work.ts` (jobs, tasks),
+One classifier per section, each in its own file: `diff-operations.ts` (actions, queries),
+`diff-policy.ts`, `diff-rate-limit.ts`, `diff-entities.ts`, `diff-work.ts` (jobs, tasks),
 `diff-rows.ts`, `diff-mounts.ts`, `diff-routes.ts`, `diff-admin.ts`, `diff-registries.ts`
 (policies, error codes), over the shared vocabulary in
 `diff-change.ts`. `diff.ts` is the orchestrator and nothing else.
@@ -117,11 +136,11 @@ moved. The version is the app's `package.json` `version`, never `app.config.ts` 
 has no `version` field. An unparseable version counts as "not bumped" — fail-closed.
 
 ```
-X_MANIFEST_BREAKING: contract broke without a version bump
+X_MANIFEST_BREAKING: a published contract was removed or narrowed
   cause: 1 breaking change(s) from 1.4.2 to 1.5.0 with no major version bump:
          actions.publishPost: action removed
-  fix:   bump the major version in package.json - the leading integer, so 1.4.2 becomes
-         2.0.0 - or restore the removed contract
+  fix:   bun pm pkg set version=2.0.0 && x manifest   # the major bump in package.json, and the
+         manifest that records it — or restore the removed contract
 ```
 
 `from === to` is the shape this fires in first, and it gets its own cause: the drift gate forces
@@ -129,11 +148,10 @@ both sides equal in any green state, so a comparison that "moved" from 0.1.0 to 
 nothing. It reads `N breaking change(s) against the committed x.manifest.json, with package.json
 unchanged at 0.1.0` instead.
 
-An app still at **0.x** gets its own fix line too. `majorOf` compares leading integers only, so
-`0.1.0 -> 0.2.0` does not satisfy the gate and only `1.0.0` does — which is a strange demand of an
-app `x new` scaffolded at `0.1.0` with no published clients. That branch names the two honest
-actions: re-commit the baseline with `x manifest`, or `bun pm pkg set version=1.0.0 && x manifest`
-if the app really does have clients to keep a promise to.
+An app still at **0.x** gets the same line, with `version=1.0.0`: only the leading integer is
+compared, so `0.1.0 -> 0.2.0` does not satisfy the gate. `x manifest` alone clears nothing, at any
+version. The gate compares with a commit (HEAD, or a pull request's merge base), and regenerating
+the file moves neither. The other way out is taking the break back.
 
 ## AGENTS.md: validated, never generated
 
@@ -207,7 +225,7 @@ never writes, and it never synthesises a sentence.
 | Group | Exports |
 |---|---|
 | build | `buildManifest(sources)` · `frameworkSources(input)` · `ManifestSources` · `FrameworkSourcesInput` |
-| the file | `emitManifest({ manifest, path? })` · `readManifest(path?)` (`undefined` when absent) · `assertNoDrift({ manifest, path? })` · `verifyBuildId(manifest)` · `isManifest(value)` · `MANIFEST_FILENAME` (`x.manifest.json`) · `MANIFEST_VERSION` (1) · `EmitInput` · `EmitResult` |
+| the file | `emitManifest({ manifest, path? })` · `readManifest(path?)` (`undefined` when absent) · `parseManifest(text)` (the same, for `git show <rev>:x.manifest.json`) · `assertNoDrift({ manifest, path? })` · `verifyBuildId(manifest)` (deprecated) · `isManifest(value)` (a `Manifest` in memory, `buildId` included; read a file with the two before) · `MANIFEST_FILENAME` (`x.manifest.json`) · `MANIFEST_VERSION` (1) · `EmitInput` · `EmitResult` |
 | the shape | `Manifest` and one `*Fact` per section (`RouteFact`, `EntityFact`, `ColumnFact`, `ActionFact`, `QueryFact`, `ChannelFact`, `MountFact`, `AdminFact`, `AdminResourceFact`, `AdminRouteFact`, `AdminScopeFact`, `JobFact`, `ConsumerFact`, `TaskFact`, `SubjectFact`, `SubjectTableFact`, `SubjectTargetFact`, `SubjectTreatmentFact`, `PolicyFact`, `RateLimitFact`, `MeterFact`, `ErrorCodeFact`) · `JsonValue` · core's `RenderMode`, `OfflineStrategy`, `HydrateStrategy`, re-exported |
 | contract | `diffManifest(before, after)` · `verifyContract({ before, after })` · `ManifestDiff` · `ManifestChange` · `ChangeKind` · `VerifyContractInput` · `VerifyContractResult` |
 | graph | `buildGraph` · `impactOf` · `pathBetween` · `findNode` · `nodeId(kind, name)` (`query:postById`) · `GRAPH_VERSION` (1) · `GRAPH_NODE_KINDS` · `AppGraph`, `GraphNode`, `GraphNodeKind`, `GraphEdge`, `EdgeProvenance`, `GraphPath`, `Impact`, `ImpactEntry`, `ModuleFacts`, `ObservedEdge` |
@@ -219,11 +237,11 @@ never writes, and it never synthesises a sentence.
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `X_MANIFEST_DRIFT` | committed file no longer matches the code, or was hand-edited so its `buildId` no longer hashes its own body | `x manifest` |
-| `X_MANIFEST_BREAKING` | contract broke with no major bump | bump the version, or restore |
+| `X_MANIFEST_DRIFT` | committed file no longer matches the code, or was edited by hand; `cause` names the sections | `x manifest` |
+| `X_MANIFEST_BREAKING` | contract broke with no major bump | `bun pm pkg set version=<next-major>.0.0 && x manifest`, or restore the contract |
 | `X_AGENTS_MD_MISSING` | no `AGENTS.md` | write one by hand |
 | `X_AGENTS_MD_TOO_LARGE` | over the byte budget | move facts to `x.manifest.json` |
-| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match its own `buildId` | set the declaration that publishes it to a finite number other than `-0` (`0` for zero), then `x manifest` |
+| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match the manifest it was written from | set the declaration that publishes it to a finite number other than `-0` (`0` for zero), then `x manifest` |
 
 ### Error classes
 

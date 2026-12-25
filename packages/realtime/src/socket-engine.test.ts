@@ -8,9 +8,10 @@ import { LiveClient } from './client';
 import type { LiveClientOptions } from './client-contract';
 import { FakeSocket } from './hooks-fixture';
 import { RecordStore } from './record-store';
-import { REAP_AFTER_BEATS, SocketEngine } from './socket-engine';
+import { type PortLike, REAP_AFTER_BEATS, SocketEngine } from './socket-engine';
 import { openHost, type SocketHost } from './socket-host';
-import { type Frame, PROTOCOL_VERSION, type SubscribeFrame } from './sync-protocol';
+import type { PortMessage } from './socket-port';
+import { encode, type Frame, PROTOCOL_VERSION, type SubscribeFrame } from './sync-protocol';
 import type { Scheduler } from './thundering-herd';
 import { turns } from './turns-fixture';
 
@@ -116,6 +117,26 @@ async function upAndRunning(): Promise<
   r.servers[0]?.open();
   await settle();
   return { ...r, a, b };
+}
+
+/** A tab that opened, followed a channel, and closed without a word: nobody reads its port. */
+function closedTab(engine: SocketEngine): { readonly told: readonly PortMessage[] } {
+  const told: PortMessage[] = [];
+  const port: PortLike = { postMessage: (message) => told.push(message), onmessage: null };
+  engine.attach(port);
+  const say = (data: PortMessage): void => port.onmessage?.({ data });
+  say({ t: 'open', target });
+  say({
+    t: 'frame',
+    data: encode({
+      type: 'subscribe',
+      v: PROTOCOL_VERSION,
+      op: 'add',
+      sid: 'topic:org-feed.o1',
+      target: { kind: 'channel', channel: 'org-feed', params: { orgId: 'o1' } },
+    }),
+  });
+  return { told };
 }
 
 describe('SocketEngine — one socket for every tab', () => {
@@ -295,14 +316,14 @@ describe('SocketEngine — one socket for every tab', () => {
     expect(left.rows()).toEqual([{ id: 'p1' }]);
   });
 
-  test('a tab silent for three beats is reaped, and its wants released', async () => {
+  // was: "a tab silent for three beats is reaped, and its wants released"
+  test('a tab silent for three beats is asked, then reaped, and its wants released', async () => {
     const { servers, a, b, clock, engineTimers, engine } = await upAndRunning();
-    a.client.holdChannel(orgFeed, { orgId: 'o1' });
-    await settle();
-    expect(engine.ports).toBe(2);
-    // Tab b still beats (its hello is the engine's ping); tab a has gone silent — a closed tab.
-    for (let beat = 0; beat <= REAP_AFTER_BEATS; beat += 1) {
+    const { told } = closedTab(engine);
+    expect(engine.ports).toBe(3);
+    const beat = async (): Promise<void> => {
       clock.advance(1_000);
+      // Tab b beats. Tab a says nothing either, but it is there: it answers when it is asked.
       b.client.connect();
       // The node answers the engine's own beat, so the real socket stays up throughout.
       servers[0]?.deliver({
@@ -314,13 +335,16 @@ describe('SocketEngine — one socket for every tab', () => {
       });
       await settle();
       engineTimers.fire();
-    }
-    expect(engine.ports).toBe(1);
-    await settle();
-    // A reaped tab may only have been throttled (a hidden tab), not closed: it is TOLD, so its
-    // client goes offline and redials instead of holding a dead port as a live socket forever.
-    expect(a.client.connected).toBe(false);
-    expect(b.client.connected).toBe(true);
+      await settle();
+    };
+    for (let beats = 0; beats <= REAP_AFTER_BEATS; beats += 1) await beat();
+    expect(told.map((one) => one.t)).toEqual(['open', 'ping']);
+    expect(engine.ports).toBe(3);
+    await beat();
+    expect(engine.ports).toBe(2);
+    // It may only have been frozen: it is TOLD, so it does not hold a dead port as a live socket.
+    expect(told.map((one) => one.t)).toEqual(['open', 'ping', 'close', 'bye']);
+    expect([a.client.connected, b.client.connected]).toEqual([true, true]);
     // Between the join and the drop the engine's beats repeat the membership (presence).
     const ops = channelFrames(servers[0]).map((frame) => frame.op);
     expect(ops.at(-1)).toBe('drop');
@@ -330,8 +354,10 @@ describe('SocketEngine — one socket for every tab', () => {
 
   // The node names the beat; a tab that follows it beats SLOWER than the engine's own option when
   // the node's ttl is long. Reaping on the option's figure closed every healthy tab of that app.
-  test('a tab is reaped on the beat the node named, never on a shorter one', async () => {
+  // was: "a tab is reaped on the beat the node named, never on a shorter one"
+  test('a tab is asked on the beat the node named, never on a shorter one', async () => {
     const { servers, b, clock, engineTimers, engine } = await upAndRunning();
+    const { told } = closedTab(engine);
     servers[0]?.deliver({
       type: 'hello',
       v: PROTOCOL_VERSION,
@@ -341,15 +367,15 @@ describe('SocketEngine — one socket for every tab', () => {
       heartbeatMs: 5_000,
     });
     await settle();
-    // Tab a says nothing for four of the engine's own 1 s beats — inside ONE of the node's.
+    // It says nothing for four of the engine's own 1 s beats — inside ONE of the node's.
     for (let beat = 0; beat <= REAP_AFTER_BEATS; beat += 1) {
       clock.advance(1_000);
       b.client.connect();
       await settle();
       engineTimers.fire();
     }
-    expect(engine.ports).toBe(2);
-    // …and three of the node's beats later it is gone.
+    expect(told.map((one) => one.t)).toEqual(['open']);
+    // …and three of the node's beats later it is asked, and then gone.
     clock.advance(REAP_AFTER_BEATS * 5_000);
     b.client.connect();
     // The node is still answering: this is about a silent TAB, not a silent socket.
@@ -363,7 +389,10 @@ describe('SocketEngine — one socket for every tab', () => {
     });
     await settle();
     engineTimers.fire();
-    expect(engine.ports).toBe(1);
+    expect(told.map((one) => one.t)).toEqual(['open', 'ping']);
+    await settle();
+    engineTimers.fire();
+    expect(engine.ports).toBe(2);
   });
 
   test('a lost socket closes every tab; each resubscribes from its OWN cursor on the new one', async () => {

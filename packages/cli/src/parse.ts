@@ -111,6 +111,22 @@ export const GLOBAL_FLAGS: readonly FlagSpec[] = [
 ];
 
 /**
+ * `args` as the words that ask for it again, for a `fix:` that has the caller repeat the command:
+ * without its flags the pasted line reads something else. The flags every command takes are left
+ * out. `--name=value`, one word each: a value of its own that opens `--` is refused as a flag.
+ */
+export const typedCommand = (args: ParsedArgs): readonly string[] => [
+  args.command,
+  ...(args.subcommand === undefined ? [] : [args.subcommand]),
+  ...args.positionals,
+  ...[...args.flags].flatMap(([name, value]) =>
+    value === false || GLOBAL_FLAGS.some((flag) => flag.name === name)
+      ? []
+      : [value === true ? `--${name}` : `--${name}=${value}`],
+  ),
+];
+
+/**
  * Whether raw argv asked for JSON, readable BEFORE the parse succeeds. The parse-failure path in
  * `dispatch.ts` has no `ParsedArgs` to read `--json` off — and it used to test `argv.includes`
  * for the long form only, so `x doctor -j --bogusflag` rendered its `X_CLI_BAD_FLAG` as prose to

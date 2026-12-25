@@ -74,6 +74,8 @@ export interface StorageSubject {
 
 export interface StorageCheck {
   readonly name: string;
+  /** A rule a minor added: a disk an app proved before it is told, not failed, under `ULTIMATE_TEST_PROOF=warn`. */
+  readonly addedInMinor?: true | undefined;
   run(subject: StorageSubject): Promise<void>;
 }
 

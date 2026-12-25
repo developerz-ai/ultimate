@@ -4,10 +4,9 @@
 // template, is replaced whole; `docker/README.md`'s two rows move where they stand.
 
 import { isJsonObject } from '@ultimat3/core';
-import { CHART_FILE } from '../generate-chart-alerts';
 import { names } from '../templates/naming';
 import { helmMigrateFile, MIGRATE_JOB_PATH } from '../templates/scaffold-helm-migrate';
-import { chartName } from './chart-dashboard';
+import { chartOf } from './chart-dashboard';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
 import type { SnippetEdit } from './engine-edits';
@@ -36,11 +35,13 @@ export const MIGRATE_README_EDITS: readonly SnippetEdit[] = [
     from: '| Kubernetes | an `initContainer` or a `Job` on the same image with `ROLE=migrate` |',
     to: "| Kubernetes | the chart's one `migrate` Job on the same image (`docker/helm`), ordered before every role — never a per-pod `initContainer` |",
     optional: true,
+    owes: (text) => /initContainer/.test(text) && !text.includes('never a per-pod'),
   },
   {
     from: '| Job | release | `ROLE=migrate`, a `pre-install,pre-upgrade` hook — it runs to completion first |',
     to: '| Job | release | `ROLE=migrate`, run to completion first: a `pre-install,pre-upgrade,pre-rollback` hook, an Argo CD `Sync` hook in wave -1, and named by its image so any other applier gets a new Job per image |',
     optional: true,
+    owes: (text) => /pre-install,pre-upgrade(?!,)/.test(text),
   },
 ];
 
@@ -102,9 +103,9 @@ export const codemod: Codemod = {
   since: '31.29.0',
   summary: `${MIGRATE_JOB_PATH} orders every rollout under helm, Argo CD and a hook-blind applier alike, and is collected a day after it finishes; ${ORPHAN}`,
   async run(app) {
-    const chart = chartName((await readText(app, CHART_FILE))?.text ?? '');
+    const found = await chartOf(app, MIGRATE_JOB_PATH);
     return mergeResults([
-      chart === undefined ? NOTHING : await job(app, chart),
+      'left' in found ? found.left : await job(app, found.name),
       await editSnippets(app, README, MIGRATE_README_EDITS),
       await valuesTtl(app),
     ]);

@@ -13,6 +13,7 @@ import {
   currentTx,
   dbClientInstalled,
   liveTxConnection,
+  markScopeWrote,
   outsideTransaction,
   SQLSTATE,
   sqlState,
@@ -23,6 +24,12 @@ import { memoryTxOpen } from '@ultimat3/entity/internal/memory-tx';
 
 /** The mark a keyed run puts on the open root: its COMMIT carries the settle, abort or no abort. */
 export const carrySettleOnCommit = (): void => completeTransaction();
+
+/**
+ * The answer about to be given stands for a write, though this request made none: a replay's. With a
+ * read replica the answer then carries the primary's position, as the writer's own did.
+ */
+export const answersForAWrite = (): void => markScopeWrote();
 
 /**
  * `executor` with every statement sent outside any transaction on the caller's async context, so

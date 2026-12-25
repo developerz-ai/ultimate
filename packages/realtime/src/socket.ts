@@ -438,17 +438,21 @@ export class SocketRegistry {
     return sent;
   }
 
-  /** Every member owes a re-read (a TRUNCATE): one `replay-gap` each now, or kept as a mark. */
+  /**
+   * Every member owes a re-read (a TRUNCATE): one `replay-gap` each now, or kept as a mark. Answers
+   * how many OWE one, never how many were told: a member too slow to take the frame missed as much.
+   */
   announceGap(topic: string, epoch: string): number {
     const members = this.#byTopic.get(topic);
     if (!members) return 0;
-    let announced = 0;
+    let owing = 0;
     for (const socket of members) {
       if (socket.closed) continue;
       socket.gaps.set(topic, epoch);
-      if (this.gapRepairs.repair(socket, topic)) announced += 1;
+      this.gapRepairs.repair(socket, topic);
+      owing += 1;
     }
-    return announced;
+    return owing;
   }
 
   #countDropped(topic: string, dropped: number): void {

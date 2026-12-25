@@ -12,7 +12,7 @@
 // `openReleaseAsk` / `askTwin`, `openMajorIssue` and `openReleaseBump` / `prTwin` — those dedupes
 //   themselves, one matcher per reader over two input shapes: titles (`release-due-rule.ts`) and
 //   {number,title} rows from the CLI (`scripts/release.ts` for the ask, `scripts/release-due.ts`
-//   and `scripts/bump-pr.ts` for the bump).
+//   for the bump).
 // `askIssueArgs`, `majorIssueArgs` and `askPrArgs` — the CLI queries those subjects are read
 //   through, one per subject, defined here so every reader asks the CLI the same question.
 
@@ -193,9 +193,8 @@ export interface AskPr {
 }
 
 /**
- * The CLI arguments listing the OPEN bump PRs for `version` — the query `scripts/bump-pr.ts` runs
- * for its `--version` lookup and `scripts/release-due.ts` reads through `openPrTitlesAt`, beside
- * `askIssueArgs` and over the same `number,title` rows. The
+ * The CLI arguments listing the OPEN bump PRs for `version`, which `scripts/release-due.ts` reads
+ * through `openPrTitlesAt`, beside `askIssueArgs` and over the same `number,title` rows. The
  * search word is lower-case because the title search is case-insensitive and one matcher must see
  * every candidate; `openReleaseBump` below then rejects the issue-side `Release <version>` the
  * search also returns, which is what keeps the two readers disjoint. The binary itself is the

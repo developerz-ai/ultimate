@@ -9,7 +9,7 @@
 // A step record saying "logged in" would be a checkpoint asserting something about a session that
 // may have expired an hour ago.
 
-import { ambientClock, finiteCount, finiteOption } from '@ultimat3/core';
+import { ambientClock, finiteOption } from '@ultimat3/core';
 import type { JobRunArgs } from '@ultimat3/jobs';
 import { parse } from '@ultimat3/schema';
 import { artifactWriter } from './artifacts';
@@ -30,6 +30,7 @@ import type { ScrapeEventFields } from './events';
 import { scrapeLogger, withStepEvent } from './events';
 import { guardYield } from './expect';
 import { burnsSession, errorCode, neverRetried } from './failures';
+import { pageTimeoutMs } from './page-timeout';
 import { DEFAULT_NAVIGATION_RATE, scrapePacer } from './rate';
 import { runRecovery } from './recover';
 import { robotsGate } from './robots';
@@ -45,25 +46,6 @@ import { rememberFailedUsage, usageMeter } from './usage';
 const orgOf = (ctx: unknown): string | undefined => {
   const actor = (ctx as { actor?: { orgId?: unknown } }).actor;
   return typeof actor?.orgId === 'string' ? actor.orgId : undefined;
-};
-
-/**
- * `'30s'` | `30_000` | absent, as milliseconds — screened under the name the DEFINITION uses.
- *
- * The number branch is the one that needs it: the string branch can only ever produce digits, and
- * a number a definition declares is whatever the app computed. What it lands on is the reason the
- * refusal is here rather than downstream — this one value becomes the robots read's deadline
- * (where a non-finite one turns robots enforcement off silently, because every failure of that
- * read answers "no restrictions"), the session's `timeoutMs`, and through it every actionability
- * budget in the run, where `NaN <= 0` is false so the poll loop never leaves.
- */
-const toMillis = (value: string | number | undefined, fallback: number, option: string): number => {
-  if (value === undefined) return fallback;
-  if (typeof value === 'number') return finiteCount('the scrape definition', option, value, 1);
-  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(value.trim());
-  if (match === null) return fallback;
-  const scale = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }[match[2] ?? 'ms'] ?? 1;
-  return finiteCount('the scrape definition', option, Number(match[1]) * scale, 1);
 };
 
 export const DEFAULT_PAGE_TIMEOUT_MS = 30_000;
@@ -148,7 +130,7 @@ export async function runScrape<I, Row>(
   // opening a session first would already have spent an identity on a run that cannot succeed.
   const observed = await observeSession(plan);
   const restored = observed.restorable;
-  const pageTimeoutMs = toMillis(definition.pageTimeout, DEFAULT_PAGE_TIMEOUT_MS, 'pageTimeout');
+  const timeoutMs = pageTimeoutMs(definition, DEFAULT_PAGE_TIMEOUT_MS, logger);
   // The exit the session dials, readable only AFTER `driver.open()` — a driver with no run exit
   // falls back to its own option, and the gate below is an argument to `open()`, so the gate asks
   // for it per read instead of being handed a value that cannot exist yet. Every read happens
@@ -164,7 +146,7 @@ export async function runScrape<I, Row>(
     usage,
     rules,
     clock,
-    timeoutMs: pageTimeoutMs,
+    timeoutMs,
     secrets,
     // The gate reads `/robots.txt` over the network, so it gets the run's deadline, the run's
     // cancellation and the run's exit, like every other call this package makes. Without the
@@ -176,7 +158,7 @@ export async function runScrape<I, Row>(
       policy: definition.robots ?? 'obey',
       // Every hop of the read screened by the run's own host rule, as the HTTP leg's are.
       allowHosts: rules.allowHosts,
-      timeoutMs: pageTimeoutMs,
+      timeoutMs,
       signal: args.ctx.signal,
       proxy: () => sessionProxy,
     }),

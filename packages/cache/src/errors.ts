@@ -104,7 +104,7 @@ export class CacheValueUnencodableError extends UltimateError {
   constructor(input: { key: string; tier: string; reason: string }) {
     super({
       code: 'X_CACHE_VALUE_UNENCODABLE',
-      cause: `entry "${input.key}" cannot be written to the ${input.tier} tier: ${input.reason}. A cache tier holds JSON plus Date, bigint, Map and Set, the same shape on every tier`,
+      cause: `entry "${input.key}" cannot be written to the ${input.tier} tier: ${input.reason}. A cache tier holds JSON plus Date, bigint, Map, Set, URL and bytes, the same shape on every tier`,
       fix: 'load: () => rows.map(({ parent, ...row }) => row) — cache a projection the codec reads back: plain objects, no back-references, nesting under 512 levels, a bigint past 4096 digits stored as a string',
       meta: { key: input.key, tier: input.tier },
     });

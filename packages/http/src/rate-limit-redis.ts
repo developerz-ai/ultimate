@@ -8,6 +8,12 @@ import { stringField } from '@ultimat3/core';
 import { httpCountInvalid } from './errors';
 import type { RateLimitDecision, RateLimitScope, RateLimitStore } from './rate-limit';
 import { rateLimitDecision } from './rate-limit';
+import {
+  defaultRateLimitTime,
+  RATE_LIMIT_CLOCK_SLACK_MS,
+  type RateLimitTime,
+  SHARED_BUCKET,
+} from './rate-limit-clock';
 import { degradedFallback, isRateLimitStoreUnreachable } from './rate-limit-degrade';
 import { rateLimitStoreUnavailable } from './rate-limit-errors';
 import { rateLimitPeek, refilledTokens } from './rate-limit-peek';
@@ -19,9 +25,10 @@ export interface RedisRateLimitClient {
 }
 
 /**
- * `KEYS[1]` the bucket; `ARGV` capacity, refill per second, cost, the caller's `nowMs`. The same
- * arithmetic as the memory store and `SQL_RATE_LIMIT_TAKE`: refill capped at capacity, elapsed
- * never negative, `l` only ever moves forward (two replicas share no clock). Tokens go back as a
+ * `KEYS[1]` the bucket; `ARGV` capacity, refill per second, cost, and the caller's `nowMs` or `''` for
+ * the SERVER's clock, the one every replica shares (`rate-limit-clock.ts`). The same arithmetic as the
+ * memory store and `SQL_RATE_LIMIT_TAKE`: refill capped at capacity, elapsed never negative, `l` only
+ * ever moves forward, and a bucket stamped by a wrong clock is a missing one. Tokens go back as a
  * STRING — Redis truncates a Lua number reply to an integer, and 0.5 left is not 0. The key
  * expires when it would be full again — the memory store's `forgetAt` — which answers exactly as a
  * missing one. A week's window is a week's key: capping it would hand back a fresh allowance. A
@@ -32,10 +39,14 @@ local cap = tonumber(ARGV[1])
 local rate = tonumber(ARGV[2])
 local cost = tonumber(ARGV[3])
 local now = tonumber(ARGV[4])
+if not now then
+  local t = redis.call('TIME')
+  now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+end
 local held = redis.call('HMGET', KEYS[1], 't', 'l')
 local tokens = cap
 local last = now
-if held[1] then
+if held[1] and tonumber(held[2]) - now <= ${RATE_LIMIT_CLOCK_SLACK_MS} then
   tokens = tonumber(held[1])
   last = tonumber(held[2])
 end
@@ -52,12 +63,14 @@ const TAKE_SHA = new Bun.CryptoHasher('sha1').update(REDIS_RATE_LIMIT_TAKE).dige
 export interface RedisRateLimitStoreOptions {
   /** Core's `redisClient()` (`@ultimat3/core/redis`), or anything with its `send`. */
   readonly client: RedisRateLimitClient;
-  /** Key namespace, so two apps can share one Redis. Default `x`; keys are `<prefix>:rl:<key>`. */
+  /** Key namespace, so two apps can share one Redis. Default `x`; keys are `<prefix>:rl2:<key>`. */
   readonly prefix?: string | undefined;
   /** One round trip's budget before the decision degrades to this pod's memory. Default 250 ms. */
   readonly deadlineMs?: number | undefined;
   /** Injection seam for that deadline; production passes none. */
   readonly schedule?: Scheduler | undefined;
+  /** Whose clock refills a bucket: `postgresRateLimitStore`'s option, with Redis's clock (`TIME`). */
+  readonly timeFrom?: RateLimitTime | undefined;
 }
 
 /** Bun's code for a command refused for want of a connection — the store is down, not wrong. */
@@ -73,6 +86,12 @@ const numberAt = (reply: unknown, index: number): number | null => {
   if (value === null || value === undefined) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+};
+
+/** A `TIME` reply, seconds and microseconds, as the milliseconds the script stamps. */
+const msOf = (reply: unknown): number | null => {
+  const [seconds, micros] = [numberAt(reply, 0), numberAt(reply, 1)];
+  return seconds === null || micros === null ? null : seconds * 1000 + Math.floor(micros / 1000);
 };
 
 /**
@@ -91,9 +110,10 @@ const numberAt = (reply: unknown, index: number): number | null => {
 export function redisRateLimitStore(options: RedisRateLimitStoreOptions): RedisRateLimitStore {
   const { client } = options;
   const prefix = options.prefix ?? 'x';
-  const keyOf = (key: string): string => `${prefix}:rl:${key}`;
+  const keyOf = (key: string): string => `${prefix}:${SHARED_BUCKET}${key}`;
   const deadline = storeDeadline(options.deadlineMs, options.schedule, 'redisRateLimitStore');
   const fallback = degradedFallback('redisRateLimitStore');
+  const onStoreClock = (options.timeFrom ?? defaultRateLimitTime()) === 'store';
   const degrade = <T>(error: unknown, nowMs: number, decide: () => Promise<T>): Promise<T> => {
     if (!unreachable(error)) throw error;
     fallback.note(error, nowMs);
@@ -133,7 +153,7 @@ export function redisRateLimitStore(options: RedisRateLimitStoreOptions): RedisR
             String(bucket.capacity),
             String(bucket.refillPerSecond),
             String(cost),
-            String(Math.floor(nowMs)),
+            onStoreClock ? '' : String(Math.floor(nowMs)),
           ]),
         );
       } catch (error) {
@@ -149,17 +169,23 @@ export function redisRateLimitStore(options: RedisRateLimitStoreOptions): RedisR
 
     async peek(key, bucket, nowMs) {
       let reply: unknown;
+      let readAt: number | null = Math.floor(nowMs);
       try {
-        reply = await deadline.bound('peek', client.send('HMGET', [keyOf(key), 't', 'l']));
+        // Sent together, so on one connection they are one round trip.
+        const asked = [client.send('HMGET', [keyOf(key), 't', 'l'])];
+        if (onStoreClock) asked.push(client.send('TIME', []));
+        const [held, time] = await deadline.bound('peek', Promise.all(asked));
+        reply = held;
+        if (onStoreClock) readAt = msOf(time);
       } catch (error) {
         return degrade(error, nowMs, () => fallback.store.peek(key, bucket, nowMs));
       }
       const stored = numberAt(reply, 0);
       const lastMs = numberAt(reply, 1);
       const tokens =
-        stored === null || lastMs === null
+        stored === null || lastMs === null || readAt === null
           ? bucket.capacity
-          : refilledTokens(bucket, stored, lastMs, Math.floor(nowMs));
+          : refilledTokens(bucket, stored, lastMs, readAt);
       return rateLimitPeek(bucket, tokens);
     },
 

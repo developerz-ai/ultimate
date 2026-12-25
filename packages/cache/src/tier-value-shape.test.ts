@@ -42,6 +42,16 @@ describe('one value shape, whichever tier answered', () => {
       expect([...(hit?.value.seen ?? [])]).toEqual(['x', 'y']);
     }
   });
+
+  test('bytes survive Redis rather than coming back as an object of numbers', async () => {
+    const value = { thumb: new Uint8Array([137, 80, 78, 71]) };
+    for (const tier of tiers()) {
+      await tier.set('k', value);
+      const hit = await tier.get<typeof value>('k');
+      expect(hit?.value.thumb).toBeInstanceOf(Uint8Array);
+      expect(await new Response(hit?.value.thumb).bytes()).toEqual(value.thumb);
+    }
+  });
 });
 
 describe('an entry written before the codec is still read', () => {
@@ -56,6 +66,17 @@ describe('an entry written before the codec is still read', () => {
     ]);
     const hit = await tier.get<{ at: string }>('legacy');
     expect(hit?.value).toEqual({ at: '2026-10-07' });
+  });
+});
+
+describe('a text this version cannot read', () => {
+  // What a pod from before the byte tags makes of an entry a newer one wrote, and the reason that
+  // entry carries a mark of its own.
+  test('is a miss from Redis, so the reader loads the real value', async () => {
+    const client = fakeRedis();
+    const tier = redisTier({ client, buildId: null, rng: () => 0 });
+    await client.send('SET', ['x:c:newer', 'x9:{"v":1,"t":[]}', 'PX', '60000']);
+    expect(await tier.get('newer')).toBeUndefined();
   });
 });
 

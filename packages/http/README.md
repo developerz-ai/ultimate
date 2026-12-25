@@ -103,6 +103,7 @@ asserts the order. Ordering rules worth restating:
 |---|---|
 | admit second | a stopped or saturated process refuses before any work — no route match, no auth, no body; a DRAINING one serves and closes the connection |
 | auth before rate-limit | limiter keys per actor/tenant, not per NAT address. A request that FAILS `auth: 'required'` leaves here, so this stage spends `rateLimit.defaultBucket` for it under `unauthenticated\|ip:<address>` — one key per address across every route, the bearer mount's bad tokens included; a signed-in caller behind that address spends nothing from it |
+| `ctx.actor` is the answer the `auth` stage got | `ctx.readActor()` asks the same authenticator again: who the credential names NOW, for code that acts after a write that may have moved its caller to another org (`As of 2026-12`) |
 | csrf after auth | it has to know who is calling: a bearer caller is exempt (not ambient); an anonymous write is judged like a signed-in one once it carries `Origin` or `sec-fetch-site`, because a forged sign-in lands the visitor in the attacker's account. Anonymous with neither header — a webhook, a server-to-server call — passes. A route declaring `meta.csrf: 'cookieless'` (an RFC 6749 token endpoint) passes an anonymous caller; it needs its own `meta.authenticate`, or `httpRouter` refuses it `X_CONFIG_INVALID` |
 | csrf before body | a forged write never makes the server allocate its payload |
 | rate-limit before body | a limited request never allocates its payload |
@@ -279,9 +280,25 @@ handed each holder a fresh bucket per request.
 
 The table bounds itself only when something asks it to: `store.purgeExpired(ctx.now().getTime())`
 from a `task` drops every bucket that has refilled to capacity, which is the memory store's forget
-rule. `nowMs` is required and must come from the same clock the takes use — measured against the
-server's clock instead, the offset between the two reads as refill and deletes buckets a throttled
-caller is still sitting in.
+rule. It measures on the clock the takes do; on another, the offset between the two reads as refill
+and deletes buckets a throttled caller is still sitting in.
+
+**A shared bucket refills by the store's clock, `As of 2026-12`**: Postgres's `statement_timestamp()`,
+Redis's `TIME`. Each replica used to stamp the bucket with its own, so one that ran an hour ahead
+stopped the refill for the whole fleet for that hour. `timeFrom` says whose clock it is:
+
+| `timeFrom` | Refills by | Default in |
+|---|---|---|
+| `'store'` | the database's or Redis's clock; the `nowMs` handed in only dates the answer's `resetAtMs` | every environment but `test` |
+| `'caller'` | the `nowMs` handed in, so a frozen test clock decides, `purgeExpired`'s included | `test` |
+
+A bucket stamped more than a minute ahead of that clock, by one set back since, counts as full: one
+free burst, never an hour of refusals. `memoryRateLimitStore` does the same.
+
+A bucket's stored name begins with `rl2:` (`<prefix>:rl2:<key>` in Redis), so none is shared with 33.2,
+whose pods stamp their own clocks. While a deploy rolls, a caller both releases answer has a bucket
+with each: at most twice the limit. 33.2's Redis keys expire once refilled; its Postgres rows go with
+the purge a day after theirs has.
 
 The maths reads an injected `Clock`, defaulting to `systemClock`: `rateLimiter({ config,
 clock })`. **Breaking, `As of 2026-08-19`** — it took `now?: () => number` before and read
@@ -394,7 +411,7 @@ exactly three things. Apps declare it through `defineApi({ http: { mounts } })` 
 | paths | `/api/<x>` → `<prefix>/<x>`, `/_x/query/<x>` → `GET <prefix>/<x>` (`mountedPath`); a pinned `:param` template keeps its params — `/orders/:id/refund` → `<prefix>/orders/:id/refund`. Only the prefix is parameter-free |
 | `rateLimit` declared | spent once per request in the mount's authenticator, before `body` and `authz`, so a 422 or a 403 pays too; it REPLACES `default` on the mount's routes (`rateLimitedBy: 'handler'`); a route's own `meta.rateLimit` and the tenant allowance still apply. Not declared: `default` stands |
 | `Link: rel="successor-version"` | the mounted path when the successor is in the cut and this token holds its scope, success or refusal; otherwise removed. Any other `Link` is the handler's |
-| `tenant: { arg, resolve, list }` | `As of 2026-11-23`. The token resolves to a person; every call names its tenant as `?<arg>=<value>`, read in the authenticator — after the cut and the per-token allowance (an exhausted token is 429 before its tenant is read), before the pipeline's `rate-limit` stage, `body` and `authz`, never from the body — and `resolve({ person, value })`'s actor IS the caller from there on (rate limit, policy, meter, `ctx.actor.orgId`). No value: 400 `X_BEARER_TENANT_REQUIRED`, fix `GET <prefix>/tenants`. `null` (not a member, or a value over 256 characters): the out-of-scope 404, byte for byte. A throw, or an answer that is no actor (a known `kind` and a string `id`): 500 `X_BEARER_TENANT_UNRESOLVED`. `GET <prefix>/tenants` answers `{ tenants: list({ person }) }` to any valid token, with no scope and no tenant — the one mounted path that names none; a listed value that is empty or over 256 characters, which no call could send back, is 500 `X_BEARER_TENANT_LIST_INVALID`. A successor link keeps the `?<arg>=<value>` the call named. The shape `defineAppMcp({ tenant })` takes; a bad `arg`, or a primitive already at `GET <prefix>/tenants`, is `X_BEARER_MOUNT_INVALID` |
+| `tenant: { arg, resolve, list }` | `As of 2026-11-23`. The token resolves to a person; every call names its tenant as `?<arg>=<value>`, read in the authenticator — after the cut and the per-token allowance (an exhausted token is 429 before its tenant is read), before the pipeline's `rate-limit` stage, `body` and `authz`, never from the body — and `resolve({ person, value })`'s actor IS the caller from there on (rate limit, policy, meter, `ctx.actor.orgId`). No value: 400 `X_BEARER_TENANT_REQUIRED`, fix `GET <prefix>/tenants`. `null` (not a member, or a value over 256 characters): the out-of-scope 404, byte for byte. A throw of the app's own 4xx other than 404 (`defineError({ status: 402 })`, `As of 2026-12`): that refusal, with its own status, code, cause, `callerFix` and declared meta, for a member who may not act now (`isTenantRefusal`, the rule `defineAppMcp({ tenant })` reads too). Any other throw, or an answer that is no actor (a known `kind` and a string `id`): 500 `X_BEARER_TENANT_UNRESOLVED`. `GET <prefix>/tenants` answers `{ tenants: list({ person }) }` to any valid token, with no scope and no tenant — the one mounted path that names none; a listed value that is empty or over 256 characters, which no call could send back, is 500 `X_BEARER_TENANT_LIST_INVALID`. A successor link keeps the `?<arg>=<value>` the call named. The shape `defineAppMcp({ tenant })` takes; a bad `arg`, or a primitive already at `GET <prefix>/tenants`, is `X_BEARER_MOUNT_INVALID` |
 
 `RouteMeta.authenticate` is the mechanism: a route that states one is reached only through it.
 
@@ -588,8 +605,9 @@ export const choosePreferences = action({
 | `url` | the one handed in: the document's address, already narrowed to its key |
 | `tz` | the app's default; `locale` stays, because it is in the key |
 | `ip`, `peer`, `clientBuildId`, `authz`, `rateLimit`, `readBody` | empty |
+| `signal`, `deadlineAt` | those of the scope it is CALLED in: inside `renderKept` (`@ultimat3/render/server`) for a document that is kept, so no closed tab cancels its reads; the request's own for one answered to this visitor alone |
 | a redirect | `setRedirect()` lands on `scope`: read it with `takeRedirect(scope)` |
-| the response headers | `scope.headers` is `ctx.headers` |
+| the response headers | `scope.headers` is `ctx.headers`, so a cookie set here would leave with a page every visitor is handed: `scope.sharedDocument` is `true`, whether or not this one ends up kept, for whatever belongs to one visitor to ask first |
 | the outer `ctx` | unchanged: the pipeline still answers the identified request privately |
 
 ## Errors
@@ -654,7 +672,8 @@ used to run a regex over `cause`.
 
 A framework code's public keys are not an app's call: they are one reviewed table,
 `problem-meta-framework.ts`, held by its test to a 4xx code and keys an app's declaration could
-carry, none secret-shaped. Three rows: `X_METER_EXCEEDED` carries
+carry, none secret-shaped. Four rows: `X_IDEMPOTENCY_CONFLICT` carries `meta: { reason }`
+(`in-flight`, which clears by itself, or `payload-mismatch`), `X_METER_EXCEEDED` carries
 `meta: { meter, limit, resetsAt }` (`As of 2026-11`; its delay is the `Retry-After` header), and
 `@ultimat3/mcp`'s two refusals that tell the caller what to send next (`As of 2026-12`, #1588):
 `X_MCP_USER_CONFIRMATION_REQUIRED` carries `meta: { resource, action, retry_with }` and

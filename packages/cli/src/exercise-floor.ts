@@ -4,8 +4,10 @@
 // The ratchet only falls: a figure under the floor is a warning naming the lower number.
 
 import { errorDocsUrl, renderCauseValue } from '@ultimat3/core';
-import type { ExerciseRecord } from '@ultimat3/testing';
+import type { ExerciseRecord, TenantProofFinding } from '@ultimat3/testing';
+import { tenantProofWarnings } from '@ultimat3/testing';
 import type { Finding } from './output';
+import { LEAK_WARNING } from './output';
 
 /** The floor's exercise key. Named once: the problem quotes it and the fix repairs it. */
 export const EXERCISE_FIELD = 'exercise';
@@ -65,13 +67,22 @@ const unprovenReason = (record: Proven): string | undefined => {
     ['scale', record.scale],
   ] as const) {
     if (verdict?.verdict === 'unproven') return `${proof}: ${verdict.reason}`;
+    // A leak by `x_users` alone is a warning on 33.x, and what 33.2.0 counted here still counts.
+    if (verdict?.verdict === 'crossed' && verdict.unproven !== undefined) {
+      return `${proof}: ${verdict.unproven}`;
+    }
   }
   return undefined;
 };
 
 export interface UnprovenTally {
   readonly reached: number;
-  readonly unproven: readonly { readonly name: string; readonly reason: string }[];
+  readonly unproven: readonly {
+    readonly name: string;
+    readonly reason: string;
+    /** The leak that is the reason: what the red names, and its fix. */
+    readonly leak?: TenantProofFinding;
+  }[];
   /** Unproven ÷ reached, rounded UP to 4 places so a written figure always holds its own run. */
   readonly figure: number;
 }
@@ -80,7 +91,9 @@ export function unprovenTally(records: readonly Proven[]): UnprovenTally {
   const reached = records.filter((one) => one.outcome === 'reached');
   const unproven = reached.flatMap((one) => {
     const reason = unprovenReason(one);
-    return reason === undefined ? [] : [{ name: `${one.kind} ${one.name}`, reason }];
+    if (reason === undefined) return [];
+    const leak = one.tenant?.verdict === 'crossed' ? tenantProofWarnings([one])[0] : undefined;
+    return [{ name: `${one.kind} ${one.name}`, reason, ...(leak === undefined ? {} : { leak }) }];
   });
   // Integers first: `7 / 100 * 10_000` is 700.0000000000001 and ceil'd to 0.0701, over its own run.
   const units = reached.length === 0 ? 0 : Math.ceil((unproven.length * 10_000) / reached.length);
@@ -107,8 +120,28 @@ const aboveFloor = (unproven: number, reached: number, max: number): boolean => 
   return BigInt(unproven) * 10n ** scale > digits * BigInt(reached);
 };
 
-/** How many unproven records a finding names: the head is where to start. */
+/** How many records a finding or a warning names: the head is where to start. */
 const NAMED = 3;
+
+/**
+ * One line for every primitive the tenant proof left `unjudged`: it read a framework table the
+ * pass holds no row of another tenant in, so its clean answer says nothing there. Never red and
+ * outside `unprovenMax` — the app cannot plant the row — and never silent.
+ */
+export function unjudgedWarnings(records: readonly Proven[]): readonly string[] {
+  const open = records.flatMap((one) =>
+    one.outcome === 'reached' &&
+    one.tenant?.verdict === 'proven' &&
+    one.tenant.unjudged !== undefined
+      ? [`${one.kind} ${one.name} (${renderCauseValue(one.tenant.unjudged)})`]
+      : [],
+  );
+  if (open.length === 0) return [];
+  const rest = open.length > NAMED ? ` and ${String(open.length - NAMED)} more` : '';
+  return [
+    `exercise: the tenant proof did not judge ${String(open.length)} primitive(s): ${open.slice(0, NAMED).join(', ')}${rest} — test each with two tenants of your own; every reason is in .x/exercise.json`,
+  ];
+}
 
 /** The verdict: red above a declared floor, a warning without one, a warning when it can fall. */
 export function judgeUnproven(
@@ -130,16 +163,24 @@ export function judgeUnproven(
         };
   }
   if (aboveFloor(tally.unproven.length, tally.reached, max)) {
-    const named = tally.unproven
+    // Leaks first, in their own words: a percentage alone would hide what the proof did find.
+    const leaks = tally.unproven.filter((one) => one.leak !== undefined);
+    const named = [...leaks, ...tally.unproven.filter((one) => one.leak === undefined)]
       .slice(0, NAMED)
-      .map((one) => `${one.name} (${renderCauseValue(one.reason)})`)
+      .map((one) =>
+        one.leak === undefined
+          ? `${one.name} (${renderCauseValue(one.reason)})`
+          : `${LEAK_WARNING}${one.leak.code} ${one.leak.cause}`,
+      )
       .join(', ');
     return {
       findings: [
         {
           code: 'X_EXERCISE_UNPROVEN_ABOVE_FLOOR',
           cause: `exercise left ${count} unproven, ${String(tally.figure)} of the reached; x.verify.json "${EXERCISE_FIELD}.unprovenMax" allows ${String(max)}: ${named}`,
-          fix: 'x exercise --json   # re-measures at the constant seed the gate runs (a floor from before 31.47.0 was measured under random seeds); each unproven record in .x/exercise.json names the proof and its reason: fix the seed helper or override it names, assuming no order between sized calls; the floor only falls',
+          fix:
+            leaks[0]?.leak?.fix ??
+            'x exercise --json   # re-measures at the constant seed the gate runs (a floor from before 31.47.0 was measured under random seeds); each unproven record in .x/exercise.json names the proof and its reason: fix the seed helper or override it names, assuming no order between sized calls; the floor only falls',
           docs: errorDocsUrl('X_EXERCISE_UNPROVEN_ABOVE_FLOOR'),
           at: 'x.verify.json',
         },

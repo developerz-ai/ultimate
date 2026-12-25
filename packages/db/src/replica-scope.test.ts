@@ -2,7 +2,13 @@
 // nested, and a write that survives every `await` below it.
 
 import { describe, expect, test } from 'bun:test';
-import { markScopeWrote, replicaScope, withReplicaReads } from './replica-scope';
+import {
+  markScopeWrote,
+  readsPrimary,
+  replicaScope,
+  withPrimaryReads,
+  withReplicaReads,
+} from './replica-scope';
 
 describe('withReplicaReads', () => {
   test('outside a scope nothing is in flight, and marking is a no-op rather than a throw', () => {
@@ -58,5 +64,50 @@ describe('withReplicaReads', () => {
     };
     await Promise.all([run(true), run(false), run(true)]);
     expect(seen.filter(Boolean)).toHaveLength(2);
+  });
+});
+
+describe('withPrimaryReads', () => {
+  test('every read in it is the primary`s, and the scope around it has still not written', async () => {
+    await withReplicaReads(async (scope) => {
+      await withPrimaryReads(async () => {
+        await Promise.resolve();
+        expect(replicaScope()?.wrote).toBe(true);
+        // A scope opened inside is this one, so it cannot put the read back on a replica.
+        withReplicaReads(() => expect(replicaScope()?.wrote).toBe(true));
+      });
+      expect(replicaScope()).toBe(scope);
+      expect(scope.wrote).toBe(false);
+    });
+  });
+
+  test('a write made inside it IS the surrounding scope`s write, at any depth', async () => {
+    await withReplicaReads(async (scope) => {
+      await withPrimaryReads(async () => {
+        await Promise.resolve();
+        markScopeWrote();
+      });
+      expect(scope.wrote).toBe(true);
+    });
+  });
+
+  test('outside a scope, and in one that already wrote, it opens nothing', () => {
+    withPrimaryReads(() => expect(replicaScope()).toBeUndefined());
+    withReplicaReads((scope) => {
+      markScopeWrote();
+      withPrimaryReads(() => expect(replicaScope()).toBe(scope));
+    });
+  });
+});
+
+test('readsPrimary: no only where a replica may answer', () => {
+  // With no scope open nothing routes.
+  expect(readsPrimary()).toBe(true);
+  withReplicaReads(() => {
+    expect(readsPrimary()).toBe(false);
+    withPrimaryReads(() => expect(readsPrimary()).toBe(true));
+    expect(readsPrimary()).toBe(false);
+    markScopeWrote();
+    expect(readsPrimary()).toBe(true);
   });
 });

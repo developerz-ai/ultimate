@@ -4,12 +4,41 @@
 
 import { DevAlreadyRunningError, type DevLock, liveDevLock } from './dev-lock';
 import { reusedPid } from './dev-lock-identity';
-import { resolveServices } from './runtime-bindings';
+import { type DevServices, resolveServices } from './runtime-bindings';
 
-/** The lock of the `x dev` that wrote it and is still running; a reused pid is no holder. */
+/**
+ * The lock of the `x dev` that wrote it and is still running; a reused pid is no holder, and one
+ * that waits for a save to start again has nothing open and answers nobody.
+ */
 export async function liveDevLockChecked(stateDir: string): Promise<DevLock | undefined> {
   const lock = liveDevLock(stateDir);
-  return lock === undefined || (await reusedPid(lock)) ? undefined : lock;
+  return lock === undefined || lock.waiting === true || (await reusedPid(lock)) ? undefined : lock;
+}
+
+/** The live `x dev` holding this checkout's EMBEDDED database; an external one has no holder. */
+export async function embeddedHolder(services: DevServices): Promise<DevLock | undefined> {
+  return services.db.mode === 'embedded' ? liveDevLockChecked(services.stateDir) : undefined;
+}
+
+/**
+ * `own` where nobody holds the embedded database, else `ask` of the `x dev` that does. One that
+ * claims the checkout after that look refuses `own` where the directory is opened, ahead of its
+ * first statement, so it is asked then: nothing ran.
+ */
+export async function besideDev<T>(
+  services: DevServices,
+  run: { readonly ask: (holder: DevLock) => Promise<T>; readonly own: () => Promise<T> },
+): Promise<T> {
+  const holder = await embeddedHolder(services);
+  if (holder !== undefined) return run.ask(holder);
+  try {
+    return await run.own();
+  } catch (error) {
+    const claimed =
+      error instanceof DevAlreadyRunningError ? await embeddedHolder(services) : undefined;
+    if (claimed === undefined) throw error;
+    return run.ask(claimed);
+  }
 }
 
 /**
@@ -30,9 +59,10 @@ export async function refuseBesideDev(stateDir: string, resume?: readonly string
 }
 
 /**
- * The same refusal for a command that WRITES through its own boot (`x db seed`, `x jobs retry`):
- * only when this checkout's database is the embedded one — an external Postgres takes any number
- * of writers. `resume` is the command as typed, which the fix runs between `x stop` and `x dev`.
+ * The same refusal for a command that must open the database itself (`x db seed`, `x jobs retry`,
+ * `x explain`): only when this checkout's database is the embedded one — an external Postgres takes
+ * any number of clients. A command that only reads asks the holder (`dev-lock-live-read.ts`).
+ * `resume` is the command as typed, which the fix runs between `x stop` and `x dev`.
  */
 export async function refuseEmbeddedWriteBesideDev(
   root: string,

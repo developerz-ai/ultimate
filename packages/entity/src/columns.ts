@@ -147,7 +147,7 @@ export const url = (): Column<string> =>
         "new URL('https://' + value).href   // prefix the value with https:// — url() stores an absolute http(s) URL; a path, a template or a mailto: address is text()",
       );
     },
-    { check: (name) => `${name} ~ '^https?://'` },
+    { check: (name) => `${name} ~ '^https?://'`, sampledAs: { kind: 'string', format: 'uri' } },
   );
 
 /**

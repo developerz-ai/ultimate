@@ -6,6 +6,7 @@
 import { errorDocsUrl } from '@ultimat3/core';
 import type { RouteFact } from '@ultimat3/manifest';
 import type { RouteFileOf } from './budgets';
+import { servedEdit } from './measure-paths';
 import type { Finding } from './output';
 import type { UnmeasuredRoute } from './static-report';
 
@@ -41,6 +42,12 @@ const ACTOR_REFUSALS: ReadonlySet<string> = new Set([
   'X_UNAUTHENTICATED',
   'X_TENANCY_ACTOR_ORG_REQUIRED',
 ]);
+
+/**
+ * The render asked for a row nothing holds: the value the build was given names none. Its `fix` in
+ * the report is the edit that names one (`prerender-weigh.ts`), so the finding carries it as is.
+ */
+export const NO_ROW = 'X_NOT_FOUND';
 
 /**
  * The locator every finding here carries: `at` is the FILE an agent opens, never the route URL —
@@ -106,7 +113,10 @@ export function builtUnmeasuredFinding(
     cause: entry === undefined ? base : `${base}: ${refusalOf(entry)}`,
     // When a build already ran, the report is where the rest of the answer is — it names every
     // route it could not weigh, and why.
-    fix: `x build --target static --json   # its "unmeasured" list says why ${url} could not be weighed`,
+    fix:
+      entry?.code === NO_ROW && entry.fix !== undefined
+        ? entry.fix
+        : `x build --target static --json   # its "unmeasured" list says why ${url} could not be weighed`,
     docs: errorDocsUrl('X_BUDGET_UNMEASURED'),
     ...locatorOf(file, url),
   };
@@ -119,13 +129,13 @@ const paramsOf = (url: string): readonly string[] =>
     .filter((segment) => /^[:*]./.test(segment))
     .map((segment) => segment.slice(1));
 
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-
 /**
- * One warning per page whose JS budget nothing ever compares: rendered per request, with a param,
- * and no `budget.params` (`measure-paths.ts`, `weighable: false`). Never a finding — an app that
- * passed yesterday would go red on upgrade — but counted: 71 of 79 such pages in real apps declared
- * a budget, one of them 59000kb, and the note that said so was printed only on a red run.
+ * One warning per page whose JS budget is not proven. Two ways: nothing ever compares it — rendered
+ * per request, with a param, and no `budget.params` (`measure-paths.ts`, `weighable: false`) — or the
+ * build weighed another state of the page than the one it serves (`prerender-weigh.ts`, listed under
+ * `X_BUDGET_UNMEASURED` beside its row). Never a finding — an app that passed yesterday would go red
+ * on upgrade — but counted: 71 of 79 such pages in real apps declared a budget, one of them 59000kb,
+ * and the note that said so was printed only on a red run.
  */
 export function unweighedBudgetWarnings(
   unmeasured: readonly UnmeasuredRoute[],
@@ -135,13 +145,21 @@ export function unweighedBudgetWarnings(
   const declared = new Map(routes.map((route) => [route.url, route.budget?.js]));
   return unmeasured.flatMap((entry) => {
     const js = declared.get(entry.path);
-    if (entry.weighable !== false || js === undefined) return [];
+    if (js === undefined) return [];
     const file = fileOf(entry.path);
-    const params = paramsOf(entry.path)
-      .map((name) => `${IDENTIFIER.test(name) ? name : `'${name}'`}: '<a real ${name}>'`)
-      .join(', ');
+    const at = file === undefined ? '' : `${file}: `;
+    if (entry.code === 'X_BUDGET_UNMEASURED') {
+      return [`${entry.code} ${at}${entry.cause ?? entry.reason} — fix: ${entry.fix ?? ''}`];
+    }
+    if (entry.weighable !== false) return [];
+    const edit = servedEdit({
+      js,
+      keys: paramsOf(entry.path),
+      file: file ?? `the file declaring ${entry.path}`,
+      listed: false,
+    });
     return [
-      `X_BUDGET_PARAMS_UNDECLARED ${file === undefined ? '' : `${file}: `}${entry.path} declares a ${js} JS budget that nothing weighs: it renders per request with a param, and gives the build no value to render it at — fix: budget: { js: '${js}', params: { ${params} } }   # in ${file ?? `the file declaring ${entry.path}`}, then x build --target static`,
+      `X_BUDGET_PARAMS_UNDECLARED ${at}${entry.path} declares a ${js} JS budget that nothing weighs: it renders per request with a param, and gives the build no value to render it at — fix: ${edit}, then x build --target static`,
     ];
   });
 }

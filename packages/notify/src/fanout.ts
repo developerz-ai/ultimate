@@ -1,21 +1,22 @@
-// The run body every notifier's job executes: resolve the audience once, then walk the channels in
-// wait order, gating and delivering each.
+// The run body every notifier's job executes: resolve the audience once, then walk one agenda in
+// time order, gating and delivering each channel at its own `wait` and each digest at its window's end.
 //
 // ONE job for the whole fan-out, where `noticed` enqueues a job per (recipient × channel). The
 // reason is `step`: a step IS the retry unit here, so a provider blip on recipient 40 of 50 re-sends
 // recipient 40 and replays the other 39 from the step store in microseconds — the same guarantee a
 // job-per-recipient buys, without N queue rows, N idempotency keys and N manifest entries.
 
-import { classifyThrown } from '@ultimat3/core';
+import { classifyThrown, isUltimateError, logger, renderThrowable } from '@ultimat3/core';
 import type { JobRunArgs } from '@ultimat3/jobs';
+import { isStepSuspension } from '@ultimat3/jobs';
 import { attemptDelivery } from './attempt';
 import type { BulkNotifyChannel, NotifyChannel } from './channel';
 import { isBulkChannel } from './channel';
 import { NotifyFanoutTooWideError } from './errors';
-import { flushDigest } from './fanout-digest';
+import { openDigest } from './fanout-digest';
 import { allowedBy, eventGate } from './fanout-gate';
 import { settledPool } from './fanout-pool';
-import type { StepCounts, Tally, Walk } from './fanout-walk';
+import type { StepCounts, Tally, Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY, NOTIFY_DELIVERY_WIDTH, sendCounts } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { NotifyPayload, NotifyPlan, NotifyReport, ResolvedDelivery } from './plan';
@@ -54,17 +55,55 @@ export async function runFanout<Params>(
   const tally: Tally = { delivered: 0, suppressed: 0, skipped: 0, replayed: 0, digested: 0 };
   const walk: Walk<Params> = { plan, event, audience, ctx, runId, step, tally };
 
-  // `deliveries` is sorted by `waitMs`, so this sleeps the DELTA and never the sum: an in-app
-  // channel with no wait fires now even when the email beside it waits an hour.
-  let slept = 0;
-  for (const delivery of plan.deliveries) {
-    if (delivery.waitMs > slept) {
-      await step.sleep(`wait:${delivery.channel.name}`, delivery.waitMs - slept);
-      slept = delivery.waitMs;
+  const agenda: Turn[] = plan.deliveries.map((delivery) => ({
+    at: open.at + delivery.waitMs,
+    sleep: `wait:${delivery.channel.name}`,
+    run: () => deliverOne(walk, delivery),
+  }));
+  // Every instant is one the steps recorded, so a replay walks the same agenda: `open.at` and a
+  // `wait` for a delivery, the window's own end for a flush. Never the time an earlier turn took.
+  let reached = open.at;
+  let failure: { readonly thrown: unknown } | undefined;
+  for (let turn = agenda.shift(); turn !== undefined; turn = agenda.shift()) {
+    if (turn.at > reached) {
+      // Asked for even when it is past: that is what marks a sleep this run woke from as over.
+      await step.sleep(turn.sleep, Math.max(turn.at - ctx.now().getTime(), 0));
+      reached = turn.at;
     }
-    await deliverOne(walk, delivery);
+    try {
+      const flush = await turn.run();
+      if (flush === undefined) continue;
+      const later = agenda.findIndex((one) => one.at > flush.at);
+      agenda.splice(later === -1 ? agenda.length : later, 0, flush);
+    } catch (error) {
+      // A window this run opened holds other runs' events, and nobody else flushes it: the failure
+      // that would end the run waits until the windows it owes are closed. Any other is the retry's.
+      const owed = agenda.findLast((one) => one.flush === true);
+      if (owed === undefined || !endsRun(error, args)) throw error;
+      failure ??= { thrown: error };
+      logger.warn('notify.failure_held', {
+        notifier: plan.name,
+        until: new Date(owed.at).toISOString(),
+        error: renderThrowable(error),
+      });
+    }
   }
+  if (failure !== undefined) throw failure.thrown;
   return { recipients: audience.length, ...tally };
+}
+
+/**
+ * Whether jobs will retry no more after `error`: not a park, a drain, a "not yet" it defers, nor a
+ * run another worker took back, whose windows are that worker's to flush.
+ */
+function endsRun(
+  error: unknown,
+  { ctx, finalAttempt }: Pick<JobRunArgs<unknown>, 'ctx' | 'finalAttempt'>,
+): boolean {
+  if (isStepSuspension(error) || ctx.signal.aborted) return false;
+  if (isUltimateError(error) && error.code === 'X_JOB_LEASE_LOST') return false;
+  const kind = classifyThrown(error);
+  return kind === 'terminal' || (finalAttempt && kind !== 'retry-after');
 }
 
 /**
@@ -82,10 +121,11 @@ function uniqueById(recipients: readonly Recipient[]): Recipient[] {
   });
 }
 
+/** One channel's turn. A digest answers the turn that flushes the windows it opened, if any. */
 async function deliverOne<Params>(
   walk: Walk<Params>,
   delivery: ResolvedDelivery<Params>,
-): Promise<void> {
+): Promise<Turn | undefined> {
   const { event, tally, step } = walk;
   const { channel } = delivery;
   const wants = eventGate(walk, delivery);
@@ -100,13 +140,12 @@ async function deliverOne<Params>(
     // A boolean is what this step answered before it held its own gates: a run parked across the
     // upgrade replays one.
     countStep(tally, typeof counts === 'boolean' ? sendCounts(counts) : counts);
-    return;
+    return undefined;
   }
 
   const one = channel as NotifyChannel<Params>;
   if (delivery.digestMs !== undefined) {
-    await flushDigest({ walk, channel: one, delivery, wants });
-    return;
+    return openDigest({ walk, channel: one, delivery, wants });
   }
 
   let index = 0;
@@ -125,6 +164,7 @@ async function deliverOne<Params>(
     });
     countStep(tally, counts);
   }
+  return undefined;
 }
 
 /** ONE send for the whole audience, whoever in it the preferences allow. */

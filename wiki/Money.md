@@ -268,7 +268,7 @@ import { formatMoney } from '@ultimat3/money';
 | Formatter cache | one per (locale, currency, options) — constructing per row is measurable |
 | Never | string concatenation, `toFixed(2)`, a hand-written thousands separator |
 
-`toDecimal` is for machine consumers (CSV, API payloads, accounting exports). `formatMoney` is for humans. They are not interchangeable.
+`toDecimalString` is for machine consumers (CSV, API payloads, accounting exports); `toDecimalNumber` is that value as an approximate float, for a chart axis or a sort key and never for arithmetic. `formatMoney` is for humans. They are not interchangeable.
 
 ## An amount a person typed — `parseAmount`
 
@@ -303,7 +303,14 @@ every display (`symbol`, `code`, `narrowSymbol`) and `accounting`, held by
 | Out of contract | `display: 'name'` (`1,234.56 US dollars`): the name is a plural phrase, not a mark. Ask for the amount and render the name beside the field |
 
 Every refusal is `X_MONEY_INPUT_INVALID` (422), whose cause names the character: re-prompt
-the person, never round or guess.
+the person, never round or guess. An amount too large to hold is one of them (`As of 2026-12-24`;
+it was `X_MONEY_NOT_INTEGER`).
+
+**An input's value** is `formatMoneyDecimal(amount, locale)`: `19.99`, `19,99`, no symbol and no
+grouping, with the decimal mark the locale writes in a price, so `parseAmount` reads it back
+(`As of 2026-12-24`: `fr-CH` and English in a euro country, `en-DE` with EUR, wrote the plain
+number's comma, which `parseAmount` refuses there). An amount held at more places than its currency
+has reads back with `parseAmount(text, { currency, locale, scale })`.
 
 ## Where money appears in the framework
 

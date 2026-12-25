@@ -341,6 +341,7 @@ happened, in order → `Timeline`; facts about one thing → `DescriptionList`.*
 | `VirtualList({ items, itemKey, renderItem, estimate?, overscan?, follow?, label })` | a real `<ul>` in a scroll box, padded for the rows not drawn; `aria-setsize`/`aria-posinset` hold the true count | every row, server-rendered: the document carries the whole list, so page it |
 | `Tree({ nodes, hrefFor \| onSelect, onExpand?, selected?, open?, label })` | link mode: nested `<ul>` + `<details>` + links, 0 B; select mode: APG `role="tree"`, one tab stop, arrows (left/right follow `dir`), Home/End, type-ahead, lazy children | link mode, fully |
 | `Timeline({ items, groupBy?, label })` | an `<ol>` per day header, a marker per item in its `tone`, a `when` slot for `DateTime`/`RelativeTime` | fully, 0 B |
+| `DateTime({ value, timeZone, dateStyle?, timeStyle? })` | a `<time>` with the UTC instant in `datetime` and the text in that zone. `timeStyle="none"` prints the day alone; a `dateStyle` by itself prints a time beside it | fully, 0 B |
 | `DescriptionList({ items, layout? })` | `<dl>` with a `<div>` per pair; `columns` stacks below `sm` by its own width | fully, 0 B |
 
 - **The box gives a `VirtualList` its height** (`class`): it scrolls inside the caller's box, and a

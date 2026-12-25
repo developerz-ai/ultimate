@@ -193,13 +193,14 @@ export function assertModeInvariants(config: RouteShape, ctx: ModeCheckContext):
   // stored and compared by nothing that had a measurement — a false green — so a key the type no
   // longer declares, arriving by a cast or from plain JS, is refused rather than carried.
   for (const key of Object.keys(config.budget)) {
-    if (key === 'js' || key === 'params') continue;
+    if (key === 'js' || key === 'params' || key === 'query') continue;
     throw new RouteModeInvalidError(
       `${ctx.file} declares budget.${key}, which nothing in the framework measures — only budget.js is weighed (x verify's budgets step). In ${ctx.file}, delete ${key}: the whole budget is the js key`,
       "budget: { js: '10kb' }",
     );
   }
   assertBudgetParams(config, ctx);
+  assertBudgetQuery(config, ctx);
 
   // `budget` is always on the descriptor; `budget.js` is the field that stays optional,
   // and its absence is the failure — site/ is 0kb until a route says otherwise, in bytes.
@@ -269,6 +270,42 @@ function assertBudgetParams(config: RouteShape, ctx: ModeCheckContext): void {
   }
 }
 
+/**
+ * `budget.query` is what a weighing asks with, so it must be a query this route's `load` is given:
+ * a `static` page is one file whatever follows the `?`, and an `isr` page sees only what
+ * `revalidate.query` lists. Anything else would weigh a page no visitor is served.
+ */
+function assertBudgetQuery(config: RouteShape, ctx: ModeCheckContext): void {
+  const given: unknown = config.budget.query;
+  if (given === undefined) return;
+  const js = config.budget.js ?? '…';
+  const drop = `budget: { js: '${js}' }   // in ${ctx.file}: delete query, keep js`;
+  const entries =
+    typeof given === 'object' && given !== null && !Array.isArray(given)
+      ? Object.entries(given)
+      : [];
+  if (entries.length === 0 || entries.some(([, value]) => typeof value !== 'string')) {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares budget.query that is not one string for each parameter the build should ask with`,
+      `budget: { js: '${js}', query: { <name>: '<value>' } }   // in ${ctx.file}`,
+    );
+  }
+  if (config.render === 'static') {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares budget.query with render: 'static', whose one file is served whatever the query`,
+      drop,
+    );
+  }
+  if (config.render !== 'isr') return;
+  const seen = config.revalidate?.query ?? [];
+  const unseen = entries.map(([name]) => name).filter((name) => !seen.includes(name));
+  if (unseen.length === 0) return;
+  throw new RouteModeInvalidError(
+    `${ctx.file} declares budget.query ${unseen.join(', ')}, which revalidate.query does not list: an isr page is never given it`,
+    `revalidate: { query: [${[...seen, ...unseen].map((name) => `'${name}'`).join(', ')}] }   // in ${ctx.file}, beside its ttl or tags — or delete it from budget.query`,
+  );
+}
+
 /** Default hydration timing per surface — `site/` ships nothing unless asked. */
 export function defaultHydrate(surface: Surface): HydrateStrategy {
   return surface === 'site' ? 'never' : 'idle';
@@ -288,12 +325,12 @@ export function defaultHydrate(surface: Surface): HydrateStrategy {
  * (`settings.island.tsx`) is 17,797 B. No `budget.js` under 4096 was reachable by any of them, on
  * any surface, because the allowance is measured above the baseline and not against it.
  *
- * The number: 17,797 (the heaviest island this repo actually ships) + 1,784 (`hydrateRuntimeBytes`
+ * The number: 17,797 (the heaviest island this repo actually ships) + 2,197 (`hydrateRuntimeBytes`
  * for one `idle` directive — `defaultHydrate('app')`, and since 2026-09-22 the costlier of the two
- * runtimes an island gets unasked; `DEFAULT_ISLAND_HYDRATE`'s `'interaction'` is 1,669) =
- * **19,581**. That is the worst case an app reaches without writing a number down. 20,480 is the
- * next whole kilobyte above it, leaving 899 B of headroom and still under 2x 19,581, so a route
- * bundling the same island twice is refused. `island-budget.test.ts` asserts all three. `visible` costs 1,121, so an island route
+ * runtimes an island gets unasked; `DEFAULT_ISLAND_HYDRATE`'s `'interaction'` is 2,082) =
+ * **19,994**. That is the worst case an app reaches without writing a number down. 20,480 is the
+ * next whole kilobyte above it, leaving 486 B of headroom and still under 2x 19,994, so a route
+ * bundling the same island twice is refused. `island-budget.test.ts` asserts all three. `visible` costs 1,305, so an island route
  * that declares it pays less; the default is what the budget has to clear.
  *
  * All three grew by 129 B on 2026-08-21 (from 881 / 615 / 687), when the prelude learned to mark a
@@ -309,7 +346,7 @@ export function defaultHydrate(surface: Surface): HydrateStrategy {
  * arithmetic here rather than the answer alone. As of 2026-11-19 `idle` is 1,943 (+59 B on
  * 2026-10-05, a held island's listeners; +100 B in the shared prelude, `boot` reading the props
  * script inside its own wrapper), and 2,078 since 2026-12-23 (+135 B, the prelude marking what a
- * person edited): 17,797 + 2,078 = 19,875, 605 B under the default. It is not
+ * person edited), and 2,197 since 2026-12-24 (+119 B, a failed chunk request asked again). It is not
  * derived from Solid's own size on purpose — this package may not import or name `solid-js`
  * (`CLAUDE.md`), so a constant tracking the runtime's version would be a dependency in a comment.
  *

@@ -5,8 +5,8 @@
 // verb each across every `x` registry (#709): `list` and `delete`, no `ls`/`drop` alias. The facts
 // (what a branch is, per mode) are `db-branch.ts`; the client lifetime is here.
 
-import { errorDocsUrl, nearestName } from '@ultimat3/core';
-import { type DbClient, postgresClient } from '@ultimat3/db';
+import { errorDocsUrl, isUltimateError, nearestName } from '@ultimat3/core';
+import { type DbClient, pgliteDataDir, postgresClient } from '@ultimat3/db';
 import type { CommandContext } from './command';
 import type { BranchRow } from './db-branch';
 import {
@@ -25,6 +25,9 @@ import {
   previewUrl,
 } from './db-branch';
 import { stepFinding } from './db-finding';
+import { controlStamp, holdDataDir } from './dev-data-dir-lock';
+import { DevAlreadyRunningError } from './dev-lock';
+import { besideDev, refuseBesideDev } from './dev-lock-live';
 import { MissingPositionalError, UnknownCommandError } from './errors';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
@@ -123,6 +126,49 @@ export async function runBranchCommand(ctx: CommandContext, root: string): Promi
   return verb === 'create' ? runCreate(ctx, services, name) : runDelete(services, name);
 }
 
+/**
+ * The embedded database, copied file by file: whole only while nobody opens or closes it. A command
+ * or a session that has it is waited for. An `x dev` keeps it: its files are what a kill would
+ * leave, which opens with every row, unless it opened or closed the database in the middle (a
+ * restart, a stop). The copy is then neither state, so it goes, and the refusal says what works.
+ */
+export async function copyEmbedded(
+  services: DevServices,
+  name: string,
+  copy: typeof createPgliteBranch = createPgliteBranch,
+): Promise<BranchRow> {
+  const { stateDir } = services;
+  const dataDir = pgliteDataDir(services.db.url);
+  return besideDev(services, {
+    own: async () => {
+      const hold = await holdDataDir(dataDir, () => refuseBesideDev(stateDir));
+      try {
+        return await copy(services.db.url, name);
+      } finally {
+        hold.release();
+      }
+    },
+    ask: async (lock) => {
+      const before = controlStamp(dataDir);
+      const made = await copy(services.db.url, name).catch((error: unknown) => {
+        // A coded refusal (the branch exists, there is no database) comes ahead of the first file.
+        if (isUltimateError(error)) throw error;
+        return undefined;
+      });
+      if (made !== undefined && controlStamp(dataDir) === before) return made;
+      await dropPgliteBranch(services.db.url, name);
+      throw new DevAlreadyRunningError({
+        lock,
+        stateDir,
+        embeddedDb: true,
+        resume: ['db', 'branch', 'create', name],
+        unanswered:
+          'it opened or closed the database while this copied it, so the copy was removed',
+      });
+    },
+  });
+}
+
 const row = (branch: BranchRow): readonly string[] => [
   branch.name,
   branch.location,
@@ -166,7 +212,7 @@ async function runCreate(
   try {
     branch =
       services.db.mode === 'embedded'
-        ? await createPgliteBranch(services.db.url, name)
+        ? await copyEmbedded(services, name)
         : await withBranchClient(services, (client) => createExternalBranch(client, name));
   } catch (error) {
     return failure(msg('cli.db.branch.failed'), stepFinding(error, 'X_DB_BRANCH_FAILED'));

@@ -145,7 +145,7 @@ the arm is planned on every call (~0.5 ms), so a busy loop sends the plain claim
 | One lateral per queue, per kind of row | a claim SEEKS: an `or` over the states under `queue = any(...)` reads and sorts every due row, so its cost grew with the backlog. `driver-pg-claim.live.test.ts` refuses a sort under the lock |
 | Index | `x_jobs_claim_idx` serves the due scan, its predicate spelled word for word; `x_jobs_depth_idx` the lapsed one — see `SQL_JOBS_TABLE` in `driver-pg-ddl.ts` |
 | Locks the outer `limit` dropped | held to the end of the TRANSACTION. A claim autocommits (`exec()` is the pool), so that is the statement; another claimer may skip them for one poll |
-| steps with the claim | each claimed row carries its run's step records (`ClaimedJob.steps`, `[]` on a first attempt), so an attempt neither lists them before it runs nor after it settles. A buried row carries none |
+| steps with the claim | each claimed row carries its run's step records (`ClaimedJob.steps`, `[]` on a first attempt), so an attempt neither lists them before it runs nor after it settles, except a run taken over from a lapsed lease (Postgres): the worker lists its steps once the claim has committed (`worker-takeover.ts`). A buried row carries none |
 | Wakeup | `LISTEN x_jobs_wake` / `x_outbox_wake` on one session per worker pod (`startQueueWake`); the enqueue and the outbox stage carry the `pg_notify`. With the wake proven, an idle loop rests on `SQL_CLAIM_IDLE`'s horizon, ≤ 60 s; without it, polling is the guarantee — see [Idle cost](#idle-cost) |
 
 ## Visibility timeout
@@ -193,7 +193,7 @@ owning its connection, and this package holds no wire protocol, so it solves it 
 | Crash | the lease is reclaimed by expiry, with nothing to clean up — the one property the advisory lock had, and one a plain `insert … on conflict do nothing` would not |
 | Single node | `soleLeader()`, which acquires unconditionally |
 | Missed tick | decided against the durable watermark in `x_scheduler_state` (`postgresSchedulerState`), per `catchUp` — `skip` (default), `run-once` or `run-all` bounded by `maxCatchUp` |
-| Double fire during handover | absorbed by the enqueued job's `idempotencyKey` |
+| Double fire during handover | the watermark's fence on Postgres; off it, the job's own id (`fireJobId`, `scheduler-state.ts`) |
 | `replicator` | a second container never double-delivers: it stays up, `/readyz` 503, and asks for the lock again on a backoff until the holder goes. Only `x dev --role replicator` refuses, with `X_REPLICATOR_SLOT_HELD` |
 
 `task` only enqueues. A `task` with a handler body is a rejected design — if it does work, it is a `job` ([`../idea/02-primitives.md`](../idea/02-primitives.md)).

@@ -74,6 +74,26 @@ describe('unit · shipped guard · fixture-in-image', () => {
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
 
+  // `docker build`'s own answers (`guard-dockerignore-rules.test.ts` holds the measured table).
+  test('braces keep nothing out, and a folder let back in brings back none of its tests', async () => {
+    const files = {
+      ...IMAGE,
+      'packages/db/src/a.test.ts': "import { expect } from '@ultimat3/testing';\n",
+      'packages/db/src/seed.ts': "import { row } from './a.test';\n",
+    };
+    const at = async (dockerignore: string) =>
+      (
+        await shippedGuardReport('fixture-in-image', {
+          ...files,
+          'docker/Dockerfile.dockerignore': dockerignore,
+        })
+      ).warnings.map((finding) => finding.at);
+    // Docker knows no braces: the test ships, and it is what fails in the image.
+    expect(await at('**/*.test.{ts,tsx}\n')).toEqual(['packages/db/src/a.test.ts:1']);
+    // `packages` was never out, so `!packages` lets nothing in: the test is gone, its importer is not.
+    expect(await at('**/*.test.ts\n!packages\n')).toEqual(['packages/db/src/seed.ts:1']);
+  });
+
   test('the last matching dockerignore rule decides, and a shipped test file is in the image', async () => {
     const report = await shippedGuardReport('fixture-in-image', {
       ...IMAGE,

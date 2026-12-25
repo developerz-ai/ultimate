@@ -6,16 +6,11 @@
  */
 
 import {
-  compareFingerprint,
   finiteCount,
   isUltimateError,
   jsonbRefusal,
-  keyedFingerprint,
   logger,
-  MAX_TIMER_MS,
-  runToCompletion,
   timingSafeEqual,
-  tryUseContext,
 } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
 import {
@@ -26,10 +21,12 @@ import {
   IdempotencyRunCeilingError,
   IdempotentReplayRedactedError,
 } from './errors';
+import { endLostRun, leaseFor, recordEnd, runWithinCeiling } from './idempotency-lease';
 import { memoryIdempotencyStore } from './idempotency-memory';
 import { restingAnswer } from './idempotency-redact';
+import { type KeyedRequest, requestFingerprint, sameRequest } from './idempotency-request';
 import { requestDeadlineMs } from './request-deadline';
-import { carrySettleOnCommit } from './tx-scope';
+import { answersForAWrite, carrySettleOnCommit } from './tx-scope';
 
 /**
  * Where a store's records live. Declared by the driver, never inferred — the same rule
@@ -77,10 +74,11 @@ export interface IdempotencyRecord {
   readonly id: string;
   readonly key: string;
   /**
-   * KEYED fingerprint of the parsed input (`keyedFingerprint`, HMAC under the app's signing
+   * KEYED fingerprint of the request (`idempotency-request.ts`, HMAC under the app's signing
    * secret) — a reused key with a new payload is a bug. Never a bare hash: the record outlives the
    * request by a day, and an unkeyed hash of an input holding a short account number is an
-   * offline oracle for that number to anyone who can read the table.
+   * offline oracle for that number to anyone who can read the table. Opaque to a store: 60
+   * characters at most, kept and handed back as given.
    */
   readonly requestHash: string;
   readonly status: IdempotencyStatus;
@@ -95,6 +93,14 @@ export interface IdempotencyRecord {
   readonly redacted?: boolean | undefined;
   /** Epoch milliseconds. The store's own dedupe window is measured from here. */
   readonly createdAt: number;
+  /**
+   * `true` once the lease the record was reserved with is over and nothing has ended it: whoever ran
+   * it is gone. By the store's OWN clock, never a process's. Optional, as `endLost` is: a store
+   * written before them never says so, and its record stands for the window.
+   */
+  readonly lapsed?: boolean | undefined;
+  /** How long ago the record settled, in ms, by the store's own clock. Optional likewise. */
+  readonly settledMs?: number | undefined;
 }
 
 export interface IdempotencyReservation {
@@ -124,8 +130,12 @@ export interface IdempotencyStore {
    * parameters. Without this member, such a store is a build error (`type-pins.ts`).
    */
   readonly keepsRedaction: true;
-  /** Atomically create-or-fetch the record for `key`. The atomicity is the point. */
-  reserve(key: string, requestHash: string): Promise<IdempotencyReservation>;
+  /**
+   * Atomically create-or-fetch the record for `key`. The atomicity is the point. `leaseMs` is the
+   * longest THIS run can go on: kept in the record it creates, so that no other process's ceiling
+   * ever judges it. Without one the record never reads as `lapsed`.
+   */
+  reserve(key: string, requestHash: string, leaseMs?: number): Promise<IdempotencyReservation>;
   /**
    * Settle the record `reservationId` owns — `IdempotencyReservation.record.id`, never the key
    * alone. Fenced on the id AND the status, the way `@ultimat3/jobs`' `SQL_ACK` fences on
@@ -154,6 +164,13 @@ export interface IdempotencyStore {
    * and re-running it is the double charge.
    */
   fail?(key: string, failure: IdempotencyFailure, reservationId: string): Promise<void>;
+  /**
+   * `fail`, of a run that is LOST: only if the record is still `reservationId`'s, in flight, AND its
+   * lease is over, all in one statement on the store's own clock. Answers whether it did. A store
+   * that wraps another has to pass it on. Absent, a killed process holds its key for the window, and
+   * a form's key (`useFormKey`) is not honoured.
+   */
+  endLost?(key: string, failure: IdempotencyFailure, reservationId: string): Promise<boolean>;
   /**
    * Drop the reservation `reservationId` owns, so a retry can run. Only ever correct BEFORE the
    * handler starts. Fenced like `settle` and `fail`: a straggler whose reservation was reclaimed
@@ -249,18 +266,15 @@ export function assertIdempotencyScope(
   if (store.scope !== 'shared') throw new IdempotencyNotSharedError(store.scope);
 }
 
-/** The `purpose` the request fingerprint is keyed under — one derived key, for this use only. */
-export const IDEMPOTENCY_FINGERPRINT_PURPOSE = 'action.idempotency.request';
-
 export interface IdempotentOutcome<T> {
   readonly value: T;
   readonly replayed: boolean;
 }
 
 /**
- * Replay-or-run. Five outcomes: fresh run, replay of a settled record, replay of a FAILED record,
+ * Replay-or-run. Six outcomes: fresh run, replay of a settled record, replay of a FAILED record,
  * X_IDEMPOTENCY_CONFLICT for a payload mismatch, X_IDEMPOTENCY_CONFLICT for a duplicate still in
- * flight.
+ * flight, and X_IDEMPOTENCY_REPLAYED_FAILURE for a run that was lost (`idempotency-lease.ts`).
  *
  * **Everything `run()` throws is treated as possibly-committed.** `guardAction()` and `parseActionInput`
  * both run before this gate is reached (`invoke.ts`), so by the time `run` is called the only
@@ -280,6 +294,19 @@ export interface WithIdempotencyOptions {
   readonly beforeRun?: () => Promise<void>;
   /** This call's ceiling, in ms, over `idempotencyCeilingMs()`. Past it the failure is settled. */
   readonly ceilingMs?: number | undefined;
+  /**
+   * The input as the caller sent it, where `input` is what this build's schema made of it. A retry
+   * repeats the one to the letter; the other changes with the schema, and a release that added a
+   * field with a default answered the retry of a saved write `X_IDEMPOTENCY_CONFLICT`.
+   */
+  readonly sent?: unknown;
+  /**
+   * Forget a run that threw instead of settling its failure, so the next one runs. Only for a key a
+   * PERSON sends again (`form-gate.ts`): a page left open replays its key at every press, and a
+   * failure kept for the window would answer them all. A client's key keeps the default: its retry
+   * is a machine's, and a run that threw may have charged.
+   */
+  readonly releaseFailure?: boolean | undefined;
 }
 
 export async function withIdempotency<T>(
@@ -295,13 +322,20 @@ export async function withIdempotency<T>(
     options.ceilingMs ?? idempotencyCeilingMs(),
     1,
   );
-  const requestHash = keyedFingerprint(input, IDEMPOTENCY_FINGERPRINT_PURPOSE);
-  const { record, created } = await store.reserve(key, requestHash);
+  const request = 'sent' in options ? { input, sent: { value: options.sent } } : { input };
+  const requestHash = requestFingerprint(request);
+  const reservation = await store.reserve(key, requestHash, leaseFor(ceilingMs));
+  const { created } = reservation;
+  const reserved = reservation.record;
   // Keyed fingerprints, and the request side is the caller's to vary: compared in constant time.
-  if (!timingSafeEqual(record.requestHash, requestHash))
-    assertSamePayload(key, record.requestHash, input);
+  if (!timingSafeEqual(reserved.requestHash, requestHash))
+    assertSamePayload(key, reserved.requestHash, request);
+  const record = created ? reserved : await endLostRun(store, reserved);
   if (!created) {
     if (record.status === 'in-flight') throw new IdempotencyConflictError(key, 'in-flight');
+    // The write this answers for was another request's. Without this one's position on the answer, the
+    // page it sends the caller to may be read from a replica that has not replayed it: a 404.
+    answersForAWrite();
     if (record.status === 'failed') throw new IdempotencyReplayedFailureError(key, record.failure);
     // The stored value lost a credential at rest: serving it would hand `[redacted]` back as the
     // answer, so the replay is refused — and, like any replay, spends and runs nothing.
@@ -313,15 +347,8 @@ export async function withIdempotency<T>(
     try {
       await options.beforeRun();
     } catch (error) {
-      // THIS reservation's id: one reclaimed while `beforeRun` waited is no longer ours to drop.
-      // A release the store refuses never replaces the refusal: the caller is owed the 429, not a
-      // driver error. The reservation then stays in flight until the window lapses (an autocommit
-      // one is never reclaimed early), so a retry inside it is a 409 — logged, so it is findable.
-      try {
-        await store.release(key, record.id);
-      } catch (storeError) {
-        logger.error('action.idempotency.release-refused', { key, error: storeError });
-      }
+      // A refusal is not the key's outcome: a retry inside the window may still run.
+      await dropReservation(store, key, record.id);
       throw error;
     }
   }
@@ -335,7 +362,11 @@ export async function withIdempotency<T>(
   try {
     value = await runWithinCeiling(key, ceilingMs, run);
   } catch (error) {
-    await settleFailure(store, key, record.id, error);
+    if (options.releaseFailure !== true) await settleFailure(store, key, record.id, error);
+    // Past its ceiling the handler may still be going, and freeing the key would start a second one
+    // beside it. The record stays until the lease ends; whoever asks then finds the run lost.
+    else if (!(error instanceof IdempotencyRunCeilingError))
+      await dropReservation(store, key, record.id);
     throw error;
   }
   // Outside the `try` on purpose: a `settle` that refuses is itself post-commit, and the record
@@ -357,8 +388,22 @@ export async function withIdempotency<T>(
     await settleFailure(store, key, record.id, refusal);
     throw refusal;
   }
-  await store.settle(key, resting.value, record.id, resting.redacted);
+  await recordEnd(() => store.settle(key, resting.value, record.id, resting.redacted));
   return { value, replayed: false };
+}
+
+/**
+ * Release THIS reservation's id: one reclaimed meanwhile is no longer ours to drop. A release the
+ * store refuses never replaces the refusal: the caller is owed the 429, not a driver error. The
+ * reservation then stays in flight until the window lapses (an autocommit one is never reclaimed
+ * early), so a retry inside it is a 409 — logged, so it is findable.
+ */
+async function dropReservation(store: IdempotencyStore, key: string, id: string): Promise<void> {
+  try {
+    await recordEnd(() => store.release(key, id));
+  } catch (storeError) {
+    logger.error('action.idempotency.release-refused', { key, error: storeError });
+  }
 }
 
 /**
@@ -378,41 +423,6 @@ function jsonRepresentable(value: unknown): boolean {
 }
 
 /**
- * `run` in `runToCompletion`'s scope, under a signal this ceiling aborts. ABORTS before it rejects,
- * as a job's step timeout does: the failure about to be settled is what a retry replays, so a handler
- * still going must be told. One that ignores it is let go of: the in-flight count and the drain stop
- * waiting, and a transaction around the gate rolls back on this throw, so its statements then refuse.
- */
-function runWithinCeiling<T>(key: string, ceilingMs: number, run: () => Promise<T>): Promise<T> {
-  const ceiling = new AbortController();
-  const startedAt = tryUseContext()?.now().getTime();
-  const bound = {
-    signal: ceiling.signal,
-    ...(startedAt === undefined ? {} : { deadlineAt: startedAt + ceilingMs }),
-  };
-  // Past what a timer holds `setTimeout` arms ~1 ms, and the longest ceiling killed every handler.
-  const delayMs = Math.min(ceilingMs, MAX_TIMER_MS);
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const failure = new IdempotencyRunCeilingError(key, ceilingMs);
-      ceiling.abort(failure);
-      reject(failure);
-    }, delayMs);
-    // `async`: a `run` that throws synchronously takes the same path, and clears the timer.
-    (async () => runToCompletion(run, bound))().then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (cause: unknown) => {
-        clearTimeout(timer);
-        reject(cause);
-      },
-    );
-  });
-}
-
-/**
  * A stored fingerprint that is not this request's exact string. One keyed under a secret this
  * process does not hold — the signing secret rotated inside the window — or in no form this build
  * reads (a bare pre-v24 hash) cannot be checked either way, and is answered by its STATUS alone:
@@ -420,8 +430,8 @@ function runWithinCeiling<T>(key: string, ceilingMs: number, run: () => Promise<
  * would be the double charge. What is lost for that window only is the "same key, different body"
  * diagnosis, and a warning says so.
  */
-function assertSamePayload(key: string, stored: string, input: unknown): void {
-  const verdict = compareFingerprint(stored, input, IDEMPOTENCY_FINGERPRINT_PURPOSE);
+function assertSamePayload(key: string, stored: string, request: KeyedRequest): void {
+  const verdict = sameRequest(stored, request);
   if (verdict === 'mismatch') throw new IdempotencyConflictError(key, 'payload-mismatch');
   if (verdict === 'unverifiable')
     logger.warn('action.idempotency.fingerprint-unverifiable', { key });
@@ -438,14 +448,15 @@ async function settleFailure(
   reservationId: string,
   error: unknown,
 ): Promise<void> {
-  if (store.fail === undefined) {
+  const { fail } = store;
+  if (fail === undefined) {
     // Deliberately NOT `release`. A store with no failure slot cannot say "this already ran", and
     // the retry-safe reading of that is "refuse the retry", not "run it again".
     logger.warn('action.idempotency.failure-unrecorded', { key });
     return;
   }
   try {
-    await store.fail(key, failureOf(error), reservationId);
+    await recordEnd(() => fail.call(store, key, failureOf(error), reservationId));
   } catch (sinkError) {
     // Never the error's own text: rendering an `unknown` into a message is the second throw this
     // branch exists to prevent. The logger takes it as a field and shapes it itself.

@@ -255,8 +255,8 @@ function warnDefaultRedis(built: readonly CacheTier[], env: Env): void {
  * and is applied again — deliberately, with no node-id filter — to the tiers this process OWNS
  * (the in-process rungs): there, dropping an already-dropped key is idempotent and free, while a
  * dedup table is state that can be wrong. A SHARED rung is not free: the frame names the scope
- * (Redis namespace, per build) the sender's bust cleared, and a receiver skips its shared rung
- * only for that same scope — another build's pod on a rolling deploy, or an older pod's frame
+ * (Redis namespace, every build's) the sender's bust cleared, and a receiver skips its shared rung
+ * only for that same scope — a 33.2 pod with an `APP_VERSION` of its own, or an older pod's frame
  * naming none, still busts it (`runtime-cache-frame.ts`). Re-emit is impossible by
  * construction, not by a flag: `receiveInvalidationBroadcast` is the only entry point that
  * suppresses it, and `emit` is not a public parameter.

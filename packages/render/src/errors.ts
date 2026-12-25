@@ -3,7 +3,12 @@
  * (axiom 4), identical in the terminal, the browser overlay and `--json`.
  */
 
-import { registerErrorCodes, UltimateError } from '@ultimat3/core';
+import {
+  isFixShellSafe,
+  registerErrorCodes,
+  renderFixShellArg,
+  UltimateError,
+} from '@ultimat3/core';
 
 export const RENDER_ERROR_CODES = [
   'X_ROUTE_MODE_INVALID',
@@ -341,3 +346,17 @@ export class AssetMissingError extends UltimateError {
     });
   }
 }
+
+const ROUTE_FOLDER = /(?<=^|\/)(?:\[([\w.-]+)\]|\(([\w.-]+)\))(?=\/|$)/g;
+
+/**
+ * A route file as one shell word of a printed command: verbatim, single-quoted for its own folders,
+ * else `placeholder`. `[id]`, `[...slug]` and `(group)` are what a shell reads as a pattern, so
+ * core's `renderFixShellArg` refuses them, and every fix about a dynamic page named a placeholder.
+ */
+export const routeFileArg = (file: string, placeholder: string): string => {
+  const named = file.replace(ROUTE_FOLDER, '$1$2');
+  return named !== file && isFixShellSafe(named)
+    ? `'${file}'`
+    : renderFixShellArg(file, placeholder);
+};

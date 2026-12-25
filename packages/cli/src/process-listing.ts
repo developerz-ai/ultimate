@@ -16,12 +16,20 @@ export interface ProcessEnviron {
   readonly parent?: number;
 }
 
+/** This process's pid as `/proc` numbers it: the first field of its own `stat`. */
+const procfsSelf = async (): Promise<number> =>
+  Number.parseInt(await Bun.file('/proc/self/stat').text(), 10);
+
 /** Linux: every process's start-time environment is a file. Unreadable ones are not ours. */
 export async function procfsProcesses(
   /** Read the parent of a process whose environment holds this — the step's tag variable. */
   marker: string,
+  selfPid: () => Promise<number> = procfsSelf,
 ): Promise<readonly ProcessEnviron[] | undefined> {
   if (!(await Bun.file('/proc/self/environ').exists())) return undefined;
+  // A /proc of another pid namespace (`unshare --pid` without a mount of its own) lists other
+  // numbers than `kill` takes: nothing in it is known to be ours. Not `undefined`: `ps` reads it too.
+  if ((await selfPid()) !== process.pid) return [];
   const out: ProcessEnviron[] = [];
   for await (const entry of new Bun.Glob('[0-9]*').scan({ cwd: '/proc', onlyFiles: false })) {
     const pid = Number(entry);

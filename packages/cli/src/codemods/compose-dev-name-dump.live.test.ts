@@ -4,6 +4,7 @@
 // like the scratch one survives every check. Skipped with no docker or image.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import { DUMP_CHECK } from './compose-dev-name-refusal';
 
 // The plain Postgres the test services already pull (docker/docker-compose.test.yml), digest and
@@ -29,63 +30,73 @@ const ready =
   docker(['info', '--format', '{{.ID}}']).exitCode === 0 &&
   docker(['image', 'inspect', IMAGE]).exitCode === 0;
 const name = `xtest-dump-${crypto.randomUUID()}`;
-let started = false;
 
+// By the name alone, never only after a clean start: a `run` cut short may still have made it. And
+// with its volume, which the image declares: `rm --force` alone left one Postgres cluster a run.
 afterAll(() => {
-  if (started) docker(['rm', '--force', name]);
-});
+  if (!ready) return;
+  const mounts = docker(['inspect', '--format', '{{range .Mounts}}{{println .Name}}{{end}}', name]);
+  docker(['rm', '--force', '--volumes', name]);
+  const volumes = mounts.stdout.toString().trim().split('\n');
+  expect(volumes.filter((one) => docker(['volume', 'inspect', one]).exitCode === 0)).toEqual([]);
+}, paced(TIMEOUT));
 
 test('the test services pin a plain postgres image this test can run', () => {
   expect(IMAGE).toStartWith('postgres:');
 });
 
 describe('live · compose-dev-name, the dump is proven before down', () => {
-  test.skipIf(!ready)('a truncated dump lists but fails the check; the whole one passes', () => {
-    const run = docker(['run', '-d', '--rm', '--name', name, '-e', 'POSTGRES_PASSWORD=x', IMAGE]);
-    started = run.exitCode === 0;
-    expect(run.exitCode).toBe(0);
-    // The image's init server listens on its socket only: TCP answering is the real server.
-    const wait = 'until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done';
-    expect(docker(['exec', name, 'sh', '-c', wait]).exitCode).toBe(0);
-    const psql = (db: string, sql: string) =>
-      docker(['exec', name, 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', db, '-Atc', sql]);
-    // The user's own databases, named as the scratch one is or starting like it, each with a row.
-    const theirs = ['x_dump_check', 'x_dump_check_keep'];
-    for (const db of theirs) {
-      expect(psql('postgres', `create database ${db}`).exitCode).toBe(0);
-      expect(psql(db, "create table sentinel as select 'mine' as v").exitCode).toBe(0);
-    }
-    const seed =
-      'create table rows as select g as id, md5(g::text) as body from generate_series(1, 20000) g';
-    expect(
-      docker(['exec', name, 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-c', seed]).exitCode,
-    ).toBe(0);
-    const dump = docker([
-      'exec',
-      name,
-      'pg_dump',
-      '-U',
-      'postgres',
-      '-h',
-      '127.0.0.1',
-      '-Fc',
-      'postgres',
-    ]);
-    expect(dump.exitCode).toBe(0);
-    const whole = new Uint8Array(dump.stdout);
-    const cut = whole.slice(0, Math.floor(whole.length * 0.6));
+  // Its own deadline: a dozen `docker` calls and a cold Postgres run just under bun's 5 s default on
+  // an idle machine and up to 10 s on a loaded one, where bun killed whichever call was running.
+  test.skipIf(!ready)(
+    'a truncated dump lists but fails the check; the whole one passes',
+    () => {
+      const run = docker(['run', '-d', '--rm', '--name', name, '-e', 'POSTGRES_PASSWORD=x', IMAGE]);
+      expect(run.exitCode).toBe(0);
+      // The image's init server listens on its socket only: TCP answering is the real server.
+      const wait = 'until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done';
+      expect(docker(['exec', name, 'sh', '-c', wait]).exitCode).toBe(0);
+      const psql = (db: string, sql: string) =>
+        docker(['exec', name, 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', db, '-Atc', sql]);
+      // The user's own databases, named as the scratch one is or starting like it, each with a row.
+      const theirs = ['x_dump_check', 'x_dump_check_keep'];
+      for (const db of theirs) {
+        expect(psql('postgres', `create database ${db}`).exitCode).toBe(0);
+        expect(psql(db, "create table sentinel as select 'mine' as v").exitCode).toBe(0);
+      }
+      const seed =
+        'create table rows as select g as id, md5(g::text) as body from generate_series(1, 20000) g';
+      expect(
+        docker(['exec', name, 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-c', seed]).exitCode,
+      ).toBe(0);
+      const dump = docker([
+        'exec',
+        name,
+        'pg_dump',
+        '-U',
+        'postgres',
+        '-h',
+        '127.0.0.1',
+        '-Fc',
+        'postgres',
+      ]);
+      expect(dump.exitCode).toBe(0);
+      const whole = new Uint8Array(dump.stdout);
+      const cut = whole.slice(0, Math.floor(whole.length * 0.6));
 
-    const list = docker(['exec', '-i', name, 'pg_restore', '--list'], cut);
-    expect(list.exitCode).toBe(0);
-    expect(docker(['exec', '-i', name, 'sh', '-c', DUMP_CHECK], cut).exitCode).not.toBe(0);
-    expect(docker(['exec', '-i', name, 'sh', '-c', DUMP_CHECK], whole).exitCode).toBe(0);
-    for (const db of theirs)
-      expect(psql(db, 'select v from sentinel').stdout.toString()).toBe('mine\n');
-    // Each check dropped the one database it created, and no other.
-    const left = psql(
-      'postgres',
-      "select datname from pg_database where datname like 'x_dump_check%' order by 1",
-    );
-    expect(left.stdout.toString()).toBe(`${theirs.join('\n')}\n`);
-  });
+      const list = docker(['exec', '-i', name, 'pg_restore', '--list'], cut);
+      expect(list.exitCode).toBe(0);
+      expect(docker(['exec', '-i', name, 'sh', '-c', DUMP_CHECK], cut).exitCode).not.toBe(0);
+      expect(docker(['exec', '-i', name, 'sh', '-c', DUMP_CHECK], whole).exitCode).toBe(0);
+      for (const db of theirs)
+        expect(psql(db, 'select v from sentinel').stdout.toString()).toBe('mine\n');
+      // Each check dropped the one database it created, and no other.
+      const left = psql(
+        'postgres',
+        "select datname from pg_database where datname like 'x_dump_check%' order by 1",
+      );
+      expect(left.stdout.toString()).toBe(`${theirs.join('\n')}\n`);
+    },
+    paced(2 * TIMEOUT),
+  );
 });

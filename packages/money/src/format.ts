@@ -3,7 +3,7 @@
  * JPY renders without decimals and KWD with three, without a per-locale special case.
  */
 
-import { assertLocale, cachedFormatter } from '@ultimat3/core';
+import { assertLocale, cachedFormatter } from '@ultimat3/core/page';
 import { exponentOf } from './currency';
 import { fractionDigitsInvalid } from './errors';
 import { type Money, toDecimalString } from './money';
@@ -75,13 +75,17 @@ export function currencySymbol(currency: string, locale: string): string {
   return parts.find((part) => part.type === 'currency')?.value ?? currency;
 }
 
-/** Digits only, no symbol — for editable inputs and CSV exports. */
+/**
+ * Digits only, no symbol and no grouping — for editable inputs and CSV exports. The decimal mark is
+ * the one the locale puts in a PRICE: `en-DE` writes `€19.99` and the plain number `19,99`, and a
+ * box holding `19,99` beside that price is text `parseAmount` refuses, since it reads the price's.
+ */
 export function formatMoneyDecimal(amount: Money, locale: string): string {
   const digits = moneyScale(amount);
   const tag = assertLocale(locale);
   // Through the same cache as `formatterFor`, for the same reason: this took the caller's raw
   // locale too, and a second way to build a formatter in one file is a second place to forget.
-  return cachedFormatter(
+  const formatter = cachedFormatter(
     decimalCache,
     `${tag}|${digits}`,
     () =>
@@ -91,7 +95,12 @@ export function formatMoneyDecimal(amount: Money, locale: string): string {
         maximumFractionDigits: digits,
         useGrouping: false,
       }),
-  ).format(exactDecimal(amount));
+  );
+  const mark = formatMoneyParts(amount, tag).find((part) => part.type === 'decimal')?.value;
+  return formatter
+    .formatToParts(exactDecimal(amount))
+    .map((part) => (part.type === 'decimal' && mark !== undefined ? mark : part.value))
+    .join('');
 }
 
 /**

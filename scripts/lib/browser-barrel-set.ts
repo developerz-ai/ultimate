@@ -141,6 +141,12 @@ export interface ExcludedImport {
   readonly excluded: string;
 }
 
+/** Whether `source` imports `name`, a text that only names the import — a printed fix — not counted. */
+const imports = (path: string, source: string, name: string): boolean =>
+  new Bun.Transpiler({ loader: path.endsWith('.tsx') ? 'tsx' : 'ts' })
+    .scanImports(source)
+    .some((one) => one.path === name || one.path.startsWith(`${name}/`));
+
 /**
  * Every import of an excluded package (a program or a Bun-only library) from a package that is NOT
  * excluded — the soundness condition of the exclusion above, and the one thing that could turn it
@@ -162,7 +168,7 @@ export function excludedImports(root: string): readonly ExcludedImport[] {
     const source = readFileSync(join(root, posix), 'utf8');
     for (const target of named) {
       const pattern = `(?:from|import|require)\\s*\\(?\\s*['"]${target.name}(?:/[\\w./-]+)?['"]`;
-      if (!new RegExp(pattern).test(source)) continue;
+      if (!new RegExp(pattern).test(source) || !imports(posix, source, target.name)) continue;
       found.set(`${importer} ${target.dir}`, { importer, excluded: target.dir });
     }
   }

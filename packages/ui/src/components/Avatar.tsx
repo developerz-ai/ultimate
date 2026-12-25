@@ -3,7 +3,7 @@
 // never shift layout or duplicate the name to a screen reader.
 
 import type { JSX } from '@solidjs/web';
-import { safeUrl } from '@ultimat3/core';
+import { safeUrl } from '@ultimat3/core/page';
 import { cx } from '../cx';
 import { useUi } from '../theme/context';
 import styles from './Avatar.module.scss';

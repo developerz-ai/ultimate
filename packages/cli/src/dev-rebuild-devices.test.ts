@@ -41,6 +41,8 @@ export const twin = deviceSocket({
 });
 `,
 };
+/** The refused declaration's file, at the line that makes the call. */
+const IN_TWIN = /devices\/twin\.ts:3:\d+$/;
 /** Generous and explicit, for the reason `cmd-dev.test.ts` gives: a hang reports as a hang. */
 const BOOT_TIMEOUT_MS = 60_000;
 
@@ -139,9 +141,7 @@ const save = (generation: string): Promise<string> => write(LINK, link(generatio
 
 describe('unit · x dev serves a saved deviceSocket', () => {
   test('a second declaration of the path in one scan is refused at its own file', () => {
-    const twin = booted().findings.find((finding) =>
-      (finding.at ?? '').endsWith('devices/twin.ts'),
-    );
+    const twin = booted().findings.find(({ at }) => IN_TWIN.test(at ?? ''));
     expect(twin?.code).toBe('X_CONFIG_INVALID');
     expect(twin?.cause).toContain('already declares');
   });
@@ -160,7 +160,7 @@ describe('unit · x dev serves a saved deviceSocket', () => {
       // The re-evaluated module declared its path again and was NOT refused as a duplicate.
       expect(
         booted()
-          .findings.filter((finding) => !(finding.at ?? '').endsWith('devices/twin.ts'))
+          .findings.filter(({ at }) => !IN_TWIN.test(at ?? ''))
           .map((finding) => finding.code),
       ).not.toContain('X_CONFIG_INVALID');
       expect(booted().findings.map((finding) => finding.code)).not.toContain(

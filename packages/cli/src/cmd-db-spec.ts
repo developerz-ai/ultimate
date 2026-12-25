@@ -1,7 +1,6 @@
 // `x db`'s declaration, apart from its body: the parser, `x help` and the `errors` step
 // read it without loading `cmd-db.ts`, which `registry.ts` imports only when the command runs.
 
-import { BRANCH_SUBCOMMANDS } from './db-branch';
 import type { CommandSpec } from './parse';
 
 export const DB_SUBCOMMANDS = [
@@ -16,6 +15,16 @@ export const DB_SUBCOMMANDS = [
   'recount',
   'status',
 ] as const;
+
+/**
+ * The closed set `x db branch` takes as its first positional, and the reason a branch name can no
+ * longer be mistaken for one. `x db branch <name>` read its argument as a name, so `x db branch
+ * ls` — a fix line three shipped errors hand out — cloned a database called `ls`.
+ *
+ * `reap` is deliberately absent: a nightly sweep is a `task` (`reapBranches` from `@ultimat3/db`),
+ * and a CLI verb for it would be a second path to one job with a max-age nobody can default.
+ */
+export const BRANCH_SUBCOMMANDS = ['list', 'create', 'delete'] as const;
 
 export const dbSpec: CommandSpec = {
   name: 'db',

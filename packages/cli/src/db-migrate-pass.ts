@@ -5,9 +5,10 @@
 import type { DriftDifference, DriftReport } from '@ultimat3/db';
 import type { CatalogDescription } from '@ultimat3/db/schema-dump';
 import { unexpectedObjects } from '@ultimat3/db/schema-dump';
-import { migrateThroughDev } from './db-migrate-through-dev';
+import { migrateThroughDev, type PostJson } from './db-migrate-through-dev';
 import { liveObjectDrift } from './db-object-drift';
-import { liveDevLockChecked } from './dev-lock-live';
+import type { DevLock } from './dev-lock-file';
+import { besideDev } from './dev-lock-live';
 import { resolveServices } from './runtime-bindings';
 import { runMigrations } from './serve';
 
@@ -24,28 +25,36 @@ export interface MigratePass {
   objects(expected: CatalogDescription): Promise<readonly DriftDifference[]>;
 }
 
-export async function migratePass(root: string, env: Env): Promise<MigratePass> {
+export async function migratePass(root: string, env: Env, post?: PostJson): Promise<MigratePass> {
   const services = resolveServices(root, env);
-  const holder =
-    services.db.mode === 'embedded' ? await liveDevLockChecked(services.stateDir) : undefined;
-  if (holder !== undefined) {
+  const ask = async (holder: DevLock): Promise<MigratePass> => {
     const { drift, catalog, storage, ...report } = await migrateThroughDev(
       holder,
       services.stateDir,
+      post,
     );
     return {
       ...report,
       drift: { ok: drift.length === 0, differences: drift },
       objects: async (expected) => [...unexpectedObjects(catalog, expected), ...storage],
     };
-  }
-  const { report, drift } = await runMigrations({ root, env });
-  return {
-    applied: report.applied.map((entry) => entry.id),
-    skipped: report.skipped.length,
-    appVersion: report.appVersion,
-    durationMs: report.durationMs,
-    drift,
-    objects: (expected) => liveObjectDrift(root, env, expected),
   };
+  const own = async (): Promise<MigratePass> => {
+    const { report, drift } = await runMigrations({ root, env });
+    return {
+      applied: report.applied.map((entry) => entry.id),
+      skipped: report.skipped.length,
+      appVersion: report.appVersion,
+      durationMs: report.durationMs,
+      drift,
+      // A second open: an `x dev` that waited for the first has the directory by now, and answers
+      // with a pass that has nothing left to apply.
+      objects: (expected) =>
+        besideDev(services, {
+          ask: async (holder) => (await ask(holder)).objects(expected),
+          own: () => liveObjectDrift(root, env, expected),
+        }),
+    };
+  };
+  return besideDev(services, { ask, own });
 }

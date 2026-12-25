@@ -27,7 +27,7 @@ export interface GuardRefreshOptions {
   readonly probe?: TagProbe;
   /** The shipped guard names; the CLI's `SHIPPED` list unless a test names its own. */
   readonly shipped?: readonly string[];
-  /** The guard modules that import a helper stem; read off the tree unless a test answers. */
+  /** The guards that carry a helper stem; read off the tree unless a test answers. */
   readonly importers?: (stem: string) => Promise<readonly string[]>;
 }
 
@@ -111,18 +111,31 @@ export async function releaseBounds(
     : { latest: latest.version, previous: below.version };
 }
 
-/** The shipped guard modules that import `./guard-<stem>`, read off the working tree. */
-const treeImporters =
+/**
+ * The shipped guards whose text holds `./guard-<stem>`, read off the working tree: imported, or read
+ * as text (`new URL('./guard-<stem>.ts', …)`), by the guard or by a helper it carries.
+ */
+export const treeImporters =
   (root: string, shipped: readonly string[]) =>
   async (stem: string): Promise<readonly string[]> => {
-    const names: string[] = [];
-    for (const name of shipped) {
-      const file = Bun.file(`${root}/${GUARD_TEMPLATE_DIR}/guard-${name}.ts`);
-      if ((await file.exists()) && (await file.text()).includes(`from './guard-${stem}'`)) {
-        names.push(name);
+    const texts = new Map<string, string>();
+    for await (const file of new Bun.Glob('guard-*.ts').scan({
+      cwd: `${root}/${GUARD_TEMPLATE_DIR}`,
+    })) {
+      if (file.endsWith('.test.ts')) continue;
+      const text = await Bun.file(`${root}/${GUARD_TEMPLATE_DIR}/${file}`).text();
+      texts.set(file.slice('guard-'.length, -'.ts'.length), text);
+    }
+    const holders = new Set([stem]);
+    // A set grows while it is walked: a helper found here is asked about in its turn.
+    for (const held of holders) {
+      for (const [name, text] of texts) {
+        if (text.includes(`'./guard-${held}'`) || text.includes(`'./guard-${held}.ts'`)) {
+          holders.add(name);
+        }
       }
     }
-    return names;
+    return shipped.filter((name) => name !== stem && holders.has(name));
   };
 
 /** `git diff --name-only` over the templates: two tags, or one tag against the working tree. */
@@ -153,11 +166,11 @@ export function guardRefreshFinding(gap: GuardRefreshGap): Finding {
   // Literal paths and one quoted tag per position: the fix-line rules read these statically.
   return {
     code: 'X_DOC_GUARD_REFRESH_UNSTATED',
-    cause: `${GUARD_REFRESH_PAGE} names no row for ${missing.length} shipped guard template(s) that changed in ${rangeName(change)}: ${missing.join(', ')} — every app runs the new rule on its next install and may meet findings it never had, while an app still holding a copy in guards/ keeps the old one until x upgrade migrates it`,
+    cause: `${GUARD_REFRESH_PAGE} names no row for ${missing.length} shipped guard template(s) that changed in ${rangeName(change)}: ${missing.join(', ')} — every app runs the new rule on its next install and may meet findings it never had, while an app still holding a copy in guards/ keeps the old one until the copy goes`,
     fix:
       change.to === undefined
-        ? `git diff --name-only ${quoteArg(`v${change.from}`)} -- packages/cli/src/templates/   # then a row in wiki/Upgrading.md naming each guard the cause lists, what it now reports, and that the upgrade command migrates a copy to ${target}; rerun: bun run changelog-check --json`
-        : `git diff --name-only ${quoteArg(`v${change.from}`)} ${quoteArg(`v${change.to}`)} -- packages/cli/src/templates/   # then a row in wiki/Upgrading.md naming each guard the cause lists, what it now reports, and that the upgrade command migrates a copy to ${target}; rerun: bun run changelog-check --json`,
+        ? `git diff --name-only ${quoteArg(`v${change.from}`)} -- packages/cli/src/templates/   # then a row in wiki/Upgrading.md naming each guard the cause lists, what it now reports, and that a copy in guards/ keeps the rule from before ${target} until the command of its X_GUARD_VENDORED removes it; rerun: bun run changelog-check --json`
+        : `git diff --name-only ${quoteArg(`v${change.from}`)} ${quoteArg(`v${change.to}`)} -- packages/cli/src/templates/   # then a row in wiki/Upgrading.md naming each guard the cause lists, what it now reports, and that a copy in guards/ keeps the rule from before ${target} until the command of its X_GUARD_VENDORED removes it; rerun: bun run changelog-check --json`,
     at: GUARD_REFRESH_PAGE,
   };
 }

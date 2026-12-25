@@ -1,7 +1,14 @@
 // The ONE scheduling rule the gate has: the static steps run beside the serial suites instead of
 // before them (#14). What is pinned is the order a reader sees — unchanged — and the overlap itself.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+// why: Bun ships no temp-directory primitive and no recursive delete.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
+import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { defaultWorkers, sharedWorkers } from './test-workers';
 import { runVerify as runWithBudget } from './verify-run';
 import type { VerifyContext, VerifyStep } from './verify-step';
@@ -54,6 +61,12 @@ function recordingSteps(
     },
   }));
 }
+
+/** Where `line` is in the log, which must hold it: `indexOf` answers -1, below every position. */
+const at = (log: readonly string[], line: string): number => {
+  expect(log).toContain(line);
+  return log.indexOf(line);
+};
 
 describe('unit · the static steps overlap the serial suites', () => {
   test('the table reads in declared order, whatever order the steps finished in', async () => {
@@ -193,6 +206,51 @@ describe('unit · without live, the static steps overlap the first serial suite 
       only: ['typecheck', 'e2e'],
     });
     expect(log).toEqual(['start typecheck', 'end typecheck', 'start e2e', 'end e2e']);
+  });
+});
+
+// `x exercise` is one child on a scratch database of its own. An app waited for it alone: 6.6 s of
+// `examples/dummy`'s gate, 1.4-2.7 s of a fresh scaffold's (CI, 2026-12-24).
+describe('unit · in an app, exercise runs beside the serial suites', () => {
+  let app = '';
+  beforeAll(async () => {
+    app = await mkdtemp(join(tmpdir(), 'ultimate-verify-overlap-app-'));
+    await Bun.write(join(app, APP_CONFIG_FILE), 'export {};\n');
+  });
+  afterAll(() => rm(app, { recursive: true, force: true }));
+
+  test('it starts with live, and e2e still waits for live and job', async () => {
+    const log: string[] = [];
+    const holds = [
+      { step: 'live', started: 'exercise' },
+      { step: 'exercise', started: 'e2e' },
+    ];
+    const result = await runVerify(recordingSteps(log, holds), { root: app, runner });
+    expect(at(log, 'start exercise')).toBeGreaterThan(at(log, 'end contract'));
+    expect(at(log, 'start exercise')).toBeLessThan(at(log, 'end live'));
+    // Held open until `e2e` started: the browser suite does not wait for it either.
+    expect(at(log, 'start e2e')).toBeLessThan(at(log, 'end exercise'));
+    // The suites that share an app's services keep their order.
+    expect(at(log, 'end live')).toBeLessThan(at(log, 'start job'));
+    expect(at(log, 'end job')).toBeLessThan(at(log, 'start e2e'));
+    // Joined before `drift`, which stays after `e2e`; the table keeps the declared order.
+    expect(at(log, 'end exercise')).toBeLessThan(at(log, 'start drift'));
+    expect(at(log, 'end e2e')).toBeLessThan(at(log, 'start drift'));
+    expect(result.steps?.map((step) => step.name)).toEqual([...VERIFY_STEP_NAMES]);
+  });
+
+  test('alone, or with no suite to run beside, it is an ordinary step in its turn', async () => {
+    for (const only of [['exercise'], ['lint', 'exercise', 'drift']] as const) {
+      const log: string[] = [];
+      await runVerify(recordingSteps(log), { root: app, runner, only });
+      expect(log).toEqual(only.flatMap((name) => [`start ${name}`, `end ${name}`]));
+    }
+  });
+
+  test('a package monorepo has no app to exercise: the step keeps its turn there', async () => {
+    const log: string[] = [];
+    await runVerify(recordingSteps(log), { root: '/nonexistent', runner });
+    expect(at(log, 'end job')).toBeLessThan(at(log, 'start exercise'));
   });
 });
 

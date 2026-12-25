@@ -332,3 +332,95 @@ describe('a change sequence that skipped', () => {
     await app.node.stop();
   });
 });
+
+describe('a channel whose row loader never answers', () => {
+  test('ends its own socket with a policy close; a sign-out elsewhere is still acted on', async () => {
+    let answers = true;
+    channel('reauth-stuck', {
+      params: ['roomId'],
+      policy: { ...ownOrg, run: () => ({ allowed: true }) as const },
+      row: () => (answers ? { id: 'r1' } : new Promise(() => undefined)),
+      events: true,
+    });
+    let dialled = 0;
+    const { node, clock, dial, send } = rig(async () => {
+      dialled += 1;
+      const signedOut = dialled === 2;
+      return {
+        actor: alice,
+        expiresAt: 1_000,
+        refresh: async () => (signedOut ? null : { actor: alice, expiresAt: 1_000_000 }),
+      };
+    });
+    await node.start();
+    const [stuck, other] = [await dial(), await dial()];
+    const closes = new Map([stuck, other].map((ws) => [ws, spyOn(ws, 'close')]));
+    await send(
+      stuck,
+      subscribe('c1', { kind: 'channel', channel: 'reauth-stuck', params: { roomId: 'r1' } }),
+    );
+    expect(acks(stuck)).toEqual([]);
+    answers = false;
+    clock.advance(2_000);
+    await intervals(1);
+    expect(closes.get(other)).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(10_000);
+    await microtasks();
+    await microtasks();
+    for (const ws of [stuck, other]) {
+      expect(closes.get(ws)).toHaveBeenCalledWith(1008, 'grant expired');
+    }
+    await node.stop();
+  });
+
+  // Two channels and two queries, each slower than half the deadline: none of them is silence.
+  test('a socket whose many seats are only slow keeps every one of them', async () => {
+    let slow = false;
+    const asked: (() => void)[] = [];
+    const wait = (): Promise<void> =>
+      slow ? new Promise((resolve) => asked.push(resolve)) : Promise.resolve();
+    channel('reauth-slow', {
+      params: ['roomId'],
+      policy: { ...ownOrg, run: () => ({ allowed: true }) as const },
+      row: () => wait().then(() => ({ id: 'r' })),
+      events: true,
+    });
+    const { node, registry, clock, dial, send } = rig(async () => ({
+      actor: alice,
+      expiresAt: 1_000,
+      refresh: async () => ({ actor: alice, expiresAt: 1_000_000 }),
+    }));
+    registry.register({ ...orgFeed, name: 'slowFeed', authorize: wait });
+    await node.start();
+    const ws = await dial();
+    const close = spyOn(ws, 'close');
+    for (const roomId of ['r1', 'r2']) {
+      await send(
+        ws,
+        subscribe(roomId, { kind: 'channel', channel: 'reauth-slow', params: { roomId } }),
+      );
+      await send(
+        ws,
+        subscribe(`q-${roomId}`, {
+          kind: 'query',
+          qid: 'slowFeed',
+          input: { roomId },
+          cursor: null,
+        }),
+      );
+    }
+    expect(acks(ws)).toEqual([]);
+    slow = true;
+    clock.advance(2_000);
+    await intervals(1);
+    for (let seat = 1; seat <= 4; seat += 1) {
+      expect(asked).toHaveLength(seat);
+      jest.advanceTimersByTime(6_000);
+      asked[seat - 1]?.();
+      await microtasks();
+    }
+    expect(close).not.toHaveBeenCalled();
+    expect(node.sockets.get(ws.data.socketId)?.topics.size).toBe(2);
+    await node.stop();
+  });
+});

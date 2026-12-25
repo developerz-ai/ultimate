@@ -308,6 +308,7 @@ describe('the action projection', () => {
     const composite = factFor('archiveSourcesPost');
     expect(composite?.policy).toBe('and(post:archive, org:administer)');
     expect(composite?.permissions).toEqual(['org:administer', 'post:archive']);
+    expect(composite?.policyTree).toEqual({ and: ['post:archive', 'org:administer'] });
     expect(fact?.cacheInvalidates).toEqual(['feed', 'post']);
     expect(fact?.input).toMatchObject({ type: 'object' });
     expect(fact?.output).toMatchObject({ type: 'object' });
@@ -393,6 +394,7 @@ describe('the query and job projections', () => {
         events: true,
         policy: expect.stringContaining('post:read'),
         permissions: ['org:administer', 'post:read'],
+        policyTree: { and: ['post:read', 'org:administer'] },
       },
     ]);
   });

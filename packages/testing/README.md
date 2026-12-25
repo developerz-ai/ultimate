@@ -40,7 +40,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `seed-writer.ts` | `entitySeedWriter({ entities, client })` or `({ entities, driver? })` — the `SeedWriter` that writes a graph through each entity's own repository: Postgres or PGlite through a client, or a driver. `@ultimat3/entity` loads on the first write. `snapshot(rows)`, required on every `SeedWriter`, reads rows back as one digest each (`md5(t::text)` over a client), `null` for a row gone |
 | `exercise.ts` | `runExercisePass({ entities, writer, roles, seed?, overrides?, only? })` — every registered action, query and job once, each on its own committed tenant pair, one `ExerciseRecord` per primitive, the tenant proof's verdict on its `tenant`. What `x exercise` runs, always with a `seed`; omitted, each pass draws one, for several passes on one database |
 | `exercise-route-subjects.ts` · `exercise-route-loads.ts` | `routeLoadSubjects()` — every `app/`/`site/` file route with a `load`; handed to `runExercisePass({ …, routes, onRoutes })`, each load runs after the primitives in a tenant pair of its own (an `:id` bound to a seeded row, else the route's `prerender()` sample), one `RouteLoadRecord` each with the statement ceiling, scale and plan proofs |
-| `define-exercise.ts` | `defineExercise({ <name>: { actor, input?, runs? } \| { off: '<why>' } }, { actor?: <entity>, factories?: { <entity name>: defineFactory(…) }, setup?: () => mockFetch(…) \| cassette(…) })` — an app's overrides (the second argument names the entity whose rows are the actors, and the factories that build a table no generated row satisfies — a cross-column `satisfies` — keyed by entity name, unknown ones `X_DECLARATION_UNKNOWN`), `apps/web/exercise.ts`'s one export; a blank `off` is `X_CONTRACT_EXERCISE_UNDECLARED`, an unknown name `X_DECLARATION_UNKNOWN` when the pass runs. An entry's `statements: { max, why }` moves that primitive's statement ceiling (a blank `why` is `X_CONTRACT_EXERCISE_UNDECLARED`, `max` a whole count ≥ 1) |
+| `define-exercise.ts` | `defineExercise({ <name>: { actor, input?, runs? } \| { off: '<why>' } }, { actor?: <entity>, factories?: { <entity name>: defineFactory(…) }, setup?: () => mockFetch(…) \| cassette(…) })` — an app's overrides (the second argument names the entity whose rows are the actors, and the factories that build a table no generated row satisfies — a cross-column `satisfies` — keyed by entity name, unknown ones `X_DECLARATION_UNKNOWN`), `apps/web/exercise.ts`'s one export; a blank `off` is `X_CONTRACT_EXERCISE_UNDECLARED`, an unknown name `X_DECLARATION_UNKNOWN` when the pass runs. An entry's `statements: { max, why }` moves that primitive's statement ceiling (a blank `why` is `X_CONTRACT_EXERCISE_UNDECLARED`, `max` a whole count ≥ 1); its `globalUsers: '<why>'` says every tenant may read the framework's `x_users` through it (a blank one is refused the same way) |
 | `define-exercise-routes.ts` · `exercise-route-override.ts` | `defineExercise(…, { routes: { '<pattern>': { params?, search?, actor?, statements?, empty? } \| { off } } })` — a route load's entry, keyed by its URL pattern: `params`/`search` (values or functions) and an `actor` function (of the seated actor: the app's request-boundary resolution, facts and all) run in the load's own request before the observed call; `off` makes the record `off`; an unknown pattern is `X_DECLARATION_UNKNOWN` before a row; a blank reason `X_CONTRACT_EXERCISE_UNDECLARED`. `empty: '<why>'` on any entry rides the record as `empty` |
 | `exercise-shard.ts` | `runExercisePass({ …, shard: { index, total } })` — the `index`-th of `total` disjoint slices (primitives, then routes, by registry position); ignored beside `only` |
 | `exercise-report.ts` (push) | `{ kind: 'push', host, count }`: each `outbound.request` with vendor `push` the observed call made — a pusher that sends nothing leaves none |
@@ -63,7 +63,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `drill-rollout.ts` · `drill-rollout-verdict.ts` · `drill-output.ts` | `roll-before-migrate`: `startDrillFleet({ beforeMigrate: { rewind, watch } })` migrates, runs the caller's `rewind`, starts the roles `drillRoles(drill, found)` names (`web`, `worker`, `scheduler`, then `sync` on a bus and `replicator` on a logical server; `drillRolesNotPlayed` states the rest) unready and counts each output line naming `watch`; `runRollout` waits for every role to meet the schema, runs `fleet.rollout.migrate()`, asks each `/readyz` — `roles-wait`, `serves-after-migrate`, `one-wait-line` |
 | `drill-load.ts` · `drill-writes.ts` | the load's lanes; `drillWriteTargets` — every action an anonymous POST reaches, each request a fresh seeded draw with the app's `exercise.ts` override, so a job enqueued over HTTP is on the table for `worker-sigkill`/`worker-sigterm` |
 | `drill-sync.ts` | `startDrillSync` — the sync-client lane: `hello`, resubscribe, redial on a drop, every `replay-gap` counted; `sync-resumes` reads it |
-| `tenant-proof-report.ts` | `tenantProofFindings` — one coded finding per crossing (`X_TENANT_LEAK`, `X_TENANT_WRITE_CROSSED`), `tenantFindingLines` the human lines. Paths, tables and seeded ids, never a bound value |
+| `tenant-proof-report.ts` | `tenantProofFindings` — one coded finding per crossing (`X_TENANT_LEAK`, `X_TENANT_WRITE_CROSSED`), `tenantFindingLines` the human lines, `tenantProofWarnings` the crossings of `x_users` alone (red on 34.0.0). Paths, tables and seeded ids, never a bound value |
 | `e2e-a11y.ts` | the accessibility audit's rules: `NAMED_ROLES`, `auditTree`, the in-page probe for `<html lang>` and focus under `aria-hidden` |
 | `e2e-a11y-run.ts` | one `e2eTest`'s audit: read after every navigation and at the end, a reasoned `allow`, findings deduplicated per suite, `X_E2E_A11Y_VIOLATION` |
 | `e2e-a11y-tabs.ts` | the same audit on every raw tab a session builds, failed from the preload's `afterEach`; `allowA11y([{ role, selector, because }])` is its exception |
@@ -520,10 +520,26 @@ seeded row that moved across a B leg is `X_TENANT_WRITE_CROSSED`. Both are red i
 | `unproven` | A's own call was not `reached` |
 | `public` | the policy admits an anonymous caller: read half skipped, write half kept |
 | `global` | a query whose every statement was a repository read of an `entity({ global })` table: no row of A's to miss, write half kept |
-| `unproven` | a query whose A answer held none of A's rows |
-| `proven` | otherwise |
+| `global` | a query whose entry says `globalUsers: '<why>'`, whose answer held nothing else of A's and which read nothing else that could |
+| `unproven` | a query whose A answer held none of A's rows; a framework table it read is named |
+| `proven` | otherwise. With `unjudged: '<tables and why>'` when it touched a framework table the pass holds no row of A's in (`x_sessions`; `x_users` from a job): clean only where the proof could look. A warning in `x exercise`, outside `unprovenMax` |
 
-Absent on `off` and `refused` records. Only `crossed` is red.
+`x_users` is hunted too, though no entity declares it: the pair's actors are rows of it, so A's
+address or id in B's answer is `X_TENANT_LEAK`, and A's row changed by B `X_TENANT_WRITE_CROSSED`,
+each marked `users: true` on its `TenantFinding`. On 33.x those are warnings
+(`tenantProofWarnings`, not `tenantProofFindings`): 33.2.0 was green on them, and 34.0.0 makes them
+red. A's row there proves a query only when everything the query did is accounted for
+(`tenant-evidence.ts`): each statement a read of `x_users` in which every word has a place
+(`users-statement.ts`) or a repository's of a `global` entity, each text of its input a value of A's own
+row, each empty place in its answer that row's own. Anything else is `unproven`, and `reason` names it.
+What the input handed B, whole or in part, is evidence of nothing (`unhanded`). The address A is seated
+under spells A's id, so a query asked by the address is `unproven`; asked by the id, the address beside it
+says that the row was read.
+A directory every tenant may read says why in its entry, `globalUsers`; that excuses the read of
+`x_users`, never the write. `unproven` beside those findings is why 33.2.0 called the same read `unproven`:
+`exercise.unprovenMax` counts it still.
+
+Absent on `off` and `refused` records. Only `crossed` is red, and not by `users: true` alone.
 [Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-tenant-proof).
 
 A reached job is then killed at every step boundary — `crashProof` with its control's input and
@@ -1053,11 +1069,11 @@ test('the counter is reactive', async () => {
 
 **An island with a live hook needs a page.** `liveIslandPage()` names the sync target the socket
 dials and hands over the `WebSocket` it dials with; without it the mount is `X_SYNC_UNCONFIGURED`.
-The test is the node: `open()` the socket, read `frames()`, `deliver()` an answer.
+The test is the node: `accept()` the socket, read `frames()`, `deliver()` an answer.
 
 ```ts
 import { buildIslands } from '@ultimat3/cli';
-import { liveIslandPage, mountIsland } from '@ultimat3/testing';
+import { expect, liveIslandPage, mountIsland } from '@ultimat3/testing';
 
 using page = liveIslandPage();
 using island = await mountIsland({
@@ -1066,7 +1082,10 @@ using island = await mountIsland({
   file: 'apps/web/app/feed/feed.island.tsx',
   globals: { WebSocket: page.WebSocket },
 });
-page.sockets[0]?.open();               // the client says hello and sends what it subscribed to
+// The island dials some turns after its mount: `accept()` waits for that, opens the socket, and
+// answers it once the client has said hello and sent what it subscribed to.
+const socket = await page.accept();
+expect(socket.frames().map((frame) => frame.type)).toContain('subscribe');
 ```
 
 The reference app's `feed.island.test.ts` is a whole one: rows, a patch, a write made offline.
@@ -1231,6 +1250,8 @@ export const settingsStates = defineIslandStates({
       props: { quota: { used: 120, limit: 100 } },
       routes: [{ match: 'GET /api/quota', respond: { kind: 'json', body: { used: 120 } } }],
       themes: ['dark'],                      // both, when the key is absent
+      // when a timer leads to the state, wait until this answers true:
+      // until: "document.querySelector('p')?.textContent === 'Three results'",
     },
   ],
 });
@@ -1317,7 +1338,7 @@ on Linux, the app bundles on macOS, Chrome under `%ProgramFiles%` / `%ProgramFil
 | `E2E_APP_START_MS` | derived: `startE2eApp()` at its default deadline — `x db reset`, `x db seed` and `/readyz` (wall-clock), each its whole 90 s, then a refused boot's stop |
 | `E2E_APP_STOP_MS` | derived: an e2e app's `stop()` — SIGTERM, the app's own drain at the defaults (readiness grace + `drain.deadlineMs`), then SIGKILL, then the app supervisor's two replies (`SUPERVISOR_REPLY_MS` each). Bounded: a wedged app no longer holds the hook forever |
 | `CdpLaunchAttempt` | one unanswered start, in `X_CDP_LAUNCH_FAILED`'s `meta.attempts`: `why` (`deadline` \| `closed` \| `spawn` — the binary could not be started at all), `waitedMs`, `exitCode` (`null` when killed), `stderr` (its last lines), `detail` (what the launcher saw end it: the refused dial and its endpoint, the call that timed out, the spawn error) |
-| `leaseE2eBrowser(key, open)` | ONE browser for every suite of the process that asks by `key`: `{ opened, release() }`, opened by the first, each suite its own tab. Closed by the last holder out — or, once a preload has called `closeE2eBrowsersAtRunEnd()`, at the run's end (Bun fires no `exit` under `bun test`, and runs one file to its end before loading the next) |
+| `leaseE2eBrowser(key, open)` | ONE browser for every suite of the process that asks by `key`: `{ opened, release() }`, opened by the first, each suite its own tab. A later suite that finds it dead (Bun ends every process of the run when a test runs out of time) gets one new browser. Closed by the last holder out — or, once a preload has called `closeE2eBrowsersAtRunEnd()`, at the run's end (Bun fires no `exit` under `bun test`, and runs one file to its end before loading the next) |
 | `LaunchedBrowser.close()` · `E2eBrowser.close()` | THE close, a promise, always awaited: the process, its whole process group (on Windows its process tree, `taskkill /T /F`), and only then its profile directory — removed again while something re-creates it, bounded — and Chrome's `com.google.Chrome.XXXXXX` singleton-socket directory beside it, when it holds nothing but singleton files. There is no synchronous close |
 
 Every hook that opens or closes a browser derives its deadline from these — the open, the close,
@@ -1332,7 +1353,8 @@ their declarations, and refuses a literal, a missing deadline or a sum without t
 
 `As of 2026-12`. Two free functions over the e2e browser's session, never members of `E2eSession`
 (an app may implement that shape itself): `deliverPush(session, { origin, data, scope?, tab?,
-timeoutMs? })` runs the `push` listener of the page's active service worker on `origin`, and
+timeoutMs? })` runs the `push` listener of the page's active service worker on `origin` and resolves
+once that event is over (a listener that fails is `X_TEST_PUSH_EVENT_FAILED`), and
 `grantPermissions(session, { origin, permissions, context? })` grants what a headless profile never
 grants by itself — `notifications`, without which the listener's `showNotification` rejects.
 
@@ -1345,7 +1367,13 @@ await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
 const origin = new URL(page.url()).origin;
 await grantPermissions(session, { origin, permissions: ['notifications'] });
 await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+const shown = await page.evaluate(
+  'navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((all) => all.map((n) => n.title))',
+);
 ```
+
+Read the notification after it, once. `getNotifications()` deletes what is stored and not on display
+yet, so a read while the listener is still showing one can remove it for good.
 
 `permissions` is the whole set for that origin and context: a later call replaces it, so grant
 `notifications` and `geolocation` in one call. A session the harness did not build is
@@ -1514,16 +1542,16 @@ whitespace or an empty token. A NATS server refuses the first, misroutes or lose
 
 | In a test | The answer |
 |---|---|
-| a call to a mock or an `allowHost` an earlier test left | `X_TEST_NETWORK_SEALED`. Each ends with the test that made it, one made in `beforeAll` with its file; a preload's is every file's |
+| a call, or a lookup of a host, that only a mock or an `allowHost` of an earlier test answers | `X_TEST_NETWORK_SEALED`. Each ends with the test that made it, one made in `beforeAll` with its file; a preload's is every file's |
 | `requestLog()` | the calls of this file, never an earlier one's |
 | an `e2eTest` whose page threw an uncaught error | `X_E2E_CONSOLE_ERRORS`. An island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and passes |
 | metadata s3 refuses, on the memory or local disk | `X_INVARIANT`: s3 sends each field as a header, printable ASCII only |
-| a mail recipient that is not one address | `X_MAIL_ADDRESS_INVALID` at `send()` |
+| a mail address that is not one `local@domain`: `to`, `cc`, `bcc`, `replyTo`, or the SMTP `MAIL_FROM` | `X_MAIL_ADDRESS_INVALID` at `send()` |
 | a write Postgres refuses, or one that changes other rows, on the memory entity driver | what Postgres does. `setMemoryParity('warn')` in the preload keeps the 33.x answer and prints `entity.memory.parity` |
 | `defineEval` without a case its baseline records | `X_EVAL_THRESHOLD`: a case that is not run cannot regress |
 | `evalTest` with no cases, or a threshold or a score that is no number † | the test fails: no score is below `NaN` |
 | `toEmitSteps` over one step name taken twice, or a reserved one † | the worker's own error: it refuses that run, and the job dead-letters |
-| `jobDriverConformance`: a driver of your own breaks a rule added in a minor † | the check fails |
+| `jobDriverConformance`, `storageDriverConformance`, `stepStoreConformance`: a driver, disk or store of your own breaks a rule added in a minor † | the check fails |
 
 † `ULTIMATE_TEST_PROOF=warn` prints the warning instead, in `bun test`, `x test` and `x verify`: for these
 three, and for a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and

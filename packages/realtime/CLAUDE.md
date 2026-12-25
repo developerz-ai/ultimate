@@ -57,12 +57,11 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   (`fillWindow().landed`), a forced one exclusively; a position-less read is marked with the
   node's origin and answers that cursor alone below its first patch; a stale entry serves cold
   starts only.
-- **Every question a hot path asks is indexed**: `SubscriptionBook` keeps `#bySocket` and a
-  per-tenant count; `SocketRegistry` keeps `#byTopic`, changed only by `joinTopic`/`leaveTopic`.
-  `reauthorize` calls `book.retenant(socket)`.
+- **Every question a hot path asks is indexed**: `SubscriptionBook` keeps `#bySocket`;
+  `SocketRegistry` keeps `#byTopic`, changed only by `joinTopic`/`leaveTopic`.
 - **A cap is a RESERVATION taken before the first await**: `SubscriptionBook.reserve(socket, sid)`
   decides the sid claim, `maxPerSocket`, `maxPerTenant` and `maxPerActor` in one synchronous step;
-  `ChannelHub.subscribe` does the same for its caps. Released in a `finally`, idempotent.
+  `TopicBridges.reserve` (`channel-bridge.ts`) for a topic, `maxTopicsPerActor` counting DISTINCT ones. Released in a `finally`.
 - **Readiness AND the connection cap are functions on `UpgradeDeps`**, re-asked after
   `authenticate` and right before `server.upgrade`: the recheck sheds with the same 503 +
   `retry-after-ms`, no second `tryAccept()`.
@@ -85,14 +84,11 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **One serial lane per query id (`WindowLock`) is the only thing that orders a fanout**; a lane at
   `maxLaneDepth` (1,024) sheds: window staled, `changesShed` counted. †
 - **Two reads of one entry are ordered by a READ GENERATION**, never an lsn (`QueryEntry.lsn` may be
-  `''`): `entry.generation` / `entry.applied`. The lsn guard answers the other question — a read
-  that resolved behind a change the fanout already folded.
+  `''`); the lsn guard is for a read that resolved behind a change already folded.
 - **One in-flight read per entry**: cold subscribers join it. The share clears on settle and the
   lane applies the result in generation order.
-- **The shared read carries a deadline and frees the SLOT**: `startRead` races it against
-  `DEFAULT_READ_DEADLINE_MS` (30 s; `new LiveQueryRegistry({ readDeadlineMs, schedule })`), rejects
-  joined callers with `X_TIMEOUT` (never an empty window), and puts `stale` back. No "off" spelling;
-  a non-positive or non-finite value takes the default (`query-window.test.ts`).
+- **The shared read carries a deadline and frees the SLOT** (`readDeadlineMs`, 30 s, no "off"): joined
+  callers get `X_TIMEOUT`, never an empty window (`query-window.test.ts`).
 - The retained change window stores **pre-policy** patches; resume re-filters them per subscriber,
   outside the lane, against the live window.
 - **`cursor.ids` needs the node's `sig`** (`cursor-sign.ts`, server-only): checked after window
@@ -148,15 +144,13 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **A socket the node evicts ITSELF goes through `evict(socket, code, reason)`** (the full
   `teardown`), never `sockets.remove`. **`drain()` waits for the presence leaves it started** —
   `evictInChunks` (`drain-evictions.ts`, `DRAIN_EVICT_CHUNK`, `allSettled`).
-- **The idle sweep is armed by `start()`** (`idleTimeoutMs / 4`, floored at 1 s, `.unref()`), on
-  `Clock.monotonic()`. `SocketRegistry.idle()` is a query; the node evicts.
+- **The idle sweep is armed by `start()`**, on `Clock.monotonic()`; `SocketRegistry.idle()` is a query.
 - **`drain()` and `stop()` both call one idempotent `release()`**; `drain()` releases after the
   sockets are gone and before `hub.close()`.
 - **Refusing and draining are two phases**: `stopAccepting()` is `accept`, `drain()` + `stop()`
   `close`; `listenSyncNode` unregisters both on `stop()`.
-- **A hub that closed opens nothing**: `close()` sets `#closed` before the walk; `#open` closes a
-  late subscription and RAISES `X_TRANSPORT_UNAVAILABLE`. `#release` takes the reserved bridge, never
-  a name.
+- **A hub that closed opens nothing**: `TopicBridges.open` closes a late subscription and RAISES
+  `X_TRANSPORT_UNAVAILABLE`; `release` takes the reserved bridge, never a name alone.
 - Presence lives in `transport.shared`; the sync node is `PresenceRegistry`'s only caller, and
   **one node per topic sweeps**. Detail: `docs/history/realtime-agent-notes.md`.
 - **A socket's actor comes from `syncNode({ authenticate })` only**, run before
@@ -166,7 +160,8 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The grant is recorded BEFORE `server.upgrade`**; `onUngranted` is REQUIRED on `UpgradeDeps`. †
 - **A grant expires; a socket does not**: expired grants are re-decided on an interval
   (`hub.onActorChange`, `registry.reauthorize`). No `refresh` = close `1008`; one that raises retries,
-  except a session refusal, which closes `1008` like `null`.
+  except a session refusal, which closes `1008` like `null`. So does a re-decision silent for
+  the deadline: some seats still stand on the old actor's answer.
 - **Inbound frames run in a lane, never the socket**: `subscribe` is `sub:<sid>` or `topic:<name>`,
   everything else unlaned (`frame-lanes.ts`); a lane exists only while work is queued.
 - **A dropped `records` frame is counted AND repaired**: per-node `seq`/`epoch` per channel; a refused
@@ -176,7 +171,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `channel(name, { params, policy, catchUp, records?, events? })`, deny by default; `policy`
   REQUIRED (`X_CHANNEL_DECLARATION_INVALID`; public: `allow('public')`). Presence: `events`.
 - **A `$tenantColumn` param is the subscriber's org; elsewhere a tenanted row reaches only its
-  tenant** (`channel-tenant.ts`). †
+  tenant** (`channel-tenant.ts`); a channel listing no `records` only warns (33.x). †
 - **A guard that FAILS on re-auth SUSPENDS the seat** (`guardFailures`): kept, silent until a pass.
   A `null` actor on a `row` channel and a tenancy refusal are DENIALS.
 - **A seat is decided for the actor ON the socket when the guard resolves** (`#settle`); a denied
@@ -237,12 +232,12 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The page runtime (`page-runtime.ts`) is installed once per page, never in an island**;
   hooks call `installedPage(hook).services`. One socket per page (`page-socket.ts`);
   `browser-socket.ts` holds the only `new WebSocket`. `rescope` clears the store, redials.
-- **One socket per ORIGIN and principal, in a SharedWorker** (`socket-engine.ts`); no `SharedWorker`
-  → the same engine in-page. †
+- **One socket per ORIGIN and principal, in a SharedWorker** (`socket-engine.ts`); none, or its
+  script gone → the same engine in-page. †
 - **The socket is READ-ONLY (protocol 3)**. A write is `useMutation`: the twin into the overlay, then
   the stamped pin (`renderedActionPin`) or `POST actionPath(name)`, via `clientTransport`, keyed;
   the answer's records are adopted inside the transport call, before `settle`. An `ack` is only a refusal.
-  KNOWN offline (`knownOffline()`), it is queued with no POST and painted once on disk (#777).
+  KNOWN offline, it is queued with no POST and painted once on disk (#777).
 - **`LiveClient` holds no signal** — plain reads plus `onStatus` / `onChange`; hooks wrap them.
 - **An answer that did not carry a touched row keeps that row's overlay** until the server's next row
   for it, bounded by `DEFAULT_AWAIT_SERVER_MS` (10 s).
@@ -262,21 +257,24 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   reader hears only keys it shows or keeps (history, 2026-10-29).
 - Every subscription handle is `Disposable`; `[Symbol.dispose]` IS the release. Type claims go in
   `type-pins.ts`.
-- **The outbox**: only `pending` is sendable, one chained `drain()` at a time, one tab drains (`navigator.locks`); a `rescope` abandons the queue (`X_OFFLINE_QUEUE_ABANDONED`). Full rule: `docs/history/realtime.md`.
+- **The outbox**: only `pending` is sendable, one chained `drain()` at a time, one tab drains; a `rescope` abandons it.
+  While writes wait EVERY tab holds a timer (`outbox-ask-again.ts`). Full rule: `docs/history/realtime.md`.
+- **The outbox's promise is atop `page-outbox.ts`: a write is saved once, or the person is told.**
+  `outbox-send.ts` says whose an answer is, `outbox-verdict.ts` what.
 
 ## The client connection
 
 - **The client owns its reconnect**: ONE timer through the injected `Scheduler`; `close()`
   cancels. Detail: `docs/history/realtime-agent-notes.md`.
-- **`connect()` closes the socket it replaces**; `onOpen`, `onMessage` and `onClose` all carry the
-  identity guard.
-- **A refusal `ack` is revived as a branded `UltimateError`** (`refusalError`, `client-frames.ts`).
+- **`connect()` closes the socket it replaces**; all three handlers carry the identity guard.
+- **A refusal `ack` is revived as a branded `UltimateError`** (`refusalError`). One that may pass carries
+  `retryAfterSeconds` (`live-refusal.ts`) and is asked again (`client-retries.ts`); else it is a decision.
 - **A reconnect replays registrations AND topics** — one `hello`, one `subscribe` per registration
   (with its cursor) and per topic.
 - **The client beats** (`DEFAULT_HEARTBEAT_MS` 10 s = default ttl / 3, pinned by
   `client-heartbeat.test.ts`; `0` disables): a `hello` plus one subscribe per topic. Two silent
-  windows after an UNANSWERED beat close with `4000`. **The node names the beat: `hello.heartbeatMs`** — `Heartbeat.follow`
-  per socket; the engine reaps ports on the longer of its own and the node's.
+  windows after an UNANSWERED beat close with `4000`. **The node names the beat: `hello.heartbeatMs`**
+  (`Heartbeat.follow`); the engine `ping`s a port silent for 3 beats, then reaps it.
 - **There is ONE `backoffDelay`, `@ultimat3/core`'s, counted from 1** — `policyDelay()` passes a
   `ReconnectBackoff` (core's `RetryPolicy` minus `attempts`/`timeBudgetMs`) to it; `bun run flight-copies` refuses a second curve.
 - Never `Date.now()` — take a `Clock` (`monotonic()` for durations).

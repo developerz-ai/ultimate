@@ -26,7 +26,10 @@ export const config = defineRoute({
   // measured: 18940 B (2026-11-13; `x build --target static`): the island chunk 17,128 + the inline
   // runtime 1,812 — why: `searchDocs` ranks task phrasing through its synonyms table (`paginate` →
   // `keyset`, `docs-synonyms.ts`, plan 101 19b Y9), so this search answers the questions `x docs` does.
-  budget: { js: '19kb' },
+  // measured: 19512 B (2026-12-25; `x build --target static`): the island chunk 17,346 + the inline
+  // runtime 2,166 — why: 73 B more of `docs-synonyms.ts`, so a question asked in an app's words finds
+  // its page; the runtime's 354 B arrived earlier, under the old limit.
+  budget: { js: '20kb' },
   meta: ({ t, url }) => ({
     title: t('docs.search.title'),
     description: t('docs.search.description'),

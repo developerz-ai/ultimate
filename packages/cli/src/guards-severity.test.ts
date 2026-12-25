@@ -77,4 +77,15 @@ describe('unit · a report-only guard reports, and never fails the step', () => 
       expect(report.warnings).toEqual([]);
     });
   });
+
+  // A shipped guard may list one finding and gate on the rest; an app says it for its whole guard.
+  test("a severity on one finding of the app's own guard changes nothing: it still fails", async () => {
+    const one = rule('').replace("fix: 'x g action a'", "fix: 'x g action a', severity: 'warning'");
+    expect(one).toContain("severity: 'warning'");
+    await withGuards({ 'rule.ts': one }, async (root) => {
+      const report = await guardReport(root);
+      expect(report.findings.map((finding) => finding.code)).toEqual(['X_APP_RULE']);
+      expect(report.warnings).toEqual([]);
+    });
+  });
 });

@@ -2,7 +2,7 @@
 // and value grammar, then rendered as custom-property lines in that list's order — never the
 // caller's — so a brand rendered twice is byte-identical and its CSP hash does not churn.
 
-import { isJsonObject } from '@ultimat3/core';
+import { isJsonObject } from '@ultimat3/core/page';
 import { invalidBrandTokenError, unknownTokenError } from '../errors';
 import { parseChannels } from '../tokens/contrast';
 import {

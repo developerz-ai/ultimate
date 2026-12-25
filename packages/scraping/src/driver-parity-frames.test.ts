@@ -99,7 +99,8 @@ describe('unit · a frame verb reaches the FRAME and never the parent document',
       await session.page.goto(URL_LOGIN);
       await session.page.frame('idp').select('#s', ['f1']);
       expect((await session.page.frame('idp').values('#s'))[0]?.value, name).toBe('f1');
-      expect((await session.page.values('#s'))[0]?.value, name).toBe('');
+      // The menu's own first option, as in a browser: nothing was chosen in the parent.
+      expect((await session.page.values('#s'))[0]?.value, name).toBe('p1');
     });
   });
 

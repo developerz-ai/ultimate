@@ -4,12 +4,11 @@
 // appears hides rows from actors who saw them.
 //
 // An action is an MCP tool: one that goes away, stops taking `ids`, or starts excluding rows
-// (`when`) refuses a call it answered. A route's permissions are judged like any operation's;
-// layout and related lists are internal.
+// (`when`) refuses a call it answered. A route asks for every permission it lists, so one gained
+// refuses whoever held the rest; layout and related lists are internal.
 
 import type { ManifestChange } from './diff-change';
 import { diffNamedSet, index } from './diff-change';
-import { diffPermissions } from './diff-operations';
 import type { AdminActionFact, AdminFact, AdminResourceFact } from './schema';
 
 /** A change of one boolean fact, breaking in one direction and additive in the other. */
@@ -77,11 +76,7 @@ function diffActions(
     if (now === undefined) continue;
     const at = `${path}.${action.name}`;
     changes.push(
-      ...diffPermissions(
-        at,
-        { permissions: [action.permission] },
-        { permissions: [now.permission] },
-      ),
+      ...diffPermissions(at, [action.permission], [now.permission]),
       // `when` appearing refuses rows the tool ran on; the batch path going away refuses `ids`;
       // a schema appearing refuses a call that sent nothing; destructive starts asking for a token.
       ...flag(`${at}.when`, action.when, now.when, true, 'when'),
@@ -192,7 +187,7 @@ function diffAdmin(before: AdminFact, after: AdminFact): readonly ManifestChange
     const path = `${root}.routes.${route.url}`;
     const next = routes.get(route.url);
     if (next === undefined) changes.push({ kind: 'breaking', path, detail: 'route removed' });
-    else changes.push(...diffPermissions(path, route, next));
+    else changes.push(...diffPermissions(path, route.permissions, next.permissions));
   }
   const served = index(before.routes, (route) => route.url);
   for (const route of after.routes) {
@@ -205,6 +200,36 @@ function diffAdmin(before: AdminFact, after: AdminFact): readonly ManifestChange
     }
   }
   return changes;
+}
+
+/**
+ * What a screen or an action asks for, every one of it: a permission gained refuses a caller who
+ * held the rest, one dropped widens access. An operation's policy may join its permissions with
+ * `or`, where neither holds: that is `diff-policy.ts`.
+ */
+function diffPermissions(
+  path: string,
+  before: readonly string[] | undefined,
+  after: readonly string[] | undefined,
+): readonly ManifestChange[] {
+  // `before` is a file off disk: a list that is not there is no evidence that one moved.
+  if (before === undefined || after === undefined) return [];
+  return [
+    ...after
+      .filter((permission) => !before.includes(permission))
+      .map((permission) => ({
+        kind: 'breaking' as const,
+        path: `${path}.permissions.${permission}`,
+        detail: 'now required; callers granted the old set are refused',
+      })),
+    ...before
+      .filter((permission) => !after.includes(permission))
+      .map((permission) => ({
+        kind: 'additive' as const,
+        path: `${path}.permissions.${permission}`,
+        detail: 'no longer required; access widened',
+      })),
+  ];
 }
 
 export function diffAdmins(

@@ -17,7 +17,7 @@ import type { BatchIterator } from '@ultimat3/entity';
 import { JobAbortedError } from './errors';
 import type { ExportPlan, ExportReport } from './export';
 import { ExportPartTooLargeError } from './export-errors';
-import { encodeExportPage } from './export-format';
+import { type EncodePageInput, encodeExportPage, hasBlankLine } from './export-format';
 import type { ExportManifest } from './export-sink';
 import { exportManifestKey, exportPartKey } from './export-sink';
 import type { JobRunArgs } from './job';
@@ -82,6 +82,7 @@ export async function exportPass<Row, I>(
   let bytes = 0;
   let parts = 0;
   let live: Iteration<Row> | undefined;
+  let saidBlank = false;
 
   /**
    * The iteration positioned at `cursor`, opened on the first page this attempt actually runs, so a
@@ -108,7 +109,7 @@ export async function exportPass<Row, I>(
           const iteration = await iterate();
           const next = await iteration.pull.next();
           if (next.done === true) return { cursor: null, rows: 0, bytes: 0 };
-          const body = encodeExportPage({
+          const page: EncodePageInput = {
             subject: name,
             format: definition.format,
             columns: definition.columns,
@@ -116,7 +117,18 @@ export async function exportPass<Row, I>(
             // Part 0 only: the header belongs in the file once, and every line in both formats
             // ends in a newline, so the parts concatenate into one valid file.
             header: index === 0,
-          });
+          };
+          const body = encodeExportPage(page);
+          // Written as in every 33.x, and said: a refusal would fail an export that works today.
+          if (!saidBlank && hasBlankLine(page)) {
+            saidBlank = true;
+            logger.warn('jobs.export.blank_line', {
+              export: name,
+              part: index,
+              cause: `export "${name}" has one csv column and a row whose value is null: that row is a blank line in the file, and a csv reader, importRows() included, skips it, so it comes back with fewer rows than were written`,
+              fix: `format: 'ndjson'   # in exportRows("${name}"), which spells a null — or add a second column, or answer '' from row()`,
+            });
+          }
           if (body.byteLength > maxPartBytes) {
             throw new ExportPartTooLargeError({
               export: name,

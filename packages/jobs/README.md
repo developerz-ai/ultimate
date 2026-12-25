@@ -232,6 +232,14 @@ object `enqueue()` routes through after boot, not a renamed copy of it. Hand not
 job keeps the positional name `job()` gave it: `anonymous-job-2` on the queue row, in
 `x.manifest.json` and in every dead-letter trace, appearing in no source file.
 
+An enqueue under that name warns, once per job: `X_JOB_UNREGISTERED`, naming the file that declares
+the job and the import that registers it. The usual cause is a script that imports one job and never
+the app's API index. The row is stored, a worker in another process finds no job by that name, parks
+it for 30 s and claims it again, for good. Every door that stores a row warns: `enqueue` (staged,
+direct or delayed), `enqueueMany`, `as`, a task's `enqueue()` and its scheduled fire. A driver that
+says `stored: false`, as `memoryJobDriver()` does, is silent: its worker shares this process's
+registry, so the job runs. That is a unit test's case. A custom in-process driver says it too.
+
 A definition that sets `name:` keeps it. A job name is the durable queue key that queued,
 retrying and dead-lettered rows already carry, so renaming an export must never move where they
 are delivered — `@ultimat3/mail`'s `mail.send` relies on exactly that.
@@ -260,8 +268,25 @@ Nothing is queued and the watermark stays; `jobs.scheduler.entry-refused` (error
 the job and the entry index. The next tick owes the same occurrence and logs it again, until the
 declaration or the data is repaired — then that tick queues every entry. Never a partial fire.
 
+**An occurrence fired twice adds no job the first fire queued.** On Postgres jobs and watermark move in
+one statement. Any other queue takes the jobs first and the watermark after (`fireThroughDriver`), so
+one cut between the two is fired again: each job carries an `id` of its task, occurrence, name, tenant
+and key, which every driver answers `deduped`, finished or not, while it remembers the row
+(`redisJobDriver({ doneTtlMs })`, 7 days). A `SchedulerState` of your own has this through `fireThroughDriver`.
+Such an id says nothing of the order, so each request also carries its `place` in the task's list: a
+driver that would tell rows of one `runAt` apart by `id` orders them by that, and never hands one out
+before its `runAt`.
+
+**Two entries of one occurrence under one key are one run.** The second is never queued. Where their
+inputs differ, `jobs.scheduler.key-shared` (warn, once per task and job) names the task, the job and
+what differs: put it in the job's `idempotencyKey`, or list the job once.
+
 With no facade installed, `enqueue` publishes straight to `jobDriver()`; with none of those
-either, it is `X_DRIVER_UNAVAILABLE` at the call, not a silently dropped job.
+either, it is `X_DRIVER_UNAVAILABLE` at the call, not a silently dropped job. In a test, give the
+file a queue: `beforeAll(() => swapAdapter('jobs', memoryJobDriver()))` (`@ultimat3/testing`). Never
+put a memory queue in `runtime.ts` for it: that is the app's own queue, and a restart empties it.
+Outside development and test, `installJobDriver` logs `jobs.driver.in-process` for a driver that says
+`stored: false`; the next major refuses it.
 
 ## `idempotencyKey` is required by the type
 
@@ -420,7 +445,7 @@ export const checkout = job({
 | a cancel | a run with something to undo answers `ready` (`running` once the undo has begun) and ends `cancelled` when the last undo has run. An edit that was waiting on it is stopped with it. An enqueue of its key sent **after** the cancel is a new run: answered `deduped: false` with its own ids, and started when the undo has ended — until then `x jobs show` finds no row under that id. The same cancel sent again changes nothing |
 | order | last-in first-out, each as step `compensate:<name>`, so a replay skips what ran |
 | durable | `unwinding` is written first; any later attempt replays to its first incomplete step (`UnwindReached`) and unwinds — `x jobs retry` too |
-| crash on the final attempt | rows are enqueued with `UNWIND_MARGIN` (2) attempts past `retry.attempts` (`enqueuedAttempts`); the claim re-offers the lapsed row and it unwinds |
+| crash on the final attempt | rows are enqueued with `UNWIND_MARGIN` (2) attempts past `retry.attempts` (`enqueuedAttempts`); the claim re-offers the lapsed row, whose replay starts no step. Short of one, it unwinds; with every step done and no `unwinding` recorded, it had finished: `completed`, never undone (`StepRunner.undoesReturned`). Done is an outcome: a step or a wait with an `error` on its record has one, and a body that swallows it, whatever is thrown (the replay throws `UnwindReached` there, never the error again), goes on. Turned away by a busy budget (`X_RATE_LIMITED`), the replay is asked again, uncounted, unless the run is known to be undone with everything it owes in reach. A step it did not await is not asked for once the body has returned; refused while the body still ran outside a step, it is, and the run is undone: await every step |
 | a compensator throws | handed back while the unwind has attempts; then dead, `X_JOB_COMPENSATION_FAILED`. `X_RATE_LIMITED` is "not yet" and spends none |
 | `once` unknown | `x jobs resolve-step <id> <step> --ran --output '<json>'` or `--not-ran` (`resolveJobStep`), then `x jobs retry <id>` |
 | `compensates` dropped by a release | a cancelled run still owed an undo has no compensator left: it ends `cancelled` on its next attempt, and `jobs.unwind.undeclared` (warn) names the steps not undone |
@@ -806,7 +831,7 @@ export const hourly = task({
 |---|---|
 | `PurgeTarget` is structural | the stores live in `@ultimat3/action`, `@ultimat3/http` and `@ultimat3/auth`; importing them would put the HTTP pipeline on this package's graph |
 | one `step.run` per target | a killed attempt resumes at the table it stopped on, not at the first |
-| one clock reading per pass | `postgresRateLimitStore.purgeExpired(nowMs)` needs the CALLER's clock — the server's read a 20,000,000-second refill against a frozen one and deleted a live bucket |
+| one clock reading per pass | every target is handed the same `nowMs`. A store that stamps its rows with its own clock judges them by it: `postgresRateLimitStore` reads the database's, and `nowMs` only in `test`, where the suite froze the clock its rows were written on |
 | at least once is safe here | a replayed delete removes rows that are already gone, and a row a purge deleted answers exactly as one that was never there |
 | two targets under one name | `X_INVARIANT`, before the first delete — `step.run` would raise `X_STEP_DUPLICATE` after one table was already empty |
 
@@ -897,6 +922,7 @@ exports/<orgId>/<exportId>/manifest.json
 | `maxPartBytes` is a heap bound, not a file-size preference | one page is encoded whole before it is written; `X_EXPORT_PART_TOO_LARGE` names the `batch` to lower |
 | a `row()` key `columns` does not carry is REFUSED | both encoders would drop it in silence, and `row: (r) => ({ ...r })` picks up every column the entity gains from the next migration on |
 | csv cells leading `=`, `+`, `-`, `@`, TAB or CR are neutralised | Excel, Sheets and LibreOffice EVALUATE them, so a user-named record is code execution in the reviewer's spreadsheet. Strings only — a negative number stays a number |
+| csv: `null` is an empty cell, `''` is `""` | what `importRows()` reads back as `null` and as `''`. A `null` in a ONE-column csv is a blank line, which every csv reader skips: the pass logs `jobs.export.blank_line` once; use `format: 'ndjson'` |
 | the manifest COUNTS parts, never lists them | `exportPartKey(prefix, i, format)` rebuilds every key, and a list is the one thing in the pass that would grow with the export |
 | `tenant: 'none'` gets no cross-tenant escape | `backfill()` does (`backfill-scope.ts`) because its lazy chain leaves an author nothing to wrap. An export does not, and the difference is the direction of the data: a sweep rewrites rows under audit, an export writes every tenant's rows into one downloadable object |
 | `rate` has no default, unlike a backfill's | a backfill competes for WRITE capacity on rows the app is still serving; an export is a bounded read somebody is usually waiting for. Declare it for an export big enough to matter to the pool |
@@ -1054,6 +1080,7 @@ export const deliver = webhook({
   event: ({ eventId }) => db.events.byId(eventId),
   ledger: memoryWebhookLedger(), // dev only — a bounded ring in one heap; a fleet: postgresWebhookLedger({ executor })
   disableAfter: 10,
+  timeout: '10s', // one attempt, and the request inside it: a silent receiver holds a worker slot no longer
 });
 
 // The fan-out is yours, because the subscription table is yours.
@@ -1105,7 +1132,9 @@ re-exports (`X_HELPER_COPY`). Same argument `timing-safe-equal.ts` makes for its
 field. Drain the queue before deploying the new declaration, or re-enqueue what dead-letters with its
 org: `x jobs list --state dead --name partner.webhooks --json`, then `deliver.enqueue({ endpointId, eventId, orgId })` for each.
 
-**Set `timeout` below the drain budget.** A webhook has no timeout unless you declare one, and a
+**Set `timeout`, below the drain budget.** A webhook has none unless you declare one, and says so at its
+first delivery (`webhook.no_timeout`): an endpoint that accepts and never answers holds a worker slot
+for about five minutes per attempt, and the next major gives `timeout` a default. A
 POST on the wire when SIGTERM lands runs until the receiver answers. With a `timeout`, a drained
 request is still torn down at the attempt's deadline — where `executeJob` hands the job on — and
 writes no ledger row. Without one, the only bound is `configureLifecycle({ deadlineMs })`, 25 s by
@@ -1553,7 +1582,11 @@ none buries every such row `dead`.
 `steps.list` round trip, and its settle reports the runner's view instead of listing again. A claim
 that took NOTHING, asked with `ClaimOptions.onEmpty`, says how long until a row of those queues can
 next be taken — `null` when none waits or is held — which is what an idle worker rests on (see
-*Idle cost and pickup latency*). A hand-built `ClaimedJob` may omit `steps`: the runner then lists.
+*Idle cost and pickup latency*). A claim that cannot vouch for a run's steps leaves `steps` out, and never
+answers `[]` for them: on Postgres, a run taken over from a lapsed lease, whose old worker may have
+recorded a step as it was claimed. The worker then lists them once the claim has committed, before the
+body, for as long as the lease lasts; a list that keeps failing hands the row back uncounted. A claim you
+execute by hand may omit them too: the runner lists.
 
 A driver you write reads a nack's target state through `nackState(options)` — `dead`
 (`deadLetter`), `failed` (`fail`, terminal and out of the dead-letter queue), `suspended` (`park`)
@@ -2301,7 +2334,7 @@ FOR a user takes that user's id in its input and re-authorises it in the body.
 | `X_JOB_TIMEOUT` | job or required `waitForEvent` exceeded its timeout |
 | `X_JOB_MAX_ATTEMPTS` | retries exhausted, job dead-lettered |
 | `X_OUTBOX_NO_TX` | enqueue outside a transaction with `mode: 'required'` |
-| `X_DRIVER_UNAVAILABLE` | no `DATABASE_URL` / executor for the pg driver, or a `step.waitForEvent` on a bus that says it keeps events nowhere but its own heap (`stored: false`) outside development and test |
+| `X_DRIVER_UNAVAILABLE` | no queue driver in this process, no `DATABASE_URL` / executor for the pg driver, or a `step.waitForEvent` on a bus that says it keeps events nowhere but its own heap (`stored: false`) outside development and test |
 | `X_ABORTED` | a cancelled attempt tried to write a step — core's code, not a second name for it |
 | `X_JOB_LEASE_LOST` | the job was cancelled, or its lease lapsed and the queue re-delivered it, while this worker was still running it |
 | `X_JOB_SLOT_LOST` | the fleet `concurrency` slot this run held was taken by another worker — a different row on a different clock from the lease above |

@@ -2,6 +2,7 @@
 // Split from `rate-limit.ts` at the size ceiling; every `RateLimitStore.peek` answers through it.
 
 import type { Bucket } from './rate-limit';
+import { RATE_LIMIT_CLOCK_SLACK_MS } from './rate-limit-clock';
 
 /** A read of a bucket: whole tokens left, and how long until one more is there when none is. */
 export interface RateLimitPeek {
@@ -22,11 +23,19 @@ export const rateLimitPeek = (bucket: Bucket, tokens: number): RateLimitPeek => 
   return { remaining: 0, retryAfterSeconds: Math.max(1, Math.ceil(seconds)) };
 };
 
-/** `stored` tokens last written at `lastMs`, refilled to `nowMs` and capped — no mutation. */
+/**
+ * `stored` tokens last written at `lastMs`, refilled to `nowMs` and capped, no mutation. Written by a
+ * clock that was wrong (`RATE_LIMIT_CLOCK_SLACK_MS`), they are a full bucket.
+ */
 export const refilledTokens = (
   bucket: Bucket,
   stored: number,
   lastMs: number,
   nowMs: number,
 ): number =>
-  Math.min(bucket.capacity, stored + (Math.max(0, nowMs - lastMs) / 1000) * bucket.refillPerSecond);
+  lastMs - nowMs > RATE_LIMIT_CLOCK_SLACK_MS
+    ? bucket.capacity
+    : Math.min(
+        bucket.capacity,
+        stored + (Math.max(0, nowMs - lastMs) / 1000) * bucket.refillPerSecond,
+      );

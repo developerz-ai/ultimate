@@ -27,8 +27,10 @@ import { admitsAnonymous, policyCapability, policyPermissions } from '@ultimat3/
 import { coerceQuery } from '@ultimat3/schema';
 import type { ActionRateLimit, AnyAction } from './action';
 import { withChunkSink } from './action-stream';
-import { ActionDeprecationInvalidError } from './errors';
+import { ActionDeprecationInvalidError, IdempotencyReplayedFailureError } from './errors';
 import { ActionDeprecationSuccessorInvalidError } from './errors-http';
+import { acceptOnce } from './form-gate';
+import { formRecordKey, withoutFormKey } from './form-key';
 import { actionPathStyle, methodOfHttp, pathParametersOf, servedActionRoute } from './http-path';
 import { EVENT_STREAM, streamAnswer, wantsEventStream } from './http-stream';
 import { actionName, defOf, invoke } from './invoke';
@@ -41,7 +43,7 @@ import {
   schemaRef,
   toOperationId,
 } from './naming';
-import { answerNatively, isNativeFormPost } from './native-answer';
+import { answerNatively, isNativeFormPost, landAgain } from './native-answer';
 import { withDeclaredErrors } from './openapi-errors';
 import { assertActionRateLimit, fixedRateLimit } from './rate-limit-gate';
 import { carriesRecords, plainResponse, recordResponse } from './record-wire';
@@ -135,7 +137,7 @@ function projectRoute(
     //
     // The pipeline already parsed and size-capped the body; parsing it again here
     // would be a second, differently-behaved parser for the same bytes.
-    const raw = await readInput(req);
+    const raw = withoutFormKey(await readInput(req));
     const key = def.idempotent === true ? req.header(IDEMPOTENCY_HEADER) : null;
     let replayed = false;
     // The header NAMES the write whatever the declaration, idempotent or not: a page sends one
@@ -154,15 +156,38 @@ function projectRoute(
           onRateLimit: (decision) =>
             publishRateLimit(req.ctx, decision, useContext().now().getTime()),
         }),
-      );
+      ).catch((error: unknown) => {
+        // A recorded failure is as final as a recorded answer, and only this says so: the code is the
+        // first attempt's own. A queue that sends the write again would else do so for a day.
+        if (key !== null && error instanceof IdempotencyReplayedFailureError) {
+          replayed = true;
+          req.ctx.headers.set(REPLAYED_HEADER, '1');
+        }
+        throw error;
+      });
     // The same invocation, its chunks sent as they are yielded: one route, chosen by `accept`.
     if (streams && wantsEventStream(req.header('accept'))) {
       return streamAnswer(def, (sink) => withChunkSink(sink, call));
     }
     // A browser's own form, to an action that declared where it lands: a 303 and a flash, the
     // refusal included. Everything above — the policy, the idempotency, the write — is the same.
-    if (def.native !== undefined && isNativeFormPost(req)) {
-      const answered = await answerNatively(req, name, def.native, call, raw);
+    const { native } = def;
+    if (native !== undefined && isNativeFormPost(req)) {
+      const run = () => answerNatively(req, name, native, call, raw);
+      // The form's own key, unless the caller sent the header: one post, one key.
+      const form = key === null ? await formRecordKey(req, name) : undefined;
+      if (form !== undefined) {
+        const { ctx } = req;
+        return acceptOnce({
+          key: form,
+          signal: ctx.signal,
+          org: ctx.actor.orgId ?? null,
+          orgNow: async () => (await (ctx.readActor?.() ?? ctx.actor)).orgId ?? null,
+          run,
+          again: (landing) => landAgain(name, landing),
+        });
+      }
+      const { response: answered } = await run();
       if (key !== null) answered.headers.set(REPLAYED_HEADER, replayed ? '1' : '0');
       return answered;
     }

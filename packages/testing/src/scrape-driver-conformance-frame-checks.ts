@@ -42,7 +42,8 @@ export const SCRAPE_FRAME_CHECKS: readonly ScrapeDriverCheck[] = [
       await page.goto(SCRAPE_CONFORMANCE_URLS.login);
       await page.frame('idp').select('#s', ['f1']);
       expect((await page.frame('idp').values('#s'))[0]?.value).toBe('f1');
-      expect((await page.values('#s'))[0]?.value).toBe('');
+      // Its own first option in a browser; a driver may say nothing is chosen. Never the frame's.
+      expect(['p1', '']).toContain((await page.values('#s'))[0]?.value ?? '');
     },
   },
   {

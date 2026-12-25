@@ -109,6 +109,26 @@ describe('apiKeyResolver', () => {
     expect(await resolve(issued.plaintext)).toBeNull();
   });
 
+  test('memberOf reaches the check: null for who left, the throw of a table that is down', async () => {
+    const store = memoryAuthAdapter(clock);
+    await store.createUser({
+      id: 'ada',
+      email: 'ada@corp.test',
+      passwordHash: null,
+      orgId: 'home-org',
+      roles: [],
+      createdAt: clock.now(),
+    });
+    const issued = await issueInto(store, { userId: 'ada' });
+    const resolve = (memberOf?: () => Promise<boolean>) =>
+      apiKeyResolver(() => store, { clock, memberOf })(issued.plaintext);
+    expect(await resolve()).toBeNull();
+    expect((await resolve(async () => true))?.actor.orgId).toBe(ORG);
+    expect(await resolve(async () => false)).toBeNull();
+    const down = new TypeError('memberships is down');
+    expect(resolve(() => Promise.reject(down))).rejects.toBe(down);
+  });
+
   test('grantsOf reaches the actor: a role-based owner keeps what the role grants', async () => {
     const store = memoryAuthAdapter(clock);
     await store.createUser({

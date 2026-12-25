@@ -10,7 +10,7 @@ import { patternSamples } from './sample-pattern';
 
 /** Every choice a walk makes that its node leaves open. Answers stay inside the node's own bounds. */
 export interface Draw {
-  /** An unformatted string within `minLength`/`maxLength` (formats are `BY_FORMAT`'s, never drawn). */
+  /** A string within `minLength`/`maxLength`: an unformatted one, or a format its pattern rules. */
   string(node: SchemaNode): string;
   /** A number within `minimum`/`maximum`, whole when `integer`. */
   number(node: SchemaNode): number;
@@ -56,6 +56,20 @@ export function formatValue(node: SchemaNode): string | undefined {
   if (node.format === undefined) return undefined;
   return Object.hasOwn(BY_FORMAT, node.format) ? BY_FORMAT[node.format] : SAMPLE_STRING;
 }
+
+/**
+ * Formats whose whole rule is the `pattern` on their node: a bound or a narrower pattern the fixed
+ * value misses is met by walking it. Every other format has a predicate no pattern states, so a
+ * value drawn from one is a guess: its fixed value stands, and `sampleGaps` names the field.
+ */
+const RULED_BY_PATTERN: ReadonlySet<SchemaFormat> = new Set(['slug', 'cursor']);
+
+/** Whether the fixed value of a formatted node misses a rule the node's own pattern can meet. */
+export const drawnFromPattern = (node: SchemaNode, fixed: string): boolean =>
+  node.format !== undefined &&
+  RULED_BY_PATTERN.has(node.format) &&
+  node.pattern !== undefined &&
+  (!satisfiesPattern(node, fixed) || lengthMiss(node, fixed) !== undefined);
 
 /**
  * The most items a sample will hold. `minItems` past this is an input the framework does not

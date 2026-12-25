@@ -7,6 +7,7 @@ import { keyedFingerprint } from '@ultimat3/core';
 import {
   type ControlText,
   clearFieldOf,
+  drawnLike,
   drawnText,
   givenText,
   meaningOf,
@@ -16,9 +17,11 @@ import {
 } from './control-text';
 import { adminColumnsOf } from './entity-columns';
 import type { AdminField } from './fields';
+import { amountProblem } from './money-text';
 import type { AdminRow } from './registry';
 import type { AdminResource } from './resource';
 import { fieldsFor } from './resource-layout';
+import type { ValidationIssue } from './validate';
 
 type Posted = Readonly<Record<string, unknown>>;
 
@@ -30,14 +33,15 @@ const printOf = (drawn: ControlText): string => keyedFingerprint(partsOf(drawn),
 /**
  * What each control of an edit form is drawn with over `row`, one fingerprint per field, posted back
  * hidden. It is what tells "untouched" apart from "changed" once the row has moved on: against the
- * row as it is NOW, a box nobody touched looks like an edit back to the old value.
+ * row as it is NOW, a box nobody touched looks like an edit back to the old value. `locale` is the
+ * one the form is drawn in: an amount's text is that locale's.
  */
-export function drawnPrints(resource: AdminResource, row: AdminRow): string {
+export function drawnPrints(resource: AdminResource, row: AdminRow, locale: string): string {
   return JSON.stringify(
     Object.fromEntries(
       fieldsFor(resource.formFields, 'edit').map((field) => [
         field.name,
-        printOf(drawnText(field, row[field.name])),
+        printOf(drawnText(field, row[field.name], locale)),
       ]),
     ),
   );
@@ -87,7 +91,7 @@ export function readForm(resource: AdminResource, form: Posted, before?: AdminRo
   const untouched = (field: AdminField, given: ControlText, row: AdminRow): boolean => {
     const print = prints?.get(field.name);
     return print === undefined
-      ? sameText(given, drawnText(field, row[field.name]))
+      ? sameText(given, drawnLike(field, row[field.name], given))
       : print === printOf(given);
   };
 
@@ -111,6 +115,29 @@ export function readForm(resource: AdminResource, form: Posted, before?: AdminRo
           .map((field) => field.name)
           .filter((name) => posted(form, clearFieldOf(name)) !== undefined);
   return { input, typed, clear };
+}
+
+/**
+ * The issues a refused form is drawn with. An amount nobody could read is named at its own box, in
+ * the words of who tried, in place of what the schema says of it: an entity's decode stops at the first
+ * column it cannot take and names none (`path: ''`), so its answer was an internal error over a form
+ * with nothing marked.
+ */
+export function formIssues(
+  resource: AdminResource,
+  issues: readonly ValidationIssue[],
+  typed: ReadonlyMap<string, ControlText>,
+  /** The one the form is drawn in again: the refusal names the notation its boxes read. */
+  locale: string,
+): readonly ValidationIssue[] {
+  const unread = resource.formFields.flatMap((field): readonly ValidationIssue[] => {
+    const given = field.widget === 'money' ? typed.get(field.name) : undefined;
+    if (given === undefined || given.text.trim() === '') return [];
+    const problem = amountProblem(given, locale);
+    return problem === undefined ? [] : [{ path: field.name, message: problem }];
+  });
+  if (unread.length === 0) return issues;
+  return [...unread, ...issues.filter((issue) => issue.path !== '')];
 }
 
 /** The input half of `readForm` — what `crud.ts` is handed. */

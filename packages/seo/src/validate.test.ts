@@ -213,6 +213,24 @@ describe('validateMeta', () => {
     );
   });
 
+  test('a canonical written //host is that host: the site itself matches, another does not', () => {
+    const flagged = (canonical: string) =>
+      validateMeta(
+        [
+          {
+            path: '/pricing',
+            file: 'apps/web/site/pricing/page.tsx',
+            surface: 'site',
+            render: 'static',
+            meta: { title: 'Pricing', description: 'What Ultimate costs.', canonical },
+          },
+        ],
+        { baseUrl: 'https://shop.example' },
+      ).issues.map((issue) => issue.cause);
+    expect(flagged('//shop.example/pricing')).toEqual([]);
+    expect(flagged('//other.example/pricing').join()).toContain('https://other.example/pricing');
+  });
+
   test('a canonical that does not match the route is flagged', () => {
     const report = validateMeta(
       [

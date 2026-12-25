@@ -138,19 +138,43 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: bun run scripts/release.ts --check "$VERSION" --json
 
-      # The npm dist-tag this version earns (wiki/Stability.md): the current major is `latest`, an
-      # older one is `maint-<major>`, a prerelease is `next`. `npm publish` with no `--tag` moves
-      # `latest` to whatever it publishes, so a 29.x patch after 30.0.0 would have handed every
-      # install the older major. Fails closed when the registry does not answer.
+      # A release is cut from main and nowhere else, and this is what holds a tag pushed by hand to
+      # it: `v*` can name any commit. A prerelease may also be on `next`, the coming major's branch.
+      # Fails closed: a commit GitHub cannot place on either is not published.
+      - name: the tagged commit is on main, or a prerelease on next
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          branches=main
+          case "$VERSION" in *-*) branches='main next' ;; esac
+          for branch in $branches; do
+            ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...${sha}" --jq .ahead_by || echo unknown)"
+            echo "${sha} is ${ahead} commit(s) ahead of ${branch}"
+            if [ "$ahead" = 0 ]; then exit 0; fi
+          done
+          echo "::error::v${VERSION} is not on ${branches// / or } — not publishing: only the latest major is released; land the fix on main, and release from there: git switch main && bun run scripts/release.ts --bump patch --dry-run --json"
+          exit 1
+
+      # The npm dist-tag this version earns (wiki/Stability.md): `latest`, or `next` for a prerelease.
+      # A version of an older major than npm's `latest` earns none and is refused HERE, before any
+      # publish: `npm publish` with no `--tag` moves `latest` to whatever it publishes, so a 29.x
+      # patch after 30.0.0 would hand every install the older major. Fails closed when the registry
+      # does not answer.
       - name: the dist-tag this version publishes under
         id: dist_tag
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          tag="$(bun run scripts/dist-tag.ts --version "$VERSION" --json | jq -r '.data.tag')"
-          if [ -z "$tag" ] || [ "$tag" = null ]; then
-            echo "::error::scripts/dist-tag.ts named no tag for $VERSION — run it locally: bun run scripts/dist-tag.ts --version $VERSION --json"
+          answer="$RUNNER_TEMP/dist-tag.json"
+          bun run scripts/dist-tag.ts --version "$VERSION" --json > "$answer" || true
+          tag="$(jq -r '.data.tag // empty' "$answer")"
+          if [ -z "$tag" ]; then
+            why="$(jq -r '.findings[0].cause // empty' "$answer")"
+            echo "::error::not publishing $VERSION: ${why:-scripts/dist-tag.ts named no tag}. Read it whole: bun run scripts/dist-tag.ts --version $VERSION --json"
             exit 1
           fi
           echo "publishing $VERSION under dist-tag $tag"
@@ -245,8 +269,15 @@ jobs:
       # without a resolvable `sigstore` module, so `npm publish` with provenance dies on
       # "Cannot find module 'sigstore'". 11.5.2 is the last release before that regression and
       # satisfies the trusted-publishing minimum. Revisit when a fixed latest ships.
+      # By HASH, not by version alone: this job holds the publishing identity, so what runs in it is
+      # the bytes this diff names, whatever the registry serves that day. npm bundles its own
+      # dependencies, so the one tarball is all of it and `--offline` fetches nothing beside it. The
+      # digest: npm view npm@<version> dist.integrity, as hex.
       - name: upgrade npm
-        run: npm install -g npm@11.5.2
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/npm.tgz" https://registry.npmjs.org/npm/-/npm-11.5.2.tgz
+          echo "aac1241cfc3f41dc38780d64295c6c6b917a41e24288b33519a7b11adfc5a54a5f881c642d7557215b6c70e01e55655ed7ba666300fd0238bc75fb17478afaf3  $RUNNER_TEMP/npm.tgz" | sha512sum -c -
+          npm install -g --offline --ignore-scripts "$RUNNER_TEMP/npm.tgz"
 
       # SHA-pinned and exact-patch-pinned for the reasons in .github/actions/setup/action.yml, and this
       # is the job the rule exists for: it holds `id-token: write`.

@@ -11,7 +11,7 @@ import type { ColorScheme } from './color-scheme';
 import { browserUnreachable, downloadTimeout, fixtureMissing, fixtureStale } from './error-throws';
 import { htmlAccessibility } from './html-a11y';
 import { queryHtml } from './html-query';
-import { markupRequests } from './html-requests';
+import { markupBase, markupRequests } from './html-requests';
 import type { InterceptRules } from './intercept';
 import { interceptVerdict, refusalEntry } from './intercept';
 import { parseKeyChord } from './key-chord';
@@ -20,6 +20,7 @@ import type { PageRecording } from './recording';
 import { splitDownload } from './recording';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
 import { boundedRing } from './rings';
+import type { DocumentWatch } from './robots-watch';
 import type { SessionSnapshot } from './session-state';
 import { EMPTY_SESSION } from './session-state';
 import type {
@@ -92,6 +93,8 @@ export interface HtmlTargetInit {
   readonly cookies?: readonly ScrapeCookie[] | undefined;
   /** What `page.session()` answers, so a fixture can assert on the browser-to-HTTP handoff. */
   readonly session?: SessionSnapshot | undefined;
+  /** Told of every page this target opens, a click's and a redirect's included (`robots-watch.ts`). */
+  readonly onDocument?: DocumentWatch | undefined;
 }
 
 const EMPTY: PageRecording = { url: 'about:blank', html: '' };
@@ -219,8 +222,8 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     atIn(pageDocument, selector, index);
 
   /** Interception, offline: every request the markup would make, judged by the same rule. */
-  const intercept = async (recording: PageRecording): Promise<void> => {
-    for (const request of await markupRequests(recording.html, recording.url)) {
+  const intercept = (recording: PageRecording): void => {
+    for (const request of markupRequests(recording.html, recording.url)) {
       const verdict = interceptVerdict(request.url, request.resourceType, init.rules);
       const now = init.clock.now().getTime();
       networkRing.push(
@@ -238,12 +241,15 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
   };
 
   const load = async (url: string): Promise<void> => {
+    init.onDocument?.(url);
     const found = await init.lookup(url);
     if (found === undefined) throw fixtureMissing(url, init.source);
     if (init.maxAgeMs !== undefined && found.recordedAt !== undefined) {
       const age = init.clock.now().getTime() - new Date(found.recordedAt).getTime();
       if (age > init.maxAgeMs) throw fixtureStale(url, age, init.maxAgeMs);
     }
+    // Recorded under the address asked for, holding another: the browser was redirected there.
+    if (found.url !== url) init.onDocument?.(found.url);
     page = found;
     overlay.clear();
     // A navigation is a new document tree, frames included: a value typed into the old page's
@@ -257,16 +263,16 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
       status: 200,
       at: init.clock.now().getTime(),
     });
-    await intercept(found);
+    intercept(found);
   };
 
-  /** Relative specifiers resolve against the current page, exactly as a browser resolves them. */
-  const navigate = async (url: string): Promise<void> => {
+  /** `from`: what a relative address is relative to — the page's, and for a link its `<base>`. */
+  const navigate = async (url: string, from = page.url): Promise<void> => {
     live();
     if (offline) throw browserUnreachable(`${init.driver} goto ${url}`, 'the browser is offline');
     let absolute: string;
     try {
-      absolute = new URL(url, page.url === 'about:blank' ? undefined : page.url).toString();
+      absolute = new URL(url, from === 'about:blank' ? undefined : from).toString();
     } catch {
       throw fixtureMissing(url, init.source);
     }
@@ -348,7 +354,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
       armed = download;
       const href =
         element.attrs['data-goto'] ?? (element.tag === 'a' ? element.attrs['href'] : undefined);
-      if (href !== undefined && href !== '') await navigate(href);
+      if (href !== undefined && href !== '') await navigate(href, markupBase(page.html, page.url));
     },
     type: (selector: string, text: string): Promise<void> => typeIn(pageDocument, selector, text),
     clear: (selector: string): Promise<void> => setIn(pageDocument, selector, ''),
@@ -461,13 +467,14 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     },
     async frames(): Promise<readonly FrameRef[]> {
       const refs: FrameRef[] = [];
+      const from = markupBase(page.html, page.url);
       for (const element of await queryHtml(page.html, 'iframe')) {
         const name = element.attrs['name'] ?? element.attrs['id'] ?? '';
         const src = element.attrs['src'] ?? '';
         const html = recorded(page.frames, name) ?? recorded(page.frames, src);
         if (html === undefined)
           throw fixtureMissing(`${page.url} iframe ${name || src}`, init.source);
-        const url = src === '' ? page.url : new URL(src, page.url).toString();
+        const url = src === '' ? page.url : new URL(src, from).toString();
         refs.push({
           name,
           url,

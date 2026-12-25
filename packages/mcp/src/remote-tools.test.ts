@@ -9,6 +9,7 @@ import {
   frozenClock,
   isAgentOffered,
   isMcpExposed,
+  jsonbRefusal,
   runWithContext,
   userActor,
 } from '@ultimat3/core';
@@ -172,6 +173,19 @@ describe('mcpTools()', () => {
     expect(first).toContain('"a"');
     expect(first).toContain('"b"');
     expect(first.indexOf('"a"')).toBeLessThan(first.indexOf('"b"'));
+  });
+
+  // A lone surrogate is text `jsonb` refuses, so an agent's transcript holding one is not stored.
+  test('delimit never leaves half a character on either side of the cut', () => {
+    for (let max = 60; max < 68; max += 1) {
+      for (const text of ['😀'.repeat(200), `a${'😀'.repeat(200)}`, `${'😀'.repeat(200)}a`]) {
+        const fenced = delimit('mcp:x/y', text, max);
+        expect(jsonbRefusal(JSON.stringify(fenced))).toBeUndefined();
+        const cut = Number(/\[(\d+) characters cut\]/.exec(fenced)?.[1]);
+        const kept = fenced.replace(/^<[^\n]*\n|\n<\/untrusted>$|\n…\[.*\]…\n/g, '');
+        expect(kept.length + cut).toBe(text.length);
+      }
+    }
   });
 
   test('delimit cuts the middle of an over-long answer', () => {

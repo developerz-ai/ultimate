@@ -112,6 +112,10 @@ export const GATE_MESSAGES = {
   'cli.verify.contract.noCommit': 'no commit yet: no published {file} to break',
   'cli.verify.contract.uncommitted': '{file} is not committed at {rev}: nothing published to break',
   'cli.verify.contract.notManifest': '{file} at {rev} is not a manifest: no baseline',
+  // The step's warnings, green on `main`: what it could not answer, never read as "nothing broke".
+  'cli.verify.contract.notJudged': 'X_MANIFEST_BREAKING was not judged: {why} — fix: {fix}',
+  'cli.verify.contract.selfCompared':
+    '{ref} is not fetched, so this pull request was compared with itself: the {file} it commits describes the code beside it, whatever that broke',
   // The `eval` step over evals no `*.eval.test.ts` scores (`app-evals.ts`).
   'cli.verify.evalUnscored':
     'eval "{name}" is scored by nothing: the app has no *.eval.test.ts, so only its recorded baseline was checked — fix: add an .eval.test.ts beside it that awaits its .assert(gateway), then: x test eval',

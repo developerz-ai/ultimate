@@ -8,7 +8,7 @@ import { TextReveal } from '@ultimat3/effects';
 import { NEXT_PARAM, nextAfterSignIn } from '@ultimat3/http';
 import { currentLocale, t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
-import { Button } from '@ultimat3/ui';
+import { Button, Field, Input } from '@ultimat3/ui';
 import {
   CAPTCHA_AFTER_FAILURES,
   captchaSiteKey,
@@ -16,7 +16,6 @@ import {
 } from '../../shared/auth-policy';
 import { ActionRefusal, typedValues } from '../../shared/ui/action-refusal';
 import { AppShell } from '../../shared/ui/app-shell';
-import { Field } from '../../shared/ui/field';
 import styles from './page.module.scss';
 
 export const config = defineRoute({
@@ -75,23 +74,22 @@ export function Page(props: SignInProps) {
           {/* The return trip. A native form carries it as a field because nothing here hydrates. */}
           <input type="hidden" name={NEXT_PARAM} value={next} />
 
-          <Field
-            id="signin-handle"
-            name="handle"
-            label={t('site.signin.handle')}
-            autocomplete="username"
-            value={typed.handle}
-            required
-            maxlength={30}
-          />
-          <Field
-            id="signin-password"
-            name="password"
-            label={t('site.signin.password')}
-            type="password"
-            autocomplete="current-password"
-            required
-          />
+          <Field label={t('site.signin.handle')} required>
+            {(control) => (
+              <Input
+                {...control}
+                name="handle"
+                autocomplete="username"
+                value={typed.handle}
+                maxlength={30}
+              />
+            )}
+          </Field>
+          <Field label={t('site.signin.password')} required>
+            {(control) => (
+              <Input {...control} name="password" type="password" autocomplete="current-password" />
+            )}
+          </Field>
 
           {siteKey === null ? (
             <p class={styles.note}>{t('site.signin.captchaOff')}</p>

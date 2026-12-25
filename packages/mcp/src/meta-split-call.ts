@@ -39,8 +39,9 @@ export interface SplitRequest {
 }
 
 /**
- * The envelope as the caller sent it, tenant included: on a tenant-scoped server `tenantStep` strips
- * `tenant.arg` before any door reads the call, so the value it resolved is said again under it.
+ * Top-level arguments as the caller sent them, tenant included: on a tenant-scoped server
+ * `tenantStep` strips `tenant.arg` before any door reads the call, so the value it resolved is said
+ * again under it. Every refusal here that spells a call takes its arguments through this.
  */
 const withTenant = (
   args: ToolArgs,
@@ -84,7 +85,8 @@ export async function splitCall(
         called: name,
         useTool: use,
         demanded,
-        fields: fieldsOf(meta.split, use, args),
+        fields: withTenant(fieldsOf(meta.split, use, args), host.tools.tenantArg, caller.tenant),
+        leaves: use === DELETE_RESOURCE ? [] : flagsIn(params, tool),
       }),
       caller,
     );
@@ -137,6 +139,8 @@ export async function splitCall(
         // Every other top-level argument the caller sent: the dispatcher's declared envelope fields,
         // and the tenant, which `tenantStep` stripped before this door saw the call (#1727).
         extra: withTenant(args, host.tools.tenantArg, caller.tenant),
+        // Asked of the params as SENT: `lifted` drops the flag for a tool that does not declare it.
+        nestedApproval: Object.hasOwn(params, CONFIRMED),
       }),
       caller,
     );
@@ -156,6 +160,12 @@ export async function splitCall(
     }),
   );
 }
+
+/** The dispatcher's flags in `params` that only `delete_resource` takes out: elsewhere, unknown input. */
+const flagsIn = (params: Readonly<Record<string, unknown>>, tool: AnyMcpTool): readonly string[] =>
+  [LIVE, CONFIRMED].filter(
+    (flag) => Object.hasOwn(params, flag) && !Object.hasOwn(schemaOf(tool).properties ?? {}, flag),
+  );
 
 interface Lifted {
   readonly params: Readonly<Record<string, unknown>>;

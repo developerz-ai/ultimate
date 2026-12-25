@@ -10,6 +10,7 @@
 import {
   BILLING_CURRENCIES,
   MEMBER_ROLES,
+  type MemberRole,
   PLAN_CODES,
   SUPPORTED_LOCALES,
   SUPPORTED_ZONES,
@@ -43,9 +44,37 @@ export const MemberView = t.object({
 
 export type MemberView = Infer<typeof MemberView>;
 
-/** The invited member, and the single-use link `invite-token.ts` minted for their address. */
-export const InviteMail = MemberView.extend({ link: t.string });
+/**
+ * A member with the account that holds their seat: `null` until an invite is accepted, and after
+ * somebody left. Beside the view and never in it: the view is every mail's input and what a job's
+ * finished step remembers, so a field it gained would refuse what the last release wrote.
+ */
+export interface SeatedMember extends MemberView {
+  readonly userId: string | null;
+}
+
+/** The invited member, whose org it is, and the single-use link `invite-token.ts` minted. */
+export const InviteMail = MemberView.extend({ org: t.string, link: t.string });
 export type InviteMail = Infer<typeof InviteMail>;
+
+/** One row of the roster: a person, and whether they have accepted yet. */
+export interface RosterEntry {
+  readonly id: string;
+  readonly orgId: string;
+  readonly name: string;
+  readonly email: string;
+  readonly role: MemberRole;
+  readonly joined: boolean;
+}
+
+/** Who opened an invite: decides what its page can offer them. */
+export type InviteStanding =
+  | { readonly state: 'anonymous' }
+  /** Signed in, with a seat nowhere: the one who can accept. */
+  | { readonly state: 'ready'; readonly email: string }
+  | { readonly state: 'member'; readonly org: string }
+  /** An account has one org, and this one's is another. */
+  | { readonly state: 'elsewhere'; readonly org: string };
 
 /**
  * What the org is charged today, what it will pay monthly, and what was credited back.
@@ -65,28 +94,6 @@ export const UpgradeReceipt = t.object({
 });
 
 export type UpgradeReceipt = Infer<typeof UpgradeReceipt>;
-
-/**
- * What `grantAvatarUpload` hands a browser: where to PUT the bytes, and the two constraints the
- * URL was signed with. `url` is `t.string` and not `t.url` because a disk mints a route-relative
- * capability (`/_storage/<disk>/<key>?…`), which is not an absolute URL and must not become one.
- */
-export const AvatarUploadGrant = t.object({
-  key: t.string,
-  url: t.string,
-  method: t.enumerated('PUT'),
-  contentType: t.string,
-  maxBytes: t.number.int(),
-  /** Epoch ms. The grant's view of the window; the signature is what enforces it. */
-  expiresAt: t.number.int(),
-});
-
-export type AvatarUploadGrant = Infer<typeof AvatarUploadGrant>;
-
-/** What `attachAvatar` answers: where the scanned upload now lives, and its measured size. */
-export const AvatarAttached = t.object({ key: t.string, size: t.number.int() });
-
-export type AvatarAttached = Infer<typeof AvatarAttached>;
 
 /** A member's current avatar, `null` until they upload one. */
 export const AvatarView = t.object({ url: t.nullable(t.string) });

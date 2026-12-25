@@ -1,5 +1,5 @@
-// Row 10's read, judge and command: whether the newest `tutorial-run.yml` run on `main` — tutorials
-// 1–4 run fence by fence on a scaffold of it, on a path-filtered push and weekly — ended green, and
+// Row 10's read, judge and command: whether the newest `tutorial-run.yml` run on `main` — Getting
+// started and tutorials 1–4, fence by fence on a scaffold of it, on a push or weekly — ended green, and
 // whether it ran this week at all. Outside `ci`, nothing else announces main's red. A pull
 // request's run — a fork's branch may be named `main` too — is that pull request's: skipped.
 
@@ -104,7 +104,7 @@ export const judgeTutorialsRun = (read: TutorialsRunRead, nowMs: number): RowVer
       ...base,
       verdict: 'healthy',
       ...fields,
-      reason: 'tutorials 1–4 ran as written on main',
+      reason: 'Getting started and tutorials 1–4 ran as written on main',
     };
   }
   return {

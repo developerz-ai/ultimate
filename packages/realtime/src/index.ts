@@ -110,12 +110,14 @@ export {
   type QueueState,
   type QueueStore,
 } from './offline-queue';
+export { mayHaveLanded } from './outbox-verdict';
 export {
   listenForDrain,
   localOutbox,
   type OutboxEntry,
   type PageOutbox,
   pageOutbox,
+  type RefusedWrite,
 } from './page-outbox';
 export { resetPageRealtime } from './page-reset';
 export { hasPageSocket, hasSyncTarget, type SyncTarget } from './page-store';
@@ -174,7 +176,7 @@ export {
   useMutation,
   useMutationQueue,
 } from './use-mutation';
-export { type OutboxView, useOutbox } from './use-outbox';
+export { type OutboxView, type RefusedWrites, useOutbox, useRefusedWrites } from './use-outbox';
 export {
   type LiveQueryOptions,
   type QueryAccessor,

@@ -23,7 +23,9 @@ export function failureCooldown<T>(cooldownMs: number, now: () => number): Failu
     get(key) {
       const kept = held.get(key);
       if (kept === undefined) return undefined;
-      if (now() < kept.until) return kept.failure;
+      // More than a cooldown ahead, it was remembered by a clock that has been set back since.
+      const leftMs = kept.until - now();
+      if (leftMs > 0 && leftMs <= cooldownMs) return kept.failure;
       held.delete(key);
       return undefined;
     },

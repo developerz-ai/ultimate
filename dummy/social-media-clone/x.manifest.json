@@ -1,6 +1,5 @@
 {
   "manifestVersion": 1,
-  "buildId": "703773887ddd3e08",
   "app": {
     "name": "social-media-clone",
     "version": "1.0.0"
@@ -2031,7 +2030,8 @@
             "role",
             "tz",
             "locale",
-            "suspended"
+            "suspended",
+            "createdAt"
           ],
           "sorts": [
             "id",

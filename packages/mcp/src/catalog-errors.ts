@@ -85,15 +85,16 @@ export class McpTenantRequiredError extends UltimateError {
 }
 
 /**
- * `tenant.resolve` threw, or answered an actor that is not an agent. A failed lookup is NOT "not a
- * member": answering it as not-found would tell an agent a tool it may call does not exist.
+ * `tenant.resolve` threw something that is not the app's own 4xx (`isTenantRefusal`), or answered an
+ * actor that is not an agent. A failed lookup is NOT "not a member": answering it as not-found would
+ * tell an agent a tool it may call does not exist.
  */
 export class McpTenantUnresolvedError extends UltimateError {
   constructor(input: { readonly cause: string; readonly sourceError?: unknown }) {
     super({
       code: 'X_MCP_TENANT_UNRESOLVED',
       cause: input.cause,
-      fix: "defineAppMcp({ tenant: { arg, resolve: ({ person, value }) => (member ? agentActor({ id: person.id, orgId: value }) : null), list } }) — the cause names what refused; resolve answers a kind: 'agent' actor, or null for a non-member, and never throws",
+      fix: "defineAppMcp({ tenant: { arg, resolve: ({ person, value }) => (member ? agentActor({ id: person.id, orgId: value }) : null), list } }) — the cause names what refused; resolve answers a kind: 'agent' actor, or null for a non-member, and throws only to refuse a member: a defineError() code of the app's own with a 4xx status other than 404",
       ...(input.sourceError === undefined ? {} : { sourceError: input.sourceError }),
     });
   }

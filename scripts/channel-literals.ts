@@ -7,7 +7,8 @@
 //
 // WHAT IT REPORTS, in shipped source and both tracked apps (tests are fixtures, never reported):
 //   - `literal`: a string or template literal as the FIRST argument of a channel call —
-//     `useChannel`, `publishRecords`, `subscribe`, `unsubscribe`, `publish` (bare or as a method);
+//     `useChannel`, the three `…ChannelEvent(s)` of `@ultimat3/realtime/server`, `subscribe`,
+//     `unsubscribe`, `publish` (bare or as a method);
 //   - `built`: a topic assembled by concatenation — a first argument joining a literal with `+`, or
 //     a `const`/`let` NAMED for a topic or channel initialised from a `${…}` template or a `+` join.
 // A first argument that is a declaration, a call or a plain identifier is never reported: that is
@@ -42,7 +43,8 @@ export interface ChannelLiteral {
   readonly via: string;
 }
 
-const CALL = /(?<![\w$])(useChannel|publishRecords|subscribe|unsubscribe|publish)\s*\(/g;
+const CALL =
+  /(?<![\w$])(useChannel|publishChannelEvent|subscribeChannelEvents|nextChannelEvent|subscribe|unsubscribe|publish)\s*\(/g;
 /**
  * `const postTopic = …` — a DECLARATION whose name says it holds a topic. Not an object property:
  * `topic:` in `packages/manifest/src/docs-scan.ts` names a documentation topic, measured, and a
@@ -158,7 +160,7 @@ export function channelFinding(site: ChannelLiteral): Finding {
     code: 'X_CHANNEL_LITERAL',
     at: `${site.file}:${site.line}`,
     cause: `${site.file}:${site.line} ${what}; a topic is spelled once, by a channel() declaration in ${CHANNEL_SEAM}, or the publisher and the subscriber drift onto two spellings`,
-    fix: `edit ${site.file}:${site.line} — declare it once with channel(name, { params, policy }) from '@ultimat3/realtime' and pass the declaration: useChannel(decl, params) / publishRecords(decl, params, entity, rows); re-read the tree with: bun run channel-literals --json`,
+    fix: `edit ${site.file}:${site.line} — declare it once with channel(name, { params, policy }) from '@ultimat3/realtime' and pass the declaration: useChannel(decl, params) / publishChannelEvent(decl, params, event); re-read the tree with: bun run channel-literals --json`,
   };
 }
 

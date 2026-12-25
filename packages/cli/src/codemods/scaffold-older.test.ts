@@ -78,13 +78,14 @@ describe('unit · the codemods that carry a 31.4.0 scaffold', () => {
 });
 
 describe('unit · config files of the app’s own', () => {
-  test('a biome.json not shaped as x new wrote it (a monorepo child) is the app’s: nothing said', async () => {
+  test('a biome.json not shaped as x new wrote it (a monorepo child) is the app’s: kept, with the rule to add', async () => {
     const child =
       '{\n  "extends": "//",\n  "linter": { "rules": { "style": { "useNodejsImportProtocol": "error" } } }\n}\n';
-    expect(await biome.run(memoryCodemodApp({ 'biome.json': child }))).toEqual({
-      changed: [],
-      skipped: [],
-    });
+    const app = memoryCodemodApp({ 'biome.json': child });
+    const { changed, skipped } = await biome.run(app);
+    expect([changed, app.files['biome.json']]).toEqual([[], child]);
+    expect(skipped.map((one) => one.path)).toEqual(['biome.json']);
+    expect(skipped[0]?.diff).toContain('"noDefaultExport": "error"');
   });
 
   test('a reworded compose comment still has its probe moved to /healthz', async () => {

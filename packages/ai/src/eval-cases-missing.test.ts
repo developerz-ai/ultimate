@@ -27,7 +27,7 @@ afterEach(async () => {
 const gateway = { generate: async () => ({ text: 'answer' }) } as unknown as Gateway;
 
 /** An eval over `names`, every case scoring 1, against a baseline that recorded easy and hard. */
-async function evalOf(names: readonly string[], score = 1) {
+async function evalOf(names: readonly string[], call: 'assert' | 'run' = 'assert') {
   const dir = await mkdtemp(join(tmpdir(), 'x-eval-missing-'));
   dirs.push(dir);
   const path = join(dir, 'refunds.baseline.json');
@@ -44,11 +44,11 @@ async function evalOf(names: readonly string[], score = 1) {
     prompt,
     baseline: path,
     tolerance: 0,
-    scorers: [{ name: 'fixed', score: () => score }],
+    scorers: [{ name: 'fixed', score: () => 1 }],
     cases: names.map((name) => ({ name, vars: {} })),
   });
-  const outcome = await evaluation.assert(gateway).then(
-    () => 'passed',
+  const outcome = await evaluation[call](gateway).then(
+    (result) => (result.passed ? 'passed' : 'failed'),
     (error: unknown) => String(error),
   );
   return { outcome, path };
@@ -58,6 +58,11 @@ test('a recorded case the run no longer has fails the eval by name', async () =>
   const { outcome } = await evalOf(['easy']);
   expect(outcome).toContain('X_EVAL_THRESHOLD');
   expect(outcome).toContain('regressed: hard not run ← 0.80');
+});
+
+test('run() answers it too: its `passed` is false', async () => {
+  expect((await evalOf(['easy'], 'run')).outcome).toBe('failed');
+  expect((await evalOf(['easy', 'hard'], 'run')).outcome).toBe('passed');
 });
 
 test('every recorded case run, and one more, passes', async () => {

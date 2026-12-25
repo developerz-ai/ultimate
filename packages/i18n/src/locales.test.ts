@@ -24,6 +24,34 @@ describe('normalizeLocale', () => {
     expect(normalizeLocale('zh-Hans-CN', supported)).toBe('zh');
   });
 
+  test('a tag that spells no script reaches the locale registered under the script it implies', () => {
+    const scripts = ['en', 'zh-Hans', 'zh-Hant'];
+    expect(normalizeLocale('zh-CN', scripts)).toBe('zh-Hans');
+    expect(normalizeLocale('zh_SG', scripts)).toBe('zh-Hans');
+    expect(normalizeLocale('zh', scripts)).toBe('zh-Hans');
+    expect(normalizeLocale('ZH-TW', scripts)).toBe('zh-Hant');
+    expect(normalizeLocale('zh-HK', scripts)).toBe('zh-Hant');
+    expect(normalizeLocale('zh-CN', ['en', 'zh_Hans'])).toBe('zh_Hans');
+    // Two scripts of one language, by region: Serbia writes Cyrillic, Montenegro Latin.
+    expect(normalizeLocale('sr-RS', ['en', 'sr-Latn', 'sr-Cyrl'])).toBe('sr-Cyrl');
+    expect(normalizeLocale('sr-ME', ['en', 'sr-Latn', 'sr-Cyrl'])).toBe('sr-Latn');
+    expect(negotiateLocale('zh-CN,zh;q=0.9,en;q=0.8', scripts)).toBe('zh-Hans');
+  });
+
+  test('the implied script comes last: an exact tag, a spelled script and the language win', () => {
+    expect(normalizeLocale('zh-CN', ['en', 'zh-Hans', 'zh-CN'])).toBe('zh-CN');
+    expect(normalizeLocale('zh-CN', ['en', 'zh-Hans', 'zh'])).toBe('zh');
+    // Spelled Traditional is never answered with Simplified, nor Taiwan with it.
+    expect(normalizeLocale('zh-Hant-CN', ['en', 'zh-Hans'])).toBe('en');
+    expect(normalizeLocale('zh-TW', ['en', 'zh-Hans'])).toBe('en');
+  });
+
+  test('a tag Intl cannot parse, or has no script for, falls back and never throws', () => {
+    for (const tag of ['zz', 'x-klingon', 'zh-toolongsubtag', 'zh--cn', '-', 'é', 'zh-CN\u0000']) {
+      expect(normalizeLocale(tag, ['en', 'zh-Hans'])).toBe('en');
+    }
+  });
+
   test('falls back for unknown, empty and wildcard tags', () => {
     expect(normalizeLocale('kl-GL', supported)).toBe('en');
     expect(normalizeLocale(undefined, supported)).toBe('en');

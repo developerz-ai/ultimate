@@ -30,6 +30,7 @@ import { AgentTranscriptInvalidError } from './agent-errors';
 import type { AgentRunUsage } from './agent-usage';
 import type { AiContentBlock, AiMessage, TokenUsage } from './provider';
 import { RESPOND } from './respond';
+import { holdsThinking, withoutThinking, withStoredThinking } from './thinking-blocks';
 
 /** The handle's format. A handle of another version is refused, never migrated in place. */
 export const TRANSCRIPT_VERSION = 1;
@@ -194,7 +195,12 @@ export function sealTranscript(
     usage: state.usage,
     ...(state.compacted === undefined || state.compacted < 1 ? {} : { compacted: state.compacted }),
   };
-  return { ...fields, sig: signatureOf(fields) };
+  const sealed = { ...fields, sig: signatureOf(fields) };
+  // Thinking is what a handle can go on without: one it alone takes over the ceiling is written
+  // without it, rather than as a handle the next `.continue()` refuses.
+  return holdsThinking(state.messages) && JSON.stringify(sealed).length > MAX_TRANSCRIPT_CHARS
+    ? sealTranscript(binding, { ...state, messages: withoutThinking(state.messages) })
+    : sealed;
 }
 
 /** The `meta` key a failed `.run()` / `.continue()` carries its handle under. */
@@ -328,7 +334,7 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
     model: binding.model,
     tools: handle['tools'] as string,
     org: binding.org,
-    messages: screened,
+    messages: withStoredThinking(messages, screened),
     turns: turns as number,
     usage,
     ...(compacted === undefined ? {} : { compacted: compacted as number }),

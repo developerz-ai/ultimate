@@ -9,16 +9,13 @@
 // why: Bun ships no path API, so `join` is the only way to reach the app's own i18n module on
 // the host's separator.
 import { join } from 'node:path';
-import type { Catalog, Extraction, ExtractReport, Locale } from '@ultimat3/i18n';
+import type { Catalog, Extraction, Locale } from '@ultimat3/i18n';
 import {
   auditCatalogs,
   catalogFor,
-  catalogMissingKeys,
   catalogRegistrationGaps,
   catalogsNeverRegistered,
   catalogUnregistered,
-  familyIncomplete,
-  pluralVariantsOf,
   registeredLocales,
 } from '@ultimat3/i18n';
 import { APP_CATALOGS_PATH } from '@ultimat3/i18n/app-catalogs';
@@ -29,13 +26,23 @@ import type { CatalogLayout } from './catalog-layout';
 import { catalogLocation } from './catalog-layout';
 import type { DuplicateProbe } from './duplicate-packages';
 import { duplicateCause, duplicateFinding, findDuplicateInstalls } from './duplicate-packages';
-import { auditApp } from './i18n-audit';
+import { auditApp, resolveDefaultLocale } from './i18n-audit';
 import { localeParityFindings } from './i18n-locale-parity';
+import {
+  isLoudMiss,
+  missingKeyFindings,
+  missingKeysFinding,
+  placeholderFinding,
+  withPlaceholdersMissing,
+} from './i18n-registration-keys';
 import { mailPreviewFindings } from './mail-preview-findings';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { quoteArg } from './shell-quote';
 import { CATALOG_ROOT } from './templates/locales';
+
+// `i18n-audit.ts` seeds with the marker this check refuses: one spelling, read from here.
+export { isLoudMiss, loudMiss, withPlaceholdersMissing } from './i18n-registration-keys';
 
 /** The one package this check probes for a duplicate: its registry is the one it reads. */
 const I18N_PKG = '@ultimat3/i18n';
@@ -75,6 +82,8 @@ export interface RegistrationReport {
   /** Every locale the registry holds after the load, sorted. Empty is not possible in a real
    * boot: the framework's own catalog is the base layer, so `['en']` is the floor. */
   readonly registered: readonly Locale[];
+  /** The app's own `defineCatalogs({ default })`, as the load left it. */
+  readonly defaultLocale: Locale;
 }
 
 /**
@@ -146,8 +155,13 @@ export async function checkRegistration(input: RegistrationInput): Promise<Regis
   for (const locale of Object.keys(input.catalogs)
     .filter((tag) => !unregisteredSet.has(tag))
     .sort()) {
-    const missing = unanswered(catalogFor(locale), adminKeys);
-    if (missing.length > 0) findings.push(adminKeysFinding(locale, missing, input.layout));
+    const catalog = catalogFor(locale);
+    const missing = unanswered(catalog, adminKeys);
+    const absent = missing.filter((key) => !Object.hasOwn(catalog, key));
+    const held = missing.filter((key) => Object.hasOwn(catalog, key));
+    if (absent.length > 0) findings.push(adminKeysFinding(locale, absent, input.layout));
+    if (held.length > 0)
+      findings.push(placeholderFinding(input.root, locale, held, catalog, input.layout));
   }
 
   return {
@@ -161,6 +175,7 @@ export async function checkRegistration(input: RegistrationInput): Promise<Regis
     locales,
     unregisteredLocales: gaps.map((gap) => gap.locale),
     registered: registeredLocales(),
+    defaultLocale: app.locales.defaultLocale,
   };
 }
 
@@ -171,30 +186,9 @@ export async function checkRegistration(input: RegistrationInput): Promise<Regis
 export const unanswered = (catalog: Catalog, keys: readonly string[]): readonly string[] =>
   keys.filter((key) => !Object.hasOwn(catalog, key) || isLoudMiss(catalog[key]));
 
-/**
- * What `x i18n sync <locale>` writes for a key source names, per locale (`cmd-i18n.ts`'s
- * `runSync`). The code's own comment said "as ⟦key⟧" of every locale and every key: a non-default
- * locale gets the default's string marked, and an admin key in the default locale gets a real
- * label — a reader who went looking for the ⟦ it promised found none.
- */
-const SOURCE_KEYS_WRITTEN =
-  'writes each key above as a placeholder to replace with the real string: ⟦key⟧ in the default locale, ⟦the default locale’s string⟧ in any other';
-
 /** The same, for a key a mounted admin derives (`adminCatalog`, `adminKeyLabel`). */
 const ADMIN_KEYS_WRITTEN =
   'writes each key above: in the default locale the label x g resource --admin generates, a real string to keep or reword; in any other locale that label inside ⟦…⟧, to translate';
-
-/** The finding with the code's own COMMAND and a comment that is true of what it writes. */
-function missingKeysFinding(
-  locale: Locale,
-  missing: readonly string[],
-  written: string,
-  layout: CatalogLayout | undefined,
-): Finding {
-  const finding = findingFrom(catalogMissingKeys(locale, missing, catalogLocation(layout, locale)));
-  const [command = finding.fix] = finding.fix.split('   #');
-  return { ...finding, fix: `${command}   # ${written}` };
-}
 
 /**
  * `X_CATALOG_MISSING_KEYS` — the same fact, a catalog without keys it is asked for — with the
@@ -256,93 +250,6 @@ export function unregisteredFix(
 }
 
 /**
- * `⟦key⟧` — `@ultimat3/i18n`'s own loud miss, spelled ONCE for the whole CLI. `x i18n sync <default>`
- * writes it and the two checks below refuse it, so a second spelling would be a placeholder one
- * half of this package writes and the other half cannot see.
- */
-const MISS_OPEN = '\u27E6';
-const MISS_CLOSE = '\u27E7';
-
-/** What `x i18n sync` seeds a key with when there is no catalog above it to copy a value from. */
-export const loudMiss = (key: string): string => `${MISS_OPEN}${key}${MISS_CLOSE}`;
-
-/**
- * A value that is a placeholder rather than a translation. Any `⟦…⟧`, not just `⟦<this key>⟧`:
- * an author who renames a key and leaves the old marker behind still ships a placeholder.
- */
-export const isLoudMiss = (value: string | undefined): boolean =>
-  value?.startsWith(MISS_OPEN) === true && value.endsWith(MISS_CLOSE);
-
-/**
- * Whether `locale` answers `key` with a placeholder. Every spelling `definesKey` accepts is
- * checked — `pluralVariantsOf` is `@ultimat3/i18n`'s own list, the same one `auditCatalogs` uses,
- * so "defined" and "defined with a real string" can never disagree about which entries count.
- * `some`, not `every`: a plural family with one untranslated category renders `⟦items_many⟧` on
- * exactly the rows that hit it.
- */
-const answersWithPlaceholder = (catalog: Catalog, key: string): boolean =>
-  [key, ...pluralVariantsOf(key)].some(
-    (candidate) => Object.hasOwn(catalog, candidate) && isLoudMiss(catalog[candidate]),
-  );
-
-/**
- * The audit, with every placeholder counted as the missing key it stands in for.
- *
- * `auditCatalogs` asks `Object.hasOwn` and nothing else, so a key present with ANY value is not
- * missing — including `⟦key⟧`, which is the value `x i18n sync <defaultLocale>` writes for every
- * gap it closes. Without this, following `X_CATALOG_MISSING_KEYS`'s own `fix:` turns the `i18n`
- * gate step green over strings no human has ever read: issue #249's ending, reached by running the
- * command the error recommends. The hole predates the seeding — a hand-written `"TODO"` bought the
- * same green — but one command now writes sixteen of them, so it is a hole with a shortcut to it.
- *
- * Applied HERE and not in `auditCatalogs`: `⟦…⟧` is what the CLI writes, and `@ultimat3/i18n`'s
- * audit answering "is this key defined" is a different question from "is this app shippable".
- */
-export function withPlaceholdersMissing(
-  report: ExtractReport,
-  catalogs: Readonly<Record<Locale, Catalog>>,
-): ExtractReport {
-  const locales = report.locales.map((audit) => {
-    const catalog = catalogs[audit.locale] ?? {};
-    const known = new Set(audit.missing);
-    // `required`, not `used`: `x i18n sync` seeds a reference-only key as a marker too, and a marker
-    // that closed the finding would put `⟦…⟧` on the page under a green gate.
-    const placeheld = report.required.filter(
-      (key) => !known.has(key) && answersWithPlaceholder(catalog, key),
-    );
-    if (placeheld.length === 0) return audit;
-    return { ...audit, missing: [...audit.missing, ...placeheld].sort() };
-  });
-  return { ...report, locales, ok: locales.every((audit) => audit.missing.length === 0) };
-}
-
-/**
- * The file half: a key source uses that a locale's catalog does not define, or defines with a
- * placeholder. Built here rather than in `cmd-i18n.ts` because `x verify`'s `i18n` step reports
- * the same finding, and a second construction of it is two renderers of one fact waiting to drift.
- */
-export function missingKeyFindings(
-  report: ExtractReport,
-  layout?: CatalogLayout,
-): readonly Finding[] {
-  const missing = report.locales
-    .filter((audit) => audit.missing.length > 0)
-    .map((audit) => ({
-      ...missingKeysFinding(audit.locale, audit.missing, SOURCE_KEYS_WRITTEN, layout),
-      at: catalogLocation(layout, audit.locale),
-    }));
-  // A select or ordinal family with no `_other` renders `⟦key⟧` for every value it does not name:
-  // the same loud miss, one family wide, so the same gate refuses it.
-  const incomplete = report.locales
-    .filter((audit) => audit.incomplete.length > 0)
-    .map((audit) => {
-      const at = catalogLocation(layout, audit.locale);
-      return { ...findingFrom(familyIncomplete(audit.locale, audit.incomplete, at)), at };
-    });
-  return [...missing, ...incomplete];
-}
-
-/**
  * Both halves of one question — does every string this app renders resolve? — for a caller that
  * wants the verdict and not the table. `x verify`'s `i18n` step is that caller; `cmd-i18n.ts`
  * composes the same two pieces itself because it also renders per-locale rows.
@@ -361,7 +268,13 @@ export async function catalogFindings(root: string): Promise<readonly Finding[]>
     layout,
   });
   return [
-    ...missingKeyFindings(withPlaceholdersMissing(report, catalogs), layout),
+    ...missingKeyFindings({
+      root,
+      report: withPlaceholdersMissing(report, catalogs),
+      catalogs,
+      layout,
+      from: resolveDefaultLocale(registration.defaultLocale, catalogs),
+    }),
     ...registration.findings,
     ...localeParityFindings(catalogs, layout),
     // The app is loaded by the audit above, so every `defineMail({ preview })` is registered.

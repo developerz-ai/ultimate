@@ -12,6 +12,7 @@ import { assert, DRAIN_DEADLINE_DEFAULT_MS, READINESS_GRACE_DEFAULT_MS } from '@
 import type { AppProcess } from './e2e-app-process';
 import { SUPERVISOR_REPLY_MS, startAppSupervisor } from './e2e-app-process';
 import { E2eAppFailedError } from './e2e-errors';
+import { LOOPBACK_ADDRESSES } from './free-port';
 import { bindFreePorts, isPortClash } from './free-port-bind';
 
 /** `x dev` (sync included), or the production entry `apps/web/server.ts` under `ROLE=web`. */
@@ -158,7 +159,7 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
         const until = performance.now() + deadline;
         while (performance.now() < until) {
           if (child.exitCode !== null) break;
-          if (await answersOk(`${base}/readyz`)) return;
+          if (await answersReady(port)) return;
           await Bun.sleep(POLL_MS);
         }
         await child.end(termGraceMs, KILL_GRACE_MS);
@@ -245,16 +246,28 @@ function boundedTail(): { append(text: string): void; read(): string; reset(): v
   };
 }
 
+/**
+ * Whether the app on `port` says it is ready, on ANY address `localhost` may name. Each is dialled by
+ * its number: given the name, Bun's `node:http` drops `::1` on a machine whose only IPv6 address that
+ * is (every default Docker container), and `x dev`, bound to `localhost`, is on `::1` alone there. The
+ * `host` header stays the name, so the app reads the request its own pages make.
+ */
+export async function answersReady(port: number): Promise<boolean> {
+  const answers = await Promise.all(LOOPBACK_ADDRESSES.map((address) => answersOk(address, port)));
+  return answers.includes(true);
+}
+
 /** One GET, answered as "2xx or not" — never a throw, and never through the sealed `fetch`. */
-function answersOk(url: string): Promise<boolean> {
+function answersOk(hostname: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const request = get(url, (response) => {
+    const headers = { host: `localhost:${String(port)}` };
+    const request = get({ hostname, port, path: '/readyz', headers }, (response) => {
       response.resume();
       const status = response.statusCode ?? 0;
       resolve(status >= 200 && status < 300);
     });
     request.on('error', () => resolve(false));
-    request.setTimeout(POLL_MS * 4, () => {
+    request.setTimeout(READY_PROBE_MS, () => {
       request.destroy();
       resolve(false);
     });

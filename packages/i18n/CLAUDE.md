@@ -12,7 +12,7 @@ Imported by every package that renders a string.
 | `catalog-files.ts` | a split locale's namespace files joined into one catalog and partitioned back. Pure: the CLI reads the files. |
 | `define-catalogs.ts` | the app's one registration call. Boot only, composes the four below. |
 | `interpolate.ts` | `{var}` + CLDR plural selection. No catalog access (takes a `has` predicate). |
-| `locales.ts` | supported set, normalize, negotiate, RTL. No catalogs. |
+| `locales.ts` | supported set, normalize, negotiate, RTL. No catalogs. A tag's implied script is `Intl.Locale#maximize`'s, never a table, and is tried last |
 | `context.ts` | request locale via ALS, the registry + the base layer under it, the ambient `t` and `useI18n`. |
 | `framework.ts` | the framework's own strings, installed as the base layer at module scope. |
 | `app-catalogs.ts` | an app's declared locales, read by importing its catalog module — `loadAppCatalogs` (`undefined` when undeclared) and `appLocaleSet` (`UNDECLARED_LOCALES` then). The ONE reader: a CLI step never reads `localeConfig()`/`routedLocales()` after `loadApp`; it reads `LoadedApp.locales`. Tooling only: the `./app-catalogs` entry, never `index.ts` (it is in every island). |

@@ -65,6 +65,18 @@ export function routeRules(
 }
 
 /**
+ * The patterns of the pages that are ONE document per path: built once, so nothing in the query can
+ * change them. The worker keeps such a page under its path alone (`pageKey`).
+ */
+export const staticPagePatterns = (routes: readonly PwaRoute[]): readonly string[] =>
+  routes
+    .filter(
+      (route) => route.surface !== 'api' && route.mode === 'static' && route.personal !== true,
+    )
+    .map((route) => toPattern(route.path))
+    .sort(byCodeUnit);
+
+/**
  * A personal page that reaches a cache at all goes to `pages`, never `precache`: it is never in the
  * precache manifest (fetched anonymously at install it is a sign-in redirect), so a `precache` rule
  * was a cache that always missed — and only the pages facade files a member's page by member.

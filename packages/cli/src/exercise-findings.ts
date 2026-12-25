@@ -17,11 +17,13 @@ import {
   EXERCISE_STATEMENTS_COUNTED,
   planSweepFindings,
   tenantProofFindings,
+  tenantProofWarnings,
 } from '@ultimat3/testing';
 import type { ExerciseFileFacts } from './exercise-findings-unreached';
 import { unreachedFinding } from './exercise-findings-unreached';
 import { msg } from './messages';
 import type { Finding } from './output';
+import { LEAK_WARNING } from './output';
 import { renderTable } from './table';
 
 /** Where the pass's report is written, app-root-relative: state, gitignored with the rest of `.x/`. */
@@ -116,6 +118,16 @@ export const exerciseFindings = (
   ...planSweepFindings(records).map((one) => ({ ...one, docs: errorDocsUrl(one.code) })),
 ];
 
+/**
+ * Tenant B shown or changing A's own `x_users` row: a real leak, and a warning on 33.x because 33.2.0
+ * was green on it. `LEAK_WARNING` opens the line, so a green gate prints it in full; printed first.
+ */
+export const usersLeakWarnings = (records: readonly ExerciseRecord[]): readonly string[] =>
+  tenantProofWarnings(records).map(
+    (one) =>
+      `${LEAK_WARNING}${one.code} ${one.cause}. A warning on 33.x: 34.0.0 makes it red — fix: ${one.fix}`,
+  );
+
 /** The pass's phases, and the subject proof the CLI runs after it on a database of its own. */
 export interface ExercisePhases extends ExercisePhaseMs {
   readonly subject: number;
@@ -184,6 +196,12 @@ export function slowestProofLines(records: readonly ExerciseRecord[]): readonly 
 
 const msOf = (value: number | undefined): string => (value === undefined ? '-' : String(value));
 
+/** What the tenant proof said, `unjudged` where that is all its `proven` stands on. */
+const tenantCell = ({ tenant }: ExerciseRecord): string =>
+  tenant?.verdict === 'proven' && tenant.unjudged !== undefined
+    ? 'unjudged'
+    : (tenant?.verdict ?? '-');
+
 /** Unreached first — the rows that need a hand — then refused, off, reached; by name within. */
 const RANK: readonly Outcome[] = ['unreached', 'refused', 'off', 'reached'];
 
@@ -213,7 +231,7 @@ export const renderExerciseTable = (records: readonly ExerciseRecord[]): readonl
         one.name,
         one.kind,
         one.outcome,
-        one.tenant?.verdict ?? '-',
+        tenantCell(one),
         one.crash?.verdict ?? '-',
         one.code ?? '-',
         String(one.statements),

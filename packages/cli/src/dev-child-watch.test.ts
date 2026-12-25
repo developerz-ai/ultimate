@@ -1,5 +1,5 @@
-// The child's watch with its two facts faked: whether its supervisor is alive, and whether its root
-// is on disk. The real orphan — a SIGKILLed supervisor, a deleted root — is
+// The child's watch with its facts faked: whether its supervisor is alive, and whether its root and
+// its database are on disk. The real orphan — a SIGKILLed supervisor, a deleted root — is
 // `cmd-dev-orphan.live.test.ts`.
 
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
@@ -117,6 +117,66 @@ describe('unit · watchDevChild', () => {
 
   test('the app root deleted: the child leaves, naming the root', () => {
     expect(watched({ parent: () => 4242, exists: () => false }).left).toEqual(['root']);
+  });
+
+  test('its embedded database deleted: the child leaves, saying where that was', () => {
+    let lost: string | undefined;
+    const left: unknown[] = [];
+    const stop = watchDevChild({
+      root: '/app',
+      env: SUPERVISED,
+      leave: (why, at) => left.push([why, at]),
+      supervisorAlive: () => true,
+      rootExists: () => true,
+      databaseLost: () => lost,
+      intervalMs: 5,
+    });
+    jest.advanceTimersByTime(50);
+    expect(left).toEqual([]);
+    lost = '/app/.x/pgdata';
+    jest.advanceTimersByTime(50);
+    expect(left).toEqual([['database', '/app/.x/pgdata']]);
+    stop();
+  });
+
+  test('an app being deleted loses its database first: the reason told is the root', () => {
+    const [left, gone] = [[] as unknown[], { database: false, root: false }];
+    const stop = watchDevChild({
+      root: '/app',
+      env: SUPERVISED,
+      leave: (why, at) => left.push([why, at]),
+      supervisorAlive: () => true,
+      rootExists: () => !gone.root,
+      databaseLost: () => (gone.database ? '/app/.x/pgdata' : undefined),
+      intervalMs: 5,
+    });
+    gone.database = true;
+    jest.advanceTimersByTime(5);
+    expect(left).toEqual([]);
+    gone.root = true;
+    jest.advanceTimersByTime(50);
+    expect(left).toEqual([['root', '/app']]);
+    stop();
+  });
+
+  test('a database out of sight for one look only is no reason to leave', () => {
+    const left: unknown[] = [];
+    let looks = 0;
+    const stop = watchDevChild({
+      root: '/app',
+      env: SUPERVISED,
+      leave: (why) => left.push(why),
+      supervisorAlive: () => true,
+      rootExists: () => true,
+      databaseLost: () => {
+        looks += 1;
+        return looks % 2 === 0 ? '/app/.x/pgdata' : undefined;
+      },
+      intervalMs: 5,
+    });
+    jest.advanceTimersByTime(100);
+    expect([left, looks]).toEqual([[], 20]);
+    stop();
   });
 
   test('an unsupervised process watches its root and never its parent', () => {

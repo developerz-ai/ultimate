@@ -6,7 +6,7 @@
 import { browserSocket, dialUrl } from './browser-socket';
 import type { ClientSocket } from './client-contract';
 import type { SyncTarget } from './page-store';
-import { messagePort, type PortLike, SocketEngine } from './socket-engine';
+import { messagePort, type PortLike, type PortMessage, SocketEngine } from './socket-engine';
 import { type Scheduler, timeoutScheduler } from './thundering-herd';
 
 export interface SocketHostOptions {
@@ -24,7 +24,7 @@ export interface SocketHostOptions {
 export type SharedWorkerLike = new (
   url: string,
   options: { name: string },
-) => { port: MessagePort };
+) => { port: MessagePort; onerror?: (() => void) | null };
 
 export interface SocketHost {
   /** `'worker'` or `'in-page'` — which host this page ended up on. */
@@ -33,6 +33,8 @@ export interface SocketHost {
   socket(target: SyncTarget): ClientSocket;
   /** The tab is going away: release the port in the engine. */
   bye(): void;
+  /** Nobody reads this port any more, or ever did: a socket over it would never open. */
+  readonly gone?: boolean;
 }
 
 /**
@@ -45,8 +47,16 @@ export function workerName(scope: string | null, buildId: string | undefined): s
 }
 
 export function openHost(options: SocketHostOptions): SocketHost {
-  const worker = options.workerUrl === undefined ? undefined : workerPort(options);
-  if (worker !== undefined) return hostOver(worker, 'worker');
+  const { workerUrl } = options;
+  const worker = workerUrl === undefined ? undefined : startWorker(workerUrl, options);
+  if (workerUrl !== undefined && worker !== undefined) {
+    return hostOver(messagePort(worker.port), 'worker', (lost) => {
+      worker.onerror = () => {
+        unstarted.add(workerUrl);
+        lost();
+      };
+    });
+  }
   const channel = new MessageChannel();
   const engine =
     options.inPageEngine?.() ??
@@ -55,26 +65,52 @@ export function openHost(options: SocketHostOptions): SocketHost {
   return hostOver(messagePort(channel.port2), 'in-page');
 }
 
-/** `undefined` whenever a worker cannot be had — absent, sandboxed, or refused by the browser. */
-function workerPort(options: SocketHostOptions): PortLike | undefined {
+/**
+ * The scripts that would not start on this page. A script is its build's, and a page can outlive its
+ * build on the server (a rolling deploy, a document a CDN kept): the 404 is one `error` event, and a
+ * page that asked again got it again, its live reads pending for good. Asked once, then in-page.
+ */
+const unstarted = new Set<string>();
+
+/** `undefined` whenever a worker cannot be had — absent, sandboxed, refused, or its script gone. */
+function startWorker(
+  url: string,
+  options: SocketHostOptions,
+): InstanceType<SharedWorkerLike> | undefined {
   const Worker =
     options.sharedWorker ??
     (typeof SharedWorker === 'function' ? (SharedWorker as SharedWorkerLike) : undefined);
-  if (Worker === undefined || options.workerUrl === undefined) return undefined;
+  if (Worker === undefined || unstarted.has(url)) return undefined;
   try {
-    return messagePort(
-      new Worker(options.workerUrl, { name: workerName(options.scope, options.buildId) }).port,
-    );
+    return new Worker(url, { name: workerName(options.scope, options.buildId) });
   } catch {
     return undefined;
   }
 }
 
-function hostOver(port: PortLike, kind: 'worker' | 'in-page'): SocketHost {
+function hostOver(
+  port: PortLike,
+  kind: 'worker' | 'in-page',
+  /** Handed what to call when nobody is, or will be, at the other end. */
+  watch: (lost: () => void) => void = () => undefined,
+): SocketHost {
   let current: VirtualSocket | null = null;
-  port.onmessage = (event) => current?.receive(event.data);
+  let gone = false;
+  watch(() => {
+    gone = true;
+    current?.receive({ t: 'close', code: 1006 });
+  });
+  port.onmessage = ({ data }) => {
+    const said = (data as PortMessage | null)?.t;
+    if (said === 'ping') port.postMessage({ t: 'pong' });
+    else if (said === 'bye') gone = true;
+    else current?.receive(data);
+  };
   return {
     kind,
+    get gone() {
+      return gone;
+    },
     socket: (target) => {
       current = new VirtualSocket(port, target);
       return current;
@@ -147,11 +183,12 @@ export interface RehostingOptions {
 }
 
 /**
- * The page's host, replaceable. A port the engine reaped (a throttled hidden tab), or one the tab
+ * The page's host, replaceable. A port the engine reaped (a page the browser froze), or one the tab
  * itself said `bye` on at `pagehide` before a bfcache restore, is a port nobody reads: the virtual
- * socket over it waited for `open` forever and the tab's realtime was dead until a reload. So an
- * `open` unanswered by `openTimeoutMs` closes that socket (1006, which the client redials on) and
- * re-hosts on a fresh port; `page-socket.ts` also re-hosts on a bfcache `pageshow`.
+ * socket over it waited for `open` forever and the tab's realtime was dead until a reload. The engine
+ * says when it lets go, and the next dial is over a fresh port. One that died without a word leaves an
+ * `open` unanswered: past `openTimeoutMs` that socket closes (1006, which the client redials on) and
+ * the page re-hosts; `page-socket.ts` also re-hosts on a bfcache `pageshow`.
  */
 export function rehosting(make: () => SocketHost, options: RehostingOptions): RehostingHost {
   const schedule = options.schedule ?? timeoutScheduler;
@@ -161,6 +198,7 @@ export function rehosting(make: () => SocketHost, options: RehostingOptions): Re
       return current.kind;
     },
     socket: (target) => {
+      if (current.gone === true) self.rehost();
       const inner = current.socket(target);
       return watchOpen(inner, schedule, options.openTimeoutMs, () => self.rehost());
     },

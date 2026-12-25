@@ -75,10 +75,33 @@ formatWithOffset(at, { locale: 'en-GB', zone: 'America/New_York' });
 nextLocalSlot({ zone: 'Asia/Kathmandu', hour: 9 }, now(clock)); // 09:00 local, +05:45 handled
 ```
 
-`formatRelative(at, { locale, zone, now })` — `in 3 days`, `2 hours ago`. `zone` is required: from
-a day apart the number is **calendar days in that zone** (`daysBetween`), so 47 hours ahead across
-two midnights is `in 2 days`, never `tomorrow`. Under a day apart it is elapsed hours, minutes or
-seconds.
+`formatRelative(at, { locale, zone, now })` — `in 3 days`, `2 hours ago`, `next month`. `zone` is
+required: from 24 hours apart it reads the **calendar in that zone**. It says the largest unit a
+whole one of which has passed, and the calendar's own word only where that word is true
+(`As of 2026-12-24`):
+
+| Unit | One has passed when | The word (`numeric: 'auto'`) is said when |
+|---|---|---|
+| second, minute, hour | elapsed time, under 24 hours apart | under a second is `now` |
+| day | a local midnight was crossed. 47 hours over two of them is `in 2 days` | `tomorrow` is always the next local date |
+| week | seven midnights | the date is in the next week whether weeks start on a Monday, a Saturday or a Sunday. Else `in 1 week` |
+| month | the day of the month is reached, or the end of a shorter month: 31 January to 28 February is one, 1 to 31 January is `in 4 weeks` | the date is in the next calendar month. 15 January to 10 March is `in 1 month` |
+| year | twelve such months. 29 February to the next 28 February is one | the date is in the next calendar year. 5 January 2026 back to 20 January 2024 is `1 year ago` |
+
+The number is never rounded up, both directions read the same, and `numeric: 'always'` never says a
+word.
+
+An app that says one thing by "next week", whoever reads it, writes it:
+
+```ts
+import { daysBetween, type Instant, type TimeZone } from '@ultimat3/time';
+
+const inWeeks = (now: Instant, at: Instant, zone: TimeZone, locale: string): string =>
+  new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(
+    Math.trunc(daysBetween(now, at, zone) / 7), // 7 to 13 days away is 'next week'
+    'week',
+  );
+```
 
 ## DST is a policy, not a guess
 

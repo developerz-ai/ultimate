@@ -37,6 +37,19 @@ describe('routeNotFound', () => {
     expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
+  test('an id in the path is a parameter of the route, never a page of its own', () => {
+    const routeIn = (pathname: string): string | undefined =>
+      routeNotFound('GET', pathname).fix.split('x g route ')[1];
+    expect(routeIn('/bookings/123')).toBe("'/bookings/[id]'");
+    expect(routeIn('/bookings/0193b1f0-0000-7000-8000-00000000000a/edit')).toBe(
+      "'/bookings/[id]/edit'",
+    );
+    expect(routeIn('/orgs/3/bookings/5')).toBe("'/orgs/[id]/bookings/[id2]'");
+    // A year, a version and a slug that only starts with a digit are not ids.
+    expect(routeIn('/v2/docs')).toBe('/v2/docs');
+    expect(routeIn('/blog/3-ways-to-book')).toBe('/blog/3-ways-to-book');
+  });
+
   /**
    * The pathname is whatever an unauthenticated stranger typed, and the `fix:` is a line the
    * framework tells its reader to RUN. Reproduced against the shipped router:

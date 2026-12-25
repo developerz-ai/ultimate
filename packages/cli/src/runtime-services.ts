@@ -3,7 +3,11 @@
 // `db()`, `jobDriver()`, `mailDriver()` and the realtime transport are the objects a production
 // boot installs, only backed by embedded drivers. The storage disk is `runtime-storage-boot.ts`.
 
-import { postgresAuthLimiter, postgresTotpReplayGuard } from '@ultimat3/auth';
+import {
+  postgresAuthLimiter,
+  postgresTotpReplayGuard,
+  verificationsPurgeTarget,
+} from '@ultimat3/auth';
 import type { PurgeDriver } from '@ultimat3/cache';
 import { isNoopPurgeDriver, selectPurgeDriver } from '@ultimat3/cache';
 import type { Clock } from '@ultimat3/core';
@@ -397,6 +401,10 @@ export async function startServices(
           rateLimit: rateLimit.own,
           totpReplay: totpReplay.own,
           sessions: sessionsPurgeTarget({ executor }),
+          verifications: verificationsPurgeTarget({
+            executor,
+            retentionMs: config?.auth.verificationRetentionMs,
+          }),
           events,
           ...jobsRetentionTargets(executor, config),
           inboxRetention: inboxRetentionOf(config),

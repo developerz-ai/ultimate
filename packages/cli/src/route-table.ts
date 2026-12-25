@@ -58,6 +58,7 @@ const pageRow = (route: RouteDescriptor, from: RouteFrom = {}): RouteRow => ({
     budget: {
       js: route.budgetJs,
       ...(route.budgetParams === undefined ? {} : { params: route.budgetParams }),
+      ...(route.budgetQuery === undefined ? {} : { query: route.budgetQuery }),
     },
     // Every other key as registered; one the route does not declare is absent, never `null`.
     ...declaredValues(route),

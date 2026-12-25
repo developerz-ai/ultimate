@@ -12,6 +12,11 @@ export interface SnippetEdit {
   readonly to: string;
   /** Prose (a comment) the app may have reworded: swapped when found, never a reason to skip. */
   readonly optional?: boolean;
+  /**
+   * For an `optional` edit that carries a fact and not only wording: whether a copy that no longer
+   * holds `from` still lacks it. Such a copy is listed with the change, never left in silence.
+   */
+  readonly owes?: (text: string) => boolean;
 }
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
@@ -128,6 +133,25 @@ const done = (source: string, edit: SnippetEdit): boolean => {
 
 const count = (source: string, part: string): number => source.split(part).length - 1;
 
+/** An edit's first line of words, cut to what names it: a brief's table row runs to 300 columns. */
+const named = (text: string): string => {
+  const line = text.trim().split('\n')[0] ?? '';
+  return JSON.stringify(line.length > 72 ? `${line.slice(0, 72)}…` : line);
+};
+
+/** The facts `source` lacks and says in no words of its own, as the one entry that lists them. */
+function owed(
+  path: string,
+  source: string,
+  edits: readonly SnippetEdit[],
+): CodemodResult['skipped'] {
+  const left = edits.filter((edit) => !source.includes(edit.from) && edit.owes?.(source) === true);
+  if (left.length === 0) return [];
+  const side = (key: 'from' | 'to'): string => `${left.map((edit) => edit[key]).join('\n\n')}\n`;
+  const reason = `it does not hold ${left.map((edit) => named(edit.from)).join(', ')} as x new wrote it, so what replaces it was not written over the app's own words: the diff below is the change, to make by hand`;
+  return [{ path, reason, diff: unifiedDiff(path, side('from'), side('to')) }];
+}
+
 /**
  * Every pending `from` swapped for its `to`, or nothing: an edit already carried across is done;
  * one whose `from` is gone too means the app wrote its own, and one whose `from` stands in more than
@@ -144,7 +168,7 @@ export async function editSnippets(
   const source = file.text;
   const pending = edits.filter((edit) => !done(source, edit));
   if (pending.every((edit) => edit.optional === true && !source.includes(edit.from))) {
-    return NOTHING;
+    return { changed: [], skipped: owed(path, source, pending) };
   }
   const wanted = (side: 'from' | 'to'): string =>
     `${edits.map((edit) => edit[side]).join('\n\n')}\n`;
@@ -178,9 +202,15 @@ export async function editSnippets(
   }
   let next = source;
   for (const edit of pending) next = next.replace(edit.from, () => edit.to);
-  if (next === source) return NOTHING;
+  // Asked of the text as written: one edit may write what a later one replaces.
+  const skipped = owed(
+    path,
+    next,
+    pending.filter((edit) => !done(next, edit)),
+  );
+  if (next === source) return { changed: [], skipped };
   await app.write(path, file.restore(next));
-  return { changed: [path], skipped: [] };
+  return { changed: [path], skipped };
 }
 
 /** A file the template added since: written when the app has none, never over one it has. */

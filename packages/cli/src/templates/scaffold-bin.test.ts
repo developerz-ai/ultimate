@@ -19,7 +19,9 @@ import {
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive, and the scripts are spawned by their joined path.
 import { join } from 'node:path';
+import { names } from './naming';
 import { BIN_SCRIPTS, binFiles } from './scaffold-bin';
+import { repoFiles } from './scaffold-repo';
 
 const source = (path: string): string => {
   const file = binFiles().find((entry) => entry.path === path);
@@ -187,6 +189,67 @@ describe.skipIf(process.platform === 'win32')('unit · bin/setup.ts, executed', 
     expect(existsSync(join(root, 'bun.lock'))).toBe(false);
     expect(runScript(root, BIN_SCRIPTS.setup, [], { CI: 'true' }).code).toBe(0);
     expect(existsSync(join(root, 'installed.txt'))).toBe(true);
+  });
+
+  // The two scripts the README names next. Skip setup and each was `x: command not found`: true, and
+  // no help to someone who has never heard of `x`.
+  describe('before setup, bun run dev and bun run verify name it', () => {
+    /** `appRoot()` with the `scripts` block `x new` writes, and `bun run <script>` in it. */
+    const scaffolded = (): string => {
+      const root = appRoot();
+      const manifest = repoFiles(names('demo-app'), '1.0.0', true).find(
+        (file) => file.path === 'package.json',
+      );
+      const { scripts } = JSON.parse(String(manifest?.contents)) as { readonly scripts: object };
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'demo-app', scripts }));
+      return root;
+    };
+    const bunRun = (root: string, ...argv: readonly string[]) => {
+      const run = Bun.spawnSync([process.execPath, 'run', ...argv], {
+        cwd: root,
+        // Without the `.bin` directories this suite's own `bun run` put on the path: a fresh shell.
+        env: {
+          ...process.env,
+          PATH: (process.env['PATH'] ?? '')
+            .split(':')
+            .filter((dir) => !dir.includes('node_modules'))
+            .join(':'),
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+        timeout: SCRIPT_DEADLINE_MS,
+      });
+      return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
+    };
+
+    test.each(['dev', 'verify'])('bun run %s with nothing installed', (script) => {
+      const root = scaffolded();
+      rmSync(join(root, 'node_modules'), { recursive: true });
+      const run = bunRun(root, script);
+      expect(run.code).toBe(1);
+      expect(run.err).toContain('fix:   bun run setup');
+      expect(run.err).not.toContain('command not found');
+    });
+
+    test.each(['dev', 'verify'])(
+      'bun run %s once installed runs x, its stdout untouched',
+      (script) => {
+        const root = scaffolded();
+        const run = bunRun(root, script, '--json');
+        expect(run).toMatchObject({ code: 0, out: '' });
+        expect(readFileSync(join(root, 'x.log'), 'utf8')).toBe(`${script} --json\n`);
+      },
+    );
+
+    // An app inside a larger install has its CLI in a parent's node_modules, where `bun run` finds it.
+    test('an install that sits in a parent directory is an install', () => {
+      const root = scaffolded();
+      const nested = join(root, 'inner');
+      mkdirSync(join(nested, 'bin'), { recursive: true });
+      writeFileSync(join(nested, 'package.json'), readFileSync(join(root, 'package.json')));
+      writeFileSync(join(nested, BIN_SCRIPTS.setup), source(BIN_SCRIPTS.setup));
+      expect(bunRun(nested, 'dev').code).toBe(0);
+    });
   });
 
   test('a red step stops setup with its exit code', () => {

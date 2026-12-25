@@ -112,7 +112,7 @@ describe('unit · outbound · public dial', () => {
       ),
     );
     expect(error.code).toBe('X_OUTBOUND_REDIRECTED');
-    expect(error.meta?.['location']).toBe('https://other.test/a');
+    expect(error.meta).toMatchObject({ location: 'https://other.test', sameOrigin: false });
     expect(calls).toHaveLength(1);
   });
 

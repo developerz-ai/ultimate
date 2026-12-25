@@ -6,11 +6,13 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import {
   defineError,
   describeErrorCode,
+  errorCodeSnapshot,
   errorDocsUrl,
   hasErrorCode,
   listErrorCodes,
 } from '@ultimat3/core';
 import { loadErrorCatalog } from '../packages/cli/src/error-catalog';
+import { appErrorStatusSnapshot } from '../packages/core/src/error-status-declared';
 import { codeRows, readErrorCodePages } from './lib/error-code-pages';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
@@ -59,15 +61,24 @@ describe('every framework code links to its docs-site page', () => {
 
 describe('what the site does not serve carries no link', () => {
   test('an app code and an unknown code have no docs', () => {
-    defineError({
-      code: 'X_APP_DOCS_PROBE',
-      title: 'an app probe',
-      status: 409,
-      cause: 'a probe',
-      fix: 'x errors list --json',
-    });
-    expect(describeErrorCode('X_APP_DOCS_PROBE').docs).toBeUndefined();
-    expect(describeErrorCode('X_NOBODY_REGISTERED_THIS_ONE').docs).toBeUndefined();
+    // Taken back: a later file of the same process reads every registered code (`manifest.test.ts`).
+    const restoreCodes = errorCodeSnapshot();
+    const restoreStatus = appErrorStatusSnapshot();
+    try {
+      defineError({
+        code: 'X_APP_DOCS_PROBE',
+        title: 'an app probe',
+        status: 409,
+        cause: 'a probe',
+        fix: 'x errors list --json',
+      });
+      expect(describeErrorCode('X_APP_DOCS_PROBE').docs).toBeUndefined();
+      expect(describeErrorCode('X_NOBODY_REGISTERED_THIS_ONE').docs).toBeUndefined();
+    } finally {
+      restoreCodes();
+      restoreStatus();
+    }
+    expect(hasErrorCode('X_APP_DOCS_PROBE')).toBe(false);
   });
 });
 

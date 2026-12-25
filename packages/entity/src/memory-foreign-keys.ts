@@ -115,34 +115,87 @@ const WHAT_POSTGRES_DOES = {
   refuse: 'Postgres refuses the delete with 23503',
 } as const;
 
-const note = (parent: EntityCore, edges: readonly Edge[], rows: readonly unknown[]): void => {
-  for (const edge of edges) {
-    const { child, key } = edge;
-    const subject = constraintOf(edge);
-    if (isNoted(child.entity.$name, subject)) continue;
-    const references = isReferencing(edge, referencedBy(parent, key, rows));
-    let found = false;
-    for (const row of child.values()) {
-      found = references(row);
-      if (found) break;
-    }
-    if (!found) continue;
-    const action =
-      key.onDelete === 'cascade' || key.onDelete === 'set null' ? key.onDelete : 'refuse';
-    noteDivergence({
-      ...(action === 'refuse' ? { code: 'X_DB_FOREIGN_KEY_VIOLATION' } : {}),
-      entity: child.entity.$name,
-      subject,
-      cause: `a row of "${parent.$table}" was deleted while rows of "${child.entity.$table}" reference it by ${key.column}, and the memory driver left them as they were: ${WHAT_POSTGRES_DOES[action]}`,
-      fix: STRICT_HINT,
-    });
-  }
-};
+type Action = keyof typeof WHAT_POSTGRES_DOES;
+
+const actionOf = ({ key }: Edge): Action =>
+  key.onDelete === 'cascade' || key.onDelete === 'set null' ? key.onDelete : 'refuse';
 
 interface Removed {
   readonly parent: EntityCore;
   readonly rows: readonly unknown[];
 }
+
+/** Every key a delete from `parent` can reach, through the cascades between. */
+const edgesReached = (parent: EntityCore, tables: MemoryTables): readonly Edge[] => {
+  const reached: Edge[] = [];
+  const from = new Set<EntityCore>([parent]);
+  for (const each of from) {
+    for (const edge of edgesInto(each, tables)) {
+      reached.push(edge);
+      if (actionOf(edge) === 'cascade') from.add(edge.child.entity);
+    }
+  }
+  return reached;
+};
+
+const isEdgeNoted = (edge: Edge): boolean => isNoted(edge.child.entity.$name, constraintOf(edge));
+
+const say = (deleted: EntityCore, edge: Edge): void => {
+  const { child, key } = edge;
+  const action = actionOf(edge);
+  const it =
+    key.targetEntity === deleted.$name ? 'it' : `a "${key.targetTable}" row that goes with it`;
+  noteDivergence({
+    ...(action === 'refuse' ? { code: 'X_DB_FOREIGN_KEY_VIOLATION' } : {}),
+    entity: child.entity.$name,
+    subject: constraintOf(edge),
+    cause: `a row of "${deleted.$table}" was deleted while rows of "${child.entity.$table}" reference ${it} by ${key.column}, and the memory driver left them as they were: ${WHAT_POSTGRES_DOES[action]}`,
+    fix: STRICT_HINT,
+  });
+};
+
+/**
+ * What the delete would have set off, level by level as `actOn` does it, and no row touched. A key
+ * two cascades down refuses the whole DELETE, so with one of those the cascades above it are not
+ * what Postgres does, and only the refusal is said.
+ */
+const note = (deleted: EntityCore, tables: MemoryTables, rows: readonly unknown[]): void => {
+  if (edgesReached(deleted, tables).every(isEdgeNoted)) return;
+  const taken = new Set<unknown>();
+  const moved: Edge[] = [];
+  let level: readonly Removed[] = [{ parent: deleted, rows }];
+  while (level.length > 0) {
+    const next: Removed[] = [];
+    const refusals: { readonly edge: Edge; readonly references: (row: unknown) => boolean }[] = [];
+    for (const { parent, rows: gone } of level) {
+      for (const edge of edgesInto(parent, tables)) {
+        const references = isReferencing(edge, referencedBy(parent, edge.key, gone));
+        if (actionOf(edge) === 'refuse') {
+          refusals.push({ edge, references });
+          continue;
+        }
+        const children = [...edge.child.values()].filter(
+          (row) => !taken.has(row) && references(row),
+        );
+        if (children.length === 0) continue;
+        moved.push(edge);
+        if (actionOf(edge) !== 'cascade') continue;
+        for (const row of children) taken.add(row);
+        next.push({ parent: edge.child.entity, rows: children });
+      }
+    }
+    // After the level's cascades: a row one of them took references nothing any more.
+    const refused = refusals.filter(({ edge, references }) =>
+      [...edge.child.values()].some((row) => !taken.has(row) && references(row)),
+    );
+    if (refused.length > 0) {
+      for (const { edge } of refused) say(deleted, edge);
+      return;
+    }
+    level = next;
+  }
+  for (const edge of moved) say(deleted, edge);
+};
 
 /** One level: every cascade and set null out of `level`, then the keys that refuse it. */
 const actOn = (
@@ -199,7 +252,7 @@ export const applyForeignKeys = (
 ): void => {
   if (removed.length === 0) return;
   if (!isStrictParity()) {
-    note(entity, edgesInto(entity, tables), removed);
+    note(entity, tables, removed);
     return;
   }
   let level: readonly Removed[] = [{ parent: entity, rows: removed }];

@@ -27,6 +27,7 @@ import { errorCode } from './failures';
 import { httpOverFetch } from './http';
 import { launchArgs } from './launch-args';
 import { pageOverTarget } from './page-over-target';
+import { robotsWatch } from './robots-watch';
 import type { ReceivedCookie } from './set-cookie';
 import type { ScrapeTarget } from './target';
 import { endpointLabel, hasCredentials, splitCredentials, urlSecretValues } from './url-secrets';
@@ -128,6 +129,7 @@ async function opened(
       proxied: wiring.proxy !== undefined,
       ended,
       maxDownloadBytes,
+      onDocument: robotsWatch(init),
     });
     if (init.restore !== undefined) await target.restore(init.restore);
     return target;

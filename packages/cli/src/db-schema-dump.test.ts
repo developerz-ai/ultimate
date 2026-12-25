@@ -3,7 +3,7 @@
 // framework twin, an extension, load equals replay — because a boot is seconds and every other
 // test of the dump injects this function's result instead of paying for it.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun has no temp-directory API and no recursive remove.
 import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir().
@@ -27,6 +27,18 @@ import { migrationExtensions } from './migration-extensions';
 const REPLAY_MS = 120_000;
 
 const migration = (id: string, up: string): Migration => ({ id, name: id, up, down: '' });
+
+// Each boot here is judged on the snapshot folder it was handed. The preload's shared one fills this
+// process's memory at the first boot, and no later boot then writes a file.
+const SHARED_SNAPSHOTS = 'ULTIMATE_TEST_PGLITE_SNAPSHOTS';
+const shared = Bun.env[SHARED_SNAPSHOTS];
+beforeAll(() => {
+  Bun.env[SHARED_SNAPSHOTS] = '';
+});
+afterAll(() => {
+  if (shared === undefined) delete Bun.env[SHARED_SNAPSHOTS];
+  else Bun.env[SHARED_SNAPSHOTS] = shared;
+});
 
 describe('migrationExtensions', () => {
   test('every spelling of create extension, once each, sorted', () => {
@@ -79,6 +91,40 @@ describe('replaySchema · the real embedded database', () => {
       expect(paths.some((path) => path.startsWith('08_functions/'))).toBe(false);
       expect(replayed.catalog.unrendered).toEqual([]);
       expect(replayed.reload).toEqual([]);
+    },
+    REPLAY_MS,
+  );
+});
+
+describe('replayFor', () => {
+  test(
+    'keeps the embedded snapshot in the app root, never in a state directory handed down',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'x-replay-root-'));
+      const state = mkdtempSync(join(tmpdir(), 'x-replay-state-'));
+      try {
+        // In a process of its own: one keeps the snapshot it built in memory and writes it once, so a
+        // second run of this test in the same process found no file.
+        const module = Bun.fileURLToPath(new URL('./db-schema-dump.ts', import.meta.url));
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            '-e',
+            `const { replayFor } = await import(${JSON.stringify(module)});
+           await replayFor(${JSON.stringify(root)}, { ULTIMATE_STATE_DIR: ${JSON.stringify(state)} }, false)(
+             ${JSON.stringify([migration('0001_init', 'create table t (id int);')])},
+           );`,
+          ],
+          { timeout: REPLAY_MS },
+        );
+        expect([child.exitCode, child.stderr.toString()]).toEqual([0, '']);
+        const snapshots = new Bun.Glob('**/*.snapshot');
+        expect([...snapshots.scanSync({ cwd: root, dot: true })]).toHaveLength(1);
+        expect([...snapshots.scanSync({ cwd: state, dot: true })]).toEqual([]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(state, { recursive: true, force: true });
+      }
     },
     REPLAY_MS,
   );

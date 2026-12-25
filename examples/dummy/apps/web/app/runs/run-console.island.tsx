@@ -230,13 +230,15 @@ function ConnectForm(props: { readonly model: ConsoleModel; readonly labels: Run
       }}
     >
       <h2>{props.labels.connectHeading}</h2>
+      <label for="connect-name">{props.labels.connectName}</label>
       <Input
-        aria-label={props.labels.connectName}
+        id="connect-name"
         value={name()}
         onInput={(event) => setName(event.currentTarget.value)}
       />
+      <label for="connect-credential">{props.labels.connectCredential}</label>
       <Input
-        aria-label={props.labels.connectCredential}
+        id="connect-credential"
         type="password"
         autocomplete="off"
         value={credential()}

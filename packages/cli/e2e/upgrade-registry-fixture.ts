@@ -93,7 +93,10 @@ await Promise.all(
 
 /** npm's document for the name, narrowed to the one real release and the one stamped. */
 async function packument(name: string, origin: string, held: Stamped): Promise<Response> {
-  const upstream = await fetch(`${UPSTREAM}/${name.replace('/', '%2f')}`);
+  const upstream = await fetch(`${UPSTREAM}/${name.replaceAll('/', '%2f')}`);
+  // Passed on as it is: `bun install` asks again after a 5xx or a 429, and after a `fetch` that threw
+  // here (Bun answers 500). Read as a document, npm's error is a package with no old release.
+  if (!upstream.ok) return new Response(upstream.body, { status: upstream.status });
   const doc = (await upstream.json()) as { versions?: Record<string, unknown> };
   const real = doc.versions?.[from];
   const body = {

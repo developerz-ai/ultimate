@@ -22,6 +22,8 @@ export interface ReauthDeps {
   tenantOf(qid: string): string | null | undefined;
   /** Subscribe again under the same sid, uncharged — a re-seat is not a new subscription. */
   resubscribe(args: SubscribeArgs): Promise<{ readonly frame: Frame }>;
+  /** One more subscription is decided: a caller's deadline measures silence, not their number. */
+  decided?(): void;
 }
 
 /**
@@ -46,6 +48,7 @@ export async function reauthorizeSocket(
   refuseOverflow(deps, socket);
   deps.book.retenant(socket);
   for (const subscription of deps.book.ofSocket(socket.id)) {
+    deps.decided?.();
     let failed: { readonly error: unknown } | undefined;
     try {
       await subscription.definition.authorize?.({

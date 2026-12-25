@@ -3,6 +3,7 @@
 // a key prefix of its own, so one bucket serves every test, two runs at once, and a run that died.
 
 import { test } from 'bun:test';
+import { holdTo } from './conformance-rule';
 import type { SharedExamples } from './shared-examples';
 import { sharedExamples } from './shared-examples';
 import { STORAGE_READ_CHECKS } from './storage-conformance-read-checks';
@@ -22,13 +23,19 @@ type Subject = StorageDriverLike | StorageSubject;
 
 const subjectOf = (given: Subject): StorageSubject => ('disk' in given ? given : { disk: given });
 
+const SUITE = {
+  name: 'storageDriverConformance',
+  examples: 'a storage driver',
+  subject: 'disk',
+};
+
 export const storageDriverConformance: SharedExamples<Subject | Promise<Subject>> = sharedExamples(
-  'a storage driver',
+  SUITE.examples,
   (subject) => {
     for (const check of STORAGE_DRIVER_CHECKS) {
-      test(check.name, async () => {
-        await check.run(subjectOf(await subject()));
-      });
+      test(check.name, () =>
+        holdTo(SUITE, check, async () => check.run(subjectOf(await subject()))),
+      );
     }
   },
 );

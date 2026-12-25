@@ -3,7 +3,7 @@ import { canonicalJson, fingerprint } from '@ultimat3/core';
 import type { ManifestSources } from './build';
 import { buildManifest } from './build';
 import { diffManifest } from './diff';
-import { manifestJson, verifyBuildId } from './emit';
+import { manifestJson, parseManifest, verifyBuildId } from './emit';
 import * as surface from './index';
 import type { ActionFact, JsonValue, Manifest } from './schema';
 import { isCompatible, isManifest, MANIFEST_VERSION } from './schema';
@@ -122,13 +122,13 @@ describe('the manifest is deterministic', () => {
     expect(changed.buildId).not.toBe(base.buildId);
   });
 
-  test('buildId is verifiable from the file alone', () => {
+  test('buildId is verifiable from the manifest alone', () => {
     expect(verifyBuildId(buildManifest(sources))).toBe(true);
   });
 
   // A schema default reaches a fact verbatim (`sources.ts`'s `asJson` is a cast), so a `Date`, a
   // sparse array or an `undefined` member is hashed as itself and WRITTEN as what JSON makes of it.
-  test('a fact holding a Date round-trips: verifyBuildId(JSON.parse(manifestJson(m))) is true', () => {
+  test('a fact holding a Date round-trips: the file derives the id the build gave', () => {
     const sparse: unknown[] = ['a'];
     sparse[2] = 'c';
     const input = {
@@ -144,11 +144,10 @@ describe('the manifest is deterministic', () => {
       actions: [{ ...(sources.actions?.[0] as ActionFact), input }],
     });
 
-    const onDisk = JSON.parse(manifestJson(manifest)) as Manifest;
-    expect(verifyBuildId(onDisk)).toBe(true);
-    expect(onDisk.buildId).toBe(manifest.buildId);
+    const onDisk = parseManifest(manifestJson(manifest));
+    expect(onDisk?.buildId).toBe(manifest.buildId);
     // The manifest in memory is the one the file holds, so a drift check compares like with like.
-    expect(canonicalJson(manifest.actions)).toBe(canonicalJson(onDisk.actions));
+    expect(canonicalJson(manifest.actions)).toBe(canonicalJson(onDisk?.actions));
   });
 
   // Every buildId ever stamped into an app's `x.manifest.json` was SHA-256/16 over canonicalJson;

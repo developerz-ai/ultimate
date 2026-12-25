@@ -7,7 +7,7 @@
  * one declaration — a second `registerErrorCodes` claim is `X_ERROR_CODE_DUPLICATE`.
  */
 
-import { registerErrorCodes, renderCauseValue, UltimateError } from '@ultimat3/core';
+import { registerErrorCodes, renderCauseValue, UltimateError } from '@ultimat3/core/page';
 
 export const TIME_ERROR_CODES = [
   'X_TIMEZONE_INVALID',

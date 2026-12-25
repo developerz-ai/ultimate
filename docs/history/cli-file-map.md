@@ -280,7 +280,7 @@ a module-load failure is reported once, by `manifest`; while red, each step that
 
 ## `verify-contract-diff.ts` (moved 2026-11-15)
 
-`contract-diff`: baseline `x.manifest.json` at HEAD; in CI at the merge base with `origin/$GITHUB_BASE_REF` (the ref when shallow; HEAD + notice when unfetched); outside git, the file on disk + notice
+`contract-diff`: baseline `x.manifest.json` at HEAD; in CI at the merge base with `origin/$GITHUB_BASE_REF` (the ref when shallow; HEAD + notice + warning when unfetched); outside git, the file on disk + notice
 
 ## `ci-log.ts` (moved 2026-11-15)
 

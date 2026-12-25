@@ -7,7 +7,7 @@ import { db, setDbClient } from './client';
 import { recordingClient } from './fake';
 import { reservableOver } from './fake-reservable-fixture';
 import { rowSecureClient } from './row-secure-client';
-import { dropRowSecuritySql, enableRowSecuritySql } from './row-security';
+import { dropRowSecuritySql, enableRowSecuritySql, renewRowSecuritySql } from './row-security';
 import { assertRowSecurityBinds } from './row-security-role';
 import { sql } from './sql';
 import { withTransaction } from './transaction';
@@ -23,12 +23,24 @@ describe('enableRowSecuritySql', () => {
     const [enable, force, policy] = enableRowSecuritySql('posts', 'org_id', 'uuid');
     expect(enable).toBe('alter table "posts" enable row level security;');
     expect(force).toBe('alter table "posts" force row level security;');
-    expect(policy).toContain(`"org_id" = nullif(current_setting('x.tenant', true), '')::uuid`);
-    expect(policy).toContain(`(case when current_setting('x.cross', true) = 'on' then true else`);
+    // Each setting in a subquery of its own: read once per statement, never once per row.
+    expect(policy).toContain(
+      `"org_id" = (select nullif(current_setting('x.tenant', true), '')::uuid) end)`,
+    );
+    expect(policy).toContain(
+      `(case when (select current_setting('x.cross', true)) = 'on' then true else`,
+    );
     // A `case`, never an `or`: the planner's guess for an `or` cost a keyset page its index.
     expect(policy).not.toContain(' or ');
     expect(policy).toContain(' using (');
     expect(policy).toContain(' with check (');
+  });
+
+  test('the renewal replaces the whole rule in one statement: never a moment without a policy', () => {
+    const [, , policy = ''] = enableRowSecuritySql('posts', 'org_id', 'uuid');
+    expect(renewRowSecuritySql('posts', 'org_id', 'uuid')).toBe(
+      policy.replace('create policy', 'alter policy'),
+    );
   });
 
   test('a type that is not a plain word is refused, never spliced', () => {

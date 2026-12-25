@@ -8,15 +8,8 @@ import { parseDuration } from '@ultimat3/time';
 import { requireAppRoot } from './app-root';
 import { stopSpec } from './cmd-stop-spec';
 import type { CliCommand, CommandContext } from './command';
-import {
-  clearLock,
-  clearStaleLock,
-  isProcessAlive,
-  liveDevLock,
-  lockPath,
-  parseLock,
-  reusedPid,
-} from './dev-lock';
+import { clearStaleLock, reusedPid } from './dev-lock';
+import { type DevLock, isProcessAlive, type LockedProcess, writtenLock } from './dev-lock-file';
 import { BadFlagError } from './errors';
 import { MIN_RELEASE_MS } from './hold';
 import { msg } from './messages';
@@ -94,45 +87,64 @@ function signal(pid: number, kill: (pid: number) => void): void {
   }
 }
 
-/** Whether the lock on disk still names `pid`: a drain removes it before the process exits. */
-const lockNames = async (stateDir: string, pid: number): Promise<boolean> => {
-  const file = Bun.file(lockPath(stateDir));
-  if (!(await file.exists())) return false;
-  return parseLock(await file.text())?.pid === pid;
-};
+/** Whether the process a lock names is still the one that wrote it: alive, and no reused pid. */
+const isRunning = async (named: LockedProcess, alive: (pid: number) => boolean): Promise<boolean> =>
+  alive(named.pid) && !(await reusedPid(named));
 
 /**
- * Signal the lock's holder and wait for both facts the next boot reads: the pid gone and the lock
- * no longer naming it. A dead pid whose lock survived was terminated without a drain (Windows, or a
- * crash mid-drain), and its lock is cleared here so `x stop` returning means `x dev` boots.
- * No live holder is not a failure: a lock naming a dead pid is left for `preflight`'s clear, and
- * one naming a pid the kernel reused is cleared here, with nothing signalled.
+ * The supervisor the lock names, while it runs. Only on a start time that matches: a pid with none
+ * recorded (Windows) may be anybody's by now, and nothing here signals a guess.
+ */
+async function supervisorOf(
+  { supervisor }: DevLock,
+  alive: (pid: number) => boolean,
+): Promise<number | undefined> {
+  if (supervisor?.started === undefined) return undefined;
+  return (await isRunning(supervisor, alive)) ? supervisor.pid : undefined;
+}
+
+/**
+ * Signal the `x dev` the lock names and wait until it is gone. That is its supervisor where it has
+ * one: the child alone may be on its way out for a restart, and a signal it hears then stopped
+ * nothing, because the supervisor started the next (2026-12-24). A dead pid whose lock survived was
+ * terminated without a drain (Windows, or a crash mid-drain), and its lock is cleared here so
+ * `x stop` returning means `x dev` boots. No live holder is not a failure: a lock naming a dead pid
+ * is left for `preflight`'s clear, and one naming a pid the kernel reused is cleared here, with
+ * nothing signalled.
  */
 export async function stopDev(input: StopInput): Promise<StopResult> {
   const alive = input.alive ?? isProcessAlive;
-  const lock = liveDevLock(input.stateDir);
-  if (lock === undefined || !alive(lock.pid)) return { stopped: false };
-  // A pid alone is not the holder: a kill -9 leaves the lock and the kernel reuses the number.
-  // Nothing is signalled. The lock is cleared, under `preflight`'s own guard and only while it
-  // still holds the bytes judged here (`stealStale`): `x stop` returning means nothing holds the
-  // directory, and a lock left behind kept answering "stale" until the next `x dev`.
-  if (await reusedPid(lock)) {
+  const lock = writtenLock(input.stateDir);
+  if (lock === undefined) return { stopped: false };
+  const supervisor = await supervisorOf(lock, alive);
+  const held = await isRunning(lock, alive);
+  if (!held && supervisor === undefined) {
+    if (!alive(lock.pid)) return { stopped: false };
+    // Nothing is signalled. The lock is cleared, under `preflight`'s own guard and only while it
+    // still holds the bytes judged here (`stealStale`): `x stop` returning means nothing holds the
+    // directory, and a lock left behind kept answering "stale" until the next `x dev`.
     clearStaleLock(input.stateDir, lock);
     return { stopped: false, stale: true };
   }
   const windows = (input.platform ?? process.platform) === 'win32';
   const started = realPerformanceNow();
-  signal(lock.pid, input.kill ?? ((pid: number) => process.kill(pid, 'SIGTERM')));
+  const target = supervisor ?? lock.pid;
+  signal(target, input.kill ?? ((pid: number) => process.kill(pid, 'SIGTERM')));
   const waited = (): number => Math.round(realPerformanceNow() - started);
-  // The drain removes the lock BEFORE it stops the server (`cmd-dev.ts`), so a pid that is gone
-  // is a lock already cleared — unless no drain ran, which the clear below finishes.
-  while (alive(lock.pid)) {
+  // The drain gives the lock up AFTER it stopped the server (`cmd-dev.ts`), so the pids are waited
+  // for and never the lock: one whose drain never ran left it behind, which the clear below finishes.
+  while (alive(target) || (held && alive(lock.pid))) {
     if (waited() >= input.timeoutMs) {
-      throw new DevStopTimeoutError({ pid: lock.pid, waitedMs: waited() });
+      throw new DevStopTimeoutError({
+        pid: held && alive(lock.pid) ? lock.pid : target,
+        waitedMs: waited(),
+      });
     }
     await Bun.sleep(POLL_MS);
   }
-  if (await lockNames(input.stateDir, lock.pid)) clearLock(input.stateDir);
+  // Whichever of them it names by now, under the same guard: a claim made since is another's.
+  const left = writtenLock(input.stateDir);
+  if (left !== undefined && !alive(left.pid)) clearStaleLock(input.stateDir, left);
   return { stopped: true, pid: lock.pid, port: lock.port, waitedMs: waited(), drained: !windows };
 }
 

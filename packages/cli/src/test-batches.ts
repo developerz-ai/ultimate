@@ -17,12 +17,11 @@
 // (Wall is noisy — the box was shared, at load 30-40 — but batching at the same width never
 // measured slower than not batching outside one outlier run.)
 //
-// One process's footprint scales with the files each worker sees, so an unbatched run's peak is a
-// function of the CORPUS: every test file an app adds raises it, and nothing ever gives it back
-// until the run ends. A batch boundary gives all of it back. At `BATCH_FILES_PER_WORKER` files per
-// worker the peak is a function of the WIDTH alone — and the wall clock does not move, because a
-// worker restart costs a second against a batch of ~40s. Halving the batch again bought 1.5 GB for
-// 25% more wall, which is why the constant is not smaller.
+// One process's footprint scaled with the files each worker saw, so an unbatched run's peak was a
+// function of the CORPUS: every test file an app added raised it, and nothing gave it back until the
+// run ended. Bun 1.5.0 frees each isolated file's global, and up to `BATCH_FILES_PER_WORKER` files a
+// worker no longer costs memory (`test-workers.ts`, measured). Past that nobody has measured, so a
+// batch boundary still gives all of it back and the peak stays a function of the WIDTH alone.
 //
 // THE DEAL IS ROUND-ROBIN over the sorted list, so every batch gets a slice of every directory
 // (a slow directory is not one batch's tail) and the split is a pure function of the file list and

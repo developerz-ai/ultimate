@@ -204,7 +204,8 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         // The hook says "anonymous" with null, or with a session refusal it throws; the context
         // says it with core's anonymous actor, because `asCtx` publishes this object as a `Ctx` and
         // `Ctx.actor` is never null.
-        ctx.actor = await authenticatedActor(authenticate, request, ctx);
+        ctx.readActor = () => authenticatedActor(authenticate, request, ctx);
+        ctx.actor = await ctx.readActor();
         // The `user` rung the `locale` stage could not know: re-resolved through the same owners,
         // so a cookie the reader chose still beats a saved locale where i18n's order says it does.
         if (ctx.actor.locale !== undefined || ctx.actor.tz !== undefined) {

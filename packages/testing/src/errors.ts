@@ -3,8 +3,12 @@
 import { registerErrorCodes, UltimateError } from '@ultimat3/core';
 
 // `X_TEST_REGISTRY_LEAK` is declared below, in this registry; its message lives beside it.
-export type { PushNoActiveWorker, ReportedRegistration } from './push-errors';
-export { PushNoActiveWorkerError, PushWorkerAmbiguousError } from './push-errors';
+export type { PushEventFailure, PushNoActiveWorker, ReportedRegistration } from './push-errors';
+export {
+  PushEventFailedError,
+  PushNoActiveWorkerError,
+  PushWorkerAmbiguousError,
+} from './push-errors';
 export { RegistryLeakError } from './registry-leak-error';
 
 export const TESTING_ERROR_CODES = [
@@ -89,6 +93,7 @@ export const TESTING_ERROR_CODES = [
   'X_TEST_PUSH_NO_ACTIVE_WORKER',
   'X_TEST_PUSH_WORKER_AMBIGUOUS',
   'X_TEST_DNS_SEAL_LATE',
+  'X_TEST_PUSH_EVENT_FAILED',
 ] as const;
 
 export type TestingErrorCode = (typeof TESTING_ERROR_CODES)[number];
@@ -180,6 +185,7 @@ export const TESTING_ERROR_TITLES: Readonly<Record<TestingErrorCode, string>> = 
   X_TEST_PUSH_WORKER_AMBIGUOUS:
     'deliverPush found more than one active service worker on the origin',
   X_TEST_DNS_SEAL_LATE: 'node:dns was imported before the testing preload',
+  X_TEST_PUSH_EVENT_FAILED: 'the service worker did not finish the push deliverPush sent it',
 };
 
 // Titles must be registered for `format()` to render the contract's first line. Every code above is

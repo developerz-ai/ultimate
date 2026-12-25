@@ -78,6 +78,11 @@ export interface UserPatch {
   readonly externalId?: string | null | undefined;
 }
 
+/** The org a row was in when its patch was decided; `null` for none. */
+export interface UserInOrg {
+  readonly orgId: string | null;
+}
+
 /** What `listUsersByOrg` filters on. Absent means every member of the org. */
 export interface UserQuery {
   readonly role?: string | undefined;
@@ -98,7 +103,12 @@ export interface UserStore {
    */
   findUsersByIds?(ids: readonly string[]): Promise<readonly AuthUser[]>;
   createUser(input: CreateUserInput): Promise<AuthUser>;
-  updateUser(id: string, patch: UserPatch): Promise<AuthUser | null>;
+  /**
+   * Answers the updated row, `null` for nobody. With `from`, the write happens only while the row is
+   * still in that org, in the same atomic step, and `null` says it moved: grants judged for one org
+   * must not land in the next. An adapter written before `from` writes either way, as it did.
+   */
+  updateUser(id: string, patch: UserPatch, from?: UserInOrg): Promise<AuthUser | null>;
   /**
    * Required, like every member of the seam: an adapter that lacks one is a compile error at the
    * `defineAuth({ adapter })` it is handed to, never an `X_NOT_IMPLEMENTED` at the first SCIM
@@ -129,6 +139,14 @@ export interface UserStore {
    * redemptions of one code must not both find it, which a read followed by a write lets happen.
    */
   consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean>;
+  /**
+   * `replaceMfaSecret`'s rule for the password: write `next` only while the row still holds
+   * `expected`, in ONE atomic step. What a sign-in stores a stronger hash through, so one that read
+   * the row before a reset cannot put the old password back. `false` may also say that somebody holds
+   * the row: never wait for it here. Optional until the next major: without it the row is read again
+   * and then written, two steps a reset can still land between.
+   */
+  replacePasswordHash?(userId: string, expected: string, next: string): Promise<boolean>;
 }
 
 export interface StoredMfaSecret {
@@ -240,6 +258,19 @@ export interface VerificationStore {
    * against any address an attacker can name. A non-match consumes nothing and answers `null`.
    */
   takeVerification(
+    purpose: string,
+    identifier: string,
+    tokenHash: string,
+  ): Promise<AuthVerification | null>;
+  /**
+   * The row `takeVerification` would take, and nothing taken: `null` for a wrong hash and a row
+   * already consumed. Expiry is the caller's to judge. Read where a write is seen at once, never a
+   * replica that may lag. For a flow that must say something to the holder of a link and nothing to
+   * anybody else before it spends the link (`defineMemberInvite`'s `accept`). Optional, unlike the
+   * rest of the seam, so an adapter written before it still binds: its `accept` then answers a
+   * guess by the account's state (`wiki/Auth.md`, "Member invites").
+   */
+  findVerification?(
     purpose: string,
     identifier: string,
     tokenHash: string,
@@ -415,6 +446,13 @@ export interface AuthAdapter
    * the full adapter rather than on `SessionStore`.
    */
   deleteSessionsForOrg(orgId: string): Promise<number>;
+  /**
+   * Take one user out of one org: `org_id`, roles, permissions and scopes cleared, and every live api
+   * key they own that names an org revoked at `at`, in ONE atomic step. Answers whether they were a
+   * member. If not, only their keys for that org go, and an account that is in another by now keeps
+   * what it has there. Optional until the next major: without it the same writes are made one after another.
+   */
+  removeFromOrg?(userId: string, orgId: string, at: Date): Promise<boolean>;
   /**
    * One session and the user it belongs to, in ONE read — what `authenticate` runs on every
    * request, where `getSession` then `findUserById` is two sequential round trips. `null` when

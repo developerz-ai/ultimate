@@ -125,6 +125,20 @@ describe('localDriver', () => {
     expect(listed?.metadata).toBeUndefined();
   });
 
+  // 33.2 stored what a browser says of a file it does not know, `''`, as it came.
+  test('a sidecar with an empty content type is a type nobody knows, copied or read', async () => {
+    const key = 'org/org-1/docs/unknown.bin';
+    await driver.put(key, bytesOf('x'));
+    const sidecar = `${root}/${META_DIR}/${key}.json`;
+    const written = (await Bun.file(sidecar).json()) as Record<string, unknown>;
+    await Bun.write(sidecar, JSON.stringify({ ...written, contentType: '' }));
+
+    expect((await driver.stat(key))?.contentType).toBe('application/octet-stream');
+    const copy = 'org/org-1/docs/copy.bin';
+    expect((await driver.copy(key, copy)).contentType).toBe('application/octet-stream');
+    expect((await driver.get(copy)).object.contentType).toBe('application/octet-stream');
+  });
+
   test('get on a missing key is X_STORAGE_NOT_FOUND', async () => {
     let caught: unknown;
     try {

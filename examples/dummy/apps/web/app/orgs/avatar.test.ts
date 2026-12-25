@@ -1,9 +1,7 @@
 /**
- * unit — the avatar round trip against a real local disk, with no database and no network.
- *
- * The three things worth pinning: the key is DERIVED (the client contributes an extension and
- * nothing else), the refusals happen before a URL exists, and what the read half hands back is a
- * capability that verifies against the disk's own secret — not just a string containing a key.
+ * unit — which avatar is rendered, against a real local disk: the last upload, at its render size,
+ * as a capability that verifies against the disk's own secret, not just a string containing a key.
+ * The upload half is `actions/avatar-upload.test.ts`.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -20,20 +18,12 @@ import {
   attachmentKey,
   defineStorage,
   disk,
-  isStorageError,
   localDriver,
   resetStorage,
   variantSourceOf,
   verifySignedUrl,
 } from '@ultimat3/storage';
-import {
-  AVATAR_RENDER_WIDTH,
-  AVATAR_URL_TTL_MS,
-  avatarTarget,
-  avatarUploadPolicy,
-  mintAvatarGrant,
-  signedAvatarUrl,
-} from './avatar';
+import { AVATAR_RENDER_WIDTH, AVATAR_URL_TTL_MS, avatarTarget, signedAvatarUrl } from './avatar';
 
 const ORG = toOrgId('3f1b7f4a-5c2d-4a5b-9f6e-0a1b2c3d4e5f');
 const MEMBER = toMemberId('7c9e6679-7425-40de-944b-e07fc1f90ae7');
@@ -44,7 +34,6 @@ const BASE_URL = '/_storage/local';
 const NOW = '2026-08-14T09:00:00.000Z';
 
 const clock = frozenClock(NOW);
-const request = { filename: 'holiday-snap.PNG', contentType: 'image/png', size: 1024 };
 
 let root = '';
 
@@ -68,62 +57,6 @@ const png = (side: number): Uint8Array => encodeImage(blankRaster(side, side));
 /** What the browser does with a grant, minus the browser; `side` tells two uploads apart. */
 const put = (key: string, side = 8): Promise<unknown> =>
   disk().put(key, png(side), { contentType: 'image/png' });
-
-const codeOf = async (call: Promise<unknown>): Promise<string | undefined> => {
-  try {
-    await call;
-    return undefined;
-  } catch (error) {
-    return isStorageError(error) ? error.code : undefined;
-  }
-};
-
-describe('the upload grant', () => {
-  test('derives a pending key in the org and keeps only the extension', async () => {
-    const grant = await mintAvatarGrant({ orgId: ORG, memberId: MEMBER, request, clock });
-
-    // `pending/`, never the member's prefix: the app's scanner refuses a targeted grant, and
-    // `attachAvatar` is the step that scans it onto the avatar prefix.
-    expect(grant.key.startsWith(`org/${ORG}/pending/`)).toBe(true);
-    expect(grant.key.endsWith('.png')).toBe(true);
-    // The filename survives as a lower-cased extension and in no other form.
-    expect(grant.key).not.toContain('holiday');
-    expect(grant.method).toBe('PUT');
-    expect(grant.maxBytes).toBe(request.size);
-    expect(grant.expiresAt).toBeGreaterThan(clock.now().getTime());
-  });
-
-  test('signs the constraints it just refused to widen', async () => {
-    const grant = await mintAvatarGrant({ orgId: ORG, memberId: MEMBER, request, clock });
-    const verified = await verifySignedUrl({
-      url: grant.url,
-      secret: SECRET,
-      baseUrl: BASE_URL,
-      clock,
-    });
-
-    expect(verified.ok).toBe(true);
-    if (!verified.ok) return;
-    expect(verified.constraints.key).toBe(grant.key);
-    expect(verified.constraints.method).toBe('PUT');
-    expect(verified.constraints.maxBytes).toBe(request.size);
-    expect(verified.constraints.contentType).toBe('image/png');
-  });
-
-  test('refuses an SVG and an over-size upload before any URL exists', async () => {
-    const svg = { ...request, filename: 'me.svg', contentType: 'image/svg+xml' };
-    expect(
-      await codeOf(mintAvatarGrant({ orgId: ORG, memberId: MEMBER, request: svg, clock })),
-    ).toBe('X_STORAGE_TYPE_REJECTED');
-
-    const huge = { ...request, size: avatarUploadPolicy.maxBytes + 1 };
-    expect(
-      await codeOf(mintAvatarGrant({ orgId: ORG, memberId: MEMBER, request: huge, clock })),
-    ).toBe('X_STORAGE_TOO_LARGE');
-
-    expect((await disk().list({ prefix: `org/${ORG}/` })).rows).toEqual([]);
-  });
-});
 
 describe('the rendered avatar', () => {
   test('is null until the member has uploaded one', async () => {

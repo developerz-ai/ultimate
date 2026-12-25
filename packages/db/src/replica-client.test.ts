@@ -325,6 +325,27 @@ describe('a statement the replica answered with a refusal of the statement itsel
   );
 });
 
+describe('a function that writes, behind a read`s verb', () => {
+  test('the standby refuses it, the primary runs it, and the scope HAS written', async () => {
+    const { primary, replica } = pair();
+    const standby: typeof replica = {
+      ...replica,
+      query: (fragment) =>
+        fragment.text.includes('raise_price')
+          ? Promise.reject(driverError(fragment.text, { errno: '25006', message: 'read-only' }))
+          : replica.query(fragment),
+    };
+    const client = replicatedClient(primary, standby);
+    await withReplicaReads(async (scope) => {
+      await client.query(sql`select raise_price(${30})`);
+      expect(scope.wrote).toBe(true);
+      await client.query(sql`select price from plan`);
+    });
+    expect(primary.texts).toEqual(['select raise_price($1)', 'select price from plan']);
+    expect(replica.texts).toEqual([]);
+  });
+});
+
 describe('a position asked of a parked replica', () => {
   test('a parked replica is not asked its replay position: a minPosition read goes straight to the primary', async () => {
     const primary = recordingClient();

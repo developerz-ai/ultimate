@@ -4,7 +4,7 @@
 
 import type { Actor, Clock } from '@ultimat3/core';
 import { finiteOption, isSessionRefusal } from '@ultimat3/core';
-import { GrantRefreshTimeoutError } from './errors';
+import { GrantDecisionTimeoutError, GrantRefreshTimeoutError } from './errors';
 import { type Scheduler, timeoutScheduler } from './thundering-herd';
 
 /**
@@ -13,6 +13,9 @@ import { type Scheduler, timeoutScheduler } from './thundering-herd';
  * renewed OR revoked. On by default with no "off": a non-positive value takes the default.
  */
 export const DEFAULT_GRANT_REFRESH_DEADLINE_MS = 10_000;
+
+/** Sockets re-decided at once after one of them hung; until then it is one at a time. */
+const LANES_AFTER_A_HANG = 16;
 
 /**
  * One connection's identity. A grant, not an `Actor`, because a websocket outlives every credential
@@ -84,11 +87,18 @@ export class GrantBook {
 export interface GrantSweepDeps {
   readonly grants: GrantBook;
   readonly clock: Clock;
-  /** The grant was renewed: re-decide every subscription this socket holds, under the new actor. */
+  /**
+   * The grant was renewed: re-decide every subscription this socket holds, under the new actor.
+   * Called with a third argument, which an implementation takes as `decided?: () => void` and calls
+   * after each seat (`SeatBySeat`). Not in this type before a major: the lock reads that as a break.
+   */
   onActor: (socketId: string, actor: Actor) => Promise<void>;
   /** Nobody may hold this socket any longer. The caller closes it. */
   onRevoked: (socketId: string) => void;
-  /** `refresh` raised, or did not answer in time. The grant is kept and retried on the next pass. */
+  /**
+   * `refresh` raised, or did not answer in time: the grant is kept and retried on the next pass. Or
+   * `onActor` did: `onRevoked` has been called for the socket.
+   */
   onRefreshFailed?: (socketId: string, error: unknown) => void;
   /** See `DEFAULT_GRANT_REFRESH_DEADLINE_MS`. */
   readonly refreshDeadlineMs?: number | undefined;
@@ -114,6 +124,12 @@ export interface GrantSweepResult {
  *
  * Except a session refusal, which is a denial that happens to arrive as a throw: read as a failure,
  * a socket opened with a cookie that was then signed out kept streaming under its actor.
+ *
+ * An `onActor` that raises or goes silent is the other way round: the socket is CLOSED. Its actor is
+ * already the new one while some seats still stand on the old one's answer, and there is no saying
+ * which. The client dials again and every seat is decided from nothing. After the first, the others
+ * run beside each other: a loader every socket needs would otherwise hold a sign-out for a deadline
+ * per socket.
  */
 export async function sweepGrants(deps: GrantSweepDeps): Promise<GrantSweepResult> {
   const now = deps.clock.now().getTime();
@@ -127,6 +143,21 @@ export async function sweepGrants(deps: GrantSweepDeps): Promise<GrantSweepResul
   let refreshed = 0;
   let revoked = 0;
   let failed = 0;
+  let lanes = 1;
+  const deciding = new Set<Promise<void>>();
+  const decide = async (socketId: string, held: SyncGrant): Promise<void> => {
+    try {
+      await reDecided(deps.onActor, socketId, held.actor, deadlineMs, schedule);
+      refreshed += 1;
+    } catch (error) {
+      failed += 1;
+      lanes = LANES_AFTER_A_HANG;
+      deps.onRefreshFailed?.(socketId, error);
+      if (deps.grants.get(socketId) !== held) return;
+      deps.grants.delete(socketId);
+      deps.onRevoked(socketId);
+    }
+  };
   for (const [socketId, grant] of deps.grants.expired(now)) {
     let next: SyncGrant | null;
     try {
@@ -150,9 +181,11 @@ export async function sweepGrants(deps: GrantSweepDeps): Promise<GrantSweepResul
       continue;
     }
     deps.grants.set(socketId, next);
-    await deps.onActor(socketId, next.actor);
-    refreshed += 1;
+    const one = decide(socketId, next).finally(() => deciding.delete(one));
+    deciding.add(one);
+    while (deciding.size >= lanes) await Promise.race(deciding);
   }
+  await Promise.all(deciding);
   return { refreshed, revoked, failed };
 }
 
@@ -174,4 +207,39 @@ function within(
   // An armed timer per answered refresh is a leak, and keeps a draining process alive.
   void settled.then(disarm, disarm);
   return settled;
+}
+
+/**
+ * `onActor` as it is called: with one more argument, to be called after each seat. The deadline then
+ * measures silence, never how many seats a socket has. One that ignores it has `afterMs` in all.
+ */
+type SeatBySeat = (socketId: string, actor: Actor, decided: () => void) => Promise<void>;
+
+/** `onActor()`, or a coded timeout once `afterMs` pass with nothing decided. */
+async function reDecided(
+  onActor: SeatBySeat,
+  socketId: string,
+  actor: Actor,
+  afterMs: number,
+  schedule: Scheduler,
+): Promise<void> {
+  const silence = Promise.withResolvers<never>();
+  let disarm: () => void = () => undefined;
+  let over = false;
+  const listen = (): void => {
+    disarm();
+    // Given up on, `onActor` runs on with nobody listening: its next answer arms nothing.
+    if (over) return;
+    disarm = schedule(
+      () => silence.reject(new GrantDecisionTimeoutError({ socketId, afterMs })),
+      afterMs,
+    );
+  };
+  listen();
+  try {
+    await Promise.race([onActor(socketId, actor, listen), silence.promise]);
+  } finally {
+    over = true;
+    disarm();
+  }
 }

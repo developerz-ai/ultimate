@@ -4,6 +4,7 @@
 // through the pipeline as well (`formPostSource`), so each 303 is the action's `native:` answer.
 
 import { formPostSource } from './sign-in-action-tests';
+import { wrapImport } from './wrap';
 
 const DATABASE = `// A template restore is ~0.5 s; its first build (initdb plus every migration) is what this bounds.
 const BOOT_MS = 120_000;
@@ -15,12 +16,14 @@ beforeAll(async () => {
 // Back to memory, so this file's database never reaches the next file's unit tests.
 afterAll(() => setDbClient(undefined));`;
 
-const SHARED_IMPORTS = `import { migratedDatabase } from '@ultimat3/cli';
+/** `extra`: what one suite takes from `@ultimat3/testing` beyond what they all do. */
+const sharedImports = (extra: readonly string[] = [], afterCore = ''): string =>
+  `import { migratedDatabase } from '@ultimat3/cli';
 import { type Actor, runWithContext } from '@ultimat3/core';
-import { setDbClient } from '@ultimat3/db';
+${afterCore}import { setDbClient } from '@ultimat3/db';
 import { asCtx, defineHttpConfig, httpServer, requestContext } from '@ultimat3/http';
 import { testActor } from '@ultimat3/policy';
-import { afterAll, beforeAll, expect, reusableDatabase, unitTest } from '@ultimat3/testing';`;
+${wrapImport(['afterAll', 'beforeAll', 'expect', 'reusableDatabase', 'unitTest', ...extra], '@ultimat3/testing')}`;
 
 /** One POST as `actor`, the action run inside it: the response headers come back with it. */
 const postAs = (
@@ -81,8 +84,9 @@ export const inviteMemberTest =
   (): string => `// inviteMember, run inside a real request over the app's migrated database: an actor without the
 // grant is refused, and one holding it mails a single-use link into their own org.
 import { toRoute } from '@ultimat3/action';
-${SHARED_IMPORTS}
+${sharedImports(['renderRoute'], "import { FORM_KEY_FIELD } from '@ultimat3/core/page';\n")}
 import { INVITE_ACCEPT_PATH, INVITES_PATH } from '../invite';
+import * as invitesPage from '../invites/page';
 import { inviteMember } from './invite-member';
 
 ${DATABASE}
@@ -150,6 +154,23 @@ unitTest('a browser posting the invite form is sent back', async ({ mail, runJob
   await runJobs.drain();
   expect(mail.lastTo('form@example.com')).toBeDefined();
 });
+
+// Two mails would be worse than untidy: the second link replaces the first, which is then dead.
+unitTest('a double click on the invite form mails one link', async ({ mail, runJobs }) => {
+  const inviter = testActor('inviter', { orgId: ORG, permissions: ['member:invite'] }).actor;
+  const url = \`https://app.test\${INVITES_PATH}\`;
+  const { data } = await renderRoute(invitesPage, { url, actor: inviter, cookies: {} });
+  const fields = { email: 'twice@example.com', [FORM_KEY_FIELD]: data.formKey ?? '' };
+  await withAppUrl('https://invites.example', async () => {
+    const clicks = await Promise.all([formPost(fields, inviter), formPost(fields, inviter)]);
+    for (const { landed } of clicks) {
+      expect(landed).toEqual({ status: 303, location: INVITES_PATH });
+    }
+  });
+  await runJobs.drain();
+  const mailed = mail.outbox().filter(({ message }) => message.to.includes('twice@example.com'));
+  expect(mailed).toHaveLength(1);
+});
 `;
 
 export const acceptInviteTest =
@@ -157,7 +178,7 @@ export const acceptInviteTest =
 // the invited account joins and its session is rotated, and the spent link never works again.
 import { toRoute } from '@ultimat3/action';
 import { login, register } from '@ultimat3/auth';
-${SHARED_IMPORTS}
+${sharedImports()}
 import { appAuth } from '../auth';
 import { AFTER_JOIN, memberInvite } from '../invite';
 import { acceptInvite } from './accept-invite';
@@ -192,6 +213,18 @@ unitTest('the invited account joins, its session is rotated, and the link is spe
   expect(replayed).toBeUltimateError('X_UNAUTHENTICATED');
 });
 
+// A double click spends the link and rotates the session under the second press, whose sender signs in
+// again and is back at the button: without this they are sent to sign in for ever.
+unitTest('a member who accepts again is sent on into the app, in their own org only', async () => {
+  const user = await register(appAuth(), { email: 'again@example.com', password: PASSWORD });
+  const member = testActor(user.id, { orgId: ORG }).actor;
+  const { landed } = await formPost({ orgId: ORG, token: 'a-spent-token' }, member);
+  expect(landed).toEqual({ status: 303, location: AFTER_JOIN });
+  const other = { orgId: OTHER_ORG, token: 'a-spent-token' };
+  const refused = await post(other, member).catch((e: unknown) => e);
+  expect(refused).toBeUltimateError('X_UNAUTHENTICATED');
+});
+
 unitTest('a link for one org redeems in no other', async () => {
   const user = await register(appAuth(), { email: 'cross@example.com', password: PASSWORD });
   const { token } = await memberInvite.invite(appAuth(), silent, {
@@ -223,7 +256,7 @@ export const revokeInviteTest =
 // grant is refused, and an inviter removes a joined member from their own org.
 import { toRoute } from '@ultimat3/action';
 import { register } from '@ultimat3/auth';
-${SHARED_IMPORTS}
+${sharedImports()}
 import { appAuth } from '../auth';
 import { INVITES_PATH, memberInvite } from '../invite';
 import { revokeInvite } from './revoke-invite';

@@ -65,7 +65,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`pool-gate.ts` is the one count of `max`** (`takeSlot`/`freeSlot`), per pool; a wait past `acquireTimeoutMs` is `X_DB_POOL_EXHAUSTED`. Full rule: `docs/history/db.md`.
 - **`pool-sweep.ts`: an unanswered statement retires the pool** (`statementTimeoutMs + UNANSWERED_GRACE_MS`), pooled or pinned; age is ticks that fired, never a clock. Full rule: `docs/history/db.md`.
 - **`pool-pins.ts`: a pin is swept against ITS bound** (a `statement_timeout` it set; the role's after `COMMIT`/`ROLLBACK`); after a miss it sends nothing. `reserve()` passes `reserveWithin` what the gate left of one budget. **`pool-listeners.ts` holds `client.listen`** and re-dials every session on a retirement, with backoff.
-- **`pooler.ts` owns the pooler**: `postgresClient({ env })` is the one reader; everything after asks `client.pooler`. Never a detection. `pooler.live.test.ts`. Full rule: `docs/history/db.md`.
+- **`pooler.ts` owns the pooler**: `postgresClient({ env })` is the one reader; everything after asks `client.pooler`. Never a detection. `pooler.live.test.ts`.
 - **`idleInTransactionMs` is sent beside `statement_timeout`**; a pooler refusing it is `X_DB_POOLER_OPTIONS_REFUSED`. Full rule: `docs/history/db.md`.
 - **`libpq-options.ts` merges the framework's `options` into the operator's**: the framework wins
   on the names it sets, the operator keeps the rest; emitted for all six roles.
@@ -112,7 +112,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   `migrate` profile's 3 s). `migration-step.ts` applies a script.
 - **`-- transaction: false` runs a migration outside a transaction** (`concurrent-index.ts`); a
   concurrent statement in a transactional one is `X_MIGRATION_CONCURRENT_IN_TRANSACTION`. Full rule: `docs/history/db.md`.
-- **`migrate-lock-retry.ts` sends again on `X_DB_LOCK_TIMEOUT`**. Full rule: `docs/history/db.md`.
+- **`migrate-lock-retry.ts` sends again on `X_DB_LOCK_TIMEOUT`**.
 - **`rolling.ts` decides WHAT a previous release trips over** (a closed list); `rolling-errors.ts` holds every `X_MIGRATION_ROLLING_UNSAFE`. Full rule: `docs/history/db.md`.
 - **The advisory lock is held by one pinned session, and `migrate()`/`rollback()` run every statement
   on it.** `lock: false` reserves nothing and takes no lock; no shipped path passes it
@@ -132,7 +132,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`generate.ts` reads an index, never re-derives one** — `IndexDescriptionLike` carries columns,
   unique, `where`, `order`, `using`, and (`index-key-ddl.ts`) `expression`, `orders`, `include`,
   `operatorClass`; each absent hashes as before. No column is `X_INVARIANT`.
-- **An index's ACCESS METHOD is carried end to end**. Full rule: `docs/history/db.md`.
+- **An index's ACCESS METHOD is carried end to end**.
 - **`index-plan.ts` walks both directions**; a removal and a `concurrently: true` build on a live table go to the non-transactional step (`concurrent-plan.ts`). Full rule: `docs/history/db.md`.
 - **An entity's INVARIANTS reach the DDL** (`invariant-ddl.ts`): `check` a named constraint, `unique` a unique index, `assert` nothing. Full rule: `docs/history/db.md`.
 - **A COLUMN's CHECK is a named constraint too** (`check-ddl.ts`): one list (`declaredChecks` =
@@ -153,10 +153,10 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   `db-generate.ts`; `replica-identity.ts`): recorded `true` or absent, as a union; last in `up`; an
   undeclared name skipped; `down` reverts it unless this migration created the table.
 - **`appendOnly: true` is a trigger** (`generate-append-only.ts`, `ultimate_append_only`); drift is
-  `X_APPEND_ONLY_TRIGGER_MISSING` (`drift-append-only.ts`). Full rule: `docs/history/db.md`.
+  `X_APPEND_ONLY_TRIGGER_MISSING` (`drift-append-only.ts`).
 - **A foreign key is `alter table … add constraint`** after every table statement (`foreign-key-plan.ts`); a table drop's bucket runs first, children-first (`drop-order.ts`). Full rule: `docs/history/db.md`.
 - **`same-tenant.ts`**: `sameTenant` is `foreignKeysOf`'s composite; `withSameTenantIndexes` opens `generateMigration` and `snapshotOf`, idempotent; `set null (a)` is one spelling. `foreign-key-plan.test.ts`. Why: `docs/history/db.md` (2026-11-02).
-- **The deferred step holds keys too** (`concurrent-plan.ts`, phases in `stepStatements`; `down` reversed). Full rule: `docs/history/db.md`.
+- **The deferred step holds keys too** (`concurrent-plan.ts`, phases in `stepStatements`; `down` reversed).
 - **Lifecycle triggers are one list per table** (`generate-triggers.ts`: `declaredTriggers`,
   `triggerPlan`, `recordTriggers`): `history` → `ultimate_history` + `ultimate_history_guard`
   (`generate-history.ts`), each `countedIn` → `ultimate_count_<crc32>` on the CHILD
@@ -167,8 +167,9 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   `drift-triggers.ts` (`X_LIFECYCLE_TRIGGER_MISSING`; `retain` on a partitioned table is
   `X_ENTITY_RETAIN_INVALID`).
 - **Views**: `generate-view.ts`.
+- **The tenant policy** (`row-security.ts`) reads each setting in a subquery, once per statement. An older text is renewed by the next `x db gen` (`renewPolicies`), never in the transaction. Changing it: `RELEASED` and `row-security-escape-fixture.ts`.
 - **`partitionBy`** (`generate-partition.ts`): one plpgsql `ultimate_partitions` named/bounded for migration and `partitionMaintenance` alike; `X_MIGRATION_PARTITION_CHANGE`. README.
-- **`retired.ts`: a retired column**. Full rule: `docs/history/db.md`.
+- **`retired.ts`: a retired column**.
 - **`entity-shape.ts` holds the `*Like` interfaces** (every later field optional).
 - **`snapshot-json.ts` writes a fixed point of Biome** (an array collapses when it fits at `<= 100`
   with its trailing comma); `snapshot-json.test.ts` runs `biome format`.
@@ -217,7 +218,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 
 - **Its own entry: `@ultimat3/db/schema-dump`** (`schema-dump-entry.ts`). The barrel is in every
   role's boot graph and must evaluate none of this family — `schema-dump-entry.test.ts`.
-- **Two readings of one catalog, never mixed.** `introspectSchema()` → `SchemaDescription`, the entity vocabulary a snapshot is diffed in. Full rule: `docs/history/db.md`.
+- **Two readings of one catalog, never mixed.** `introspectSchema()` → `SchemaDescription`, the entity vocabulary a snapshot is diffed in.
 - **Sorted in JS** (`byCodeUnit`), never `order by` and never `localeCompare`: collations differ.
 - **`renderSchemaDump()` is pure**; `schema-dump-table.ts` spells one table. `quoted()` escapes any
   catalog name — `identifier()` refuses whitespace and `"`, which a migration may have created.
@@ -233,21 +234,21 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   migrations as text and runs on Postgres when `TEST_DATABASE_URL` is set.
 - **`pglite-extensions.ts` is the one linker** (`linkPgliteExtensions`); a name read from migration
   text is screened by `pgliteExtensionExport` before it reaches a specifier. Full rule: `docs/history/db.md`.
-- **`pglite-snapshot.ts`**: `snapshotDir` makes a `memory://` boot a restore, keyed by PGlite version. Full rule: `docs/history/db.md`.
+- **`pglite-snapshot.ts`**: `snapshotDir` makes a `memory://` boot a restore, keyed by PGlite version.
 
 ## Branches, replicas, read-only
 
-- **`reapBranches` sweeps branches of THIS database**: the marker is `ultimate:branch:<base>:<iso>`,
-  split on the ISO tail; an older one-segment marker or an unparseable `createdAt` is skipped, never
-  dropped. `@ultimat3/cli`'s `ls`/`drop` scope by name prefix.
-- **Read replicas are opt-in twice**: a pool when `DATABASE_REPLICA_URL` names one (`default-client.ts`), and a read only inside `withReplicaReads(fn)` (`replica-scope.ts`). `withTransaction` stays on the primary; `isPlainRead` is an allow-list; the breaker is core's (`db.replica`). Full rule: `docs/history/db.md`.
+- **`reapBranches` sweeps branches of THIS database**: marker `ultimate:branch:<base>:<iso>`, split
+  on the ISO tail; an unparseable one is skipped, never dropped. The CLI's `ls`/`drop` scope by name prefix.
+- **Read replicas are opt-in twice**: `DATABASE_REPLICA_URL` (`default-client.ts`), and `withReplicaReads(fn)` (`replica-scope.ts`). `withTransaction` stays on the primary; `isPlainRead` is an allow-list; the breaker is core's.
+- **An answer KEPT past the request reads in `withPrimaryReads(fn)`** (`readsPrimary()` asks). **A cancelled read is no verdict** (`replicaUninvolved`): never re-run or counted.
 - **Read-your-writes is one comparison** (`replica-position.ts`): `pg_current_wal_insert_lsn()`
   after the write, never `pg_current_wal_lsn()` (it trails under `synchronous_commit = off`), vs the
   standby's `pg_last_wal_replay_lsn()`, sampled once per `POSITION_CACHE_MS`. Unknown = primary.
 - **This package owns no "is this SQL a write?" lexer.** Layers: `ensureReadOnlyRole()`, `readOnlyQuery()` (one statement; it throws), then `@ultimat3/mcp`. Full rule: `docs/history/db.md`.
 - **`db-diagnostics.ts` is `dbDiagnostics()`, on its own entry `@ultimat3/db/diagnostics`**: facts,
   never a verdict (`checkDb` stays `/readyz`'s); a section fails alone; no statement reads a user
-  table. Full rule: `docs/history/db.md`.
+  table.
 
 ```bash
 bun test                      # from packages/db
@@ -259,9 +260,9 @@ Gotchas:
 - `exactOptionalPropertyTypes` — declare optional fields as `x?: T | undefined`.
 - `noUncheckedIndexedAccess` — array reads are `T | undefined`; `chunks[i] ?? ''` everywhere.
 - `recordingClient()` is test-only, checks SQL text: a verdict on Postgres' answer runs on `pgliteClient()`.
-- A test that must prove a pin came back uses `reservableOver()` (`fake-reservable.ts`), never a copy.
+- A test proving a pin came back uses `reservableOver()` (`fake-reservable-fixture.ts`).
 - `ALTER DEFAULT PRIVILEGES` is scoped to an object's creator, so layer 1 covers future tables only for
   the roles in `creators` (default: the connected user).
 - `Bun.SQL` is reached lazily inside `connect()` — importing `client.ts` must not open a socket.
 
-Why: [`docs/history/db.md`](../../docs/history/db.md).
+Why, and each rule in full: [`docs/history/db.md`](../../docs/history/db.md).

@@ -27,9 +27,10 @@ const ownServer = (tokens: ReadonlyMap<string, Member>) => {
       const member = tokens.get(token);
       if (member === undefined) return null;
       const actor = agentActor({
-        id: member.id,
+        id: String(member['userId']),
         orgId: String(member['orgId']),
         roles: [String(member['role'])],
+        facts: { memberId: member.id },
       });
       return { actor, scopes: new Set<string>() };
     },

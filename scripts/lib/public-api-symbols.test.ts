@@ -64,3 +64,28 @@ describe('public-api-symbols · reviewed names, by declaration', () => {
     expect(symbolsOf({ x: text })['x']?.hash).toBe(symbolsOf({ x: own })['x']?.hash);
   });
 });
+
+// `{ … }` added to beside an arm with a name of its own is judged by that arm's member names.
+describe('public-api-symbols · the arms of a type', () => {
+  const files = {
+    'index.d.ts': [
+      "import type { Actor } from './arm';",
+      'export interface Off { readonly off : string ; }',
+      'export interface Wide extends Off { readonly w : 1 ; }',
+      'export interface Any { [ key : string ] : 1 ; }',
+      'export type Entry = ( Actor & { readonly empty ? : string ; } ) | Off | Wide | Any ;',
+    ].join('\n'),
+    'arm.d.ts': 'export interface Actor { readonly actor : string ; runs ? ( ) : number ; }',
+  };
+
+  test('each plain interface is a `names` line; one with an ancestor or an index has none', () => {
+    const text = symbolReader(tree(files))('index.d.ts')['Entry'] ?? '';
+    expect(text.split('\n').slice(1)).toEqual(['names Actor actor runs', 'names Off off']);
+  });
+
+  test('a `names` line never moves the hash', () => {
+    const text = symbolReader(tree(files))('index.d.ts')['Entry'] ?? '';
+    const own = text.split('\n')[0] ?? '';
+    expect(symbolsOf({ x: text })['x']?.hash).toBe(symbolsOf({ x: own })['x']?.hash);
+  });
+});

@@ -7,7 +7,7 @@ import { CHART_FILE, missingValueBlocks, VALUES_FILE } from '../generate-chart-a
 import { helmDashboardFiles } from '../templates/chart-dashboard';
 import { names } from '../templates/naming';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
-import { mergeResults, writeIfAbsent } from './engine-edits';
+import { fileText, mergeResults, writeIfAbsent } from './engine-edits';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
@@ -25,6 +25,23 @@ export const chartName = (source: string): string | undefined => {
   const name = stringField(parsed, 'name');
   return name !== undefined && /^[a-z0-9][a-z0-9-]*$/.test(name) ? name : undefined;
 };
+
+/**
+ * The chart's name, for a codemod that compares the app's `path` with the template's; or, when
+ * there is a chart and that file but no name to write into it, the skip that says so.
+ */
+export async function chartOf(
+  app: CodemodApp,
+  path: string,
+): Promise<{ readonly name: string } | { readonly left: CodemodResult }> {
+  const chart = await app.read(CHART_FILE);
+  if (chart === undefined) return { left: NOTHING };
+  const name = chartName(fileText(chart).text);
+  if (name !== undefined) return { name };
+  if (!(await app.exists(path))) return { left: NOTHING };
+  const reason = `it declares no chart name of lowercase letters, digits and hyphens, and ${path} names its helpers after it, so that file is left as it is: compare it by hand with the one x new writes today`;
+  return { left: { changed: [], skipped: [{ path: CHART_FILE, reason }] } };
+}
 
 async function valuesBlock(app: CodemodApp): Promise<CodemodResult> {
   const values = await app.read(VALUES_FILE);

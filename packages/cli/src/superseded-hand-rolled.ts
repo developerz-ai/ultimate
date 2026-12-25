@@ -62,6 +62,8 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
       ],
       // `x('build', …)`: `x new`'s own bin/check.ts, until 30.0.0 made it needless.
       near: /\bx build\b|\bx\(\s*['"]build['"]/,
+      // The build has a reader of the wrapper's own (a size report), which the gate's would not be.
+      unless: (code) => /\.x(?:\/|['"],\s*['"])(?:static|app|build-stats)\b|--out\b/.test(code),
     },
     shippedIn: '30.0.0',
     replacement:

@@ -80,13 +80,13 @@ export interface DocumentOptions {
    */
   readonly speculationHead?: string;
   /**
-   * `<link rel="icon" type="image/svg+xml" href="…">` — the app's own favicon, resolved once at
-   * boot by `runtime-render.ts`'s `appFaviconHead` into the content-hashed site-asset URL
-   * `/assets/*` serves.
+   * `<link rel="icon" type="image/svg+xml" href="…">` — the app's own favicon, for a document
+   * rendered with no `root`. With one, `runtime-render-document.ts`'s `appFaviconHead` answers per
+   * render, at the content-hashed site-asset URL `/assets/*` serves NOW; the declaration in
+   * `app.config.ts` it starts from is read once in a container.
    *
-   * Document-level for `pwaHead`'s reason: it is the same one link on every page of the app, and
-   * it is decided by `app.config.ts`, which the boot read and the renderer cannot. Absent when the
-   * app declares no favicon — the browser's own `/favicon.ico` request is then the only one.
+   * Document-level for `pwaHead`'s reason: it is the same one link on every page of the app. Absent
+   * when the app declares no favicon — the browser's own `/favicon.ico` request is then the only one.
    */
   readonly faviconHead?: string;
   /**

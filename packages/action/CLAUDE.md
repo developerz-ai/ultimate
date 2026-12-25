@@ -39,8 +39,9 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 | `transition.ts` | `transition()`: a MUTATOR factory over one entity column's state machine. Declares no error code — entity's three propagate |
 | `upload-flow.ts` | `uploadFlow()`: an ACTION factory, `{ request, confirm }` over storage's `grantUpload` (pending only) and `promoteAttachment`. No code of its own |
 | `native-answer.ts`, `action-answer.ts` | `native:` — a form POST's 303 + one-read flash (`useActionAnswer`, `useSubmissionId`; the id is `ctx.submission.id` in the handler); HTTP projection only |
+| `form-key.ts`, `form-gate.ts`, `form-wait.ts` | `useFormKey()`: a rendered form's signed Idempotency-Key; a copy of a native post waits for it and lands where it did |
+| `landing-secret.ts` | which landings may rest |
 | `native-download.ts`, `errors-download.ts`, `error-titles-server.ts` (its server-only title, out of the island chunk) | `native: { download }` — the same post answered a `200` text attachment (`no-store`, no flash), the name neutralised by `safeDownloadName`; `X_ACTION_DOWNLOAD_INVALID` |
-| — | opt-in flight control is **`@ultimat3/core`**'s `client-flight.ts` + `client-wire.ts`, imported from core — `src/index.ts` re-exports only the `ClientFlight`/`ClientRetry` types. There is no local copy and must not be one |
 | `job-handle.ts` | the `.job()` projection: an action as a queueable payload. **Not** consumed by `@ultimat3/jobs` — see Invariants |
 | `contract-test.ts` | assertions `x g action` emits |
 | `exercise.ts` | the fourth contract assertion: run loop, verdict, `exerciseContract` |
@@ -52,10 +53,12 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 | `idempotency.ts` | the store SEAM: types, the installed-store slot, the scope declaration + `assertIdempotencyScope`, and `withIdempotency` — the replay-or-run gate |
 | `loader.ts` | `@ultimat3/action/loader`: `registerAction`/`registerActions` for `x`'s loader and framework fixtures; test-only `restoreActions`. Never the barrel — `defineApi` is an app's one path (`loader.test.ts`) |
 | `adapter.ts` | `@ultimat3/action/adapter`: both stores' installers (each returns a release removing that install alone) + resets, port types, store errors, and `overrideHandler`. Never the barrel |
-| `handler-override.ts` | the slot `overrideHandler` writes: a test double where `handle` is, keyed by the stored declaration and read per call by `invoke` (`run`) and, for a stream, by the drain (`action-stream.ts`) — so policy, parse, meter, idempotency and output parse still run on every surface. `@ultimat3/testing`'s `stub()` is its one caller (`handler-override.test.ts`) |
+| `handler-override.ts` | the slot `overrideHandler` writes: a test double where `handle` is, read per call, so policy, parse, meter, idempotency, output and audit still run |
 | `idempotency-key.ts` | the namespaced key — action + actor + the caller's key, as one JSON tuple — and the refusal of one that names no request |
 | `idempotency-memory.ts` | the process default: bounded, swept, `scope: 'process'` |
-| `idempotency-redact.ts` | `restingAnswer` — the copy of an answer a store may keep: core's `isRedactedKey` + `isSecret`, the SAME reference when nothing is redacted |
+| `idempotency-lease.ts` | how a keyed run ends: the ceiling, the lease in the record, a LOST run |
+| `idempotency-request.ts` | what a record says of its request: sent, parsed, or both |
+| `idempotency-redact.ts` | `restingAnswer` — the copy of an answer a store may keep |
 | `idempotency-postgres.ts` | the SHARED store — one table, one `insert … on conflict` |
 | `policy-gate.ts` | **the** call's authz gate (`guardPrimitive`); `action-decide.ts` is the handler's per-row one |
 | `cache-gate.ts` | the post-COMMIT bust — **the only** file that calls `invalidateTags` |
@@ -192,23 +195,19 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
   core (`X_HELPER_COPY` refuses a re-export); only the types `ClientFlight`/`ClientRetry`. Fix the
   pipeline in `packages/core/src/client-flight.ts`. No new code, curve, fence or retry loop here (`bun run flight-copies`).
 - **`ClientFlight` is a TYPE inside `client.ts`, never a value.** Measured,
-  `bun build --target=browser --minify`, one entry importing from `@ultimat3/action` — **the ONE
-  table for these figures** (`packages/core/CLAUDE.md` points here):
-
-  | Entry | `As of 2026-11-19`, Bun 1.4.4, one entry over the working tree |
-  |---|---|
-  | `rpc` | 25,281 B, pinned ≤ 25,303 (`client-bundle.test.ts`); 29,972 B while it read core's barrel; 25,395 B while `@ultimat3/db` held a dynamic `import()` (Bun wraps every module of a graph holding one in lazy-init code) |
-  | `rpc` + `clientFlight` from `@ultimat3/core/page` | 32,929 B (38,416 B from the barrel) |
-
+  minified, from the barrel, **the ONE place for these figures** (`packages/core/CLAUDE.md` points here):
+  `rpc` ≤ 25,468 B (`client-bundle.test.ts`, whose header records each raise); `rpc` + `clientFlight`
+  from `@ultimat3/core/page` 32,929 B, 38,416 B from the barrel (2026-11-19).
 - `isTransientFailure`'s inversion, the client graph's import rule, `sideEffects`: still rules, in
   `docs/history/action-client-graph.md` (moved 2026-11-09).
 
 ## Invariants — idempotency
 
 - **Everything `withIdempotency`'s `run` throws is treated as possibly-committed**: the reservation
-  is SETTLED as a failure and a retry replays it; `release()` is only for a pre-handler failure. A
+  is SETTLED as a failure and a retry replays it; `release()` is only for a pre-handler failure (a form key's aside). A
   `settle` that refuses leaves the record in flight. `idempotency-failure.test.ts`.
-- **A keyed run is owed its end**: `completeTransaction()`, then `runToCompletion(run)` under `idempotencyCeilingMs()` (`X_IDEMPOTENCY_RUN_CEILING`); `invoke` reads the handler's `ctx` inside it. `idempotency-orphan.test.ts`.
+- **A keyed run is owed its end**: `completeTransaction()`, then `runToCompletion(run)` under `idempotencyCeilingMs()`; so is its record (`recordEnd`). `idempotency-orphan.test.ts`.
+- **A lease is judged by the STORE's clock and the record's own length, in one statement (`endLost`)**; a lost run is never repeated under its key. `idempotency-lease.test.ts`.
 - **Both stores FENCE a settlement on the reservation `id` AND `in-flight`**:
   `settle(key, value, reservationId, redacted)` / `fail(key, failure, reservationId)` /
   `release(key, reservationId)`. A fenced no-op is never thrown; an autocommit `settle`/`fail` logs `action.idempotency.settlement-fenced` on BOTH stores (`idempotency-memory-fenced.test.ts`).
@@ -216,6 +215,7 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
   (core's `isRedactedKey` + `isSecret`) and `redacted` as `settle`'s REQUIRED 4th argument. A
   flagged replay is `X_IDEMPOTENT_REPLAY_REDACTED`, by the FLAG, never by scanning. Full rule: `docs/history/action.md`.
 - **A finished record skips the row half; a stale peek judges it in `beforeRun`** (`idempotency-row.test.ts`). **A `bigint` answer settles failed** (`X_IDEMPOTENCY_OUTPUT_UNSERIALIZABLE`).
+- **A form key is judged BEFORE the policy and keeps a landing, never an output** (`acceptOnce`); a write that never ran is never answered as accepted: past `COPY_MS`, from another org, in any doubt, the post RUNS. `form-{gate,again}-fixture.ts`, both stores; count writes.
 - **Caller keying, the write-origin label, status narrowing, declared scope, eviction order, the shared store**: `docs/history/action.md#idempotency-invariants-moved-from-claudemd`.
 - **Inside a transaction the SETTLE commits with the write, on BOTH stores** (`liveTransaction()`). `idempotencyStoreConformance` (`@ultimat3/testing/conformance`). Full rule: `docs/history/action.md`.
 - **The deadline is `reclaimAfterMs: () => number`, REQUIRED on the Postgres store** and read per

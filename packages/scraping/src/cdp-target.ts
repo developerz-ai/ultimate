@@ -7,7 +7,7 @@ import { parse, t } from '@ultimat3/schema';
 import { browserRecord } from './browser-record';
 import { axNodesFor } from './cdp-a11y';
 import { frameDocument } from './cdp-a11y-frame';
-import type { CdpArmInit } from './cdp-arm';
+import type { CdpArmInit, CdpWatchInit } from './cdp-arm';
 import { arm, armBrowser } from './cdp-arm';
 import { completeSession } from './cdp-complete';
 import { downloadCatcher } from './cdp-download';
@@ -113,6 +113,8 @@ const escapedLiteral = (text: string): string =>
 const TRIGGER_VERBS: ReadonlySet<string> = new Set(['click', 'press', 'goto']);
 
 export interface CdpTargetInit extends CdpArmInit {
+  /** Told of every top-level document any tab loads: `CdpWatchInit.onDocument`. */
+  readonly onDocument?: CdpWatchInit['onDocument'];
   /**
    * Any launcher's page and browser — checked here, before anything is armed, for every verb the
    * target forwards to (`cdp-complete.ts`): a missing one is `X_SCRAPE_LAUNCHER_INCOMPLETE` now,

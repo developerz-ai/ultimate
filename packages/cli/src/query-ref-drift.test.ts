@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
 import { resetDeclaredTags } from '@ultimat3/cache';
+import { paced } from '@ultimat3/core/test-pace';
 import { entity, text, uuid } from '@ultimat3/entity';
 import { allow } from '@ultimat3/policy';
 import type { AnyQuery } from '@ultimat3/query';
@@ -18,6 +19,9 @@ import { from, query, t } from '@ultimat3/query';
 import { readAppSources } from './app-boundaries';
 import { queryRefFindings, queryRefWarnings } from './query-ref-drift';
 import { queryRefUses } from './query-ref-scan';
+
+/** The whole reference app is loaded: 1 s here, 6 s on a CI runner with four suites beside it. */
+const APP_LOAD_MS = paced(60_000);
 
 const posts = entity('ref_posts', { columns: { id: uuid().primaryKey(), title: text() } });
 
@@ -189,9 +193,13 @@ describe('examples/dummy', () => {
 
   const DUMMY = join(import.meta.dir, '..', '..', '..', 'examples', 'dummy');
 
-  test('all three of its refs are read, and each agrees with what the app declares', async () => {
-    const names = queryRefUses(await readAppSources(DUMMY)).map((use) => use.ref.name.value);
-    expect([...new Set(names)].sort()).toEqual(['liveFeed', 'liveRunEvents', 'postRecord']);
-    expect(await queryRefFindings(DUMMY)).toEqual([]);
-  });
+  test(
+    'all three of its refs are read, and each agrees with what the app declares',
+    async () => {
+      const names = queryRefUses(await readAppSources(DUMMY)).map((use) => use.ref.name.value);
+      expect([...new Set(names)].sort()).toEqual(['liveFeed', 'liveRunEvents', 'postRecord']);
+      expect(await queryRefFindings(DUMMY)).toEqual([]);
+    },
+    APP_LOAD_MS,
+  );
 });

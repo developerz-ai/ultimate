@@ -49,7 +49,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   instants still inside the window** (`attempts_ms bigint[]` — a sliding window). The take is one
   `insert … on conflict do update` reading the window off `x_auth_lockouts.<column>`, never a CTE
   and never a second table: only the row the statement locks is re-read after a wait. No row back is never an
-  admission; a live lockout is never rewritten. Full rule: `docs/history/auth.md`. `PgExecutor` (`@ultimat3/core`'s, re-exported) is structural:
+  admission; a live lockout is never rewritten. The database's clock times it, never a pod's; an instant more
+  than a minute ahead counts as now. Full rule: `docs/history/auth.md`. `PgExecutor` (`@ultimat3/core`'s, re-exported) is structural:
   the pool is the host's.
 
 ## `installAuthLimiters`
@@ -97,7 +98,8 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 ## An api key is its owner's credential
 
 - **An api key is its owner's credential.** `verifyApiKey` re-reads the owner (after the secret
-  matched, never before) and refuses a missing or disabled one as the same `X_API_KEY_INVALID`; a
+  matched, never before) and refuses a missing or disabled one, or one who is in another org than the key
+  (`memberOf` when the app keeps membership itself), as the same `X_API_KEY_INVALID`; a
   key with `userId === null` has no owner and is unchanged. `disableUser` revokes the user's live
   keys beside their sessions, and logs before its first write.
 
@@ -145,7 +147,16 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 
 - **MFA's second leg is `completeMfa(auth, challenge, code)`** (`mfa-challenge.ts`). `X_MFA_REQUIRED`'s
   `meta.challenge` is a `seal()` value, never a bare user id; the code is reserved against the three
-  buckets before it is compared; a recovery code is consumed by one conditional UPDATE. Full rule: `docs/history/auth.md`.
+  buckets before it is compared; a recovery code is consumed by one conditional UPDATE. The challenge
+  seals a digest of the account's password hash, so a password change ends it. Full rule: `docs/history/auth.md`.
+
+## A sign-in beside a password change
+
+- **A sign-in writes, commits, then reads the account; a password change or a disable writes, commits,
+  then sweeps** (`after-commit.ts`): whichever is second sees the other. Never a lock: a wait holds a
+  pool connection. It asks
+  by the read that found the account (`login-identity.ts`, `again`), the address for a password: a real app's
+  tests answer `findUserById` with nobody, and 33.2.0 never called it there.
 
 ## Installed ports are read where they are used
 

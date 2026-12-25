@@ -122,11 +122,16 @@ const bootServing = (env: (port: number) => Record<string, string>) =>
     { count: 2 },
   );
 
-/** A boot that must refuse: its exit code and output, asked again only when a port was taken. */
+/**
+ * A boot that must refuse: its exit code and output, asked again only when a port was taken. On a
+ * state directory of its own: the role `beforeAll` booted holds the embedded database of the other,
+ * and one process at a time may.
+ */
 const bootRefused = (env: Record<string, string>) =>
   bindFreePorts(
     async ([port = 0, metricsPort = 0]) => {
-      const child = boot({ ...env, PORT: String(port) }, metricsPort);
+      const own = { ULTIMATE_STATE_DIR: join(dir, '.state-refused'), PORT: String(port) };
+      const child = boot({ ...env, ...own }, metricsPort);
       const code = await child.exited;
       const stderr = await new Response(child.stderr as ReadableStream).text();
       const stdout = await new Response(child.stdout as ReadableStream).text();

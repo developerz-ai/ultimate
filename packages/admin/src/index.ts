@@ -203,6 +203,7 @@ export {
   type AdminDb,
   type AdminEntity,
   type AdminEntityDescription,
+  type AdminEntityIndex,
   type AdminFilter,
   type AdminJobSummary,
   type AdminListQuery,

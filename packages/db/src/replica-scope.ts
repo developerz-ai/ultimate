@@ -19,6 +19,8 @@ export interface ReplicaScope {
    * no earlier write this caller knows of, and a caught-up replica is not asked about.
    */
   readonly minPosition?: bigint | undefined;
+  /** The scope `withPrimaryReads` opened this one in: a write in here is that scope's write too. */
+  readonly outer?: ReplicaScope | undefined;
 }
 
 export interface ReplicaReadsOptions {
@@ -59,6 +61,32 @@ export function withReplicaReads<T>(
   return scope.run(fresh, () => fn(fresh));
 }
 
+/**
+ * `fn` with every read in it on the primary, for an answer that is KEPT past this request: a cache
+ * entry, a stored page. Behind by a millisecond is a fine answer for one visitor and a wrong one to
+ * store — filled from a standby that had not replayed the write whose bust emptied the entry, the
+ * row from before that write is what every later visitor is served, for the whole lease.
+ *
+ * Every such read, not only the ones after a bust this process heard of: a pod whose shared entry
+ * another pod just deleted is told of that bust after it can miss on it.
+ *
+ * The surrounding scope is left as it was: a fill is not a write, so the request's other reads stay
+ * on the replica and its answer carries no position. A no-op outside a scope, where nothing routes.
+ */
+export function withPrimaryReads<T>(fn: () => T): T {
+  const open = scope.get();
+  if (open === undefined || open.wrote) return fn();
+  return scope.run({ wrote: true, outer: open }, fn);
+}
+
+/**
+ * Whether a read here is sent to the primary for certain. What a reader keeps from one that was not
+ * may be a moment behind, and is no part of an answer `withPrimaryReads` is asked for.
+ */
+export function readsPrimary(): boolean {
+  return scope.get()?.wrote !== false;
+}
+
 /** The scope in flight, or `undefined` — which is every caller that never opened one. */
 export function replicaScope(): ReplicaScope | undefined {
   return scope.get();
@@ -70,6 +98,5 @@ export function replicaScope(): ReplicaScope | undefined {
  * that is safe to be wrong in is "assume it wrote". A no-op outside a scope, where nothing routes.
  */
 export function markScopeWrote(): void {
-  const open = scope.get();
-  if (open !== undefined) open.wrote = true;
+  for (let open = scope.get(); open !== undefined; open = open.outer) open.wrote = true;
 }

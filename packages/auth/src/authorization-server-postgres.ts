@@ -3,6 +3,7 @@
 // single-use rule is one conditional statement in `authorization-server-postgres-sql.ts`.
 
 import type { PgExecutor } from '@ultimat3/core';
+import { withPrimaryReads } from '@ultimat3/db';
 import * as SQL from './authorization-server-postgres-sql';
 import type { AuthServerStore } from './authorization-server-store';
 import type {
@@ -102,7 +103,10 @@ export interface PostgresAuthServerStoreOptions {
 
 export function postgresAuthServerStore(options: PostgresAuthServerStoreOptions): AuthServerStore {
   const exec = options.executor;
-  const rows = (sql: string, params: readonly unknown[]) => exec.query<Row>(sql, params);
+  // On the primary, reads too: a replica may not hold the code just approved, and may still hold the
+  // token just revoked. `onPrimary`'s rule (`primary-client.ts`), over this store's own seam.
+  const rows = (sql: string, params: readonly unknown[]) =>
+    withPrimaryReads(() => exec.query<Row>(sql, params));
   const first = async <T>(sql: string, params: readonly unknown[], map: (row: Row) => T) => {
     const row = (await rows(sql, params))[0];
     return row === undefined ? null : map(row);

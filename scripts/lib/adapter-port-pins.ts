@@ -34,6 +34,9 @@ export const BARREL_INSTALLERS = Object.freeze<Record<string, string>>({
   // core's barrel that routes the process logger's lines, not a backend port — the row is new, not a raise.
   '@ultimat3/core#installLogSink':
     "why: the test seam deciding WHERE the process logger's lines go instead of the streams, released by its own call; never a backend — the tee is log.record on the bus",
+  // why: new in 33.3.0, on core's barrel because the error renderer reads it; a spelling, not a backend.
+  '@ultimat3/core#installFixSpelling':
+    "why: how this process's reader runs an `x …` a fix cites (`bunx x …` in an app), released by its own call; it selects no backend",
   '@ultimat3/core#configureCursorSigning': 'why: installs a secret, not a backend',
   '@ultimat3/core#configureMetrics':
     "why: clock and enabled only, configuration; an exporter is a subscribe('metric.export', …) on the instrumentation bus, as spans and logs are",

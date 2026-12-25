@@ -3,7 +3,7 @@
 // document carries the whole list. The arithmetic is `virtual-list-view.ts`; this file is wiring.
 
 import type { JSX } from '@solidjs/web';
-import { finiteCount, finiteOption } from '@ultimat3/core';
+import { finiteCount, finiteOption } from '@ultimat3/core/page';
 import { cx } from '../cx';
 import { invalidValueError } from '../errors';
 import { UI_KEYS } from '../i18n-keys';

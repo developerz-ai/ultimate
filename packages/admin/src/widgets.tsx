@@ -21,9 +21,12 @@ import {
   controlText,
   currencyFieldOf,
   isThreeState,
+  meaningOf,
+  redrawnText,
   scaleFieldOf,
 } from './control-text';
 import type { AdminField } from './fields';
+import { writtenIn } from './money-text';
 import { type WidgetContext, type WidgetProps, widgetProps } from './widget-value';
 
 export interface WidgetInput {
@@ -217,26 +220,27 @@ function editView(props: WidgetProps, input: WidgetInput, drawn: ControlText): J
         />
       );
     case 'money': {
-      // Minor units, not a decimal: turning "12,34" into cents is currency- and locale-aware
-      // work owned by @ultimat3/money, and the design system has no money input to host it.
+      // Typed as the list shows it, `19.99` or `19,99`: `drawn` says in whose notation, and the
+      // decode reads it by the same (`money-text.ts`). What leaves the form is `{ minor, currency }`.
       const currency = props.value?.currency ?? input.field.currency ?? '';
-      const scale = props.value?.scale;
+      const minorAt = writtenIn(drawn) === undefined ? props.value?.scale : undefined;
       // The other half of the value, posted beside the amount: a known currency rides hidden, an
       // unknown one is asked for — money is always both.
       return [
         <Input
           {...shared}
           name={props.field}
-          inputmode="numeric"
+          inputmode="decimal"
           value={held}
-          // An amount stored at a scale of its own is typed at it, and the box says which.
-          suffix={scale === undefined ? currency : `${currency} ×10^-${String(scale)}`}
+          // Minor units are drawn only where the currency's places are unknown, and say so.
+          suffix={minorAt === undefined ? currency : `${currency} ×10^-${String(minorAt)}`}
           disabled={disabled}
-          onInput={(event) => {
-            const next = event.currentTarget.value;
-            const at = scale === undefined ? {} : { scale };
-            emit(input, next === '' ? null : { minor: Number(next), currency, ...at });
-          }}
+          onInput={(event) =>
+            emit(
+              input,
+              meaningOf(input.field, { ...drawn, currency, text: event.currentTarget.value }),
+            )
+          }
         />,
         currency === '' ? (
           <Input
@@ -249,8 +253,8 @@ function editView(props: WidgetProps, input: WidgetInput, drawn: ControlText): J
         ) : (
           <input type="hidden" name={currencyFieldOf(props.field)} value={currency} />
         ),
-        scale === undefined ? null : (
-          <input type="hidden" name={scaleFieldOf(props.field)} value={String(scale)} />
+        drawn.scale === undefined ? null : (
+          <input type="hidden" name={scaleFieldOf(props.field)} value={drawn.scale} />
         ),
       ];
     }
@@ -439,5 +443,10 @@ export function Widget(input: WidgetInput): JSX.Element {
   const props = widgetProps(field, value, input.ctx);
   return input.mode === 'read'
     ? readView(props, field, input.ctx)
-    : editView(props, input, typed ?? controlText(field, props));
+    : editView(
+        props,
+        input,
+        (typed && redrawnText(field, typed, input.ctx.locale)) ??
+          controlText(field, props, input.ctx.locale),
+      );
 }

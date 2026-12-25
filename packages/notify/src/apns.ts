@@ -2,7 +2,7 @@
 // with the team's `.p8` key, cached and re-signed before Apple's hour runs out), HTTP/2, a deadline
 // over the whole call, and the answer read as delivered, gone or refused.
 
-import { ConfigInvalidError } from '@ultimat3/core';
+import { ConfigInvalidError, fingerprint } from '@ultimat3/core';
 import { outbound } from '@ultimat3/core/outbound';
 import { signJwt } from './native-jwt';
 import type { NativeTransportDeps } from './native-transport';
@@ -55,6 +55,16 @@ function screen(options: ApnsOptions): void {
   }
 }
 
+/** What Apple takes as a collapse id: at most 64 bytes, and a header holds printable ASCII alone. */
+const COLLAPSE_ID = /^(?! )[\x20-\x7e]{1,64}(?<! )$/;
+
+/**
+ * A tag is any text: two uuids are 81 bytes, and one past the limit is a 400 (`BadCollapseId`) for
+ * every iPhone while the Android phones get theirs. The same tag is the same id either way, so a
+ * second push still replaces the first.
+ */
+const collapseIdOf = (tag: string): string => (COLLAPSE_ID.test(tag) ? tag : fingerprint(tag));
+
 /** The wire: headers and body built from `push` and nothing else. */
 export function apnsRequest(
   push: NativePush,
@@ -75,7 +85,7 @@ export function apnsRequest(
     'apns-priority': alert.urgent ? '10' : '5',
     'apns-expiration': String(nowSeconds + alert.ttlSeconds),
   };
-  if (alert.collapse !== undefined) headers['apns-collapse-id'] = alert.collapse;
+  if (alert.collapse !== undefined) headers['apns-collapse-id'] = collapseIdOf(alert.collapse);
   return {
     headers,
     body: JSON.stringify({

@@ -17,6 +17,7 @@ import type { Recipient } from '@ultimat3/notify';
 import { inAppChannel, mailChannel, notifier, t } from '@ultimat3/notify';
 
 interface CommentPosted {
+  readonly commentId: string;
   readonly postId: string;
   readonly orgId: string;
   readonly author: string;
@@ -24,19 +25,20 @@ interface CommentPosted {
 
 // The app's own template, and the app's own repository — `./mail.ts` and a service its boot
 // installed. Neither ships here: this package knows a mailer and an audience, not your tables.
-declare const postCommented: MailDefinition<CommentPosted>;
+declare const postCommented: MailDefinition<{ readonly comments: readonly CommentPosted[] }>;
 declare const posts: {
   subscribers(postId: string, signal: AbortSignal): Promise<readonly Recipient[]>;
 };
 
 export const commentPosted = notifier({
   name: 'post.commented',
-  input: t.object({ postId: t.uuid, orgId: t.uuid, author: t.string }),
+  input: t.object({ commentId: t.uuid, postId: t.uuid, orgId: t.uuid, author: t.string }),
   // Required, exactly as on job(): the org this run acts under.
   tenant: (params) => params.orgId,
   // Required, exactly as job().idempotencyKey is — and it is the SAME value: the queue's dedupe
-  // key and the delivery ledger's event column ask one question.
-  key: (params) => `comment:${params.postId}`,
+  // key and the delivery ledger's event column ask one question. Name the ONE thing that happened,
+  // the comment and not its post: two events with one key are one notification.
+  key: (params) => `comment:${params.commentId}`,
   // Resolved on the worker, inside a durable step. Omit it and every enqueue names its own.
   // `ctx.signal` is the run's cancellation — hand it to anything that can block.
   recipients: ({ input, ctx }) => posts.subscribers(input.postId, ctx.signal),
@@ -52,10 +54,9 @@ export const commentPosted = notifier({
         mailer: {
           send: async (mail) => {
             // `batch` is never empty: one event for an immediate send, the whole window for a
-            // digest. Oldest first, so the newest is the last.
-            for (const event of mail.batch) {
-              await send(postCommented, event.params, { to: mail.to, locale: mail.locale ?? 'en' });
-            }
+            // digest. Oldest first, so the newest is the last. ONE mail for all of it.
+            const comments = mail.batch.map((event) => event.params);
+            await send(postCommented, { comments }, { to: mail.to, locale: mail.locale ?? 'en' });
           },
         },
       }),
@@ -76,19 +77,26 @@ import type { NotifyPayload } from '@ultimat3/notify';
 
 // The declaration above: `notifier()` returns a JobHandle, so this IS the job's own enqueue.
 declare const commentPosted: JobHandle<
-  NotifyPayload<{ postId: string; orgId: string; author: string }>
+  NotifyPayload<{ commentId: string; postId: string; orgId: string; author: string }>
 >;
+declare const commentId: string;
 declare const postId: string;
 declare const orgId: string;
 declare const author: string;
 
-await commentPosted.enqueue({ params: { postId, orgId, author } });
+await commentPosted.enqueue({ params: { commentId, postId, orgId, author } });
 // …or with the audience handed in, `noticed`'s `.deliver(recipients)`:
 await commentPosted.enqueue({
-  params: { postId, orgId, author },
+  params: { commentId, postId, orgId, author },
   recipients: [{ id: 'u_1', to: 'ana@example.com', locale: 'en-GB', tz: 'Europe/London' }],
 });
 ```
+
+**`key` names one event.** Two enqueues with one key are one notification: the queue drops the second
+while the first is live, and the ledger settles its channels once. Keyed by the post, three comments
+in an hour are one row, and the digest holds the first. Nothing warns: a repeat is what a key is for,
+and only you know whether the second enqueue was one. The check to make: a digest whose `group` names
+everything its `key` names holds one event at most.
 
 The payload nests `params` rather than spreading it, so an app whose notification is *about*
 recipients cannot collide with the framework's own key.
@@ -218,12 +226,12 @@ import { webPush } from '@ultimat3/pwa';
 
 export const commentPushed = notifier({
   name: 'post.commented.push',
-  input: t.object({ postId: t.uuid, author: t.string }),
+  input: t.object({ commentId: t.uuid, postId: t.uuid, author: t.string }),
   tenant: 'none',
-  key: (params) => `comment-push:${params.postId}`,
+  key: (params) => `comment-push:${params.commentId}`,
   deliver: [
     {
-      channel: pushChannel<{ postId: string; author: string }>({
+      channel: pushChannel<{ commentId: string; postId: string; author: string }>({
         pusher: webPush(),
         // Catalog KEYS, never text. `tag` is the device's collapse key — set it: a retried delivery
         // re-sends to the devices that already got it, and the tag makes that a replacement.
@@ -308,7 +316,7 @@ export const approvalRequested = notifier({
 | private keys | never options: `ULTIMATE_APNS_PRIVATE_KEY` (the `.p8`) and `ULTIMATE_FCM_PRIVATE_KEY` (the service account's `private_key`), read from the environment when a token is minted — `x secrets set <name>` — and boxed in a `Secret` at once. Missing is `X_ENV_MISSING`, unreadable `X_CONFIG_INVALID`, each naming the variable and never its value |
 | registration | `pushRegister({ permission, platforms, devices })`; `previousToken` forgets the token the OS rotated away. `pushUnregister(…)` on sign-out — a token registered by a second person on the same phone is theirs now. Past `PUSH_DEVICES_PER_ACTOR` (20) the caller's oldest registration is evicted. An agent never registers. An iOS token is hex (it is spliced into the APNs path), an Android one FCM's alphabet — anything else is a 422 |
 | data-only | `pushChannel({ pusher, data })`: APNs `background` at priority 5 with `content-available: 1`, FCM with no `notification` block. At most 8 string keys, 256 characters each, no provider-reserved key (`aps`, `notification`, `google.*`…) — else `X_NOTIFY_PUSH_MESSAGE_INVALID` before a request. `webPush()` has no `sendData`, so handing it a `data` channel is a type error |
-| visible | `pushChannel({ pusher, message })` as for the web: title and body rendered per device locale; `url` travels as data; `topic ?? tag` is the collapse id; `urgency` low/very-low sends at the lower priority. `icon`, `badge`, `actions`, `requireInteraction`, `renotify` have no native meaning and are not sent |
+| visible | `pushChannel({ pusher, message })` as for the web: title and body rendered per device locale; `url` travels as data; `topic ?? tag` is the collapse id, any text (APNs takes 64 bytes of printable ASCII, so a longer or other one is sent there as its `fingerprint()`, the same for the same tag); `urgency` low/very-low sends at the lower priority. `icon`, `badge`, `actions`, `requireInteraction`, `renotify` have no native meaning and are not sent |
 | native-only | `sound` (both), `interruptionLevel` and `category` (APNs `aps`), `channelId` (FCM `android.notification`) on the same message; `webPush()` ignores them. `sound`: `'default'`, or a bundled sound by its APNs file name / FCM `res/raw` name (no extension); unset, APNs alerts silently and Android 8+ plays the channel's sound. Names of 1–64 `A-Za-z0-9._-`, any position, else `X_NOTIFY_PUSH_MESSAGE_INVALID` with `meta.field` before a request. Unset, the wire is unchanged |
 | report | `nativePush({ onReport })` gets `{ to, kind, report }` per settled send — `NativePushReport { accepted, refused, removed, skipped }`, per device. `accepted` = the provider took it, never "delivered" |
 
@@ -372,8 +380,9 @@ disagree. Every write is scoped by recipient: an id somebody else named is simpl
 
 ## Delivery order
 
-`deliver` entries are sorted by `wait` ascending and the fan-out sleeps the **delta**, so a channel
-with no wait fires immediately even when a later one waits an hour. `if`, `unless` and the
+Each `deliver` entry fires at its own `wait`, measured from the moment the run opened, and a digest
+when its window ends: neither holds another channel back. An in-app channel beside an e-mail with a
+one-hour digest arrives now. `if`, `unless` and the
 recipients' preferences are asked **after** the wait, inside the step that delivers — a condition
 that goes false during a ten-minute delay sends nothing. A step that finished keeps its answer, so a
 channel skipped at noon does not fire when the run wakes at one for a later entry; a step that
@@ -382,6 +391,13 @@ FAILED asks again on its retry, and somebody who opted out in between gets nothi
 A digest asks twice: preferences and gates when the event joins the window, checkpointed
 (`digest-allowed:<channel>:chunk-<n>`), and both again when the window closes, the gates once per
 event held in it. The window of somebody who opted out meanwhile is emptied and never sent.
+
+The run that opened a window is the only one that closes it, and other runs' events are in it. So a
+channel that fails for good (its last attempt, or a terminal refusal) while a window is still open
+does not end the run there: it is logged as `notify.failure_held`, and the run goes on to its end. The
+window is sent when it ends, the channels still waiting go at their own time, one after the window
+included, and then the run fails with that error. The held channel is tried once more each time the
+run wakes.
 
 ## At-least-once
 

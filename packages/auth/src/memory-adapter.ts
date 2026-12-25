@@ -17,6 +17,7 @@ import type {
   SessionPatch,
   SessionWithUser,
   StoredMfaSecret,
+  UserInOrg,
   UserPatch,
   UserQuery,
 } from './adapter';
@@ -166,9 +167,9 @@ export class MemoryAuthAdapter implements AuthAdapter {
     return user;
   }
 
-  async updateUser(id: string, patch: UserPatch): Promise<AuthUser | null> {
+  async updateUser(id: string, patch: UserPatch, from?: UserInOrg): Promise<AuthUser | null> {
     const user = this.#users.get(id);
-    if (user === undefined) return null;
+    if (user === undefined || (from !== undefined && user.orgId !== from.orgId)) return null;
     // `external_id text unique`, on the UPDATE as on the INSERT: every OTHER row, and only a
     // value — NULLS DISTINCT, so clearing it never collides. `UserPatch` carries no `email`.
     if (patch.externalId !== undefined && patch.externalId !== null) {
@@ -222,6 +223,28 @@ export class MemoryAuthAdapter implements AuthAdapter {
       ...user,
       recoveryCodeHashes: user.recoveryCodeHashes.filter((stored) => !held(stored)),
     });
+    return true;
+  }
+
+  // No `await` between the check and the write: the two are one step, as the UPDATE is.
+  async replacePasswordHash(userId: string, expected: string, next: string): Promise<boolean> {
+    const user = this.#users.get(userId);
+    if (user === undefined || user.passwordHash === null) return false;
+    if (!timingSafeEqual(user.passwordHash, expected)) return false;
+    this.#users.set(userId, { ...user, passwordHash: next });
+    return true;
+  }
+
+  async removeFromOrg(userId: string, orgId: string, at: Date): Promise<boolean> {
+    const user = this.#users.get(userId);
+    const member = user !== undefined && user.orgId === orgId;
+    for (const [id, key] of this.#apiKeys) {
+      if (key.userId !== userId || key.revokedAt !== null) continue;
+      const ends = key.orgId === orgId || (member && key.orgId !== null);
+      if (ends) this.#apiKeys.set(id, { ...key, revokedAt: at });
+    }
+    if (!member) return false;
+    this.#users.set(userId, { ...user, orgId: null, roles: [], permissions: [], scopes: [] });
     return true;
   }
 
@@ -354,22 +377,39 @@ export class MemoryAuthAdapter implements AuthAdapter {
     this.#verifications.set(verificationKey(record.purpose, record.identifier), record);
   }
 
+  async findVerification(
+    purpose: string,
+    identifier: string,
+    tokenHash: string,
+  ): Promise<AuthVerification | null> {
+    return this.#liveVerification(purpose, identifier, tokenHash);
+  }
+
+  /** Synchronous, so `takeVerification` finds and consumes with no await for a second one between. */
+  #liveVerification(
+    purpose: string,
+    identifier: string,
+    tokenHash: string,
+  ): AuthVerification | null {
+    const record = this.#verifications.get(verificationKey(purpose, identifier));
+    if (record === undefined || record.consumedAt !== null) return null;
+    return timingSafeEqual(tokenHash, record.tokenHash) ? record : null;
+  }
+
   async takeVerification(
     purpose: string,
     identifier: string,
     tokenHash: string,
   ): Promise<AuthVerification | null> {
-    const key = verificationKey(purpose, identifier);
-    const record = this.#verifications.get(key);
-    if (record === undefined || record.consumedAt !== null) return null;
     // Before the write, never after: a wrong guess that consumed the row would be an
     // unauthenticated way to kill the victim's live link, which is the Postgres adapter's rule too.
-    if (!timingSafeEqual(tokenHash, record.tokenHash)) return null;
+    const record = this.#liveVerification(purpose, identifier, tokenHash);
+    if (record === null) return null;
     // The moment it was REDEEMED, which is what `consumed_at = now()` writes on the Postgres
     // side. This was `new Date(record.createdAt)` — the moment it was ISSUED — so every window
     // measured from the stamp read a redemption as having happened at issue time.
     const consumed: AuthVerification = { ...record, consumedAt: this.#clock.now() };
-    this.#verifications.set(key, consumed);
+    this.#verifications.set(verificationKey(purpose, identifier), consumed);
     return consumed;
   }
 

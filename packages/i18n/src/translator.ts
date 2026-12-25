@@ -4,7 +4,7 @@
  * visible in dev and in review screenshots instead of invisible in production.
  */
 
-import { DEFAULT_LOCALE } from '@ultimat3/core';
+import { DEFAULT_LOCALE } from '@ultimat3/core/page';
 import type { Catalog } from './catalog';
 import { type InterpolationVars, interpolate, selectMessageKey } from './interpolate';
 import type { Locale } from './locales';

@@ -204,7 +204,7 @@ export interface EntityDescription {
 }
 
 /**
- * An index the framework would add unasked (a column's own, from `.references()` or `.index()`)
+ * An index the framework would add unasked (a column's own, from `.references()` or `.tenant()`)
  * that another index already leads with (`coveringIndexOf`, `tenant-index.ts`), so every write
  * would pay for it twice. Not in `EntityDescription`, so `x db gen` drops one a table still holds;
  * listed here so `x doctor` can name what that migration will drop and which index serves instead.

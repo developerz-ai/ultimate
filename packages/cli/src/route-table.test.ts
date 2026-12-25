@@ -98,6 +98,15 @@ describe('unit · the route table answers for what a page does not state', () =>
     expect(routeRows()[0]?.cells.at(-1)).toBe(`${PAGE} · org:read`);
   });
 
+  test('a budget says what its weighing is served: the params and the query', () => {
+    const served = { js: '9kb', params: { id: 'a' }, query: { tab: 'all' } };
+    registerRoute({
+      file: 'apps/web/app/members/[id]/page.tsx',
+      config: defineRoute({ render: 'ssr', offline: 'network-only', budget: served, meta }),
+    });
+    expect(routeRows()[0]?.json).toMatchObject({ budget: served });
+  });
+
   test('an isr page states its trigger and that it prerenders; a key not declared is absent', () => {
     registerRoute({
       file: 'apps/web/site/blog/[slug]/page.tsx',

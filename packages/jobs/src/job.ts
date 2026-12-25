@@ -20,6 +20,7 @@ import { JobConcurrencyInvalidError } from './errors-concurrency';
 import { JobDeclarationInvalidError, missingJobFields } from './errors-declaration';
 import type { EnqueueManyOptions } from './job-enqueue-many';
 import { instrumentedEnqueue } from './job-instrument';
+import { awaitsRegistration, wasRegistered } from './job-unregistered';
 import { isLimiter } from './limiter';
 import { limiterGateFor } from './limiter-gate';
 import { NO_TENANT, tenantKeyFrom } from './limits';
@@ -29,6 +30,7 @@ import { resolvedRetry } from './retry-default';
 import { assertRetryJitter } from './retry-jitter';
 import type { JobSettled } from './settled';
 import { ON_SETTLED_TIMEOUT_MS } from './settled';
+import { inBody } from './step-scope';
 import { assertJobTenant, jobTenantFor } from './tenant';
 
 export type { AnyJobHandle, JobActor, JobDefinition, JobHandle, JobRunArgs } from './job-types';
@@ -236,8 +238,9 @@ function declareJob<I, R, Replay>(
     // `X_RATE_LIMITED` deferral; `handle.name`, read per run, because registration renames.
     run(args: JobRunArgs<I>): Promise<unknown> {
       const declared = definition.limiter;
-      if (declared === undefined) return definition.run(args);
-      return limiterGateFor(declared).run(handle.name, args.runId, () => definition.run(args));
+      const body = (): Promise<unknown> => inBody(() => definition.run(args));
+      if (declared === undefined) return body();
+      return limiterGateFor(declared).run(handle.name, args.runId, body);
     },
     declaresOnSettled: typeof definition.onSettled === 'function',
     ...(settleReplay === undefined
@@ -285,6 +288,7 @@ function declareJob<I, R, Replay>(
   };
 
   origin.set(handle, { declaredName: definition.name !== undefined });
+  if (definition.name === undefined) awaitsRegistration(handle, declareJob);
   // Refused here, not at `registerJob`: a second `job({ name: 'send-digest' })` would otherwise
   // overwrite the seated handle and silently take over delivery of every row already queued
   // under that key. The anonymous names cannot collide — the counter above only ever grows.
@@ -344,6 +348,7 @@ export function registerJob<H extends AnyJobHandle>(name: string, target: H): H 
   // The caller holds a reference to this exact object, so rebind its name in place.
   Object.defineProperty(target, 'name', { value: key, configurable: true });
   if (source !== undefined) origin.set(target, { ...source, exportName: key });
+  wasRegistered(target);
   registry.set(key, target as AnyJobHandle);
   return target;
 }

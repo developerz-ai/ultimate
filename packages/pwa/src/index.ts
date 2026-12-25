@@ -74,6 +74,7 @@ export {
   buildPrecacheManifest,
   DEFAULT_PRECACHE_WARN_BYTES,
 } from './precache';
+export { PRECACHE_CONCURRENCY } from './precache-fill-source';
 export type {
   PushPayload,
   PushSourceOptions,
@@ -111,7 +112,7 @@ export { postgresPushSubscriptionStore } from './push-store-pg';
 export type { RouteRule } from './route-rules';
 export { assetRules, routeRules } from './route-rules';
 export type { ServiceWorkerConfig, ServiceWorkerOutput } from './service-worker';
-export { assertScope, generateServiceWorker, PRECACHE_CONCURRENCY } from './service-worker';
+export { assertScope, generateServiceWorker } from './service-worker';
 // The forced-reload half of this module is gone as of 9.0.0 — `updateSignal`, `updatePolicy`,
 // `DEFAULT_GRACE_MS`, `ForceReason`, `UpdatePolicy`, `UpdatePolicyInput`, `UpdateSignalInput`.
 // It computed `forced`/`deadlineAt` for a client-side reload no code in the framework performed,

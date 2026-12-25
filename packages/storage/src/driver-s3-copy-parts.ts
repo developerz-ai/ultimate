@@ -3,6 +3,7 @@
 // over byte ranges all pinned to that one revision, then Complete. Every exit but a landed Complete
 // aborts the upload, so a failed copy leaves no parts billing.
 
+import type { CopyOptions } from './driver';
 import { copySourceOf, MAX_COPY_OBJECT_BYTES, signedCopy } from './driver-s3-copy';
 import {
   abortS3Upload,
@@ -19,6 +20,8 @@ import {
   settleComplete,
 } from './driver-s3-settle';
 import { type S3Refusal, type S3WireOptions, sendSigned, xmlField } from './driver-s3-signed';
+import { destinationTaken } from './errors-promote';
+import { writeOutcomeUnknown } from './errors-stream';
 
 /** The smallest part a large copy cuts: 512 MiB, so 5 TiB (S3's object ceiling) fits 10,000. */
 export const COPY_PART_BYTES = 512 * 1024 ** 2;
@@ -26,15 +29,20 @@ const MAX_PARTS = 10_000;
 /** UploadPartCopy is server-side, so this bounds requests in flight, never bytes held. */
 const COPY_CONCURRENCY = 4;
 
+/** What a provider answers a condition it does not take. S3's own code is 501; not all send it. */
+const UNTAKEN_CONDITION: ReadonlySet<number> = new Set([400, 501]);
+
 /** The headers CopyObject's COPY directive carries, which a multipart Create must restate. */
-const CARRIED = [
+const CARRIED: readonly string[] = [
   'content-type',
   'cache-control',
   'content-disposition',
   'content-encoding',
   'content-language',
   'expires',
-] as const;
+];
+const isCarried = (lower: string): boolean =>
+  lower.startsWith('x-amz-meta-') || CARRIED.includes(lower);
 
 export interface S3PartCopy {
   readonly source: string;
@@ -42,6 +50,8 @@ export interface S3PartCopy {
   readonly ifMatch?: string | undefined;
   /** The disk's HEAD, asked only when the Complete's answer was lost. */
   readonly stat: S3Stat;
+  /** Asked once every part is in and nothing is stored yet: the last moment to turn back. */
+  readonly beforeComplete?: (() => Promise<void>) | undefined;
   /** Injected in tests; production cuts `COPY_PART_BYTES` or `size / 10,000`, the larger. */
   readonly partBytes?: number | undefined;
 }
@@ -73,9 +83,7 @@ export async function copyS3InParts(target: S3UploadTarget, copy: S3PartCopy): P
   const headers: Record<string, string> = {};
   answer.forEach((value, name) => {
     const lower = name.toLowerCase();
-    if (lower.startsWith('x-amz-meta-') || (CARRIED as readonly string[]).includes(lower)) {
-      headers[lower] = value;
-    }
+    if (isCarried(lower)) headers[lower] = value;
   });
   const uploadId = await createS3Upload(target, headers);
   const step = copyPartBytes(size, copy.partBytes);
@@ -109,6 +117,7 @@ export async function copyS3InParts(target: S3UploadTarget, copy: S3PartCopy): P
     const failed = workers.find((outcome) => outcome.status === 'rejected');
     if (failed !== undefined) throw failed.reason;
     const parts = etags.map((partEtag, index) => ({ partNumber: index + 1, etag: partEtag }));
+    await copy.beforeComplete?.();
     await completeS3Upload(target, uploadId, parts).catch(async (lost: unknown) => {
       if (isAnswered(lost)) throw lost;
       // The answer was lost, not refused: the copy may have landed. Settled — abort included — by
@@ -156,22 +165,67 @@ async function copyPart(
   return xmlText(etag);
 }
 
+/**
+ * What one key says of itself, every header a copy carries included, or `undefined` for no answer.
+ * Two keys that say the same are one object twice: how a copy that got no answer is settled.
+ */
+async function toldOf(wire: S3WireOptions, key: string): Promise<string | undefined> {
+  const head = await sendSigned(wire, { method: 'HEAD', key }).catch(() => undefined);
+  if (head?.ok !== true) return undefined;
+  const told: string[] = [];
+  head.response.headers.forEach((value, name) => {
+    if (isCarried(name) || name === 'etag' || name === 'content-length') {
+      told.push(`${name}: ${value}`);
+    }
+  });
+  return told.sort().join('\n');
+}
+
+export interface S3Copy extends CopyOptions {
+  readonly source: string;
+  readonly destination: string;
+  /** The source as the disk's HEAD found it. */
+  readonly found: { readonly size: number; readonly etag: string };
+  readonly stat: S3Stat;
+}
+
 /** One copy, either way: CopyObject up to its 5 GiB ceiling, parts past it. Refusals to `refused`. */
 export async function copyS3(
   wire: S3WireOptions,
-  copy: {
-    readonly source: string;
-    readonly destination: string;
-    readonly ifMatch: string | undefined;
-    readonly size: number;
-    readonly stat: S3Stat;
-  },
+  copy: S3Copy,
   refused: (refusal: S3Refusal) => never,
 ): Promise<void> {
-  if (copy.size > MAX_COPY_OBJECT_BYTES) {
-    const target = { wire, key: copy.destination, refused };
-    return copyS3InParts(target, { source: copy.source, ifMatch: copy.ifMatch, stat: copy.stat });
+  const { source, destination, ifMatch, found, stat } = copy;
+  /** Alone, for a provider or a size that takes no condition, two copies at once can both land. */
+  const refuseTaken = async (): Promise<void> => {
+    if (copy.ifAbsent === true && (await stat(destination)) !== undefined) {
+      throw destinationTaken(destination);
+    }
+  };
+  if (found.size > MAX_COPY_OBJECT_BYTES) {
+    await refuseTaken();
+    return copyS3InParts(
+      { wire, key: destination, refused },
+      { source, ifMatch, stat, beforeComplete: refuseTaken },
+    );
   }
-  const refusal = await signedCopy(wire, copy.source, copy.destination, copy.ifMatch);
-  if (refusal !== undefined) refused(refusal);
+  const send = (ifAbsent: boolean) =>
+    signedCopy(wire, source, destination, { ifMatch, ifAbsent }).catch(async (lost: unknown) => {
+      if (isAnswered(lost)) throw lost;
+      // Under `ifAbsent` the same object there may be another call's copy, so it settles nothing.
+      if (!ifAbsent) {
+        const [from, to] = await Promise.all([toldOf(wire, source), toldOf(wire, destination)]);
+        if (from !== undefined && from === to) return undefined;
+      }
+      throw writeOutcomeUnknown('s3', destination, lost, found);
+    });
+  let refusal = await send(copy.ifAbsent === true);
+  if (copy.ifAbsent === true && refusal && UNTAKEN_CONDITION.has(refusal.statusCode)) {
+    await refuseTaken();
+    refusal = await send(false);
+  }
+  if (refusal === undefined) return;
+  // Both conditions answer 412, and a copy that met another in flight 409: the key says which.
+  if (refusal.statusCode === 412 || refusal.statusCode === 409) await refuseTaken();
+  refused(refusal);
 }

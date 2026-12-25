@@ -7,8 +7,8 @@ import { registerActions } from '@ultimat3/action/loader';
 import { serviceActor, UltimateError, withChildContext } from '@ultimat3/core';
 import { CROSS_TENANT_SCOPE, crossTenant } from '@ultimat3/entity';
 import { loadCatalog, registerCatalog } from '@ultimat3/i18n';
-import { DEFAULT_RETRY, job } from '@ultimat3/jobs';
-import { blocks, defineMail, send } from '@ultimat3/mail';
+import { type AnyJobHandle, DEFAULT_RETRY, job, registeredJobs, restoreJobs } from '@ultimat3/jobs';
+import { blocks, defineMail, registeredMails, restoreMails, send } from '@ultimat3/mail';
 import { allow, can, definePermissions } from '@ultimat3/policy';
 import { from, query } from '@ultimat3/query';
 import { registerQueries } from '@ultimat3/query/loader';
@@ -36,7 +36,6 @@ const Label = t.object({ label: t.string });
 const byFile = t.object({ tpFileId: t.uuid });
 const byVault = t.object({ tpVaultId: t.uuid });
 
-registerCatalog('en', loadCatalog({ tp: { notice: { heading: 'A file changed' } } }));
 // A subject is a carried key, so it is one the framework ships (`scripts/catalog-keys.ts`).
 const tpNotice = defineMail<{ ok: boolean }>({
   id: 'tp-notice',
@@ -179,7 +178,7 @@ const tpAlwaysThrows = action({
   handle: () => Promise.reject(new TypeError('the handler broke')),
 });
 
-registerActions({
+const actions = {
   tpAlwaysThrows,
   tpCachedRead,
   tpChildRead,
@@ -191,10 +190,11 @@ registerActions({
   tpRenameFile,
   tpScopedRead,
   tpServiceRead,
-});
+};
+registerActions(actions);
 
 /** Hole 1 as a QUERY: the same unscoped child, on the second of the three walked lists. */
-registerQueries({
+const queries = {
   tpChildQuery: query({
     input: byFile,
     policy: can('tp:read'),
@@ -204,14 +204,15 @@ registerQueries({
         return file === null ? [] : [{ id: file.id, url: file.url }];
       }),
   }),
-});
+};
+registerQueries(queries);
 
 /**
  * Hole 7 as a JOB: the worker writes the child by the enqueued id, whoever enqueued it. Declared
  * `tenant: 'none'` — a payload naming an org is refused at the enqueue when it disagrees with the
  * enqueuer's (`X_JOB_TENANT_MISMATCH`), so the hole that survives is the job claiming no tenant.
  */
-job({
+const tpRenameFileJob = job({
   name: 'tpRenameFileJob',
   tenant: 'none',
   input: byFile,
@@ -221,3 +222,19 @@ job({
     await files().update(input.tpFileId, { url: 'https://renamed.example.test/by-worker' });
   },
 });
+
+/**
+ * Exported for `rerun-declarations.ts`: loaded in a hook, this module evaluates once per process, and
+ * a rerun of the test file forgets every name no module exports.
+ */
+export const tpHoles: readonly unknown[] = [...Object.values(actions), ...Object.values(queries)];
+
+/**
+ * What the leak guard drops at a file's end, declared for this file: the words, the mail, and the
+ * jobs, `others` included. Called from the file's hook, since a rerun evaluates no module again.
+ */
+export function declareForThisFile(others: readonly AnyJobHandle[]): void {
+  registerCatalog('en', loadCatalog({ tp: { notice: { heading: 'A file changed' } } }));
+  restoreMails([...new Set([...registeredMails(), tpNotice])]);
+  restoreJobs([...new Set([...registeredJobs(), tpRenameFileJob, ...others])]);
+}

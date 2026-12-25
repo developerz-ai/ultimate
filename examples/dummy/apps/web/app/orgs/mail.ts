@@ -40,7 +40,7 @@ export const inviteEmail = defineMail<InviteMail>({
   input: InviteMail,
   template: ({ data, t }) => [
     blocks.heading('mail.greeting', { name: data.name }),
-    blocks.paragraph('mail.invite.body', { role: t(`orgs.roles.${data.role}`) }),
+    blocks.paragraph('mail.invite.body', { org: data.org, role: t(`orgs.roles.${data.role}`) }),
     blocks.button('mail.invite.cta', data.link),
     blocks.paragraph('mail.signoff'),
   ],

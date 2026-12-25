@@ -112,5 +112,8 @@ export const manifestStep: VerifyStep = {
 async function driftFindings(root: string): Promise<readonly Finding[]> {
   if (!hasCommittedContract(root)) return manifestMissingFindings(root);
   const { manifest, findings } = await appManifest(root);
-  return [...findings, ...(await manifestStaleness(root, manifest))];
+  // A module that did not load leaves the registries half-filled: the committed files then read as
+  // stale, and `x manifest`, the fix that says so, refuses until the module loads.
+  if (findings.length > 0) return findings;
+  return manifestStaleness(root, manifest);
 }

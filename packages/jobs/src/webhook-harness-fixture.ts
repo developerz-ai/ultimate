@@ -52,6 +52,7 @@ export const harness = (
     resolve?: (hostname: string) => Promise<readonly string[]>;
     allowPrivate?: boolean;
     env?: Readonly<Record<string, string | undefined>>;
+    timeout?: WebhookDefinition['timeout'];
   } = {},
 ): Harness => {
   sequence += 1;
@@ -73,6 +74,7 @@ export const harness = (
     resolve: over.resolve ?? (() => Promise.resolve([PUBLIC_IP])),
     ...(over.allowPrivate === undefined ? {} : { allowPrivate: over.allowPrivate }),
     ...(over.env === undefined ? {} : { env: over.env }),
+    ...(over.timeout === undefined ? {} : { timeout: over.timeout }),
     endpoint: () => (over.endpoint === undefined ? ENDPOINT : over.endpoint),
     event: ({ eventId }) =>
       eventId === 'evt_missing'

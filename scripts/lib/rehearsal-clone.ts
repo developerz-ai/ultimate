@@ -159,6 +159,17 @@ export async function cloneApp(
   return root;
 }
 
+/**
+ * Where the clone at `into` is installed, in order. An app in a folder of a repository that has a lockfile
+ * of its own may import the repository's scripts, and those what the root installs. One with no lockfile
+ * is a workspace of the root, and one install answers for both.
+ */
+export function installDirs(into: string, root: string): readonly string[] {
+  const clone = join(into, 'clone');
+  const locked = (dir: string): boolean => existsSync(join(dir, 'bun.lock'));
+  return clone !== root && locked(clone) && locked(root) ? [clone, root] : [root];
+}
+
 export interface FileChange {
   readonly path: string;
   readonly added: number;

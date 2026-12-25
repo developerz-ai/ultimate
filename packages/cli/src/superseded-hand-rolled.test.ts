@@ -140,6 +140,34 @@ describe('unit · build-before-verify', () => {
     expect(ids('bin/check.ts', text)).toEqual(['build-before-verify']);
   });
 
+  // #1868: the gate builds for itself, and leaves the wrapper's own use of the build with nothing.
+  test('a wrapper that reads the build it makes is not one: the build has a second reader', () => {
+    const wrapper = (use: string): string =>
+      [
+        '// The build first, then the gate; the build is weighed for the report after it.',
+        "const built = await x('build', '--target', 'static');",
+        "const code = await x('verify', ...args);",
+        use,
+        'process.exit(built || code);',
+      ].join('\n');
+    for (const use of [
+      "const stats = await Bun.file('.x/build-stats.json').json();",
+      "const report = join(root, '.x', 'static-report.json');",
+      "for await (const file of new Bun.Glob('**/*.js').scan('.x/static')) weigh(file);",
+    ]) {
+      expect([use, ids('bin/check.ts', wrapper(use))]).toEqual([use, []]);
+    }
+    const shell = '# build first, before the gate\nbunx x build --target static --out dist\n';
+    expect(ids('bin/check', `${shell}bunx x verify\ndu -sh dist\n`)).toEqual([]);
+    // A comment naming the stats is the workaround's own note, and reading a lock is no use of it.
+    expect(ids('bin/check.ts', wrapper('// the budgets step reads .x/build-stats.json'))).toEqual([
+      'build-before-verify',
+    ]);
+    expect(ids('bin/check.ts', wrapper("const lock = join(root, '.x', 'dev.lock');"))).toEqual([
+      'build-before-verify',
+    ]);
+  });
+
   test('a deploy script that builds is not one: no note ties the build to the gate', () => {
     expect(ids('bin/deploy', '# ship it\nbunx x build\nbunx x deploy\n')).toEqual([]);
   });

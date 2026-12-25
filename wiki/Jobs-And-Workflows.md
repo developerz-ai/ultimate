@@ -64,6 +64,14 @@ Every projection is a method on the job — `onboardOrg.enqueue({ orgId })`, nev
 
 `describe().steps` is **empty by design**. Step names are chosen inside `run()` at execution time, so they are not statically knowable — the steps a run actually recorded come from the run itself, via `x jobs show <id> --json`. `x.manifest.json`, the `/_x` jobs panel and the MCP dev server read one list, and that list is a map over each handle's own `describe()` — so the list and a single job can never disagree. `name` is the export name, stamped by `defineApi({ jobs: [postJobs] })` — the same call that names actions and queries. A module nobody hands over keeps `job()`'s positional `anonymous-job-<n>`, on the queue row and in `x.manifest.json`. A definition carrying its own `name:` keeps it: the name is a durable queue key, so queued and dead-lettered rows survive a renamed export.
 
+**A script that enqueues imports the app's API index first.** A script that imports one job and not `apps/web/api/index.ts` queues it as `anonymous-job-<n>`. The row is stored, and a worker finds no job by that name, parks the row for 30 s and claims it again, for good. `As of 2026-12` the enqueue logs `X_JOB_UNREGISTERED` at `warn`, once per job, with the file that declares the job and the line to add: `import '../apps/web/api/index';` in a file under `scripts/`.
+
+| Enqueue | Warns |
+|---|---|
+| `enqueue`, `enqueueMany`, `.as()`, a delayed `runAt`, staged in a transaction or not | yes, once per job |
+| a [task](Scheduled-Tasks)'s own `enqueue()`, and its scheduled fire | yes, once per job |
+| any of them on `memoryJobDriver()`, a unit test's queue | no: the worker is this process, so the job runs. A driver says so with `stored: false` |
+
 ## Transactional outbox by default
 
 `<job>.enqueue` inside an [action](Actions) writes the job row in the **same transaction** as the business write — the handle resolves the ambient jobs facade, the one `ctx.jobs` names. Commit *is* the enqueue.
@@ -145,7 +153,8 @@ export const checkout = job({
 | a cancel | a run with something to undo answers `ready` (`running` once the undo has begun) and ends `cancelled` when the last undo has run. An edit that was waiting on it is stopped with it. An enqueue of its key sent **after** the cancel is a new run: answered `deduped: false` with its own ids, and started when the undo has ended — until then `x jobs show` finds no row under that id. The same cancel sent again changes nothing |
 | order | last-in first-out, each as step `compensate:<name>`: a replay skips what ran |
 | durable | step `unwinding` is written before the first compensator; seen on any later attempt, the body replays only to re-register its compensators and the run unwinds. `x jobs retry` continues the unwind, never the forward path |
-| crash on the final attempt | the row carries 2 attempts past `retry.attempts` (`UNWIND_MARGIN`, shown in `x jobs show` as `maxAttempts`); the claim re-offers it and it unwinds. Two more lapses bury it, `unwinding` visible |
+| crash on the final attempt | the row carries 2 attempts past `retry.attempts` (`UNWIND_MARGIN`, shown in `x jobs show` as `maxAttempts`), and the claim re-offers it. The body replays and starts no step. Short of one, the run is undone. Back at its end with every step done, the run had finished and only its ack was lost: it is `completed`, `onSettled` is told so, and nothing is undone (`As of 2026-12`; before, it was undone and dead-lettered). A step or a wait that failed and was caught is done, if the body catches whatever it throws: the replay throws a refusal of its own there and not the step's error, so a body that looks at the code and rethrows the rest is undone. A step still unfinished when the body returns, because nothing awaited it, is not asked for; await every step all the same: one left beside work the body does outside a step is, and the run is undone. Two more lapses bury it `dead`; `x jobs retry` then goes on from its steps |
+| a release between two tries | a step is undone by what the build that completed it declared: one that gained its `compensate` before the try that succeeded is undone, by a cancel too |
 | a compensator throws | the row goes back while the unwind has attempts; then dead with `X_JOB_COMPENSATION_FAILED` naming the step. Fix it, `x jobs retry <id>` |
 | `once` + `compensate` | an unknown outcome stops the unwind at once (`X_JOB_COMPENSATION_FAILED`): resolve the step, then retry |
 | the row's error | the original failure; the unwind is in the steps `x jobs show` lists |
@@ -525,9 +534,10 @@ export const syncAccount = job({
 | the counter moves in the settling statement | one round trip per settle, and a count that cannot disagree with the rows. A shed, a suspension and a drained attempt are handed back uncounted |
 | `QueueStats.failed` | rows that ended `failed`: refused by a busy concurrency key, or exhausted on a `retry.deadLetter: false` job (settled `failed`, outcome `dropped` — that job used to be re-queued forever) |
 | a job whose worker dies on every attempt is dead-lettered | a lease that lapses on a row's FINAL attempt is settled `dead` by the next claim itself — `lastError` says the lease lapsed — and never handed out again. It reaches the dead-letter queue after `retry.attempts` claims; it used to take a worker per visibility timeout, forever. Logged `jobs.claim.exhausted`; `onSettled` is told `dead-lettered`, and `WorkerStats.deadLettered` counts it. A job declaring `retry.deadLetter: false` is buried `failed` instead and told `dropped` — the worker names those jobs to the claim |
+| a run taken over from a lapsed lease keeps every step recorded | a step the old worker records before the claim is replayed, one it tries to record after is refused. On Postgres the new worker reads the steps after its claim has committed, one read more, on a takeover only (`As of 2026-12`; before, a step recorded in the milliseconds of the claim could run again, or never be undone) |
 | settles are fenced on the claim | `{ workerId, claim }`: a body whose lease lapsed cannot settle, renew or report on the run that replaced it — whether another worker claimed it or the same one did. The miss is logged `jobs.settle.unowned` |
 | no drain verb | `x jobs` has no `drain` `As of 2026-11-15` (planned with no body since 25.0.0, then removed). A drain written for a future second driver settles what it moves without counting it — a moved job is not a completed one |
-| a scheduled occurrence fires in one statement | the watermark and the occurrence's jobs move together, so a crash between them cannot fire it twice |
+| a scheduled occurrence runs its jobs once | on Postgres the watermark and the occurrence's jobs move in one statement. With the jobs on Redis they cannot: an occurrence cut between the two is fired again, and each job of it has an `id` made of the task, the occurrence and the job's name, tenant and key, so one already queued is `deduped`, finished or not (`As of 2026-12`; before, one that had finished ran again). They are handed out in the order the task lists them. Two entries under one key are one run on every queue; where their inputs differ, `jobs.scheduler.key-shared` (warn) names the task and the field to put in the job's `idempotencyKey`. That holds for as long as Redis keeps a finished row: `doneTtlMs`, 7 days, which should outlast any time the scheduler is down. A task whose `enqueue` answers another key each time it is asked is another job each time |
 | remote "quiet this worker" | not shipped: SIGTERM drain is the mechanism, and the orchestrator owns process lifecycle |
 
 ### Idle cost and pickup latency
@@ -822,6 +832,7 @@ export const deliver = webhook({
   event: ({ eventId }) => eventById(eventId),             // { topic, body }
   ledger: memoryWebhookLedger(),     // dev only — a fleet: postgresWebhookLedger({ executor })
   disableAfter: 10,                  // DEFAULT_WEBHOOK_DISABLE_AFTER
+  timeout: '10s',                    // one attempt: how long a silent receiver holds a worker slot
 });
 
 for (const endpoint of await subscribersOf('orders.paid')) {
@@ -839,7 +850,7 @@ for (const endpoint of await subscribersOf('orders.paid')) {
 | a disabled endpoint | `X_WEBHOOK_ENDPOINT_DISABLED`; re-enabling is always the app's |
 | the org | `tenant: ({ orgId }) => orgId` needs `orgId` on every enqueue, and both seams are handed it. A tenant that reads no `orgId` enqueues without one, as in 25.0.0. A payload naming no org for its tenant, or an `orgId` that is not the run's org, is `X_JOB_TENANT_MISMATCH` — terminal, dead-lettered on attempt 1. Switching a live webhook to an org tenant: drain its queue first, or re-enqueue what dead-letters with its `orgId` |
 | the ledger | `memoryWebhookLedger()` in dev; `postgresWebhookLedger({ executor })` for a fleet (`As of 2026-12`) — `x_webhook_attempts` (a row per attempt) and `x_webhook_endpoints` (the consecutive-failure count and the disable verdict), shared by every replica and surviving a restart. Retention is the app's: schedule `ledger.prune(olderThanMs)` from a `task()`; `ledger.enable(endpointId, { tenant })` re-enables a repaired endpoint — the tenant it was delivered under, `tenant: undefined` for a `tenant: 'none'` one. `WebhookLedger` stays a seam: the reference app's `apps/web/app/webhooks/ledger.ts` is one over its own `webhook_deliveries` |
-| the attempt deadline | `timeout:` bounds one attempt and the request inside it — there is no second per-request timeout |
+| the attempt deadline | `timeout:` bounds one attempt and the request inside it — there is no second per-request timeout. Declare it: with none, an endpoint that accepts and never answers holds a worker slot for about five minutes per attempt. The first delivery warns (`webhook.no_timeout`, `As of 2026-12`); the next major sets a default |
 
 Full contract, every rule with its reason: [`packages/jobs/README.md` § Outbound webhooks](https://github.com/developerz-ai/ultimate/blob/main/packages/jobs/README.md#outbound-webhooks-are-jobs-too).
 
@@ -1037,7 +1048,7 @@ Three implementations ship, `As of 2026-11-18`: `postgresJobDriver()`, `redisJob
 |---|---|---|---|
 | `postgres` (default) | **shipped** | always, up to ~thousands of jobs/sec. `x dev` runs it too, against the embedded PGlite | outbox is free (same DB, same tx); `SELECT ... FOR UPDATE SKIP LOCKED` claiming; zero extra infra |
 | `redis` | **shipped** | a queue off the database, `jobs: redisJobDriver()` | one Lua script per operation; no `introspect`, `backfills` or `leases`, so a job declaring `concurrency` refuses `jobWorker().start()` (`X_JOB_CONCURRENCY_UNENFORCEABLE`); the outbox still stages in Postgres. `As of 2026-11-19`: failed, dead and expired rows, their steps and debounce fences expire after `deadTtlMs` (default 90 days, pg's `jobs.deadRetentionMs`; `redisJobDriver({ deadTtlMs: 0 })` keeps them forever), and with no `clock` injected every lease, retry, settle debt and gauge is measured on the Redis server's clock (`TIME`), as pg's `now()` — skewed pods can no longer both hold one job |
-| `memory` | **shipped**; there is no config value for any driver | tests and fixtures, through `memoryJobDriver()` | in-process; nothing survives a restart — which is why it was never a safe drain target |
+| `memory` | **shipped**; there is no config value for any driver | tests and fixtures, through `memoryJobDriver()` | in-process; nothing survives a restart — which is why it was never a safe drain target. Installed outside development and test it is accepted in 33.x and logged at every boot as `jobs.driver.in-process` (`As of 2026-12`); the next major refuses it. A test takes one for itself: `swapAdapter('jobs', memoryJobDriver())` |
 
 **There is no `jobs.driver`, and 5.0.0 is where it went.** It accepted `'postgres' | 'redis' | 'nats'` and had **no reader anywhere** — boot always built `postgresJobDriver`, stated in [`packages/jobs/src/driver.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/jobs/src/driver.ts)'s own header. So setting it to `redis` changed nothing at all and you silently got Postgres, which is the more dangerous behaviour because nothing reports it. From 5.0.0 to 24.x a stale key still rode through untyped; **25.0.0 refuses it** at `defineConfig`, naming the driver seam. Deleting it from `app.config.ts` is the whole of the upgrade.
 
@@ -1051,7 +1062,7 @@ So the framework ships no cross-driver migration procedure: moving queued jobs f
 
 | Stage | Behavior |
 |---|---|
-| Attempt `n` fails | `fail(id, err, retryAt)` with jittered backoff per `retry.backoff` |
+| Attempt `n` fails | the driver's `nack(jobId, { delayMs, … })`, the delay a jittered backoff per `retry.backoff` |
 | Attempts exhausted | row moves to dead-letter carrying the full step trace and the serialized error |
 | Inspect | `x jobs show <id> --json` — step results, executions per step, next retry, the failing error |
 | Replay | `x jobs retry <id>` — resumes **from the failed step**, completed steps replay from storage |

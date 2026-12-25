@@ -76,18 +76,15 @@ describe('X_MANIFEST_BREAKING says something a reader can act on', () => {
   });
 
   /**
-   * `x new` scaffolds an app at `0.1.0`, and `majorOf` compares leading integers only — so the one
-   * instruction the old line gave demanded `1.0.0` of an app with no published clients, and
-   * `0.2.0` would not have satisfied it either.
+   * `x new` scaffolds an app at `0.1.0`, and `majorOf` compares leading integers only. The line led
+   * with `x manifest`, which moves neither commit the gate compares with; `errors-fix.test.ts` runs
+   * this one against a repository.
    */
-  test('a never-shipped 0.x app is offered the action that fits it', () => {
+  test('a 0.x app is led to 1.0.0, and told that a 0.x minor is not enough', () => {
     const fix = new ManifestBreakingError({ changes, from: '0.1.0', to: '0.1.0' }).fix;
-    expect(fix).toContain('x manifest');
-    // The fitting action LEADS: a 0.x app re-commits its baseline; 1.0.0 is the promise it may make.
-    expect(fix).toStartWith('x manifest   # ');
-    expect(fix).toContain('bun pm pkg set version=1.0.0');
-    // The half a reader would otherwise discover by trying it: 0.2.0 is not a major bump here.
-    expect(fix).toContain('0.2.0 does not');
+    expect(fix).toStartWith('bun pm pkg set version=1.0.0 && x manifest   # the major bump');
+    expect(fix.split('x manifest')).toHaveLength(2);
+    expect(fix).toContain('a 0.x minor does not satisfy this gate');
   });
 
   test('a shipped app is told to raise the leading integer, not to re-commit a baseline', () => {
@@ -100,11 +97,9 @@ describe('X_MANIFEST_BREAKING says something a reader can act on', () => {
     expect(fix.split('x manifest')).toHaveLength(2);
   });
 
-  // A version with no recognisable major falls to the stricter branch: a guess is never the
-  // permissive one, which is the same fail-closed rule `verify.ts`'s own majorOf holds to.
-  test('an unparseable version gets the shipped-app instruction, never the 0.x one', () => {
+  test('a version with no recognisable major is told nothing about 0.x', () => {
     const fix = new ManifestBreakingError({ changes, from: 'next', to: 'next' }).fix;
     expect(fix).toStartWith('bun pm pkg set version=');
-    expect(fix).not.toContain('0.x app');
+    expect(fix).not.toContain('0.x');
   });
 });

@@ -2,17 +2,21 @@
 // key that is validated and defaulted but never handed to the registry would be a knob with no
 // wire, the defect `bun run scripts/config-readers.ts` exists to catch.
 
-import { describe, expect, test } from 'bun:test';
-import { defineConfig, userActor } from '@ultimat3/core';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { defineConfig, isUltimateError, userActor } from '@ultimat3/core';
+import { allow } from '@ultimat3/policy';
+import { channel, registeredChannels, restoreChannels } from '@ultimat3/realtime';
 import type { LiveQueryDefinition } from '@ultimat3/realtime/server';
 import {
+  ChannelHub,
   DEFAULT_MAX_PER_ACTOR,
   formatLsn,
+  InProcessTransport,
   SyncSocket,
   type WsLike,
 } from '@ultimat3/realtime/server';
 import type { StartRolesOptions } from './role-start';
-import { registerLiveQueries, syncNodeCaps } from './role-sync';
+import { channelHubCaps, prepareSync, registerLiveQueries, syncNodeCaps } from './role-sync';
 import { REALTIME_DEFAULTS } from './runtime-realtime';
 
 const ws: WsLike = {
@@ -82,5 +86,70 @@ describe('unit · the sync role hands realtime.maxSocketsPerActor to its node', 
     expect(syncNodeCaps(REALTIME_DEFAULTS)).toEqual({});
     expect(syncNodeCaps(undefined)).toEqual({});
     expect(REALTIME_DEFAULTS.maxSocketsPerActor).toBeUndefined();
+  });
+
+  test('a raised socket cap raises the topic cap with it, and never lowers the default', () => {
+    expect(channelHubCaps({ ...REALTIME_DEFAULTS, maxSocketsPerActor: 100 })).toEqual({
+      maxTopicsPerActor: 6_400,
+    });
+    expect(channelHubCaps({ ...REALTIME_DEFAULTS, maxSocketsPerActor: 3 })).toEqual({
+      maxTopicsPerActor: 2_048,
+    });
+    expect(channelHubCaps(undefined)).toEqual({});
+  });
+
+  // The hub the role builds, filled by one principal: what stops each socket is the cap per socket,
+  // whatever `ChannelHub` has it at, and never the cap per actor.
+  test('the hub of a role with a raised socket cap lets every one of those sockets fill', async () => {
+    const maxSocketsPerActor = 40;
+    let hub: ChannelHub | undefined;
+    const close = spyOn(ChannelHub.prototype, 'close').mockImplementation(async function (
+      this: ChannelHub,
+    ) {
+      hub = this;
+    });
+    const declared = registeredChannels();
+    const room = channel('cap-room', { params: ['slug'], policy: allow('public') });
+    try {
+      const prepared = await prepareSync({
+        roles: ['sync'],
+        port: 0,
+        buildId: 'b',
+        runtime: {
+          transport: new InProcessTransport(),
+          presenceTtlMs: 30_000,
+          realtime: { ...REALTIME_DEFAULTS, maxSocketsPerActor },
+        },
+        routes: [],
+        env: {},
+      } as unknown as StartRolesOptions);
+      // The last thing a drained node does is close its hub, which is how it is reached here.
+      await prepared.node.drain();
+      await prepared.stop();
+      const built = hub ?? expect.unreachable('the node closed no hub');
+      const stoppedBy = new Set<string>();
+      for (let open = 0; open < maxSocketsPerActor; open += 1) {
+        const on = socket();
+        for (let at = 0; ; at += 1) {
+          const target = {
+            kind: 'channel',
+            channel: room.name,
+            params: { slug: `${open}-${at}` },
+          } as const;
+          const refused = await built.subscribeChannel(on, target).then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+          if (refused === undefined) continue;
+          if (!isUltimateError(refused)) throw refused;
+          stoppedBy.add(/maxTopics\w+/.exec(refused.fix)?.[0] ?? refused.code);
+          break;
+        }
+      }
+      expect([...stoppedBy]).toEqual(['maxTopicsPerSocket']);
+    } finally {
+      close.mockRestore();
+      restoreChannels(declared);
+    }
   });
 });

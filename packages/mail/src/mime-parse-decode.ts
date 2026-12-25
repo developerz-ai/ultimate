@@ -98,11 +98,17 @@ function quotedPrintable(binary: string): Uint8Array {
   return out.slice(0, length);
 }
 
+/** A value without the comment RFC 2045 §5.1 allows after it: `7bit (plain)`, `utf-8 (Unicode)`. */
+const firstToken = (value: string): string => value.trim().split(/[\s(]/, 1)[0] ?? '';
+
 /** A part's body, decoded by its declared Content-Transfer-Encoding (absent is 7bit). */
 export function decodeTransfer(body: string, encoding: string | undefined): Uint8Array {
-  const label = (encoding ?? '7bit').trim().toLowerCase();
+  const label = firstToken(encoding ?? '7bit').toLowerCase();
   if (label === 'base64') return base64(base64Data(body));
-  if (label === 'quoted-printable') return quotedPrintable(body);
+  // A `=` cannot end the data (RFC 2045 §6.7): it is the soft break whose line end the boundary took.
+  if (label === 'quoted-printable') {
+    return quotedPrintable(body.endsWith('=') ? body.slice(0, -1) : body);
+  }
   if (label === '7bit' || label === '8bit' || label === 'binary') return bytesOf(body);
   throw inboundMalformed('transfer-encoding');
 }
@@ -110,7 +116,7 @@ export function decodeTransfer(body: string, encoding: string | undefined): Uint
 /** Text under its declared charset; a label the runtime does not know reads as UTF-8. */
 export function decodeCharset(bytes: Uint8Array, charset: string | undefined): string {
   try {
-    return new TextDecoder(charset ?? 'utf-8').decode(bytes);
+    return new TextDecoder(firstToken(charset ?? 'utf-8')).decode(bytes);
   } catch {
     // `TextDecoder` refuses an unknown label with a RangeError; the bytes are still text.
     return new TextDecoder('utf-8').decode(bytes);

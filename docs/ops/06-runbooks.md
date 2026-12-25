@@ -287,7 +287,7 @@ The process then **exits 70** (`DRAIN_TIMEOUT_EXIT_CODE`, `EX_SOFTWARE`), never 
 | `X_CACHE_DRIVER_UNAVAILABLE` in an invalidation's `report.errors` | a bust (1,000 ms deadline, never skipped) did not land: rows it should have cleared serve until their TTL | once Redis answers, repeat the write that triggered it, or `invalidateTags(tags)` with the same tags |
 | `X_DRIVER_UNAVAILABLE` from `enqueue` | nothing was queued. It is retryable: a job attempt that enqueues is re-run | the same `PING`; work that must not be lost is enqueued inside a transaction with the outbox installed: it is staged in Postgres and the relay publishes it once Redis answers |
 
-Postgres takes the read load while the shared tier is gone: single-flight still holds per pod, not across pods. After a restore, keys newer than the restored rows survive in Redis: deploy with a new `APP_VERSION` so the namespace changes.
+Postgres takes the read load while the shared tier is gone: single-flight still holds per pod, not across pods. After a restore, keys newer than the restored rows survive in Redis: deploy with a new `APP_VERSION` so the value keys change.
 
 ## The chart's alerts
 

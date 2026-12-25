@@ -5,7 +5,7 @@
 // Never a smaller catalog, never one name twice.
 
 import type { ErrorAudience } from '@ultimat3/core';
-import { fixFor, isJsonObject, logger, stringField } from '@ultimat3/core';
+import { fixFor, isJsonObject, logger, spellFix, stringField } from '@ultimat3/core';
 import type { McpCatalogNameSource } from './catalog-errors';
 import { McpCatalogToolDuplicateError, McpCatalogUnresolvedError } from './catalog-errors';
 import { asFrameworkError, forAudience } from './framework-error';
@@ -97,7 +97,7 @@ export function catalogRefusal(
     },
     audience,
   );
-  const fix = fixFor(shown, audience);
+  const fix = spellFix(fixFor(shown, audience));
   return errorResponse(id, INTERNAL_ERROR, `tool catalog unavailable — ${fix}`, {
     code: shown.code,
     cause: shown.cause,

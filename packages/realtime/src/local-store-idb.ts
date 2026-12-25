@@ -259,6 +259,14 @@ export interface OpenLocalStoreOptions {
  */
 const DEFAULT_BLOCKED_TIMEOUT_MS = 5_000;
 
+/**
+ * How long an open may say nothing at all: no event, `blocked` included. The page's outbox waits on
+ * this disk, so on a browser whose storage is broken a write was neither sent nor refused. Long,
+ * because a slow disk that does answer holds the writes the last load queued, and a page that went on
+ * without them would send the newer ones first. The page's socket waits less (`page-socket.ts`).
+ */
+const SILENT_OPEN_MS = 60_000;
+
 /** IndexedDB when the page has it and it opens; memory, warned once, when it does not. */
 export async function openLocalStore(options: OpenLocalStoreOptions = {}): Promise<LocalStore> {
   // The browser's `IDBFactory` IS this shape at runtime; its DOM typings (event-typed handlers)
@@ -323,9 +331,17 @@ function openDatabase(
     const settle = (): boolean => {
       if (settled) return false;
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(timer);
       return true;
     };
+    const giveUpAfter = (ms: number, why: string): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (settle()) reject(new DOMException(why, 'TimeoutError'));
+      }, ms);
+    };
+    giveUpAfter(SILENT_OPEN_MS, `no answer in ${SILENT_OPEN_MS} ms`);
+    let blocked = false;
     request.onupgradeneeded = (): void => {
       const db = request.result;
       if (!db.objectStoreNames.contains(RECORDS)) db.createObjectStore(RECORDS);
@@ -350,12 +366,12 @@ function openDatabase(
       if (settle()) reject(request.error);
     };
     request.onblocked = (): void => {
-      if (settled || timer !== undefined) return;
-      timer = setTimeout(() => {
-        if (!settle()) return;
-        const reason = `blocked by another open tab for ${blockedMs} ms — close the other tabs of this site`;
-        reject(new DOMException(reason, 'TimeoutError'));
-      }, blockedMs);
+      if (settled || blocked) return;
+      blocked = true;
+      giveUpAfter(
+        blockedMs,
+        `blocked by another open tab for ${blockedMs} ms — close the other tabs of this site`,
+      );
     };
   });
 }

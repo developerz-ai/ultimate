@@ -47,6 +47,7 @@
   "dependencies": {
     "@ultimat3/core": "33.2.0",
     "@ultimat3/db": "33.2.0",
+    "@ultimat3/money": "33.2.0",
     "@ultimat3/schema": "33.2.0",
     "@ultimat3/time": "33.2.0"
   }

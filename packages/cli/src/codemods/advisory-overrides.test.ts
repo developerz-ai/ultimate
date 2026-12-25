@@ -49,12 +49,27 @@ describe('unit · codemod advisory-overrides', () => {
       '"overrides": { "parse5": "8.1.1" }',
       '"resolutions": { "parse5": "8.1.1" }',
       `"overrides": { "${UNDER}": { "parse5": "9.0.0" } }`,
-      `"overrides": { "${UNDER}": "2.0.5" }`,
     ]) {
       const source = manifest(`,\n  ${own}`);
       const { result, text } = await run(source);
       expect([own, result]).toEqual([own, { changed: [], skipped: [] }]);
       expect(text).toBe(source);
+    }
+  });
+
+  test('a pin of its own below the floor is kept, and listed with both versions', async () => {
+    for (const [own, said] of [
+      ['"overrides": { "parse5": "7.2.0" }', 'parse5 7.2.0'],
+      ['"resolutions": { "parse5": "npm:mine@1" }', 'parse5 npm:mine@1'],
+      [`"overrides": { "${UNDER}": "2.0.5" }`, `${UNDER} 2.0.5`],
+    ] as const) {
+      const source = manifest(`,\n  ${own}`);
+      const { result, text } = await run(source);
+      expect(text).toBe(source);
+      expect(result.changed).toEqual([]);
+      expect(result.skipped).toHaveLength(1);
+      expect(result.skipped[0]?.reason).toContain(said);
+      expect(result.skipped[0]?.reason).toContain(FLOOR);
     }
   });
 

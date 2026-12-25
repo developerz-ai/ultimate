@@ -74,7 +74,10 @@ one signed `CopyObject` (directive COPY), so the bytes never leave the provider 
 type, `cacheControl` and `metadata` travel, as on local and memory. Past CopyObject's 5 GiB ceiling
 it is a multipart `UploadPartCopy` (512 MiB parts, grown past 10,000), every part pinned to the
 revision a HEAD read, carrying the same headers, aborted on any failure. Both arguments go through
-`assertSafeKey`.
+`assertSafeKey`. `copy(key, key)` answers the object as it is, on every disk. `{ ifAbsent: true }`
+copies only onto a key that holds nothing, `X_STORAGE_OBJECT_CHANGED` otherwise: of two at once one
+lands. s3 decides it (`If-None-Match: *`, and R2's own header); past 5 GiB, on a provider that refuses
+the condition, and between two processes on a local disk it is a look before the write.
 
 One S3 driver covers all three backends — the difference is `endpoint` + `forcePathStyle`.
 Credentials are **env var NAMES** (`accessKeyIdEnv`, default `S3_ACCESS_KEY_ID`), never
@@ -98,7 +101,7 @@ sidecar so `get()`/`list()` round-trip everything `put()` was handed; sidecars n
 through Bun's HEAD, which exposes neither, so there they are absent rather than invented. A plain
 `put()` stays on the Bun client. A metadata name must be a header token and every value printable
 ASCII (`X_INVARIANT` otherwise), on every disk: S3 carries them as headers, and a suite on the memory
-disk is never green on a `put()` production refuses. `encodeURIComponent(value)` carries anything else.
+disk is never green on a `put()` production refuses. Write `encodeURIComponent(value)`, read `decodeURIComponent(value)`.
 
 **The local disk writes an object by rename, in an order no crash can make lie.** An object there
 is two files, so a `put()` or `copy()` stages bytes, sidecar and a *pending marker* (the new etag)
@@ -121,10 +124,15 @@ checks nothing. The layout is otherwise unchanged — an existing root needs no 
 
 **A refused write is coded.** `EACCES`, `ENOSPC`, `EROFS` or a root that is a file on the local
 disk, and a provider's refused PUT on s3, are `X_STORAGE_PUT_FAILED` from `put()` and `copy()`,
-with the errno or provider code in the cause. `put()` options are held to their types first
+with the errno or provider code in the cause. **A write that got no answer is not a refusal**: s3
+looks at the key, and `put()` or `copy()` resolves when it holds what was sent, else it is
+`X_STORAGE_WRITE_OUTCOME_UNKNOWN`. Nothing is sent again. Before you do, compare `disk.stat(key)`
+with `meta.sentSize` and `meta.sentEtag`: another object there may be a newer one. `put()` options are held to their types first
 (`assertPutOptions`: string `contentType`/`cacheControl`, a plain object of strings for
 `metadata`, `X_INVARIANT` otherwise) on all three drivers. A refused READ is `X_STORAGE_READ_FAILED` the same
-way. No driver method leaves with a bare throw for a wrong-typed argument either: a key that is not
+way. `contentType: ''` (a browser's `File` of no known type) is
+`application/octet-stream` on every disk. On s3 a plain `put()` of text or JSON is stored, and reads back, with
+the `;charset=utf-8` Bun adds: a browser that opens it from the bucket reads its letters by it. No driver method leaves with a bare throw for a wrong-typed argument either: a key that is not
 a string is `X_STORAGE_PATH_UNSAFE`, a body that is not bytes, a `Blob` or a stream and a
 non-string `list()` prefix or cursor are `X_INVARIANT` (`driver-read-failed.test.ts` sweeps every
 method on every disk). The one thing no code can cover is a `stream()` that fails after it was
@@ -495,7 +503,8 @@ length, as s3 holds it — and land through `acceptSignedPart`. In the browser,
 lacks. `completeUpload` reads the etags on the server, so no bucket CORS exposes `ETag`.
 `signPart` and `completeUpload` REQUIRE the grant's `policy`: a part no object under `maxBytes`
 holds, or an assembled total past it, is `X_STORAGE_TOO_LARGE`. The declared `size` is the
-client's claim and the server keeps no grant, so the policy is the bound.
+client's claim and the server keeps no grant, so the policy is the bound. `completeUpload` may be
+asked twice: a lost answer is settled by a look, and a repeat on a pending key answers the object.
 
 | Code | When |
 |---|---|
@@ -512,8 +521,8 @@ An upload happens **before** the row it belongs to exists, so it lands at
 |---|---|
 | `pendingKey(orgId, uploadName(id, filename))` | `org/o1/pending/u-1.png` |
 | `attachmentKey(orgId, { entity, id, field }, name)` | `org/o1/post/p-1/cover/u-1.png` |
-| `promoteAttachment({ disk, key, orgId, target, policy })` | `stat`, `copy`, then `delete` — never the reverse. **`policy` is required**: the object is measured here (`stat().size` over `policy.maxBytes` is `X_STORAGE_TOO_LARGE`, and it stays under `pending/` for the sweep), because an s3 presign bounds no size. Then one ranged read of the first 64 KiB through `validateStoredHead`, because it binds no type or bytes either: a contradiction is `X_STORAGE_TYPE_REJECTED`, and it stays pending too. The URL stays valid after that read, so `copy(from, to, { ifMatch })` names the revision judged (`X_STORAGE_OBJECT_CHANGED`, on s3 a signed CopyObject), and the copy is checked: another size is refused and deleted, and an etag that differs or is unknown (SSE-KMS mints one per copy) means the copy's own head is judged. A call after the source is gone, with the attached key present, is `X_STORAGE_ALREADY_PROMOTED` (409, `meta.attachedKey`): an earlier call moved the bytes, so this one answers the row that holds them and never deletes that key. The key must be a **pending** one (`isPendingKey`): an attached key a client sent back is another row's file, and moving it would delete the victim's copy (`X_STORAGE_NOT_PENDING`) |
-| `sweepOrphans({ disk, orgId, olderThanMs })` | `{ deleted, failed }` for stale `pending/` keys. `olderThanMs` is a whole number of 0 or more, refused otherwise (`X_INVARIANT`) — `NaN` read as "everything is old enough" and deleted an upload made a moment ago |
+| `promoteAttachment({ disk, key, orgId, target, policy })` | `stat`, `copy`, then `delete` — never the reverse. **`policy` is required**: the object is measured here (`stat().size` over `policy.maxBytes` is `X_STORAGE_TOO_LARGE`, and it stays under `pending/` for the sweep), because an s3 presign bounds no size. Then one ranged read of the first 64 KiB through `validateStoredHead`, because it binds no type or bytes either: a contradiction is `X_STORAGE_TYPE_REJECTED`, and it stays pending too. The URL stays valid after that read, so `copy(from, to, { ifMatch })` names the revision judged (`X_STORAGE_OBJECT_CHANGED`, on s3 a signed CopyObject), and the copy is checked: another size is refused and deleted, and an etag that differs or is unknown (SSE-KMS mints one per copy) means the copy's own head is judged. A call after the source is gone, with the attached key present, or that loses it while it runs, with a file of its size there (another size is `X_STORAGE_NOT_FOUND`), is `X_STORAGE_ALREADY_PROMOTED` (409, `meta.attachedKey`): another call moved the bytes, so this one answers the row that holds them and never deletes that key. A source that is still there with its bytes on the row's key is a confirm that did not finish, a lost answer or a dead process: call again and the object is answered. Two confirms at once may both be answered it, so before a clean-up deletes the key, ask which row holds it. Another file attached under the same name since the upload, or in the same second (S3 dates no finer), began is `X_STORAGE_OBJECT_CHANGED`, both files kept; one attached before that is replaced. AWS dates an upload in parts by its start, so there one that began before the other file was attached is refused however late it ended. A source that cannot be deleted is logged (`storage.promote.pending_kept`) and left to the sweep. The key must be a **pending** one (`isPendingKey`): an attached key a client sent back is another row's file, and moving it would delete the victim's copy (`X_STORAGE_NOT_PENDING`) |
+| `sweepOrphans({ disk, orgId, olderThanMs })` | `{ deleted, failed }` for stale `pending/` keys. The age of an upload in parts counts from its start on AWS, so allow for the longest upload as well as the longest open form. `olderThanMs` is a whole number of 0 or more, refused otherwise (`X_INVARIANT`) — `NaN` read as "everything is old enough" and deleted an upload made a moment ago |
 | `deleteVariants({ disk, key })` | `{ deleted, failed }` for every stored variant of one source, every revision (`list({ prefix: `${key}@` })`). **An erasure of one object must call it**: `disk.delete` leaves the variants' bytes behind. The source is the caller's to delete; a variant keeps its prefix, so an org-wide erasure by prefix already collects them |
 
 The filename contributes nothing but its extension, and only if it matches `.[a-z0-9]{1,12}`.
@@ -626,8 +635,9 @@ name is not found.
 | `X_STORAGE_NOT_PENDING` | `promoteAttachment` on a key outside the org's `pending/` prefix — most often another row's attached key |
 | `X_STORAGE_UPLOAD_INFECTED` | the installed `uploadScanner` found malware in an upload `promoteAttachment` was attaching; both keys are deleted, `meta.signature` names the detection |
 | `X_STORAGE_SCAN_UNAVAILABLE` | the installed `uploadScanner` rejected instead of answering, under the default `onScanUnavailable: 'refuse'`; the upload stays pending for a retry |
-| `X_STORAGE_ALREADY_PROMOTED` | `promoteAttachment` on a pending key an earlier call already moved (a retried or doubled confirm); `meta.attachedKey` names where the bytes are |
+| `X_STORAGE_ALREADY_PROMOTED` | `promoteAttachment` on a pending key another call moved, before this one or during it (a retried or doubled confirm); `meta.attachedKey` names where the bytes are |
 | `X_STORAGE_PUT_FAILED` | the disk REFUSED a `put()`/`copy()` — `EACCES`, `ENOSPC`, `EROFS`, a provider's refused PUT |
+| `X_STORAGE_WRITE_OUTCOME_UNKNOWN` | s3: a write got no answer and the key does not hold what was sent, so it may still land; `meta.sentSize` and `meta.sentEtag` are what to compare |
 | `X_STORAGE_OBJECT_LOCKED` | local, memory: a delete, overwrite or copy onto a key under retention or a legal hold; the cause names the key, the mode and `retainUntil` or the hold, and the bytes are unchanged. Never raised by s3, where the provider keeps the locked version |
 | `X_STORAGE_READ_FAILED` | the disk REFUSED a `get`/`stat`/`exists`/`stream` or the read half of a `copy` — a denied `s3:GetObject`, a throttle, an unreadable file. An **absent** object is still `X_STORAGE_NOT_FOUND`, including one deleted between the existence check and the read |
 | `X_STORAGE_RANGE_UNSATISFIABLE` | `get(key, { range })` whose first byte is at or past the object's size — the 416 |
@@ -716,7 +726,7 @@ most 32px on its long edge.
 
 | Name | What |
 |---|---|
-| `CopyOptions` | `copy(from, to, { ifMatch })`: the source's `etag` as this disk reported it |
+| `CopyOptions` | `copy(from, to, { ifMatch, ifAbsent })`: the source's `etag` as this disk reported it; only onto a key that holds nothing |
 | `DeleteVariantsInput` | what `deleteVariants` takes: `{ disk, key }` |
 | `StoredHeadCandidate` | what `validateStoredHead` reads: the key, the type, the first bytes and the WHOLE object's size |
 | `ValidatedHead` | what `validateStoredHead` answers |

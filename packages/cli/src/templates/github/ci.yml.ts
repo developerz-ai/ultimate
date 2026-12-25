@@ -12,6 +12,7 @@ import { TEST_COMPOSE_PATH, TEST_ENV_PATH } from '../scaffold-test-services';
 import { CACHE, CHECKOUT, DOWNLOAD_ARTIFACT, UPLOAD_ARTIFACT } from './actions';
 import { ALARM_JOB, CONCURRENCY_GROUP, PLAN_CONDITION, scheduleTrigger } from './ci-schedule';
 import {
+  CONTRACT_BASE_STEP,
   GATE_CONDITION,
   NO_PART_STEP,
   proseJob,
@@ -135,7 +136,7 @@ ${GATE_CONDITION}    runs-on: ${RUNS_ON}
 ${SETUP_STEPS}
       # Two steps rather than one \`&&\`, so the log names which half failed and times each.
       - run: bun run setup
-      # What the part's \`needs\` asks for and no more: \`--wait\` returns once every healthcheck
+${CONTRACT_BASE_STEP}      # What the part's \`needs\` asks for and no more: \`--wait\` returns once every healthcheck
       # passes, and only the URLs of what was started reach the suites — a URL to a server that is
       # not running is a red suite, where an absent one is a suite that skips. \`grep\`, never \`cat\`:
       # GitHub refuses a $GITHUB_ENV holding the env file's \`#\` header ("Invalid format").

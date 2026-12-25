@@ -175,7 +175,9 @@ export async function signInWithLink(auth: Auth, input: LinkSignInInput): Promis
   const user = existing ?? (await signUpWith(auth, email, input.signUp ?? {}));
 
   // The inbox is proven, the second factor is not: the user's rule, whichever door they used.
-  if (user.mfaSecret !== null) throw await mfaChallengeRequired(auth, user.id);
+  if (user.mfaSecret !== null) {
+    throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes: [user.passwordHash] });
+  }
 
   const issued = await createSession(auth.sessions, {
     userId: user.id,

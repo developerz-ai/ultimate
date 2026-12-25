@@ -122,4 +122,18 @@ describe(testName('unit', 'exportMember'), () => {
       avatars: ['erase', 1],
     });
   });
+
+  test('every avatar object is listed, past the first page the disk answers', async ({
+    runJobs,
+  }) => {
+    const prefix = avatar.slice(0, avatar.lastIndexOf('/'));
+    for (let n = 0; n < 1_000; n += 1)
+      await disk().put(`${prefix}/b-${n}.png`, new Uint8Array([1]));
+    await runJobs(exportMember, { orgId, memberId: me, exportId });
+    const at = `${memberExportPrefix({ orgId, memberId: me, exportId })}/index.json`;
+    const index = JSON.parse(new TextDecoder().decode((await disk().get(at)).bytes)) as {
+      tables: { name: string; rows: number }[];
+    };
+    expect(index.tables.find((table) => table.name === 'avatars')?.rows).toBe(1_001);
+  });
 });

@@ -1,8 +1,14 @@
 // The template-codemod rule: a scaffold-owned template changed since the last tag needs a live row
 // (a listed codemod of that `since`, or a written reason); a test or guard template needs none; a
-// clone that cannot reach the tag is a notice, never a red. And the rule on this repo's own tree.
+// clone that cannot reach the tag is a notice, never a red. A codemod repaired after its release needs
+// a later `since` or a row. And the rule on this repo's own tree.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and no recursive remove.
+// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun exposes no path-join primitive; Bun.write takes one already joined.
+import { join } from 'node:path';
 import { parseChangelog } from './lib/changelog-sections';
 import type { GitRunner } from './lib/git-fetch';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
@@ -12,6 +18,7 @@ import {
   templateCodemodFindings,
   templateCodemodGaps,
 } from './template-codemods';
+import { CODEMOD_DIR, repairedInPlace } from './template-codemods-repaired';
 import type { TemplateCodemodRow } from './template-codemods-rows';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -84,8 +91,70 @@ describe('unit · template-codemods, the rule', () => {
     expect(found[0]?.cause).toContain('no scaffold-owned template');
   });
 
+  test('a repaired codemod is told to raise its since, and a written reason answers for it', () => {
+    const path = `${CODEMOD_DIR}/authenticator-session-refusal.ts`;
+    const judged = (rows: readonly TemplateCodemodRow[]) =>
+      templateCodemodGaps({
+        latest: '31.28.0',
+        changed: [path],
+        owned: [path],
+        rows,
+        codemods: CODEMODS,
+      });
+    const [finding, ...rest] = judged([]);
+    expect(rest).toEqual([]);
+    expect(finding?.at).toBe(path);
+    expect(finding?.cause).toContain('no app on 31.28.0 gets the repair');
+    expect(finding?.fix).toStartWith(`git diff v31.28.0 -- ${path}`);
+    expect(
+      judged([{ template: path, since: '31.29.0', none: 'only the wording of its report moved' }]),
+    ).toEqual([]);
+  });
+
   test('a test, a fixture or anything outside the owned set needs no row', () => {
     expect(gaps([`${TEMPLATE_DIR}/scaffold-auth.test.ts`, 'README.md'], [])).toEqual([]);
+  });
+});
+
+describe('unit · template-codemods, a codemod repaired in place', () => {
+  const TAGGED = "// v1\nexport const codemod = { id: 'a', since: '31.27.0', run: () => 1 };\n";
+  const PATH = `${CODEMOD_DIR}/a.ts`;
+  /** `now` on disk against `TAGGED` in the tag, or against a tag that holds no such file. */
+  const repaired = async (now: string, since = '31.27.0', tagged: string | null = TAGGED) => {
+    const root = await mkdtemp(join(tmpdir(), 'template-codemods-'));
+    try {
+      await Bun.write(join(root, PATH), now);
+      return await repairedInPlace({
+        root,
+        latest: '31.27.0',
+        changed: [PATH, `${CODEMOD_DIR}/engine.ts`],
+        codemods: [
+          { id: 'a', since },
+          { id: 'untouched', since: '31.1.0' },
+        ],
+        runner: fakeGit([], '', tagged ?? undefined),
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  test('changed code under a since the tag already holds reaches nobody', async () => {
+    expect(await repaired(TAGGED.replace('=> 1', '=> 2'))).toEqual([PATH]);
+  });
+
+  test('a new codemod under a released since reaches nobody either', async () => {
+    expect(await repaired(TAGGED, '31.26.0', null)).toEqual([PATH]);
+  });
+
+  test('a raised since, a reworded comment, a type or a reformat is no repair to answer for', async () => {
+    expect(await repaired(TAGGED.replace('=> 1', '=> 2'), '31.28.0')).toEqual([]);
+    expect(await repaired(`// v2, reworded\n// twice\n${TAGGED.slice(6)}`)).toEqual([]);
+    expect(
+      await repaired(
+        "interface N { n: number }\nexport const codemod = {\n  id: 'a',\n  since: '31.27.0',\n  run: (): number => 1,\n};\n",
+      ),
+    ).toEqual([]);
   });
 });
 

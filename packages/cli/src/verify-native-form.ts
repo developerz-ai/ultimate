@@ -1,5 +1,6 @@
 // The `manifest` step's native-form rider: a `<form method="post">` on a page, or in a component a
-// page draws, that posts to an action declaring no `native` leaves a reader with scripting off
+// page draws, that posts to an action answering no browser — it declares no `native`, and its handler
+// reaches no `setRedirect()` (`verify-native-form-redirect.ts`) — leaves a reader with scripting off
 // staring at JSON. The form's target is read by `native-form-scan.ts`.
 //
 // On `main` it is a WARNING naming `X_NATIVE_FORM_UNANSWERED` (a red gate on an existing app is
@@ -14,6 +15,12 @@ import type { AppLoader } from './app-permissions';
 import type { PostForm } from './native-form-scan';
 import { pathMatches, postForms } from './native-form-scan';
 import type { Finding } from './output';
+import { redirectReader } from './verify-native-form-redirect';
+
+/** The load, plus the modules it imported: where the action a form posts to is declared. */
+type FormAppLoader = (
+  root: string,
+) => Promise<Awaited<ReturnType<AppLoader>> & { readonly files?: readonly string[] }>;
 
 /** Every component of an app: a form a page draws is as often in its `ui/` or the shared frame. */
 const FORM_GLOB = 'apps/*/{app,site,shared}/**/*.tsx';
@@ -40,20 +47,49 @@ interface UnansweredForm {
 export function nativeFormFinding(action: string, file: string, line: number): Finding {
   return {
     code: 'X_NATIVE_FORM_UNANSWERED',
-    cause: `${file}:${line} posts a <form method="post"> to action "${action}", which declares no native answer — a browser submitting it lands on JSON`,
+    cause: `${file}:${line} posts a <form method="post"> to action "${action}", which declares no native answer and reaches no setRedirect() — a browser submitting it lands on JSON`,
     fix: `native: { success: (output) => '/where-it-lands' }   # in action "${action}"'s declaration, then x verify --only manifest`,
     at: file,
+  };
+}
+
+/**
+ * Whether an action's handler answers with `setRedirect()`, asked once per action. The module that
+ * exports it is found by identity among the ones the load imported (Bun's cache answers each again);
+ * an action none of them exports has no declaration to read, and answers nothing.
+ */
+function redirectsIn(
+  root: string,
+  files: readonly string[],
+): (action: AnyAction) => Promise<boolean> {
+  const reaches = redirectReader();
+  const answers = new Map<AnyAction, Promise<boolean>>();
+  const judge = async (action: AnyAction): Promise<boolean> => {
+    for (const file of files) {
+      const path = join(root, file);
+      const module = (await import(path)) as Readonly<Record<string, unknown>>;
+      const name = Object.keys(module).find((key) => module[key] === action);
+      if (name !== undefined) return reaches(path, name);
+    }
+    return false;
+  };
+  return (action) => {
+    const answer = answers.get(action) ?? judge(action);
+    answers.set(action, answer);
+    return answer;
   };
 }
 
 /** Every unanswered form, after the app loaded — a short registry is the load's finding. */
 async function unansweredForms(
   root: string,
-  load: AppLoader,
+  load: FormAppLoader,
   actions: () => readonly AnyAction[],
 ): Promise<readonly UnansweredForm[]> {
-  if ((await load(root)).findings.length > 0) return [];
+  const app = await load(root);
+  if (app.findings.length > 0) return [];
   const registered = actions();
+  const redirects = redirectsIn(root, app.files ?? []);
   const files: string[] = [];
   for await (const found of new Bun.Glob(FORM_GLOB).scan({ cwd: root })) {
     const file = found.replaceAll('\\', '/');
@@ -64,7 +100,8 @@ async function unansweredForms(
     const source = await Bun.file(join(root, file)).text();
     for (const form of postForms(source)) {
       const target = actionFor(form, registered);
-      if (target !== undefined && !answersNatively(target)) {
+      if (target === undefined || answersNatively(target)) continue;
+      if (!(await redirects(target))) {
         unanswered.push({ action: target.name, file, line: form.line });
       }
     }
@@ -75,7 +112,7 @@ async function unansweredForms(
 /** The findings the refusal on `next` will report — the same facts the warnings print. */
 export async function nativeFormFindings(
   root: string,
-  load: AppLoader = loadApp,
+  load: FormAppLoader = loadApp,
   actions: () => readonly AnyAction[] = listActions,
 ): Promise<readonly Finding[]> {
   return (await unansweredForms(root, load, actions)).map((form) =>
@@ -89,7 +126,7 @@ export async function nativeFormFindings(
  */
 export async function nativeFormWarnings(
   root: string,
-  load: AppLoader = loadApp,
+  load: FormAppLoader = loadApp,
   actions: () => readonly AnyAction[] = listActions,
 ): Promise<readonly string[]> {
   return (await unansweredForms(root, load, actions)).map((form) => {

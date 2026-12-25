@@ -6,7 +6,8 @@
 // why: no Bun native joins a path; `.x/shot` is a path both capture paths write under.
 import { join } from 'node:path';
 import { startDev } from './cmd-dev';
-import { clearLock, isProcessAlive, lockPath, parseLock, preflight, writeLock } from './dev-lock';
+import { clearLock, preflight, writeLock } from './dev-lock';
+import { liveDevLockChecked } from './dev-lock-live';
 import { DEV_BINDING } from './role-start';
 import { resolveServices } from './runtime-bindings';
 
@@ -42,14 +43,11 @@ export async function devServerFor(
   boot: BootDevServer = (input) => startDev(input),
 ): Promise<ShotServer> {
   const services = resolveServices(root, env);
-  const file = Bun.file(lockPath(services.stateDir));
-  if (await file.exists()) {
-    const lock = parseLock(await file.text());
-    if (lock !== null && isProcessAlive(lock.pid)) {
-      return { url: lock.url, origin: 'reused', stop: () => Promise.resolve() };
-    }
+  const running = await liveDevLockChecked(services.stateDir);
+  if (running !== undefined) {
+    return { url: running.url, origin: 'reused', stop: () => Promise.resolve() };
   }
-  const { release } = await preflight({
+  const { release, lock } = await preflight({
     stateDir: services.stateDir,
     port,
     hostname: DEV_BINDING.hostname,
@@ -65,17 +63,24 @@ export async function devServerFor(
     throw error;
   });
   await writeLock(services.stateDir, {
-    pid: process.pid,
-    port,
+    ...lock,
+    // The one it bound: `port` is 0, the kernel's choice, and a command that asks this server dials
+    // the lock's. It asked port 0 for two minutes, and was then refused.
+    port: Number(new URL(dev.url).port) || port,
     url: dev.url,
     startedAt: new Date().toISOString(),
   });
   return {
     url: dev.url,
     origin: 'booted',
+    // The database closed, then the lock, as `cmd-dev.ts` gives its own back: cleared first, another
+    // command finds no holder and opens the directory this process still has.
     async stop() {
-      clearLock(services.stateDir);
-      await dev.stop();
+      try {
+        await dev.stop();
+      } finally {
+        clearLock(services.stateDir);
+      }
     },
   };
 }

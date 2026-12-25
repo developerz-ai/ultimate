@@ -4,7 +4,7 @@
 
 import { memberOf } from '@postly/core';
 import { db, members } from '@postly/db';
-import { memberId, orgId } from '@postly/domain';
+import { isMemberRole, memberId, orgId } from '@postly/domain';
 import { type SoftAuthenticator, softAuthenticator } from '@ultimat3/auth/soft-authenticator';
 import {
   type Actor,
@@ -31,8 +31,8 @@ const NO_BROWSER = 'prints through Chrome: x exercise launches no browser';
 /**
  * The passkey ceremonies sign what the SERVER issued to one actor, which no draw can forge: each
  * input is computed from the pass's own state, inside the request the call runs in — so the actor
- * read here is the seated one the call acts as. Postly's passkeys are keyed by the acting member's
- * id (`app/auth/passkeys.ts`), and a seeded member has no `x_users` row yet: linked here, once.
+ * read here is the seated one the call acts as. A passkey is the ACCOUNT's (`members.userId`), and a
+ * seeded member's account has no `x_users` row until they sign in: linked here, once.
  * The app modules load on first use: the pass has installed its database by then.
  */
 const actingId = (): string => useContext().actor.id;
@@ -74,7 +74,10 @@ async function linkedUser(userId: string) {
 async function asMember(seated: Actor | null): Promise<Actor | null> {
   if (seated === null || seated.orgId === undefined) return seated;
   const { postlyActor } = await import('./shared/actor');
-  return postlyActor(await useContext().orgs.actingFor(orgId(seated.orgId), memberId(seated.id)));
+  const held = await useContext().orgs.actingFor(orgId(seated.orgId), memberId(seated.id));
+  // The role is the pass's: it chose one the route's permission admits, whatever the row drew.
+  const role = seated.roles.find(isMemberRole) ?? held.member.role;
+  return postlyActor({ ...held, member: { ...held.member, role } });
 }
 
 /** A fresh software passkey registered onto `userId` through Postly's own `passkeyLogin`. */
@@ -113,10 +116,10 @@ async function attachedAvatar(): Promise<void> {
     'the exercise actor is no Postly member',
     'edit apps/web/exercise.ts — memberAvatar: { actor: owner }',
   );
-  const { attachAvatar } = await import('./app/orgs/avatar-attach');
+  const { attachAvatar } = await import('./app/orgs/actions/avatar-upload');
   const key = pendingKey(member.orgId, `${crypto.randomUUID()}.png`);
   await disk().put(key, encodeImage(blankRaster(192, 192)), { contentType: 'image/png' });
-  await attachAvatar({ orgId: member.orgId, memberId: member.memberId, key });
+  await attachAvatar({ key });
 }
 
 /** The one file `posts.import` reads, as `posts.export` writes its first line. */
@@ -262,6 +265,9 @@ export const exercise = defineExercise(
     endSession: { off: 'sets the sign-out cookie on an HTTP response; there is no request here' },
     inviteMember: {
       off: 'the seed fills each org to its plan seat cap; a 4th is refused by design',
+    },
+    acceptInvite: {
+      off: 'reads the session cookie of an HTTP request, and a link nobody mailed; there is neither here',
     },
     revokeRunKey: { off: 'revokes an x_api_keys row: framework schema, not an entity to seed' },
     'runs.sync': { off: 'queued only by startRun, which writes the runs row its events reference' },
@@ -449,7 +455,16 @@ export const exercise = defineExercise(
     printPost: { off: NO_BROWSER },
   },
   {
-    actor: members,
+    actor: { entity: members, column: 'userId' },
+    // The pass's actor carries its account and no `memberId` fact, so its seat is that same id: the
+    // shape of every row the migration filled.
+    factories: {
+      members: {
+        build: () => ({}),
+        reset: () => {},
+        derive: ({ id }) => ({ userId: id }),
+      },
+    },
     // Every `app/` page reads the member it renders for: the facts the authenticator resolves.
     routes: {
       '/posts/:id': { actor: asMember },
@@ -457,6 +472,10 @@ export const exercise = defineExercise(
       '/posts/new': {
         actor: asMember,
         empty: 'the editor reads only the actor and the last refused submission: no row',
+      },
+      '/orgs/invites': { actor: asMember },
+      '/orgs/invites/accept': {
+        empty: 'reads who is asking off the request: a row only for an account no org has seated',
       },
       '/runs': { actor: asMember },
       '/runs/health': { actor: asMember },

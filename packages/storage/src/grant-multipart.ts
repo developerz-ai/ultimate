@@ -4,8 +4,9 @@
 // request reaches nothing outside the caller's org.
 
 import { assert } from '@ultimat3/core';
+import { isPendingKey } from './attachment';
 import type { StorageDriver, StorageObject } from './driver';
-import { orgMismatch, tooLarge } from './errors';
+import { isStorageError, orgMismatch, tooLarge } from './errors';
 import { multipartUnsupported, partsInvalid } from './errors-multipart';
 import { decideGrant, type GrantUploadInput } from './grant';
 import {
@@ -170,7 +171,8 @@ export function listParts(input: UploadSessionInput): Promise<readonly UploadedP
 /**
  * The parts named, checked against what the disk holds, then assembled. The etags sent are the
  * disk's own, so the browser never needs a bucket's CORS to expose `ETag`. A total past the policy
- * aborts the session: those bytes were never going to be promoted.
+ * aborts the session: those bytes were never going to be promoted. Asked again once it is done, a
+ * lost answer's retry, it answers the object.
  */
 export async function completeUpload(input: CompleteUploadInput): Promise<StorageObject> {
   const maxBytes = assertPolicy(
@@ -179,15 +181,35 @@ export async function completeUpload(input: CompleteUploadInput): Promise<Storag
     'completeUpload({ disk, orgId, key, uploadId, parts, policy: uploadPolicy({ maxBytes }) }) — the policy the grant was made under',
   );
   const multipart = sessionOf(input);
-  const stored = await multipart.listParts(input.key, input.uploadId);
-  const matched = matchParts(input.parts, stored);
-  if ('problem' in matched) throw partsInvalid(input.key, input.uploadId, matched.problem);
-  const total = matched.parts.reduce((sum, part) => sum + part.size, 0);
-  if (total > maxBytes) {
-    await multipart.abort(input.key, input.uploadId);
-    throw tooLarge(input.key, total, maxBytes);
+  try {
+    const stored = await multipart.listParts(input.key, input.uploadId);
+    const matched = matchParts(input.parts, stored);
+    if ('problem' in matched) throw partsInvalid(input.key, input.uploadId, matched.problem);
+    const total = matched.parts.reduce((sum, part) => sum + part.size, 0);
+    if (total > maxBytes) {
+      await multipart.abort(input.key, input.uploadId);
+      throw tooLarge(input.key, total, maxBytes);
+    }
+    return await multipart.complete(input.key, input.uploadId, matched.parts);
+  } catch (error) {
+    const object = await completedBefore(input, error);
+    if (object === undefined) throw error;
+    if (object.size > maxBytes) throw tooLarge(input.key, object.size, maxBytes);
+    return object;
   }
-  return multipart.complete(input.key, input.uploadId, matched.parts);
+}
+
+/**
+ * The object a Complete sent twice already made: its session is gone, and a pending key is minted
+ * for one upload, so what stands there is that upload. Any other key is not answered for: a session
+ * id that names nothing must not tell a caller of a file it may not see.
+ */
+async function completedBefore(
+  { disk, orgId, key }: CompleteUploadInput,
+  error: unknown,
+): Promise<StorageObject | undefined> {
+  if (!isStorageError(error) || error.code !== 'X_STORAGE_UPLOAD_UNKNOWN') return undefined;
+  return isPendingKey(key, orgId) ? disk.stat(key) : undefined;
 }
 
 /** Drops the session and every part. An id already gone is the state asked for. */

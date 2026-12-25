@@ -92,7 +92,8 @@ export interface RedisJobDriverOptions {
   /**
    * How long a `done` row (and its steps) outlives its ack, in ms; `0` keeps it forever. Default
    * `DEFAULT_REDIS_DONE_TTL_MS`: a queue in memory that keeps every finished row is a server that
-   * runs out of memory.
+   * runs out of memory. Also how long a scheduled job is known to have run (`fireJobId`): keep it
+   * longer than the scheduler, or its database, is ever down.
    */
   readonly doneTtlMs?: number;
   /**
@@ -189,6 +190,19 @@ function enqueueArgs(
   ];
 }
 
+/** Places one millisecond holds: a score near today's epoch has this many steps to spare in one. */
+const PLACES_IN_A_MS = 1_024;
+
+/**
+ * Where a request with a `place` waits. The set hands out equal scores by id, so places are parts of
+ * the millisecond that ENDS at `runAt`: the server's clock reads whole ones, so none is due sooner, and
+ * the first `PLACES_IN_A_MS` are no later either.
+ */
+function waitScore(runAt: number, place: number): number {
+  const at = finiteCount('the redis driver enqueue', 'place', place);
+  return runAt - 1 + (at + 1) / PLACES_IN_A_MS;
+}
+
 /** The `{ outcome, id, runId }` triple at `at` in a reply, as the result `enqueue` answers. */
 function answerOf(reply: readonly unknown[], at: number, runId: string): EnqueueResult {
   const [outcome, id, heldRunId] = reply.slice(at, at + 3).map(String);
@@ -246,7 +260,9 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
 
     async enqueue(request): Promise<EnqueueResult> {
       const runId = request.runId ?? uuidV7();
-      const args = enqueueArgs(request, runId, nowMs(clock), deadTtlMs);
+      const at = nowMs(clock);
+      const args = enqueueArgs(request, runId, at, deadTtlMs);
+      if (request.place !== undefined) args.push(waitScore(request.runAt ?? at, request.place));
       const reply = list(await run(REDIS_ENQUEUE, args));
       const answer = answerOf(reply, 0, runId);
       if (reply[0] === 'deduped' && request.onConflict === 'error') {

@@ -17,13 +17,15 @@ by the CLI, not imported.
 | `sources-admin.ts` | the declared admins, read off `Symbol.for('ultimate.admin.mounts')` through each one's own `describe()` — never an import of `@ultimat3/admin`. `unknown` in, field by field: a description this build does not understand is skipped whole |
 | `diff.ts` | `diffManifest` — the orchestrator: one classifier per section, nothing else |
 | `diff-change.ts` | the shared vocabulary: `ManifestChange`, `index`, `diffNamedSet`, `diffScalar` |
-| `diff-operations.ts` | actions, queries and the permissions they require |
+| `diff-operations.ts` | actions and queries |
+| `policy-tree.ts` | how a policy's permissions are joined: projected from the rule, read back from a file, or out of the label of a file older than the field |
+| `diff-policy.ts` | whether a moved policy refuses a caller it served, for actions, queries and channels |
 | `diff-rate-limit.ts` | how a declared rate limit moved |
 | `diff-meter.ts` | how a declared `meter:` moved: breaking iff a call pattern the old one admitted is refused (UTC periods nest — a shorter period at the same limit is LOOSER); a rename is breaking (`meta.meter` is public), `warnAt` internal |
 | `diff-entities.ts` | tables, columns, keys, invariants |
 | `diff-work.ts` | jobs and tasks — the two things that fail by silently not happening |
 | `diff-routes.ts` | a URL's surface and its delivery facts |
-| `diff-admin.ts` | the `admin` section: a filter, sort, scope, resource or mounted route removed is breaking; a default scope moving or a row scope appearing is breaking; a route's permissions are judged like an operation's |
+| `diff-admin.ts` | the `admin` section: a filter, sort, scope, resource or mounted route removed is breaking; a default scope moving or a row scope appearing is breaking; a route asks for every permission it lists, so one gained is breaking |
 | `diff-registries.ts` | policies and error codes |
 | `diff-fixture.ts` | TEST-ONLY: one fully-populated `ManifestSources`. Never in `index.ts` |
 | `verify.ts` | `verifyContract` — the major-bump gate |
@@ -57,8 +59,10 @@ by the CLI, not imported.
   because the annotation catches a key that is not on `Manifest` and only the walk catches one that
   is MISSING. `manifestJson` writes those keys and no others while `fingerprint` hashes the whole
   body, so a 14th field would go into the hash and be dropped from the file — after which
-  `assertNoDrift` convicts the committed manifest as HAND_EDITED, a correct refusal with the wrong
-  diagnosis, about a file nobody touched.
+  `assertNoDrift` refuses every file `x manifest` itself writes. **`buildId` is the one key left out
+  on purpose**: a hash of the other lines is a line every change rewrites, so any two branches that
+  touched the file conflicted in it (#1899, `packages/cli/src/manifest-merge.test.ts` runs `git merge`). `parseManifest`
+  derives it; never write another digest of the whole into a committed file.
 - **Every author-declared inner list is sorted**, `routes[].revalidateTags` included (`As of
   2026-08-23`). It was the one collection `buildManifest` left in declaration order, so reordering
   `revalidate: [tag.b, tag.a]` in a route file churned `buildId` and emitted a
@@ -76,16 +80,15 @@ by the CLI, not imported.
   as a separate function and why this one may not be written to disk. **So a fact the document
   cannot hold is refused at build** (`As of 2026-10-02`, `finite-facts.ts`, `X_MANIFEST_FACT_INVALID`
   with `meta.path`): `NaN`, `±Infinity` and `-0` hashed apart from what the file wrote, so a manifest
-  carrying one failed its own `verifyBuildId` and read as drift on every build.
+  carrying one read as drift on every build.
 - Job `steps` keep declared order. Everything else sorts.
 - `permissions` is derived, never a second declared list — and derived from each operation's own
   `permissions`, **never from `policy`**. `policy` is a DISPLAY label: a composite renders as
   `and(post:publish, org:administer)`, which is not a permission and matches no grant, so deriving
   from it published one fictional entry per composite rule and dropped every real one.
 - **An operation's own `permissions` and `rateLimit` are contract, and `diff.ts` classifies both.**
-  A permission gained is breaking (every caller holding the old grant set starts collecting 403s
-  and no schema in the file moved); one dropped is additive but reported, because a widening of
-  access is what a reviewer most needs to see. A rate limit tightened — in burst OR in refill rate,
+  A policy is breaking when a caller it served is refused, additive (and reported) when it only
+  serves more: `diff-policy.ts`, below. A rate limit tightened — in burst OR in refill rate,
   compared cross-multiplied so no rounding can invent a change — is breaking, and so is
   introducing one where there was none; loosening or removing is additive. A limit resolved per call
   is `rateLimitPerCall: { windowMs }` (never beside `rateLimit`): a move to or from one is breaking,
@@ -95,6 +98,18 @@ by the CLI, not imported.
   way would call every permission of every operation newly required the first time an app diffs
   against a manifest written before the field existed. Absence is no evidence — the comparison is
   skipped. Same for a `rateLimit` neither half of which `toBucket` would accept.
+- **A moved policy is one line, `<operation>.policy`, judged on `policyTree`** (`As of 2026-12`, #1878).
+  The flat list was compared as if every name were required, so `or(...)` read backwards: widened was
+  breaking, narrowed was "access widened". `callers()` lists who a rule lets through or refuses and
+  the diff asks whether one caller is in both; never compare name sets, never read `policy` as text
+  outside `treeOfLabel`. A refusal found is breaking whatever a `can()`'s condition says; the
+  opposite is only claimed when no rule asks for one permission twice, else `undecided`.
+- **`policyTree` is written for a composite only, and `assertNoDrift` accepts a file without it**
+  (`beforePolicyTree`): an app that only upgraded has a right manifest. `null` is a `Policy` no
+  combinator built. `next` may drop the allowance.
+- **A rule's label in `policies` / `permissions` is judged with its operation** (`ruleLabels`), and so is
+  an `enforcedIn` site `action:` / `query:` (internal): a new action under a permission already in use
+  was a break nobody could make.
 - **`isManifest` checks every top-level key, never five and a cast.** `diffManifest` reads
   `before.queries`, `before.jobs`, `before.permissions` and `before.locales` with no guard, so a
   section a truncated or hand-trimmed file happens not to carry was a bare `TypeError` two calls
@@ -146,9 +161,9 @@ by the CLI, not imported.
   and an older manifest can therefore only under-report a mutator as newly GAINED, which is
   additive. `mcp.description` joins it as `internal` — visible in the file, in no contract.
 - **The axis is what a change refuses, not how it reads.** Something that rejects input that was
-  valid yesterday is breaking (an invariant added, a NOT NULL, a gained permission, a gained
-  enforcement site, a lowered `retry.attempts`); something that accepts more is additive and
-  still reported (an invariant dropped, a permission dropped, more attempts, **a column that lost
+  valid yesterday is breaking (an invariant added, a NOT NULL, a policy narrowed, a lowered
+  `retry.attempts`); something that accepts more is additive and still reported (an invariant
+  dropped, a policy widened, more attempts, **a column that lost
   NOT NULL** — `diffColumns` implemented only the tightening half until 2026-08-23, so a loosened
   column was reported as nothing at all). A removal is
   breaking on every section, including the two that fail silently: a deleted task never runs

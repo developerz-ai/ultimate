@@ -27,6 +27,17 @@ export interface Walk<Params> {
   readonly tally: Tally;
 }
 
+/** One entry of the agenda a run walks in time order: a channel's delivery, or a digest's flush. */
+export interface Turn {
+  /** Epoch ms it is due at. */
+  readonly at: number;
+  /** The step that sleeps until then. A run parked under a name wakes under it: never renamed. */
+  readonly sleep: string;
+  /** Closes windows this run opened, which hold other runs' events and nobody else flushes. */
+  readonly flush?: true;
+  run(): Promise<Turn | undefined>;
+}
+
 /**
  * What one durable delivery step answers: everyone it covered, accounted for. `skipped` and
  * `suppressed` are absent on a step an earlier version checkpointed, which decided both outside it.

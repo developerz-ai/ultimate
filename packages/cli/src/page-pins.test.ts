@@ -1,7 +1,7 @@
 // The pins a rendered document stamps: every registered action and query that declares
 // `http: { path }`, by name — and nothing at all for an app that pins none.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { action, resetActions } from '@ultimat3/action';
 import { registerAction } from '@ultimat3/action/loader';
 import { allow } from '@ultimat3/policy';
@@ -46,6 +46,32 @@ describe('servedPins', () => {
     expect(servedPins()).toEqual({
       actions: { refundOrder: { path: '/orders/:id/refund', method: 'PUT' } },
       queries: { orderById: '/orders/:id' },
+    });
+  });
+
+  // Every document asks. A descriptor is both schemas converted to JSON Schema, and only the name
+  // was read off it: 17 % of a page's CPU on 51 actions, growing with the app.
+  test('no descriptor is built to answer', () => {
+    const pinned = registerAction('refundOrder', write({ path: '/orders/:id', method: 'PUT' }));
+    const listed = registerQuery('orderById', read({ path: '/orders/:id' }));
+    const describes = [spyOn(pinned, 'describe'), spyOn(listed, 'describe')];
+    servedPins();
+    expect(describes.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  // `x dev` re-registers and a test registers afresh, in one process: the answer is the registry's
+  // now, or a page posts to a path nothing serves.
+  test('a path registered afresh is the next answer', () => {
+    registerAction('refundOrder', write({ path: '/orders/:id/refund', method: 'PUT' }));
+    registerQuery('orderById', read({ path: '/orders/:id' }));
+    servedPins();
+    resetActions();
+    resetQueries();
+    registerAction('refundOrder', write({ path: '/refunds/:id', method: 'PUT' }));
+    registerQuery('orderById', read({ path: '/order/:id' }));
+    expect(servedPins()).toEqual({
+      actions: { refundOrder: { path: '/refunds/:id', method: 'PUT' } },
+      queries: { orderById: '/order/:id' },
     });
   });
 });

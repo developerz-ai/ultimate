@@ -2,11 +2,13 @@
 // in the page, named in the request's locale, and no label is a missing key; the window picker's
 // URL reaches the read as `since`/`until`; switched off by its flag, the page is a 404 that reads
 // nothing.
+import { db } from '@postly/db';
 import { useT } from '@postly/i18n';
 import { ctxOf, runWithContext } from '@ultimat3/core';
 import { applyFlagSnapshot } from '@ultimat3/flags';
-import { expect, renderRoute, unitTest } from '@ultimat3/testing';
+import { expect, renderRoute, testStatements, unitTest } from '@ultimat3/testing';
 import { DEFAULT_DEMO_MEMBER, demoActorFor } from '../../auth/demo-actor';
+import { connectSite } from '../actions/connect-site';
 import { runHealthEnabled } from './health-flag';
 import * as page from './page';
 
@@ -80,45 +82,48 @@ unitTest('the window picker offers the three presets, the default week current',
   expect(view.text).toContain(t('app.runs.health.range.week'));
 });
 
-unitTest('load reads the runs of the window the URL names, in the member’s zone', async () => {
+/** A run of ada's org that started at `startedAt`, with the connection it needs. */
+async function startedAt(...instants: readonly string[]): Promise<void> {
   const actor = demoActorFor(DEFAULT_DEMO_MEMBER);
-  const seen: string[] = [];
-  const realFetch = globalThis.fetch;
-  const realUrl = process.env['APP_URL'];
-  process.env['APP_URL'] = 'http://app.test';
-  globalThis.fetch = ((url: string | URL | Request) => {
-    seen.push(String(url));
-    return Promise.resolve(Response.json([]));
-  }) as typeof fetch;
-  // A custom window, wall-clock in the member's zone (New York, UTC−5 in November).
-  const asked = 'https://example.test/runs/health?from=2026-11-02T09:00&to=2026-11-03T09:00';
-  try {
-    await runWithContext({ ...ctxOf({ actor }), requestHeaders: new Headers() }, () =>
-      renderRoute(page, { url: asked }),
-    );
-  } finally {
-    globalThis.fetch = realFetch;
-    if (realUrl === undefined) delete process.env['APP_URL'];
-    else process.env['APP_URL'] = realUrl;
-  }
-  const health = new URL(seen.find((url) => url.includes('/_x/query/run-health')) ?? '');
-  expect(health.searchParams.get('since')).toBe('2026-11-02T14:00:00.000Z');
-  expect(health.searchParams.get('until')).toBe('2026-11-03T14:00:00.000Z');
-});
+  const orgId = String(actor.orgId);
+  const site = await connectSite.as(actor, { orgId, label: 'Ledger', credential: 'x' });
+  await runWithContext(ctxOf({ actor }), () =>
+    db.runs.insertAll(
+      instants.map((at) => ({
+        orgId,
+        connectionId: site.id,
+        jobId: `job-${at}`,
+        status: 'done' as const,
+        code: null,
+        startedAt: new Date(at),
+      })),
+    ),
+  );
+}
 
-unitTest('switched off, the route is a 404 and asks the server for nothing', async () => {
-  const seen: string[] = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = ((url: string | URL | Request) => {
-    seen.push(String(url));
-    return Promise.resolve(Response.json([]));
-  }) as typeof fetch;
+unitTest(
+  'load reads the runs of the window the URL names, in the member’s zone',
+  async ({ seed }) => {
+    await seed('dev').pick({ ada: 'member:ada' });
+    // 09:00 on the 2nd to 09:00 on the 3rd in New York is 14:00 to 14:00 UTC, half-open.
+    const [first, last] = ['2026-11-02T14:00:00.000Z', '2026-11-03T13:59:59.000Z'];
+    await startedAt('2026-11-02T13:59:59.000Z', first, last, '2026-11-03T14:00:00.000Z');
+    const { data } = await renderRoute(page, {
+      ...request,
+      url: 'https://example.test/runs/health?from=2026-11-02T09:00&to=2026-11-03T09:00',
+    });
+    expect(data.runs.map((one) => one.startedAt.toISOString())).toEqual([last, first]);
+    expect(data.connections.map((one) => one.label)).toEqual(['Ledger']);
+  },
+);
+
+unitTest('switched off, the route is a 404 and reads nothing', async () => {
   applyFlagSnapshot({ [runHealthEnabled.key]: { default: false } });
   try {
+    using statements = await testStatements();
     await expect(renderRoute(page, request)).rejects.toMatchObject({ code: 'X_NOT_FOUND' });
+    expect(statements.count()).toBe(0);
   } finally {
     applyFlagSnapshot({ [runHealthEnabled.key]: { default: true } });
-    globalThis.fetch = realFetch;
   }
-  expect(seen).toEqual([]);
 });

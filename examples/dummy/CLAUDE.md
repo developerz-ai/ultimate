@@ -121,10 +121,9 @@ plus `backfills/<name>.ts` for a one-pass table sweep.
 - Money is `{ minor, currency }`. Arithmetic in `packages/core/src/billing.ts`; formatting only
   in `<Money>` at the edge.
 - Dates are UTC instants in the DB, rendered only through
-  `<DateTime value={at} timeZone={member.tz} dateStyle="long" />` — the prop is `timeZone`, and
-  `format` takes a `DateTimeFormatter` FUNCTION rather than a style name. `<RelativeTime>` is the
-  "3 minutes ago" half. Both from `@ultimat3/ui`; `apps/web/app/settings/page.tsx` is the worked
-  call.
+  `<DateTime value={at} timeZone={member.tz} dateStyle="long" timeStyle="short" />` — the prop is
+  `timeZone`, and `timeStyle="none"` prints the day alone. `<RelativeTime>` is the "3 minutes ago"
+  half. Both from `@ultimat3/ui`.
 - Colours are `var(--color-*)` from `@ultimat3/ui` tokens. A raw hex fails lint.
 - User-facing strings come from `t('<feature>.<key>')`. A missing key renders `⟦key⟧` and fails
   `x verify`. A new key goes in **both** `packages/i18n/catalogs/en.json` and `es.json`: an English
@@ -165,9 +164,9 @@ plus `backfills/<name>.ts` for a one-pass table sweep.
   half (`channelRef` — name, params, catch-up read; no entity), `app/posts/channels.ts` the server
   half (`channel(ORG_POSTS, { records: [posts], policy: feedRead })`, registered on import). An
   island importing the server half would bundle `@postly/db` and `@ultimat3/entity`.
-- **A count an island shows is phrased by the catalog's forms, in the browser** — the server sends
-  every CLDR form of the key (`shared/plural-forms.ts`) and `shared/plural-text.ts` picks one with
-  `Intl.PluralRules`. A record another tab moved can hold a count no pre-rendered string covers.
+- **A count an island shows is phrased by the catalog's forms, in the browser**: the page sends
+  `catalogSubset(t, ['app.post.likes'])` and the island calls `subsetTranslator` over it. A record
+  another tab moved can hold a count no pre-rendered string covers.
 - The optimistic twin (`app/posts/like-mutation.ts`) writes `tx.posts.update(key, fn)` into the
   store's OVERLAY, keyed explicitly; a refusal takes the overlay back. `type-pins.ts` beside it is
   the build error that keeps `@ultimat3/action`'s `LocalTable` and realtime's store tx one shape.
@@ -289,7 +288,7 @@ The two guards measured here, and their repairs, are recorded in
 |---|---|
 | `site/` imports `app/` | `X_BOUNDARY_VIOLATION` with the transitive chain |
 | `shared/` imports `site/` or `app/` | `X_BOUNDARY_VIOLATION` — `shared/` is a leaf |
-| `app/` imports `api/` at runtime | types only; call the typed client instead |
+| `app/` imports `api/` at runtime | types only: an island posts through `shared/browser-client.ts`; a page's `load` calls the query itself |
 | a route touches the DB | only `repo.ts` may |
 | a service imports HTTP | a service that knows about requests cannot be reused by a job |
 | cross-feature `repo.ts` import | go through that feature's `service.ts` |
@@ -322,18 +321,13 @@ The two guards measured here, and their repairs, are recorded in
   string index signature, so `ctx.whatever` compiles as `unknown` and an undeclared service is a
   runtime `TypeError` rather than a build error — `ctx.storage.ensureBucket()` shipped that way
   until it was deleted for `app/orgs/avatar.ts`, which calls `@ultimat3/storage`'s real surface.
-  `ctx.auth` is the ONE remaining instance, not a pattern to copy — `ctx.billing.charge(...)` was
-  the other until 2026-08-24, when the call was deleted from `app/orgs/service.ts` exactly as
-  `ctx.storage` was: `upgrade()` now moves the plan and returns the quote, which is every part of
-  an upgrade an app with no payment provider owns. **A service that IS declared and still unregistered
-  is worse**, because the type checks: `ctx.session` and `ctx.channel` were both, and both are
-  gone as of 2026-08 — the member row moved onto the actor's facts, and the channel publish that
-  dead-lettered `notifySubscribers` on every run is deleted, because a `ChannelHub` is built by the
-  socket process and no seam hands one to an app.
-- Uploads are `grantUpload` wrapped in an app `action` — the app owns the policy, the framework
-  owns the key and the signature. Nothing here builds an object key by hand. A grant lands in
-  `pending/`; a second action promotes it through `runtime.ts`'s `postlyUploadScanner()`.
-- `withLock`, `variant()`: `app/orgs/avatar*.ts`; `partitionBy`, `smsChannel`: `app/quota/`;
+  **A service that IS declared and still unregistered is worse**, because the type checks: declare
+  one only beside the `defineService` that registers it.
+- An upload is one `uploadFlow()` declaration (`app/orgs/actions/avatar-upload.ts`,
+  `app/posts/actions/post-attachment.ts`): the app owns the policy and the target, the framework the
+  key, the signature and the promotion out of `pending/` past `runtime.ts`'s
+  `postlyUploadScanner()`. Nothing here builds an object key by hand.
+- `variant()`: `app/orgs/avatar.ts`; `partitionBy`, `smsChannel`: `app/quota/`;
   SAML: `app/auth/sso.ts`, mounted only when `POSTLY_SSO_IDP_METADATA` is set.
 - `app/auth/login.ts` is the whole of "log in with GitHub" — `defineAuth` + `oauthLogin`, and the
   three decisions an app owns: `providers`, `link` and where a signed-in member lands.
@@ -342,10 +336,16 @@ The two guards measured here, and their repairs, are recorded in
   the SAML start and anything else as the OAuth start. Credentials are `GITHUB_CLIENT_ID` /
   `GITHUB_CLIENT_SECRET`; unset, `/auth/sso/github` is the same 404 an unknown provider gets.
 - **Who a request is: `app/auth/authenticator.ts`**, installed at module scope in every environment.
-  A session cookie (GitHub, SAML or a passkey minted it) is that session's MEMBER — `x_users.id` is
-  the member's id, as passkeys and `x exercise` key it — read by `sessionMember` (`app/orgs/repo.ts`,
-  three statements, the second cross-tenant read in the app) into `postlyActor`; an identity no org
-  seated is itself with no grant; a forged, revoked or expired one is `null`, never a fallback.
+  A session cookie (GitHub, SAML or a passkey minted it) names an ACCOUNT, `x_users.id`, and
+  `members.userId` is the ONE key that finds its seat: read by `sessionMember` (`app/orgs/repo.ts`,
+  three statements, the second cross-tenant read in the app) into `postlyActor`. `actor.id` is the
+  account (sessions, passkeys, push devices); the seat is `memberOf(actor).memberId`. An identity no
+  org seated is itself with no grant; a forged, revoked or expired one is `null`, never a fallback.
+- **A seat is a `members` row, and `app/orgs/seats.ts` is every way in and out of it.** `userId: null`
+  with `active` is an open invite; `active: false` is somebody who left, whose row stays because
+  their posts name it. The link is `defineMemberInvite`'s, claimed in one transaction with the
+  session and the row. Each write holds the address (`holdAddress`), an invite the seat count first
+  (`holdSeatCount`). An account has one org: accepting another org's invite is refused, by name.
 - **No session cookie under `x dev` is the demo viewer** (`app/auth/demo-actor.ts`, a cookie naming
   one of four seeded members), and nobody anywhere else — the install fails closed
   (`fallback: 'production'`). It stays because a fresh clone has no GitHub client id, no IdP and no
@@ -354,5 +354,4 @@ The two guards measured here, and their repairs, are recorded in
   process — the in-process provider stubs (`login.test.ts`, `sign-in-routes.test.ts`) cannot serve
   a separate app process. The auth tables are `FRAMEWORK_SCHEMA` rows
   (`packages/cli/src/framework-schema.ts`), applied on every boot path, `ROLE=migrate` included. The
-  seed writes no `x_users` row, so a seeded member signs in with GitHub only once a row with their
-  id and a verified address exists.
+  seed writes no `x_users` row: `/auth/sso/dev` makes a seeded member's the first time they sign in.

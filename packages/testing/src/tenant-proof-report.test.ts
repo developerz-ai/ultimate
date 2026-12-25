@@ -3,8 +3,12 @@
 // value B was handed, only paths, tables and seeded ids.
 
 import { describe, expect, test } from 'bun:test';
-import type { ExerciseRecord } from './exercise-report';
-import { tenantFindingLines, tenantProofFindings } from './tenant-proof-report';
+import type { ExerciseRecord, TenantFinding } from './exercise-report';
+import {
+  tenantFindingLines,
+  tenantProofFindings,
+  tenantProofWarnings,
+} from './tenant-proof-report';
 import { testName } from './test-types';
 
 const HANDED = 'handed-secret-value@example.test';
@@ -98,6 +102,69 @@ describe(testName('unit', 'tenant proof report'), () => {
       },
     };
     expect(tenantProofFindings([chosen])[0]?.fix).toContain('scoped to ctx.actor');
+  });
+
+  // 33.2.0 did not hunt that row, so an app green there stays green: red waits for the major.
+  test("A's own x_users row alone is a warning, never a finding; a seeded row beside it stays red", () => {
+    const users = { code: 'X_TENANT_LEAK', path: 'output[0].email', users: true } as const;
+    const leaking = (findings: readonly TenantFinding[]): ExerciseRecord => ({
+      ...base,
+      kind: 'query',
+      name: 'people',
+      tenant: { verdict: 'crossed', findings },
+    });
+    const both = (['before', 'after'] as const).map((leg) => ({ ...users, leg }));
+    expect(tenantProofFindings([leaking(both)])).toEqual([]);
+    expect(tenantFindingLines([leaking(both)])).toEqual([]);
+    // Said once, though both legs show it; a place only the second leg shows is its own line.
+    expect(tenantProofWarnings([leaking(both)]).map((one) => one.code)).toEqual(['X_TENANT_LEAK']);
+    const cached = { ...users, leg: 'after', path: 'output[0].name' } as const;
+    expect(tenantProofWarnings([leaking([...both, cached])])).toHaveLength(2);
+    // Another index of the same place, after A's own row joined the list, is the same leak.
+    const shifted = { ...users, leg: 'after', path: 'output[3].email' } as const;
+    expect(tenantProofWarnings([leaking([...both, shifted])])).toHaveLength(1);
+
+    const seeded = { code: 'X_TENANT_LEAK', leg: 'before', path: 'output[0].title' } as const;
+    const mixed = leaking([...both, seeded]);
+    expect(tenantProofFindings([mixed]).map((one) => one.cause)).toEqual([
+      expect.stringContaining('output[0].title'),
+    ]);
+    expect(tenantProofWarnings([mixed])).toHaveLength(1);
+  });
+
+  test("A's own x_users row is fixed by an org predicate: no repository scopes that table", () => {
+    const directory: ExerciseRecord = {
+      ...base,
+      kind: 'query',
+      name: 'admin.people',
+      tenant: {
+        verdict: 'crossed',
+        findings: [
+          { code: 'X_TENANT_LEAK', leg: 'before', path: 'output[0].email', users: true },
+          { code: 'X_TENANT_LEAK', leg: 'before', path: 'output[0].title' },
+          {
+            code: 'X_TENANT_WRITE_CROSSED',
+            leg: 'after',
+            table: 'x_users',
+            id: 'u-1',
+            users: true,
+          },
+        ],
+      },
+    };
+    const [leak, write] = tenantProofWarnings([directory]);
+    const [seeded] = tenantProofFindings([directory]);
+    expect(leak?.cause).toContain("A's x_users row at output[0].email");
+    expect(leak?.fix).toStartWith('x exercise admin.people --json');
+    expect(leak?.fix).toMatch(/where org_id = \$\{ctx\.actor\.orgId\}/);
+    // The way out for a directory meant for everyone, as the entry's key is written.
+    expect(leak?.fix).toContain(`"admin.people": { globalUsers: '<why>' }`);
+    expect(leak?.fix).not.toContain('repository');
+    // A seeded row leaking on the same leg is a finding, with its own fix.
+    expect(seeded?.fix).toContain('repository scoped to ctx.actor');
+    expect(write?.cause).toContain('x_users row u-1');
+    expect(write?.fix).toContain('org_id');
+    expect(write?.fix).not.toContain('globalUsers');
   });
 
   test('one leaking leg is one finding naming every field, never one per enqueue per field', () => {

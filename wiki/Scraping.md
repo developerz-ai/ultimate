@@ -2,7 +2,7 @@
 
 A scrape is a **`job`**, not a ninth primitive. `scrape()` returns a `JobHandle`, so it inherits `.enqueue()`, the retry policy, the worker's cancellation, the dead-letter path and `x jobs show` — the same factory shape `backfill()`, `llm()` and `agent()` use ([The eight primitives](The-Eight-Primitives)).
 
-`As of 2026-10-01`: 53 source files, 32 owned `X_SCRAPE_*` codes, 2 borrowed. Zero runtime dependencies outside `@ultimat3/*` — puppeteer is **passed in**, never imported ([Drivers](#drivers)).
+Zero runtime dependencies outside `@ultimat3/*` — puppeteer is **passed in**, never imported ([Drivers](#drivers)).
 
 ## What ships
 
@@ -12,7 +12,7 @@ A scrape is a **`job`**, not a ninth primitive. `scrape()` returns a `JobHandle`
 | The second transport | `http` on the same session: the browser's cookies, headers, proxy, host list, rate limit and cancellation |
 | Actionability | waits for visible, enabled, unobstructed and **still** before acting — not for the selector alone |
 | Host allow list | `intercept.ts`, one decision, asked by every driver and the HTTP leg, before a byte leaves |
-| robots.txt | obeyed by default, on both legs, deadlined and capped |
+| robots.txt | obeyed by default: `goto()` and every HTTP request, each redirect included, are refused on a disallowed path. A page the browser reaches any other way is asked too, and on this major it opens with one warning → [Pages reached without `goto()`](#pages-reached-without-goto) |
 | Rate limiting | navigations per second, across both legs. There is no unpaced mode |
 | Secrets | declared by name, resolved in the worker, and a typed secret **refuses** later pixel captures |
 | Sessions | capture, persist **sealed**, restore, validate, burn |
@@ -67,7 +67,8 @@ export const dailyOrders = scrape({
 | `artifacts` | — | where a failed run's HTML is written: `{ storage: () => disk('artifacts') }` — a thunk, read per write |
 | `driver` | — | which browser. Absent uses the process's — `scrapeDriver` in `apps/<app>/runtime.ts` |
 | `watchdog` | — | `{ idleMs, graceMs }`, defaults `120000` / `5000` |
-| `retry` / `timeout` / `pageTimeout` / `queue` / `concurrency` | — | the job knobs, unchanged — `concurrency` takes the job's keyed form too ([Jobs and workflows](Jobs-And-Workflows)) |
+| `pageTimeout` | — | how long one browser operation may take. A number of milliseconds, or the text `timeout` and `retry` take: `'45s'`, `'1m30s'`, `'2 min'`, `'PT45S'`. Default 30 seconds. A text that names no length of time keeps the default and is logged once, `scrape.page_timeout.unreadable` |
+| `retry` / `timeout` / `queue` / `concurrency` | — | the job knobs, unchanged — `concurrency` takes the job's keyed form too ([Jobs and workflows](Jobs-And-Workflows)) |
 | `clock` | — | pins this definition's clock. Absent uses the process's — `@ultimat3/core`'s ambient clock, which is what a test replaces |
 
 The CLI has no scrape command and no scrape generator `As of 2026-08-20` — `g` ships thirteen positionals and `scrape` is not one of them. A scrape is reached through the job CLI:
@@ -84,7 +85,7 @@ One interface, three drivers, no driver type in it.
 
 | Call | Notes |
 |---|---|
-| `goto(url, { timeout })` | refused before a byte leaves on a blocked host or a disallowed path |
+| `goto(url, { timeout })` | refused before a byte leaves on a blocked host or a disallowed path. Where the site then redirects to is [asked too](#pages-reached-without-goto) |
 | `waitFor(selector, { state, timeout })` | `attached` → `visible` → `enabled` → `actionable`; each implies the ones above |
 | `click` / `type` / `fill` / `select` | every one waits for `actionable` first |
 | `values` / `text` / `html` / `count` | reads; `text()` with no argument is the whole document |
@@ -169,7 +170,7 @@ Response bodies are counted **as they arrive**, capped at `DEFAULT_HTTP_MAX_BYTE
 
 **The launcher is passed in, never imported.** `CdpLauncherLike` is two methods — `launch` and `connect` — so `puppeteer`, `puppeteer-core` or anything with the same shape satisfies it, and this package declares no browser dependency at all. A launcher with no `launch` is `X_SCRAPE_REMOTE_REQUIRED`, not a crash. The browser it hands back must expose `target().createCDPSession()` — puppeteer's does — because `allowHosts` is enforced at the browser too, on every tab a scraped page opens; its pages and the browser must carry every verb the page forwards to, checked when the session opens (`X_SCRAPE_LAUNCHER_INCOMPLETE`, see [The port is complete](#the-port-is-complete)).
 
-`driver-parity.test.ts` runs one suite against all three and pins the single honest divergence: the offline drivers have no layout engine, so `ElementSnapshot.box` and `hitTarget` are absent rather than faked.
+`driver-parity.test.ts` runs one suite against all three and pins the single honest divergence: the offline drivers have no layout engine, so `ElementSnapshot.box` and `hitTarget` are absent rather than faked. What they read out of a page is [what a browser reads](#what-an-offline-page-answers).
 
 ## The port is complete
 
@@ -209,12 +210,26 @@ A collapsed run is **not recorded**. Three broken runs at 2 rows would make the 
 | Gate | Default | Refusal |
 |---|---|---|
 | `allowHosts` | required, no default | `X_SCRAPE_HOST_BLOCKED`, before a byte leaves — on the page, on every other tab the page opens, on the HTTP leg and on the robots read |
-| `robots` | `'obey'` | `X_SCRAPE_ROBOTS_DISALLOWED` |
+| `robots` | `'obey'` | `X_SCRAPE_ROBOTS_DISALLOWED` on `goto()` and on the HTTP leg, each redirect hop included. Any other page the browser opens: a warning on this major, [below](#pages-reached-without-goto) |
 | `rate` | 1 navigation/second | none — it paces, across both legs |
 
 **A wildcard admits names, then checks where they lead.** It never admits `localhost` or `*.localhost` — loopback by name, and a name Chrome would send around an egress proxy; `allowHosts: ['*', 'localhost']` is the opt-in. A browser launched with an exit gets `--proxy-bypass-list=<-loopback>`, so loopback goes through the proxy too. On the two legs this package dials itself — the HTTP leg and the robots read — a host admitted only by `'*'` or `'*.example.com'` is resolved, and an answer that is loopback, private, link-local or the metadata address is `X_SCRAPE_HOST_BLOCKED`; the request is then pinned to the approved address. An exact rule (`'intranet.example'`) is the decision to reach that host and is not resolved. Through a proxy the proxy resolves, so nothing is checked locally. The browser leg screens the same way before it releases a request — the page's own and a popup's: an inward or unresolvable answer fails the request and lands in `page.network()` as `refused: 'host'`. It cannot pin, because the browser resolves again for itself, so a name that rebinds between the two is open, and a WebSocket opened by a page is not intercepted at all → [Known gaps](Known-Gaps).
 
 Ignoring robots takes a written reason: `robots: { ignore: 'contract with the operator, ticket OPS-441' }`. A bare `false` is a decision with no author.
+
+### Pages reached without `goto()`
+
+A click, a form, a script, a popup or a redirect can lead to a path robots.txt disallows. Every such page is asked of the same rules, on every driver (`As of 2026-12-24`):
+
+| | |
+|---|---|
+| What happens | the page opens, and the run's log says so: `scrape.robots.disallowed`, level `warn`, once per scraper, origin and rule in a process. It names the origin and the rule, never the address |
+| The next major | refuses the page with `X_SCRAPE_ROBOTS_DISALLOWED`, as `goto()` does today |
+| To keep opening it | declare it: `robots: { ignore: '<the written reason this run is permitted>' }` |
+| Asked | the document of a tab or a popup, each redirect hop included |
+| Not asked | an image, a script, a `fetch()` the page makes, the document of an `<iframe>`, `<object>` or `<embed>` |
+
+The page is never delayed by the question. An origin the run first reaches by a click costs one request for its `/robots.txt`; when that file is **unreachable** (next table), the page is warned about once, and no later click of that run asks the origin again. `goto()` does.
 
 The `/robots.txt` read is deadlined (10s), capped (500 KiB) and dialled through the session's own exit — the run's `egress`, else the driver's `proxy` — asked per read, because the exit is resolved inside `driver.open()` while the gate is an argument to it. An offline driver reports the run's `egress` too, so its one real request leaves the same way. A redirect is followed one hop at a time, at most `MAX_ROBOTS_REDIRECTS` (5, RFC 9309's floor), each hop asked of `allowHosts` first — a hop off the list is never requested. (`robotsFetcher` / `robotsGate` called with no `allowHosts` follow only a hop on the starting hostname — `http:` → `https:`, a moved path.) What the read answers decides the run, after the "access results" rules of RFC 9309 (`As of 2026-10`):
 
@@ -223,7 +238,7 @@ The `/robots.txt` read is deadlined (10s), capped (500 KiB) and dialled through 
 | `2xx` | the file | its rules, cached for the run |
 | `2xx` with a body past the cap (500 KiB) | the file's head | the whole lines inside the cap are parsed (RFC 9309 §2.5), cached for the run; a head with no line end is **unreachable** |
 | `4xx` (not `429`), a redirect off the list or past the hop cap | **unavailable** | no restrictions, cached for the run |
-| `5xx`, `429`, a refused connection, the deadline, the run cancelled, a `fetchText` that rejects | **unreachable** | complete disallow — every path on the origin is `X_SCRAPE_ROBOTS_DISALLOWED` — and **not** cached: the next navigation asks again, so the run recovers when the file answers |
+| `5xx`, `429`, a refused connection, the deadline, the run cancelled, a `fetchText` that rejects | **unreachable** | complete disallow — every path on the origin is `X_SCRAPE_ROBOTS_DISALLOWED` — and **not** cached: the next `goto()` asks again, so the run recovers when the file answers |
 
 `429` is the one row that is **our policy, not the RFC's**: RFC 9309 calls every `4xx` unavailable, `429` included. Ultimate refuses on it because a server rate-limiting the crawler has not said "no rules" — stricter than the RFC requires, never looser.
 
@@ -501,6 +516,29 @@ Everything else is terminal, including `X_SCRAPE_SELECTOR_MISSING` (the markup c
 `fakeBrowser` and `fixtureBrowser` never touch the network. An unrecorded page or request **throws** rather than falling through, so a green suite cannot be secretly live.
 
 **One request escapes that, and it is the robots read.** Under the default `robots: 'obey'`, an offline driver still fires a real `fetch` at `https://<host>/robots.txt` before the first navigation — the gate is built in `scrape-run.ts` and knows nothing about which driver `open()` will return. Measured again `As of 2026-08-20`: one egress per origin per run. Under `bun test` the sealed network refuses it, and a refused read is **unreachable**, so the run fails `X_SCRAPE_ROBOTS_DISALLOWED` on its first navigation — the leak is now loud rather than green. Declare `robots: { ignore: 'offline fixture' }` on an offline scrape until it is closed → [Known gaps](Known-Gaps).
+
+### What an offline page answers
+
+The offline drivers build the document the HTML standard describes, so `query()`, `values()`, `text(selector)` and `count()` answer what a browser answers for the same page. `html-query.test.ts` and `real-chrome.e2e.test.ts` put one table of pages to the offline read and to a real Chrome.
+
+| A page writes | A test reads |
+|---|---|
+| one match inside another | document order: the outer one first |
+| `<li>one<li>two`, `<td>1<td>2`, `<p>a<p>b`, `<option>x<option>y` | one element each, with its own text |
+| `<table><tr>` | a `<tbody>` between them, so `table > tr` matches nothing |
+| `Fish &amp; Chips`, `href="?a=1&amp;b=2"` | `Fish & Chips`, `?a=1&b=2` |
+| `<noscript>`, `<template>` | nothing inside them is an element of the page |
+| `<option>Red`, a `<select>` with nothing chosen, a checkbox with no `value` | the values `Red`, the first option's, `on` |
+| `aria-hidden="true"` | still `visible`: it speaks to a screen reader, not to the eye |
+| `<base href>` | where a relative link leads |
+
+What a string of HTML cannot answer stays the browser's:
+
+| Not seen offline | Detail |
+|---|---|
+| a page's stylesheets and scripts | `visible` reads the element's own attributes and inline `style`. A class that hides it is a test for `localBrowser()` |
+| a value the browser tidies | an `<input type="date" value="3">` is `''` in a browser and `3` here |
+| a table row with no table round it | a browser drops the `<tr>`; the offline read keeps it, because an endpoint may answer with bare rows |
 
 ## What it does not do
 

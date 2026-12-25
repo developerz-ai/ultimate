@@ -217,29 +217,29 @@ describe('a socket that closes while its grant is being refreshed', () => {
   });
 });
 
+/** Timers fired by hand: a deadline proved by sleeping is a deadline no test proves. */
+const timers = (): { schedule: Scheduler; fire: () => void; armed: () => number } => {
+  let armed: { fn: () => void; live: boolean }[] = [];
+  return {
+    schedule: (fn) => {
+      const entry = { fn, live: true };
+      armed.push(entry);
+      return () => {
+        entry.live = false;
+      };
+    },
+    fire: () => {
+      const due = armed.filter((entry) => entry.live);
+      armed = [];
+      for (const entry of due) entry.fn();
+    },
+    armed: () => armed.filter((entry) => entry.live).length,
+  };
+};
+
 // The pass is serial and memoised by the node, so one token-service call that never settles used
 // to park it for good: no grant behind it was renewed or revoked on that node again.
 describe('a refresh that never answers', () => {
-  /** Timers fired by hand: a deadline proved by sleeping is a deadline no test proves. */
-  const timers = (): { schedule: Scheduler; fire: () => void; armed: () => number } => {
-    let armed: { fn: () => void; live: boolean }[] = [];
-    return {
-      schedule: (fn) => {
-        const entry = { fn, live: true };
-        armed.push(entry);
-        return () => {
-          entry.live = false;
-        };
-      },
-      fire: () => {
-        const due = armed.filter((entry) => entry.live);
-        armed = [];
-        for (const entry of due) entry.fn();
-      },
-      armed: () => armed.filter((entry) => entry.live).length,
-    };
-  };
-
   test('is timed out, reported, kept expired — and the grants behind it are still decided', async () => {
     const book = new GrantBook();
     book.set('stuck', { actor: alice, expiresAt: 1_000, refresh: () => new Promise(() => {}) });
@@ -280,5 +280,154 @@ describe('a refresh that never answers', () => {
     await Promise.resolve();
 
     expect(clock.armed()).toBe(0);
+  });
+});
+
+// The renewed actor's seats are re-decided by app code too — a channel's `row` loader, a query's
+// rule. One loader that never answered parked the pass for good, and with it every revocation on the
+// node: people signed out kept their live rows until it was restarted.
+describe('a re-decision that never answers', () => {
+  const renewing = (book: GrantBook, ...ids: readonly string[]): void => {
+    for (const id of ids) {
+      book.set(id, {
+        actor: alice,
+        expiresAt: 1_000,
+        refresh: async () => ({ actor: aliceDemoted, expiresAt: 9_000 }),
+      });
+    }
+  };
+  const turns = async (): Promise<void> => {
+    for (let n = 0; n < 50; n += 1) await Promise.resolve();
+  };
+
+  test('its socket is closed and reported, and the sign-out behind it is still acted on', async () => {
+    const book = new GrantBook();
+    renewing(book, 'stuck');
+    book.set('gone', { actor: alice, expiresAt: 1_000, refresh: async () => null });
+    const log = recorder();
+    const failures: unknown[] = [];
+    const clock = timers();
+    const pass = sweepGrants({
+      ...deps(book, 5_000, log),
+      onActor: () => new Promise(() => undefined),
+      onRefreshFailed: (_socketId, error) => failures.push(error),
+      schedule: clock.schedule,
+    });
+    await turns();
+    expect(log.revoked).toEqual([]);
+    clock.fire();
+
+    expect(await pass).toEqual({ refreshed: 0, revoked: 1, failed: 1 });
+    // Fail closed: some of its seats still answer to the actor the grant no longer names.
+    expect(log.revoked).toEqual(['stuck', 'gone']);
+    expect(book.size).toBe(0);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toBeUltimateError('X_TIMEOUT');
+    expect(clock.armed()).toBe(0);
+  });
+
+  test('one that raises closes its socket too, and the rest of the pass still runs', async () => {
+    const book = new GrantBook();
+    renewing(book, 'broken', 'fine');
+    const log = recorder();
+    const result = await sweepGrants({
+      ...deps(book, 5_000, log),
+      onActor: async (socketId) => {
+        if (socketId === 'broken') throw new UltimateError({ code: 'X_A', cause: 'c', fix: 'f' });
+        log.reauthorized.push(socketId);
+      },
+    });
+    expect(result).toEqual({ refreshed: 1, revoked: 0, failed: 1 });
+    expect(log.revoked).toEqual(['broken']);
+    expect(log.failed).toEqual(['broken']);
+    expect(log.reauthorized).toEqual(['fine']);
+  });
+
+  test('a socket with many seats is not cut off while it is still deciding them', async () => {
+    const book = new GrantBook();
+    renewing(book, 'busy');
+    const log = recorder();
+    const clock = timers();
+    const steps: (() => void)[] = [];
+    const pass = sweepGrants({
+      ...deps(book, 5_000, log),
+      onActor: async (_socketId: string, _actor: Actor, decided?: () => void) => {
+        for (let seat = 0; seat < 3; seat += 1) {
+          await new Promise<void>((resolve) => steps.push(resolve));
+          decided?.();
+        }
+      },
+      schedule: clock.schedule,
+    });
+    await turns();
+    for (let seat = 0; seat < 3; seat += 1) {
+      // One wait is armed, and each seat decided replaces it: the clock measures silence.
+      expect(clock.armed()).toBe(1);
+      steps[seat]?.();
+      await turns();
+    }
+    expect(await pass).toEqual({ refreshed: 1, revoked: 0, failed: 0 });
+    expect(clock.armed()).toBe(0);
+  });
+
+  test('a seat answered after its socket was given up on arms no new wait', async () => {
+    const book = new GrantBook();
+    renewing(book, 'late');
+    const clock = timers();
+    let answer: () => void = () => undefined;
+    const pass = sweepGrants({
+      ...deps(book, 5_000, recorder()),
+      onActor: (_socketId: string, _actor: Actor, decided?: () => void) => {
+        answer = () => decided?.();
+        return new Promise(() => undefined);
+      },
+      schedule: clock.schedule,
+    });
+    await turns();
+    clock.fire();
+    expect(await pass).toEqual({ refreshed: 0, revoked: 0, failed: 1 });
+    answer();
+    expect(clock.armed()).toBe(0);
+  });
+
+  test('a loader every socket needs costs the pass a few waits, not one per socket', async () => {
+    const book = new GrantBook();
+    renewing(book, ...Array.from({ length: 33 }, (_, n) => `s${n}`));
+    const log = recorder();
+    const clock = timers();
+    const pass = sweepGrants({
+      ...deps(book, 5_000, log),
+      onActor: () => new Promise(() => undefined),
+      schedule: clock.schedule,
+    });
+    let waits = 0;
+    let done = false;
+    void pass.then(() => {
+      done = true;
+    });
+    for (; !done && waits < 40; waits += 1) {
+      await turns();
+      clock.fire();
+      await turns();
+    }
+    expect(waits).toBe(3);
+    expect(log.revoked).toHaveLength(33);
+  });
+
+  test('while they answer, sockets are re-decided one at a time', async () => {
+    const book = new GrantBook();
+    renewing(book, 'a', 'b', 'c');
+    let open = 0;
+    let most = 0;
+    await sweepGrants({
+      ...deps(book, 5_000, recorder()),
+      onActor: async () => {
+        open += 1;
+        most = Math.max(most, open);
+        await turns();
+        open -= 1;
+      },
+    });
+    expect(most).toBe(1);
   });
 });

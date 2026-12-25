@@ -154,13 +154,12 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   // reads the migration ledger only. `x doctor` is already this table's answer for
   // X_DB_STUDIO_FAILED.
   X_DB_GEN_FAILED: 'x doctor --json   # cause carries the Postgres error verbatim',
-  // Both directions resolve through the same command, and the CAUSE is what differs: one names a
-  // declaration the migrations never carried, the other one they carry and nothing declares. The
-  // narrowing is deliberately not a second command — there is only one generator.
+  // One generator, two directions: a declaration the migrations never carried is generated, and one
+  // they carry that nothing declares may be a lost rule, which the generator would drop.
   X_DB_SCHEMA_UNMIGRATED:
     'x db gen "add the declaration the cause names" --json   # then x db migrate --json',
   X_DB_SCHEMA_UNDECLARED:
-    'x db gen "drop the declaration the cause names" --json   # or re-declare it on the entity',
+    'x verify --only drift --json   # each X_DB_SCHEMA_UNDECLARED names what was recorded: a check, a foreign key or a unique index is a rule, so put back the declaration its fix prints; one removed on purpose, or a plain index or column, is its x db gen "drop <name>"',
   // Not `x db gen`: regenerating is exactly what DISCARDS these statements, so the one command
   // that must not be offered here is the one every other db code answers with. The gate is what
   // reproduces the finding, and the finding names the file and the header line to add.
@@ -227,7 +226,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_FEATURE_UNKNOWN:
     'x entities --json   # then x g resource <feature> for the one the cause names',
   X_BUDGET_PARAMS_UNDECLARED:
-    'x build --target static --json   # after adding prerender() with one real path to the route',
+    'x build --target static --json   # after giving the route budget.params (ssr, stream) or prerender() (isr) with one row a dev seed writes',
   X_ROUTE_ASYNC_PAGE:
     'x verify --only budgets --json   # after moving each await in Page into export const load',
   X_SITEMAP_EXTRA_INVALID:

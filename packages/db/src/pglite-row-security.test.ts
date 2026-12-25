@@ -2,10 +2,17 @@
 // rows to it — so the session must serve as `x_app`, under which a raw select under tenant A sees
 // 1 of 2. Fails if the session stays superuser: that is the probe's 2 of 2.
 
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { pgliteClient } from './pglite';
 import { rowSecureClient } from './row-secure-client';
 import { enableRowSecuritySql } from './row-security';
+import {
+  attempt,
+  ESCAPES,
+  type EscapeSession,
+  escapeSchema,
+  TABLE,
+} from './row-security-escape-fixture';
 import { assertRowSecurityBinds } from './row-security-role';
 import { APP_ROLE, assumeRole, ensureRowSecurityRoles, MIGRATOR_ROLE } from './row-security-roles';
 import { raw, sql } from './sql';
@@ -45,4 +52,35 @@ describe('row security on PGlite', () => {
     },
     PGLITE_BOOT_MS,
   );
+});
+
+describe('nobody gets past the tenant policy on PGlite', () => {
+  const client = pgliteClient();
+  // One session: it is the migrator for the owner's statements and `x_app` for every other.
+  const session: EscapeSession = {
+    app: client,
+    asOwner: async (statement) => {
+      await assumeRole(client, MIGRATOR_ROLE);
+      try {
+        return await client.query(raw(statement));
+      } finally {
+        await assumeRole(client, APP_ROLE);
+      }
+    },
+  };
+  beforeAll(async () => {
+    await ensureRowSecurityRoles(client);
+    for (const statement of escapeSchema(APP_ROLE)) await session.asOwner(statement);
+  }, PGLITE_BOOT_MS);
+  afterAll(async () => {
+    await client.close();
+  });
+
+  test('a session that never set a tenant sees no row', async () => {
+    expect(await client.query(raw(`select * from ${TABLE}`))).toEqual([]);
+  });
+
+  for (const [name, tried] of Object.entries(ESCAPES)) {
+    test(name, () => attempt(session, tried));
+  }
 });
