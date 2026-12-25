@@ -3,6 +3,7 @@
 // before anything runs, so a red line here names a selection bug and never a wiring one.
 
 import { describe, expect, test } from 'bun:test';
+import { chmodSync } from 'node:fs'; // why: Bun has no chmod.
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
@@ -219,6 +220,23 @@ describe('unit · discoverTests anchors the repo-only ignores at the root (s2-cl
   // `x g resource build` writes `apps/web/app/build/…` and `x g resource example` the page
   // `apps/web/app/examples/…`: an ignore list matched at any depth dropped both slices' tests from
   // `x test` and from the gate's parallel steps, which select through this same function.
+  // `x test` beside a running `x dev`: a data directory another user owns, or one that is gone a
+  // moment later, took the whole selection down (`ENOENT … .x/pgdata/pg_replslot`, a CI run of
+  // 2026-12-24). It is ignored, so it is not opened.
+  test('an ignored directory is not even opened', async () => {
+    const root = join(tmpdir(), `ultimate-test-select-${Bun.randomUUIDv7()}`);
+    const closed = join(root, '.x/pgdata');
+    await Bun.write(join(root, 'a.test.ts'), 'export {};\n');
+    await Bun.write(join(closed, 'PG_VERSION'), '17\n');
+    chmodSync(closed, 0o000);
+    try {
+      expect((await discoverTests(root)).map((file) => file.path)).toEqual(['a.test.ts']);
+    } finally {
+      chmodSync(closed, 0o700);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test('a slice named build, example or dummy is discovered; the root directories are not', async () => {
     const root = join(tmpdir(), `ultimate-test-select-${Bun.randomUUIDv7()}`);
     const kept = [

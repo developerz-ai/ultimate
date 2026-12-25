@@ -14,6 +14,7 @@ import { isPathUnder } from './path-segments';
 import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
 import { isIgnoredTestPath } from './test-ignores';
+import { treeFiles } from './tree-files';
 import { withoutGitIgnored } from './verify-git-ignored';
 import type { TestType } from './verify-tests';
 import { ownerOf } from './verify-tests';
@@ -52,12 +53,11 @@ export async function discoverTests(
 ): Promise<readonly TestFile[]> {
   const filters = filter === undefined ? undefined : typeof filter === 'string' ? [filter] : filter;
   const files: TestFile[] = [];
-  // `dot: true`: a hook's test under `.claude/hooks/` is a test; `.git` and `.x` are refused by the
-  // one ignore policy below (`test-ignores.ts`), never by the glob.
+  // Dot-directories too: a hook's test under `.claude/hooks/` is a test. What the ignore policy
+  // refuses is not opened: `.x/` changes under a running `x dev`.
   const glob = new Bun.Glob(TEST_GLOB);
-  for await (const found of glob.scan({ cwd: root, absolute: false, dot: true })) {
-    const path = found.split('\\').join('/');
-    if (isIgnoredTestPath(path)) continue;
+  for (const path of treeFiles(root, isIgnoredTestPath)) {
+    if (!glob.match(path)) continue;
     if (filters !== undefined && !filters.some((part) => path.includes(part))) continue;
     if (type !== undefined && !belongsToType(path, type)) continue;
     files.push({ path, bytes: Bun.file(join(root, path)).size });

@@ -33,8 +33,10 @@ const QUEUED_BYTES = 4_000_000;
  * `drain: 'while-running'` reads stdout as the child writes it, which is what a real consumer
  * (`| jq`, `$(...)`) does. `drain: 'after-exit'` leaves the buffer to fill instead, so whatever
  * the child queued rather than wrote is still queued when it exits — the only way to observe the
- * discard without racing the reader. A synchronous writer would BLOCK against an unread pipe, so
- * the two writers genuinely need the two harnesses.
+ * discard without racing the reader. `lazy` is what keeps the pipe unread: without it Bun empties a
+ * child's pipe in the background from the start, and nothing was lost in 22 runs of 150 (#1912). A
+ * synchronous writer would BLOCK against an unread pipe, so the two writers genuinely need the two
+ * harnesses.
  */
 async function runScript(
   body: string,
@@ -45,7 +47,11 @@ async function runScript(
   try {
     const file = join(dir, 'emit.ts');
     await Bun.write(file, body);
-    const proc = Bun.spawn(['bun', file, String(payload)], { stdout: 'pipe', stderr: 'pipe' });
+    const proc = Bun.spawn(['bun', file, String(payload)], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      lazy: drain === 'after-exit',
+    });
     if (drain === 'after-exit') {
       const code = await proc.exited;
       return { bytes: (await new Response(proc.stdout).text()).length, code };
