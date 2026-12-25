@@ -100,7 +100,7 @@ describe.skipIf(chrome === undefined && !required)('a page boot without the outb
           sync: head,
           resolveIsland: (file) => bundle.resolverFor(file),
           realtimeIslands: () => bundle.realtime,
-          islandsQueue: () => bundle.queuesWrites,
+          queuesWrites: () => bundle.queuesWrites,
         }),
       ],
       role: 'web',
@@ -227,8 +227,8 @@ describe.skipIf(chrome === undefined && !required)('a page boot without the outb
       expect(sent).toHaveLength(1);
       expect(bootsSince(mark)).toEqual(['reader', 'with outbox']);
 
-      // Nothing is left, so the next page of this build carries no outbox and asks for none.
-      const after = session.requests().length;
+      // Nothing is left, so the next page of this build sends nothing again. That it asks for no
+      // outbox either is `boot-reader.test.ts`'s to say: here the look at the disk has no end to see.
       await reader.reload();
       await reader.waitFor(
         "document.querySelector('[data-x-island]')?.textContent.includes('reads')",
@@ -236,7 +236,6 @@ describe.skipIf(chrome === undefined && !required)('a page boot without the outb
         STEP_MS,
       );
       expect(await reader.evaluate(ON_DISK)).toBe(0);
-      expect(bootsSince(after).filter((boot) => boot !== 'reader')).toEqual([]);
       expect(sent).toHaveLength(1);
       await reader.close();
     },

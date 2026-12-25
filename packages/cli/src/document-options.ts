@@ -34,7 +34,7 @@ export interface DocumentOptions {
    */
   readonly realtimeIslands?: () => ReadonlyMap<string, IslandRealtime>;
   /** `IslandBundle.queuesWrites`: which page boot those pages name. Absent, the one with the outbox. */
-  readonly islandsQueue?: () => boolean;
+  readonly queuesWrites?: () => boolean;
   /**
    * `<link rel="manifest">`, both `theme-color` metas and the apple-touch links — `PwaArtifacts.head`
    * from `pwa-artifacts.ts`, or absent when the app is not installable.

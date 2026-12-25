@@ -6,7 +6,7 @@
 // And the build can be wrong about "nothing": a script it never saw may use a hook. So whoever looks
 // for the page's outbox has it fetched too, when its hook is made and not when it first writes.
 
-import { CLIENT_OUTBOX_SRC_ATTRIBUTE } from '@ultimat3/core/page';
+import { CLIENT_OUTBOX_SRC_ATTRIBUTE, onRescope } from '@ultimat3/core/page';
 import { pageLocalStore, scopeKey } from './local-store-idb';
 import { isUnsettled } from './offline-queue-order';
 import { knownOffline, OUTBOX_KEY, seatedOutbox } from './outbox-slot';
@@ -21,6 +21,22 @@ async function askForWhatWasLeft(who: Principal, fetchOutbox: () => void): Promi
     if (queue?.mutations.some(isUnsettled) === true) fetchOutbox();
   } catch (error) {
     // A disk that will not answer keeps what it holds: the next page load asks again.
+    console.error(error);
+  }
+}
+
+/**
+ * A change of principal within the page takes the queue of the one who left off the disk: the
+ * outbox's rule (`page-outbox.ts`), kept here while the page has none. Only that one's: another tab
+ * may be the next one's, with writes of its own.
+ */
+async function wipeWhoLeft(who: Principal): Promise<void> {
+  const scope = scopeKey(who);
+  if (scope === undefined || seatedOutbox() !== undefined) return;
+  try {
+    await (await pageLocalStore()).wipe(scope);
+  } catch (error) {
+    // Still on disk, under a scope this page no longer reads: the next boot's `wipeOthers` takes it.
     console.error(error);
   }
 }
@@ -44,6 +60,7 @@ export function bootReader(
       },
     });
   }
+  onRescope((_next, prev) => void wipeWhoLeft(prev.principal));
   return startBoot((principal) => {
     void askForWhatWasLeft(principal(), fetchOnce);
   }, scope);

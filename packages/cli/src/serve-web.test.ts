@@ -9,8 +9,11 @@ import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only
 import { join } from 'node:path';
 import { resetLifecycle } from '@ultimat3/core';
 import { cspHashSource } from '@ultimat3/http';
+import { clearRoutes } from '@ultimat3/render';
+import { resetAppLoad } from './app-load';
 import { processRoot } from './process-root-fixture';
 import { serveApp } from './serve';
+import { fixtureAppRoot } from './templates/island-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.serve-web-fixture'));
 const RENDER = join(import.meta.dir, '../../render/src/index.ts');
@@ -82,4 +85,80 @@ describe('integration · ROLE=web mounts the web surface', () => {
       resetLifecycle();
     }
   }, 120_000);
+});
+
+/** An installable app of one private page with one island, which is `source`. */
+const pageOf = (source: string) => [
+  { path: 'package.json', contents: JSON.stringify({ name: 'boot-fixture', version: '1.0.0' }) },
+  {
+    path: 'app.config.ts',
+    contents: `import { defineConfig } from '@ultimat3/core';
+const colors = { themeColor: '#111111', backgroundColor: '#ffffff' };
+export const config = defineConfig({
+  name: 'boot-fixture',
+  realtime: { enabled: true },
+  pwa: { enabled: true, name: 'Boot', offline: { fallback: '/offline' }, colors: { light: colors, dark: colors } },
+});
+`,
+  },
+  {
+    path: 'apps/web/app/notes/page.tsx',
+    contents: `import { defineRoute, island } from '@ultimat3/render';
+const Note = island({ src: './note.island.tsx' });
+export const config = defineRoute({
+  render: 'stream',
+  offline: 'network-only',
+  hydrate: 'idle',
+  budget: { js: '500kb' },
+  meta: () => ({ title: 'Notes', description: 'one island' }),
+});
+export const Page = () => <main><Note /></main>;
+`,
+  },
+  { path: 'apps/web/app/notes/note.island.tsx', contents: source },
+];
+
+const PAGE_BOOT = /\/_x\/assets\/page-boot\/[0-9a-f]+\.js/g;
+
+// Named by one line and precached by another: apart, a page opened offline asks for a boot nobody kept.
+describe('integration · the page boot a document names is the one its service worker keeps', () => {
+  test.each([
+    [
+      'reads',
+      "import { useRecord } from '@ultimat3/realtime';\nexport const mount = () => useRecord('note', 'n1');\n",
+    ],
+    [
+      'writes',
+      "import { useMutation } from '@ultimat3/realtime';\nexport const mount = () => useMutation({ name: 'saveNote' });\n",
+    ],
+  ])(
+    'in an app that %s',
+    async (does, source) => {
+      using app = await fixtureAppRoot(`serve-web-${does}`, pageOf(source));
+      const env = { NODE_ENV: 'test', ULTIMATE_STATE_DIR: join(app.path, '.x'), BUILD_ID: does };
+      const web = await serveApp({ root: app.path, env, role: 'web', port: 0, metricsPort: 0 });
+      try {
+        const text = async (path: string): Promise<string> => {
+          const response = await fetch(`${web.url}${path}`, { headers: { accept: '*/*' } });
+          expect([path, response.status]).toEqual([path, 200]);
+          return response.text();
+        };
+        const page = await text('/notes');
+        // `src` alone: a reader's tag also says where the other boot is, for a write left on the disk.
+        const named = new Set(
+          page.match(/ src="[^"]+"/g)?.flatMap((src) => src.match(PAGE_BOOT) ?? []),
+        );
+        expect(named.size).toBe(1);
+        expect(new Set((await text('/sw.js')).match(PAGE_BOOT))).toEqual(named);
+        const [boot = ''] = named;
+        expect((await text(boot)).includes('ultimate:outbox')).toBe(does === 'writes');
+      } finally {
+        await web.stop();
+        clearRoutes();
+        resetAppLoad();
+        resetLifecycle();
+      }
+    },
+    120_000,
+  );
 });

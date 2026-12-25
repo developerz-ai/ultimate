@@ -8,7 +8,6 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildIslands } from './island-bundle';
 import { clearIslandChunkCache } from './island-identity';
-import { OUTBOX_HOOKS } from './island-outputs';
 import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'queues'));
@@ -38,9 +37,13 @@ async function queues(names: readonly string[], persists = false): Promise<boole
 }
 
 describe('an app queues writes', () => {
-  test.each([...OUTBOX_HOOKS, 'pageOutbox'])('with %s in an island', async (name) => {
-    expect(await queues([name])).toBe(true);
-  });
+  // Written out: read from the list under test, a name taken off it would take its case along.
+  test.each(['useMutation', 'useOutbox', 'useRefusedWrites', 'pageOutbox'])(
+    'with %s in an island',
+    async (name) => {
+      expect(await queues([name])).toBe(true);
+    },
+  );
 
   // A root of its own: Bun remembers for the process that a directory held no `node_modules`.
   test('with a package that calls the hook for an island', async () => {
@@ -85,6 +88,12 @@ describe('an app whose hook the build cannot name', () => {
     const source =
       "import { useChannel } from '@ultimat3/realtime';\nexport const mount = async () => [useChannel, (await import('./later')).save()];\n";
     expect(await kept(source)).toBe(true);
+    // The hook decides it, not the `import()`: the same island with a chunk that only reads.
+    await write(
+      'apps/web/app/later.ts',
+      "import { useRecord } from '@ultimat3/realtime';\nexport const save = () => useRecord('note', 'n1');\n",
+    );
+    expect(await kept(source)).toBe(false);
   });
 
   test.each([

@@ -117,19 +117,19 @@ describe('which page boot a document names', () => {
   };
 
   test('the one with the outbox when an island of the app queues, or nobody said', () => {
-    expect(boot({ ...both, islandsQueue: () => true })).toContain('src="/boot.js"');
+    expect(boot({ ...both, queuesWrites: () => true })).toContain('src="/boot.js"');
     expect(boot(both)).toContain('src="/boot.js"');
     expect(boot(both)).not.toContain('reader');
   });
 
   test("the reader's when none does, naming where the outbox is", () => {
-    const html = boot({ ...both, islandsQueue: () => false });
+    const html = boot({ ...both, queuesWrites: () => false });
     expect(html).toContain('src="/reader.js"');
     expect(html).toContain('data-x-outbox="/boot.js"');
   });
 
   test('the one with the outbox beside a realtime that has no other', () => {
     const { readerBootUrl: _, ...older } = both.sync ?? { syncUrl: '', buildId: '' };
-    expect(boot({ ...both, sync: older, islandsQueue: () => false })).toContain('src="/boot.js"');
+    expect(boot({ ...both, sync: older, queuesWrites: () => false })).toContain('src="/boot.js"');
   });
 });

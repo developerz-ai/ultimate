@@ -1,7 +1,7 @@
 // The boot of an app no island of which reads the outbox. It carries none, so what is pinned here is
 // the write an earlier build left on the disk: its page fetches the outbox and delivers it, once.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { rescope } from '@ultimat3/core';
 import { CLIENT_PERSIST_META } from '@ultimat3/core/page';
 import { bootPage } from './boot';
@@ -147,6 +147,51 @@ describe('a queued write is on the disk with the rows it was made over', () => {
     // No wait: this is what a reload right after the write finds.
     expect((await disk.queue('p:u1'))?.mutations.map(({ key }) => key)).toEqual(['a']);
     expect((await disk.rows('p:u1')).get('posts')).toEqual({ p1: { id: 'p1', likeCount: 2 } });
+  });
+});
+
+// The rule is the page's, whichever boot it was served: what a person typed does not outlive them here.
+describe('a change of principal within the page wipes what the one before had queued', () => {
+  const error = { code: 'X_FORBIDDEN', cause: 'no', fix: 'ask' };
+
+  test.each([
+    ['the boot with the outbox', () => bootPage()],
+    ["the reader's boot", () => bootReader(() => undefined)],
+  ] as const)('with %s', async (_what, open) => {
+    rescope('u1');
+    const disk = seatDisk(memoryLocalStore());
+    await leave(disk, 'p:u1', left('refused', { status: 'failed', error }), left('unsent'));
+    await open();
+    await drain();
+    expect((await disk.queue('p:u1'))?.mutations).toHaveLength(2);
+    // Another tab of the next one, with the outbox: what it queues meanwhile is not this page's.
+    await leave(disk, 'p:u2', left('theirs'));
+    rescope('u2');
+    await drain();
+    expect(await disk.queue('p:u1')).toBeUndefined();
+    expect((await disk.queue('p:u2'))?.mutations.map(({ key }) => key)).toEqual(['theirs']);
+  });
+
+  test('a sign-out is one, and a disk that refuses the wipe is said, not thrown', async () => {
+    rescope('u1');
+    const disk = seatDisk(memoryLocalStore());
+    await leave(disk, 'p:u1', left('unsent'));
+    await bootReader(() => undefined);
+    rescope(null);
+    await drain();
+    expect(await disk.queue('p:u1')).toBeUndefined();
+
+    rescope('u1');
+    const refuses = new Error('the disk is full');
+    seatDisk(Object.assign(memoryLocalStore(), { wipe: () => Promise.reject(refuses) }));
+    const said = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      rescope('u2');
+      await drain();
+      expect(said).toHaveBeenCalledWith(refuses);
+    } finally {
+      said.mockRestore();
+    }
   });
 });
 

@@ -221,7 +221,7 @@ export async function devRouteTable(input: DevRouteTableInput): Promise<DevRoute
       ...(input.isr === undefined ? {} : { isr: input.isr }),
       resolveIsland: (file) => input.islands().resolverFor(file),
       realtimeIslands: () => input.islands().realtime,
-      islandsQueue: () => input.islands().queuesWrites,
+      queuesWrites: () => input.islands().queuesWrites,
       ...(sync.head === undefined ? {} : { sync: sync.head }),
       persisted: sync.persisted,
       ...(navigation.head === undefined ? {} : { navigation: navigation.head }),

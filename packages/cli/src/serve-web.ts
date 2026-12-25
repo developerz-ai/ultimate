@@ -189,7 +189,7 @@ export async function webSurface(
       root: options.root,
       resolveIsland: (file) => islands.resolverFor(file),
       realtimeIslands: () => islands.realtime,
-      islandsQueue: () => islands.queuesWrites,
+      queuesWrites: () => islands.queuesWrites,
       ...(sync.head === undefined ? {} : { sync: sync.head }),
       persisted: sync.persisted,
       ...(navigation.head === undefined ? {} : { navigation: navigation.head }),
