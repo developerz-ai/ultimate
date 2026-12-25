@@ -389,7 +389,7 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
   );
 
   test(
-    'a value in a card is as wide as its words, and two of them stand side by side',
+    'a value in a card is as wide as its words, and every node of it stands in the value’s column',
     async () => {
       await visit('table');
       const card = JSON.parse(
@@ -398,14 +398,16 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
             const box = (name) => document.querySelector('.' + name).getBoundingClientRect();
             return JSON.stringify({
               alone: box('alone').width, carded: box('carded').width,
-              one: box('one').top, two: box('two').top,
+              left: ['carded', 'one', 'two'].map((name) => box(name).left),
             });
           })()`),
         ),
-      ) as { alone: number; carded: number; one: number; two: number };
+      ) as { alone: number; carded: number; left: number[] };
       expect(card.alone).toBeGreaterThan(0);
       expect(card.carded).toBe(card.alone);
-      expect(card.two).toBe(card.one);
+      expect(new Set(card.left).size).toBe(1);
+      // Beside the label, not under it.
+      expect(card.left[0]).toBeGreaterThan(VIEWPORT.width / 3);
     },
     STEP_MS * 3,
   );

@@ -86,23 +86,17 @@ describe('DataTable, narrow tables collapse to labelled cards', () => {
     expect(labels).toEqual(['Name', 'Total', 'Name', 'Total']);
   });
 
-  test('the cell value still renders beside its label, in a box of its own', () => {
+  test('the cell value still renders beside its label', () => {
     expect(byTag(table(), 'td').map(cellValue)).toEqual(['alpha', '3', 'beta', '5']);
-    expect(withAttr(table(), 'data-value')).toHaveLength(4);
   });
 
   test('`narrow="scroll"` keeps the scrolling table and renders no label', () => {
     const nodes = table({ narrow: 'scroll' });
-    expect(withAttr(nodes, 'data-narrow').map((node) => node.props['data-narrow'])).toEqual([
-      'scroll',
-    ]);
+    expect(one(byTag(nodes, 'div'), 'wrap').props['data-narrow']).toBe('scroll');
     expect(
       byTag(nodes, 'td').flatMap((cell) => withAttr(nodesOf(cell.props['children']), 'data-label')),
     ).toEqual([]);
-    expect(withAttr(nodes, 'data-value')).toEqual([]);
-    expect(withAttr(table(), 'data-narrow').map((node) => node.props['data-narrow'])).toEqual([
-      'cards',
-    ]);
+    expect(one(byTag(table(), 'div'), 'wrap').props['data-narrow']).toBe('cards');
   });
 });
 
@@ -196,10 +190,11 @@ function labelText(th: RenderNode): unknown {
   return Array.isArray(inner) ? inner[0] : inner;
 }
 
-/** A cell's value: what stands beside its card label, or all of a cell that has none. */
+/** A cell's content with its card label taken out. */
 function cellValue(cell: RenderNode): unknown {
   const children = cell.props['children'];
-  const nodes = Array.isArray(children) ? children : [children];
-  const value = nodes.find((node) => isRenderNode(node) && node.props['data-value'] !== undefined);
-  return isRenderNode(value) ? value.props['children'] : children;
+  const rest = (Array.isArray(children) ? children : [children]).filter(
+    (child) => !(isRenderNode(child) && child.props['data-label'] !== undefined),
+  );
+  return rest.length === 1 ? rest[0] : rest;
 }

@@ -39,7 +39,7 @@ dash, a pattern, a label — never a ninth hue.
 
 Scales: `--space-*` (4px base), `--stroke-*` (line weights: `hairline thick heavy`), `--text-*` (fluid `clamp()`), `--radius-*`,
 `--shadow-*` (themed — dark gets deeper, higher-alpha shadows), `--duration-*`,
-`--easing-*`, `--z-*` (named ladder, no magic numbers), `--touch-target` (44px, as `2.75rem`).
+`--easing-*`, `--z-*` (named ladder, no magic numbers), `--touch-target` (44px, as `2.75rem`), `--touch-bar` (the phone's bottom bar).
 
 | Shadow rung (`t.shadow('…')`) | What it is |
 |---|---|

@@ -1,13 +1,13 @@
-// Where a stack of toasts rests beside the bars at its edge of the window, and that the bars it
-// looks for are marked. That it is measured at the right moments is
+// Where a stack of toasts rests beside the bars at its edge of the window, when that is measured, and
+// that the bars it looks for are marked. That a press reaches every control then is
 // `packages/cli/e2e/ui-mobile-frame.e2e.test.ts`'s, in a real browser.
 
 import '../theme/ambient';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { renderNodes, withAttr } from '@ultimat3/core/render-nodes';
 import { AppShell } from '../components/AppShell';
 import { BulkBar } from '../components/BulkBar';
-import { restingDistance } from './edge-bars';
+import { restingDistance, restOnBars } from './edge-bars';
 
 const WINDOW = 844;
 const NAV = { near: 0, far: 56 };
@@ -50,4 +50,95 @@ test('the bars a toast stays clear of are marked: the header, the bottom bar, a 
   // A header that scrolls away stands at no edge.
   expect(marked(renderNodes(AppShell, { ...shell, stickyHeader: false }))).toBe(0);
   expect(marked(renderNodes(BulkBar, {}))).toBe(1);
+});
+
+describe('restOnBars', () => {
+  const NAMES = ['document', 'ResizeObserver', 'addEventListener', 'removeEventListener'] as const;
+  const real = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  afterEach(() => {
+    NAMES.forEach((name, at) => {
+      const was = real[at];
+      if (was === undefined) Reflect.deleteProperty(globalThis, name);
+      else Object.defineProperty(globalThis, name, was);
+    });
+  });
+
+  /** A phone's window with the navigation at its lower edge, and a region that holds `toasts`. */
+  const phone = (toasts: { shown: boolean }) => {
+    const heard = new Map<string, () => void>();
+    const observed: unknown[] = [];
+    let reads = 0;
+    const box = (top: number, bottom: number) => ({
+      getBoundingClientRect: () => {
+        reads += 1;
+        return { top, bottom, height: bottom - top };
+      },
+    });
+    const nav = box(788, 844);
+    const styles = new Map<string, string>();
+    const region = {
+      ...box(0, 90),
+      querySelector: () => (toasts.shown ? {} : null),
+      style: { setProperty: (name: string, value: string) => styles.set(name, value) },
+    } as unknown as HTMLElement;
+    const stub = (name: (typeof NAMES)[number], value: unknown): void => {
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    };
+    stub('document', {
+      querySelectorAll: () => [nav],
+      documentElement: { clientHeight: WINDOW },
+    });
+    stub('addEventListener', (type: string, run: () => void) => heard.set(type, run));
+    stub('removeEventListener', (type: string) => heard.delete(type));
+    stub(
+      'ResizeObserver',
+      class {
+        observe(target: unknown): void {
+          observed.push(target);
+        }
+        disconnect(): void {
+          observed.length = 0;
+        }
+      },
+    );
+    return { heard, observed, styles, region, nav, reads: () => reads };
+  };
+
+  test('a page with no toast is never measured, however much it scrolls', () => {
+    const { heard, region, styles, reads } = phone({ shown: false });
+    restOnBars(region, 'end');
+    heard.get('scroll')?.();
+    heard.get('resize')?.();
+    expect(reads()).toBe(0);
+    expect(styles.size).toBe(0);
+  });
+
+  test('a toast is placed beyond the bar at its own edge, and the bar is watched for its size', () => {
+    const toasts = { shown: true };
+    const lower = phone(toasts);
+    restOnBars(lower.region, 'end');
+    lower.heard.get('scroll')?.();
+    expect(lower.styles.get('--toast-rests')).toBe('56px');
+    expect(lower.observed).toContain(lower.nav);
+    const upper = phone(toasts);
+    restOnBars(upper.region, 'start');
+    upper.heard.get('scroll')?.();
+    // The navigation is at the other edge: nothing is in the way.
+    expect(upper.styles.get('--toast-rests')).toBe('0px');
+  });
+
+  test('stopped, it hears and watches nothing any more', () => {
+    const { heard, observed, region } = phone({ shown: true });
+    const stop = restOnBars(region, 'end');
+    expect([...heard.keys()].sort()).toEqual(['resize', 'scroll']);
+    stop();
+    expect([heard.size, observed.length]).toEqual([0, 0]);
+  });
+
+  test('a browser with no observer leaves the region at the edge, and listens to nothing', () => {
+    const { heard, region } = phone({ shown: true });
+    Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    restOnBars(region, 'end')();
+    expect(heard.size).toBe(0);
+  });
 });
