@@ -83,6 +83,18 @@ describe('unit · ci.yml · the gate in parts is still the gate', () => {
     expect(step?.env?.['PART']).toBe(expr('matrix.part'));
   });
 
+  // 2026-12-25: a runner eight times slower than the others. The limit of `live` was 15 minutes and
+  // the job's 10, so GitHub cancelled the part, and it looked like a test that hangs: its log named
+  // neither a file nor the pace of the machine.
+  test('each part ends itself before its job does, counted from the start of the job', () => {
+    const gate = job('gate');
+    const [first] = gate.steps ?? [];
+    const seconds = Number(gate['timeout-minutes']) * 60;
+    expect(first?.run).toBe(`echo "JOB_ENDS=$(($(date +%s) + ${seconds}))" >> "$GITHUB_ENV"`);
+    // A minute: the kill, the document and its upload take a few seconds of it.
+    expect(runsOf(gate)).toContain('--within "$((JOB_ENDS - $(date +%s) - 60))"');
+  });
+
   test('a red part still hands the verdict its document, and does not cancel the others', () => {
     const upload = (job('gate').steps ?? []).find((step) =>
       text(step.uses).startsWith('actions/upload-artifact@'),
