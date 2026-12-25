@@ -19,7 +19,8 @@ import {
   OTHER,
   TABLE,
 } from './row-security-escape-fixture';
-import { APP_ROLE, assumeRole, ensureRowSecurityRoles } from './row-security-roles';
+import { APP_ROLE, assumeRole } from './row-security-roles';
+import { ensureRolesOnServer } from './row-security-roles-fixture';
 import { tenantPoliciesIn } from './row-security-written';
 import { raw } from './sql';
 import { statementsOf } from './statement-split';
@@ -78,7 +79,7 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
     server = postgresClient({ url: url ?? '', role: 'migrate', profile: { max: 1 } });
     await server.execute(raw(`create database "${SCRATCH}"`));
     owner = connect();
-    await ensureRowSecurityRoles(owner);
+    await ensureRolesOnServer(server, owner);
     for (const statement of escapeSchema(APP_ROLE)) await owner.execute(raw(statement));
     app = connect();
     await assumeRole(app, APP_ROLE);

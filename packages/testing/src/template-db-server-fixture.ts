@@ -60,6 +60,7 @@ interface AcquireOptions {
   readonly admin?: string;
   readonly connect?: (url: string) => SqlRunner;
   readonly migrate?: (url: string) => Promise<void>;
+  readonly rowSecurity?: boolean;
   readonly lockWaitMs?: number;
 }
 
@@ -68,7 +69,12 @@ export const acquire = (
   options: AcquireOptions = {},
 ): Promise<WorkerDatabase> =>
   acquireWorkerDatabase(
-    { adminUrl: options.admin ?? adminUrl, templateName, migrate: options.migrate ?? migrate },
+    {
+      adminUrl: options.admin ?? adminUrl,
+      templateName,
+      migrate: options.migrate ?? migrate,
+      rowSecurity: options.rowSecurity,
+    },
     {
       env: { ULTIMATE_TEST_WORKER: String(options.worker ?? 1) },
       ...(options.lockWaitMs === undefined ? {} : { lockWaitMs: options.lockWaitMs }),
