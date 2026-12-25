@@ -64,6 +64,7 @@ describe('unit · outbound · where a redirect pointed', () => {
         return response;
       }, 'error');
       expect(went.code).toBe('X_OUTBOUND_TRANSPORT_REDIRECTED');
+      expect(went.meta).toMatchObject({ location: 'https://other.test', sameOrigin: false });
       expect(went.text).not.toContain(VALUE);
       // A hop the screen refuses is named by its origin too.
       const hop = await saidOf(
