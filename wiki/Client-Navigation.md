@@ -249,7 +249,7 @@ a long press — never skips it, so named elements finish their glide (`As of 20
 | scroll | top on a new page; the fragment's element for `#id`; back AND forward restore the saved position (saved as the visitor scrolls), and so do a reload and a Back that is a full document load (`As of 2026-10-02`). Always `instant`, whatever `scroll-behavior` says |
 | focus | moved to the new page's `<main>` (else its first `<h1>`), `tabindex="-1"` added if needed. A `refresh()` keeps it where it was ([below](#refresh-is-the-same-page)) |
 | announcement | the new `document.title`, in a polite `aria-live` region the router owns. A `refresh()` announces nothing |
-| progress | `data-x-navigating` on `<html>` once a navigation runs past 150 ms. No bundled UI: style it, e.g. `html[data-x-navigating] main { opacity: 0.6 }` inside `prefers-reduced-motion: no-preference` |
+| progress | `data-x-navigating` on `<html>` once a navigation runs past 150 ms, a `refresh()` the page asks for included. Not for `scheduleRefresh()`: the visitor waits for nothing. No bundled UI: style it, e.g. `html[data-x-navigating] main { opacity: 0.6 }` inside `prefers-reduced-motion: no-preference` |
 
 ## Prefetch
 
@@ -557,6 +557,9 @@ any number of calls while one runs owe exactly one more. It is held — owed, pa
 | a navigation runs (`data-x-navigating`) | after it |
 | within `QUIET_MS` (1 s) of a scroll, wheel, key or press | 1 s after the last one |
 | a press is down | on release, or 10 s after it (a lost `pointerup`) |
+
+How long the answer takes is no reason to hold it: a page on a slow line is re-read once per change
+too (`packages/render/src/navigation-refresh-idle.test.ts`).
 
 After a lost session (`sessionIsLost()`, [Client data](Client-Data)) it does nothing, ever. Without
 the router it does nothing — the difference from `refresh()`. Its state is on `window` under
