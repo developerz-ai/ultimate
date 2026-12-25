@@ -41,6 +41,24 @@ describe('armRowSecurity', () => {
     expect(pool.texts).toEqual([]);
     expect(db()).toBe(pool);
   });
+
+  test('a part of the pool is kept for framed reads, once the role has passed and only then', async () => {
+    const asked: string[] = [];
+    const splitting = (superuser: boolean) =>
+      Object.assign(roleIs(superuser), {
+        keepForFramedReads: () => asked.push(superuser ? 'superuser' : 'app') > 0,
+      });
+    setDbClient(splitting(true));
+    await expect(armRowSecurity(true)).rejects.toMatchObject({
+      code: 'X_DB_ROW_SECURITY_BYPASSED',
+    });
+    await armRowSecurity(false);
+    expect(asked).toEqual([]);
+    setDbClient(splitting(false));
+    const undo = await armRowSecurity(true);
+    await undo();
+    expect(asked).toEqual(['app']);
+  });
 });
 
 describe('rowSecurityDeclared', () => {

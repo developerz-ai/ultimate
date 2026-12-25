@@ -321,6 +321,7 @@ commit what it writes, ship. The drop is its own non-transactional migration.
 |---|---|
 | `enableRowSecuritySql(table, column, type)` | `enable` + `force` + one `ultimate_tenant` policy: `using` and `with check` both `case when (select current_setting('x.cross', true)) = 'on' then true else column = (select nullif(current_setting('x.tenant', true), '')::type) end`. Unset matches nothing. Each setting is a subquery (`As of 2026-12`), so Postgres reads it once per statement and not once per row, and a statement or cursor keeps the tenant it had at its first row. A `case` and not an `or` (`As of 2026-11`): the same rows, but the planner's guess for an `or` turned a tenant's keyset page into a bitmap scan and a sort; a `case` keeps the ordered index scan. A table with an older text (the `or`, or the `case` read per row) is no drift, lets another tenant's rows out of a statement that changes the tenant half way, and gets this text from the next `x db gen` |
 | `rowSecureClient(client)` · `rowSecureClientWithReach(client, reach)` | a statement sent outside a transaction while the provider has a tenant is wrapped: `BEGIN [READ ONLY]; select set_config(…)`, the statement, `COMMIT`; the second skips it only for a statement the repository generated (inside `withStatementAttribution`; raw `sql` is wrapped always) and when `reachesRowSecurity(text, reach())` proves it a plain `select` of tables `open` lists, calling only pure built-ins (`row-security-calls.ts`), all ASCII, naming nothing in `guarded`. `reach()` answering `undefined`, or the first: every one is wrapped |
+| `client.keepForFramedReads()` · `client.readFramed(settings, fragment, inThree)` | the wrapped bare READ in one round trip (`As of 2026-12-25`, `prepared-reads.ts`): `BEGIN READ ONLY`, the settings, the read and `COMMIT` in one flush, every value bound, on connections that prepare. The first takes them out of the pool's `max` ([below](#a-quarter-of-a-serving-pool-reads-in-one-round-trip)); the boot with `database.rowSecurity` calls it. `inThree()` is the usual three messages: no such connection free, a text not yet warm, more than one statement in it, or a plan a migration changed. `db.statement` shows the read alone |
 | `rowSecurityReachOf(client)` | the catalog, read as the serving role: `open` (tables with row security off), `guarded` (tables with it on, views, materialized and foreign tables, the app schemas' functions not in C), `typesRunCode` (an app cast or operator written in SQL, or an app domain with a CHECK, exists: every bare statement is framed) |
 | `watchRowSecurityReach(client)` | that reading kept current: `LISTEN x_schema_changed`, which `migrate()` and `rollback()` send with each migration's commit (`announceSchemaChange`); on it, or a re-dialled session, the reading is dropped at once (every bare statement framed) and read again. No LISTEN, or `pooler: 'transaction'`: `current()` is always `undefined` |
 | `sentAs(wire, shown)` (internal, `statement-shown.ts`) | the BEGIN batch's spliced text goes on the wire only; spans, `db.statement` text, error excerpts and the sweep read its bound twin (`db.statement.values` carries the values, as for any bound statement). Postgres's own `log_statement` logs the wire text, value included |
@@ -687,6 +688,21 @@ slots its registered jobs' queues add (`db.pool.grown`) — one pool only: a pri
 (`DATABASE_REPLICA_URL`) or PGlite has no `grow`, so it stays at the size the boot built; a number
 the operator set is only warned.
 `worker-pool.live.test.ts` (`@ultimat3/jobs`) holds 8 slots and runs the three through a barrier.
+
+<a id="a-quarter-of-a-serving-pool-reads-in-one-round-trip"></a>
+**A quarter of a serving pool reads in one round trip** (`As of 2026-12-25`), with
+`database.rowSecurity`. Without it one bare read is three: `BEGIN` with the tenant, the read,
+`COMMIT`. `Bun.SQL` sends statements together only on a connection that prepares them, so
+`client.keepForFramedReads()` splits the pool: `web` at 20 is 15 as before and 5 that prepare. The
+server still sees at most `max`.
+
+| | |
+|---|---|
+| who is split | `web` and `sync`, from `max: 8` up, with no `DATABASE_POOLER`. A worker is not: its pool is exactly its slots and `WORKER_POOL_RESERVE` |
+| when a read goes there | one of the connections is free (it never waits for one) and the text was read twice per connection since the last quiet `idleTimeoutMs`: its first use on a connection is seven round trips |
+| a migration under a warm connection | Postgres refuses the changed plan (`0A000`, by the routine that raises it) before the read runs, and it is sent once more in three messages. Nobody sees it |
+| the plan | made for each read's own values (`plan_cache_mode = force_custom_plan`), as for the unnamed statements beside it: one tenant's plan is never another's |
+| a refusal | the caller's. The answer to `COMMIT` says the transaction ended; without one the connections are closed, never handed on |
 
 **`acquireTimeoutMs` bounds a plain statement and `reserve()` alike** (`As of 2026-11-02`, for the
 statement), because queueing turns exhaustion into a hang: `/readyz`'s `select 1` joins the same
