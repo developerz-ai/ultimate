@@ -294,7 +294,7 @@ jobs:
       - name: test Postgres, in RAM, and the refs the scripts tests read
         if: steps.select.outputs.any == 'true'
         run: |
-          docker compose -f docker/docker-compose.test.yml up -d --wait postgres
+          docker/ci/test-services.sh postgres
           grep -E '^TEST_DATABASE_URL=' docker/test-services.env >> "$GITHUB_ENV"
           refs=""
           for tag in $(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
@@ -357,7 +357,7 @@ jobs:
       - name: test Postgres, in RAM, and the refs the scripts tests read
         if: steps.due.outputs.due == 'true'
         run: |
-          docker compose -f docker/docker-compose.test.yml up -d --wait postgres
+          docker/ci/test-services.sh postgres
           grep -E '^TEST_DATABASE_URL=' docker/test-services.env >> "$GITHUB_ENV"
           refs=""
           for tag in $(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
@@ -424,8 +424,8 @@ jobs:
   # `fail-fast: false`: a red part must not cancel the others. An agent fixing three things needs
   # all three findings from one run, which is the rule `x verify` itself runs every step under.
   #
-  # SERVICES are started by `docker compose` from docker/docker-compose.test.yml, not declared as
-  # `services:` here, for three reasons. A `services:` container takes no command, so `wal_level`
+  # SERVICES are started by `docker/ci/test-services.sh` from docker/docker-compose.test.yml, not
+  # declared as `services:` here, for three reasons. A `services:` container takes no command, so `wal_level`
   # and JetStream had to be `docker run` by hand in a step anyway — two mechanisms for one job. A
   # part starts only what its steps read, and `services:` cannot be conditional on a matrix value.
   # And it is the file a laptop starts, so a suite cannot be green here against a server nobody
@@ -566,7 +566,7 @@ jobs:
           # $SERVICES is a list of compose service names, split on purpose; the inner script is
           # single-quoted because ITS shell expands "$@" and $RUNNER_TEMP, not this one.
           # shellcheck disable=SC2086,SC2016
-          nohup bash -c 'time docker compose -f docker/docker-compose.test.yml up -d --wait "$@"; echo $? > "$RUNNER_TEMP/services.exit"' \
+          nohup bash -c 'time docker/ci/test-services.sh "$@"; echo $? > "$RUNNER_TEMP/services.exit"' \
             services $SERVICES > "$RUNNER_TEMP/services.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/services.pid"
       # `scripts/budget-raises.ts` compares every route budget with origin/main, this run's base
@@ -1510,7 +1510,7 @@ jobs:
         run: |
           # Single-quoted on purpose: the inner shell expands $RUNNER_TEMP, not this one.
           # shellcheck disable=SC2016
-          nohup bash -c 'docker compose -f docker/docker-compose.test.yml up -d --wait postgres postgres-tls nats; echo $? > "$RUNNER_TEMP/services.exit"' \
+          nohup bash -c 'docker/ci/test-services.sh postgres postgres-tls nats; echo $? > "$RUNNER_TEMP/services.exit"' \
             > "$RUNNER_TEMP/services.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/services.pid"
       - uses: ./.github/actions/setup

@@ -113,11 +113,11 @@ jobs:
           SERVICES: ${{ matrix.part.services }}
           URLS: ${{ matrix.part.urls }}
         run: |
-          files=(-f docker/docker-compose.test.yml)
-          [ ! -f "$RUNNER_TEMP/compat-compose.yml" ] || files+=(-f "$RUNNER_TEMP/compat-compose.yml")
+          files=docker/docker-compose.test.yml
+          [ ! -f "$RUNNER_TEMP/compat-compose.yml" ] || files="$files:$RUNNER_TEMP/compat-compose.yml"
           # $SERVICES is a list of compose service names, split on purpose.
           # shellcheck disable=SC2086
-          docker compose "${files[@]}" up -d --wait $SERVICES
+          COMPOSE_FILE="$files" docker/ci/test-services.sh $SERVICES
           grep -E "^(${URLS})=" docker/test-services.env >> "$GITHUB_ENV"
       # `pipefail`: without it `tee` decides the step's exit, a red cell reads green, and the run's
       # conclusion — what the health row reads — lies.

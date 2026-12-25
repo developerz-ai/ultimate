@@ -71,7 +71,7 @@ jobs:
       # The file a laptop starts; `--wait` returns once every healthcheck passed.
       - name: test services, in RAM
         run: |
-          docker compose -f docker/docker-compose.test.yml up -d --wait
+          docker/ci/test-services.sh
           grep -E '^TEST_[A-Z_]+=' docker/test-services.env >> "$GITHUB_ENV"
       - name: one shuffled round
         env:
