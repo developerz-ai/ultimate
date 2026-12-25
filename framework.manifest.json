@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "3671c78c2f7691fca0f93ec253579564683c12ba4e74d04cfd989be302f2d7d5",
+  "buildId": "41e9d584c55ce0bc0c5c9c0daa67955994fc6795fdb5011d32c3ec5837c7e46b",
   "tiers": {
     "0": [
       "core",
@@ -6908,6 +6908,11 @@
     },
     {
       "code": "X_TEST_PROPERTY_FAILED",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_EVENT_FAILED",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
     },

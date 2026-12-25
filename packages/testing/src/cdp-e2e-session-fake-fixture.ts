@@ -42,6 +42,11 @@ export interface FakeOptions {
     readonly registrations: readonly unknown[];
     readonly versions: readonly unknown[];
   };
+  /**
+   * Whether a push sent is reported as handed over and ended well, as Chrome does AFTER its call has
+   * answered. `false`: the test emits what the browser reports (`pushEvent`).
+   */
+  readonly pushesEnd?: boolean;
 }
 
 interface Page {
@@ -62,6 +67,28 @@ export const confirming = (params: Record<string, unknown>): boolean | undefined
   if (expression.startsWith('navigator.onLine === false')) return false;
   return undefined;
 };
+
+/**
+ * Chrome's report on a push event: `dispatched` with its payload (none for an empty message),
+ * `completed` with its status. The event and its params, as `emit` takes them.
+ */
+export const pushEvent = (
+  registrationId: string,
+  what: 'dispatched' | 'completed',
+  value: string,
+): [string, Record<string, unknown>] => [
+  'BackgroundService.backgroundServiceEventReceived',
+  {
+    backgroundServiceEvent: {
+      service: 'pushMessaging',
+      serviceWorkerRegistrationId: registrationId,
+      eventName: `Push event ${what}`,
+      instanceId: '',
+      eventMetadata:
+        value === '' ? [] : [{ key: what === 'dispatched' ? 'Payload' : 'Status', value }],
+    },
+  },
+];
 
 /** A connection that records every call and lets the test fire events at the session. */
 export function fake(options: FakeOptions = {}): {
@@ -141,6 +168,13 @@ export function fake(options: FakeOptions = {}): {
           emit('ServiceWorker.workerRegistrationUpdated', workers, sessionId);
           emit('ServiceWorker.workerVersionUpdated', workers, sessionId);
           signal(`reported:${sessionId}`).resolve();
+        }, 0);
+      }
+      if (method === 'ServiceWorker.deliverPushMessage' && options.pushesEnd !== false) {
+        const id = String(params['registrationId']);
+        setTimeout(() => {
+          emit(...pushEvent(id, 'dispatched', String(params['data'])), sessionId);
+          emit(...pushEvent(id, 'completed', 'Success'), sessionId);
         }, 0);
       }
       if (method === 'Network.emulateNetworkConditions') {
