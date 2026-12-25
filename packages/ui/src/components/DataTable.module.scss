@@ -225,6 +225,19 @@ $lg: map.get(t.$breakpoints, 'lg');
 
     // A grid makes a block of each child and stretches it: a badge filled the column, and a second
     // node stood under the label. Each stands in the value's column, as wide as it is in the table.
+    // Said by the cell as well, for a value with no box of its own (`ConfirmDialog`'s button).
+    .cell {
+      justify-items: start;
+    }
+
+    .cell.numeric {
+      justify-items: end;
+    }
+
+    .cell > [data-label] {
+      justify-self: start;
+    }
+
     .cell > [data-label] ~ :global(*) {
       grid-column: 2;
       justify-self: start;

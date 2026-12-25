@@ -19,6 +19,7 @@ import {
   AppShell,
   Badge,
   BottomNav,
+  ConfirmDialog,
   DataTable,
   Drawer,
   NavList,
@@ -34,6 +35,10 @@ const PLACES = [
   { label: 'Settings', href: '/settings', icon: '·' },
 ];
 
+const Asked = (props) => (
+  <ConfirmDialog class={props.class} trigger="Stop run" title="Stop it?" consequence="It ends." confirmLabel="Stop" action="/stop" />
+);
+
 const Selectable = (props) => (
   <AppShell
     stickyHeader={props.sticky}
@@ -42,6 +47,7 @@ const Selectable = (props) => (
     bottomNav={<BottomNav items={PLACES} currentHref="/runs" />}
   >
     <p><Badge class="alone">Ready</Badge></p>
+    <p><Asked class="asked-alone" /></p>
     <DataTable
       caption="Runs"
       rows={Array.from({ length: 30 }, (_, i) => ({ id: 'run-' + i }))}
@@ -50,6 +56,7 @@ const Selectable = (props) => (
         { key: 'id', header: 'Id', cell: (row) => row.id },
         { key: 'state', header: 'State', cell: () => <Badge class="carded">Ready</Badge> },
         { key: 'links', header: 'Links', cell: () => [<a class="one" href="#a">Log</a>, ' ', <a class="two" href="#b">Diff</a>] },
+        { key: 'stop', header: 'Stop', cell: (row) => (row.id === 'run-0' ? <Asked class="asked" /> : '') },
       ]}
       selection={{
         name: 'ids',

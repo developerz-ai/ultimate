@@ -346,13 +346,17 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
             const box = (name) => document.querySelector('.' + name).getBoundingClientRect();
             return JSON.stringify({
               alone: box('alone').width, carded: box('carded').width,
-              left: ['carded', 'one', 'two'].map((name) => box(name).left),
+              buttonAlone: box('asked-alone > button').width, button: box('asked > button').width,
+              left: ['carded', 'one', 'two', 'asked > button'].map((name) => box(name).left),
             });
           })()`),
         ),
-      ) as { alone: number; carded: number; left: number[] };
+      ) as Record<'alone' | 'carded' | 'buttonAlone' | 'button', number> & { left: number[] };
       expect(card.alone).toBeGreaterThan(0);
       expect(card.carded).toBe(card.alone);
+      // `ConfirmDialog` has no box of its own: its button is the cell's to place.
+      expect(card.buttonAlone).toBeGreaterThan(0);
+      expect(card.button).toBe(card.buttonAlone);
       expect(new Set(card.left).size).toBe(1);
       // Beside the label, not under it.
       expect(card.left[0]).toBeGreaterThan(VIEWPORT.width / 3);
