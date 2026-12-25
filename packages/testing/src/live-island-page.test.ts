@@ -1,7 +1,7 @@
 // The page double an app's live-island test stands on, driven by the realtime client itself: the
 // real `useQuery` dials it, speaks frames through it, and finds no page once it is disposed.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { PROTOCOL_VERSION, useQuery } from '@ultimat3/realtime';
 import { installPageRuntime } from '@ultimat3/realtime/page-runtime';
 import type { LiveIslandPage } from './live-island-page';
@@ -77,18 +77,32 @@ describe('liveIslandPage', () => {
     expect((refused as { fix: string }).fix).toContain('globals: { WebSocket: page.WebSocket }');
   });
 
-  // An idle loop runs 200 turns in about a millisecond, and a dial may wait on a file or a fetch.
+  // An idle loop runs hundreds of turns in a millisecond, and a dial may wait on a file or a fetch.
+  // The dial comes once accept() has itself asked for 300 ms, so a slow machine delays both alike.
   test('accept() waits for the dial in real time, however many turns the loop makes of it', async () => {
     const opened = open();
-    const dialling = (async () => {
-      for (let turn = 0; turn < 250; turn += 1) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const native = globalThis.setTimeout;
+    const dialled: ReturnType<typeof useQuery>[] = [];
+    let asked = 0;
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms = 0,
+    ) => {
+      asked += ms;
+      if (asked >= 300) {
+        timers.mockRestore();
+        dialled.push(useQuery({ name: 'feed', live: true }, {}));
       }
-      return useQuery({ name: 'feed', live: true }, {});
-    })();
-    const socket = await opened.accept();
-    expect(socket.frames().map((frame) => frame.type)).toEqual(['hello', 'subscribe']);
-    (await dialling).release();
+      return native(run, ms);
+    }) as typeof setTimeout);
+    try {
+      const socket = await opened.accept();
+      expect(socket.frames().map((frame) => frame.type)).toEqual(['hello', 'subscribe']);
+      expect(dialled).toHaveLength(1);
+    } finally {
+      timers.mockRestore();
+      for (const list of dialled) list.release();
+    }
   });
 
   test('accept() on a socket nothing subscribes on is refused, never answered', async () => {

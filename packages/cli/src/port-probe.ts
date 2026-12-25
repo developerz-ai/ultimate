@@ -4,8 +4,11 @@
 
 import { stringField } from '@ultimat3/core';
 
-/** Only a taken port counts: a machine without IPv6 refuses `::1` too, and nobody holds it there. */
-const takenOn = (hostname: string, port: number): boolean => {
+/**
+ * Whether somebody has `port` on that one address (`dev-loopback.ts` asks it of both of `localhost`'s).
+ * Only a taken port counts: a machine without IPv6 refuses `::1` too, and nobody holds it there.
+ */
+export const takenOn = (hostname: string, port: number): boolean => {
   try {
     Bun.serve({ hostname, port, fetch: () => new Response('') }).stop(true);
     return false;

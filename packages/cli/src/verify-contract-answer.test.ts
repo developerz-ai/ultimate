@@ -139,6 +139,28 @@ describe('contract-diff · the shape of an answer', () => {
     });
   });
 
+  test.each([
+    [10, ''],
+    [11, ' (+1 more)'],
+  ])(
+    '%i changes that wait: ten are told, the rest counted, and `meta.changes` holds each',
+    async (count, rest) => {
+      const members = Array.from({ length: count }, (_, at) => `m${at}`);
+      const row = (of: AnySchema): Row =>
+        t.object({ id: t.uuid, ...Object.fromEntries(members.map((name) => [name, of])) });
+      const dir = await committed(built(row(t.string), plain));
+      const outcome = await contractDiffOutcome(dir, exec, built(row(t.date), plain));
+      expect(outcome.ok).toBe(true);
+      const [finding] = outcome.findings;
+      expect(finding?.cause).toStartWith(`${count} change(s)`);
+      expect(finding?.cause.split('; ')).toHaveLength(10);
+      expect(finding?.cause).toEndWith(`type string -> date-time${rest}`);
+      const detail = 'type string -> date-time';
+      const changes = members.sort().map((name) => ({ path: `queries.feed.rows.${name}`, detail }));
+      expect(finding?.meta).toEqual({ changes });
+    },
+  );
+
   test('an upgrade alone: the file 33.2.0 wrote is neither stale nor warned of', async () => {
     const now = built(posts.$schema, posts.$schema);
     const before = as332(now);

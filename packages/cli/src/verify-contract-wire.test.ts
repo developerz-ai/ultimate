@@ -20,6 +20,7 @@ import {
   objectSpec,
   promised,
   type Random,
+  ROW,
   type Spec,
   schemaOf,
   seeded,
@@ -73,10 +74,9 @@ function build(input: AnySchema, output: AnySchema, answer: (read: unknown) => u
   return { manifest, send, client, url: `${BASE}${route.path}` };
 }
 
-const takes = async (app: ReturnType<typeof build>, body: object): Promise<boolean> => {
-  const headers = { 'content-type': 'application/json' };
-  return (await app.send(app.url, { method: 'POST', headers, body: JSON.stringify(body) })).ok;
-};
+const JSON_BODY = { 'content-type': 'application/json' };
+const takes = async (app: ReturnType<typeof build>, body: object): Promise<boolean> =>
+  (await app.send(app.url, { method: 'POST', headers: JSON_BODY, body: JSON.stringify(body) })).ok;
 
 /** Said at all: refused, or told as what the next major refuses. */
 const told = (before: Manifest, after: Manifest): boolean => {
@@ -150,15 +150,22 @@ describe('contract-diff · no break on the wire goes untold', () => {
         value = valueFor(random, [after, before]);
         // Every other client reads the body, where the old document says it is.
         let body: unknown;
+        let refusal: unknown;
         const typed = await old
           .client(async (url, init) => {
             const response = await now.send(url, init);
             if (response.ok) body = await response.clone().json();
             return response;
           })({})
-          .catch(() => undefined);
+          .catch((error: unknown) => {
+            refusal = error;
+          });
         // The handler answered what today's own schema refuses: no answer to read.
-        if (typed === undefined) continue;
+        if (body === undefined) continue;
+        if (refusal !== undefined) {
+          how = `the old client refused ${JSON.stringify(body)}: ${String(refusal)}`;
+          break;
+        }
         const was = await old
           .client(old.send)({})
           .catch(() => undefined);
@@ -203,7 +210,7 @@ describe('contract-diff · no break on the wire goes untold', () => {
               headers: { 'content-type': 'application/x-www-form-urlencoded' },
               body: new URLSearchParams(value as Record<string, string>).toString(),
             }
-          : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) };
+          : { headers: JSON_BODY, body: JSON.stringify(value) };
         const was = await reads(old, init);
         if (was === undefined) continue;
         const is = await reads(now, init);
@@ -242,11 +249,33 @@ describe('contract-diff · no break on the wire goes untold', () => {
     expect(told(old.manifest, now.manifest)).toBe(false);
   });
 
-  test('the two the schemas could not show', async () => {
+  test('the two the schemas could not show: an instant', async () => {
     const { client, manifest } = build(t.object({}), t.object({ at: t.string }), () => ({}));
     const dated = build(t.object({}), t.object({ at: t.date }), () => ({ at: new Date(AT) }));
     expect(await client(dated.send)({})).toEqual({ at: new Date(AT) });
     expect(told(manifest, dated.manifest)).toBe(true);
+  });
+
+  test('and an entity row, where a hand-written object with its members was', async () => {
+    const answer = () => ROW;
+    // `min(0)`: an entity's text may be empty, so nothing but the envelope moves here.
+    const plain = build(t.object({}), t.object({ id: t.uuid, title: t.string.min(0) }), answer);
+    const row = build(t.object({}), schemaOf({ k: 'row' }), answer);
+    const bodies = [plain, row].map(async (app) =>
+      (await app.send(app.url, { method: 'POST', body: '{}', headers: JSON_BODY })).json(),
+    );
+    const [bare, enveloped] = await Promise.all(bodies);
+    expect(bare).toEqual(ROW);
+    expect(enveloped).toMatchObject({ data: ROW, records: expect.anything() });
+    // The typed client takes the envelope off, so only who reads the body met it.
+    expect(await plain.client(row.send)({})).toEqual(ROW);
+    const moved = (was: Manifest, now: Manifest): readonly string[] => {
+      const { breaking, deferred = [] } = diffManifest(was, now);
+      return [...breaking, ...deferred].map((change) => change.detail);
+    };
+    const envelope = [expect.stringContaining('{ data, records }')];
+    expect(moved(plain.manifest, row.manifest)).toEqual(envelope);
+    expect(moved(row.manifest, plain.manifest)).toEqual(envelope);
   });
 });
 

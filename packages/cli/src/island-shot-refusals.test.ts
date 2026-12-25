@@ -4,8 +4,8 @@
 // rendered result, with an injected browser and a stub server: no Chrome.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-// why: Bun has no mkdtemp and no recursive remove.
-import { mkdtempSync, rmSync } from 'node:fs';
+// why: Bun has no mkdtemp, no recursive remove and no chmod.
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
@@ -253,4 +253,25 @@ describe('unit · what one refusal, or none, reads like has not moved', () => {
     const carried = (JSON.parse(render(result, true)) as { data: { verdict: unknown } }).data;
     expect(await verdictOf('clean', 'nav')).toEqual(carried.verdict as never);
   });
+
+  // Root deletes it all the same, and the refusal below never happens.
+  test.skipIf(process.getuid?.() === 0)(
+    'a refused picture an earlier run left, and that cannot be deleted, is missing and not taken',
+    async () => {
+      const dir = join(root, 'stale', 'nav');
+      for (const file of ['idle-light.png', 'idle-dark.png', 'verdict.json']) {
+        await Bun.write(join(dir, file), 'an earlier run');
+      }
+      chmodSync(dir, 0o555);
+      try {
+        const run = islandShotOutcome({ ...(await input('stale')), island: 'nav', state: 'idle' });
+        expect(await run.then(exitCodeFor, () => 'refused')).not.toBe(0);
+        const { missing, refused } = await verdictOf('stale', 'nav');
+        expect(missing).toEqual(['nav/idle-light.png', 'nav/idle-dark.png']);
+        expect(refused?.map((one) => one['file'])).toEqual([...missing]);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+    },
+  );
 });

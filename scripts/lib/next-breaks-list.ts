@@ -152,7 +152,7 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ids: '#1888',
     title: '`contract-diff` refuses what 33.x lets pass and announces',
     change:
-      "a query whose rows gain or lose an entity row or a date, one that answers one row instead of a list, an action whose body turned into `{ data, records }`, and an `enum` of an input that gained a word another variant of its union may take: the step prints them on 33.x and fails on them; raise your app's own major with the change, or take it back",
+      "a query whose rows gain or lose an entity row or a date, a break in what a record of those rows holds, one that answers one row instead of a list, an action whose body turned into `{ data, records }`, and an `enum` of an input that gained a word another variant of its union may take: the step prints them on 33.x and fails on them; raise your app's own major with the change, or take it back",
     sources: [
       { path: 'packages/manifest/src/diff-change.ts', anchor: 'export const deferred = ' },
       {

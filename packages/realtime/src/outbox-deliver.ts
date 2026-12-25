@@ -67,8 +67,8 @@ export function delivery(init: DeliveryInit): (held: Held) => MutationSender {
      * reported the same way.
      */
     const refuse = async ({ key }: QueuedMutation, error: unknown): Promise<void> => {
-      // A full disk must not cost the person the news: memory holds the refusal (`#refused`), and a page
-      // that reads the old copy later asks again under the key.
+      // A full disk must not cost the person the news: memory holds the refusal (`QueueDisk.refused`
+      // says so), and a page that reads the old copy later asks again under the key.
       await queue.fail(key, toQueueError(error)).catch(() => undefined);
       countRefusal();
       if (isUltimateError(error)) warn(error);

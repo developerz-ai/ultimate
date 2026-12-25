@@ -113,9 +113,12 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
     await quietly(() => server.stop());
   }
   const capturedAt = (options.now ?? (() => new Date()))().toISOString();
+  // Missing whatever the disk holds: a picture that could not be deleted is an earlier run's.
+  const refusedFiles = new Set(refusals.map(({ target }) => target.file));
   const pairs = [];
   for (const manifest of options.manifests) {
     const expected = islandShotTargets(manifest).filter(wanted);
+    const absent = new Set(await missingShots(options.outDir, expected));
     const verdict = buildIslandVerdict({
       island: manifest.island,
       name: manifest.name,
@@ -123,7 +126,9 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
       capturedAt,
       expected,
       shots: shots.filter((shot) => expected.some((target) => target.file === shot.file)),
-      missing: await missingShots(options.outDir, expected),
+      missing: expected
+        .map(({ file }) => file)
+        .filter((file) => absent.has(file) || refusedFiles.has(file)),
     });
     // `refused` only when there is one: a run that took every picture writes the object `--json`
     // carries, to the letter, and one that did not carries findings instead.
@@ -148,8 +153,8 @@ export async function runIslandSweep(options: IslandSweepRun): Promise<IslandSwe
     indexFile,
     ok: pairs.every((pair) => pair.verdict.ok),
   };
-  // The refusals are thrown ONLY when they explain a missing picture. A run that took every
-  // declared picture and also logged a failure is a contradiction; the artifact is what decides.
+  // Every refusal is a missing picture, and says why it is. One missing with no refusal has only
+  // the list to show for it.
   const short = artifacts.verdicts.find((verdict) => verdict.missing.length > 0);
   if (short !== undefined) {
     const refused = refusalToThrow(refusals, artifacts);

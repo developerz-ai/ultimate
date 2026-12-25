@@ -159,30 +159,47 @@ describe('a column of another entity', () => {
 
   // Both tables have a `seats`, so the CHECK read the team's own and nothing said so.
   test('is no bound: refused where the rule is written, naming both', () => {
-    expect(() => teams('cols_teams', (c) => c.seats.atLeast(whereColumns(plans).seats))).toThrow(
-      'seats is a column of cols_plans, and this rule is written for cols_teams',
+    expect(() => teams('cols_teams', (c) => c.used.atLeast(whereColumns(plans).seats))).toThrow(
+      'used is a column of cols_teams and seats is one of cols_plans: a rule reads one row',
     );
   });
 
-  test('in eq() is said, and still compared as it always was', () => {
-    const warn = spyOn(logger, 'warn');
-    try {
-      const rule = (other: ColumnExpr) =>
-        teams('cols_equal_teams', (c) => c.used.eq(other)).$describe().invariants[0]?.sql;
-      expect(rule(whereColumns(plans).seats.trimmed())).toBe('used = btrim(seats)');
-      expect(warn.mock.calls).toEqual([
-        [
-          'entity.invariant.foreign_column',
-          {
-            cause: expect.stringContaining('seats is a column of cols_plans, and this rule is'),
-            fix: expect.stringMatching(/^c\.used\.eq\(c\.seats\) {3}# /),
-          },
-        ],
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
-  });
+  // Which of the two is this table's own is not known where they meet, so neither is called foreign.
+  test.each([
+    [
+      'after this table`s own',
+      'cols_teams_own_first',
+      (own: ColumnExpr, other: ColumnExpr) => own.eq(other.trimmed()),
+      'used = btrim(seats)',
+      'used is a column of cols_teams_own_first and seats is one of cols_plans',
+      'c.used.eq(c.seats.trimmed())   # the same rule',
+    ],
+    [
+      'before it',
+      'cols_teams_own_last',
+      (own: ColumnExpr, other: ColumnExpr) => other.trimmed().eq(own),
+      'btrim(seats) = used',
+      'seats is a column of cols_plans and used is one of cols_teams_own_last',
+      'c.seats.trimmed().eq(c.used)   # the same rule',
+    ],
+  ])(
+    'in eq(), %s, is said, and still compared as it always was',
+    (...[, name, rule, sql, cause, fix]) => {
+      const warn = spyOn(logger, 'warn');
+      try {
+        const team = teams(name, (c) => rule(c.used, whereColumns(plans).seats));
+        expect(team.$describe().invariants[0]?.sql).toBe(sql);
+        expect(warn.mock.calls).toEqual([
+          [
+            'entity.invariant.foreign_column',
+            { cause: expect.stringContaining(cause), fix: expect.stringContaining(fix) },
+          ],
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   test('two reads of one entity`s columns are the same table', () => {
     const c = whereColumns(plans);

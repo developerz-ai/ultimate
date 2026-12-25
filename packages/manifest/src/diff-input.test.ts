@@ -122,42 +122,62 @@ describe('an input enum change', () => {
   });
 
   test('a widening where accepting more can refuse an old payload is breaking', () => {
-    const pairs: [unknown, unknown][] = [
+    const notJudged = (keyword: string): string =>
+      `\`${keyword}\` changed; not judged, so counted as breaking`;
+    const cases: [unknown, unknown, string, string][] = [
       // oneOf: `b` now matches two branches, so it is refused.
       [
         { oneOf: [{ enum: ['a'] }, { type: 'string' }] },
         { oneOf: [{ enum: ['a', 'b'] }, { type: 'string' }] },
+        'q',
+        notJudged('oneOf'),
       ],
       // a literal is compared as a value, never as a schema.
-      [{ const: { enum: ['a'] } }, { const: { enum: ['a', 'b'] } }],
+      [
+        { const: { enum: ['a'] } },
+        { const: { enum: ['a', 'b'] } },
+        'q',
+        'value removed: {"enum":["a"]}',
+      ],
       // a condition that matches more applies its `then` to more.
       // (parsed: a `then` key in a literal makes a thenable.)
       [
         JSON.parse('{"if":{"enum":["a"]},"then":{"const":"a"}}'),
         JSON.parse('{"if":{"enum":["a","b"]},"then":{"const":"a"}}'),
+        'q',
+        notJudged('if'),
       ],
       // a reference reaching the widened node from a `not`.
       [
         { anyOf: [{ enum: ['a'] }, { type: 'string' }], not: { $ref: '#/anyOf/0' } },
         { anyOf: [{ enum: ['a', 'b'] }, { type: 'string' }], not: { $ref: '#/anyOf/0' } },
+        'q',
+        notJudged('$ref'),
       ],
       // a widening beside a new constraint on the same node.
       [
         { enum: ['a'], type: 'string' },
         { enum: ['a', 'b'], type: 'string', minLength: 2 },
+        'q',
+        'minLength none -> 2',
       ],
       // a removed own `__proto__` property, at the top and nested: `in` would find the prototype.
       [
         JSON.parse('{"type":"object","properties":{"__proto__":{}},"additionalProperties":false}'),
         { type: 'object', properties: {}, additionalProperties: false },
+        'q.__proto__',
+        'member removed',
       ],
       [
         JSON.parse('{"items":{"properties":{"__proto__":{}},"additionalProperties":false}}'),
         { items: { properties: {}, additionalProperties: false } },
+        'q[].__proto__',
+        'member removed',
       ],
     ];
-    for (const [was, now] of pairs) {
-      expect(kinds(was, now)).toContain('breaking');
+    for (const [was, now, path, detail] of cases) {
+      const breaking = diffInput('q', was, now).filter((change) => change.kind === 'breaking');
+      expect(breaking).toEqual([{ kind: 'breaking', path, detail }]);
     }
   });
 });

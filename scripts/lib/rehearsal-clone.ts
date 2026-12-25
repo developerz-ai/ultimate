@@ -7,6 +7,7 @@ import { cpSync, existsSync, rmSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { basename, join } from 'node:path';
 import { quoteArg } from '../../packages/cli/src/shell-quote';
+import { singleLine } from '../../packages/core/src/error-render';
 import { isJsonObject } from '../../packages/core/src/json-object';
 import { TEMP_TREE_GIT_ENV } from '../../packages/testing/src/temp-tree';
 import { LONG_RUN_TIMEOUT_MS, run } from './run';
@@ -56,11 +57,14 @@ export async function appSource(dir: string, env: Env): Promise<AppSource | stri
   return { dir, top, prefix, commit };
 }
 
+/** The end of what a command printed, where it says why, on the one line a cause has. */
+const lastSaid = (output: string): string => singleLine(output.trim().slice(-600));
+
 const must = (ok: boolean, app: string, what: string, output: string): void => {
   if (ok) return;
   throw new ScriptError({
     code: 'X_REHEARSAL_UNBUILT',
-    cause: `${app}: ${what}: ${output.slice(-600)}`,
+    cause: `${app}: ${what}: ${lastSaid(output)}`,
     fix: `git -C ${quoteArg(app)} fsck   # the clone reads this checkout's objects`,
   });
 };
@@ -184,7 +188,7 @@ export function installFailed(
       : [source.dir, source.prefix === '' ? 'at its root' : `in ${source.prefix}`];
   return new ScriptError({
     code: 'X_REHEARSAL_UNBUILT',
-    cause: `${source.dir}: bun install in ${where}, as committed, failed: ${output.slice(-600)}`,
+    cause: `${source.dir}: bun install in ${where}, as committed, failed: ${lastSaid(output)}`,
     fix: `bun install --frozen-lockfile   # in a fresh clone of ${source.top}, ${inside}`,
   });
 }

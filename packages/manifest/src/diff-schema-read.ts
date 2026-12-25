@@ -85,12 +85,15 @@ export function notUnderstood(before: SchemaObject, after: SchemaObject): string
 const REFERENCES = new Set(['$ref', '$dynamicRef', '$recursiveRef']);
 const VALUES = new Set(['const', 'enum', 'default']);
 
-/** Whether a schema refers anywhere. A member may be NAMED `$ref`, and a value may hold one. */
-export function refers(schema: unknown, names = false): boolean {
+/**
+ * Whether a schema refers anywhere. A member may be NAMED `$ref`, and a value may hold one:
+ * `inProperties` says the keys of this object are names of members, and no keywords.
+ */
+export function refers(schema: unknown, inProperties = false): boolean {
   if (Array.isArray(schema)) return schema.some((item) => refers(item));
   if (!isJsonObject(schema)) return false;
   return Object.entries(schema).some(([key, value]) =>
-    names
+    inProperties
       ? refers(value)
       : REFERENCES.has(key) || (!VALUES.has(key) && refers(value, key === 'properties')),
   );
@@ -130,7 +133,10 @@ export function asRead(schema: unknown): unknown {
   );
 }
 
-/** Whether an instant stands anywhere in a node. */
+/**
+ * Whether an instant stands anywhere in a node an output's reader gets (`asRead`). In an input there
+ * is none: a sender writes text, and `isInstant` would call opening one up to any value a break.
+ */
 export const holdsInstant = (schema: unknown): boolean =>
   Array.isArray(schema)
     ? schema.some(holdsInstant)
