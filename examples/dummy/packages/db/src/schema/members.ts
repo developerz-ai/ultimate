@@ -5,6 +5,8 @@
 
 import { MEMBER_ROLES, SUPPORTED_LOCALES, SUPPORTED_ZONES, THEMES } from '@postly/domain';
 import {
+  allOf,
+  anyOf,
   boolean,
   entity,
   enumerated,
@@ -23,8 +25,12 @@ export const members = entity('members', {
     orgId: uuid()
       .references(() => orgs.id, { onDelete: 'cascade' })
       .tenant(),
-    /** Better Auth owns identity; membership is ours. One user may belong to several orgs. */
-    userId: uuid(),
+    /**
+     * The account (`x_users.id`) that holds this seat: the ONE key a session finds its member by.
+     * `null` for an invited member nobody has claimed yet, and for one who left. Unique, so an
+     * account has one org.
+     */
+    userId: uuid().nullable().unique(),
     email: text({ max: 254 }),
     name: text({ max: 80 }),
     role: enumerated(MEMBER_ROLES).default('author'),
@@ -34,6 +40,11 @@ export const members = entity('members', {
     /** Preference, not a device setting: the same person gets the same theme on every device. */
     theme: enumerated(THEMES).default('system'),
     digestOptIn: boolean().default(true),
+    /**
+     * `false` once the person left or was erased. The row stays, because their posts and comments
+     * name it (`restrict`); it fills no seat and no account holds it.
+     */
+    active: boolean().default(true),
     /**
      * E.164, for the texts an owner asks for (`quotaAlert`). Nullable because most members never
      * give one, and a member without one is simply not texted — never a placeholder number.
@@ -57,8 +68,8 @@ export const members = entity('members', {
      * or the `add constraint` fails with `23514`.
      */
     invariant('member_email_shape', c.email.matches(/^[^@]+@[^@]+$/)),
-    /** One membership per user per org: the uniqueness makes `inviteMember` replay-safe. */
-    invariant('member_unique_per_org', c.unique(['orgId', 'userId'])),
+    /** A seat somebody left is nobody's: no session may find it. */
+    invariant('member_left_holds_no_account', anyOf(c.active.isTrue(), c.userId.isNull())),
     /**
      * E.164 — `+`, a country code, at most 15 digits — exactly notify's `isSmsNumber`, so a number
      * `savePreferences` accepted is one the CHECK accepts and every SMS transport sends to. A NULL
@@ -72,6 +83,12 @@ export const members = entity('members', {
     { on: ['tz'], where: (c) => c.digestOptIn.isTrue() },
     /** The nightly fan-out pages every opted-in member across orgs, in (org, id) order. */
     { on: ['digestOptIn', 'orgId', 'id'] },
+    /** One open invite per address in an org: two admins inviting one person write one row. */
+    {
+      on: ['orgId', 'email'],
+      unique: true,
+      where: (c) => allOf(c.active.isTrue(), c.userId.isNull()),
+    },
   ],
 });
 

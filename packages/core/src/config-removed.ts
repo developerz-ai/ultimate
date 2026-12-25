@@ -2,6 +2,8 @@
 // writing one gets. A deleted key the validator ignores is a switch with no wire — an operator sets
 // it, redeploys and nothing changes — so each is refused by name, with the line that replaces it.
 
+import { BASE_FIX } from './config-fixes';
+import { ConfigInvalidError } from './errors';
 import { isJsonObject } from './json-object';
 
 export interface RemovedConfigKey {
@@ -139,3 +141,20 @@ export const removedKeyIssue = (path: string): string =>
 /** One instruction per removed key: delete the line, and what replaces it. */
 export const removedKeyFix = (path: string): string =>
   `delete ${path} from app.config.ts — ${REMOVED_CONFIG_KEYS[path]?.instead ?? ''}`;
+
+/**
+ * FIRST, before shape: a removed key is an instruction the app is still giving, and the answer is
+ * the line to delete and what replaces it — never silence, and never a shape complaint about a
+ * section (`theme.tokens: null`) that no longer has the key at all. Every layer is asked, so a
+ * stale `config/theme.ts` overlay is caught as surely as the base.
+ */
+export function refuseRemovedKeys(layers: readonly unknown[]): void {
+  const removed = [...new Set(layers.flatMap((layer) => removedKeysIn(layer)))];
+  if (removed.length === 0) return;
+  const issues = removed.map(removedKeyIssue);
+  throw new ConfigInvalidError({
+    cause: issues.join('; '),
+    fix: [...removed.map(removedKeyFix), BASE_FIX].join('. '),
+    meta: { issues, removed },
+  });
+}

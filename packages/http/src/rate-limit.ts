@@ -4,6 +4,7 @@
 // the bucket maths lives here so every driver agrees on the numbers.
 import { addressNetwork, type Clock, liveClock } from '@ultimat3/core';
 import { httpCountInvalid } from './errors';
+import { RATE_LIMIT_CLOCK_SLACK_MS } from './rate-limit-clock';
 import { DEFAULT_RATE_LIMIT } from './rate-limit-config';
 import { rateLimited, rateLimitNotShared } from './rate-limit-errors';
 import { rateLimitHeaders } from './rate-limit-headers';
@@ -120,11 +121,12 @@ const decide = (
   cost: number,
   nowMs: number,
 ): RateLimitDecision => {
-  const elapsedSeconds = Math.max(0, (nowMs - state.lastMs) / 1000);
-  const tokens = Math.min(bucket.capacity, state.tokens + elapsedSeconds * bucket.refillPerSecond);
-  // Forward only, as Postgres's `greatest(last_ms, $5)` and Redis's `math.max(last, now)`: a clock
-  // that stepped back and wrote its earlier instant here credited the same seconds twice.
-  state.lastMs = Math.max(state.lastMs, nowMs);
+  const tokens = refilledTokens(bucket, state.tokens, state.lastMs, nowMs);
+  // Forward only, as Postgres's `greatest` and Redis's `math.max(last, now)`: a clock that stepped
+  // back and wrote its earlier instant here credited the same seconds twice. One that stepped back
+  // for good starts over from where it is now.
+  const steppedBack = state.lastMs - nowMs > RATE_LIMIT_CLOCK_SLACK_MS;
+  state.lastMs = steppedBack ? nowMs : Math.max(state.lastMs, nowMs);
   const allowed = tokens >= cost;
   state.tokens = allowed ? tokens - cost : tokens;
   // From the refill's own instant, not the backward `nowMs`: earlier would forget a spent bucket

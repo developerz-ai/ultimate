@@ -1,32 +1,46 @@
 /**
- * `isr` — static output plus background regeneration. Three things make it safe:
- * stale-while-revalidate (a stale page is served instantly, never a spinner),
- * single-flight regeneration (a traffic burst on a stale page renders once, not N times),
- * and tag-driven staleness (an action's `invalidates` marks exactly the dependent routes).
+ * `isr` — static output plus background regeneration: a stale page is served and refreshed behind the
+ * request, a burst renders once, and an action's `invalidates` marks exactly the dependent routes.
+ *
+ * Its rules, by letter in `render-isr-rules.test.ts`, over every path a page is answered on:
+ *  a. A copy the store hands over and the route still allows is the answer, at once: never a wait for a
+ *     new one, never an error in its place.
+ *  b. No page, route, visitor or store that hangs takes anything from another page: every wait ends
+ *     (`renderKept`, `inTime`), and the renders nobody waits for have places by route.
+ *  c. After an acknowledged write no older page is fresh again, whatever was down (`storeBusts`).
+ *  d. A render past its limit, of another build, or begun before a bust is never stored.
+ *  e. With nothing broken a hit is one read of the store and no render. A store that answers at once
+ *     costs no timer; one that answers later costs the timer that ends the wait for it.
  */
 
-import type { CacheTag, Revalidator, TagRevalidator } from '@ultimat3/cache';
+import type { CacheFence, CacheTag, Revalidator, TagRevalidator } from '@ultimat3/cache';
 import {
   dependentsOfKind,
   EVERY_TAG,
   invalidateTags,
   markInvalidated,
   parseTag,
-  registerDependent,
   registerRevalidator,
   sampleFence,
   tagsIntersect,
-  unregisterDependent,
 } from '@ultimat3/cache';
-import { finiteCount, logger, renderThrowable, singleFlight } from '@ultimat3/core';
+import type { FlightJoin } from '@ultimat3/core';
+import { finiteCount, logger, renderThrowable, runToCompletion } from '@ultimat3/core';
 import { finiteStatus } from './finite-status';
-import { renderKept } from './kept-render';
+import type { WaitingVisitors } from './kept-render';
+import { keptFlight, NOBODY, refreshPlaces, renderKept, waitingVisitor } from './kept-render';
 import type { RouteDescriptor } from './registry';
 import { describePages } from './registry';
 import { timedRender } from './render-instrument';
+import { isFresh, pastMaxStale } from './render-isr-age';
+import { buildPages, NO_BUILD } from './render-isr-builds';
+import { storeBusts } from './render-isr-busts';
+import { storePulse } from './render-isr-calls';
 import { DEFAULT_ISR_FAILURE_COOLDOWN_MS, failureCooldown } from './render-isr-cooldown';
-import { entryTtlMs, isrResult } from './render-isr-result';
-import type { IsrPolicy } from './render-isr-routes';
+import { pageEdges } from './render-isr-edges';
+import type { KeptWrite } from './render-isr-keep';
+import { inTime, LISTING_MS, pageKeeper, storeFailed } from './render-isr-keep';
+import { isrResult, renderedOf } from './render-isr-result';
 import { isrPolicyOf, isrRouteFor } from './render-isr-routes';
 import type { IsrEntry } from './render-isr-store';
 import { memoryIsrStore } from './render-isr-store';
@@ -35,7 +49,6 @@ import type {
   IsrController,
   IsrControllerOptions,
   IsrFence,
-  IsrRendered,
   IsrRenderFn,
 } from './render-isr-types';
 import { contentHash } from './render-static';
@@ -56,15 +69,6 @@ const isServerError = (status: number): boolean => status >= 500;
 
 const PROCESS_FENCE: IsrFence = { sample: sampleFence, mark: markInvalidated };
 
-/** The store's fence is keyed by tag ENTITY: `post` for `post` and `post:1` alike. */
-const entitiesOf = (tags: readonly CacheTag[]): readonly string[] =>
-  [...new Set(tags.map((one) => one.entity))].sort();
-
-/** One shape for the generator, so nothing below branches on what the render handed back. */
-function renderedOf(rendered: string | IsrRendered): IsrRendered {
-  return typeof rendered === 'string' ? { html: rendered, status: 200 } : rendered;
-}
-
 /**
  * `@ultimat3/cache` holds ONE revalidator and offers no read back, so detaching has to know
  * whether the slot is still this controller's — a controller that attached after it owns it now.
@@ -74,20 +78,35 @@ let installedRevalidator: Revalidator | undefined;
 /** What `registerRevalidator` is handed on detach: the framework's "nothing to revalidate". */
 const NO_REVALIDATION: Revalidator = () => undefined;
 
+/** `'refused'`: by a fence, so the page is older than a write. `'failed'`: the store is down. */
+type KeptAs = 'kept' | 'refused' | 'failed';
+
 export function isrController(options: IsrControllerOptions = {}): IsrController {
-  const store = options.store ?? memoryIsrStore();
+  const buildId = options.buildId ?? NO_BUILD;
+  // This process's own memory holds no other build's pages, so they are not kept apart there.
+  const pages =
+    options.store === undefined
+      ? buildPages(memoryIsrStore(), NO_BUILD)
+      : buildPages(options.store, buildId);
+  const { store } = pages;
+  const pulse = storePulse(store);
+  const keeper = pageKeeper(store, pulse);
+  const edges = pageEdges(store);
   const now = options.now ?? (() => Date.now());
   const routes = options.routes ?? describePages;
   const isrDependents =
     options.isrDependents ?? ((tags: readonly CacheTag[]) => dependentsOfKind(tags, 'isr-route'));
-  const buildId = options.buildId ?? 'dev';
   const deadlineMs = finiteCount(
     'isrController',
     'regenerateDeadlineMs',
     options.regenerateDeadlineMs ?? DEFAULT_ISR_REGENERATE_DEADLINE_MS,
     1,
   );
-  const flight = singleFlight({ deadlineMs, schedule: options.schedule });
+  const descriptorFor = (key: string): RouteDescriptor | undefined => isrRouteFor(routes(), key);
+  /** Whose places a page's renders take; a key no route owns is its own. */
+  const routeOf = (key: string): string => descriptorFor(key)?.path ?? key;
+  const takePlace = refreshPlaces(routeOf);
+  const flight = keptFlight({ deadlineMs, schedule: options.schedule });
   /**
    * The newest regeneration STARTED per path, by identity. Once a deadline can evict a flight, two
    * renders of one path can overlap, and the older one settling last would publish its HTML over
@@ -95,9 +114,6 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
    * never settles leaves one entry, replaced by the next regeneration of that path.
    */
   const latest = new Map<string, object>();
-  const registered = new Set<string>();
-  /** How many pages the store held at the last listing — what `forgetEvictedPaths` compares. */
-  let heldAtLastListing = 0;
   const fences = options.fence ?? PROCESS_FENCE;
   const failed = failureCooldown<Generation>(
     finiteCount(
@@ -108,7 +124,9 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
     now,
   );
 
-  const descriptorFor = (key: string): RouteDescriptor | undefined => isrRouteFor(routes(), key);
+  const purges = (path: string): boolean =>
+    isrPolicyOf(descriptorFor(path)).onInvalidate === 'purge';
+  const busts = storeBusts({ pages, pulse, purges, ownedBy });
 
   /**
    * A key NO route owns is rendered for the request that asked and never stored. Its ttl and tags
@@ -129,93 +147,37 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
   }
 
   /**
-   * A rendered page joins the invalidation graph under its route's tags, so `/blog/a` and
-   * `/blog/b` are separately addressable and a `tag.post` bust does not touch `/team`.
+   * One regeneration of `path`, for the visitor who `waits` or for `NOBODY`; `led` is told when THIS call
+   * started it rather than joined one.
    */
-  function registerPath(path: string, descriptor: RouteDescriptor | undefined): void {
-    if (descriptor === undefined || registered.has(path)) return;
-    if (descriptor.revalidateTags.length === 0) return;
-    registerDependent(descriptor.revalidateTags.map(parseTag), { kind: 'isr-route', id: path });
-    registered.add(path);
-  }
-
-  function forgetPath(path: string): void {
-    if (!registered.delete(path)) return;
-    unregisterDependent({ kind: 'isr-route', id: path });
-  }
-
-  /**
-   * A registration is only true while the store still holds the page. The store evicts silently
-   * and offers no callback — and a custom `IsrStore` need not have one at all — so the store's own
-   * `paths()` is the authority, reconciled after every generation. Left alone, `registered` and
-   * the cache graph behind it only ever grew: `/blog/:slug` retains one edge per slug ever
-   * requested, 404-shaped ones included, for the life of the process.
-   */
-  async function forgetEvictedPaths(): Promise<void> {
-    // Only once registrations outgrew what the store last held: a page only leaves the store when
-    // a newer one pushes it out, and over a shared disk every listing is a round trip per page of
-    // keys — once per generation was a full listing per render.
-    if (registered.size <= heldAtLastListing) return;
-    let held: readonly string[];
-    try {
-      held = await store.paths();
-    } catch (error) {
-      // After the page was kept and the result decided: a listing that failed leaves edges for a
-      // later generation to reconcile, never a render that succeeded turned into a rejection.
-      logger.warn('isr.store.paths_failed', { error: renderThrowable(error) });
-      return;
-    }
-    heldAtLastListing = held.length;
-    // A page whose FIRST render is still running is in no store yet and is not evicted: forgotten
-    // here, a bust arriving before it settled found it in neither the graph nor the store.
-    const live = new Set([...held, ...flight.keys()]);
-    for (const path of registered) if (!live.has(path)) forgetPath(path);
-  }
-
-  function isFresh(entry: IsrEntry): boolean {
-    if (entry.stale) return false;
-    const ttlMs = entryTtlMs(entry);
-    if (ttlMs === null) return true; // tag-only revalidation: fresh until invalidated
-    return now() - entry.generatedAt < ttlMs;
-  }
-
-  /**
-   * `revalidate.maxStale`: past its TTL by more than the route allows, a copy is not an answer any
-   * more. Without a bound, stale-while-revalidate serves the stored page ONCE MORE however old it
-   * is — a page nobody asked for in a week answers its next visitor with last week's document.
-   */
-  function pastMaxStale(entry: IsrEntry, policy: IsrPolicy): boolean {
-    const ttlMs = entryTtlMs(entry);
-    if (policy.maxStaleMs === null || ttlMs === null) return false;
-    return now() - entry.generatedAt >= ttlMs + policy.maxStaleMs;
-  }
-
-  /** One regeneration of `path`; `led` is told when THIS call started it rather than joined one. */
-  function generate(path: string, render: IsrRenderFn, led?: () => void): Promise<Generation> {
-    return flight.run(path, async (): Promise<Generation> => {
+  function generate(
+    path: string,
+    render: IsrRenderFn,
+    led?: () => void,
+    waits?: FlightJoin<WaitingVisitors | undefined> | typeof NOBODY,
+  ): Promise<Generation> {
+    const work = async (waiting: () => WaitingVisitors | undefined): Promise<Generation> => {
       led?.();
       const run = {};
       latest.set(path, run);
       const descriptor = descriptorFor(path);
       const policy = isrPolicyOf(descriptor);
+      const whom = () => (waits === NOBODY ? NOBODY : waiting());
       try {
         // BEFORE the render, not after: `revalidateByTags` reads the graph, so a bust arriving
         // while a cold path's first render was in flight could not see the page it was
         // invalidating — which is the window in which the bust that matters most arrives.
-        registerPath(path, descriptor);
+        edges.add(path, descriptor);
         // Sampled before the render for the reason `@ultimat3/cache`'s read-through fill samples
         // before its `load()` (`tiers.ts`): the HTML below is built from rows read in the past,
         // and a `markStale` landing in between was then ERASED by `store.set({ stale: false })`.
         // For a tag-only route `isFresh` is true forever: pre-write HTML for the process's life.
         const fence = fences.sample({ key: path, tags: policy.tags });
         // And the STORE's own fence, for a store another process writes: read before the rows are.
-        const entities = entitiesOf(policy.tags);
-        const reading = await store.tagFence?.sample(entities);
+        const write = await keeper.begin(path, policy.tags);
         const rendered = renderedOf(
-          await timedRender(
-            'render.isr.regenerate',
-            { route: descriptor?.path ?? path, path },
-            () => renderKept(path, () => render(path), deadlineMs),
+          await timedRender('render.isr.regenerate', { route: routeOf(path), path }, () =>
+            renderKept(path, () => render(path), deadlineMs, whom(), routeOf(path)),
           ),
         );
         const entry: IsrEntry = {
@@ -235,16 +197,8 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         // Kept only when nothing invalidated the page while it rendered — in this process (the
         // fence) or in any other (the store's) — and no newer run started. Refused, never
         // published stale-flagged: the next request re-renders from rows that include the write.
-        let kept =
-          !unstorable && fence.isValid() && current && (await write(entry, entities, reading));
-        // Asked AGAIN once the write settled: over a shared store the write is a round trip, and an
-        // invalidation landing inside it found no page to mark or delete — then the put landed
-        // fresh, and a tag-only page answered as a fresh hit for good. Undone the route's way.
-        if (kept && !fence.isValid()) {
-          kept = false;
-          if (policy.onInvalidate === 'purge') await store.delete(path);
-          else await store.markStale(path);
-        }
+        const outcome =
+          !unstorable && fence.isValid() && current ? await keep(entry, fence, write) : 'refused';
         if (isServerError(rendered.status)) {
           // Never stored, and never over a good copy: one upstream blip stored for the TTL plus a
           // stale serve was minutes of 503 for a read that recovered in a second. The copy the
@@ -255,29 +209,56 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
           tellUnowned(path);
         } else if (rendered.noStore === true) {
           // The loader's answer is not a failure, so the copy held is no longer the page.
-          if (current) await store.delete(path);
+          if (current) await keeper.drop(path);
         }
-        await forgetEvictedPaths();
+        // Bookkeeping, and as long as the store is large: no visitor waits for it.
+        void edges.reconcile(() => flight.keys());
         // What the store did not keep, the edge may not keep either: a page rendered from rows
         // read BEFORE a purge would otherwise reach the CDN after the purge had already run there.
-        return { entry, cacheable: kept, fenced: !unstorable && !kept };
+        const valid = fence.isValid();
+        return {
+          entry,
+          cacheable: outcome === 'kept' && valid,
+          fenced: !unstorable && (outcome === 'refused' || !valid),
+        };
       } finally {
         if (latest.get(path) === run) latest.delete(path);
       }
-    });
+    };
+    const joins = waits === NOBODY ? undefined : waits;
+    return flight.run<Generation, WaitingVisitors | undefined>(path, work, joins);
   }
 
-  /** The one write: through the store's own fence when it has one, so a stale reading is refused. */
-  async function write(
+  /**
+   * `entry` into the store, by the one `write` its render was allowed. Its visitor waits for that as long
+   * as for a read, and it goes on without them: a write that lands late has landed. So the fence is asked
+   * AGAIN once it has, whenever that is: a bust that came meanwhile found no page to take down.
+   */
+  async function keep(
     entry: IsrEntry,
-    entities: readonly string[],
-    reading: string | undefined,
-  ): Promise<boolean> {
-    if (store.tagFence === undefined || reading === undefined) {
-      await store.set(entry);
-      return true;
+    fence: CacheFence,
+    allowed: KeptWrite | undefined,
+  ): Promise<KeptAs> {
+    if (allowed === undefined) return 'failed';
+    const { write, current } = allowed;
+    const landing = async (): Promise<KeptAs> => {
+      const landed = await (async () => write(entry))().catch((error: unknown) =>
+        storeFailed('set', entry.path, error),
+      );
+      if (landed !== false && !fence.isValid()) {
+        await busts.takeDown(entry.path);
+        return 'refused';
+      }
+      // Refused, it may be there all the same, and nobody has compared it with a bust of another process.
+      if (landed === undefined && current !== undefined) busts.doubt(entry.path, current);
+      return landed === undefined ? 'failed' : landed ? 'kept' : 'refused';
+    };
+    try {
+      return await inTime('set', runToCompletion(landing));
+    } catch (error) {
+      storeFailed('set', entry.path, error);
+      return 'failed';
     }
-    return store.tagFence.setIfCurrent(entry, entities, reading);
   }
 
   /**
@@ -291,45 +272,63 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
     const lead = (): void => {
       led = true;
     };
-    const joined = await generate(path, render, lead);
-    const made = !led && joined.fenced ? await generate(path, render) : joined;
+    const joined = await generate(path, render, lead, waitingVisitor());
+    const again = !led && joined.fenced;
+    const made = again ? await generate(path, render, undefined, waitingVisitor()) : joined;
     if (isServerError(made.entry.status ?? 200)) failed.remember(path, made);
     return made;
+  }
+
+  /**
+   * Behind a stale answer; whether this call started it. Not while the page is being rendered already, nor
+   * right after a render that failed.
+   */
+  function refresh(path: string, render: IsrRenderFn): boolean {
+    if (failed.get(path) !== undefined || flight.keys().includes(path)) return false;
+    const giveBack = takePlace(path);
+    if (giveBack === undefined) return false;
+    generate(path, render, undefined, NOBODY)
+      .then((made) => {
+        if (isServerError(made.entry.status ?? 200)) failed.remember(path, made);
+      })
+      .catch((error: unknown) => {
+        // `renderThrowable`, never `.message`/`String()`: this `.catch` is the last frame under a
+        // route's own render function, and `String()` raises on a null-prototype object — the
+        // handler that exists to REPORT the failure became a second, unhandled rejection.
+        logger.warn('isr.regenerate.failed', { path, error: renderThrowable(error) });
+      })
+      .finally(giveBack);
+    return true;
   }
 
   async function regenerate(path: string, render: IsrRenderFn): Promise<IsrEntry> {
     return (await generate(path, render)).entry;
   }
 
-  async function markStale(path: string): Promise<boolean> {
-    // The mark is recorded whether or not the store holds the page: a regeneration already in
-    // flight for a path this store has never held is exactly the case the fence above exists for,
-    // and `invalidateTags`' own fanout only marks the TAGS. Before the first await, so a render
-    // that settles while the store answers is fenced already.
-    fences.mark({ key: path });
-    return store.markStale(path);
+  /** Which keys are pages of a route under these tags, by the route table; `undefined`: no route is. */
+  function ownedBy(tags: readonly CacheTag[]): ((key: string) => boolean) | undefined {
+    const table = routes();
+    const owners = new Set(
+      table.filter((route) => tagsIntersect(tags, route.revalidateTags.map(parseTag))),
+    );
+    if (owners.size === 0) return undefined;
+    return (key) => {
+      const route = isrRouteFor(table, key);
+      return route !== undefined && owners.has(route);
+    };
   }
 
   /**
-   * What a tag bust does to one page, as its route declared (`revalidate.onInvalidate`). `'purge'`
-   * DELETES: the next request is a miss that renders and blocks, where `'stale'` answers the copy
-   * once more, however old — the right trade for a price list, and the wrong one for an article
-   * that was withdrawn. The fence is voided either way, so a render in flight cannot put it back —
-   * and its FLIGHT is evicted, so a request arriving after this call leads a render of its own
-   * instead of joining one that read its rows before the write (up to the 30 s deadline of them).
+   * What a bust does to one page HERE, before the first await: a request arriving while the store answers
+   * already finds the flight gone, so it leads a render of its own instead of joining one that read its
+   * rows before the write (up to the 30 s deadline of them), and the fence marked, so that one is not
+   * stored.
    */
-  async function invalidate(path: string): Promise<void> {
-    // Everything this process knows changes before the first await: a request arriving while the
-    // store answers already finds the flight gone and the fence marked.
+  function forget(path: string): void {
     failed.clear(path);
     flight.evict(path);
-    if (isrPolicyOf(descriptorFor(path)).onInvalidate !== 'purge') {
-      await markStale(path);
-      return;
-    }
     fences.mark({ key: path });
-    forgetPath(path);
-    await store.delete(path);
+    if (purges(path)) edges.remove(path);
   }
 
   /**
@@ -341,57 +340,45 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
    *
    * By ROUTE tags: a row bust (`post:1`) reaches every stored page of a route tagged `post`. An
    * entry records no tags of its own, so this errs toward one render too many, never one too few.
+   *
+   * What becomes of a page is its route's (`revalidate.onInvalidate`): `'purge'` DELETES it, and the
+   * next request is a miss that renders and waits, where `'stale'` answers the copy once more, however
+   * old — the right trade for a price list, and the wrong one for an article that was withdrawn.
    */
-  async function revalidateHeld(
-    tags: readonly CacheTag[] | typeof EVERY_TAG,
-    invalidated: ReadonlySet<string> = new Set(),
-  ): Promise<readonly string[]> {
-    const table = routes();
+  function bust(tags: readonly CacheTag[] | typeof EVERY_TAG): Promise<readonly string[]> {
     // A flush (`EVERY_TAG`) is a bust of every tag at once: every route that carries one owns.
-    const owns = (route: RouteDescriptor): boolean =>
-      tags === EVERY_TAG
-        ? route.revalidateTags.length > 0
-        : tagsIntersect(tags, route.revalidateTags.map(parseTag));
-    const owners = new Set(table.filter(owns));
-    if (owners.size === 0) return [];
-    const owned = (key: string): boolean => {
-      const route = isrRouteFor(table, key);
-      return route !== undefined && owners.has(route);
-    };
-    // The store's fence FIRST: a write racing this call from another process is refused from here.
     const busted =
-      tags === EVERY_TAG ? [...owners].flatMap((r) => r.revalidateTags.map(parseTag)) : tags;
-    // Awaited before the store is listed: a write that passed its check before this bump landed is
-    // in the listing below and is taken down; one that checks after it is refused there.
-    await store.tagFence?.bump(entitiesOf(busted));
-    const pending = [...flight.keys()].filter(owned).map(invalidate);
-    const held = (await store.paths()).filter(owned);
-    // A page `revalidateByTags` already invalidated through the graph is reported, not done twice.
-    // Nothing is read back to decide it: a `get` per page was a round trip each over a shared
-    // store, and in `memoryIsrStore` it made every busted page the most recently used.
-    for (const path of held) if (!invalidated.has(path)) pending.push(invalidate(path));
-    await Promise.all(pending);
-    return held;
+      tags === EVERY_TAG ? routes().flatMap((route) => route.revalidateTags.map(parseTag)) : tags;
+    fences.mark({ tags: busted });
+    const owned = ownedBy(busted);
+    if (owned !== undefined) for (const path of flight.keys()) if (owned(path)) forget(path);
+    return busts.bust(busted);
   }
 
   return {
     store: () => store,
     inflight: () => flight.size,
     regenerate,
-    markStale,
 
-    // `invalidate`'s purge, for every page: flights first, before the first await.
+    async markStale(path) {
+      // The mark is recorded whether or not the store holds the page: a regeneration already in
+      // flight for a path this store has never held is exactly the case the fence above exists for,
+      // and `invalidateTags`' own fanout only marks the TAGS. Before the first await, so a render
+      // that settles while the store answers is fenced already.
+      fences.mark({ key: path });
+      return busts.mark(path);
+    },
+
+    // A purge of every page: flights first, before the first await.
     async forgetAll() {
       for (const path of flight.keys()) {
-        failed.clear(path);
-        flight.evict(path);
-        fences.mark({ key: path });
-        forgetPath(path);
+        forget(path);
+        edges.remove(path);
       }
-      for (const path of await store.paths()) {
+      for (const path of await inTime('paths', store.paths(), LISTING_MS)) {
         fences.mark({ key: path });
-        forgetPath(path);
-        await store.delete(path);
+        edges.remove(path);
+        await inTime('delete', store.delete(path));
       }
     },
 
@@ -406,11 +393,21 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
           cacheable,
           ageMs: Math.max(0, now() - entry.generatedAt),
         });
-      let cached = await store.get(path);
+      const since = busts.count();
+      // Asked before the read as well: confirmed while the store was handing the copy over, nothing is owed
+      // any more, and the copy is still the one of before.
+      const owedBefore = busts.owes(path, policy.tags, since);
+      let cached = await keeper.read(path);
+      // Taken down already, though the store has not said so, or answered from before it was told.
+      const owed = cached !== undefined && (owedBefore || busts.owes(path, policy.tags, since));
+      if (owed && policy.onInvalidate === 'purge') cached = undefined;
       // A copy under a key no route owns (a shared store an earlier release wrote) is not served:
       // nothing could have invalidated it since.
-      if (cached !== undefined && (descriptor === undefined || pastMaxStale(cached, policy))) {
-        await store.delete(path);
+      if (
+        cached !== undefined &&
+        (descriptor === undefined || pastMaxStale(cached, policy, now()))
+      ) {
+        await keeper.drop(path);
         cached = undefined;
       }
 
@@ -421,53 +418,37 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
       }
 
       // A hit on a page ANOTHER controller rendered into a shared store joins the graph here, so
-      // the report of the next bust names it; the bust itself reaches it through `heldUnder`.
-      registerPath(path, descriptor);
-      if (isFresh(cached)) {
+      // the report of the next bust names it; the bust itself reaches it through the store's listing.
+      edges.add(path, descriptor);
+      if (!owed && isFresh(cached, now())) {
         return { state: 'hit', entry: cached, result: answer(cached), regenerating: false };
       }
-
-      // stale-while-revalidate: the stale copy now, a refresh behind the request, unless the last
-      // one just failed, which the next a moment later would repeat.
-      let started = false;
-      if (failed.get(path) !== undefined) {
-        return { state: 'stale', entry: cached, result: answer(cached, true), regenerating: false };
-      }
-      void generate(path, render, () => {
-        started = true;
-      })
-        .then((made) => {
-          if (isServerError(made.entry.status ?? 200)) failed.remember(path, made);
-        })
-        .catch((error: unknown) => {
-          // `renderThrowable`, never `.message`/`String()`: this `.catch` is the last frame under a
-          // route's own render function, and `String()` raises on a null-prototype object — the
-          // handler that exists to REPORT the failure became a second, unhandled rejection.
-          logger.warn('isr.regenerate.failed', { path, error: renderThrowable(error) });
-        });
-      return { state: 'stale', entry: cached, result: answer(cached, true), regenerating: started };
+      const regenerating = refresh(path, render);
+      return { state: 'stale', entry: cached, result: answer(cached, true), regenerating };
     },
 
     async revalidateByTags(tags) {
-      // By TAG first, as `invalidateTags` does before it calls in here: a cold page whose first
-      // render is running may be in neither the graph nor the store, and only its fence finds it.
-      fences.mark({ tags });
       const affected = new Set<string>(isrDependents(tags));
-      const marking = [...affected].map(invalidate);
-      for (const path of await revalidateHeld(tags, affected)) affected.add(path);
-      await Promise.all(marking);
+      for (const path of affected) {
+        forget(path);
+        busts.owe(path);
+      }
+      for (const path of await bust(tags)) affected.add(path);
       return [...affected].sort();
     },
 
     attach() {
       // The cache fanout owns the trigger; render owns only "what does an invalidation mean here".
-      const revalidate: Revalidator = (path) => invalidate(path);
-      const revalidateTags: TagRevalidator = (tags) => revalidateHeld(tags);
+      // A page the graph names is told to the store with the tags, which the fanout asks by right after.
+      const revalidate: Revalidator = (path) => {
+        forget(path);
+        busts.owe(path);
+      };
+      const revalidateTags: TagRevalidator = bust;
       registerRevalidator(revalidate, revalidateTags);
       installedRevalidator = revalidate;
       return () => {
-        for (const path of registered) unregisterDependent({ kind: 'isr-route', id: path });
-        registered.clear();
+        edges.clear();
         // Left installed, this closure — and the whole store behind it — stayed reachable from
         // the cache graph and kept receiving revalidations. `x dev`'s hot reload detached A and
         // created B, and `invalidateTags` still called A's `markStale`: B's pages never went

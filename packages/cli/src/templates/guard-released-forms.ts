@@ -43,6 +43,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3kqd7d8pzpcnn', 'error'],
   ],
   'fixture-in-image': [
+    ['19ot3mzfvfdee', 'warning'],
     ['1dl9wb8xfgcjw', 'warning'],
     ['1snvvy8ee5r8z', 'warning'],
     ['20ynd8n93evh7', 'warning'],
@@ -65,6 +66,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['ykx8tyxk03g8', 'error'],
   ],
   'image-excluded-import': [
+    ['1dvtze5e5hr2q', 'warning'],
     ['2117g6c5iurnp', 'warning'],
     ['24b99jby0566v', 'warning'],
     ['34te6csj4ysd3', 'warning'],
@@ -262,6 +264,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['2i5btsm7sed5r', 'error'],
     ['2tmea7cmz7rvr', 'error'],
     ['2x85ib5eqdxzi', 'error'],
+    ['389ob8iprxy85', 'error'],
     ['3j5e8t1k120u3', 'error'],
     ['d6gyn0l6szj8', 'error'],
     ['h57qtdwn7inz', 'error'],
@@ -317,6 +320,12 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'undeclared-custom-property': ['30bi2v92swukf', 'svuf8sm14fm8'],
   'undeclared-env': ['38run3rew6y0c', '8xdp7gp7hol7'],
   'undefined-style-class': ['1uy88gpk5k8p8', '2sy8me3i3bmzw'],
-  'untranslated-string': ['30q3u45cey2eq', '3bocce437rxn7', 'cgvfv231gnvg', 'kdo3fxwgix3j'],
+  'untranslated-string': [
+    '15s8p7nl8d2ou',
+    '30q3u45cey2eq',
+    '3bocce437rxn7',
+    'cgvfv231gnvg',
+    'kdo3fxwgix3j',
+  ],
   'unzoned-date': ['1m46q3h8t4v7v', '1siep3fqscks4', '20x6l238r09jk', '3jzdaqcytkgil'],
 };

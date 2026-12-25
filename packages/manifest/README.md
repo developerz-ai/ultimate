@@ -54,6 +54,11 @@ An operation's `policy` is its **display label** — a composite renders as
 against `permissions`; matching on `policy` reports every non-trivially-guarded operation as
 enforcing nothing.
 
+`policyTree`, on an action, a query or a channel, is how those permissions are joined:
+`{ "or": ["org:read", { "and": ["org:list", "org:admin"] }] }`, with `true` for an `allow()`, `false`
+for a `deny()` and `{ "not": … }`. Written for a composite rule only: one permission, or none, is
+already whole in `policy` and `permissions`. A committed file older than the field is not drift.
+
 ## The app graph — `buildGraph`, `impactOf`, `pathBetween`
 
 Pure, never stored: `buildGraph(manifest, modules?, observed?)` joins the manifest's declared facts
@@ -97,17 +102,29 @@ whole mechanism.
 
 | Class | Examples |
 |---|---|
-| **breaking** | action/query/route/job/**task**/entity/**policy**/**error code** removed; input or output schema changed; policy changed; **an operation gained a required permission**; **a policy gained an enforcement site**; **a rate limit was tightened or introduced**; MCP exposure withdrawn; column removed, retyped, or made NOT NULL; **a column sealed, unsealed, or moved from `lookup` to opaque** (sealing removes the field from every output; unsealing leaves stored values ciphertext); **a column's `primaryKey` or `references` changed in either direction**; **an entity's `table` renamed**; **an invariant added**; **a job's `queue` moved or its `retry.attempts` lowered**; **a route's `surface` changed**; live query became non-live; **an admin, an admin resource or an admin route removed; an admin list's filter, sort or scope removed; its default scope moved; a row scope introduced**; **a read's row member removed, retyped or no longer required, or its row no longer published**; **a mount's prefix removed, or a name leaving its cut or moving scope** |
-| **additive** | primitive added; nullable column added; **a column that lost NOT NULL**; **a sealed column moved from opaque to `lookup`** (reported: equal values now store equal strings); a required permission dropped; an enforcement site dropped; **an invariant dropped**; a rate limit loosened or removed; **more retry attempts**; MCP exposure granted; locale added; an admin, resource, route, filter, sort or scope added; a row scope removed; **a read's row member added, or newly required**; **a mount, scope or name added** |
-| **internal** | cache tags changed (actions **and queries**); render mode changed; **a route's `offline`/`hydrate`/`budget`/`revalidateTags`**; **a task's `cron`/`tz`/`enqueues`**; **a job's `retry.backoff`**; **a job's `concurrency`, declared, edited or removed**; job steps reordered; **an error code's owning package**; `buildId` |
+| **breaking** | action/query/route/job/**task**/entity/**policy**/**error code** removed; input or output schema changed; **a policy that refuses a caller it served**; **a rate limit was tightened or introduced**; MCP exposure withdrawn; column removed, retyped, or made NOT NULL; **a column sealed, unsealed, or moved from `lookup` to opaque** (sealing removes the field from every output; unsealing leaves stored values ciphertext); **a column's `primaryKey` or `references` changed in either direction**; **an entity's `table` renamed**; **an invariant added**; **a job's `queue` moved or its `retry.attempts` lowered**; **a route's `surface` changed**; live query became non-live; **an admin, an admin resource or an admin route removed; an admin list's filter, sort or scope removed; its default scope moved; a row scope introduced**; **a read's row member removed, retyped or no longer required, or its row no longer published**; **a mount's prefix removed, or a name leaving its cut or moving scope** |
+| **additive** | primitive added; nullable column added; **a column that lost NOT NULL**; **a sealed column moved from opaque to `lookup`** (reported: equal values now store equal strings); **a policy that lets more callers in and refuses none**; **an action under a permission already in use**; **an invariant dropped**; a rate limit loosened or removed; **more retry attempts**; MCP exposure granted; locale added; an admin, resource, route, filter, sort or scope added; a row scope removed; **a read's row member added, or newly required**; **a mount, scope or name added** |
+| **internal** | a policy whose callers did not change (its clauses reordered, an `allow()` relabelled), or that cannot be judged; cache tags changed (actions **and queries**); render mode changed; **a route's `offline`/`hydrate`/`budget`/`revalidateTags`**; **a task's `cron`/`tz`/`enqueues`**; **a job's `retry.backoff`**; **a job's `concurrency`, declared, edited or removed**; job steps reordered; **an error code's owning package**; `buildId` |
+
+**A policy is judged on its structure, never on the names in it** (`diff-policy.ts`). A permission
+added under `or(...)` lets more callers in; one dropped from it refuses whoever held it alone; under
+`and(...)` it is the other way round. The change names a caller it was decided on: `callers with
+connector:manage and without org:read are refused now`. A file without `policyTree` is judged from
+its label, which every built-in combinator writes in a form that comes apart again.
+
+What cannot be judged is in `diff.undecided`, `internal` and never breaking or additive: one
+permission asked for twice (each `can()` may carry a condition, and a condition is code no manifest
+holds), a `Policy` the app wrote itself, a rule with more than 4,096 ways through. `contract-diff`
+prints each as a warning. A condition that changed under an unchanged label is not in the file at
+all, so nothing is said of it.
 
 Every top-level section is classified, and that is checked rather than promised:
 `diff.test.ts` walks `ARRAY_SECTIONS` from `schema.ts` and fails on a section nothing reads. Two
 of them — `tasks` and `errorCodes` — were unread until 2026-08, along with ten fields, so deleting
 every scheduled task reported `internal buildId: content changed` and passed the gate.
 
-One classifier per section, each in its own file: `diff-operations.ts` (actions, queries,
-permissions), `diff-rate-limit.ts`, `diff-entities.ts`, `diff-work.ts` (jobs, tasks),
+One classifier per section, each in its own file: `diff-operations.ts` (actions, queries),
+`diff-policy.ts`, `diff-rate-limit.ts`, `diff-entities.ts`, `diff-work.ts` (jobs, tasks),
 `diff-rows.ts`, `diff-mounts.ts`, `diff-routes.ts`, `diff-admin.ts`, `diff-registries.ts`
 (policies, error codes), over the shared vocabulary in
 `diff-change.ts`. `diff.ts` is the orchestrator and nothing else.

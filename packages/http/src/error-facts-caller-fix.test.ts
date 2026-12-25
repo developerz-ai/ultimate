@@ -2,7 +2,7 @@
 // (a 403 whose `fix` is `x policy explain`) sends it; the developer's fix stays in dev and in the
 // terminal lines. Split from `error-facts.test.ts` for the size ceiling.
 import { describe, expect, test } from 'bun:test';
-import { UltimateError } from '@ultimat3/core';
+import { installFixSpelling, UltimateError } from '@ultimat3/core';
 import { factsOf, renderErrorLines, toProblem } from './error-facts';
 import { forbidden } from './errors';
 
@@ -17,6 +17,20 @@ describe('callerFix on the wire', () => {
   test('an error with no callerFix sends its fix everywhere', () => {
     const plain = new UltimateError({ code: 'X_INPUT_INVALID', cause: 'c', fix: 'resend it' });
     expect(toProblem(plain).fix).toBe('resend it');
+  });
+
+  test('under an app’s own CLI a developer’s line is spelt as that developer runs it', () => {
+    const denied = forbidden('/settings', 'not the member', 'member:self');
+    const undo = installFixSpelling((fix) => fix.replace(/^x /, 'bunx x '));
+    try {
+      expect(toProblem(denied, { dev: true }).fix).toStartWith('bunx x policy explain member:self');
+      expect(renderErrorLines(denied)).toContain('fix:   bunx x policy explain member:self');
+      expect(factsOf(new TypeError('boom')).fix).toStartWith('bunx x errors explain X_INTERNAL');
+      expect(toProblem(denied).fix).toContain('ask the account owner or an administrator');
+    } finally {
+      undo();
+    }
+    expect(toProblem(denied, { dev: true }).fix).toStartWith('x policy explain member:self');
   });
 
   test("a foreign object's callerFix is remote text and is never carried", () => {

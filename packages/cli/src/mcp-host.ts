@@ -39,6 +39,7 @@ import { type UiCapabilities, uiCapabilities } from './mcp-ui';
 import { readMigrations } from './migrations';
 import { plainAppRoutes, routeRows } from './route-table';
 import type { Env } from './runtime-bindings';
+import { devServerFor } from './shot-server';
 
 export interface DevHostInput {
   readonly root: string;
@@ -236,7 +237,13 @@ export async function createDevMcpServer(input: DevHostInput): Promise<CliMcpSer
   // The plain `runtime.ts` routes, read once: `routes.list` answers the table `x routes` prints.
   const plain = await plainAppRoutes(input.root);
   const lazy = lazyServices(input);
-  const ui = uiCapabilities({ root: input.root, env: input.env });
+  // The scratch server a picture is of boots in this process, over the same embedded database and
+  // ambient ports: this host's own go first, or its release would take the new server's with it.
+  const ui = uiCapabilities({
+    root: input.root,
+    env: input.env,
+    boot: () => lazy.aside(() => devServerFor(input.root, input.env, 0)),
+  });
   const introspection = frameworkIntrospection({
     routes: () => routeRows(plain).map((row) => row.json),
     policies: () => policyFacts(),

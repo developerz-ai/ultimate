@@ -17,10 +17,9 @@ import { msg } from './messages';
 import type { PeakAttribution } from './process-tree';
 import { readProcessTable, watchTreeLabelled } from './process-tree';
 import { limitsLine, planMode, SERIAL_TYPES, shareBytes } from './test-workers';
-import { e2eBesideLive } from './verify-e2e-lane';
 import { readVerifyFloor } from './verify-floor';
 import { leftOutOfCi } from './verify-local-only';
-import { BESIDE_SERIAL_SUITES, SERIAL_SUITES } from './verify-run';
+import { runsBeside, SERIAL_SUITES } from './verify-run';
 import { inCi } from './verify-skip-ceiling';
 import type { VerifyStepName } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
@@ -66,6 +65,9 @@ const MIB = 2 ** 20;
 /** What an in-process check books of the run's share: its place in the overlap, not its peak. */
 const CHECK_BOOKING_BYTES = 1536 * MIB;
 
+/** `x exercise` on `examples/dummy` (65 tables), whole-process RSS, `As of 2026-12-24`: 919 MB. */
+const EXERCISE_PEAK_MB = 1024;
+
 /**
  * What a step beside `live` really holds at its peak, over the gate's parent. The in-process checks
  * are inside `GATE_PARENT_PEAK_MB`. Read where `e2e` overlaps, so its repository figure, never an
@@ -73,9 +75,13 @@ const CHECK_BOOKING_BYTES = 1536 * MIB;
  */
 const OVERLAP_PEAK_MB: ReadonlyMap<VerifyStepName, number> = new Map([
   ['e2e', REPO_E2E_PEAK_MB],
+  ['exercise', EXERCISE_PEAK_MB],
   ['lint', LINT_PEAK_MB],
   ['manifest', MANIFEST_PEAK_MB],
 ]);
+
+/** Admitted first, so the few lanes a narrow machine has hold the step worth the most wall time. */
+const LONGEST: ReadonlySet<VerifyStepName> = new Set(['e2e', 'exercise']);
 
 /**
  * Map every admitted step to its allowance. Serial suite steps reuse one lane, not one per suite.
@@ -94,10 +100,7 @@ export async function overlapAllocations(
 ): Promise<ReadonlyMap<VerifyStepName, number>> {
   const lanes = new Map<VerifyStepName, number>();
   if (workers !== undefined) return lanes;
-  const browser = selected.includes('live') && e2eBesideLive({ root });
-  const grouped = selected.filter(
-    (name) => BESIDE_SERIAL_SUITES.has(name) || (browser && name === 'e2e'),
-  );
+  const grouped = selected.filter((name) => runsBeside(name, selected, root));
   const serial = selected.filter((name) => SERIAL_SUITES.includes(name) && !grouped.includes(name));
   if (!serial.length || !grouped.length) return lanes;
   const serialCosts = await Promise.all(
@@ -106,7 +109,7 @@ export async function overlapAllocations(
   const costs = [Math.max(...serialCosts)];
   let peakBytes = GATE_PARENT_PEAK_MB * MIB + Math.max(...serialCosts);
   const admitted: VerifyStepName[] = [];
-  for (const name of grouped.sort((a, b) => Number(b === 'e2e') - Number(a === 'e2e'))) {
+  for (const name of grouped.sort((a, b) => Number(LONGEST.has(b)) - Number(LONGEST.has(a)))) {
     if (costs.length >= reading.cpu.cpus) break;
     const cost =
       name === 'e2e'
@@ -145,9 +148,8 @@ export async function gateMemoryPlan(input: {
   );
   const reading = budgetReadings(input.env);
   const lanes = await overlapAllocations(selected, reading, input.root, isolate, input.workers);
-  const browser = selected.includes('live') && e2eBesideLive(input);
   const serial = [...lanes.keys()].filter(
-    (name) => SERIAL_SUITES.includes(name) && !(browser && name === 'e2e'),
+    (name) => SERIAL_SUITES.includes(name) && !runsBeside(name, selected, input.root),
   );
   const allocation = new Set(
     [...lanes].map(

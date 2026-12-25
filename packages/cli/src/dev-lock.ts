@@ -14,17 +14,32 @@
 // The lock file is what makes the second one nameable at all: nothing else in the process can tell
 // "another dev server owns this directory" from "the database is broken".
 
-// why: Bun has no hard link, rename, mkdir or unlink — and `linkSync` is the one-syscall atomic
-// create-if-absent the claim rests on. Sync because `clearLock` runs from `() => void` shutdown
-// callbacks. Bun ships no path API either.
-import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { stringField, UltimateError } from '@ultimat3/core';
+// why: Bun has no hard link, mkdir or unlink — and `linkSync` is the one-syscall atomic
+// create-if-absent the claim rests on.
+import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isDraining, stringField, UltimateError } from '@ultimat3/core';
+import { commandName } from './dev-command-name';
 import {
   DevLockUnreadableError,
   DevPortInUseError,
   DevStateUnwritableError,
 } from './dev-lock-errors';
+import {
+  clearLock,
+  DEV_LOCK_FILE,
+  type DevLock,
+  holdsLock,
+  isCopiedLock,
+  isProcessAlive,
+  liveDevLock,
+  lockedDir,
+  lockPath,
+  lockText,
+  parseLock,
+  putLock,
+  stagingPath,
+  writeLock,
+} from './dev-lock-file';
 import { type PortOwner, portOwner } from './dev-lock-holder-dir';
 import { reusedPid, startedOf } from './dev-lock-identity';
 import type { PortHolder } from './dev-lock-port-holder';
@@ -32,84 +47,19 @@ import { stealStale } from './dev-lock-steal';
 import { freeDevPortPair } from './port-pair-free';
 import { stopRunStartFix } from './stop-run-start';
 
-/** Where the running dev server records itself, inside the state directory it already owns. */
-export const DEV_LOCK_FILE = 'dev.lock';
-
-export interface DevLock {
-  readonly pid: number;
-  readonly port: number;
-  readonly url: string;
-  /** ISO 8601. Only ever printed — a stale lock is decided by the pid, never by the clock. */
-  readonly startedAt: string;
-  /** The holder's OS start time (`dev-lock-identity.ts`): a reused pid does not match it. */
-  readonly started?: string;
-}
-
 export { netstatListener, portHolder, tasklistImage } from './dev-lock-port-holder';
-// Re-exported: the port refusal's holder, split out at the file ceiling.
-export type { PortHolder };
+// Re-exported: the lock as a file and the port refusal's holder, split out at the file ceiling.
+export type { DevLock, PortHolder };
 // Re-exported: `cmd-stop.ts` asks the same question before it signals.
-export { reusedPid };
-
-export const lockPath = (stateDir: string): string => join(stateDir, DEV_LOCK_FILE);
-
-/**
- * Parse a lock file's contents. Total: a truncated or hand-edited file is a stale lock, not a
- * crash — this runs on the path whose entire job is to make a confusing failure clear.
- */
-export const parseLock = (raw: string): DevLock | null => {
-  try {
-    const value = JSON.parse(raw) as Partial<DevLock>;
-    if (typeof value.pid !== 'number' || typeof value.port !== 'number') return null;
-    return {
-      pid: value.pid,
-      port: value.port,
-      url: typeof value.url === 'string' ? value.url : `http://localhost:${value.port}`,
-      startedAt: typeof value.startedAt === 'string' ? value.startedAt : '',
-      ...(typeof value.started === 'string' ? { started: value.started } : {}),
-    };
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Is the pid in the lock still running? Signal 0 checks for existence without delivering anything.
- *
- * A hard kill leaves the lock behind, which is the common case and must NOT block the next boot —
- * so a dead pid means the lock is stale and gets cleared. The rare wrong answer is a recycled pid
- * belonging to something else; the cost of that is one unnecessary refusal that `--port` resolves,
- * against the cost of the alternative, which is a silent second writer on a single-writer database.
- */
-export const isProcessAlive = (pid: number): boolean => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means it exists and belongs to another user. Alive, and not ours to signal.
-    // `stringField`, never a cast plus a property read: the rule `metrics-endpoint.ts` states and
-    // `caught-value-reads.test.ts` enforces — a getter that throws would take this path down one
-    // line before the guard meant to make it safe, and this guard decides whether a second `x dev`
-    // is allowed to open a single-writer data directory.
-    return stringField(error, 'code') === 'EPERM';
-  }
-};
-
-/**
- * The lock a LIVE `x dev` holds on this state directory, or `undefined` — for a command that must
- * not run beside one (`x db reset` deletes the data directory that process has open). A missing,
- * unreadable or stale lock is no holder: only `preflight` may clear one.
- */
-export const liveDevLock = (stateDir: string): DevLock | undefined => {
-  let raw: string;
-  try {
-    raw = readFileSync(lockPath(stateDir), 'utf-8');
-  } catch {
-    return undefined;
-  }
-  const lock = parseLock(raw);
-  return lock !== null && isProcessAlive(lock.pid) ? lock : undefined;
+export {
+  clearLock,
+  DEV_LOCK_FILE,
+  isProcessAlive,
+  liveDevLock,
+  lockPath,
+  parseLock,
+  reusedPid,
+  writeLock,
 };
 
 /**
@@ -145,16 +95,24 @@ export class DevAlreadyRunningError extends UltimateError {
       input.embeddedDb === true
         ? ' — embedded Postgres is a single-writer data directory, so a second one cannot open it'
         : ' — x dev runs every role in one process, so a second one on this checkout is unsupported';
+    // `ui.shot` boots a server inside the agent's own session: `x stop` ends that session.
+    const { command } = input.lock;
+    const other = command === undefined || command === 'x dev' ? undefined : command;
+    const runs =
+      other === undefined
+        ? 'is already running x dev on'
+        : `is ${other}, with a server of its own on`;
+    const ends = other === undefined ? '' : `ends that ${other}; `;
     super({
       code: 'X_DEV_ALREADY_RUNNING',
-      cause: `pid ${input.lock.pid} is already running x dev on ${input.lock.url} and holds ${input.stateDir}${single}${input.unanswered === undefined ? '' : `; asked to do it instead, ${input.unanswered}`}`,
+      cause: `pid ${input.lock.pid} ${runs} ${input.lock.url} and holds ${input.stateDir}${single}${input.unanswered === undefined ? '' : `; asked to do it instead, ${input.unanswered}`}`,
       // `x stop`, not `kill <pid>`: a kill returns before the drain ends and the next boot refuses.
       fix:
         input.settle !== undefined
           ? `${stopRunStartFix(input.settle)}   # the request may have run before its answer was lost: read the ledger before asking again`
           : input.resume === undefined
-            ? `x stop --json   # or use the one already running at ${input.lock.url}`
-            : `${stopRunStartFix(input.resume)}   # the embedded database takes one process at a time; pass the flags you passed`,
+            ? `x stop --json   # ${ends}or use the one already running at ${input.lock.url}`
+            : `${stopRunStartFix(input.resume)}   # ${ends}the embedded database takes one process at a time; pass the flags you passed`,
       meta: { pid: input.lock.pid, port: input.lock.port, stateDir: input.stateDir },
     });
   }
@@ -179,12 +137,6 @@ export const isPortBound = (port: number, hostname: string): boolean => {
     return true;
   }
 };
-
-/** A sibling of the lock, unique to this process and call, where its bytes are staged. */
-const stagingPath = (path: string): string =>
-  `${path}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`;
-
-const lockText = (lock: DevLock): string => `${JSON.stringify(lock, null, 2)}\n`;
 
 /**
  * The claim's two filesystem writes. A seam, so a test can see what a rival would read between
@@ -291,6 +243,8 @@ export interface PreflightInput {
   readonly hostname: string;
   /** True when this checkout's database is the embedded one; only shapes the message. */
   readonly embeddedDb?: boolean;
+  /** This process's supervisor (`supervisorPid`): a lock it holds is this claim's to take over. */
+  readonly supervisor?: number | undefined;
   /** Injected by the test; `isPortBound` in production. */
   readonly portBound?: (port: number, hostname: string) => boolean;
   readonly alive?: (pid: number) => boolean;
@@ -301,10 +255,14 @@ export interface PreflightInput {
 
 export interface PreflightResult {
   readonly clearedStale: boolean;
+  /** What was claimed: `writeLock` refines it with the address the server bound. */
+  readonly lock: DevLock;
   /**
    * Give the directory back. The caller runs it when the boot it was preflighting FAILED —
    * `serve.ts`'s `releaseBoot` shape — because a claim held by a process that gave up refuses
-   * every later boot in that shell for a pid that is gone.
+   * every later boot in that shell for a pid that is gone. Taken from the supervisor, it goes back
+   * to it, `waiting`: it starts another child on the next save, and `x stop` must find it. Not when
+   * this process was told to stop, which ends the supervisor too.
    */
   release(): void;
 }
@@ -313,8 +271,14 @@ export interface PreflightResult {
 const CLAIM_ROUNDS = 200;
 const STEAL_BUSY_MS = 5;
 
+/** What the claim found: a stale lock it cleared, or its own supervisor's, which it took over. */
+interface Claim {
+  readonly clearedStale: boolean;
+  readonly from?: DevLock;
+}
+
 /**
- * The claim, clearing a stale lock on the way: `true` when one was cleared. Each round claims, or
+ * The claim, clearing a stale lock on the way. Each round claims, or takes its supervisor's, or
  * reads the holder and refuses a live one, or clears a stale one under `dev.lock.steal`
  * (`stealStale`) and goes round again — so a lock that changed hands mid-round is judged afresh,
  * never deleted by path. A rival's fresh claim then reads as live and is refused; an unlink after
@@ -325,23 +289,29 @@ async function claimOrClearStale(
   path: string,
   mine: DevLock,
   alive: (pid: number) => boolean,
-): Promise<boolean> {
+): Promise<Claim> {
   let clearedStale = false;
   let held: DevLock | null = null;
   for (let round = 0; round < CLAIM_ROUNDS; round += 1) {
-    if (claimExclusive(input.stateDir, path, mine, input.files)) return clearedStale;
+    if (claimExclusive(input.stateDir, path, mine, input.files)) return { clearedStale };
     const raw = await readRaw(path);
     const now = raw === null ? null : parseLock(raw);
     // `held` keeps the last identity read: a half-written file parses as `null` for microseconds.
     held = now ?? held;
-    if (now !== null && alive(now.pid) && !(await reusedPid(now))) {
+    // Nobody else takes a lock whose holder lives, so one rename is the whole hand-over.
+    if (now !== null && now.pid === input.supervisor) {
+      putLock(input.stateDir, mine);
+      return { clearedStale, from: now };
+    }
+    const copied = now !== null && isCopiedLock(now, input.stateDir);
+    if (now !== null && !copied && alive(now.pid) && !(await reusedPid(now))) {
       throw new DevAlreadyRunningError({
         lock: now,
         stateDir: input.stateDir,
         ...(input.embeddedDb === undefined ? {} : { embeddedDb: input.embeddedDb }),
       });
     }
-    // Stale: a hard kill, or a file nothing here wrote. No bytes read (a directory at the lock's
+    // Stale: a hard kill, a copied project's, or a file nothing here wrote. No bytes read (a directory at the lock's
     // path, say) leaves nothing to compare, so nothing is removed and the claim decides alone.
     clearedStale = true;
     if (raw === null) continue;
@@ -383,7 +353,6 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
   const alive = input.alive ?? isProcessAlive;
   const bound = input.portBound ?? isPortBound;
   const path = lockPath(input.stateDir);
-  const release = (): void => clearLock(input.stateDir);
   // The lock lives inside the state directory, which the database has not created yet — this runs
   // before anything boots, which is the whole point of it.
   try {
@@ -391,6 +360,7 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
   } catch (error) {
     throw new DevStateUnwritableError({ stateDir: input.stateDir, error });
   }
+  const command = commandName();
   const mine: DevLock = {
     pid: process.pid,
     port: input.port,
@@ -398,9 +368,18 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
     // is what the refusal prints, and it is the address the boot is about to ask for.
     url: `http://${input.hostname}:${input.port}`,
     startedAt: new Date().toISOString(),
+    ...lockedDir(input.stateDir),
+    ...(command === undefined ? {} : { command }),
     ...(await startedOf(process.pid)),
+    ...(input.supervisor === undefined
+      ? {}
+      : { supervisor: { pid: input.supervisor, ...(await startedOf(input.supervisor)) } }),
   };
-  const clearedStale = await claimOrClearStale(input, path, mine, alive);
+  const { clearedStale, from } = await claimOrClearStale(input, path, mine, alive);
+  const release = (): void => {
+    if (from === undefined || isDraining()) clearLock(input.stateDir);
+    else if (holdsLock(input.stateDir)) putLock(input.stateDir, { ...from, waiting: true });
+  };
 
   if (bound(input.port, input.hostname)) {
     // Released before the throw: the remedy this refusal prints is `x dev --port <n>`, and a claim
@@ -416,29 +395,5 @@ export const preflight = async (input: PreflightInput): Promise<PreflightResult>
       holder: await (input.holder ?? portOwner)(input.port),
     });
   }
-  return { clearedStale, release };
-};
-
-/**
- * Record this process. The claim is already on disk — `preflight` took it — so this REFINES it
- * with the address the server actually bound, which is the one field the preflight could not know.
- */
-export const writeLock = async (stateDir: string, lock: DevLock): Promise<void> => {
-  const stamped: DevLock =
-    lock.started === undefined ? { ...lock, ...(await startedOf(lock.pid)) } : lock;
-  // Staged and renamed over the claim, never rewritten in place: a truncate-then-write leaves an
-  // empty lock for an instant, and a preflight reading it then would clear a live claim as stale.
-  const path = lockPath(stateDir);
-  const staged = stagingPath(path);
-  writeFileSync(staged, lockText(stamped));
-  renameSync(staged, path);
-};
-
-/** Remove it. Safe to call twice — shutdown paths overlap, and a throw here would mask the real one. */
-export const clearLock = (stateDir: string): void => {
-  try {
-    unlinkSync(lockPath(stateDir));
-  } catch {
-    // Never written, already removed, or removed by a concurrent shutdown. Nothing to report.
-  }
+  return { clearedStale, lock: mine, release };
 };

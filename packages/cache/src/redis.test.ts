@@ -6,7 +6,7 @@
 // is `redis.live.test.ts`'s.
 
 import { describe, expect, test } from 'bun:test';
-import { appVersion, frozenClock } from '@ultimat3/core';
+import { frozenClock } from '@ultimat3/core';
 import { lruTier } from './lru';
 import { namespaceFor, redisTier, usesDefaultRedisClient } from './redis';
 import { bucketsJoined, bucketsRead, fakeRedis, keysOf, tierFor } from './redis-fake-fixture';
@@ -221,41 +221,13 @@ describe('redisTier', () => {
   });
 });
 
-describe('the shared tier is namespaced per build', () => {
-  test('the default namespace carries appVersion(), so two builds cannot read each other', async () => {
-    // Rename a field and deploy: old and new pods share one Redis, `JSON.parse` does not
-    // validate, and the old pod hands the new shape to a renderer expecting the old one.
-    const client = fakeRedis();
-    const tier = redisTier({ client, rng: () => 0 });
-    await tier.set('feed', ['a'], { tags: [tag('post')] });
-
-    const setCall = client.sent.find((entry) => entry[0] === 'SET');
-    expect(setCall?.[1]).toBe(`x:${appVersion()}:c:feed`);
-  });
-
-  test('an explicit buildId is used verbatim, and two of them never collide', async () => {
-    const one = fakeRedis();
-    const two = fakeRedis();
-    await redisTier({ client: one, buildId: 'v1', rng: () => 0 }).set('feed', ['a']);
-    await redisTier({ client: two, buildId: 'v2', rng: () => 0 }).set('feed', ['b']);
-
-    expect(one.sent.find((entry) => entry[0] === 'SET')?.[1]).toBe('x:v1:c:feed');
-    expect(two.sent.find((entry) => entry[0] === 'SET')?.[1]).toBe('x:v2:c:feed');
-  });
-
-  test('buildId: null is the opt-out, for a team that versions its own payloads', () => {
+// Which build a value belongs to, and who a bust reaches: `redis-builds.test.ts`.
+describe('namespaceFor', () => {
+  test('names no build, so every build is under it; null and empty are the bare prefix', () => {
+    expect(namespaceFor('x', undefined)).toBe('x:dev');
+    expect(namespaceFor('app', 'abc123')).toBe('app:abc123');
     expect(namespaceFor('x', null)).toBe('x');
     expect(namespaceFor('x', '')).toBe('x');
-    expect(namespaceFor('app', 'abc123')).toBe('app:abc123');
-    expect(namespaceFor('x', undefined)).toBe(`x:${appVersion()}`);
-  });
-
-  test('invalidateTags strips the whole namespace, not just the prefix', async () => {
-    const client = fakeRedis();
-    const tier = redisTier({ client, buildId: 'v1', prefix: 'app', rng: () => 0 });
-    await tier.set('feed', ['a'], { tags: [tag('post')] });
-
-    expect((await tier.invalidateTags([tag('post')])).keys).toEqual(['feed']);
   });
 });
 

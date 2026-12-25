@@ -3,13 +3,13 @@
 // round — which occurrences are owed, under which lease — and this is what firing one of them is.
 
 import { logger, renderThrowable } from '@ultimat3/core';
-import type { JobDriver } from './driver';
+import type { EnqueueRequest, JobDriver } from './driver';
 import { signalEnqueued } from './enqueue-signal';
 import { instrumentedFire } from './job-instrument';
 import { warnUnregistered } from './job-unregistered';
 import { enqueuedAttempts } from './retry';
 import type { SchedulerState } from './scheduler-state';
-import type { TaskHandle, TaskJobResult } from './task';
+import type { TaskEnqueueEntry, TaskHandle, TaskJobResult } from './task';
 
 export interface DispatchedOccurrence {
   readonly task: string;
@@ -27,6 +27,67 @@ export interface DispatchTarget {
    * so what the round remembers of the watermark is still true and is not read again.
    */
   readonly firing: (taskName: string) => void;
+}
+
+/** Per task, the jobs its warning below was given for: it is of the declaration, not of the occurrence. */
+const keyShared = new WeakMap<TaskHandle, Set<string>>();
+
+/**
+ * The input as a run would read it — a field its schema drops tells no two entries apart — by the
+ * expression that reads each part of it in the job's own `idempotencyKey`.
+ */
+function partsOf([handle, input]: TaskEnqueueEntry): ReadonlyMap<string, unknown> {
+  let read = input;
+  try {
+    read = handle.parse(input);
+  } catch {
+    // Unreadable to its run too, which says so itself: compared as it is.
+  }
+  if (typeof read !== 'object' || read === null) return new Map([['input', read]]);
+  return new Map(
+    Object.entries(read).map(([field, value]) => [
+      /^[A-Za-z_$][\w$]*$/.test(field) ? `input.${field}` : `input[${JSON.stringify(field)}]`,
+      value,
+    ]),
+  );
+}
+
+/**
+ * Two entries under one idempotency key are one run, and the second is never queued. Meant, where both
+ * ask for the same work. Where they do not, work is lost and only this says so.
+ */
+function warnKeyShared(
+  task: TaskHandle,
+  entries: readonly TaskEnqueueEntry[],
+  requests: readonly EnqueueRequest[],
+): void {
+  const holders = new Map<string, TaskEnqueueEntry>();
+  for (const [at, entry] of entries.entries()) {
+    const request = requests[at];
+    if (request === undefined) continue;
+    const { name, tenantId, idempotencyKey } = request;
+    const row = JSON.stringify([name, tenantId ?? null, idempotencyKey]);
+    const holder = holders.get(row);
+    if (holder === undefined) {
+      holders.set(row, entry);
+      continue;
+    }
+    if (keyShared.get(task)?.has(name) === true || Bun.deepEquals(holder[1], entry[1])) continue;
+    const [kept, dropped] = [partsOf(holder), partsOf(entry)];
+    const apart = [...new Set([...kept.keys(), ...dropped.keys()])].filter(
+      (part) => !Bun.deepEquals(kept.get(part), dropped.get(part)),
+    );
+    const [first] = apart;
+    if (first === undefined) continue;
+    keyShared.set(task, (keyShared.get(task) ?? new Set()).add(name));
+    logger.warn('jobs.scheduler.key-shared', {
+      task: task.name,
+      job: name,
+      entry: at,
+      cause: `task "${task.name}" lists job "${name}" twice in one occurrence under one idempotencyKey, with inputs that differ in ${apart.slice(0, 3).join(', ')}: a key is one run, so the first entry is queued and entry ${at} never runs`,
+      fix: `idempotencyKey: (input) => \`\${${first}}\`   // in job('${name}'), beside what the key is made of now: each entry gets a key of its own. If one run is meant, list the job once in task "${task.name}"`,
+    });
+  }
 }
 
 export async function dispatchOccurrence(
@@ -73,6 +134,7 @@ export async function dispatchOccurrence(
       ...(tenantId === undefined ? {} : { tenantId }),
     };
   });
+  warnKeyShared(handle, entries, requests);
   target.firing(handle.name);
   for (const [handleForJob] of entries) warnUnregistered(handleForJob, target);
   // Jobs and watermark in ONE step (`SchedulerState.fire`). `undefined` is an occurrence some

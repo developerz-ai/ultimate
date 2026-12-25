@@ -362,6 +362,8 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     // a failed transaction and trigger a ROLLBACK of work the server already made durable.
     committed = true;
     outcome.value = 'committed';
+    // Over before its effects run: a query one of them reads was answered from before the write.
+    state.live.value = false;
     runCommits(commits);
     return result;
   } catch (error) {
@@ -377,6 +379,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
       throw commitUnknown(error);
     }
     outcome.value = 'rolled-back';
+    state.live.value = false;
     runUndos(undos);
     throw error;
   } finally {

@@ -12,21 +12,25 @@ and `llm()` take ([The eight primitives](The-Eight-Primitives)). It is not a nin
 import { inAppChannel, mailChannel, type Mailer, notifier, type Recipient, t } from '@ultimat3/notify';
 
 interface Commented {
+  readonly commentId: string;
   readonly postId: string;
   readonly orgId: string;
   readonly author: string;
 }
 declare const mailer: Mailer<Commented>;
 declare function subscribersOf(postId: string, signal: AbortSignal): Promise<readonly Recipient[]>;
+declare const commentId: string;
 declare const postId: string;
 declare const orgId: string;
 declare const author: string;
 
 export const commentPosted = notifier({
   name: 'post.commented',
-  input: t.object({ postId: t.uuid, orgId: t.uuid, author: t.string }),
+  input: t.object({ commentId: t.uuid, postId: t.uuid, orgId: t.uuid, author: t.string }),
   tenant: (params) => params.orgId,          // required, as on job()
-  key: (params) => `comment:${params.postId}`, // the queue's dedupe key AND the ledger's event key
+  // The ONE thing that happened, the comment and never its post: the queue's dedupe key AND the
+  // ledger's event key, so two events with one key are one notification.
+  key: (params) => `comment:${params.commentId}`,
   recipients: ({ input, ctx }) => subscribersOf(input.postId, ctx.signal),
   deliver: [
     { channel: inAppChannel() },               // immediately
@@ -39,8 +43,13 @@ export const commentPosted = notifier({
   ],
 });
 
-await commentPosted.enqueue({ params: { postId, orgId, author } });
+await commentPosted.enqueue({ params: { commentId, postId, orgId, author } });
 ```
+
+Keyed by the post, three comments in an hour are one queue row: one in-app row, and a digest holding
+the first comment. Nothing warns: a repeat is what a key is for, and only you know whether the second
+enqueue was one. The check to make: a digest whose `group` names everything its `key` names holds one
+event at most.
 
 ## The stores
 
@@ -127,15 +136,15 @@ declare const posts: {
 
 export const commentPushed = notifier({
   name: 'post.commented.push',
-  input: t.object({ postId: t.uuid, commenter: t.string }),
+  input: t.object({ commentId: t.uuid, postId: t.uuid, commenter: t.string }),
   tenant: 'none',
-  key: (params) => `comment-push:${params.postId}`,
+  key: (params) => `comment-push:${params.commentId}`,
   // The audience — every device of each of them is reached. Omitted, the audience is empty and
   // nothing is sent unless every enqueue names its own `recipients`.
   recipients: ({ input, ctx }) => posts.subscribers(input.postId, ctx.signal),
   deliver: [
     {
-      channel: pushChannel<{ postId: string; commenter: string }>({
+      channel: pushChannel<{ commentId: string; postId: string; commenter: string }>({
         pusher: webPush(),
         // Catalog KEYS, never text: rendered per subscription, in its own locale.
         message: ({ event }) => ({

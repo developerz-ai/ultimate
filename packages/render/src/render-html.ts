@@ -4,12 +4,13 @@
  * time, `ssr`/`stream` per request — because all of them come through `renderToHtml`.
  */
 
-import { renderFixShellArg, renderThrowable } from '@ultimat3/core';
+import { renderThrowable } from '@ultimat3/core';
 import {
   IslandInvalidError,
   IslandNotHydratedError,
   IslandPropsInvalidError,
   PrerenderFailedError,
+  routeFileArg,
 } from './errors';
 import type { IslandCollector } from './island-collector';
 import type { JsxComponent, JsxProps } from './jsx';
@@ -127,7 +128,7 @@ async function renderPage(
       `rendering the component in ${file} threw: ${renderThrowable(error)}`,
       // The route file is author text and `$(…)` is a legal name: screened where it enters the
       // reproduce command (security audit of plan 101 sweep 1c).
-      `bun test ${renderFixShellArg(file.replace(/\.tsx?$/, '.test.ts'), "'<the route test file>'")}   # reproduces it — then fix ${file}`,
+      `bun test ${routeFileArg(file.replace(/\.tsx?$/, '.test.ts'), "'<the route test file>'")}   # reproduces it — then fix ${file}`,
     );
   }
 }

@@ -6,63 +6,38 @@
  */
 
 import { DIGEST_LOCAL_HOUR } from '@postly/domain';
-import { fromZoned, instant, toZoned } from '@ultimat3/time';
-
-/**
- * `toZoned` takes an `Instant` — a `Date` PROVEN valid and documented as UTC — and every caller
- * here arrives with a plain `Date` off `ctx.now()` or a `timestamptz` column. `instant()` is the
- * one gate: it re-checks the value and hands back a copy, so an Invalid Date becomes
- * `X_INSTANT_INVALID` here instead of `NaN-NaN-NaN` in a digest idempotency key.
- */
-const utc = (at: Date) => instant(at);
-
-type CalendarDay = { year: number; month: number; day: number };
-
-/**
- * Day arithmetic on the local calendar, then one conversion back to an instant. Adding
- * 86_400_000 ms instead would drift by an hour twice a year — and only for some users, which is
- * how this bug survives to production.
- */
-const addDays = (day: CalendarDay, days: number): CalendarDay => {
-  const shifted = new Date(Date.UTC(day.year, day.month - 1, day.day + days));
-  return {
-    year: shifted.getUTCFullYear(),
-    month: shifted.getUTCMonth() + 1,
-    day: shifted.getUTCDate(),
-  };
-};
+import {
+  addPlainDays,
+  fromZoned,
+  instant,
+  type PlainDate,
+  plainDateIn,
+  plainDateParts,
+} from '@ultimat3/time';
 
 /** The calendar date it is for this member right now. Used verbatim in digest idempotency keys. */
-export const localDateIn = (at: Date, zone: string): string => {
-  const parts = toZoned(utc(at), zone);
-  const month = String(parts.month).padStart(2, '0');
-  const day = String(parts.day).padStart(2, '0');
-  return `${parts.year}-${month}-${day}`;
-};
+export const localDateIn = (at: Date, zone: string): PlainDate => plainDateIn(instant(at), zone);
+
+/** `hour:00` on `day`, on the wall clock of `zone`. */
+const slotOn = (day: PlainDate, zone: string, hour: number): Date =>
+  fromZoned({ ...plainDateParts(day), hour, minute: 0, second: 0 }, zone);
 
 /**
  * The next instant at which the member's wall clock reads `hour:00`, strictly after `after`.
  * Strictly, so a retried scheduler tick lands on the same slot instead of scheduling a second
  * send for today.
  *
- * DST edges are @ultimat3/time's problem: `fromZoned` resolves a local time that does not exist
- * (spring-forward gap) to the first instant after the gap, and an ambiguous one (autumn overlap)
- * to the earlier of the two.
+ * The day moves on the CALENDAR, never by 86_400_000 ms, which drifts an hour twice a year and only
+ * for some users. DST edges are @ultimat3/time's problem: `fromZoned` resolves a local time that
+ * does not exist (spring-forward gap) to the first instant after the gap, and an ambiguous one
+ * (autumn overlap) to the earlier of the two.
  */
 export const nextDigestAt = (after: Date, zone: string, hour: number = DIGEST_LOCAL_HOUR): Date => {
-  const today = toZoned(utc(after), zone);
-  const candidate = fromZoned({ ...toCalendarDay(today), hour, minute: 0, second: 0 }, zone);
-  if (candidate.getTime() > after.getTime()) return candidate;
-
-  return fromZoned(
-    {
-      ...addDays(toCalendarDay(today), 1),
-      hour,
-      minute: 0,
-      second: 0,
-    },
-    zone,
-  );
+  const today = localDateIn(after, zone);
+  const candidate = slotOn(today, zone, hour);
+  return candidate.getTime() > after.getTime()
+    ? candidate
+    : slotOn(addPlainDays(today, 1), zone, hour);
 };
 
 /**
@@ -72,23 +47,13 @@ export const nextDigestAt = (after: Date, zone: string, hour: number = DIGEST_LO
  * `slot - 86_400_000` is the bug this exists to refuse: consecutive slots are 23 hours apart on
  * spring-forward and 25 on autumn-back, so a fixed day of milliseconds reaches an hour PAST the
  * previous slot in March (those posts ship twice) and stops an hour SHORT of it in October (those
- * ship to nobody). Same calendar math as `nextDigestAt`, in the other direction.
+ * ship to nobody).
  */
 export const previousDigestAt = (
   slot: Date,
   zone: string,
   hour: number = DIGEST_LOCAL_HOUR,
-): Date =>
-  fromZoned(
-    { ...addDays(toCalendarDay(toZoned(utc(slot), zone)), -1), hour, minute: 0, second: 0 },
-    zone,
-  );
-
-const toCalendarDay = (parts: { year: number; month: number; day: number }): CalendarDay => ({
-  year: parts.year,
-  month: parts.month,
-  day: parts.day,
-});
+): Date => slotOn(addPlainDays(localDateIn(slot, zone), -1), zone, hour);
 
 /**
  * One digest: the members of one org who share one zone, and the instant their clock reads 09:00.

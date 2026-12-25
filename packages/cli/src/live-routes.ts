@@ -31,6 +31,15 @@ export const LIVE_HOOKS = [
   'useChannel',
 ] as const;
 
+/** The same, missing from the list until 33.3.0: a warning, because an app green before may hold one. */
+const WARNED_HOOKS: readonly string[] = [
+  'useRecords',
+  'useRecordChanges',
+  'usePresence',
+  'useOutbox',
+  'useRefusedWrites',
+];
+
 /**
  * NOT an escape hatch, `As of 2026-09-22`: `hasPageSocket()` answers false on the server, every
  * time, so a module that guards on it and never runs in a browser renders nothing forever. It was
@@ -40,8 +49,8 @@ export const LIVE_HOOKS = [
  */
 const GUARD = 'hasPageSocket';
 
-/** Everything that only means something in a booted browser page: the hooks, and the guard. */
-const BROWSER_ONLY: readonly string[] = [GUARD, ...LIVE_HOOKS];
+/** Everything that only means something in a booted browser page; what is refused comes first. */
+const BROWSER_ONLY: readonly string[] = [GUARD, ...LIVE_HOOKS, ...WARNED_HOOKS];
 
 /** Value imports only: `import type` is erased, so it boots nothing and needs nothing. */
 const REALTIME_IMPORT = /import\s+([^;]*?)from\s*['"]@ultimat3\/realtime(?:\/[\w-]+)?['"]/g;
@@ -217,5 +226,13 @@ export const liveRouteFindingFor = (gap: LiveRouteGap): Finding => ({
  * What this rule contributes to `x verify`'s `budgets` step — the step that already loaded the app
  * and already asks what JavaScript a route's document boots.
  */
-export const liveRouteFindings = async (root: string): Promise<readonly Finding[]> =>
-  (await liveRouteGaps(root, routeEntries())).map(liveRouteFindingFor);
+export async function liveRouteReport(
+  root: string,
+): Promise<{ readonly findings: readonly Finding[]; readonly warnings: readonly Finding[] }> {
+  const gaps = await liveRouteGaps(root, routeEntries());
+  const warned = (gap: LiveRouteGap): boolean => WARNED_HOOKS.includes(gap.hook);
+  return {
+    findings: gaps.filter((gap) => !warned(gap)).map(liveRouteFindingFor),
+    warnings: gaps.filter(warned).map(liveRouteFindingFor),
+  };
+}

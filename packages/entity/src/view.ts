@@ -15,6 +15,7 @@ import { PLAIN_DATE_PATTERN } from '@ultimat3/time';
 import { viewKeyUnknown } from './entity-error';
 import { invariantViolated } from './errors';
 import { holdsJsonNull } from './json-null';
+import { parseCell } from './storable-text';
 import type { AnyColumn, ColumnMap } from './types';
 import { columnIssue, missingIssue } from './view-issue';
 
@@ -167,7 +168,7 @@ export const viewFor = <Row, K extends keyof Row & string>(
         continue;
       }
       try {
-        projected[key] = column.$parse(given);
+        projected[key] = parseCell(entityName, key, column, given);
       } catch (error) {
         issues.push(columnIssue(key, column, nodes[key] ?? { kind: 'unknown' }, error));
       }

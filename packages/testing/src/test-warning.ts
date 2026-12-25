@@ -38,10 +38,11 @@ export const testWarningsIn = (output: string): readonly string[] => [
 ];
 
 /**
- * Events of the packages below this one that are about the TEST: a stand-in, an eval's gate, and the
- * memory entity driver's own name for the first (`MEMORY_PARITY`, `@ultimat3/entity`).
+ * Events of the packages below this one that are about the TEST: a stand-in, an eval's gate, the
+ * memory entity driver's own name for the first (`MEMORY_PARITY`, `@ultimat3/entity`), and a text
+ * cut mid-emoji, which is stored today and refused from the next major.
  */
-const ABOUT_THE_TEST = /^(?:(?:fake|eval)\.|entity\.memory\.parity$)/;
+const ABOUT_THE_TEST = /^(?:(?:fake|eval)\.|entity\.(?:memory\.parity|text\.half_character)$)/;
 
 /**
  * A log line of a package below this one, printed when it is about the test: a stand-in (the memory

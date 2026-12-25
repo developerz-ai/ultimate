@@ -279,7 +279,9 @@ a current fact: the rules that still hold are in that file, and where the two di
   script DOES belongs in `redis.live.test.ts`** (`describe.skipIf(!TEST_REDIS_URL)`), which is the
   only place either one is executed.
 
-- **The Redis namespace carries the build id by default** (`namespaceFor`, `appVersion()`). Two
+- **A Redis value's key carries the build** (`currentBuild()`: `APP_VERSION` and `BUILD_ID`), since
+  2026-12; the namespace did until then, and as no shipped image sets `APP_VERSION` every build shared
+  `x:dev`. The tag buckets stay outside it, so a write on one build clears every build's copy. Two
   builds sharing one Redis otherwise read each other's payloads through a `JSON.parse` that does
   not validate. `buildId: null` opts out. The layout is wire-visible: changing it is a cold cache.
 

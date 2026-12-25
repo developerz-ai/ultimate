@@ -108,7 +108,8 @@ export function enqueuedAttempts(policy: RetryPolicy, compensates: boolean): num
 
 /**
  * An attempt past the policy's last: only a `compensates` job reaches one, and only by the claim
- * re-offering a lapsed lease. It unwinds — it never runs forward — whatever its steps say.
+ * re-offering a lapsed lease. It never runs forward: it unwinds, unless its replay finds every step
+ * done (`StepRunner.undoesReturned`).
  */
 export function isUnwindAttempt(policy: RetryPolicy, attempt: number): boolean {
   return attempt > policy.attempts;

@@ -397,6 +397,19 @@ const { resource, page, ctx, actor, authz, request, scope, counts } = list;
 `widgetProps()` is the guard (money is minor units, a timestamp has an IANA zone) and the component
 calls it, so there is no way to render a cell that skipped it.
 
+A money field posts three names. `<field>` is the amount, `<field>.currency` its currency, and
+`<field>.scale` says how the amount is written:
+
+| `price.scale` | `price` is | Posted by |
+|---|---|---|
+| a locale: `en`, `de-DE` (`de-DE:6` where the row holds more places than the currency has) | decimal text in that locale: `19.99`, `19,99` | a form this version drew |
+| nothing, or a number | minor units at that scale, whole digits only: `1999` | a script, a test, a form drawn before `As of 2026-12-24` |
+
+So `price=1999&price.currency=USD` is $19.99, as it always was, and a form opened before a deploy
+and sent after it means what it showed. `25.00` or `2,500` sent that way is refused, and the box comes
+back with the stored amount (empty on a create), never with text it would now read as dollars. The other way round, a server from before refuses the new
+form's amount (a locale is no scale) and stores nothing.
+
 ### Mounting it yourself
 
 `x dev` and the container already do. A host that is neither asks the route table per request:
@@ -545,6 +558,7 @@ shape already is, written down once so two apps do not invent two layouts. `x g 
 | Rule | Where |
 |---|---|
 | Money is `{ minor, currency }` — a float throws `X_ADMIN_FIELD_UNSUPPORTED` | `widgetProps` |
+| An amount is typed as the list shows it: `19.99`, or `19,99` in German, never minor units. Text that is no amount is refused at its box, with the reason | `money-text.ts` |
 | A timestamp never renders without an IANA zone | `assertZone` |
 | Pagination is keyset — `AdminListQuery` has no `offset` field | `pagination.ts` |
 | A cursor is signed by `@ultimat3/core` and scoped to its resource — a forged or borrowed one is page one, never another table's position | `pagination.ts` |

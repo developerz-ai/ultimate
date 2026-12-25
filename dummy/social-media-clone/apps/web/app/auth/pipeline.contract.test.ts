@@ -8,9 +8,10 @@
 // proves the resolver; only a request proves it is wired.
 
 import { resolve } from 'node:path';
-import { seedDemo } from '@social-media-clone/db';
+import { db, seedDemo } from '@social-media-clone/db';
 import { listActions, toRoute } from '@ultimat3/action';
 import { appRoutes, devHooks, loadApp } from '@ultimat3/cli';
+import { REPLAYED_HEADER } from '@ultimat3/core';
 import type { Pipeline } from '@ultimat3/http';
 import {
   configuredAuthenticator,
@@ -19,6 +20,8 @@ import {
   httpRouter,
 } from '@ultimat3/http';
 import { beforeAll, contractTest, expect } from '@ultimat3/testing';
+import { blockPerson } from '../friends/service';
+import { addParticipant } from '../messages/repo';
 
 const ROOT = resolve(import.meta.dir, '../../../..');
 const ORIGIN = 'http://app.test';
@@ -221,4 +224,53 @@ contractTest('a wrong password lands back on the form, its code in a flash', asy
   const flash = response.headers.getSetCookie().find((line) => line.startsWith('x_action_answer_'));
   expect(decodeURIComponent(flash ?? '')).toContain('"code":"X_AUTH_CREDENTIALS_INVALID"');
   expect(decodeURIComponent(flash ?? '')).not.toContain('not-the-password');
+});
+
+/** What a browser posts for the form at `action`: its hidden fields, and what the person typed. */
+const formOn = (html: string, action: string, typed: Record<string, string> = {}): string => {
+  const form = html.split('<form').find((part) => part.includes(`action="${action}"`)) ?? '';
+  const body = new URLSearchParams(typed);
+  for (const [, name, value] of form
+    .slice(0, form.indexOf('</form>'))
+    .matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)) {
+    body.append(name ?? '', value ?? '');
+  }
+  return body.toString();
+};
+
+contractTest('a double click on any signed-in screen is one submission', async () => {
+  const cookie = await signIn('user', 'user');
+  const idOf = async (handle: string): Promise<string> =>
+    (await db.users.where({ handle }).one())?.id ?? handle;
+  const [me, asker, blocked] = [await idOf('user'), await idOf('kenji'), await idOf('mara')];
+  const room = crypto.randomUUID();
+  await db.conversations.insert({ id: room, kind: 'direct' });
+  for (const member of [me, asker]) await addParticipant(room, member);
+  // Kenji's request is the seed's; the block is this test's.
+  await blockPerson(me, blocked, new Date());
+  const screens = [
+    { page: `/messages/${room}`, action: '/api/messages/send', typed: { body: 'once' } },
+    { page: '/friends', action: '/api/friends/respond', typed: {} },
+    { page: '/friends', action: '/api/users/unblock', typed: {} },
+  ];
+  for (const { page, action, typed } of screens) {
+    const html = await (await call(page, { headers: { cookie, accept: 'text/html' } })).text();
+    const press = (): Promise<Response> =>
+      call(action, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'text/html',
+          origin: ORIGIN,
+          referer: `${ORIGIN}${page}`,
+          cookie,
+        },
+        body: formOn(html, action, typed),
+      });
+    const both = await Promise.all([press(), press()]);
+    expect({ action, landed: both.map(landingOf) }).toEqual({ action, landed: [page, page] });
+    // One ran; the other was told where it landed, and ran nothing.
+    expect(both.map((one) => one.headers.get(REPLAYED_HEADER)).sort()).toEqual(['0', '1']);
+  }
+  expect(await db.messages.where({ conversationId: room }).limit(10).all()).toHaveLength(1);
 });

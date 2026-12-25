@@ -86,7 +86,9 @@ const rootPackage = (app: NameSet, version: string): string => `{
   ],
   "scripts": {
     "setup": "${binScript(BIN_SCRIPTS.setup)}",
+    "predev": "${binScript(BIN_SCRIPTS.setup)} --check",
     "dev": "x dev",
+    "preverify": "${binScript(BIN_SCRIPTS.setup)} --check",
     "verify": "x verify",
     "typecheck": "tsc -p . --pretty",
     "lint": "biome check .",

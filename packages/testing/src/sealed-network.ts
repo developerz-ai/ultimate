@@ -19,7 +19,7 @@ import { hasStreamBody, headersOf, isOpenEnded, readBody, requestProbe } from '.
 import type { DnsVerdict } from './sealed-dns';
 import { ADDRESS_QUERIES, installDnsSeal } from './sealed-dns';
 import { installSocketSeal } from './sealed-sockets';
-import { currentOwner, type TestOwner } from './test-owner';
+import { currentOwner, leftBy, type TestOwner } from './test-owner';
 
 export type FetchLike = typeof globalThis.fetch;
 
@@ -174,6 +174,20 @@ const isAllowedName = (hostname: string): boolean => {
 };
 
 /**
+ * Whether a mock names `host`. Every one of them resolves it to the same address, so an earlier
+ * test's is worth a warning only where no other does.
+ */
+const isMockedName = (host: string, query: string): boolean => {
+  const naming = state.mocks.filter((route) => routeNamesHost(route, host));
+  const [last] = naming;
+  if (last === undefined) return false;
+  if (naming.every((route) => leftBy(mockedBy.get(route)?.owner) !== undefined)) {
+    warnForeignMock(mockedBy.get(last), spelled(last), query);
+  }
+  return true;
+};
+
+/**
  * The resolver's gate, in `fetch`'s order: offline refuses every name, this machine and an allowed
  * host resolve for real, as does a `LOOKUP` of an address literal (no query leaves; a `REVERSE` of
  * one does), a host a mock answers resolves to `MOCKED_HOST_ADDRESS` for an address query only,
@@ -188,7 +202,7 @@ const dnsVerdict = (hostname: string, query: string): DnsVerdict => {
   }
   const literal = query === 'LOOKUP' && peerAddressClass(name) !== undefined;
   if (isThisMachine(name) || literal || isAllowedName(name)) return { real: true };
-  if (ADDRESS_QUERIES.has(query) && state.mocks.some((route) => routeNamesHost(route, name))) {
+  if (ADDRESS_QUERIES.has(query) && isMockedName(name, `${method} ${url}`)) {
     return { answer: [MOCKED_HOST_ADDRESS] };
   }
   const allowed = [...state.allowed];

@@ -220,13 +220,15 @@ naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED
 of an HTTP door that re-raises them: `X_MCP_WRONG_TOOL` has `{ resource, action, called, use_tool }`,
 and `X_MCP_USER_CONFIRMATION_REQUIRED` has `{ resource, action, retry_with }`, where `retry_with` is
 exactly the `delete_resource` arguments to send back and runs as it is: every top-level argument
-the caller sent (the envelope fields an app's dispatcher declares with `split.fields`, a required
-`ticket` or `project` included), its `params`, `live: true` and `confirmed_by_user: true`. `retry_with` echoes only the caller's own input. Each part of it (the envelope fields, the params)
+the caller sent (its tenant, and the envelope fields an app's dispatcher declares with `split.fields`,
+a required `ticket` included), its `params`, `live: true` and `confirmed_by_user: true`. The `fix` text
+spells the same call. `retry_with` echoes only the caller's own input. Each part of it (the envelope fields, the params)
 is left out when it holds a field the framework redacts BY NAME anywhere (`password`, `token`,
 `currentPassword`, ...), is not plain JSON, nests deeper than eight levels, or when the envelope
-fields and the params together exceed 2,048 UTF-8 bytes (the params go first): the call is then
-named without it, and the refusal's text says to resend the same
-params. The screen reads names and shapes, never free-text values: a credential typed into a field
+fields and the params together exceed 2,048 UTF-8 bytes (the params go first): the text then says that
+argument by its name alone, to be resent as it was. `X_MCP_WRONG_TOOL`'s text spells the right
+dispatcher's call the same way, with the tenant and the fields it takes. The screen reads names and
+shapes, never free-text values: a credential typed into a field
 that is not named like one (a `note`) is echoed back to the caller who sent it, as the preview's
 `params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
 nested field set to `true` in the echo, because the dispatcher reads the nested one first.
@@ -505,7 +507,7 @@ gates as every other tool:
 | Option | What it does | Refusals |
 |---|---|---|
 | `catalog: (caller) => ({ tools, groups? })` | tools that exist per caller (a tenant's connectors), each a `runtimeTool({ name, description, inputSchema, permission, run })` borrowing a **declared** permission; asked on every `tools/list` and `tools/call`, never cached. Keep the tools you build: a server checks and describes the same `runtimeTool()` value once | `X_MCP_CATALOG_TOOL_DUPLICATE` (a name taken twice), `X_MCP_CATALOG_UNRESOLVED` (the resolver threw, or answered something unservable) — the request fails, never a smaller list |
-| `tenant: { arg, resolve, list }` | the token resolves to a person; every call names its tenant under `arg`, stripped before validation; `resolve` builds the call's actor, so policy and tenancy guards see one org per call; `list_tenants` lists them | `X_MCP_TENANT_REQUIRED` (no tenant named — fix `list_tenants({})`), `X_MCP_TENANT_UNRESOLVED` (the lookup threw), `X_MCP_TENANT_INVALID` (boot: a tool declares the arg) |
+| `tenant: { arg, resolve, list }` | the token resolves to a person; every call names its tenant under `arg`, stripped before validation; `resolve` builds the call's actor, so policy and tenancy guards see one org per call; `list_tenants` lists them | `X_MCP_TENANT_REQUIRED` (no tenant named — fix `list_tenants({})`), `X_MCP_TENANT_UNRESOLVED` (the lookup failed), a 4xx of your own thrown by `resolve` (told as itself, below), `X_MCP_TENANT_INVALID` (boot: a tool declares the arg) |
 | `tenant: { …, discover: 'list_resources' }` | the named tool lists the tenants in place of `list_tenants`, which is then not registered: called with no `arg` it answers `{ tenants, next }` as the person, called with one it is the tool it always was. `list_resources` (surface `'meta'` or `'meta-split'`, never a function) or an ungrouped tool of `tools:` with no `visibleTo` | `X_MCP_TENANT_INVALID` (boot: the name is no such tool); `X_MCP_TENANT_REQUIRED` then points at the discover tool |
 | `tenant: { …, optional: ['docs'] }` | the named ungrouped tools run as the person when a call names no tenant, and as the tenant actor when it names one; `tools/list` publishes the arg on them, not as required | `X_MCP_TENANT_INVALID` (boot: a name that is not an ungrouped tool of `tools:`, or the discover tool) |
 
@@ -513,6 +515,15 @@ A tenant the person is not in (`resolve` answers `null`) gets exactly the answer
 on the discover and the optional tools too. Only an absent `arg` reaches the tenant list or the
 person: a present, unusable one is `X_MCP_TENANT_REQUIRED`.
 Another caller's runtime tool is an absent tool. The audit line carries `tenant`.
+
+**`null` hides the tenant, a 4xx of your own refuses it openly** (`As of 2026-12`). `resolve` may throw
+a `defineError()` code with a 4xx status other than 404 to a person it has proven to be a member and
+who may run nothing now (no paid plan, suspended, locked): the caller reads that code, its cause, its
+`callerFix` and declared `meta`, on every call that names the tenant, audited `refused`. Any other
+throw stays `X_MCP_TENANT_UNRESOLVED` and tells a remote caller nothing of itself: a plain `Error`, a
+5xx, a framework code (`X_NOT_FOUND`, `X_FORBIDDEN`) or a remote service's answer, which code beneath the
+lookup raises without knowing the caller, and a 404 of your own, which would tell a tenant that exists
+from one that does not. To refuse with one of those, wrap it in your own.
 
 **`tools/list` is person-scoped, and not a promise.** MCP's `tools/list` names no tenant, so `visibleTo` (function form), `can()` and `catalog` run there as the person; `tools/call` runs them as the tenant actor and is authoritative. A tool visible to the person but not the tenant actor is listed and answers as a hidden tool; one visible only through a tenant role or a tenant's catalog row is unlisted and still runs when called by name.
 

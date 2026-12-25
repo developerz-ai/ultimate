@@ -10,7 +10,7 @@ import { jobDriver, postgresJobDriver } from '@ultimat3/jobs';
 import { loadAppRuntime } from './app-runtime';
 import type { CommandContext } from './command';
 import { displaceAmbient } from './db-client-displace';
-import { embeddedHolder } from './dev-lock-live';
+import { besideDev } from './dev-lock-live';
 import type { Held } from './dev-lock-live-read';
 import type { CommandResult } from './output';
 import { typedCommand } from './parse';
@@ -86,12 +86,11 @@ export async function withJobDriver(
   // just decided against. And the app's `runtime.ts`: its `jobs` port is the queue to inspect, its
   // clock and secret source the ones the app runs on.
   const services = resolveServices(root, ctx.env);
-  const holder = await embeddedHolder(services);
   const resume = typedCommand(ctx.args);
-  const queue =
-    holder === undefined
-      ? await openAppQueue(root, ctx.env)
-      : await openHeldQueue(root, { lock: holder, stateDir: services.stateDir, resume });
+  const queue: OpenedQueue = await besideDev(services, {
+    ask: (lock) => openHeldQueue(root, { lock, stateDir: services.stateDir, resume }),
+    own: () => openAppQueue(root, ctx.env),
+  });
   try {
     return await fn(queue.jobs);
   } finally {

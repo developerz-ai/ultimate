@@ -38,7 +38,7 @@ describe('the viewer is a Postly actor, not a literal', () => {
   test('the member and org rows ride on the actor as facts, which is what app/ renders', () => {
     const actor = demoActorFor('ada');
     expect(actor.kind).toBe('user');
-    expect(actor.id).toBe(DEMO_VIEWERS.ada.member.id);
+    expect(actor.id).toBe(String(DEMO_VIEWERS.ada.member.userId));
     expect(actor.orgId).toBe(DEMO_VIEWERS.ada.org.id);
     expect(actorFact(actor, 'member')?.name).toBe('Ada Okonjo');
     expect(actorFact(actor, 'org')?.name).toBe('Acme Editorial');
@@ -68,7 +68,9 @@ describe('the cookie switch', () => {
   // Whether it is asked at all — no session cookie, `development` only — is `authenticator.ts`'s,
   // and `authenticator.test.ts` holds it.
   test('answers the member the cookie names', () => {
-    expect(demoAuthenticate(`${DEMO_MEMBER_COOKIE}=mara`)?.id).toBe(DEMO_VIEWERS.mara.member.id);
+    expect(demoAuthenticate(`${DEMO_MEMBER_COOKIE}=mara`)?.id).toBe(
+      String(DEMO_VIEWERS.mara.member.userId),
+    );
   });
 
   test('answers nobody once the demo session was ended', () => {
@@ -92,6 +94,7 @@ describe('every declared column is the seeded row', () => {
   test('the ids are the seed labels, derived rather than pasted', () => {
     for (const name of DEMO_MEMBER_NAMES) {
       expect(DEMO_VIEWERS[name].member.id).toBe(seedId(`member:${name}`));
+      expect(DEMO_VIEWERS[name].member.userId).toBe(seedId(`user:${name}`));
     }
     expect(DEMO_VIEWERS.ada.org.id).toBe(seedId('org:acme'));
     expect(DEMO_VIEWERS.mara.org.id).toBe(seedId('org:tinta'));
@@ -110,6 +113,7 @@ describe('every declared column is the seeded row', () => {
       expect({ ...declared, id: seeded.id }).toEqual({
         id: seeded.id,
         orgId: seeded.orgId,
+        userId: seeded.userId,
         email: seeded.email,
         name: seeded.name,
         role: seeded.role,

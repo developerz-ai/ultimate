@@ -6,6 +6,7 @@
 import type { Actor } from '@ultimat3/core';
 import { isActorKind, renderFixShellArg, renderThrowable } from '@ultimat3/core';
 import { bearerMountInvalid, HttpError } from './errors';
+import { isTenantRefusal } from './tenant-refusal';
 
 /** The listing's path segment under the prefix: `GET /v1/tenants`. */
 export const TENANTS_SEGMENT = '/tenants';
@@ -47,14 +48,15 @@ export const bearerTenantRequired = (prefix: string, arg: string): HttpError =>
   });
 
 /**
- * `tenant.resolve` threw, or answered neither an actor nor `null`. A failed lookup is NOT "not a
- * member": a 404 would tell the caller a primitive it may call does not exist.
+ * `tenant.resolve` threw something that is not the app's own 4xx (`isTenantRefusal`), or answered
+ * neither an actor nor `null`. A failed lookup is NOT "not a member": a 404 would tell the caller a
+ * primitive it may call does not exist.
  */
 export const bearerTenantUnresolved = (cause: string, thrown?: unknown): HttpError =>
   new HttpError({
     code: 'X_BEARER_TENANT_UNRESOLVED',
     cause: thrown === undefined ? cause : `${cause}: ${renderThrowable(thrown)}`,
-    fix: 'tenant: { resolve: async ({ person, value }) => (await actorIn(person, value)) ?? null }   // in defineApi({ http: { mounts } }) — an actor, or null for a tenant the person is not in; a throw is a fault, never a non-member',
+    fix: 'tenant: { resolve: async ({ person, value }) => (await actorIn(person, value)) ?? null }   // in defineApi({ http: { mounts } }) — an actor, or null for a tenant the person is not in; throw only to refuse a member: a defineError() code of the app with a 4xx status other than 404',
   });
 
 /**
@@ -87,9 +89,14 @@ export interface BearerMountTenant {
   readonly arg: string;
   /**
    * The actor this person acts as in tenant `value`, or `null` when they are not a member — `null`
-   * answers exactly as a primitive outside the token's scopes (404). A throw is
-   * `X_BEARER_TENANT_UNRESOLVED`, never read as "not a member". The answer REPLACES the person's
-   * actor, so this is where a tenant's authority is narrowed.
+   * answers exactly as a primitive outside the token's scopes (404). The answer REPLACES the
+   * person's actor, so this is where a tenant's authority is narrowed.
+   *
+   * `null` HIDES the tenant; a throw of your own 4xx (`defineError({ status: 402 })`) refuses it
+   * OPENLY, served as itself. So throw one only to a person you have proven to be a member, and
+   * never with a 404, which is `null`'s to say. Any other throw is `X_BEARER_TENANT_UNRESOLVED`,
+   * never read as "not a member": a plain `Error`, a 5xx, a framework code (`X_NOT_FOUND`,
+   * `X_FORBIDDEN`) or another service's answer. Wrap one to refuse with it.
    */
   resolve(input: {
     readonly person: Actor;
@@ -116,7 +123,8 @@ export function assertBearerTenant(prefix: string, tenant: BearerMountTenant): v
 
 /**
  * The call's actor in the tenant its query string names, or `null` for a tenant the person is not
- * in (the caller answers that as its 404). A missing tenant and a failed lookup throw.
+ * in (the caller answers that as its 404). A missing tenant, a failed lookup and the app's own
+ * refusal throw.
  */
 export async function tenantActorOf(
   prefix: string,
@@ -131,6 +139,7 @@ export async function tenantActorOf(
   try {
     actor = await tenant.resolve({ person, value });
   } catch (thrown) {
+    if (isTenantRefusal(thrown)) throw thrown;
     throw bearerTenantUnresolved('tenant.resolve threw', thrown);
   }
   if (actor === null) return null;

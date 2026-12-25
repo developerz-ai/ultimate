@@ -154,16 +154,23 @@ async function keepsGrowing(
   { shape, size, ms }: Growth,
   limit: number,
   clock: CpuClock,
+  between: number,
 ): Promise<boolean> {
   const further = size * STEP <= limit && ms < FURTHER_MS;
   const large = further
-    ? await least(run, shape, size * STEP, limit, clock)
-    : Math.min(ms, await least(run, shape, size, limit, clock, 0.5));
-  const small = further ? ms : await least(run, shape, Math.ceil(size / STEP), limit, clock);
+    ? await least(run, shape, size * STEP, limit, clock, between)
+    : Math.min(ms, await least(run, shape, size, limit, clock, between + 0.5));
+  const small = further
+    ? ms
+    : await least(run, shape, Math.ceil(size / STEP), limit, clock, between);
   return over(large, small) >= STEP_CEILING;
 }
 
-/** Whether `shape` really grows faster than linear at `size`, asked again from scratch. */
+/**
+ * Whether `shape` really grows faster than linear at `size`, asked again from scratch, and once more
+ * where the answer is yes: a reader the engine had not compiled yet, or a neighbour on the machine,
+ * makes every reading of one spell dear, the longer ones most. No spell has lasted both rounds.
+ */
 async function judge(
   run: Run,
   shape: Shape,
@@ -171,12 +178,18 @@ async function judge(
   limit: number,
   clock: CpuClock,
 ): Promise<Growth | undefined> {
-  const ms = await least(run, shape, size, limit, clock);
-  if (ms < FLOOR_MS) return undefined;
-  const ratio = over(ms, await least(run, shape, Math.ceil(size / SPAN), limit, clock));
-  if (ratio < LINEAR_CEILING) return undefined;
-  const growth = { shape, size, ms, ratio };
-  return (await keepsGrowing(run, growth, limit, clock)) ? growth : undefined;
+  let growth: Growth | undefined;
+  for (const between of [0, 0.25]) {
+    const ms = await least(run, shape, size, limit, clock, between);
+    if (ms < FLOOR_MS) return undefined;
+    const ratio = over(ms, await least(run, shape, Math.ceil(size / SPAN), limit, clock, between));
+    if (ratio < LINEAR_CEILING) return undefined;
+    growth = { shape, size, ms, ratio };
+    if (!(await keepsGrowing(run, growth, limit, clock, between))) return undefined;
+    // This slow is no spell, and an engine that gave the pattern up answers the next at once.
+    if (ms > SURELY_SLOW_MS) return growth;
+  }
+  return growth;
 }
 
 /** What one shape cost at one size, and how that compares with a `SPAN`th of it. */

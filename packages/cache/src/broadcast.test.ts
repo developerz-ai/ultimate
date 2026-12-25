@@ -93,10 +93,10 @@ describe('cross-instance invalidation', () => {
     expect(report.tiers.map((entry) => entry.tier)).toEqual(['lru']);
   });
 
-  // A rolling deploy: old pods read `x:v1:*`, new ones `x:v2:*`, on ONE server. A write on a new
-  // pod busts `x:v2` only; skipping the shared tier here left the old pod serving `x:v1`'s
+  // Rolling from 33.2 with an `APP_VERSION` per build: its pods read `x:v2:*`, tag buckets included,
+  // so their bust reached nothing of ours. Skipping the shared tier here left this pod serving the
   // pre-write row, re-promoted into its LRU, for the whole TTL.
-  test("an inbound broadcast from another build still clears this build's shared tier", async () => {
+  test('an inbound broadcast naming another namespace still clears the shared tier', async () => {
     const server = fakeRedis();
     const shared = tierFor(server, { buildId: 'v1' });
     registerTier(shared);
@@ -131,7 +131,7 @@ describe('cross-instance invalidation', () => {
 
     await invalidateTags([tag('post', '1')]);
 
-    expect(scopes).toEqual([{ redis: 'x:v7' }]);
+    expect(scopes).toEqual([{ redis: 'x:dev' }]);
   });
 
   // The peers skip what the sender names, so it names only what its bust actually cleared.

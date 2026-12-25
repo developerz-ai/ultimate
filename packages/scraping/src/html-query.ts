@@ -1,119 +1,59 @@
-// CSS selectors over an HTML string, on Bun's own `HTMLRewriter` — no jsdom, no cheerio, no
-// dependency at all. This is what makes the fake and the fixture drivers real enough to be worth
-// testing against: they answer the same `query()` the browser driver does, from markup, offline.
+// `page.query()` for a page nobody rendered: CSS selectors over an HTML text — no jsdom, no
+// dependency at all. It answers what `snapshotExpression` answers in a browser for the same page;
+// `real-chrome.e2e.test.ts` puts both to one table of pages.
 //
-// The selector subset is `HTMLRewriter`'s (lol-html): type, `#id`, `.class`, `[attr]`,
-// `[attr=value]`, descendant and child combinators. A selector it refuses is refused loudly.
+// The selector subset is `HTMLRewriter`'s: type, `#id`, `.class`, `[attr]`, `[attr=value]`,
+// `:nth-child()`, `:not()`, descendant and child. A selector it refuses is refused loudly.
 
+import type { HtmlDocument, HtmlEntry } from './html-document';
+import { htmlDocument } from './html-document';
+import { markupEnabled, markupVisible } from './html-visible';
 import type { ElementSnapshot } from './target';
-import { ROOT_SELECTOR } from './target';
 
-/** Elements with no end tag — `onEndTag` is not available for them, so they close on open. */
-const VOID_TAGS = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'source',
-  'track',
-  'wbr',
-]);
+const optionValue = ({ node, text }: HtmlEntry): string => node.attrs['value'] ?? text;
 
-const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:;|$)/i;
-
-/** What "rendered" can mean without a layout engine: the markup says so, or it does not. */
-export const markupVisible = (tag: string, attrs: Readonly<Record<string, string>>): boolean => {
-  if ('hidden' in attrs) return false;
-  if (tag === 'input' && attrs['type']?.toLowerCase() === 'hidden') return false;
-  const style = attrs['style'];
-  if (style !== undefined && HIDDEN_STYLE.test(style)) return false;
-  return attrs['aria-hidden'] !== 'true';
+/** `select.value`: the chosen option's, else the one a menu of a single line shows. */
+const selectValue = (document: HtmlDocument, { node, index, end }: HtmlEntry): string => {
+  const options = document.entries.slice(index, end).filter((entry) => entry.node.tag === 'option');
+  const chosen = options.filter((option) => option.node.attrs['selected'] !== undefined);
+  const many = node.attrs['multiple'] !== undefined;
+  const menu = !many && !(Number(node.attrs['size'] ?? '1') > 1);
+  const shown = menu ? options.find((option) => markupEnabled(option.node)) : undefined;
+  const picked = (many ? chosen[0] : chosen.at(-1)) ?? shown;
+  return picked === undefined ? '' : optionValue(picked);
 };
 
-export const markupEnabled = (attrs: Readonly<Record<string, string>>): boolean =>
-  !('disabled' in attrs) && attrs['aria-disabled'] !== 'true';
+/**
+ * `element.value`, for the elements that hold a string in it. As the page wrote it: a browser also
+ * tidies what is written into a number, a date, a colour or a range.
+ */
+const heldValue = (document: HtmlDocument, entry: HtmlEntry): string => {
+  const { tag, attrs } = entry.node;
+  if (tag === 'textarea' || tag === 'output') return entry.raw;
+  if (tag === 'option') return optionValue(entry);
+  if (tag === 'select') return selectValue(document, entry);
+  const type = tag === 'input' ? attrs['type']?.toLowerCase() : undefined;
+  if (type === 'checkbox' || type === 'radio') return attrs['value'] ?? 'on';
+  return ['input', 'button', 'data', 'param'].includes(tag) ? (attrs['value'] ?? '') : '';
+};
 
-interface Open {
-  readonly tag: string;
-  readonly attrs: Record<string, string>;
-  readonly parts: string[];
-}
-
-const finish = (open: Open): ElementSnapshot => ({
-  tag: open.tag,
-  attrs: open.attrs,
-  text: open.parts.join('').replaceAll(/\s+/g, ' ').trim(),
-  value: open.attrs['value'] ?? '',
-  visible: markupVisible(open.tag, open.attrs),
-  enabled: markupEnabled(open.attrs),
-  // No box and no hit-target: THIS TARGET HAS NO LAYOUT ENGINE. Fabricating either is how an
-  // offline suite reports a covered button as clickable. See `actionability.ts`.
+export const snapshotOf = (document: HtmlDocument, entry: HtmlEntry): ElementSnapshot => ({
+  tag: entry.node.tag,
+  // With no prototype, as the browser driver's is (`browser-record.ts`).
+  attrs: entry.node.attrs,
+  text: entry.text,
+  value: heldValue(document, entry),
+  visible: markupVisible(entry.node),
+  enabled: markupEnabled(entry.node),
+  // No box and no hit-target: THERE IS NO LAYOUT ENGINE. Fabricating either is how an offline
+  // suite reports a covered button as clickable. See `actionability.ts`.
 });
 
-/**
- * Every element matching `selector`, in document order, with its text content flattened.
- *
- * `ROOT_SELECTOR` answers even for a fragment with no `<html>` element — a fixture is usually a
- * body snippet, and `page.text()` returning `''` for one would be a silent wrong answer rather
- * than a missing element.
- */
+/** Every element of the page `selector` matches, in document order. */
 export async function queryHtml(
   html: string,
   selector: string,
 ): Promise<readonly ElementSnapshot[]> {
-  const done: ElementSnapshot[] = [];
-  const open: Open[] = [];
-  const allText: string[] = [];
-  const rewriter = new HTMLRewriter()
-    .on('*', {
-      text(chunk): void {
-        allText.push(chunk.text);
-      },
-    })
-    .on(selector, {
-      element(element): void {
-        const tag = element.tagName.toLowerCase();
-        const attrs: Record<string, string> = {};
-        for (const [name, value] of element.attributes) attrs[name.toLowerCase()] = value;
-        const record: Open = { tag, attrs, parts: [] };
-        if (VOID_TAGS.has(tag)) {
-          done.push(finish(record));
-          return;
-        }
-        open.push(record);
-        element.onEndTag(() => {
-          const index = open.lastIndexOf(record);
-          if (index !== -1) open.splice(index, 1);
-          done.push(finish(record));
-        });
-      },
-      text(chunk): void {
-        // Every OPEN match, not just the innermost: a `<div>` and the `<span>` inside it both
-        // legitimately match `div, span`, and both contain the text.
-        for (const record of open) record.parts.push(chunk.text);
-      },
-    });
-  await rewriter.transform(new Response(html)).text();
-  // Anything still open never saw its end tag (malformed markup). It is still an element that
-  // matched, so it is reported rather than dropped — a scraper's input is somebody else's HTML.
-  for (const record of open) done.push(finish(record));
-  if (done.length === 0 && selector === ROOT_SELECTOR) {
-    return [
-      {
-        tag: 'html',
-        attrs: {},
-        text: allText.join('').replaceAll(/\s+/g, ' ').trim(),
-        value: '',
-        visible: true,
-        enabled: true,
-      },
-    ];
-  }
-  return done;
+  const document = htmlDocument(html);
+  return (await document.select(selector)).map((entry) => snapshotOf(document, entry));
 }

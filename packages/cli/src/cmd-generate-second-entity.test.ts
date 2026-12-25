@@ -194,10 +194,12 @@ describe('unit · x g entity --feature: the first entity and every one after it'
     await generated('blog-post', 'blog-attempt');
     const first = await generateCommand.run(contextFor(root, 'blog-post'));
     expect(first.ok).toBe(false);
-    expect(first.findings?.map((finding) => finding.at)).toContain(`${SLICE}/entity.ts`);
+    const files = (result: typeof first) =>
+      result.findings?.flatMap(({ at, meta }) => meta?.['paths'] ?? at ?? []);
+    expect(files(first)).toContain(`${SLICE}/entity.ts`);
     const sibling = await generateCommand.run(contextFor(root, 'blog-attempt'));
     expect(sibling.ok).toBe(false);
-    expect(sibling.findings?.map((finding) => finding.at)).toEqual([
+    expect(files(sibling)).toEqual([
       `${SLICE}/entity-blog-attempt.ts`,
       `${SLICE}/entity-blog-attempt.test.ts`,
       `${SLICE}/repo-blog-attempt.ts`,

@@ -59,6 +59,24 @@ describe('liveIslandPage', () => {
     list.release();
   });
 
+  test('accept() answers the socket once the island dialled it and subscribed', async () => {
+    const opened = open();
+    const list = useQuery({ name: 'feed', live: true }, {});
+    // Why the wait is the page's: beside the mount there is no socket yet to open.
+    expect(opened.sockets).toHaveLength(0);
+    const socket = await opened.accept();
+    expect(socket.frames().map((frame) => frame.type)).toEqual(['hello', 'subscribe']);
+    list.release();
+  });
+
+  test('accept() on a page nothing dials is refused, naming what to pass', async () => {
+    const refused = await open()
+      .accept()
+      .catch((error: unknown) => error);
+    expect(refused).toBeUltimateError('X_INVARIANT');
+    expect((refused as { fix: string }).fix).toContain('globals: { WebSocket: page.WebSocket }');
+  });
+
   test('the sync target is the caller’s when it names one', async () => {
     const { sockets } = open({ url: 'ws://sync.test:9', buildId: 'b7' });
     useQuery({ name: 'feed', live: true }, {});

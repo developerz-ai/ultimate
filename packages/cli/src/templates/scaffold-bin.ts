@@ -25,6 +25,14 @@ import { join } from 'node:path';
 
 const root = join(import.meta.dir, '..');
 
+// \`predev\` and \`preverify\` ask this first: with nothing installed both are \`x: command not found\`.
+// Installed here, or in a parent directory whose \`.bin\` \`bun run\` put on the path.
+if (process.argv.includes('--check')) {
+  if (existsSync(join(root, 'node_modules', '@ultimat3', 'cli')) || Bun.which('x')) process.exit(0);
+  console.error('this app is not set up yet: nothing is installed\\n  fix:   bun run setup');
+  process.exit(1);
+}
+
 /** One step, from the app root, on this terminal. A red step ends setup with its own exit code. */
 const run = async (argv: readonly string[]): Promise<void> => {
   const code = await Bun.spawn([...argv], { cwd: root, stdio: ['inherit', 'inherit', 'inherit'] })

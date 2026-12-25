@@ -20,8 +20,8 @@ const B = '00000000-0000-4000-8000-00000000000b';
 const RULE = [
   '',
   'CASE',
-  "    WHEN (current_setting('x.cross'::text, true) = 'on'::text) THEN true",
-  "    ELSE (org_id = (NULLIF(current_setting('x.tenant'::text, true), ''::text))::uuid)",
+  "    WHEN (( SELECT current_setting('x.cross'::text, true) AS current_setting) = 'on'::text) THEN true",
+  `    ELSE (org_id = ( SELECT (NULLIF(current_setting('x.tenant'::text, true), ''::text))::uuid AS "nullif"))`,
   'END',
 ].join('\n');
 

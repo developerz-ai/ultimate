@@ -87,9 +87,27 @@ export async function drivesBrowser(
 /** The floored e2e step that ran nothing because this machine has no browser to drive. */
 export const E2E_BROWSER_MISSING = 'X_VERIFY_E2E_BROWSER_MISSING';
 
-const LINUX_CHROME_DEB =
-  'https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb';
-const LINUX_CHROME_INSTALL = `curl -fsSLo /tmp/google-chrome.deb ${LINUX_CHROME_DEB} && sudo apt-get install -y /tmp/google-chrome.deb`;
+/** What the Linux line turns on besides the platform. */
+export interface InstallMachine {
+  /** `process.arch`: Google serves the package for x64 and arm64. */
+  readonly arch: string;
+  /** Root on Linux is a container: no `sudo`, no apt lists yet, and in a slim image no `curl`. */
+  readonly root: boolean;
+}
+
+const thisMachine = (): InstallMachine => ({
+  arch: process.arch,
+  root: process.getuid?.() === 0,
+});
+
+const linuxInstall = ({ arch, root }: InstallMachine): string => {
+  const deb = `google-chrome-stable_current_${arch === 'arm64' ? 'arm64' : 'amd64'}.deb`;
+  const download = `curl -fsSLo /tmp/google-chrome.deb https://dl.google.com/linux/direct/${deb}`;
+  const install = 'apt-get install -y /tmp/google-chrome.deb';
+  return root
+    ? `apt-get update && apt-get install -y curl && ${download} && ${install}`
+    : `${download} && sudo ${install}`;
+};
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -99,10 +117,13 @@ type Env = Readonly<Record<string, string | undefined>>;
  * outside a snap cgroup (`cdp-launch-probe.ts`) — and Homebrew's cask and winget's package at the
  * paths `cdp-launch-candidates.ts` lists. Any other platform gets Linux's.
  */
-export function browserInstallCommand(platform: string): string {
+export function browserInstallCommand(
+  platform: string,
+  machine: InstallMachine = thisMachine(),
+): string {
   if (platform === 'darwin') return 'brew install --cask google-chrome';
   if (platform === 'win32') return 'winget install --id Google.Chrome -e';
-  return LINUX_CHROME_INSTALL;
+  return linuxInstall(machine);
 }
 
 /** Where this platform was searched: the operator's `CHROME_PATH` when set, else every candidate. */

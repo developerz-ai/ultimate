@@ -255,6 +255,45 @@ describe('emitManifest', () => {
   });
 });
 
+/** `policyTree` arrived in a file apps have committed: a regeneration writes it, an upgrade may not ask. */
+describe('assertNoDrift · a file written before policyTree', () => {
+  const composite = (policyTree?: ActionFact['policyTree']): ManifestSources => ({
+    ...sources,
+    actions: [
+      {
+        ...publishPost,
+        policy: 'or(post:publish, org:administer)',
+        permissions: ['org:administer', 'post:publish'],
+        ...(policyTree === undefined ? {} : { policyTree }),
+      },
+    ],
+  });
+  const tree = { or: ['post:publish', 'org:administer'] };
+
+  test('of the same code is no drift', async () => {
+    await withTempDir(async (path) => {
+      await Bun.write(path, manifestJson(buildManifest(composite())));
+      expect(
+        await assertNoDrift({ manifest: buildManifest(composite(tree)), path }),
+      ).toBeUndefined();
+    });
+  });
+
+  test('of other code is drift, and so is a tree that no longer matches', async () => {
+    await withTempDir(async (path) => {
+      const manifest = buildManifest(composite(tree));
+      await Bun.write(path, manifestJson(fresh));
+      expect((await rejectedBy(() => assertNoDrift({ manifest, path }))).code).toBe(
+        'X_MANIFEST_DRIFT',
+      );
+      await Bun.write(path, manifestJson(buildManifest(composite({ and: tree.or }))));
+      expect((await rejectedBy(() => assertNoDrift({ manifest, path }))).code).toBe(
+        'X_MANIFEST_DRIFT',
+      );
+    });
+  });
+});
+
 describe('assertNoDrift', () => {
   test('a freshly emitted file is not drift', async () => {
     await withTempDir(async (path) => {

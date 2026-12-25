@@ -36,6 +36,7 @@ const stores = (
   totpReplay: undefined,
   events: { ...memoryEventBus(), purgeExpired: () => Promise.resolve(0) },
   sessions: target('x_sessions', sessions),
+  verifications: target('x_verifications', () => Promise.resolve(0)),
   outbox: target('x_outbox', () => Promise.resolve(2)),
   jobs: target('x_jobs', () => {
     passes.push('pass');

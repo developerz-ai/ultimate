@@ -2,8 +2,10 @@
 // once, for that address in that org alone, and never as another purpose's token.
 import { consumeVerification, type MailSender } from '@ultimat3/auth';
 import { expect, test } from '@ultimat3/testing';
+import { auth } from '../auth/login';
 import type { MemberView } from './entity';
-import { INVITE_TTL_MS, inviteAuth, mailInvite, memberInvite } from './invite-token';
+import { inviteAcceptPath } from './invite-link';
+import { INVITE_TTL_MS, mailInvite, memberInvite } from './invite-token';
 
 const member: MemberView = {
   id: '00000000-0000-4000-8000-00000000d0a1',
@@ -33,7 +35,7 @@ const refusalCode = async (run: () => Promise<unknown>): Promise<unknown> =>
  * was mailed to. The store lives for the file, so an account a test already made is reused.
  */
 const invitee = async (email: string): Promise<string> => {
-  const { adapter } = inviteAuth();
+  const { adapter } = auth;
   const known = await adapter.findUserByEmail(email);
   if (known !== null) {
     await adapter.updateUser(known.id, { orgId: null });
@@ -55,7 +57,7 @@ test('the invite mails a link carrying a token that redeems exactly once', async
   mail,
   runJobs,
 }) => {
-  const issued = await mailInvite(member);
+  const issued = await mailInvite(member, 'Tinta');
   await runJobs.drain();
 
   const [sent] = mail.outbox();
@@ -64,12 +66,15 @@ test('the invite mails a link carrying a token that redeems exactly once', async
   // The button is the absolute link, carrying the org it redeems in: a mail client renders a
   // bare path as a dead `#`.
   expect(sent?.message.html).toContain(
-    `href="http://localhost:3000/feed?invite=${issued.token}&amp;org=${member.orgId}`,
+    `href="http://localhost:3000${inviteAcceptPath({ orgId: member.orgId, token: issued.token }).replaceAll('&', '&amp;')}"`,
   );
+
+  // Who asks is in the mail: the one line that tells a colleague's invite from a stranger's.
+  expect(sent?.message.text).toContain('Tinta');
 
   const userId = await invitee('lin@tinta.example');
   const redeem = () =>
-    memberInvite.accept(inviteAuth(), { orgId: member.orgId, userId, token: issued.token });
+    memberInvite.accept(auth, { orgId: member.orgId, userId, token: issued.token });
   expect((await redeem()).user.orgId).toBe(member.orgId);
   expect(await refusalCode(redeem)).toBe('X_UNAUTHENTICATED');
 });
@@ -77,8 +82,8 @@ test('the invite mails a link carrying a token that redeems exactly once', async
 test('an invite token is not another purpose’s, another org’s, nor another address’s', async ({
   mail: _mail,
 }) => {
-  const issued = await mailInvite(member);
-  const runtime = { store: inviteAuth().adapter, clock: inviteAuth().clock, mail: silent };
+  const issued = await mailInvite(member, 'Tinta');
+  const runtime = { store: auth.adapter, clock: auth.clock, mail: silent };
   const lin = await invitee('lin@tinta.example');
   const mara = await invitee('mara@tinta.example');
 
@@ -94,18 +99,18 @@ test('an invite token is not another purpose’s, another org’s, nor another a
   const otherOrg = '00000000-0000-4000-8000-00000000d002';
   expect(
     await refusalCode(() =>
-      memberInvite.accept(inviteAuth(), { orgId: otherOrg, userId: lin, token: issued.token }),
+      memberInvite.accept(auth, { orgId: otherOrg, userId: lin, token: issued.token }),
     ),
   ).toBe('X_UNAUTHENTICATED');
   expect(
     await refusalCode(() =>
-      memberInvite.accept(inviteAuth(), { orgId: member.orgId, userId: mara, token: issued.token }),
+      memberInvite.accept(auth, { orgId: member.orgId, userId: mara, token: issued.token }),
     ),
   ).toBe('X_UNAUTHENTICATED');
   // Every refusal left it live: a wrong guess never burns the invitee's link.
   expect(
     (
-      await memberInvite.accept(inviteAuth(), {
+      await memberInvite.accept(auth, {
         orgId: member.orgId,
         userId: lin,
         token: issued.token,
@@ -116,7 +121,7 @@ test('an invite token is not another purpose’s, another org’s, nor another a
 
 test('the token lives a week', async ({ mail: _mail }) => {
   const before = Date.now();
-  const issued = await mailInvite(member);
+  const issued = await mailInvite(member, 'Tinta');
   expect(issued.expiresAt.getTime() - before).toBeGreaterThanOrEqual(INVITE_TTL_MS);
   expect(issued.expiresAt.getTime() - before).toBeLessThan(INVITE_TTL_MS + 60_000);
 });

@@ -327,7 +327,7 @@ describe('unit · one touched column is the one written', () => {
     const detail = (await respond(`/admin/ut_tickets/${id}`)).html;
     expect(detail).toContain('0.000002');
     expect(detail).not.toContain('0.02<');
-    await editAs(id, { total: '3' });
+    await editAs(id, { total: '0.000003' });
     expect(await stored(id)).toEqual({ ...before, total: { ...total, minor: 3 } });
   });
 
@@ -382,13 +382,13 @@ describe('unit · a refused post', () => {
     const { id } = await db.tickets.insert(ROWS['every column holding a value']?.() as never);
     const before = await stored(id);
     const drawn = await browserForm((await respond(editPath(id))).html);
-    const bad = { qty: 'twelve', total: '19.99', reason: 'fraud' };
+    const bad = { qty: 'twelve', total: '19,99', reason: 'fraud' };
     const refused = await respond(editPath(id), { ...drawn.entries, ...bad });
     expect(refused.response.kind === 'document' ? refused.response.status : 0).toBe(422);
 
     const again = await browserForm(refused.html);
     expect(again.entries).toMatchObject(bad);
-    const fixed = { ...again.entries, qty: '13', total: '1999' };
+    const fixed = { ...again.entries, qty: '13', total: '19.99' };
     expect((await respond(editPath(id), fixed)).response.kind).toBe('redirect');
     expect(await stored(id)).toEqual({ ...before, qty: 13, reason: 'fraud' });
     const [entry] = await admin.audit.entries({ entityId: id, changes: true, limit: 1 });

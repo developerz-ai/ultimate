@@ -183,10 +183,20 @@ local function start_next(P, id, nk, runId)
 end
 `;
 
-/** `SQL_ENQUEUE`. `ARGV`: namespace, then one request's `ENQUEUE_ARITY` fields. */
+/**
+ * `SQL_ENQUEUE`. `ARGV`: namespace, one request's `ENQUEUE_ARITY` fields, then, for a request with a
+ * `place`, the score it waits at in place of its runAt. Behind the fields and none of them, because
+ * another release reads those back (`START_NEXT`); `XX`, because a row recorded behind another run
+ * waits in no set yet.
+ */
 export const REDIS_ENQUEUE = `
 ${ENQUEUE_ONE}
-return enqueue_one(ARGV[1], ARGV, 2)
+local answer = enqueue_one(ARGV[1], ARGV, 2)
+local score = ARGV[${ENQUEUE_ARITY + 2}]
+if score and answer[1] == 'created' then
+  redis.call('ZADD', ARGV[1] .. ':wait:' .. ARGV[4], 'XX', score, answer[2])
+end
+return answer
 `.trim();
 
 /**

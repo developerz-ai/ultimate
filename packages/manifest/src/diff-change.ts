@@ -17,6 +17,11 @@ export interface ManifestChange {
   readonly detail: string;
   /** Set when the change opens a page: what `ManifestDiff.exposed` is, and a gate reports. */
   readonly exposes?: PageExposure;
+  /**
+   * Set when the manifest cannot say whether a caller is refused: `internal`, for want of evidence
+   * and not because nobody is. `ManifestDiff.undecided` lists them, and a gate reports each.
+   */
+  readonly undecided?: true;
 }
 
 /** A page that answers someone, or may be kept by something, the committed manifest refused. */

@@ -147,7 +147,7 @@ any rule with no `†` and no other named long form is at [`docs/history/jobs.md
 - "Moved out 2026-11-03": operator verbs on BOTH drivers; an idle round touches no store.
 - "Moved out 2026-11-06": `demand` with no worker registry; how the claim seeks.
 - "Moved out 2026-11-07": `cancelJob`'s refusals; why a completed attempt's signal stays live.
-- "Plan 101 wave 6c": compensate ONLY failed for good; `once` writes `started` BEFORE `fn`; a
+- "Plan 101 wave 6c": compensate ONLY failed for good, never a last try that finished; `once` writes `started` BEFORE `fn`; a
   waking publish is ONE statement; payload org = enqueue org (`X_JOB_TENANT_MISMATCH`).
 
 ## Rules — the outbox
@@ -244,7 +244,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `purge.ts` | `purge()` — a factory over `job()`: the retention sweep and its target seam |
 | `task.ts` | the `task()` primitive + registry + the handle's surface + `registerTask` |
 | `scheduler.ts` | `scheduler` role: the dispatch round, catch-up, leader election, the drain |
-| `scheduler-known.ts` / `scheduler-dispatch.ts` | what the leader remembers of each watermark (an idle round reads nothing, a cold one ONE `watermarks` read); one occurrence fired |
+| `scheduler-known.ts` / `scheduler-dispatch.ts` | what the leader remembers of each watermark (an idle round reads nothing); one occurrence fired |
 | `limits.ts` / `limiter*.ts` | per-process caps; `limiter()`: a named fleet budget |
 | `events.ts` / `-cursor.ts` | memory bus; the wait cursor, both buses |
 | `inspect.ts` | `--json` introspection; `operatorInput`'s redaction |
@@ -256,7 +256,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-memory-operator.ts` / `driver-pg-operator.ts` | each driver's operator members |
 | `progress.ts` / `settled.ts` / `redact-input.ts` | the progress throttle; the `onSettled` runner; a payload as an operator reads it |
 | `settled-types.ts` / `*settle*.ts` / `scheduler-upkeep.ts` | `onSettled`'s input, fence and debt (one per driver, held equal by `SETTLE_DEBT_CHECKS`); the leader's re-drive and cadence † |
-| `scheduler-state.ts` | `SchedulerState`, `fire`, `readWatermarks` (one read a round), the memory watermark |
+| `scheduler-state.ts` | `SchedulerState`, `fire`, `fireJobId`, `readWatermarks`, the memory watermark |
 | `scheduler-leader.ts` / `scheduler-occurrences.ts` | `LeaderElection` + `soleLeader`; which occurrences fall in a window |
 | `idle-backoff.ts` / `enqueue-signal.ts` | the wait both polling loops share, and the rest (`restAfter`); the two wake signals and `wakeIsLive` |
 | `queue-wake.ts` / `driver-pg-wake-sql.ts` | the `LISTEN` session, its proof and re-proof; which statement notifies |
@@ -267,7 +267,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `errors-steps.ts` / `errors-saga.ts` / `step-resolve.ts` | step, saga + `once` refusals; `resolveStep` |
 | `worker-queue-demand.ts` | the `queue_demand` gauge: `driver.demand()`, skipped on no work, 0 at the drain |
 | `driver-pg-*-sql.ts` | one file per statement family: jobs rows (`JOB_ROW_COLUMNS`), operator, settle (`SQL_ACK`/`SQL_NACK`), outbox, demand (`SQL_QUEUE_DEMAND`) † |
-| `driver-pg-claim-sql.ts` | `SQL_CLAIM` and why it seeks, `SQL_CLAIM_IDLE`, `pgClaim` (which one, its three kinds of answer row); `SQL_CLAIM` re-exported from `driver-pg-sql.ts` |
+| `driver-pg-claim-sql.ts` | `SQL_CLAIM` and why it seeks, `SQL_CLAIM_IDLE`, `pgClaim` (its answer rows); a takeover's steps: `worker-takeover.ts` |
 | `error-codes.ts` / `errors.ts` | codes, titles, their registration (`new-error-code` writes here) / the classes |
 | `job-enqueue-many.ts` / `enqueue-record.ts` / `driver-pg-enqueue-many.ts` | `enqueueMany`, `MAX_ENQUEUE_BATCH`, `ENQUEUE_CHUNK`; one enqueue's row, every path; `SQL_ENQUEUE_MANY` + resolve |
 | `import.ts` / `import-pass.ts` | `importRows()`: the declaration; one pass, its byte-offset checkpoints, the error report |

@@ -84,6 +84,25 @@ describe('unit · state and bounds', () => {
     ]);
   });
 
+  test('nothing inside a hidden element is told, and `visibility` can be given back', async () => {
+    const html = `<div hidden><button>a</button></div><div aria-hidden="true"><button>b</button></div>
+      <div style="visibility:hidden"><button>c</button><button style="visibility:visible">d</button></div>`;
+    expect((await read(html, 'button')).map((node) => (node.ignored ? '-' : node.name))).toEqual([
+      '-',
+      '-',
+      '-',
+      'd',
+    ]);
+  });
+
+  test('a name is the text a reader hears: references decoded, an unclosed item its own', async () => {
+    expect((await read('<h2>Terms &amp; conditions</h2>', 'h2'))[0]?.name).toBe(
+      'Terms & conditions',
+    );
+    const options = '<select><option>Red<option>Dark &nbsp;blue</select>';
+    expect((await read(options, 'option')).map((node) => node.name)).toEqual(['Red', 'Dark blue']);
+  });
+
   test('at most max nodes, in document order', async () => {
     const nodes = await read('<li>a</li><li>b</li><li>c</li>', 'li', 2);
     expect(nodes.map((node) => node.role)).toEqual(['listitem', 'listitem']);

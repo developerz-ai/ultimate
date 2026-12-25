@@ -37,6 +37,7 @@ import {
 } from './introspect';
 import { type LedgerRow, type Migration, readLedger } from './migrate';
 import { sameColumns } from './primary-key';
+import { tenantPoliciesIn } from './row-security-written';
 
 // Re-exported explicitly, never `export *`: `src/index.ts` publishes both from `'./drift'`, so the
 // split is invisible to `@ultimat3/db`'s public surface and no consumer moves with it.
@@ -355,7 +356,8 @@ export function assertNoSchemaDrift(report: DriftReport): void {
 /**
  * The schema the migration files themselves declare, ledger or no ledger, or `undefined` when
  * they do not declare one. Each generated migration carries the snapshot it leaves behind, so the
- * **newest** migration's snapshot is the claim — no SQL is re-parsed.
+ * **newest** migration's snapshot is the claim. No SQL is re-parsed but the tenant policies', whose
+ * text no snapshot holds (`row-security-written.ts`).
  *
  * The newest one, never the newest one that happens to have a snapshot: a later migration without
  * a sidecar has changed the schema in ways nothing wrote down, so an earlier snapshot is not a
@@ -374,7 +376,9 @@ export function declaredSchema(migrations: readonly Migration[]): SchemaDescript
   const ordered = [...migrations].sort((a, b) => (a.id < b.id ? -1 : 1));
   const newest = ordered[ordered.length - 1];
   if (newest === undefined) return { tables: [] };
-  return newest.snapshot;
+  if (newest.snapshot === undefined) return undefined;
+  const tenantPolicies = tenantPoliciesIn(ordered);
+  return tenantPolicies.size === 0 ? newest.snapshot : { ...newest.snapshot, tenantPolicies };
 }
 
 /**

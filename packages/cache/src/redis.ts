@@ -4,7 +4,8 @@
 // shipped as the invalidation path.
 
 import type { Clock } from '@ultimat3/core';
-import { appVersion, logger, systemClock } from '@ultimat3/core';
+import { appVersion, DEFAULT_APP_VERSION, logger, systemClock } from '@ultimat3/core';
+import { installedBuildId } from '@ultimat3/core/adapter';
 import type { DeadlineTimer } from '@ultimat3/core/outbound';
 import { redisClient } from '@ultimat3/core/redis';
 import { CacheDriverUnavailableError, CacheTooLargeError } from './errors';
@@ -13,10 +14,12 @@ import {
   bucketLayout,
   joinBuckets,
   lostMembership,
+  nameOf,
   readBucket,
   rejoinBuckets,
   sweepBuckets,
   unlinkAll,
+  valueKeyOf,
   writtenUnder,
 } from './redis-buckets';
 import type { DeadlinedRedis } from './redis-deadline';
@@ -47,9 +50,9 @@ export interface RedisTierOptions {
   /** Key namespace, so two apps can share one Redis without colliding. Default `x`. */
   readonly prefix?: string;
   /**
-   * The build the keys belong to. Defaults to `appVersion()` (`APP_VERSION`, else `dev`), so two
-   * builds sharing one Redis never read each other's payloads. Pass `null` to opt out — see
-   * `namespaceFor`.
+   * The build the VALUES belong to, so two builds sharing one Redis never read each other's payloads.
+   * Defaults to `APP_VERSION` and the id the boot resolved (`BUILD_ID`, else the manifest's hash),
+   * whichever there are. Pass `null` to opt out. The tag buckets are every build's (`namespaceFor`).
    */
   readonly buildId?: string | null;
   readonly defaultTtlMs?: number;
@@ -94,20 +97,31 @@ function assertWithinBudget(key: string, text: string, maxBytes: number): void {
 }
 
 /**
- * `<prefix>:<buildId>`, and `<prefix>` alone when the build id is opted out of.
+ * What every key of a tier starts with: `<prefix>:<segment>`, or `<prefix>` alone for `null`.
  *
- * A shape change is why the build id is in the key by default. Rename `PostView.author` to
- * `PostView.authorId` and deploy: old and new pods share one Redis, `JSON.parse` does not
- * validate, and the old pod hands `parsed.v as T` to a renderer expecting `author` — an undefined
- * author on every cached post, on half the fleet, for the length of the rolling deploy. The cost
- * of the default is a cold shared tier per deploy, which is the cheaper of the two.
+ * The segment names no build. The tag buckets and the fence under it are shared by every build, so a
+ * bust clears what each of them stored: scoped per build, a write on the new one left the old one's
+ * copy, and a ROLLBACK inside the ttl served what was true before the deploy. It is `dev` because that
+ * is what every image of 33.2 wrote under, so the two releases bust, and roll back over, each other.
  *
- * `null` (or `''`) opts out, for a team that versions its own payloads.
+ * The build is in the VALUE key (`valueKeyOf`). Rename `PostView.author` to `PostView.authorId` and
+ * deploy: `JSON.parse` does not validate, and an old pod would hand `parsed.v as T` to a renderer
+ * expecting `author`, an undefined author on every cached post for the length of the rolling deploy.
  */
 export function namespaceFor(prefix: string, buildId: string | null | undefined): string {
-  const resolved = buildId === undefined ? appVersion() : buildId;
+  const resolved = buildId === undefined ? DEFAULT_APP_VERSION : buildId;
   return resolved === null || resolved === '' ? prefix : `${prefix}:${resolved}`;
 }
+
+/**
+ * Both names a deploy has, for either alone would miss one: an image stamps `BUILD_ID` only, and an
+ * operator who restored the database sets a new `APP_VERSION` on the same image to leave what the
+ * cache holds behind (`docs/ops/06-runbooks.md`).
+ */
+const currentBuild = (): string => {
+  const named = [appVersion(), installedBuildId()].filter((id) => id !== DEFAULT_APP_VERSION);
+  return named.length === 0 ? DEFAULT_APP_VERSION : named.join('+');
+};
 
 interface StoredEntry {
   readonly v: unknown;
@@ -159,7 +173,9 @@ const onDefaultClient = new WeakSet<CacheTier>();
 export const usesDefaultRedisClient = (tier: CacheTier): boolean => onDefaultClient.has(tier);
 
 export function redisTier(options: RedisTierOptions = {}): CacheTier {
-  const ns = namespaceFor(options.prefix ?? 'x', options.buildId);
+  const { buildId } = options;
+  const unversioned = buildId === null || buildId === '';
+  const ns = namespaceFor(options.prefix ?? 'x', unversioned ? null : undefined);
   const defaultTtlMs = assertFiniteDurationMs(
     'redis',
     'defaultTtlMs',
@@ -200,8 +216,10 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
   // A bust skips the park: skipped for a stall, it leaves stale rows serving until TTL.
   const bustConn = (): RedisLike => views().bust;
 
-  const { valueKey, writeBucketsFor, bustBucketsFor, sweepBucketsFor, collectionBucketOf } =
-    bucketLayout(ns);
+  const { writeBucketsFor, bustBucketsFor, sweepBucketsFor, collectionBucketOf } = bucketLayout(ns);
+  // Asked per key: `runtime.ts` builds its tier before the boot has resolved the build.
+  const valueKey = (key: string): string =>
+    valueKeyOf(ns, unversioned ? null : (buildId ?? currentBuild()), key);
 
   const tier: CacheTier = {
     name: 'redis',
@@ -286,7 +304,7 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
     /** The fleet-wide half of the fill fence: generations other replicas' busts move. */
     fence: (scope: FenceScope) => sampleGenerations(conn(), ns, clock, scope),
 
-    /** The namespace a bust sweeps — per build by default, so two builds are two scopes. */
+    /** The namespace a bust sweeps, every build's copy with it. */
     scope: ns,
 
     /**
@@ -369,8 +387,8 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
       const lost = await rejoinBuckets(bustConn(), left, survivors, nowMs(clock));
       const refused = [...failures, ...swept.failures, ...lost];
       if (refused.length > 0) raiseSweepFailure(refused, members.length);
-      const stripped = [...deleted].map((key) => key.slice(valueKey('').length));
-      return { tier: 'redis', keys: stripped };
+      // One key per name: the copies two builds hold of it are one thing that was cleared.
+      return { tier: 'redis', keys: [...new Set([...deleted].map((key) => nameOf(ns, key)))] };
     },
   };
   if (options.client === undefined) onDefaultClient.add(tier);

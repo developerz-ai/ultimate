@@ -37,18 +37,18 @@ import type { WorkerPlan } from './test-workers';
 import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
 import { runCovered } from './verify-coverage-run';
 import { judgeE2eBrowser, withE2eApp } from './verify-e2e';
-import { factoryFindings } from './verify-factories';
 import { readVerifyFloor } from './verify-floor';
 import { withTestServices } from './verify-live';
 import type { MachinePace } from './verify-pace';
 import { paceEnv } from './verify-pace';
-import { seedFindings } from './verify-seeds';
 import { shardFiles } from './verify-shard';
 import type { ChangedTestSelection, StepOutcome, VerifyContext, VerifyStep } from './verify-step';
 import { fromExec, fromFindings } from './verify-step';
 import { testStepCommand } from './verify-test-command';
 import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 import { runParallel } from './verify-test-run';
+import type { UnitProbes } from './verify-unit-probes';
+import { unitProbes } from './verify-unit-probes';
 import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /**
@@ -254,7 +254,11 @@ export async function stepTestFiles(
   return sliceOf(ctx, paths)?.files ?? paths;
 }
 
-const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome> => {
+const runType = async (
+  ctx: VerifyContext,
+  type: TestType,
+  beside?: UnitProbes['jobs'],
+): Promise<StepOutcome> => {
   const selected = selectionFor(ctx, type);
   const discoveredFiles = await keptFiles(ctx, type);
   // An unsharded serial suite runs the files discovery kept, never its type's whole glob: the glob
@@ -317,6 +321,7 @@ const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome>
       shard,
       lease,
       pace: ctx.pace,
+      beside,
     });
   }
   const outcome = await runParallel({
@@ -354,6 +359,7 @@ const coveredUnit = async (
     readonly shard: ReturnType<typeof shardFiles> | undefined;
     readonly lease: ReturnType<typeof machineLease> | undefined;
     readonly pace: MachinePace | undefined;
+    readonly beside: UnitProbes['jobs'] | undefined;
   },
 ): Promise<StepOutcome> => {
   const { coverage, ...outcome } = await runCovered({
@@ -366,6 +372,7 @@ const coveredUnit = async (
     ...(run.lease === undefined ? {} : { lease: run.lease }),
     ...(ctx.env === undefined ? {} : { env: ctx.env }),
     ...(run.pace === undefined ? {} : { pace: run.pace }),
+    ...(run.beside === undefined ? {} : { beside: run.beside }),
     // Orders the slices longest-first and learns this run's per-file durations (`test-timings.ts`).
     timings: join(ctx.root, TEST_TIMINGS_FILE),
   });
@@ -441,21 +448,19 @@ const summaryOf = (type: TypedTest): string =>
   Object.hasOwn(SUMMARIES, type) ? SUMMARIES[type] : `${type} tests`;
 
 /**
- * The unit suite, and beside it an app's factory lint (`verify-factories.ts`) and seed run
- * (`verify-seeds.ts`): a factory or a seed row its entity refuses is found here, with the entity's
- * own code, not by every test that uses it or inside e2e's X_E2E_APP_FAILED. The two are separate
- * children run at once, so the step pays the slower one. Under `--shard` only slice 1 runs them,
- * so `x verify merge` reports each finding once.
+ * The unit suite, and an app's factory lint and seed run on its pool's idle end
+ * (`verify-unit-probes.ts`). Under `--shard` only slice 1 runs them, so `x verify merge` reports
+ * each finding once.
  */
 const unitStep = async (ctx: VerifyContext): Promise<StepOutcome> => {
-  const suite = await runType(ctx, 'unit');
-  if (!isApp(ctx.root) || (ctx.shard !== undefined && ctx.shard.index !== 1)) return suite;
-  const [factories, seeds] = await Promise.all([
-    factoryFindings(ctx.root, ctx.runner),
-    seedFindings(ctx.root, ctx.runner),
-  ]);
-  if (factories.length === 0 && seeds.length === 0) return suite;
-  return { ...suite, ok: false, findings: [...factories, ...seeds, ...suite.findings] };
+  if (!isApp(ctx.root) || (ctx.shard !== undefined && ctx.shard.index !== 1)) {
+    return runType(ctx, 'unit');
+  }
+  const probes = unitProbes(ctx.root, ctx.runner);
+  const suite = await runType(ctx, 'unit', probes.jobs);
+  const findings = await probes.findings();
+  if (findings.length === 0) return suite;
+  return { ...suite, ok: false, findings: [...findings, ...suite.findings] };
 };
 
 const stepFor = (type: TestType): VerifyStep => {

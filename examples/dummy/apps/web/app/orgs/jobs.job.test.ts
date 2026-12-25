@@ -6,6 +6,7 @@
 import { assert } from '@ultimat3/core';
 import { expect, type JobRunTrace, test } from '@ultimat3/testing';
 import { inviteMember } from './actions/invite-member';
+import { revokeInvite } from './actions/revoke-invite';
 import { onboardOrg } from './jobs/onboard-org';
 import { sendInvite } from './jobs/send-invite';
 import { nudgeEmail } from './mail';
@@ -160,4 +161,31 @@ test('an invite mails the invited member, run by the production worker', async (
     undefined,
   ]);
   expect(mail.outbox().flatMap((sent) => sent.message.to)).toContain('third@tinta.example');
+});
+
+test('an invite sent again is mailed again; one withdrawn before the worker ran mails nobody', async ({
+  seed,
+  actorFor,
+  runJobs,
+  mail,
+}) => {
+  const { owner } = await seed('dev').pick({ owner: 'member:mara' });
+  const actor = actorFor(owner);
+  const { orgId } = owner;
+  const ask = () =>
+    inviteMember.as(actor, { orgId, email: 'third@tinta.example', role: 'author' as const });
+  await ask();
+  await runJobs.drain();
+  const again = await ask();
+  await runJobs.drain();
+  const links = mail
+    .outbox()
+    .map((sent) => /href="([^"]+accept[^"]+)"/.exec(sent.message.html)?.[1]);
+  expect(links).toHaveLength(2);
+  expect(links[0]).not.toBe(links[1]);
+
+  await ask();
+  await revokeInvite.as(actor, { orgId, memberId: again.id });
+  await runJobs.drain();
+  expect(mail.outbox()).toHaveLength(2);
 });

@@ -92,6 +92,27 @@ const joinsNobody = (): AuthAdapterSubject =>
     },
   }));
 
+/** Compares the hash, yields, then writes: every concurrent writer finds the one it read. */
+const checkThenReplace = (): AuthAdapterSubject =>
+  overriding((real) => ({
+    replacePasswordHash: async (userId: string, from: string, to: string) => {
+      if ((await real.findUserById(userId))?.passwordHash !== from) return false;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await real.updateUser(userId, { passwordHash: to });
+      return true;
+    },
+  }));
+
+/** Ends the membership and leaves the keys that act in the org. */
+const leavesKeys = (): AuthAdapterSubject =>
+  overriding((real) => ({
+    removeFromOrg: async (userId: string, orgId: string) => {
+      if ((await real.findUserById(userId))?.orgId !== orgId) return false;
+      await real.updateUser(userId, { orgId: null, roles: [], permissions: [], scopes: [] });
+      return true;
+    },
+  }));
+
 /** The row in one write and its account in another: a taken account leaves the row behind. */
 const linksAfterwards = (): AuthAdapterSubject =>
   overriding((real) => ({
@@ -132,6 +153,23 @@ describe(testName('unit', 'an adapter that breaks the contract fails conformance
     await expect(one.run(linksAfterwards())).rejects.toThrow();
     await one.run(memory());
     await one.run(dropsAccount());
+  });
+
+  test('a password hash compared, then written', async () => {
+    const race = check('10 concurrent replacements');
+    await expect(race.run(checkThenReplace())).rejects.toThrow();
+    await race.run(memory());
+  });
+
+  test('a membership ended and its keys left', async () => {
+    const removal = check('removeFromOrg ends');
+    await expect(removal.run(leavesKeys())).rejects.toThrow();
+    await removal.run(memory());
+    // Optional until the next major, so an adapter without them is not asked: both blessed have them.
+    for (const adapter of [memory().adapter, postgresAuthAdapter()]) {
+      expect(typeof adapter.replacePasswordHash).toBe('function');
+      expect(typeof adapter.removeFromOrg).toBe('function');
+    }
   });
 
   test('a joined session read that disagrees with its two reads', async () => {

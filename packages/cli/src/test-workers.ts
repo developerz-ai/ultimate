@@ -110,11 +110,21 @@ export const WORKER_FLOOR = 1;
 
 /**
  * Files each ISOLATED worker is handed before its `bun test` process is thrown away and a fresh one
- * takes the next batch (`test-batches.ts`, which carries the measurement): under `--isolate` every
- * file re-evaluates the module graph and the heap grows per file, so the recycle point is what
- * makes the peak a function of the width rather than of the corpus.
+ * takes the next batch (`test-batches.ts`). It was 24 while a finished file's global stayed alive
+ * (through Bun 1.4.5), so the heap grew with every file. Bun 1.5.0, the floor, frees it, and a
+ * recycle is pure cost: every batch waits on its slowest file and starts its workers again.
+ * MEASURED, this repository, 8 cores, Bun 1.5.0, `As of 2026-12-24`:
+ *
+ *   | corpus                           | workers | files / worker | wall       | one worker's peak | tree     |
+ *   |----------------------------------|---------|----------------|------------|-------------------|----------|
+ *   | 174 files that boot a PGlite     | 2       | 24             | 415 s      | 1,432 MB          | 2,325 MB |
+ *   | 174 files that boot a PGlite     | 2       | 87             | 356 s      | 1,458 MB          | 2,209 MB |
+ *   | 288 light unit files, two rounds | 3       | 24             | 98, 150 s  | 514, 1,051 MB     | 1.0, 1.5 GB |
+ *   | 288 light unit files, two rounds | 3       | 96             | 78, 97 s   | 465, 574 MB       | 1.3, 1.4 GB |
+ *
+ * A recycle point stays, at the most this measured: past it the peak is a guess.
  */
-export const BATCH_FILES_PER_WORKER = 24;
+export const BATCH_FILES_PER_WORKER = 96;
 
 /**
  * The recycle point WITHOUT isolation (the default since 22.7). A shared worker's peak is set by

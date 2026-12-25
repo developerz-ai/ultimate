@@ -6,8 +6,8 @@
  */
 
 import type { Auth, AuthAdapter, OAuthLoginOptions, OAuthLoginRoutes } from '@ultimat3/auth';
-import { defineAuth, oauthLogin, postgresAuthAdapter } from '@ultimat3/auth';
-import type { Clock } from '@ultimat3/core';
+import { defineAuth, memoryAuthAdapter, oauthLogin, postgresAuthAdapter } from '@ultimat3/auth';
+import { type Clock, storeMode } from '@ultimat3/core';
 import { appOrigin } from '../../shared/app-origin';
 import { AFTER_SIGN_IN, SSO_PROVIDER } from './sign-in-paths';
 
@@ -71,6 +71,9 @@ export const postlyLogin = (auth: Auth, options: PostlyLoginOptions = {}): OAuth
   oauthLogin(auth, { ...options, successPath: AFTER_SIGN_IN });
 
 /** Postly's own, built once: the app has one boot and therefore one identity resolver. */
-export const auth = postlyAuth();
+export const auth = postlyAuth(
+  // `bun test` installs no database client: core's `storeMode`, as `app/runs/keys.ts` reads its keys.
+  storeMode(Bun.env) === 'memory' ? { adapter: memoryAuthAdapter() } : {},
+);
 
 export const { start, callback } = postlyLogin(auth);

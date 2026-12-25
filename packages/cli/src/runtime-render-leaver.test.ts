@@ -66,8 +66,8 @@ function serving(render: 'isr' | 'static', requestTimeoutMs?: number) {
       ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }),
     }),
   });
-  return (signal?: AbortSignal) =>
-    server.fetch(new Request('http://dev.test/news', signal === undefined ? {} : { signal }));
+  return (signal?: AbortSignal, host = 'dev.test') =>
+    server.fetch(new Request(`http://${host}/news`, signal === undefined ? {} : { signal }));
 }
 
 test.each(['isr', 'static'] as const)('%s: the visitor hangs up while it renders', async (mode) => {
@@ -168,5 +168,37 @@ test.each(['isr', 'static'] as const)(
     expect(await (await slow).text()).toContain('the old price');
     expect(await (await get()).text()).toContain('the new price');
     expect(loads).toBe(2);
+  },
+);
+
+// Each `Host` is a page of its own while the app declares no origin, as each `/blog/:slug` is: a crowd
+// that asks for pages nobody has yet and hangs up had every one of them read to its end, and the
+// visitors who stayed waited for the connections.
+test.each(['isr', 'static'] as const)(
+  '%s: a crowd that hangs up does not have every page read to its end',
+  async (mode) => {
+    const get = serving(mode);
+    let given = 0;
+    const crowd = Array.from({ length: 12 }, (_, at) => {
+      const leaver = new AbortController();
+      const left = get(leaver.signal, `h${at}.test`).then((response) => {
+        if (response.status === 499) given += 1;
+      });
+      return { leaver, left };
+    });
+    const stayer = get(undefined, 'h11.test');
+    while (loads < 12) await new Promise((resolve) => setImmediate(resolve));
+    for (const { leaver } of crowd) leaver.abort();
+    for (const { left } of crowd.slice(4, 11)) await left;
+    // Four are finished for the next visitor, the one somebody waits for is finished for them.
+    expect(given).toBe(7);
+    gate.resolve();
+    expect(await (await stayer).text()).toContain('three articles');
+    await Promise.all(crowd.map(({ left }) => left));
+    expect([given, loads]).toEqual([7, 12]);
+    // A page given up is made for whoever asks next, never kept as what `load` made of the abort.
+    expect(await (await get(undefined, 'h7.test')).text()).toContain('three articles');
+    expect(await (await get(undefined, 'h2.test')).text()).toContain('three articles');
+    expect(loads).toBe(13);
   },
 );

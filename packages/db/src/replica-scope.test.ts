@@ -2,7 +2,13 @@
 // nested, and a write that survives every `await` below it.
 
 import { describe, expect, test } from 'bun:test';
-import { markScopeWrote, replicaScope, withPrimaryReads, withReplicaReads } from './replica-scope';
+import {
+  markScopeWrote,
+  readsPrimary,
+  replicaScope,
+  withPrimaryReads,
+  withReplicaReads,
+} from './replica-scope';
 
 describe('withReplicaReads', () => {
   test('outside a scope nothing is in flight, and marking is a no-op rather than a throw', () => {
@@ -91,5 +97,17 @@ describe('withPrimaryReads', () => {
       markScopeWrote();
       withPrimaryReads(() => expect(replicaScope()).toBe(scope));
     });
+  });
+});
+
+test('readsPrimary: no only where a replica may answer', () => {
+  // With no scope open nothing routes.
+  expect(readsPrimary()).toBe(true);
+  withReplicaReads(() => {
+    expect(readsPrimary()).toBe(false);
+    withPrimaryReads(() => expect(readsPrimary()).toBe(true));
+    expect(readsPrimary()).toBe(false);
+    markScopeWrote();
+    expect(readsPrimary()).toBe(true);
   });
 });

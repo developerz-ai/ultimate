@@ -94,6 +94,7 @@ export {
   CLIENT_SCOPE_META,
   CLIENT_SYNC_META,
   CLIENT_SYNC_WORKER_META,
+  FORM_KEY_FIELD,
   principalScopeName,
 } from './page-meta';
 export type { RecordEnvelope, RecordRows } from './record-envelope';

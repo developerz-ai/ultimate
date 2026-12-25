@@ -94,7 +94,12 @@ page reads the same session. A cookie the browser refuses is dropped alone and l
 
 Both legs replay from **one** fixture directory (`fixtureBrowser(dir)`), so a hybrid run — browser
 login, session handoff, HTTP bulk fetch — is tested end to end. Both legs apply the same robots
-gate, offline included.
+gate, offline included: `goto()` and every HTTP request are refused on a disallowed path, each HTTP
+redirect too. A page the browser reaches any other way — a click, a form, a script, a popup, a
+redirect — is asked of the same rules; on this major it opens, and the run logs
+`scrape.robots.disallowed` once per scraper, origin and rule. The next major refuses it. To keep
+opening it, declare `robots: { ignore: '<reason>' }`. A subresource and the document of an
+`<iframe>` are not asked.
 
 The robots gate follows RFC 9309 §2.3.1: a `4xx` robots.txt is **unavailable** (no rules); a `5xx`,
 a network error or the deadline is **unreachable**, which refuses every path on the origin
@@ -483,7 +488,11 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `page.ts` / `page-over-target.ts` | the driver-blind vocabulary, implemented once |
 | `target.ts` / `driver.ts` | the two seams: what a driver answers, and what a session is |
 | `driver-cdp.ts` / `cdp-*.ts` | the real browser, over a structural CDP port |
-| `driver-fake.ts` / `driver-recorded.ts` / `html-*.ts` | the offline drivers, on Bun's `HTMLRewriter` |
+| `driver-fake.ts` / `driver-recorded.ts` / `html-target.ts` | the offline drivers |
+| `html-tokens.ts` / `html-references.ts` / `html-tree.ts` / `html-formatting.ts` / `html-rules.ts` | the document a browser builds from an HTML text, by the HTML standard: unclosed elements, character references, document order |
+| `html-document.ts` / `html-query.ts` / `html-visible.ts` / `html-a11y.ts` / `html-requests.ts` | what is read from it: selectors (matched by Bun's `HTMLRewriter`), snapshots, visibility, accessibility, the requests a page makes |
+| `robots.ts` / `robots-fetch.ts` / `robots-watch.ts` | robots.txt: the rules and the gate, the one read of the file, and the pages reached without `goto()` |
+| `page-timeout.ts` | `pageTimeout` as milliseconds, by `@ultimat3/time`'s `parseDuration` |
 | `http.ts` / `http-recorded.ts` | the second transport, live and replayed |
 | `cookie-scope.ts` / `set-cookie.ts` / `charset.ts` | which cookies a URL may see, which ones a response may set, and the charset a body is written in |
 | `intercept.ts` / `pinned-host.ts` / `browser-dial.ts` | `allowHosts`: one name verdict for every driver, then the DNS half for a host a wildcard admitted — resolved and pinned on the HTTP leg and robots read, resolved before release on the browser leg (a private or unresolvable answer is a `refused: 'host'` ring entry). An exact rule and a proxied session are not resolved |
@@ -546,6 +555,9 @@ export const myBrowser = (options: MyOptions): ScrapeDriver => ({
   },
 });
 ```
+
+`pageOverTarget` asks robots about `goto()` alone. A driver that sees its own browser's requests asks
+`init.robots?.assertAllowed(url)` about the documents a page opens by itself, as the shipped ones do.
 
 **2. Primitives are functions returning values.** An app's house style is a wrapper, not a fork:
 

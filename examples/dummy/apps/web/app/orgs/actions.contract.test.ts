@@ -14,6 +14,8 @@
 
 import { orgId, priceOf, seatLimit } from '@postly/domain';
 import { contractTest, expect, test } from '@ultimat3/testing';
+import { inviteMember } from './actions/invite-member';
+import { revokeInvite } from './actions/revoke-invite';
 import { upgradePlan } from './actions/upgrade-plan';
 import { orgById } from './repo';
 
@@ -68,4 +70,31 @@ contractTest('upgradePlan passes the contract an action owes', async ({ seed, ac
     input: (drawn: unknown) => ({ ...(drawn as object), orgId: org.id }),
   };
   for (const contract of upgradePlan.contract({ exercise })) await contract.run();
+});
+
+test('an admin invites anybody but an owner; a reader invites and removes nobody', async ({
+  seed,
+  actorFor,
+  runJobs: _queue,
+}) => {
+  const { org, admin } = await seed('dev').pick({ org: 'org:tinta', admin: 'member:noa' });
+  const ask = { orgId: org.id, email: 'second@postly.example' };
+  // Once an invite can be accepted, an admin who could mail themselves an owner's seat is an owner.
+  await expect(
+    inviteMember.as(actorFor(admin), { ...ask, role: 'owner' }),
+  ).rejects.toBeUltimateError('X_FORBIDDEN');
+  const invited = await inviteMember.as(actorFor(admin), { ...ask, role: 'admin' });
+  expect(invited).toMatchObject({ role: 'admin' });
+
+  const reader = actorFor({ ...admin, role: 'reader' });
+  await expect(inviteMember.as(reader, { ...ask, role: 'reader' })).rejects.toBeUltimateError(
+    'X_FORBIDDEN',
+  );
+  await expect(
+    revokeInvite.as(reader, { orgId: org.id, memberId: invited.id }),
+  ).rejects.toBeUltimateError('X_FORBIDDEN');
+  expect(await revokeInvite.as(actorFor(admin), { orgId: org.id, memberId: invited.id })).toEqual({
+    memberId: invited.id,
+    memberRemoved: false,
+  });
 });

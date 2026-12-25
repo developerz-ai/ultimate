@@ -38,7 +38,10 @@ const PROPS = {
     empty: 'No posts yet.',
     list: 'Feed',
     offline: 'Offline — showing the copy on this device.',
-    likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
+    likes: {
+      locale: 'en',
+      catalog: { 'app.post.likes_one': '{count} like', 'app.post.likes_other': '{count} likes' },
+    },
     like: 'Like',
     queued: 'You are offline — this will be sent when you reconnect.',
     update: 'A new version is ready.',

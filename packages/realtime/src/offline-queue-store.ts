@@ -23,15 +23,64 @@ export interface QueuedMutation {
   attempts: number;
   status: MutationStatus;
   error: WireError | null;
-  /** Epoch ms of the server's first unexplained 5xx for this write (`outbox-verdict.ts`). */
+  /**
+   * Epoch ms of the first time it was sent with nothing to say, since, what became of it: from then on
+   * it may be saved, and the server remembers its key for a day (`outbox-verdict.ts`).
+   */
   faultedAt?: number;
+  /** Epoch ms of the next time a timer asks about it, in whichever tab (`outbox-ask-again.ts`). */
+  askAt?: number;
+  /** How far off that was when it was written, in ms: a clock set back since must not add to it. */
+  askIn?: number;
   /** Refused with nobody able to say whether it was committed first (`outbox-verdict.ts`). */
   mayHaveLanded?: true;
 }
 
+/** What a caller queues: `at` is when it was made, epoch ms. `OfflineQueue.enqueue` takes it whole. */
+export interface NewMutation {
+  readonly key: string;
+  readonly name: string;
+  readonly input: JsonValue;
+  readonly http?: ActionPin | undefined;
+  readonly at?: number;
+  /** When it was already sent once, and its answer lost. */
+  readonly faultedAt?: number | undefined;
+}
+
+export const queuedAs = (seq: number, made: NewMutation): QueuedMutation => ({
+  key: made.key,
+  seq,
+  name: made.name,
+  input: made.input,
+  ...(made.http === undefined ? {} : { http: made.http }),
+  enqueuedAt: made.at ?? 0,
+  attempts: 0,
+  status: 'pending',
+  error: null,
+  ...(made.faultedAt === undefined ? {} : { faultedAt: made.faultedAt }),
+});
+
 export interface QueueState {
   readonly mutations: readonly QueuedMutation[];
   readonly nextSeq: number;
+}
+
+export interface DrainReport {
+  readonly sent: number;
+  readonly collapsed: number;
+  /** Still to send. Not the queue depth: a sent mutation is unacknowledged, never unsent. */
+  readonly remaining: number;
+  readonly stoppedAt: string | null;
+}
+
+export type MutationSender = (mutation: QueuedMutation) => Promise<void>;
+
+export interface OfflineQueueOptions {
+  /**
+   * The most writes held at once. Past it a NEW key is refused (`X_OFFLINE_QUEUE_FULL`); a key
+   * already held still collapses, and nothing queued is ever dropped. Absent: no ceiling.
+   */
+  readonly maxQueued?: number | undefined;
 }
 
 /**
@@ -53,24 +102,27 @@ export interface QueueStore {
 
 /**
  * What this tab holds once it has read `disk`, which another tab may have written: its own objects,
- * because a running pass knows an entry by identity, saying what the disk says of them.
+ * because a running pass knows an entry by identity, saying what the disk says of them. Not of the
+ * `refused`, whose last change the disk did not take: there this tab knows better.
  */
 export function adopted(
   held: Iterable<QueuedMutation>,
   disk: readonly QueuedMutation[],
+  refused: ReadonlySet<string>,
 ): readonly QueuedMutation[] {
-  const unseen = new Map(disk.map((mutation) => [mutation.key, mutation]));
+  const read = disk.filter(({ key }) => !refused.has(key));
+  const unseen = new Map(read.map((mutation) => [mutation.key, mutation]));
   const kept: QueuedMutation[] = [];
   for (const mutation of held) {
-    const read = unseen.get(mutation.key);
+    const copy = unseen.get(mutation.key);
     unseen.delete(mutation.key);
     // One on THIS tab's wire stays its own. Any other gone from the disk was settled elsewhere.
-    if (mutation.status !== 'inflight') {
-      if (read === undefined) continue;
+    if (mutation.status !== 'inflight' && !refused.has(mutation.key)) {
+      if (copy === undefined) continue;
       // Whole, never field by field: a copy that left out `mayHaveLanded` told every other tab that
       // a write in doubt was not saved.
       for (const field of Object.keys(mutation)) Reflect.deleteProperty(mutation, field);
-      Object.assign(mutation, read);
+      Object.assign(mutation, copy);
     }
     kept.push(mutation);
   }

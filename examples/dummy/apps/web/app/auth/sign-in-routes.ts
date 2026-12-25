@@ -8,6 +8,7 @@
 
 import { type Auth, oauthProviderUnknown } from '@ultimat3/auth';
 import type { RequestContext, Route, UltimateRequest } from '@ultimat3/http';
+import { returnToInvite } from '../orgs/invite-link';
 import { DEV_OIDC_PROVIDER, type DevSignInSeams, devSignIn } from './dev-sign-in';
 import type { PostlyLoginOptions } from './login';
 import { SSO_PROVIDER } from './sign-in-paths';
@@ -86,15 +87,20 @@ export function signInRoutes(env: Env, seams: SignInSeams = {}): readonly Route[
   };
   const callback = async (request: UltimateRequest): Promise<Response> => {
     const legs = devLegs(request);
-    return legs === undefined
-      ? await (await login()).callback.handle(request.raw, { ip: request.ctx.ip })
-      : await (await legs).callback.handle(request.raw, { ip: request.ctx.ip });
+    const { callback: leg } = legs === undefined ? await login() : await legs;
+    return returnToInvite(request, await leg.handle(request.raw, { ip: request.ctx.ip }));
   };
   return [
     { method: 'GET', path: SIGN_IN_START_PATH, handler: start, meta: SIGN_IN_START_META },
     { method: 'GET', path: SIGN_IN_CALLBACK_PATH, handler: callback, meta: OAUTH_CALLBACK_META },
     // SAML answers with a cross-site POST to the same callback path: its own method, its own meta.
-    ...sso.filter((route) => route.method !== 'GET'),
+    ...sso
+      .filter((route) => route.method !== 'GET')
+      .map((acs) => ({
+        ...acs,
+        handler: async (request: UltimateRequest, ctx: RequestContext) =>
+          returnToInvite(request, await acs.handler(request, ctx)),
+      })),
     // The development issuer's one browser leg, on this origin. It answers this machine alone —
     // a localhost Host (or this origin's), a direct loopback caller — so it is handed the caller.
     ...(dev === undefined

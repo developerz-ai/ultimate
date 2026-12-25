@@ -1068,11 +1068,11 @@ test('the counter is reactive', async () => {
 
 **An island with a live hook needs a page.** `liveIslandPage()` names the sync target the socket
 dials and hands over the `WebSocket` it dials with; without it the mount is `X_SYNC_UNCONFIGURED`.
-The test is the node: `open()` the socket, read `frames()`, `deliver()` an answer.
+The test is the node: `accept()` the socket, read `frames()`, `deliver()` an answer.
 
 ```ts
 import { buildIslands } from '@ultimat3/cli';
-import { liveIslandPage, mountIsland } from '@ultimat3/testing';
+import { expect, liveIslandPage, mountIsland } from '@ultimat3/testing';
 
 using page = liveIslandPage();
 using island = await mountIsland({
@@ -1081,7 +1081,10 @@ using island = await mountIsland({
   file: 'apps/web/app/feed/feed.island.tsx',
   globals: { WebSocket: page.WebSocket },
 });
-page.sockets[0]?.open();               // the client says hello and sends what it subscribed to
+// The island dials some turns after its mount: `accept()` waits for that, opens the socket, and
+// answers it once the client has said hello and sent what it subscribed to.
+const socket = await page.accept();
+expect(socket.frames().map((frame) => frame.type)).toContain('subscribe');
 ```
 
 The reference app's `feed.island.test.ts` is a whole one: rows, a patch, a write made offline.

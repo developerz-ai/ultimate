@@ -17,7 +17,10 @@ const verdict = (read: { runs: unknown }) => {
 
 describe('row 10 · the tutorials run as written', () => {
   test('a green newest run is healthy; a failed one is unhealthy and names the guard', () => {
-    expect(verdict(run({ conclusion: 'success', status: 'completed' }))).toBe('healthy');
+    const green = judgeTutorialsRun(run({ conclusion: 'success', status: 'completed' }), NOW);
+    expect('verdict' in green && green.verdict).toBe('healthy');
+    // Every page `tutorial-run.ts` runs is in the sentence: what is not named reads as unchecked.
+    expect('reason' in green && green.reason).toContain('Getting started and tutorials 1–4');
     const red = judgeTutorialsRun(
       run({ conclusion: 'failure', status: 'completed', url: 'u' }),
       NOW,

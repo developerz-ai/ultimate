@@ -260,7 +260,7 @@ x i18n check --json           # scans source for t() calls, reports gaps per loc
 x i18n sync es                # copies missing keys for one locale from the app's default locale
 ```
 
-Zero hardcoded user-facing strings — a literal outside `t()` on a rendered surface is a build error: `X_UNTRANSLATED_STRING`, from the `untranslated-string` guard `x new` ships (an app-owned code, so `x errors explain` does not know it; the guard's own `fix:` is the instruction). A `t()` key a locale's catalog lacks is the other half, `X_CATALOG_MISSING_KEYS`, naming the locale and the missing keys. Plurals come from CLDR: define every category the locale needs ([`10-cross-cutting.md`](./10-cross-cutting.md)).
+Zero hardcoded user-facing strings — a literal outside `t()` on a rendered surface is a build error: `X_UNTRANSLATED_STRING` (inside `{…}` a warning), from the `untranslated-string` guard `x new` ships (an app-owned code, so `x errors explain` does not know it; the guard's own `fix:` is the instruction). A `t()` key a locale's catalog lacks is the other half, `X_CATALOG_MISSING_KEYS`, naming the locale and the missing keys. Plurals come from CLDR: define every category the locale needs ([`10-cross-cutting.md`](./10-cross-cutting.md)).
 
 ## 12. Tests
 

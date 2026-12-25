@@ -183,6 +183,9 @@ export const acceptInvite = action({
   native: { success: (output) => output.next },
   async handle({ input, ctx }) {
     if (isAnonymous(ctx.actor)) throw authUnauthenticated('POST acceptInvite');
+    // In already: the second press of a double click, or a link used before. Reading it would refuse
+    // it, and a refusal here sends a browser to sign in, which leads back to this button.
+    if (ctx.actor.orgId === input.orgId) return { ok: true, next: AFTER_JOIN };
     const auth = appAuth();
     const cookie = useRequestCookie(auth.sessions.policy.cookieName);
     const session =

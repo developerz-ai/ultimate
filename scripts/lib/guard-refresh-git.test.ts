@@ -3,10 +3,14 @@
 // tag fetched only when origin holds it and never at depth in a full clone, and an unanswerable
 // tag reported rather than read as clean.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { SHIPPED_GUARD_NAMES } from '../../packages/cli/src/guards-shipped-names';
 import { parseChangelog } from './changelog-sections';
 import type { GitRunner } from './git-fetch';
-import { guardRefreshFindings, releaseBounds } from './guard-refresh-git';
+import { guardRefreshFindings, releaseBounds, treeImporters } from './guard-refresh-git';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const CHANGELOG = parseChangelog(
   '# Unreleased\n\nx\n\n## 31.4.2 - 2026-11-12\n\nx\n\n## 31.4.1 - 2026-11-11\n\nx\n\n## 31.4.0 - 2026-11-10\n\nx\n',
@@ -200,5 +204,21 @@ describe('guardRefreshFindings', () => {
     expect(findings.map((finding) => finding.cause)).toEqual([
       expect.stringContaining('31.4.0 → 31.4.1: raw-fetch —'),
     ]);
+  });
+});
+
+describe('unit · guard refresh · the guards a helper is carried by', () => {
+  // A helper missed is a guard whose rule changed for every app, and no row said so.
+  test('imported, read as text, or carried by another helper: each counts, on this tree', async () => {
+    const carriedBy = treeImporters(repoRoot(), SHIPPED_GUARD_NAMES);
+    expect(await carriedBy('dockerignore-rules')).toEqual([
+      'fixture-in-image',
+      'image-excluded-import',
+    ]);
+    expect(await carriedBy('untranslated-string-scan')).toEqual(['untranslated-string']);
+    expect(await carriedBy('raw-motion-ts-scan')).toEqual(
+      expect.arrayContaining(['raw-motion-script', 'fixture-in-image']),
+    );
+    expect(await carriedBy('no-such-helper')).toEqual([]);
   });
 });

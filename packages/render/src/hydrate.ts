@@ -133,6 +133,11 @@ export function requiredStrategies(
 // across a swap (`data-x-persist`). A script loose in the document — a hand-assembled page —
 // is still read by id, and one that sits in another island's wrapper is that island's.
 //
+// `el.__r`: the chunk never ARRIVED, so nothing of the island ran and the next `boot` asks again.
+// A dropped connection is not the page's end; without it one failed request left the island dead
+// until a reload. Only a visitor asks (a press, a scroll back into view), never a timer: a chunk
+// a deploy took away is one 404 a press, not a loop. A `mount()` that threw is not run again.
+//
 // `el.__x` resolves to whatever `mount()` returned. An island's `mount` may return `() => void`,
 // its disposer (Solid's `render` answers one); the runtime keeps it there and
 // `@ultimat3/testing`'s `mountIsland` calls it on dispose. Nothing here ever calls it.
@@ -143,12 +148,12 @@ export function requiredStrategies(
 const RUNTIME_PRELUDE = `
 if(!self.${ISLAND_EDITED_PROPERTY}){self.${ISLAND_EDITED_PROPERTY}=1;['input','change'].forEach(function(n){addEventListener(n,function(v){if(v.isTrusted)v.target.${ISLAND_EDITED_PROPERTY}=1},true)})}
 function boot(el){var e=el.getAttribute('data-x-entry');
-if(!e)return Promise.resolve();if(el.__x)return el.__x;
+if(!e)return Promise.resolve();if(el.__x&&!el.__r)return el.__x;el.__r=0;
 var p=el.querySelector(':scope>script[data-x-props]');
 if(!p){p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x-island')+'"]');if(p&&p.closest('[data-x-island]'))p=null}
 var props=p?JSON.parse(p.textContent||'{}'):{};
-return el.__x=import(e).then(function(m){return m.mount(el,props)}).then(
-function(r){el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
+return el.__x=import(e).then(function(m){return m.mount(el,props)},function(x){el.__r=1;throw x}).then(
+function(r){el.removeAttribute('${ISLAND_FAILED_ATTRIBUTE}');el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
 function(x){el.setAttribute('${ISLAND_FAILED_ATTRIBUTE}',x&&x.message||'1');throw x})}
 function each(s,f){Array.prototype.forEach.call(document.querySelectorAll(s),function(el){if(!el.__v){el.__v=1;f(el)}})}
 function hush(){}
@@ -171,10 +176,13 @@ var go=catchUp(el);
 if('requestIdleCallback'in window)requestIdleCallback(go,{timeout:${IDLE_HYDRATE_TIMEOUT_MS}});else setTimeout(go,1)})
 `.trim();
 
+// Watched until the boot is over, not until it starts: a chunk that never arrived (`el.__r`) is asked
+// for again when the island comes back into view, or on a press while it stays in view.
 const RUNTIME_VISIBLE = `
 each('[data-x-hydrate="visible"]',function(el){
+var go=function(){boot(el).then(end,end)},end=function(){if(el.__r)el.addEventListener('click',go,{once:true});else io.disconnect()};
 var io=new IntersectionObserver(function(es){es.forEach(function(en){
-if(en.isIntersecting){io.disconnect();boot(el).catch(hush)}})},{rootMargin:el.getAttribute('data-x-margin')||'200px'});
+if(en.isIntersecting)go()})},{rootMargin:el.getAttribute('data-x-margin')||'200px'});
 io.observe(el)})
 `.trim();
 
@@ -218,7 +226,9 @@ io.observe(el)})
 // promise out of it on EVERY event, i.e. one unhandled rejection per user click, forever. The
 // queue was the second half: nothing ever set `done`, so the listeners stayed attached and `q`
 // grew by one retained `Event` — each holding a live `target` — per click, for an island that
-// will never mount. Swallowing here loses no signal: the DOM already carries the failure as
+// will never mount. A chunk that never arrived (`el.__r`) empties the queue and keeps the listeners:
+// the press that gets it is the one replayed, never the ones the visitor had given up on.
+// Swallowing here loses no signal: the DOM already carries the failure as
 // `data-x-failed`, which is the documented observable.
 //
 // `catchUp(el)` attaches the capture listeners and answers `go`, the one boot-then-flush both
@@ -242,7 +252,8 @@ function catchUp(el){var evs=(el.getAttribute('data-x-events')||'click').split('
 var q=[],done=false;
 var off=function(){done=true;evs.forEach(function(n){el.removeEventListener(n,on,true)});q=[]};
 var go=function(){boot(el).then(function(){var r=q;off();
-r.forEach(function(e){var ev=e[0],c=new ev.constructor(ev.type,ev);aim(el,ev,e[1]).dispatchEvent(c)})},off)};
+r.forEach(function(e){var ev=e[0],c=new ev.constructor(ev.type,ev);aim(el,ev,e[1]).dispatchEvent(c)})},
+function(){if(el.__r)q=[];else off()})};
 var on=function(ev){if(done)return;if(el.getAttribute('${ISLAND_MOUNTED_ATTRIBUTE}')!==null){off();return}
 q.push([ev,path(el,ev.target)]);go()};
 evs.forEach(function(n){el.addEventListener(n,on,true)});return go}

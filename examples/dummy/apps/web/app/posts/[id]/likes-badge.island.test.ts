@@ -24,7 +24,10 @@ const POST_ID = '00000000-0000-4000-8000-0000000000c1';
 const PROPS = {
   postId: POST_ID,
   likeCount: 2,
-  likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
+  likes: {
+    locale: 'en',
+    catalog: { 'app.post.likes_one': '{count} like', 'app.post.likes_other': '{count} likes' },
+  },
 } as const;
 
 /** A write from outside the island: Solid 2 lands it on a microtask, which `flush()` drains. */

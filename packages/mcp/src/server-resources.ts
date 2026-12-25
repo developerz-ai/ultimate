@@ -4,7 +4,7 @@
 
 import { asCallerContext } from '@ultimat3/action';
 import type { ErrorAudience } from '@ultimat3/core';
-import { fixFor } from '@ultimat3/core';
+import { fixFor, spellFix } from '@ultimat3/core';
 import type { McpAuditor } from './audit-hook';
 import { McpScopeDeniedError } from './errors';
 import { asFrameworkError, forAudience } from './framework-error';
@@ -87,7 +87,7 @@ export async function resourcesRead(
       return errorResponse(id, INVALID_REQUEST, `missing scope: ${resolved.scope}`, {
         code: denial.code,
         scope: resolved.scope,
-        fix: fixFor(denial, on.audience),
+        fix: spellFix(fixFor(denial, on.audience)),
         docs: denial.docs,
       });
     }
@@ -149,7 +149,7 @@ function failed(
     return errorResponse(id, INTERNAL_ERROR, message, {
       code: framework.code,
       cause: framework.cause,
-      fix: fixFor(framework, on.audience),
+      fix: spellFix(fixFor(framework, on.audience)),
       ...(framework.docs === undefined ? {} : { docs: framework.docs }),
     });
   }

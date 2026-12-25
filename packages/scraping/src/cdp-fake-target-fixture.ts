@@ -19,10 +19,27 @@ export interface FakeDownload {
   readonly length?: number | 'none';
 }
 
+/**
+ * What sent the request. `tab` and `popup` are targets of their own, whose main frame carries the
+ * target's id; `prerender` is a target nobody opened; an `iframe` is no target at all, and Chrome
+ * lists none for it.
+ */
+export type FakeFrame = 'tab' | 'popup' | 'prerender' | 'iframe';
+
+const TARGETS = [
+  { targetId: 'tab', type: 'page' },
+  { targetId: 'popup', type: 'page' },
+  { targetId: 'prerender', type: 'page', subtype: 'prerender' },
+];
+
 export interface FakeBrowserTarget {
   readonly target: CdpBrowserTargetLike;
-  /** A request from another target — a popup — pausing at the browser-level `Fetch` domain. */
-  emitTargetRequest(url: string, resourceType: string, method?: string): void;
+  /** A request pausing at the browser-level `Fetch` domain, which sees every target's. */
+  emitTargetRequest(
+    url: string,
+    resourceType: string,
+    from?: { readonly method?: string; readonly frame?: FakeFrame },
+  ): void;
   /**
    * A navigation Chrome turns into a download: the Response-stage pause (only while the driver
    * asked for that stage), and once the driver releases it, `Browser.downloadWillBegin` (only
@@ -78,6 +95,7 @@ export function fakeBrowserTarget(
           (pattern) => (pattern as { requestStage?: unknown }).requestStage === 'Response',
         );
       }
+      if (method === 'Target.getTargets') return Promise.resolve({ targetInfos: TARGETS });
       if (method === 'Browser.setDownloadBehavior') downloadBehavior = { ...params };
       const id = typeof params?.['requestId'] === 'string' ? params['requestId'] : '';
       if (method === 'Fetch.takeResponseBodyAsStream') {
@@ -121,12 +139,17 @@ export function fakeBrowserTarget(
   };
   return {
     target: { createCDPSession: () => Promise.resolve(session) },
-    emitTargetRequest(url, resourceType, method = 'GET'): void {
+    emitTargetRequest(url, resourceType, { method = 'GET', frame = 'tab' } = {}): void {
       // Paused only while enabled, as in Chrome: before `Fetch.enable` the request just leaves.
       if (!enabled) return;
       const requestId = `interception-${String(byId.size + 1)}`;
       byId.set(requestId, url);
-      emit('Fetch.requestPaused', { requestId, resourceType, request: { url, method } });
+      emit('Fetch.requestPaused', {
+        requestId,
+        frameId: frame,
+        resourceType,
+        request: { url, method },
+      });
     },
     async emitDownload(download): Promise<void> {
       const begin = (): void => {

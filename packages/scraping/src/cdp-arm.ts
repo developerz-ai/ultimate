@@ -28,6 +28,7 @@ import type {
   ResourceType,
 } from './rings';
 import { clamped, pageErrorEntry, RESOURCE_TYPES } from './rings';
+import type { DocumentWatch } from './robots-watch';
 
 /**
  * What the DNS screen reads (`browser-dial.ts`). `resolve` defaults to `Bun.dns`, the one the HTTP
@@ -36,6 +37,15 @@ import { clamped, pageErrorEntry, RESOURCE_TYPES } from './rings';
 export interface CdpDialInit {
   readonly resolve?: HostResolve | undefined;
   readonly proxied?: boolean | undefined;
+}
+
+/** What `armBrowser()` reads beside the two rules `arm()` shares with it. */
+export interface CdpWatchInit {
+  /**
+   * Told of every top-level document any tab loads: `goto()`'s own, a click's, a form's, a popup's,
+   * and each hop of a redirect. Never an `<iframe>`, which is a part of the page that embeds it.
+   */
+  readonly onDocument?: DocumentWatch | undefined;
 }
 
 /** What `arm()` reads: the page it subscribes to, the rules it judges by, the clock it stamps with. */
@@ -235,6 +245,7 @@ export async function arm(init: CdpArmInit, sinks: CdpSinks): Promise<void> {
 /** A `Fetch.requestPaused` payload, read structurally — the fields the verdict needs, or nothing. */
 interface PausedRequest {
   readonly requestId: string;
+  readonly frameId: unknown;
   readonly resourceType: string;
   readonly url: string;
   readonly method: string;
@@ -246,14 +257,33 @@ const asPaused = (payload: unknown): PausedRequest | undefined => {
   const request = event['request'];
   if (typeof request !== 'object' || request === null) return undefined;
   const { url, method } = request as Record<string, unknown>;
-  const { requestId, resourceType } = event;
+  const { requestId, resourceType, frameId } = event;
   if (typeof requestId !== 'string' || typeof url !== 'string') return undefined;
   return {
     requestId,
+    frameId,
     url,
     resourceType: typeof resourceType === 'string' ? resourceType : 'Other',
     method: typeof method === 'string' ? method : 'GET',
   };
+};
+
+/**
+ * Whether `frameId` is a whole tab, and not a frame inside one or a page Chrome loads ahead of a
+ * click (`prerender`). A tab's main frame carries its target's own id, on Chrome 159; `getTargets`
+ * and not `getTargetInfo`, which does not know a popup before something listed it. A browser that
+ * will not say is `false`: the watch may miss a page and never accuses a frame.
+ */
+const isTab = async (session: CdpSessionLike, frameId: unknown): Promise<boolean> => {
+  const answer = await session.send('Target.getTargets').catch(() => undefined);
+  const targets = (answer as { targetInfos?: unknown } | undefined)?.targetInfos;
+  if (typeof frameId !== 'string' || !Array.isArray(targets)) return false;
+  return (targets as readonly Record<string, unknown>[]).some(
+    (target) =>
+      target?.['targetId'] === frameId &&
+      target['type'] === 'page' &&
+      target['subtype'] !== 'prerender',
+  );
 };
 
 /**
@@ -284,11 +314,12 @@ const responseStage = (payload: unknown): string | undefined => {
  * `driver-cdp.ts`'s `opened()` closes it — a session whose rule would hold on one tab is refused.
  */
 export async function armBrowser(
-  init: CdpDialInit & {
-    readonly browser: CdpBrowserLike;
-    readonly rules: InterceptRules;
-    readonly clock: SleepClock;
-  },
+  init: CdpDialInit &
+    CdpWatchInit & {
+      readonly browser: CdpBrowserLike;
+      readonly rules: InterceptRules;
+      readonly clock: SleepClock;
+    },
   network: NetworkRing,
   responses?: ResponseHook,
 ): Promise<CdpBrowserSessionLike> {
@@ -332,6 +363,11 @@ export async function armBrowser(
       screen,
       () => {
         session.send('Fetch.continueRequest', requestId).catch(() => undefined);
+        const { onDocument } = init;
+        if (onDocument === undefined || type !== 'document') return;
+        void isTab(session, paused.frameId).then((tab) => {
+          if (tab) onDocument(paused.url);
+        });
       },
       () => refuse('host'),
     );

@@ -48,6 +48,7 @@ import {
   selectSeeds,
 } from './db-seed';
 import { runGeneratedSeed } from './db-seed-generate';
+import { holdDataDir } from './dev-data-dir-lock';
 import { refuseBesideDev, refuseEmbeddedWriteBesideDev } from './dev-lock-live';
 import { MissingSubcommandError, UnknownCommandError } from './errors';
 import { type HeavyChild, withCheckoutLock } from './heavy';
@@ -61,6 +62,7 @@ import { runnableFix } from './output-findings';
 import { flagBool, flagString } from './parse';
 import { resolveServices } from './runtime-bindings';
 import { checkSnapshotDrift } from './schema-drift';
+import { recordDumpRewrite, schemaTouchedAt } from './schema-dump-drift-rewrite';
 
 export { DB_SUBCOMMANDS } from './cmd-db-spec';
 
@@ -307,7 +309,10 @@ async function runMigrate(
     // Applied here, or by the `x dev` that holds the embedded database (`db-migrate-pass.ts`).
     const pass = await migratePass(root, ctx.env);
     // A hand-written or pulled migration reaches the dump here, with no `x db gen` in between.
+    const touchedAt = schemaTouchedAt(root);
     const dump = await refreshSchemaDump(root, ctx.env);
+    // Under a gate's step, which `drift` follows: the gate says what this repaired.
+    await recordDumpRewrite(root, ctx.env, dump, touchedAt);
     // The half a snapshot cannot hold: a trigger, function, view, type or sequence this database
     // carries and no migration creates. Asked only when the replay produced a catalog to ask
     // against — without one there is nothing that says what the migrations create.
@@ -364,10 +369,17 @@ async function runReset(ctx: CommandContext, root: string): Promise<CommandResul
   // loss mid-write, not a reset. The dev lock is the one fact that says someone holds it.
   await refuseBesideDev(services.stateDir);
   const dataDir = join(services.stateDir, 'pgdata');
-  await rm(dataDir, { recursive: true, force: true });
-  // From the migrated template when it can be had (`db-reset-template.ts`); the migrate below runs
-  // either way, so a template that could not be laid down costs time, never a different database.
-  await layTemplate(root, dataDir);
+  // And so has any other command, and an MCP session between two calls: each is waited for, or its
+  // close would write into the directory laid down below.
+  const hold = await holdDataDir(dataDir);
+  try {
+    await rm(dataDir, { recursive: true, force: true });
+    // From the migrated template when it can be had (`db-reset-template.ts`); the migrate below runs
+    // either way, so a template that could not be laid down costs time, never a different database.
+    await layTemplate(root, dataDir);
+  } finally {
+    hold.release();
+  }
   return runMigrate(ctx, root, msg('cli.db.reset.done'));
 }
 

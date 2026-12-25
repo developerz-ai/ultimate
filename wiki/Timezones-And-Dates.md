@@ -43,21 +43,21 @@ import { defineConfig } from '@ultimat3/core';
 export const config = defineConfig({ name: 'my-app', time: { detect: true } });
 ```
 
-The zone rides the ALS request context alongside the locale, so `format*` helpers take neither argument. Jobs and scheduled tasks carry the enqueueing actor's zone in the payload — a worker has no request and must not invent one.
+The zone rides the ALS request context alongside the locale: `currentTimeZone()` and `currentLocale()` (`@ultimat3/i18n`) read them, and every `format*` helper takes both as `{ locale, zone }`. Jobs and scheduled tasks carry the enqueueing actor's zone in the payload — a worker has no request and must not invent one.
 
 ## Formatting
 
 | Helper | Output | Notes |
 |---|---|---|
-| `formatDate(instant)` | `2026-07-26` in the actor's zone + locale | `Intl.DateTimeFormat`, `dateStyle: 'medium'` by default |
-| `formatTime(instant)` | `14:30` | 12/24h from the locale, never hardcoded |
-| `formatDateTime(instant)` | date + time | one formatter, cached per (locale, zone, style) |
-| `formatRelative(instant)` | `3 days ago` | `Intl.RelativeTimeFormat`; computed against the frozen clock in tests. From a day apart the number is **calendar days in the zone** — 47 hours ahead across two midnights is `in 2 days`, never `tomorrow` — so it takes `zone` like every other formatter |
-| `formatRange(a, b)` | `Jul 24 – 26, 2026` | `formatRange` on the native formatter, so the collapse rules are CLDR's |
-| `formatZone(zone)` | `Central European Summer Time` | `timeZoneName: 'long'` |
-| `zonedParts(instant, zone)` | `{ year, month, day, hour, … }` | for arithmetic that must respect civil calendars |
+| `formatDate(instant, { locale, zone })` | `26 Jul 2026` in that zone and locale | `Intl.DateTimeFormat`, `dateStyle: 'medium'` by default |
+| `formatTime(instant, { locale, zone })` | `14:30` | 12/24h from the locale, never hardcoded |
+| `formatDateTime(instant, { locale, zone })` | date + time | one formatter, cached per (locale, zone, style) |
+| `formatRelative(instant, { locale, zone, now })` | `3 days ago` | `Intl.RelativeTimeFormat`; `now` is the caller's, `now()` in a page, so a test's frozen clock decides it. From a day apart it reads the **calendar in the zone**, so it takes `zone` like every other formatter: 47 hours ahead across two midnights is `in 2 days`, 1 to 31 January is `in 4 weeks`. `next month`, `last year` and `next week` are said only where the calendar agrees, else the number: `in 1 month` ([the rule for each unit](https://github.com/developerz-ai/ultimate/blob/main/packages/time/README.md)). `As of 2026-12-24` |
+| `formatRange(a, b, { locale, zone })` | `Jul 24 – 26, 2026` | `formatRange` on the native formatter, so the collapse rules are CLDR's |
+| `zoneAbbrev(zone, instant, locale, 'long')` | `Central European Summer Time` | the name depends on the date, so it takes the instant; `'short'` (the default) is `CEST` in `en-GB`, `GMT+2` in `en-US` |
+| `toZoned(instant, zone)` | `{ year, month, day, hour, … }` | for arithmetic that must respect civil calendars |
 
-All of them read locale and zone from the context and pass `timeZone` explicitly to `Intl`. There is no variant that omits it.
+All of them pass `timeZone` explicitly to `Intl`. There is no ambient default and no variant that omits the zone.
 
 ### Pickers
 
@@ -79,12 +79,12 @@ the same `timeZone` as a prop — omitting it is a type error. "Today" is the ca
 
 | Mistake | What breaks | Fix |
 |---|---|---|
-| `new Date().toLocaleDateString()` | uses process `TZ`; wrong day for half your users | `formatDate(instant)` |
+| `new Date().toLocaleDateString()` | uses process `TZ`; wrong day for half your users | `formatDate(instant, { locale, zone })` |
 | `Intl.DateTimeFormat(locale)` with no `timeZone` | same, and lint-failing | pass `timeZone` or use a helper |
 | `timestamp` column | the offset is lost on write; two writers disagree | `timestamptz` |
 | Storing `+02:00` as "the zone" | breaks at the next DST transition | store the IANA zone |
 | `Date.now()` in a test assertion | flake | `clock.advance('3d')` and assert on the frozen instant |
-| `setHours(0, 0, 0, 0)` for "start of day" | midnight in the server's zone, not the user's | `startOfDay(instant, zone)` via `zonedParts` |
+| `setHours(0, 0, 0, 0)` for "start of day" | midnight in the server's zone, not the user's | `startOfDay(instant, zone)` |
 | Adding `24 * 60 * 60 * 1000` for "tomorrow" | wrong on the 23h and 25h DST days | add one **calendar** day in the zone |
 | `date` column read as an instant | shifts by a day west of UTC | `date` columns are civil dates; never convert |
 | Formatting in a service or repo | untestable, unlocalizable | format in the route/component only |
@@ -161,7 +161,7 @@ See [Scheduled tasks](Scheduled-Tasks).
 | Spring forward, `0 2 * * *` in a zone that skips 02:00 | fires at the zone's next valid instant that day (03:00) — shifted, never skipped |
 | Fall back, `0 2 * * *` in a zone that repeats 02:00 | a fixed time fires **once**, on the first pass |
 | Fall back, `*/5 * * * *` or `0 * * * *` — the minute or hour field is `*` or `*/n` | an interval runs through **both** passes of the repeated hour: it is real elapsed time, and no hour of the night is dark |
-| `step.sleep('1d')` across a transition | sleeps 24h of elapsed time, not one calendar day. For calendar semantics, compute the next instant in the zone and `step.sleepUntil` |
+| `step.sleep('1d')` across a transition | sleeps 24h of elapsed time, not one calendar day. For calendar semantics, sleep the difference: `step.sleep('until-tomorrow', differenceMs(now(), addDaysInZone(now(), 1, zone)))` |
 | Monthly on the 31st | months without a 31st are skipped, not clamped to the 30th. Use `'0 3 28 * *'` if you need every month |
 
 Cron is a civil-calendar schedule; sleeps are elapsed time. Mixing them is where "the job ran twice in November" comes from.

@@ -150,6 +150,35 @@ describe('overlapped steps never add up past the memory limit', () => {
   });
 });
 
+describe("an app's lanes", () => {
+  test('on four cores exercise takes one, ahead of the scans that cost a tenth of it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-overlap-app-'));
+    try {
+      await Bun.write(join(root, 'app.config.ts'), 'export {};\n');
+      const lanes = (gib: number) =>
+        overlapAllocations(
+          VERIFY_STEP_NAMES,
+          {
+            ...readings(gib * GIB, 'cgroup', 4),
+            env: {},
+            budget: memoryBudget({}, 4, { bytes: gib * GIB, source: 'cgroup' }, 64 * GIB),
+          },
+          root,
+          false,
+        );
+      const four = [...(await lanes(16)).keys()];
+      expect(four).toContain('exercise');
+      // Beside the serial suites, never one of them: `e2e` stays in their lane in an app.
+      expect(four).toContain('lint');
+      expect((await lanes(16)).get('e2e')).toBe((await lanes(16)).get('live'));
+      // No room for a second lane: everything takes its turn.
+      expect([...(await lanes(2)).keys()]).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('attributed peak report', () => {
   const peak = {
     peakBytes: 4.5 * 2 ** 20,

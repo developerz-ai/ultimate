@@ -2,7 +2,14 @@
 
 import { expect, test } from 'bun:test';
 import { memberId, orgId } from '@postly/domain';
-import { mayAdministerOrg, mayInvite, mayPublish, memberOf } from './membership';
+import {
+  mayAdministerOrg,
+  mayGrant,
+  mayInvite,
+  mayPublish,
+  mayUnseat,
+  memberOf,
+} from './membership';
 
 const ORG = orgId('00000000-0000-4000-8000-000000000002');
 const OTHER = orgId('00000000-0000-4000-8000-000000000009');
@@ -13,6 +20,35 @@ test('memberOf projects a framework actor onto the membership actor', () => {
   // Which is the whole point: the predicates take it verbatim, no cast at the call site.
   expect(member !== null && mayInvite(member, member.orgId)).toBe(true);
   expect(member !== null && mayAdministerOrg(member, member.orgId)).toBe(false);
+});
+
+test('the seat is the member fact’s, never the account’s id', () => {
+  const account = {
+    id: 'account',
+    orgId: ORG,
+    roles: ['author'],
+    facts: { memberId: 'seat' },
+  };
+  expect(memberOf(account)?.memberId).toBe(memberId('seat'));
+});
+
+test('an admin seats anyone but an owner; an owner seats anyone', () => {
+  const as = (role: string) => memberOf({ id: 'm1', orgId: ORG, roles: [role] });
+  const [admin, owner] = [as('admin'), as('owner')];
+  if (admin === null || owner === null) return expect.unreachable('both are members');
+  expect([mayGrant(admin, 'admin'), mayGrant(admin, 'owner')]).toEqual([true, false]);
+  expect(mayGrant(owner, 'owner')).toBe(true);
+});
+
+test('a seat is taken from anyone but oneself and a seated owner', () => {
+  const as = (role: string) =>
+    memberOf({ id: 'm1', orgId: ORG, roles: [role] }) ?? expect.unreachable('a member');
+  const seat = (role: 'owner' | 'author', joined: boolean, id = 'm2') => ({ id, role, joined });
+  expect(mayUnseat(as('admin'), seat('author', true))).toBe(true);
+  expect(mayUnseat(as('admin'), seat('author', true, 'm1'))).toBe(false);
+  expect(mayUnseat(as('owner'), seat('owner', true))).toBe(false);
+  expect(mayUnseat(as('owner'), seat('owner', false))).toBe(true);
+  expect(mayUnseat(as('admin'), seat('owner', false))).toBe(false);
 });
 
 test('memberOf is null for anyone a rule cannot decide about', () => {

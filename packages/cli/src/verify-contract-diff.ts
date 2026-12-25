@@ -6,7 +6,8 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import type { Manifest } from '@ultimat3/manifest';
+import { renderFixShellArg } from '@ultimat3/core';
+import type { Manifest, ManifestDiff } from '@ultimat3/manifest';
 import { diffManifest, MANIFEST_FILENAME, verifyContract } from '@ultimat3/manifest';
 import { DEFAULT_REMOTE, fetchFixFor } from './affected-base';
 import { appManifest, readAppManifest } from './app-manifest';
@@ -24,6 +25,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 export interface CommittedManifest {
   readonly manifest?: Manifest;
   readonly notice?: string;
+  /** Set on a pull request whose base could not be read, so nothing it published was compared. */
+  readonly unread?: { readonly why: string; readonly fix: string };
 }
 
 const file = MANIFEST_FILENAME;
@@ -33,7 +36,8 @@ const file = MANIFEST_FILENAME;
  * rebaselined manifest committed at HEAD, so its baseline is the merge base with the target
  * branch. A shallow checkout (CI's: depth 1, the base fetched at depth 1) reaches no merge base, and
  * the fetched base ref itself is then the baseline — on a PR merge commit, its first parent. Only a
- * base that is not fetched at all falls back to HEAD and names the fetch. Everywhere else, HEAD.
+ * base that is not fetched at all falls back to HEAD, names the fetch, and is `unread`: that file is
+ * the pull request's own, so the comparison finds nothing whatever was broken. Everywhere else, HEAD.
  */
 async function baselineRev(root: string, runner: Runner, env: Env) {
   const base = env['GITHUB_BASE_REF'];
@@ -45,9 +49,11 @@ async function baselineRev(root: string, runner: Runner, env: Env) {
   const tip = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
   if (tip !== undefined)
     return { rev: ref, notice: msg('cli.verify.contract.baseTip', { file, ref }) };
+  const fix = fetchFixFor(ref);
   return {
     rev: 'HEAD',
-    notice: msg('cli.verify.contract.baseUnfetched', { ref, file, fix: fetchFixFor(ref) }),
+    notice: msg('cli.verify.contract.baseUnfetched', { ref, file, fix }),
+    unread: { why: msg('cli.verify.contract.selfCompared', { ref, file }), fix },
   };
 }
 
@@ -68,14 +74,19 @@ export async function committedAppManifest(
     const manifest = await readAppManifest(root);
     return manifest === undefined ? { notice } : { manifest, notice };
   }
-  const { rev, notice: base } = await baselineRev(root, runner, env);
+  const { rev, notice: base, unread } = await baselineRev(root, runner, env);
   const withBase = (notice: string): string => (base === undefined ? notice : `${base}\n${notice}`);
   const text = await gitOut(root, runner, ['show', `${rev}:./${file}`]);
   if (text !== undefined) {
     const manifest = parsedManifest(text);
-    if (manifest === undefined)
-      return { notice: withBase(msg('cli.verify.contract.notManifest', { file, rev })) };
-    return base === undefined ? { manifest } : { manifest, notice: base };
+    if (manifest === undefined) {
+      const why = msg('cli.verify.contract.notManifest', { file, rev });
+      if (base === undefined) return { notice: why };
+      const fix = `git show ${renderFixShellArg(`${rev}:./${file}`, `<commit>:./${file}`)}`;
+      return { notice: withBase(why), unread: unread ?? { why, fix } };
+    }
+    if (base === undefined) return { manifest };
+    return { manifest, notice: base, ...(unread === undefined ? {} : { unread }) };
   }
   const head = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   return {
@@ -87,13 +98,28 @@ export async function committedAppManifest(
   };
 }
 
-/** A breaking change is allowed — with a major bump. `verifyContract` is the one that decides. */
-function contractFindings(before: Manifest, after: Manifest): readonly Finding[] {
+interface Judgement {
+  readonly diff: ManifestDiff;
+  /** The break nobody decided on. A breaking change is allowed with a major bump. */
+  readonly broken: readonly Finding[];
+  /** A line per policy that moved in a way no manifest can judge: the two rules are the reader's. */
+  readonly undecided: readonly string[];
+}
+
+/** `verifyContract` is the one that decides what is broken, and whether a major said so. */
+function judge(before: Manifest, after: Manifest): Judgement {
+  const diff = diffManifest(before, after);
+  const undecided = (diff.undecided ?? []).map(({ path, detail }) =>
+    msg('cli.verify.contract.notJudged', {
+      why: `${path}: ${detail}`,
+      fix: 'x policy list --json   # compare the two rules; if a caller is refused now, bump the major in package.json',
+    }),
+  );
   try {
-    verifyContract({ before, after });
-    return [];
+    const { majorBumped } = verifyContract({ before, after });
+    return { diff, broken: [], undecided: majorBumped ? [] : undecided };
   } catch (error) {
-    return [{ ...findingFrom(error), at: MANIFEST_FILENAME }];
+    return { diff, broken: [{ ...findingFrom(error), at: MANIFEST_FILENAME }], undecided };
   }
 }
 
@@ -104,12 +130,15 @@ async function againstCommitted(
   built: Manifest,
   env: Env = {},
 ): Promise<StepOutcome> {
-  const { manifest, notice } = await committedAppManifest(root, runner, env);
-  const broken = manifest === undefined ? [] : contractFindings(manifest, built);
-  const exposed = await exposureReport(
-    root,
-    manifest === undefined ? [] : diffManifest(manifest, built).exposed,
-  );
+  const { manifest, notice, unread } = await committedAppManifest(root, runner, env);
+  const judged = manifest === undefined ? undefined : judge(manifest, built);
+  const broken = judged?.broken ?? [];
+  const exposed = await exposureReport(root, judged?.diff.exposed);
+  const warnings = [
+    ...exposed.warnings,
+    ...(judged?.undecided ?? []),
+    ...(unread === undefined ? [] : [msg('cli.verify.contract.notJudged', unread)]),
+  ];
   return {
     // A page that opened reds nothing on `main`: a gate verdict getting stricter waits on `next`
     // (wiki/Stability.md). It is a FINDING all the same, and the first: a green step's `warnings`
@@ -117,7 +146,7 @@ async function againstCommitted(
     ok: broken.length === 0,
     findings: [...exposed.findings, ...broken],
     ...(notice === undefined ? {} : { output: notice }),
-    ...(exposed.warnings.length === 0 ? {} : { warnings: exposed.warnings }),
+    ...(warnings.length === 0 ? {} : { warnings }),
   };
 }
 
@@ -139,13 +168,15 @@ export async function contractDiffOutcome(
   if (pull || outcome.output !== undefined) return outcome;
   const { manifest, notice } = await publishedBaseline(root, runner, env);
   if (manifest === undefined) return { ...outcome, output: notice };
-  const exposed = await exposureReport(root, diffManifest(manifest, built).exposed);
+  const judged = judge(manifest, built);
+  const exposed = await exposureReport(root, judged.diff.exposed);
   const said = new Set(outcome.findings.map((finding) => finding.cause));
-  const broken = outcome.ok ? contractFindings(manifest, built) : [];
+  const broken = outcome.ok ? judged.broken : [];
   const warnings = [
     ...new Set([
       ...(outcome.warnings ?? []),
       ...exposed.warnings,
+      ...judged.undecided,
       ...broken.map((one) => `${one.code} ${one.cause} — fix: ${one.fix}`),
     ]),
   ];

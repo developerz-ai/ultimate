@@ -46,8 +46,11 @@ describe('DEFAULT_ISLAND_JS_BYTES', () => {
      * 1,943 -> 2,078 on 2026-12-23 (+135 B in the shared prelude, every strategy): a field that hears
      * a trusted `input` or `change` is marked, so `mountOver` tells a person's edit from a value the
      * browser restored on Back. An island that saves on `change` stored the restored one unasked.
+     * 2,078 -> 2,197 on 2026-12-24 (+119 B: 92 in the shared prelude, 27 in `catchUp`): a chunk whose
+     * request failed is asked for again by the next press. One dropped connection left the island
+     * dead until a reload. `visible`, which had no way back at all, pays 184 B in total.
      */
-    hydrateRuntimeIdle: 2_078,
+    hydrateRuntimeIdle: 2_197,
     /**
      * `DEFAULT_ISLAND_HYDRATE` is `'interaction'` (`route.ts:33`), so THIS is the runtime an island
      * route declaring no `hydrate` actually ships. The budget derivation used `idle` and understated
@@ -79,8 +82,10 @@ describe('DEFAULT_ISLAND_JS_BYTES', () => {
      * Moved 1,728 -> 1,828 on 2026-11-19: the prelude's wrapper-first props lookup (+100 B), above.
      *
      * Moved 1,828 -> 1,963 on 2026-12-23: the prelude marks what a person edited (+135 B), above.
+     *
+     * Moved 1,963 -> 2,082 on 2026-12-24: a failed chunk request is asked again (+119 B), above.
      */
-    hydrateRuntimeDefault: 1_963,
+    hydrateRuntimeDefault: 2_082,
   } as const;
 
   /** What the allowance has to clear: the costlier of the two runtimes an island gets unasked. */

@@ -90,7 +90,8 @@ describe('unit · decodeForm, per widget', () => {
     const total = { widget: 'money', type: 'money', name: 'total', currency: 'EUR' } as const;
     for (const notation of ['0x10', '0b11', '0o17', 'Infinity', '1_000']) {
       expect(decode(qty, { qty: notation })).toBe(notation);
-      expect(decode(total, { total: notation })).toEqual({ minor: notation, currency: 'EUR' });
+      // The bare text, which no money column takes: beside a currency, a `'25'` would be read.
+      expect(decode(total, { total: notation })).toBe(notation);
     }
     for (const blankish of [' ', '   ', '\t', '\n']) {
       expect(decode(qty, { qty: blankish })).toBeNull();

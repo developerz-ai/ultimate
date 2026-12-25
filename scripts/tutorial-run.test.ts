@@ -14,6 +14,7 @@ import {
   fromCheckout,
   runTutorials,
   shellExecute,
+  stopTestServices,
   TUTORIALS,
 } from './tutorial-run';
 
@@ -287,4 +288,27 @@ describe('.github/workflows/tutorial-run.yml', () => {
     const ci = await Bun.file(`${repoRoot()}/.github/workflows/ci.yml`).text();
     expect(ci).not.toContain('tutorial-run');
   });
+});
+
+test('each app the pages made has its test services stopped, and one that stays up is said', async () => {
+  const start = await mkdtemp(join(tmpdir(), 'tutorial-run-services-'));
+  try {
+    const file = (app: string) => `${app}/docker/docker-compose.test.yml`;
+    await Bun.write(join(start, file('blog')), 'name: blog-test\n');
+    await Bun.write(join(start, file('shop')), 'name: shop-test\n');
+    await Bun.write(join(start, 'notes/readme.md'), 'an app with no services');
+    const asked: string[] = [];
+    const left = await stopTestServices(start, async (command, cwd) => {
+      asked.push(command);
+      expect(cwd).toBe(start);
+      return command.includes('shop')
+        ? { code: 1, output: 'no daemon\n', cwd }
+        : { code: 0, output: '', cwd };
+    });
+    const down = (app: string) => `docker compose -f ${file(app)} down --volumes`;
+    expect(asked.toSorted()).toEqual([down('blog'), down('shop')]);
+    expect(left).toEqual([`${down('shop')} exited 1: no daemon`]);
+  } finally {
+    await rm(start, { recursive: true, force: true });
+  }
 });

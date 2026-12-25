@@ -57,6 +57,7 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 | `idempotency-key.ts` | the namespaced key — action + actor + the caller's key, as one JSON tuple — and the refusal of one that names no request |
 | `idempotency-memory.ts` | the process default: bounded, swept, `scope: 'process'` |
 | `idempotency-lease.ts` | how a keyed run ends: the ceiling, the lease in the record, a LOST run |
+| `idempotency-request.ts` | what a record says of its request: sent, parsed, or both |
 | `idempotency-redact.ts` | `restingAnswer` — the copy of an answer a store may keep |
 | `idempotency-postgres.ts` | the SHARED store — one table, one `insert … on conflict` |
 | `policy-gate.ts` | **the** call's authz gate (`guardPrimitive`); `action-decide.ts` is the handler's per-row one |

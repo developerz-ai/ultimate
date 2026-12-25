@@ -5,7 +5,7 @@
 // why: a synchronous bin probe at the one place a result is rendered; Bun has no path helpers.
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { currentLogStream, setLogStream } from '@ultimat3/core';
+import { currentLogStream, installFixSpelling, setLogStream } from '@ultimat3/core';
 import { requireAppRoot, requireBunVersion } from './app-root';
 import { createHelpCommand } from './cmd-help';
 import type { CommandContext } from './command';
@@ -15,6 +15,7 @@ import { exec } from './exec';
 import type { CommandResult } from './output';
 import { exitCodeFor, findingFrom, render } from './output';
 import type { ReaderOptions } from './output-findings';
+import { runnableFix } from './output-findings';
 import type { ParsedArgs } from './parse';
 import { parseArgs, wantsJson } from './parse';
 import { commandFor, SPECS } from './registry';
@@ -178,6 +179,9 @@ export async function dispatch(options: DispatchOptions): Promise<number> {
   // Put back in the `finally`: the stream is process-wide, so a dispatch that left `stderr` behind
   // moved every later line of an embedding process — the next test file's, on a shared worker.
   const callerStream = currentLogStream();
+  // What this process renders outside `render`: an HTTP body, the overlay, an MCP answer, a log
+  // line. `x dev` and `x mcp serve` go on rendering until their `hold` ends, below.
+  const unspell = reader.bunxRunner === true ? installFixSpelling(runnableFix) : undefined;
   try {
     // `--json` means fd 1 carries ONE document, and every command that boots an app logs through
     // core's module-scope `logger`, whose default writer is stdout: `x db migrate --json` printed
@@ -213,5 +217,6 @@ export async function dispatch(options: DispatchOptions): Promise<number> {
     return 1;
   } finally {
     setLogStream(callerStream);
+    unspell?.();
   }
 }

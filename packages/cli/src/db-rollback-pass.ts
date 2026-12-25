@@ -8,7 +8,8 @@ import { t } from '@ultimat3/schema';
 import { DEV_ROLLBACK_PATH } from './db-dev-wire';
 import { askDev, type PostJson, unreadable } from './db-migrate-through-dev';
 import { rollbackConfirm, withoutDown } from './db-rollback-consent';
-import { liveDevLockChecked } from './dev-lock-live';
+import type { DevLock } from './dev-lock-file';
+import { besideDev } from './dev-lock-live';
 import { readMigrations } from './migrations';
 import { resolveServices } from './runtime-bindings';
 import { startQueue } from './runtime-queue';
@@ -43,10 +44,8 @@ export async function rollbackPass(
   post?: PostJson,
 ): Promise<readonly string[]> {
   const services = resolveServices(root, env);
-  const holder =
-    services.db.mode === 'embedded' ? await liveDevLockChecked(services.stateDir) : undefined;
-  if (holder !== undefined) {
-    return askDev(
+  const ask = (holder: DevLock): Promise<readonly string[]> =>
+    askDev(
       holder,
       services.stateDir,
       {
@@ -63,17 +62,19 @@ export async function rollbackPass(
       },
       post,
     );
-  }
   // `runMigrations`' boot (`serve.ts`), for its reasons: the step that takes the migrate lock needs
   // a session, and on PGlite with `database.rowSecurity` the DDL runs as `x_migrator`.
-  const queue = await startQueue(services, undefined, env, 'apply');
-  try {
-    const release =
-      services.db.mode === 'embedded'
-        ? await (await import('./row-security-boot')).migrateAsMigrator(root)
-        : undefined;
-    return await reverseApplied(root, env, steps).finally(() => release?.());
-  } finally {
-    await queue.stop();
-  }
+  const own = async (): Promise<readonly string[]> => {
+    const queue = await startQueue(services, undefined, env, 'apply');
+    try {
+      const release =
+        services.db.mode === 'embedded'
+          ? await (await import('./row-security-boot')).migrateAsMigrator(root)
+          : undefined;
+      return await reverseApplied(root, env, steps).finally(() => release?.());
+    } finally {
+      await queue.stop();
+    }
+  };
+  return besideDev(services, { ask, own });
 }

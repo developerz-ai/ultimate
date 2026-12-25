@@ -11,8 +11,8 @@
 import { driver, members } from '@postly/db';
 import { ERASED_MEMBER_NAME, memberId as toMemberId, orgId as toOrgId } from '@postly/domain';
 import { defineSubject } from '@ultimat3/jobs';
-import { attachmentPrefix, disk, storageSubjectTarget } from '@ultimat3/storage';
-import { avatarTarget } from '../orgs/avatar';
+import { disk, storageSubjectTarget } from '@ultimat3/storage';
+import { storedAvatars } from '../orgs/avatar';
 
 export interface MemberSubjectInput {
   readonly orgId: string;
@@ -26,22 +26,28 @@ export const memberSubject = defineSubject<MemberSubjectInput>(members, {
   driver,
   key: (input) => input.memberId,
   tables: {
-    members: { anonymize: { email: ERASED_EMAIL, name: ERASED_MEMBER_NAME, phone: null } },
+    members: {
+      anonymize: {
+        email: ERASED_EMAIL,
+        name: ERASED_MEMBER_NAME,
+        phone: null,
+        // The seat is free, and the account that held it finds no member by it.
+        userId: null,
+        active: false,
+      },
+    },
     posts: { retain: 'published work belongs to the org; its author row is anonymized' },
     comments: 'delete',
     likes: 'delete',
     post_reviews: 'delete',
   },
   targets: [
-    // Every avatar the member uploaded: listed from the prefix the upload grant derived.
+    // Every avatar the member uploaded, and every copy of one.
     storageSubjectTarget(
       () => disk(),
       async ({ row }) => {
-        const prefix = attachmentPrefix(
-          toOrgId(String(row['orgId'])),
-          avatarTarget(toMemberId(String(row['id']))),
-        );
-        return (await disk().list({ prefix })).rows.map((entry) => entry.key);
+        const [orgId, memberId] = [toOrgId(String(row['orgId'])), toMemberId(String(row['id']))];
+        return (await storedAvatars(orgId, memberId)).map((entry) => entry.key);
       },
       { name: 'avatars' },
     ),

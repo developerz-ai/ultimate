@@ -30,7 +30,8 @@ export interface EnqueueRequest {
    * The row's id, when the caller already allocated one. The outbox does, at STAGE time, so the
    * enqueue that staged it can name the job before it exists — and so a row published twice
    * meets the job its first publish made (`deduped: true`), live or finished, instead of
-   * inserting a second one. Omit it everywhere else: the driver mints one.
+   * inserting a second one. So does a scheduled fire whose watermark is in another store
+   * (`fireJobId`). Omit it everywhere else: the driver mints one.
    */
   readonly id?: string;
   readonly name: string;
@@ -40,6 +41,12 @@ export interface EnqueueRequest {
   readonly maxAttempts: number;
   /** Epoch ms. Omit for "now". */
   readonly runAt?: number;
+  /**
+   * Which of several requests with one `runAt` a worker is given first: from 0, in the order they are
+   * enqueued. For a driver that would tell them apart by `id`, where the ids say nothing of the order
+   * — a scheduled fire's (`fireJobId`). A row keeps none of it, and `enqueueMany` reads none.
+   */
+  readonly place?: number;
   readonly tenantId?: string;
   /**
    * The run's id — the key its steps, its events and its prompts hang off. Allocated by the

@@ -64,6 +64,7 @@ function stubStores(): RetentionStores & { readonly at: number[] } {
     rateLimit,
     totpReplay,
     sessions: sessionsRemoving(0),
+    verifications: verificationsRemoving(0),
     events: eventsRemoving(0),
     outbox: outboxRemoving(0),
     jobs: jobsRemoving(0),
@@ -80,6 +81,12 @@ const jobsRemoving = (removed: number): PurgeTarget => ({
 /** The expired-session target the boot built, answering a fixed row count. */
 const sessionsRemoving = (removed: number): PurgeTarget => ({
   name: 'x_sessions',
+  purgeExpired: (): Promise<number> => Promise.resolve(removed),
+});
+
+/** The mailed-link target the boot built, answering a fixed row count. */
+const verificationsRemoving = (removed: number): PurgeTarget => ({
+  name: 'x_verifications',
   purgeExpired: (): Promise<number> => Promise.resolve(removed),
 });
 
@@ -160,6 +167,7 @@ describe('installRetentionSweep', () => {
     installRetentionSweep({
       ...stores,
       sessions: sessionsRemoving(9),
+      verifications: verificationsRemoving(10),
       events: eventsRemoving(5),
       outbox: outboxRemoving(7),
       jobs: jobsRemoving(6),
@@ -175,6 +183,7 @@ describe('installRetentionSweep', () => {
       'x_auth',
       'x_totp_steps',
       'x_sessions',
+      'x_verifications',
       'x_notify_deliveries',
       'x_notify_inbox',
       'x_notify_digests',
@@ -184,8 +193,9 @@ describe('installRetentionSweep', () => {
     ]);
     // The three notify targets answer 0 here: no boot in this test installed a Postgres notify
     // store, which is exactly the state of an app that never wired one.
-    expect(report.removed).toBe(44);
+    expect(report.removed).toBe(54);
     expect(report.swept.find((sweep) => sweep.name === 'x_sessions')?.removed).toBe(9);
+    expect(report.swept.find((sweep) => sweep.name === 'x_verifications')?.removed).toBe(10);
     // `x_job_events` is the bus THIS boot built, swept through its own `purgeExpired`.
     expect(report.swept.at(-3)).toEqual({ name: 'x_job_events', removed: 5 });
     expect(report.swept.at(-2)).toEqual({ name: 'x_outbox', removed: 7 });
@@ -231,6 +241,7 @@ describe('installRetentionSweep', () => {
       'x_auth',
       'x_totp_steps',
       'x_sessions',
+      'x_verifications',
       'x_notify_deliveries',
       'x_notify_inbox',
       'x_notify_digests',

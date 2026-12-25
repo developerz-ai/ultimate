@@ -15,9 +15,11 @@ import {
 import { describeEntities, registeredEntities, sealedFields } from '@ultimat3/entity';
 import { describeJobs, registeredConsumers, registeredSubjects } from '@ultimat3/jobs';
 import { describeQueries, getQuery, queryHttpPinOf } from '@ultimat3/query';
+import { registeredChannels } from '@ultimat3/realtime';
 import { describeChannels } from '@ultimat3/realtime/server';
 import { toWireOutputSchema } from '@ultimat3/schema';
 import type { ManifestSources } from './build';
+import { policyTreeFact } from './policy-tree';
 import type {
   AdminFact,
   ErrorCodeFact,
@@ -144,6 +146,7 @@ function subjectFact(subject: ReturnType<typeof registeredSubjects>[number]): Su
 
 export function frameworkSources(input: FrameworkSourcesInput): ManifestSources {
   const sealed = sealedColumns();
+  const channelPolicies = new Map(registeredChannels().map((one) => [one.name, one.policy]));
   return {
     app: input.app,
     routes: input.routes ?? [],
@@ -180,6 +183,7 @@ export function frameworkSources(input: FrameworkSourcesInput): ManifestSources 
       output: asJson(action.output),
       policy: action.capability,
       permissions: action.permissions,
+      ...policyTreeFact(getAction(action.name)?.policy),
       cacheInvalidates: action.invalidates,
       // Written only when declared, exactly like `mcp.description`: absence already reads as
       // "no limit", and the descriptor's `null` is not a JSON fact worth a line per action.
@@ -209,6 +213,7 @@ export function frameworkSources(input: FrameworkSourcesInput): ManifestSources 
       ...queryInput(query.name),
       policy: query.capability,
       permissions: query.permissions,
+      ...policyTreeFact(getQuery(query.name)?.policy),
       live: query.live,
       // Written only when declared — `null` is the descriptor's "the read named none", and an
       // empty list is refused at `query()`, so absence carries the whole meaning.
@@ -236,6 +241,7 @@ export function frameworkSources(input: FrameworkSourcesInput): ManifestSources 
       events: channel.events,
       policy: channel.policy,
       permissions: channel.permissions,
+      ...policyTreeFact(channelPolicies.get(channel.name)),
     })),
     jobs: describeJobs().map((job) => ({
       name: job.name,

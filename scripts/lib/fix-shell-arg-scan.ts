@@ -153,7 +153,8 @@ export function commandPositionOf(prefix: string): string | undefined {
 /**
  * Calls that make a value safe to read as one shell word, so a substitution wrapped in one is
  * screened rather than spliced. `renderFixShellArg` is `@ultimat3/core`'s and is the repair every
- * finding names; `shellInertIdentifier` is `@ultimat3/db`'s and `quoteArg` is `@ultimat3/cli`'s.
+ * finding names; `shellInertIdentifier` is `@ultimat3/db`'s and `quoteArg` is `@ultimat3/cli`'s, `routeFileArg`
+ * `@ultimat3/render`'s.
  *
  * `renderFixLiteral` is on this list and it is the list's weakest joint, stated rather than hidden:
  * `packages/core/src/error-render.ts:200` says in as many words that it "does not cover this and
@@ -168,6 +169,7 @@ export const SCREENING_CALLS: readonly string[] = [
   'renderFixLiteral',
   'shellInertIdentifier',
   'quoteArg',
+  'routeFileArg',
   // Plan 101 row S12. Each is a screen for a DOUBLE-QUOTED shell word: `JSON.stringify`, with a
   // value carrying `$`, a backtick or `!` replaced by its placeholder. `migrationNameArg`
   // (`packages/db/src/primary-key.ts`) for `x db gen "<name>"`, whose argument is a description

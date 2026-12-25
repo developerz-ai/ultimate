@@ -4,13 +4,14 @@
 // not a check a caller can forget. Who may invite, seat limits and the roles offered are the app's.
 
 import { type Ctx, logger, parentContext, tryUseContext } from '@ultimat3/core';
-import type { AuthUser } from './adapter';
+import type { AuthUser, UserPatch } from './adapter';
 import type { Auth } from './auth';
 import { normaliseEmail } from './email';
 import { AuthError, authForbidden, authWriteFailed } from './errors';
 import { putMark, takeMark } from './member-invite-marks';
 import { assertNotHeld } from './oauth-link-rules';
-import { type UpdatePrivilegesResult, updatePrivileges } from './privileges';
+import { removeFromOrg } from './org-removal';
+import { changePrivileges, type UpdatePrivilegesResult, updatePrivileges } from './privileges';
 import type { IssuedSession } from './session';
 import { endUserSessions } from './session-events';
 import { unverifiedWithWayIn } from './unverified-account';
@@ -85,6 +86,12 @@ const tenantOf = (orgId: string): string => {
   if (orgId.trim() !== '') return orgId;
   throw authForbidden('member invite', 'it names no tenant, so accepting it would join nothing');
 };
+
+const memberElsewhere = (): AuthError =>
+  authForbidden(
+    'member invite',
+    'the account is a member of another tenant; membership is one tenant per account',
+  );
 
 /**
  * Before the consume, so the link is still good once the person has signed in. Unless it is `spent`:
@@ -200,12 +207,7 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
       // an adapter whose own `takeVerification` knows more than the read it inherited still joins.
       if (held === false) await consume(key);
       // Checked BEFORE a held link is spent, so the refusal leaves it live for after the move.
-      if (user.orgId !== null && user.orgId !== accept.orgId) {
-        throw authForbidden(
-          'member invite',
-          'the account is a member of another tenant; membership is one tenant per account',
-        );
-      }
+      if (user.orgId !== null && user.orgId !== accept.orgId) throw memberElsewhere();
       // The link proves the inbox; only a session proves the account is the reader's. An issuer the
       // app never proved may have made the one at this address, and still signs in to it.
       if (accept.session?.userId !== user.id) {
@@ -223,16 +225,23 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
       // Marked BEFORE the grant and checked AFTER it; revoke marks before it reads. Whichever of
       // the two lands second sees the other's mark, so a revoke racing this accept always wins.
       await putMark(auth.adapter, auth.clock, purpose.name, 'joined', key);
-      const joined = await updatePrivileges(
-        auth,
-        user.id,
-        joinPatch(user, accept, auth),
-        accept.session,
-      );
+      const joined = await changePrivileges(auth, user.id, joinPatch(user, accept, auth), {
+        session: accept.session,
+        from: { orgId: null },
+      });
+      if (joined === null) {
+        // In an org since the read above: another invite accepted, a sign-in that named one. In THIS org
+        // the mark stays: a second link to it leaves the same one, and a revoke must find that.
+        const now = await auth.adapter.findUserById(user.id);
+        if (now?.orgId !== accept.orgId) await takeMark(auth.adapter, purpose.name, 'joined', key);
+        if (now === null || now.orgId === null) throw authWriteFailed('updateUser', 'x_users');
+        if (now.orgId !== accept.orgId) throw memberElsewhere();
+        return updatePrivileges(auth, user.id, {}, accept.session);
+      }
       if (await takeMark(auth.adapter, purpose.name, 'revoked', key)) {
         await takeMark(auth.adapter, purpose.name, 'joined', key);
         // As if the revoke had landed after: out of the org, every session ended, link refused.
-        await removeMember(auth, user.id);
+        await removeMember(auth, user.id, accept.orgId);
         return await refuse();
       }
       return joined;
@@ -253,33 +262,32 @@ export function defineMemberInvite(input: DefineMemberInviteInput): MemberInvite
         return { memberRemoved: false, sessionsRevoked: 0 };
       }
       const user = await auth.adapter.findUserByEmail(normaliseEmail(revoke.email));
-      if (user === null || user.orgId !== revoke.orgId) {
-        return { memberRemoved: false, sessionsRevoked: 0 };
-      }
-      return { memberRemoved: true, sessionsRevoked: await removeMember(auth, user.id) };
+      if (user === null) return { memberRemoved: false, sessionsRevoked: 0 };
+      return await removeMember(auth, user.id, revoke.orgId);
     },
   };
 }
 
-/** Out of the org, with no role kept: a role is held in a tenant. Answers the sessions it ended. */
-async function removeMember(auth: Auth, userId: string): Promise<number> {
-  const removed = await auth.adapter.updateUser(userId, {
-    orgId: null,
-    roles: [],
-    permissions: [],
-  });
-  if (removed === null) throw authWriteFailed('updateUser', 'x_users');
-  return await endUserSessions(auth.adapter, userId, null);
+/**
+ * Out of the org, with nothing kept that was held in it: a role, a permission and a scope are held in
+ * a tenant, and so is an api key of theirs. Whoever is in another org by now keeps what they have there.
+ */
+async function removeMember(auth: Auth, userId: string, orgId: string): Promise<RevokedInvite> {
+  if (!(await removeFromOrg(auth, userId, orgId))) {
+    return { memberRemoved: false, sessionsRevoked: 0 };
+  }
+  return {
+    memberRemoved: true,
+    sessionsRevoked: await endUserSessions(auth.adapter, userId, null),
+  };
 }
 
-/** Re-accepting into the tenant already held changes nothing but the spent link. */
-const joinPatch = (user: AuthUser, accept: AcceptInviteInput, auth: Auth) =>
-  user.orgId === accept.orgId
-    ? {}
-    : {
-        orgId: accept.orgId,
-        roles: [...(accept.roles ?? [])],
-        permissions: [],
-        // Redeeming a link mailed to the address is proof of the inbox.
-        emailVerifiedAt: user.emailVerifiedAt ?? auth.clock.now(),
-      };
+/** For an account in no org: `accept` has answered for every other one before it gets here. */
+const joinPatch = (user: AuthUser, accept: AcceptInviteInput, auth: Auth): UserPatch => ({
+  orgId: accept.orgId,
+  roles: [...(accept.roles ?? [])],
+  permissions: [],
+  scopes: [],
+  // Redeeming a link mailed to the address is proof of the inbox.
+  emailVerifiedAt: user.emailVerifiedAt ?? auth.clock.now(),
+});

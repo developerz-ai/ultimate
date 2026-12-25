@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { defineAuth } from './auth';
-import type { IdentityProvider } from './identity-provider';
+import { type IdentityProvider, signInWithIdentity } from './identity-provider';
 import { oidcIdentityProvider } from './identity-provider-oidc';
 import { identityProviderRoutes } from './identity-provider-routes';
 import { memoryAuthAdapter } from './memory-adapter';
@@ -200,6 +200,28 @@ describe('identityProviderRoutes: SAML', () => {
     });
     await expect(setup([twin])).rejects.toMatchObject({ code: 'X_CONFIG_INVALID' });
   });
+});
+
+// Pinned from wiki/Known-Gaps.md. The next major ends the session there.
+test('known gap: the end a SAML provider sets for its session does not end ours', async () => {
+  const auth = defineAuth({
+    adapter: memoryAuthAdapter(),
+    clock: frozenClock(SAML_NOW),
+    providers: ['corp'],
+  });
+  const { session } = await signInWithIdentity(auth, {
+    profile: {
+      provider: 'corp',
+      providerAccountId: 'u-1001',
+      email: 'ada@corp.example',
+      emailVerified: true,
+      name: null,
+    },
+    expiresAt: new Date(SAML_NOW.getTime() + 3_600_000),
+    claims: {},
+  });
+  const days = (session.absoluteExpiresAt.getTime() - SAML_NOW.getTime()) / 86_400_000;
+  expect(days).toBe(30);
 });
 
 describe('identityProviderRoutes: OIDC behind the same port', () => {

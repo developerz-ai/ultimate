@@ -3,9 +3,10 @@
 // holding OTHER islands (a live list redrawing rows whose menus are islands) uses it on the nodes
 // it drops, through `@ultimat3/render/client`. Nothing else may read `el.__x`.
 
-/** What `hydrate.ts`'s runtime leaves on an island root: the boot promise. */
+/** What `hydrate.ts`'s runtime leaves on an island root: the boot promise, and `1` for a chunk that never arrived. */
 interface IslandElement extends Element {
   __x?: Promise<unknown>;
+  __r?: number;
 }
 
 const ISLAND_ATTRIBUTE = 'data-x-island';
@@ -68,7 +69,11 @@ export function disposeIslands(
           reportDisposeFailure(error);
         }
       },
-      () => undefined,
+      () => {
+        // A chunk that never arrived may be asked for again (`__r`), here for markup that is gone.
+        el.__x = Promise.resolve();
+        el.__r = 0;
+      },
     );
   }
   return disposed;

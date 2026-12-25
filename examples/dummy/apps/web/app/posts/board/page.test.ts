@@ -18,7 +18,7 @@ const row = (n: number, status: 'draft' | 'scheduled' | 'published') => ({
 
 type Rows = Parameters<typeof page.Page>[0]['data'];
 
-/** The route with `load` answered here: a unit test has no request to forward a cookie from. */
+/** The route with its read answered here, for the tests that are about the markup. */
 const route = {
   ...page,
   config: {
@@ -57,3 +57,23 @@ unitTest('Published is never offered as a target', async () => {
   expect(options).not.toContain('published');
   expect(options.filter((value) => value === 'scheduled').length).toBeGreaterThan(0);
 });
+
+unitTest(
+  'load reads the acting org’s posts, newest first, and no other org’s',
+  async ({ seed }) => {
+    await seed('dev').pick({ ada: 'member:ada' });
+    const titles = async (name: 'ada' | 'mara') =>
+      (
+        await renderRoute(page, {
+          url: 'https://example.test/posts/board',
+          actor: demoActorFor(name),
+        })
+      ).data.map((post) => post.title);
+    expect(await titles('ada')).toEqual([
+      'Money is an integer',
+      'Nadie formatea una fecha sin zona',
+      'Tenancy is a column, not a convention',
+    ]);
+    expect(await titles('mara')).toEqual(['El feed funciona sin conexión']);
+  },
+);

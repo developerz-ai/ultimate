@@ -1,8 +1,8 @@
 // The retention sweep this boot owns: the framework tables that grow with traffic, the `purge()`
 // job that empties them and the `task` that fires it hourly.
 //
-// ELEVEN TARGETS, `As of 2026-12-23` — `x_idempotency`, `x_rate_limit`, the `x_auth` limiter's
-// table, `x_totp_steps`, `x_sessions` (expired rows), `x_notify_deliveries`, `x_notify_inbox`, `x_notify_digests`, `x_job_events`, `x_outbox`
+// TWELVE TARGETS, `As of 2026-12-24` — `x_idempotency`, `x_rate_limit`, the `x_auth` limiter's
+// table, `x_totp_steps`, `x_sessions` and `x_verifications` (expired rows), `x_notify_deliveries`, `x_notify_inbox`, `x_notify_digests`, `x_job_events`, `x_outbox`
 // (published rows) and `x_jobs` (finished rows, with their `x_job_steps`). Counted nowhere in prose but here: this header said
 // "three" for two releases after the notify tables joined the boot's DDL, which is how
 // `x_notify_inbox` became the one framework table nothing swept — and `x_jobs` was the next one.
@@ -76,6 +76,11 @@ export interface RetentionStores {
    * reason: each row left behind carries an address and a user agent.
    */
   readonly sessions: PurgeTarget;
+  /**
+   * Mailed links past their expiry — `verificationsPurgeTarget` at `auth.verificationRetentionMs`.
+   * REQUIRED for `sessions`' reason: each row is the address of somebody who may have no account.
+   */
+  readonly verifications: PurgeTarget;
   /**
    * The bus this boot installed for `step.waitForEvent`. REQUIRED: `x_job_events` takes a row per
    * publish and `find` only filters an expired one, so a boot that left it out is the table
@@ -217,6 +222,7 @@ function retentionTargets(
       },
     ),
     stores.sessions,
+    stores.verifications,
     ...notifyTargets(stores.inboxRetention ?? NO_INBOX_RETENTION),
     // Its own clock, and so no `nowMs`: every instant in that table is the database's.
     eventsPurgeTarget(stores.events),

@@ -7,9 +7,9 @@
 
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
+import { EmptyState, Icon } from '@ultimat3/ui';
 import { iconRss } from '@ultimat3/ui/icons/rss';
 import { AppShell } from '../../shared/ui/app-shell';
-import { EmptyState } from '../../shared/ui/empty-state';
 import { PageHeading } from '../../shared/ui/page-heading';
 import { PostCard } from '../../shared/ui/post-card';
 import styles from './page.module.scss';
@@ -30,10 +30,6 @@ export const config = defineRoute({
   }),
 });
 
-/** Formatted with an explicit zone. There is no ambient default, anywhere, on purpose. */
-const day = (value: Date): string =>
-  new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(value);
-
 export function Page(props: {
   readonly data: { readonly items: readonly FeedItem[] };
   readonly url?: string | undefined;
@@ -50,7 +46,7 @@ export function Page(props: {
 
       {items.length === 0 ? (
         <EmptyState
-          glyph={iconRss}
+          icon={<Icon glyph={iconRss} />}
           title={t('site.feed.empty')}
           description={t('site.feed.emptyHelp')}
         />
@@ -62,7 +58,6 @@ export function Page(props: {
                 author={{ name: item.authorName, handle: item.authorHandle }}
                 body={item.post.body}
                 publishedAt={item.post.publishedAt}
-                published={day(item.post.publishedAt)}
                 likeCount={item.post.likeCount}
                 commentCount={item.post.commentCount}
               />

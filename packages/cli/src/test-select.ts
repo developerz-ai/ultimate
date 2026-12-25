@@ -10,6 +10,9 @@ import { TEST_TYPES } from '@ultimat3/testing';
 import { BadFlagError } from './errors';
 import type { ParsedArgs } from './parse';
 import { flagString } from './parse';
+import { isPathUnder } from './path-segments';
+import { posixRelative } from './posix-path';
+import { quoteArg } from './shell-quote';
 import { isIgnoredTestPath } from './test-ignores';
 import { withoutGitIgnored } from './verify-git-ignored';
 import type { TestType } from './verify-tests';
@@ -104,15 +107,33 @@ export function belongsToType(path: string, type: TestType): boolean {
 }
 
 /**
+ * A path as somebody types or pastes it (`./a.test.ts`, `/app/a.test.ts`, `a.test.ts:12:5`), as the
+ * `--filter` that finds it: a substring of a path from the root, which holds no line.
+ */
+export function filterPath(raw: string, root: string): string {
+  const path = raw.replace(/(?::\d+){1,2}$/, '').replace(/^\.\//, '');
+  return isPathUnder(root, path) ? posixRelative(root, path) : path;
+}
+
+/**
  * The positional now means exactly one thing — one of the six test types — a deliberate breaking
  * change from the old free-text filter positional. `undefined` means "every type," today's
  * whole-suite behaviour, unchanged.
  */
-export function readType(raw: string | undefined): TestType | undefined {
+export function readType(raw: string | undefined, root: string): TestType | undefined {
   if (raw === undefined) return undefined;
   const known: readonly string[] = TEST_TYPES;
   if (known.includes(raw)) return raw as TestType;
   const suggestion = nearestName(raw, known);
+  // `x test apps/web/app/post/service.test.ts`, as every other runner reads it: the files asked for.
+  if (suggestion === undefined && raw.includes('/')) {
+    throw new BadFlagError({
+      flag: 'type',
+      command: 'test',
+      reason: `"${raw}" is a path, and the word after "x test" is a test type (${TEST_TYPES.join(', ')})`,
+      fix: `x test --filter ${quoteArg(filterPath(raw, root))}`,
+    });
+  }
   throw new BadFlagError({
     flag: 'type',
     command: 'test',

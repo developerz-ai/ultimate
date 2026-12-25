@@ -224,6 +224,8 @@ export { SLOW_REQUEST_MESSAGE } from './slow-request-log';
 // The stage vocabulary comes from its declaration site, beside the fifteen implementations it
 // names; `PIPELINE_STAGES` — the ORDER — stays `pipeline.ts`'s.
 export type { Stage, StageDoc, StageName, StagePhase, StageRun } from './stages';
+/** Whether a `tenant.resolve` throw is the app's own refusal: one rule for both doors. */
+export { isTenantRefusal } from './tenant-refusal';
 export type { InferOutput, Schema, ValidationOutcome } from './validate';
 export { formatIssue, validateBody, validateSync } from './validate';
 export type { BodyHmacOptions, VerifiedBody } from './webhook-hmac';

@@ -17,6 +17,12 @@ import type { TestCounts } from './test-counts';
 /** What opens a step's warning that is a tenant leak: printed in full on a green run, never counted. */
 export const LEAK_WARNING = 'LEAK ';
 
+/**
+ * The warnings a count must not stand for: one tenant's data another was shown, and a schema dump the
+ * run itself put right, so that the `--verbose` rerun the count asks for finds nothing to say.
+ */
+const SAID_WHOLE = new RegExp(`^(?:${LEAK_WARNING}|X_SCHEMA_DUMP_DRIFT )`);
+
 /** One shard's share of one step's corpus — what `x verify merge` checks the parts against. */
 export interface ShardFacts {
   readonly index: number;
@@ -357,10 +363,9 @@ export function renderHuman(
     if (verbose || step.neverRan !== undefined) {
       for (const warning of warnings) out.push(`      ! ${singleLine(warning)}`);
     } else {
-      // The one kind a count must not stand for: data of one tenant's another was shown.
-      const leaks = warnings.filter((warning) => warning.startsWith(LEAK_WARNING));
-      for (const leak of leaks) out.push(`      ! ${singleLine(leak)}`);
-      const rest = warnings.length - leaks.length;
+      const whole = warnings.filter((warning) => SAID_WHOLE.test(warning));
+      for (const one of whole) out.push(`      ! ${singleLine(one)}`);
+      const rest = warnings.length - whole.length;
       if (rest > 0) out.push(`      ! ${msg('cli.verify.warnings', { count: rest })}`);
     }
     // NOT escaped, and that is the one exception: `output` is this process's own captured

@@ -23,7 +23,7 @@ import { rehearseApp } from './lib/rehearsal-app';
 import type { Subject } from './lib/rehearsal-checks';
 import { readBytes, runChecks, runDoctor } from './lib/rehearsal-checks';
 import type { AppSource, Env } from './lib/rehearsal-clone';
-import { appSource, changesIn, cloneApp, commitClone } from './lib/rehearsal-clone';
+import { appSource, changesIn, cloneApp, commitClone, installDirs } from './lib/rehearsal-clone';
 import { hopTo } from './lib/rehearsal-hop';
 import type { PackedTree } from './lib/rehearsal-pack';
 import { packTree, requireDisk } from './lib/rehearsal-pack';
@@ -107,16 +107,18 @@ async function prepareApp(world: World, source: AppSource, into: string): Promis
   mkdirSync(into, { recursive: true });
   const root = await cloneApp(source, into, world.root, env);
   const locked = [root, join(into, 'clone')].some((dir) => existsSync(join(dir, 'bun.lock')));
-  const install = await run(
-    [process.execPath, 'install', ...(locked ? ['--frozen-lockfile'] : [])],
-    { cwd: root, env, timeoutMs: LONG_RUN_TIMEOUT_MS },
-  );
-  if (!install.ok) {
-    throw new ScriptError({
-      code: 'X_REHEARSAL_UNBUILT',
-      cause: `${source.dir}: bun install of the committed app failed: ${install.output.slice(-600)}`,
-      fix: 'bun install --frozen-lockfile   # in a fresh clone of the app',
-    });
+  for (const cwd of installDirs(into, root)) {
+    const install = await run(
+      [process.execPath, 'install', ...(locked ? ['--frozen-lockfile'] : [])],
+      { cwd, env, timeoutMs: LONG_RUN_TIMEOUT_MS },
+    );
+    if (!install.ok) {
+      throw new ScriptError({
+        code: 'X_REHEARSAL_UNBUILT',
+        cause: `${source.dir}: bun install of the committed app failed: ${install.output.slice(-600)}`,
+        fix: 'bun install --frozen-lockfile   # in a fresh clone of the app',
+      });
+    }
   }
   const subject: Subject = { root, app: existsSync(join(root, APP_CONFIG_FILE)), env };
   return {

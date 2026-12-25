@@ -21,7 +21,7 @@ test("the lazy boot honours runtime.ts: its clock while running, the system's af
     join(root, 'apps/web/runtime.ts'),
     "import { frozenClock } from '@ultimat3/core';\nexport const runtime = { clock: frozenClock('2031-01-02T03:04:05Z') };\n",
   );
-  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' } });
+  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' }, idleMs: 0 });
   const holderOfPgdata = join(root, '.x/pgdata/postmaster.pid');
   try {
     // Two at once share one boot; the clock is the app's until the last of them is answered.
@@ -37,8 +37,7 @@ test("the lazy boot honours runtime.ts: its clock while running, the system's af
       ['2031-01-02T03:04:05.000Z', true],
       ['2031-01-02T03:04:05.000Z', true],
     ]);
-    // Released with the call, not at the end of the session: an `x dev` started now is the only
-    // opener. A held one lost its rows (2026-12-24).
+    // Released with the last of them where nothing is kept, and the app's clock with it.
     expect(ambientClock().now().getUTCFullYear()).not.toBe(2031);
     expect(await Bun.file(holderOfPgdata).exists()).toBe(false);
     // And opened again for the next call.
@@ -54,7 +53,7 @@ test("the lazy boot honours runtime.ts: its clock while running, the system's af
 test('a host closed while its last call lets the database go waits for that too', async () => {
   const root = trees.make('mcp-close-fixture-');
   await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'mcp-close' };\n");
-  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' } });
+  const lazy = lazyServices({ root, env: { ULTIMATE_ENV: 'development' }, idleMs: 0 });
   const order: string[] = [];
   const ran = Promise.withResolvers<void>();
   // A call settles once the database it was the last to use is let go.

@@ -309,8 +309,8 @@ Not warned: a relation no entity declares (it has no kinds), and a text primary 
 the automatic `id` tiebreak.
 
 A page is served `order by <declared keys>, "id" asc`, and so is a live window — `As of 2026-08`,
-the initial window, the matcher's patch positions and the keyset re-read a reconnect resumes with
-are one ordering. A row tied on every declared key lands where its id puts it, not after the tie
+the initial window, the matcher's patch positions and the read a reconnect falls back to are one
+ordering. A row tied on every declared key lands where its id puts it, not after the tie
 group, and not wherever the database happened to return it. `x queries show <name> --json`
 prints the order. A row that reaches the matcher with no `id` is `X_QUERY_NOT_PAGEABLE`, never a
 patch aimed at a position no client holds.
@@ -413,7 +413,7 @@ Three components on one page calling `liveFeed({ orgId })` resolve **one** query
 | Failure | a rejection is evicted, so the next read in the request retries rather than replaying one failure |
 | Invalidation | none — a write in the same request drops tier entries, not memo entries. `fresh: true` is the read-past, and what it read replaces the memo entry, so the next plain read of that key sees the write too |
 | Inside a transaction | a read is kept only until the next write, lock or rollback in it, and never past its end (`As of 2026-12`). Asked twice with no write between, it is still one statement. A `select` that calls your own function counts as a write; a view over one does not, so read past it with `fresh: true` |
-| After a transaction the request read in | every query is read once more, so no read answers a row older than one the request was already shown (`As of 2026-12`). A transaction it only wrote in changes nothing: `fresh: true` is the read-past |
+| After a transaction the request read in | every query is read once more, so no read answers a row older than one the request was already shown (`As of 2026-12`), one made inside `onCommit` or `onRollback` included. A transaction it only wrote in changes nothing: `fresh: true` is the read-past |
 
 Streamed `<Hole>`s ([Routes and render modes](Routes-And-Render-Modes)) are the common case: independent holes, one round trip to Postgres. The same memo is what keeps an uncached lookup called once per row of a list to one round trip — `As of 2026-08`, per row is what it used to cost.
 
@@ -432,6 +432,8 @@ Fifty *counts* collapse neither way — one `count()` per row is fifty different
 | after it committed, in every other request | the tiers, once the action's `invalidates` has dropped the entry | the bust waits for the commit, and a rollback busts nothing |
 | on a miss, with `DATABASE_REPLICA_URL` set and a tag declared | the **primary**, once per miss | the entry is kept until its tag is busted: a standby still replaying that write would refill it with the old row |
 | on a miss, with `ttlMs` and no tag | the replica | it promises its `ttlMs` and nothing else |
+| on a miss, after the request already read those rows | the page it preloaded, while no process has busted the tag since; else the database again, as for what it read by itself (its memo) | they may be from before the bust that emptied the entry, and what is stored is served to everyone |
+| inside another cached query | the tier every process shares, then the database; with no such tier, this process's own | its own copy, or the request's, may be from before a bust it has not heard of, and the outer entry would serve that to everyone (`As of 2026-12`) |
 
 Inside a transaction a cached query costs a statement: when the cached answer is good enough, read it
 before the transaction opens. With a replica, the primary serves the misses of tagged queries, one

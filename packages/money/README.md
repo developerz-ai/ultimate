@@ -149,10 +149,12 @@ decimal mark, their grouping, their digits — and returns a `Money` through `fr
 it cannot read exactly is `X_MONEY_INPUT_INVALID`: a group separator out of the locale's grouping
 (`1.5` in `de-DE` is neither 1.5 nor 15), a second decimal mark, more fraction digits than the
 currency has. `parseAmount('1.299,50', { currency: 'EUR', locale: 'de-DE' })` is 129950 EUR.
-`formatMoneyDecimal(amount, locale)` is the inverse for an input's value: digits and the locale's
-decimal mark, no symbol, no grouping (`1299,00`). It writes the amount's own scale, so the round
-trip holds for an amount at the currency's default scale or coarser: `fromMinor(2, 'USD', 6)` writes
-`0.000002`, six places, and `parseAmount` refuses more fraction digits than USD's two.
+`formatMoneyDecimal(amount, locale)` is the inverse for an input's value: digits and the decimal
+mark of the locale's price form, no symbol, no grouping (`1299,00`). It writes the amount's own
+scale, and `parseAmount` takes the currency's places: for an amount held at more of them
+(`fromMinor(2, 'USD', 6)` writes `0.000002`) pass `parseAmount(text, { currency, locale, scale: 6 })`,
+and the round trip holds in every locale `Intl` knows. An amount too large to hold is refused as
+typed text too: `X_MONEY_INPUT_INVALID`.
 
 ## Every export
 

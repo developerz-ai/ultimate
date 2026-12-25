@@ -18,6 +18,7 @@ import {
 } from './introspect-rows';
 import { partitionedTables } from './partitioned-tables';
 import { type PolicyNameRow, policyNameRows } from './row-security-catalog';
+import type { WrittenTenantPolicy } from './row-security-written';
 import { sql } from './sql';
 
 export interface ColumnDescription {
@@ -235,6 +236,8 @@ export interface SchemaDescription {
   readonly tables: readonly TableDescription[];
   /** Absent on every snapshot written before views existed, and on every catalog reading. */
   readonly views?: readonly ViewDescription[] | undefined;
+  /** Never in a sidecar: what the migrations' text gave each table (`declaredSchema` reads it). */
+  readonly tenantPolicies?: ReadonlyMap<string, WrittenTenantPolicy> | undefined;
 }
 
 export interface IntrospectOptions {

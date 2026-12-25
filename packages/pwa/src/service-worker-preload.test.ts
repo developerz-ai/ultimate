@@ -4,7 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { APP_UPDATE_MESSAGE } from '@ultimat3/core';
-import { generateServiceWorker, PRECACHE_CONCURRENCY } from './service-worker';
+import { PRECACHE_CONCURRENCY } from './precache-fill-source';
+import { generateServiceWorker } from './service-worker';
 import { config, swHarness } from './service-worker-harness-fixture';
 import type { PwaRoute, StrategyEnv } from './strategies';
 import { fromNetwork, networkFirst } from './strategies';
@@ -18,6 +19,15 @@ const routes: readonly PwaRoute[] = [
 const worker = (buildId = 'build-1') => {
   const sw = swHarness();
   sw.load(generateServiceWorker(routes, config, buildId).source);
+  return sw;
+};
+
+/** A worker whose precache is full, as an install leaves it: what it asks for next is a visit's. */
+const installed = async (buildId = 'build-1') => {
+  const sw = worker(buildId);
+  await sw.install();
+  sw.fetched.length = 0;
+  sw.stamps.length = 0;
   return sw;
 };
 
@@ -43,7 +53,7 @@ describe('navigation preload', () => {
   test.each(['/about', '/news', '/live'])(
     'a navigation to %s is answered by the preload: no second request leaves the worker',
     async (path) => {
-      const sw = worker();
+      const sw = await installed();
       const answer = await sw.respondNavigate(path, preloaded('preloaded'));
       expect(await answer.text()).toBe('preloaded');
       expect(sw.fetched).toEqual([]);
@@ -58,7 +68,7 @@ describe('navigation preload', () => {
   });
 
   test('a preload that resolves empty, or rejects, falls back to the fetch', async () => {
-    const sw = worker();
+    const sw = await installed();
     const empty = await sw.respondNavigate('/news', Promise.resolve(undefined));
     expect(await empty.text()).toBe('bytes for /news');
     const failed = Promise.reject(new TypeError('preload cancelled'));
@@ -76,7 +86,7 @@ describe('navigation preload', () => {
   });
 
   test('a preload answered by ANOTHER build tells the windows, and the worker stops stamping', async () => {
-    const sw = worker('build-1');
+    const sw = await installed();
     await sw.respondNavigate('/news', preloaded('new', { 'x-ultimate-build': 'build-2' }));
     await Bun.sleep(0);
     expect(sw.messages).toContainEqual({ type: APP_UPDATE_MESSAGE, to: 'build-2' });

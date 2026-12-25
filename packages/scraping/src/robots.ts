@@ -139,30 +139,31 @@ const patternMatches = (pattern: string, path: string): boolean => {
 };
 
 /**
- * Longest match wins, and a tie goes to `Allow` — the rule every major crawler implements. A
- * naive "first disallow wins" reading refuses paths an operator explicitly re-allowed.
+ * The rule that decides `rawPath`, or `undefined` when none matches (allowed). Longest match wins,
+ * and a tie goes to `Allow` — the rule every major crawler implements. A naive "first disallow
+ * wins" reading refuses paths an operator explicitly re-allowed.
  */
-export function robotsAllows(rules: RobotsRules, rawPath: string): boolean {
+export function robotsRuleFor(rules: RobotsRules, rawPath: string): RobotsRule | undefined {
   // §2.2.2: "The /robots.txt URI is implicitly allowed."
-  if (rawPath === '/robots.txt') return true;
+  if (rawPath === '/robots.txt') return undefined;
   const path = encodedPath(rawPath);
   const plain = plainQuery(path);
   // As written, or as the same address spelled the other way: a rule never matches LESS for it.
   const matches = (pattern: string): boolean =>
     patternMatches(pattern, path) ||
     (path.includes('?') && patternMatches(plainQuery(pattern), plain));
-  let verdict = true;
-  let best = -1;
+  let best: RobotsRule | undefined;
   for (const rule of rules.rules) {
     if (!matches(rule.path)) continue;
     const weight = rule.path.length;
-    if (weight > best || (weight === best && rule.allow)) {
-      best = weight;
-      verdict = rule.allow;
-    }
+    const held = best?.path.length ?? -1;
+    if (weight > held || (weight === held && rule.allow)) best = rule;
   }
-  return verdict;
+  return best;
 }
+
+export const robotsAllows = (rules: RobotsRules, rawPath: string): boolean =>
+  robotsRuleFor(rules, rawPath)?.allow !== false;
 
 export interface RobotsGate {
   /** Throws `X_SCRAPE_ROBOTS_DISALLOWED`, or returns. Called before every navigation. */
@@ -247,12 +248,9 @@ export function robotsGate(init: RobotsGateInit): RobotsGate {
         });
       }
       const verdict = await pending;
-      if (
-        verdict === 'unreachable' ||
-        !robotsAllows(verdict, `${parsed.pathname}${parsed.search}`)
-      ) {
-        throw robotsDisallowed(url, agent);
-      }
+      if (verdict === 'unreachable') throw robotsDisallowed(url, agent);
+      const rule = robotsRuleFor(verdict, `${parsed.pathname}${parsed.search}`);
+      if (rule?.allow === false) throw robotsDisallowed(url, agent, rule.path);
     },
   };
 }

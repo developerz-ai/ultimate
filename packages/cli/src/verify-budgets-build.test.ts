@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { clearRoutes, defineRoute, registerRoute } from '@ultimat3/render';
 import { BUILD_STATS_FILE, BUILD_STATS_RULES } from './budgets';
 import type { ExecResult, Runner } from './exec';
 import { measureIfStale, VERIFY_STATIC_OUT, verifyBuildCommand } from './verify-budgets-build';
@@ -248,5 +249,42 @@ describe('unit · x verify`s budgets step builds before it weighs', () => {
     expect(outcome?.ok).toBe(false);
     expect(outcome?.findings.map((finding) => finding.code)).toEqual(['X_BUILD_FAILED']);
     expect(outcome?.output).toContain('built first');
+  });
+
+  test('a live hook it only warns of reaches the step as a warning, and reds nothing', async () => {
+    const root = await appTree(1_000_000_000);
+    const page = join('apps', 'web', 'app', 'feed', 'page.tsx');
+    const realtime = join('node_modules', '@ultimat3', 'realtime');
+    for (const [path, text] of [
+      ['package.json', '{"name":"warned","version":"1.0.0"}'],
+      ['app.config.ts', "export const config = { name: 'warned' };\n"],
+      [join(realtime, 'package.json'), '{"name":"@ultimat3/realtime","exports":"./index.ts"}'],
+      [join(realtime, 'index.ts'), 'export const useOutbox = () => ({ size: 0 });\n'],
+      [page, "import { useOutbox } from '@ultimat3/realtime';\nexport const Page = useOutbox;\n"],
+    ] as const) {
+      await Bun.write(join(root, path), text);
+    }
+    const { runner } = recording(root, 'writes');
+    registerRoute({
+      file: page,
+      config: defineRoute({
+        render: 'stream',
+        hydrate: 'idle',
+        offline: 'runtime',
+        budget: { js: '60kb' },
+        meta: () => ({ title: 'Feed', description: 'the org feed' }),
+      }),
+    });
+    try {
+      const step = VERIFY_STEPS.find((candidate) => candidate.name === 'budgets');
+      const outcome = await step?.run({ root, runner });
+      const live = (text: string | undefined) => text?.includes('X_LIVE_ROUTE_NO_ISLAND') === true;
+      expect(outcome?.findings.filter((finding) => live(finding.code))).toEqual([]);
+      expect(outcome?.warnings?.filter(live)).toEqual([
+        expect.stringContaining('/feed reads useOutbox() in apps/web/app/feed/page.tsx'),
+      ]);
+    } finally {
+      clearRoutes();
+    }
   });
 });

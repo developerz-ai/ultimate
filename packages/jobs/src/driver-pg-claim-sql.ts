@@ -67,7 +67,7 @@ const HORIZON = `select (extract(epoch from (min(n.at) - now())) * 1000)::bigint
 /** The row `SQL_CLAIM_IDLE` adds when nothing was taken: every claim column null, then the horizon. */
 const HORIZON_ARM = `
 union all
-select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, (${HORIZON})
+select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, null, (${HORIZON})
  where not exists (select 1 from taken)`;
 
 /**
@@ -115,7 +115,11 @@ select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, (${HORIZON})
  * already locked is not skipped: the repeat would spend `limit` on rows it had already picked.
  *
  * A claimed row carries its run's steps (`STEP_FIELDS`, `ClaimedJob.steps`), so an attempt replays
- * without a second round trip to list them; a buried row carries none.
+ * without a second round trip to list them; a buried row carries none. Nor does one `taken_over`
+ * from a lapsed lease: the steps are read from the snapshot the statement began with, the row lock is
+ * newer, and a record its old worker committed in between was in neither — the step ran again, or a
+ * charge was left standing. The worker lists those once this has committed (`worker-takeover.ts`). A
+ * waiting row has no such writer: whoever recorded its steps handed it back afterwards.
  *
  * A row to bury that an edit may wait on (`NO_NEXT_RUN`) is only NAMED here, `followed` and otherwise
  * untouched: ending it must start the edit in the same write, and those CTEs cost every claim 0.7 ms
@@ -131,10 +135,11 @@ with open as (
      select 1 from x_job_pauses p where p.kind = 'queue' and p.name = q.queue
    )
 ), picked as (
-  select id, exhausted, expired,
+  select id, exhausted, expired, taken_over,
          exhausted and debounced_id is not null and debounced_id <> id as followed
     from (
-      select due.id, due.run_at, due.expired as exhausted, due.expired, due.debounced_id
+      select due.id, due.run_at, due.expired as exhausted, due.expired, due.debounced_id,
+             false as taken_over
         from open
        cross join lateral (
          select id, run_at, debounced_id,
@@ -153,7 +158,7 @@ with open as (
        ) due
       union all
       select lapsed.id, lapsed.run_at, lapsed.exhausted, false as expired,
-             lapsed.debounced_id
+             lapsed.debounced_id, true as taken_over
         from open
        cross join lateral (
          select id, run_at, debounced_id, attempt >= max_attempts as exhausted
@@ -186,7 +191,7 @@ with open as (
          updated_at       = now()
     from picked p
    where j.id = p.id and not p.followed
-  returning ${CLAIM_ROW_COLUMNS}
+  returning ${CLAIM_ROW_COLUMNS}, p.taken_over
 ), counted as (
   insert into x_job_counters (job, bucket_ms, bucket_start, dead, failed, duration_ms)
   select name, ${COUNTER_BUCKET_MS}, date_trunc('minute', now()),
@@ -199,15 +204,15 @@ with open as (
      set dead   = x_job_counters.dead + excluded.dead,
          failed = x_job_counters.failed + excluded.failed
 )
-select ${CLAIM_ROW_NAMES}, st.steps, false as followed${horizon ? ', null::bigint as due_in_ms' : ''}
+select ${CLAIM_ROW_NAMES}, st.steps, false as followed, taken_over${horizon ? ', null::bigint as due_in_ms' : ''}
   from taken t
   left join lateral (
     select json_agg(json_build_object(${STEP_FIELDS}) order by s.started_at) as steps
       from x_job_steps s
-     where s.run_id = t.run_id and t.state = 'running' and s.name <> '${NEXT_RUN_STEP}'
+     where s.run_id = t.run_id and t.state = 'running' and not t.taken_over and s.name <> '${NEXT_RUN_STEP}'
   ) st on true
 union all
-select id, ${CLAIM_ROW_NAMES.replace(/^id, /, '').replace(/[a-z_]+/g, 'null')}, null, true${horizon ? ', null' : ''}
+select id, ${CLAIM_ROW_NAMES.replace(/^id, /, '').replace(/[a-z_]+/g, 'null')}, null, true, null${horizon ? ', null' : ''}
   from picked where followed${horizon ? HORIZON_ARM : ''}
 `.trim();
 
@@ -227,6 +232,8 @@ type ClaimRow = Omit<JobRow, 'id'> & {
   readonly steps?: readonly StepRow[] | null;
   /** To bury, and an edit may wait on it: only `id` is set, and nothing was written yet. */
   readonly followed?: boolean | null;
+  /** Taken from a lapsed lease: `steps` is null because it was not read, and not for want of any. */
+  readonly taken_over?: boolean | null;
   readonly due_in_ms?: number | string | null;
 };
 
@@ -275,7 +282,7 @@ export async function pgClaim(
       claim: record.claim ?? 0,
       claimedAt: at,
       visibleAt: record.visibleAt ?? at + claimOptions.visibilityTimeoutMs,
-      steps: (row.steps ?? []).map(toStepRecord),
+      ...(row.taken_over === true ? {} : { steps: (row.steps ?? []).map(toStepRecord) }),
     });
   }
   for (const row of followed) {

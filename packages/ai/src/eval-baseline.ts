@@ -27,6 +27,10 @@ export interface Regression {
   /** A case name, or `overall` for the run's mean. */
   readonly case: string;
   readonly baseline: number;
+  /**
+   * The next major types it `number | undefined`: a recorded case that did not run is a regression
+   * there, with no score. `regression.score?.toFixed(2) ?? 'not run'` compiles on both.
+   */
   readonly score: number;
 }
 

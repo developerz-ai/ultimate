@@ -174,6 +174,21 @@ describe('unit · an isr hit is a cache read, not a render (K3)', () => {
     release();
   });
 
+  test('a page, and a redirect, are answered while the page store is down', async () => {
+    registerLoadedPage();
+    const down = (): Promise<never> => Promise.reject(new TypeError('the store is down'));
+    const store = { get: down, set: down, markStale: down, delete: down, paths: down };
+    const { isr, release } = attachedIsr({ buildId: BUILD_ID, store });
+    const server = serverOver(appRoutes({ buildId: BUILD_ID, isr }));
+    const page = await server.fetch(new Request('http://dev.test/pricing'));
+    expect([page.status, page.headers.get('cache-control')]).toEqual([200, 'private, no-store']);
+    expect(await page.text()).toContain('version 1');
+    redirectTo = '/pricing-2026';
+    const moved = await server.fetch(new Request('http://dev.test/pricing'));
+    expect([moved.status, moved.headers.get('location')]).toEqual([302, '/pricing-2026']);
+    release();
+  });
+
   test('a stale page whose regeneration redirects is dropped, so the next request redirects', async () => {
     registerLoadedPage();
     const { isr, release } = attachedIsr({ buildId: BUILD_ID });

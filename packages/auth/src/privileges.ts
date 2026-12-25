@@ -2,7 +2,8 @@
 // old answer — the caller's session is rotated on any privilege change, and a changed password
 // ends every other session the user holds.
 
-import type { AuthUser, UserPatch } from './adapter';
+import type { AuthUser, UserInOrg, UserPatch } from './adapter';
+import { sweepAfterCommit } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
 import { assertNotHeld } from './oauth-link-rules';
@@ -32,7 +33,10 @@ export interface UpdatePrivilegesResult {
   readonly cookie?: string | undefined;
   /** Which of `PRIVILEGE_FIELDS` the patch actually named. Empty means nothing rotated. */
   readonly changed: readonly string[];
-  /** Sessions a `passwordHash` change ended. Zero for every other patch. */
+  /**
+   * Sessions a `passwordHash` change ended. Zero for every other patch. Inside a `withTransaction` the
+   * ones opened beside it are ended once it has committed, too late to be counted here.
+   */
   readonly sessionsRevoked: number;
 }
 
@@ -63,6 +67,24 @@ export async function updatePrivileges(
   patch: UserPatch,
   session?: IssuedSession['session'] | undefined,
 ): Promise<UpdatePrivilegesResult> {
+  const updated = await changePrivileges(auth, userId, patch, { session });
+  if (updated === null) throw authWriteFailed('updateUser', 'x_users');
+  return updated;
+}
+
+interface ChangeOptions {
+  readonly session?: IssuedSession['session'] | undefined;
+  /** The org the patch was decided for: the write is `updateUser`'s third argument's. */
+  readonly from?: UserInOrg | undefined;
+}
+
+/** `updatePrivileges` for a caller that reads `null`, nothing written, itself. Not on `index.ts`. */
+export async function changePrivileges(
+  auth: Auth,
+  userId: string,
+  patch: UserPatch,
+  { session, from }: ChangeOptions,
+): Promise<UpdatePrivilegesResult | null> {
   const changed = changedFields(patch);
   const own = session !== undefined && session.userId === userId ? session : undefined;
   const credentialChanged = changed.includes('passwordHash');
@@ -72,9 +94,11 @@ export async function updatePrivileges(
     const holder = await auth.adapter.findUserById(userId);
     if (holder !== null) await assertNotHeld(auth, holder);
   }
-  const user = await auth.adapter.updateUser(userId, patch);
-  if (user === null) throw authWriteFailed('updateUser', 'x_users');
+  const user = await auth.adapter.updateUser(userId, patch, from);
+  if (user === null) return null;
   if (changed.length === 0) return { user, changed, sessionsRevoked: 0 };
+  // Said before the sweeps and the rotation: one of them may throw, and the caller commit all the same.
+  if (credentialChanged) sweepAfterCommit(auth.adapter, userId, own?.id ?? null);
 
   // Every OTHER session ends BEFORE the rotation, keyed on the caller's current id (which the
   // rotation deletes anyway). Rotation refuses a session that is already gone, and a password

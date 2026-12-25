@@ -5,14 +5,19 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { setDbClient } from '@ultimat3/db';
+import { pgliteDataDir, raw, setDbClient, sql } from '@ultimat3/db';
 import { tempTrees } from '@ultimat3/testing';
-import { lockPath } from './dev-lock';
+import { dataDirWanted } from './dev-data-dir-lock';
+import { lockPath, writeLock } from './dev-lock';
+import { flockBinding } from './heavy-flock';
 import { resolveServices } from './runtime-bindings';
 import { startDb, startQueue } from './runtime-queue';
 
 /** An embedded Postgres boot: a hang detector, not a budget. */
 const BOOT_TIMEOUT_MS = 60_000;
+
+/** flock(2) does not exist on Windows, where only a live `x dev` is asked (`heavy-flock.ts`). */
+const FLOCK = (await flockBinding()).ok;
 
 const trees = tempTrees();
 let other: Bun.Subprocess | undefined;
@@ -96,6 +101,72 @@ describe('unit · the embedded database beside the x dev that holds it', () => {
           await client.close();
         }
       }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+// No `x dev` at all: two commands, or a command and an MCP call, started together.
+describe.skipIf(!FLOCK)('unit · two openers of the embedded database, and no x dev', () => {
+  test(
+    'the second waits for the first to close, then reads what it wrote',
+    async () => {
+      const { services } = await appHeldBy(undefined);
+      const first = startDb(services, {}, false).client;
+      const second = startDb(services, {}, false).client;
+      const order: string[] = [];
+      try {
+        await first.execute(raw('create table kept (id int)'));
+        const rows = second.query(sql`select id from kept`).then((read) => {
+          order.push('second read');
+          return read;
+        });
+        const dataDir = pgliteDataDir(services.db.url);
+        while (!(await dataDirWanted(dataDir))) await Bun.sleep(1); // real-clock: the wait is a poll
+        await first.execute(sql`insert into kept values (1)`);
+        order.push('first wrote');
+        await first.close();
+        expect(await rows).toEqual([{ id: 1 }]);
+        expect(order).toEqual(['first wrote', 'second read']);
+      } finally {
+        await first.close();
+        await second.close();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  test(
+    'an x dev that claims the checkout meanwhile ends the wait: it is refused, not queued',
+    async () => {
+      const { services } = await appHeldBy(undefined);
+      const first = startDb(services, {}, false).client;
+      const second = startDb(services, {}, false).client;
+      try {
+        await first.ping();
+        const refused = refusalOf(second.ping());
+        const pid = other?.pid ?? expect.unreachable('no other process');
+        await writeLock(services.stateDir, { pid, port: 1, url: 'http://x', startedAt: '' });
+        expect(await refused).toBeUltimateError('X_DEV_ALREADY_RUNNING');
+      } finally {
+        await first.close();
+        await second.close();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  test(
+    'a closed client stays closed: a late statement would hold the directory for nobody',
+    async () => {
+      const { services } = await appHeldBy(undefined);
+      const { client } = startDb(services, {}, false);
+      await client.ping();
+      await client.close();
+      expect(await refusalOf(client.ping())).toBeUltimateError('X_DB_UNAVAILABLE');
+      const next = startDb(services, {}, false).client;
+      await next.ping();
+      await next.close();
     },
     BOOT_TIMEOUT_MS,
   );

@@ -124,8 +124,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     ...(handle.stepOutputMaxBytes === undefined
       ? {}
       : { stepOutputMaxBytes: handle.stepOutputMaxBytes }),
-    // Compensation is the job's declaration; an attempt past the policy's last is the claim
-    // re-offering a final attempt that crashed, and unwinds whatever its steps say.
+    // An attempt past the policy's last is the claim re-offering a final attempt that crashed.
     compensates: handle.compensates,
     unwind: handle.compensates && isUnwindAttempt(handle.retry, claimed.attempt),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
@@ -245,10 +244,11 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     result = await (handle.timeoutMs === undefined
       ? work
       : raceTimeout(work, handle.timeoutMs, handle.name, cancel));
-    // An unwinding run's replay that RETURNED is still unwinding: the decision is durable.
+    // An unwinding run's replay that RETURNED is still unwinding: the decision is durable. Not a final
+    // attempt killed between its last step and its ack: that run finished, and completes here.
     // `return await`, at every unwind: the `finally` below ends the attempt, and the compensators
     // must run — and write — before it does.
-    if (handle.compensates && (await runner.unwinding())) {
+    if (handle.compensates && (await runner.undoesReturned())) {
       return await unwindAndSettle(unwinder(), undefined);
     }
     const stopped = handle.compensates ? undefined : cancelledMark(runner);
@@ -289,12 +289,14 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // Unwinding already: the replay stopped at its first incomplete step (`UnwindReached`) or
     // ended any other way. Never retried forward — a drain still hands the attempt back.
     const unstarted = keptFromBody(cancel.signal, handle.name, claimed.runId);
+    const refusedMs = rateLimitDeferralMs(handle.retry, claimed.attempt, error);
     if (
       handle.compensates &&
       !drainedBy(signal) &&
       // Kept out by its own `limiter`, the body never ran and nothing is registered to undo.
       !unstarted &&
-      (isUnwindReached(error) || (await runner.unwinding().catch(() => false)))
+      (isUnwindReached(error) ||
+        (await runner.unwinding(refusedMs !== undefined).catch(() => false)))
     ) {
       return await unwindAndSettle(unwinder(message), undefined);
     }
@@ -338,7 +340,6 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // UNCOUNTED, like a suspension — but left in the ready bucket (no park): it is a job still
     // waiting, and it belongs in `queue_depth`. Counted, a backlog of rate-limited `llm()` jobs was
     // dead-lettered for having waited. A limiter whose STORE failed, or answered too late, is the same.
-    const refusedMs = rateLimitDeferralMs(handle.retry, claimed.attempt, error);
     const deferMs =
       refusedMs ?? (unstarted ? unadmittedDeferralMs(handle.retry, claimed, error) : undefined);
     if (deferMs !== undefined) {

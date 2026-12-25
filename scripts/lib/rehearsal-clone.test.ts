@@ -8,7 +8,14 @@ import { existsSync, readlinkSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempTree, tempTrees } from '../../packages/testing/src/temp-tree';
 import { toPosix } from './posix-path';
-import { appSource, changesIn, cloneApp, holdsSecrets, NO_PUSH } from './rehearsal-clone';
+import {
+  appSource,
+  changesIn,
+  cloneApp,
+  holdsSecrets,
+  installDirs,
+  NO_PUSH,
+} from './rehearsal-clone';
 import { requireDisk, snapshotTree } from './rehearsal-pack';
 
 const trees = tempTrees();
@@ -81,6 +88,17 @@ describe('the clone', () => {
     expect((await mono.git(['rev-parse', '--show-prefix'], { cwd: within })).stdout.trim()).toBe(
       'apps/one/',
     );
+  });
+
+  test('an app with a lockfile of its own is installed after the root it sits in, a workspace once', async () => {
+    const into = trees.make('rehearsal-installs-');
+    const [clone, app] = [join(into, 'clone'), join(into, 'clone/console')];
+    await Bun.write(join(clone, 'bun.lock'), '');
+    await Bun.write(join(app, 'package.json'), '{}');
+    expect(installDirs(into, app)).toEqual([app]);
+    await Bun.write(join(app, 'bun.lock'), '');
+    expect(installDirs(into, app)).toEqual([clone, app]);
+    expect(installDirs(into, clone)).toEqual([clone]);
   });
 
   test('a directory with nothing to upgrade is said so before anything is cloned', async () => {

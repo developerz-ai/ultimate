@@ -18,6 +18,7 @@ import {
   migrationConcurrentInTransaction,
   migrationConcurrentPartitioned,
   migrationRowsHoldNull,
+  migrationStatementRefused,
 } from './migration-errors';
 import { contractScanned } from './not-null-contract';
 import { announceCommitted, announceSchemaChange } from './schema-changed';
@@ -48,8 +49,33 @@ export interface MigrationStep {
  * bun 1.3.14 and not a contract. An empty script sends nothing at all, which is how a no-op
  * migration reaches its ledger row.
  */
-async function applyScript(tx: DbClient, script: string): Promise<void> {
-  for (const statement of statementsOf(script)) await tx.execute(raw(statement));
+async function applyScript(tx: DbClient, step: MigrationStep): Promise<void> {
+  for (const { statement, end } of placedStatements(step.script)) {
+    await tx.execute(raw(statement)).catch((error: unknown) => {
+      throw refusedInFile(step, statement, end, error) ?? error;
+    });
+  }
+}
+
+/** Each statement and where it ends in `script`, which may hold the same one twice. */
+function* placedStatements(script: string): Generator<{ statement: string; end: number }> {
+  let end = 0;
+  for (const statement of statementsOf(script)) {
+    end = script.indexOf(statement, end) + statement.length;
+    yield { statement, end };
+  }
+}
+
+/** The refusal of one of the file's own statements, at its line. A `down` keeps the bare one. */
+function refusedInFile(
+  step: MigrationStep,
+  statement: string,
+  end: number,
+  error: unknown,
+): unknown {
+  if (step.script !== step.up) return undefined;
+  const start = end - withoutLeadingComments(statement).length;
+  return migrationStatementRefused(step.id, step.up.slice(0, start).split('\n').length, error);
 }
 
 /**
@@ -134,7 +160,7 @@ const retrying = (step: MigrationStep, attempt: () => Promise<void>): Promise<vo
 
 async function applyOutsideTransaction(session: DbClient, step: MigrationStep): Promise<void> {
   await refuseDependentViews(session, step.script);
-  for (const statement of statementsOf(step.script)) {
+  for (const { statement, end } of placedStatements(step.script)) {
     if (isConcurrentIndexStatement(statement)) {
       await dropInvalidLeftover(session, statement);
       await session.execute(raw(statement)).catch((error: unknown) => {
@@ -168,7 +194,9 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
         { client: session },
       ),
     ).catch((error: unknown) => {
-      throw rowsHoldNull(step, statement, error) ?? error;
+      throw (
+        rowsHoldNull(step, statement, error) ?? refusedInFile(step, statement, end, error) ?? error
+      );
     });
   }
   await step.record(session);
@@ -200,7 +228,7 @@ export async function applyMigrationStep(session: DbClient, step: MigrationStep)
         // this script retypes is `0A000` from the server with the view named only in a DETAIL field
         // nothing prints (`dependent-view.ts`).
         await refuseDependentViews(tx, step.script);
-        await applyScript(tx, step.script);
+        await applyScript(tx, step);
         await step.record(tx);
       },
       // The lock's own session: a migration applied on another connection is not covered by the

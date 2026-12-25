@@ -1,4 +1,4 @@
-// Ten questions phrased as the TASK, never the API's name, each pinned to the page that answers
+// Questions phrased as the TASK, never the API's name, each pinned to the page that answers
 // it — every one must land, there is no floor. And the synonyms table may only name a symbol the
 // shipped tree exports, so a rename that orphans a row fails here rather than ranking nothing.
 
@@ -29,6 +29,7 @@ const TASKS: readonly { readonly question: string; readonly wanted: readonly str
   },
   { question: 'wait until the user stops typing', wanted: ['ui.debounce'] },
   { question: 'take an advisory lock', wanted: ['entity.lock-key'] },
+  { question: 'no overlapping appointments', wanted: ['entity.lock-key'] },
   { question: 'keep a denormalized count on the parent', wanted: ['entity.counter'] },
 ];
 
@@ -43,6 +44,7 @@ const UNRELATED: readonly { readonly question: string; readonly not: string }[] 
   { question: 'parallel tests', not: 'core.map-bounded' },
   { question: 'migrate an existing app', not: 'jobs.backfill' },
   { question: 'send emails in batches', not: 'jobs.backfill' },
+  { question: 'booking emails', not: 'entity.lock-key' },
 ];
 
 const root = join(import.meta.dir, '..', '..', '..');

@@ -37,11 +37,15 @@ const MEANT: ReadonlyMap<string, ColumnType> = new Map(
     bool: 'boolean',
     decimal: 'money',
     float: 'money',
-    timestamp: 'date',
-    timestamptz: 'date',
-    datetime: 'date',
   } as const),
 );
+
+/**
+ * An instant, which no generator writes: a browser's `datetime-local` has no zone (`row-shape.ts`).
+ * Left out of the corrected command and named after it. Answered as `date`, it was a column that
+ * compiled and had lost the time of day.
+ */
+const INSTANTS: ReadonlySet<string> = new Set(['timestamp', 'timestamptz', 'datetime', 'instant']);
 
 const typeOf = (word: string): ColumnType | undefined => COLUMN_TYPES.find((type) => type === word);
 
@@ -56,9 +60,15 @@ const freeTextColumn = (words: readonly string[]): string => {
   return `${candidates.find((candidate) => !named.has(candidate)) ?? 'title'}:text`;
 };
 
+/** One reading: the columns, or the first thing wrong and the words with that corrected. */
+type Reading =
+  | { readonly columns: readonly ScaffoldColumn[] }
+  | { readonly reason: string; readonly words: readonly string[]; readonly instant?: string };
+
 /**
  * The columns, or `undefined` when none are named and the default pair is written. A name is the
  * property it becomes (`due-date` is `dueDate`); the types are `COLUMN_TYPES`, spelled exactly.
+ * A refusal names EVERY word that is wrong, and its command is one this reader accepts.
  * `flags` are the run's own, ready to paste (`reproducedFlags`): a corrected command without its
  * `--feature` writes into another slice.
  */
@@ -69,12 +79,12 @@ export function readColumns(
   flags: readonly string[] = [],
 ): readonly ScaffoldColumn[] | undefined {
   if (words.length === 0) return undefined;
-  const refuse = (reason: string, columns: readonly string[]): BadFlagError =>
+  const refuse = (reason: string, columns: readonly string[], note = ''): BadFlagError =>
     new BadFlagError({
       flag: 'column',
       command: `g ${kind}`,
       reason,
-      fix: ['x g', kind, quoteArg(name), ...columns.map(quoteArg), ...flags].join(' '),
+      fix: `${['x g', kind, quoteArg(name), ...columns.map(quoteArg), ...flags].join(' ')}${note}`,
     });
   if (kind !== 'resource' && kind !== 'entity') {
     throw refuse(
@@ -82,7 +92,28 @@ export function readColumns(
       [],
     );
   }
+  const reasons: string[] = [];
+  const instants: string[] = [];
+  let left = words;
+  for (;;) {
+    const reading = readOnce(left);
+    if ('columns' in reading) {
+      if (reasons.length === 0) return reading.columns;
+      const byHand = instants.map((property) => `${property}: timestamp()`).join(', ');
+      throw refuse(
+        reasons.join('; '),
+        left,
+        instants.length === 0 ? '' : `   # then add ${byHand} to the slice's entity.ts by hand`,
+      );
+    }
+    reasons.push(reading.reason);
+    if (reading.instant !== undefined) instants.push(reading.instant);
+    left = reading.words;
+  }
+}
 
+/** Every correction removes a word, or gives it a form that is not corrected again: it ends. */
+function readOnce(words: readonly string[]): Reading {
   const columns: ScaffoldColumn[] = [];
   const corrected = (at: number, word: string | undefined): readonly string[] => [
     ...columns.map(spelled),
@@ -93,49 +124,59 @@ export function readColumns(
     const match = COLUMN.exec(word);
     const property = camel(match?.[1] ?? '');
     if (match === null || property === '') {
-      throw refuse(
-        `"${word}" is not a column: write <name>:<type>`,
-        corrected(at, freeTextColumn(words)),
-      );
+      return {
+        reason: `"${word}" is not a column: write <name>:<type>`,
+        words: corrected(at, freeTextColumn(words)),
+      };
     }
     const nullable = match[3] !== undefined;
     const mark = nullable ? ':nullable' : '';
     const type = typeOf(match[2] ?? '');
     if (type === undefined) {
       const typed = (match[2] ?? '').toLowerCase();
+      if (INSTANTS.has(typed)) {
+        return {
+          reason: `"${word}" is an instant, and a form has no time zone to read one in`,
+          words: corrected(at, undefined),
+          instant: property,
+        };
+      }
       const near = MEANT.get(typed) ?? nearestName(typed, COLUMN_TYPES) ?? 'text';
-      throw refuse(
-        `"${word}" names no column type (${COLUMN_TYPES.join(', ')})`,
-        corrected(at, `${property}:${near}${mark}`),
-      );
+      return {
+        reason: `"${word}" names no column type (${COLUMN_TYPES.join(', ')})`,
+        words: corrected(at, `${property}:${near}${mark}`),
+      };
     }
     const taken = Object.hasOwn(TAKEN, property) ? TAKEN[property] : undefined;
     if (taken !== undefined) {
-      throw refuse(`"${word}": ${taken}`, corrected(at, undefined));
+      return { reason: `"${word}": ${taken}`, words: corrected(at, undefined) };
     }
     if (columns.some((column) => column.name === property)) {
-      throw refuse(`"${word}": ${property} is named twice`, corrected(at, undefined));
+      return {
+        reason: `"${word}": ${property} is named twice`,
+        words: corrected(at, undefined),
+      };
     }
     if (type === 'boolean' && nullable) {
-      throw refuse(
-        `"${word}": a checkbox answers yes or no, so the form could never send null`,
-        corrected(at, `${property}:boolean`),
-      );
+      return {
+        reason: `"${word}": a checkbox answers yes or no, so the form could never send null`,
+        words: corrected(at, `${property}:boolean`),
+      };
     }
     if (match[3] === '?') {
-      throw refuse(
-        `"${word}": a column that may hold null is spelled ${property}:${type}:nullable`,
-        corrected(at, `${property}:${type}:nullable`),
-      );
+      return {
+        reason: `"${word}": a column that may hold null is spelled ${property}:${type}:nullable`,
+        words: corrected(at, `${property}:${type}:nullable`),
+      };
     }
     columns.push({ name: property, type, nullable });
   }
   // The list sorts by it, a card prints it and every test names its rows with it.
   if (!columns.some((column) => column.type === 'text' && !column.nullable)) {
-    throw refuse('no required text column: a person reads a row, and the list sorts, by one', [
-      freeTextColumn(words),
-      ...columns.map(spelled),
-    ]);
+    return {
+      reason: 'no required text column: a person reads a row, and the list sorts, by one',
+      words: [freeTextColumn(words), ...columns.map(spelled)],
+    };
   }
-  return columns;
+  return { columns };
 }

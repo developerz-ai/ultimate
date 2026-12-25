@@ -6,7 +6,7 @@ import { ogImageConflict, refreshInvalid } from './errors';
 import { type HeadLink, linkTags } from './links';
 import { hreflangTag, type MetaLocalization, ogLocaleTag } from './locale-tags';
 import { currentStaticExport } from './static-export';
-import { absoluteUrl } from './xml';
+import { authoredUrl, pageAddress } from './xml';
 
 /**
  * Search results truncate past these; `validate.ts` enforces both, and only these two exist for
@@ -303,6 +303,8 @@ function socialTags(
   localization: MetaLocalization | undefined,
   canonicalHref: string | undefined,
   abs: (value: string) => string,
+  /** A picture's address, which may name another host where the page's own never does. */
+  picture: (value: string) => string,
 ): readonly HeadTag[] {
   if (meta.robots?.index === false && meta.socialCard !== true) return [];
   const tags: HeadTag[] = [];
@@ -337,7 +339,7 @@ function socialTags(
     og.capture === undefined ? og.image : currentStaticExport()?.cardImage(og.capture);
   if (declared !== undefined) {
     const image = typeof declared === 'string' ? { url: declared } : declared;
-    tags.push({ tag: 'meta', attrs: { property: 'og:image', content: abs(image.url) } });
+    tags.push({ tag: 'meta', attrs: { property: 'og:image', content: picture(image.url) } });
     if (image.width !== undefined) {
       tags.push({
         tag: 'meta',
@@ -377,7 +379,7 @@ function socialTags(
     ['twitter:creator', twitter.creator],
     ['twitter:title', og.title ?? meta.title],
     ['twitter:description', og.description ?? meta.description],
-    ['twitter:image', twitter.image === undefined ? undefined : abs(twitter.image)],
+    ['twitter:image', twitter.image === undefined ? undefined : picture(twitter.image)],
     ['twitter:image:alt', twitter.imageAlt],
   ];
   for (const [name, content] of twitterEntries) {
@@ -389,7 +391,7 @@ function socialTags(
 export function renderMeta(meta: RouteMeta, options: RenderMetaOptions = {}): readonly HeadTag[] {
   const tags: HeadTag[] = [];
   const abs = (value: string): string =>
-    options.baseUrl === undefined ? value : absoluteUrl(options.baseUrl, value);
+    options.baseUrl === undefined ? value : pageAddress(options.baseUrl, options.path, value);
 
   const canonical = meta.canonical ?? (options.path === undefined ? undefined : options.path);
   const canonicalHref = canonical === undefined ? undefined : abs(canonical);
@@ -414,7 +416,9 @@ export function renderMeta(meta: RouteMeta, options: RenderMetaOptions = {}): re
   if (meta.refresh !== undefined) tags.push(refreshTag(meta.refresh));
 
   const localization = options.localization;
-  tags.push(...socialTags(meta, localization, canonicalHref, abs));
+  const picture = (value: string): string =>
+    options.baseUrl === undefined ? value : authoredUrl(options.baseUrl, value);
+  tags.push(...socialTags(meta, localization, canonicalHref, abs, picture));
 
   // --- hreflang --------------------------------------------------------------
   // A route's own `alternates` win whole; otherwise the cluster comes from the routed locales.

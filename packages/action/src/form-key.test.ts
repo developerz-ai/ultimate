@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { installLogSink, randomHex, userActor } from '@ultimat3/core';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import type { RequestContext } from '@ultimat3/http';
 import { defineHttpConfig, httpServer, withAnonymousRequest } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
@@ -10,7 +11,7 @@ import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
 import { action } from './action';
-import { FORM_COOKIE, FORM_KEY_FIELD, mintFormKey, useFormKey } from './form-key';
+import { FORM_COOKIE, mintFormKey, useFormKey } from './form-key';
 import { toRoute } from './http';
 
 const KEY = /^[0-9a-f]{32}\.h1:[0-9a-f]{8}:[0-9a-f]{32}$/;

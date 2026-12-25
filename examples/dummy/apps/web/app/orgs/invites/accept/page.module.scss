@@ -1,0 +1,23 @@
+// One decision on an empty page: no shell, because its reader may have no org to show one for.
+
+.page {
+  margin-inline: auto;
+  max-inline-size: 32rem;
+  padding-block: var(--space-16);
+  padding-inline: var(--space-4);
+}
+
+.door {
+  border: 1px solid rgb(var(--color-line));
+  border-radius: var(--radius-md);
+  color: rgb(var(--color-accent));
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  text-align: center;
+  text-decoration: none;
+
+  &:hover {
+    background-color: rgb(var(--color-surface-raised));
+    color: rgb(var(--color-accent));
+  }
+}

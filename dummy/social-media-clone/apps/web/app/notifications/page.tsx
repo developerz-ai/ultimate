@@ -1,6 +1,6 @@
-// The inbox and its unread count. `ssr`, `hydrate: 'never'`, 0kb — the pinned
-// solid-js@2.0.0-experimental.16 publishes no DOM renderer, so there is no client to run
-// `useMutation(markNotificationsRead)` and the badge is rendered once, on the server.
+// The inbox and its unread count. `ssr`, `hydrate: 'never'`, 0kb: a list to read, rendered once on
+// the server. An island calling `useMutation` on `markNotificationsRead` is how a row would be
+// marked read from here.
 //
 // The count is DERIVED (`readAt is null`), never stored and never decremented, which is the same
 // property that makes the offline twin in `actions/mark-notifications-read.ts` safe to replay.
@@ -8,9 +8,9 @@
 import { actorOf, useContext } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
+import { DateTime, EmptyState, Icon } from '@ultimat3/ui';
 import { iconBell } from '@ultimat3/ui/icons/bell';
 import { AppShell } from '../../shared/ui/app-shell';
-import { EmptyState } from '../../shared/ui/empty-state';
 import { PageHeading } from '../../shared/ui/page-heading';
 import styles from './page.module.scss';
 import { type Inbox, inboxFor } from './service';
@@ -55,7 +55,7 @@ export function Page(props: {
       {inbox.items.length === 0 ? (
         // The demo seed creates no notifications yet, so this is what the screen actually shows.
         <EmptyState
-          glyph={iconBell}
+          icon={<Icon glyph={iconBell} />}
           title={t('app.notifications.empty')}
           description={t('app.notifications.emptyHelp')}
         />
@@ -64,9 +64,13 @@ export function Page(props: {
           {inbox.items.map((item) => (
             <li class={item.readAt === null ? styles.new : styles.item}>
               <span class={styles.kind}>{t(`app.notifications.kind.${item.kind}`)}</span>
-              <time class={styles.when} datetime={item.createdAt.toISOString()}>
-                {stamp(item.createdAt, ctx.tz)}
-              </time>
+              <DateTime
+                class={styles.when}
+                value={item.createdAt}
+                timeZone={ctx.tz}
+                dateStyle="medium"
+                timeStyle="short"
+              />
               <span class={styles.state}>
                 {item.readAt === null
                   ? t('app.notifications.stateUnread')
@@ -79,9 +83,3 @@ export function Page(props: {
     </AppShell>
   );
 }
-
-/** Formatted with the request's zone, passed explicitly. There is no ambient default, anywhere. */
-const stamp = (value: Date, timeZone: string): string =>
-  new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
-    value,
-  );

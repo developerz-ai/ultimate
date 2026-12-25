@@ -10,6 +10,7 @@ import type { HttpRecordingLookup } from './http-recorded';
 import { recordedHttp } from './http-recorded';
 import { pageOverTarget } from './page-over-target';
 import type { PageRecording } from './recording';
+import { robotsWatch } from './robots-watch';
 import type { SessionSnapshot } from './session-state';
 import type { ScrapeCookie } from './target';
 
@@ -36,6 +37,7 @@ export async function openOfflineSession(init: OfflineSessionInit): Promise<Scra
     maxAgeMs: init.maxAgeMs,
     cookies: init.cookies,
     session: init.snapshot,
+    onDocument: robotsWatch(init.session),
   });
   // Restored BEFORE the first navigation, exactly as a real driver must: a session put back after
   // the first request is a first request made logged out.

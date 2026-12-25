@@ -55,6 +55,22 @@ import { parseUnifiedPatch } from '../../packages/ui/src/content/unified-patch';
 import type { InputRow } from './input-growth-row';
 import { BODY_LIMIT, HEADER_LIMIT, octets, settle, utf8 } from './input-growth-row';
 
+/** A page's own names differ, and one pump repeated is one name: each `§` becomes the next number. */
+const numbered = (text: string): string => {
+  let at = 0;
+  return text.replaceAll('§', () => {
+    at += 1;
+    return String(at);
+  });
+};
+
+/**
+ * `long` as a style and as a tag, over paragraphs that grow with it. A shape is one pump after a
+ * fixed start, so of two parts that are slow together it only ever makes one long.
+ */
+const overMany = (long: string): string =>
+  `<div style="${long}"><p><b ${long}>${'<p><b>x'.repeat(long.length / 4)}`;
+
 const LANGUAGES = {
   diff: diffLanguage,
   html: htmlLanguage,
@@ -308,14 +324,24 @@ export const CONTENT_ROWS: readonly InputRow[] = [
     reads: [
       'packages/scraping/src/html-query.ts#queryHtml',
       'packages/scraping/src/html-a11y.ts#htmlAccessibility',
+      'packages/scraping/src/html-tree.ts#parseHtml',
+      'packages/scraping/src/html-tokens.ts#tokenizeHtml',
+      'packages/scraping/src/html-references.ts#decodeReferences',
       'packages/scraping/src/secrets.ts#blankPasswordFields',
     ],
-    also: ['packages/scraping/src/html-a11y-context.ts'],
+    also: [
+      'packages/scraping/src/html-document.ts',
+      'packages/scraping/src/html-formatting.ts',
+      'packages/scraping/src/html-rules.ts',
+      'packages/scraping/src/html-visible.ts',
+    ],
     limit: DEFAULT_HTTP_MAX_BYTES,
-    run: async (text) => {
+    run: async (shape) => {
+      const text = numbered(shape);
       blankPasswordFields(text);
       await queryHtml(text, 'a');
       await htmlAccessibility(text, 'a', 25);
+      await queryHtml(overMany(text.slice(0, text.length / 4)), 'p');
     },
     starts: ['<input ', '<a>', '<a style="'],
     pumps: [
@@ -328,12 +354,21 @@ export const CONTENT_ROWS: readonly InputRow[] = [
       'value="',
       '<label for=a>',
       ' a="b"',
+      '<div>',
+      '<b><p>',
+      '<p><b>x',
+      '<a><div></a>',
+      '<table><div>',
+      '<svg><g>',
+      '&amp',
+      '<!-',
+      'color:red;',
+      '<html a§>',
+      '<b a§><p>x',
+      ' a§=b',
+      '<a id=i§>',
+      '&z§;',
     ],
-    known: {
-      skip: /<a>/,
-      still: (n) => '<a>b'.repeat(n / 4),
-      why: 'packages/scraping/src/html-query.ts gives every open match every later text, and a page of unclosed matches is one inside the other; only recordings and fixtures are read this way',
-    },
   },
   {
     name: "Another site's page bytes, its content type and the cookies it sets",

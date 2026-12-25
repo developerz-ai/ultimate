@@ -29,11 +29,12 @@ import {
 } from './pages-cache-source';
 import type { PrecacheAsset, PrecacheManifest } from './precache';
 import { buildPrecacheManifest, serializePrecacheManifest } from './precache';
+import { precacheFillSource } from './precache-fill-source';
 import { precachedAssetSource } from './precached-asset-source';
 import type { VapidConfig } from './push';
 import { pushSource } from './push';
 import type { RouteRule } from './route-rules';
-import { assetRules, routeRules } from './route-rules';
+import { assetRules, routeRules, staticPagePatterns } from './route-rules';
 import type { PwaRoute } from './strategies';
 import { NETWORK_SOURCE, STRATEGY_FN_NAMES, STRATEGY_SOURCE } from './strategies';
 import { assertBuildId, cacheNamespace } from './version-skew';
@@ -147,9 +148,10 @@ export function generateServiceWorker(
     `const PRECACHE_MANIFEST=${serializePrecacheManifest(precache)};`,
     precachedAssetSource(precache),
     `const ROUTE_RULES=${serializeRules(rules)};`,
+    `const STATIC_PAGES=new Set(${JSON.stringify(staticPagePatterns(routes))});`,
     [NETWORK_SOURCE, ...usedStrategies.map((strategy) => STRATEGY_SOURCE[strategy])].join('\n'),
     offlineFallbackSource(fallback, config.localePrefixes ?? []),
-    INSTALL_BLOCK,
+    precacheFillSource(),
     activateBlock(),
     fetchBlock(fallback.personalPages),
     messageBlock(hasCapability(capabilities, 'backgroundSync')),
@@ -221,67 +223,6 @@ function serializeRules(rules: readonly RouteRule[]): string {
   );
   return `[${rows.join(',')}]`;
 }
-
-/**
- * The revision addresses the **fetch**, never the **key**. Every strategy looks an entry up with
- * `caches.match(req)` on the bare URL — `ignoreSearch` defaults to `false` — so an entry left
- * keyed under `?v=<revision>` is a permanent miss: offline serves the fallback document instead
- * of the page that was precached, and online every precached byte is downloaded a second time.
- * Each entry is fetched and stored on its own, `As of 22.3.4`: `addAll`'s all-or-nothing was meant
- * to stop a half-populated precache from activating, and instead one 404 blocked every install
- * of every deploy (one adopter, 22.3.2) — a stuck worker is worse than a missing offline copy.
- *
- * The separator in front of `v=` is chosen per entry, because `PrecacheAsset.url` is public API
- * and a bundler emits a query of its own: a fixed `?` built `...?locale=en?v=<rev>`, and a single
- * non-200 for it cost that entry its offline copy.
- *
- * `skipWaiting()` FIRST, `As of 22.3.2`: a new worker activates as soon as its precache is filled,
- * never "once every tab of the origin is closed", which for a returning visitor was days. Nothing
- * else could do it — no page ever posted `skip-waiting` — and it has to be the worker's own call,
- * because the one that must converge is a browser still running a 22.3.1 worker and that release's
- * register script, neither of which will ever ask. Safe for a tab open across the release: this
- * worker routes documents only (content-hashed chunks come from the network and the HTTP cache,
- * never from a cache it deletes on activate), and it never reloads a page — the tab's NEXT
- * navigation is answered network-first by the new worker.
- *
- * The fill is THROTTLED to `PRECACHE_CONCURRENCY` requests in flight: `Promise.all` over every
- * entry opened them all at once (72 entries, 2.9 MB on one adopter's app), on the visitor's first
- * visit, against the same connection their first click needs. Nothing waits on the fill but the
- * worker's own activation, so slower is free.
- */
-export const PRECACHE_CONCURRENCY = 4;
-
-const INSTALL_BLOCK = `
-self.addEventListener('install',(event)=>{
-  // Take over as soon as the precache is in: a waiting worker otherwise waits for every tab to close.
-  self.skipWaiting();
-  event.waitUntil((async()=>{
-    const cache=await caches.open(PRECACHE);
-    // ONE ENTRY AT A TIME, and a failure costs that entry only. addAll was all-or-nothing: one
-    // asset answering 404 rejected the install on every deploy, and every visitor stayed on the
-    // first worker that ever installed. A missing entry is fetched from the network when asked for.
-    // Revision is a content hash: unchanged assets are not re-downloaded across deploys.
-    // The separator is picked per entry: a precache URL may already carry a query.
-    // ${PRECACHE_CONCURRENCY} AT A TIME: every entry at once competed with the visitor's first click for the connection.
-    let i=0;
-    const next=async()=>{
-      while(i<PRECACHE_MANIFEST.length){
-        const e=PRECACHE_MANIFEST[i++];
-        try{
-          const r=await fetch(new Request(e.url+(e.url.indexOf('?')<0?'?':'&')+'v='+e.revision,{cache:'reload'}));
-          // Mid-rollout an OLD pod may answer: its document is not this build's offline copy.
-          const b=r.headers.get(BUILD_HEADER);
-          if(r.ok&&(b===null||b===BUILD_ID))await cache.put(new Request(e.url),plain(r));
-        }catch(err){}
-      }
-    };
-    await Promise.all(Array.from({length:${PRECACHE_CONCURRENCY}},next));
-  })());
-});
-// A response that followed a redirect answers a \`follow\` request only, and a navigation's mode is
-// \`manual\`: stored as fetched, a precached or warmed document was a network error to the tab that
-// navigated to it offline. Stored as a response of its own, with the same body, status and headers.
-function plain(r){return r.redirected?new Response(r.body,{status:r.status,statusText:r.statusText,headers:r.headers}):r}`.trim();
 
 function activateBlock(): string {
   return `
@@ -385,7 +326,10 @@ self.addEventListener('fetch',(event)=>{
   // A navigation's preload is the browser's own request, so it carries no build id: skew is read
   // off the ANSWER instead (seenBuild), which is the new build's document in one round trip.
   const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;
-  event.respondWith(fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>healSkew(req,res)));
+  const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>healSkew(req,res));
+  event.respondWith(answer);
+  // After the answer, never before it: a visit THIS build served is when a missing entry can be had.
+  if(isVisit(req))event.waitUntil(answer.then((res)=>{if(res.ok&&ours(res))return refill(FROM_NETWORK.has(res))}).catch(()=>{}));
 });
 // Preload is on for EVERY navigation, so one this worker has no rule for was preloaded too. Left
 // unanswered, the browser cancels that preload and requests the URL again: the server sees it

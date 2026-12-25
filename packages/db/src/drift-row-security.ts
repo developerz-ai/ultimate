@@ -8,7 +8,7 @@ import { DbError } from './errors';
 import { type RowSecurityOption, rowSecurityInput } from './generate-row-security';
 import type { SchemaDescription, TableDescription } from './introspect';
 import { ROW_SECURITY_POLICY } from './row-security';
-import { rowSecurityAfter } from './row-security-plan';
+import { movedPolicies, rowSecurityAfter } from './row-security-plan';
 import { shellInertIdentifier } from './sql';
 
 export const ROW_SECURITY_DRIFT_CODE = 'X_DB_ROW_SECURITY_DRIFT';
@@ -17,11 +17,15 @@ export const ROW_SECURITY_DRIFT_CODE = 'X_DB_ROW_SECURITY_DRIFT';
 export interface RowSecurityDifference {
   readonly table: string;
   readonly direction: 'missing' | 'stray';
+  /** On a `missing` one: the column the table's policy still reads, `tenant:` having moved off it. */
+  readonly movedFrom?: string | undefined;
 }
 
 /**
  * The flag and the tenant columns against what the newest snapshot recorded — the same input
- * `x db gen` plans from, so the gate never expects a policy the generator would not write.
+ * `x db gen` plans from, so the gate never expects a policy the generator would not write. A moved
+ * one is asked only of today's text: an older text is as old as the app, which stays green, and its
+ * next `x db gen` moves it all the same.
  */
 export function rowSecurityDifferences(
   entities: readonly EntityDescriptionLike[],
@@ -37,17 +41,29 @@ export function rowSecurityDifferences(
     ...[...input.recorded]
       .filter((table) => !wanted.has(table))
       .map((table) => ({ table, direction: 'stray' as const })),
+    ...movedPolicies(input).flatMap(({ table }) => {
+      const generated = input.written.get(table)?.generated;
+      return generated?.today === true
+        ? [{ table, direction: 'missing' as const, movedFrom: generated.column }]
+        : [];
+    }),
   ].sort((a, b) => (a.table < b.table ? -1 : 1));
 }
+
+const causeOf = ({ table, direction, movedFrom }: RowSecurityDifference): string => {
+  if (movedFrom !== undefined) {
+    return `the policy of tenant table "${table}" still reads "${movedFrom}", which its entity's tenant: no longer names: a raw sql read is guarded by the old column`;
+  }
+  return direction === 'missing'
+    ? `database.rowSecurity is on and no migration gave tenant table "${table}" its policy: a raw sql read of it still sees every tenant's rows`
+    : `database.rowSecurity is off and a migration left tenant table "${table}" its policy: every read without a tenant set sees no rows`;
+};
 
 /** The migrations' reading as an error. The repair is the generation the flag is waiting on. */
 export const rowSecurityDrift = (difference: RowSecurityDifference): DbError =>
   new DbError({
     code: ROW_SECURITY_DRIFT_CODE,
-    cause:
-      difference.direction === 'missing'
-        ? `database.rowSecurity is on and no migration gave tenant table "${difference.table}" its policy: a raw sql read of it still sees every tenant's rows`
-        : `database.rowSecurity is off and a migration left tenant table "${difference.table}" its policy: every read without a tenant set sees no rows`,
+    cause: causeOf(difference),
     fix: 'x db gen "row security"',
     meta: { table: difference.table, direction: difference.direction },
   });

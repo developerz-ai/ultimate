@@ -21,14 +21,13 @@ import {
   WEBHOOK_TOPIC_HEADER,
   webhookMac,
 } from '@ultimat3/core';
-import type { WebhookVerifier } from './errors';
+import { bodyInvalid, httpCountInvalid } from './errors';
+import type { WebhookVerifier } from './errors-webhook';
 import {
-  bodyInvalid,
-  httpCountInvalid,
   webhookSecretMissing,
   webhookSignatureInvalid,
   webhookSignatureStale,
-} from './errors';
+} from './errors-webhook';
 
 /**
  * How far a delivery's timestamp may sit from this clock, either way. Five minutes is the window

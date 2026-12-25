@@ -11,8 +11,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import { asideName, startOverUnopenable } from './dev-boot-data-dir';
+import { holdDataDir } from './dev-data-dir-lock';
+import { flockBinding } from './heavy-flock';
 import type { ServiceBinding } from './runtime-bindings';
 import { embeddedLocation } from './runtime-bindings';
+
+/** flock(2) does not exist on Windows (`heavy-flock.ts`). */
+const FLOCK = (await flockBinding()).ok;
 
 const roots: string[] = [];
 afterEach(() => {
@@ -80,6 +85,25 @@ describe('unit · an embedded data directory that will not open', () => {
     expect(caught).toBe(failure);
     expect(existsSync(dir)).toBe(true);
   });
+
+  test.skipIf(!FLOCK)(
+    'a directory another process has open is neither probed nor moved',
+    async () => {
+      const dir = dataDir();
+      const hold = await holdDataDir(dir);
+      const failure = unavailable();
+      const caught = await startOverUnopenable(embedded(dir), {
+        start: async () => {
+          throw failure;
+        },
+        opens: () => expect.unreachable('opened beside the process that has it'),
+        now: () => NOW,
+      }).catch((error: unknown) => error);
+      hold.release();
+      expect(caught).toBe(failure);
+      expect(existsSync(join(dir, 'PG_VERSION'))).toBe(true);
+    },
+  );
 
   test('an external database is never probed or moved', async () => {
     const failure = unavailable();

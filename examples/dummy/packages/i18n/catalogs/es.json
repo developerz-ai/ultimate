@@ -278,6 +278,34 @@
       "submit": "Enviar invitación",
       "sent": "Invitación enviada a {email}"
     },
+    "invites": {
+      "metaTitle": "Personas — Postly",
+      "heading": "Personas en {org}",
+      "seats": "{count} de {seats} plazas ocupadas",
+      "pending": "Invitación: {role}",
+      "remove": "Quitar",
+      "removeOne": "Quitar a {name}",
+      "withdraw": "Retirar",
+      "withdrawOne": "Retirar la invitación de {name}",
+      "resendHint": "Si vuelves a invitar a una dirección, recibe un enlace nuevo y el anterior deja de funcionar.",
+      "link": "Invitar y quitar personas"
+    },
+    "accept": {
+      "metaTitle": "Tu invitación — Postly",
+      "heading": "Te han invitado a Postly",
+      "signInFirst": "Inicia sesión con la dirección a la que se envió la invitación. Después vuelves aquí para aceptarla.",
+      "withGithub": "Iniciar sesión con GitHub",
+      "withCorp": "Iniciar sesión con la cuenta de tu empresa",
+      "withDev": "Iniciar sesión como usuario de desarrollo",
+      "ready": "Has iniciado sesión como {email}.",
+      "submit": "Aceptar la invitación",
+      "notYou": "¿Te invitaron en otra dirección? Cierra la sesión y abre de nuevo el enlace del correo.",
+      "refused": "Este enlace no sirve para {email}. Ya se usó, se sustituyó o se retiró, tiene más de una semana o se envió a otra dirección. Pide una invitación nueva.",
+      "already": "Ya formas parte de {org}.",
+      "open": "Abrir {org}",
+      "elsewhere": "Esta cuenta forma parte de {org}, y una cuenta solo puede tener una organización. No se ha cambiado nada. Para aceptar, pide a {org} que te quite primero o inicia sesión con otra cuenta.",
+      "broken": "Este enlace está incompleto. Ábrelo de nuevo desde el correo."
+    },
     "upgrade": {
       "heading": "Cambiar de plan",
       "submit": "Cambiar a {plan}",
@@ -331,7 +359,7 @@
     },
     "invite": {
       "subject": "Te han invitado a Postly",
-      "body": "Te han añadido como {role}. Acepta la invitación para empezar a escribir.",
+      "body": "{org} te ha invitado a Postly como {role}. Acepta la invitación para empezar.",
       "cta": "Aceptar la invitación"
     },
     "contactSales": {
@@ -354,7 +382,7 @@
   },
   "errors": {
     "policyDenied": "No tienes permiso para hacer eso.",
-    "seatsExceeded": "Tu plan está lleno. Cambia de plan para añadir a otra persona.",
+    "seatsExceeded": "Todas las plazas de tu plan están ocupadas. Quita a alguien o cambia de plan.",
     "offlineQueued": "Sin conexión: se enviará cuando vuelvas a conectarte.",
     "likeRefused": "Tu «me gusta» no se guardó. Recarga la página e inicia sesión de nuevo si te lo pide.",
     "updateAvailable": "Hay una versión nueva lista.",
@@ -365,7 +393,9 @@
     "postNotFound": "Esa publicación ya no existe.",
     "postSlugTaken": "Otra publicación ya usa esa dirección. Cambia el título y vuelve a intentarlo.",
     "meterExceeded": "Ya has usado las publicaciones de hoy de tu plan. Vuelve mañana o mejora el plan.",
-    "rateLimited": "Demasiados intentos seguidos. Espera un momento y vuelve a intentarlo."
+    "rateLimited": "Demasiados intentos seguidos. Espera un momento y vuelve a intentarlo.",
+    "alreadyAMember": "Esa dirección ya forma parte de la organización.",
+    "seatKept": "Aquí no se puede cambiar la plaza de un propietario ni la tuya."
   },
   "admin": {
     "title": "Administración de Postly",
@@ -394,6 +424,7 @@
         "locale": "Idioma",
         "theme": "Tema",
         "digestOptIn": "Resumen nocturno",
+        "active": "Ocupa una plaza",
         "phone": "Teléfono (SMS)",
         "createdAt": "Se unió el"
       }

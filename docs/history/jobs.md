@@ -1525,7 +1525,7 @@ Slices `39-jobs-event-wake.md` and `39-action-sagas.md`, plus the tenant-proof f
 - **`unwinding` is written before the first compensator**, holding the failure as `{ error }`. Seen
   on hydration, the run is in unwind mode on any attempt: the body replays only to re-register
   closures, the first incomplete step throws `UnwindReached` (`steps-suspension.ts`), then the
-  unwind runs. A replay that returns, or throws anything else, still unwinds. So `x jobs retry` of
+  unwind runs. A replay that returns, or throws anything else, still unwinds (since 2026-12 only of a run recorded `unwinding`, or short of a step: one whose last try had done every step had finished, and completes). So `x jobs retry` of
   an unwound run continues the unwind and never runs forward — deliberate.
 - **Crash on the final attempt**: the row is enqueued with `max_attempts = attempts +
   UNWIND_MARGIN` (2) — `enqueuedAttempts`, on the direct, staged and scheduler paths —

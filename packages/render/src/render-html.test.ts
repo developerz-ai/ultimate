@@ -173,6 +173,9 @@ describe('renderComponent', () => {
     expect(await fixOf('apps/web/site/page.tsx')).toStartWith(
       'bun test apps/web/site/page.test.ts   # reproduces it',
     );
+    expect(await fixOf('apps/web/app/bookings/[id]/page.tsx')).toStartWith(
+      "bun test 'apps/web/app/bookings/[id]/page.test.ts'   # reproduces it",
+    );
     expect(await fixOf('apps/web/site/$(touch pwned)/page.tsx')).toStartWith(
       "bun test '<the route test file>'   # reproduces it",
     );

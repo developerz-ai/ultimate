@@ -293,7 +293,8 @@ export const createPost = action({
 ```
 
 **One submission per rendered form.** `load` returns `formKey: useFormKey()` and the form carries
-`<input type="hidden" name={FORM_KEY_FIELD} value={data.formKey ?? ''} />`. A double click then
+`<input type="hidden" name={FORM_KEY_FIELD} value={data.formKey ?? ''} />`, the name from
+`@ultimat3/core/page`. A double click then
 writes once with no script on the page: the copy waits for the first post, or arrives within 10
 seconds of it, and is answered the same `303`, whatever the first write changed for the policy;
 `useActionAnswer` reads `{ outcome: 'success', repeated: true }`. An edited, refused or failed form,
@@ -841,12 +842,22 @@ export function counted(inner: IdempotencyStore, onSettle: () => void): Idempote
 }
 ```
 
-**The stored payload fingerprint is keyed.** `requestHash` is `keyedFingerprint(input, …)` from
+**The same request is what was sent, or what it parsed to.** A retry repeats its bytes, and the input
+they parse to changes with the schema: compared by the parse alone, a release that added a field with a
+default answered the retry of a saved write `X_IDEMPOTENCY_CONFLICT`. So a record keeps both where they
+differ (`r1:<key id>:<sent><parsed>`), and either one matching is a replay; another payload matches
+neither. A route that calls `withIdempotency` itself passes `{ sent: raw }` beside its parsed input.
+A record of 33.2 or before holds the parsed form alone, and so does one whose parse changed nothing.
+What is sent now is held against that only where the parse leaves it as it came and at most adds to it:
+a schema that turns 10 into 1000 would otherwise take a payment of 1000 for the one it kept as 1000. A
+sent value that cannot be printed, or prints as another does (a `File`, one that holds itself, one over
+200 levels deep), is told by its parse alone.
+
+**The stored payload fingerprint is keyed.** `requestHash` is `keyedFingerprint(…)` from
 `@ultimat3/core`: `h1:<key id>:<HMAC-SHA-256/128>` under a key derived from the app's signing
 secret (`ULTIMATE_CURSOR_SECRET` / `configureCursorSigning`), never a bare hash — the row lives a
 day, and an unkeyed hash of an input holding a short account or ID number is brute-forced offline
-from a table read. A row fingerprinted by a pre-22.5.1 build (16 bare hex characters) is still
-compared exactly until it ages out. A row keyed under a secret this process does not hold (a
+from a table read. A store keeps it as given, 60 characters at most. A row keyed under a secret this process does not hold (a
 rotation inside the window) is answered on its status alone — replay, never re-run — and logs
 `action.idempotency.fingerprint-unverifiable`: a mismatched body under that key is not diagnosed
 for that window, and no honest retry gets a false 409.

@@ -7,6 +7,7 @@ import { assertInstantsCross } from './instant-range';
 import { holdsJsonNull } from './json-null';
 import { assertIncrementable, isIncrement } from './patch-increment';
 import { copyRow } from './sealed';
+import { parseCell } from './storable-text';
 import type { AnyColumn } from './types';
 
 /**
@@ -41,7 +42,7 @@ export const parseEntityPatch = <Patch>(
     }
     const { enumerable } = descriptor;
     Object.defineProperty(parsed, property, {
-      value: column.$parse(value),
+      value: parseCell(name, property, column, value),
       enumerable: enumerable === true,
       writable: true,
       configurable: true,

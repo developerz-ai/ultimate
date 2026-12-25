@@ -114,7 +114,7 @@ Tier 4. Imports `@ultimat3/core`, `schema`, `i18n`, `money`, `time` (each in `pa
 
 ## Assumed peer contracts
 
-`@ultimat3/money` → `formatMoney(amount, locale, options?)`; `@ultimat3/time` → `formatDateTime(at, { locale, zone, style?, dateStyle?, timeStyle?, hour12? })`. Each is the default of a `format` prop (`money-view.ts`, `date-time-view.ts`), so a signature change touches one line.
+`@ultimat3/money` → `formatMoney(amount, locale, options?)`; `@ultimat3/time` → `formatDateTime(at, { locale, zone, style?, dateStyle?, timeStyle?, hour12? })`, `formatDate` for `timeStyle: 'none'`. Each is a `format` prop's default (`money-view.ts`, `date-time-view.ts`): a changed signature is one line.
 
 ## Commands
 

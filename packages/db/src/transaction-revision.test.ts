@@ -45,6 +45,24 @@ describe('transactionRevision', () => {
   });
 
   test.each([
+    'select total::numeric(10,2), code::varchar(20) from t',
+    'select at::timestamp (3), price::app.price(10,2) from t',
+    'select * from (values (1, 2)) v(a, b)',
+    'select * from (select count(*) from t) v (n)',
+    'with v(n) as (select count(*) from t) select n from v',
+    'with recursive v(n) as (values (1) union all select n + 1 from v where n < 9) select n from v',
+  ])(
+    'holds still for %p: a type with its size and an alias with its columns are no call',
+    async (text) => {
+      await withTransaction(async (tx) => {
+        const before = revision();
+        await tx.query(raw(text));
+        expect(revision()).toBe(before);
+      });
+    },
+  );
+
+  test.each([
     'update posts set title = $1',
     'select id from posts for update',
     'select pg_advisory_xact_lock(1)',
@@ -52,6 +70,12 @@ describe('transactionRevision', () => {
     'select raise_price(30)',
     'select id from posts where app.touch(id)',
     'select "raisePrice" (30)',
+    // Beside what is not one: a slice's bound, a cast's operand, the row after `distinct on`.
+    'select tags[1:raise_price(30)] from t',
+    'select raise_price(30)::numeric(10,2)',
+    'select distinct on (id) raise_price(30) from t',
+    'select (select 1), raise_price(30)',
+    'select * from (select raise_price(30)) v(n)',
   ])('moves with %p, before it is answered', async (text) => {
     await withTransaction(async (tx) => {
       const before = revision();

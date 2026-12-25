@@ -7,6 +7,12 @@ import type { PgExecutor, Scheduler } from '@ultimat3/core';
 import { type TableStorage, tableDdl, tableStorage } from '@ultimat3/db';
 import type { RateLimitDecision, RateLimitScope, RateLimitStore } from './rate-limit';
 import { rateLimitDecision } from './rate-limit';
+import {
+  defaultRateLimitTime,
+  RATE_LIMIT_CLOCK_SLACK_MS,
+  type RateLimitTime,
+  SHARED_BUCKET,
+} from './rate-limit-clock';
 import { degradedFallback, isRateLimitStoreUnreachable } from './rate-limit-degrade';
 import { rateLimitStoreUnavailable } from './rate-limit-errors';
 import { rateLimitPeek, refilledTokens } from './rate-limit-peek';
@@ -65,8 +71,27 @@ drop index if exists x_rate_limit_updated_at_idx;
 `;
 
 /**
+ * The database's clock in the unit `last_ms` is kept in. `statement_timestamp()`: one value however
+ * often a statement reads it, where `clock_timestamp()` moves between two reads, and `now()` is when
+ * an enclosing transaction began.
+ */
+const DATABASE_MS = '(extract(epoch from statement_timestamp()) * 1000)::bigint';
+
+/** The instant a statement measures at: the caller's when it binds one, else the database's own. */
+const at = (parameter: string): string => `coalesce(${parameter}::bigint, ${DATABASE_MS})`;
+
+/** The row a bucket is in; 33.2's are under the bare key (`SHARED_BUCKET`). */
+const rowOf = (key: string): string => `${SHARED_BUCKET}${key}`;
+
+/** This row was stamped by a clock that was wrong (`RATE_LIMIT_CLOCK_SLACK_MS`). */
+const stampedAhead = (now: string): string =>
+  `x_rate_limit.last_ms > ${now} + ${RATE_LIMIT_CLOCK_SLACK_MS}`;
+
+/**
  * What the bucket holds after the elapsed refill, before this caller spends anything — capped at
- * `capacity`, and never negative elapsed, so a replica whose clock runs behind grants nothing.
+ * `capacity`, never negative elapsed, and full when the row's own instant cannot be right.
+ *
+ * `excluded.last_ms` is this take's own instant, the one the insert would have stored.
  *
  * It appears four times in the statement below and that repetition is REQUIRED, not sloppiness.
  * Only a direct `x_rate_limit.<column>` reference inside `on conflict do update` reads the row as
@@ -75,17 +100,19 @@ drop index if exists x_rate_limit_updated_at_idx;
  * lost — a free request per race, on the control that exists to refuse them.
  */
 const REFILLED =
+  `case when ${stampedAhead('excluded.last_ms')} then $2::double precision else ` +
   'least($2::double precision, x_rate_limit.tokens + ' +
-  'greatest(0, ($5::bigint - x_rate_limit.last_ms))::double precision / 1000 * $3::double precision)';
+  'greatest(0, excluded.last_ms - x_rate_limit.last_ms)::double precision / 1000 * $3::double precision) end';
 
 /**
- * `$1` key, `$2` capacity, `$3` refill per second, `$4` cost, `$5` the caller's `nowMs`.
+ * `$1` key, `$2` capacity, `$3` refill per second, `$4` cost, `$5` the caller's `nowMs`, or null for
+ * the database's clock: N replicas share this row and no clock of their own (`rate-limit-clock.ts`).
  *
  * `spent` is persisted because the token count alone cannot answer the caller: a take that landed
  * at 0.5 and a refusal that left 0.5 are the same number, and `rateLimitDecision` needs the
- * verdict to compute `retryAfterSeconds`. `last_ms` only ever moves FORWARD (`greatest`) — two
- * replicas do not share a clock, and a `last_ms` dragged backwards hands the next take a longer
- * elapsed than really passed, which is refill the caller did not earn.
+ * verdict to compute `retryAfterSeconds`. `last_ms` only ever moves FORWARD (`greatest`): a take that
+ * waited for the row lock began before the one it waited for, and a `last_ms` dragged backwards hands
+ * the next take a longer elapsed than really passed, which is refill the caller did not earn.
  */
 export const SQL_RATE_LIMIT_TAKE = `
 insert into x_rate_limit (key, tokens, capacity, refill_per_second, last_ms, spent)
@@ -94,7 +121,7 @@ values (
   case when $2::double precision >= $4::double precision
        then $2::double precision - $4::double precision
        else $2::double precision end,
-  $2::double precision, $3::double precision, $5::bigint,
+  $2::double precision, $3::double precision, ${at('$5')},
   $2::double precision >= $4::double precision
 )
 on conflict (key) do update
@@ -104,7 +131,8 @@ on conflict (key) do update
          else ${REFILLED} end,
        capacity          = $2::double precision,
        refill_per_second = $3::double precision,
-       last_ms           = greatest(x_rate_limit.last_ms, $5::bigint),
+       last_ms           = case when ${stampedAhead('excluded.last_ms')} then excluded.last_ms
+                                else greatest(x_rate_limit.last_ms, excluded.last_ms) end,
        spent             = ${REFILLED} >= $4::double precision
 returning tokens, spent
 `;
@@ -129,7 +157,10 @@ const PRIMARY_ONLY =
  * from the row by `refilledTokens`, the memory store's own arithmetic; no row means full.
  */
 export const SQL_RATE_LIMIT_PEEK = `${PRIMARY_ONLY}
-select tokens, last_ms from x_rate_limit where key = $1`;
+select tokens, last_ms, ${DATABASE_MS} as at_ms from x_rate_limit where key = $1`;
+
+/** How far behind the database's a 33.2 pod's clock may be before a purge resets the callers it refuses. */
+const OLD_ROW_GRACE_MS = 86_400_000;
 
 /**
  * The memory store's forget rule, in SQL: a bucket back at capacity answers exactly as a missing
@@ -137,25 +168,33 @@ select tokens, last_ms from x_rate_limit where key = $1`;
  * (`refill_per_second <= 0`) is never forgotten, exactly as the memory store's `Infinity` forget
  * instant says.
  *
- * `$1` is the CALLER's `nowMs`, and using `extract(epoch from now())` instead is a bug this
- * statement shipped with for one afternoon. `last_ms` is written from the caller's clock, so a
- * purge measuring against the SERVER's clock computes a refill out of the offset between the two
- * — and every bucket a throttled caller is sitting in is deleted, which is a free reset. Measured:
- * the framework's own test preload freezes the clock at 2026-01-01, the server said 2026-08-22,
- * and the purge dropped a bucket holding 0 of 4 tokens.
+ * `$1` is the takes' `$5`: the caller's `nowMs`, or null for the database's clock, and always the SAME
+ * one. A purge on another clock computes a refill out of the offset between the two, and deletes
+ * every bucket a throttled caller is sitting in, which is a free reset. Measured: the framework's own
+ * test preload freezes the clock at 2026-01-01, the server said 2026-08-22, and a purge on the
+ * server's dropped a bucket holding 0 of 4 tokens.
+ *
+ * A row of 33.2's (no `SHARED_BUCKET`) goes by refill alone, however far ahead it is stamped: that
+ * pod's clock wrote it and still reads it, and the row is what refuses its caller. Behind this clock it
+ * reads as refilled the moment it is spent, so it stays a day longer. It goes once the time it is
+ * stamped with has come and it has refilled since; nothing reads it after the last old pod.
  */
 export const SQL_RATE_LIMIT_PURGE = `
 delete from x_rate_limit
  where refill_per_second > 0
-   and tokens
-       + greatest(0, $1::bigint - last_ms)::double precision / 1000
-         * refill_per_second >= capacity
+   and ((key like '${SHARED_BUCKET}%' and ${stampedAhead(at('$1'))})
+        or tokens
+           + greatest(0, ${at('$1')} - last_ms
+               - case when key like '${SHARED_BUCKET}%' then 0 else ${OLD_ROW_GRACE_MS} end
+             )::double precision / 1000 * refill_per_second >= capacity)
 `;
 
 interface PeekRow {
   /** `double precision` / `bigint`, which some clients hand back as strings. */
   readonly tokens: number | string;
   readonly last_ms: number | string;
+  /** The database's own instant for this read. */
+  readonly at_ms: number | string;
 }
 
 interface TakeRow {
@@ -175,6 +214,12 @@ export interface PostgresRateLimitStoreOptions {
   readonly deadlineMs?: number | undefined;
   /** Injection seam for that deadline; production passes none. */
   readonly schedule?: Scheduler | undefined;
+  /**
+   * Whose clock refills a bucket. `'store'`, the database's: the one clock every replica shares, so a
+   * pod with a wrong one neither stops a refill nor grants one. `'caller'`, the `nowMs` handed in,
+   * which a suite freezes and steps. Default `'caller'` under `test`, `'store'` everywhere else.
+   */
+  readonly timeFrom?: RateLimitTime | undefined;
 }
 
 export interface PostgresRateLimitStore extends RateLimitStore {
@@ -185,10 +230,8 @@ export interface PostgresRateLimitStore extends RateLimitStore {
    * key falls back to the connection address, so a scan rotating through IPv6 /64s mints a row
    * per request. An app runs this from a `task` on whatever cadence its traffic deserves.
    *
-   * `nowMs` is required and comes from the SAME clock the takes use — `ctx.now().getTime()` in a
-   * task. There is no default, because the only defensible default would be this process' own
-   * `Date.now()`, and a store that reads a clock nobody handed it is the thing `rateLimiter`
-   * took a `Clock` to stop.
+   * Measured on the clock the takes are (`timeFrom`). `nowMs` is `ctx.now().getTime()` in a task: read
+   * where that is the caller's, and required so that a suite which froze its clock cannot forget it.
    */
   purgeExpired(nowMs: number): Promise<number>;
 }
@@ -219,6 +262,9 @@ export function postgresRateLimitStore(
   // `scope: 'shared'` below: the store IS the fleet's, and the degraded window is logged, bounded
   // by the outage, and a weaker limit rather than none.
   const fallback = degradedFallback();
+  const onStoreClock = (options.timeFrom ?? defaultRateLimitTime()) === 'store';
+  /** What a statement binds for "now": null asks the database. */
+  const instant = (nowMs: number): number | null => (onStoreClock ? null : Math.floor(nowMs));
   const degrade = <T>(error: unknown, nowMs: number, decide: () => Promise<T>): Promise<T> => {
     if (!isRateLimitStoreUnreachable(error)) throw error;
     fallback.note(error, nowMs);
@@ -234,11 +280,11 @@ export function postgresRateLimitStore(
         rows = await deadline.bound(
           'take',
           exec.query<TakeRow>(SQL_RATE_LIMIT_TAKE, [
-            key,
+            rowOf(key),
             bucket.capacity,
             bucket.refillPerSecond,
             cost,
-            Math.floor(nowMs),
+            instant(nowMs),
           ]),
         );
       } catch (error) {
@@ -255,15 +301,14 @@ export function postgresRateLimitStore(
     async peek(key, bucket, nowMs) {
       let rows: readonly PeekRow[];
       try {
-        rows = await deadline.bound('peek', exec.query<PeekRow>(SQL_RATE_LIMIT_PEEK, [key]));
+        rows = await deadline.bound('peek', exec.query<PeekRow>(SQL_RATE_LIMIT_PEEK, [rowOf(key)]));
       } catch (error) {
         return degrade(error, nowMs, () => fallback.store.peek(key, bucket, nowMs));
       }
       const row = rows[0];
-      const tokens =
-        row === undefined
-          ? bucket.capacity
-          : refilledTokens(bucket, Number(row.tokens), Number(row.last_ms), Math.floor(nowMs));
+      if (row === undefined) return rateLimitPeek(bucket, bucket.capacity);
+      const readAt = instant(nowMs) ?? Number(row.at_ms);
+      const tokens = refilledTokens(bucket, Number(row.tokens), Number(row.last_ms), readAt);
       return rateLimitPeek(bucket, tokens);
     },
 
@@ -272,13 +317,13 @@ export function postgresRateLimitStore(
       // one outage would otherwise still be denied in the NEXT one, after a reset that succeeded.
       // The fallback first, so a reset the database refuses still clears what this pod holds.
       await fallback.store.reset(key);
-      await exec.query(SQL_RATE_LIMIT_RESET, [key]);
+      await exec.query(SQL_RATE_LIMIT_RESET, [rowOf(key)]);
     },
 
     async purgeExpired(nowMs): Promise<number> {
       const rows = await exec.query<{ readonly key: string }>(
         `${SQL_RATE_LIMIT_PURGE} returning key`,
-        [Math.floor(nowMs)],
+        [instant(nowMs)],
       );
       return rows.length;
     },

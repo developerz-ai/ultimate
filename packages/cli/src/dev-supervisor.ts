@@ -122,24 +122,29 @@ export interface DevChild {
   send?(message: DevDrainMessage): void;
   /** Whether it said it came up (`BOOTED`): one that did crashed, whatever it exits with. */
   booted?(): boolean;
+  /** Whether it said it hears a `drain` message (`LISTENING`). `false` for one still loading. */
+  listening?(): boolean;
 }
 
-/** What a child sends its supervisor once it serves. */
+/** What a child sends its supervisor once a `drain` message reaches it, before it opens anything. */
+const LISTENING = 'x-dev-listening';
+/** What it sends once it serves. */
 const BOOTED = 'x-dev-booted';
 
 /**
  * Asks the child to drain: a `drain` message over IPC, on every platform — on Windows
  * `kill('SIGTERM')` is TerminateProcess, which skips the drain and leaves the embedded database
- * unclean. The signal only when there is no channel to ask over (it closed, or a test's child) —
- * or once `afterMs` has passed with the child still running: one still booting has no listener
- * yet and drops the message, and a stop that never lands is a supervisor waiting forever.
+ * unclean. The signal when there is no channel to ask over (it closed, or a test's child), when the
+ * child does not listen yet, which has nothing open to close and dropped the message for 35 s — or
+ * once `afterMs` has passed with it still running: a stop that never lands is a supervisor waiting
+ * forever.
  */
 export function stopChild(
   child: DevChild,
   signal: 'SIGINT' | 'SIGTERM',
   afterMs: number = devHardExitMs(),
 ): void {
-  if (child.send !== undefined) {
+  if (child.send !== undefined && child.listening?.() !== false) {
     try {
       child.send({ type: 'x-dev-drain', signal });
       const fallback = setTimeout(() => child.kill(signal), afterMs);
@@ -173,22 +178,23 @@ const spawnInherited = (
   command: readonly string[],
   env: Record<string, string | undefined>,
 ): DevChild => {
-  let booted = false;
+  const said = new Set<unknown>();
   const child = Bun.spawn([...command], {
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
     env,
-    // The channel `stopChild` drains over; the child says one thing back.
+    // The channel `stopChild` drains over; the child says two things back.
     ipc: (message) => {
-      booted ||= message === BOOTED;
+      said.add(message);
     },
   });
   return {
     exited: child.exited,
     kill: (signal) => child.kill(signal),
     send: (message) => child.send(message),
-    booted: () => booted,
+    booted: () => said.has(BOOTED),
+    listening: () => said.has(LISTENING),
   };
 };
 
@@ -285,6 +291,8 @@ export interface ChildRestart {
    * running no worker role. The supervisor is told the child came up.
    */
   readonly adopt: (worker: RetiringWorker | null) => void;
+  /** Whether this child ends for its supervisor to start another: the lock is then handed over. */
+  readonly restarting: () => boolean;
 }
 
 /**
@@ -305,17 +313,25 @@ export function childRestart(
   retire: (worker: RetiringWorker | null) => Promise<void> = retireThenDrain,
 ): ChildRestart {
   if (env[DEV_CHILD_ENV] !== '1') {
-    return { options: {}, exit: () => undefined, adopt: () => undefined };
+    return {
+      options: {},
+      exit: () => undefined,
+      adopt: () => undefined,
+      restarting: () => false,
+    };
   }
   let leaving: 'restart' | DevChildLeaving | undefined;
   let worker: RetiringWorker | null = null;
   let restarting = false;
+  let adopted = false;
   const watched =
     supervisorPid(env) === undefined
       ? undefined
       : watch(root, env, (why) => {
-          leaving ??= why;
+          // A stop ends a restart under way too: asked to end, it must not be started again.
+          if (leaving === undefined || leaving === 'restart') leaving = why;
         });
+  if (watched !== undefined) process.send?.(LISTENING);
   return {
     options: {
       // `line` is the rebuild's, rendered for the restart's own cause (`dev-rebuild.ts`): a pinned
@@ -335,11 +351,15 @@ export function childRestart(
     },
     adopt: (booted) => {
       worker = booted;
+      adopted = true;
       if (watched !== undefined) process.send?.(BOOTED);
     },
-    exit: () => {
+    restarting: () => leaving === 'restart',
+    exit: (code) => {
       if (leaving === 'restart') process.exit(DEV_RESTART_EXIT_CODE);
-      if (leaving === 'root') process.exit(1);
+      else if (leaving === 'root' || leaving === 'database') process.exit(1);
+      // Told to stop while it booted: a clean end, never the boot error the drain caused.
+      else if (!adopted) process.exit(code);
     },
   };
 }

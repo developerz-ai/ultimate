@@ -28,7 +28,7 @@ afterEach(async () => {
 const gateway = { generate: async () => ({ text: 'answer' }) } as unknown as Gateway;
 
 /** An eval over `names`, every case scoring 1, against a baseline that recorded easy and hard. */
-async function evalOf(names: readonly string[], score = 1) {
+async function evalOf(names: readonly string[], score = 1, call: 'assert' | 'run' = 'assert') {
   const dir = await mkdtemp(join(tmpdir(), 'x-eval-missing-'));
   dirs.push(dir);
   const path = join(dir, 'refunds.baseline.json');
@@ -50,8 +50,8 @@ async function evalOf(names: readonly string[], score = 1) {
   });
   const lines: Record<string, unknown>[] = [];
   const release = installLogSink((line) => lines.push(JSON.parse(line)));
-  const outcome = await evaluation.assert(gateway).then(
-    () => 'passed',
+  const outcome = await evaluation[call](gateway).then(
+    (result) => (result.passed ? 'passed' : 'failed'),
     (error: unknown) => String(error),
   );
   release();
@@ -68,6 +68,18 @@ test('a recorded case the run no longer has is named, with the score that went w
       'eval "refunds" passed without 1 case(s) its baseline records: hard (0.80); a case that is not run cannot regress',
   });
   expect(String(warnings[0]?.['fix'])).toContain('ULTIMATE_EVAL_RECORD=1 x test eval');
+});
+
+test('run() says it too, once: from the next major its `passed` is false', async () => {
+  const { outcome, warnings } = await evalOf(['easy'], 1, 'run');
+  expect(outcome).toBe('passed');
+  expect(warnings.map((line) => line['cause'])).toEqual([
+    'eval "refunds" passed without 1 case(s) its baseline records: hard (0.80); a case that is not run cannot regress',
+  ]);
+  expect((await evalOf(['easy'], 0, 'run')).warnings).toEqual([]);
+  expect((await evalOf(['easy', 'hard'], 1, 'run')).warnings).toEqual([]);
+  Bun.env[RECORD_ENV] = '1';
+  expect((await evalOf(['easy'], 1, 'run')).warnings).toEqual([]);
 });
 
 test('every recorded case run, and one more, is no news', async () => {

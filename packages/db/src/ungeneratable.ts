@@ -148,6 +148,11 @@ export const GENERATABLE_FORMS: readonly GeneratableForm[] = [
     pattern: /^create\s+policy\s+""\s+on\s+""\s+using\s*\(/,
   },
   {
+    name: 'alter policy',
+    identifier: ROW_SECURITY_POLICY,
+    pattern: /^alter\s+policy\s+""\s+on\s+""\s+using\s*\(/,
+  },
+  {
     name: 'drop policy if exists',
     identifier: ROW_SECURITY_POLICY,
     pattern: /^drop\s+policy\s+if\s+exists\s+""\s+on\s+""$/,

@@ -235,7 +235,6 @@ test('every island in the app is measured, and each is classified by its own gra
   // Plain DOM; `@ultimat3/core/page` — constants only — for the two names it shares with the
   // worker and the render. Never the core barrel, which was 8,344 B of a 710 B chunk.
   expect(reachable.get('apps/web/app/update-banner.island.tsx')).toEqual([CONSTANTS_ONLY]);
-  // `@ultimat3/time` for the row's date, day only (`formatDate`) — already in the chunk through ui.
   // `@ultimat3/i18n/subset` for the design system's strings the server resolved (`uiCatalog`): the
   // translator alone, never the i18n barrel and the framework catalog it installs.
   // `@ultimat3/render/client` for the palette's `navigate()`: through the router, never the barrel.
@@ -243,12 +242,13 @@ test('every island in the app is measured, and each is classified by its own gra
     '@ultimat3/i18n/subset',
     '@ultimat3/realtime',
     '@ultimat3/render/client',
-    '@ultimat3/time',
     '@ultimat3/ui',
     '@ultimat3/ui/motion',
   ]);
-  // `@ultimat3/render/client` for `mountOver` in every Solid island below (31.15.0).
+  // `@ultimat3/render/client` for `mountOver` in every Solid island below (31.15.0), and
+  // `@ultimat3/i18n/subset` for every count a browser phrases.
   expect(reachable.get('apps/web/app/posts/[id]/like.island.tsx')).toEqual([
+    '@ultimat3/i18n/subset',
     '@ultimat3/realtime',
     '@ultimat3/render/client',
   ]);
@@ -264,6 +264,7 @@ test('every island in the app is measured, and each is classified by its own gra
     '@ultimat3/ui',
   ]);
   expect(reachable.get('apps/web/app/posts/[id]/likes-badge.island.tsx')).toEqual([
+    '@ultimat3/i18n/subset',
     '@ultimat3/realtime',
     '@ultimat3/render/client',
   ]);

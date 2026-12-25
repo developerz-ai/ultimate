@@ -55,7 +55,9 @@ Every rule is a document, so every mode is network-first (22.3.2): `static` was 
 `isr`/`stream` stale-while-revalidate, and an online visitor got the previous deploy's HTML until a
 hard reload. `offline: 'precache'` still precaches — for offline. The worker enables navigation
 preload on `activate` and answers a navigation from `event.preloadResponse`, and fills its precache
-`PRECACHE_CONCURRENCY` entries at a time. The worker calls `skipWaiting()`
+`PRECACHE_CONCURRENCY` entries at a time. An entry the install could not have (an old pod answered
+mid-rollout, or nobody did) is asked for again after a later visit this build answered: at once, then
+after 5 minutes, then twice as long each time, to a day. The worker calls `skipWaiting()`
 in `install`, so a deploy takes over without every tab closing; it never reloads a page.
 
 Overrides: `offline: 'network-only'` forces `network-only`; a per-route `strategy` wins over
@@ -66,6 +68,11 @@ everything. `api/` routes get no cache rule at all.
 | `precache` | fetched at install, keyed by content hash |
 | `runtime` | cached on first visit under the render-mode strategy |
 | `network-only` | never served from a cache |
+
+A `static` page is kept under its path: `/pricing/` and `/pricing?utm_source=mail` are answered
+offline by the copy of `/pricing`, and no click id is a copy of its own. Any other page may read its
+query and is kept with it. The precache holds what this build shipped; a page kept because somebody
+visited it, a query of a precached `isr` page included, is one of the `PAGES_CACHE_MAX` (50).
 
 ## Version skew — the thing that actually breaks PWAs
 
@@ -217,7 +224,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `memoryPushSubscriptionStore`, `postgresPushSubscriptionStore` | where subscriptions live; `x_push_subscriptions` DDL is `@ultimat3/pwa/schema` |
 | `resolveVapidKeys`, `generateVapidKeys`, `assertVapidPair`, `DEV_VAPID_KEYS` | the key pair: from env, minted, checked, and the published development one |
 | `@ultimat3/pwa/client` | THE browser entry — [Browser entry](#browser-entry-ultimat3pwaclient) |
-| `installController`, `iosInstallGuidance`, `MIN_ENGAGEMENT_MS` | install prompt, never on first paint (also on `./client`) |
+| `installController`, `iosInstallGuidance`, `MIN_ENGAGEMENT_MS` | install prompt, never on first paint (also on `./client`). An iPad sends a Mac's user agent and is told from one by its touch points: `navigator.maxTouchPoints`, or `InstallHost.maxTouchPoints` / the third argument |
 | `PwaStrategyExhaustedError`, `PwaIconMissingError` | the two classes an app's own code can catch; every other code is matched by `code` |
 | `@ultimat3/pwa/adapter` | the `pushSubscriptionStore` port: `PushSubscriptionStore` (its optional `removeExact` deletes a row only as the sender read it; `removeForSession` and `moveSession` serve a sign-in's end in one statement, else `listFor` and `remove` do), `PushSessionEnd`, `PushSubscriptionRef`, `PushSubscriptionRecord`, `PushSubscriptionKeys`, `PostgresPushSubscriptionStoreOptions`, `VapidSigner` |
 

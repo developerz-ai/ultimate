@@ -27,12 +27,10 @@ import type { CatalogSubset } from '@ultimat3/i18n/subset';
 import { subsetTranslator } from '@ultimat3/i18n/subset';
 import { useConnection, useMutation, useOutbox, useQuery } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
-import { formatDate } from '@ultimat3/time';
 import {
   AsyncRegion,
   Button,
   DateTime,
-  type DateTimeFormatter,
   EmptyState,
   PullToRefresh,
   setSolidRuntime,
@@ -54,8 +52,8 @@ import {
   useContext,
 } from 'solid-js';
 import { postHref } from '../../shared/entities';
-import { type PluralForms, pluralText } from '../../shared/plural-text';
 import { LIKE_POST } from '../posts/like-mutation';
+import likeStyles from '../posts/ui/like-button.module.scss';
 import { type CommandLabels, type Destination, FeedCommands } from './feed-commands';
 import { revealRow } from './feed-reveal';
 import { type FeedRow, LIVE_FEED } from './live';
@@ -64,10 +62,6 @@ import styles from './page.module.scss';
 /** A row's height before it is measured: a title, a date, a two-line excerpt and the like row. */
 const ROW_ESTIMATE_PX = 140;
 
-/** The day alone, `dateStyle: 'long'`: a feed row says when, the post page says at what time. */
-const dayOnly: DateTimeFormatter = (at, options) =>
-  formatDate(at, { locale: options.locale, zone: options.zone, style: 'long' });
-
 /** Already translated, on the server: an island's props cross as JSON, so `t()` cannot travel. */
 export interface FeedLabels {
   readonly empty: string;
@@ -75,8 +69,8 @@ export interface FeedLabels {
   readonly list: string;
   /** Beside rows there ARE, while the socket is down: they are this device's copy. */
   readonly offline: string;
-  /** Every plural form of `app.post.likes`: a row's count moves after the page was rendered. */
-  readonly likes: PluralForms;
+  /** `app.post.likes` and its plural forms: a row's count moves after the page was rendered. */
+  readonly likes: CatalogSubset;
   readonly like: string;
   /** While a like waits in the outbox with the network gone: information, not an error. */
   readonly queued: string;
@@ -108,6 +102,7 @@ export interface FeedIslandProps {
 }
 
 function Feed(props: FeedIslandProps): JSX.Element {
+  const t = subsetTranslator(props.labels.likes);
   const feed = useQuery<FeedRow>({ name: LIVE_FEED, live: true }, { orgId: props.orgId });
   const connection = useConnection();
   const like = useMutation(LIKE_POST);
@@ -191,14 +186,21 @@ function Feed(props: FeedIslandProps): JSX.Element {
                   onCleanup(() => reveal?.());
                   return (
                     <article
+                      class={styles.row}
                       ref={(row: HTMLElement) => {
                         reveal = revealRow(row);
                       }}
                     >
                       <a href={postHref(post)}>{post.title}</a>
-                      <DateTime value={post.publishedAt ?? post.createdAt} format={dayOnly} />
+                      {/* The day alone: the post's own page says at what time. */}
+                      <DateTime
+                        value={post.publishedAt ?? post.createdAt}
+                        dateStyle="long"
+                        timeStyle="none"
+                      />
                       <p>{post.excerpt}</p>
                       <button
+                        class={likeStyles.button}
                         type="button"
                         data-like-button={post.id}
                         onClick={() => {
@@ -211,8 +213,13 @@ function Feed(props: FeedIslandProps): JSX.Element {
                       >
                         {props.labels.like}
                       </button>
-                      <span data-role="likes" data-like-count={post.likeCount} data-post={post.id}>
-                        {pluralText(props.labels.likes, post.likeCount)}
+                      <span
+                        class={likeStyles.count}
+                        data-role="likes"
+                        data-like-count={post.likeCount}
+                        data-post={post.id}
+                      >
+                        {t('app.post.likes', { count: post.likeCount })}
                       </span>
                     </article>
                   );

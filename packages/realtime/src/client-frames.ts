@@ -33,6 +33,8 @@ export interface ClientFrameTarget {
   readonly windows: RowWindows;
   /** The declared channels this client holds: their cursors, their handlers, their catch-up. */
   readonly channels: ChannelBook;
+  /** The build this page was served. */
+  readonly buildId: string;
   /** The client's clock. A cursor carries `at`, and nothing here may read `Date.now()`. */
   now(): number;
   /** A newer build is live; the app decides when to reload. */
@@ -155,8 +157,10 @@ export function applyFrame(frame: Frame, target: ClientFrameTarget): void {
       target.channels.gap(frame);
       return;
     case 'hello':
-      // The node's reply. It carries one instruction — how often to beat — and a node that names
-      // none (an older build) leaves the client on its own default.
+      // The node's reply. The notice of another build comes behind it, if there is one: a node on this
+      // page's own has none to give, and takes back what the one before it said. The rest is one
+      // instruction, how often to beat, and a node that names none leaves the client on its default.
+      if (frame.buildId === target.buildId) target.setUpdate(null);
       if (frame.heartbeatMs !== undefined) target.followHeartbeat(frame.heartbeatMs);
       return;
     case 'subscribe':

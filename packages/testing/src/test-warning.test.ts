@@ -36,6 +36,8 @@ test('only a warning about the test, carrying a cause and a fix, is forwarded', 
   forwardWarning(line({ msg: 'fake.storage.metadata', cause: 'c', fix: 'f' }), 'warn', warn);
   forwardWarning(line({ msg: 'eval.cases_missing', cause: 'e', fix: 'f' }), 'warn', warn);
   forwardWarning(line({ msg: 'entity.memory.parity', cause: 'm', fix: 'f' }), 'warn', warn);
+  forwardWarning(line({ msg: 'entity.text.half_character', cause: 't', fix: 'f' }), 'warn', warn);
+  forwardWarning(line({ msg: 'entity.text.other', cause: 'o', fix: 'f' }), 'warn', warn);
   forwardWarning(line({ msg: 'cache.tier.failed', cause: 'c', fix: 'f' }), 'warn', warn);
   forwardWarning(line({ msg: 'fake.storage.metadata', cause: 'no fix' }), 'warn', warn);
   forwardWarning(line({ msg: 'fake.storage.metadata', cause: 'c', fix: 'info' }), 'info', warn);
@@ -44,6 +46,7 @@ test('only a warning about the test, carrying a cause and a fix, is forwarded', 
     'x test warning: c — fix: f\n',
     'x test warning: e — fix: f\n',
     'x test warning: m — fix: f\n',
+    'x test warning: t — fix: f\n',
   ]);
 });
 

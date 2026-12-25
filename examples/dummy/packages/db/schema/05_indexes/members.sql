@@ -2,10 +2,12 @@
 
 CREATE INDEX members_digest_opt_in_org_id_id_idx ON public.members USING btree (digest_opt_in, org_id, id);
 
-CREATE UNIQUE INDEX members_member_unique_per_org_key ON public.members USING btree (org_id, user_id);
+CREATE UNIQUE INDEX members_org_id_email_f365bf45_key ON public.members USING btree (org_id, email) WHERE (active AND (user_id IS NULL));
 
 CREATE UNIQUE INDEX members_org_id_id_tenant_key ON public.members USING btree (org_id, id);
 
 CREATE INDEX members_org_id_role_idx ON public.members USING btree (org_id, role);
 
 CREATE INDEX members_tz_8dcfa966_idx ON public.members USING btree (tz) WHERE digest_opt_in;
+
+CREATE UNIQUE INDEX members_user_id_key ON public.members USING btree (user_id);

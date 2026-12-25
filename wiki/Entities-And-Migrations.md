@@ -153,7 +153,7 @@ migration or a psql session can violate.
 
 | Written as | Reaches SQL | Note |
 |---|---|---|
-| `c.title.trimmed().minLength(1)` · `c.likeCount.atLeast(0)` · `c.email.contains('@')` · `c.a.eq(c.b)` · `c.flag.isTrue()` · `c.publishedAt.isNull()` / `.isNotNull()` | yes | `CHECK`. `trimmed()` strips leading and trailing **spaces** only, as one-argument `btrim` does — a tab is a character on both sides. `atLeast` / `eq(<number>)` compare the number the column holds, so a `bigint()` or `decimal()` row (a decimal string) is judged by its digits |
+| `c.title.trimmed().minLength(1)` · `c.likeCount.atLeast(0)` · `c.email.contains('@')` · `c.a.eq(c.b)` · `c.endsAt.atLeast(c.startsAt)` · `c.flag.isTrue()` · `c.publishedAt.isNull()` / `.isNotNull()` | yes | `CHECK`. `trimmed()` strips leading and trailing **spaces** only, as one-argument `btrim` does — a tab is a character on both sides. `atLeast` / `eq(<number>)` compare the number the column holds, so a `bigint()` or `decimal()` row (a decimal string) is judged by its digits. `atLeast` takes another column of the row too (`As of 2026-12`): two numbers, two `timestamp()` or two `date()`, a mixed pair or text refused at `entity()`. An end at its start passes |
 | `iff(c.status.eq('published'), c.publishedAt.isNotNull())` | yes | `(a) = (b)` — a rule that holds *exactly when* another does |
 | `allOf(c.a.isNull(), c.b.isNull())` · `anyOf(c.a.isNull(), c.b.isNull())` | yes | `(a) and (b)` / `(a) or (b)`, two or more operands, three-valued as SQL's (`As of 2026-11`): "both unset", "at most one set". Two invariants are already a conjunction; `allOf` is for where ONE predicate must say it — an index `where: (c) => allOf(…)`, or inside `anyOf`/`iff`. One app-only operand makes the whole rule `sql: null`; a `unique` operand, or fewer than two, is `X_INVARIANT_VIOLATED`. `not` stays absent: `isNull`/`isNotNull` are the negations a CHECK needs |
 | `c.unique(['orgId', 'userId'])` | yes | `UNIQUE`, not a CHECK — a single row cannot see a duplicate |
@@ -394,6 +394,44 @@ index proves it.
 | Memory driver | a queue per key, reentrant within one async chain; a nested lock joins the outer one's transaction; `update(id)` and `delete(id)` wait for a row's holder, the filtered writes and `upsertAll` do not; a waiter past 5 s is `X_DB_STATEMENT_TIMEOUT`, Postgres' code, usually two locks taken in opposite order |
 | A hand-written `Repo` | all three are optional on the contract; the handle answers `X_LOCK_UNSUPPORTED`. Memory and `defineDriver` build `lockKeys` from their one-key lock, held in the same sorted order inside one transaction (`holdInOrder`, `lock-key.ts`) |
 | `crossTenant()` with no `orgId` | holds its own `<table>:-:<key>`, no org's. Name `orgId` to take that org's key |
+
+#### No two ranges overlap: a room booked once
+
+`As of 2026-12`. There is no range operator: two ranges overlap when each starts before the other
+ends, and `lt` and `gt` say that on Postgres, on the memory driver and in a live query alike.
+
+```ts
+import { database, entity, invariant, timestamp, uuid } from '@ultimat3/entity';
+
+const bookings = entity('bookings', {
+  columns: { id: uuid().primaryKey(), roomId: uuid(), startsAt: timestamp(), endsAt: timestamp() },
+  invariants: (c) => [invariant('booking_ends_after_start', c.endsAt.atLeast(c.startsAt))],
+  indexes: [{ on: ['roomId', 'startsAt'] }],
+});
+const db = database({ bookings });
+
+const overlapping = (roomId: string, startsAt: Date, endsAt: Date) =>
+  db.bookings
+    .where({ roomId })
+    .andWhere('startsAt', 'lt', endsAt)
+    .andWhere('endsAt', 'gt', startsAt);
+
+export async function book(roomId: string, startsAt: Date, endsAt: Date): Promise<boolean> {
+  return db.bookings.lockKey(`room:${roomId}`, async (tx) => {
+    if ((await overlapping(roomId, startsAt, endsAt).count()) > 0) return false;
+    await db.bookings.insert({ roomId, startsAt, endsAt }, { tx });
+    return true;
+  });
+}
+```
+
+| | |
+|---|---|
+| Back to back | ten to eleven and eleven to twelve do not overlap: neither comparison includes its bound |
+| The lock | ten callers for one hour at once: one books it. Without it they all read an empty hour and all book |
+| Moving a booking | the same key, and `.andWhere('id', 'neq', id)`, or it overlaps itself |
+| Every writer | takes the key, or the lock guards nothing: keep the insert and the move in one function |
+| Live | `from('bookings', …).where({ roomId }).compare('startsAt', '<', to).compare('endsAt', '>', from)`: a row enters as it comes to overlap |
 
 #### Holding a key in your own transaction — `holdKey`, `holdKeys`
 
@@ -655,9 +693,10 @@ already declares, so the fix reaches loops that are already written.
 | Property | Behavior |
 |---|---|
 | Trigger | the first `findById` whose id is a foreign key value on a page this request read. It resolves that key for **every** row of the page, in one statement |
-| Never shared with | a different scope key (another tenant, another soft-delete visibility, another projection, another entity), another client, or the same entity after a write to it |
+| Never shared with | a different scope key (another tenant, another soft-delete visibility, another projection, another entity), another client, or a lookup after any write |
+| A cache fill | uses no row read before the last bust of its tag, by any process (`As of 2026-12`): the entry is served to everyone. A loop of cold cached lookups is still one statement, and a few more after a bust; while the shared tier cannot be asked, one each |
 | Scope | the tenant predicate and `deleted_at is null` are inside the preload statement — it is the statement each single lookup would have sent, widened to the page's ids — so a page's ids can never resolve rows outside the reader's own scope |
-| A write | drops what was preloaded for that entity before the statement goes out, so a row this request changed is re-read, never served from a page read before it |
+| A write | drops everything preloaded, of any entity, before the statement goes out: a trigger or a cascade rewrites rows the statement never named. After it the page is read back 8 ids at a time, then 64, then 512 |
 | Lifetime | one request. What is held is the ids, not the rows, keyed by context identity |
 | Wide pages | past 500 ids, whole statements — the same bound the microtask batch has |
 | Outside a request | a job, a script: a page leaves nothing behind, and every lookup is the statement it always was |
@@ -928,7 +967,7 @@ export const orderTile = (orgId: string) =>
 | `countBy` with `where` | a group the chain matched but no row satisfies is present with `0` — what tells it from `andWhere(…).countBy(col)`, where it is absent |
 | Measures | `fn` is `'count'` (no `column`: `count(*)`; with one, its non-null values), `'sum'`, `'avg'`, `'min'`, `'max'`. At most `MAX_MEASURES` (32) |
 | Answers | a `count` a number, `0` over no rows; the rest exactly what `sum()`/`avg()`/`min()`/`max()` answer — decimal text, money a `MoneyValue`, `null` over no rows. Never a float |
-| Refused | before any row is read, `X_AGGREGATE_UNSUPPORTED`: an unknown function, an undeclared column or filter column, a kind with no aggregate, `avg` over money, no measures or more than 32. Two currencies under one money `sum`: `X_AGGREGATE_MIXED_CURRENCY` |
+| Refused | before any row is read, `X_AGGREGATE_UNSUPPORTED`: an unknown function, an undeclared column or filter column, a kind with no aggregate, `avg` over money, no measures or more than 32. Two currencies under one money `sum`, or two scales of one: `X_AGGREGATE_MIXED_CURRENCY`. An amount stating its currency's own scale (`{ minor: 500, currency: 'USD', scale: 2 }`) is the same as one stating none (`As of 2026-12`) |
 | Drivers | one statement on Postgres and memory. A `defineDriver` store composes both from the capabilities it already declares (`aggregate:countBy`, `aggregate:<fn>`): several store calls, the same answer. A hand-written `Repo` without `aggregates` answers `aggregate()` with `X_AGGREGATE_UNSUPPORTED` |
 
 ## A count per day is a series
@@ -1271,8 +1310,9 @@ is the shape a table already has, `As of 2026-08`.
 
 **Text Postgres stores as written.** `text()` and `url()` refuse a string carrying U+0000
 (`X_INVARIANT_VIOLATED`, `column.format`; SQLSTATE 22021 otherwise). Half a surrogate pair,
-`title.slice(0, 80)` through an emoji, is stored as U+FFFD by both drivers and logged once per process
-(`entity.text.half_character`); from the next major it is refused too. Cut by character:
+`title.slice(0, 80)` through an emoji, is stored as U+FFFD by both drivers, and a filter looks it up
+so. Each is logged once per column (`entity.text.half_character`); 34.0.0 refuses the value and finds
+no row by the filter. Cut by character:
 `[...title].slice(0, 80).join('')`. `t.string` refuses both at the wire first, as a 400.
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·
@@ -1537,7 +1577,7 @@ Rule: `.search(term)` on a chain asks the INSTALLED `SearchIndex` — one search
 | the version | every `SearchDocument` carries `version`, the row's `onUpdateNow()` instant in epoch ms — STRICTLY increasing per row: a write (a soft delete included) stores it no earlier than the stored one + 1 ms (Postgres `greatest($now, updated_at + interval '1 millisecond')`; the memory driver and a `defineDriver` store through `advanceVersion` / `DriverRepo.update`'s `advance`), so two writes inside one millisecond are two versions and the column may run a millisecond ahead of the clock per same-ms write. A searchable entity declares `updatedAt: timestamp().defaultNow().onUpdateNow()`; without one `searchDocumentOf` and `reindex()` refuse (`X_INVARIANT_VIOLATED`) |
 | keep only newer | an adapter applies a document only when its version is newer than the document or tombstone it holds for that id; `remove(scope, ids, version)` leaves a tombstone (a delete's: past the row's last version and no earlier than its instant); an equal version is a replay. EXCEPT a `committed` document — the write path's, `index(docs, { committed: true })` — which replaces a tombstone whatever its version, so a key deleted and written again is live at once; `reindex()`'s reads are not `committed`, so a stale read never brings a deleted row back. `searchIndexConformance` (`@ultimat3/testing/conformance`) checks each case |
 | the write path | with an external index installed, every committed write of a searchable entity reaches it: insert, upsert, `copyAll`, update, transition, `updateAll` and `updateMany` index the rows written; `delete` and `deleteAll` (soft or hard) remove them — whatever the primary key (`id`, another column, composite; an instant in a key is spelled ISO 8601 UTC). Taken when the write runs, merged per key per transaction, sent at commit on one chain per index (`search-mirror-batch.ts`), so a rolled-back write indexes nothing. The driver hands a delete's or filtered write's rows over (`returning *` on Postgres) only for a searchable entity under an external index; under the built-in index every write is the statement it always was |
-| a failed index write | never fails the business write: one `entity.search-index.write-failed` log line; repair with `reindex()` ([Jobs](Jobs-And-Workflows#rebuilding-a-search-index--reindex)), whose sweep also removes what the table lost |
+| a failed index write | never fails the business write: one `entity.search-index.write-failed` log line. A call unanswered for 30 s is one too, and the writes behind it go on; a stopping process waits for the ones still queued, within its drain deadline, and past it writes one line per index with the rows never answered (`As of 2026-12`). Repair with `reindex()` ([Jobs](Jobs-And-Workflows#rebuilding-a-search-index--reindex)), whose sweep also removes what the table lost |
 | not mirrored | a delete or filtered write past `MAX_ASSERTED_ROWS` rows: Postgres counts first and sends no `returning *` past it (memory and `defineDriver` stores the same) — logged the same way; `reindex()` repairs it |
 
 ## Embeddings

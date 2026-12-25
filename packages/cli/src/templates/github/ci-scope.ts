@@ -101,6 +101,29 @@ ${setup}
         run: bun run verify --changed --base "$BASE"
 `;
 
+/**
+ * What `contract-diff` compares with, for the part that runs it. A checkout one commit deep holds
+ * neither the commit a branch left the default branch at nor the one before a push, and `origin/HEAD`
+ * is how the step learns what that branch is called. A failed fetch is said, never red: the step then
+ * answers as it does with no history, and an app's gate must not hang on a runner without `gh`.
+ */
+export const CONTRACT_BASE_STEP = `      # The contract as it was before this commit: \`contract-diff\` compares with it, and a checkout one
+      # commit deep has neither it nor a name for the default branch.
+      - if: contains(matrix.only, 'contract-diff')
+        shell: bash
+        env:
+          GH_TOKEN: \${{ github.token }}
+          BASE: \${{ github.base_ref || github.event.repository.default_branch }}
+        run: |
+          deep=''
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deep=--unshallow; fi
+          if git -c credential.helper='!gh auth git-credential' fetch -q \${deep:+"$deep"} origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"; then
+            git remote set-head origin "$BASE"
+          else
+            echo "::warning::the history of $BASE was not fetched, so contract-diff compares this commit with itself"
+          fi
+`;
+
 /** The gate job's condition. An output that is none of the three runs no part, and `verify` is red. */
 export const GATE_CONDITION = `    if: needs.plan.outputs.scope == 'full'
 `;

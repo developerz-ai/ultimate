@@ -6,7 +6,7 @@
 // trip instead of one per row.
 
 import { type Ctx, tryUseContext } from '@ultimat3/core';
-import type { DbClient } from '@ultimat3/db';
+import { type DbClient, readsPrimary } from '@ultimat3/db';
 import {
   type Answer,
   type KeyColumn,
@@ -160,8 +160,11 @@ export const coalesceFindById = <Row>(
   );
   if (at === -1) return undefined;
   const scoped: QueryPlan = { ...plan, where: plan.where.filter((_, index) => index !== at) };
-  const key = scopeKey(entity, scoped, shape);
-  if (key === undefined) return undefined;
+  const scope = scopeKey(entity, scoped, shape);
+  if (scope === undefined) return undefined;
+  // A batch is sent by whoever opened it. One bound for a replica may not answer a read that asked
+  // for the primary, so the two never share one.
+  const key = readsPrimary() ? scope : `${scope} on a replica`;
 
   const keyColumnRef: KeyColumn = {
     property: keyColumn,

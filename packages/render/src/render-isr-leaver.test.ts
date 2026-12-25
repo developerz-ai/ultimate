@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, throwIfAborted, useContext } from '@ultimat3/core';
+import { MAX_UNWATCHED_RENDERS } from './kept-render';
 import { clearRoutes, describePages, registerRoute } from './registry';
 import { isrController } from './render-isr';
 import type { IsrController } from './render-isr-types';
@@ -53,8 +54,11 @@ const reading = (caught?: Page) => async (): Promise<Page> => {
   }
 };
 
-const visit = (render: () => Promise<Page>, signal = new AbortController().signal) =>
-  runWithContext(ctxOf({ signal }), () => isr.serve('/about', render));
+const visit = (
+  render: () => Promise<Page>,
+  signal = new AbortController().signal,
+  path = '/about',
+) => runWithContext(ctxOf({ signal }), () => isr.serve(path, render));
 
 test.each<[string, Page | undefined]>([
   ['throws', undefined],
@@ -107,4 +111,68 @@ test('a refresh behind a visitor who left renews the page', async () => {
   gate.resolve();
   while (isr.inflight() > 0) await new Promise((resolve) => setImmediate(resolve));
   expect(await visit(render)).toMatchObject({ state: 'hit', entry: { html: PAGE } });
+});
+
+/** As many pages of the route as may run on for nobody, each left by its visitor; `end` lets them finish. */
+async function crowdThatLeft(): Promise<() => Promise<unknown>> {
+  const held = Promise.withResolvers<Page>();
+  const leaver = new AbortController();
+  const left = Array.from({ length: MAX_UNWATCHED_RENDERS }, (_, at) =>
+    visit(() => held.promise, leaver.signal, `/about?at=${at}`),
+  );
+  await Promise.resolve();
+  leaver.abort();
+  return () => {
+    held.resolve(PAGE);
+    return Promise.all(left);
+  };
+}
+
+test('behind a crowd that left, a page somebody waits for is rendered to its end', async () => {
+  const end = await crowdThatLeft();
+  const render = reading();
+  const leaver = new AbortController();
+  const left = visit(render, leaver.signal);
+  const joined = visit(render);
+  leaver.abort();
+  gate.resolve();
+  await left;
+  expect((await joined).entry.html).toBe(PAGE);
+  expect(renders).toBe(1);
+  await end();
+});
+
+// The visitor who arrives as the render is given up on must not be handed the cancellation.
+test('behind a crowd that left, a page nobody waits for is given up, and the next visitor gets it', async () => {
+  const end = await crowdThatLeft();
+  const render = reading('<p>no articles yet</p>');
+  const leaver = new AbortController();
+  const left = visit(render, leaver.signal).then(
+    () => 'answered',
+    (error: { code?: string }) => error.code,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  leaver.abort();
+  const next = visit(render);
+  gate.resolve();
+  expect(await left).toBe('X_ABORTED');
+  expect(await next).toMatchObject({ state: 'miss', entry: { html: PAGE } });
+  expect(await visit(render)).toMatchObject({ state: 'hit', entry: { html: PAGE } });
+  expect(renders).toBe(2);
+  await end();
+});
+
+test('a refresh behind a stale page has nobody to lose, and is never given up', async () => {
+  gate.resolve();
+  await visit(reading());
+  time += 2 * HOUR_MS;
+  gate = Promise.withResolvers<void>();
+  const end = await crowdThatLeft();
+  const leaver = new AbortController();
+  expect((await visit(reading(), leaver.signal)).state).toBe('stale');
+  leaver.abort();
+  gate.resolve();
+  await end();
+  while (isr.inflight() > 0) await new Promise((resolve) => setImmediate(resolve));
+  expect((await visit(reading())).state).toBe('hit');
 });

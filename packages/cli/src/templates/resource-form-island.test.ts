@@ -218,6 +218,114 @@ describe('unit · the form x g resource emits actually mounts', () => {
     expect(mounted.text('[data-role="status"]')).toBe(LABELS.retry);
   }, 60_000);
 
+  // A double click stored two rows. What it is: the same text again within a moment, whether or not
+  // the first was answered in between. Everything else a person does is sent.
+  test('a double click writes once; an edit, and a second try at a stalled save, are sent', async () => {
+    const calls: unknown[] = [];
+    let now = 5_000;
+    let stalls = false;
+    using root = await fixtureAppRoot('resource-form-double', withStylesheet(emitted()));
+    using mounted = await mountIsland({
+      build: buildIslands,
+      root: root.path,
+      file: ENTRY,
+      props: PROPS,
+      globals: {
+        performance: { now: () => now },
+        fetch: (_url: string, init: { body: string }): Promise<Response> => {
+          calls.push((JSON.parse(init.body) as { title: unknown }).title);
+          return stalls ? new Promise(() => {}) : Promise.resolve(Response.json({ id: 'x' }));
+        },
+      },
+    });
+    const type = (label: string, value: string): void => {
+      const field = mounted.find(`input[aria-label="${label}"]`);
+      if (field !== null) field.value = value;
+      expect(mounted.fire(field, 'input')).toBe(true);
+    };
+    const submit = async (): Promise<void> => {
+      mounted.fire('form', 'submit', { preventDefault: () => {} });
+      for (let turn = 0; turn < 10; turn += 1) await new Promise((next) => setTimeout(next, 0));
+    };
+    type(LABELS.price, '12.50');
+    type(LABELS.title, 'first');
+
+    // Answered between the two clicks, as a server beside the browser does.
+    await submit();
+    now += 300;
+    await submit();
+    expect(calls).toEqual(['first']);
+
+    // Edited at once: another row, never dropped.
+    stalls = true;
+    type(LABELS.title, 'second');
+    await submit();
+    expect(calls).toEqual(['first', 'second']);
+
+    // That one never answers. Clicked again after a while, it is sent again.
+    now += 300;
+    await submit();
+    expect(calls).toHaveLength(2);
+    now += 2_000;
+    await submit();
+    expect(calls).toEqual(['first', 'second', 'second']);
+  }, 60_000);
+
+  // "Not saved", then the same text again at once: that is a second try, and it was dropped in silence.
+  test('after a save that failed the same text is sent again; the double click beside it is not', async () => {
+    const saves: { title: unknown; settle: ReturnType<typeof Promise.withResolvers<Response>> }[] =
+      [];
+    let now = 5_000;
+    using root = await fixtureAppRoot('resource-form-retry', withStylesheet(emitted()));
+    using mounted = await mountIsland({
+      build: buildIslands,
+      root: root.path,
+      file: ENTRY,
+      props: PROPS,
+      globals: {
+        performance: { now: () => now },
+        fetch: (_url: string, init: { body: string }): Promise<Response> => {
+          const settle = Promise.withResolvers<Response>();
+          saves.push({ title: (JSON.parse(init.body) as { title: unknown }).title, settle });
+          return settle.promise;
+        },
+      },
+    });
+    const turns = async (): Promise<void> => {
+      for (let turn = 0; turn < 10; turn += 1) await new Promise((next) => setTimeout(next, 0));
+    };
+    const save = async (title: string): Promise<void> => {
+      for (const [label, value] of [
+        [LABELS.price, '12.50'],
+        [LABELS.title, title],
+      ]) {
+        const field = mounted.find(`input[aria-label="${label}"]`);
+        if (field !== null) field.value = value ?? '';
+        mounted.fire(field, 'input');
+      }
+      mounted.fire('form', 'submit', { preventDefault: () => {} });
+      await turns();
+    };
+    const offline = async (at: number): Promise<void> => {
+      saves[at]?.settle.reject(new TypeError('Failed to fetch'));
+      await turns();
+    };
+
+    await save('first');
+    await offline(0);
+    expect(mounted.text('[data-role="status"]')).toBe(LABELS.retry);
+    now += 400;
+    await save('first');
+    expect(saves.map(({ title }) => title)).toEqual(['first', 'first']);
+
+    // An older save that fails between the two clicks of a newer one opens nothing for them.
+    await save('second');
+    await offline(1);
+    now += 100;
+    await save('second');
+    expect(saves.map(({ title }) => title)).toEqual(['first', 'first', 'second']);
+  }, 60_000);
+
   // The mutation, run rather than described. `setSolidRuntime` had zero non-test callers when this
   // template was written (issue #246), so the line most likely to be "tidied away" is the one that
   // makes the rest work — and what it must produce when it goes is the CODE, not a stack trace.

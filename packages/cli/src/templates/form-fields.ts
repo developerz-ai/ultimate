@@ -67,7 +67,7 @@ const sent = ({ name, type, nullable }: ScaffoldColumn): string => {
 export const formBody = (shape: RowShape): string =>
   indented(
     shape.columns.map((column) => `${column.name}: ${sent(column)},`),
-    '          ',
+    '        ',
   );
 
 /** The one converter a form needs of its own, and only when a column is an integer. */

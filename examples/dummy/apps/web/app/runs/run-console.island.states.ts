@@ -78,7 +78,10 @@ const BASE = {
     resize: 'Resize the log',
     accounts: {
       locale: 'en',
-      forms: { one: '{count} account read', other: '{count} accounts read' },
+      catalog: {
+        'app.runs.accounts_one': '{count} account read',
+        'app.runs.accounts_other': '{count} accounts read',
+      },
     },
     connection: 'Connection',
     start: 'Start run',

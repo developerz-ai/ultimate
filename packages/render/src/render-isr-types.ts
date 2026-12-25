@@ -87,13 +87,15 @@ export interface IsrController {
   regenerate(path: string, render: IsrRenderFn): Promise<IsrEntry>;
   /**
    * The page's fence is marked at once; the store's answer (`false`: it held no such page) arrives
-   * when the store does — a shared store is a round trip.
+   * when the store does — a shared store is a round trip. Refused, it is repeated until confirmed.
    */
   markStale(path: string): Promise<boolean>;
   /**
    * Invalidate every ISR page carrying one of these tags — the ones the cache graph knows AND the
    * ones only the store holds — as each page's route declared: marked stale, or purged. Async:
-   * the store is asked which pages it holds, and a shared store answers over the network.
+   * the store is asked which pages it holds, and a shared store answers over the network. Rejects with
+   * what the store refused or had not confirmed when it went silent for 2 s; the pages are not answered
+   * as fresh by this process from the call on, and the store is told again until it confirms.
    */
   revalidateByTags(tags: readonly CacheTag[]): Promise<readonly string[]>;
   inflight(): number;

@@ -1983,3 +1983,10 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
   chose, before the first `down`; a throw reverses nothing. The CLI's consent rule
   (`ROLLBACK_ALLOW_DESTRUCTIVE` naming every id outside development and test) needs the lock's own
   ledger read, which only `rollback()` holds.
+
+## The tenant policy reads each setting once (2026-12-24, #1881)
+
+- **Each setting is a scalar subquery**, so Postgres reads it once per statement. An `or` until 31.49, a
+  `case` read per row until 33.2.
+- **`alter policy` runs in the step outside the transaction**: it takes ACCESS EXCLUSIVE, and every tenant
+  table's at once deadlocks with a request that reads two.

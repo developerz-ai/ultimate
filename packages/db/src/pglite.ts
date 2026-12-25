@@ -193,6 +193,18 @@ const dataSnapshotOf = async (options: PgliteOptions) =>
         () => (options.version ?? pgliteVersion)(),
       );
 
+/**
+ * Where a TEST run keeps the post-`initdb` snapshot of a boot that names no `snapshotDir`, set by
+ * the framework's own preload (`scripts/test-setup.ts`): a suite that boots `pgliteClient()` in
+ * every file pays `initdb` once per PGlite version, not once per file (4 s of CPU against 0.8 s).
+ * Never under an injected `load`: that driver is handed exactly the options its test expects.
+ */
+export const PGLITE_SNAPSHOT_ENV = 'ULTIMATE_TEST_PGLITE_SNAPSHOTS';
+
+const snapshotDirOf = (options: PgliteOptions): string | undefined =>
+  options.snapshotDir ??
+  (options.load === undefined ? Bun.env[PGLITE_SNAPSHOT_ENV] || undefined : undefined);
+
 /** Boots one embedded Postgres. Costs seconds — `pgliteClient` calls it exactly once. */
 export async function loadPgliteDriver(options: PgliteOptions = {}): Promise<PgliteDriver> {
   if (options.driver !== undefined) return options.driver;
@@ -209,15 +221,14 @@ export async function loadPgliteDriver(options: PgliteOptions = {}): Promise<Pgl
   const { linked } = await linkPgliteExtensions(names ?? [], options.loadExtension);
   // Absent, never `{}`: every boot that names no extension hands PGlite exactly what it did.
   const base = Object.keys(linked).length === 0 ? {} : { extensions: linked };
+  const snapshotDir = snapshotDirOf(options);
   const version =
-    options.snapshotDir === undefined || dataDir !== PGLITE_MEMORY
+    snapshotDir === undefined || dataDir !== PGLITE_MEMORY
       ? undefined
       : await (options.version ?? pgliteVersion)();
   const key = version === undefined ? undefined : snapshotKey(version);
   const file =
-    key === undefined || options.snapshotDir === undefined
-      ? undefined
-      : snapshotFile(options.snapshotDir, key);
+    key === undefined || snapshotDir === undefined ? undefined : snapshotFile(snapshotDir, key);
   // The caller's own state first: a hit is a migrated database, a miss boots as below.
   const data = await dataSnapshotOf(options);
   if (data !== undefined) {

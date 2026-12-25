@@ -47,14 +47,16 @@ import * as sendDigest from '../app/digest/jobs/send-digest';
 import * as openErrorIssue from '../app/errors/jobs/open-error-issue';
 import * as purgeMcpConfirmations from '../app/mcp/jobs/purge-mcp-confirmations';
 import * as hourlyPurge from '../app/mcp/tasks/hourly-purge';
-import * as attachAvatar from '../app/orgs/actions/attach-avatar';
-import * as grantAvatarUpload from '../app/orgs/actions/grant-avatar-upload';
+import * as acceptInvite from '../app/orgs/actions/accept-invite';
+import * as avatarUpload from '../app/orgs/actions/avatar-upload';
 import * as inviteMember from '../app/orgs/actions/invite-member';
 import * as memberAvatar from '../app/orgs/actions/member-avatar';
+import * as revokeInvite from '../app/orgs/actions/revoke-invite';
 import * as upgradePlan from '../app/orgs/actions/upgrade-plan';
 import * as onboardOrg from '../app/orgs/jobs/onboard-org';
 import * as sendInvite from '../app/orgs/jobs/send-invite';
 import * as warmAvatar from '../app/orgs/jobs/warm-avatar';
+import * as orgMembers from '../app/orgs/queries/org-members';
 import { PARTNER_SCOPES, resolvePartnerToken } from '../app/partners/oauth';
 import * as abortPostsImport from '../app/posts/actions/abort-posts-import';
 import * as cancelPostsExport from '../app/posts/actions/cancel-posts-export';
@@ -152,9 +154,10 @@ export const api = defineApi({
     erasureApprovalOptions,
     contactSales,
     inviteMember,
+    acceptInvite,
+    revokeInvite,
     upgradePlan,
-    grantAvatarUpload,
-    attachAvatar,
+    avatarUpload,
     memberAvatar,
     createPost,
     publishPost,
@@ -198,6 +201,7 @@ export const api = defineApi({
   queries: [
     liveFeed,
     orgPosts,
+    orgMembers,
     postRecord,
     postById,
     postsExportStatus,

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { clearRoutes, defineRoute, island, registerRoute, routeEntries } from '@ultimat3/render';
-import { LIVE_HOOKS, liveHooksIn, liveRouteFindings, liveRouteGaps } from './live-routes';
+import { LIVE_HOOKS, liveHooksIn, liveRouteGaps, liveRouteReport } from './live-routes';
 
 const ROOT = join(tmpdir(), `x-live-routes-${process.pid}`);
 const PAGE = 'apps/web/app/feed/page.tsx';
@@ -77,9 +77,37 @@ describe('a route that can never receive a row', () => {
     expect(gaps[0]?.hook).toBe('useConnection');
     expect(gaps[0]?.at).toBe(PAGE);
 
-    const findings = await liveRouteFindings(ROOT);
+    const { findings } = await liveRouteReport(ROOT);
     expect(findings[0]?.code).toBe('X_LIVE_ROUTE_NO_ISLAND');
     expect(findings[0]?.fix).toContain('x g island feed --at apps/web/app/feed');
+  });
+
+  // Green on 33.2.0, so a warning until the next major; a hook refused before stays refused beside one.
+  test('a hook the list lacked until 33.3.0 is a warning, and never hides one that is refused', async () => {
+    const page = (hooks: string): string =>
+      `import { ${hooks} } from '@ultimat3/realtime';\nexport const x = 1;`;
+    for (const hook of [
+      'useRecords',
+      'useRecordChanges',
+      'usePresence',
+      'useOutbox',
+      'useRefusedWrites',
+    ]) {
+      clearRoutes();
+      await write(PAGE, page(hook));
+      registerRoute({ file: PAGE, config: streamRoute() });
+      const { findings, warnings } = await liveRouteReport(ROOT);
+      expect(findings).toEqual([]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.code).toBe('X_LIVE_ROUTE_NO_ISLAND');
+      expect(warnings[0]?.cause).toStartWith(`/feed reads ${hook}() in ${PAGE}, `);
+    }
+    await write(PAGE, page('useOutbox, useQuery'));
+    const both = await liveRouteReport(ROOT);
+    expect(both.findings.map((one) => one.cause)).toEqual([
+      expect.stringContaining('reads useQuery()'),
+    ]);
+    expect(both.warnings).toEqual([]);
   });
 
   test('is refused when the hook is a module the page imports', async () => {
@@ -182,7 +210,7 @@ describe('a module that never runs in a browser', () => {
     expect(gaps.map((gap) => [gap.at, gap.hook])).toEqual([
       ['apps/web/app/update-banner.tsx', 'hasPageSocket'],
     ]);
-    const [finding] = await liveRouteFindings(ROOT);
+    const [finding] = (await liveRouteReport(ROOT)).findings;
     expect(finding?.fix).toContain('# moves it into an island');
   });
 

@@ -17,11 +17,11 @@ bun run verify
 | `bunx create-ultimate demo --no-git` | bun, and a network the npm registry answers on. `--no-git` skips `git init`, which is the form an automated provisioner uses; without it the scaffold is committed, and that is git's only job here |
 | `cd demo` | — |
 | `bun run setup` | bun. Seven steps: `bun install`, `x merge-driver install`, an `.env.development.local` touch, `x db gen "initial"` when `packages/db/migrations` holds no `.sql`, `x db migrate`, `x db seed`, `x manifest` |
-| the Chrome line | `sudo`, and nothing if a Chrome or Chromium is already there. The gate's `e2e` step drives one; without it that step is red with `X_VERIFY_E2E_BROWSER_MISSING`, whose `fix:` is this line. A box that only runs the app needs no browser |
+| the Chrome line | `sudo`, and nothing if a Chrome or Chromium is already there. The gate's `e2e` step drives one; without it that step is red with `X_VERIFY_E2E_BROWSER_MISSING`, whose `fix:` is this line. `x new` ends with it too when it finds no browser. In a container, as root: `apt-get update` first, and no `sudo` ([Installation](Installation#the-browser-the-gate-drives)). A box that only runs the app needs no browser |
 | `bun run verify` | bun and that browser. `x verify`, the whole gate: its `budgets` step runs `x build --target static` itself, because `.x/build-stats.json` does not exist yet on a fresh box (`As of 30.0`) |
 
 `x new` installs nothing, so `bun run setup` is not optional: without it `bun run dev` and
-`bun run verify` answer `x: command not found` ([Installation](Installation)).
+`bun run verify` stop and name it ([Installation](Installation)).
 
 ## Why no service is needed
 

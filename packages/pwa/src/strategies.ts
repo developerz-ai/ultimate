@@ -284,11 +284,16 @@ export const STRATEGY_SOURCE = Object.freeze<Record<StrategyName, string>>({
 /**
  * The emitted `fromNetwork`: every strategy source above reaches the network through it. `pre` is
  * the fetch event's `preloadResponse` for a navigation — the request the browser made in parallel
- * with the worker's start-up — and `undefined` for everything else.
+ * with the worker's start-up — and `undefined` for everything else. `FROM_NETWORK` holds what it
+ * answered, which nothing else tells from a cached copy: `refill()` asks it whether there is one.
  */
-export const NETWORK_SOURCE = `async function net(req,pre){
-  if(pre){try{const r=await pre;if(r)return r}catch(e){}}
-  return fetch(req)
+export const NETWORK_SOURCE = `const FROM_NETWORK=new WeakSet();
+async function net(req,pre){
+  let r;
+  if(pre){try{r=await pre}catch(e){}}
+  if(!r)r=await fetch(req);
+  FROM_NETWORK.add(r);
+  return r
 }`;
 
 export const STRATEGY_FN_NAMES = Object.freeze<Record<StrategyName, string>>({

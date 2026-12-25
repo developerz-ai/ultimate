@@ -57,7 +57,7 @@ export function useMigratedDatabase(): void {
 
 | Scope | What it gets |
 |---|---|
-| a test **file** | the worker's database with its DATA reset to the template's — every table truncated and re-filled, every sequence reset, triggers off meanwhile (`reusableDatabase`) |
+| a test **file** | the worker's database with its DATA reset to the template's — every table that holds a row truncated, the template's rows put back, every sequence reset, triggers off meanwhile (`reusableDatabase`) |
 | a **test** inside a file | the same database as the file's other tests: nothing is rolled back between them (a rollback would break every commit-dependent path). Give each test its own ids |
 | DDL a test runs | not undone — a test that changes the schema opens its own `migratedDatabase` and closes it |
 | a Postgres server (`TEST_DATABASE_URL`) | a database per worker cloned from the template (`describeApp`), or a per-run probe database (`probeDatabaseName`), dropped at teardown |
@@ -1674,7 +1674,7 @@ gates at once — and it is held to a **memory budget**, not to whatever looks f
   `definePermissions` is its worker's environment — declare in `beforeAll`); `cli` is unmeasured.
 - **One long-lived process per worker.** Without isolation a worker's memory is set by its live
   database, not by how many files it ran, so a pass is ONE `bun test --parallel=N` (recycled only
-  past 256 files a worker; 24 under `--isolate`, whose heap grows per file). Every parallel run
+  past 256 files a worker, 96 under `--isolate`). Every parallel run
   reads and refreshes `.x/test-timings.json`, so Bun starts the slowest files first.
 - **One database per worker.** `reusableDatabase(open)` from `@ultimat3/testing` opens an
   embedded database once per worker and resets its DATA to the template between files (truncate,

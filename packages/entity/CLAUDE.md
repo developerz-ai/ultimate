@@ -5,8 +5,8 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 
 ## Boundary
 
-- May import `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/db` and `@ultimat3/time` (its
-  `isValidTimeZone`). Nothing else.
+- May import `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/db`, `@ultimat3/time` (its
+  `isValidTimeZone`) and `@ultimat3/money` (its `exponentOf`). Nothing else.
 - `db` is tier 1, which lets the Postgres driver live **here**: `Driver` and its production
   implementation in one place ([`01-package-map.md`](../../docs/architecture/01-package-map.md)).
 - No `drizzle-orm`: `postgresDriver()` (`pg-driver.ts`/`pg-sql.ts`) is hand-written SQL;
@@ -57,7 +57,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **A point lookup batches itself** (`coalesce.ts`): one microtask's `findById`s are one `in`;
   no caller left unsettled. †
 - **A page batches the loop it causes** (`jit-preload.ts`): served only under the SAME `scopeKey`,
-  dropped by any write, a bust, a transaction's end or age (`preload-freshness.ts`). †
+  dropped by any write, a bust, a transaction's end or age (`preload-freshness.ts`); a cache fill takes none older (`mayFill`). †
 - **`preload(name, { max })` shares `batch-read.ts`, keeps no request cache and is BOUNDED**
   (`preload-ceiling.ts`: default `MAX_PRELOADED_ROWS`, refused past it, never truncated). Tenancy is CARRIED only between
   entities scoped by a same-named column (`X_TENANCY_UNSCOPED`). Full rule: `docs/history/entity.md`.
@@ -88,7 +88,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   never a float; `null` for an empty set; refusals `X_AGGREGATE_UNSUPPORTED`,
   `X_AGGREGATE_MIXED_CURRENCY`. Full rule: `docs/history/entity.md`. **`approximateCount()` is `reltuples`**; a filtered chain, a tenant-scoped or a soft-deleting entity is
   `X_APPROXIMATE_COUNT_FILTERED`; `null` for an unanalysed table.
-- **`series`, views**: `time-bucket.ts` (zone rules, measured), `view-repo.ts` (read-only); `time-bucket.test.ts`, `view-entity.test.ts`.
+- **`series`, views**: `time-bucket.ts` (zone rules, measured), `view-repo.ts` (read-only).
 - **A predicate TREE rides in `plan.where` as one `Predicate`** whose op is no `Operator` (`'or' | 'and' | 'via'`, `predicate-node.ts`; `andWhereNode` the one door): every seam passes it along, an unaware executor refuses it. **A `via` is scoped through its TARGET's `scopedPlan` in `readPlan`** (`via-scope.ts`, marked; an unmarked hop is refused by both drivers); memory resolves it to an `in` (`memory-via.ts`). `TREE_CHECKS` in the suite.
 - **`json()` / `arrayOf()` are filterable** (`containment.ts`); no jsonpath operator. †
 - **A GIN index is declarable** (`using: 'gin'`); never unique or ordered. †
@@ -248,4 +248,4 @@ Each file's header states its job; `ls packages/entity/src` is the map.
 
 `bun test ./packages/entity/` · `bun run --filter @ultimat3/entity typecheck`
 
-Why each rule above is shaped the way it is: [`docs/history/entity.md`](../../docs/history/entity.md).
+Why each rule: [`docs/history/entity.md`](../../docs/history/entity.md).

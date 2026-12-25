@@ -413,6 +413,7 @@ async function perform(
       return await run();
     }
     const outcome = await withIdempotency(store, trace.idempotencyKey, input, run, {
+      sent: raw,
       ...(spentEarly && !answered && def.meter === undefined ? {} : { beforeRun }),
     });
     if (outcome.replayed) options.onReplay?.();

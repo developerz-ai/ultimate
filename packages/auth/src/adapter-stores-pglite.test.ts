@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { pgliteClient, raw } from '@ultimat3/db';
 import type { AuthAdapter, PasskeyCredential } from './adapter';
+import { issueApiKey } from './api-keys';
 import { postgresAuthAdapter } from './builtin-adapter';
 import { memoryAuthAdapter } from './memory-adapter';
 import { countUnsealedMfaSecrets, saveTotpSecret } from './mfa-secret';
@@ -54,7 +55,7 @@ const ADAPTERS: readonly (readonly [string, () => Promise<AuthAdapter>])[] = [
   [
     'PostgresAuthAdapter on PGlite',
     async () => {
-      for (const table of ['x_passkey_evidence', 'x_passkeys', 'x_users']) {
+      for (const table of ['x_passkey_evidence', 'x_passkeys', 'x_api_keys', 'x_users']) {
         await client.execute(raw(`delete from ${table}`));
       }
       return seeded(postgresAuthAdapter(client, clock));
@@ -157,6 +158,67 @@ describe.each(ADAPTERS)('%s', (_name, make) => {
     expect(await adapter.consumeRecoveryCode(ADA, 'h1')).toBe(true);
     expect(await adapter.consumeRecoveryCode(ADA, 'h1')).toBe(false);
     expect((await adapter.findUserById(ADA))?.recoveryCodeHashes).toEqual(['h2']);
+  });
+
+  test('the password is replaced only over the hash that was read', async () => {
+    const adapter = await make();
+    expect(await adapter.replacePasswordHash?.(ADA, 'h1', 'h2')).toBe(false);
+    await adapter.updateUser(ADA, { passwordHash: 'h1' });
+    expect(await adapter.replacePasswordHash?.(ADA, 'stale', 'h2')).toBe(false);
+    expect(await adapter.replacePasswordHash?.(ADA, 'h1', 'h2')).toBe(true);
+    expect(await adapter.replacePasswordHash?.(ADA, 'h1', 'h3')).toBe(false);
+    expect((await adapter.findUserById(ADA))?.passwordHash).toBe('h2');
+  });
+
+  test('a patch decided for one org is not written once the account is in another', async () => {
+    const adapter = await make();
+    const roles = async () => (await adapter.findUserById(ADA))?.roles;
+    expect(await adapter.updateUser(ADA, { roles: ['a'] }, { orgId: ORG })).toBeNull();
+    expect((await adapter.updateUser(ADA, { roles: ['b'] }, { orgId: null }))?.roles).toEqual([
+      'b',
+    ]);
+    await adapter.updateUser(ADA, { orgId: ORG });
+    expect(await adapter.updateUser(ADA, { roles: ['c'] }, { orgId: null })).toBeNull();
+    expect(await roles()).toEqual(['b']);
+    expect((await adapter.updateUser(ADA, { roles: ['d'] }, { orgId: ORG }))?.roles).toEqual(['d']);
+    expect((await adapter.updateUser(ADA, { roles: ['e'] }))?.roles).toEqual(['e']);
+  });
+
+  test('leaving an org clears what was held in it, with the keys of that person for it alone', async () => {
+    const adapter = await make();
+    const other = '00000000-0000-7000-8000-000000000d02';
+    const held = { roles: ['owner'], permissions: ['billing:refund'], scopes: ['export:all'] };
+    for (const id of [ADA, GRACE]) await adapter.updateUser(id, { orgId: ORG, ...held });
+    const keys = {
+      theirs: { userId: ADA, orgId: ORG },
+      elsewhere: { userId: ADA, orgId: other },
+      personal: { userId: ADA },
+      orgs: { orgId: ORG },
+      colleague: { userId: GRACE, orgId: ORG },
+    };
+    const ids = new Map<string, string>();
+    for (const [name, of] of Object.entries(keys)) {
+      const { record } = issueApiKey({ env: 'prod', scopes: ['a:read'], clock, ...of });
+      ids.set(name, (await adapter.putApiKey(record)).id);
+    }
+    const revoked = async (): Promise<readonly string[]> => {
+      const ended: string[] = [];
+      for (const [name, id] of ids) {
+        if ((await adapter.findApiKeyById(id))?.revokedAt !== null) ended.push(name);
+      }
+      return ended;
+    };
+    // Not a member there: nothing of the account moves, and the keys for it end all the same.
+    expect(await adapter.removeFromOrg?.(ADA, other, NOW)).toBe(false);
+    expect(await adapter.findUserById(ADA)).toMatchObject({ orgId: ORG, ...held });
+    expect(await revoked()).toEqual(['elsewhere']);
+
+    expect(await adapter.removeFromOrg?.(ADA, ORG, NOW)).toBe(true);
+    const cleared = { orgId: null, roles: [], permissions: [], scopes: [] };
+    expect(await adapter.findUserById(ADA)).toMatchObject(cleared);
+    expect(await adapter.findUserById(GRACE)).toMatchObject({ orgId: ORG, ...held });
+    expect(await revoked()).toEqual(['theirs', 'elsewhere']);
+    expect(await adapter.removeFromOrg?.(ADA, ORG, NOW)).toBe(false);
   });
 
   test('passkeys: one id tie broken by id, a counter moved once, a delete by the owner', async () => {

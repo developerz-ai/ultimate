@@ -2,6 +2,7 @@
 // with. A document's `<head>` names the sync node and a browser supplies the socket; `mountIsland`'s
 // micro-DOM has neither, so every live-island test wrote both by hand.
 
+import { assert } from '@ultimat3/core';
 import type { Frame } from '@ultimat3/realtime';
 import { decode, encode, installRealtime, resetPageRealtime } from '@ultimat3/realtime';
 
@@ -24,6 +25,12 @@ export interface LiveIslandPage extends Disposable {
   ) => object;
   /** Every socket opened on this page, oldest first. One page holds one; a redial is the next. */
   readonly sockets: readonly PageSocket[];
+  /**
+   * Wait for the island to dial, accept, and answer the socket once the client has subscribed: the
+   * dial comes some turns after the mount, so `sockets[0]?.open()` beside it reaches no socket and
+   * the test asserts nothing. A page nothing dials is refused, never answered.
+   */
+  accept(): Promise<PageSocket>;
 }
 
 export interface LiveIslandPageOptions {
@@ -31,6 +38,16 @@ export interface LiveIslandPageOptions {
   readonly url?: string;
   /** Default `test`. */
   readonly buildId?: string;
+}
+
+/** The turns the page's disk restore, then the client's first frames, may take on a loaded machine. */
+const TURNS = 200;
+
+/** Until `done()`, or `TURNS` macrotasks: turns are counted, so a frozen clock changes nothing. */
+async function within(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < TURNS && !done(); turn += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
 }
 
 /** Install the page. Call before the mount, and dispose after the island. */
@@ -84,5 +101,17 @@ export function liveIslandPage(options: LiveIslandPageOptions = {}): LiveIslandP
     },
     sync: { url: options.url ?? 'ws://localhost:3001', buildId: options.buildId ?? 'test' },
   });
-  return { WebSocket: TestSocket, sockets, [Symbol.dispose]: resetPageRealtime };
+  const accept = async (): Promise<PageSocket> => {
+    await within(() => sockets.length > 0);
+    const socket = sockets.at(-1);
+    assert(
+      socket !== undefined,
+      'accept() waited for a socket and nothing on this page dialled one',
+      'mountIsland({ …, globals: { WebSocket: page.WebSocket } }) before page.accept(), over an island that calls a live hook (useQuery(ref, input) on a live: true query, useChannel)',
+    );
+    socket.open();
+    await within(() => socket.frames().some((frame) => frame.type === 'subscribe'));
+    return socket;
+  };
+  return { WebSocket: TestSocket, sockets, accept, [Symbol.dispose]: resetPageRealtime };
 }

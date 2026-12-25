@@ -284,15 +284,15 @@ const CATALOG = {
   'cli.test.allSkipped':
     '{label} — 0 test(s) ran: all {skipped} skipped themselves, so nothing was checked',
   'cli.test.focused':
-    '.only in {files}: every other test there did not run, and no count says so — fix: remove .only',
+    '.only in {files}: every other test there did not run, and no count says so; red from the next major — fix: remove .only',
   // The last line of a run a `process.exit(0)` cut short, in front of whatever else it says.
   'cli.test.neverRan':
     '{count} test file(s) NEVER RAN to the end ({names}), so this run does not prove them — {summary}',
   'cli.test.noneRegistered':
-    'no test registered by {files}: it is loaded, and checks nothing — fix: write its test, or delete the file',
+    'no test registered by {files}: it is loaded, and checks nothing; red from the next major — fix: write its test, or delete the file',
   // The part bun counts nowhere: the describe is skipped, and its body returned before any test.
   'cli.test.skippedWhole':
-    'every test in {files} skipped: its describe.skipIf held, and its body returned before them — fix: set what that condition reads (a service URL), then: x test --filter {filter}',
+    'every test in {files} skipped: its describe.skipIf held, and its body returned before them; from the next major each such file counts toward skipCeiling, and an x test of nothing else is red — fix: set what that condition reads (a service URL), then: x test --filter {filter}',
   'cli.test.bunfigIgnored':
     'bunfig.toml [test] pathIgnorePatterns keeps bun from loading {files}, so no test in it runs — fix: delete the file, or drop the pattern',
   'cli.clean.nothing': 'nothing to clean: no test leftovers under this app',

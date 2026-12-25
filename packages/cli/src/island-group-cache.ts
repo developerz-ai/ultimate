@@ -104,6 +104,11 @@ export function groupKey(parts: {
   readonly vendor?: boolean;
   /** Solid's development build (`BuildIslandsOptions.development`): other bytes, another entry. */
   readonly development?: boolean;
+  /**
+   * A coverage build (`BuildIslandsOptions.coverage`), by the directory it ran in: other bytes, and
+   * a map whose sources are written relative to that directory.
+   */
+  readonly coverageFrom?: string;
 }): string {
   return contentHash(
     JSON.stringify([
@@ -121,6 +126,7 @@ export function groupKey(parts: {
       // (`island-vendor-link.ts`): an entry written under an older placeholder is another key.
       ...(parts.vendor === true ? ['vendor-solid-nonce'] : []),
       ...(parts.development === true ? ['solid-development'] : []),
+      ...(parts.coverageFrom === undefined ? [] : ['coverage', parts.coverageFrom]),
     ]),
   );
 }
@@ -162,6 +168,7 @@ const isChunk = (value: unknown): boolean => {
     (one['lazy'] === undefined || strings(one['lazy'])) &&
     (one['sources'] === undefined || strings(one['sources'])) &&
     (one['routes'] === undefined || strings(one['routes'])) &&
+    (one['map'] === undefined || typeof one['map'] === 'string') &&
     (kind === undefined || kind === 'restores' || kind === 'follows')
   );
 };
@@ -173,6 +180,7 @@ const isShared = (value: unknown): boolean => {
     typeof one['url'] === 'string' &&
     count(one['bytes']) &&
     strings(one['importers']) &&
+    (one['map'] === undefined || typeof one['map'] === 'string') &&
     (one['sources'] === undefined || strings(one['sources']))
   );
 };

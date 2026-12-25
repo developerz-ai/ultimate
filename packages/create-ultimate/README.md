@@ -10,11 +10,14 @@ Guide: [Getting started](https://github.com/developerz-ai/ultimate/wiki/Getting-
 
 `bun run setup` is the scaffold's own script (`bin/setup.ts`, run by Bun — the same command in
 PowerShell, cmd and bash) and it is not optional: `x new` writes files and installs nothing (no
-`node_modules`), so `x dev` on the tree it just wrote fails with `X_BUILD_FAILED`. As of 2026-12 it
+`node_modules`), so `bun run dev` and `bun run verify` before it stop and name it. As of 2026-12 it
 runs six commands — `bun install`, `x merge-driver install`, `x db gen initial` (only while
 `packages/db/migrations/` holds no `.sql`), `x db migrate`, `x db seed`, `x manifest` — and writes
 `.env.development.local` when absent. Idempotent: safe to re-run after every pull. Source:
 `packages/cli/src/templates/scaffold-bin.ts`.
+
+The gate drives a real browser. On a machine with no Chrome, Chromium or Edge the scaffold ends with
+the command that installs one, for this system and CPU; under `--json` it is `data.browser.install`.
 
 Thin wrapper over `x new` — same templates, same flags, no second code path. Every `fix:` it
 prints names `bunx create-ultimate …`, the command you typed. The name must match

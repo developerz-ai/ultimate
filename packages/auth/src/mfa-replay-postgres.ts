@@ -2,7 +2,7 @@
 // of them. A claim is one `insert … on conflict do nothing`, because a read and a write are two
 // round trips and two replicas fit between them; the primary key is what decides the race.
 import type { PgExecutor } from '@ultimat3/core';
-import { TOTP_DRIFT_STEPS, type TotpReplayGuard, totpStep } from './mfa';
+import { TOTP_DRIFT_STEPS, TOTP_STEP_SECONDS, type TotpReplayGuard, totpStep } from './mfa';
 
 /** `$1` subject, `$2` step, `$3` the caller's clock. A row back is the first use; none, a replay. */
 export const SQL_TOTP_CLAIM = `
@@ -12,20 +12,26 @@ on conflict (subject, step) do nothing
 returning 1 as claimed
 `;
 
-/** `$1` the lowest step still kept, computed from the CALLER's clock and never `now()`. */
-export const SQL_TOTP_PURGE = `
-with dropped as (
-  delete from x_totp_steps where step < $1::bigint returning 1
-)
-select count(*) as removed from dropped
-`;
-
 /**
  * A minute past the drift window. `verifyTotp` reads its replica's own clock, so a replica running
  * behind the sweep's still offers a step the sweep's clock has written off; a row kept a little
  * longer costs nothing and a row taken early reopens a spent code.
  */
 const SWEEP_SLACK_STEPS = 2;
+const KEPT_STEPS = TOTP_DRIFT_STEPS + SWEEP_SLACK_STEPS;
+
+/**
+ * `$1` the lowest step the CALLER's clock still keeps. A row goes only when the database's clock has
+ * written it off as well: a sweep from a replica minutes ahead reopened codes spent a moment ago.
+ */
+export const SQL_TOTP_PURGE = `
+with dropped as (
+  delete from x_totp_steps
+   where step < least($1::bigint, floor(extract(epoch from statement_timestamp()) / ${TOTP_STEP_SECONDS})::bigint - ${KEPT_STEPS})
+  returning 1
+)
+select count(*) as removed from dropped
+`;
 
 export interface PostgresTotpReplayGuardOptions {
   readonly executor: PgExecutor;
@@ -51,7 +57,7 @@ export function postgresTotpReplayGuard(
     },
 
     async purgeExpired(nowMs): Promise<number> {
-      const floor = totpStep(new Date(nowMs)) - TOTP_DRIFT_STEPS - SWEEP_SLACK_STEPS;
+      const floor = totpStep(new Date(nowMs)) - KEPT_STEPS;
       const rows = await exec.query<{ readonly removed: number | string }>(SQL_TOTP_PURGE, [floor]);
       return Number(rows[0]?.removed ?? 0);
     },

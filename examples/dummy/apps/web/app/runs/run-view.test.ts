@@ -57,7 +57,13 @@ const props = (events: readonly RunEventRow[]): RunTimelineProps => ({
     },
     events: 'Run events',
     output: 'Run output',
-    accounts: { locale: 'en', forms: { one: '{count} account', other: '{count} accounts' } },
+    accounts: {
+      locale: 'en',
+      catalog: {
+        'app.runs.accounts_one': '{count} account',
+        'app.runs.accounts_other': '{count} accounts',
+      },
+    },
   },
 });
 

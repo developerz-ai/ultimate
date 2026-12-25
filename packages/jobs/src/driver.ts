@@ -193,8 +193,10 @@ export interface ClaimedJob extends JobRecord {
   readonly claim: number;
   /**
    * The run's step records as the claim read them, oldest first — so the attempt replays its
-   * steps without one more round trip to list them (`stepRunner`'s `steps`). Every driver fills
-   * it; a hand-built claim may omit it, and the runner then lists the store itself.
+   * steps without one more round trip to list them (`stepRunner`'s `steps`). Absent where the claim
+   * cannot vouch for them: on Postgres, a run taken over from a lapsed lease, whose old worker may
+   * have recorded a step as it was claimed. The worker lists the store then, before the body
+   * (`worker-takeover.ts`), and the runner does for a claim executed by hand.
    */
   readonly steps?: readonly StepRecord[];
 }

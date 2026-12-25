@@ -5,7 +5,7 @@
 
 import { clientScopeOf } from '@ultimat3/auth';
 import type { Actor, Ctx } from '@ultimat3/core';
-import { CLIENT_SCOPE_HEADER, singleFlight } from '@ultimat3/core';
+import { CLIENT_SCOPE_HEADER } from '@ultimat3/core';
 import type {
   RouteMeta as HttpRouteMeta,
   RedirectIntent,
@@ -29,16 +29,18 @@ import {
   routeFor,
   routeStatusOf,
 } from '@ultimat3/render';
-import type { IsrController } from '@ultimat3/render/server';
+import type { IsrController, WaitingVisitors } from '@ultimat3/render/server';
 import {
   contentHash,
   DEFAULT_ISR_REGENERATE_DEADLINE_MS,
   holeSink,
+  keptFlight,
   renderKept,
   renderSsr,
   ssrHeaders,
   staticHeaders,
   streamResult,
+  waitingVisitor,
 } from '@ultimat3/render/server';
 import {
   type NavigationDocumentHead,
@@ -74,11 +76,6 @@ export interface DevRenderOptions extends RenderOptions {
    * gets pages a tag bust reaches; the revalidator slot is the latest attach's.
    */
   readonly isr?: IsrController;
-  /**
-   * Keep each `static` document after its first render (`static-document.ts`). The container sets
-   * it; `x dev` never does — a save changes the page, its stylesheet's URL and its islands'.
-   */
-  readonly memoStatic?: boolean;
 }
 /**
  * Head + body for one route render — the document `x dev` serves, which the build's prerenderer
@@ -271,14 +268,21 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
   // A cold static key is ONE render however many requests arrive during it: the memo alone was
   // check-then-act, so a burst at boot ran `load` and the render once per request. Its hold on the
   // page ends as an `isr` one's does, or a hung render would keep the page until a restart.
-  const firstRender = singleFlight({ deadlineMs: DEFAULT_ISR_REGENERATE_DEADLINE_MS });
+  const firstRender = keptFlight({ deadlineMs: DEFAULT_ISR_REGENERATE_DEADLINE_MS });
   /** The newest render of each page under way: one that lost its hold may end after its successor. */
   const newest = new Map<string, symbol>();
+  /** Each entry's `meta`: every stage reads it, and a reload registers a new entry. */
+  const metas = new WeakMap<RouteEntry, HttpRouteMeta>();
+  const metaFor = (entry: RouteEntry): HttpRouteMeta => {
+    const meta = metas.get(entry) ?? metaOf(entry, options.navigation);
+    metas.set(entry, meta);
+    return meta;
+  };
   return routeEntries().map((registered) => ({
     method: 'GET' as const,
     path: registered.path,
     get meta(): HttpRouteMeta {
-      return metaOf(routeFor(registered.path) ?? registered, options.navigation);
+      return metaFor(routeFor(registered.path) ?? registered);
     },
     // `ctx.params` is the router's own match — the CLI never re-parses a path it did not match.
     handler: async (request, ctx): Promise<Response> => {
@@ -300,11 +304,12 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
       };
       // Kept HERE alone, once `renderKept` has answered: a render it gave up on still ends, on a
       // cancelled read, and one a visitor makes for themselves is cancelled with their visit.
-      const keep = async (at: string): Promise<Rendered> => {
+      const keep = async (at: string, waiting?: WaitingVisitors): Promise<Rendered> => {
         const mine = Symbol(at);
         newest.set(at, mine);
         try {
-          const page = await renderKept(entry.path, render, DEFAULT_ISR_REGENERATE_DEADLINE_MS);
+          const floorMs = DEFAULT_ISR_REGENERATE_DEADLINE_MS;
+          const page = await renderKept(entry.path, render, floorMs, waiting);
           if (page.document !== undefined && newest.get(at) === mine) memo.set(at, page.document);
           return page;
         } finally {
@@ -312,7 +317,9 @@ export function appRoutes(options: DevRenderOptions): readonly Route[] {
         }
       };
       const shared =
-        key === undefined ? await render() : await firstRender.run(key, () => keep(key));
+        key === undefined
+          ? await render()
+          : await firstRender.run(key, (waiting) => keep(key, waiting()), waitingVisitor());
       // Only a DOCUMENT is shared. A redirect `load` decided was its request's own, so a request
       // that joined one renders for itself rather than answer with another request's `Location`.
       const rendered = shared.document !== undefined || led ? shared : await render();

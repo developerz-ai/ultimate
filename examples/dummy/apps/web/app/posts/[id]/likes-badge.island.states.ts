@@ -16,7 +16,10 @@ import type { LikesBadgeProps } from './likes-badge.island';
 const BASE = {
   postId: '00000000-0000-4000-8000-0000000000c1',
   likeCount: 2,
-  likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
+  likes: {
+    locale: 'en',
+    catalog: { 'app.post.likes_one': '{count} like', 'app.post.likes_other': '{count} likes' },
+  },
 } satisfies LikesBadgeProps;
 
 export const likesBadgeStates = defineIslandStates({

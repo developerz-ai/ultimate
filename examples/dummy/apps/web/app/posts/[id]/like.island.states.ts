@@ -29,7 +29,10 @@ const BASE = {
   likeCount: 2,
   labels: {
     like: 'Like',
-    likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
+    likes: {
+      locale: 'en',
+      catalog: { 'app.post.likes_one': '{count} like', 'app.post.likes_other': '{count} likes' },
+    },
     queued: 'Queued — this will be sent when you are back online.',
     update: 'A new version is ready.',
     reload: 'Reload',
@@ -57,10 +60,10 @@ export const likeStates = defineIslandStates({
           like: 'Îmi place această postare',
           likes: {
             locale: 'ro',
-            forms: {
-              one: '{count} persoană apreciază',
-              few: '{count} persoane apreciază',
-              other: '{count} de persoane apreciază',
+            catalog: {
+              'app.post.likes_one': '{count} persoană apreciază',
+              'app.post.likes_few': '{count} persoane apreciază',
+              'app.post.likes_other': '{count} de persoane apreciază',
             },
           },
           queued: 'În așteptare — se va trimite când reveniți online.',

@@ -8,8 +8,14 @@ import { logger } from '@ultimat3/core';
 import { isRenderStatus } from './finite-status';
 import type { IsrPolicy } from './render-isr-routes';
 import type { IsrEntry } from './render-isr-store';
+import type { IsrRendered } from './render-isr-types';
 import { staticHeaders } from './render-static';
 import type { RenderResult } from './route';
+
+/** One shape for the generator, so the controller never branches on what the render handed back. */
+export function renderedOf(rendered: string | IsrRendered): IsrRendered {
+  return typeof rendered === 'string' ? { html: rendered, status: 200 } : rendered;
+}
 
 /** Tag-only routes have no clock of their own; a tag bust reaches the CDN through the fanout. */
 const TAG_ONLY_S_MAX_AGE_SECONDS = 60;

@@ -1,10 +1,10 @@
 // /runs, rendered as a member: the heading, the island the route hands a browser and every word
 // that island is given. The events are not here — they arrive over a socket no server has.
 import { useT } from '@postly/i18n';
-import { ctxOf, runWithContext } from '@ultimat3/core';
 import type { IslandDirective } from '@ultimat3/render';
 import { expect, renderRoute, unitTest } from '@ultimat3/testing';
 import { DEFAULT_DEMO_MEMBER, demoActorFor } from '../auth/demo-actor';
+import { connectSite } from './actions/connect-site';
 import * as page from './page';
 
 const LEDGER = {
@@ -14,10 +14,7 @@ const LEDGER = {
   createdAt: new Date('2026-10-01T09:00:00.000Z'),
 };
 
-/**
- * The route with its read answered here. `load` reaches this app over HTTP as the member who
- * asked (`memberQueries`), and a unit test has no request to forward a cookie from.
- */
+/** The route with its read answered here, for the tests that are about the markup. */
 const routeWith = (rows: readonly (typeof LEDGER)[]) => ({
   ...page,
   config: {
@@ -99,34 +96,18 @@ unitTest('it declares its metadata, its policy and what it costs', async () => {
   expect(page.config.hydrate).toBe('idle');
 });
 
-unitTest('load reads the org’s connections as the member who asked', async () => {
-  const actor = demoActorFor(DEFAULT_DEMO_MEMBER);
-  const cookie = 'postly_demo_member=ada';
-  const seen: { readonly url: string; readonly cookie: string | null }[] = [];
-  const realFetch = globalThis.fetch;
-  const realUrl = process.env['APP_URL'];
-  process.env['APP_URL'] = 'http://app.test';
-  globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
-    seen.push({ url: String(url), cookie: new Headers(init?.headers).get('cookie') });
-    return Promise.resolve(
-      Response.json([{ ...LEDGER, createdAt: LEDGER.createdAt.toISOString() }]),
-    );
-  }) as typeof fetch;
-  try {
-    // A request, as the pipeline publishes it: the actor, and the inbound headers a member read
-    // forwards. The route is the real one — its own `load`, not an answer handed to it.
-    const view = await runWithContext(
-      { ...ctxOf({ actor }), requestHeaders: new Headers({ cookie }) },
-      () => renderRoute(page, { url: request.url }),
-    );
-    expect(view.data.connections.map((row) => row.label)).toEqual(['Ledger']);
-  } finally {
-    globalThis.fetch = realFetch;
-    if (realUrl === undefined) delete process.env['APP_URL'];
-    else process.env['APP_URL'] = realUrl;
+unitTest('load reads the acting org’s connections, and no other org’s', async ({ seed }) => {
+  await seed('dev').pick({ ada: 'member:ada', mara: 'member:mara' });
+  const [ada, mara] = [demoActorFor('ada'), demoActorFor('mara')];
+  for (const [actor, label] of [
+    [ada, 'Ledger'],
+    [mara, 'Tinta books'],
+  ] as const) {
+    await connectSite.as(actor, { orgId: String(actor.orgId), label, credential: 'x' });
   }
-  expect(seen).toHaveLength(1);
-  expect(seen[0]?.url).toContain('/_x/query/run-connections');
-  expect(seen[0]?.url).toContain(`orgId=${actor.orgId}`);
-  expect(seen[0]?.cookie).toBe(cookie);
+  // The real route: its own `load`, calling the query on the server as the member who asked.
+  const labelsFor = async (actor: typeof ada) =>
+    (await renderRoute(page, { url: request.url, actor })).data.connections.map((row) => row.label);
+  expect(await labelsFor(ada)).toEqual(['Ledger']);
+  expect(await labelsFor(mara)).toEqual(['Tinta books']);
 });

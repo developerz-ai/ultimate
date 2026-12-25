@@ -428,6 +428,7 @@ describe('defineConfig · a mistyped value is X_CONFIG_INVALID naming its key, n
     ['theme', { theme: 'dark' }],
     ['theme.defaultMode', { theme: { defaultMode: 'blue' } }],
     ['auth.signInPath', { auth: { signInPath: 'login' } }],
+    ['auth.verificationRetentionMs', { auth: { verificationRetentionMs: 0 } }],
     ['ai.mcp.expose', { ai: { mcp: { expose: 'no' } } }],
     ['cache.tiers', { cache: { tiers: [] } }],
     ['jobs.queues', { jobs: { queues: ['', 5] } }],

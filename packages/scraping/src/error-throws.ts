@@ -283,12 +283,13 @@ export const yieldCollapsed = (input: {
     },
   });
 
-export const robotsDisallowed = (url: string, agent: string): ScrapeError =>
+/** `rule` is the `Disallow:` path that decided; absent when the file could not be read at all. */
+export const robotsDisallowed = (url: string, agent: string, rule?: string): ScrapeError =>
   new ScrapeError({
     code: 'X_SCRAPE_ROBOTS_DISALLOWED',
     cause: `robots.txt disallows ${url} for user-agent "${agent}"`,
     fix: "robots: { ignore: '<the written reason this run is permitted>' }   // on the scrape() definition — or scrape a path robots.txt allows",
-    meta: { url, agent },
+    meta: { url, agent, ...(rule === undefined ? {} : { rule }) },
   });
 
 export const fixtureMissing = (url: string, dir: string): ScrapeError =>

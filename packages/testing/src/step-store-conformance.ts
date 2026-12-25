@@ -5,6 +5,7 @@
 
 import { expect, test } from 'bun:test';
 import type { JobDriver, StepFence, StepRecord } from '@ultimat3/jobs';
+import { holdTo } from './conformance-rule';
 import type { SharedExamples } from './shared-examples';
 import { sharedExamples } from './shared-examples';
 
@@ -13,6 +14,8 @@ export type StepStoreSubject = Pick<JobDriver, 'steps' | 'enqueue' | 'claim' | '
 
 export interface StepStoreCheck {
   readonly name: string;
+  /** A rule a minor added: a store an app proved before it is told, not failed (`test-proof.ts`). */
+  readonly addedInMinor?: true;
   run(subject: StepStoreSubject): Promise<void>;
 }
 
@@ -110,6 +113,22 @@ export const STEP_STORE_CHECKS: readonly StepStoreCheck[] = [
     },
   },
   {
+    // The mark of a step owed an undo and the event a wait is woken by travel in these two. Kept from
+    // the first write, a step a release gave a `compensate` was never undone when its run was cancelled.
+    name: 'a second put takes the event and correlation key of its own, or their absence',
+    addedInMinor: true,
+    async run({ steps }) {
+      const runId = crypto.randomUUID();
+      const marked = { event: 'compensate:owed', correlationKey: 'order-1' };
+      for (const [index, extra] of [{}, marked, {}].entries()) {
+        const written = step(runId, 'charge', { attempts: index + 1, ...extra });
+        await steps.put(written);
+        expect(await steps.get(runId, 'charge')).toEqual(written);
+        expect(await steps.list(runId)).toEqual([written]);
+      }
+    },
+  },
+  {
     name: 'list reads one run in start order; del and clear scope by run',
     async run({ steps }) {
       const [runId, other] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -161,11 +180,15 @@ export const STEP_STORE_CHECKS: readonly StepStoreCheck[] = [
   },
 ];
 
+const SUITE = {
+  name: 'stepStoreConformance',
+  examples: 'a step store',
+  subject: 'step store',
+};
+
 export const stepStoreConformance: SharedExamples<StepStoreSubject | Promise<StepStoreSubject>> =
-  sharedExamples('a step store', (subject) => {
+  sharedExamples(SUITE.examples, (subject) => {
     for (const check of STEP_STORE_CHECKS) {
-      test(check.name, async () => {
-        await check.run(await subject());
-      });
+      test(check.name, () => holdTo(SUITE, check, async () => check.run(await subject())));
     }
   });

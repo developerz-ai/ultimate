@@ -5,8 +5,8 @@ import type { CacheTier } from './tiers';
 
 /**
  * Shared tier name → the `CacheTier.scope` a bust cleared there. A broadcast carries the sender's,
- * so a receiver skips only the shared tiers whose keys the sender's own bust already reached: on a
- * rolling deploy the two builds' Redis namespaces differ, and each must still be busted.
+ * so a receiver skips only the shared tiers whose keys the sender's own bust already reached. Two
+ * builds share one; another prefix, or a 33.2 pod with an `APP_VERSION`, is another, busted as well.
  */
 export type SharedTierScopes = Readonly<Record<string, string>>;
 
@@ -23,7 +23,7 @@ export function sharedScopes(tiers: readonly CacheTier[]): SharedTierScopes {
  * Inbound, a SHARED read tier is skipped only when the sender's bust reached the very keys this
  * one holds: same tier, same `scope`. A second bust per replica deleted what readers refilled
  * since and re-fenced their fills. Any doubt clears it — a frame naming no scope (an older pod),
- * another build's namespace on a rolling deploy, a fenced tier with no `scope` — because a skipped
+ * another namespace, a fenced tier with no `scope` — because a skipped
  * bust is a pre-write row for the whole TTL, and a needless one is one more load.
  */
 export function clearedBySender(tier: CacheTier, sender: SharedTierScopes | undefined): boolean {

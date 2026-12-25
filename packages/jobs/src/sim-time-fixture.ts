@@ -27,7 +27,7 @@ export interface SimTime {
   /** Every timer armed, oldest first. */
   timers(): readonly SimTimer[];
   drop(timer: SimTimer): void;
-  /** One real event-loop turn: every promise that can settle without the schedule has. */
+  /** Event-loop turns until every promise that can settle without the schedule has. */
   turn(): Promise<void>;
   /** Run `work` — a call to a real store — with the process's own timers under it. */
   real<T>(work: () => Promise<T>): Promise<T>;
@@ -72,7 +72,21 @@ export function simTime(owner: () => unknown, random: SimRandom): SimTime {
     if (cancel === undefined) clearTimeout(handle as Parameters<typeof clearTimeout>[0]);
     else cancel();
   };
-  Object.assign(globalThis, { setTimeout: simulated, clearTimeout: cancelled });
+  /** Turns a job itself waits for (`steps.ts`): no time passes in one, so `turn` sees them all through. */
+  let turning = 0;
+  const immediate = (run: (...args: unknown[]) => void, ...args: unknown[]): unknown => {
+    if (passthrough || foreign()) return setImmediate(run, ...args);
+    turning += 1;
+    return setImmediate(() => {
+      turning -= 1;
+      run(...args);
+    });
+  };
+  Object.assign(globalThis, {
+    setTimeout: simulated,
+    clearTimeout: cancelled,
+    setImmediate: immediate,
+  });
   Math.random = () => (foreign() ? unit() : random.unit());
 
   const under = async <T>(real: boolean, work: () => Promise<T>): Promise<T> => {
@@ -97,11 +111,14 @@ export function simTime(owner: () => unknown, random: SimRandom): SimTime {
     drop: (timer) => {
       armed.delete(timer);
     },
-    turn: () => new Promise((done) => setImmediate(done)),
+    turn: async () => {
+      do await new Promise<void>((done) => setImmediate(done));
+      while (turning > 0);
+    },
     real: (work) => under(true, work),
     simulated: (work) => under(false, work),
     release: () => {
-      Object.assign(globalThis, { setTimeout, clearTimeout });
+      Object.assign(globalThis, { setTimeout, clearTimeout, setImmediate });
       Math.random = unit;
     },
   };

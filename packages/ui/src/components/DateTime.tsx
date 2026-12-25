@@ -20,7 +20,8 @@ export interface DateTimeProps {
   timeZone?: TimeZone | undefined;
   locale?: string | undefined;
   dateStyle?: DateStyle | undefined;
-  timeStyle?: DateStyle | undefined;
+  /** `'none'` prints the day alone. Absent, a time is printed whatever `dateStyle` says. */
+  timeStyle?: DateStyle | 'none' | undefined;
   format?: DateTimeFormatter | undefined;
   class?: string | undefined;
 }

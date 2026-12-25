@@ -43,6 +43,13 @@ export interface CompensationStack {
   unknown(step: string): void;
   /** `work` is a step of the body's: an unwind waits for it before it decides what is owed. */
   track<T>(work: () => Promise<T>): Promise<T>;
+  /** A step of the body's is in flight, or one an earlier attempt completed is owed and not reached. */
+  pending(): boolean;
+  /**
+   * Until nothing is `pending`, or `limitMs` has passed. All the waits of one attempt together never
+   * pass `UNWIND_SETTLE_MS`.
+   */
+  settled(limitMs?: number): Promise<void>;
   /**
    * Write `unwinding` (once, before the first compensator), then run every registered compensator
    * last-in first-out. Answers the failure the run is unwinding FROM: the one `unwinding` already
@@ -73,9 +80,11 @@ export function compensationStack(
     return owedUndos(recorded()).filter((step) => !known.has(step));
   };
 
-  /** Until nothing of the body's is in flight and every owed step is known, or the bound. */
-  const settled = async (): Promise<void> => {
-    const pending = (): boolean => inFlight > 0 || unreached().length > 0;
+  const pending = (): boolean => inFlight > 0 || unreached().length > 0;
+
+  let patienceMs = UNWIND_SETTLE_MS;
+
+  const settled = async (limitMs = patienceMs): Promise<void> => {
     // The bound is the `clock` port's, never a timer of its own, which a simulation could not move
     // (`steps-write.ts`). An installed clock sleeps by moving its instant, so the bound would be over
     // before one step in flight had answered: those get real turns first.
@@ -83,12 +92,14 @@ export function compensationStack(
     for (let turns = 0; clock !== systemClock && turns < SETTLE_TURNS && pending(); turns += 1) {
       await new Promise<void>((next) => setImmediate(next));
     }
-    if (!pending()) return;
+    const boundMs = Math.min(limitMs, patienceMs);
+    if (!pending() || boundMs <= 0) return;
     let expired = false;
     const deadline = new AbortController();
-    clock.sleep(UNWIND_SETTLE_MS, deadline.signal).then(
+    clock.sleep(boundMs, deadline.signal).then(
       () => {
         expired = true;
+        patienceMs -= boundMs;
         changed();
       },
       () => undefined,
@@ -117,6 +128,8 @@ export function compensationStack(
         changed();
       }
     },
+    pending,
+    settled,
     async unwind(failure, options = {}) {
       writes.unwindUnder(options.signal ?? NEVER_ABORTED);
       const mark = unwindMark(await core.load(UNWINDING_STEP));

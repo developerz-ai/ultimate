@@ -1,9 +1,9 @@
 {
   "manifestVersion": 1,
-  "buildId": "e90b73232155fb32",
+  "buildId": "48844a95e3cb5884",
   "app": {
     "name": "@postly/root",
-    "version": "0.0.1"
+    "version": "1.0.0"
   },
   "routes": [
     {
@@ -774,7 +774,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "263kb"
+        "js": "267.5kb"
       },
       "permissions": [
         "feed:read"
@@ -808,6 +808,34 @@
       "cache": "shared"
     },
     {
+      "url": "/orgs/invites",
+      "render": "ssr",
+      "offline": "network-only",
+      "hydrate": "idle",
+      "revalidateTags": [],
+      "surface": "app",
+      "budget": {
+        "js": "42.5kb"
+      },
+      "permissions": [
+        "org:invite"
+      ],
+      "cache": "no-store"
+    },
+    {
+      "url": "/orgs/invites/accept",
+      "render": "stream",
+      "offline": "network-only",
+      "hydrate": "never",
+      "revalidateTags": [],
+      "surface": "app",
+      "budget": {
+        "js": "40kb"
+      },
+      "permissions": "public",
+      "cache": "no-store"
+    },
+    {
       "url": "/posts/:id",
       "render": "ssr",
       "offline": "runtime",
@@ -815,7 +843,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "225kb"
+        "js": "235kb"
       },
       "permissions": [
         "post:read"
@@ -879,7 +907,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "293kb"
+        "js": "297.5kb"
       },
       "permissions": [
         "run:read"
@@ -1127,6 +1155,13 @@
       "table": "members",
       "columns": [
         {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "primaryKey": false,
+          "hasDefault": true
+        },
+        {
           "name": "created_at",
           "type": "timestamptz",
           "nullable": false,
@@ -1203,14 +1238,14 @@
         {
           "name": "user_id",
           "type": "uuid",
-          "nullable": false,
+          "nullable": true,
           "primaryKey": false
         }
       ],
       "invariants": [
         "member_email_shape",
-        "member_phone_e164",
-        "member_unique_per_org"
+        "member_left_holds_no_account",
+        "member_phone_e164"
       ]
     },
     {
@@ -2003,6 +2038,61 @@
       }
     },
     {
+      "name": "acceptInvite",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "orgId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "orgId",
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "ok",
+          "next"
+        ],
+        "additionalProperties": false
+      },
+      "policy": "invite-link",
+      "permissions": [],
+      "cacheInvalidates": [
+        "member",
+        "org"
+      ],
+      "mcp": {
+        "expose": false
+      },
+      "errors": [
+        "X_FORBIDDEN",
+        "X_ORG_INVITE_REFUSED",
+        "X_ORG_MEMBER_ELSEWHERE"
+      ]
+    },
+    {
       "name": "addWebhookEndpoint",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2128,7 +2218,12 @@
           "key": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 512
+            "maxLength": 1024
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
           }
         },
         "required": [
@@ -2144,6 +2239,10 @@
             "type": "string",
             "minLength": 1
           },
+          "contentType": {
+            "type": "string",
+            "minLength": 1
+          },
           "size": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -2152,6 +2251,7 @@
         },
         "required": [
           "key",
+          "contentType",
           "size"
         ],
         "additionalProperties": false
@@ -3016,6 +3116,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
           }
         },
         "required": [
@@ -3309,7 +3414,11 @@
       "mcp": {
         "expose": true,
         "description": "Invite a person to the actor’s organisation"
-      }
+      },
+      "errors": [
+        "X_BILLING_SEATS_EXCEEDED",
+        "X_ORG_ALREADY_A_MEMBER"
+      ]
     },
     {
       "name": "issueRunKey",
@@ -4537,6 +4646,61 @@
       }
     },
     {
+      "name": "revokeInvite",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "orgId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "orgId",
+          "memberId"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "memberRemoved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "memberId",
+          "memberRemoved"
+        ],
+        "additionalProperties": false
+      },
+      "policy": "org:invite",
+      "permissions": [
+        "org:invite"
+      ],
+      "cacheInvalidates": [
+        "member",
+        "org"
+      ],
+      "mcp": {
+        "expose": false
+      },
+      "errors": [
+        "X_ORG_NOT_FOUND",
+        "X_ORG_SEAT_KEPT"
+      ]
+    },
+    {
       "name": "revokeRunKey",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4650,8 +4814,15 @@
             "format": "uuid"
           },
           "userId": {
-            "type": "string",
-            "format": "uuid"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "email": {
             "type": "string",
@@ -4701,6 +4872,9 @@
           "digestOptIn": {
             "type": "boolean"
           },
+          "active": {
+            "type": "boolean"
+          },
           "phone": {
             "anyOf": [
               {
@@ -4728,6 +4902,7 @@
           "locale",
           "theme",
           "digestOptIn",
+          "active",
           "phone",
           "createdAt"
         ],
@@ -4783,8 +4958,15 @@
             "format": "uuid"
           },
           "userId": {
-            "type": "string",
-            "format": "uuid"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "email": {
             "type": "string",
@@ -4834,6 +5016,9 @@
           "digestOptIn": {
             "type": "boolean"
           },
+          "active": {
+            "type": "boolean"
+          },
           "phone": {
             "anyOf": [
               {
@@ -4861,6 +5046,7 @@
           "locale",
           "theme",
           "digestOptIn",
+          "active",
           "phone",
           "createdAt"
         ],
@@ -5359,8 +5545,15 @@
             "format": "uuid"
           },
           "userId": {
-            "type": "string",
-            "format": "uuid"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "email": {
             "type": "string",
@@ -5410,6 +5603,9 @@
           "digestOptIn": {
             "type": "boolean"
           },
+          "active": {
+            "type": "boolean"
+          },
           "phone": {
             "anyOf": [
               {
@@ -5437,6 +5633,7 @@
           "locale",
           "theme",
           "digestOptIn",
+          "active",
           "phone",
           "createdAt"
         ],
@@ -6013,6 +6210,29 @@
           "usage"
         ]
       }
+    },
+    {
+      "name": "orgMembers",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "orgId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "orgId"
+        ],
+        "additionalProperties": false
+      },
+      "policy": "org:invite",
+      "permissions": [
+        "org:invite"
+      ],
+      "live": false,
+      "cacheTags": []
     },
     {
       "name": "orgPosts",
@@ -6736,14 +6956,17 @@
           "filters": [
             "name",
             "id",
+            "userId",
             "role",
             "tz",
             "locale",
             "theme",
-            "digestOptIn"
+            "digestOptIn",
+            "active"
           ],
           "sorts": [
             "id",
+            "userId",
             "createdAt"
           ],
           "scopes": [],
@@ -6762,6 +6985,7 @@
                 "locale",
                 "theme",
                 "digestOptIn",
+                "active",
                 "phone",
                 "createdAt"
               ]
@@ -6779,6 +7003,7 @@
                 "locale",
                 "theme",
                 "digestOptIn",
+                "active",
                 "phone"
               ]
             }
@@ -8262,6 +8487,14 @@
         "limit": 1,
         "keyed": false,
         "whenBusy": null
+      },
+      "limiter": {
+        "name": "digest-deliveries",
+        "rate": {
+          "limit": 600,
+          "windowMs": 60000
+        },
+        "concurrency": null
       }
     },
     {
@@ -9423,9 +9656,11 @@
           "entity": "members",
           "treatment": "anonymize",
           "columns": [
+            "active",
             "email",
             "name",
-            "phone"
+            "phone",
+            "userId"
           ]
         },
         {
@@ -9581,6 +9816,12 @@
       ]
     },
     {
+      "permission": "invite-link",
+      "enforcedIn": [
+        "action:acceptInvite"
+      ]
+    },
+    {
       "permission": "job:delete",
       "enforcedIn": []
     },
@@ -9639,7 +9880,9 @@
     {
       "permission": "org:invite",
       "enforcedIn": [
-        "action:inviteMember"
+        "action:inviteMember",
+        "action:revokeInvite",
+        "query:orgMembers"
       ]
     },
     {
@@ -9814,6 +10057,7 @@
     "end-session",
     "errors:read",
     "feed:read",
+    "invite-link",
     "job:delete",
     "job:manage",
     "job:read",
@@ -10040,6 +10284,10 @@
       "package": "apps/web"
     },
     {
+      "code": "X_ORG_ALREADY_A_MEMBER",
+      "package": "apps/web"
+    },
+    {
       "code": "X_ORG_ENDPOINT_LIMIT",
       "package": "apps/web"
     },
@@ -10052,7 +10300,19 @@
       "package": "apps/web"
     },
     {
+      "code": "X_ORG_INVITE_REFUSED",
+      "package": "apps/web"
+    },
+    {
+      "code": "X_ORG_MEMBER_ELSEWHERE",
+      "package": "apps/web"
+    },
+    {
       "code": "X_ORG_NOT_FOUND",
+      "package": "apps/web"
+    },
+    {
+      "code": "X_ORG_SEAT_KEPT",
       "package": "apps/web"
     },
     {

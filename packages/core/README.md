@@ -15,6 +15,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | Owns | Module |
 |---|---|
 | `UltimateError`, the 3-line rendering, `--json` shape | `errors.ts` |
+| `installFixSpelling(spell)`, `spellFix(fix)` — how this process's reader runs a cited `x …`: what a server prints (a log line's `fix`, a problem document, an MCP answer) goes through `spellFix`; `error.fix`, `format()`, `fixFor()` and `--json` never. The CLI installs `bunx x` in an app; the install answers its undo | `error-render.ts` |
 | rendering an app's value into a `cause` / `fix` without throwing | `error-render.ts` |
 | a thrown value's stack, its `name: message` line restored when Bun dropped it — `failureStack` | `error-stack.ts` |
 | code → `{ title, docs }` registry, `registerErrorCodes()` | `error-codes.ts` |

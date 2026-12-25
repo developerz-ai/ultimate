@@ -10,7 +10,7 @@ import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
 import { Alert } from '@ultimat3/ui';
 
-/** The codes the posts forms can be refused with that deserve more than the general line. */
+/** The codes this app's forms can be refused with that deserve more than the general line. */
 const REFUSALS: Readonly<Record<string, TranslationKey>> = {
   X_INPUT_INVALID: 'errors.formInvalid',
   X_FORBIDDEN: 'errors.policyDenied',
@@ -18,6 +18,9 @@ const REFUSALS: Readonly<Record<string, TranslationKey>> = {
   X_POST_SLUG_TAKEN: 'errors.postSlugTaken',
   X_METER_EXCEEDED: 'errors.meterExceeded',
   X_RATE_LIMITED: 'errors.rateLimited',
+  X_ORG_ALREADY_A_MEMBER: 'errors.alreadyAMember',
+  X_ORG_SEAT_KEPT: 'errors.seatKept',
+  X_BILLING_SEATS_EXCEEDED: 'errors.seatsExceeded',
 };
 
 /** The catalog key a refusal's code reads as. */

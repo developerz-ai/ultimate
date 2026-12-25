@@ -356,17 +356,17 @@ production Solid, `As of 2026-08`:
 | `render(() => <p>hello</p>, el)` — the floor, before an author writes a line | 12,588 |
 | a signal, a button and reactive text | 13,663 |
 | `settings.island.tsx`, the heaviest island this repo ships | 17,797 |
-| one directive's hydration runtime at `hydrate: 'idle'`, what an `app/` island gets from `defaultHydrate` | 1,744 |
-| the same at `'interaction'`, which is what an island route declaring no `hydrate` gets | 1,629 |
+| one directive's hydration runtime at `hydrate: 'idle'`, what an `app/` island gets from `defaultHydrate` | 2,197 |
+| the same at `'interaction'`, which is what an island route declaring no `hydrate` gets | 2,082 |
 
-17,797 + 1,744 = **19,541** — the heaviest island this repo ships, plus the costlier of the two
+17,797 + 2,197 = **19,994** — the heaviest island this repo ships, plus the costlier of the two
 runtimes an app pays without writing a number down. `idle` became the costlier on 2026-09-22, when
 it learned to catch a press made before it mounted and replay it through the same `catchUp` as
-`interaction`, and both learned to aim a keyboard press by the pressed node's path (774 -> 1,744);
-`DEFAULT_ISLAND_HYDRATE` is `'interaction'` ([`route.ts:34`](src/route.ts)) at 1,629.
+`interaction`; what each has grown by since, and why, is in the test named below.
+`DEFAULT_ISLAND_HYDRATE` is `'interaction'` ([`route.ts:34`](src/route.ts)) at 2,082.
 
-The default is **20,480** (20kb), the next whole kilobyte above that number: 939 B of headroom,
-and under 2× 19,541 — so a route that bundles the same
+The default is **20,480** (20kb), the next whole kilobyte above that number: 486 B of headroom,
+and under 2× 19,994 — so a route that bundles the same
 island twice is still refused. All three clauses are assertions in
 [`island-budget.test.ts`](src/island-budget.test.ts)'s `DEFAULT_ISLAND_JS_BYTES` block, against the
 measured table above; a default that stopped clearing the floor, or stopped being a ceiling, is red.
@@ -377,8 +377,7 @@ pay the JSX runtime put the default a factor of three below the floor of every i
 no `budget.js` under 4096 was reachable on any surface, because the allowance is measured ABOVE the
 baseline and not against it. (Its second number was wrong too — one directive's hydration runtime
 was 615 B at `idle` and 881 B at `interaction` when that default was set, never 1,019. The table
-above is what it measures today: the runtime has grown three times since, for the mount markers,
-for terminating the chain `boot` starts, and for aiming the replay.)
+above is what it measures today.)
 
 Still a ceiling and not a pass: exceeding it is `X_BUDGET_EXCEEDED`, naming the island. An island
 that pulls a design system in — `@ultimat3/ui`'s `<Switch>` measures 36,335 B — writes its own
@@ -555,14 +554,16 @@ would paper over the contradiction.
 | `data-x-island`, `data-x-hydrate` | **declared** — emitted for every island, `'never'` included |
 | `el.__x` set, neither marker | **importing** — the chunk was requested, `mount()` has not settled |
 | `data-x-mounted=""` | **running** — `mount()` resolved |
-| `data-x-failed="<message>"` | **threw** — `mount()` rejected, and this is why |
+| `data-x-failed="<message>"` | **failed** — `mount()` rejected or its chunk never arrived, and this is why |
 
 `el.__x` is assigned when `import()` is *called*, so on its own it cannot tell a chunk still
 downloading from one whose `mount()` threw — and the second is the half that gates a deploy. Both
 markers are set by the runtime, never by `emitIslandAttributes`: the server does not know the
 answer. A rejection still rethrows, so `el.__x` stays rejected and the `interaction` replay queue is
-never flushed into an island that did not mount. `ISLAND_MOUNTED_ATTRIBUTE` and
-`ISLAND_FAILED_ATTRIBUTE` are exported so a reader (`x shot`, an app's own test) names them once.
+never flushed into an island that did not mount. A chunk that never arrived is asked for again by
+the next press, or for `visible` when the island comes back into view, and the marker goes when it
+mounts; nothing asks by itself, and a `mount()` that threw is not run again.
+`ISLAND_MOUNTED_ATTRIBUTE` and `ISLAND_FAILED_ATTRIBUTE` are exported so a reader (`x shot`, an app's own test) names them once.
 
 `IDLE_HYDRATE_TIMEOUT_MS` (2000) is the `requestIdleCallback` deadline the `idle` runtime is built
 from, exported for the same reason: anything waiting for hydration has to wait at least this long,
@@ -730,15 +731,37 @@ a job boundary the class is gone and the `code` is what survives — match on th
   page larger than the whole byte cap is not kept.
   `storageIsrStore({ disk, maxEntries?, maxBytes?, sweepEvery?, prefix? })` is the SHARED store:
   pages and tag-fence tokens as objects on any disk with `put`/`get`/`delete`/`list` (`IsrDisk` —
-  `@ultimat3/storage`'s `StorageDriver` as it is), so every replica reads one copy. A write is
+  `@ultimat3/storage`'s `StorageDriver` as it is), so every replica reads one copy. Each BUILD
+  has its own, in a store of yours too: a page names its build's stylesheet and islands, which the
+  next build does not serve. The build is the key's last parameter (`__x_build`; none for a
+  controller with no `buildId`), a bust on any build reaches the copies of all, each as
+  its route declares: marked stale, or under `'purge'` deleted, and during a
+  deploy the store holds each page once per build. No object's name is over 201 characters: a longer
+  address goes on in a directory, under `long/`. A store that is DOWN, yours too, costs the copy and
+  never the page: it is rendered for each request, `private, no-store`, and logged
+  (`isr.store.failed`). Nobody waits longer than 2 s for a store's answer, and while it answers
+  nothing it is not asked. A bust is remembered by the process until the store has confirmed it,
+  and told again once it answers a question (every 5 s, after the first minute once a minute), with at
+  most 64 calls open at a store that hangs: until then a page it covers is answered stale (not at all under `'purge'`),
+  whatever the store says of it. `report.errors` names what was not confirmed when the call returned.
+  A page a bust cannot mark stale is deleted. The memory is the process's: one that ends while the
+  store is down takes it along, so give every `isr` route a `ttl` beside its tags. A write is
   checked, written and checked again (a disk has no compare-and-put); eviction is oldest write
   first. Every `IsrStore` method may answer a promise (`IsrAnswer<T>`); the controller awaits each,
   and `revalidateByTags` / `markStale` / `forgetAll` are async (`forgetAll`: every stored page and
   every render in flight forgotten, so the next request renders anew — `x dev`'s rebuild). One regeneration holds its page for at most
   `DEFAULT_ISR_REGENERATE_DEADLINE_MS` (30 s; `isrController({ regenerateDeadlineMs })`),
   so a render that never settles no longer pins the page for the life of the process. The render
-  itself is under `renderKept(page, render, floorMs)`: that limit, or the request's own where it is
-  longer, and never a visitor's signal, so a closed tab cancels no read of a kept page. A stored
+  itself is under `renderKept(page, render, floorMs, waiting, route)`: that limit, or the request's own
+  where it is longer, and never a visitor's signal, so a closed tab cancels no read of a kept page. Once
+  everybody who waited has left, a process finishes four such pages of a ROUTE for the next visitor; past
+  four the one begun last is cancelled (`X_ABORTED`, seen by nobody) and rendered when it is asked for
+  again, unless somebody joined it since. So a crowd that asks for pages nobody has yet and hangs up
+  does not hold the connections of who stayed. Refreshes behind a stale page are four a route too:
+  past that the stale page is answered and the next visitor asks again. A page that ran out of its time
+  goes behind the others of its route in both, so pages that hang keep none of them from being renewed.
+  A copy the route still allows is answered at once, however old: `maxStale` is what bounds it, after a
+  rollback too, when a build finds the pages it left. A stored
   path takes its TTL and tags from the most specific matching route (static > `:param` >
   `*catch-all`, per segment), never the first in table order. The route is matched on the path
   with its query and its routed locale prefix removed (`unlocalizedPath`), as the router matches

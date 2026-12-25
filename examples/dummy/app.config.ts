@@ -13,9 +13,8 @@ import type { EnvSchema } from '@ultimat3/core';
 import { defineConfig, defineEnv, defineMeasurementActor, isLocal } from '@ultimat3/core';
 
 export const envSchema = {
-  // Declared for its value in `.env.example`, which `bin/setup` copies to `.env`: the typed
-  // client (`apps/web/shared/client.ts`) posts to it and refuses to guess an origin. The default
-  // is read by nothing in production: every reader takes `Bun.env`, where a deploy sets its own.
+  // Declared for its value in `.env.example`, which `bin/setup` copies to `.env`. The one reader is
+  // `apps/web/shared/app-origin.ts`, off `Bun.env`, where a deploy sets its own.
   APP_URL: {
     type: 'url',
     default: 'http://localhost:3000',

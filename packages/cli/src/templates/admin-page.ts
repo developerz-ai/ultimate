@@ -2,7 +2,7 @@
 // proxy health board, a deploy button.
 //
 // What the template has to get right is what it does NOT emit: no `defineRoute`, because `pages:`
-// is the one thing that puts a page in the admin's route table and `guardedPage()` is the one thing
+// is the one thing that puts a page in the admin's route table and `guardedScreen()` is the one thing
 // that decides it. A scaffold that wrote a route declaration here would hand back the unguarded
 // second way in that seam exists to close.
 
@@ -126,7 +126,7 @@ const pageSource = (
   const Name = pascal(name);
   const declaration = camel(name);
   return `// Admin page: /${name}. An ORDINARY component — there is no \`defineRoute\` here, deliberately:
-// \`pages:\` is what puts this in the admin's route table and \`guardedPage()\` is what decides it,
+// \`pages:\` is what puts this in the admin's route table and \`guardedScreen()\` is what decides it,
 // so a route declaration in this file would be a second, unguarded way in.
 //
 // Wire it in once, and add \`navGroup\` to link it in the sidebar — this file is ${dir}/${name}.tsx,

@@ -44,11 +44,24 @@ const SESSION_INERT: ReadonlySet<string> = new Set([
   ...SESSION_INERT_CALLS.split(' '),
 ]);
 
-/** Words after which a name and `(` are a relation and its columns. */
-const COLUMN_LIST_LEADS: ReadonlySet<string> = new Set(['into', 'copy', 'as']);
+/**
+ * What a name and its `(` follow when they are a relation and its columns, or, after `::`, a type
+ * and its size.
+ */
+const NO_CALL_LEADS: ReadonlySet<string> = new Set([
+  'into',
+  'copy',
+  'as',
+  'with',
+  'recursive',
+  '::',
+]);
 
-/** One token at a time, each consumed once: a quoted identifier, a word, or one other character. */
-const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|\s+|[\s\S]/y;
+/** What a parenthesis opens with when it is a query: the name after its `)` is its alias. */
+const QUERIES: ReadonlySet<string> = new Set(['select', 'values', 'with']);
+
+/** One token at a time, each consumed once: a quoted identifier, a word, a cast, or a character. */
+const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|::|\s+|[\s\S]/y;
 
 /** One call the text makes: its name lowercased, and whether a schema qualified it. */
 export interface CallMade {
@@ -58,8 +71,8 @@ export interface CallMade {
 
 /**
  * Every call `scanned` (literals and comments blanked) makes, in order. One pass, linear: a name is
- * a call when the next token that is not whitespace is `(` — unless `into`, `copy` or `as` came
- * before it, where a `(` opens a column list (`insert into t (id)`, `as u(id)`).
+ * a call when the next token that is not whitespace is `(`, unless what came before it makes that a
+ * column list (`insert into t (id)`, `as u(id)`, `(values (1)) v(id)`) or a size (`::numeric(10,2)`).
  */
 export function callsIn(scanned: string): readonly CallMade[] {
   const made: CallMade[] = [];
@@ -67,18 +80,26 @@ export function callsIn(scanned: string): readonly CallMade[] {
   let qualified = false;
   let lead = '';
   let previous = '';
+  /** The first word in each parenthesis still open, and in the one closed last. */
+  const opened: string[] = [];
+  let closed = '';
   TOKEN.lastIndex = 0;
   while (TOKEN.lastIndex < scanned.length) {
     const token = TOKEN.exec(scanned)?.[0] ?? '';
     if (/^\s/.test(token)) continue;
-    if (token === '(' && name !== undefined && !COLUMN_LIST_LEADS.has(lead)) {
+    if (token === '(' && name !== undefined && !NO_CALL_LEADS.has(lead)) {
       made.push({ name, qualified });
     }
+    if (token === '(') opened.push('');
+    else if (token === ')') closed = opened.pop() ?? '';
+    else if (previous === '(') opened[opened.length - 1] = token.toLowerCase();
     const word = token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token;
     const isName = token.startsWith('"') || /^[A-Za-z_]/.test(token);
     name = isName ? word.toLowerCase() : undefined;
     qualified = isName && previous === '.';
-    if (isName && !qualified) lead = previous.toLowerCase();
+    if (isName && !qualified) {
+      lead = previous === ')' && QUERIES.has(closed) ? 'as' : previous.toLowerCase();
+    }
     previous = token;
   }
   return made;

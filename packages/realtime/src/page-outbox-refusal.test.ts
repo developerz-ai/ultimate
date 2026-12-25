@@ -40,7 +40,8 @@ beforeEach(() => {
     init: RequestInit,
   ) => {
     const key = new Headers(init.headers).get('idempotency-key') ?? '';
-    sent.push(key);
+    // No key: the outbox asking who answers here (`outbox-send.ts`), which is no write.
+    if (key !== '') sent.push(key);
     const answer = (answers.get(key) ?? ok)();
     // What a browser's `fetch` answers with no network: the outbox's input, not this test's verdict.
     return answer === 'dropped' ? Promise.reject(new TypeError('fetch failed')) : answer;
@@ -159,17 +160,13 @@ describe('an answer that will never change', () => {
 
 describe('an answer that is only "not now"', () => {
   const NOT_NOW: readonly (readonly [string, () => Answer])[] = [
-    ['the first attempt still running', () => problem(409, 'X_IDEMPOTENCY_CONFLICT')],
-    ['a reservation a retry took over', () => problem(409, 'X_IDEMPOTENCY_RESERVATION_LOST')],
     ['a page older than the server', () => problem(409, 'X_BUILD_SKEW')],
     ["a proxy's own 409", () => new Response('<h1>conflict</h1>', { status: 409 })],
-    ["a gateway's 502", () => new Response('bad gateway', { status: 502 })],
     [
       'a server that names its delay',
       () => problem(503, 'X_OVERLOADED', { headers: { 'retry-after': '5' } }),
     ],
     ['a rate limit', () => problem(429, 'X_RATE_LIMITED', { headers: { 'retry-after': '5' } })],
-    ['no answer at all', () => 'dropped'],
   ];
 
   for (const [what, answer] of NOT_NOW) {
@@ -188,6 +185,39 @@ describe('an answer that is only "not now"', () => {
       await outbox.replay();
       expect(sent.slice(4)).toEqual(['note:1', 'note:2']);
       expect(outbox.size).toBe(0);
+    });
+  }
+});
+
+// Nobody of the app's said the write did not run, so it may be saved, and the server remembers its key
+// for a day. `page-outbox-promise.test.ts` holds what that means against a server that does.
+describe('an answer that leaves the write in doubt', () => {
+  const IN_DOUBT: readonly (readonly [string, () => Answer])[] = [
+    ['the first attempt still running', () => problem(409, 'X_IDEMPOTENCY_CONFLICT')],
+    ['a reservation a retry took over', () => problem(409, 'X_IDEMPOTENCY_RESERVATION_LOST')],
+    ["a gateway's 502", () => new Response('bad gateway', { status: 502 })],
+    // A maintenance page, a sign-in wall in front of the app: it answers whoever asks, and so here.
+    ["a proxy's own page, with a 200", () => new Response('<h1>back soon</h1>', { status: 200 })],
+    ['no answer at all', () => 'dropped'],
+  ];
+
+  for (const [what, answer] of IN_DOUBT) {
+    // was: '<what> keeps the write at the head for as long as it lasts, then all are sent'
+    test(`${what} keeps the write at the head for a day; then it is reported, never sent again`, async () => {
+      const { outbox } = await queued(2);
+      answers.set('note:1', answer);
+      answers.set('', answer);
+      for (const at of [0, HOUR_MS, 21 * HOUR_MS]) {
+        clock = 1_000 + at;
+        await outbox.replay();
+      }
+      expect(sent).toEqual(['note:1', 'note:1', 'note:1']);
+      expect(left(outbox)).toEqual(['note:1', 'note:2']);
+      expect(outbox.refused()).toEqual([]);
+      clock = 1_000 + FAULT_PATIENCE_MS;
+      await outbox.replay();
+      expect(sent.slice(3)).toEqual(['note:2']);
+      expect(outbox.refused()).toMatchObject([{ key: 'note:1', mayHaveLanded: true }]);
     });
   }
 });
@@ -219,7 +249,8 @@ describe('a 5xx nobody has explained', () => {
     const first = await queued(2, disk);
     answers.set('note:1', () => problem(500, 'X_DB_STATEMENT_FAILED'));
     await first.outbox.replay();
-    clock = 1_000 + FAULT_PATIENCE_MS - 1;
+    // The last ask must reach the server while it knows the key, by a clock that may be off.
+    clock = 1_000 + FAULT_PATIENCE_MS - 2 * HOUR_MS - 1;
     const second = page(disk);
     await second.outbox.replay();
     expect(left(second.outbox)).toEqual(['note:1', 'note:2']);
@@ -227,8 +258,12 @@ describe('a 5xx nobody has explained', () => {
     const third = page(disk);
     await third.outbox.replay();
     expect(left(third.outbox)).toEqual([]);
-    expect(third.outbox.refused().map((one) => one.error.code)).toEqual(['X_DB_STATEMENT_FAILED']);
-    expect(third.warned).toEqual(['X_DB_STATEMENT_FAILED']);
+    // Not asked again, so not the server's answer of now: that nobody knows, and what was said last.
+    const [told] = third.outbox.refused();
+    expect(told).toMatchObject({ key: 'note:1', mayHaveLanded: true });
+    expect(told?.error.code).toBe('X_CLIENT_TRANSPORT_FAILED');
+    expect(told?.error.cause).toContain('X_DB_STATEMENT_FAILED');
+    expect(third.warned).toEqual(['X_CLIENT_TRANSPORT_FAILED']);
     expect(sent.at(-1)).toBe('note:2');
   });
 

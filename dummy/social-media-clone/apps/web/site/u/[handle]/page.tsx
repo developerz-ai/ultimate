@@ -11,11 +11,11 @@
 
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
-import { Icon, Link } from '@ultimat3/ui';
+import { EmptyState, Icon, Link } from '@ultimat3/ui';
 import { iconArrowRight } from '@ultimat3/ui/icons/arrow-right';
 import { iconUserSearch } from '@ultimat3/ui/icons/user-search';
 import { AppShell } from '../../../shared/ui/app-shell';
-import { EmptyState } from '../../../shared/ui/empty-state';
+import { day } from '../../../shared/ui/day';
 import { PageHeading } from '../../../shared/ui/page-heading';
 import { PostCard } from '../../../shared/ui/post-card';
 import { type ProfileView, publicProfile } from '../service';
@@ -52,10 +52,6 @@ export const config = defineRoute<ProfileData>({
     };
   },
 });
-
-/** Formatted with an explicit zone. There is no ambient default, anywhere, on purpose. */
-const day = (value: Date): string =>
-  new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(value);
 
 /** First character of the display name. Decorative — the name is rendered right beside it. */
 const initialOf = (name: string): string => (name.at(0) ?? '').toUpperCase();
@@ -98,7 +94,7 @@ export function Page(props: { readonly data: ProfileData; readonly url?: string 
 
       {posts.length === 0 ? (
         <EmptyState
-          glyph={iconUserSearch}
+          icon={<Icon glyph={iconUserSearch} />}
           title={t('site.profile.posts.empty')}
           description={t('site.profile.posts.emptyHelp')}
         />
@@ -109,7 +105,6 @@ export function Page(props: { readonly data: ProfileData; readonly url?: string 
               <PostCard
                 body={post.body}
                 publishedAt={post.publishedAt}
-                published={day(post.publishedAt)}
                 likeCount={post.likeCount}
                 commentCount={post.commentCount}
               />

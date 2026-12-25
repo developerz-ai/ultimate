@@ -1,10 +1,7 @@
 // The inbox, rendered.
 //
-// This exists because the screen used to THROW on the path it takes every single time: it reached
-// for `@ultimat3/ui`'s `EmptyState`, which calls `useUi()`, which needs a registered Solid runtime
-// that a server render through the inert JSX factory does not have (X_UI_RUNTIME_MISSING). The seed
-// creates no notifications, so the empty branch is the only branch — and the route is gated, so
-// nobody could open it and find out.
+// The seed gives the demo user three rows, so an empty inbox is what a person who just signed up
+// sees and nobody opening the demo does.
 //
 // The page module is imported DYNAMICALLY: Bun loads a file's static imports before executing any
 // of them, so a static import would compile before `@ultimat3/render` installs the `.tsx` loader.

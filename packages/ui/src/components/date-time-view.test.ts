@@ -55,6 +55,17 @@ describe('dateTimeView', () => {
     expect(berlin.text).not.toBe(auckland.text);
   });
 
+  test("`timeStyle: 'none'` prints the day alone, and a `dateStyle` alone still prints a time", () => {
+    const view = { value: INSTANT, locale: 'en-GB', timeZone: 'Pacific/Auckland' } as const;
+    // The next day in Auckland: the day is the zone's, whatever is printed beside it.
+    expect(dateTimeView({ ...view, dateStyle: 'long', timeStyle: 'none' })).toEqual({
+      dateTime: INSTANT,
+      text: '27 July 2026',
+    });
+    expect(dateTimeView({ ...view, timeStyle: 'none' }).text).toBe('27 Jul 2026');
+    expect(dateTimeView({ ...view, dateStyle: 'long' }).text).toContain('09:30');
+  });
+
   test('accepts Date, ISO string, and epoch millis identically', () => {
     const millis = Date.parse(INSTANT);
     expect(toIsoInstant(new Date(millis))).toBe(INSTANT);

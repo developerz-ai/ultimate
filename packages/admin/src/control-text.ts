@@ -4,20 +4,22 @@
 
 import { numeric } from '@ultimat3/schema';
 import type { AdminField } from './fields';
+import { amountOf, amountText, redrawnAmount, writtenIn } from './money-text';
 import { type WidgetContext, type WidgetProps, widgetProps } from './widget-value';
 
+/** The text, and for money the two parts posted beside it. */
 export interface ControlText {
   readonly text: string;
   /** Money only: the currency posted beside the amount. */
   readonly currency?: string;
-  /** Money only: the decimal places the amount counts in, when they are not the currency's own. */
+  /** Money only: how the amount is written (`AmountText.scale` says it in full). */
   readonly scale?: string;
 }
 
 /** The posted name of a money field's currency, beside the minor-unit amount under the field's own. */
 export const currencyFieldOf = (field: string): string => `${field}.currency`;
 
-/** The posted name of a money field's scale: hidden beside an amount that is stored with one. */
+/** The posted name of how a money field's amount is written (`AmountText.scale`), hidden beside it. */
 export const scaleFieldOf = (field: string): string => `${field}.scale`;
 
 /** The posted name of the box that clears a stored secret, beside the input that replaces it. */
@@ -46,17 +48,16 @@ const lines = (text: string): string => text.replace(/\r\n?/g, '\n');
 export const isThreeState = (field: AdminField): boolean =>
   field.widget === 'checkbox' && field.nullable === true;
 
-/** The text one control is drawn with, read off the props its widget renders. */
-export function controlText(field: AdminField, props: WidgetProps): ControlText {
+/**
+ * The text one control is drawn with, read off the props its widget renders. `locale` is whose
+ * notation an amount is written in; without one it is minor units.
+ */
+export function controlText(field: AdminField, props: WidgetProps, locale?: string): ControlText {
   switch (props.widget) {
     case 'number-input':
       return { text: props.value === null ? '' : String(props.value) };
     case 'money':
-      return {
-        text: props.value === null ? '' : String(props.value.minor),
-        currency: props.value?.currency ?? field.currency ?? '',
-        ...(props.value?.scale === undefined ? {} : { scale: String(props.value.scale) }),
-      };
+      return amountText(props.value, props.value?.currency ?? field.currency ?? '', locale);
     case 'checkbox':
       return { text: props.unset === true && isThreeState(field) ? '' : String(props.value) };
     case 'datetime': {
@@ -77,8 +78,19 @@ export function controlText(field: AdminField, props: WidgetProps): ControlText 
 const UNFORMATTED: WidgetContext = { timeZone: 'UTC', locale: 'en' };
 
 /** The text the control of `field` is drawn with over a stored `value`. */
-export const drawnText = (field: AdminField, value: unknown): ControlText =>
-  controlText(field, widgetProps(field, value, UNFORMATTED));
+export const drawnText = (field: AdminField, value: unknown, locale?: string): ControlText =>
+  controlText(field, widgetProps(field, value, UNFORMATTED), locale);
+
+/** The same, in the notation `given` was posted in: what it would say had nobody touched it. */
+export const drawnLike = (field: AdminField, value: unknown, given: ControlText): ControlText =>
+  drawnText(field, value, writtenIn(given));
+
+/** What a refused post is drawn with again: exactly what was typed, or `undefined` for the stored value. */
+export const redrawnText = (
+  field: AdminField,
+  typed: ControlText,
+  locale: string,
+): ControlText | undefined => (field.widget === 'money' ? redrawnAmount(typed, locale) : typed);
 
 /** One control's whole answer. An empty amount has no currency or scale to differ by. */
 export const partsOf = (said: ControlText): readonly string[] =>
@@ -184,11 +196,7 @@ export function meaningOf(field: AdminField, given: ControlText): unknown {
     case 'number-input':
       return numberOf(raw);
     case 'money':
-      return {
-        minor: numberOf(raw),
-        currency: given.currency ?? '',
-        ...(given.scale === undefined ? {} : { scale: numberOf(given.scale) }),
-      };
+      return amountOf(given);
     case 'datetime':
       // `datetime-local` posts `YYYY-MM-DDTHH:mm` and the control says UTC beside the box; a
       // calendar date stays the `YYYY-MM-DD` string its column holds.

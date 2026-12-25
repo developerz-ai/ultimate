@@ -11,14 +11,12 @@
  */
 
 import { useT } from '@postly/i18n';
-import { PostCard } from '@postly/ui';
 import type { JSX } from '@solidjs/web';
 import { defineRoute } from '@ultimat3/render';
 import { ld } from '@ultimat3/seo';
 import { DateTime } from '@ultimat3/ui';
 import { Show } from 'solid-js';
 import { queries } from '../../../shared/client';
-import { blogHref, toCardPost } from '../../../shared/entities';
 import { memberName } from '../../../shared/member-name';
 import { oneRow } from '../../../shared/rows';
 import { tag } from '../../../shared/tags';
@@ -101,7 +99,12 @@ export function Page(props: { readonly data: BlogPost }): JSX.Element {
             {t('site.blog.by', { name: memberName(t, props.data.authorName) })}
             <Show when={props.data.publishedAt}>
               {(publishedAt) => (
-                <DateTime value={publishedAt()} timeZone={viewer().zone} dateStyle="long" />
+                <DateTime
+                  value={publishedAt()}
+                  timeZone={viewer().zone}
+                  dateStyle="long"
+                  timeStyle="none"
+                />
               )}
             </Show>
           </p>
@@ -112,8 +115,6 @@ export function Page(props: { readonly data: BlogPost }): JSX.Element {
 
       <aside class={styles.related}>
         <a href="/blog">{t('site.blog.backToBlog')}</a>
-        {/* Same card component the authed feed uses — one mapping, two surfaces, zero JS here. */}
-        <PostCard post={toCardPost(props.data)} href={blogHref(props.data)} zone={viewer().zone} />
       </aside>
     </main>
   );

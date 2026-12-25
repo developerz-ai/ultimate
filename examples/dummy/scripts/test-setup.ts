@@ -50,7 +50,7 @@ export interface SeedRow {
  * signature would have made those compile and proved nothing — the prefix is the fact, so it is
  * the prefix that carries the type.
  *
- * A label with no entity prefix (`plans` has no seeded id; `user:…` labels are userId VALUES, not
+ * A label with no entity prefix (`plans` has no seeded id; `user:…` labels are account ids, not
  * rows) still answers `SeedRow`, because nothing here knows what it is.
  */
 export type SeedRowFor<Label extends string> = Label extends `member:${string}`
@@ -166,18 +166,16 @@ const createSeed = async (): Promise<(name: string) => SeedHandle> => {
 };
 
 /**
- * A member row is the actor: same org, and its membership role is the authz role.
- *
- * `id` is the MEMBER row's id, never `userId`. Postly's identity is the membership —
- * `AppActor.id` is a `MemberId`, `memberOf()` reads the member id straight off `actor.id`, and
- * `posts.authorId` holds a member id — so an actor minted from the user id owns nothing it wrote
- * and `mayPublish` denies its author their own draft.
+ * A member row is the actor, as `postlyActor` mints one from a session: the account that holds the
+ * seat, its org, its membership role as the authz role, and the seat itself as the `memberId` fact,
+ * which is what `posts.authorId` names.
  */
 const actorFor = (member: SeedRow): Actor =>
   userActor({
-    id: member.id,
+    id: String(member['userId']),
     orgId: String(member['orgId']),
     roles: [String(member['role'])],
+    facts: { memberId: member.id },
   });
 
 /**

@@ -9,15 +9,18 @@ import {
   randomHex,
   type SealKeySource,
   seal,
+  timingSafeEqual,
 } from '@ultimat3/core';
 import type { Auth, LoginResult } from './auth';
 import { type AuthError, mfaChallengeInvalid, mfaCodeRejected, mfaRequired } from './errors';
 import { openLoginAttempt } from './login-attempt';
 import { recoveryCodeHash, TOTP_DIGITS, verifyTotp } from './mfa';
 import { openTotpSecret } from './mfa-secret';
+import { keepOnlyIf, passwordHashOf } from './password-proof';
 import { resolveActor } from './policy-bridge';
 import { accountKey } from './rate-limit';
 import { createSession, sessionCookie } from './session';
+import { sha256Hex } from './tokens';
 
 /** Bound into the seal's tag: a value sealed for anything else does not open as a challenge. */
 export const MFA_CHALLENGE_PURPOSE = 'auth:mfa-challenge';
@@ -30,6 +33,28 @@ interface MfaChallenge {
   /** Makes two challenges for one user at one instant different values. */
   readonly nonce: string;
   readonly expiresAtMs: number;
+  /**
+   * `passwordDigest` of every hash the account's password had when this was opened, whichever door
+   * opened it: a password change ends every challenge, as it ends every session. Absent from one the
+   * previous release sealed, which is five minutes old at most and finishes as it did there.
+   */
+  readonly passwords?: readonly string[] | undefined;
+}
+
+/** What a challenge says of the password: neither it nor its hash. `null` is no password. */
+const passwordDigest = (hash: string | null): string => sha256Hex(hash ?? '');
+
+const isDigests = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === 'string');
+
+export interface MfaChallengeOptions {
+  /**
+   * The stored hash the first leg was proven against, and the stronger one of the same password if it
+   * stored one: the refusal this makes is a throw, and a transaction around it takes that hash back.
+   * Omitted, the row is read: right for a first leg that proved no password, and for one that did only
+   * when nothing can have changed it since.
+   */
+  readonly passwordHashes?: readonly (string | null)[] | undefined;
 }
 
 /**
@@ -42,11 +67,14 @@ export async function mfaChallengeRequired(
   auth: Auth,
   userId: string,
   keys: SealKeySource = {},
+  { passwordHashes: proven }: MfaChallengeOptions = {},
 ): Promise<AuthError> {
+  const held = proven ?? [(await auth.adapter.findUserById(userId))?.passwordHash ?? null];
   const challenge: MfaChallenge = {
     userId,
     nonce: randomHex(16),
     expiresAtMs: auth.clock.now().getTime() + MFA_CHALLENGE_TTL_MS,
+    passwords: [...new Set(held.map(passwordDigest))],
   };
   return mfaRequired(
     await seal(JSON.stringify(challenge), { ...keys, purpose: MFA_CHALLENGE_PURPOSE }),
@@ -70,14 +98,15 @@ async function openChallenge(
     throw mfaChallengeInvalid();
   }
   if (!isJsonObject(parsed)) throw mfaChallengeInvalid();
-  const { userId, nonce, expiresAtMs } = parsed;
+  const { userId, nonce, expiresAtMs, passwords } = parsed;
   if (typeof userId !== 'string' || typeof nonce !== 'string' || typeof expiresAtMs !== 'number') {
     throw mfaChallengeInvalid();
   }
   // The server's clock decides. `>=` on a number that is not one is false, so a NaN is refused
   // by asking the question the way round that fails closed.
   if (!(auth.clock.now().getTime() < expiresAtMs)) throw mfaChallengeInvalid();
-  return { userId, nonce, expiresAtMs };
+  if (passwords !== undefined && !isDigests(passwords)) throw mfaChallengeInvalid();
+  return { userId, nonce, expiresAtMs, passwords };
 }
 
 export interface CompleteMfaOptions extends SealKeySource {
@@ -108,6 +137,10 @@ export async function completeMfa(
   const challenge = await openChallenge(auth, challengeToken, options);
   const user = await auth.adapter.findUserById(challenge.userId);
   if (user === null || user.disabledAt !== null || user.mfaSecret === null) {
+    throw mfaChallengeInvalid();
+  }
+  const held = passwordDigest(user.passwordHash);
+  if (challenge.passwords?.some((one) => timingSafeEqual(one, held)) === false) {
     throw mfaChallengeInvalid();
   }
 
@@ -153,6 +186,12 @@ export async function completeMfa(
     ip,
     userAgent: options.userAgent,
     mfaSatisfied: true,
+  });
+  // After the session, for the reason `login` asks there: a reset may have landed since the read.
+  await keepOnlyIf(auth, issued, async () => {
+    const now = passwordHashOf(await auth.adapter.findUserById(user.id));
+    const same = now !== undefined && timingSafeEqual(passwordDigest(now), held);
+    if (!same) throw mfaChallengeInvalid();
   });
   return {
     actor: resolveActor({ kind: 'user', user, session: issued.session }),

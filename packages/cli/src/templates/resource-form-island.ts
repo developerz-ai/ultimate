@@ -98,6 +98,12 @@ ${shape.columns.map((column) => `    readonly ${column.name}: string;`).join('\n
 
 type SaveState = 'idle' | 'saved' | 'failed';
 
+/**
+ * The same text again this soon is a double click, and each click would store a row. Never a lock: an
+ * edited form is another row, and a save that stalls can be tried again.
+ */
+const DOUBLE_CLICK_MS = 1_000;
+
 ${integerHelper(shape)}/**
  * Presentation only: the action this submits to owns validation server-side, so the form never
  * re-implements the invariant — a blank ${labelOf(shape)} fails at the boundary, not in the DOM.
@@ -110,22 +116,26 @@ function ${feature.pascal}FormBody(props: ${feature.pascal}FormProps): JSX.Eleme
   // What each control holds: one signal per column, so typing in one never re-sets another.
 ${formSignals(shape)}
   const [state, setState] = createSignal<SaveState>('idle');
+  let last = { text: '', at: 0 };
 
   // A refusal and a request that never got a response both REJECT here — the transport turns a
   // non-2xx into its code and an offline \`fetch\` into X_CLIENT_TRANSPORT_FAILED — and both are the
   // outcome \`retry\` exists for. Without the catch the rejection escapes \`void send()\` unhandled.
   // The body is the create action's input: the entity's own columns${forMoney(shape, MONEY_NOTE)}.
   const send = async (): Promise<void> => {
+    const save = { text: '', at: performance.now() };
     try {
-      await clientTransport({
-        method: 'POST',
-        url: props.endpoint,
-        body: {
+      const body = {
 ${formBody(shape)}
-        },
-      });
+      };
+      save.text = JSON.stringify(body);
+      if (save.text === last.text && save.at - last.at < DOUBLE_CLICK_MS) return;
+      last = save;
+      await clientTransport({ method: 'POST', url: props.endpoint, body });
       setState('saved');
     } catch {
+      // Not saved: the same text again is a second try, never a double click.
+      save.text = '';
       setState('failed');
     }
   };
@@ -302,10 +312,16 @@ ${postedBody(shape, `First ${feature.camel}`)}
     // The outcome \`retry\` is FOR. A \`fetch\` that rejects produces no answer, so without the
     // catch in \`send\` the status line stays on its last value and the rejection escapes.
     networkFails = true;
+    // Another text: the one just saved, sent again this soon, is a double click.
+    const field = mounted().find('input[aria-label="${columnLabel(labelOf(shape))}"]');
+    if (field !== null) field.value = 'Another ${feature.camel}';
+    expect(mounted().fire(field, 'input')).toBe(true);
     expect(mounted().fire('form', 'submit', { preventDefault: () => {} })).toBe(true);
     await statusSettled(mounted());
 
-    expect(mounted().text('[data-role="status"]')).toBe('That did not save. Try again.');
+    expect(mounted().text('[data-role="status"]')).toBe(
+      'Not saved. Check what you entered, then try again.',
+    );
   });
 });
 
@@ -354,7 +370,7 @@ ${forMoney(shape, "  currency: 'USD',\n")}  labels: {
 ${labelLines(shape, '    ')}
     submit: 'Save',
     saved: 'Saved',
-    retry: 'That did not save. Try again.',
+    retry: 'Not saved. Check what you entered, then try again.',
   },
 } satisfies ${feature.pascal}FormProps;
 
@@ -377,7 +393,7 @@ export const ${feature.camel}FormStates = defineIslandStates({
 ${labelLines(shape, '          ', true)}
           submit: 'Änderungen speichern',
           saved: 'Änderungen gespeichert',
-          retry: 'Das konnte nicht gespeichert werden. Bitte erneut versuchen.',
+          retry: 'Nicht gespeichert. Bitte die Eingaben prüfen und erneut versuchen.',
         },
       } satisfies ${feature.pascal}FormProps,
     },

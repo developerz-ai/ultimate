@@ -8,6 +8,7 @@ import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import type { PostgresClient } from '@ultimat3/db';
 import { dbExecutor, postgresClient, raw } from '@ultimat3/db';
 import { nowMs } from './clock';
+import type { JobDriver } from './driver';
 import { postgresJobDriver } from './driver-pg';
 import { SQL_JOBS_TABLE } from './driver-pg-sql';
 import { redisJobDriver } from './driver-redis';
@@ -63,7 +64,21 @@ export async function postgresSimStore(url: string): Promise<LiveSimStore> {
           return rows;
         },
       };
-      const driver = postgresJobDriver({ executor: timed, clock });
+      const pg = postgresJobDriver({ executor: timed, clock });
+      const driver: JobDriver = {
+        ...pg,
+        // A run taken over comes without its steps, which the worker then lists
+        // (`driver-pg-claim-takeover.live.test.ts`): listed here, so the calls compare with memory's.
+        claim: async (asked) => {
+          const rows = await pg.claim(asked);
+          return Promise.all(
+            rows.map(async (row) => ({
+              ...row,
+              steps: row.steps ?? (await pg.steps.list(row.runId)),
+            })),
+          );
+        },
+      };
       const relays = new Map<string, ReturnType<typeof postgresOutboxStore>>();
       const outbox = (relayId: string) => {
         const store =

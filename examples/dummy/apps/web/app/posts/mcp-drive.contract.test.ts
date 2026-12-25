@@ -30,9 +30,9 @@ interface Member {
 }
 
 /**
- * An MCP agent acting on behalf of a signed-in member — same id, org and roles the direct-call
+ * An MCP agent acting on behalf of a signed-in member — same id, org, roles and seat the direct-call
  * actor below carries, `kind: 'agent'` instead of `'user'`. `memberOf()` in `@postly/core`
- * reads those three fields structurally, so this is authz-equivalent to `actorFor()` in
+ * reads those structurally, so this is authz-equivalent to `actorFor()` in
  * `scripts/test-setup.ts`; it differs only in the one axis a real policy is allowed to see —
  * this call came from an agent, not a browser session. It is what a real bearer-token resolution
  * for `mcp.route` will build once Postly issues agent tokens (tracked separately —
@@ -45,9 +45,10 @@ interface Member {
  */
 const agentFor = (member: Member) => ({
   actor: agentActor({
-    id: String(member['userId'] ?? member.id),
+    id: String(member.userId),
     orgId: String(member['orgId']),
     roles: [String(member['role'])],
+    facts: { memberId: member.id },
   }),
   scopes: new Set<string>(),
 });

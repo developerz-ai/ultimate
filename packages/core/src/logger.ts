@@ -5,7 +5,7 @@
 import { adapterSlot } from './adapter-slot';
 import { assert } from './assert';
 import { type Clock, liveClock } from './clock';
-import { renderCauseValue } from './error-render';
+import { renderCauseValue, spellFix } from './error-render';
 import { subscribed } from './instrument';
 import { publishRecord } from './logger-record';
 import { INVALID_DATE, type LogFields, redactFields, redactionGeneration } from './logger-redact';
@@ -305,14 +305,16 @@ function withProcessChild(fields: Record<string, unknown>): Record<string, unkno
 const RESERVED_KEYS: ReadonlySet<string> = new Set(['ts', 'level', 'msg']);
 
 /**
- * The caller's fields with any reserved key moved to `field.<key>`. Spread after `level`, a field
+ * The caller's fields as a line holds them: a `fix` spelt as the reader of this process runs it, and
+ * any reserved key moved to `field.<key>`. Spread after `level`, a field
  * `{ level: 'debug' }` turned an `error` line into a `debug` one, so a level-filtered alert never
  * saw it. Renamed rather than dropped: the value is still evidence.
  */
 function unreserved(fields: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
-    out[RESERVED_KEYS.has(key) ? `field.${key}` : key] = value;
+    out[RESERVED_KEYS.has(key) ? `field.${key}` : key] =
+      key === 'fix' && typeof value === 'string' ? spellFix(value) : value;
   }
   return out;
 }

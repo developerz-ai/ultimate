@@ -103,7 +103,8 @@ describe.skipIf(url === '')('live · the auth reads that must not scan', () => {
       }
     }
     for (const statement of SEED) await client.execute(raw(statement));
-  });
+    // Past Bun's five seconds on a machine that is busy: the seed alone took 5.6 s on one.
+  }, 60_000);
 
   afterAll(async () => {
     await client.close();

@@ -5,8 +5,8 @@
 import { ERASED_MEMBER_NAME } from '@postly/domain';
 import { useT } from '@postly/i18n';
 import type { ActionAnswer } from '@ultimat3/action';
-import { FORM_KEY_FIELD } from '@ultimat3/action';
 import { ctxOf, runWithContext } from '@ultimat3/core';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { expect, renderRoute, unitTest } from '@ultimat3/testing';
 import { demoActorFor } from '../../auth/demo-actor';
 import * as page from './page';
@@ -38,7 +38,7 @@ const POST_ROW = {
   comments: Array.from({ length: 11 }, (_, index) => comment(index + 1)),
 };
 
-/** The route with `load` answered here: a unit test has no request to forward a cookie from. */
+/** The route with its read answered here, for the tests that are about the markup. */
 const route = { ...page, config: { ...page.config, load: () => Promise.resolve(POST_ROW) } };
 
 const text = async (): Promise<string> =>
@@ -181,4 +181,23 @@ unitTest('an erased author renders as a former member, never as the placeholder'
   ).text;
   expect(rendered).toContain('by Former member');
   expect(rendered).not.toContain(`by ${ERASED_MEMBER_NAME}`);
+});
+
+unitTest('load reads a post of the acting org; another org’s id is a 404', async ({ seed }) => {
+  const { tenancy } = await seed('dev').pick({ tenancy: 'post:tenancy' });
+  const at = {
+    url: `https://example.test/posts/${tenancy.id}`,
+    params: { id: tenancy.id },
+    // The page reads what a native form left behind (`useActionAnswer`), so it runs in a request.
+    cookies: {},
+  };
+  const { data } = await runWithContext(ctxOf({ actor: demoActorFor('kenji') }), () =>
+    renderRoute(page, at),
+  );
+  expect(data.title).toBe(tenancy.title);
+  expect(data.authorName).toBe('Ada Okonjo');
+  expect(data.comments).toHaveLength(1);
+  await expect(
+    runWithContext(ctxOf({ actor: demoActorFor('mara') }), () => renderRoute(page, at)),
+  ).rejects.toMatchObject({ code: 'X_NOT_FOUND' });
 });

@@ -84,8 +84,8 @@ describeLive('live · postgres · the shared rate-limit store', () => {
     expect(purged).toBeGreaterThanOrEqual(1);
     const rows = await sql.unsafe('select key from x_rate_limit order by key', []);
     const keys = (rows as { readonly key: string }[]).map((row) => row.key);
-    expect(keys).toContain('held');
-    expect(keys).not.toContain('forgettable');
+    expect(keys).toContain('rl2:held');
+    expect(keys).not.toContain('rl2:forgettable');
   });
 
   // The peek runs on every request to a required route, so it must agree with the memory store AND
@@ -113,7 +113,7 @@ describeLive('live · postgres · the shared rate-limit store', () => {
       );
     }
     const row = (await sql.unsafe('select tokens, last_ms from x_rate_limit where key = $1', [
-      'peeked',
+      'rl2:peeked',
     ])) as { tokens: number; last_ms: string }[];
     expect(Number(row[0]?.tokens)).toBe(0);
     expect(Number(row[0]?.last_ms)).toBe(1_000);

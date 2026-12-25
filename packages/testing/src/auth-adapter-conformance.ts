@@ -7,6 +7,7 @@ import { test } from 'bun:test';
 import { AUTH_ADAPTER_CREDENTIAL_CHECKS } from './auth-adapter-conformance-credentials';
 import { AUTH_ADAPTER_MFA_CHECKS } from './auth-adapter-conformance-mfa';
 import { AUTH_ADAPTER_PASSKEY_CHECKS } from './auth-adapter-conformance-passkeys';
+import { AUTH_ADAPTER_RACE_CHECKS } from './auth-adapter-conformance-races';
 import { AUTH_ADAPTER_SESSION_CHECKS } from './auth-adapter-conformance-sessions';
 import type { AuthAdapterCheck, AuthAdapterSubject } from './auth-adapter-conformance-support';
 import { AUTH_ADAPTER_USER_CHECKS } from './auth-adapter-conformance-users';
@@ -21,6 +22,7 @@ export const AUTH_ADAPTER_CHECKS: readonly AuthAdapterCheck[] = [
   ...AUTH_ADAPTER_SESSION_CHECKS,
   ...AUTH_ADAPTER_CREDENTIAL_CHECKS,
   ...AUTH_ADAPTER_PASSKEY_CHECKS,
+  ...AUTH_ADAPTER_RACE_CHECKS,
 ];
 
 export const authAdapterConformance: SharedExamples<

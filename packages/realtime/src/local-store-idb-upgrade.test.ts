@@ -2,9 +2,10 @@
 // and `blocked` was a hard failure: on any bump, a new tab fell back to memory — and an offline
 // write queued there was gone with the tab.
 
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { UltimateError } from '@ultimat3/core';
 import { fakeIndexedDb } from './idb-fake-fixture';
+import type { IdbFactoryLike } from './idb-types';
 import { openLocalStore } from './local-store-idb';
 
 const quiet = (): { warn: (error: UltimateError) => void; warned: UltimateError[] } => {
@@ -72,6 +73,36 @@ test("another tab's upgrade closes this tab's connection instead of blocking it"
   idb.versionChange();
 
   expect(idb.connections[0]?.closed).toBe(true);
+});
+
+// A browser whose storage is broken fires nothing at all: no error, no `blocked`. The page's outbox waits
+// for the disk, so a write made on it was neither sent nor refused. Not before a minute: a slow disk may
+// hold older writes, and a page that stopped waiting sends the new ones first.
+test('an open that never answers is given up on: memory, and the page is told', async () => {
+  const armed: { readonly run: () => void; readonly ms: number }[] = [];
+  const timing = spyOn(globalThis, 'setTimeout').mockImplementation(((
+    run: () => void,
+    ms: number,
+  ) => {
+    armed.push({ run, ms });
+    return armed.length;
+  }) as unknown as typeof setTimeout);
+  try {
+    const { warn, warned } = quiet();
+    const dead: IdbFactoryLike = {
+      open: () => ({}) as ReturnType<IdbFactoryLike['open']>,
+    };
+    const opening = openLocalStore({ indexedDB: dead, warn });
+    await turns();
+    expect(armed).toHaveLength(1);
+    expect(armed[0]?.ms).toBe(60_000);
+    armed[0]?.run();
+    expect((await opening).kind).toBe('memory');
+    expect(warned.map((error) => error.code)).toEqual(['X_LOCAL_STORE_UNAVAILABLE']);
+    expect(warned[0]?.cause).toContain('no answer');
+  } finally {
+    timing.mockRestore();
+  }
 });
 
 test('a non-finite bound is refused where the store is opened', async () => {

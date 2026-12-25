@@ -22,12 +22,26 @@ export interface LoginIdentity {
   /** The ACCOUNT bucket — prefixed apart from an email's, so the two namespaces never meet. */
   readonly key: string;
   readonly find: () => Promise<AuthUser | null>;
+  /**
+   * The account `find` answered, as it is now, by the read that found it: an adapter is asked nothing
+   * this sign-in did not ask already. By id where its address changed since.
+   */
+  readonly again: (userId: string) => Promise<AuthUser | null>;
 }
 
 export function loginIdentity(auth: Auth, input: LoginInput): LoginIdentity {
+  const byId = (id: string) => auth.adapter.findUserById(id);
   if (input.handle === undefined) {
     const email = normaliseEmail(input.email);
-    return { key: accountKey(email), find: () => auth.adapter.findUserByEmail(email) };
+    const find = () => auth.adapter.findUserByEmail(email);
+    return {
+      key: accountKey(email),
+      find,
+      async again(userId) {
+        const now = await find();
+        return now?.id === userId ? now : await byId(userId);
+      },
+    };
   }
   const handles = auth.handles;
   if (handles === undefined) throw handlesUndeclared();
@@ -36,7 +50,8 @@ export function loginIdentity(auth: Auth, input: LoginInput): LoginIdentity {
     key: `account-handle:${handle}`,
     async find() {
       const id = await handles(handle);
-      return id === null ? null : await auth.adapter.findUserById(id);
+      return id === null ? null : await byId(id);
     },
+    again: byId,
   };
 }

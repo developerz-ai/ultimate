@@ -4,7 +4,7 @@
 // and the bytes and the header are the vendor's: no vendor verifier ships (axiom 8).
 
 import { hmac, timingSafeEqual } from '@ultimat3/core';
-import { webhookSignatureInvalid } from './errors';
+import { webhookSignatureInvalid } from './errors-webhook';
 import { assertWebhookSecrets } from './webhook-verify';
 
 export interface BodyHmacOptions {

@@ -132,9 +132,11 @@ const OFFLINE_IMAGE=${image};
 const OFFLINE_FONT=${font};
 const OFFLINE_LOCALES=${JSON.stringify(locales)};
 const OFFLINE_NAV_HEADER=${JSON.stringify(CLIENT_NAVIGATION_HEADER)};
+// A visit is the browser's own navigation or the client router's; its prefetch is a guess.
+function isVisit(req){return req.mode==='navigate'||req.headers.get(OFFLINE_NAV_HEADER)==='soft'}
 async function offlineFallback(req){
   const c=await caches.open(PRECACHE);
-  if(req.mode==='navigate'||req.headers.get(OFFLINE_NAV_HEADER)==='soft'){
+  if(isVisit(req)){
     const seg=new URL(req.url).pathname.split('/')[1];
     if(OFFLINE_LOCALES.indexOf(seg)!==-1){const l=await c.match('/'+seg+OFFLINE_DOC);if(l)return l}
     const d=await c.match(OFFLINE_DOC);if(d)return d

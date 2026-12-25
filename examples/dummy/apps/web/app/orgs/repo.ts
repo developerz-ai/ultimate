@@ -22,14 +22,16 @@ import { CROSS_TENANT_SCOPE, crossTenant } from '@ultimat3/entity';
  */
 export const orgById = (orgId: OrgId): Promise<Org | null> => db.orgs.where({ id: orgId }).one();
 
-export const memberCount = (orgId: OrgId): Promise<number> => db.members.where({ orgId }).count();
+/** The seats an org fills: everyone who joined and every invite still open. Who left fills none. */
+export const memberCount = (orgId: OrgId): Promise<number> =>
+  db.members.where({ orgId, active: true }).count();
 
 export const memberById = (orgId: OrgId, id: MemberId): Promise<Member | null> =>
   db.members.where({ orgId, id }).one();
 
 export const insertMember = (row: {
   orgId: OrgId;
-  userId: string;
+  userId: string | null;
   email: string;
   name: string;
   role: MemberRole;
@@ -78,12 +80,26 @@ const everyRow = async (batches: AsyncIterable<readonly Member[]>): Promise<read
 /** The org's owners who gave a phone: who a quota alert is texted to. `(orgId, role)` is indexed. */
 export const textableOwners = async (orgId: OrgId): Promise<readonly Member[]> =>
   (
-    await everyRow(db.members.where({ orgId, role: 'owner' }).orderBy('id').inBatches(MEMBER_BATCH))
+    await everyRow(
+      db.members
+        .where({ orgId, role: 'owner', active: true })
+        .orderBy('id')
+        .inBatches(MEMBER_BATCH),
+    )
   ).filter((member) => member.phone !== null);
 
-/** Everyone who asked for mail. The partial index on `tz` is what makes this cheap. */
+/**
+ * Everyone who asked for mail and holds their seat: an address that was only invited has accepted
+ * nothing, and is mailed nothing the org writes.
+ */
 export const digestRecipients = (orgId: OrgId): Promise<readonly Member[]> =>
-  everyRow(db.members.where({ orgId, digestOptIn: true }).orderBy('id').inBatches(MEMBER_BATCH));
+  everyRow(
+    db.members
+      .where({ orgId, digestOptIn: true })
+      .andWhere('userId', 'is-not-null', null)
+      .orderBy('id')
+      .inBatches(MEMBER_BATCH),
+  );
 
 /**
  * Who this read is, and it is not the worker: a job's actor carries the org its `tenant` declared,
@@ -114,6 +130,7 @@ export const allDigestRecipients = (): Promise<readonly Member[]> =>
         everyRow(
           db.members
             .where({ digestOptIn: true })
+            .andWhere('userId', 'is-not-null', null)
             .orderBy('orgId')
             .orderBy('id')
             .inBatches(MEMBER_BATCH),
@@ -132,21 +149,18 @@ export interface SessionMember {
 }
 
 /**
- * The member a session's user IS — `x_users.id` is the member's id, as passkeys and `x exercise`
- * key it — read before the request knows its org, which is the second and last read in Postly that
- * spans tenants: the session names a person, and only the person's row names the org. Three
- * statements, each by key; `null` for an identity no org has seated.
+ * The member an account holds the seat of, by `members.userId` and nothing else. Read before the
+ * request knows its org, which is the second and last read in Postly that spans tenants: the
+ * session names an account, and only the seat names the org. Three statements, each by key; `null`
+ * for an account no org has seated.
  */
-export const sessionMember = (id: string): Promise<SessionMember | null> =>
+export const sessionMember = (userId: string): Promise<SessionMember | null> =>
   withChildContext({ actor: sessionResolver }, () =>
-    crossTenant(
-      'a session names a member before the request knows the org they act in',
-      async () => {
-        const member = await db.members.where({ id }).one();
-        if (member === null) return null;
-        const org = await orgById(toOrgId(member.orgId));
-        if (org === null) return null;
-        return { member, org, seatsUsed: await memberCount(toOrgId(member.orgId)) };
-      },
-    ),
+    crossTenant('a session names an account before the request knows its org', async () => {
+      const member = await db.members.where({ userId }).one();
+      if (member === null) return null;
+      const org = await orgById(toOrgId(member.orgId));
+      if (org === null) return null;
+      return { member, org, seatsUsed: await memberCount(toOrgId(member.orgId)) };
+    }),
   );

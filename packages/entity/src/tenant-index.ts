@@ -1,6 +1,6 @@
 // The indexes nobody declares, and the ONE rule for when one is already served: `(tenant, primary
 // key)` — the shape of every scoped read, `where org_id = $1 order by id` — and each column's own
-// index (`.references()`, `.index()`), which another index leading with that column makes a second
+// index (`.references()`, `.tenant()`), which another index leading with that column makes a second
 // copy every write pays for (`coveringIndexOf`, E9).
 
 import { indexName } from './index-name';

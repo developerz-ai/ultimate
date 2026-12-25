@@ -1472,8 +1472,11 @@ sync-node roll). Three rules, each pinned by a failing-first test:
   `live-replicator-write.test.ts`.
 - **The heartbeat drops a socket only after an UNANSWERED beat** (`Heartbeat.#answered`). A hidden
   tab's chained timer runs about once a minute; measured from the last frame, every late tick read
-  an answered socket as two windows dead and redialled. `client-heartbeat.test.ts`. Not changed:
-  the engine's port reaper (`REAP_AFTER_BEATS`) still judges a tab's beats on the tab's timers.
+  an answered socket as two windows dead and redialled. `client-heartbeat.test.ts`. Not changed
+  then: the engine's port reaper, which judged a tab's beats on the tab's timers. Since 2026-12-24 a silent
+  port is asked first (`ping`, a message being no timer) and a reaped one is told `bye`; an engine that
+  holds a drain slot answers an `open` with a close; `update-available` is forgotten at each node
+  `hello`; a worker script that errors is replaced by the in-page engine.
 
 ## 2026-10-29 — a read hook answers what moved, once, and only to whom it moved
 

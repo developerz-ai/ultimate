@@ -2,7 +2,7 @@
 // dozen lines of `Bun.serve`, so the spawn, the readiness poll, the restart-as-deploy and the
 // refusal all run for real without a database. The database half is `e2e-app.test.ts`'s.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp and no recursive remove.
 import { mkdtempSync, rmSync } from 'node:fs';
 // why: the fixture's state is read back over HTTP, and inside `bun test` the testing preload
@@ -12,7 +12,8 @@ import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
-import { E2E_APP_STOP_MS, inherited, READY_PROBE_MS, spawnE2eApp } from './e2e-spawn';
+import { answersReady, E2E_APP_STOP_MS, inherited, READY_PROBE_MS, spawnE2eApp } from './e2e-spawn';
+import { loopbackFree } from './free-port';
 
 /** Answers `/readyz`, and `/env` with what it was spawned with — the facts a test can read. */
 const SERVER = `
@@ -248,6 +249,71 @@ describe('spawnE2eApp', () => {
 
   test("the stop budget covers the app's own drain at its defaults, then the kill", () => {
     expect(E2E_APP_STOP_MS).toBeGreaterThan(25_000);
+  });
+});
+
+// `x dev` binds `localhost`, and in a container whose only IPv6 address is `::1` that is `::1` alone,
+// while `node:http` given the name dials `127.0.0.1` alone: a 200 to `curl`, "never ready" here.
+describe('unit · the readiness probe asks every address localhost may be', () => {
+  const V4 = '127.0.0.1';
+  const V6 = '::1';
+  const listening: { stop(closeActive?: boolean): unknown }[] = [];
+  afterEach(() => {
+    for (const server of listening.splice(0)) server.stop(true);
+  });
+  const answer = (hostname: string, port: number, status: number, seen: string[] = []): number => {
+    const server = Bun.serve({
+      hostname,
+      port,
+      fetch(request) {
+        seen.push(`${request.headers.get('host') ?? ''}${new URL(request.url).pathname}`);
+        return new Response('', { status });
+      },
+    });
+    listening.push(server);
+    return server.port ?? 0;
+  };
+  const noV6 = !(() => {
+    try {
+      Bun.serve({ hostname: V6, port: 0, fetch: () => new Response() }).stop(true);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  test('an app on 127.0.0.1 alone is ready, asked for by the name it serves', async () => {
+    const seen: string[] = [];
+    const port = answer(V4, 0, 200, seen);
+    expect(await answersReady(port)).toBe(true);
+    expect(seen).toEqual([`localhost:${String(port)}/readyz`]);
+  });
+
+  test.skipIf(noV6)('an app on ::1 alone is ready, asked for by the same name', async () => {
+    const seen: string[] = [];
+    const port = answer(V6, 0, 200, seen);
+    expect(await answersReady(port)).toBe(true);
+    expect(seen).toEqual([`localhost:${String(port)}/readyz`]);
+  });
+
+  // Red on any dual-stack machine with a probe that dials the name: it takes the first answer.
+  test.skipIf(noV6)('whichever address the app is on, the other one never hides it', async () => {
+    for (const [app, other] of [
+      [V4, V6],
+      [V6, V4],
+    ] as const) {
+      const port = answer(app, 0, 200);
+      answer(other, port, 503);
+      expect({ app, ready: await answersReady(port) }).toEqual({ app, ready: true });
+    }
+  });
+
+  test('nobody listening, or an app that says 503, is not ready', async () => {
+    const port = answer(V4, 0, 503);
+    expect(await answersReady(port)).toBe(false);
+    listening.pop()?.stop(true);
+    expect(loopbackFree(port)).toBe(true);
+    expect(await answersReady(port)).toBe(false);
   });
 });
 

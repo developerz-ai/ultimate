@@ -20,14 +20,15 @@ interface Member {
 }
 
 /**
- * An agent acting for a member, keyed by the MEMBER id — Postly's actor identity (`actorFor`), so
- * `postPublish`'s authorship half sees the draft's author when the approved call runs.
+ * An agent acting for a member: their account on their seat, as `actorFor` mints the person, so the
+ * approval sees one principal and `postPublish`'s authorship half sees the draft's author.
  */
 const agentFor = (member: Member) => ({
   actor: agentActor({
-    id: member.id,
+    id: String(member.userId),
     orgId: String(member['orgId']),
     roles: [String(member['role'])],
+    facts: { memberId: member.id },
   }),
   scopes: new Set<string>(),
 });
@@ -63,14 +64,14 @@ afterEach(() => {
 const b64url = (bytes: ArrayBuffer): string =>
   new Uint8Array(bytes).toBase64({ alphabet: 'base64url', omitPadding: true });
 
-/** A device key for `memberId`, its public half registered in the app's approver registry. */
-const deviceKeyFor = async (memberId: string) => {
+/** A device key for the account `userId`, its public half registered in the app's approver registry. */
+const deviceKeyFor = async (userId: string) => {
   const key = (await crypto.subtle.generateKey('Ed25519', true, [
     'sign',
     'verify',
   ])) as CryptoKeyPair;
   const publicKey = b64url(await crypto.subtle.exportKey('raw', key.publicKey));
-  Bun.env[APPROVER_KEYS_ENV] = JSON.stringify({ [memberId]: [publicKey] });
+  Bun.env[APPROVER_KEYS_ENV] = JSON.stringify({ [userId]: [publicKey] });
   return async (payload: string): Promise<string> =>
     b64url(await crypto.subtle.sign('Ed25519', key.privateKey, new TextEncoder().encode(payload)));
 };
@@ -95,7 +96,7 @@ test('publishPost is gated: an agent asks, a person approves, the repeat publish
     confirmAgentPublish.as(agentFor(bruno).actor, { id, decision: 'approve', arguments: args }),
   ).rejects.toBeUltimateError('X_FORBIDDEN');
 
-  const sign = await deviceKeyFor(ada.id);
+  const sign = await deviceKeyFor(String(ada.userId));
   const viewed = await confirmAgentPublish.as(actorFor(ada), { id, decision: 'view' });
   expect(viewed).toMatchObject({ tool: 'publishPost', status: 'pending', arguments: args });
   const approved = await confirmAgentPublish.as(actorFor(ada), {
@@ -143,7 +144,7 @@ test('the requester, a non-approver and an unregistered key approve nothing', as
   const asked = textOf(await postlyMcp().server.handle(publishCall(args), agentFor(ada)));
   const id = UUID.exec(asked)?.[1] ?? expect.unreachable(`no confirmation id in: ${asked}`);
   const viewed = await confirmAgentPublish.as(actorFor(ada), { id, decision: 'view' });
-  const signAsAda = await deviceKeyFor(ada.id);
+  const signAsAda = await deviceKeyFor(String(ada.userId));
   const signature = await signAsAda(viewed.signingPayload);
   const approve = (actor: ReturnType<typeof actorFor>, signed: string) =>
     confirmAgentPublish.as(actor, {

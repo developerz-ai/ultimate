@@ -6,16 +6,20 @@
 // person who is not blocked answers with the same pair rather than an error.
 
 import type { JSX } from '@solidjs/web';
+import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { t } from '@ultimat3/i18n';
 import { Button } from '@ultimat3/ui';
 
 export interface UnblockFormProps {
   readonly userId: string;
+  /** The page's `useFormKey()`: a double click is one answer. */
+  readonly formKey?: string | null | undefined;
 }
 
 export function UnblockForm(props: UnblockFormProps): JSX.Element {
   return (
     <form method="post" action="/api/users/unblock">
+      <input type="hidden" name={FORM_KEY_FIELD} value={props.formKey ?? ''} />
       <input type="hidden" name="userId" value={props.userId} />
       <Button type="submit" size="sm" variant="secondary">
         {t('app.friends.unblock')}

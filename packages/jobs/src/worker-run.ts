@@ -20,6 +20,7 @@ import { createRunSignal } from './run-signal';
 import type { EventLookup } from './steps';
 import type { FleetSlots } from './worker-fleet-slots';
 import { handBack } from './worker-hand-back';
+import { takenOverSteps } from './worker-takeover';
 
 export interface RunClaimedOptions {
   readonly driver: JobDriver;
@@ -216,6 +217,16 @@ export async function runClaimedJob(options: RunClaimedOptions): Promise<JobExec
     // request that queued it) when the row carries a trace. That link is what `04-jobs.md`
     // promised: without it a checkout's `chargeCard` opens a fresh root two seconds later.
     const parent = parseTraceparent(claimed.traceparent);
+    const run =
+      claimed.steps === undefined
+        ? {
+            ...claimed,
+            steps: await takenOverSteps(driver, claimed, {
+              patienceMs: visibilityTimeoutMs,
+              signal: signal.signal,
+            }),
+          }
+        : claimed;
     // Admitted after its whole window: the queue may have handed the row on, so the body never
     // starts here — thrown before `started`, the row goes back if it is still this claim's.
     if (heartbeat.lost()) throw heartbeat.signal.reason;
@@ -227,7 +238,7 @@ export async function runClaimedJob(options: RunClaimedOptions): Promise<JobExec
         startedAt = performance.now();
         return executeJob({
           driver: settlingStops(driver, heartbeat.stop),
-          claimed,
+          claimed: run,
           // `args.lease` is this heartbeat: a body that outruns its renewal timer renews by hand.
           handle: withLease(handle, jobLease(heartbeat)),
           ctx,

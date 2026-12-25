@@ -337,3 +337,25 @@ export function renderMetaRecord(
  * and the unit a length rule counts in are the same code, not two files that agree today.
  */
 export { describeValue } from '@ultimat3/schema';
+
+type FixSpelling = (fix: string) => string;
+
+const spellings: FixSpelling[] = [];
+
+/**
+ * How THIS process's reader runs a cited `x …`. Every `fix:` is written with a bare `x`, and an app
+ * has no global one, so its CLI installs a speller that answers `bunx x …`. What a SERVER prints
+ * goes through `spellFix`; `fixFor` and `format()` do not, because `UltimateError` is in every
+ * island and a browser prints no command (`page-errors-bundle.test.ts`). Answers the undo, which
+ * removes this install and no later one.
+ */
+export function installFixSpelling(spell: FixSpelling): () => void {
+  spellings.push(spell);
+  return () => {
+    const at = spellings.lastIndexOf(spell);
+    if (at !== -1) spellings.splice(at, 1);
+  };
+}
+
+/** `fix` as the newest install spells it, or as it was written. Server side only. */
+export const spellFix = (fix: string): string => spellings.at(-1)?.(fix) ?? fix;
