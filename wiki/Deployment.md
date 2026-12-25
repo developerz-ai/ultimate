@@ -449,8 +449,9 @@ other build serves either, and a tab mid-roll that already started its worker ke
 ## Behind a proxy — `TRUSTED_PROXY_HOPS`
 
 `TRUSTED_PROXY_HOPS` counts the proxies that **append** to `x-forwarded-for` between the client and
-`web`/`sync` → [Configuration](Configuration). Unset trusts no proxy header. Proxies treat the two
-headers differently, and the reader follows that:
+`web`/`sync` → [Configuration](Configuration). Unset trusts no proxy header: behind a proxy every
+visitor then has the proxy's address, and they all share one allowance for scripts and styles.
+Proxies treat the two headers differently, and the reader follows that:
 
 | Header | What proxies do | What the framework reads |
 |---|---|---|

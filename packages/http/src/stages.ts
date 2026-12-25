@@ -36,7 +36,7 @@ import { compose, type Middleware } from './middleware';
 import { navigationGate, redirectForRouter } from './navigation';
 import { overlayResponse } from './overlay';
 import { resolvePreferences } from './preferences';
-import type { RateLimiter } from './rate-limit';
+import { type RateLimiter, rateLimiter } from './rate-limit';
 import {
   refuseExhaustedAddress,
   spendRequestBuckets,
@@ -112,6 +112,9 @@ export interface StageRunnersInput {
 /** The stage table, closed over one pipeline's config, routes, hooks and limiter. */
 export const stageRunners = (input: StageRunnersInput): Record<StageName, StageRun> => {
   const { config, hooks, limiter } = input;
+  // What a route marked `rateLimitScope: 'process'` is counted in. No store named: a memory of its
+  // own, beside the installed one and never instead of it.
+  const processLimiter = rateLimiter({ config: config.rateLimit });
   const wrapped = new Map<Route, RouteHandler>();
   const wrap = compose(input.middleware);
   for (const route of input.table.routes) wrapped.set(route, wrap(route.handler));
@@ -224,7 +227,7 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
     'rate-limit': async (_request, ctx) => {
       await spendRequestBuckets(
         ctx,
-        limiter,
+        ctx.route?.meta.rateLimitScope === 'process' ? processLimiter : limiter,
         config.rateLimit,
         ctx.route?.meta.name ?? UNMATCHED_ROUTE,
       );

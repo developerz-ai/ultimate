@@ -60,12 +60,9 @@ export interface McpOAuthClient {
   begin(serverUrl: string): Promise<McpOAuthStart>;
   exchange(
     handshake: McpOAuthHandshake,
-    callback: {
-      readonly code: string;
-      readonly state: string;
-      /** The callback's `iss`, `null` when it has none. Left out, it is not judged. */
-      readonly iss?: string | null;
-    },
+    callback: { readonly code: string; readonly state: string },
+    /** Who answered: the callback's `iss`, `null` when it has none. Left out, it is not judged. */
+    from?: { readonly iss: string | null },
   ): Promise<McpOAuthTokens>;
   refresh(
     handshake: Pick<McpOAuthHandshake, 'resource' | 'tokenEndpoint'>,
@@ -245,12 +242,12 @@ export function mcpOAuthClient(options: McpOAuthClientOptions): McpOAuthClient {
       };
     },
 
-    exchange(handshake, callback) {
+    exchange(handshake, callback, from) {
       // The one gate between a redirect and a token: a forged callback carries another state.
       if (!timingSafeEqual(handshake.state, callback.state)) {
         return Promise.reject(refused(handshake.tokenEndpoint, 'came back with another state'));
       }
-      if (callback.iss !== undefined && !mcpIssuerMatches(handshake, callback.iss)) {
+      if (from !== undefined && !mcpIssuerMatches(handshake, from.iss)) {
         const why = 'came back without the issuer the person was sent to';
         return Promise.reject(refused(handshake.tokenEndpoint, why));
       }
