@@ -25,8 +25,15 @@ test('any other message the worker posts is not an update', () => {
   expect(announcedBuild(null, 'build-1')).toBeNull();
 });
 
-/** `mount()` over a page with this service worker container; what the banner did, in its order. */
-function mountedOver(container: object | undefined): void {
+/** `mount()` over a page with this service worker container, then its disposer: what it drew. */
+function mountedOver(container: object | undefined): readonly unknown[] {
+  const drawn: unknown[] = [];
+  const element = () => ({
+    setAttribute: () => undefined,
+    addEventListener: () => undefined,
+    append: () => undefined,
+    dataset: {},
+  });
   const [realNavigator, realDocument] = [
     Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
     Object.getOwnPropertyDescriptor(globalThis, 'document'),
@@ -37,13 +44,19 @@ function mountedOver(container: object | undefined): void {
   };
   const stand = (value: object) => ({ configurable: true, value });
   Object.defineProperty(globalThis, 'navigator', stand({ serviceWorker: container }));
-  Object.defineProperty(globalThis, 'document', stand({ querySelector: () => null }));
+  Object.defineProperty(
+    globalThis,
+    'document',
+    stand({ querySelector: () => null, createElement: element }),
+  );
   try {
-    mount({} as HTMLElement, { label: 'A new version is live.', action: 'Reload' })();
+    const el = { append: (node: unknown) => drawn.push(node) } as unknown as HTMLElement;
+    mount(el, { label: 'A new version is live.', action: 'Reload' })();
   } finally {
     put('navigator', realNavigator);
     put('document', realDocument);
   }
+  return drawn;
 }
 
 test('mounting, it asks the worker for the build it has announced already, listening first', () => {
@@ -55,6 +68,25 @@ test('mounting, it asks the worker for the build it has announced already, liste
   });
   // The disposer lets go of the worker, which outlives the page.
   expect(steps).toEqual(['message', { type: APP_UPDATE_AVAILABLE }, 'no more message']);
+});
+
+test('a second notice adds no second offer', () => {
+  type Hear = (event: { readonly data: unknown }) => void;
+  const hearing = new Set<Hear>();
+  const say = (to: string): void => {
+    for (const hear of [...hearing]) hear({ data: { type: APP_UPDATE_AVAILABLE, to } });
+  };
+  const drawn = mountedOver({
+    addEventListener: (_type: string, hear: Hear) => hearing.add(hear),
+    removeEventListener: (_type: string, hear: Hear) => hearing.delete(hear),
+    controller: {
+      postMessage: () => {
+        say('build-2');
+        say('build-3');
+      },
+    },
+  });
+  expect(drawn).toHaveLength(1);
 });
 
 test('a page no worker controls yet, or a browser without one, is asked nothing', () => {

@@ -356,17 +356,17 @@ production Solid, `As of 2026-08`:
 | `render(() => <p>hello</p>, el)` — the floor, before an author writes a line | 12,588 |
 | a signal, a button and reactive text | 13,663 |
 | `settings.island.tsx`, the heaviest island this repo ships | 17,797 |
-| one directive's hydration runtime at `hydrate: 'idle'`, what an `app/` island gets from `defaultHydrate` | 2,290 |
-| the same at `'interaction'`, which is what an island route declaring no `hydrate` gets | 2,199 |
+| one directive's hydration runtime at `hydrate: 'idle'`, what an `app/` island gets from `defaultHydrate` | 2,284 |
+| the same at `'interaction'`, which is what an island route declaring no `hydrate` gets | 2,193 |
 
-17,797 + 2,290 = **20,087** — the heaviest island this repo ships, plus the costlier of the two
+17,797 + 2,284 = **20,081** — the heaviest island this repo ships, plus the costlier of the two
 runtimes an app pays without writing a number down. `idle` became the costlier on 2026-09-22, when
 it learned to catch a press made before it mounted and replay it through the same `catchUp` as
 `interaction`; what each has grown by since, and why, is in the test named below.
-`DEFAULT_ISLAND_HYDRATE` is `'interaction'` ([`route.ts:34`](src/route.ts)) at 2,199.
+`DEFAULT_ISLAND_HYDRATE` is `'interaction'` ([`route.ts:34`](src/route.ts)) at 2,193.
 
-The default is **20,480** (20kb), the next whole kilobyte above that number: 393 B of headroom,
-and under 2× 20,087 — so a route that bundles the same
+The default is **20,480** (20kb), the next whole kilobyte above that number: 399 B of headroom,
+and under 2× 20,081 — so a route that bundles the same
 island twice is still refused. All three clauses are assertions in
 [`island-budget.test.ts`](src/island-budget.test.ts)'s `DEFAULT_ISLAND_JS_BYTES` block, against the
 measured table above; a default that stopped clearing the floor, or stopped being a ceiling, is red.
@@ -555,6 +555,7 @@ would paper over the contradiction.
 | `el.__x` set, neither marker | **importing** — the chunk was requested, `mount()` has not settled |
 | `data-x-mounted=""` | **running** — `mount()` resolved |
 | `data-x-failed="<message>"` | **failed** — `mount()` rejected or its chunk never arrived, and this is why |
+| `data-x-failed="404"` | **failed** — the server refused the chunk with this status, so the value is not always a message |
 
 `el.__x` is assigned when `import()` is *called*, so on its own it cannot tell a chunk still
 downloading from one whose `mount()` threw — and the second is the half that gates a deploy. Both
@@ -566,7 +567,7 @@ mounts. The runtime asks by itself too, `As of 2026-12`: it looks at the chunk's
 three seconds, and while nobody answers there, or a `5xx` does, it looks again after twice as long, up
 to a pause of 16 to 48 s: one question a pause for each script, however many islands wait for it. So an
 island whose script a restart cut off comes back when the server does. A `retry-after` is waited for. A
-`4xx` is final after one more import, and the marker then holds the status: `[data-x-failed='404']` is an
+`4xx` is final after one more import, and the marker then holds the status, also after a later press: `[data-x-failed='404']` is an
 island a deploy took away, which a stylesheet can answer with no script. A `mount()` that threw is not
 run again.
 `ISLAND_MOUNTED_ATTRIBUTE` and `ISLAND_FAILED_ATTRIBUTE` are exported so a reader (`x shot`, an app's own test) names them once.

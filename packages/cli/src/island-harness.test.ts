@@ -94,7 +94,9 @@ async function mountedBy(html: string): Promise<unknown> {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   try {
-    await import(`data:text/javascript,${encodeURIComponent(scripts.runtime)}`);
+    // An address of its own: a module already imported under one is not run again.
+    const once = `${scripts.runtime}\n// ${crypto.randomUUID()}`;
+    await import(`data:text/javascript,${encodeURIComponent(once)}`);
     return await promise;
   } finally {
     for (const [name, held] of real) {

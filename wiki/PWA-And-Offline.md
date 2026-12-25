@@ -141,8 +141,8 @@ carries no `X-Ultimate-Build`, so skew is read off the answer: another build's d
 **The notice is posted once, so a banner asks as it mounts**, `As of 2026-12`. An island whose script
 came late had no listener yet when the worker took over, and its page was never offered the reload.
 Post `{ type: APP_UPDATE_MESSAGE }` to `navigator.serviceWorker.controller` after adding the `message`
-listener; the worker answers that page with the same message, naming the newest build it knows of.
-Compare `to` with the page's own build as before: a page that is current is told its own.
+listener; the worker answers that page with the same message, naming the build the server answered
+with last. Compare `to` with the page's own build as before: a page that is current is told its own.
 
 The banner's own script can be the one a deploy took away. The hydration runtime then marks the island
 `data-x-failed="404"`, and nothing else on the page can speak: render the offer to reload inside the

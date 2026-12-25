@@ -53,8 +53,9 @@ export const IDLE_HYDRATE_TIMEOUT_MS = 2_000;
 export const ISLAND_MOUNTED_ATTRIBUTE = 'data-x-mounted';
 
 /**
- * Set by the runtime when `mount()` REJECTED, to the error's message. A failed island and one still
- * loading are the two states an agent most needs to tell apart, and with a success marker alone
+ * Set by the runtime when `mount()` REJECTED, to the error's message, or when the chunk never
+ * arrived: to the status the server refused it with (`404`), else to the import's message. A failed
+ * island and one still loading are the two states an agent most needs to tell apart, and with a success marker alone
  * they are the same absence.
  */
 export const ISLAND_FAILED_ATTRIBUTE = 'data-x-failed';
@@ -175,12 +176,12 @@ if(!p&&(p=document.querySelector('script[data-x-props="'+el.getAttribute('data-x
 p=JSON.parse(p&&p.textContent||'{}');
 return el.__x=import(e).then(m=>m.mount(el,p),x=>{el.__r=1;ask(el,e);throw x}).then(
 r=>{el.removeAttribute(F);el.setAttribute('${ISLAND_MOUNTED_ATTRIBUTE}','');return r},
-x=>{el.setAttribute(F,x&&x.message||'1');throw x})}
+x=>{el.setAttribute(F,el.__r&&el.__a>9?el.__a:x&&x.message||'1');throw x})}
 var F='${ISLAND_FAILED_ATTRIBUTE}',ws={};
 function ask(el,e){el.__a>3||(el.__a=-~el.__a,ws[e]?ws[e].push(el):look(e,1,0,ws[e]=[el]))}
 function look(e,w,s,q){setTimeout(()=>{q.some(l=>l.__r)?fetch(e).then(r=>{
 s=r.headers.get('retry-after')*1e3||0;if(r.status>499)throw s;
-setTimeout(()=>{ws[e]=0;q.forEach(l=>{r.ok||(l.__a=9);boot(l).catch(()=>r.ok||l.__r&&l.setAttribute(F,r.status))})},s)
+setTimeout(()=>{ws[e]=0;q.forEach(l=>{r.ok||(l.__a=r.status);boot(l).catch(()=>{})})},s)
 }).catch(s=>look(e,w<16?w*2:w,+s||0,q)):ws[e]=0},s+w*(1e3+2e3*Math.random()))}
 function each(s,f){document.querySelectorAll(s).forEach(el=>el.__v||f(el,el.__v=1))}
 `.trim();

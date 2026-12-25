@@ -279,7 +279,13 @@ test('a page whose scripts a deploy took away says so, and offers the reload', a
   await e2eBrowser().session.addInitScript(HOLD_ISLANDS);
   await page.goto('/feed');
   const outdated = page.getByText('This page is out of date.');
-  expect(await outdated.isVisible()).toBe(false);
+  // An island that is only waited for, as behind every restart, says nothing of the kind.
+  const waitedFor = await page.evaluate(() => {
+    const banner = document.querySelector('[data-x-entry*="update-banner"]');
+    banner?.setAttribute('data-x-failed', 'Failed to fetch');
+    return banner !== null;
+  });
+  expect([waitedFor, await outdated.isVisible()]).toEqual([true, false]);
 
   // The addresses of a build nobody serves any more: every island of the page is gone for good.
   const unmarked = await page.evaluate(() => {
@@ -308,7 +314,9 @@ test('an island whose script a deploy cut off comes back, and offers the reload'
   const deployed = deploy.newBuild();
   // Nobody answers any more, and only now does the page ask for its islands: all are refused.
   const unmarked = await page.evaluate(async () => {
+    const limit = performance.now() + 10_000;
     for (let gone = false; !gone; ) {
+      if (performance.now() > limit) return ['the server never went away'];
       gone = await fetch('/readyz', { cache: 'no-store' }).then(
         () => false,
         () => true,

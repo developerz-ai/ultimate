@@ -325,6 +325,25 @@ test('a script that is gone for good leaves its status in the mark, one that is 
   expect([String(p.root.getAttribute('data-x-failed')), p.waiting()]).toEqual(['404', 0]);
 });
 
+test('a script that is gone keeps its status through a press, and through the next view', async () => {
+  const pressed = await page('interaction', []);
+  pressed.answering(404);
+  await pressed.press();
+  await pressed.pass();
+  await pressed.pass();
+  expect(String(pressed.root.getAttribute('data-x-failed'))).toBe('404');
+  await pressed.press();
+  expect([pressed.asked(), String(pressed.root.getAttribute('data-x-failed'))]).toEqual([3, '404']);
+
+  const seen = await page('visible', []);
+  seen.answering(404);
+  await seen.scroll();
+  await seen.pass();
+  await seen.pass();
+  await seen.scroll();
+  expect([seen.asked(), String(seen.root.getAttribute('data-x-failed'))]).toEqual([3, '404']);
+});
+
 test('a script that came after a 404 and whose mount threw keeps the reason it threw', async () => {
   const p = await page('idle', ['gone', 'throws']);
   p.answering(404);
@@ -334,6 +353,7 @@ test('a script that came after a 404 and whose mount threw keeps the reason it t
   expect(p.root.getAttribute('data-x-failed')).toBe('mount threw');
 });
 
+// was: "with no connection the look finds nothing, and a press asks; one that came first wins"
 test('a press that came first wins: the waiting look asks nothing', async () => {
   const pressed = await page('idle', ['gone', 'ok']);
   await pressed.idle();
@@ -342,6 +362,22 @@ test('a press that came first wins: the waiting look asks nothing', async () => 
   expect([pressed.asked(), pressed.mounts(), pressed.pressed()]).toEqual([2, 1, 1]);
   await pressed.pass();
   expect([pressed.looked.length, await pressed.pass(), pressed.asked()]).toEqual([1, undefined, 2]);
+});
+
+test('a look that found nobody waiting is over: the next island of that script gets its own', async () => {
+  const p = await page('interaction', ['gone', 'ok', 'gone', 'ok'], 2);
+  const next = p.more[0] ?? expect.unreachable('the page has two islands');
+  await p.press();
+  await p.press();
+  await p.pass();
+  expect([p.asked(), p.mounts(), p.waiting()]).toEqual([2, 1, 0]);
+  next.fire('click', { target: next });
+  await settle();
+  expect([p.asked(), p.waiting()]).toEqual([3, 1]);
+  p.answering(200);
+  await p.pass();
+  await p.pass();
+  expect([p.asked(), p.mounts()]).toEqual([4, 2]);
 });
 
 test('visible: scrolled back into view, or pressed, it asks again; mounted, it is let go of', async () => {

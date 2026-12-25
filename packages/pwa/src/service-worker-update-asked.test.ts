@@ -39,6 +39,34 @@ describe('a page asks the worker for the newest build', () => {
     expect(await asked(sw)).toEqual([{ type: APP_UPDATE_MESSAGE, to: 'build-3' }]);
   });
 
+  test('a server on its way out that answers in between leaves no offer behind', async () => {
+    const sw = worker();
+    const told = async (build: string): Promise<unknown[]> => {
+      const page = new Response('page', { headers: { 'x-ultimate-build': build } });
+      await sw.respondNavigate('/news', Promise.resolve(page));
+      return asked(sw);
+    };
+    expect(await told('build-1')).toEqual([{ type: APP_UPDATE_MESSAGE, to: 'build-1' }]);
+    expect(await told('build-2')).toEqual([{ type: APP_UPDATE_MESSAGE, to: 'build-2' }]);
+    // Nor is the next real one missed for it.
+    expect(await told('build-3')).toEqual([{ type: APP_UPDATE_MESSAGE, to: 'build-3' }]);
+  });
+
+  test('a request the page makes itself tells it too, a cached copy does not', async () => {
+    const sw = worker();
+    let build = 'build-2';
+    sw.answerWith(() => new Response('page', { headers: { 'x-ultimate-build': build } }));
+    await sw.request('/news');
+    build = 'build-3';
+    await sw.request('/news?page=2');
+    expect(await asked(sw)).toEqual([{ type: APP_UPDATE_MESSAGE, to: 'build-3' }]);
+    // Offline, the first page comes from the cache, with the build it was stored under.
+    sw.answerWith(() => Promise.reject(new TypeError('Failed to fetch')));
+    const kept = await sw.request('/news');
+    expect(kept.headers.get('x-ultimate-build')).toBe('build-2');
+    expect(await asked(sw)).toEqual([{ type: APP_UPDATE_MESSAGE, to: 'build-3' }]);
+  });
+
   test('so does one the server refused as stale', async () => {
     const sw = worker();
     sw.answerWith((request) =>
