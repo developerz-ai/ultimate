@@ -184,6 +184,31 @@ describe('stalledOutput', () => {
 });
 
 describe('the deadline a timeout names', () => {
+  // A CI job of ten minutes and a step of fifteen on a slow runner: the job went first, and its log
+  // named nothing.
+  test('the end of the run, with no advice to raise a number that did not bind', () => {
+    const cut = { ms: 420_000, declaredMs: 900_000, pace: 1.5, within: 420_000 };
+    const hung = expiry({
+      inFlight: [{ command: ['bun', 'test'], output: 'a.live.test.ts:\n', runningMs: 420_000 }],
+    });
+    const finding = stepTimeoutFinding('live', cut, hung, 'bun run verify');
+    expect(finding.cause).toContain(
+      "within its 420000 ms deadline (the declared 900000 ms at this machine's pace, ×1.5, cut to what was left of the 420000 ms this run has), so",
+    );
+    expect(finding.cause).toContain('still running when it was stopped: a.live.test.ts');
+    expect(finding.fix).toStartWith('bun test ./a.live.test.ts ');
+    expect(finding.meta).toMatchObject({ deadlineMs: 420_000, within: 420_000 });
+    const outgrew = expiry({
+      finished: { runs: 4, slowestMs: 90_000 },
+      inFlight: [{ command: PARALLEL, output: '', runningMs: 60_000 }],
+    });
+    for (const seen of [hung, outgrew]) {
+      const { fix } = stepTimeoutFinding('live', cut, seen, 'bun run verify');
+      expect(fix).toContain('--shard');
+      expect(fix).not.toContain('x.verify.json');
+    }
+  });
+
   // A stated 1500000 ms at pace 1e9 is cut to the longest timer: dividing that back by the pace
   // said the declared number was 2 ms, and the fix told the reader to raise it above the cap.
   test('a capped deadline names the number written, never one divided back out of the cap', () => {

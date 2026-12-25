@@ -11,6 +11,7 @@ import {
   SUITE_DEADLINE_CEILING_MS,
   SUITE_STEP_TIMEOUT_MS,
   stepDeadline,
+  withinRun,
 } from './verify-step-deadline';
 
 describe('the deadline a step runs under', () => {
@@ -93,6 +94,25 @@ describe('the deadline a step runs under', () => {
     expect(bad.problems).toHaveLength(4);
     expect(bad.problems.join('\n')).toContain('names units, which x verify does not run');
     expect(readStepTimeouts({ stepTimeoutMs: 5 }, VERIFY_STEP_NAMES).problems).toHaveLength(1);
+  });
+});
+
+describe('a run that ends before its step would', () => {
+  const live = stepDeadline('live', [{ live: 900_000 }], 1.5);
+
+  test('the step ends with the run, whatever the pace made of its number', () => {
+    expect(withinRun(live, 420_000, 0)).toEqual({ ...live, ms: 420_000, within: 420_000 });
+    // The steps before it have used some of that.
+    expect(withinRun(live, 420_000, 100_000).ms).toBe(320_000);
+  });
+
+  test('and never later than its own number', () => {
+    expect(withinRun(live, 2_000_000, 100_000)).toEqual(live);
+    expect(withinRun(live, undefined, 100_000)).toEqual(live);
+  });
+
+  test('with nothing left it is still a timer that fires', () => {
+    expect(withinRun(live, 420_000, 430_000).ms).toBe(1);
   });
 });
 

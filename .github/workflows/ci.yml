@@ -541,6 +541,10 @@ jobs:
             needs: none
           # gate-matrix:end
     steps:
+      # First, so nothing that follows is missing from it. The gate below ends itself a minute before
+      # this job does, and says in which test, at what pace of the machine. One GitHub cancels does not.
+      - name: when this job ends
+        run: echo "JOB_ENDS=$(($(date +%s) + 600))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -629,8 +633,8 @@ jobs:
           mkdir -p "$parts"
           doc="$parts/${PART}.attempt-${GITHUB_RUN_ATTEMPT}.json"
           status=0
-          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} --json \
-            > "$doc" || status=$?
+          bun run scripts/verify.ts --only "$ONLY" ${SHARD:+--shard "$SHARD" --timings "$TIMINGS"} \
+            --within "$((JOB_ENDS - $(date +%s) - 60))" --json > "$doc" || status=$?
           echo "the part's document: $(wc -c < "$doc") bytes, uploaded as verify-part-${PART}-attempt-${GITHUB_RUN_ATTEMPT}"
           table="$(jq -r '
             (.steps // [])[]
@@ -1707,12 +1711,14 @@ jobs:
       # four files at once on this runner's disk pushed two different multi-second tests past bun's
       # 5 s default on consecutive runs (a repo-wide scan, an openssl mint). This job proves paths,
       # not speed; the Linux gate keeps the 5 s bound that catches a slow test.
+      # `machine-beat.ts` runs it, and says beside a red one whether the runner stood still: for 40 s
+      # everything that starts a process did, and one test ran out of its 30 (2026-12-23).
       #   W3: a CRLF migration must hash to the checksum its LF twin wrote (`./packages/db/...`).
       #   The setup composite's pwsh `lock_windows` digest runs only here, on its own OS, held to the
       #   committed hex the bash step is held to on Linux (`./scripts/ci-workflow-shape-caches...`).
       - name: unit · the path-heavy subset, every core
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun test --isolate --parallel --timeout=30000 ./packages/core ./packages/db/src/migrate.test.ts ./packages/db/src/migration-ledger.test.ts ./packages/policy ./packages/render ./scripts/lib ./packages/cli/src/app-load.test.ts ./packages/cli/src/drift.test.ts ./packages/cli/src/app-boundaries.test.ts ./packages/cli/src/path-segments.test.ts ./packages/cli/src/templates/scaffold-gitattributes.test.ts ./packages/scraping/src/cdp-launch.test.ts ./packages/scraping/src/cdp-launch-wire.test.ts ./packages/scraping/src/cdp-launch-reap.test.ts ./packages/scraping/src/cdp-launch-probe.test.ts ./scripts/ci-workflow-shape-caches.test.ts
+        run: bun run scripts/machine-beat.ts bun test --isolate --parallel --timeout=30000 ./packages/core ./packages/db/src/migrate.test.ts ./packages/db/src/migration-ledger.test.ts ./packages/policy ./packages/render ./scripts/lib ./packages/cli/src/app-load.test.ts ./packages/cli/src/drift.test.ts ./packages/cli/src/app-boundaries.test.ts ./packages/cli/src/path-segments.test.ts ./packages/cli/src/templates/scaffold-gitattributes.test.ts ./packages/scraping/src/cdp-launch.test.ts ./packages/scraping/src/cdp-launch-wire.test.ts ./packages/scraping/src/cdp-launch-reap.test.ts ./packages/scraping/src/cdp-launch-probe.test.ts ./scripts/ci-workflow-shape-caches.test.ts
       - name: x new winapp
         id: new
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
