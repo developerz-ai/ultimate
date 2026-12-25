@@ -1,24 +1,17 @@
 // `x dev` is always one process (owner ruling): a `ULTIMATE_PROCESSES` count its `.env` carries
 // for production is ignored there, never refused, and said once so the ignored setting is visible.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { installLogSink } from '@ultimat3/core';
+import { describe, expect, test } from 'bun:test';
 import { bootDevFixture } from './cmd-dev-boot-fixture';
 
-const lines: string[] = [];
-let release: (() => void) | undefined;
-// Installed before the fixture's own `beforeAll` boots, so the boot's lines land here.
-beforeAll(() => {
-  release = installLogSink((line) => {
-    lines.push(line);
-  });
+// Each boot says it once, so the lines counted are the standing boot's, not those of both.
+const dev = bootDevFixture('.dev-boot-processes-fixture', {
+  env: { ULTIMATE_PROCESSES: '4' },
+  firstPortTaken: true,
 });
-afterAll(() => release?.());
-
-const dev = bootDevFixture('.dev-boot-processes-fixture', { env: { ULTIMATE_PROCESSES: '4' } });
 
 const withMsg = (msg: string): readonly string[] =>
-  lines.filter((line) => line.includes(`"msg":"${msg}"`));
+  dev.logLines.filter((line) => line.includes(`"msg":"${msg}"`));
 
 describe('unit · x dev with ULTIMATE_PROCESSES=4', () => {
   test('serves every role in this one process and says once that the count is ignored', () => {
