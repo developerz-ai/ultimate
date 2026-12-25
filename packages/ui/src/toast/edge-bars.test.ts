@@ -53,7 +53,14 @@ test('the bars a toast stays clear of are marked: the header, the bottom bar, a 
 });
 
 describe('restOnBars', () => {
-  const NAMES = ['document', 'ResizeObserver', 'addEventListener', 'removeEventListener'] as const;
+  const NAMES = [
+    'document',
+    'ResizeObserver',
+    'addEventListener',
+    'removeEventListener',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+  ] as const;
   const real = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
   afterEach(() => {
     NAMES.forEach((name, at) => {
@@ -67,6 +74,8 @@ describe('restOnBars', () => {
   const phone = (toasts: { shown: boolean }) => {
     const heard = new Map<string, () => void>();
     const observed: unknown[] = [];
+    const frames = new Map<number, () => void>();
+    let resized = (): void => {};
     let reads = 0;
     const box = (top: number, bottom: number) => ({
       getBoundingClientRect: () => {
@@ -93,6 +102,9 @@ describe('restOnBars', () => {
     stub(
       'ResizeObserver',
       class {
+        constructor(run: () => void) {
+          resized = run;
+        }
         observe(target: unknown): void {
           observed.push(target);
         }
@@ -101,7 +113,15 @@ describe('restOnBars', () => {
         }
       },
     );
-    return { heard, observed, styles, region, nav, reads: () => reads };
+    stub('requestAnimationFrame', (run: () => void) => frames.set(frames.size + 1, run).size);
+    stub('cancelAnimationFrame', (at: number) => frames.delete(at));
+    const nextFrame = (): void => {
+      const due = [...frames.values()];
+      frames.clear();
+      for (const run of due) run();
+    };
+    const page = { heard, observed, frames, styles, region, nav };
+    return { ...page, nextFrame, resize: () => resized(), reads: () => reads };
   };
 
   test('a page with no toast is never measured, however much it scrolls', () => {
@@ -125,6 +145,29 @@ describe('restOnBars', () => {
     upper.heard.get('scroll')?.();
     // The navigation is at the other edge: nothing is in the way.
     expect(upper.styles.get('--toast-rests')).toBe('0px');
+  });
+
+  test('a toast that comes is placed at once, and the bars are watched a frame later', () => {
+    const { observed, styles, region, nav, resize, nextFrame } = phone({ shown: true });
+    restOnBars(region, 'end');
+    resize();
+    expect(styles.get('--toast-rests')).toBe('56px');
+    // Watched inside the observer's own call, a bar above the region in the document is an error
+    // event of the browser's ("ResizeObserver loop completed with undelivered notifications").
+    expect(observed).toEqual([region]);
+    nextFrame();
+    expect(observed).toEqual([region, nav]);
+  });
+
+  test('stopped before that frame, it watches no bar in it', () => {
+    const { observed, frames, region, resize, nextFrame } = phone({ shown: true });
+    const stop = restOnBars(region, 'end');
+    resize();
+    resize();
+    expect(frames.size).toBe(1);
+    stop();
+    nextFrame();
+    expect(observed).toEqual([]);
   });
 
   test('stopped, it hears and watches nothing any more', () => {

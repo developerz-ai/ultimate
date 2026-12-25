@@ -38,11 +38,16 @@ export function restingDistance(
 export function restOnBars(region: HTMLElement, edge: ToastEdge): () => void {
   // No observer, no measuring: the region stays at the edge itself.
   if (typeof ResizeObserver !== 'function') return () => {};
+  /** The bars on the page, while there is a toast to keep clear of them. */
+  const barsInTheWay = (): readonly Element[] | null =>
+    region.querySelector('li') === null ? null : [...document.querySelectorAll(EDGE_BARS)];
+  // A bar that wraps, or fills in its count, grows without a scroll.
+  const watch = (): void => {
+    for (const bar of barsInTheWay() ?? []) sizes.observe(bar);
+  };
   const place = (): void => {
-    if (region.querySelector('li') === null) return;
-    const bars = [...document.querySelectorAll(EDGE_BARS)];
-    // A bar that wraps, or fills in its count, grows without a scroll.
-    for (const bar of bars) sizes.observe(bar);
+    const bars = barsInTheWay();
+    if (bars === null) return;
     const height = document.documentElement.clientHeight;
     const rests = restingDistance(
       bars.map((bar) => {
@@ -56,15 +61,30 @@ export function restOnBars(region: HTMLElement, edge: ToastEdge): () => void {
     );
     region.style.setProperty('--toast-rests', `${String(rests)}px`);
   };
+  const moved = (): void => {
+    watch();
+    place();
+  };
+  let frame: number | undefined;
   // The region's own size changes with every toast that comes and goes.
-  const sizes = new ResizeObserver(place);
+  const sizes = new ResizeObserver(() => {
+    place();
+    // Bars are watched from the next frame on: one that stands higher in the document than the
+    // region, first watched in here, is the browser's "ResizeObserver loop completed with
+    // undelivered notifications", an error event for the first toast of a page.
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined;
+      watch();
+    });
+  });
   sizes.observe(region);
   const heard = { capture: true, passive: true };
-  addEventListener('scroll', place, heard);
-  addEventListener('resize', place, heard);
+  addEventListener('scroll', moved, heard);
+  addEventListener('resize', moved, heard);
   return () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
     sizes.disconnect();
-    removeEventListener('scroll', place, heard);
-    removeEventListener('resize', place, heard);
+    removeEventListener('scroll', moved, heard);
+    removeEventListener('resize', moved, heard);
   };
 }
