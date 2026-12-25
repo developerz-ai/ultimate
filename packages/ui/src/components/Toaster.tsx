@@ -9,11 +9,13 @@
 import type { JSX } from '@solidjs/web';
 import type { Politeness } from '../a11y';
 import { solid } from '../theme/solid-adapter';
+import { restOnBars } from '../toast/edge-bars';
 import { type ToastItem, visibleToasts } from '../toast/toast-state';
 import type { ToastStore } from '../toast/toast-store';
 import { useToasts } from '../toast/use-toasts';
 import { Button } from './Button';
 import { keyedRows } from './data-table-rows';
+import { ownedRef } from './owned-ref';
 import { Toast, type ToastPlacement, ToastRegion } from './Toast';
 import { thunk } from './thunk';
 
@@ -75,8 +77,13 @@ export function Toaster(props: ToasterProps): JSX.Element {
     ),
   );
 
+  // Read once: a stack does not change its edge while it is on the screen.
+  const edge = props.placement === 'block-start-inline-end' ? 'start' : 'end';
+  const rest = ownedRef(rt, (region: HTMLElement, cleanup) => cleanup(restOnBars(region, edge)));
+
   return (
     <ToastRegion
+      ref={rest}
       label={props.label}
       politeness={props.politeness}
       placement={props.placement}

@@ -1,7 +1,10 @@
 // `@ultimat3/ui`'s phone frame in a real Chrome at 390×844, in both writing directions: the last
 // row of the page scrolls clear above `AppShell`'s bottom bar, nothing scrolls sideways, a bottom
 // sheet dragged from its grabber past half its height closes and hands focus back, and a pull at
-// the top of a list refreshes it once while the same pull mid-list does not. Real component CSS:
+// the top of a list refreshes it once while the same pull mid-list does not. On a second page, a
+// selectable table: its bar rests on top of the bottom bar, and a value looks the same in a card
+// as it does outside of one. Toasts leave the bottom bar, the header and that bar free. Real
+// component CSS:
 // the sheets the island build registered, after the theme and the reset. Skips with no Chrome,
 // unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -34,7 +37,18 @@ const ISLAND = `import {
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
-import { AppShell, BottomNav, Drawer, NavList, PullToRefresh, setSolidRuntime } from '@ultimat3/ui';
+import {
+  AppShell,
+  Badge,
+  BottomNav,
+  DataTable,
+  Drawer,
+  NavList,
+  PullToRefresh,
+  setSolidRuntime,
+  Toaster,
+  toastStore,
+} from '@ultimat3/ui';
 
 const PLACES = [
   { label: 'Feed', href: '/feed', icon: '·' },
@@ -42,8 +56,61 @@ const PLACES = [
   { label: 'Settings', href: '/settings', icon: '·' },
 ];
 
+const Selectable = () => (
+  <AppShell
+    header={<strong>Frame</strong>}
+    sidebar={<NavList items={PLACES} currentHref="/runs" />}
+    bottomNav={<BottomNav items={PLACES} currentHref="/runs" />}
+  >
+    <p><Badge class="alone">Ready</Badge></p>
+    <DataTable
+      caption="Runs"
+      rows={Array.from({ length: 30 }, (_, i) => ({ id: 'run-' + i }))}
+      rowKey={(row) => row.id}
+      columns={[
+        { key: 'id', header: 'Id', cell: (row) => row.id },
+        { key: 'state', header: 'State', cell: () => <Badge class="carded">Ready</Badge> },
+        { key: 'links', header: 'Links', cell: () => [<a class="one" href="#a">Log</a>, ' ', <a class="two" href="#b">Diff</a>] },
+      ]}
+      selection={{
+        name: 'ids',
+        form: 'bulk',
+        value: { kind: 'keys', keys: [] },
+        label: (row) => 'Select ' + row.id,
+        actions: <button id="stop" type="submit" form="bulk">Stop</button>,
+      }}
+    />
+  </AppShell>
+);
+
+// Mounted beside the shell, as an app mounts the one that outlives its pages.
+const saying = (message, placement) => {
+  const store = toastStore();
+  store.show({ message, dwell: 'sticky' });
+  return <Toaster store={store} label={message} placement={placement} />;
+};
+const Noted = () => (
+  <>
+    <AppShell
+      header={<button type="button" class="account">Account</button>}
+      sidebar={<NavList items={PLACES} currentHref="/feed" />}
+      bottomNav={<BottomNav items={PLACES} currentHref="/feed" />}
+    >
+      <p>Body</p>
+    </AppShell>
+    {saying('Saved')}
+    {saying('Refused', 'block-start-inline-end')}
+  </>
+);
+const Both = () => <><Selectable />{saying('Saved')}</>;
+
 export function mount(el: HTMLElement): void {
   setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
+  const Page = { '/table': Selectable, '/toast': Noted, '/both': Both }[location.pathname];
+  if (Page !== undefined) {
+    render(() => <Page />, el);
+    return;
+  }
   const [open, setOpen] = createSignal(false);
   const host = window as unknown as { __refreshes: number };
   host.__refreshes = 0;
@@ -166,8 +233,8 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
       await clock.sleep(25);
     }
   };
-  const visit = async (dir: 'ltr' | 'rtl'): Promise<void> => {
-    await page().goto(`http://localhost:${String(server?.port)}/${dir}`);
+  const visit = async (path: 'ltr' | 'rtl' | 'table' | 'toast' | 'both'): Promise<void> => {
+    await page().goto(`http://localhost:${String(server?.port)}/${path}`);
     await until('window.__done === true', 'the island to mount');
     expect(JSON.parse(String(await read('JSON.stringify(window.__errors)')))).toEqual([]);
   };
@@ -235,6 +302,115 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
       STEP_MS * 3,
     );
   }
+
+  /** The controls among `selector` that a press at their middle does not reach. */
+  const covered = async (selector: string): Promise<{ controls: number; covered: string[] }> =>
+    JSON.parse(
+      String(
+        await read(`(() => {
+          const all = [...document.querySelectorAll(${JSON.stringify(selector)})];
+          const covered = all.filter((control) => {
+            const box = control.getBoundingClientRect();
+            return !control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          });
+          return JSON.stringify({ controls: all.length, covered: covered.map((control) => control.textContent) });
+        })()`),
+      ),
+    );
+  const PLACES = 'nav:not([popover]) a';
+  const DISMISS = 'section li button';
+  /** Scrolls, and waits two frames: a scroll is heard, and what it moved is drawn. */
+  const scrolled = (to: string): Promise<unknown> =>
+    read(`new Promise((done) => {
+      window.scrollTo(0, ${to});
+      requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+    })`);
+  const END = 'document.scrollingElement.scrollHeight';
+
+  test(
+    'the bar of a selection rests on top of the bottom bar, wherever the page is scrolled to',
+    async () => {
+      await visit('table');
+      for (const at of ['0', `${END} / 2`, END]) {
+        await scrolled(at);
+        const free = [await covered('#stop'), await covered(PLACES)];
+        expect({ at, free }).toEqual({
+          at,
+          free: [
+            { controls: 1, covered: [] },
+            { controls: 3, covered: [] },
+          ],
+        });
+      }
+    },
+    STEP_MS * 3,
+  );
+
+  test(
+    'a toast leaves the bottom bar free, and one at the upper edge the header',
+    async () => {
+      await visit('toast');
+      await scrolled('0');
+      expect(await covered(PLACES)).toEqual({ controls: 3, covered: [] });
+      expect(await covered('.account, button[popovertarget]:not(nav *)')).toEqual({
+        controls: 2,
+        covered: [],
+      });
+      expect(await covered(DISMISS)).toEqual({ controls: 2, covered: [] });
+    },
+    STEP_MS * 3,
+  );
+
+  test(
+    'a toast and the bar of a selection at once: neither lies over the other, nor over the bottom bar',
+    async () => {
+      await visit('both');
+      // The last stop is the end of the page, where the bar has left the edge.
+      for (const at of ['0', `${END} / 2`, `${END} - innerHeight - 40`, END]) {
+        await scrolled(at);
+        const free = [await covered('#stop'), await covered(DISMISS), await covered(PLACES)];
+        const apart = await read(`(() => {
+          const toast = document.querySelector('section li').getBoundingClientRect();
+          const bar = document.getElementById('stop').closest('[role="group"]').getBoundingClientRect();
+          return toast.bottom <= bar.top || toast.top >= bar.bottom;
+        })()`);
+        expect({ at, apart, free }).toEqual({
+          at,
+          apart: true,
+          free: [
+            { controls: 1, covered: [] },
+            { controls: 1, covered: [] },
+            { controls: 3, covered: [] },
+          ],
+        });
+      }
+    },
+    STEP_MS * 3,
+  );
+
+  test(
+    'a value in a card is as wide as its words, and every node of it stands in the value’s column',
+    async () => {
+      await visit('table');
+      const card = JSON.parse(
+        String(
+          await read(`(() => {
+            const box = (name) => document.querySelector('.' + name).getBoundingClientRect();
+            return JSON.stringify({
+              alone: box('alone').width, carded: box('carded').width,
+              left: ['carded', 'one', 'two'].map((name) => box(name).left),
+            });
+          })()`),
+        ),
+      ) as { alone: number; carded: number; left: number[] };
+      expect(card.alone).toBeGreaterThan(0);
+      expect(card.carded).toBe(card.alone);
+      expect(new Set(card.left).size).toBe(1);
+      // Beside the label, not under it.
+      expect(card.left[0]).toBeGreaterThan(VIEWPORT.width / 3);
+    },
+    STEP_MS * 3,
+  );
 
   test(
     'a sheet dragged from its grabber past half its height closes, and focus returns',

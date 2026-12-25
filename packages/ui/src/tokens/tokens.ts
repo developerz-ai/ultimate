@@ -176,9 +176,12 @@ export const shadowTokens: Readonly<Record<Theme, Readonly<Record<ShadowName, st
   },
 } as const;
 
-/** WCAG 2.5.5's 44 CSS px, as rem so a reader's larger text grows the target with it. */
+/** As rem, so a reader's larger text grows both. */
 export const touchTokens = {
+  /** WCAG 2.5.5's 44 CSS px. */
   target: '2.75rem',
+  /** The height of the phone's bottom bar, the device's unsafe edge apart. */
+  bar: '3.5rem',
 } as const;
 
 export const breakpointTokens = {

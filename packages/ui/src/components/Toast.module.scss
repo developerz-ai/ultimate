@@ -7,18 +7,20 @@
   pointer-events: none;
 }
 
+// `Toaster` measures how far from its edge that is, clear of the bars there (`toast/edge-bars.ts`): a
+// toast that lay over the phone's navigation, or over the header, took every press meant for it.
 .placement-block-end-inline-end {
-  inset-block-end: 0;
+  inset-block-end: var(--toast-rests, 0px);
   inset-inline-end: 0;
 }
 
 .placement-block-start-inline-end {
-  inset-block-start: 0;
+  inset-block-start: var(--toast-rests, 0px);
   inset-inline-end: 0;
 }
 
 .placement-block-end-center {
-  inset-block-end: 0;
+  inset-block-end: var(--toast-rests, 0px);
   inset-inline: 0;
   display: flex;
   justify-content: center;

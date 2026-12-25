@@ -78,6 +78,7 @@ export function BulkBar(props: BulkBarProps): JSX.Element {
       role="group"
       aria-label={ui.t(UI_KEYS.selectionBar)}
       data-count={count() === undefined ? undefined : String(count())}
+      data-edge-bar=""
     >
       {props.count === undefined ? null : (
         // One node while the count lives: a status region replaced on each change says nothing.

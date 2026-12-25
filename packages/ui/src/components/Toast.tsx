@@ -40,6 +40,8 @@ export interface ToastRegionProps {
    */
   onHold?: ((reason: ToastHold) => void) | undefined;
   onRelease?: ((reason: ToastHold) => void) | undefined;
+  /** The region's element, once it is built: `Toaster` keeps it clear of the bars below it. */
+  ref?: ((el: HTMLElement) => void) | undefined;
   class?: string | undefined;
 }
 
@@ -53,6 +55,7 @@ export function ToastRegion(props: ToastRegionProps): JSX.Element {
   // the pointer can never be over.
   return (
     <section
+      ref={props.ref}
       class={cx(
         styles['region'],
         styles[`placement-${props.placement ?? 'block-end-inline-end'}`],

@@ -48,7 +48,7 @@ The frame: skip link, landmarks, optional sidebar. Off-canvas navigation is `Dra
 | `header` | `JSX.Element` | omitted → no `<header>` |
 | `sidebar` | `JSX.Element` | omitted → no `<nav>`, and the grid collapses to one column |
 | `footer` | `JSX.Element` | omitted → no `<footer>` |
-| `bottomNav` | `JSX.Element` — a `<BottomNav>` | omitted → none; given, shown below `md` only, last, sticky to the bottom edge and in flow, so it reserves its own height |
+| `bottomNav` | `JSX.Element` — a `<BottomNav>` | omitted → none; given, shown below `md` only, last, sticky to the bottom edge and in flow, so it reserves its own height. `BulkBar` and `Toaster` rest on top of it; a bar of your own does with `inset-block-end: var(--shell-bottom, 0px)` |
 | `sidebarLabel` | `string` | `t('ui.navigation')` |
 | `skipLabel` | `string` | `t('ui.skip')` |
 | `sidebarWidth` | `string` | `'16rem'` |
