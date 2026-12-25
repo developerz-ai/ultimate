@@ -12,9 +12,9 @@
 // and the units its teammates touched are neither run nor counted. A path that names nothing here is
 // refused: narrowed to nothing, every step would be somebody else's and the verdict green.
 
+// why: Bun.file answers for files alone, and a path may name a directory.
 import { existsSync } from 'node:fs';
 import { renderFixShellArg } from '../packages/core/src/error-render';
-// why: Bun.file answers for files alone, and a path may name a directory.
 import { trimTrailingSlashes } from '../packages/core/src/trailing-slashes';
 import { parseScriptArgs } from './lib/args';
 import { changedSinceBase } from './lib/changed-files';

@@ -23,7 +23,11 @@ const textOf = (value: unknown): string | undefined => {
   }
 };
 
-/** What a string spells when it is JSON text itself: `{"a":1}` for `'{"a":1}'`. */
+/**
+ * What a string spells when it is JSON text itself: `{"a":1}` for `'{"a":1}'`. `JSON.stringify(value)`
+ * was the only operand Postgres answered before the value itself was, so it still finds that value.
+ * Removed in 34.0.0: a string is then only that string.
+ */
 const spelledBy = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   try {
@@ -36,8 +40,7 @@ const spelledBy = (value: unknown): string | undefined => {
 
 /**
  * Every `jsonb` the operand asks for, as text; none when nothing holds it. One, except for a string
- * that is JSON text: `JSON.stringify(value)` was the only operand Postgres answered before the
- * value itself was, so it still finds that value, beside the string, until 34.0.0.
+ * that is JSON text (`spelledBy`): it finds the value it spells beside the string itself.
  */
 export const jsonOperands = (asked: unknown): readonly string[] => {
   const text = textOf(asked);
