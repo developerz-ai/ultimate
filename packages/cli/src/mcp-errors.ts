@@ -318,7 +318,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_ASSET_VARIANT_UNDECLARED:
     "responsiveImage({ src: asset('assets/hero.png'), width, height, alt })   # no widths/formats override for a site asset; an upload under /media answers any width",
   X_NEW_SHAPE_GENERATE_FAILED:
-    'bunx x g sign-in --password --json   # in the app x new wrote, reproduces it; then bun test ./packages/cli/src/templates/shapes',
+    'bunx @ultimat3/cli g sign-in --password --json   # in the app x new wrote, reproduces it; then bun test ./packages/cli/src/templates/shapes',
   X_ISLAND_DISPOSER_MISSING:
     'x verify --only boundaries --json   # names the file; end its mount() with return mountOver(el, (root) => render(() => <Island {...props} />, root))',
   X_SOCKET_HAND_ROLLED:
@@ -370,11 +370,11 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     'x tasks list --json   # then name the task: x tasks run <name> --production --json',
   X_BOUNDARY_DEV_IMPORT:
     'x verify --only boundaries --json   # names the module and its import: move test support to apps/web/test/, which no role loads, or drop the import from a module a role needs',
-  X_DESIGN_URL_REFUSED: 'bunx x design research --list',
-  X_DESIGN_REFERENCE_UNREACHABLE: 'bunx x design research --list',
-  X_SHOT_AGAINST_MISSING: 'bunx x design research --list',
-  X_KIT_DRIFT: 'bunx x kit',
-  X_KIT_SHADOWED: 'bunx x kit',
+  X_DESIGN_URL_REFUSED: 'x design research --list --json',
+  X_DESIGN_REFERENCE_UNREACHABLE: 'x design research --list --json',
+  X_SHOT_AGAINST_MISSING: 'x design research --list --json',
+  X_KIT_DRIFT: 'x kit --json',
+  X_KIT_SHADOWED: 'x kit --json',
   X_TYPECHECK_REFERENCE_INCOMPLETE: 'x verify --only typecheck --json',
   X_OPENAPI_METHOD_CLASH:
     "query({ http: { path: '/orders/:id/summary' } })   // one method twice: pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } }); one template, two parameter names: spell it with one parameter name on every pin at that template, query({ http: { path: '/orders/:id' } }), or move one off the template when both answer one method",

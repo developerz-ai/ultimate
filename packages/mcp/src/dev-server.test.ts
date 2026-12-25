@@ -2,6 +2,7 @@
 // tools answering from the host. The executing and ui tools: ./dev-server-run.test.ts.
 
 import { describe, expect, test } from 'bun:test';
+import { installFixSpelling } from '@ultimat3/core';
 import { DEV_SCOPES, devTools } from './dev-server';
 import { BRANCH, caller, fakeHost, PROD, SHARED, textOf, toolset } from './dev-server-fixture';
 import type { McpToolResult } from './registry';
@@ -137,6 +138,18 @@ describe('catalog shape', () => {
     expect(explained.fix).toBe('x db gen "add column"');
     const missing = await tool('errors.explain').handle({ code: 'X_NOPE' }, caller);
     expect(missing.isError).toBe(true);
+  });
+
+  // The agent runs what it is answered, so the fix names this process's `x`, not npm's.
+  test('errors.explain spells the fix as this process’s reader runs it', async () => {
+    const undo = installFixSpelling((fix) => fix.replace(/^x /, 'bunx x '));
+    try {
+      const { tool } = toolset(BRANCH);
+      const found = await tool('errors.explain').handle({ code: 'X_DB_DRIFT' }, caller);
+      expect(JSON.parse(textOf(found) ?? 'null').fix).toBe('bunx x db gen "add column"');
+    } finally {
+      undo();
+    }
   });
 });
 

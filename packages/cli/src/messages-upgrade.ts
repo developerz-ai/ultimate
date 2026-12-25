@@ -9,7 +9,7 @@ export const UPGRADE_MESSAGES = {
     'agent kit: {created} written, {updated} refreshed, {unchanged} already current',
   'cli.upgrade.kit.file': '  {action} {path}',
   'cli.upgrade.kit.unreported':
-    'agent kit: the installed CLI has no x kit, so nothing was written — after the next hop run: bunx x kit',
+    'agent kit: the installed CLI has no x kit, so nothing was written — after the next hop run: {kit}',
   'cli.upgrade.kit.finding': 'agent kit, yours to resolve: {code} {at} — fix: {fix}',
   'cli.upgrade.atLatest': 'already at {version}, the newest release',
   'cli.upgrade.atTarget': 'already at {version}; {next} is the next release',

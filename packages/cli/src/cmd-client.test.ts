@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { CLI_COMMAND_ENV } from './cli-runner';
 import { checkClientDrift } from './client-emit-drift';
 import { dispatch } from './dispatch';
 
@@ -57,7 +58,8 @@ const run = async (...argv: string[]): Promise<Ran> => {
   const code = await dispatch({
     argv: ['client', ...argv, '--json'],
     cwd: root,
-    env: {},
+    // A reader whose command is `x` itself, so each fix reads as it was thrown.
+    env: { [CLI_COMMAND_ENV]: 'x' },
     bunVersion: Bun.version,
     write: (line) => out.push(line),
   });

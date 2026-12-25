@@ -85,7 +85,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `lint-findings.ts` | `lint`: `biome check --reporter=json` as one finding per diagnostic |
 | `i18n-app-key-shapes.ts` | every shape whose literal is a catalog key; `i18n-app-key-shapes.test.ts` reads `blocks`, so a new block reds until listed |
 | `job-budget.ts` | `X_JOB_OUTLASTS_DRAIN` (`manifest`): `timeout` vs `workerBudgetMs(drain)`, from the registry † |
-| `output-findings.ts` | render layer only: `runnableFix` (`bunx x`, by `dispatch.ts`'s `readerFor`) and `collapseFindings`. Throw sites keep `x …` |
+| `output-findings.ts` / `cli-runner.ts` | render layer only: `runnableFix` (`x` as its reader runs it), `collapseFindings`. Throw sites keep `x …` |
 | `app-load-{unresolved,thrown,import-chain,missing-export,framework-package}.ts` / `app-dev-imports.ts` | `X_APP_IMPORT_UNRESOLVED`; `X_BOUNDARY_DEV_IMPORT` † |
 | `fix-truth*.ts` / `db-fix-truth.job.test.ts` | a printed fix, executed against a broken scaffold † |
 

@@ -433,7 +433,7 @@ describe('unit · x g cron-job names the command that fires its schedule now', (
   test('its schedule, by the name cronJob() pins, fired through x tasks run', () => {
     const written = ['apps/web/app/ops/jobs/nightly-report.ts'];
     expect(nextSteps(written, [], 'ops', 'nightly-report.schedule')).toEqual([
-      'bunx x tasks run nightly-report.schedule',
+      'x tasks run nightly-report.schedule',
     ]);
     // Any other generator that declares no table owes nothing.
     expect(nextSteps(written, [], 'ops')).toEqual([]);

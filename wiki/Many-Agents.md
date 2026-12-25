@@ -115,6 +115,7 @@ On a shared box where another run already owns the fixed ports, `bun run setup` 
 | `ULTIMATE_HEAVY_CORES=6` | the local core ceiling |
 | `ULTIMATE_HEAVY_CPU=0` | no waiting on CPU pressure; memory still applies |
 | `ULTIMATE_HEAVY_DIR=<path>` | another ledger; also opts a test run in |
+| `ULTIMATE_CLI_COMMAND=./tools/x` | what a printed command calls the CLI, for a wrapper that has its own name |
 | `ULTIMATE_TEST_SLOTS=0` | test workers skip the ledger |
 | `ULTIMATE_TEST_SERVICES_SHARED=1` | another app's test stack under this app's project name is shared on purpose |
 
