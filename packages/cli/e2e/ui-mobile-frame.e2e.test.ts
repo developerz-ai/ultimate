@@ -3,8 +3,8 @@
 // sheet dragged from its grabber past half its height closes and hands focus back, and a pull at
 // the top of a list refreshes it once while the same pull mid-list does not. On a second page, a
 // selectable table: its bar rests on top of the bottom bar, and a value looks the same in a card
-// as it does outside of one. Toasts leave the bottom bar, the header and that bar free. Real
-// component CSS:
+// as it does outside of one. Toasts leave the bottom bar, the header and that bar free, and Tab
+// never leaves the focus behind one of the three. Real component CSS:
 // the sheets the island build registered, after the theme and the reset. Skips with no Chrome,
 // unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -56,8 +56,9 @@ const PLACES = [
   { label: 'Settings', href: '/settings', icon: '·' },
 ];
 
-const Selectable = () => (
+const Selectable = (props) => (
   <AppShell
+    stickyHeader={props.sticky}
     header={<strong>Frame</strong>}
     sidebar={<NavList items={PLACES} currentHref="/runs" />}
     bottomNav={<BottomNav items={PLACES} currentHref="/runs" />}
@@ -102,11 +103,12 @@ const Noted = () => (
     {saying('Refused', 'block-start-inline-end')}
   </>
 );
+const Keyed = () => <Selectable sticky />;
 const Both = () => <><Selectable />{saying('Saved')}</>;
 
 export function mount(el: HTMLElement): void {
   setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
-  const Page = { '/table': Selectable, '/toast': Noted, '/both': Both }[location.pathname];
+  const Page = { '/table': Selectable, '/keys': Keyed, '/toast': Noted, '/both': Both }[location.pathname];
   if (Page !== undefined) {
     render(() => <Page />, el);
     return;
@@ -233,7 +235,9 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
       await clock.sleep(25);
     }
   };
-  const visit = async (path: 'ltr' | 'rtl' | 'table' | 'toast' | 'both'): Promise<void> => {
+  const visit = async (
+    path: 'ltr' | 'rtl' | 'table' | 'keys' | 'toast' | 'both',
+  ): Promise<void> => {
     await page().goto(`http://localhost:${String(server?.port)}/${path}`);
     await until('window.__done === true', 'the island to mount');
     expect(JSON.parse(String(await read('JSON.stringify(window.__errors)')))).toEqual([]);
@@ -341,6 +345,49 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
             { controls: 3, covered: [] },
           ],
         });
+      }
+    },
+    STEP_MS * 3,
+  );
+
+  test(
+    'the control Tab moves to is never behind a bar, down the page or back up',
+    async () => {
+      await visit('keys');
+      // The reset scrolls smoothly: where a press scrolls to is read at once here.
+      await read("document.documentElement.style.scrollBehavior = 'auto'");
+      // The focused control, and the bar it does not stand in but lies behind, by its words.
+      const FOCUSED = `new Promise((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const el = document.activeElement;
+          const box = el.getBoundingClientRect();
+          const bar = el.closest('[data-edge-bar]') === null
+            ? [box.top + 1, box.bottom - 1]
+                .map((y) => document.elementFromPoint(box.x + box.width / 2, y)?.closest('[data-edge-bar]'))
+                .find((over) => over != null)
+            : undefined;
+          done(JSON.stringify({
+            inTable: el.closest('table') !== null,
+            behind: bar === undefined ? null : [
+              el.closest('tr')?.textContent.slice(0, 8), el.localName, el.textContent,
+              Math.round(box.top) + ' to ' + Math.round(box.bottom), 'behind', bar.textContent.slice(0, 20),
+            ].join(' '),
+          }));
+        }));
+      })`;
+      for (const key of ['Tab', 'Shift+Tab']) {
+        const met: { inTable: boolean; behind: string | null }[] = [];
+        // Until focus has gone through the table: one control past it, or far more than there are.
+        while (
+          met.length < 200 &&
+          !(met.at(-2)?.inTable === true && met.at(-1)?.inTable === false)
+        ) {
+          await page().press(key);
+          met.push(JSON.parse(String(await read(FOCUSED))));
+        }
+        expect(met.filter((each) => each.inTable).length).toBeGreaterThan(60);
+        const behind = met.flatMap((each) => (each.behind === null ? [] : [each.behind]));
+        expect({ key, behind }).toEqual({ key, behind: [] });
       }
     },
     STEP_MS * 3,
