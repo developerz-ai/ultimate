@@ -14,7 +14,7 @@ import type { GatePart } from './lib/ci-parts';
 import { partGaps, scriptCalls, shardSetGaps } from './lib/ci-parts';
 import { expr, type Job, jobOf, planRows, readWorkflow, text } from './lib/ci-workflow-read';
 import { PARTS_DIR } from './lib/coverage-parts';
-import { pipesIntoHead, runScripts } from './lib/early-pipe';
+import { pipesIntoEarlyReader, runScripts } from './lib/early-pipe';
 import { GATED_APPS } from './lib/gated-apps';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import * as verifyArgs from './lib/verify-args';
@@ -254,7 +254,7 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p')"`);
     expect(action).toContain(`base="\${base%%$'\\n'*}"`);
     expect(action).toContain(
-      'git fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
+      'git-again.sh" fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
     );
   });
 });
@@ -402,14 +402,31 @@ describe('unit · ci.yml · what a red part prints', () => {
   });
 });
 
-describe('unit · .github · no step pipes into a reader that stops early', () => {
-  // `pipesIntoHead` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines.
+describe('unit · shell · nothing pipes into a reader that stops early', () => {
+  // `pipesIntoEarlyReader` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines. A
+  // `grep` that stops at its first hit (`| grep -q`, `| grep -m`) is the same reader, and counts too.
   test('no workflow or action step runs `| head`', async () => {
     const piped: string[] = [];
     for await (const path of new Bun.Glob('.github/**/*.{yml,yaml}').scan({ cwd: repoRoot() })) {
       const parsed: unknown = Bun.YAML.parse(await Bun.file(`${repoRoot()}/${path}`).text());
-      if (runScripts(parsed).some(pipesIntoHead)) piped.push(path);
+      if (runScripts(parsed).some(pipesIntoEarlyReader)) piped.push(path);
     }
+    expect(piped).toEqual([]);
+  });
+
+  test('no shell script does either', async () => {
+    const piped: string[] = [];
+    let read = 0;
+    for (const folder of ['docker', '.claude/hooks']) {
+      for await (const path of new Bun.Glob(`${folder}/**/*.sh`).scan({
+        cwd: repoRoot(),
+        dot: true,
+      })) {
+        read += 1;
+        if (pipesIntoEarlyReader(await Bun.file(`${repoRoot()}/${path}`).text())) piped.push(path);
+      }
+    }
+    expect(read).toBeGreaterThan(4);
     expect(piped).toEqual([]);
   });
 });

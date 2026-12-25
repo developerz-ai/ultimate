@@ -1,5 +1,6 @@
-// An island whose chunk request failed once: the next press asks for it again, and mounts. The
-// runtime's own text, its `import()` answered here so that a test decides which request fails.
+// An island whose chunk request failed once: the next press asks for it again, and mounts, and the
+// runtime asks once by itself. The runtime's own text, its `import()`, its `fetch` and its timers
+// answered here, so that a test decides which request fails and when a moment has passed.
 
 import { afterEach, expect, test } from 'bun:test';
 import type { HydrateStrategy } from '@ultimat3/core';
@@ -58,9 +59,36 @@ async function page(strategy: Strategy, answers: readonly ('ok' | 'gone' | 'thro
   const directive = { islandId: 'like-1', strategy, entry: '/islands/like.js' };
   const script = hydrateRuntime([directive]);
   const source = script.slice(script.indexOf('>') + 1, script.lastIndexOf('</'));
-  new Function(source.replace('import(', '__xImport('))();
+  const timers: { run: () => void; ms: number }[] = [];
+  const looked: string[] = [];
+  let look = (): Promise<Response> => Promise.reject(new TypeError('Failed to fetch'));
+  const world = {
+    setTimeout: (run: () => void, ms: number) => timers.push({ run, ms }),
+    fetch: (url: string) => {
+      looked.push(url);
+      return look();
+    },
+  };
+  new Function(...Object.keys(world), source.replace('import(', '__xImport('))(
+    ...Object.values(world),
+  );
   return {
     root,
+    looked,
+    /** What a look at the chunk's own address answers from here on. */
+    answering: (status: number, headers: Record<string, string> = {}) => {
+      look = () => Promise.resolve(new Response('', { status, headers }));
+    },
+    /** The next timer's wait in seconds, once it has passed; `undefined` when none is set. */
+    pass: async () => {
+      const at = timers.findIndex(({ ms }) => ms >= 0);
+      const next = timers[at];
+      if (next === undefined) return undefined;
+      timers[at] = { run: () => undefined, ms: -1 };
+      next.run();
+      await settle();
+      return next.ms / 1000;
+    },
     press: async () => {
       root.fire('click', { target: button });
       await settle();
@@ -112,17 +140,69 @@ test.each<Strategy>(['interaction', 'idle'])(
   },
 );
 
-test('a chunk that is gone is asked for by a press, never by itself', async () => {
+test('a chunk that is gone is asked for once by itself, then only by a press', async () => {
   for (const strategy of ['interaction', 'idle', 'visible'] as const) {
     const p = await page(strategy, []);
+    p.answering(404);
     if (strategy === 'visible') await p.scroll();
     else await p.press();
-    for (let turn = 0; turn < 5; turn += 1) await settle();
-    expect([strategy, p.asked()]).toEqual([strategy, 1]);
+    await p.pass();
+    await p.pass();
+    expect([strategy, p.looked.length, p.asked(), await p.pass()]).toEqual([
+      strategy,
+      1,
+      2,
+      undefined,
+    ]);
     await p.press();
     await p.press();
-    expect([strategy, p.asked()]).toEqual([strategy, 3]);
+    expect([strategy, p.asked(), await p.pass()]).toEqual([strategy, 4, undefined]);
   }
+});
+
+test('by itself it asks once, a random moment after the failure, and mounts', async () => {
+  const p = await page('idle', ['gone', 'ok']);
+  p.answering(200);
+  await p.idle();
+  const waited = (await p.pass()) ?? expect.unreachable('no timer was set');
+  expect(waited).toBeGreaterThanOrEqual(1);
+  expect(waited).toBeLessThan(3);
+  expect(p.looked).toEqual(['/islands/like.js']);
+  // The script is there: no more waiting.
+  expect(await p.pass()).toBe(0);
+  expect([p.asked(), p.mounts()]).toEqual([2, 1]);
+  expect(p.root.getAttribute('data-x-failed')).toBeNull();
+  expect(await p.pass()).toBeUndefined();
+});
+
+test('it waits as long as the refusal says, and asks no second time by itself', async () => {
+  const p = await page('idle', ['gone', 'gone', 'ok']);
+  p.answering(429, { 'retry-after': '20' });
+  await p.idle();
+  await p.pass();
+  expect(p.asked()).toBe(1);
+  expect(await p.pass()).toBe(20);
+  expect([p.asked(), await p.pass()]).toEqual([2, undefined]);
+  // After that it is the visitor's again.
+  await p.press();
+  expect([p.asked(), p.mounts(), p.pressed()]).toEqual([3, 1, 1]);
+});
+
+test('with no connection the look finds nothing, and a press asks; one that came first wins', async () => {
+  const p = await page('idle', ['gone', 'ok']);
+  await p.idle();
+  await p.pass();
+  expect([p.asked(), await p.pass()]).toEqual([1, undefined]);
+  await p.press();
+  expect([p.asked(), p.mounts(), p.pressed()]).toEqual([2, 1, 1]);
+
+  const pressed = await page('idle', ['gone', 'ok']);
+  pressed.answering(200);
+  await pressed.idle();
+  await pressed.press();
+  await pressed.pass();
+  await pressed.pass();
+  expect([pressed.asked(), pressed.mounts()]).toEqual([2, 1]);
 });
 
 test('visible: scrolled back into view, or pressed, it asks again; mounted, it is let go of', async () => {
@@ -146,6 +226,7 @@ test.each<Strategy>(['interaction', 'idle', 'visible'])(
     await p.press();
     await p.scroll();
     expect([p.asked(), p.mounts(), p.root.listening()]).toEqual([1, 0, []]);
+    expect(await p.pass()).toBeUndefined();
     expect(p.root.getAttribute('data-x-failed')).toBe('mount threw');
   },
 );
@@ -170,6 +251,9 @@ test('nor is one whose chunk had failed, before the page let go of it or after',
   await failed.press();
   letGo(failed.root);
   await settle();
+  failed.answering(200);
+  await failed.pass();
+  await failed.pass();
   await failed.idle();
   expect([failed.asked(), failed.mounts()]).toEqual([1, 0]);
   const failing = await page('idle', ['gone', 'ok']);
