@@ -107,6 +107,12 @@ export interface CoveredRunOptions {
   readonly lease?: MachineLease;
   /** Test files per process. Absent is `COVERAGE_SLICE_FILES`; a test cuts smaller. */
   readonly sliceFiles?: number;
+  /**
+   * Every file of the suite when `files` is one shard of it, dealt in whole slices (`shardFiles`).
+   * The slices are cut from it: cut from the shard's own files they would pack differently, and
+   * measure another number than one machine does.
+   */
+  readonly corpus?: readonly string[];
   /** The machine's pace (`verify-pace.ts`): each test's default and declared deadline stretch by it. */
   readonly pace?: MachinePace;
   /**
@@ -153,7 +159,10 @@ export const coveredArgs = (
 ];
 
 export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun> {
-  const slices = coverageSlices(options.files, options.sliceFiles);
+  const own = new Set(options.files);
+  const slices = coverageSlices(options.corpus ?? options.files, options.sliceFiles).filter(
+    (slice) => slice.every((file) => own.has(file)),
+  );
   const want = Math.max(1, Math.min(Math.trunc(options.workers), slices.length));
   const lease = await options.lease?.(want);
   const width = Math.min(want, lease?.count ?? want);

@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { measureCoverage } from './coverage-floor';
+import type { CoverageMap } from './coverage-lcov';
+import { mergeCoverage } from './coverage-lcov';
 import type { Runner } from './exec';
 import { exec } from './exec';
 import {
@@ -17,6 +19,7 @@ import {
   coveredArgs,
   runCovered,
 } from './verify-coverage-run';
+import { shardFiles } from './verify-shard';
 
 describe('coverageSlices', () => {
   test('a directory stays in one slice, and slices fill in sorted order up to the cap', () => {
@@ -213,6 +216,63 @@ describe('runCovered', () => {
       ]);
       expect(kept.files['apps/web/site/loads.test.ts']).toBeLessThan(9_000);
       expect(run.slowest?.map((slow) => slow.file).sort()).toEqual([...files].sort());
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('two shards run the processes one machine runs, and fold to its number', async () => {
+    const root = await fixtureApp();
+    try {
+      // Two tests of one directory, each calling one of math.ts's two functions, between two small
+      // directories one shard gets both of: packed by themselves they would be one process.
+      const calls = {
+        'alone/one': 'double',
+        'calls/double': 'double(2)',
+        'calls/never': 'never()',
+        'loads/one': 'never',
+      };
+      const files = Object.keys(calls).map((name) => `apps/web/app/${name}.test.ts`);
+      for (const [name, call] of Object.entries(calls)) {
+        await Bun.write(
+          join(root, `apps/web/app/${name}.test.ts`),
+          `import { expect, test } from 'bun:test';\nimport { double, never } from '../math';\ntest('runs', () => {\n  expect([typeof double, typeof never, ${call}]).toBeDefined();\n});\n`,
+        );
+      }
+      const processes: string[][] = [];
+      const runner: Runner = (command, options) => {
+        processes.push(command.filter((arg) => arg.endsWith('.test.ts')));
+        return exec(command, options);
+      };
+      const hits = async (shards: readonly (readonly string[])[], corpus?: readonly string[]) => {
+        processes.length = 0;
+        const parts: CoverageMap[] = [];
+        for (const shard of shards) {
+          const run = await runCovered({
+            root,
+            runner,
+            files: shard,
+            workers: 1,
+            sliceFiles: 2,
+            ...(corpus === undefined ? {} : { corpus }),
+          });
+          expect(run.ok).toBe(true);
+          parts.push(run.coverage);
+        }
+        return {
+          funcs: mergeCoverage(parts)['apps/web/app/math.ts']?.funcsHit,
+          processes: [...processes].sort(),
+        };
+      };
+      const deal = (groups?: readonly (readonly string[])[]) =>
+        [1, 2].map((index) => shardFiles(files, { index, total: 2 }, {}, groups).files);
+
+      const machine = await hits([files]);
+      expect(machine.funcs).toBe(2);
+      expect(machine.processes).toHaveLength(3);
+      expect(await hits(deal(coverageSlices(files, 2)), files)).toEqual(machine);
+      // Dealt one file at a time, the directory is torn: no process called both functions.
+      expect((await hits(deal())).funcs).toBe(1);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

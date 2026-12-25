@@ -35,7 +35,7 @@ import { machineLease, suiteWeight } from './test-slots';
 import { failingFiles } from './test-verdict';
 import type { WorkerPlan } from './test-workers';
 import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
-import { runCovered } from './verify-coverage-run';
+import { coverageSlices, runCovered } from './verify-coverage-run';
 import { judgeE2eBrowser, withE2eApp } from './verify-e2e';
 import { readVerifyFloor } from './verify-floor';
 import { withTestServices } from './verify-live';
@@ -238,9 +238,19 @@ const keptFiles = async (ctx: FileSelecting, type: TestType): Promise<readonly T
   return selected === undefined ? all : narrowToApp(all, ctx.root, selected.scope).kept;
 };
 
-/** `ctx.shard`'s slice of `paths`, or `undefined` when this run is not sharded. */
-const sliceOf = (ctx: FileSelecting, paths: readonly string[]) =>
-  ctx.shard === undefined ? undefined : shardFiles(paths, ctx.shard, ctx.shard.timings);
+/** Whether this step measures an app's coverage: a subset cannot hold the whole tree's floor. */
+const isCovered = (ctx: FileSelecting, type: TestType): boolean =>
+  type === 'unit' && isApp(ctx.root) && selectionFor(ctx, type) === undefined;
+
+/**
+ * `ctx.shard`'s slice of `paths`, or `undefined` when this run is not sharded. A covered step deals
+ * the processes of its coverage run whole, so n runners measure what one machine does.
+ */
+const sliceOf = (ctx: FileSelecting, type: TestType, paths: readonly string[]) => {
+  if (ctx.shard === undefined) return undefined;
+  const groups = isCovered(ctx, type) ? coverageSlices(paths) : undefined;
+  return shardFiles(paths, ctx.shard, ctx.shard.timings, groups);
+};
 
 /**
  * The files this step RUNS: `--changed`'s selection, then `--shard`'s slice — the list the step's
@@ -251,7 +261,7 @@ export async function stepTestFiles(
   type: TestType,
 ): Promise<readonly string[]> {
   const paths = (await keptFiles(ctx, type)).map((file) => file.path);
-  return sliceOf(ctx, paths)?.files ?? paths;
+  return sliceOf(ctx, type, paths)?.files ?? paths;
 }
 
 const runType = async (
@@ -277,10 +287,8 @@ const runType = async (
   // Under `--shard`, this job runs its slice and says which — `x verify merge` checks the slices.
   // An EMPTY slice is a pass with zero tests, never the serial fallback below (which would run
   // the whole type): the zero-tests floor is `merge`'s to apply, on the summed counts.
-  const shard = sliceOf(
-    ctx,
-    discoveredFiles.map((file) => file.path),
-  );
+  const paths = discoveredFiles.map((file) => file.path);
+  const shard = sliceOf(ctx, type, paths);
   if (shard !== undefined && shard.files.length === 0) {
     return { ok: true, findings: [], workers: 0, tests: { ran: 0, skipped: 0 }, shard };
   }
@@ -312,10 +320,10 @@ const runType = async (
       : files.length < plan.workers
         ? fileBoundWidth(files.length, plan.reason)
         : plan.reason;
-  // A subset cannot hold the whole tree's coverage floor: only a full unit run is judged.
-  if (type === 'unit' && isApp(ctx.root) && selected === undefined) {
+  if (isCovered(ctx, type)) {
     return coveredUnit(ctx, {
       files: files.map((file) => file.path),
+      corpus: paths,
       workers,
       widthReason,
       shard,
@@ -354,6 +362,7 @@ const coveredUnit = async (
   ctx: VerifyContext,
   run: {
     readonly files: readonly string[];
+    readonly corpus: readonly string[];
     readonly workers: number;
     readonly widthReason: string;
     readonly shard: ReturnType<typeof shardFiles> | undefined;
@@ -366,6 +375,7 @@ const coveredUnit = async (
     root: ctx.root,
     runner: ctx.runner,
     files: run.files,
+    corpus: run.corpus,
     workers: run.workers,
     isolate: ctx.isolate === true,
     widthReason: run.widthReason,
