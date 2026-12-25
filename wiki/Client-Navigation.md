@@ -245,7 +245,7 @@ a long press — never skips it, so named elements finish their glide (`As of 20
 
 | Concern | Behaviour |
 |---|---|
-| history | `pushState` per navigation, each entry naming the document it shows; `replaceState` for the same URL. Back/forward to an entry whose document is not the one on screen swaps it in; an entry an app pushed shows the document of its path |
+| history | `pushState` per navigation, each entry naming the document it shows; `replaceState` for the same URL. Back/forward to an entry whose document is not the one on screen swaps it in; an entry an app pushed shows the document of its path. A page the visitor left by a press for a real document load keeps its entry, even when it had not finished loading |
 | scroll | top on a new page; the fragment's element for `#id`; back AND forward restore the saved position (saved as the visitor scrolls), and so do a reload and a Back that is a full document load (`As of 2026-10-02`). Always `instant`, whatever `scroll-behavior` says |
 | focus | moved to the new page's `<main>` (else its first `<h1>`), `tabindex="-1"` added if needed. A `refresh()` keeps it where it was ([below](#refresh-is-the-same-page)) |
 | announcement | the new `document.title`, in a polite `aria-live` region the router owns. A `refresh()` announces nothing |
