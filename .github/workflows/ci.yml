@@ -1608,7 +1608,9 @@ jobs:
           SHARD: ${{ matrix.shard }}
         # --unit-timeout under the job's own 10 minutes: GitHub keeps no log of a job it cancels, so
         # a unit that hung past the job's limit was never named (31.42.0's release, twice).
-        run: bun run scripts/coverage-gate.ts --all --shard "$SHARD" --unit-timeout 450
+        # `machine-beat.ts` adds one line when the runner stood still meanwhile, with the test files
+        # that ran then: the disk of one in 21 did, for 100 s, while git over a temp tree has 5 s.
+        run: bun run scripts/machine-beat.ts bun run scripts/coverage-gate.ts --all --shard "$SHARD" --unit-timeout 450
       # The parts this shard measured, for `packages (merge)`. Uploaded red too: a part whose suite
       # failed wrote nothing, and the merge names it missing rather than folding the rest. Named by
       # the shard's index and the run attempt, so a re-run's part sits beside the first and the
