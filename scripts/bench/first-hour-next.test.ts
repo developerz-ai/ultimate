@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { MEASURE_PAGE, nextSteps } from '../../packages/cli/src/cmd-generate';
+import { LINKED_RUNNER, runnableFix } from '../../packages/cli/src/output-findings';
 import { argvOf, nextCommands, nextCommandsIn } from './first-hour-next';
 
 describe('unit · first-hour next commands', () => {
@@ -22,11 +23,13 @@ describe('unit · first-hour next commands', () => {
 
   test('every command a resource generator names is runnable argv, in its order', () => {
     // The generator's own list, not a copy: the day it names another step, the bench runs it.
+    // Spelled as `x g` prints it in an app whose install links `x`, which is where the bench runs.
+    const printed = (line: string): string => runnableFix(line, LINKED_RUNNER);
     const next = nextSteps(
       ['apps/web/app/note/entity.ts', 'apps/web/app/notes/page.tsx'],
       ['apps/web/package.json'],
       'notes',
-    );
+    ).map(printed);
     const read = nextCommands(JSON.stringify({ ok: true, data: { next } }));
     expect(read).toEqual({
       ok: true,
@@ -34,7 +37,7 @@ describe('unit · first-hour next commands', () => {
         ['bun', 'install'],
         ['bun', 'x', 'x', 'db', 'gen', 'create notes'],
         ['bun', 'x', 'x', 'db', 'migrate'],
-        argvOf(MEASURE_PAGE),
+        argvOf(printed(MEASURE_PAGE)),
       ],
     });
   });

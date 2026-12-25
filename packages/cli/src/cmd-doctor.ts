@@ -35,6 +35,7 @@ import { doctorWarnings, withDoctorWarnings } from './doctor-warnings';
 import { ICON_SOURCE } from './icon-assets';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
+import type { ReaderOptions } from './output-findings';
 import { cliVersion } from './registry';
 import { withAppTls } from './runtime-database-ssl';
 import { quoteArg } from './shell-quote';
@@ -192,7 +193,10 @@ export interface DoctorReportProbe extends DoctorProbe {
 }
 
 /** The whole report over one probe: the verdict, then the listings and warnings beside it. */
-export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandResult> {
+export async function reportDoctor(
+  probe: DoctorReportProbe,
+  reader?: ReaderOptions,
+): Promise<CommandResult> {
   // A listing that throws costs that listing, reported beside the rest (`doctor-guarded.ts`).
   const failed: Finding[] = [];
   const inApp = <T>(name: string, read: (root: string) => Promise<T>, none: T): Promise<T> => {
@@ -260,7 +264,7 @@ export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandRes
     [],
   );
   const reported = counted === undefined ? reminded : withProcessesReport(reminded, counted);
-  return withDoctorWarnings(withBrowserReport(reported, browser), [
+  const told = [
     ...warnings,
     ...(counted === undefined ? [] : processesWarnings(counted)),
     ...vendoredGuardWarnings(guardEntries),
@@ -270,7 +274,8 @@ export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandRes
     ...kit,
     ...codemods,
     ...failed,
-  ]);
+  ];
+  return withDoctorWarnings(withBrowserReport(reported, browser), told, reader);
 }
 
 export const doctorCommand: CliCommand = {
@@ -280,7 +285,7 @@ export const doctorCommand: CliCommand = {
     const probe = probeFor(ctx.cwd, ctx.bunVersion, port, ctx.env);
     const { root } = probe;
     const databaseUrl = () => withAppTls(root, ctx.env['DATABASE_URL'], ctx.env);
-    return reportDoctor({
+    const asked: DoctorReportProbe = {
       ...probe,
       browser: () => browserProbe(root, ctx.env),
       release: cliVersion(),
@@ -288,6 +293,7 @@ export const doctorCommand: CliCommand = {
       ...(root === undefined
         ? {}
         : { processes: () => processesFact(hostProcessesSources(root, ctx.env, databaseUrl)) }),
-    });
+    };
+    return reportDoctor(asked, ctx.reader);
   },
 };

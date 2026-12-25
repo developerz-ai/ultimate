@@ -13,11 +13,13 @@ import { signInFindings } from './doctor-sign-in';
 import { REGISTRY_DRIVER } from './merge-driver-config';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
+import type { ReaderOptions } from './output-findings';
+import { fixForReader } from './output-findings';
 
 const MERGE_DRIVER_UNSET: Finding = {
   code: 'X_MERGE_DRIVER_UNSET',
   cause: `.gitattributes names merge=${REGISTRY_DRIVER}, and this clone has no such driver, so two branches' generated features conflict`,
-  fix: 'bunx x merge-driver install',
+  fix: 'x merge-driver install',
   docs: errorDocsUrl('X_MERGE_DRIVER_UNSET'),
   at: '.gitattributes',
 };
@@ -62,16 +64,19 @@ const asJson = (warning: Finding): JsonValue => ({
 export function withDoctorWarnings(
   result: CommandResult,
   warnings: readonly Finding[],
+  reader?: ReaderOptions,
 ): CommandResult {
   if (warnings.length === 0) return result;
   const data = typeof result.data === 'object' && result.data !== null ? result.data : {};
+  // Neither place is a finding, so no renderer spells these.
+  const told = warnings.map((warning) => ({ ...warning, fix: fixForReader(warning.fix, reader) }));
   return {
     ...result,
-    data: { ...(data as Record<string, JsonValue>), warnings: warnings.map(asJson) },
+    data: { ...(data as Record<string, JsonValue>), warnings: told.map(asJson) },
     lines: [
       ...(result.lines ?? []),
       msg('cli.doctor.warnings', { count: warnings.length }),
-      ...warnings.map(({ code, cause, fix }) => msg('cli.doctor.warning', { code, cause, fix })),
+      ...told.map(({ code, cause, fix }) => msg('cli.doctor.warning', { code, cause, fix })),
     ],
   };
 }

@@ -7,6 +7,7 @@ import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { isUltimateError } from '@ultimat3/core';
+import { runnableHere } from './cli-runner';
 import { coreCap, nativeToolEnv } from './heavy-cores';
 import type { HeavyEnv } from './heavy-env';
 import { ciRunner, HEAVY_DIR_ENV, HEAVY_HOLD_ENV } from './heavy-env';
@@ -54,7 +55,7 @@ const warnOnce = (line: string): void => {
 
 const describe = (error: unknown): string =>
   isUltimateError(error)
-    ? `${error.code}: ${error.cause}\n  fix: ${error.fix}`
+    ? `${error.code}: ${error.cause}\n  fix: ${runnableHere(error.fix)}`
     : new HeavyLedgerUnavailableError(error instanceof Error ? error.message : 'unknown').message;
 
 /** Whether admission applies here. Throws only coded errors; `admission` turns them into a line. */
@@ -124,6 +125,7 @@ export const waitLine = (label: string, wait: LedgerWait, now: number = Date.now
       capacity: wait.capacityMb,
       holders: wait.holds.map((entry) => describeEntry(entry, now)).join('; '),
       cpu: wait.cpu === undefined ? '' : cpuText(wait.cpu),
+      status: runnableHere('x heavy status'),
     },
   );
 

@@ -66,6 +66,8 @@ export const FRAMEWORK_ENV: readonly FrameworkEnvName[] = [
   ...internal('cli', 'ULTIMATE_TASK_RUN'),
   ...internal('cli', 'ULTIMATE_DEV_CHILD', 'ULTIMATE_DEV_SUPERVISOR_PID', 'X_ENV'),
   ...internal('cli', 'ULTIMATE_KEEP_GLOBAL_CLI', 'ULTIMATE_VERIFY_STEP', 'CI_RUNNER'),
+  // A wrapper's own name for `x`, printed in place of it (`cli-runner.ts`).
+  ...internal('cli', 'ULTIMATE_CLI_COMMAND'),
   ...host('cli', 'CI', 'GITHUB_SHA', 'GITHUB_BASE_REF', 'EDITOR', 'VISUAL', 'USERPROFILE'),
   ...host('cli', 'PATH', 'GOMAXPROCS', 'RAYON_NUM_THREADS'),
   ...contract('core', 'ULTIMATE_ENV', 'ROLE', 'BUILD_ID', 'APP_VERSION', 'LOG_LEVEL'),

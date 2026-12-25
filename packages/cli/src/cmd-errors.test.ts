@@ -82,7 +82,7 @@ describe('unit · x errors explain', () => {
   test('explain prints the fix its reader can run, in the lines and the data', async () => {
     const result = await errorsCommand.run({
       ...ctxFor(['errors', 'explain', 'X_DB_DRIFT']),
-      reader: { bunxRunner: true },
+      reader: { runner: 'bunx x' },
     });
     expect(String(record(result.data)['fix'])).toStartWith('bunx x db gen ');
     expect(result.lines?.[1]).toStartWith('  fix:   bunx x db gen ');

@@ -134,18 +134,18 @@ describe('unit · what x g prints after a resource', () => {
   test('a run that wrote a page ends by weighing it', () => {
     const written = ['apps/web/app/widget/entity.ts', 'apps/web/app/widgets/page.tsx'];
     expect(nextSteps(written, [], table)).toEqual([
-      'bunx x db gen "create widgets"',
-      'bunx x db migrate',
+      'x db gen "create widgets"',
+      'x db migrate',
       MEASURE_PAGE,
     ]);
     // One command: `budgets` builds when the page is newer than the stats (plan 101, 21).
-    expect(MEASURE_PAGE).toBe('bunx x verify --only budgets');
+    expect(MEASURE_PAGE).toBe('x verify --only budgets');
   });
 
   test('an entity alone owes the migration and nothing to weigh', () => {
     expect(nextSteps(['apps/web/app/widget/entity.ts'], [], table)).toEqual([
-      'bunx x db gen "create widgets"',
-      'bunx x db migrate',
+      'x db gen "create widgets"',
+      'x db migrate',
     ]);
   });
 });

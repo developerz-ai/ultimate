@@ -113,6 +113,8 @@ const noteUnreadable = <Row>(entity: EntityCore<Row>): void => {
       entity: entity.$name,
       subject: index.name,
       cause: `the unique index "${index.name}" on "${entity.$table}" is keyed by SQL the memory driver does not evaluate (${index.expression ?? index.where ?? ''}), so a duplicate Postgres refuses is stored here and no unit test can show it`,
+      // Raised in the app's own test process, which no dispatcher spells a fix for, and which could
+      // not have loaded this without the install that links `x`.
       fix: `bunx x test live   # prove the conflict on Postgres, in a .live.test.ts for ${entity.$name}`,
     });
   }
