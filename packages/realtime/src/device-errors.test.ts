@@ -36,6 +36,12 @@ describe('unit · X_DEVICE_OFFLINE delivery state', () => {
     expect(offline().delivered).toBe(true);
   });
 
+  test('the serialized error says it too: a stored failure has no property to read', () => {
+    for (const delivered of [true, false]) {
+      expect(JSON.parse(JSON.stringify(offline(delivered))).meta).toEqual({ delivered });
+    }
+  });
+
   test('the fix offers a plain retry only where nothing was handed over', () => {
     expect(offline(false).fix).toContain('then retry deviceLink.request(');
     expect(offline(true).fix).toContain('ask it whether the request ran before');

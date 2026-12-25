@@ -34,6 +34,8 @@ export class DeviceOfflineError extends RealtimeError {
       fix: delivered
         ? `x doctor --json   # then, once the device redials, ask it whether the request ran before deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) sends a write again`
         : `x doctor --json   # then retry deviceLink.request(ctx, '${idArg(args.deviceId)}', frame) once the device redials; across replicas every role needs NATS_URL set (or one transport in apps/<app>/runtime.ts)`,
+      // For a reader of the serialized error (`--json`, a stored job failure), which has no property.
+      meta: { delivered },
     });
     this.delivered = delivered;
   }
