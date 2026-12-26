@@ -393,6 +393,7 @@ export async function joinQueue(
   line: LedgerLine,
   entry: LedgerEntry,
   tryLock: TryLock,
+  random: () => number = Math.random,
 ): Promise<(Held & { readonly name: string }) | undefined> {
   const path = join(root, 'joining');
   const until = performance.now() + JOIN_LIMIT_MS;
@@ -406,7 +407,7 @@ export async function joinQueue(
       const ticket = takePlace(root, line, entry, tryLock);
       if (ticket !== 'passed') return ticket;
       // Apart from whoever else goes without the lock, or they take each other's file again.
-      await Bun.sleep(Math.random() * JOIN_POLL_MS);
+      await Bun.sleep(random() * JOIN_POLL_MS);
     }
   } finally {
     joining?.release();
