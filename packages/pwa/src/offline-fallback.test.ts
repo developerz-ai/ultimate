@@ -221,6 +221,8 @@ describe('requireOfflineFallback', () => {
       const soft = await visit('https://x.test/casos', 'soft');
       expect([soft.status, await soft.text()]).toEqual([200, 'offline page']);
       expect((await visit('https://x.test/casos', 'prefetch')).status).toBe(503);
+      // Nobody asked for it: the page on screen stays, instead of turning into "you are offline".
+      expect((await visit('https://x.test/casos', 'refresh')).status).toBe(503);
       const bare = await run({ mode: 'cors', destination: '', url: 'https://x.test/casos' });
       expect(bare.status).toBe(503);
     });

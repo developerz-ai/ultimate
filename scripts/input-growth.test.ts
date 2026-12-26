@@ -4,14 +4,18 @@
 // slow: each reader is timed at the largest input it accepts, over every shape; that time is the assertion.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+// The gate passes ULTIMATE_TEST_PACE to every child run; a fixed backstop would ignore it and turn
+// an honest slow-machine scan into a timeout. paced() stretches the same declared number there.
+import { paced } from '../packages/core/src/test-pace';
 import { INPUT_ROWS, inputGrowthResult, sweepRow, tableFindings } from './input-growth';
 import { type CorpusFile, corpus, corpusFile } from './lib/corpus';
 import { readersIn } from './lib/input-growth-listed';
 import { OWN_TEXT } from './lib/input-growth-own-text';
 import type { InputRow } from './lib/input-growth-row';
-import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS as BASE_REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 // A backstop, not an assertion: each row is a fraction of a second.
+const REPO_SCAN_TIMEOUT_MS = paced(BASE_REPO_SCAN_TIMEOUT_MS);
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const SLOW = 'X_INPUT_GROWTH_SUPERLINEAR';

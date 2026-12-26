@@ -20,8 +20,11 @@ export const LEAK_WARNING = 'LEAK ';
 /**
  * The warnings a count must not stand for: one tenant's data another was shown, and a schema dump the
  * run itself put right, so that the `--verbose` rerun the count asks for finds nothing to say.
+ * A contract self-comparison also needs its repair visible before anybody trusts the green verdict.
  */
-const SAID_WHOLE = new RegExp(`^(?:${LEAK_WARNING}|X_SCHEMA_DUMP_DRIFT )`);
+const SAID_WHOLE = new RegExp(
+  `^(?:${LEAK_WARNING}|X_SCHEMA_DUMP_DRIFT |X_MANIFEST_BREAKING was not judged: contract-diff self-comparison:)`,
+);
 
 /** One shard's share of one step's corpus — what `x verify merge` checks the parts against. */
 export interface ShardFacts {

@@ -9,28 +9,34 @@ import { type FocusMark, focusMain, markFocus, restoreFocus, transition } from '
 /**
  * One `refresh()` in flight: `held` is asked again at the swap — the visitor may have started
  * typing or opened a dialog while the page was fetched — and `settled` is what `refresh()` answers:
- * `true` once it landed OR failed (neither is owed again), `false` when it was skipped.
+ * `true` once it landed, `'failed'` when no page came back, `false` when it was skipped.
  */
 export interface RefreshRun {
   readonly held: (() => boolean) | undefined;
-  settled: boolean;
+  settled: boolean | 'failed';
 }
 
-/** Held across a refresh's swap: where focus was. `undefined` for an ordinary navigation. */
-export type RefreshHold = { readonly mark: FocusMark | null; readonly run: RefreshRun } | undefined;
+/** Held across a refresh's swap: where focus was. `undefined` where it lands as a navigation does. */
+export type RefreshHold = { readonly mark: FocusMark | null } | undefined;
 
 /**
  * Taken at the swap, while the focused control is still in the document. `null`: the refresh is
  * held NOW, so nothing is swapped and `refresh()` answers `false` for its caller to owe it again.
+ * One a redirect `moved` lands as an ordinary navigation does: another page is a new place.
  */
-export function holdFor(doc: Document, run: RefreshRun | undefined): RefreshHold | null {
-  if (run === undefined) return undefined;
-  return run.held?.() === true ? null : { mark: markFocus(doc), run };
+export function holdFor(
+  doc: Document,
+  run: RefreshRun | undefined,
+  moved: boolean,
+): RefreshHold | null {
+  if (run?.held?.() === true) return null;
+  return run === undefined || moved ? undefined : { mark: markFocus(doc) };
 }
 
 /**
  * Whether this navigation is skipped: a refresh while another navigation is in flight. That one
- * fetches fresh anyway, and aborting it is how a visitor's click was lost.
+ * fetches fresh anyway, and aborting it is how a visitor's click was lost. Asked on the first hop
+ * alone: what is in flight on the next one is the hop before it.
  */
 export function refreshYields(refresh: RefreshRun | undefined, inflight: unknown): boolean {
   return refresh !== undefined && inflight !== undefined;
@@ -58,13 +64,20 @@ export function swapIn(
 }
 
 /**
- * Whether a navigation whose answer never came (the network, `NAVIGATION_TIMEOUT_MS`) ends here,
- * quietly: a refresh is. Reloading a page under a reader is what a refresh exists to prevent, and
- * the page on screen is still the visitor's; settled, so the scheduler does not owe it again.
+ * A failure that says nothing of the page: too many requests, or a 5xx, which is also how an offline
+ * service worker answers. A 404 is the page's own answer: what was on screen is gone.
  */
-export function refreshFailsQuietly(run: RefreshRun | undefined): boolean {
-  if (run === undefined) return false;
-  run.settled = true;
+const refusedForNow = (status: number): boolean => status === 429 || status >= 500;
+
+/**
+ * Whether a navigation whose answer never came (the network, `NAVIGATION_TIMEOUT_MS`: no `status`) or
+ * was refused for now (`refusedForNow`) ends here, quietly: a refresh does.
+ * Reloading a page under a reader is what a refresh exists to prevent, and the page on screen is
+ * still the visitor's. `scheduleRefresh()` asks again later (`RETRY_MS`).
+ */
+export function refreshFailsQuietly(run: RefreshRun | undefined, status?: number): boolean {
+  if (run === undefined || (status !== undefined && !refusedForNow(status))) return false;
+  run.settled = 'failed';
   return true;
 }
 
@@ -75,7 +88,6 @@ export function refreshFailsQuietly(run: RefreshRun | undefined): boolean {
 export function landFocus(doc: Document, live: HTMLElement, hold: RefreshHold): void {
   if (hold !== undefined) {
     restoreFocus(doc, hold.mark);
-    hold.run.settled = true;
     return;
   }
   focusMain(doc);
