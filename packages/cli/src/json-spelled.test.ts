@@ -23,6 +23,12 @@ describe('unit · json spelled', () => {
     expect(printSpelled(parseSpelled(text))).toBe(text);
   });
 
+  test('a long string full of escapes is printed as it was read', () => {
+    const long = String.raw`\"\u00a0\\é`.repeat(50_000);
+    const text = `{\n  "long": "${long}",\n  "next": "\\\\"\n}\n`;
+    expect(printSpelled(parseSpelled(text)) === text).toBe(true);
+  });
+
   test('a spelled string says what JSON.parse says', () => {
     const spelled = parseSpelled(String.raw`{ "a": "10\u00a0\"€\"" }`)?.['a'];
     expect(spelled).toBe(String.raw`10\u00a0\"€\"`);

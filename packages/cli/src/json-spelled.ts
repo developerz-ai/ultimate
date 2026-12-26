@@ -5,8 +5,11 @@
 import { isJsonObject } from '@ultimat3/core';
 import type { JsonObject } from './json-merge';
 
-/** A string literal of valid JSON, and what stands between its quotes. */
-const STRING = /"([^"\\]*(?:\\.[^"\\]*)*)"/g;
+/**
+ * A string literal, and what stands between its quotes. In valid JSON the last quote is always there.
+ * The pattern does not insist on it, or a text without it is tried again from each quote before it.
+ */
+const STRING = /"([^"\\]*(?:\\.[^"\\]*)*)"?/g;
 
 /** The object in `text`, every key and string as SPELLED; `undefined` when it holds no object. */
 export function parseSpelled(text: string): JsonObject | undefined {
