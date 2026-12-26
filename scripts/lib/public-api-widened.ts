@@ -22,6 +22,10 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     code: 'bad16acd',
     why: "why: every ColumnExpr is expr.ts's own, handed to a check; the app calls atLeast(), which takes another column beside the number or bigint it took, as eq() always did",
   },
+  '@ultimat3/seo#FeedChannel.feedUrl': {
+    code: 'bdb0bbf9',
+    why: 'why: the app supplies this input: a complete set of per-format addresses is accepted beside the shared address, every previous string still assigns, and the existing partial feedUrls override retains precedence',
+  },
   '@ultimat3/ui#DateTimeProps.timeStyle': {
     code: '?8427a317',
     why: "why: a prop the app passes in: 'none' is one more value beside every one it took",
