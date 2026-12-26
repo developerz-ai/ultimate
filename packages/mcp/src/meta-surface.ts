@@ -224,13 +224,15 @@ export class MetaSurface {
     options: McpSplitOptions | undefined,
     below?: MetaSurface,
   ): MetaSurface {
-    const tools = below === undefined ? new LayeredMap<AnyMcpTool>() : below.#tools.over();
+    const tools = new LayeredMap<AnyMcpTool>(below === undefined ? undefined : below.#tools);
     for (const tool of added) tools.set(tool.name, tool);
     for (const name of META_TOOL_NAMES) {
       if (tools.has(name)) throw new McpToolDuplicateError({ name });
     }
-    const groups = below === undefined ? new LayeredMap<McpResourceGroup>() : below.#groups.over();
-    const home = below === undefined ? new LayeredMap<string>() : below.#home.over();
+    const groups = new LayeredMap<McpResourceGroup>(
+      below === undefined ? undefined : below.#groups,
+    );
+    const home = new LayeredMap<string>(below === undefined ? undefined : below.#home);
     const grouped: AnyMcpTool[] = [];
     for (const [group, declared] of entries) {
       groups.set(group, declared);

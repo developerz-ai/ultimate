@@ -62,6 +62,15 @@ export type CatalogAnswer =
       readonly error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError;
     };
 
+/**
+ * This server's merged view of each settled answer, for as long as its source keeps the answer, and
+ * over how many static tools: one registered since may take a name of the set, so it is merged again.
+ */
+export type MergedViews = WeakMap<
+  McpResolvedCatalog,
+  { readonly view: CatalogView; readonly statics: number }
+>;
+
 /** What `McpServer` reads per request beyond its boot catalog. */
 export interface PerCall {
   readonly catalog?: McpCatalogSource | undefined;
@@ -69,8 +78,7 @@ export interface PerCall {
   /** The declaration a `'flat'` server holds a resolved catalog to: it has no meta surface to ask. */
   readonly surface?: McpSurfaceOption | undefined;
   readonly split?: McpSplitOptions | undefined;
-  /** This server's merged view of each settled answer, for as long as its source keeps the answer. */
-  readonly views: WeakMap<McpResolvedCatalog, CatalogView>;
+  readonly views: MergedViews;
 }
 
 export interface CatalogRefused {
@@ -135,19 +143,20 @@ export interface CatalogBoot {
   readonly source: McpCatalogSource;
   /** `tenant.arg`, which no runtime tool may declare either. */
   readonly tenantArg: string | undefined;
-  readonly views: WeakMap<McpResolvedCatalog, CatalogView>;
+  readonly views: MergedViews;
 }
 
 /** Resolve `boot.source` for this caller and merge it, or the refusal — logged once, here. */
 export async function catalogFor(boot: CatalogBoot, caller: McpCaller): Promise<CatalogAnswer> {
   try {
     const resolved = await boot.source(caller);
+    const statics = boot.view.tools.size;
     const known = boot.views.get(resolved);
-    if (known !== undefined) return { ok: true, view: known };
+    if (known?.statics === statics) return { ok: true, view: known.view };
     const view = merge(boot, resolved);
     const merged = onMerged(resolved);
     if (merged !== undefined) {
-      boot.views.set(resolved, view);
+      boot.views.set(resolved, { view, statics });
       merged();
     }
     return { ok: true, view };

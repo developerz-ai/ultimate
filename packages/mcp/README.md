@@ -411,7 +411,7 @@ defineAppMcp({
 (never cached) and merged with the static tools into a registry of its own, so visibility →
 scope → args → admit → confirmation → policy run on it unchanged. The same `runtimeTool()` values in
 the same groups are not merged again while the server keeps that set (the most recently used ones, up
-to 40,000 tools and group entries together, and always the latest); the caller is asked about every
+to 40,000 tools, groups and group entries together, and always the latest); the caller is asked about every
 time.
 
 ```ts

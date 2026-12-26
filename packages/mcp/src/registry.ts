@@ -290,21 +290,13 @@ export type ToolResolution =
 let layered = 0;
 export const layeredEntryCount = (): number => layered;
 
-/**
- * Names over the names of `below`, which is read through and never copied: a thousand catalogs over
- * one boot catalog hold its tools once. A name is in one layer only, so whoever adds asks `has` first.
- */
+/** Names over those of `below`, read through and never copied. Whoever adds one asks `has` first. */
 export class LayeredMap<V> {
   readonly #own = new Map<string, V>();
   readonly #below: LayeredMap<V> | undefined;
 
   constructor(below?: LayeredMap<V>) {
     this.#below = below;
-  }
-
-  /** An empty layer over this one. */
-  over(): LayeredMap<V> {
-    return new LayeredMap(this);
   }
 
   get(name: string): V | undefined {
@@ -318,6 +310,10 @@ export class LayeredMap<V> {
   set(name: string, value: V): void {
     this.#own.set(name, value);
     layered += 1;
+  }
+
+  get size(): number {
+    return this.#own.size + (this.#below?.size ?? 0);
   }
 
   /** Every entry, the lowest layer first. */
@@ -337,7 +333,11 @@ export class ToolRegistry {
   /** `below`: a registry this one adds to. Its tools are read through, never copied. */
   constructor(tenantArg?: string, below?: ToolRegistry) {
     this.#tenantArg = tenantArg;
-    this.#tools = below === undefined ? new LayeredMap() : below.#tools.over();
+    this.#tools = new LayeredMap(below === undefined ? undefined : below.#tools);
+  }
+
+  get size(): number {
+    return this.#tools.size;
   }
 
   /** The reserved tenant argument's NAME, for an answer that hands a call back whole. */

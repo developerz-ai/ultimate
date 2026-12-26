@@ -247,6 +247,21 @@ describe('a set that changes between two calls', () => {
     expect(await run(server, ada, 'two')).toContain('not found');
   });
 
+  test('a static tool registered since is served beside the kept set, and never under one name', async () => {
+    const tools = [item('one')];
+    const server = serving(() => items(tools));
+    const listed = async () => JSON.stringify(await names(server, ada));
+    expect(await listed()).not.toContain('"late"');
+    const late = { ...server.tools.get('ping'), description: 'Late. Read-only.' } as AnyMcpTool;
+    server.tools.register({ ...late, name: 'late' });
+    expect(await listed()).toContain('"late"');
+    expect(await run(server, ada, 'one')).toContain(said('one', 'ada'));
+    server.tools.register({ ...late, name: 'one' });
+    for (let round = 0; round < 2; round += 1) {
+      expect(await listed()).toContain('X_MCP_CATALOG_TOOL_DUPLICATE');
+    }
+  });
+
   test('a gate declared since is asked, and shows on the listing', async () => {
     const tools = [item('one')];
     const server = serving(() => items(tools));
@@ -284,8 +299,8 @@ describe('what is kept', () => {
     items(Array.from({ length: size }, (_, n) => item(`${name}_${n}`)));
 
   test('no more than the bound, the least recently used first', () => {
-    // A set of four in one group weighs itself, its tools, and the names its group lists.
-    const works = asking(3 * (SET_WEIGHT + 8) - 1);
+    // A set of four in one group weighs itself, its tools, its group and the names that lists.
+    const works = asking(3 * (SET_WEIGHT + 9) - 1);
     const [a, b, c] = [set('a', 4), set('b', 4), set('c', 4)];
     expect([works(a), works(b)]).toEqual([true, true]);
     // `a` is used again, so `b` is the one that goes when `c` comes.
@@ -311,7 +326,7 @@ describe('what is kept', () => {
   });
 
   test('a group that names the static tools weighs what it names', () => {
-    const works = asking(2 * (SET_WEIGHT + 6) - 1);
+    const works = asking(2 * (SET_WEIGHT + 7) - 1);
     const naming = (description: string) => ({
       tools: [],
       groups: { base: { description, tools: Array.from({ length: 6 }, (_, n) => `static_${n}`) } },
@@ -323,8 +338,19 @@ describe('what is kept', () => {
     ]);
   });
 
+  test('a group weighs one, also when it lists nothing', () => {
+    const works = asking(2 * (SET_WEIGHT + 100) - 1);
+    const empty = (description: string) => ({
+      tools: [],
+      groups: Object.fromEntries(
+        Array.from({ length: 100 }, (_, n) => [`g_${n}`, { description, tools: [] }]),
+      ),
+    });
+    expect([works(empty('a')), works(empty('b')), works(empty('a'))]).toEqual([true, true, true]);
+  });
+
   test('no set before it is merged, so a refused one takes no place', () => {
-    const works = asking(2 * (SET_WEIGHT + 8));
+    const works = asking(2 * (SET_WEIGHT + 9));
     const [a, b] = [set('a', 4), set('b', 4)];
     expect([works(a), works(b)]).toEqual([true, true]);
     for (let n = 0; n < 5; n += 1) expect(works(set(`refused_${n}`, 4), false)).toBe(true);
@@ -332,7 +358,7 @@ describe('what is kept', () => {
   });
 
   test('one set of two first requests that merged it side by side', () => {
-    const sets = catalogSets(2 * (SET_WEIGHT + 2));
+    const sets = catalogSets(2 * (SET_WEIGHT + 3));
     const [answer, other] = [set('a', 1), set('b', 1)];
     const empty = (): McpResolvedCatalog => ({ tools: [] });
     const [first, second] = [sets.resolve(answer, empty), sets.resolve(answer, empty)];

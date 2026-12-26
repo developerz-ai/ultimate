@@ -125,11 +125,12 @@ function scoped(
 export const SET_WEIGHT = 12;
 
 /**
- * What one server's kept sets may hold, summed: a set weighs `SET_WEIGHT`, its tools, and the names
- * its groups list. Four sets of 4,000 grouped tools, or nearly two hundred of 100: 7 to 13 MB, in
- * any shape (measured 2026-12-26). The static tools weigh nothing, because a view reads them through
- * and holds only its own. The least recently used set goes first, and the newest stays whatever it
- * weighs, or a catalog above the bound would be built on every request.
+ * What one server's kept sets may hold, summed: a set weighs `SET_WEIGHT`, its tools, its groups
+ * and the names they list. Four sets of 4,000 grouped tools, or nearly two hundred of 100: 7 to 13 MB,
+ * also when it is all groups (measured 2026-12-26). The static tools weigh nothing, because a view
+ * reads them through and holds only its own. Nor does the described row of a tool, 0.3 KB: it lives
+ * as long as the app keeps the tool. The least recently used set goes first, and the newest stays
+ * whatever it weighs, or a catalog above the bound would be built on every request.
  */
 export const KEPT_SETS_MAX_ENTRIES = 40_000;
 
@@ -189,7 +190,10 @@ export function catalogSets(max: number = KEPT_SETS_MAX_ENTRIES): CatalogSets {
 }
 
 const weightOf = (set: Answered): number =>
-  set.groups.reduce((sum, [, group]) => sum + group.tools.length, SET_WEIGHT + set.tools.length);
+  set.groups.reduce(
+    (sum, [, group]) => sum + 1 + group.tools.length,
+    SET_WEIGHT + set.tools.length,
+  );
 
 /** The first sets that weigh no more than `max` together, and the first one whatever it weighs. */
 function within(max: number, sets: readonly KeptSet[]): readonly KeptSet[] {
