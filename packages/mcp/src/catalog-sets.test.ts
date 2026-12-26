@@ -10,6 +10,7 @@ import { clearPermissions, clearRoles, definePermissions, defineRoles } from '@u
 import { t } from '@ultimat3/schema';
 import type { McpRuntimeCatalog } from './app-catalog';
 import { defineAppMcp } from './app-tools';
+import { McpCatalogUnresolvedError } from './catalog-errors';
 import { catalogSets } from './catalog-sets';
 import type { McpCaller } from './registry';
 import { registeredToolCount } from './registry';
@@ -278,7 +279,7 @@ describe('what is kept', () => {
     const sets = catalogSets();
     const answer = set('a', 1);
     const refuse = (): McpResolvedCatalog => {
-      throw new RangeError('refused');
+      throw new McpCatalogUnresolvedError({ cause: 'refused' });
     };
     expect(() => sets.resolve(answer, refuse)).toThrow('refused');
     expect(() => sets.resolve(answer, refuse)).toThrow('refused');

@@ -1,9 +1,9 @@
-// The post-build smoke #1075 asked for: every name an island output imports from another output
-// of the bundle is a name that output exports. Groups come out of a cache, a store or a fresh
-// build, and the vendor and page runtime are built apart — a binding that names nothing would
-// fail in the browser as a `SyntaxError` on a blank island; here it fails the build, by file. And
-// every file an output names is one the bundle serves: a name nobody answers is a 404 in the browser,
-// after the page is open and only for whoever asks for that part.
+// The post-build smoke #1075 asked for: every name an island output imports from another is one that
+// output exports, and every file it names is one the bundle serves. Here a miss fails the build, by
+// file; in the browser it is a blank island, or a 404 for whoever asks for that part.
+//
+// It can happen: groups come out of a cache, a store or a fresh build, and the vendor and page
+// runtime are built apart.
 
 // why: Bun ships no path API; `basename` of a relative specifier.
 import { posix } from 'node:path';
@@ -83,8 +83,8 @@ export function refuseUnserved(assets: readonly LinkedAsset[]): void {
       const asked = posix.join(posix.dirname(url), name);
       if (served.has(asked)) continue;
       // An island is served under its own name, never a chunk's: `import()` of one finds nothing.
-      const hash = posix.basename(name).slice('chunk-'.length);
-      const island = assets.find((one) => one.url.endsWith(`-${hash}`))?.file;
+      const ending = posix.basename(name).slice('chunk'.length);
+      const island = assets.find((one) => one.url.endsWith(ending))?.file;
       throw new IslandBuildFailedError({
         file: file ?? url,
         logs:
