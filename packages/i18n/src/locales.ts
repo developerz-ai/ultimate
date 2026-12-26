@@ -77,8 +77,9 @@ export function impliedScriptTag(lower: string): string | undefined {
 
 /**
  * The tags whose strings suit `lower`, the nearest last: `zh`, `zh-hans`, `zh-sg`, `zh-hans-sg` for
- * `zh-hans-sg`. The script it implies stands beside the one it spells, and an extension
- * (`-u-nu-latn`) says nothing of whose words they are. The tag alone where `Intl` cannot parse it.
+ * `zh-hans-sg`. The script it implies stands beside the one it spells, a variant outlives the region
+ * (`ca-valencia` is nearer to `ca-es-valencia` than `ca-es`), and an extension (`-u-nu-latn`) says
+ * nothing of whose words they are. The tag alone where `Intl` cannot parse it.
  */
 export function tagLineage(lower: string): readonly string[] {
   try {
@@ -86,7 +87,9 @@ export function tagLineage(lower: string): readonly string[] {
     const script = impliedScriptTag(lower)?.split('-')[1];
     const written = script === undefined ? [language] : [language, `${language}-${script}`];
     const regional = region === undefined ? [] : written.map((tag) => `${tag}-${region}`);
-    return [...written, ...regional, baseName, lower].map((tag) => tag.toLowerCase());
+    const placeless = region === undefined ? baseName : baseName.replace(`-${region}`, '');
+    const variant = written.includes(placeless.toLowerCase()) ? [] : [placeless];
+    return [...written, ...regional, ...variant, baseName, lower].map((tag) => tag.toLowerCase());
   } catch {
     return [lower];
   }

@@ -116,7 +116,8 @@ describe('whether the command line names a file', () => {
 
     test.each([
       './e2e/one.e2e.test.ts',
-      '--timeout 900 ./unit.test.ts e2e/one.e2e.test.ts',
+      '--timeout 900 ./unit.test.ts ./e2e/one.e2e.test.ts',
+      '/app/e2e/one.e2e.test.ts',
       './e2e/one.e2e.test.ts -t paints the page',
     ])('%s names it', (text) => {
       expect(namesFile(line(text), file, '/app')).toBe(true);
@@ -129,8 +130,16 @@ describe('whether the command line names a file', () => {
       '--test-name-pattern=paints| one.e2e.test.ts ./e2e',
       '--path-ignore-patterns old pages/** one.e2e.test.ts',
       '-t paints ./e2e/one.e2e.test.ts',
+      // The end of `./e2e/sign one.e2e.test.ts`, or a name of its own.
+      './e2e/ ./e2e/sign one.e2e.test.ts',
+      './e2e/ e2e/one.e2e.test.ts',
     ])('%s may not', (text) => {
       expect(namesFile(line(text), file, '/app')).toBe(false);
+    });
+
+    test('the end of a name with spaces is not the file beside it that is called so', () => {
+      const text = './sign in.e2e.test.ts ./';
+      expect(namesFile(line(text), '/app/in.e2e.test.ts', '/app')).toBe(false);
     });
 
     test('a name with spaces is never sure to be one', () => {

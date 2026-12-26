@@ -51,8 +51,11 @@ const pipedSidecar = async () => {
       const pipe = await open(path, 'w');
       return {
         describe: async (): Promise<void> => {
-          await pipe.writeFile(recorded);
-          await pipe.close();
+          try {
+            await pipe.writeFile(recorded);
+          } finally {
+            await pipe.close();
+          }
         },
       };
     },
@@ -116,10 +119,14 @@ describe('an unpinned local read', () => {
       const sidecar = await pipedSidecar();
       const first = reader.read();
       const opening = await sidecar.opened();
-      expect(await held()).toBe(1);
-      await reader.cancel();
-      expect(await first).toEqual({ done: true, value: undefined });
-      await opening.describe();
+      try {
+        expect(await held()).toBe(1);
+        await reader.cancel();
+        expect(await first).toEqual({ done: true, value: undefined });
+      } finally {
+        // Also where one of those fails: the read would wait on the pipe for good.
+        await opening.describe();
+      }
       // Nobody waits for that open any more, so its end is looked for.
       const deadline = performance.now() + 5_000;
       while ((await held()) > 0) {
@@ -177,8 +184,11 @@ describe('a pinned local read', () => {
       const sidecar = await pipedSidecar();
       const read = new Response(body).text().catch((error: unknown) => error);
       const opening = await sidecar.opened();
-      await replace('v1');
-      await opening.describe();
+      try {
+        await replace('v1');
+      } finally {
+        await opening.describe();
+      }
       expect(await read).toBeUltimateError('X_STORAGE_OBJECT_CHANGED');
     },
   );

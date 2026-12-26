@@ -155,6 +155,10 @@ describe("an app's locale picks the shipped strings up", () => {
     ['zh-Hans-SG', ['zh-SG', 'zh-Hans'], 'zh-SG'],
     ['zh-SG', ['zh-Hans', 'zh-CN'], 'zh-Hans'],
     ['ca-ES', ['ca', 'ca-valencia'], 'ca'],
+    // A variant is asked for by name: it outlives the region that is dropped.
+    ['ca-ES-valencia', ['ca-valencia', 'ca'], 'ca-valencia'],
+    ['ca-ES-valencia', ['ca-valencia', 'ca-ES'], 'ca-valencia'],
+    ['ca-ES-valencia', ['ca-ES-valencia', 'ca-valencia'], 'ca-ES-valencia'],
   ])('%s takes the nearest of %j, whichever came last', (locale, layers, nearest) => {
     for (const order of [layers, layers.toReversed()]) {
       const restore = holdBaseCatalogs();

@@ -76,11 +76,15 @@ interface CommandLine {
   readonly read: (pid: number) => string | null;
 }
 
+/** A word that begins as a path does. Any other may be the end of a name with a space in it. */
+const beginsPath = (word: string): boolean => /^\.{0,2}\//.test(word);
+
 /**
  * What the run was started with. A `--parallel` worker's own command line names no file, so its
  * parent's is read. Empty where neither can be: a run that cannot be judged stays a skip. Off `ps`,
- * which prints an argument's spaces as it prints those between two (`psCmdline`), only what comes
- * before a pattern: every word after `-t` may be one of the pattern's.
+ * which prints an argument's spaces as it prints those between two (`psCmdline`), only the words
+ * that are sure to be an argument each: before a pattern, whose words may look like any other, and
+ * begun as a path, since `one.e2e.test.ts` may be the end of `./e2e/sign one.e2e.test.ts`.
  */
 export function runArguments(
   { pid, ppid, read }: CommandLine = {
@@ -93,8 +97,9 @@ export function runArguments(
   const own = read(pid) ?? '';
   const line = argsIn(own).includes('--test-worker') ? (read(ppid) ?? '') : own;
   const args = argsIn(line);
-  const pattern = line.endsWith('\0') ? -1 : args.findIndex(takesName);
-  return pattern === -1 ? args : args.slice(0, pattern);
+  if (line.endsWith('\0')) return args;
+  const pattern = args.findIndex(takesName);
+  return (pattern === -1 ? args : args.slice(0, pattern)).filter(beginsPath);
 }
 
 export class E2eFileNotRunError extends UltimateError {

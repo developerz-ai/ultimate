@@ -20,7 +20,8 @@ export interface NetworkLog {
 
 /**
  * How many reports a session may owe. A copy comes within moments of the first report, so a session
- * this far behind had its network domain off and never makes the oldest: that one is let go.
+ * this far behind most likely had its network domain off, and the oldest is let go. That bounds what
+ * is held, and proves nothing: a copy that comes after all is logged as a request of its own.
  */
 export const OWED_MAX = 10_000;
 

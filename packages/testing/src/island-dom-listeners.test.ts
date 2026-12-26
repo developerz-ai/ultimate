@@ -67,7 +67,7 @@ describe(testName('unit', 'every listener of a type runs, and removal is by iden
     el.addEventListener('keyup', none);
     el.addEventListener('keydown', none);
     document.addEventListener('keydown', none);
-    document.removeEventListener('keydown', none);
+    document.removeEventListener('keyup', none);
   }
   el.addEventListener('keydown', () => { el.textContent = 'heard'; });
 }
