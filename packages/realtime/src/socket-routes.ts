@@ -28,7 +28,12 @@ export class PortRouter {
    */
   readonly #topics = new Map<
     string,
-    { readonly ports: Set<number>; readonly add: SubscribeFrame; epoch: string | null }
+    {
+      readonly ports: Set<number>;
+      add: SubscribeFrame;
+      epoch: string | null;
+      positions: Map<number, string>;
+    }
   >();
 
   constructor(deps: RouterDeps) {
@@ -78,6 +83,14 @@ export class PortRouter {
       case 'records':
       case 'replay-gap': {
         const held = this.#topics.get(`${CHANNEL_SID_PREFIX}${frame.channel}`);
+        if (frame.type === 'replay-gap' && frame.eventPosition !== undefined) {
+          for (const [id, position] of held?.positions ?? []) {
+            if (position !== frame.eventPosition) continue;
+            const attached = this.#deps.port(id);
+            if (attached !== undefined) this.#frame(attached, data);
+          }
+          return;
+        }
         if (held !== undefined) held.epoch = frame.epoch;
         this.#toTopic(`${CHANNEL_SID_PREFIX}${frame.channel}`, data);
         return;
@@ -116,19 +129,33 @@ export class PortRouter {
     }
     attached.topics.add(topic);
     if (held === undefined) {
-      this.#topics.set(topic, { ports: new Set([attached.id]), add: frame, epoch: null });
-      this.#deps.send(frame);
+      const add =
+        frame.target.kind === 'channel' && frame.target.eventPosition !== undefined
+          ? { ...frame, sid: `${attached.id}|${frame.sid}` }
+          : frame;
+      const positions = new Map<number, string>();
+      if (frame.target.kind === 'channel' && frame.target.eventPosition !== undefined)
+        positions.set(attached.id, frame.target.eventPosition);
+      this.#topics.set(topic, { ports: new Set([attached.id]), add, epoch: null, positions });
+      this.#deps.send(add);
       return;
     }
-    if (held.ports.has(attached.id)) return;
+    const position = frame.target.kind === 'channel' ? frame.target.eventPosition : undefined;
+    if (held.ports.has(attached.id) && position === undefined) return;
     held.ports.add(attached.id);
+    if (position !== undefined) held.positions.set(attached.id, position);
     // Repeat the seat without a records cursor, but validate this port's own page position on
     // the node: another tab's earlier add cannot describe what this page read.
-    this.#deps.send(withoutSince(frame, true));
+    const add =
+      position === undefined
+        ? withoutSince(frame)
+        : { ...withoutSince(frame, true), sid: `${attached.id}|${frame.sid}` };
+    held.add = add;
+    this.#deps.send(add);
     // A beat is never answered with the `replay-gap` a fresh seat gets, so the engine says it.
     // With no epoch yet, the node's own answer to the first add is on its way and reaches this
     // port too.
-    if (held.epoch === null) return;
+    if (held.epoch === null || position !== undefined) return;
     const gap: Frame = {
       type: 'replay-gap',
       v: PROTOCOL_VERSION,
@@ -142,9 +169,10 @@ export class PortRouter {
     const held = this.#topics.get(topic);
     if (held === undefined) return;
     held.ports.delete(id);
+    held.positions.delete(id);
     if (held.ports.size > 0) return;
     this.#topics.delete(topic);
-    this.#deps.send(drop);
+    this.#deps.send({ ...drop, sid: held.add.sid });
   }
 
   #toLive(engineSid: string, rewrite: (localSid: string) => Frame): void {

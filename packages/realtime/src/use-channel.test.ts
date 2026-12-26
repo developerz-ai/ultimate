@@ -73,6 +73,12 @@ describe('useChannel — membership', () => {
     expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page-one' });
     book.resubscribe();
     expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page-one' });
+    book.event({
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      event: presenceEvent('sync', []),
+    });
     book.beat();
     expect(Object.hasOwn(sent.at(-1)?.target ?? {}, 'eventPosition')).toBe(false);
     const gap = {
@@ -94,11 +100,62 @@ describe('useChannel — membership', () => {
     expect(events).toBe(0);
     expect(reads).toBe(0);
     expect(first.state()).toBe('catching-up');
+    book.resubscribe();
+    book.gap({ ...gap, eventPosition: 'page-three' });
+    expect(gaps).toBe(2);
+    expect(first.state()).toBe('catching-up');
     first.release();
     expect(Object.hasOwn(sent.at(-1)?.target ?? {}, 'eventPosition')).toBe(false);
     const next = book.hold(orgFeed, { orgId: 'o1' }, { ...handlers, position: 'fresh-page' });
     expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'fresh-page' });
     next.release();
+  });
+
+  test('a later positioned holder retries its comparison and resumes from delivered events', () => {
+    const sent: SubscribeFrame[] = [];
+    let gaps = 0;
+    const book = new ChannelBook({
+      store: new RecordStore(),
+      send: (frame) => sent.push(frame),
+      connected: () => true,
+      catchUp: async () => undefined,
+      report: () => undefined,
+    });
+    const presence = book.hold(orgFeed, { orgId: 'o1' });
+    const positioned = book.hold(
+      orgFeed,
+      { orgId: 'o1' },
+      {
+        position: 'page',
+        onGap: () => {
+          gaps += 1;
+        },
+      },
+    );
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
+    book.refused('channel:org-feed.o1', { code: 'X_TRANSPORT_UNAVAILABLE' });
+    book.beat();
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'page' });
+    book.gap({
+      type: 'replay-gap',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      epoch: 'events',
+      eventPosition: 'missed',
+    });
+    expect(gaps).toBe(1);
+    book.resubscribe();
+    book.event({
+      type: 'events',
+      v: PROTOCOL_VERSION,
+      channel: 'org-feed.o1',
+      event: { changed: true },
+      eventPosition: 'delivered',
+    });
+    book.resubscribe();
+    expect(sent.at(-1)?.target).toMatchObject({ eventPosition: 'delivered' });
+    positioned.release();
+    presence.release();
   });
 
   test('two holders on one topic are ONE subscribe; the last release is ONE drop', () => {

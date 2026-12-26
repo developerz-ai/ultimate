@@ -18,7 +18,7 @@ export type ChannelState = 'joining' | 'live' | 'catching-up' | 'offline' | 'fai
 export interface ChannelHandlers {
   /** Page state captured before its read, independent of the records cursor. */
   readonly position?: string;
-  /** The page must re-read, for example by calling scheduleRefresh. */
+  /** Re-read the page (scheduleRefresh). Stays catching-up until release or a new socket join. */
   readonly onGap?: () => void;
   /** An app's own ephemeral `events` frame on this channel. Never written to the store. */
   readonly onEvent?: (event: JsonObject) => void;

@@ -182,11 +182,15 @@ export class ChannelHub {
       const decidedFor = socket.actor;
       const comparison = await comparePosition(this.#transport, name, target.eventPosition).catch(
         (error: unknown) => {
-          this.unsubscribe(socket, name);
+          if (fresh) this.unsubscribe(socket, name);
           throw error;
         },
       );
-      await this.#settle(socket, name, seat, decidedFor);
+      let authorized = decidedFor;
+      do {
+        authorized = socket.actor;
+        await this.#settle(socket, name, seat, UNDECIDED);
+      } while (socket.actor !== authorized);
       if (!socket.topics.has(name) || socket.closed) return name;
       if (comparison.verdict !== 'unchanged') {
         socket.send({
@@ -194,8 +198,8 @@ export class ChannelHub {
           v: PROTOCOL_VERSION,
           channel: name,
           epoch: 'events',
-          eventPosition:
-            comparison.verdict === 'unknown' ? crypto.randomUUID() : comparison.position,
+          // Echo the requested page token, not shared state: the router targets only its askers.
+          eventPosition: target.eventPosition,
         });
       }
       return name;

@@ -60,10 +60,9 @@ export const config = defineRoute({
   // that does not say this (`@ultimat3/http`'s navigation gate).
   navigation: 'prefetch',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 274,557 B (2026-12-25; x build --target static; was 273,423) — why: the page boot
-  // +1,134 B (94,802 → 95,936): what a full disk refused to note about a queued write is written
-  // again, so a write that was saved is not sent a second time. Raised 267.5kb → 268.5kb.
-  budget: { js: '268.5kb' },
+  // measured: 276415 B (x build --target static). why: page-position joins detect missed events,
+  // retain comparisons on retry and isolate shared-tab gaps. Raised 268.5kb to 270kb.
+  budget: { js: '270kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

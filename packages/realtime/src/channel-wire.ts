@@ -1,6 +1,6 @@
 // The three channel frames a node sends, and the subscribe target a client sends — browser-safe
 // types, members of `sync-protocol.ts`'s `Frame` union since protocol 3. `records` writes the page's store; `events` never does; `replay-gap` is the server's
-// verdict that this socket lost a `records` frame and must re-read the channel's catch-up query.
+// verdict to re-read records, or to call onGap for a page-position comparison.
 
 import type { Row } from '@ultimat3/core/page';
 import type { JsonObject } from './json';
@@ -57,12 +57,13 @@ export interface ChannelEventsFrame {
   readonly eventPosition?: string;
 }
 
-/** "Your copy of this channel is wrong since `epoch`": re-run its catch-up read, then resume. */
+/** Re-run the records catch-up read; with eventPosition, notify onGap instead (no records read). */
 export interface ReplayGapFrame {
   readonly type: 'replay-gap';
   readonly v: number;
   readonly channel: string;
   readonly epoch: string;
+  /** Echo of the requested page token, including unknown verdicts, for routing to its askers. */
   readonly eventPosition?: string;
 }
 

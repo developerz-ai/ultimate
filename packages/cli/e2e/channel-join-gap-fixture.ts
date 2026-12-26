@@ -125,6 +125,12 @@ export async function channelJoinGapFixture() {
   let reads = 0;
   let published = 0;
   const otherReads: string[] = [];
+  let readGate:
+    | {
+        captured: ReturnType<typeof Promise.withResolvers<void>>;
+        resume: ReturnType<typeof Promise.withResolvers<void>>;
+      }
+    | undefined;
   try {
     const bundle = await buildIslands(app.path, { only: FILE });
     const chunk = bundle.chunks[0] ?? expect.unreachable('the role island did not build');
@@ -141,6 +147,12 @@ export async function channelJoinGapFixture() {
     const documentFor = async (team: boolean): Promise<string> => {
       // The position must precede the state read, including on refresh.
       const position = team ? await captureChannelPosition(declared, PARAMS) : undefined;
+      const gate = team ? readGate : undefined;
+      if (gate !== undefined) {
+        readGate = undefined;
+        gate.captured.resolve();
+        await gate.resume.promise;
+      }
       const currentRole = role;
       if (team) reads += 1;
       const directive: IslandDirective = {
@@ -195,6 +207,7 @@ export async function channelJoinGapFixture() {
       websocket: node.websocket,
       fetch: async (request, host) => {
         const path = new URL(request.url).pathname;
+        if (path === '/favicon.ico') return new Response(null, { status: 204 });
         if (path === node.path) return node.fetch(request, host);
         const asset = bundle.assetAt(path);
         const code =
@@ -210,6 +223,14 @@ export async function channelJoinGapFixture() {
       reads: () => reads,
       published: () => published,
       otherReads: () => [...otherReads],
+      holdRead: () => {
+        const gate = {
+          captured: Promise.withResolvers<void>(),
+          resume: Promise.withResolvers<void>(),
+        };
+        readGate = gate;
+        return { captured: gate.captured.promise, resume: () => gate.resume.resolve() };
+      },
       subscribers: () => hub.subscriberCount(declared.topic(PARAMS)),
       waitForDrop: () =>
         new Promise<void>((resolve) => {

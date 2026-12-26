@@ -67,9 +67,9 @@ export async function captureChannelPosition<K extends string>(
   params: Readonly<Record<K, string>>,
 ): Promise<string> {
   assertCoded(
-    declared.events,
+    declared.events && declared.records.length === 0,
     'X_CHANNEL_DECLARATION_INVALID',
-    `channel("${declared.name}") declares no events`,
+    `channel("${declared.name}") must declare events without records to capture a page position`,
     `channel('${declared.name}', { policy, events: true })`,
   );
   return capturePosition(installed.current(), declared.topic(params));

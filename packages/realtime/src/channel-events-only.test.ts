@@ -15,6 +15,7 @@ import {
 import { catchUpReadOf, channelRef } from './channel-ref';
 import { clearChannels } from './channel-registry';
 import { ChannelBook } from './client-channels';
+import { TransportUnavailableError } from './errors';
 import { InProcessTransport } from './fanout';
 import { OPEN_POLICY } from './policy-fake-fixture';
 import { RecordStore } from './record-store';
@@ -22,6 +23,82 @@ import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { decode, type Frame, PROTOCOL_VERSION } from './sync-protocol';
 
 const rows = entity('events_only_rows', { columns: { id: uuid().primaryKey(), orgId: uuid() } });
+
+test('a refused position comparison retries the missed publish through the client beat', async () => {
+  const feed = channel(channelRef('retry-position', { params: [] }), {
+    policy: OPEN_POLICY,
+    events: true,
+  });
+  const transport = new InProcessTransport();
+  const uninstall = installChannelTransport(transport);
+  const sockets = new SocketRegistry();
+  const hub = new ChannelHub({ transport, sockets, channels: [feed] });
+  const sent: Array<Extract<Frame, { type: 'subscribe' }>> = [];
+  let gaps = 0;
+  const book = new ChannelBook({
+    store: new RecordStore(),
+    connected: () => true,
+    send: (frame) => sent.push(frame),
+    catchUp: async () => undefined,
+    report: () => undefined,
+  });
+  const socket = new SyncSocket({
+    ws: {
+      send: (data) => {
+        const frame = decode(data);
+        if (frame.type === 'replay-gap') book.gap(frame);
+        return data.length;
+      },
+      close: () => undefined,
+      subscribe: () => undefined,
+      unsubscribe: () => undefined,
+      getBufferedAmount: () => 0,
+    },
+    clientBuildId: 'b',
+    serverBuildId: 'b',
+    actor: null,
+  });
+  sockets.add(socket);
+  const join = async () => {
+    const target = sent.at(-1)?.target;
+    if (target?.kind !== 'channel') expect.unreachable('no channel add');
+    await hub.subscribeChannel(socket, target);
+  };
+  try {
+    const position = await captureChannelPosition(feed, {});
+    const held = book.hold(
+      feed,
+      {},
+      {
+        position,
+        onGap: () => {
+          gaps += 1;
+        },
+      },
+    );
+    await publishChannelEvent(feed, {}, { changed: true });
+    const failure = new TransportUnavailableError({
+      transport: transport.name,
+      reason: 'comparison unavailable',
+    });
+    const spy = spyOn(transport.shared, 'entries').mockRejectedValueOnce(failure);
+    try {
+      await expect(join()).rejects.toBe(failure);
+      book.refused(sent.at(-1)?.sid ?? '', failure);
+    } finally {
+      void spy.mockRestore();
+    }
+    book.beat();
+    await join();
+    expect(gaps).toBe(1);
+    expect(held.state()).toBe('catching-up');
+    held.release();
+  } finally {
+    uninstall();
+    await hub.close();
+    await transport.close();
+  }
+});
 
 test('page captures detect subscriber-free changes, last-member drops, and bridge-opening changes', async () => {
   const feed = channel(channelRef('page-position', { params: ['orgId'] }), {
@@ -128,6 +205,23 @@ test('failed shared comparisons reject and release the bridge', async () => {
     ).rejects.toBe(failure);
     expect(socket.topics.size).toBe(0);
     expect(hub.topicCount).toBe(0);
+    spy.mockRestore();
+    await hub.subscribeChannel(socket, { kind: 'channel', channel: feed.name, params: {} });
+    const again = spyOn(transport.shared, 'entries').mockRejectedValue(failure);
+    try {
+      await expect(
+        hub.subscribeChannel(socket, {
+          kind: 'channel',
+          channel: feed.name,
+          params: {},
+          eventPosition: 'old-tab',
+        }),
+      ).rejects.toBe(failure);
+      expect(socket.topics.size).toBe(1);
+      expect(hub.topicCount).toBe(1);
+    } finally {
+      again.mockRestore();
+    }
   } finally {
     spy.mockRestore();
     await hub.close();
@@ -189,6 +283,16 @@ afterAll(() => {
 });
 
 describe('an events-only channel ref', () => {
+  test('mixed record channels cannot capture an event-only position', async () => {
+    const mixed = channel(channelRef('mixed-position', { params: [], catchUp: { name: 'rows' } }), {
+      policy: OPEN_POLICY,
+      records: [rows],
+      events: true,
+    });
+    await expect(captureChannelPosition(mixed, {})).rejects.toMatchObject({
+      code: 'X_CHANNEL_DECLARATION_INVALID',
+    });
+  });
   test('declares with params alone, and answers no catch-up name', () => {
     const feed = channelRef('typing-feed', { params: ['orgId'] });
     expect(feed.catchUp).toBe('');

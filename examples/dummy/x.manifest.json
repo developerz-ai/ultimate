@@ -773,7 +773,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "268.5kb"
+        "js": "270kb"
       },
       "permissions": [
         "feed:read"

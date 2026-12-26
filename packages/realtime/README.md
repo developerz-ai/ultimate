@@ -158,7 +158,7 @@ leaves `joining` on the node's first answer; nothing waits for app traffic.
 | State | Entered when | Left when |
 |---|---|---|
 | `joining` | the subscribe is sent (on hold, and again on every reconnect); or the node refused it with `X_TRANSPORT_UNAVAILABLE` — its bus is away, which is its condition and not its verdict. The heartbeat re-asks every interval | the node's answer: a `records` channel's `replay-gap` (a fresh seat) or the `records` frame at a current cursor; an `events` channel's roster — sent on every seat, an empty one from a node with no presence (24.0.0) |
-| `catching-up` | a `replay-gap`, or a frame in a new epoch: the `catchUp` query is re-read, frames held behind it | the read lands → `live` (the held frames applied in order) |
+| `catching-up` | a records gap starts the `catchUp` read; a page-position gap calls `onGap` without a records read | records read lands: `live`; page-position gap: release (usually a refreshed island), or a new socket join |
 | `live` | as above | the socket drops → `offline`; a gap → `catching-up` |
 | `offline` | the page socket closed | it reopens → `joining` |
 | `failed` | the node **decided** against the subscribe — a policy denial, an undeclared channel, a cap (`error()` is the coded refusal; terminal until the socket reopens) — or a catch-up read failed (retried on the client's curve, and on the next open) | a successful retry → `live` |
@@ -201,10 +201,15 @@ As of 2026-12, a fixed shared member per topic retains a unique opaque token for
 Application publishes replace it before live delivery, even with no subscribers; presence does
 not advance it. After installing the live bridge, a position-bearing events-only join compares
 the captured token. Changed or missing/expired state sends one explicit invalidation, not exact
-event replay. An unchanged token causes no extra page read. Shared-state failures reject rather
+event replay. An unchanged token causes no extra page read; shared-socket gaps are routed by the
+requested token to its asking tabs, not to tabs holding another token. Shared-state failures reject rather
 than claiming a trustworthy resume. Custom transports must implement shared state consistently
 across their nodes through `Transport.shared`; positions are neither timestamps nor node sequences.
-Legacy subscriptions without `position` and records `since` cursors keep their existing behavior.
+Only events-only declarations support capture; mixed records/events declarations are refused.
+Legacy subscriptions skip the join comparison but still receive application-event position metadata.
+Every application publish awaits one shared-state write before bus delivery, including typing and
+cursor events. A shared-store failure rejects the publish without delivering the event even if the
+bus is healthy. Presence skips this write. Records `since` cursors keep their existing behavior.
 
 The `ChannelHub` lives in the `sync` role. Everything else publishes an event with
 `publishChannelEvent` (`./server`), on the bus the boot installed for the process — every role's
@@ -819,7 +824,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   and removed — a per-socket count leaves exactly when loss is worst. Distinct from
   `SyncSocket.droppedFrames`, which counts every kind of frame one connection lost and dies with it.
   `records` frames carry a per-node `seq`/`epoch`, which is what lets them be repaired; `events`
-  carry no records cursor. Opt-in `eventPosition` metadata invalidates page state on a later join,
+  carry no records cursor. Application events always carry `eventPosition` metadata, including for
+  legacy subscribers; only the join comparison is opt-in. It invalidates page state on a later join,
   but never replays lost events or repairs a dropped live frame immediately.
   **Anything that must arrive belongs on a live query or a `records` channel.**
 - **Bun's native WS pub/sub is not used.** `subscribeTopic` does not call `ws.subscribe` and the

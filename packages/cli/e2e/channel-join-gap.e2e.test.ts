@@ -26,6 +26,28 @@ describe.skipIf(chrome === undefined && !required)('channel page position in Chr
     }
   }, E2E_BROWSER_OPEN_MS);
 
+  test(
+    'capture precedes the state read, including a publish between them',
+    async () => {
+      const app = fixture ?? expect.unreachable('fixture did not open');
+      const page = browser?.page ?? expect.unreachable('Chrome did not open');
+      const gate = app.holdRead();
+      const visiting = page.goto(`${app.base}/team`);
+      await gate.captured;
+      await app.changeRole('admin');
+      gate.resume();
+      await visiting;
+      await page.waitFor(
+        'window.__joinGap.gaps === 1 && window.__joinGap.rosters >= 2',
+        'the capture-before-read gap',
+      );
+      expect(await page.evaluate('document.getElementById("role").textContent')).toBe('admin');
+      expect(app.reads()).toBe(2);
+      expect(await page.evaluate('window.__joinGap.errors')).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
   for (const mode of ['visit', 'refresh'] as const) {
     test(
       `${mode}: a missed role change invalidates once, an unchanged join reads nothing`,
