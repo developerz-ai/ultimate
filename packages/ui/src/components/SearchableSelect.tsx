@@ -12,6 +12,8 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { COMBOBOX_LIMIT } from './combobox-filter';
+import { resetListener } from './field-state';
+import { keepFocus } from './focus-kept';
 import { makeRoomForList } from './list-room';
 import styles from './SearchableSelect.module.scss';
 import { SearchableSelectChips } from './SearchableSelectChips';
@@ -155,10 +157,29 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   );
   let held = false;
   let form: HTMLFormElement | null = null;
-  const reset = (): void => {
-    setQuery(null);
-    setOpen(false);
-    commit(initial);
+  /** As text: `value` read again is another array of the same picks. */
+  const picks = (): string => rt.untrack(() => JSON.stringify(chosen()));
+  /** The form has been reset, and the hidden fields, which know no reset, still hold the picks. */
+  let undrawn = (): boolean => false;
+  const reset = resetListener((event) => {
+    const found = picks();
+    undrawn = () => !event.defaultPrevented && picks() === found;
+    return () => {
+      setQuery(null);
+      setOpen(false);
+      // A value the page gave in the same turn stands.
+      if (picks() === found) commit(initial);
+      undrawn = () => false;
+      // The browser has emptied the field, and a text that did not change is not written again.
+      if (input !== undefined) input.value = rt.untrack(text);
+    };
+  });
+  /** What is sent is right at once, as a native select's is: `form.reset(); new FormData(form)`. */
+  const sending = ({ formData }: FormDataEvent): void => {
+    if (!undrawn()) return;
+    const others = formData.getAll(props.name).filter((value) => !chosen().includes(String(value)));
+    formData.delete(props.name);
+    for (const value of [...others, ...initial]) formData.append(props.name, value);
   };
   // A required control with nothing chosen refuses the submit; typed text never satisfies it.
   // Written only once `required` was ever asked for: an optional control has no refusal to clear.
@@ -180,6 +201,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       validity();
       form = el.form;
       form?.addEventListener('reset', reset);
+      form?.addEventListener('formdata', sending);
     });
   };
   rt.createEffect(
@@ -197,6 +219,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       return () => {
         disposed = true;
         form?.removeEventListener('reset', reset);
+        form?.removeEventListener('formdata', sending);
         notify.cancel();
       };
     },
@@ -205,6 +228,13 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     () => [chosen(), props.required],
     // The compute tracked both; `validity` reads them again, and an apply's read is meant untracked.
     () => rt.untrack(validity),
+  );
+  // Clear and a chip's own button go with what they take away: a key on one goes on in the field.
+  keepFocus(
+    rt,
+    () => root,
+    chosen,
+    () => input ?? null,
   );
   rt.createEffect(
     () => open(),

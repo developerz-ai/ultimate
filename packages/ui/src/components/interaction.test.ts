@@ -162,7 +162,7 @@ describe('component keyboard and form wiring', () => {
       'input',
     );
     expect(checked.props['aria-checked']).toBeUndefined();
-    expect(checked.props['checked']).toBe(true);
+    expect(checked.props['defaultChecked']).toBe(true);
 
     const mixed = one(
       byTag(renderNodes(Checkbox, { label: 'A', indeterminate: true }), 'input'),
@@ -190,7 +190,7 @@ describe('component keyboard and form wiring', () => {
     const input = one(byTag(renderNodes(Switch, { label: 'A', checked: true }), 'input'), 'input');
     expect(input.props['aria-checked']).toBeUndefined();
     expect(input.props['role']).toBe('switch');
-    expect(input.props['checked']).toBe(true);
+    expect(input.props['defaultChecked']).toBe(true);
   });
 
   // --- finding: the pagination mode selector was inverted --------------------------------------
