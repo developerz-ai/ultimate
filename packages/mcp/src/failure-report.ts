@@ -1,9 +1,9 @@
 // Single responsibility: what a throw owes the OPERATOR once the caller has been told a fixed
 // sentence. The cause goes on the one line the call already writes (`causeFields`), a server fault
-// goes to the error monitor once (`reportServerFault`), and app code whose throw only narrows an
-// answer — a visibility rule, a surface choice, instructions — is said rarely (`narrowed`).
+// goes to the error monitor once (`reportServerFault`),
+// and app code whose throw only narrows an answer, such as a visibility rule, is said rarely.
 //
-// Never the arguments, on any of the three: what was thrown, and the names of what threw it.
+// Never the arguments, on any of them: what was thrown, and the names of what threw it.
 
 import type { OutageLog } from '@ultimat3/core';
 import {
@@ -43,7 +43,7 @@ function isServerFault(error: unknown, code: string | undefined): boolean {
 
 export interface FaultPlace {
   /** The JSON-RPC method: a monitor's facet, so never a name a caller sent. */
-  readonly method: 'tools/call' | 'resources/read' | 'prompts/get';
+  readonly method: 'tools/call' | 'tools/list' | 'resources/read' | 'prompts/get';
   readonly caller: McpCaller;
   /** The `X_*` code the throw was read as, when it was. */
   readonly code?: string | undefined;

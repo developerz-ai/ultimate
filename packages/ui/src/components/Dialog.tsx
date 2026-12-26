@@ -8,9 +8,9 @@ import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
-import { solid } from '../theme/solid-adapter';
 import styles from './Dialog.module.scss';
 import { IconButton } from './IconButton';
+import { modalDialog } from './modal-dialog';
 
 export interface DialogProps {
   open: boolean;
@@ -27,26 +27,21 @@ export interface DialogProps {
 
 export function Dialog(props: DialogProps): JSX.Element {
   const ui = useUi();
-  const rt = solid();
   const titleId = useId('dialog-title');
   let element: HTMLDialogElement | undefined;
   // Where the press STARTED. A drag-select begun in the panel and released over the backdrop
   // fires `click` on the <dialog> itself, and closed the dialog mid-selection.
   let pressedBackdrop = false;
 
-  rt.createEffect(
-    () => props.open,
-    (open) => {
-      const dialog = element;
-      if (dialog === undefined) return;
-      if (open && !dialog.open) dialog.showModal();
-      if (!open && dialog.open) dialog.close();
-    },
-  );
+  const modal = modalDialog({
+    element: () => element,
+    open: () => props.open,
+    close: () => props.onClose(),
+  });
 
   return (
     // The backdrop's keyboard equivalent is Esc, which <dialog> raises as `cancel`, and
-    // `onCancel` below closes on it.
+    // `modal.onCancel` closes on it.
     // biome-ignore lint/a11y/useKeyWithClickEvents: Esc closes through onCancel
     <dialog
       ref={(el: HTMLDialogElement) => {
@@ -54,10 +49,8 @@ export function Dialog(props: DialogProps): JSX.Element {
       }}
       class={cx(styles['dialog'], styles[`size-${props.size ?? 'md'}`], props.class)}
       aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        props.onClose();
-      }}
+      onCancel={modal.onCancel}
+      onClose={modal.onClose}
       onPointerDown={(event) => {
         pressedBackdrop = event.target === element;
       }}

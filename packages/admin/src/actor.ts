@@ -7,18 +7,27 @@ import {
   type ActorInit,
   agentActor,
   anonymousActor,
+  ctxOf,
+  hasContext,
   isAnonymous,
+  runWithContext,
   serviceActor,
   tryUseContext,
   userActor,
+  withChildContext,
 } from '@ultimat3/core';
 import type { AdminActor } from './authz';
 
+/** The facts under a symbol: a rule reads one like any other, and `factNames` has no name for it. */
+export const unnamedFacts = (actor: Pick<AdminActor, 'facts'>): readonly symbol[] =>
+  Object.getOwnPropertySymbols(actor.facts ?? {});
+
 /**
  * Core's actor as the admin carries it — the ONE mapping in, used by the request actor below and
- * by `mcp.ts`'s caller. Kind, scopes and `onBehalfOf` cross with the grants and the tenant: a rule
- * written against core's `Actor` must see the same facts here as on the app's own routes. Absent
- * stays ABSENT (no `undefined` keys), so "single-tenant" and "dropped" never look alike.
+ * by `mcp.ts`'s caller. Kind, scopes, `onBehalfOf` and the app's facts cross with the grants and the
+ * tenant: a rule written against core's `Actor` must see the same actor here as on the app's own
+ * routes. Absent stays ABSENT (no `undefined` keys), so "single-tenant" and "dropped" never look alike;
+ * a fact the app set to `undefined` is there, as it is on those routes.
  */
 export const adminActorOf = (actor: Actor): AdminActor => ({
   id: actor.id,
@@ -28,6 +37,7 @@ export const adminActorOf = (actor: Actor): AdminActor => ({
   ...(actor.scopes.length === 0 ? {} : { scopes: actor.scopes }),
   ...(actor.orgId === undefined ? {} : { orgId: actor.orgId }),
   ...(actor.onBehalfOf === undefined ? {} : { onBehalfOf: actor.onBehalfOf }),
+  ...(Reflect.ownKeys(actor.facts ?? {}).length === 0 ? {} : { facts: actor.facts }),
 });
 
 /**
@@ -45,10 +55,24 @@ export const coreActorOf = (actor: AdminActor): Actor => {
     scopes: actor.scopes ?? [],
     orgId: actor.orgId,
     onBehalfOf: actor.onBehalfOf,
+    facts: actor.facts,
   };
   if (kind === 'agent') return agentActor(init);
   return kind === 'service' ? serviceActor(init) : userActor(init);
 };
+
+/**
+ * Run `run` with `actor` as the AMBIENT actor, which is where an entity's tenant guard and an app's
+ * services look: an MCP call, a queued chunk, and the check made before a chunk is queued.
+ *
+ * Two spellings, one rule: a child context when a request is already in flight (it keeps the
+ * parent's `requestId` and rebuilds the managed services against the child's actor), a fresh ROOT
+ * context over stdio — where `withChildContext` would throw `X_NO_CONTEXT`.
+ */
+export const asActor = <T>(actor: Actor, requestId: string, run: () => T): T =>
+  hasContext()
+    ? withChildContext({ actor }, run)
+    : runWithContext(ctxOf({ actor, requestId }), run);
 
 /**
  * `null` for anonymous, and that is a real answer rather than a missing one: every operation an

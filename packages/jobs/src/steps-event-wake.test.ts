@@ -1,17 +1,23 @@
 // A waiting step's backstop follows the bus: 30 s when nothing wakes it, 15 min when a publish
 // does (`EventLookup.wakes`), an explicit `eventPoll` either way. A waking bus is also asked once
-// more after the park is written, so an event committed in between is not left to the backstop.
+// more after the wait is written and again once the run is parked, so an event committed in between is
+// not left to the backstop.
 
-import { describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { ctxOf, frozenClock, logger } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
+import { memoryJobDriver } from './driver-memory';
 import { memoryEventBus } from './events';
+import { executeJob } from './execute';
+import type { AnyJobHandle } from './job';
+import { job, resetJobs } from './job';
 import type { EventLookup } from './steps';
 import { DEFAULT_EVENT_POLL_MS, isStepSuspension, stepRunner, WAKING_EVENT_POLL_MS } from './steps';
 import { memoryStepStore } from './steps-memory';
 
 const T0 = 1_760_000_000_000;
 const PAID = t.object({ amount: t.number });
+type EventHit = NonNullable<Awaited<ReturnType<EventLookup['find']>>>;
 
 /** How long the run parks: the suspension's `resumeAt` less the clock it read. */
 async function parkedFor(
@@ -88,6 +94,94 @@ describe('the backstop poll follows the bus', () => {
       }
     }
     expect(replays).toBeLessThanOrEqual(97);
+  });
+});
+
+/** One attempt of a job that waits; the bus answers its searches in turn, the last one for good. */
+async function park(finds: readonly (() => Promise<EventHit | undefined>)[], leaseMs = 30_000) {
+  let asked = 0;
+  const woken: unknown[][] = [];
+  const events: EventLookup = {
+    wakes: true,
+    wake: async (...target) => void woken.push(target),
+    now: () => Promise.resolve(T0),
+    find: () => {
+      asked += 1;
+      return finds[Math.min(asked, finds.length) - 1]?.() ?? Promise.resolve(undefined);
+    },
+  };
+  const handle = job<object>({
+    name: 'approve',
+    tenant: 'none',
+    input: t.object({}),
+    idempotencyKey: () => 'k',
+    retry: { attempts: 1 },
+    run: async ({ step }) => {
+      await step.waitForEvent('paid', 'invoice.paid', { schema: PAID, match: 'inv-1' });
+    },
+  }) as AnyJobHandle;
+  const driver = memoryJobDriver({ clock: frozenClock(T0) });
+  await driver.enqueue({
+    name: 'approve',
+    queue: 'default',
+    input: {},
+    idempotencyKey: 'k',
+    maxAttempts: 1,
+  });
+  const [claimed] = await driver.claim({
+    queues: ['default'],
+    limit: 1,
+    visibilityTimeoutMs: leaseMs,
+    workerId: 'w',
+  });
+  if (claimed === undefined) return expect.unreachable('the row was due');
+  const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+  const execution = await executeJob({
+    driver,
+    claimed,
+    handle,
+    ctx,
+    clock: frozenClock(T0),
+    events,
+  });
+  return { outcome: execution.outcome, asked, woken };
+}
+
+// A publish that lands while the row is being parked finds it running, and wakes nobody.
+describe('a waking bus is asked again once the run is parked', () => {
+  const none = (): Promise<undefined> => Promise.resolve(undefined);
+  const paid = (): Promise<EventHit> =>
+    Promise.resolve({ id: 'evt-1', payload: { amount: 12 }, publishedAt: T0 });
+  afterEach(resetJobs);
+
+  test('its event is there: the run is made due, by the event and the key it waits for', async () => {
+    const parked = await park([none, none, paid]);
+    expect(parked).toEqual({
+      outcome: 'suspended',
+      asked: 3,
+      woken: [['invoice.paid', 'inv-1']],
+    });
+  });
+
+  test('it is not: nothing is woken', async () => {
+    expect(await park([none])).toEqual({ outcome: 'suspended', asked: 3, woken: [] });
+  });
+
+  test('the bus fails: the run stays parked for its poll, and the log says why', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const parked = await park([none, none, () => Promise.reject(new TypeError('gone'))]);
+    const said = warn.mock.calls.map(([event]) => event);
+    warn.mockRestore();
+    expect([parked.outcome, parked.woken, said]).toEqual([
+      'suspended',
+      [],
+      ['jobs.event.park-wake-failed'],
+    ]);
+  });
+
+  test('the bus does not answer: the slot is kept for no longer than a lease', async () => {
+    const parked = await park([none, none, () => new Promise(() => undefined)], 20);
+    expect([parked.outcome, parked.woken]).toEqual(['suspended', []]);
   });
 });
 

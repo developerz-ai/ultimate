@@ -5,11 +5,13 @@ import type { JSX } from '@solidjs/web';
 import { finiteOption } from '@ultimat3/core/page';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
+import { followed } from './field-state';
 import styles from './Textarea.module.scss';
 
 export interface TextareaProps {
   id?: string | undefined;
   name?: string | undefined;
+  /** Written when it changes; what is typed stays until then. */
   value?: string | undefined;
   placeholder?: string | undefined;
   rows?: number | undefined;
@@ -43,12 +45,24 @@ export interface TextareaProps {
  * On the SERVER the leading newline is the serializer's, not the value's: the HTML parser strips
  * exactly one newline after `<textarea>`, so emitting it unconditionally is what makes a value that
  * itself starts with a newline survive the round trip. In a BROWSER no parser runs — an island
- * builds the element — so the value is the `.value` property, and the newline would be data.
+ * builds the element — so the value is a property, and the newline would be data.
  */
 export function Textarea(props: TextareaProps): JSX.Element {
   const onServer = typeof document === 'undefined';
+  let area: HTMLTextAreaElement | undefined;
+  const value = followed(
+    () => props.value ?? '',
+    (next) => {
+      if (area !== undefined && area.value !== next) area.value = next;
+    },
+  );
   return (
     <textarea
+      ref={(el: HTMLTextAreaElement) => {
+        area = el;
+        // Beside the default: a value set by script has its caret at the end, where an edit goes on.
+        el.value = value();
+      }}
       class={cx(styles['textarea'], props.autoGrow === true && styles['autoGrow'], props.class)}
       id={props.id}
       name={props.name}
@@ -65,9 +79,9 @@ export function Textarea(props: TextareaProps): JSX.Element {
       aria-invalid={ariaBool(props['aria-invalid'])}
       onInput={props.onInput}
       onBlur={props.onBlur}
-      value={onServer ? undefined : (props.value ?? '')}
+      defaultValue={onServer ? undefined : value()}
     >
-      {onServer ? `\n${props.value ?? ''}` : undefined}
+      {onServer ? `\n${value()}` : undefined}
     </textarea>
   );
 }

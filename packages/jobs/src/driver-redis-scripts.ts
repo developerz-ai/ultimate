@@ -346,13 +346,19 @@ return out
 `.trim();
 
 /**
- * `SQL_STEP_PUT` under a claim: the write lands only while that claim still holds the row.
- * `ARGV`: namespace, job id, worker, claim, runId, step name, the record as JSON.
+ * `SQL_STEP_PUT` under a claim: the write lands only while that claim still holds the row, and a
+ * `started` not behind the record that took it back or ended it (`comesLate`).
+ * `ARGV`: namespace, job id, worker, claim, runId, step name, the record as JSON, and the attempts of a
+ * `started` one, empty for any other: a stored output is not decoded for each write.
  */
 export const REDIS_STEP_PUT_FENCED = `
 local P = ARGV[1]
 local held = redis.call('HMGET', P .. ':job:' .. ARGV[2], 'state', 'claimedBy', 'claim')
 if held[1] ~= 'running' or held[2] ~= ARGV[3] or held[3] ~= ARGV[4] then return 0 end
+if ARGV[8] ~= '' then
+  local stored = redis.call('HGET', P .. ':steps:' .. ARGV[5], ARGV[6])
+  if stored and tonumber(cjson.decode(stored).attempts) > tonumber(ARGV[8]) then return 0 end
+end
 redis.call('HSET', P .. ':steps:' .. ARGV[5], ARGV[6], ARGV[7])
 return 1
 `.trim();

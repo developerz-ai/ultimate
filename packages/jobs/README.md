@@ -364,6 +364,25 @@ input. The tenant is a fact about the work, so the job declares it.
 | `step.sleep('3d')` | same, step name derived from the duration |
 | `step.waitForEvent(name, event, { schema, match, timeout })` | suspends until `publishEvent()` matches; answers the payload parsed by the required `schema`. **Needs a stored bus outside development and test:** the in-memory bus (`memoryEventBus()`, `stored: false`) keeps every event in ONE process's heap, so a wait on it fails with `X_DRIVER_UNAVAILABLE` when `isLocal()` is false. A wait that instead parked there would sit to its 24 h timeout and resolve `undefined`, silently, because another process's publish can never reach this heap. Under `isLocal()`, and on any bus with `stored: true`, it parks and resolves as it always has. Install the durable bus as `runtime.ts`'s `eventBus: postgresEventBus({ executor })` (what boot installs over its own `postgresJobDriver`), or pass `events: postgresEventBus({ executor })` to `executeJob()` |
 
+**Steps side by side.** A sleep, a wait or a failure ends the body with the steps beside it still
+running; the row goes back once they are recorded, or once their bound is over (`execute-leave.ts`,
+`As of 2026-12-25`):
+
+| Question | Answer |
+|---|---|
+| how long, for a sleep or a wait | what is left of `timeout`; with none, one lease (30 s). The heartbeat goes on until the settle |
+| how long, for a failed body | the smaller of one lease and what is left of `timeout`: its retry, its dead letter and its slot wait for this |
+| a step that fails there, its body over by a sleep or a wait | uncounted: its error goes on the row (`x jobs show <id> --json`), `jobs.step.failed-unheard` (warn) names it, and it runs again when the run wakes |
+| past it | the step's signal aborts BEFORE the row goes back, `jobs.step.abandoned` (warn) names it and what cut it, and beside a sleep or a wait it runs again at once, uncounted; cut a second time beside the same one, when the row is due: under `sleep('30d')` in 30 days. Beside a body that FAILED the row goes back with that failure, counted, after its retry's delay, and the step runs again then. A `once` step is not run again, and at the wake it is `X_STEP_OUTCOME_UNKNOWN`. The bound is for the slowest BRANCH, not the slowest step |
+| a branch's next step | runs beside a sleep; none starts once the body has failed or the row is on its way back |
+| a step behind a call that is no step | refused (`X_ABORTED`): beside a sleep or a wait the row went back while that call ran, and does at every wake until the park is over. `jobs.step.not-started` (warn, once per job and step, for the first 100 names of a job in one process) names it. Put the call in a `step.run` too, above all where the step asks what a `waitForEvent` beside it waits for |
+| a limiter's place, a `withLock` around them | when one of them fails or sleeps, given back once the others have ended, or with the attempt, or the step around the call, if that ends first. A branch that goes on after that comes to no further step, sleep or wait under it (`X_ABORTED`): end the call with its last branch, `const branches = [a(), b()]; await Promise.allSettled(branches); return await Promise.all(branches)`. A bare `allSettled` swallows a sleep, and the job completes without it. The same holds for a call still running when its slot went back with the `timeout` or `stepTimeout` around it, or when its lock's lease was lost. A function that answers gives it back at once, a `Promise.race` with the step of its loser still running, and that branch starts no further one either. Steps after the call are not affected |
+| a `Promise.race` over them | answers on every replay what it answered first: steps on the record are answered in the order they completed, and a failure, a refused `limiter` or `withLock` or a sleep comes after them (`steps-order.ts`). A step whose record the store does not answer holds back the ones completed after it, and a failure: one it refuses is written again after 100 ms, one it does not answer once a lease has gone by, three times at most, and neither is passed over, on a deploy neither. If nobody can say then whether it is stored, the steps behind it are not answered: the attempt fails, and the next one reads what is there. A body that awaits that step itself waits on: declare a `timeout`. **Not so** against work that is no step; where the body catches a step's failure (that step runs again); for a stored event whose `schema` refuses it on the replay, or takes longer than one lease to answer (the next answer on the record wins); or for a run whose attempts ran on 33.3.0 and on this release |
+| when it wakes | the earliest instant any of its steps parked for. An event published during the wait resumes it at once |
+| a cancel, a lost lease or slot | ends the wait: nothing could be recorded any more. The first record the store refuses closes the attempt, also under a body that catches it |
+| a drain | the wait spends the worker's budget. Past the cut-off no step starts, one that ends is recorded, and the row goes uncounted. A body that had failed settles with that failure, before the hand-back. A step the drain cut runs on the next worker at once, whatever sleep it was beside |
+| failed for good, `compensates: true` | not this wait: 5 s, then the undos (below) |
+
 | A step answer | Is |
 |---|---|
 | a `Date`, anything with a `toJSON()` | what that returns: `new Date(value)` at the read, a compile error otherwise |
@@ -410,7 +429,9 @@ installs over its own `postgresJobDriver`: `SQL_EVENT_PUBLISH_WAKE` inserts the 
 statement (a rollback undoes all three; `x_job_steps_waiting_idx` keeps it a seek). A waiting step
 then parks for `WAKING_EVENT_POLL_MS` (15 min) — the backstop and the timeout's clock — instead of
 `DEFAULT_EVENT_POLL_MS` (30 s), and asks `find` once more after writing `waiting`, so an event
-committed in between is not left to the backstop. A declared `eventPoll` wins.
+committed in between is not left to the backstop. Once the row is parked it asks again and, if the event
+is there, wakes the run itself (`EventLookup.wake`): a publish meets a row that is still being parked
+as `running`, and leaves it alone. A declared `eventPoll` wins.
 
 ### Compensation and `once`
 
@@ -447,6 +468,7 @@ export const checkout = job({
 | order | last-in first-out, each as step `compensate:<name>`, so a replay skips what ran |
 | durable | `unwinding` is written first; any later attempt replays to its first incomplete step (`UnwindReached`) and unwinds — `x jobs retry` too |
 | crash on the final attempt | rows are enqueued with `UNWIND_MARGIN` (2) attempts past `retry.attempts` (`enqueuedAttempts`); the claim re-offers the lapsed row, whose replay starts no step. Short of one, it unwinds; with every step done and no `unwinding` recorded, it had finished: `completed`, never undone (`StepRunner.undoesReturned`). Done is an outcome: a step or a wait with an `error` on its record has one, and a body that swallows it, whatever is thrown (the replay throws `UnwindReached` there, never the error again), goes on. Turned away by a busy budget (`X_RATE_LIMITED`), the replay is asked again, uncounted, unless the run is known to be undone with everything it owes in reach. A step it did not await is not asked for once the body has returned; refused while the body still ran outside a step, it is, and the run is undone: await every step |
+| a cancel or a lost lease with a `compensate` step on the wire | known gap: its record is refused, so that step is not undone |
 | a compensator throws | handed back while the unwind has attempts; then dead, `X_JOB_COMPENSATION_FAILED`. `X_RATE_LIMITED` is "not yet" and spends none |
 | `once` unknown | `x jobs resolve-step <id> <step> --ran --output '<json>'` or `--not-ran` (`resolveJobStep`), then `x jobs retry <id>` |
 | `compensates` dropped by a release | a cancelled run still owed an undo has no compensator left: it ends `cancelled` on its next attempt, and `jobs.unwind.undeclared` (warn) names the steps not undone |
@@ -718,15 +740,18 @@ export const reindexPosts = reindex({
 ## Partition maintenance is a job too
 
 `partitions({ name?, cron?, tz?, clock? })` keeps every `entity({ partitionBy })` table ready: one
-step per partitioned entity runs `@ultimat3/db`'s `partitionMaintenance(description, now)` — the
+step per partitioned entity runs `@ultimat3/db`'s `maintainPartitions` — the
 function the migration also calls — creating `ahead` partitions past the current one and
 dropping those `retain` expired. It is a job plus a `.schedule` `task()` (`<name>.schedule`,
 default `DEFAULT_PARTITIONS_CRON`, 03:17 UTC daily), the shape `consumer()`'s `.supervisor` has.
-`now` is the job's clock, never the server's, so a test moves it; a second run at one instant
+`now` is the job's clock and not the server's where the worker owns the table, so a test moves it; a second run at one instant
 changes nothing (`create … if not exists`). Entities are read per run, so one declared later is
 maintained from its first tick. `isPartitionsJob(handle)` answers whether `partitions()` minted a
 handle — by identity, so a `cronJob()` (the same `<name>.schedule` shape) is not one; `x verify`
-reads it for `X_PARTITIONS_UNMAINTAINED`.
+reads it for `X_PARTITIONS_UNMAINTAINED`. Under `database.rowSecurity` the worker's role owns nothing
+and the job works all the same: the migration's function creates and drops for it, judged by the
+server's clock. `{ from }` is refused there: the error is the call to make as the migrator
+(`@ultimat3/db` README).
 
 ```ts
 import { partitions } from '@ultimat3/jobs';
@@ -922,7 +947,7 @@ exports/<orgId>/<exportId>/manifest.json
 | every line ends in a newline, header in part 0 only | `cat part-*` is one valid file, which is what makes the parts an artifact rather than fragments |
 | `maxPartBytes` is a heap bound, not a file-size preference | one page is encoded whole before it is written; `X_EXPORT_PART_TOO_LARGE` names the `batch` to lower |
 | a `row()` key `columns` does not carry is REFUSED | both encoders would drop it in silence, and `row: (r) => ({ ...r })` picks up every column the entity gains from the next migration on |
-| csv cells leading `=`, `+`, `-`, `@`, TAB or CR are neutralised | Excel, Sheets and LibreOffice EVALUATE them, so a user-named record is code execution in the reviewer's spreadsheet. Strings only — a negative number stays a number |
+| csv cells leading `=`, `+`, `-`, `@`, TAB or CR are neutralised | Excel, Sheets and LibreOffice EVALUATE them, so a user-named record is code execution in the reviewer's spreadsheet. A negative number stays a number, as a `number` or as the text of an exact one (`decimal()`, `bigint()`, `toDecimalString()`): the whole cell is `-`, digits and at most one fraction. `-1e5` and `-1+1` are neutralised |
 | csv: `null` is an empty cell, `''` is `""` | what `importRows()` reads back as `null` and as `''`. A `null` in a ONE-column csv is a blank line, which every csv reader skips: the pass logs `jobs.export.blank_line` once; use `format: 'ndjson'` |
 | the manifest COUNTS parts, never lists them | `exportPartKey(prefix, i, format)` rebuilds every key, and a list is the one thing in the pass that would grow with the export |
 | `tenant: 'none'` gets no cross-tenant escape | `backfill()` does (`backfill-scope.ts`) because its lazy chain leaves an author nothing to wrap. An export does not, and the difference is the direction of the data: a sweep rewrites rows under audit, an export writes every tenant's rows into one downloadable object |
@@ -1138,9 +1163,12 @@ first delivery (`webhook.no_timeout`): an endpoint that accepts and never answer
 for about five minutes per attempt, and the next major gives `timeout` a default. A
 POST on the wire when SIGTERM lands runs until the receiver answers. With a `timeout`, a drained
 request is still torn down at the attempt's deadline — where `executeJob` hands the job on — and
-writes no ledger row. Without one, the only bound is `configureLifecycle({ deadlineMs })`, 25 s by
-default: past it the worker logs `jobs.worker.drain-abandoned` and exits, and the row comes back
-only when its lease lapses, as a COUNTED attempt the receiver may already have processed.
+writes no ledger row. Without one, the only bound is the worker's drain budget (`drain.workerDeadlineMs`,
+else `drain.deadlineMs`, in `app.config.ts`), 25 s by default. About a second before that is over the
+row is handed back UNCOUNTED (`jobs.worker.drain-handed-back`) and another worker delivers the event
+again at once, though the receiver may already have processed it. A row whose hand-back does not land
+by the deadline (`jobs.worker.drain-abandoned`), or whose worker is killed outright, is left to its
+lease: it comes back when that lapses, as a counted attempt.
 `timeout: '10s'` against the default budget ends every drained delivery inside it.
 
 ## Inbound webhooks are jobs too
@@ -1336,18 +1364,22 @@ export const mirrorFeed = job({
 ```
 
 Nothing can kill a body that ignores the signal, so the durable state is fenced: past the
-cancel every step write is refused with `X_ABORTED`, and a run that finishes anyway is logged
+cancel every step write is refused with `X_ABORTED`, a step not started yet does not start
+(`As of 2026-12-25`), and a run that finishes anyway is logged
 as `jobs.timeout.abandoned` — the one way to find a handler that never reads `ctx.signal`.
 
-**SIGTERM fires the same signal** (`As of 2026-09-07`). The moment the drain begins — its `accept`
-phase, before the in-flight wait starts spending the budget — the worker aborts `ctx.signal` on
-every job it holds with `X_DRAINING`, naming the worker and the signal. A body that unwinds is
-**interrupted**, not failed: the job goes straight back to the ready bucket with the attempt
-uncounted, so `attempts: 1` survives a deploy and the worker replacing this one claims it at
-once. Whatever the body stopped with — the reason back from `fetch`, `throwIfAborted`'s
-`X_ABORTED`, an app's own error for a child the shutdown killed — the verdict is read off the
-signal, not the error. A body that ignores the signal is waited on to the deadline and abandoned
-there, as before. A manual `stop()` aborts nothing: it waits for the work it holds.
+**SIGTERM fires the same signal, late** (`As of 2026-10-05`). A draining worker stops claiming and
+cancels nothing; `DRAIN_CANCEL_MARGIN_MS` (2 s) before the drain's wait for running work ends, a little
+before the shutdown deadline (`ShutdownReason.inflightUntil`), `ctx.signal` aborts with `X_DRAINING`,
+naming the worker and the signal, on every job still running. The margin is never more than half of
+what is left: 150 ms of a 300 ms budget. A step that completes after that is still recorded, and none
+starts. A body that unwinds is **interrupted**, not failed, unless it parks, which suspends it until its
+wake, or had failed before: that failure is what goes back, counted. Interrupted, the job goes
+straight back to the ready bucket with the attempt uncounted, so `attempts: 1` survives a deploy and
+the worker replacing this one claims it at once. Whatever the body stopped with — the reason back
+from `fetch`, `throwIfAborted`'s `X_ABORTED`, an app's own error for a child the shutdown killed —
+the verdict is read off the signal, not the error. A body that ignores it has its row handed back
+half the margin later. A manual `stop()` aborts nothing: it waits for the work it holds.
 
 | The attempt ended by | `JobOutcome` | attempt counted | `jobs_total` |
 |---|---|---|---|
@@ -1609,15 +1641,16 @@ is the double-fire leader election exists to prevent. The lease row expires on i
 The worker's drain is **two shutdown hooks**, one per phase: `accept` stops claiming and returns
 immediately, `close` waits out the in-flight jobs and closes the driver. A running job is counted
 with core's `beginWork()`, so the wait for it happens in the drain's own in-flight phase rather than
-inside a hook — one hook doing all of it spends the whole `configureLifecycle({ deadlineMs })`
+inside a hook — one hook doing all of it spends the whole drain
 budget in `accept`, where every other role's "stop taking work" is still queued behind it.
 
 **The `close` hook's wait is bounded by that same budget**, because nothing can kill a handler that
-ignores `ctx.signal`: at the deadline the worker logs `jobs.worker.drain-abandoned`, closes the
-driver and reaches `stopped`, and the job's lease lapses so the queue delivers it again — which is
-what at-least-once already promises. Raise the budget past your slowest job rather than relying on
-the wait: `configureLifecycle({ deadlineMs: 600_000 })`, with a `terminationGracePeriodSeconds` at
-least as large. A manual `await worker.stop()` has no budget and waits as long as its jobs take.
+ignores `ctx.signal`: its row is handed back uncounted at the cut-off above, and another worker may run
+it beside that body. A hand-back that has not landed by the deadline is `jobs.worker.drain-abandoned`
+(warn): the worker closes the driver and reaches `stopped`, and the row comes back when its lease
+lapses — which is what at-least-once already promises. Raise the budget past your slowest job rather than relying on
+the wait: `drain: { workerDeadlineMs: 600_000 }` in `app.config.ts`, with a kill timer at least as
+long. A `configureLifecycle` call is overwritten by that section at boot. A manual `await worker.stop()` has no budget and waits as long as its jobs take.
 
 `driver` and `context` are the two required keys on `WorkerOptions`; everything else defaults.
 `context: () => Ctx` supplies the ambient `Ctx` a job run executes under — the app wires its ALS
