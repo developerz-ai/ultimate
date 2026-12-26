@@ -260,6 +260,15 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   return locks;
 };
 
+const seedQueues = new WeakMap<object, MemoryLocks>();
+
+/** The queue of the seeds' one lock, shared by every table of a driver (`tables` is the driver's). */
+const seedQueueOf = (tables: object): MemoryLocks => {
+  const queue = seedQueues.get(tables) ?? memoryLocks();
+  seedQueues.set(tables, queue);
+  return queue;
+};
+
 /**
  * A memory repository's key locks over one `memoryLocks()` queue: `lockKey`, `lockKeys`, `holdKey`
  * and `holdKeys`, with `lock-key.ts`'s inputs, the ones Postgres hashes.
@@ -267,6 +276,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
 export const memoryKeyLocks = <Row>(
   entity: EntityCore<Row>,
   locks: MemoryLocks,
+  tables: object,
 ): Required<Pick<Repo<Row>, 'lockKey' | 'lockKeys' | 'holdKey' | 'holdKeys'>> => ({
   // Every key through the one-key queue, sorted, each inside the last: `lockKey`'s spelling.
   lockKeys: async (keys, fn, options) => {
@@ -281,15 +291,15 @@ export const memoryKeyLocks = <Row>(
 
   lockKey: async (key, fn, options) => {
     refuseAbandoned();
-    return locks.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
+    const queue = isSeedLock(options) ? seedQueueOf(tables) : locks;
+    return queue.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
   },
 
   // The same queue's keys, held to the open transaction's end instead of for a callback.
   holdKey: async (key, options) => {
-    // A seed holds its lock to the end of an open DATABASE transaction, and this driver is in none.
-    if (isSeedLock(options)) return;
     refuseAbandoned();
-    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
+    const queue = isSeedLock(options) ? seedQueueOf(tables) : locks;
+    return queue.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
       lockHeldOutsideTx(entity.$name, 'holdKey'),
     );
   },

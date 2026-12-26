@@ -38,42 +38,61 @@ const writesNothing = (part: object): boolean => {
 };
 
 /**
- * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
- * another value than the caller named. A KEY holding `undefined` is none of these: no JSON has that
- * key, and an insert leaves it out too. A key whose value's `toJSON` answers `undefined` is one: the
- * caller did name a value there (`isUnwritten`).
+ * A property that holds `undefined` itself: an optional field nobody set. A getter is not asked.
+ * Removed in 34.0.0: such a key is then refused, as every other loss is.
  */
-const isLost = (part: unknown, listed: boolean): boolean =>
+const isUnset = (holder: object, key: string): boolean => {
+  const own = Object.getOwnPropertyDescriptor(holder, key);
+  return own !== undefined && 'value' in own && own.value === undefined;
+};
+
+/**
+ * Whether the operand had keys and every one of them is left out: it is `{}`, which every object
+ * contains, so a filtered write by it is refused (`write-where.ts`).
+ */
+export const isAllUnset = (asked: unknown): boolean => {
+  if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) return false;
+  const keys = Object.keys(asked);
+  return keys.length > 0 && keys.every((key) => isUnset(asked, key));
+};
+
+/** What the reading of an operand found that is answered and has to be said. */
+interface Read {
+  /** A key was `undefined`, and is left out. */
+  unset: boolean;
+}
+
+/**
+ * What `JSON.stringify` drops, or writes as `null` or `{}`, without a word: the operand would ask for
+ * another value than the caller named, and with a key gone for more rows. So an `undefined` is
+ * refused, a key's own aside, which is left out as it always was (`isUnset`). A `toJSON` has made `null` of an invalid date by
+ * now, which the property still holds; a getter is not asked again, and its `null` stands.
+ */
+const isLost = (holder: unknown, key: string, part: unknown): boolean =>
+  part === undefined ||
   typeof part === 'function' ||
   typeof part === 'symbol' ||
   (typeof part === 'number' && !Number.isFinite(part)) ||
-  (listed && part === undefined) ||
+  (part === null && Object.getOwnPropertyDescriptor(holder, key)?.value instanceof Date) ||
   (typeof part === 'object' && part !== null && writesNothing(part));
-
-/**
- * The one loss a replacer is not shown: a `toJSON` that made `null` of an invalid date, or nothing at
- * all of another value. Only for these two answers is the holder asked again, a getter with it, and
- * what it says can refuse the operand and never change it.
- */
-const isUnwritten = (holder: unknown, key: string, part: unknown): boolean => {
-  if (part !== null && part !== undefined) return false;
-  const before = (holder as Readonly<Record<string, unknown>>)[key];
-  return part === null ? before instanceof Date : before !== undefined;
-};
 
 /**
  * The value as JSON text, or `undefined` when no `jsonb` holds it: ONE `JSON.stringify`, whose
  * replacer judges each key and value as it is written, so there is no second reading of a value that
- * could differ from what is sent. `whole` is an OPERAND's rule: nothing the caller named may be lost
- * on the way.
+ * could differ from what is sent. `operand` is a filter's rule: nothing the caller named may be lost
+ * on the way. A key that is `undefined` is left out and said.
  */
-const textOf = (value: unknown, whole = false): string | undefined => {
+const textOf = (value: unknown, operand?: Read): string | undefined => {
   let held = true;
   const judge = function (this: unknown, key: string, given: unknown): unknown {
     if (isRawJson(given) && !comesBack(given.rawJSON)) held = false;
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
-    if (whole && (isLost(part, Array.isArray(this)) || isUnwritten(this, key, part))) held = false;
+    if (operand !== undefined && isLost(this, key, part)) {
+      if (part === undefined && !Array.isArray(this) && isUnset(this as object, key)) {
+        operand.unset = true;
+      } else held = false;
+    }
     return part;
   };
   try {
@@ -89,7 +108,8 @@ const textOf = (value: unknown, whole = false): string | undefined => {
  * An operand as JSON text, for equality and containment alike: `{ a: () => 1 }` is not `{}`, which
  * every object contains.
  */
-export const jsonText = (asked: unknown): string | undefined => textOf(asked, true);
+export const jsonText = (asked: unknown, read: Read = { unset: false }): string | undefined =>
+  textOf(asked, read);
 
 /** `JSON.parse` hands each number's own digits over: ES2025, in every Bun this package runs on. */
 type SourceReviver = (key: string, part: unknown, at: { readonly source?: string }) => unknown;
@@ -111,6 +131,15 @@ interface Spelled {
   readonly held: boolean;
 }
 
+/** Each string and number of a JSON text, in the text's own spelling. */
+const SCALARS = /"(?:[^"\\]+|\\.)*"|-?\d[\d.eE+-]*/g;
+
+/** Whether Postgres takes the text: it reads every key and value, one that a later key replaces too. */
+const isTaken = (text: string): boolean =>
+  (text.match(SCALARS) ?? []).every((each) =>
+    each.startsWith('"') ? storable(JSON.parse(each) as string) : fitsNumeric(each),
+  );
+
 /**
  * What a string spells when it is JSON text itself: `{"a":1}` for `'{"a":1}'`. `JSON.stringify(value)`
  * was the only operand Postgres answered before the value itself was, so it still finds that value.
@@ -118,13 +147,9 @@ interface Spelled {
  */
 const spelledBy = (value: unknown): Spelled | undefined => {
   if (typeof value !== 'string') return undefined;
-  let fits = true;
   try {
-    const parsed = parsedBy(value, (_key, part, { source }) => {
-      if (typeof part === 'number' && !fitsNumeric(source ?? String(part))) fits = false;
-      return part;
-    });
-    return { text: value, held: fits && textOf(parsed) !== undefined };
+    JSON.parse(value);
+    return { text: value, held: isTaken(value) };
   } catch (error) {
     // Not JSON text, so the string is only itself. Text nested past the stack is JSON all the same.
     return error instanceof SyntaxError ? undefined : { text: value, held: false };
@@ -171,19 +196,19 @@ export class JudgedJson {
  * that is JSON text asks for the value it spells and NEVER for that very string, not beside the value
  * and not in place of one no `jsonb` holds: a filtered delete would reach rows it never did.
  */
-export const jsonOperand = (asked: unknown): string | undefined => {
+export const jsonOperand = (asked: unknown, read?: Read): string | undefined => {
   if (asked instanceof JudgedJson) return asked.text;
   const spelled = spelledBy(asked);
-  if (spelled === undefined) return jsonText(asked);
+  if (spelled === undefined) return jsonText(asked, read);
   return spelled.held ? spelled.text : undefined;
 };
 
 /**
- * A value as an operand that asks for that value and is no text a caller wrote: the string `'5'` is
- * the JSON string, which a row holds beside the number.
+ * A row's own cell as an operand that asks for it, as an insert writes it, and is no text a caller
+ * wrote: the string `'5'` is the JSON string, which a row holds beside the number.
  */
 export const literalJson = (value: unknown): unknown => {
-  const text = jsonText(value);
+  const text = textOf(value);
   return text === undefined ? value : new JudgedJson(text);
 };
 
@@ -244,6 +269,19 @@ export const sayJsonText = (entity: string, property: string, op: string, asked:
       op === 'in'
         ? `${call}   // in place of that one item of the list, value being the item: ${why}`
         : `db.${entity}.andWhere('${property}', '${op}', ${call})   // value being the text: ${why}`,
+  });
+};
+
+/** Once per column too: the key is not named, since a value's keys may be somebody's data. */
+export const sayUnsetKey = (entity: string, property: string, op: string): void => {
+  const column = `${entity}.${property}`;
+  if (said.has(`unset ${column}`)) return;
+  said.add(`unset ${column}`);
+  const asked = '{ a, ...(b === undefined ? {} : { b }) }';
+  logger.warn('entity.json.unset_key', {
+    column,
+    cause: `a filter on ${column} holds a key whose value is undefined; the key is left out, so the filter asks for less than it looks, and an update or a delete by a contains with no key left is refused; 34.0.0 refuses every such key`,
+    fix: `db.${entity}.andWhere('${property}', '${op}', ${op === 'in' ? `[${asked}]` : asked})   // leave out the key that is not set, or write { a, b: null } where JSON's null is meant`,
   });
 };
 

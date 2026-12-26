@@ -446,7 +446,7 @@ export const memoryRepo = <Row>(
         );
       })(),
 
-    ...memoryKeyLocks(entity, locks),
+    ...memoryKeyLocks(entity, locks, tables),
 
     reset() {
       rows.clear();

@@ -7,7 +7,7 @@ import { logger } from '@ultimat3/core';
 import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
 import { type Database, type Driver, database, memoryDriver } from './database';
 import type { EntityError } from './errors';
-import { jsonText, resetJsonTextNotices } from './json-operand';
+import { resetJsonTextNotices } from './json-operand';
 import {
   declareDocs,
   docs,
@@ -302,6 +302,67 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     }
   });
 
+  test('a key that is undefined is left out and said once per column, whatever the operator', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      for (const op of ['contains', 'eq', 'neq', 'in', 'contained-by'] as const) {
+        resetJsonTextNotices();
+        warn.mockClear();
+        const asked = (gone: object) => {
+          const value = { a: 1, ...gone };
+          return op === 'in' ? [value, 'draft'] : value;
+        };
+        const plain = await labels('data', op, asked({}));
+        expect(warn.mock.calls).toEqual([]);
+        for (let again = 0; again < 2; again += 1) {
+          expect([op, await labels('data', op, asked({ secret: undefined }))]).toEqual([op, plain]);
+        }
+        // Inside another object as well, and a list beside it is read as before.
+        await labels('data', op, op === 'in' ? [{ b: { c: undefined } }] : { b: { c: undefined } });
+        expect(warn.mock.calls.map(([message]) => message)).toEqual(['entity.json.unset_key']);
+        const said = warn.mock.calls[0]?.[1] as unknown as { readonly fix: string };
+        expect(said).toMatchObject({ column: 'json_operand_docs.data' });
+        expect(said.fix).toStartWith(`db.json_operand_docs.andWhere('data', '${op}', `);
+        expect(JSON.stringify(said)).not.toContain('secret');
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a filtered write is refused when no key of its `contains` is left, and a read is not', async () => {
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    const every = (await db.docs.all()).length;
+    try {
+      const none = { kind: undefined, tag: undefined };
+      const objects = await labels('data', 'contains', {});
+      expect(await labels('data', 'contains', none)).toEqual(objects);
+      const node = {
+        or: [
+          { column: 'label', op: 'eq', value: 'nobody' },
+          { column: 'data', op: 'contains', value: none },
+        ],
+      } as const;
+      for (const chain of [
+        db.docs.andWhere('data', 'contains', none),
+        db.docs.andWhereNode(node),
+      ]) {
+        await expect(chain.deleteAll()).rejects.toBeUltimateError('X_WRITE_UNFILTERED');
+        await expect(chain.updateAll({ label: 'lost' })).rejects.toBeUltimateError(
+          'X_WRITE_UNFILTERED',
+        );
+      }
+      expect(await db.docs.count()).toBe(every);
+      // One key is left, so the write is bounded by it; and `{}` is what somebody wrote.
+      const one = db.docs.andWhere('data', 'contains', { a: 'nobody', tag: undefined });
+      expect(await one.deleteAll()).toBe(0);
+      const named = db.docs.where({ label: 'nobody' }).andWhere('data', 'contains', {});
+      expect(await named.deleteAll()).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   const cycle: Record<string, unknown> = {};
   cycle['self'] = cycle;
   test.each([
@@ -321,6 +382,10 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     ['no number', { a: Number.NaN }],
     ['no finite number', [Number.POSITIVE_INFINITY]],
     ['an item nobody set', [undefined]],
+    [
+      'a getter that answers nothing',
+      Object.defineProperty({ a: 1 }, 'b', { enumerable: true, get: () => undefined }),
+    ],
     ['a hole', Object.assign([], { length: 1 })],
     ['a date that is none', { at: new Date(Number.NaN) }],
     ['a Map', new Map([['a', 1]])],
@@ -342,6 +407,10 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     ['JSON text of a NUL', NUL_TEXT],
     ['JSON text of a NUL inside', `{"a":${NUL_TEXT}}`],
     ['JSON text of half an emoji', '"\\ud83d"'],
+    // The last of a repeated key is the one that counts, and Postgres reads them all.
+    ['JSON text of a NUL that a later key replaces', `{"a":${NUL_TEXT},"a":1}`],
+    ['JSON text of a number too long that a later key replaces', '{"a":1e131072,"a":1}'],
+    ['JSON text of a NUL in a key', '{"\\u0000":1}'],
     // One past what `numeric` holds, on either side of the point: `22003` there, no row in memory.
     ['JSON text of a number too long before its point', '1e131072'],
     ['JSON text of one too long after it', '[1e-16384]'],
@@ -353,110 +422,5 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
       expect(refusal.code).toBe('X_INVARIANT_VIOLATED');
       expect(refusal.fix).toContain(`.andWhere("data", '${op}'`);
     }
-  });
-});
-
-describe('an operand is the JSON that `JSON.stringify` writes', () => {
-  class Listed extends Array<number> {
-    override *[Symbol.iterator](): ArrayIterator<number> {
-      yield 9;
-    }
-  }
-  class Tag {
-    readonly name = 'n';
-    get upper(): string {
-      return this.name.toUpperCase();
-    }
-  }
-  // Each is made anew for either side: one of them counts how often it is asked.
-  test.each<readonly [string, () => unknown]>([
-    [
-      'a boxed boolean whose valueOf lies',
-      () => Object.assign(new Boolean(false), { valueOf: () => true }),
-    ],
-    [
-      'a boxed number, by its valueOf',
-      () => ({ a: Object.assign(new Number(1), { valueOf: () => 2 }) }),
-    ],
-    [
-      'a boxed number, by its toPrimitive',
-      () => [Object.assign(new Number(1), { [Symbol.toPrimitive]: () => '3' })],
-    ],
-    [
-      'a boxed string, by its toString',
-      () => Object.assign(new String('a'), { toString: () => 'b' }),
-    ],
-    [
-      'a boxed string, never by its valueOf',
-      () => Object.assign(new String('a'), { valueOf: () => 'c' }),
-    ],
-    [
-      'a list with an iterator of its own',
-      () => Object.assign([1], { [Symbol.iterator]: () => [2][Symbol.iterator]() }),
-    ],
-    ['a class of lists', () => ({ a: Listed.from({ length: 2 }, (_, at) => at) })],
-    ['a list with a property', () => Object.assign([1], { b: 2 })],
-    ['a list with a toJSON', () => Object.assign([1], { toJSON: () => [3] })],
-    ['a toJSON that reads its key', () => ({ a: { toJSON: (key: string) => key } })],
-    ['a class, by its own properties', () => new Tag()],
-    ['a key named __proto__', () => JSON.parse('{"__proto__":{"a":1}}')],
-    [
-      'a hidden and a symbol key',
-      () => Object.defineProperty({ a: 1, [Symbol('s')]: 2 }, 'b', { value: 3 }),
-    ],
-    ['bytes', () => new Uint8Array([1, 2])],
-    ['a proxy', () => new Proxy([{ a: 1 }], {})],
-    ['raw JSON that JS holds', () => ({ a: rawJSON('9007199254740992'), b: [rawJSON('"x"')] })],
-    [
-      'a list whose first item changes the second as it is written',
-      () => {
-        const list: unknown[] = [];
-        const first = {
-          toJSON: () => {
-            list[1] = 2;
-            return 0;
-          },
-        };
-        list.push(first, 1);
-        return list;
-      },
-    ],
-    [
-      'an object that drops a key as it is written',
-      () => {
-        const held: { a: unknown; b?: number } = { a: 0, b: 1 };
-        held.a = {
-          toJSON: () => {
-            delete held.b;
-            return 0;
-          },
-        };
-        return held;
-      },
-    ],
-    [
-      'a getter that answers null',
-      () => ({
-        get a() {
-          return null;
-        },
-      }),
-    ],
-  ])('%s', (_case, made) => {
-    expect(jsonText(made())).toBe(JSON.stringify(made()));
-  });
-
-  test.each<readonly [string, unknown]>([
-    ['a boxed bigint with a property', Object.assign(Object(5n), { a: 1 })],
-    [
-      'a getter that answers a date that is none',
-      {
-        get at() {
-          return new Date(Number.NaN);
-        },
-      },
-    ],
-  ])('%s is no operand', (_case, value) => {
-    expect(jsonText(value)).toBeUndefined();
   });
 });

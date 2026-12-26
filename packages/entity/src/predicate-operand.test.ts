@@ -103,6 +103,18 @@ const both = async (predicate: Predicate): Promise<readonly unknown[]> => [
   await answer(postgres, predicate),
 ];
 
+/** The property is gone by the time anyone looks for what it held. */
+const leaving = (): object => {
+  const held: { k?: unknown } = {};
+  held.k = {
+    toJSON: () => {
+      delete held.k;
+      return undefined;
+    },
+  };
+  return held;
+};
+
 /** No type declares it yet. */
 const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
 
@@ -345,6 +357,7 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
     ['a bigint', { k: 1n }],
     ['raw JSON of a number JS rounds', { k: rawJSON('9007199254740993') }],
     ['a value whose toJSON answers nothing', { k: { toJSON: () => undefined } }],
+    ['an item nobody set', [undefined]],
   ])(
     '%s is refused by both: dropped, it left {}, which every object contains',
     async (_, value) => {
@@ -356,13 +369,26 @@ describe('contains and contained-by on json(): the operand is read as JSON', () 
   test.each([
     ['contains', { k: 'v' }, [0, 1, 2]],
     ['contains', { k: 'w' }, []],
-    ['contains', { k: 'v', gone: undefined }, [0, 1, 2]],
     ['contains', { k: rawJSON('"v"') }, [0, 1, 2]],
+    ['contains', { k: 'v', gone: undefined }, [0, 1, 2]],
     ['contained-by', { k: 'v', more: new Date(0) }, [0, 1, 2]],
     ['contains', null, []],
   ] as const)('%s %p answers the same rows in both', async (op, value, expected) => {
     expect(await both({ column: 'data', op, value })).toEqual([expected, expected]);
   });
+});
+
+test('a property that is gone once it was asked is refused by both, and deletes nothing', async () => {
+  for (const repo of [memory, postgres]) {
+    const before = await repo.count({});
+    // Each time a new one: the first asking empties it.
+    const where: Predicate[] = [{ column: 'data', op: 'contains', value: leaving() }];
+    const code = await repo
+      .deleteWhere({}, { where })
+      .catch((error: unknown) => (error as { code?: unknown }).code);
+    expect(code).toBe('X_INVARIANT_VIOLATED');
+    expect(await repo.count({})).toBe(before);
+  }
 });
 
 // `in` reads a list or nothing, on every kind: 33.3.0 answered no row, whatever the scalar was.

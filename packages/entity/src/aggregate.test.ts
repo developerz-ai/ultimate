@@ -192,7 +192,9 @@ describe('one amount is one unit', () => {
     expect(some).toContain('EUR has rows at several scales');
     // None of them can be asked for alone.
     const none = fixOf(['EUR', null], ['EUR', 6], ['USD', null], ['USD', 4]);
-    expect(none).toStartWith('db.aggregate_test_ledger.inBatches(1000)');
+    expect(none).toStartWith(
+      'db.aggregate_test_ledger.inBatches(1000)   // on your filters, without limit() or after()',
+    );
     expect(none).not.toContain('andWhere');
   });
 
@@ -279,8 +281,12 @@ describe('the minor unit an aggregate answers with', () => {
     ]);
     const refusal = (await db.books.sum('amount').catch((error: unknown) => error)) as EntityError;
     expect(refusal.fix).toBe(
-      'db.aggregate_test_ledger.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.amount?.minor ?? 0) from 0n',
+      'db.aggregate_test_ledger.inBatches(1000)   // on your filters, without limit() or after(): for await (const rows of …), total += BigInt(row.amount?.minor ?? 0) from 0n',
     );
+    // `sum` ignores a page and a batch refuses one, so the fix says to leave it off.
+    const paged = db.books.limit(1);
+    await expect(paged.sum('amount')).rejects.toBeUltimateError('X_AGGREGATE_UNSUPPORTED');
+    expect(() => paged.inBatches(1000)).toThrow();
     let total = 0n;
     const batches = pasted(db.books, refusal.fix) as ReturnType<typeof db.books.inBatches>;
     for await (const rows of batches) for (const row of rows) total += BigInt(row.amount.minor);

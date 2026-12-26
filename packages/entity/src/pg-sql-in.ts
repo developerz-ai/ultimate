@@ -21,7 +21,7 @@ export const jsonBind = (text: string): SqlFragment => sql`${text}::text::jsonb`
 
 /** Each `json()` operand's text; none for one nothing holds, which `operandFor` has refused. */
 const jsonTexts = (list: readonly unknown[]): readonly string[] =>
-  list.map(jsonOperand).filter((text) => text !== undefined);
+  list.map((each) => jsonOperand(each)).filter((text) => text !== undefined);
 
 /** One bind per value: a `jsonb` list of one, which an index on the column serves as `=` does. */
 const bindsOf = (kind: ColumnKind | undefined, list: readonly unknown[]): readonly SqlFragment[] =>

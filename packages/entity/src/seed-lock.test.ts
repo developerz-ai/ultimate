@@ -14,6 +14,7 @@ import {
 import { integer, text, uuid } from './columns';
 import { type Driver, memoryDriver } from './database';
 import { entity } from './entity';
+import type { EntityError } from './errors';
 import { SEED_LOCK } from './lock-key';
 import { memoryLockWaiters } from './memory-lock';
 import { postgresDriver } from './pg-driver';
@@ -32,19 +33,29 @@ const plans = entity('seed_lock_plans', {
   indexes: [{ on: ['region', 'code'], unique: true }],
 });
 
+const sizes = entity('seed_lock_sizes', {
+  columns: {
+    id: uuid().primaryKey(),
+    region: text({ max: 10 }).nullable(),
+    code: text({ max: 10 }),
+    price: integer(),
+  },
+  indexes: [{ on: ['region', 'code'], unique: true }],
+});
+
 const client = pgliteClient();
 
 beforeAll(async () => {
   setDbClient(client);
   const migration = generateMigration({
-    entities: [plans.$describe()],
+    entities: [plans.$describe(), sizes.$describe()],
     name: 'seed lock',
     now: new Date('2026-12-26T00:00:00.000Z'),
   });
   for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
 }, PGLITE_BOOT_MS);
 
-beforeEach(() => client.execute(raw('truncate seed_lock_plans')));
+beforeEach(() => client.execute(raw('truncate seed_lock_plans, seed_lock_sizes')));
 
 afterAll(async () => {
   setDbClient(undefined);
@@ -69,8 +80,8 @@ describe('the seeds` lock, in a transaction', () => {
         return {
           ...repo,
           holdKey: async (key, given) => {
+            await holdKey(key, given);
             held += 1;
-            return holdKey(key, given);
           },
         };
       },
@@ -91,20 +102,61 @@ describe('the seeds` lock, in a transaction', () => {
     expect(await run(postgresDriver)).toEqual({ ...wrote, held: 0 });
     const kept = await withTransaction(() => run(postgresDriver));
     expect(kept).toEqual({ inserted: 0, updated: 0, skipped: 3, held: 0 });
-    await client.execute(raw('truncate seed_lock_plans'));
+    await client.execute(raw('truncate seed_lock_plans, seed_lock_sizes'));
     expect(await withTransaction(() => run(postgresDriver))).toEqual({ ...wrote, held: 1 });
   });
 
-  test('is none of the memory driver`s: its seed runs in a database transaction, and holds nothing', async () => {
+  test('on the memory driver is held by a dry run, and by no seed in a database transaction', async () => {
     const memory = memoryDriver();
+    const wrote = { inserted: 3, updated: 0, skipped: 0 };
+    expect(await run(() => memory, { dryRun: true })).toEqual({ ...wrote, held: 1 });
     await withTransaction(async () => {
-      expect(await run(() => memory)).toEqual({ inserted: 3, updated: 0, skipped: 0, held: 1 });
-      // Asked for, and not taken: another caller has it at once, with that transaction still open.
+      // That transaction is not this driver's: the lock is taken for the NULL key and given back.
+      expect(await run(() => memory)).toEqual({ ...wrote, held: 0 });
       const free = memory.repo(plans).lockKey?.('seed', async () => 'free', SEED_LOCK);
       expect(await free).toBe('free');
       expect(memoryLockWaiters()).toBe(0);
     });
   });
+
+  test('two dry runs on one memory driver that fill two tables the other way round both finish', async () => {
+    const memory = memoryDriver();
+    const met = Promise.withResolvers<void>();
+    let first = 0;
+    const fill = (order: readonly (typeof plans | typeof sizes)[]) =>
+      defineSeed('two tables', async ({ upsert }) => {
+        for (const table of order) {
+          await upsert(table, { by: ['region', 'code'] }, { region: null, code: 'pro', price: 1 });
+          first += 1;
+          // The other has made its first write, or waits for the lock until this one has ended.
+          if (first === 2 || memoryLockWaiters() > 0) met.resolve();
+          else setTimeout(met.resolve, 50);
+          await met.promise;
+        }
+      }).run({ driver: memory, dryRun: true });
+    const runs = await Promise.all([fill([plans, sizes]), fill([sizes, plans])]);
+    expect(runs.map(({ metrics }) => metrics.inserted)).toEqual([2, 2]);
+  }, 10_000);
+
+  test.each([
+    ['memory', memoryDriver],
+    ['postgres (embedded)', postgresDriver],
+  ] as const)(
+    'one row for a key that one seed upserts twice at once, on %s',
+    async (_name, open) => {
+      const driver = open();
+      const twice = defineSeed('twice', async ({ upsert }) => {
+        await Promise.all(
+          [1, 2, 3].map((price) =>
+            upsert(plans, { by: ['region', 'code'] }, { region: null, code: 'pro', price }),
+          ),
+        );
+      });
+      const { metrics } = await withTransaction(() => twice.run({ driver }));
+      expect(metrics).toEqual({ inserted: 1, updated: 2, skipped: 0 });
+      expect((await driver.repo(plans).findMany({})).rows).toMatchObject([{ price: 3 }]);
+    },
+  );
 
   test('is not asked of a driver that cannot hold one', async () => {
     const without = (): Driver => {
@@ -165,4 +217,26 @@ describe('the seeds` lock, in a transaction', () => {
     expect(metrics).toEqual({ inserted: 0, updated: 0, skipped: 3 });
     expect(reads).toBe(6);
   });
+
+  test.each(['repeatable read', 'serializable'] as const)(
+    'at %s the first row of a key with a NULL is refused: its snapshot shows no newer one',
+    async (isolation) => {
+      const run = (price: number, by: typeof isolation | 'read committed') =>
+        withTransaction(
+          () =>
+            defineSeed('snapshot', async ({ upsert }) => {
+              await upsert(plans, { by: ['region', 'code'] }, { region: 'eu', code: 'pro', price });
+              await upsert(plans, { by: ['region', 'code'] }, { region: null, code: 'pro', price });
+            }).run({ driver: postgresDriver() }),
+          { isolation: by },
+        );
+      const refusal = (await run(1, isolation).catch((error: unknown) => error)) as EntityError;
+      expect(refusal.code).toBe('X_INVARIANT_VIOLATED');
+      expect(refusal.cause).toContain(isolation);
+      expect(refusal.fix).toContain("{ isolation: 'read committed' }");
+      expect((await run(1, 'read committed')).metrics.inserted).toBe(2);
+      // A row it does see is written: Postgres refuses that write itself when the row has moved.
+      expect((await run(2, isolation)).metrics).toEqual({ inserted: 0, updated: 2, skipped: 0 });
+    },
+  );
 });

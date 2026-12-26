@@ -5,6 +5,7 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
+import { isAllUnset } from './json-operand';
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
@@ -116,6 +117,24 @@ const exceptsNoRow = <Row>(
 };
 
 /**
+ * `contains` with every key of its operand `undefined` asks for `{}`, which every object contains: a
+ * read answers them all, and a write that meant some of them is refused, as `chainUndefined` is.
+ */
+const containsAnything = <Row>(
+  entity: EntityCore<Row>,
+  op: string,
+  where: readonly Predicate[],
+): EntityError | undefined => {
+  const open = firstLeaf(where, (leaf) => leaf.op === 'contains' && isAllUnset(leaf.value));
+  if (open === undefined) return undefined;
+  return new EntityError({
+    code: 'X_WRITE_UNFILTERED',
+    cause: `${entity.$name}.where(…).${verbOf(op)}() — every key of what ${open.column} is to contain is undefined, so nothing is left of it and the write would reach every object the rest of the chain matches`,
+    fix: `db.${entity.$name}.andWhere('${open.column}', 'contains', { key: value })   # check the value is defined before the write; {} says every object, where that is meant`,
+  });
+};
+
+/**
  * The fix spelled as the call the author wrote. `X_WRITE_UNFILTERED` is one situation whichever
  * spelling hit it, so it stays one code; only the line to paste differs.
  */
@@ -144,7 +163,7 @@ export const writeWherePlan = <Row>(
   const refused = chainUndefined(entity, op, options?.where ?? []);
   if (refused !== undefined) throw refused;
   const where = boundedBy(filter, options);
-  const blind = exceptsNoRow(entity, op, where);
+  const blind = exceptsNoRow(entity, op, where) ?? containsAnything(entity, op, where);
   if (blind !== undefined) throw blind;
   // A tree that holds for every row is no filter: `andWhereNode({ and: [] }).deleteAll()` would
   // reach the tenant's whole table exactly as an empty chain would, so it is refused as one.

@@ -3,13 +3,15 @@
 // one a seed has read is written by its primary key, and the first is inserted under that lock,
 // since no index settles which of two runs does.
 
-import { currentTx, driverError, SQLSTATE } from '@ultimat3/db';
+import { currentTx, driverError, SQLSTATE, sql } from '@ultimat3/db';
 import { upsertPlan } from './bulk-write';
 import { columnFor } from './column';
 import type { EntityCore } from './entity';
+import { EntityError } from './errors';
 import { isSqlNull } from './json-null';
 import { SEED_LOCK } from './lock-key';
-import type { Repo, RepoOptions, Tx } from './repo';
+import { memoryJournal, memoryRoot } from './memory-journal';
+import type { Repo, RepoOptions } from './repo';
 import type { Predicate } from './tenancy';
 import { touch } from './touch';
 import type { RowPatch } from './types';
@@ -35,60 +37,90 @@ export const keyNeverHeld = (table: string): Error =>
     message: `the row this seed read by its key was gone before each of ${MAX_KEY_READS} writes — nothing was written; run the seed again`,
   });
 
+/** The transaction a write made now would join, on either driver, and the root it is a part of. */
+const openScope = (): { readonly scope: object; readonly root: unknown } | undefined => {
+  const open = currentTx();
+  if (open !== undefined) return { scope: open, root: open.id.split('/')[0] };
+  const memory = memoryJournal();
+  return memory === undefined ? undefined : { scope: memory, root: memoryRoot(memory) };
+};
+
 /**
- * `work`, alone among the runs that insert the first row of such a key: it reads the key again, and
- * finds what the run before it committed. One lock for them all (`SEED_LOCK`) and not one per row
- * or table: a seed holds it to its commit, thousands would fill the server's lock table, and two seeds
- * that take theirs in another order would deadlock. The memory driver's is a table's, in one process.
- * A driver without locks answers `undefined`, and the caller writes as it is.
+ * The writes of one seed run, one after the other and under the ONE lock the seeds share
+ * (`SEED_LOCK`): lock, read, write. In an open transaction every write is, whatever it writes, and
+ * the lock is held to that transaction's end. Taken only by the write that needs it, it closed a
+ * circle: one seed held it and waited for a row another had written, and that one waited for the
+ * lock (`40P01`). With none open a write commits alone and holds nothing another seed could wait for,
+ * so only one that `needsLock` takes it, in a transaction of its own (`lockKey`): the first row of a
+ * key with a NULL, which no index settles. A driver without locks writes as it is, in turn.
  *
- * Made once for each run, whose own rows take turns here: a seed that upserts them all at once would
- * have each wait for the lock on a connection, or in a savepoint, and those waits have a deadline.
+ * Not one lock per row or table: thousands would fill the server's lock table, and two seeds that
+ * take theirs in another order would wait for each other. The turns are a transaction's, since one
+ * that waits for the lock may wait for the end of another this same run has open.
  */
-export const nullKeyTurns = () => {
-  let last: Promise<unknown> = Promise.resolve();
-  return <Row, R>(
-    repo: Repo<Row>,
-    undo: RepoOptions,
-    work: (tx: Tx) => Promise<R>,
-  ): Promise<R> | undefined => {
-    const { lockKey } = repo;
-    if (lockKey === undefined) return undefined;
-    const options = { ...undo, ...SEED_LOCK };
-    const locked = (): Promise<R> => lockKey.call(repo, 'seed', work, options) as Promise<R>;
-    const turn = last.then(locked, locked);
-    last = turn;
-    return turn;
+export const seedTurns = () => {
+  const held = new WeakSet<object>();
+  const last = new Map<unknown, Promise<unknown>>();
+
+  /** `false` where the open transaction is not this driver's, so nothing is held to its end. */
+  const hold = async <Row>(repo: Repo<Row>, scope: object): Promise<boolean> => {
+    if (held.has(scope)) return true;
+    if (repo.holdKey === undefined) return false;
+    try {
+      await repo.holdKey('seed', SEED_LOCK);
+    } catch (error) {
+      if (error instanceof EntityError && error.code === 'X_LOCK_HOLD_OUTSIDE_TX') return false;
+      throw error;
+    }
+    held.add(scope);
+    return true;
+  };
+
+  return {
+    /** Whether a read made now is under the lock already. */
+    isHeld: (): boolean => {
+      const open = openScope();
+      return open !== undefined && held.has(open.scope);
+    },
+
+    write: <Row, R>(
+      repo: Repo<Row>,
+      undo: RepoOptions,
+      needsLock: boolean,
+      work: (undo: RepoOptions) => Promise<R>,
+    ): Promise<R> => {
+      const open = openScope();
+      if (open === undefined && !needsLock) return work(undo);
+      const { lockKey } = repo;
+      const locked = async (): Promise<R> => {
+        if (open !== undefined && (await hold(repo, open.scope))) return work(undo);
+        if (!needsLock || lockKey === undefined) return work(undo);
+        const options = { ...undo, ...SEED_LOCK };
+        return (await lockKey.call(repo, 'seed', (tx) => work({ ...undo, tx }), options)) as R;
+      };
+      const turn = (last.get(open?.root) ?? Promise.resolve()).then(locked, locked);
+      last.set(open?.root, turn);
+      return turn;
+    },
   };
 };
 
 /**
- * The seeds' lock, held by a seed in an open transaction from its FIRST write, whatever it writes, to
- * that transaction's end. Taken only by the write that needs it, it closed a circle: one seed held
- * it and waited for a row another had written, and that one waited for the lock (`40P01`). What a
- * seed will still write is not known at its first write, so every seed in a transaction takes it.
- *
- * `isHeld` is asked before a row is read: one read without the lock is old once it is there, whoever
- * asked for it first, so the caller reads again. With no transaction open each write commits alone,
- * holds nothing another seed could wait for, and `take` takes nothing. Made once for each run; a
- * savepoint is a transaction of its own here, since its rollback releases the lock.
+ * Refuses the first row of a key with a NULL where the transaction reads one snapshot: a row another
+ * seed committed since is not in it, lock or no lock, and no index would refuse the second. Whether
+ * this one waited says nothing, as the other may have committed before the lock was asked for.
  */
-export const seedLockHolder = () => {
-  const asked = new WeakMap<object, Promise<void>>();
-  const here = new WeakSet<object>();
-  const isHeld = (): boolean => {
-    const open = currentTx();
-    return open !== undefined && here.has(open);
-  };
-  const take = async <Row>(repo: Repo<Row>): Promise<void> => {
-    const open = currentTx();
-    if (open === undefined || repo.holdKey === undefined) return;
-    const taken = asked.get(open) ?? repo.holdKey('seed', SEED_LOCK);
-    asked.set(open, taken);
-    await taken;
-    here.add(open);
-  };
-  return { isHeld, take };
+export const assertSeesCommitted = async (table: string): Promise<void> => {
+  const [row] =
+    (await currentTx()?.query<{ readonly level: string }>(
+      sql`select current_setting('transaction_isolation') as level`,
+    )) ?? [];
+  if (row?.level !== 'repeatable read' && row?.level !== 'serializable') return;
+  throw new EntityError({
+    code: 'X_INVARIANT_VIOLATED',
+    cause: `${table} seed upsert: its key holds a NULL and no row has it, as far as a ${row.level} transaction sees; one another seed has committed since is not in its snapshot, and no unique index refuses a second`,
+    fix: "withTransaction(() => seed.run({ driver }), { isolation: 'read committed' })   // each read then sees what is committed",
+  });
 };
 
 export interface NullKeyWrite<Row> {
@@ -122,6 +154,7 @@ export const updateByNullKey = async <Row>(
   { stored, row, by, where, overwrites, undo }: NullKeyWrite<Row>,
 ): Promise<boolean> => {
   const { set } = upsertPlan(entity, [row], by, 'update', overwrites);
+  // Its own value: a `json()` part would need the literal one, and no page reads a table keyed by it.
   const address = pick(stored, entity.$primaryKey);
   const patch = pick(touch(entity, row), set);
   return (await repo.updateWhere(address, patch, { ...undo, where })) > 0;

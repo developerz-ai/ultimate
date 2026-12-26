@@ -54,10 +54,10 @@ export const EQUAL: readonly (readonly [unknown, readonly string[]])[] = [
   [true, ['true']],
   // Keys in any order at any depth, a nested `null` and an escaped text included.
   [{ a: null, b: { x: 'é"\\\n', y: [1, { p: 0.1, q: null }] } }, ['deep']],
-  // A key holding `undefined` is a key no JSON has.
-  [{ a: 1, gone: undefined }, ['object']],
   // What `JSON.stringify` writes as the value it wraps is that value.
   [{ a: Object(1) }, ['object']],
+  // A key whose value is `undefined` is left out, as `JSON.stringify` leaves it out.
+  [{ a: 1, gone: undefined }, ['object']],
   // Nothing an object overrides changes what `JSON.stringify` writes of it.
   [Object.assign([1, 2], { [Symbol.iterator]: () => [9][Symbol.iterator]() }), ['array']],
   [Object.assign(new Boolean(true), { valueOf: () => false }), ['true']],

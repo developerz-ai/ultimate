@@ -60,6 +60,19 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'spelledBy' }],
   },
   {
+    ids: 'json() unset key',
+    title: 'a key that is `undefined` in a filter on a `json()` column is refused',
+    change:
+      "`andWhere('settings', 'contains', { theme, lang: undefined })` is `X_INVARIANT_VIOLATED`, where 33.x leaves the key out, asks for less than it looks and logs `entity.json.unset_key` once per column; leave the key out yourself, `{ theme, ...(lang === undefined ? {} : { lang }) }`, or write `null` where JSON's null is meant",
+    sources: [
+      {
+        path: 'packages/entity/src/json-operand.ts',
+        anchor: 'Removed in 34.0.0: such a key is then refused, as every other loss is.',
+      },
+    ],
+    removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'isUnset' }],
+  },
+  {
     ids: '101-08 Sass',
     title: 'the ui effect mixins take an `fx-` prefix',
     change:

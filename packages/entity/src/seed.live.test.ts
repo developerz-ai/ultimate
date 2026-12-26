@@ -260,6 +260,34 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
     ]);
   });
 
+  test('a seed at REPEATABLE READ that waited for another one is refused, and leaves its one row', async () => {
+    const written = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const first = withTransaction(async () => {
+      const metrics = await everywhere(100);
+      written.resolve();
+      await release.promise;
+      return metrics;
+    });
+    await Promise.race([written.promise, first]);
+    const second = withTransaction(() => everywhere(200), { isolation: 'repeatable read' });
+    const refusal = second.then(
+      (metrics) => metrics,
+      (error: unknown) => (error as { code?: unknown }).code,
+    );
+    try {
+      await untilParkedOr(refusal);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([first, second]);
+    }
+    expect(await first).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+    expect(await refusal).toBe('X_INVARIANT_VIOLATED');
+    expect(await client.query(raw('select price from "seed_live_regions"'))).toEqual([
+      { price: 100 },
+    ]);
+  });
+
   describe('two seeds in a transaction each, crossing', () => {
     type Write = (context: SeedContext) => Promise<unknown>;
     const region =

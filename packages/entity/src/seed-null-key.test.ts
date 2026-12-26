@@ -77,6 +77,13 @@ const tagged = entity('seed_null_tagged', {
   indexes: [{ on: ['region', 'data'], unique: true }],
 });
 
+/** The row's address is JSON as well. */
+const jsonKeyed = entity('seed_null_json_keyed', {
+  columns: { id: json(t.json()), region: text({ max: 10 }).nullable(), price: integer() },
+  primaryKey: ['id'],
+  indexes: [{ on: ['region'], unique: true }],
+});
+
 const client = pgliteClient();
 const KEY_ENV = 'ULTIMATE_SECRETS_KEY';
 const previousKey = process.env[KEY_ENV];
@@ -85,7 +92,7 @@ beforeAll(async () => {
   process.env[KEY_ENV] = generateMasterKey();
   setDbClient(client);
   const migration = generateMigration({
-    entities: [plans, owned, sealed, locked, tagged].map((each) => each.$describe()),
+    entities: [plans, owned, sealed, locked, tagged, jsonKeyed].map((each) => each.$describe()),
     name: 'seed null key',
     now: new Date('2026-12-25T00:00:00.000Z'),
   });
@@ -95,7 +102,7 @@ beforeAll(async () => {
 beforeEach(() =>
   client.execute(
     raw(
-      'truncate seed_null_plans, seed_null_owned, seed_null_sealed, seed_null_locked, seed_null_tagged',
+      'truncate seed_null_plans, seed_null_owned, seed_null_sealed, seed_null_locked, seed_null_tagged, seed_null_json_keyed',
     ),
   ),
 );
@@ -187,9 +194,12 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     expect(prices).toEqual(['eu/pro=1', 'null/free=0', 'null/pro=200']);
   });
 
-  /** `driver`, with `between` run once: after the seed's read of the key and before its write. */
-  const racing = (between: () => Promise<unknown>): Driver => {
-    let raced = false;
+  /**
+   * `driver`, with `between` run once: after the seed's first read of the key, or after the second,
+   * which is under the lock and which its write follows.
+   */
+  const racing = (between: () => Promise<unknown>, after: 1 | 2): Driver => {
+    let reads = 0;
     const calm = driver;
     return {
       ...calm,
@@ -199,10 +209,8 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
           ...repo,
           findMany: async (args) => {
             const found = await repo.findMany(args);
-            if (!raced) {
-              raced = true;
-              await between();
-            }
+            reads += 1;
+            if (reads === after) await between();
             return found;
           },
         };
@@ -210,9 +218,12 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     };
   };
 
-  const racedBy = async (between: () => Promise<unknown>): Promise<SeedWrite | undefined> => {
+  const racedBy = async (
+    between: () => Promise<unknown>,
+    after: 1 | 2 = 2,
+  ): Promise<SeedWrite | undefined> => {
     const calm = driver;
-    driver = racing(between);
+    driver = racing(between, after);
     try {
       return await seeded(null, 200);
     } finally {
@@ -246,7 +257,7 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
 
   test('a first row that another run inserts after the read is updated, never joined by a second', async () => {
     const other = () => db.plans.insert({ region: null, code: 'pro', price: 100 });
-    expect(await racedBy(other)).toBe('updated');
+    expect(await racedBy(other, 1)).toBe('updated');
     expect(await shown()).toEqual(['null/pro=200']);
   });
 
@@ -285,10 +296,11 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     for (const dryRun of [true, false]) {
       expect((await seed.run({ driver: counted, dryRun })).metrics.inserted).toBe(codes.length);
     }
-    expect([taken, most]).toEqual([2 * codes.length, 1]);
+    // The dry run holds the seeds' lock to its end instead (`seed-lock.test.ts`).
+    expect([taken, most]).toEqual([codes.length, 1]);
     // What is stored is read without a lock.
     expect((await seed.run({ driver: counted })).metrics.skipped).toBe(codes.length);
-    expect(taken).toBe(2 * codes.length);
+    expect(taken).toBe(codes.length);
   });
 
   test('a tenant`s row is found and written by the tenant its key names, with no actor to name one', async () => {
@@ -367,6 +379,14 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
       ]);
     },
   );
+
+  test('a table whose primary key is JSON is refused at the read, so no address is made of one', async () => {
+    const seed = defineSeed('json keyed', async ({ upsert }) => {
+      await upsert(jsonKeyed, { by: ['region'] }, { id: 'new', region: null, price: 2 });
+    });
+    const refusal = (await seed.run({ driver }).catch((error: unknown) => error)) as EntityError;
+    expect(refusal.cause).toContain('id is jsonb, which no cursor can carry a position in');
+  });
 
   test('two rows of one upsertAll that hold the JSON null in one place are refused alike', async () => {
     const row = (price: number) => tagged.$parse({ region: 'eu', data: null, price });

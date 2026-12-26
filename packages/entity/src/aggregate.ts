@@ -99,7 +99,7 @@ export const mixedCurrency = (
   units: readonly MoneyUnit[],
 ): EntityError => {
   const currencies = [...new Set(units.map((unit) => unit.currency))].sort();
-  const fold = `db.${entityName}.inBatches(1000)   // on your chain: for await (const rows of …), fold row.${property} at ONE scale in the app — the scale is not a part a predicate can name`;
+  const fold = `db.${entityName}.inBatches(1000)   // on your filters, without limit() or after(): for await (const rows of …), fold row.${property} at ONE scale in the app — the scale is not a part a predicate can name`;
   if (currencies.length === 1) {
     const scales = units.map((unit) => (unit.scale === null ? 'the currency default' : unit.scale));
     return new EntityError({
@@ -270,7 +270,7 @@ export const aggregateMinor = <Row>(
     // Rows that each fit add up to one that does not; a smallest or a largest IS one row, past it.
     fix:
       fn === 'sum'
-        ? `db.${entity.$name}.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.${property}?.minor ?? 0) from 0n`
+        ? `db.${entity.$name}.inBatches(1000)   // on your filters, without limit() or after(): for await (const rows of …), total += BigInt(row.${property}?.minor ?? 0) from 0n`
         : `db.${entity.$name}.andWhere('${property}.minor', ${bound}).${fn}('${property}')   // on your chain: the rows a MoneyValue can hold`,
   });
 };

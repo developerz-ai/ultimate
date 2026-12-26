@@ -11,7 +11,7 @@ import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
-import { JudgedJson, jsonOperand, jsonText, sayJsonText } from './json-operand';
+import { JudgedJson, jsonOperand, jsonText, sayJsonText, sayUnsetKey } from './json-operand';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
 import { asStored, hasNul, sayHalfCharacter } from './storable-text';
@@ -207,7 +207,7 @@ const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError
   refused(
     entity,
     predicate,
-    'expected a JSON value: a bigint, a function, a Map, a Set, NaN, an invalid date, an undefined list item, a value whose toJSON() answers undefined, a cycle, raw JSON of a number JS rounds, or text with a NUL or half a character is in no json() column',
+    'expected a JSON value: a bigint, a function, a Map, a Set, NaN, an invalid date, undefined in a list or from a getter, a value whose toJSON() answers undefined, a cycle, raw JSON of a number JS rounds, or text with a NUL or half a character is in no json() column',
     `.andWhere(${renderFixLiteral(predicate.column, "'<column>'")}, '${predicate.op}', ${predicate.op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // a plain object, list, string, finite number or boolean; a bigint, or a number of more digits than JS keeps, as the string or number the row holds`,
   );
 
@@ -217,8 +217,10 @@ const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError
  * `neq` it would reach every row of a filtered write.
  */
 const equalJson = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: unknown): unknown => {
-  const text = jsonOperand(value);
+  const read = { unset: false };
+  const text = jsonOperand(value, read);
   if (text === undefined) throw noJson(entity, predicate);
+  if (read.unset) sayUnsetKey(entity.$name, predicate.column, predicate.op);
   sayJsonText(entity.$name, predicate.column, predicate.op, value);
   return new JudgedJson(text);
 };
@@ -232,8 +234,10 @@ const containedJson = <Row>(
   predicate: Predicate,
   value: unknown,
 ): unknown => {
-  const text = jsonText(value ?? null);
+  const read = { unset: false };
+  const text = jsonText(value ?? null, read);
   if (text === undefined) throw noJson(entity, predicate);
+  if (read.unset) sayUnsetKey(entity.$name, predicate.column, predicate.op);
   return JSON.parse(text);
 };
 
