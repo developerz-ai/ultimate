@@ -1,0 +1,5 @@
+### Fixed
+
+- `@ultimat3/seo`: `buildFeed` extends `feedUrl` to accept a complete `{ rss, atom, json }` object alongside the existing partial `feedUrls` override. A supplied `feedUrls` member takes precedence, otherwise each format uses its corresponding `feedUrl` member or the legacy string. Existing strings retain the same self address in all three formats. The route guide now shows explicit runtime GET routes and static file publication instead of claiming feeds are generated from tagged routes (#1905).
+
+  TypeScript compatibility: `FeedChannel.feedUrl` is now `string | { rss: string; atom: string; json: string }`. Reading it from a `FeedChannel` into a `string` (for example, `const u: string = channel.feedUrl`) no longer compiles without narrowing. Check `typeof channel.feedUrl === 'string'` before using the shared address as a string, otherwise select the required format member. For a string-valued channel literal, use `satisfies FeedChannel` instead of a `: FeedChannel` annotation to retain its inferred string property type.

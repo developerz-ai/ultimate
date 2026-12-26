@@ -22,6 +22,8 @@ export interface MetaRequest {
   readonly name: string;
   readonly rawArgs: unknown;
   readonly caller: McpCaller;
+  /** Aborts when the caller cancels this call. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** `undefined` hands an ungrouped tool (`docs`, `whoami`) to the flat path. */
@@ -30,7 +32,7 @@ export async function metaCall(
   meta: MetaSurface,
   request: MetaRequest,
 ): Promise<JsonRpcResponse | undefined> {
-  const { id, name, caller } = request;
+  const { id, name, caller, signal } = request;
   const surface = meta.surfaceFor(caller) === 'meta-split' ? 'meta-split' : 'meta';
   const entry = meta.entries(surface).find((tool) => tool.name === name);
   if (entry === undefined) {
@@ -62,7 +64,7 @@ export async function metaCall(
     return resultResponse(id, jsonResult({ resources: described.resources }));
   }
   if (surface === 'meta-split')
-    return splitCall(host, meta, { id, name, caller, args: args.value });
+    return splitCall(host, meta, { id, name, caller, signal, args: args.value });
   // `manage_resource`: address → the SAME resolve and dispatch a flat call takes, audited under
   // the tool it reached. Visibility first (a hidden pair is an absent pair), then the shared
   // resolver's scope → args (`resolveAddressed`).
