@@ -121,13 +121,17 @@ function scoped(
 // tool is frozen when it is built, so the same object is the same tool; the arrays and groups are the
 // app's to change in place, so they are compared with copies made here.
 
+/** What a set costs beside its entries, in entries: its maps, its arrays, its view (2.8 KB of 3.2). */
+export const SET_WEIGHT = 12;
+
 /**
- * The tools one server's kept sets may hold, summed: four sets of 4,000, or nearly two hundred of 100.
- * That is under 4 MB beside the tools themselves (0.75 MB for a set of 4,000, measured 2026-12-26),
- * and a comparison reads no more than this either. The least recently used set goes first, and the
- * newest stays whatever it weighs, or a catalog above the bound would be built on every request.
+ * What one server's kept sets may hold, summed: a set weighs `SET_WEIGHT`, its tools, and the names
+ * its groups list. Four sets of 4,000 grouped tools, or nearly two hundred of 100: 7 to 13 MB, in
+ * any shape (measured 2026-12-26). The static tools weigh nothing, because a view reads them through
+ * and holds only its own. The least recently used set goes first, and the newest stays whatever it
+ * weighs, or a catalog above the bound would be built on every request.
  */
-export const KEPT_SETS_MAX_TOOLS = 20_000;
+export const KEPT_SETS_MAX_ENTRIES = 40_000;
 
 /** What a catalog answered, copied: its tools, and its groups in their order. */
 interface Answered {
@@ -141,14 +145,17 @@ interface KeptSet extends Answered {
 }
 
 export interface CatalogSets {
-  /** What `answer` was resolved to before, or `resolve` of it: a throw is kept by nobody. */
+  /**
+   * What `answer` was resolved to before, or `resolve` of it. Kept once it is merged (`onMerged`), so
+   * neither a refusal here nor one of the merge takes the place of a set that works.
+   */
   resolve(
     answer: McpRuntimeCatalog,
     resolve: (answer: McpRuntimeCatalog) => McpResolvedCatalog,
   ): McpResolvedCatalog;
 }
 
-export function catalogSets(max: number = KEPT_SETS_MAX_TOOLS): CatalogSets {
+export function catalogSets(max: number = KEPT_SETS_MAX_ENTRIES): CatalogSets {
   /** The most recently used first. */
   let kept: readonly KeptSet[] = [];
   let gates = toolGateRevision();
@@ -168,12 +175,21 @@ export function catalogSets(max: number = KEPT_SETS_MAX_TOOLS): CatalogSets {
       // Not the shape a catalog has: its refusal is worded where it always was.
       if (copy === undefined) return resolve(answer);
       const groups = answer.groups === undefined ? {} : { groups: Object.fromEntries(copy.groups) };
-      const resolved = settled(resolve({ tools: copy.tools, ...groups }));
-      kept = within(max, [{ ...copy, resolved, weight: 1 + copy.tools.length }, ...kept]);
+      const own: McpRuntimeCatalog = { tools: copy.tools, ...groups };
+      const at = gates;
+      const resolved = settled(resolve(own), () => {
+        if (at !== toolGateRevision()) return;
+        // Two first requests may merge one set each: the later one takes the place of the other.
+        const others = kept.filter((set) => !isSame(set, own));
+        kept = within(max, [{ ...copy, resolved, weight: weightOf(copy) }, ...others]);
+      });
       return resolved;
     },
   };
 }
+
+const weightOf = (set: Answered): number =>
+  set.groups.reduce((sum, [, group]) => sum + group.tools.length, SET_WEIGHT + set.tools.length);
 
 /** The first sets that weigh no more than `max` together, and the first one whatever it weighs. */
 function within(max: number, sets: readonly KeptSet[]): readonly KeptSet[] {
