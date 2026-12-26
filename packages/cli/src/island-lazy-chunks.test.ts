@@ -170,9 +170,13 @@ test('an island of a group preloads nothing it defers either', () => {
 });
 
 describe('the addresses a browser is given for what an island defers', () => {
-  /** Mounts the exported island in a document that writes down each file it is told to preload. */
-  const asked = async (built: IslandBundle, name: string): Promise<readonly string[]> => {
-    const out = join(ROOT, name);
+  /**
+   * Mounts the exported island in a document that writes down each file it is told to preload. From a
+   * folder of its own each time: a file is asked for ahead once for each page, and a module imported
+   * again from the same path is the same page still (`bun test --rerun-each`).
+   */
+  const asked = async (built: IslandBundle): Promise<readonly string[]> => {
+    const out = join(ROOT, `asked-${Bun.randomUUIDv7()}`);
     await writeIslands(built, out);
     const hrefs: string[] = [];
     const head = { appendChild: (link: { href: URL }) => hrefs.push(link.href.href) };
@@ -204,7 +208,7 @@ describe('the addresses a browser is given for what an island defers', () => {
     test(`each is served, also what a part's own part needs: ${how}`, async () => {
       clearIslandChunkCache();
       const built = await buildIslands(ROOT, { reuse: false, ...options });
-      const hrefs = await asked(built, `asked-${how.replaceAll(' ', '-')}`);
+      const hrefs = await asked(built);
       // `ring` with the outer part, `core` with the inner one: the parts themselves are imported.
       expect(hrefs.length).toBeGreaterThanOrEqual(2);
       expect(hrefs.filter((href) => built.assetAt(href) === undefined)).toEqual([]);
