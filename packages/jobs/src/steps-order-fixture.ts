@@ -383,7 +383,11 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
       };
       // Well within the lease a kept place would cost.
       expect((await run.endsWithin(await run.attempt(), 5_000)).outcome).toBe(outcome);
-      if (outcome === 'completed') return;
+      expect(run.effects).toHaveLength(name === 'nap' ? 0 : 1);
+      if (outcome === 'completed') {
+        expect(await run.step(name)).toStartWith('completed:');
+        return;
+      }
       steps.put = put;
       await run.elapse(MINUTE);
       expect((await (await run.attempt()).done).outcome).toBe('completed');

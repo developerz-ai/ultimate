@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isUltimateError, NotImplementedError } from '@ultimat3/core';
 import type { Runner } from './exec';
-import { assertExplainTarget, narrowVerify, searchDocs } from './mcp-agent-host';
+import { assertExplainTarget, narrowVerify, searchDocs, WIKI_PAGE_LIMIT } from './mcp-agent-host';
 import type { DevServices } from './runtime-bindings';
 
 const services = (mode: 'embedded' | 'external'): DevServices => ({
@@ -122,5 +122,75 @@ describe('narrowVerify is the --changed plan for one file', () => {
     const root = await app();
     const answer = (await narrowVerify(root, 'app.config.ts')) as Narrowed;
     expect(answer.commands).toEqual(['x verify --json']);
+  });
+});
+
+describe('docs.search never hands an agent a whole long page', () => {
+  interface Match {
+    readonly topic: string;
+    readonly text: string;
+    readonly truncated?: boolean;
+    readonly sections?: readonly string[];
+  }
+  const ask = async (query: string): Promise<readonly Match[]> => {
+    const answer = await searchDocs({ root: '/app', env: {}, runner: noRunner }, query, 5);
+    return (answer as { readonly data: { readonly matches: readonly Match[] } }).data.matches;
+  };
+
+  test('a page past the limit is its opening and the name of every section', async () => {
+    const [page, ...rest] = await ask('Upgrading');
+    expect(rest).toEqual([]);
+    expect(page?.topic).toBe('wiki.Upgrading');
+    expect(page?.truncated).toBe(true);
+    expect(page?.text).toStartWith('# Upgrading\n');
+    expect(page?.text.length).toBeLessThanOrEqual(WIKI_PAGE_LIMIT);
+    // Whole lines: a table row cut in two reads as a fact that is not there.
+    const written = (
+      await Bun.file(join(import.meta.dir, '../../../wiki/Upgrading.md')).text()
+    ).split('\n');
+    expect(written).toContain(page?.text.split('\n').at(-1) ?? 'no last line');
+    expect(page?.sections).toContain('wiki.Upgrading#28x--2900-entry-by-entry');
+  });
+
+  // Its opening is over the limit itself, and what was cut from it was under no name at all.
+  test('the rest of a long opening is on the list too, and the parts are the opening', async () => {
+    const [page] = await ask('Upgrading');
+    const rest = page?.sections?.filter((topic) => topic.includes('#opening-')) ?? [];
+    expect(rest[0]).toBe('wiki.Upgrading#opening-2');
+    const parts = [page?.text ?? ''];
+    for (const topic of rest) {
+      const [part, ...others] = await ask(topic);
+      expect(others).toEqual([]);
+      expect(part?.topic).toBe(topic);
+      expect(part?.text.length).toBeLessThanOrEqual(WIKI_PAGE_LIMIT);
+      parts.push(part?.text ?? '');
+    }
+    const whole = await Bun.file(join(import.meta.dir, '../../../wiki/Upgrading.md')).text();
+    expect(whole).toStartWith(`${parts.join('\n')}\n`);
+    expect(whole.slice(parts.join('\n').length).trimStart()).toStartWith('## ');
+  });
+
+  test('a part that is not there is a miss, not the page again', async () => {
+    const [none] = await ask('wiki.Upgrading#opening-99');
+    expect(none?.topic).not.toBe('wiki.Upgrading#opening-99');
+    expect(none?.truncated).toBeUndefined();
+  });
+
+  test('a name it lists, handed back, is that section whole, however long', async () => {
+    const [page] = await ask('Upgrading');
+    const named = page?.sections?.find((topic) => topic.endsWith('#28x--2900-entry-by-entry'));
+    const [section] = await ask(named ?? '');
+    expect(section?.topic).toBe(named ?? 'no such section');
+    expect(section?.truncated).toBeUndefined();
+    expect(section?.text.length).toBeGreaterThan(1_000);
+  });
+
+  test('a short page and a question are answered as x docs answers them', async () => {
+    const [page] = await ask('Home');
+    expect(page?.topic).toBe('wiki.Home');
+    expect(page?.truncated).toBeUndefined();
+    const hits = await ask('how does a job retry');
+    expect(hits.length).toBeGreaterThan(1);
+    expect(hits.every((hit) => hit.truncated === undefined)).toBe(true);
   });
 });

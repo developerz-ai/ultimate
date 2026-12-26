@@ -140,9 +140,13 @@ describe('the context a hook runs in', () => {
     return counts;
   };
 
-  test('is made for the hook that is declared', async () => {
-    const [previewing = 0, stricter = 0, miss = 0] = await builds(saying([], () => ''));
-    expect(Math.min(previewing, stricter, miss)).toBeGreaterThan(0);
+  test.each([
+    ['previewing', [true, false, false]],
+    ['stricter', [false, true, false]],
+    ['miss', [false, false, true]],
+  ] as const)('is made for %s where it is asked, and for no other call', async (hook, made) => {
+    const { [hook]: own } = saying([], () => '');
+    expect((await builds({ [hook]: own })).map((count) => count > 0)).toEqual([...made]);
   });
 
   test.each([
