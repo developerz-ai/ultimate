@@ -90,3 +90,29 @@ test('a twin has a node of its own, and each keeps its node while both are liste
     dispose();
   });
 });
+
+test('refused, a second row under one key leaves every row as it was drawn', () => {
+  solid.createRoot((dispose) => {
+    const built: string[] = [];
+    const rows = keptRows(
+      runtimeOf(solid),
+      (option: Option) => option.value,
+      (option, key) => {
+        built.push(key);
+        return { label: () => option().label };
+      },
+      (key) => new RangeError(key),
+    );
+    const [drawn] = rows([{ value: 'a', label: 'one' }]);
+    expect(() =>
+      rows([
+        { value: 'new', label: 'new' },
+        { value: 'a', label: 'two' },
+        { value: 'a', label: 'three' },
+      ]),
+    ).toThrow(new RangeError('a'));
+    solid.flush();
+    expect([drawn?.label(), built]).toEqual(['one', ['a']]);
+    dispose();
+  });
+});

@@ -44,6 +44,15 @@ describe('nextRovingIndex', () => {
 });
 
 describe('FOCUSABLE_SELECTOR', () => {
+  test('a tab stop of its own is none in a disabled fieldset', () => {
+    const inside = new FakeElement('button', { tabindex: '0', id: 'inside' });
+    const outside = new FakeElement('button', { tabindex: '0', id: 'outside' });
+    const fieldset = new FakeElement('fieldset', { disabled: '' }).append(inside);
+    const root = new FakeElement('div').append(fieldset, outside);
+    const found = root.querySelectorAll(FOCUSABLE_SELECTOR);
+    expect(found.map((el) => el.getAttribute('id'))).toEqual(['outside']);
+  });
+
   test('excludes disabled controls and tabindex -1', () => {
     expect(FOCUSABLE_SELECTOR).toContain('button:not(:disabled)');
     expect(FOCUSABLE_SELECTOR).toContain('[tabindex]:not([tabindex="-1"])');

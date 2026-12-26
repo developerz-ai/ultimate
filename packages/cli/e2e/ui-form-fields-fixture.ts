@@ -53,7 +53,7 @@ export const ISLANDS: Readonly<Record<Page, string>> = {
   ),
   fields: island(
     '',
-    `const F: any = ${JSON.stringify(FIELDS)};
+    `const F = ${JSON.stringify(FIELDS)};
   const [error, setError] = createSignal<string | undefined>(undefined);
   const [day, setDay] = createSignal('2026-01-30');
   const [max, setMax] = createSignal(100);
@@ -77,7 +77,7 @@ export const ISLANDS: Readonly<Record<Page, string>> = {
     '',
     `const all = Array.from({ length: 12 }, (_, i) => ({ id: 'r' + i, name: 'Row ' + i }));
   const [at, setAt] = createSignal(0);
-  const [sort, setSort] = createSignal<any>(undefined);
+  const [sort, setSort] = createSignal<UI.SortState | undefined>(undefined);
   const [day, setDay] = createSignal<string | undefined>(undefined);
   const [broken, setBroken] = createSignal<unknown>(undefined);
   Object.assign(window, { setBroken });
@@ -85,8 +85,8 @@ export const ISLANDS: Readonly<Record<Page, string>> = {
   return mountOver(el, (root) => render(() => <UI.UiProvider locale="en">
     <UI.Calendar value={day() ?? '2026-01-30'} onSelect={setDay}
       isDisabled={(date) => day() !== undefined && date < day()!} />
-    <UI.DataTable caption="Rows" emptyTitle="None" rowKey={(row: any) => row.id} rows={all.slice(at(), at() + 5)}
-      columns={[{ key: 'name', header: 'Name', sortable: true, cell: (row: any) => row.name }]}
+    <UI.DataTable caption="Rows" emptyTitle="None" rowKey={(row) => row.id} rows={all.slice(at(), at() + 5)}
+      columns={[{ key: 'name', header: 'Name', sortable: true, cell: (row) => row.name }]}
       error={broken()} onRetry={() => {}} sort={sort()} onSortChange={setSort} onCursor={(to: string) => setAt(Number(to))}
       nextCursor={cursor(at() + 5)} prevCursor={cursor(at() - 5)} />
     <UI.SearchableSelect id="tags" name="tags" multiple value={['a', 'b']} options={${JSON.stringify(OPTIONS)}} />

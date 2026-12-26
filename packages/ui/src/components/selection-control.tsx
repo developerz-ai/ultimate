@@ -228,7 +228,8 @@ export function selectionControls<Item>(
         name={selection()?.name}
         value={key}
         form={selection()?.form}
-        defaultChecked={checked()}
+        // A form reset is heard by no `onChange`: there it gives back what is selected now.
+        defaultChecked={callbacks ? has(key) : checked()}
         aria-label={selection()?.label(item())}
         ref={ownedRef(rt, (el: HTMLInputElement, cleanup) => {
           input = el;
@@ -266,6 +267,7 @@ export function selectionControls<Item>(
         type="checkbox"
         class={styles['box']}
         aria-label={ui.t(UI_KEYS.selectionPage)}
+        defaultChecked={state() === 'all'}
         checked={state() === 'all'}
         // A first page in flight, or an empty one, has nothing to tick.
         disabled={keys().length === 0}

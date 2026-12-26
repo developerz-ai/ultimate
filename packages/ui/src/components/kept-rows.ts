@@ -89,11 +89,19 @@ export function keptRows<Row, Node>(
   };
 
   return (rows) => {
+    // Before any row is drawn: a refused list changes nothing of the one on the page.
+    if (refuse !== undefined) {
+      const once = new Set<string>();
+      for (const row of rows) {
+        const key = keyOf(row);
+        if (once.has(key)) throw refuse(key);
+        once.add(key);
+      }
+    }
     const seen = new Map<string, number>();
     const nodes = rows.map((row) => {
       const key = keyOf(row);
       const nth = seen.get(key) ?? 0;
-      if (nth > 0 && refuse !== undefined) throw refuse(key);
       seen.set(key, nth + 1);
       return cellFor(row, key, nth).node;
     });

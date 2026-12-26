@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { FakeElement } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import { followed, heldPick, resetListener } from './field-state';
+import { followed, heldPick, onFormReset } from './field-state';
 
 let solid: Solid;
 beforeAll(async () => {
@@ -69,18 +69,28 @@ describe('followed', () => {
   });
 });
 
-test('a reset is acted on once it is over, and not at all when any listener cancelled it', async () => {
+test('a reset is acted on once it is over, not when any listener cancelled it, nor for one gone', async () => {
   const over: string[] = [];
-  const hear = (name: string, event: { defaultPrevented: boolean }): void =>
-    resetListener(() => () => over.push(name))(event as Event);
-  const late = { defaultPrevented: false };
-  hear('not cancelled', { defaultPrevented: false });
-  hear('cancelled before', { defaultPrevented: true });
-  hear('cancelled after', late);
-  late.defaultPrevented = true;
+  const form = new FakeElement('form');
+  const control = () => ({ form }) as unknown as HTMLSelectElement;
+  const { dispose } = body(() =>
+    onFormReset(runtimeOf(solid), control, () => () => over.push('done')),
+  );
+  const heard = (event: { defaultPrevented: boolean }) => {
+    form.dispatch('reset', event);
+    return event;
+  };
+  heard({ defaultPrevented: false });
+  heard({ defaultPrevented: true });
+  heard({ defaultPrevented: false }).defaultPrevented = true;
   expect(over).toEqual([]);
   await new Promise((done) => setTimeout(done, 0));
-  expect(over).toEqual(['not cancelled']);
+  expect(over).toEqual(['done']);
+  // Reset, and taken off the page in the same turn: nobody is left to tell.
+  heard({ defaultPrevented: false });
+  dispose();
+  await new Promise((done) => setTimeout(done, 0));
+  expect(over).toEqual(['done']);
 });
 
 describe('heldPick', () => {
@@ -174,6 +184,29 @@ describe('heldPick', () => {
       await over();
       expect(held.now()).toBe(stands);
     }
+    dispose();
+  });
+
+  test('the value that was picked, given with the reset, is drawn again over what the reset drew', async () => {
+    const [value, setValue] = solid.createSignal<string | undefined>('a');
+    const { form, control } = inForm();
+    // What the browser shows: written when the pick changes, and put back by the reset itself.
+    let shown: string | undefined;
+    const { made: held, dispose } = body(() => {
+      const pick = heldPick(value, control);
+      solid.createRenderEffect(pick.now, (now) => {
+        shown = now;
+      });
+      return pick;
+    });
+    held.pick('b');
+    solid.flush();
+    form.dispatch('reset', {});
+    shown = 'a';
+    setValue('b');
+    solid.flush();
+    await over();
+    expect([held.now(), shown]).toEqual(['b', 'b']);
     dispose();
   });
 

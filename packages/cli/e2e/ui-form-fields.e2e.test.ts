@@ -282,6 +282,15 @@ addEventListener('unhandledrejection', (event) => __errors.push(String(event.rea
       // Picked again, the same as before the reset: that one is over.
       await run(`window.setGiven({ pick: 'b', city: 'Bern' })`);
       expect(await read(sent)).toEqual([['b'], ['b']]);
+      // Saved: the form is reset, and the page gives what was picked as the value from now on.
+      await run(`window.setGiven({ pick: 'a', city: 'Bern' })`);
+      await enter({ pick: 'b', city: 'Oslo' });
+      await run(
+        `document.querySelector('form').reset(); window.setGiven({ pick: 'b', city: 'Oslo' })`,
+      );
+      await settle();
+      const saved = `(({ pick, tone, city }) => [pick, tone, city])(${VALUES})`;
+      expect(await read(saved)).toEqual(['b', 'b', 'Oslo']);
     },
     HOOK_TIMEOUT_MS,
   );

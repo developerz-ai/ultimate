@@ -32,6 +32,11 @@ const OPTIONS = `[{ value: 'a', label: label() + ' a', disabled: busy() }, { val
 const inField = (control: string): string =>
   `<UI.Field label={label()} hint={label()} error={error()} required={busy()}>{(control) => ${control}}</UI.Field>`;
 
+const selectable = (name: string): string =>
+  `<UI.DataTable caption={label()} emptyTitle="" columns={[{ key: 'id', header: label(), cell: (row) => row.name }]}
+      rows={[{ id: '1', name: label() }]} rowKey={(row) => row.id}
+      selection={{ name: '${name}', value: { kind: 'keys', keys: [] }, label: (row) => row.name, matching: { name: '${name}-all', filter: 'q', count: label().length } }} />`;
+
 const FIELDS: Readonly<Record<string, Field>> = {
   'Input in a Field': {
     files: ['Input'],
@@ -136,11 +141,16 @@ const FIELDS: Readonly<Record<string, Field>> = {
     enters: 'typed',
   },
   'DataTable row box in a posted form': {
-    files: ['selection-control', 'BulkBar'],
-    jsx: `<UI.DataTable caption={label()} emptyTitle="" columns={[{ key: 'id', header: label(), cell: (row) => row.name }]}
-      rows={[{ id: '1', name: label() }]} rowKey={(row) => row.id}
-      selection={{ name: 'rows', value: { kind: 'keys', keys: [] }, label: (row) => row.name, matching: { name: 'all', filter: 'q', count: label().length } }} />`,
+    files: ['selection-control'],
+    jsx: selectable('rows'),
     selector: 'input[name="rows"]',
+    enters: true,
+  },
+  // Its count is the label's length, and changes with it.
+  'BulkBar box in a posted form': {
+    files: ['BulkBar'],
+    jsx: selectable('page'),
+    selector: 'input[name="page-all"]',
     enters: true,
   },
 };

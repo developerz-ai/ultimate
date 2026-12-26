@@ -10,6 +10,7 @@ import { keptRows } from './kept-rows';
 import styles from './Radio.module.scss';
 
 export interface RadioOption {
+  /** What is posted, and what tells the picked option from the others: one option each. */
   value: string;
   /** Already-translated. */
   label: string;

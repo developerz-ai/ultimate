@@ -36,11 +36,11 @@ const ISLAND = `import { ${RUNTIME} } from 'solid-js';
 import { render } from '@solidjs/web';
 import { mountOver } from '@ultimat3/render/client';
 import { SearchableSelect, setSolidRuntime } from '@ultimat3/ui';
-const VIEWS: any = ${JSON.stringify(VIEWS)};
-export function mount(el: HTMLElement, props: { view: string }): () => void {
+const VIEWS = ${JSON.stringify(VIEWS)};
+export function mount(el: HTMLElement, props: { view: keyof typeof VIEWS }): () => void {
   setSolidRuntime({ ${RUNTIME} });
   return mountOver(el, (root) => render(() => (
-    <SearchableSelect {...VIEWS[props.view]} onChange={(v: any) => (window as any).__heard.push(v)} />
+    <SearchableSelect {...VIEWS[props.view]} onChange={(v: unknown) => Reflect.get(window, '__heard').push(v)} />
   ), root));
 }
 `;

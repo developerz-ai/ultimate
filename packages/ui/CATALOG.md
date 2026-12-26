@@ -1106,7 +1106,7 @@ Radio group. Rendered as a <fieldset>/<legend> so the group has a name, and as o
 
 ### SearchableSelect
 
-One — or many — of a long, closed list, chosen by typing, where the posted value is not the label. Without script it IS a native `<select>` (`multiple`, `<optgroup>`), which posts the same `name` and values; with script an effect swaps in a WAI-ARIA combobox whose text is never posted: hidden inputs carry the chosen values, so a half-typed name cannot reach the server.
+One — or many — of a long, closed list, chosen by typing, where the posted value is not the label. Without script it IS a native `<select>` (`multiple`, `<optgroup>`), which posts the same `name` and values; with script an effect swaps in a WAI-ARIA combobox whose text is never posted: a second native select, unseen, holds the picks, so a half-typed name cannot reach the server.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|

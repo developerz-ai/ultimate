@@ -11,16 +11,20 @@ beforeAll(async () => {
   solid = await browserSolid('development');
 });
 
-/** The three facts the rule asks an element for, and a focus that moves the document's. */
+/** The few facts the rule asks an element for, and a focus that moves the document's. */
 class Control {
   isConnected = true;
   disabled = false;
+  hidden = false;
   constructor(
     readonly page: Page,
     readonly name: string,
   ) {}
   matches(selector: string): boolean {
     return selector === ':disabled' ? this.disabled : expect.unreachable(selector);
+  }
+  checkVisibility(): boolean {
+    return !this.hidden;
   }
   focus(): void {
     this.page.activeElement = this;
@@ -32,10 +36,10 @@ class Page {
   readonly root = {
     ownerDocument: this,
     contains: (control: Control) => this.inside.has(control),
-    querySelector: (selector: string) =>
+    querySelectorAll: (selector: string) =>
       // Not `[disabled]`: a fieldset disables the buttons in it, and they carry no attribute.
       selector.includes('button:not(:disabled)')
-        ? ([...this.inside].find((control) => control.isConnected && !control.disabled) ?? null)
+        ? [...this.inside].filter((control) => control.isConnected && !control.disabled)
         : expect.unreachable(selector),
   };
   add(name: string, inside = true): Control {
@@ -103,6 +107,32 @@ describe('keepFocus', () => {
     elsewhere.add('search', false).focus();
     const update = list(elsewhere, () => {
       previous.isConnected = false;
+    });
+    expect(update()).toBe('search');
+  });
+
+  test('a hidden control is passed over: it takes no focus and says nothing', () => {
+    const page = new Page();
+    const previous = page.add('previous');
+    page.add('closed menu').hidden = true;
+    page.add('next');
+    previous.focus();
+    const update = list(page, () => {
+      previous.isConnected = false;
+      page.activeElement = null;
+    });
+    expect(update()).toBe('next');
+  });
+
+  test('the update itself put the focus somewhere: it stays there', () => {
+    const page = new Page();
+    const previous = page.add('previous');
+    page.add('next');
+    const search = page.add('search', false);
+    previous.focus();
+    const update = list(page, () => {
+      previous.isConnected = false;
+      search.focus();
     });
     expect(update()).toBe('search');
   });

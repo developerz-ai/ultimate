@@ -21,7 +21,7 @@ describe('openLayer', () => {
       () => void closed.push(name),
     );
   const pressEscape = (extra: Record<string, unknown> = {}): boolean => {
-    const event = Object.assign(keydown('Escape'), extra);
+    const event = Object.assign(keydown('Escape'), { target: null }, extra);
     dom.document.dispatch('keydown', event);
     return event.defaultPrevented;
   };
@@ -88,6 +88,22 @@ describe('openLayer', () => {
     expect(closed).toEqual(['popover']);
   });
 
+  test('a popover beside the layer closes first while the reader is in it, not one around both', () => {
+    const button = new FakeElement('button');
+    const native = new FakeElement('div').append(button);
+    const root = new FakeElement('div');
+    Object.assign(dom.document, {
+      querySelectorAll: (selector: string) => (selector.includes(':popover-open') ? [native] : []),
+    });
+    open('popover', root);
+    expect(pressEscape({ target: button })).toBe(false);
+    expect(closed).toEqual([]);
+    // The navigation of a phone is a popover, and what opens in it is the nearer one.
+    native.append(root);
+    expect(pressEscape({ target: button })).toBe(true);
+    expect(closed).toEqual(['popover']);
+  });
+
   /** Modals open on the page, as the browser answers for them. */
   const showing = (...modals: FakeElement[]): void => {
     Object.assign(dom.document, {
@@ -149,6 +165,21 @@ describe('openLayer', () => {
     expect(pressEscape({ target: null })).toBe(true);
     expect(closed).toEqual(['menu', 'menu']);
     expect(pressEscape({ target: first })).toBe(false);
+  });
+
+  test('two dialogs side by side and nobody in either: the key is for the one drawn on top', () => {
+    const popover = new FakeElement('div');
+    const beneath = new FakeElement('dialog').append(popover);
+    const above = new FakeElement('dialog');
+    showing(above, beneath);
+    open('popover', popover);
+    let top = above;
+    Object.assign(dom.document, { elementFromPoint: () => ({ closest: () => top }) });
+    expect(pressEscape({ target: null })).toBe(false);
+    expect(closed).toEqual([]);
+    top = beneath;
+    expect(pressEscape({ target: null })).toBe(true);
+    expect(closed).toEqual(['popover']);
   });
 
   test('two islands, each with its own copy of this module, share one stack', async () => {

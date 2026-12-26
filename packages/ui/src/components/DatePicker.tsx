@@ -60,7 +60,8 @@ export function DatePicker(props: DatePickerProps): JSX.Element {
   );
   let input: HTMLInputElement | undefined;
   const value = followed(
-    () => props.value ?? '',
+    // Refused if it is no date, as at first: the native field would only go empty.
+    () => optionalDateProp('DatePicker value', props.value) ?? '',
     (next) => {
       if (input !== undefined && input.value !== next) input.value = next;
       setCurrent(inputDate(next));

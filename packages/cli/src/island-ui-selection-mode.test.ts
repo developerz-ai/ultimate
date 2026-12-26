@@ -140,5 +140,79 @@ test('unit · a tick on "all matching" is for the filter it was made on, whateve
     return [now === all, now?.checked, now?.getAttribute('value') ?? now?.value];
   };
   expect(matching('q', 12)).toEqual([true, true, 'q']);
-  expect(matching('q=closed', 12)).toEqual([true, false, 'q=closed']);
+  expect(matching('q=closed', 12)).toEqual([false, false, 'q=closed']);
+});
+
+test('unit · "all matching" taken off while nobody listened is what the caller says once they do', () => {
+  const island = mounted ?? expect.unreachable('not mounted');
+  const { setTaking, setMatching, clear } = handle();
+  const take = (on: boolean): void => {
+    setTaking(on);
+    island.flush();
+  };
+  clear();
+  setMatching({ name: 'all', filter: 'q', count: 9 });
+  take(true);
+  const all = () => island.find('input[name="all"]') ?? expect.unreachable('no filter box');
+  island.fire(all(), 'change', { currentTarget: { checked: true } });
+  island.flush();
+  expect(all().checked).toBe(true);
+  take(false);
+  all().checked = false;
+  take(true);
+  expect(all().checked).toBe(true);
+});
+
+/** What a box shows and what a form reset would give back, which no list hears of. */
+const both = (box: { checked: boolean; defaultChecked: boolean } | null) => [
+  box?.checked,
+  box?.defaultChecked,
+];
+
+test('unit · while the list calls back, a form reset gives every box what the selection says', () => {
+  const island = mounted ?? expect.unreachable('not mounted');
+  const { setTaking, setMatching, clear } = handle();
+  clear();
+  setMatching({ name: 'all', filter: 'q', count: 9 });
+  setTaking(true);
+  island.flush();
+  const boxes = () =>
+    ['input[value="1"]', 'thead input', 'input[name="all"]'].map((at) => both(island.find(at)));
+  expect(boxes()).toEqual([
+    [false, false],
+    [false, false],
+    [false, false],
+  ]);
+  island.fire(island.find('input[name="all"]'), 'change', { currentTarget: { checked: true } });
+  island.flush();
+  expect(boxes()).toEqual([
+    [true, true],
+    [true, true],
+    [true, true],
+  ]);
+  clear();
+  island.flush();
+  expect(boxes()).toEqual([
+    [false, false],
+    [false, false],
+    [false, false],
+  ]);
+});
+
+test('unit · and "all matching" of one filter is no default under another', () => {
+  const island = mounted ?? expect.unreachable('not mounted');
+  const { setTaking, setMatching, clear } = handle();
+  const all = () => island.find('input[name="all"]');
+  clear();
+  setTaking(true);
+  island.flush();
+  island.fire(all(), 'change', { currentTarget: { checked: true } });
+  island.flush();
+  // A form's own from here on, drawn with the tick.
+  setTaking(false);
+  island.flush();
+  expect(both(all())).toEqual([true, true]);
+  setMatching({ name: 'all', filter: 'q=closed', count: 9 });
+  island.flush();
+  expect(both(all())).toEqual([false, false]);
 });

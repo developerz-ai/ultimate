@@ -67,58 +67,68 @@ export function heldPick(
       pick(next);
     }),
   );
-  onFormReset(rt, control, backTo(rt, now, pick, first));
+  onFormReset(rt, control, backTo(rt, read, now, pick, first));
   return { now, first: () => first, pick };
 }
 
 type FormControl = Pick<HTMLInputElement, 'form'>;
 
 /** Called as the reset is heard; the answer runs once the form HAS been reset, never if it was not. */
-export type FormReset = (event: Event) => () => void;
+export type FormReset = () => () => void;
 
 /**
  * What is bound to a control goes back to `first`, unless the page has given another value since the
- * reset was heard. That one stands, and nothing here writes it a second time.
+ * reset was heard: that one stands. `read` is the page's value, `now` the one held.
  */
 export const backTo =
-  <T>(rt: SolidRuntime, now: () => T, set: (next: T) => void, first: T): FormReset =>
+  <T>(
+    rt: SolidRuntime,
+    read: () => unknown,
+    now: () => T,
+    set: (next: T) => void,
+    first: T,
+  ): FormReset =>
   () => {
-    const found = rt.untrack(now);
+    const [given, found] = [rt.untrack(read), rt.untrack(now)];
     return () => {
-      if (rt.untrack(now) === found) set(first);
+      const held = rt.untrack(now);
+      set(first);
+      // The browser drew the first value by itself. A given one that was held already changes nothing
+      // here, so nothing draws it: it is, once it was let go for one flush.
+      if (held !== found || rt.untrack(read) !== given) queueMicrotask(() => set(held));
     };
   };
 
 /**
+ * A form reset says nothing to its controls, so what a component drew beside one — a slider's
+ * number, a calendar's day — is told here. By the form it was mounted in: no control takes a `form`,
+ * so it is in another only when the page moved the node by hand.
+ *
  * The event comes BEFORE the browser puts the first values back, and any listener still to come may
  * cancel it. Whether one did, and what the control holds then, is known a task later: nothing is
- * done until then, so there is nothing to undo.
- */
-export const resetListener =
-  (reset: FormReset) =>
-  (event: Event): void => {
-    const over = reset(event);
-    setTimeout(() => {
-      if (!event.defaultPrevented) over();
-    });
-  };
-
-/**
- * A form reset says nothing to its controls, so what a component drew beside one — a slider's
- * number, a calendar's day — is told here.
+ * done until then, so there is nothing to undo. Nor is anything for a control gone by that time.
  */
 export function onFormReset(
   rt: SolidRuntime,
   control: () => FormControl | undefined,
   reset: FormReset,
 ): void {
-  const heard = resetListener(reset);
   rt.createEffect(
     () => undefined,
     () => {
       const form = control()?.form;
+      let gone = false;
+      const heard = (event: Event): void => {
+        const over = reset();
+        setTimeout(() => {
+          if (!gone && !event.defaultPrevented) over();
+        });
+      };
       form?.addEventListener('reset', heard);
-      return () => form?.removeEventListener('reset', heard);
+      return () => {
+        gone = true;
+        form?.removeEventListener('reset', heard);
+      };
     },
   );
 }

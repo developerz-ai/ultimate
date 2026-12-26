@@ -53,27 +53,24 @@ export function BulkBar(props: BulkBarProps): JSX.Element {
   const rt = solid();
   const count = (): number | undefined =>
     props.count === undefined ? undefined : finiteCount('BulkBar', 'count', props.count);
+  const all = (): boolean => props.allMatching === true;
   const onAllMatching = (event: Event & { currentTarget: HTMLInputElement }): void => {
     props.onAllMatching?.(event.currentTarget.checked);
-    event.currentTarget.checked = props.allMatching === true;
+    event.currentTarget.checked = all();
   };
 
-  // `matching` is read in the attributes: a new count is no new box, which had lost its tick.
+  const live = rt.createMemo((): boolean => props.onAllMatching !== undefined);
+  const filter = rt.createMemo((): string | undefined => props.matching?.filter);
+
+  // One box for each filter, and one for each mode: a tick, and what a form reset gives back, are
+  // for the filter they were made on. A new count is read in the text, and is no new box.
   const matchingBox = (): JSX.Element => {
+    filter();
+    const callbacks = live();
     let box: HTMLInputElement | undefined;
-    const checked = followed(
-      () => props.allMatching === true,
-      (next) => {
-        if (box !== undefined) box.checked = next;
-      },
-    );
-    // A tick is for the filter it was made on: under another it would send what nobody chose.
-    followed(
-      () => props.matching?.filter,
-      () => {
-        if (box !== undefined) box.checked = rt.untrack(() => props.allMatching === true);
-      },
-    );
+    const first = followed(all, (next) => {
+      if (box !== undefined) box.checked = next;
+    });
     return (
       <label class={styles['matching']}>
         <input
@@ -84,8 +81,10 @@ export function BulkBar(props: BulkBarProps): JSX.Element {
           name={props.matching?.name}
           value={props.matching?.filter}
           form={props.form}
-          defaultChecked={checked()}
-          onChange={props.onAllMatching === undefined ? undefined : onAllMatching}
+          // In callback mode the caller holds the tick: a form reset, which it does not hear, is no
+          // change of it.
+          defaultChecked={callbacks ? all() : first()}
+          onChange={callbacks ? onAllMatching : undefined}
         />
         {ui.t(UI_KEYS.selectionMatching, {
           count: finiteCount('BulkBar', 'matching.count', props.matching?.count ?? 0),

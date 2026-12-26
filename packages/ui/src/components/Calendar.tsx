@@ -113,14 +113,20 @@ export function Calendar(props: CalendarProps): JSX.Element {
     else setMonth(firstOfMonth(date));
   };
   // Another month, or bounds that changed with a pick, draws every day again. The reader goes on
-  // from the day they moved to, or from the grid's tab stop when that one cannot be picked.
+  // from the day they moved to, or from the grid's tab stop when that one cannot be picked, or at the
+  // month buttons when none can.
   keepFocus(
     rt,
     () => table,
     grid,
     (el, lost) => {
       const day = dayButton(focused() ?? lost.dataset['date']);
-      return day?.matches(':enabled') ? day : el.querySelector('button[tabindex="0"]');
+      if (day?.matches(':enabled')) return day;
+      return (
+        el.querySelector<HTMLElement>('button[tabindex="0"]') ??
+        el.parentElement?.querySelector('button') ??
+        null
+      );
     },
   );
 

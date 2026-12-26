@@ -29,13 +29,14 @@ export function holdLayer(layer: Layer = {}): () => void {
 
 /**
  * A popover the BROWSER holds open in the layer and answers Escape for: `NativePopover`, a `Menu` of
- * links. Beside the layer it does not count: it is no nearer to the reader. `:is()` takes a selector
- * it does not know for one that matches nothing, where a plain one is a `SyntaxError`.
+ * links. Beside the layer it counts while `at`, where the key was pressed, is in it: a tip opened
+ * from here. One around both is the farther one. `:is()` takes a selector it does not know for one
+ * that matches nothing, where a plain one is a `SyntaxError`.
  */
-const popoverIn = (root: Element | undefined): boolean =>
+const popoverIn = (root: Element | undefined, at: Node | null): boolean =>
   root !== undefined &&
-  Array.from(document.querySelectorAll?.(':is(:popover-open)') ?? []).some((el) =>
-    root.contains(el),
+  Array.from(document.querySelectorAll?.(':is(:popover-open)') ?? []).some(
+    (el) => root.contains(el) || (el.contains(at) && !el.contains(root)),
   );
 
 /**
@@ -53,7 +54,7 @@ export function openLayer(root: () => Element | undefined, close: () => void): (
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
     const reaches = keyReaches(event);
     const top = (document as LayerHost)[SLOT]?.findLast((held) => reaches(held.root?.()));
-    if (top !== layer || popoverIn(root())) return;
+    if (top !== layer || popoverIn(root(), event.target as Node | null)) return;
     event.preventDefault();
     close();
   };

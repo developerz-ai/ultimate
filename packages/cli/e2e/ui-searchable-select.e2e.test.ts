@@ -1,6 +1,7 @@
 // `SearchableSelect` in a real Chrome at a 390px phone width, both halves: with no script the
 // server's native `<select>` posts the chosen value; with the island mounted, a typed name that is
-// no option posts the PREVIOUS value — never the text — and a pick by keyboard posts its value.
+// no option posts the PREVIOUS value — never the text — and a pick by keyboard posts its value. A
+// reset is the browser's own: what is sent, and whether it may be, is right in the same turn.
 // Skips with no Chrome, unless E2E_BROWSER_REQUIRED=1.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no path API — nothing native joins paths.
@@ -44,7 +45,7 @@ import { SearchableSelect, setSolidRuntime } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {
   setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
-  const [value] = createSignal('Europe/Berlin');
+  const [value] = createSignal(location.search === '?none' ? undefined : 'Europe/Berlin');
   el.textContent = '';
   render(
     () => <SearchableSelect id="tz" name="tz" required options={${JSON.stringify(ZONES)}} value={value()} />,
@@ -210,6 +211,64 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
       expect(fits).toBe(true);
       expect(await page.evaluate('window.__errors')).toEqual([]);
       expect(await postedAfter(() => page.click('#send'))).toBe('Asia/Tokyo');
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  /** On a form that starts with no zone chosen, Tokyo is picked; the rest is one turn's script. */
+  const picked = async (script: string): Promise<unknown> => {
+    const page = session?.page ?? expect.unreachable('no session');
+    await page.goto(`${base()}/js?none`);
+    await page.waitFor('[data-mounted="true"]', { state: 'attached' });
+    await page.type('[role="combobox"]', 'tok');
+    await page.press('Enter');
+    return page.evaluate(`(() => {
+      const form = document.querySelector('form');
+      const sent = () => new FormData(form).getAll('tz').join();
+      const cancel = (event) => event.preventDefault();
+      ${script}
+    })()`);
+  };
+
+  test(
+    'a reset is the browser’s: one cancelled after it changes nothing, and a neighbour keeps its own',
+    async () => {
+      const seen = await picked(`
+        for (const at of ['afterbegin', 'beforeend']) {
+          form.insertAdjacentHTML(at, '<input type="hidden" name="tz" value="Asia/Tokyo">');
+        }
+        const steps = [sent()];
+        form.addEventListener('reset', cancel);
+        form.reset();
+        steps.push(sent());
+        form.removeEventListener('reset', cancel);
+        form.reset();
+        form.addEventListener('reset', cancel);
+        form.reset();
+        steps.push(sent());
+        return steps.join(' ');`);
+      expect(seen).toBe(
+        'Asia/Tokyo,Asia/Tokyo,Asia/Tokyo Asia/Tokyo,Asia/Tokyo,Asia/Tokyo Asia/Tokyo,Asia/Tokyo',
+      );
+    },
+    HOOK_TIMEOUT_MS,
+  );
+
+  test(
+    'required, picked, and reset: a submit in the same turn is refused, and the field has the focus',
+    async () => {
+      const page = session?.page ?? expect.unreachable('no session');
+      const before = posted.length;
+      const seen = await picked(`
+        const valid = [form.checkValidity()];
+        document.getElementById('send').focus();
+        form.reset();
+        form.requestSubmit();
+        return [...valid, form.checkValidity(), document.activeElement.getAttribute('role')].join();`);
+      expect(seen).toBe('true,false,combobox');
+      expect(await page.query('#posted')).toHaveLength(0);
+      expect(posted).toHaveLength(before);
+      expect(await page.evaluate('window.__errors')).toEqual([]);
     },
     HOOK_TIMEOUT_MS,
   );

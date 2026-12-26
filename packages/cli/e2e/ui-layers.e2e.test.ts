@@ -59,6 +59,7 @@ function Page() {
         trigger={(control) => <button type="button" id="filters" aria-expanded={control['aria-expanded']} onClick={() => setPanel(!panel())}>Filters</button>}>
         <button type="button" id="edit" onClick={() => setEdit(true)}>Edit</button>
         <button type="button" id="ask" commandfor="beside" command="show-modal">Delete</button>
+        <button type="button" id="tip" popovertarget="tip-text">Tip</button>
         <SearchableSelect name="zone" aria-label="Zone" options={[{ value: 'utc', label: 'UTC' }, { value: 'cet', label: 'CET' }]} />
         <Menu label="More" open={menu()} onOpenChange={setMenu}
           trigger={() => <button type="button" id="more" onClick={() => setMenu(!menu())}>More</button>}
@@ -70,6 +71,7 @@ function Page() {
       </Popover>
       <ConfirmDialog id="beside" title="Delete it?" consequence="It is gone." confirmLabel="Delete"
         trigger="Delete" onConfirm={() => Promise.resolve(undefined)} />
+      <div id="tip-text" popover="auto" tabindex={-1} autofocus>A tip</div>
       <button type="button" id="open-dialog" onClick={() => setDialog(true)}>Upload</button>
       <Dialog open={dialog()} title="Upload" onClose={unlessBusy(setDialog)} class="busy-dialog">
         <input id="dialog-name" aria-label="Name" /><input type="file" id="dialog-file" aria-label="File" />
@@ -183,6 +185,11 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
       `!document.querySelector('[role="listbox"]').hidden`,
     ],
     ['a NativePopover', '[popovertarget]', `document.querySelector(':popover-open') !== null`],
+    [
+      'a native popover beside it, opened from it,',
+      '#tip',
+      `document.getElementById('tip-text').matches(':popover-open')`,
+    ],
     ['a ConfirmDialog', '[commandfor="confirm"]', `document.getElementById('confirm').open`],
     ['a Dialog', '#edit', `document.getElementById('edit-body').closest('dialog').open`],
   ] as const) {
@@ -265,6 +272,28 @@ describe.skipIf(chrome === undefined && !required)('open layers in a browser', (
         await press('Escape');
         expect(await read(state)).toEqual([false, false, false]);
       }
+    },
+    STEP_MS * 2,
+  );
+
+  test(
+    'a dialog shown over another it is not in has the Escape, with the focus nowhere',
+    async () => {
+      const BESIDE = `document.getElementById('beside')`;
+      const state = `[document.getElementById('help-text') !== null, document.querySelector('.busy-dialog').open, ${BESIDE}.open]`;
+      await page().evaluate('window.__busy = false');
+      await click('#open-dialog');
+      await click('#help');
+      await page().evaluate(`${BESIDE}.showModal()`);
+      await page().evaluate('document.activeElement.blur()');
+      await settled();
+      expect(await read(state)).toEqual([true, true, true]);
+      await press('Escape');
+      expect(await read(state)).toEqual([true, true, false]);
+      await press('Escape');
+      expect(await read(state)).toEqual([false, true, false]);
+      await press('Escape');
+      expect(await read(state)).toEqual([false, false, false]);
     },
     STEP_MS * 2,
   );

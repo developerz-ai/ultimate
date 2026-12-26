@@ -11,14 +11,15 @@ export const FOCUSABLE_SELECTOR = [
   'area[href]',
   'button:not(:disabled)',
   'input:not(:disabled):not([type="hidden"])',
-  'select:not(:disabled)',
+  // Unseen, it hands the focus on: what a `SearchableSelect` sends.
+  'select:not(:disabled):not([aria-hidden="true"])',
   'textarea:not(:disabled)',
   'summary',
   'iframe',
   'audio[controls]',
   'video[controls]',
   '[contenteditable]:not([contenteditable="false"])',
-  '[tabindex]:not([tabindex="-1"])',
+  '[tabindex]:not([tabindex="-1"]):not(:disabled)',
 ].join(',');
 
 let idCounter = 0;

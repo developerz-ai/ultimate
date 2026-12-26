@@ -99,15 +99,13 @@ export function toastIdentity(item: ToastInput): string {
 }
 
 /**
- * Whether a second toast adds nothing to the one already queued: the same words, and nothing to
- * press that the first does not offer. Two undos in the same words are for two things, so they are
- * the same offer only as the same handler under the same label.
+ * Whether a second toast in the same words has nothing to press that the first does not offer. Two
+ * undos in the same words are for two things, so they are the same offer only as the same handler
+ * under the same label.
  */
-function sameToast(held: ToastItem, item: ToastItem): boolean {
+function sameOffer(held: ToastItem, item: ToastItem): boolean {
   return (
-    toastIdentity(held) === toastIdentity(item) &&
-    held.action?.onAction === item.action?.onAction &&
-    held.action?.label === item.action?.label
+    held.action?.onAction === item.action?.onAction && held.action?.label === item.action?.label
   );
 }
 
@@ -136,7 +134,10 @@ export interface ToastAdded {
  * reader is looking at a card that keeps moving.
  */
 export function addToast(queue: ToastQueue, item: ToastItem): ToastAdded {
-  const at = queue.items.findIndex((held) => sameToast(held, item));
+  const identity = toastIdentity(item);
+  const at = queue.items.findIndex(
+    (held) => toastIdentity(held) === identity && sameOffer(held, item),
+  );
   if (at === -1) return { queue: { items: [...queue.items, item] }, id: item.id };
   const existing = queue.items[at] as ToastItem;
   const items = [...queue.items];

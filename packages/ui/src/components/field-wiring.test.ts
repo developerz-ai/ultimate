@@ -153,15 +153,11 @@ describe('a changed prop is written into the element, an entry is left alone', (
     draw(BulkBar, live, (nodes) => attachRef(one(byTag(nodes, 'input'), 'input'), el));
     act(() => setAll(true));
     expect(el.checked).toBe(true);
-    // What the caller holds stands under another filter; a tick of the reader's own does not.
-    act(() => setMatching({ name: 'all', filter: 'q=open', count: 240 }));
-    expect(el.checked).toBe(true);
     act(() => setAll(false));
+    // The reader's own tick, past a new count. Under another filter: `island-ui-selection-mode`.
     el.checked = true;
-    act(() => setMatching({ name: 'all', filter: 'q=open', count: 12 }));
+    act(() => setMatching({ name: 'all', filter: 'q', count: 12 }));
     expect(el.checked).toBe(true);
-    act(() => setMatching({ name: 'all', filter: 'q=closed', count: 12 }));
-    expect(el.checked).toBe(false);
   });
 
   test('each end of a custom time window', () => {
@@ -205,6 +201,8 @@ test('a Field hands its control one object, live: the same one before and after 
   expect([control?.required, control?.['aria-invalid']]).toEqual([true, false]);
   expect(control?.['aria-describedby']).toBeUndefined();
   act(() => setError('too long'));
+  // Asked for once: a second object, however live, would be a second control.
+  expect(given).toHaveLength(1);
   expect(control?.['aria-invalid']).toBe(true);
   expect(control?.['aria-describedby']).toBe(`${String(control?.id)}-error`);
 });
@@ -319,7 +317,7 @@ describe('what is drawn beside a field follows it', () => {
 
   test('a range picker’s calendar: one end given, the other typed, then a reset', async () => {
     const form = new FakeElement('form');
-    const ends = [element({ form, value: '2026-01-01' }), element({ value: '2026-01-09' })];
+    const ends = [element({ form, value: '2026-01-01' }), element()];
     const seen: unknown[] = [];
     const [from, setFrom] = solid.createSignal('2026-01-01');
     const live = {
@@ -331,24 +329,26 @@ describe('what is drawn beside a field follows it', () => {
         return from();
       },
     };
-    const { nodes } = draw(DateRangePicker, live, (all) =>
+    const { nodes, signals } = draw(DateRangePicker, live, (all) =>
       byTag(all, 'input').forEach((node, index) => {
         attachRef(node, ends[index]);
       }),
     );
     const typeTo = (value: string): void => {
-      const to = byTag(nodes(), 'input')[1] ?? expect.unreachable('two ends');
-      act(() => fire(to, 'onChange', { currentTarget: { value } }));
+      const to = byTag(nodes(), 'input')[1] as RenderNode;
+      act(() => fire(to, 'onChange', { currentTarget: Object.assign(ends[1] ?? {}, { value }) }));
     };
-    act(() => setFrom('2026-01-05'));
-    expect(ends[0]?.value).toBe('2026-01-05');
     typeTo('2026-01-20');
+    act(() => setFrom('2026-01-05'));
+    // Its signals, in order: enhanced, open, the range drawn: the end typed is still in it.
+    expect(signals[2]?.()).toEqual({ from: '2026-01-05', to: '2026-01-20' });
+    expect(ends.map((end) => end.value)).toEqual(['2026-01-05', '2026-01-20']);
     await reset(form, () => {
       Object.assign(ends[0] ?? {}, { value: '2026-01-01' });
     });
     typeTo('2026-01-21');
     expect(seen).toEqual([
-      { from: '2026-01-05', to: '2026-01-20' },
+      { from: '2026-01-01', to: '2026-01-20' },
       { from: '2026-01-01', to: '2026-01-21' },
     ]);
   });
@@ -356,14 +356,14 @@ describe('what is drawn beside a field follows it', () => {
 
 describe('who takes the focus when its holder left', () => {
   /** A root holding `held`, which is gone by the time the update is drawn. */
-  const losing = (held: Record<string, unknown>, find: Record<string, unknown>) => {
-    const lost = { isConnected: false, dataset: {}, ...held };
-    return Object.assign(new FakeElement('div'), {
+  const losing = (extra: Record<string, unknown>, find: Record<string, unknown>) => {
+    const lost = { isConnected: false, dataset: {} };
+    return Object.assign(new FakeElement('div'), extra, {
       ownerDocument: { activeElement: lost },
       contains: (node: unknown) => node === lost,
       querySelector: (selector: string) =>
         Object.hasOwn(find, selector) ? find[selector] : expect.unreachable(selector),
-      querySelectorAll: () => (find['button'] as unknown[] | undefined) ?? [],
+      querySelectorAll: (selector: string) => [find[selector] ?? []].flat(),
     });
   };
   const target = (extra: Record<string, unknown> = {}) => {
@@ -375,7 +375,9 @@ describe('who takes the focus when its holder left', () => {
   test('a calendar: the day moved to, and the tab stop when that one cannot be picked', () => {
     const day = target({ dataset: { date: '2026-02-01' }, matches: () => true });
     const stop = target();
-    const table = losing({}, { button: [day], 'button[tabindex="0"]': stop });
+    const find: Record<string, unknown> = { button: [day], 'button[tabindex="0"]': stop };
+    const month = target();
+    const table = losing({ parentElement: { querySelector: () => month } }, find);
     const [from, setFrom] = solid.createSignal('2026-01-01');
     const [value, setValue] = solid.createSignal('2026-01-31');
     const live = {
@@ -405,6 +407,10 @@ describe('who takes the focus when its holder left', () => {
     // The month of a value given from outside is drawn, so its days are other buttons.
     act(() => setValue('2026-06-15'));
     expect([day.count, stop.count]).toEqual([1, 2]);
+    // No day at all can be picked: the month buttons can.
+    find['button[tabindex="0"]'] = null;
+    act(() => setFrom('2027-01-01'));
+    expect(month.count).toBe(1);
   });
 
   test('a pager: the control still usable', () => {

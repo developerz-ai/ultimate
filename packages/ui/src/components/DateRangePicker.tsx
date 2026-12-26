@@ -78,7 +78,8 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
   };
   const follow = (end: 'from' | 'to'): (() => string) =>
     followed(
-      () => props[end] ?? '',
+      // Refused if it is no date, as at first: `given` is not read once the reader has picked.
+      () => optionalDateProp(`DateRangePicker ${end}`, props[end]) ?? '',
       (next) => {
         const input = end === 'from' ? fromInput : toInput;
         if (input === undefined) return;

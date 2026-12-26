@@ -107,35 +107,40 @@ export function Pagination(props: PaginationProps): JSX.Element {
    * `.next` pins it to the trailing edge, so it never moves between the first page and the second.
    */
   const side = (direction: PageDirection): JSX.Element => {
-    // Read in link mode only: a button built from it was built again under the key that paged.
-    const to = props.hrefFor === undefined ? undefined : cursor(direction);
     const place = direction === 'next' ? styles['next'] : undefined;
-    if (props.hrefFor !== undefined && to !== undefined) {
-      return (
-        <Link
-          appearance="button"
-          variant="secondary"
-          size="sm"
-          tone="neutral"
-          rel={direction}
-          href={props.hrefFor(to, direction)}
-          class={place}
-        >
-          {label(direction)}
-        </Link>
-      );
-    }
+    const href = (): string | undefined => {
+      const to = cursor(direction);
+      return to === undefined ? undefined : props.hrefFor?.(to, direction);
+    };
+    // Which of the two is decided inside the JSX: there the answer alone is followed, and another
+    // cursor is another `href`. Decided out here, it was another control under the key that paged.
     return (
-      <Button
-        variant="secondary"
-        size="sm"
-        tone="neutral"
-        disabled={exhausted(direction)}
-        onClick={props.hrefFor === undefined ? () => go(direction) : undefined}
-        class={place}
-      >
-        {label(direction)}
-      </Button>
+      <>
+        {href() !== undefined ? (
+          <Link
+            appearance="button"
+            variant="secondary"
+            size="sm"
+            tone="neutral"
+            rel={direction}
+            href={href() ?? ''}
+            class={place}
+          >
+            {label(direction)}
+          </Link>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            tone="neutral"
+            disabled={exhausted(direction)}
+            onClick={props.hrefFor === undefined ? () => go(direction) : undefined}
+            class={place}
+          >
+            {label(direction)}
+          </Button>
+        )}
+      </>
     );
   };
 

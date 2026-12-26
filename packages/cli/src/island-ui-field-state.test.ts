@@ -4,7 +4,7 @@
 // Also without a registered runtime, where a plain control has always worked. What changes beside a
 // control is `island-ui-form-fields.test.ts`'s; a real reset, `ui-form-fields.e2e.test.ts`'s.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { MountedIsland } from '@ultimat3/testing';
 import { mountIsland } from '@ultimat3/testing';
 import { buildIslands } from './island-bundle';
@@ -210,6 +210,27 @@ describe('unit · a control follows its prop and keeps its first value as the de
   test.each(names.registered)('%s', (name) => {
     expect(lifeOf(mounted ?? expect.unreachable('not mounted'), name)).toEqual(expected(name));
   });
+
+  test.each(['DatePicker', 'DateRangePicker'])(
+    '%s: a later value that is no date is an error, as at first, and empties no field',
+    (name) => {
+      const island = mounted ?? expect.unreachable('not mounted');
+      const field = island.find(`[data-case="${name}"] input`) ?? expect.unreachable(name);
+      // The reader's own first: the range they picked is not read from the props again.
+      field.value = '2026-02-01';
+      island.fire(field, 'change');
+      // Where Solid says what an effect threw.
+      const told = spyOn(console, 'error').mockImplementation(() => {});
+      setters().set(name, '30/01/2026');
+      island.flush();
+      const [error] = told.mock.calls.flat();
+      told.mockRestore();
+      expect([Reflect.get(Object(error), 'code'), field.value]).toEqual([
+        'X_UI_INVALID_VALUE',
+        '2026-02-01',
+      ]);
+    },
+  );
 
   test('a slider says where its thumb is, whoever moved it', () => {
     const island = mounted ?? expect.unreachable('not mounted');

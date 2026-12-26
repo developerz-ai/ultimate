@@ -116,7 +116,11 @@ export function Combobox(props: ComboboxProps): JSX.Element {
     },
   );
   // Unheard, the next attribute written brings the old text back.
-  onFormReset(rt, () => input, backTo(rt, text, setText, first));
+  onFormReset(
+    rt,
+    () => input,
+    backTo(rt, () => props.value, text, setText, first),
+  );
   rt.createEffect(
     () => props.value ?? '',
     (value) => {
