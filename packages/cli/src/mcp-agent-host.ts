@@ -39,8 +39,8 @@ const isRecord = (value: JsonValue): value is { readonly [key: string]: JsonValu
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const WHOLE_PAGE = /^wiki\.[^#]+$/;
 
-/** How the rest of a long opening is named: `wiki.Upgrading#opening-2`, and on. */
-const OPENING_PART = /^((?:wiki\.)?[^#\s]+)#opening-(\d+)$/;
+/** How the rest of a long opening is named: `wiki.Upgrading#opening-2`, and on. The first is the page. */
+const OPENING_PART = /^((?:wiki\.)?[^#\s]+)#opening-([2-9]|[1-9]\d+)$/;
 
 /**
  * An opening in parts an agent can be handed, each of whole lines. One line over the limit by itself
@@ -154,7 +154,7 @@ export async function searchDocs(
       };
     }
   }
-  // A part that is not there goes the way of a stale anchor: the nearest topics.
+  // A part that is not there goes the way of a stale anchor: a search by its words.
   const result = await ask(query);
   return {
     ok: result.ok,

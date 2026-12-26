@@ -14,11 +14,8 @@ export interface DocsEvalCase {
 /** How many of the top hits a question may look through. An agent reads about three. */
 export const EVAL_TOP = 3;
 
-/**
- * Measured 11 of 20 on a scaffold's installed tree before plan 101 slice 32 (2026-11-02). The eight
- * sign-in questions below came in with all eight answered, so they add eight.
- */
-export const EVAL_FLOOR = 26;
+/** Of `DOCS_EVAL_SET`. Measured 11 of 20 on a scaffold's installed tree before plan 101 slice 32 (2026-11-02). */
+export const EVAL_FLOOR = 18;
 
 /** The section that names `x g sign-in`, whole: `wiki.Auth` alone would accept any page of auth. */
 const SIGN_IN = ['wiki.Auth#generate-a-sign-in-page-with-an-email-and-a-password-login'] as const;
@@ -44,7 +41,10 @@ export const DOCS_EVAL_SET: readonly DocsEvalCase[] = [
   { question: 'graceful drain on sigterm', wanted: ['wiki.Deployment'] },
   { question: 'translate a string', wanted: ['i18n', 'wiki.I18n'] },
   { question: 'write a test for an action', wanted: ['testing', 'action', 'wiki.Testing'] },
-  // A new app's first question (2026-12-25): eight ways to ask it, none answered in the top three.
+];
+
+/** A new app's first question (2026-12-25), eight ways to ask it: none was answered, each has to be. */
+export const SIGN_IN_EVAL_SET: readonly DocsEvalCase[] = [
   { question: 'how do I add a sign-in page', wanted: SIGN_IN },
   { question: 'sign-in page', wanted: SIGN_IN },
   { question: 'login page', wanted: SIGN_IN },

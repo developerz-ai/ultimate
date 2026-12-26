@@ -57,7 +57,8 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
  * prose a word is looked up in as well, or the joined word would be found in no title.
  */
 export const joinSignIn = (text: string): string =>
-  text.replace(/\b(sign|log)[ -](in)\b/gi, '$1$2');
+  // Lowercase, or `Sign In` would be `SignIn`: two words again, by its capital.
+  text.replace(/\b(sign|log)[ -]in\b/gi, (_, verb: string) => `${verb.toLowerCase()}in`);
 
 /**
  * Split on non-alphanumerics, then split camelCase — so `nextRetry` answers a query for `retry`

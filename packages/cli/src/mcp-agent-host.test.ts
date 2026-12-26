@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; the absolute-path case builds one.
 import { join } from 'node:path';
 import { isUltimateError, NotImplementedError } from '@ultimat3/core';
+import { docsCommand } from './cmd-docs';
+import { wikiSource } from './docs-sources';
 import type { Runner } from './exec';
 import { assertExplainTarget, narrowVerify, searchDocs, WIKI_PAGE_LIMIT } from './mcp-agent-host';
 import type { DevServices } from './runtime-bindings';
@@ -137,6 +139,31 @@ describe('docs.search never hands an agent a whole long page', () => {
     return (answer as { readonly data: { readonly matches: readonly Match[] } }).data.matches;
   };
 
+  /** What `x docs` itself says of it. */
+  const asked = async (query: string): Promise<readonly Match[]> => {
+    const { data } = await docsCommand.run({
+      args: {
+        command: 'docs',
+        subcommand: undefined,
+        positionals: [query],
+        flags: new Map([['limit', '5']]),
+        json: true,
+        help: false,
+        passthrough: [],
+      },
+      cwd: '/app',
+      env: {},
+      runner: noRunner,
+      bunVersion: Bun.version,
+    });
+    return (data as unknown as { readonly matches: readonly Match[] }).matches;
+  };
+  /** The page as this CLI reads it: the copy a pack left in the package stands before the checkout's. */
+  const upgrading = async (): Promise<string> => {
+    const wiki = await wikiSource();
+    return Bun.file(join(wiki?.dir ?? expect.unreachable('no wiki'), 'Upgrading.md')).text();
+  };
+
   test('a page past the limit is its opening and the name of every section', async () => {
     const [page, ...rest] = await ask('Upgrading');
     expect(rest).toEqual([]);
@@ -145,9 +172,7 @@ describe('docs.search never hands an agent a whole long page', () => {
     expect(page?.text).toStartWith('# Upgrading\n');
     expect(page?.text.length).toBeLessThanOrEqual(WIKI_PAGE_LIMIT);
     // Whole lines: a table row cut in two reads as a fact that is not there.
-    const written = (
-      await Bun.file(join(import.meta.dir, '../../../wiki/Upgrading.md')).text()
-    ).split('\n');
+    const written = (await upgrading()).split('\n');
     expect(written).toContain(page?.text.split('\n').at(-1) ?? 'no last line');
     expect(page?.sections).toContain('wiki.Upgrading#28x--2900-entry-by-entry');
   });
@@ -165,24 +190,39 @@ describe('docs.search never hands an agent a whole long page', () => {
       expect(part?.text.length).toBeLessThanOrEqual(WIKI_PAGE_LIMIT);
       parts.push(part?.text ?? '');
     }
-    const whole = await Bun.file(join(import.meta.dir, '../../../wiki/Upgrading.md')).text();
+    const whole = await upgrading();
     expect(whole).toStartWith(`${parts.join('\n')}\n`);
     expect(whole.slice(parts.join('\n').length).trimStart()).toStartWith('## ');
   });
 
-  test('a part that is not there is a miss, not the page again', async () => {
-    const [none] = await ask('wiki.Upgrading#opening-99');
-    expect(none?.topic).not.toBe('wiki.Upgrading#opening-99');
-    expect(none?.truncated).toBeUndefined();
-  });
+  // The first part is the page itself, which says that there is more: `#opening-1` said nothing of it.
+  test.each(['wiki.Upgrading#opening-99', 'wiki.Upgrading#opening-1', 'wiki.Upgrading#opening-02'])(
+    '%s is no part: a search by its words, as x docs answers a stale anchor',
+    async (query) => {
+      const hits = await ask(query);
+      expect(hits).toEqual(await asked(query));
+      expect(hits.length).toBeGreaterThan(0);
+      for (const { topic, truncated } of hits) {
+        expect([topic, truncated]).toEqual([
+          expect.not.stringMatching(/^wiki\.Upgrading(#opening-\d+)?$/),
+          undefined,
+        ]);
+      }
+      expect(hits[0]?.topic).toMatch(/upgrad/i);
+    },
+  );
 
   test('a name it lists, handed back, is that section whole, however long', async () => {
     const [page] = await ask('Upgrading');
-    const named = page?.sections?.find((topic) => topic.endsWith('#28x--2900-entry-by-entry'));
+    const named = page?.sections?.find((topic) => topic.endsWith('#32x--3300-entry-by-entry'));
     const [section] = await ask(named ?? '');
     expect(section?.topic).toBe(named ?? 'no such section');
     expect(section?.truncated).toBeUndefined();
-    expect(section?.text.length).toBeGreaterThan(1_000);
+    const whole = await upgrading();
+    const from = whole.indexOf('## 32.x → 33.0.0, entry by entry');
+    const to = whole.indexOf('\n## ', from);
+    expect(section?.text).toBe(whole.slice(from, to).trimEnd());
+    expect(section?.text.length).toBeGreaterThan(WIKI_PAGE_LIMIT);
   });
 
   test('a short page and a question are answered as x docs answers them', async () => {
