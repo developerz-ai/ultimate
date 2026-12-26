@@ -517,81 +517,139 @@ A missing required property is a **type error**, not a Rich Results Test failure
 
 Nothing here is a plugin. Deleting a route removes it from the sitemap in the same build.
 
-### A feed is the app's: `buildFeed()`
+## Publish feeds explicitly
 
-No route option makes a feed. `buildFeed()` from `@ultimat3/seo` answers RSS, Atom and JSON Feed from
-one item list, and the app serves them. Mount them in the running app **and** write them in the static
-export, from one module: with only the second, the feed a page links is a 404 from the container.
+`As of 2026-12`. `buildFeed` from `@ultimat3/seo` returns RSS, Atom and JSON Feed
+bodies. It does not discover tagged routes, mount endpoints or write files. Your application
+owns the public item selection, channel metadata, addresses and publication.
+
+Create `apps/web/feed-publications.ts` in your application with this function.
+`loadPublicFeedItems` is an application data loader you implement, not a framework export:
+select only published, public items and map them to `FeedItem`. Replace its declaration with
+an import from your own loader module. Use this one publication module from both entries
+below, replacing each `declare function feedPublications` with
+`import { feedPublications } from './feed-publications';`. Each fence declares its application
+inputs independently so it can be typechecked without your application's modules.
 
 ```ts
-// apps/web/shared/news-feeds.ts
-import { join } from 'node:path';
-import { type Route, textResponse } from '@ultimat3/http';
-import { buildFeed, type FeedItem, type FeedUrls } from '@ultimat3/seo';
+import { buildFeed, type FeedItem } from '@ultimat3/seo';
 
-/** Where each format is served; a page links these. */
-export const NEWS_FEEDS: FeedUrls = {
-  rss: '/news/rss.xml',
-  atom: '/news/atom.xml',
-  json: '/news/feed.json',
-};
+declare function loadPublicFeedItems(): Promise<readonly FeedItem[]>;
 
-const FORMATS = [
-  ['rss', 'application/rss+xml'],
-  ['atom', 'application/atom+xml'],
-  ['json', 'application/feed+json'],
-] as const;
-
-/** Whatever the list page reads. */
-const newsItems = async (): Promise<readonly FeedItem[]> => [
-  { id: 'hello', url: '/news/hello', title: 'Hello', published: '2026-12-01T00:00:00Z' },
-];
-
-const newsFeed = async (siteUrl: string) =>
-  buildFeed(
-    {
-      title: 'News',
-      description: 'What changed',
-      siteUrl,
-      feedUrl: NEWS_FEEDS.rss,
-      feedUrls: NEWS_FEEDS,
-      language: 'en',
-    },
-    await newsItems(),
-  );
-
-/** The running app. */
-export const newsFeedRoutes = (siteUrl: string): readonly Route[] =>
-  FORMATS.map(([format, type]) => ({
-    method: 'GET',
-    path: NEWS_FEEDS[format],
-    meta: {
-      name: `news.${format}`,
-      auth: 'public',
-      cache: { mode: 'public', maxAgeSeconds: 3600 },
-    },
-    handler: async () =>
-      textResponse((await newsFeed(siteUrl))[format], {
-        headers: { 'content-type': `${type}; charset=utf-8` },
-      }),
-  }));
-
-/** The static export: the same three files, at the same paths under `out`. */
-export async function writeNewsFeeds(out: string, siteUrl: string): Promise<void> {
-  const feed = await newsFeed(siteUrl);
-  for (const [format] of FORMATS) await Bun.write(join(out, NEWS_FEEDS[format]), feed[format]);
+export async function feedPublications(siteUrl: string) {
+  const addresses = { rss: '/rss.xml', atom: '/atom.xml', json: '/feed.json' };
+  const bodies = buildFeed({
+    title: 'Public posts',
+    description: 'Published articles from our team.',
+    siteUrl,
+    language: 'en',
+    feedUrl: addresses,
+  }, await loadPublicFeedItems());
+  return [
+    { path: addresses.rss, body: bodies.rss, contentType: 'application/rss+xml; charset=utf-8' },
+    { path: addresses.atom, body: bodies.atom, contentType: 'application/atom+xml; charset=utf-8' },
+    { path: addresses.json, body: bodies.json, contentType: 'application/feed+json; charset=utf-8' },
+  ];
 }
 ```
 
-| Where | The one line |
-|---|---|
-| running app, `apps/web/runtime.ts` | `routes: newsFeedRoutes(Bun.env.APP_URL ?? 'http://localhost:3000'),` in `runtime` |
-| static export, `apps/web/prerender.ts` | `await writeNewsFeeds(out, report.origin);` after `prerenderSite()` |
+All three object keys are required. Each value may be a path resolved against `siteUrl` or an
+absolute URL. A string `feedUrl` remains supported and supplies the same self address to all
+three formats, unchanged. The object supplies the corresponding format's self address instead.
+The existing optional `feedUrls: { rss, atom, json }` accepts a partial object: a supplied
+`feedUrls[format]` overrides that format's address, falling back to the corresponding `feedUrl`
+object member or the legacy string when omitted. Addresses describe publication; they do not
+create endpoints. In this recipe the same three site-relative paths name the self addresses,
+runtime routes and static files. If you change or override an address, publish there too.
 
-- `feedUrls` takes one address per format, and each document names its own. `feedUrl` alone is for an app that publishes one format.
-- Both answer the same bytes when `APP_URL` in the container and `SITE_ORIGIN` in the build are the same origin, and an item has a date: with none, an empty list included, the feed is dated by the clock. Give the channel an `updated` of its own where that can happen.
-- `x new`'s `apps/web/runtime.test.ts` expects an empty runtime: name the three paths there.
-- A page names its feeds in `meta.links` ([SEO](SEO)).
+### Runtime GET routes
+
+In `apps/web/runtime.ts`, append typed public routes to the existing overrides, not a replacement
+route list. The real [`examples/dummy/apps/web/runtime.ts`](https://github.com/developerz-ai/ultimate/blob/main/examples/dummy/apps/web/runtime.ts)
+preserves partner OAuth and sign-in routes, audit, reporting and upload scanning. Here
+`existingRuntime` denotes your existing overrides object, retained under that local name before
+the final export; replace its declaration with that object. `siteUrl` must be your configured
+public origin, the same one used for the static build.
+
+```ts
+import type { RuntimeOverrides } from '@ultimat3/cli/serve';
+import type { Route } from '@ultimat3/http';
+
+declare const existingRuntime: RuntimeOverrides;
+declare const siteUrl: string;
+declare function feedPublications(siteUrl: string): Promise<readonly {
+  path: string; body: string; contentType: string;
+}[]>;
+
+const publications = await feedPublications(siteUrl);
+const feedRoutes: readonly Route[] = publications.map((publication): Route => ({
+  method: 'GET',
+  path: publication.path,
+  meta: { name: `feed:${publication.path}`, auth: 'public' },
+  handler: () => new Response(publication.body, {
+    headers: { 'content-type': publication.contentType },
+  }),
+}));
+
+export const runtime = {
+  ...existingRuntime,
+  routes: [...(existingRuntime.routes ?? []), ...feedRoutes],
+} satisfies RuntimeOverrides;
+```
+
+This snapshot refreshes when the process starts. If posts change between deployments, refresh
+the application-owned publications on your chosen schedule or load them in the handlers.
+
+### Static files
+
+In `apps/web/prerender.ts`, await `prerenderSite` **before** writing feeds: it clears the output
+directory. Follow [`examples/dummy/apps/web/prerender.ts`](https://github.com/developerz-ai/ultimate/blob/main/examples/dummy/apps/web/prerender.ts)
+for `--out` and `import.meta.main`. Keep existing SEO writes: the scaffold's
+[`writeSeoFiles`](https://github.com/developerz-ai/ultimate/blob/main/packages/cli/src/templates/scaffold-entries.ts) writes sitemap parts,
+robots and llms files. This complete entry retains those writes and adds the same publication
+bodies at the same paths. Configure the static host to serve the `contentType` values shown
+above; filesystem files cannot carry HTTP headers. Rebuild to publish changed items.
+
+```ts
+// why: Bun's path handling uses the node:path compatibility API.
+import { join } from 'node:path';
+import { loadSiteSettings, prerenderSite, siteSeo, writeSiteSeo } from '@ultimat3/cli';
+
+declare function feedPublications(siteUrl: string): Promise<readonly {
+  path: string; body: string; contentType: string;
+}[]>;
+
+const root = join(import.meta.dir, '..', '..');
+const flag = Bun.argv.indexOf('--out');
+const out = (flag === -1 ? undefined : Bun.argv[flag + 1]) ?? join(root, '.x', 'static');
+const origin = Bun.env['SITE_ORIGIN'];
+
+if (import.meta.main) {
+  const report = await prerenderSite({ root, out, ...(origin === undefined ? {} : { origin }) });
+  const settings = await loadSiteSettings(root);
+  const seo = await siteSeo({
+    baseUrl: report.origin,
+    disallow: settings.disallow,
+    robotsGroups: settings.robotsGroups,
+    sitemap: settings.sitemap,
+    llms: settings.llms,
+    root,
+    pagesFor: (route) => report.pages.filter((page) => page.route === route).map((page) => page.path),
+    entries: report.entries,
+    llmsPages: report.llmsPages,
+  });
+  const seoFiles = await writeSiteSeo(report.out, seo, { llms: settings.llms });
+  const publications = await feedPublications(report.origin);
+  for (const publication of publications) {
+    await Bun.write(join(report.out, publication.path.slice(1)), publication.body);
+  }
+  await Bun.stdout.write(`${JSON.stringify({
+    ok: true, out: report.out, emitted: report.pages, skipped: report.skipped,
+    unmeasured: report.unmeasured, report: report.report, seo: seoFiles,
+    feeds: publications.map(({ path, contentType }) => ({ path, contentType })),
+  })}\n`);
+}
+```
 
 ## i18n routing
 
