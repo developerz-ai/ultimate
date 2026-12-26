@@ -16,8 +16,8 @@ export interface RefreshRun {
   settled: boolean | 'failed';
 }
 
-/** Held across a refresh's swap: where focus was. `undefined` for an ordinary navigation. */
-export type RefreshHold = { readonly mark: FocusMark | null; readonly run: RefreshRun } | undefined;
+/** Held across a refresh's swap: where focus was. `undefined` where it lands as a navigation does. */
+export type RefreshHold = { readonly mark: FocusMark | null } | undefined;
 
 /**
  * Taken at the swap, while the focused control is still in the document. `null`: the refresh is
@@ -29,16 +29,14 @@ export function holdFor(
   run: RefreshRun | undefined,
   moved: boolean,
 ): RefreshHold | null {
-  if (run === undefined) return undefined;
-  if (run.held?.() === true) return null;
-  if (!moved) return { mark: markFocus(doc), run };
-  run.settled = true;
-  return undefined;
+  if (run?.held?.() === true) return null;
+  return run === undefined || moved ? undefined : { mark: markFocus(doc) };
 }
 
 /**
  * Whether this navigation is skipped: a refresh while another navigation is in flight. That one
- * fetches fresh anyway, and aborting it is how a visitor's click was lost.
+ * fetches fresh anyway, and aborting it is how a visitor's click was lost. Asked on the first hop
+ * alone: what is in flight on the next one is the hop before it.
  */
 export function refreshYields(refresh: RefreshRun | undefined, inflight: unknown): boolean {
   return refresh !== undefined && inflight !== undefined;
@@ -90,7 +88,6 @@ export function refreshFailsQuietly(run: RefreshRun | undefined, status?: number
 export function landFocus(doc: Document, live: HTMLElement, hold: RefreshHold): void {
   if (hold !== undefined) {
     restoreFocus(doc, hold.mark);
-    hold.run.settled = true;
     return;
   }
   focusMain(doc);

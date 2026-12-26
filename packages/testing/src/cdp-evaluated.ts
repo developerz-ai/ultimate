@@ -12,9 +12,11 @@ import { shown } from './cdp-console-capture';
  */
 const sentence = (exception: unknown): string => {
   const lines = (shown(exception) ?? '').split('\n');
-  const frames = lines.findIndex((line) => line.startsWith('    at '));
-  const described = axRecord(exception)?.['subtype'] === 'error' && frames !== -1;
-  return (described ? lines.slice(0, frames) : lines).join('\\n').replaceAll('\r', '\\r');
+  // From the end: a line of the message may read like a frame.
+  if (axRecord(exception)?.['subtype'] === 'error') {
+    while (lines.length > 1 && lines.at(-1)?.startsWith('    at ')) lines.pop();
+  }
+  return lines.join('\\n').replaceAll('\r', '\\r');
 };
 
 /** What the page threw, when `Runtime.evaluate` answered with an exception rather than a value. */

@@ -296,16 +296,59 @@ describe('refresh()', () => {
       await settle();
       expect([doc.title, doc.activeElement?.tagName]).toEqual(['B', 'MAIN']);
       expect([win.assigned, win.location.href]).toEqual([[], 'https://app.test/b']);
+      expect(doc.body.querySelector('[aria-live]')?.textContent).toBe('B');
     });
 
-    test('is held at its landing too, while the visitor types', async () => {
-      const { doc } = tab(
-        { '/a': moved, '/b': () => htmlAnswer('page:B', withInput('B')) },
-        withInput('A'),
+    test('has not landed when a click takes over while its view transition waits', async () => {
+      const { doc, win } = tab(
+        {
+          '/a': moved,
+          '/b': () => htmlAnswer('page:B', withInput('B')),
+          '/c': () => htmlAnswer('page:C', page('C')),
+        },
+        withInput('A', [h('a', { id: 'to-c', href: '/c' }, 'C')]),
       );
-      expect(await currentRouter()?.refresh(() => true)).toBe(false);
+      let update = (): void => expect.unreachable('the refresh never came to its transition');
+      doc.startViewTransition = (apply) => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        update = () => {
+          apply();
+          resolve();
+        };
+        return { ready: promise, updateCallbackDone: promise, finished: promise };
+      };
+      const ran = currentRouter()?.refresh();
       await settle();
-      expect(doc.title).toBe('A');
+      delete doc.startViewTransition;
+      click(win, 'to-c');
+      await settle();
+      update();
+      expect(await ran).toBe(false);
+      await settle();
+      expect(doc.title).toBe('C');
+    });
+
+    test.each([
+      ['a page', () => withInput('B')],
+      ['a modal', () => modalOf('B')],
+    ])('is held where %s would land, once the visitor types', async (_what, target) => {
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      let typing = false;
+      const { doc, calls } = tab({ '/a': moved, '/b': () => promise }, withInput('A'));
+      const ran = currentRouter()?.refresh(() => typing);
+      await settle();
+      expect(calls).toEqual(['GET /a refresh', 'GET /b refresh']);
+      typing = true;
+      resolve(htmlAnswer('page:B', target()));
+      expect(await ran).toBe(false);
+      await settle();
+      expect([doc.title, doc.body.querySelector('dialog')]).toEqual(['A', null]);
+    });
+
+    test('has landed once the modal it was sent to is open', async () => {
+      const { doc } = tab({ '/a': moved, '/b': () => htmlAnswer('page:B', modalOf('B')) });
+      expect(await currentRouter()?.refresh()).toBe(true);
+      expect(doc.body.querySelector('dialog')).not.toBeNull();
     });
   });
 });

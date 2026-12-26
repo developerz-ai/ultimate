@@ -149,9 +149,11 @@ export function refreshIdleOn(
       }
       // Skipped — a navigation in flight, an open modal, the visitor busy when the answer landed:
       // still owed, and asked again after a quiet second rather than spun on at once. Failed: the
-      // page on screen is the old one, so it is owed too, at a pace an outage can bear.
+      // page on screen is the old one, so it is owed too, at a pace an outage can bear; one asked for
+      // meanwhile (`owed` already) does not wait for that.
+      const pause =
+        ran === 'failed' && !state.owed ? RETRY_MS + random() * RETRY_JITTER_MS : QUIET_MS;
       state.owed = true;
-      const pause = ran === 'failed' ? RETRY_MS + random() * RETRY_JITTER_MS : QUIET_MS;
       state.notBefore = clock.monotonic() + pause;
       pump();
     };

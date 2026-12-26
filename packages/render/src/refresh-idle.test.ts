@@ -280,6 +280,22 @@ describe('scheduleRefresh', () => {
     expect(tab.refreshes()).toBe(3);
   });
 
+  test('nor does one that comes while the failing one is still asked', async () => {
+    const tab = fakeTab();
+    const schedule = refreshIdleOn(tab.win, tab.clock, () => 0);
+    schedule();
+    schedule();
+    await tab.settle('failed');
+    tab.advance(QUIET_MS);
+    expect(tab.refreshes()).toBe(2);
+    // Nothing asked for beside that one: the pause of a failure again.
+    await tab.settle('failed');
+    tab.advance(RETRY_MS - 1);
+    expect(tab.refreshes()).toBe(2);
+    tab.advance(1);
+    expect(tab.refreshes()).toBe(3);
+  });
+
   test('a tab hidden and shown again does not cut that pause short', async () => {
     const tab = fakeTab();
     const schedule = refreshIdleOn(tab.win, tab.clock, () => 0);

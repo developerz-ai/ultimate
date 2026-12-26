@@ -199,7 +199,6 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       else loadInstead(url);
       return;
     }
-    // Its own next hop yields to nobody: what is in flight there is the hop before it.
     if (hops === 0 && refreshYields(refresh, inflight)) return;
     const detail = { url, method };
     if (!doc.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail, cancelable: true }))) return;
@@ -239,6 +238,11 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       const facts = responseFactsOf(doc, next, answer, { method, requested: url, hops });
       const verdict = responseVerdict(facts);
       const landed = `${withoutFragment(url)}${new URL(url).hash}`;
+      const arrived = (at: string): void => {
+        if (refresh !== undefined) refresh.settled = true;
+        restore(at);
+        doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
+      };
       const shown = modal.presentationOf(next, landed, {
         fromHash: options.fromHash === true,
         method,
@@ -285,9 +289,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       const leave = shown === 'page' ? modal.leaveFor(options.history, landed) : undefined;
       const history = leave === undefined ? options.history : leave === 'back' ? 'none' : leave;
       try {
-        // Owned from the moment they are appended: a navigation aborted after this point left its
-        // sheets in the head for good, styling every page after it — the next swap retires an
-        // owned sheet its page does not link.
+        // Owned from the moment they are appended, so the next swap retires those its page does not
+        // link: a navigation aborted after this point left its sheets in the head for good.
         const sheetsLoaded = await loadStylesheets(doc, missingStylesheets(doc, next), owned);
         if (mine.signal.aborted) return;
         // Without a sheet (a rolling deploy's other replica) the page would be unstyled: a GET is the
@@ -299,17 +302,18 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             return;
           }
         }
+        let whole = next;
+        // A modal is shown whole: its holes are read to the end first.
+        if (shown === 'modal' && unread !== null) {
+          const rest = await drain(unread);
+          if (mine.signal.aborted) return;
+          whole = new DOMParser().parseFromString(`${answer.html ?? ''}${rest}`, 'text/html');
+        }
+        const hold = holdFor(doc, refresh, hops > 0);
+        if (hold === null) return;
         if (shown === 'modal') {
-          // A modal is shown whole: its holes are read to the end first.
-          let whole = next;
-          if (unread !== null) {
-            const rest = await drain(unread);
-            if (mine.signal.aborted) return;
-            whole = new DOMParser().parseFromString(`${answer.html ?? ''}${rest}`, 'text/html');
-          }
           await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
-          restore(landed);
-          doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
+          arrived(landed);
           return;
         }
         if (leave === 'back') {
@@ -320,8 +324,6 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         modal.dismiss();
         let swapped: ReturnType<typeof swapDocument> | undefined;
         let scrolled: (() => boolean) | undefined;
-        const hold = holdFor(doc, refresh, hops > 0);
-        if (hold === null) return;
         await swapIn(
           win,
           hold,
@@ -360,10 +362,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         );
         landFocus(doc, live, hold);
         // The address, not `landed`: a refusal shown in place stands at its form's page.
-        restore(win.location.href);
-        doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
-        // Scripts and listeners ran since the swap: a newer navigation, or `stop()`, may have
-        // taken the body. The holes left unread are then cancelled below, never filled.
+        arrived(win.location.href);
+        // Scripts and listeners ran: a newer navigation, or `stop()`, may have taken the body.
         if (!mine.signal.aborted) reconcile();
         if (mine.signal.aborted) return;
         if (unread !== null) {

@@ -73,10 +73,11 @@ describe('unit · a read of the page that threw', () => {
   });
 
   test('an error is said whole and without its frames, on one line', () => {
-    const description = 'Error: two\nlines\n    at <anonymous>:1:7\n    at <anonymous>:1:9';
+    const description =
+      'Error: Missing input\n    at checkout\nTry again\n    at <anonymous>:1:7\n    at <anonymous>:1:9';
     const exception = { type: 'object', subtype: 'error', description };
     expect(thrownIn({ exceptionDetails: { text: 'Uncaught', exception } })).toBe(
-      String.raw`Error: two\nlines`,
+      String.raw`Error: Missing input\n    at checkout\nTry again`,
     );
   });
 

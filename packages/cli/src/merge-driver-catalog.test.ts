@@ -122,6 +122,10 @@ describe('unit · mergeCatalogText', () => {
     test('a file that holds it twice is not merged', () => {
       const twice = `{ "${ESCAPED}": "a", "${RAW}": "b" }`;
       expect(both(at(ESCAPED), twice, at(ESCAPED))).toEqual([undefined, undefined]);
+      // Nor under a key the other side left as it was, which is taken as it stands.
+      const under = (menu: string, more = ''): string => `{ "menu": ${menu}${more} }`;
+      const added = under(at(ESCAPED), ', "top": "T"');
+      expect(both(under(at(ESCAPED)), under(twice), added)).toEqual([undefined, undefined]);
     });
   });
 

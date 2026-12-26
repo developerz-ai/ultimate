@@ -134,7 +134,7 @@ honoured. A GET query and a url-encoded body carry every line break as CRLF, as 
 | Answer | Result |
 |---|---|
 | a page of this surface, build and principal | swapped in |
-| a 4xx/5xx page to a GET, whatever rendered it (the framework's own error page carries no surface meta) | swapped in: a `load` that wrote and then threw is never run a second time. The next click is a real load. To a `refresh()`, a 429 or a 5xx changes nothing: [below](#refresh-is-the-same-page) |
+| a 4xx/5xx page to a GET, whatever rendered it (the framework's own error page carries no surface meta) | swapped in: a `load` that wrote and then threw is not run a second time by this visit. The next click is a real load. To a `refresh()`, a 429 or a 5xx changes nothing, and one that `scheduleRefresh()` asked for is asked for again later, its `load` with it: [below](#refresh-is-the-same-page) |
 | `204` + `x-ultimate-location`, same origin | followed as the router's next request (at most 5 hops), a refresh's as a refresh, or loaded when it names the URL just asked for |
 | `204` + `x-ultimate-location`, another origin | the browser goes there |
 | an empty `204` | nothing: the browser stays, as it does for a `204` navigation |
@@ -540,7 +540,7 @@ app imports; read `.code` when the two halves of an app may disagree on where th
 | announcer | the new title | not written |
 | a navigation already in flight | aborted by the newer one | kept: the refresh resolves and does nothing, since that navigation fetches fresh anyway |
 | an open modal | — | nothing is fetched; the modal and the page beneath stay |
-| a redirect to another page | followed | followed, and the page there lands as a navigation does: `<main>` and the new title. When that one fails, the page on screen stays |
+| a redirect to another page | followed | followed, and the page there lands as a navigation does: `<main>` and the new title. When that one is not reached, or answers a 429 or a 5xx, the page on screen stays; its 404 is shown |
 | no answer, a 429 or a 5xx (the server's, or an offline service worker's) | the server's error page, or the browser loads the URL | the page on screen stays as it is, typed text included. A scheduled one is asked for again: [below](#scheduling-a-refresh) |
 
 Proof: `packages/render/src/navigation-refresh.test.ts`, and in Chrome

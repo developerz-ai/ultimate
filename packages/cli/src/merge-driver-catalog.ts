@@ -5,7 +5,7 @@
 import { isJsonObject } from '@ultimat3/core';
 import type { JsonObject } from './json-merge';
 import { sortJsonDeep } from './json-merge';
-import { parseSpelled, printSpelled, readDeep, spellings } from './json-spelled';
+import { holdsTwins, parseSpelled, printSpelled, readDeep, spellings } from './json-spelled';
 
 const CONFLICT = Symbol('conflict');
 const ABSENT = Symbol('absent');
@@ -57,16 +57,12 @@ function spellingOf(key: string, base: Side, ours: Side, theirs: Side): string |
 
 function mergeObject(base: JsonObject, ours: JsonObject, theirs: JsonObject): unknown {
   const [b, o, t] = [sideOf(base), sideOf(ours), sideOf(theirs)];
-  // One key on two lines of one file: which of them stays is not this file's to say.
-  if (o.keys.size < Object.keys(ours).length || t.keys.size < Object.keys(theirs).length) {
-    return CONFLICT;
-  }
   const merged: [string, unknown][] = [];
   for (const key of new Set([...o.keys.keys(), ...t.keys.keys()])) {
     const value = mergeValue(b.value(key), o.value(key), t.value(key));
     if (value === CONFLICT) return CONFLICT;
     if (value === ABSENT) continue;
-    // Nor is it which of two new spellings stays.
+    // Which of two new spellings stays is not this file's to say.
     const spelled = spellingOf(key, b, o, t);
     if (spelled === undefined) return CONFLICT;
     merged.push([spelled, value]);
@@ -82,13 +78,15 @@ const isSortedDeep = (value: unknown): boolean =>
 
 /**
  * The merged catalog as `x g` prints one, every string as its side spelled it, or `undefined` when a
- * side is not JSON or two sides disagree on a key: the caller then merges the text, with markers.
+ * side is not JSON or holds one key on two lines, or two sides disagree on a key: the caller then merges the text, with markers.
  * Sorted where both sides were, which is every catalog a generator wrote, so the merge order leaves
  * no trace; a hand-grouped catalog keeps its order, the other side's new keys after it.
  */
 export function mergeCatalogText(base: string, ours: string, theirs: string): string | undefined {
   const [b, o, t] = [parsed(base), parsed(ours), parsed(theirs)];
   if (b === undefined || o === undefined || t === undefined) return undefined;
+  // Asked of the whole file: a side is also taken as it stands, a level at a time.
+  if (holdsTwins(o) || holdsTwins(t)) return undefined;
   const merged = mergeObject(b, o, t);
   if (merged === CONFLICT) return undefined;
   const value = isSortedDeep(o) && isSortedDeep(t) ? sortJsonDeep(merged) : merged;

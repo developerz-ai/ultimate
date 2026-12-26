@@ -39,6 +39,13 @@ export function readDeep(value: unknown): unknown {
 export const spellings = (side: JsonObject): ReadonlyMap<string, string> =>
   new Map(Object.keys(side).map((key) => [readSpelled(key), key]));
 
+/** Whether an object anywhere in `value` holds one key twice, in two spellings. */
+export const holdsTwins = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(holdsTwins)
+    : isJsonObject(value) &&
+      (spellings(value).size < Object.keys(value).length || Object.values(value).some(holdsTwins));
+
 /** `value` with its keys spelled as `like` spells them, where `like` has them. */
 export function keysSpelledAs(value: JsonObject, like: JsonObject): JsonObject {
   const known = spellings(like);
