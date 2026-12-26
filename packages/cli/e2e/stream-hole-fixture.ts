@@ -133,8 +133,9 @@ const broken = (response: Response): Response => {
     async pull(controller) {
       if (shellSent) {
         await failure;
-        await reader.cancel();
         controller.error(new TypeError('the connection died under the page'));
+        // Report the wire failure before cleanup: cancel may wait on the held upstream pull.
+        await reader.cancel();
         return;
       }
       const { done, value } = await reader.read();

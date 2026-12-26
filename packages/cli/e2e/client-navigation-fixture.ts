@@ -484,6 +484,12 @@ export async function start(path: string, on: E2eTab = tab): Promise<void> {
   await on.goto(`${base}${path}`);
   await on.waitFor('window.__xNavigation !== undefined', 'the router to start');
   await on.waitFor('document.querySelector("[data-x-mounted]") !== null', 'the islands to mount');
+  // Chrome estimates effectiveType from recent traffic, including this loaded test runner.
+  // These suites test intent and cache rules, not the slow-connection opt-out: declare that
+  // input before any hover, or an adaptive 2g estimate legitimately suppresses the request.
+  await on.evaluate(
+    `Object.defineProperty(navigator, 'connection', { configurable: true, value: { effectiveType: '4g', saveData: false } })`,
+  );
   await on.evaluate(MARK);
   ran.length = 0;
 }

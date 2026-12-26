@@ -16,8 +16,22 @@ const NOT_GRANTED =
 /** A profile whose push events the test reports, and what became of each push sent. */
 const delivery = () => {
   const browser = fake({ serviceWorkers: MIXED, pushesEnd: false });
+  const dispatchOnSend = new Set<string>();
   const deliver = pushDelivery({
-    connection: browser.connection,
+    connection: {
+      ...browser.connection,
+      send(method, params = {}, sessionId, deadlineMs) {
+        const answer = browser.connection.send(method, params, sessionId, deadlineMs);
+        if (
+          method === 'ServiceWorker.deliverPushMessage' &&
+          typeof params['data'] === 'string' &&
+          dispatchOnSend.delete(params['data'])
+        ) {
+          browser.emit(...pushEvent(ACTIVE, 'dispatched', params['data']), sessionId);
+        }
+        return answer;
+      },
+    },
     pageSessions: () => [TAB],
     timeoutMs: 5_000,
   });
@@ -38,8 +52,10 @@ const delivery = () => {
       ),
   };
   /** Sends `data` and answers once it is on its way: the push, and whether it has settled. */
-  const send = async (data: string, timeoutMs?: number) => {
+  const send = async (data: string, timeoutMs?: number, dispatched = false) => {
     const before = browser.calls.length;
+    // Dispatch before yielding to timers: a delayed drain can otherwise outlive the push's budget.
+    if (dispatched) dispatchOnSend.add(data);
     const state = { settled: false };
     const pushed = deliver(
       { origin: ORIGIN, data, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
@@ -221,13 +237,12 @@ describe('a push that does not end well is X_TEST_PUSH_EVENT_FAILED', () => {
   });
 
   test('one not over by the deadline says whether the worker was handed it', async () => {
-    const { report, send } = delivery();
+    const { send } = delivery();
     const unseen = await send('x', 60);
     expect((await refusal(unseen.pushed)).cause).toContain(
       'had not handed it the event within 60ms',
     );
-    const running = await send('y', 60);
-    report('dispatched', 'y');
+    const running = await send('y', 60, true);
     const late = await refusal(running.pushed);
     expect(late.cause).toContain('had not ended within 60ms');
     expect(late.fix).toContain('timeoutMs: 120 ');

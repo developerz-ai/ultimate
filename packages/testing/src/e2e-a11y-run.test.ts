@@ -2,7 +2,7 @@
 // suite already told, the re-read a navigation earns, only a loaded document read, and the
 // refusals — a port with no tree, an `allow` with no reason, a page that never loads. The real browser half is `e2e-a11y.e2e.test.ts`.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
 import type { A11yAllow } from './e2e-a11y-run';
@@ -410,9 +410,31 @@ describe('what the audit tells, and how long it waits', () => {
   // Review #1797: the audit stopped waiting on a stalled tree, and the tab went on describing
   // node after node of a page whose audit had already failed.
   test('a tree read the audit gave up on is told to stop: its request signal is aborted', async () => {
-    const { refused, asked } = await stalledAt('tree');
-    expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
-    expect(asked.map((request) => request.signal?.aborted)).toEqual([true]);
+    const { page } = pageWith([titled]);
+    const asked: AxTreeRequest[] = [];
+    // Spend the deadline only once the tree is requested. A delayed settle timer can otherwise
+    // consume the whole budget under load, testing settle refusal instead of tree cancellation.
+    const clock = spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const stalled: E2eBrowserPage = {
+        ...page,
+        accessibilityTree: (request) => {
+          asked.push(request);
+          clock.mockReturnValue(41);
+          return new Promise<never>(() => undefined);
+        },
+      };
+      const refused = await startA11yRun(stalled, [], new Set(), 40)
+        .check()
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
+      expect(asked.map((request) => request.signal?.aborted)).toEqual([true]);
+    } finally {
+      clock.mockRestore();
+    }
   }, 4_000);
 
   // Review #1797: an answer already in hand won the zero-delay timer once the deadline had

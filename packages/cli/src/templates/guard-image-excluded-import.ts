@@ -1,5 +1,5 @@
 // The `image-excluded-import` guard `x new` ships, REPORT ONLY: a file the production image ships
-// never imports a path `docker/Dockerfile.dockerignore` drops — the in-image module scan fails on it
+// never imports a path the selected build's ignore file drops: the in-image module scan fails on it
 // after the merge. The excluded set is read from the ignore file. Promoted from two apps' copies.
 
 import { guardCode } from './guard';
@@ -16,7 +16,7 @@ const source =
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
-// Why: \`docker/Dockerfile.dockerignore\` keeps \`docs/\`, the tests and whatever else the app lists
+// Why: the selected build's ignore file keeps \`docs/\`, the tests and whatever else the app lists
 // out of the build context, and the in-image \`x build --target prebuilt\` imports every module under
 // apps/ and packages/ — so one shipped file reaching into an excluded path fails the publish AFTER
 // the merge, where the local gate (which has every directory) cannot see it. The excluded set is
@@ -38,7 +38,9 @@ export function excludedImports(
   ignored: (path: string) => boolean,
   resolve: Resolve,
   devOnly: ReadonlySet<string> = new Set(),
+  provenance: ImageSource = { path: DOCKERIGNORE, selection: 'fallback' },
 ): readonly Finding[] {
+  const ignoreSource = sourceLabel(provenance);
   const known = new Set(files.map((file) => file.path));
   const findings: Finding[] = [];
   for (const file of files) {
@@ -52,8 +54,8 @@ export function excludedImports(
       const at = \`\${file.path}:\${lineOf(text, index)}\`;
       findings.push({
         code: CODE,
-        cause: \`\${at} imports '\${spec}' (\${excluded}), which \${DOCKERIGNORE} keeps out of the production image, and the image ships this file: its \\\`x build --target prebuilt\\\` fails on the import and nothing is published\`,
-        fix: \`if \${file.path} is test support, rename it to *.test.ts or add it to \${DOCKERIGNORE}; if the image needs it, move what it uses out of \${excluded} into apps/ or packages/ — then: x verify --only boundaries\`,
+        cause: \`\${at} imports '\${spec}' (\${excluded}), which \${ignoreSource} keeps out of the production image, and the image ships this file: its \\\`x build --target prebuilt\\\` fails on the import and nothing is published\`,
+        fix: \`if \${file.path} is test support, rename it to *.test.ts or add it to \${ignoreSource}; if the image needs it, move what it uses out of \${excluded} into apps/ or packages/; then: x verify --only boundaries\`,
         at,
       });
     }
@@ -68,7 +70,7 @@ export const guard: Guard = {
   async check(_root, sources) {
     const image = await imageOf(sources);
     if (image === undefined) return [];
-    return excludedImports(image.files, image.ignored, resolverOf(image), image.devOnly);
+    return excludedImports(image.files, image.ignored, resolverOf(image), image.devOnly, image.source);
   },
 };
 `;

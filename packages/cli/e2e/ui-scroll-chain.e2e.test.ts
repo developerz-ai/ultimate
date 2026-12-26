@@ -132,9 +132,17 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
       }
     };
     const visit = async (query: string): Promise<void> => {
+      // Page.navigate acknowledges the request before replacing the old document. Its completed
+      // mount must not satisfy this visit's readiness check and send the wheel to a departing page.
+      await read('window.__done = false');
       await call('Page.navigate', { url: `http://localhost:${String(server?.port)}/${query}` });
       await until('window.__done === true', 'the island to mount');
       expect(JSON.parse(String(await read('JSON.stringify(window.__errors)')))).toEqual([]);
+      // Mount completion precedes paint: wheel hit testing runs on the compositor's layout, not
+      // the DOM geometry Runtime.evaluate can already see.
+      await read(
+        'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+      );
     };
     /** A wheel at the middle of `selector`'s top edge region, as a person's pointer sends it. */
     const wheelOver = async (selector: string): Promise<void> => {

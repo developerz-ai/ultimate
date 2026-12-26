@@ -115,6 +115,12 @@ Every package (1).
 |---|---|---|
 | 1 | `engines.bun` `>=1.5.0`, `REQUIRED_BUN`, the scaffold's images | you run any Bun below 1.5.0 anywhere: `x` and `x doctor` refuse it with `X_BUN_VERSION`. Step 1 |
 
+### Unreleased: not breaking, but you will see it
+
+| You have | What you see | What to do |
+|---|---|---|
+| the shipped guards `fixture-in-image` and `image-excluded-import`, with a custom build Dockerfile (pending 33.4.0 notes, not released) | both select that Dockerfile's adjacent `<Dockerfile>.dockerignore`, even if empty, ahead of the app-root build context's `.dockerignore`; when the specific file is absent, they use that root ignore, never another Dockerfile's ignore. Rules are never merged. Supported literal workflow declarations (`docker build`, `docker buildx build` or `docker/build-push-action`) establish selection only for an app-root context. With no build declarations, a sole on-disk Dockerfile is inferred and findings say so. Dynamic or conflicting declarations and non-root or remote contexts remain uncertain: fallback uses `docker/Dockerfile.dockerignore` first, then the root `.dockerignore` if a build declaration or Dockerfile exists. Every fallback finding names the actual ignore file read and labels it `assumed fallback, build selection uncertain`, not proof of the image's contents. No applicable ignore means no findings from either guard | installing the updated CLI updates the built-ins. A vendored copy under `guards/` runs instead and keeps its old behavior. `x upgrade` migrates copies when crossing 31.28.0; after that, follow the removal command printed by `x doctor` for `X_GUARD_VENDORED`. For an uncertain selection, check the named fallback against the real build before changing ignore rules |
+
 ### 33.4.0: not breaking, but you will see it
 
 | You have | What you see | What to do |

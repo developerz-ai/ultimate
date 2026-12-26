@@ -14,6 +14,65 @@ const IMAGE = {
 };
 
 describe('unit · shipped guard · fixture-in-image', () => {
+  test('a literal workflow selects its specific ignore, not the scaffold or root rules', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      '.github/workflows/image.yml': 'steps:\n  - run: docker build -f deploy/web.Dockerfile .\n',
+      'deploy/web.Dockerfile': 'FROM scratch\n',
+      'deploy/web.Dockerfile.dockerignore': 'apps/web/fixtures\n',
+      '.dockerignore': 'apps\n',
+      'apps/web/fixtures/data.ts': "import '@ultimat3/testing';\n",
+      'apps/web/app/live.ts': "import '@ultimat3/testing';\n",
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.warnings.map((finding) => finding.at)).toEqual(['apps/web/app/live.ts:1']);
+    expect(report.warnings[0]?.cause).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(report.warnings[0]?.fix).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(report.warnings[0]?.cause).not.toContain('uncertain');
+  });
+
+  test('a sole Dockerfile is inferred, including buildx --file and normalized paths', async () => {
+    for (const workflow of [
+      '',
+      'steps:\n  - run: docker buildx build --file=./deploy/web.Dockerfile .\n',
+      'steps:\n  - run: docker build -f deploy/web.Dockerfile --build-arg "BUILD_ID=$SHA" -t "$SHORT" -t "$FULL" .\n',
+    ]) {
+      const report = await shippedGuardReport('fixture-in-image', {
+        ...IMAGE,
+        '.github/workflows/image.yaml': workflow,
+        'deploy/web.Dockerfile': 'FROM scratch\n',
+        'deploy/web.Dockerfile.dockerignore': '',
+        'apps/web/app/live.ts': "import '@ultimat3/testing';\n",
+      });
+      expect(report.warnings).toHaveLength(1);
+      expect(report.warnings[0]?.cause).toContain('deploy/web.Dockerfile.dockerignore');
+      expect(report.warnings[0]?.cause).not.toContain('uncertain');
+      if (workflow === '') expect(report.warnings[0]?.cause).toContain('inferred');
+    }
+  });
+
+  test('dynamic, conflicting and non-root builds explicitly assume the legacy ignore', async () => {
+    for (const command of [
+      'docker build -f $DOCKERFILE .',
+      'docker build -f deploy/web.Dockerfile .\n  - run: docker build -f Dockerfile .',
+      'docker build -f deploy/web.Dockerfile deploy',
+      'docker build -f deploy/web.Dockerfile https://example.com/repo.git',
+      'docker build -f ../Dockerfile .',
+    ]) {
+      const report = await shippedGuardReport('fixture-in-image', {
+        ...IMAGE,
+        '.github/workflows/image.yml': `steps:\n  - run: ${command}\n`,
+        'deploy/web.Dockerfile': 'FROM scratch\n',
+        'deploy/web.Dockerfile.dockerignore': 'apps\n',
+        'apps/web/app/live.ts': "import '@ultimat3/testing';\n",
+      });
+      expect(report.warnings).toHaveLength(1);
+      expect(report.warnings[0]?.cause).toContain('docker/Dockerfile.dockerignore');
+      expect(report.warnings[0]?.cause).toContain('uncertain');
+      expect(report.warnings[0]?.fix).toContain('uncertain');
+    }
+  });
+
   test('a shipped value import of a devDependency or a test file is X_FIXTURE_IN_IMAGE, a warning', async () => {
     const report = await shippedGuardReport('fixture-in-image', {
       ...IMAGE,

@@ -82,8 +82,10 @@ describe('a dial given up on', () => {
 
     // And the server ending whatever it still holds of them is no news to the healthy client.
     for (const socket of quiet) socket.end();
-    // real-clock: a re-dial on loopback lands in single-digit milliseconds
-    await Bun.sleep(100);
+    // A round trip on the surviving connection proves it still serves after the old dials end.
+    // A fixed pause only guesses when loopback and the status iterator have caught up.
+    await client.flush();
+    await turns();
     expect(events).toEqual(['dropped', 'back']);
     expect(server.accepted()).toBe(5);
     expect(client.connected).toBe(true);

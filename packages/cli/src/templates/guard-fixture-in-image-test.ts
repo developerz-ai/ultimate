@@ -46,6 +46,23 @@ unitTest('the dockerignore predicate reads globs, directories and exact paths', 
   expect(IGNORE('apps/web/.env.local')).toBe(true);
 });
 
+unitTest('custom ignore provenance names the file and marks fallback uncertainty', () => {
+  for (const selection of ['workflow', 'fallback'] as const) {
+    const findings = testImportsInImage(
+      [{ path: 'apps/web/app/a.ts', source: "import '@ultimat3/testing';" }],
+      IGNORE,
+      DEV,
+      undefined,
+      { path: 'deploy/web.Dockerfile.dockerignore', selection },
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.cause).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(findings[0]?.fix).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(findings[0]?.cause.includes('uncertain')).toBe(selection === 'fallback');
+    expect(findings[0]?.fix.includes('uncertain')).toBe(selection === 'fallback');
+  }
+});
+
 unitTest(
   'type-only imports, dropped files, tool inputs, dependencies and comments never count',
   () => {

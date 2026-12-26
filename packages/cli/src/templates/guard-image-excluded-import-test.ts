@@ -63,6 +63,23 @@ unitTest('shipped paths, packages, type imports, tests and comments never count'
   ).toEqual([]);
 });
 
+unitTest('custom ignore provenance names the file and marks fallback uncertainty', () => {
+  for (const selection of ['workflow', 'fallback'] as const) {
+    const findings = excludedImports(
+      [{ path: 'apps/web/app/a.ts', source: "import '../../../scripts/a';" }],
+      IGNORE,
+      RESOLVE,
+      undefined,
+      { path: 'deploy/web.Dockerfile.dockerignore', selection },
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.cause).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(findings[0]?.fix).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(findings[0]?.cause.includes('uncertain')).toBe(selection === 'fallback');
+    expect(findings[0]?.fix.includes('uncertain')).toBe(selection === 'fallback');
+  }
+});
+
 unitTest('a file that exists wins over a sibling the image drops', () => {
   const files = [
     { path: 'packages/db/src/a.ts', source: "import { x } from './testing';" },

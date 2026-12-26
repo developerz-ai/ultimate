@@ -21,6 +21,72 @@ const IMAGE = {
 };
 
 describe('unit · shipped guard · image-excluded-import', () => {
+  test('build-push-action selects its ignore and retains a genuine excluded-target warning', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      ...IMAGE,
+      '.github/workflows/image.yml':
+        'steps:\n  - uses: docker/build-push-action@v6\n    with:\n      context: .\n      file: deploy/web.Dockerfile\n',
+      'deploy/web.Dockerfile': 'FROM scratch\n',
+      'deploy/web.Dockerfile.dockerignore': 'apps/web/fixtures\nscripts\n',
+      '.dockerignore': 'apps\n',
+      'apps/web/fixtures/data.ts': "import { fake } from '@app/db/testing';\n",
+      'apps/web/app/live.ts': "import { seed } from '@app/tools/seed';\n",
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.warnings.map((finding) => finding.at)).toEqual(['apps/web/app/live.ts:1']);
+    expect(report.warnings[0]?.cause).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(report.warnings[0]?.fix).toContain('deploy/web.Dockerfile.dockerignore');
+    expect(report.warnings[0]?.cause).not.toContain('uncertain');
+  });
+
+  test('root ignore is used only when the selected specific file is absent, not empty', async () => {
+    for (const specific of [false, true]) {
+      const report = await shippedGuardReport('image-excluded-import', {
+        ...IMAGE,
+        '.github/workflows/image.yml':
+          'steps:\n  - run: docker build --file deploy/web.Dockerfile .\n',
+        'deploy/web.Dockerfile': 'FROM scratch\n',
+        '.dockerignore': 'scripts\n',
+        ...(specific ? { 'deploy/web.Dockerfile.dockerignore': '' } : {}),
+        'apps/web/app/live.ts': "import { seed } from '@app/tools/seed';\n",
+      });
+      expect(report.warnings).toHaveLength(specific ? 0 : 1);
+      if (!specific) {
+        expect(report.warnings[0]?.cause).toContain('.dockerignore');
+        expect(report.warnings[0]?.cause).not.toContain('Dockerfile.dockerignore');
+        expect(report.warnings[0]?.fix).not.toContain('Dockerfile.dockerignore');
+      }
+    }
+  });
+
+  test('multiple Dockerfiles and dynamic actions use a deterministic, explicitly uncertain fallback', async () => {
+    for (const workflow of [
+      '',
+      'steps:\n  - uses: docker/build-push-action@v6\n    with:\n      context: .\n      file: ${{ matrix.file }}\n',
+    ]) {
+      const report = await shippedGuardReport('image-excluded-import', {
+        ...IMAGE,
+        '.github/workflows/image.yml': workflow,
+        'deploy/z.Dockerfile': 'FROM scratch\n',
+        'deploy/a.Dockerfile': 'FROM scratch\n',
+        'deploy/a.Dockerfile.dockerignore': 'apps\n',
+        'apps/web/app/live.ts': "import { seed } from '@app/tools/seed';\n",
+      });
+      expect(report.warnings).toHaveLength(1);
+      expect(report.warnings[0]?.cause).toContain('docker/Dockerfile.dockerignore');
+      expect(report.warnings[0]?.cause).toContain('uncertain');
+      expect(report.warnings[0]?.fix).toContain('uncertain');
+    }
+  });
+
+  test('no image or applicable ignore remains silent', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      'deploy/web.Dockerfile': 'FROM scratch\n',
+      'apps/web/app/live.ts': "import '../../../scripts/seed';\n",
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+
   test('an import the image drops is X_IMAGE_EXCLUDED_IMPORT at its line, a warning', async () => {
     const report = await shippedGuardReport('image-excluded-import', {
       ...IMAGE,

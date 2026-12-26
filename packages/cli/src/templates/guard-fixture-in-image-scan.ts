@@ -14,8 +14,21 @@ const DOCKERIGNORE_READER = readFileSync(
 
 export const IMAGE_SCAN_SOURCE = `${DOCKERIGNORE_READER}
 ${TS_BLANK_SOURCE}
-/** The ignore file BuildKit reads for \`docker/Dockerfile\`: what it drops, the image never has. */
+/** Legacy fallback only; known builds select their own ignore file. */
 export const DOCKERIGNORE = 'docker/Dockerfile.dockerignore';
+
+export interface ImageSource {
+  readonly path: string;
+  readonly selection: 'workflow' | 'inferred' | 'fallback';
+}
+
+/** Escaped even for pure-helper callers supplying a path not read through GuardSources. */
+const sourceLabel = (source: ImageSource): string => {
+  const path = JSON.stringify(source.path).slice(1, -1);
+  return source.selection === 'fallback'
+    ? path + ' (assumed fallback, build selection uncertain)'
+    : source.selection === 'inferred' ? path + ' (Dockerfile inferred)' : path;
+};
 
 export interface ScriptFile {
   /** App-root-relative POSIX path, so the finding names the file an author opens. */
@@ -214,6 +227,7 @@ export interface WorkspacePackage {
 
 /** What the image is: the files it ships, what it drops, and the packages it does not install. */
 export interface Image {
+  readonly source: ImageSource;
   readonly files: readonly ScriptFile[];
   readonly ignored: (path: string) => boolean;
   /** Packages a devDependency somewhere and a dependency nowhere: \`--production\` skips them. */
@@ -223,9 +237,105 @@ export interface Image {
   readonly paths: Readonly<Record<string, readonly string[]>>;
 }
 
+/** Only literal app-relative paths; never let a workflow value become a glob or an absolute read. */
+const buildPath = (value: string): string | undefined =>
+  /^[a-zA-Z0-9_./-]+$/.test(value) && !value.startsWith('/')
+    ? normal(value)
+    : undefined;
+
+const unquote = (value: string): string =>
+  /^(?:'[^']*'|"[^"]*")$/.test(value) ? value.slice(1, -1) : value;
+
+/** A deliberately small shell subset: literal flags and one context, no execution or expansion. */
+function commandDockerfile(command: string): string | undefined {
+  const tokens = (command.match(/'[^']*'|"[^"]*"|[^\\s]+/g) ?? []).map(unquote);
+  if (/[;|&<>\u0060]/.test(command) || command.includes('$(')) return undefined;
+  let file = 'Dockerfile';
+  let hasFile = false;
+  let context: string | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? '';
+    if (token === '-f' || token === '--file') {
+      if (hasFile) return undefined;
+      hasFile = true;
+      file = tokens[++i] ?? '';
+    } else if (token.startsWith('--file=')) {
+      if (hasFile) return undefined;
+      hasFile = true;
+      file = token.slice(7);
+    } else if (['-t', '--tag', '--platform', '--target', '--build-arg', '--label'].includes(token)) {
+      const value = tokens[++i];
+      // Tags and build arguments may expand without changing either selection path.
+      if (value === undefined || value.startsWith('-')) return undefined;
+    } else if (['--push', '--load', '--no-cache', '--pull'].includes(token)) {
+      continue;
+    } else if (token.startsWith('-') || context !== undefined) {
+      return undefined;
+    } else {
+      context = token;
+    }
+  }
+  return context !== undefined && buildPath(context) === '' ? buildPath(file) : undefined;
+}
+
+/**
+ * Static workflow declarations only: literal docker build/buildx lines or build-push-action fields.
+ * Only app-root contexts are authoritative. Shell control, expansions in paths, continuations,
+ * duplicate declarations and shifted working directories stay uncertain; no workflow is executed.
+ * With no declarations, a sole on-disk Dockerfile is inferred. Otherwise use legacy, then root,
+ * without merging rules, and label every resulting finding as an assumption.
+ */
+async function selectedIgnore(sources: GuardSources): Promise<
+  { readonly path: string; readonly text: string; readonly selection: ImageSource['selection'] } | undefined
+> {
+  const builds: (string | undefined)[] = [];
+  for (const workflow of await sources.files('.github/workflows/*.{yml,yaml}')) {
+    const text = workflow.text;
+    const shifted = /working-directory\\s*:|\\bcd\\s/.test(text);
+    for (const line of text.split('\\n')) {
+      if (line.trimStart().startsWith('#')) continue;
+      const command = /\\bdocker\\s+(?:buildx\\s+)?build\\s+(.+)/.exec(line);
+      if (command !== null) {
+        // The command must start the run value or a block line, never follow other shell code.
+        const prefix = line.slice(0, command.index).trim().replace(/^-\\s*/, '').replace(/^run:\\s*/, '');
+        builds.push(shifted || prefix !== '' ? undefined : commandDockerfile(command[1] ?? ''));
+      }
+    }
+    for (const action of text.matchAll(/uses:\\s*docker\\/build-push-action@[^\\n]+([\\s\\S]*?)(?=\\n\\s*-\\s|\\n\\S|$)/g)) {
+      const block = action[1] ?? '';
+      const field = (name: string): string | undefined => {
+        const values = [...block.matchAll(new RegExp('^\\\\s*' + name + ':\\\\s*([^\\\\n]*)$', 'gm'))];
+        return values.length === 1 ? unquote(values[0]?.[1]?.trim() ?? '') : undefined;
+      };
+      const context = field('context');
+      const file = field('file') ?? (/^\\s*file:/m.test(block) ? '' : 'Dockerfile');
+      builds.push(!shifted && context !== undefined && buildPath(context) === '' ? buildPath(file) : undefined);
+    }
+  }
+  const dockerfiles = (await sources.files('**/*Dockerfile*')).filter(
+    (file) => /(?:^|\\/)(?:Dockerfile(?:\\.[^/]+)?|[^/]+\\.Dockerfile)$/.test(file.path) && !file.path.endsWith('.dockerignore'),
+  );
+  const distinct = [...new Set(builds)];
+  const selected = builds.length > 0
+    ? distinct.length === 1 ? distinct[0] : undefined
+    : dockerfiles.length === 1 ? dockerfiles[0]?.path : undefined;
+  if (selected !== undefined && buildPath(selected) === selected && (await sources.files(selected)).length === 1) {
+    const [specific] = await sources.files(selected + '.dockerignore');
+    const [root] = specific === undefined ? await sources.files('.dockerignore') : [];
+    const ignore = specific ?? root;
+    // A known build without an ignore must never inherit unrelated scaffold rules.
+    return ignore === undefined ? undefined : { ...ignore, selection: builds.length > 0 ? 'workflow' : 'inferred' };
+  }
+  const [legacy] = await sources.files(DOCKERIGNORE);
+  const [root] = legacy === undefined && (builds.length > 0 || dockerfiles.length > 0)
+    ? await sources.files('.dockerignore') : [];
+  const ignore = legacy ?? root;
+  return ignore === undefined ? undefined : { ...ignore, selection: 'fallback' };
+}
+
 /** The image, read through the run's one walk; \`undefined\` when the app builds none. */
 export async function imageOf(sources: GuardSources): Promise<Image | undefined> {
-  const [ignore] = await sources.files(DOCKERIGNORE);
+  const ignore = await selectedIgnore(sources);
   if (ignore === undefined) return undefined;
   const files: ScriptFile[] = [];
   // ONE glob per root: a brace alternative holding a \`/\` matches nothing on Bun 1.4.
@@ -271,6 +381,7 @@ export async function imageOf(sources: GuardSources): Promise<Image | undefined>
     if (Array.isArray(targets)) paths[key] = targets.filter((t) => typeof t === 'string');
   }
   return {
+    source: { path: ignore.path, selection: ignore.selection },
     files,
     ignored: ignoredBy(ignore.text),
     devOnly: new Set([...dev].filter((name) => !prod.has(name))),
