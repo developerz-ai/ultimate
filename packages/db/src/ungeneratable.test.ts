@@ -9,7 +9,7 @@ import type {
   EntityDescriptionLike,
   IndexDescriptionLike,
 } from './entity-shape';
-import { generateMigration } from './generate';
+import { generateMigration, snapshotOf } from './generate';
 import type { SchemaDescription } from './introspect';
 import { tenantPoliciesIn } from './row-security-written';
 import { stripSqlNoise } from './sql-noise';
@@ -348,6 +348,15 @@ describe('unit · the generatable list is the generators own output', () => {
     partition: { column: 'at', interval: 'month', ahead: 2 },
   };
 
+  // A column with everything that is named after it: an index, and a CHECK of its own.
+  const notes = (name: string): EntityDescriptionLike => ({
+    name: 'Note',
+    table: 'notes',
+    primaryKey: ['id'],
+    columns: [id, column(name, { check: `"${name}" <> ''` })],
+    indexes: [index(`notes_${name}_idx`, [name])],
+  });
+
   const corpus = (): readonly string[] => {
     const migration = generateMigration({
       entities: [posts, fresh, plainView, totals, lifecycle, ledger, events],
@@ -360,7 +369,7 @@ describe('unit · the generatable list is the generators own output', () => {
         ],
       },
       current: before,
-      name: 'every form',
+      name: 'drop legacy',
       now: new Date('2026-01-01T00:00:00.000Z'),
       allowDestructive: true,
       rollingUnsafe: true,
@@ -372,7 +381,19 @@ describe('unit · the generatable list is the generators own output', () => {
     // The non-transactional step too: an index removal and a concurrent build land there, and a
     // corpus without it would hold `drop index concurrently` to no form at all.
     const later = migration.followUp;
-    return [migration.up, migration.down, ...(later === undefined ? [] : [later.up, later.down])];
+    const renamed = generateMigration({
+      entities: [notes('headline')],
+      current: snapshotOf([notes('title')]),
+      name: 'rename title to headline',
+      rollingUnsafe: true,
+    });
+    return [
+      migration.up,
+      migration.down,
+      ...(later === undefined ? [] : [later.up, later.down]),
+      renamed.up,
+      renamed.down,
+    ];
   };
 
   test('nothing generateMigration emits is reported — a false positive on our own output', () => {

@@ -2,12 +2,16 @@
 // recorded on the snapshot so a second run writes nothing, and dropped when the flag goes off.
 
 import { describe, expect, test } from 'bun:test';
+import { declaredSchema } from './drift';
 import type { EntityDescriptionLike } from './entity-shape';
-import { generateMigration } from './generate';
+import { type GeneratedMigration, generateMigration } from './generate';
 import type { RowSecurityOption } from './generate-row-security';
 import { findTable, type SchemaDescription } from './introspect';
+import { SCHEMA_LOCKDOWN_SQL } from './row-security';
 import { snapshotJson } from './snapshot-json';
 import { parseSnapshot } from './snapshot-parse';
+import { statementsOf } from './statement-split';
+import { ungeneratableStatements } from './ungeneratable';
 
 const col = (column: string, kind: string, primaryKey = false) => ({
   property: column,
@@ -62,7 +66,36 @@ describe('x db gen · row security', () => {
     expect(recorded === undefined ? undefined : findTable(recorded, 'posts')?.rowSecurity).toBe(
       true,
     );
-    expect(gen(recorded ?? initial, ON).up.trim()).toBe('');
+    expect(gen({ ...(recorded ?? initial), schemaLocked: true }, ON).up.trim()).toBe('');
+  });
+
+  test('who may create in the schema is settled once, first, and again when a release changes it', () => {
+    const next = (...migrations: readonly GeneratedMigration[]): GeneratedMigration =>
+      gen(declaredSchema(migrations) ?? initial, ON);
+    const migration = gen(initial, ON);
+    expect(statementsOf(migration.up)[0]).toBe(SCHEMA_LOCKDOWN_SQL.slice(0, -1));
+    expect(ungeneratableStatements(migration.up)).toEqual([]);
+    expect(next(migration).up).toBe('');
+    // A checkout with the other line ending holds the same block.
+    expect(next({ ...migration, up: migration.up.replaceAll('\n', '\r\n') }).up).toBe('');
+    // An app of an earlier release has its policies and not this; one text of it is replaced once.
+    const before = { ...migration, up: migration.up.replace(SCHEMA_LOCKDOWN_SQL, () => '') };
+    const older = {
+      ...migration,
+      up: migration.up.replace('for pass in 1..2', 'for pass in 1..3'),
+    };
+    for (const app of [before, older]) {
+      const step = next(app);
+      expect(statementsOf(step.up)).toEqual([SCHEMA_LOCKDOWN_SQL.slice(0, -1)]);
+      // Rolled back, the right stays taken away: nothing of the release's needs it.
+      expect(step.down).toBe('');
+      expect(next(app, { ...step, id: `${step.id}_1` }).up).toBe('');
+    }
+  });
+
+  test('no tenant table, or the flag off: not a word about the schema', () => {
+    expect(gen(initial, { enabled: true, tenants: [] }).up).toBe('');
+    expect(gen({ tables: [] }, { enabled: false, tenants: ON.tenants }).up).not.toContain('do $');
   });
 
   test('flag off (or absent) on a recorded table: the policy is dropped and down restores it', () => {

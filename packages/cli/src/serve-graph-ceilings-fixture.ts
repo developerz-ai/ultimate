@@ -460,8 +460,14 @@
  * of the page would put a promise into each answer.
  * raised 1096 → 1097, measured 1097 (2026-12-25, #1937): `db/src/snapshot-change.ts`, a migration's
  * sidecar as what it changed, which the release phase reads back to the schema it checks against.
+ * raised 1097 → 1106, measured 1106 (2026-12-26, sweep round 4, new files named against main): nine, all db:
+ * partitions a role that owns nothing may ask for (`partition-function.ts`, `partition-written.ts`) and why it
+ * was refused (`partition-refused.ts`: loaded lazily, it cost every island's chunk 750 B), a renamed column
+ * kept (`column-rename.ts`, `rename-answer.ts`, `column-names.ts`), an index name that moves to another table
+ * (`index-name-moved.ts`), what was granted on a rebuilt view (`view-grants.ts`), and a schema closed before
+ * the migration that needs it so (`schema-closed.ts`).
  */
-export const MIGRATE_CEILING = 1097;
+export const MIGRATE_CEILING = 1106;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

@@ -1,0 +1,175 @@
+// What a migration's name answers for and what it leaves open (`rename-answer.ts`): an answer given
+// once stays in every line printed after it, a slip is told, and two tables are told apart.
+
+import { describe, expect, test } from 'bun:test';
+import { UltimateError } from '@ultimat3/core';
+import type { EntityDescriptionLike } from './entity-shape';
+import { type GeneratedMigration, generateMigration, snapshotOf } from './generate';
+import { AT, tableOf, textColumn, uuidColumn } from './rolling-fixture';
+
+interface Asked {
+  readonly before: readonly EntityDescriptionLike[];
+  readonly after: readonly EntityDescriptionLike[];
+  readonly name: string;
+  readonly rollingUnsafe?: boolean;
+  readonly allowDestructive?: boolean;
+}
+
+const gen = ({ before, after, ...rest }: Asked): GeneratedMigration =>
+  generateMigration({ entities: after, current: snapshotOf(before), now: AT, ...rest });
+
+const refused = (asked: Asked): UltimateError => {
+  try {
+    gen(asked);
+  } catch (error) {
+    if (error instanceof UltimateError) return error;
+    throw error;
+  }
+  return expect.unreachable('expected a refusal');
+};
+
+const required = { notNull: true };
+const posts = (...names: readonly string[]): EntityDescriptionLike =>
+  tableOf(
+    'posts',
+    names.map((name) => textColumn(name, required)),
+  );
+const RENAME = 'rename title to headline';
+
+/** Every `x db gen …` command in a printed line, as the migration's name and its two flags. */
+const printedRuns = (fix: string) =>
+  [...fix.matchAll(/x db gen "([^"]+)"((?: --[a-z-]+)*)/g)].map(([, name = '', flags = '']) => ({
+    name,
+    ...(flags.includes('--rolling-unsafe') ? { rollingUnsafe: true } : {}),
+    ...(flags.includes('--allow-destructive') ? { allowDestructive: true } : {}),
+  }));
+
+describe('unit · the answer a migration`s name gives', () => {
+  test('what was answered already stays in every line it prints', () => {
+    const before = [posts('title', 'body', 'note')];
+    const after = [posts('headline', 'content')];
+    const answer = (name: string) =>
+      printedRuns(refused({ before, after, name, rollingUnsafe: true }).fix);
+    const [kept, dropped] = answer('rename title to headline, drop note');
+    expect(kept?.name).toBe('rename title to headline, body to content, drop note');
+    expect(dropped).toEqual({
+      name: 'rename title to headline, drop note, body',
+      rollingUnsafe: true,
+    });
+    const { up } = gen({
+      before,
+      after,
+      ...dropped,
+      name: dropped?.name ?? '',
+      allowDestructive: true,
+    });
+    expect(up).toContain('rename column "title" to "headline"');
+    expect(up).toContain('drop column "body"');
+    expect(up).toContain('drop column "note"');
+    // And in the line that only asks for the flag.
+    const flagless = refused({
+      before,
+      after: [posts('headline')],
+      name: 'rename title to headline, drop body, note',
+    });
+    expect(printedRuns(flagless.fix)[0]?.name).toBe('rename title to headline, drop body, note');
+  });
+
+  test('a column called like one of the two verbs is answered for all the same', () => {
+    const before = [posts('body', 'drop', 'rename')];
+    const after = [posts('content', 'archived')];
+    const both = refused({ before, after, name: 'rename body to content', rollingUnsafe: true });
+    expect(both.cause).toContain('"drop" left "posts"');
+    const name = 'rename body to content, drop to archived, drop rename';
+    const { up } = gen({ before, after, name, rollingUnsafe: true, allowDestructive: true });
+    expect(up.split('\n')).toEqual([
+      'alter table "posts" rename column "body" to "content";',
+      'alter table "posts" rename column "drop" to "archived";',
+      'alter table "posts" drop column "rename";',
+    ]);
+    // What is printed is read back as it was meant.
+    const flagless = refused({ before, after, name, allowDestructive: true });
+    expect(printedRuns(flagless.fix)[0]?.name).toBe(name);
+    const dropped = 'drop body, drop, rename';
+    expect(
+      gen({ before, after, name: dropped, rollingUnsafe: true, allowDestructive: true }).up,
+    ).not.toContain('rename column');
+  });
+
+  test('a rename offered in place of one table`s drop keeps what was said of the other', () => {
+    const notes = (name: string) => tableOf('notes', [textColumn(name)]);
+    const before = [posts('title'), notes('title')];
+    const after = [posts('headline'), notes('subject')];
+    for (const asked of ['drop posts.title, drop notes.title', 'drop title']) {
+      const [run] = printedRuns(refused({ before, after, name: asked, rollingUnsafe: true }).fix);
+      expect(run?.name).toBe('rename posts.title to headline, drop notes.title');
+      const { up } = gen({ before, after, ...run, name: run?.name ?? '', allowDestructive: true });
+      expect(up).toContain('alter table "posts" rename column "title" to "headline"');
+      expect(up).toContain('alter table "notes" drop column "title"');
+    }
+  });
+
+  test('two tables that lose a column of one name to two fates are told apart', () => {
+    const notes = (name: string) => tableOf('notes', [textColumn(name)]);
+    const before = [posts('title'), notes('title')];
+    const after = [posts('headline'), notes('subject')];
+    const run = printedRuns(refused({ before, after, name: 'x' }).fix)[0];
+    expect(run?.name).toBe('rename posts.title to headline, notes.title to subject');
+    const { up } = gen({ before, after, ...run, name: run?.name ?? '' });
+    expect(up).toBe(
+      'alter table "posts" rename column "title" to "headline";\nalter table "notes" rename column "title" to "subject";',
+    );
+    // The name alone is every table's: where one of them has no such column, the line says whose.
+    const plain = refused({ before, after, name: RENAME, rollingUnsafe: true });
+    expect(printedRuns(plain.fix)[0]?.name).toBe(
+      'rename posts.title to headline, notes.title to <column>',
+    );
+    const both = gen({
+      before,
+      after: [posts('headline'), tableOf('notes')],
+      name: 'rename posts.title to headline, drop notes.title',
+      rollingUnsafe: true,
+      allowDestructive: true,
+    });
+    expect(both.up).toContain('alter table "notes" drop column "title"');
+  });
+
+  test('two new names for one column are refused, not the second one forgotten', () => {
+    const before = [posts('title', 'note')];
+    const after = [posts('headline', 'summary')];
+    const both = { rollingUnsafe: true, allowDestructive: true };
+    for (const name of [
+      'rename title to headline, title to summary',
+      'rename posts.title to headline, title to summary',
+    ]) {
+      const error = refused({ before, after, name: `${name}, drop note`, ...both });
+      expect(error.cause).toContain('"posts"."title" to "headline" and to "summary"');
+      expect(printedRuns(error.fix).map((each) => each.name)).toEqual([
+        'rename title to headline',
+        'rename title to summary',
+      ]);
+    }
+    // The same answer twice is one answer.
+    const twice = 'rename title to headline, posts.title to headline, drop note';
+    expect(gen({ before, after, name: twice, ...both }).up).toContain(
+      'rename column "title" to "headline"',
+    );
+  });
+
+  test('a slip in the old name is told, never taken for consent to drop the column it meant', () => {
+    const run = { rollingUnsafe: true } as const;
+    const both = { ...run, allowDestructive: true };
+    const after = [tableOf('posts', [uuidColumn('headline', { notNull: false })])];
+    const slip = { before: [posts('title')], after, name: 'rename titel to headline' };
+    for (const flags of [{}, run, both]) {
+      const error = refused({ ...slip, ...flags });
+      expect(error.cause).toContain('"titel"');
+      expect(error.cause).toContain('"posts"."title" left');
+      expect(printedRuns(error.fix).map((each) => each.name)).toEqual([
+        'rename title to <column>',
+        'drop title',
+      ]);
+    }
+    expect(gen({ ...slip, ...both, name: 'drop title' }).up).toContain('drop column "title"');
+  });
+});

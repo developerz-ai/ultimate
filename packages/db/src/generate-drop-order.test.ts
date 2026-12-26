@@ -11,6 +11,7 @@ import type {
 } from './entity-shape';
 import { unrestorableNote } from './foreign-key';
 import { generateMigration, snapshotOf } from './generate';
+import type { SchemaDescription } from './introspect';
 
 const column = (
   name: string,
@@ -174,6 +175,91 @@ describe('dropping a referenced table', () => {
     // The child, because the refusal walks the same order the drops would run in.
     expect(error.cause).toBe('dropping table "posts" discards every row and cannot be undone');
     expect(error.fix).toContain('--allow-destructive');
+  });
+
+  // Renaming an entity's table reads as one table gone and one new. The refusal printed only
+  // `--allow-destructive`, which deletes every row under the old name.
+  test('a table that arrives with the columns of the one that left: the fix that keeps the rows is first', () => {
+    const refusalFor = (
+      arriving: EntityDescriptionLike,
+      current: SchemaDescription = snapshotOf([authors, linked]),
+    ): { cause: string; fix: string } => {
+      try {
+        generateMigration({
+          entities: [authors, arriving],
+          current,
+          name: 'rename posts',
+          now: at,
+        });
+      } catch (error) {
+        return error as { cause: string; fix: string };
+      }
+      return expect.unreachable('a dropped table was not refused');
+    };
+    const renamed = refusalFor({ ...linked, name: 'Article', table: 'articles' });
+    expect(renamed.cause).toContain('"articles" is new in the same step with the same columns');
+    expect(renamed.fix).toStartWith("table: 'posts'   # in entity('Article', …)");
+    expect(renamed.fix).toContain('--allow-destructive');
+    // A retired column is still in the database and in no entity: it says nothing about a rename.
+    const before = snapshotOf([authors, linked]);
+    const retired: SchemaDescription = {
+      ...before,
+      tables: before.tables.map((table) =>
+        table.name === 'posts'
+          ? {
+              ...table,
+              columns: table.columns.map((each, at) =>
+                at === table.columns.length - 1 ? { ...each, name: 'legacy', retired: true } : each,
+              ),
+            }
+          : table,
+      ),
+    };
+    expect(refusalFor({ ...linked, name: 'Article', table: 'articles' }, retired).fix).toStartWith(
+      "table: 'posts'",
+    );
+    // A new table of its own is no rename: the plain refusal, as before.
+    const other = refusalFor({
+      name: 'Tag',
+      table: 'tags',
+      primaryKey: ['slug'],
+      columns: [column('slug', { primaryKey: true, notNull: true })],
+      indexes: [],
+    });
+    expect(other.cause).toBe('dropping table "posts" discards every row and cannot be undone');
+    expect(other.fix).toStartWith('x db gen ');
+  });
+
+  // `rename a to b` answers for a column. Under the flag the same words dropped the table.
+  test('a table the migration`s name calls renamed is refused, --allow-destructive or not', () => {
+    const [slug] = linked.columns;
+    const articles = {
+      ...linked,
+      name: 'Article',
+      table: 'articles',
+      columns: [slug ?? column('id')],
+    };
+    const generate = (name: string) =>
+      generateMigration({
+        entities: [authors, { ...articles, indexes: [] }],
+        current: snapshotOf([authors, linked]),
+        name,
+        now: at,
+        allowDestructive: true,
+      });
+    let refused: { code?: string; cause?: string; fix?: string } = {};
+    try {
+      generate('rename posts to articles');
+    } catch (error) {
+      refused = error as typeof refused;
+    }
+    expect(refused.code).toBe('X_MIGRATION_IRREVERSIBLE');
+    expect(refused.cause).toContain('the name of this migration calls it a rename');
+    expect(refused.fix).toStartWith("table: 'posts'   # in entity('Article', …)");
+    expect(refused.fix).toContain('x db gen "drop posts" --allow-destructive');
+    // Any other name, the one the fix prints included, is the consent it was.
+    expect(generate('drop posts').up).toContain('drop table "posts";');
+    expect(generate('rename posts to stories').up).toContain('drop table "posts";');
   });
 
   test('a self-referencing table needs no constraint drop of its own', () => {

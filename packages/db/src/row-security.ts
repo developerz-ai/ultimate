@@ -1,9 +1,10 @@
 // Single responsibility: the SQL of the database's own tenant guard — enable and FORCE row level
 // security on a tenant table, one policy reading the transaction-local `x.tenant` / `x.cross`, its
-// renewal, and the drop. Pure text: the generator emits it, the drift repair pastes it, the live
-// test runs it.
+// renewal, the drop, and who may create beside those tables. Pure text: the generator emits it, the
+// drift repair pastes it, the live test runs it.
 
 import { identifierUnsafe } from './errors';
+import { APP_ROLE } from './row-security-roles';
 import { identifier } from './sql';
 
 /** The one policy name, the same on every table: a policy name is unique per table. */
@@ -94,3 +95,130 @@ export function dropRowSecuritySql(table: string): readonly string[] {
     `alter table ${name} disable row level security;`,
   ];
 }
+
+/** The label of the block below: what says, in a migration's text, that it is this one. */
+export const SCHEMA_LOCKDOWN = 'ultimate_schema';
+/** How the block's refusal opens: what tells it from any other `raise` (`servingRoleOwns`). */
+export const SCHEMA_HELD = 'database.rowSecurity: a serving role owns';
+
+/**
+ * What each role owns in `homes` (a `name[]`), a superuser's and a `bypassrls` role's left out: any
+ * kind of object `pg_shdepend` records an owner for, and the casts on them, which have none. An
+ * extension's members are the extension's, and a column's sequence is its table's. `rank` is the
+ * order they can be dropped in. `kind` and `name` are as `drop <kind> <name>` spells them.
+ */
+export const ownedObjectsSql = (homes: string): string => `with owned as (
+    select d.classid, d.objid, d.refobjid as owner, n.oid as inside,
+      case o.type when 'statistics object' then 'statistics' else o.type end as kind, o.identity as name
+    from pg_shdepend d
+    join pg_database b on b.oid = d.dbid and b.datname = current_database()
+    join pg_roles r on r.oid = d.refobjid and not r.rolsuper and not r.rolbypassrls
+    cross join lateral pg_identify_object(d.classid, d.objid, d.objsubid) o
+    join pg_namespace n on quote_ident(n.nspname) = o.schema and n.nspname = any (${homes})
+    where d.refclassid = 'pg_authid'::regclass and d.deptype = 'o' and not exists (
+      select from pg_depend i where i.classid = d.classid and i.objid = d.objid
+      and (i.deptype = 'e' or (o.type = 'sequence' and i.deptype in ('a', 'i')))))
+  select e.owner, e.inside, e.kind, e.name, coalesce(array_position(array['view', 'materialized view',
+    'cast', 'operator class', 'operator family', 'operator', 'aggregate', 'function', 'procedure',
+    'statistics', 'foreign table', 'table', 'sequence'], e.kind), 99) as rank from (
+    select w.owner, w.inside, w.kind, w.name from owned w
+    union select h.owner, h.inside, 'cast', (pg_identify_object('pg_cast'::regclass, c.oid, 0)).identity
+      from pg_cast c join owned h on (h.classid = 'pg_proc'::regclass and h.objid = c.castfunc)
+        or (h.classid = 'pg_type'::regclass and h.objid in (c.castsource, c.casttarget))) e`;
+
+/**
+ * Whether `role` (an alias of `pg_roles`) is one the app serves with: `x_app`, or a role that may
+ * INSERT, by a grant to it or to a role it is in, into a table of `homes` that is under a policy or
+ * the framework's own, some of its columns alone included (`partitionLockdownSql` asks the same), or
+ * into each one `migrator` (an oid) will make: before the first of them there
+ * is only its default grant to go by. The one answer for the migration that stops at what it owns and
+ * for the doctor, which asks as another role.
+ */
+export const servesSql = (role: string, homes: string, migrator: string): string =>
+  `(${role}.rolname = '${APP_ROLE}' or exists (select from pg_class c cross join lateral (select c.relacl as acl
+          union all select t.attacl from pg_attribute t where t.attrelid = c.oid and not t.attisdropped) l, aclexplode(l.acl) a
+        where c.relnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes}))
+        and c.relkind in ('r', 'p') and (c.relrowsecurity or left(c.relname, 2) = 'x_')
+        and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> c.relowner
+        and pg_has_role(${role}.oid, a.grantee, 'MEMBER'))
+      or exists (select from pg_default_acl d, aclexplode(d.defaclacl) a
+        where d.defaclobjtype = 'r' and d.defaclrole = ${migrator}
+        and (d.defaclnamespace = 0 or d.defaclnamespace in (select n.oid from pg_namespace n where n.nspname = any (${homes})))
+        and a.privilege_type = 'INSERT' and a.grantee <> 0 and a.grantee <> d.defaclrole
+        and pg_has_role(${role}.oid, a.grantee, 'MEMBER')))`;
+
+/**
+ * CREATE on each schema of the migrator's path, taken from PUBLIC and from `x_app`. A migration names
+ * its functions and operators by name alone, so whoever may add objects beside them has a say in what
+ * the migrator runs. Every role holds it on a server upgraded from Postgres 14.
+ *
+ * Only the schema's owner, or a member of it, can take a right away. Any other migrator goes on and
+ * leaves a WARNING with the lines to run, which `x doctor` prints too: a client drops a notice. A
+ * role that was given the right by name keeps it. A migrator that had its own through PUBLIC alone
+ * gets it by name. Its path is narrowed first, for `partitionLockdownSql`'s reason.
+ *
+ * Before that, and whoever may create there, it looks at what is in those schemas already. A serving
+ * role (`servesSql`) is to own nothing in them. What one does own ends the migration here, before its first change (`servingRoleOwns` is what the operator reads). What
+ * another role made there through PUBLIC is only named, in a WARNING.
+ *
+ * On its own it looks before anybody else sees the revoke, so `migrate()` commits it once ahead of the
+ * migration and waits for the transactions that were open (`schema-closed.ts`); this look is then the last.
+ */
+export const SCHEMA_LOCKDOWN_SQL = `do $schema$
+<<"${SCHEMA_LOCKDOWN}">>
+declare
+  path text := pg_catalog.current_setting('search_path');
+  homes name[] := pg_catalog.current_schemas(false);
+  pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
+  home name;
+  holder oid;
+  takers text;
+  held jsonb;
+  others text;
+begin
+  select jsonb_agg(jsonb_build_object('kind', o.kind, 'name', o.name, 'owner', o.rolname)
+      order by o.rank, o.name) filter (where o.serves),
+    string_agg(format('%s %s (%I)', o.kind, o.name, o.rolname), ', ' order by o.rank, o.name)
+      filter (where not o.serves and o.through_public)
+    into held, others from (select w.*, r.rolname,
+      ${servesSql('r', 'homes', 'current_user::regrole')} as serves,
+      exists (select from pg_namespace n, aclexplode(n.nspacl) a where n.oid = w.inside
+        and a.privilege_type = 'CREATE' and a.grantee = 0
+        and not pg_has_role(w.owner, n.nspowner, 'MEMBER')) as through_public
+      from (${ownedObjectsSql('homes')}) w join pg_roles r on r.oid = w.owner
+      where r.rolname <> current_user) o;
+  if held is not null then
+    raise exception '${SCHEMA_HELD} % in the schemas this migration works in',
+      (select string_agg(format('%s %s', e ->> 'kind', e ->> 'name'), ', ') from jsonb_array_elements(held) e)
+      using detail = jsonb_build_object('migrator', current_user, 'objects', held)::text,
+      hint = 'Look at each one. Give it to the role that migrates, or drop it, and run the migration again.';
+  end if;
+  if others is not null then
+    raise warning 'database.rowSecurity: made through PUBLIC''s right to create, and not by a role of this app: %', others
+      using hint = 'Look at the ones you do not know. The migration goes on.';
+  end if;
+  foreach home in array homes loop
+    select n.nspowner into holder from pg_namespace n where n.nspname = home;
+    for pass in 1..2 loop
+      select string_agg(distinct case when a.grantee = 0 then 'public' else '${APP_ROLE}' end, ', ')
+        into takers from pg_namespace n cross join lateral aclexplode(n.nspacl) a
+        left join pg_roles r on r.oid = a.grantee
+        where n.nspname = home and a.privilege_type = 'CREATE' and a.grantee <> n.nspowner
+        and (a.grantee = 0 or r.rolname = '${APP_ROLE}');
+      exit when takers is null or pass = 2 or not pg_has_role(holder, 'USAGE');
+      begin
+        execute format('revoke create on schema %I from %s', home, takers);
+        if not has_schema_privilege(home::text, 'CREATE') then
+          execute format('grant create on schema %I to %I', home, current_user);
+        end if;
+      exception when insufficient_privilege or dependent_objects_still_exist then
+        null;
+      end;
+    end loop;
+    if takers is not null then
+      raise warning 'database.rowSecurity: % may create in schema %, and % could not take that away: what is put there can run with its rights', takers, home, current_user
+        using hint = format('as %I, the owner of the schema: grant create on schema %I to %I; revoke create on schema %I from %s;', pg_get_userbyid(holder), home, current_user, home, takers);
+    end if;
+  end loop;
+  perform set_config('search_path', path, true);
+end $schema$;`;

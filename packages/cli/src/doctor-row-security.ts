@@ -1,6 +1,7 @@
 // Single responsibility: `x doctor`'s row-security questions, asked without booting — with
 // `database.rowSecurity` on, is the serving role one Postgres applies policies to (the boot's own
-// `X_DB_ROW_SECURITY_BYPASSED`); with it off, does raw `sql` reach a tenant table the policy would guard.
+// `X_DB_ROW_SECURITY_BYPASSED`), and what may it make or own where migrations work; with it off,
+// does raw `sql` reach a tenant table the policy would guard.
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
@@ -10,16 +11,28 @@ import {
   errorDocsUrl,
   maskLiterals,
   resolveRole,
+  singleLine,
   stripComments,
 } from '@ultimat3/core';
-import { assertRowSecurityBinds, DbError, postgresClient, statementTables } from '@ultimat3/db';
+import {
+  assertRowSecurityBinds,
+  assertServingRoleOwnsNothing,
+  type DbClient,
+  DbError,
+  LEDGER_TABLE,
+  postgresClient,
+  setLocal,
+  sql,
+  statementTables,
+  withTransaction,
+} from '@ultimat3/db';
 import { describeTenancy } from '@ultimat3/entity';
 import { loadAppConfig } from './app-config-load';
 import { loadApp } from './app-load';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { rowSecurityDeclared } from './row-security-boot';
-
+import { quoteArg } from './shell-quote';
 import { eachSourceFile } from './source-files';
 
 /**
@@ -64,6 +77,148 @@ export interface RawTenantSql {
 export interface RowSecurityOffFact {
   readonly declared: boolean;
   readonly touches: readonly RawTenantSql[];
+  /** The flag is ON: what the serving role may make, or owns, where migrations work. */
+  readonly openings?: readonly Finding[] | undefined;
+}
+
+/** A schema of its own path or of the migrator's that the serving role may create in. */
+interface SchemaOpening {
+  readonly schema: string;
+  /** As SQL spells it, and so is `holders`. */
+  readonly spelled: string;
+  readonly role: string;
+  /** The schema's owner: the one role the revoke works for. */
+  readonly owner: string;
+  /** Every holder the role has the right from: PUBLIC, itself, each role it is in but the migrator. */
+  readonly holders: string | null;
+}
+
+/** The role `x db migrate` runs as, and the path it is configured with, as `search_path` takes one. */
+interface Migrator {
+  readonly oid: string;
+  /** As SQL spells it. */
+  readonly spelled: string;
+  /** The schema its ledger is in: the first of its path when it ran, however that was set. */
+  readonly home: string;
+  readonly path: string | null;
+  /** Who is in it, of this role and the roles it is in; `null` where the two are apart. */
+  readonly members: string | null;
+}
+
+/**
+ * Known by what nobody else makes: the ledger's owner. A table under a policy may be another tool's.
+ * The one on this role's path, else the only one there is; `undefined` where neither says who it is.
+ * Its configured path is read as Postgres picks it, the narrowest setting first.
+ */
+async function migratorOf(client: DbClient): Promise<Migrator | undefined> {
+  const rows = await client.query<Migrator & { readonly seen: boolean }>(sql`
+    select r.oid::text as oid, quote_ident(r.rolname) as spelled, quote_ident(n.nspname) as home,
+      c.oid = to_regclass(${LEDGER_TABLE}) as seen,
+      (select replace(substr(e, strpos(e, '=') + 1), '"$user"', quote_ident(r.rolname))
+        from pg_db_role_setting s, unnest(s.setconfig) e where e like 'search_path=%'
+        and s.setrole in (r.oid, 0) and s.setdatabase in (0, (select oid from pg_database where datname = current_database()))
+        order by s.setrole = 0, s.setdatabase = 0 limit 1) as path,
+      (select string_agg(quote_ident(pg_get_userbyid(m.member)), ', ') from pg_auth_members m
+        where m.roleid = r.oid and pg_has_role(m.member, 'MEMBER')) as members
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_roles r on r.oid = c.relowner
+    where c.relname = ${LEDGER_TABLE} and c.relkind = 'r' and r.rolname <> current_user`);
+  return rows.find((row) => row.seen) ?? (rows.length === 1 ? rows[0] : undefined);
+}
+
+/**
+ * Both questions, over this role's path and the migrator's behind it, set for one transaction: what
+ * the migration works in and the role does not name itself. `current_schemas` leaves out a schema the
+ * asking role may not use, and CREATE needs no USAGE: the migrator's path is read by the migrator's
+ * right to use it, or what this role makes there would be looked up with nobody told.
+ */
+async function openingsIn(client: DbClient): Promise<readonly Finding[]> {
+  const migrator = await migratorOf(client);
+  if (migrator !== undefined) {
+    const own = await client.one<{ readonly path: string }>(
+      sql`select current_setting('search_path') as path`,
+    );
+    const path = [own?.path, migrator.path, migrator.home].filter((each) => (each ?? '') !== '');
+    await setLocal(client, { search_path: path.join(', ') });
+  }
+  const used = [migrator?.path, migrator?.home].filter((each) => (each ?? '') !== '').join(', ');
+  const rows = await client.query<SchemaOpening>(sql`
+    select n.nspname::text as schema, quote_ident(n.nspname) as spelled, current_user::text as role,
+      pg_get_userbyid(n.nspowner)::text as owner,
+      (select string_agg(distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end, ', ')
+        from aclexplode(n.nspacl) a where a.privilege_type = 'CREATE'
+        and case when a.grantee = 0 then true else pg_has_role(a.grantee, 'USAGE')
+          and quote_ident(pg_get_userbyid(a.grantee)) is distinct from ${migrator?.spelled ?? null}::text end) as holders
+    from pg_namespace n where (n.nspname = any (current_schemas(false))
+      or has_schema_privilege(${migrator?.oid ?? null}::oid, n.oid, 'USAGE') and exists (
+        select 1 from regexp_matches(${used}::text, '"((?:[^"]|"")*)"|([^",[:space:]]+)', 'g') m
+        where n.nspname = coalesce(replace(m[1], '""', '"'), lower(m[2]))))
+    and has_schema_privilege(n.oid, 'CREATE') order by 1`);
+  // What the role has from the migrator is not a grant to take back: the two are to be apart.
+  const findings = rows
+    .filter((row) => row.holders !== null)
+    .map((row) => openingFinding(row, migrator?.spelled ?? null));
+  if (migrator !== undefined && migrator.members !== null) {
+    findings.unshift(memberFinding(migrator.spelled, migrator.members));
+  }
+  try {
+    await assertServingRoleOwnsNothing(client);
+  } catch (error) {
+    if (!(error instanceof DbError) || error.code !== 'X_DB_ROW_SECURITY_BYPASSED') throw error;
+    findings.push(findingFrom(error));
+  }
+  return findings;
+}
+
+/**
+ * What the migration says of the schema (`SCHEMA_LOCKDOWN_SQL`), asked again as the serving role: a
+ * client drops a WARNING, and no migration looks again once one has. Nothing of a role that is
+ * exempt: `rowSecurityProbe` names that.
+ */
+async function schemaOpenings(
+  url: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<readonly Finding[]> {
+  if (url === undefined || url.trim() === '') return [];
+  const role = resolveRole({ env });
+  const client = postgresClient({ url, role, env, applicationName: 'x-doctor' });
+  try {
+    await assertRowSecurityBinds(client);
+    return await withTransaction(openingsIn, { client });
+  } catch (error) {
+    // Exempt, or the server did not answer: another probe's finding, both times.
+    if (error instanceof DbError) return [];
+    throw error;
+  } finally {
+    await client.close();
+  }
+}
+
+/** A login that is in the role that migrates has all it owns, whatever each schema grants. */
+const memberFinding = (migrator: string, members: string): Finding => ({
+  code: 'X_DB_ROW_SECURITY_BYPASSED',
+  cause: `database.rowSecurity is on and the serving role is a member of ${singleLine(migrator)}, the role that migrates and owns the tables, through ${singleLine(members)}: a role that serves is to own nothing`,
+  fix: `psql "$DATABASE_URL" -c ${quoteArg(`revoke ${migrator} from ${members}`)}   # DATABASE_URL as a superuser; what the serving role needs of it is a grant of its own first`,
+  docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
+  at: APP_CONFIG_FILE,
+});
+
+function openingFinding(opening: SchemaOpening, migrator: string | null): Finding {
+  const { spelled, holders } = opening;
+  const grant = `grant create on schema ${spelled} to `;
+  const revoke = `revoke create on schema ${spelled} from ${holders}`;
+  // Its own right first: a migrator may have had it through PUBLIC alone.
+  const statement = migrator === null ? revoke : `${grant}${migrator}; ${revoke}`;
+  const unknown =
+    migrator === null
+      ? `a role that migrates and owns no schema needs ${grant}that role first; `
+      : '';
+  return {
+    code: 'X_DB_ROW_SECURITY_BYPASSED',
+    cause: `database.rowSecurity is on and the serving role ${JSON.stringify(opening.role)} may create in schema ${JSON.stringify(opening.schema)}, where migrations work, and a role that serves is to make nothing there`,
+    fix: `psql "$DATABASE_URL" -c ${quoteArg(statement)}   # DATABASE_URL as ${singleLine(opening.owner)}, which owns the schema; ${unknown}another tool that creates there needs a grant of its own first`,
+    docs: errorDocsUrl('X_DB_ROW_SECURITY_BYPASSED'),
+    at: APP_CONFIG_FILE,
+  };
 }
 
 /**
@@ -72,7 +227,8 @@ export interface RowSecurityOffFact {
  * with no raw tenant SQL is a decision with nothing riding on it, and is not reported.
  */
 export function rowSecurityOffFindings(fact: RowSecurityOffFact): readonly Finding[] {
-  if (fact.declared || fact.touches.length === 0) return [];
+  if (fact.declared) return fact.openings ?? [];
+  if (fact.touches.length === 0) return [];
   const tables = [...new Set(fact.touches.map((touch) => touch.table))].sort();
   const sites = fact.touches.slice(0, 5).map((touch) => `${touch.at} (${touch.table})`);
   return [
@@ -136,12 +292,16 @@ export function rawTenantSql(
 const NOT_JUDGED = /(?:^|\/)(?:migrations|seeds?)\/|\.test\.tsx?$|\.d\.ts$/;
 
 /**
- * The I/O half: the flag, and the app's raw tenant SQL. An app that will not load declares no
- * tenant table here — `snapshots()` already reports why it will not load.
+ * The I/O half: the flag, and the app's raw tenant SQL, or what the flag leaves open. An app that
+ * will not load declares no tenant table here — `snapshots()` already reports why it will not load.
  */
-export async function rowSecurityOffProbe(root: string): Promise<RowSecurityOffFact> {
+export async function rowSecurityOffProbe(
+  root: string,
+  url?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<RowSecurityOffFact> {
   const declared = rowSecurityDeclared(await loadAppConfig(root).catch(() => undefined));
-  if (declared) return { declared, touches: [] };
+  if (declared) return { declared, touches: [], openings: await schemaOpenings(url, env) };
   const loaded = await loadApp(root);
   if (loaded.findings.length > 0) return { declared, touches: [] };
   const tables = new Set(describeTenancy().map((tenant) => tenant.table.toLowerCase()));

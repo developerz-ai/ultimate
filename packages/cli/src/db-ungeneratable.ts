@@ -3,12 +3,14 @@
 // database, so the rail fires in CI. `@ultimat3/db` owns the classifier (`GENERATABLE_FORMS`);
 // this file owns the declaration an app makes about its own migration, and the code for it.
 
+// why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
+import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
-import { ungeneratableStatements } from '@ultimat3/db';
+import { statementsOf, ungeneratableStatements } from '@ultimat3/db';
 import { MIGRATIONS_DIR, readMigrations } from './migrations';
 import { type Finding, findingFrom } from './output';
 
-/** The header line a migration carries to declare how many hand-written statements it holds. */
+/** The line a migration carries to declare how many hand-written statements its `up` holds. */
 export const ungeneratableMarker = (count: number): string => `-- ungeneratable: ${count}`;
 
 /**
@@ -30,21 +32,33 @@ const HEADER = /^(?:\s*(?:--[^\n]*|\/\*[\s\S]*?\*\/))*/;
 /** Anchored to the whole line, so `-- ungeneratable: 2 was wrong` declares nothing. */
 const MARKER_LINE = /^[ \t]*--[ \t]*ungeneratable:[ \t]*(\d+)[ \t]*\r?$/im;
 
-/**
- * How many hand-written statements this `up` admits to. Absent is `0` — a migration that says
- * nothing has declared nothing, which is what makes the rule apply to every app that never heard
- * of it.
- *
- * The FIRST marker wins where a file carries two. Taking the largest would let a stale line raise
- * the allowance of the file it sits in, and the direction that fires is `found > declared`.
- */
-export function declaredUngeneratable(up: string): number {
-  const header = HEADER.exec(up)?.[0] ?? '';
+/** The count at the head of one half of a file, or `undefined` where it declares none. */
+function declaredIn(half: string): number | undefined {
+  const header = HEADER.exec(half)?.[0] ?? '';
   // Block comments come out first: everything left in the run is then whitespace or a line
   // comment, and a marker inside `/* … */` is prose about a marker rather than one.
   const lines = header.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const declared = MARKER_LINE.exec(lines)?.[1];
-  return declared === undefined ? 0 : Number.parseInt(declared, 10);
+  return declared === undefined ? undefined : Number.parseInt(declared, 10);
+}
+
+/** Whether `-- down` holds SQL. A marker with none beside it would pass for a reversal, noted or not. */
+const reverses = (down: string): boolean => statementsOf(down).length > 0;
+
+/**
+ * How many hand-written statements a migration admits to. Absent is `0` — a migration that says
+ * nothing has declared nothing, which is what makes the rule apply to every app that never heard
+ * of it.
+ *
+ * Read at the head of either half, the one under `-- down` first: the ledger's checksum covers
+ * `up` alone, so that is the only place an APPLIED migration can still take a line. At the top of
+ * the file it answered `X_MIGRATION_CONFLICT`, and undoing it brought this finding back.
+ *
+ * The FIRST marker wins where a file carries two. Taking the largest would let a stale line raise
+ * the allowance of the file it sits in, and the direction that fires is `found > declared`.
+ */
+export function declaredUngeneratable(up: string, down = ''): number {
+  return (reverses(down) ? declaredIn(down) : undefined) ?? declaredIn(up) ?? 0;
 }
 
 /**
@@ -74,7 +88,13 @@ export function declaredUngeneratable(up: string): number {
  * the generator emits neither, so those stay hand-written and stay counted.
  */
 export class MigrationUngeneratableError extends UltimateError {
-  constructor(input: { file: string; declared: number; statements: readonly string[] }) {
+  constructor(input: {
+    file: string;
+    declared: number;
+    statements: readonly string[];
+    /** The line `-- down` is on, when a reversal follows it: the marker may go there at any time. */
+    downLine: number | undefined;
+  }) {
     const found = input.statements.length;
     // The count is stated once. `migrationDestructive` says "(and 3 more)" because its subject is
     // one statement plus an unstated remainder; here the number IS the declaration being asked for,
@@ -86,11 +106,20 @@ export class MigrationUngeneratableError extends UltimateError {
         `${input.file} holds ${found} statement${found === 1 ? '' : 's'} x db gen could not have ` +
         `written and declares ${input.declared}${first}`,
       fix:
-        // Line 1 is real: the header is whatever precedes the first statement, so it may open there.
-        // One literal: the scan reads each piece of a `+` chain as its own fix line.
-        `edit ${input.file}:1 — add the header line "${ungeneratableMarker(found)}", so a squash carries these statements by hand — or re-declare what an entity can express (an enum is a text column plus a check invariant) and regenerate: x db gen "<name>"`,
+        // One literal each: the scan reads each piece of a `+` chain as its own fix line.
+        input.downLine !== undefined
+          ? `edit ${input.file}:${input.downLine} — add the line "${ungeneratableMarker(found)}" right under "-- down", applied already or not (the checksum covers only what is above it), so a squash carries these statements by hand — or, before it is applied, re-declare what an entity can express (an enum is a text column plus a check invariant) and regenerate: x db gen "<name>"`
+          : // Line 1 is real: the header is whatever precedes the first statement.
+            `edit ${input.file}:1 — add the header line "${ungeneratableMarker(found)}" before it is applied, so a squash carries these statements by hand; applied already, end the file with "-- down", that same line, and the SQL that reverses it — or, before it is applied, re-declare what an entity can express (an enum is a text column plus a check invariant) and regenerate: x db gen "<name>"`,
     });
   }
+}
+
+/** The line of `-- down`: `readMigrations` splits the file there, right after `up` and its blanks. */
+function downLineOf(text: string, up: string): number {
+  const end = text.indexOf(up) + up.length;
+  const blanks = text.slice(end).length - text.slice(end).trimStart().length;
+  return text.slice(0, end + blanks).split('\n').length;
 }
 
 /**
@@ -108,11 +137,14 @@ export async function checkUngeneratableMigrations(root: string): Promise<readon
   const findings: Finding[] = [];
   for (const migration of await readMigrations(root)) {
     const statements = ungeneratableStatements(migration.up);
-    const declared = declaredUngeneratable(migration.up);
+    const declared = declaredUngeneratable(migration.up, migration.down);
     if (statements.length <= declared) continue;
     const file = `${MIGRATIONS_DIR}/${migration.id}.sql`;
+    const downLine = reverses(migration.down)
+      ? downLineOf(await Bun.file(join(root, file)).text(), migration.up)
+      : undefined;
     findings.push({
-      ...findingFrom(new MigrationUngeneratableError({ file, declared, statements })),
+      ...findingFrom(new MigrationUngeneratableError({ file, declared, statements, downLine })),
       at: file,
     });
   }

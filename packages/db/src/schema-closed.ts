@@ -1,0 +1,103 @@
+// Single responsibility: the boundary between a schema's lockdown (`SCHEMA_LOCKDOWN_SQL`) and the
+// migration that holds it. A revoke is seen by nobody before it commits, and never by a transaction
+// that is open: so it is committed first, and those are waited for. The migration then starts with
+// the same block, whose look at what a serving role owns there has nothing left to miss.
+
+import type { DbClient } from './client';
+import { driverError } from './errors';
+import { expectedQueryLoop } from './expected-loop';
+import { setLocal } from './local-settings';
+import { SCHEMA_LOCKDOWN, servesSql } from './row-security';
+import { servingRoleOwns } from './row-security-role';
+import { APP_ROLE } from './row-security-roles';
+import { raw } from './sql';
+import { SQLSTATE } from './sqlstate';
+import { statementsOf } from './statement-split';
+import { withTransaction } from './transaction';
+
+/** A transaction is asked about this often: most are over before the first time. */
+const POLL_MS = 25;
+
+export interface ClosedSchemaStep {
+  readonly id: string;
+  readonly up: string;
+  /** The bound of each wait, as every lock of the migration has it. `0` waits for good. */
+  readonly lockTimeoutMs: number;
+}
+
+interface OpenTransaction {
+  readonly at: string;
+  readonly who: string;
+}
+
+/**
+ * The open transactions of the roles that serve, in a schema that is closed by now: one that is not,
+ * since the migrator does not own it, is as open after them as before. `pg_locks` shows each one to
+ * every role, where `pg_stat_activity` hides another role's.
+ */
+const openTransactionsSql = (homes: string): string => `
+  select l.virtualtransaction as at, format('%I (pid %s)', r.rolname, l.pid) as who
+  from pg_locks l join pg_stat_activity s on s.pid = l.pid join pg_roles r on r.oid = s.usesysid
+  where l.locktype = 'virtualxid' and l.mode = 'ExclusiveLock' and l.granted
+  and s.datid = (select d.oid from pg_database d where d.datname = current_database())
+  and l.pid <> pg_backend_pid() and r.rolname <> current_user and not r.rolsuper and not r.rolbypassrls
+  and ${servesSql('r', homes, 'current_user::regrole')}
+  and exists (select from pg_namespace n where n.nspname = any (${homes}) and not exists (
+    select from aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee
+    where a.privilege_type = 'CREATE' and (a.grantee = 0 or g.rolname = '${APP_ROLE}')))
+  order by l.pid`;
+
+/** Each transaction of a serving role that was open when this began, over; or `55P03`, naming them. */
+async function awaitOpenOnes(session: DbClient, step: ClosedSchemaStep): Promise<void> {
+  const started = performance.now();
+  await withTransaction(
+    async (tx) => {
+      const path = await tx.one<{ readonly homes: string }>(
+        raw('select pg_catalog.current_schemas(false)::text as homes'),
+      );
+      // For the lockdown's own reason: a name here means the database's own function.
+      await tx.execute(raw('set local search_path = pg_catalog, pg_temp'));
+      await setLocal(tx, { 'ultimate.homes': path?.homes ?? '{}' });
+      const homes = `current_setting('ultimate.homes')::name[]`;
+      let open = await tx.query<OpenTransaction>(raw(openTransactionsSql(homes)));
+      while (open.length > 0) {
+        if (step.lockTimeoutMs > 0 && performance.now() - started > step.lockTimeoutMs) {
+          throw driverError(`migration "${step.id}": close the schema`, {
+            code: SQLSTATE.lockNotAvailable,
+            message: `the transaction of ${open.map(({ who }) => who).join(', ')} was open before the right to create was taken from its role, and may have made something the migration would run`,
+          });
+        }
+        await Bun.sleep(POLL_MS);
+        const held = await tx.query<{ readonly at: string }>(
+          raw(`select virtualtransaction as at from pg_locks where locktype = 'virtualxid'`),
+        );
+        const still = new Set(held.map(({ at }) => at));
+        open = open.filter(({ at }) => still.has(at));
+      }
+    },
+    { client: session, isolation: 'read committed' },
+  );
+}
+
+/** Nothing for a migration that does not hold the block: one in an app's life does. */
+export async function closeSchemaFirst(session: DbClient, step: ClosedSchemaStep): Promise<void> {
+  const label = `<<"${SCHEMA_LOCKDOWN}">>`;
+  if (!step.up.includes(label)) return;
+  const block = statementsOf(step.up).find((statement) => statement.includes(label));
+  if (block === undefined) return;
+  await withTransaction(
+    async (tx) => {
+      if (step.lockTimeoutMs > 0) {
+        await tx.execute(raw(`set local lock_timeout = ${Math.round(step.lockTimeoutMs)}`));
+      }
+      await tx.execute(raw(block));
+    },
+    { client: session, isolation: 'read committed' },
+  ).catch((error: unknown) => {
+    throw servingRoleOwns(step.id, error) ?? error;
+  });
+  await expectedQueryLoop(
+    'an open transaction cannot be waited on by a role that may not end it, so its end is polled',
+    () => awaitOpenOnes(session, step),
+  );
+}

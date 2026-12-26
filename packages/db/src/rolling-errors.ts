@@ -4,10 +4,17 @@
 
 import { renderFixShellArg } from '@ultimat3/core';
 import { DbError } from './errors';
+import type { ColumnDescription } from './introspect';
 import { migrationNameArg } from './primary-key';
 import type { RetireAndContract, RollingUnsafeStatement } from './rolling';
 
 const CODE = 'X_MIGRATION_ROLLING_UNSAFE';
+
+const WHY = Object.freeze({
+  none: '',
+  required: '; it is required, so it is made optional one release earlier',
+  key: '; it is in the primary key, so the key moves off it first, and then it is made optional',
+});
 
 /**
  * The path, whole, once. Followed verbatim it ends with the column gone and neither release ever
@@ -22,19 +29,43 @@ function twoReleases(entity: string, column: string): string {
   );
 }
 
-/** `x db gen`: a column left the entity with no `retired` in between. */
+/** Why the new release's inserts could not leave a column out, or `null`: the database fills it. */
+export type StandsInTheWay = 'key' | 'required' | null;
+
+/**
+ * The releases before the two: the column back in the entity, of the type it was, and optional. A key
+ * column cannot be optional, so the key moves to another one first.
+ */
+function relaxFirst(entity: string, column: string, type: string, stands: StandsInTheWay): string {
+  if (stands === null) return '';
+  const c = renderFixShellArg(column, '<column>');
+  const on = `entity('${renderFixShellArg(entity, '<entity>')}')`;
+  const move = `.primaryKey()   # on another column of ${on}, with ${c} back in columns and out of the key; then x db gen "move the key off ${c}", deploy; then `;
+  const relax = `${c}: <the ${renderFixShellArg(type, 'same')} column it was>.nullable()   # back on ${on}; then x db gen "relax ${c}", deploy; then `;
+  return stands === 'key' ? `${move}${relax}` : relax;
+}
+
+/**
+ * `x db gen`: a column left the entity with no `retired` in between. One the new release's inserts
+ * cannot leave out (`stands`) is relaxed first, and out of the key before that: said here, because the author who learns
+ * it from `retiredColumnRequired` has already followed one printed line into a second refusal.
+ * `instead` is what goes before all of it (`renameInstead`), or nothing.
+ */
 export const columnDropNotRetired = (
   entity: string,
   table: string,
-  column: string,
+  { name: column, dataType }: Pick<ColumnDescription, 'name' | 'dataType'>,
   migration: string,
+  stands: StandsInTheWay,
+  instead: string,
 ): DbError =>
   new DbError({
     code: CODE,
     cause:
       `dropping "${table}"."${column}" in the release that stops declaring it fails every read and ` +
-      'insert of the pods still running the previous release, which name it (X_DB_SCHEMA_STALE)',
-    fix: `${twoReleases(entity, column)} — one instance that stops before the next starts: x db gen ${renderFixShellArg(migration, '<name>')} --allow-destructive --rolling-unsafe`,
+      'insert of the pods still running the previous release, which name it (X_DB_SCHEMA_STALE)' +
+      WHY[stands ?? 'none'],
+    fix: `${instead}${relaxFirst(entity, column, dataType, stands)}${twoReleases(entity, column)} — one instance that stops before the next starts: x db gen ${migrationNameArg(migration)} --allow-destructive --rolling-unsafe`,
     meta: { table, column },
   });
 
@@ -72,13 +103,18 @@ export const retiredNameUnknown = (entity: string, table: string, column: string
   });
 
 /** The new release omits it from every insert, so the database must be able to fill it. */
-export const retiredColumnRequired = (entity: string, table: string, column: string): DbError =>
+export const retiredColumnRequired = (
+  entity: string,
+  table: string,
+  { name: column, dataType }: Pick<ColumnDescription, 'name' | 'dataType'>,
+  stands: StandsInTheWay,
+): DbError =>
   new DbError({
     code: CODE,
     cause:
       `"${table}"."${column}" is NOT NULL with no default or part of the primary key, so an ` +
       'insert from the release that retires it would fail: that release no longer writes it',
-    fix: `${renderFixShellArg(column, '<column>')}: text().nullable()   # on entity('${renderFixShellArg(entity, '<entity>')}'), then x db gen "relax ${renderFixShellArg(column, '<column>')}", deploy, then retire it`,
+    fix: `${relaxFirst(entity, column, dataType, stands)}retire it`,
     meta: { table, column },
   });
 
@@ -90,6 +126,20 @@ export const retiredColumnReferenced = (entity: string, table: string, column: s
     fix: `references(() => target.id)   # repoint or remove every references() to "${renderFixShellArg(column, '<column>')}" of entity('${renderFixShellArg(entity, '<entity>')}'), then x db gen`,
     meta: { table, column },
   });
+
+/**
+ * What a rename written by hand is told: the name the code uses is the entity's to change, and the
+ * database's stays. Never the drop's path, which is the one way to lose what a rename kept.
+ */
+function keptInPlace(first: RollingUnsafeStatement): string {
+  const old = renderFixShellArg(first.column ?? undefined, '<the old name>');
+  // Its sidecar records the new name too, so the file goes whole and what else it did is written anew.
+  const again =
+    'then delete this migration and run x db gen, which writes again whatever else the entities changed (carry over what was written by hand): no';
+  return first.kind === 'rename-table'
+    ? `table: '${old}'   # on the renamed entity(), ${again} row moves, and the pods of both releases read it`
+    : `.column('${old}')   # on the renamed property of ${renderFixShellArg(first.table, '<entity>')}, ${again} data moves, and the pods of both releases read it`;
+}
 
 const STATED: Readonly<Record<RollingUnsafeStatement['kind'], string>> = {
   'drop-column': 'drops a column no earlier migration retired',
@@ -106,7 +156,7 @@ export const migrationRollingUnsafe = (
   new DbError({
     code: CODE,
     cause: `${file} ${STATED[first.kind]}${more === 0 ? '' : ` (and ${more} more)`}: ${first.statement}`,
-    fix: `${twoReleases(first.table, first.column ?? '<column>')} — one instance that stops before the next starts: add the line "-- rolling-unsafe: true" to ${file} before it is applied`,
+    fix: `${first.kind === 'drop-column' ? twoReleases(first.table, first.column ?? '<column>') : keptInPlace(first)} — one instance that stops before the next starts: add the line "-- rolling-unsafe: true" to ${file} before it is applied`,
     meta: { file, kind: first.kind, table: first.table, column: first.column },
   });
 

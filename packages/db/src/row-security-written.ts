@@ -1,10 +1,13 @@
-// Single responsibility: the tenant policy each table was last given, read off the migrations' own
-// text: on which column, by which release, or by somebody's own hand. The `.snapshot.json` records
-// only THAT a table has one, so a policy that is old, on another column or edited looked right.
+// Single responsibility: the tenant policy each table was last given, and the schema lockdown last
+// written, read off the migrations' own text: on which column, by which release, or by somebody's
+// own hand. The `.snapshot.json` records only THAT a table has a policy, so one that is old, on
+// another column or edited looked right.
 
 import {
   CROSS_TENANT_SETTING,
   ROW_SECURITY_POLICY,
+  SCHEMA_LOCKDOWN,
+  SCHEMA_LOCKDOWN_SQL,
   TENANT_SETTING,
   tenantRule,
   tenantRuleClauses,
@@ -84,4 +87,20 @@ export function tenantPoliciesIn(
     }
   }
   return written;
+}
+
+/**
+ * Whether the last lockdown of the schema in the migrations is this release's
+ * (`SCHEMA_LOCKDOWN_SQL`), compared whole: an older text, or none, and `x db gen` writes it once.
+ */
+export function schemaLockedIn(migrations: readonly { readonly up: string }[]): boolean {
+  let locked = false;
+  for (const { up } of migrations) {
+    if (!up.includes(`"${SCHEMA_LOCKDOWN}"`)) continue;
+    for (const statement of statementsOf(up)) {
+      if (!statement.includes(`<<"${SCHEMA_LOCKDOWN}">>`)) continue;
+      locked = flat(`${statement.replace(/;\s*$/, '')};`) === flat(SCHEMA_LOCKDOWN_SQL);
+    }
+  }
+  return locked;
 }

@@ -8,8 +8,9 @@ import { checkClauses, checkPlan } from './check-ddl';
 import { alterColumnInPlace, retypeOverDefault, typeClause, wantedDefault } from './column-alter';
 import { defaultExpression } from './column-default';
 import { admitRebuilds, dropColumns } from './column-drop';
+import { renameColumns } from './column-rename';
 import { emptyConcurrentPlan } from './concurrent-plan';
-import { dropOrder } from './drop-order';
+import { dropOrder, namedRename, tableDropRefusal } from './drop-order';
 import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shape';
 import { type ConstraintPlans, foreignKeyPlan, type Plan } from './foreign-key-plan';
 import { appendOnlyBackfillRefused, appendOnlyPlan } from './generate-append-only';
@@ -23,6 +24,7 @@ import type { Regeneration } from './generated-column';
 import { generatedClause, isGenerated, regenerate } from './generated-column';
 import { createIndex, impliedByColumnClause } from './index-ddl';
 import { extensionStatements } from './index-extension';
+import { freeMovedNames } from './index-name-moved';
 import { indexPlan } from './index-plan';
 import {
   type ColumnDescription,
@@ -31,14 +33,13 @@ import {
   type TableDescription,
 } from './introspect';
 import { declaredIndexes } from './invariant-ddl';
-import { migrationIrreversible } from './migration-errors';
 import {
   beforeContract,
   type ContractedColumn,
   contractNotNull,
   type NotNullContracts,
 } from './not-null-contract';
-import { addChangedKey, dropChangedKey, migrationNameArg } from './primary-key';
+import { addChangedKey, dropChangedKey } from './primary-key';
 import type { ReplicaIdentityInput } from './replica-identity';
 import { replicaIdentityFullAfter, replicaIdentityPlan } from './replica-identity';
 import { recordRetired, retirePlan } from './retired';
@@ -47,10 +48,12 @@ import { moveDependentsAside } from './retype-dependents';
 import { moveKeysAside, retypedColumns, retypedIn } from './retype-keys';
 import {
   movePolicies,
+  newlyGuarded,
   ownPolicies,
   renewPolicies,
   rowSecurityAfter,
   rowSecurityPlan,
+  schemaLockdown,
 } from './row-security-plan';
 import { withSameTenantIndexes } from './same-tenant';
 import { identifier } from './sql';
@@ -314,8 +317,12 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   // and neither `createTable`, `diffTable` nor a snapshot may hold a different answer.
   // Views leave here, before any table arm: none of them is a table (`generate-view.ts`).
   const { tables, views } = splitViews(given.entities);
-  const options = { ...given, entities: withSameTenantIndexes(tables, given.current) };
-  const current = options.current ?? { tables: [] };
+  // A renamed column is asked about and moved first: every arm below then reads one recorded schema,
+  // with the new name on it, and writes only what changed besides the name.
+  const freed = freeMovedNames(tables, given.current ?? { tables: [] });
+  const renames = renameColumns(tables, freed.current, given);
+  const { current, fates } = renames;
+  const options = { ...given, fates, entities: withSameTenantIndexes(tables, current) };
   const plan: Plan = { up: [], down: [] };
   // Applied AFTER `plan`, outside its transaction, in a step of its own (`concurrent-plan.ts`).
   const concurrent = emptyConcurrentPlan();
@@ -330,6 +337,10 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   // being retyped has to be gone before the first ALTER and back after the last one, and both ends
   // of one key can move in two different entities' diffs (`retype-keys.ts`).
   const preAlters: Plan = { up: [], down: [] };
+  // Around the renames: a policy goes before the column it names, and `down` puts it, and a trigger
+  // it takes back, over the old name. With nothing renamed, a trigger's place in `down` is as before.
+  const aroundRenames: Plan = { up: [], down: [] };
+  const renaming = renames.up.length > 0;
   const wanted = new Set(options.entities.map((entity) => entity.table));
   // The tables this run brings into being, read by the replica-identity arm below: their `down` is
   // already `drop table`, so reverting the identity ahead of it performs nothing.
@@ -343,7 +354,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   const retyped = retypedColumns(options.entities, current);
   const predropped = moveKeysAside(current, retyped, doomed, preAlters);
   const plans: ConstraintPlans = { constraints, preDrops, doomed, predropped, concurrent };
-  let droppedUnretired = false;
+  let droppedUnretired = renaming;
 
   for (const entity of options.entities) {
     const live = findTable(current, entity.table);
@@ -370,12 +381,11 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   }
 
   const order = dropOrder(current.tables.filter((table) => !wanted.has(table.name)));
+  const arrived = options.entities.filter((entity) => created.has(entity.table));
   for (const table of order.tables) {
-    if (options.allowDestructive !== true) {
-      throw migrationIrreversible(
-        `dropping table "${table.name}" discards every row and cannot be undone`,
-        `x db gen ${migrationNameArg(options.name)} --allow-destructive   # or delete the entity in two releases`,
-      );
+    const renamed = namedRename(table, arrived, options.name) !== undefined;
+    if (options.allowDestructive !== true || renamed) {
+      throw tableDropRefusal(table, arrived, options.name);
     }
   }
   plan.up.push(...preDrops.up, ...order.constraints);
@@ -395,13 +405,14 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   // After every table exists, so a `create table` in this same migration is already above it.
   appendOnlyPlan(plan, options.entities, current, created);
   // History, its guard and counters, the same way: after every table they name exists.
-  triggerPlan(plan, options.entities, current);
-  // The partitions a new partitioned table starts with, after its indexes so each clones them.
-  partitionPlan(plan, options.entities, current);
-  // Then each tenant table's policy, both directions (`row-security-plan.ts`), on tables that exist.
+  triggerPlan(renaming ? { ...plan, down: aroundRenames.down } : plan, options.entities, current);
+  // Each tenant table's policy, both directions (`row-security-plan.ts`), on tables that exist.
   const rowSecurity = rowSecurityInput(options.entities, current, options.rowSecurity);
   rowSecurityPlan(plan, rowSecurity);
-  movePolicies(preAlters, plan, rowSecurity);
+  movePolicies(renaming ? aroundRenames : preAlters, plan, rowSecurity);
+  // The partitions a new partitioned table starts with: after its indexes so each clones them, and
+  // after its policy, because the function closes a guarded table's partitions as it makes them.
+  partitionPlan(plan, options.entities, current, newlyGuarded(rowSecurity));
   renewPolicies(concurrent, rowSecurity);
 
   // Dead last in `up`, and it is the only placement that is right for every arm: the table has to
@@ -432,14 +443,18 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   const unrendered = [...unrenderedOf(options.entities, current), ...ownPolicies(rowSecurity)];
   // Dropped ahead of every table statement and created after the last one: a view compiled against
   // a column this migration retypes or drops is `0A000`/`2BP01` otherwise.
-  const viewed = viewPlan(views, current, [...preAlters.up, ...plan.up]);
+  const viewed = viewPlan(views, current, [...renames.up, ...preAlters.up, ...plan.up]);
   const steps = assembleSteps({
     id,
     name: options.name,
-    // An index's extension first (`index-extension.ts`): `gin_trgm_ops` does not exist before it.
+    // An index's extension ahead of it (`index-extension.ts`): `gin_trgm_ops` does not exist before.
     up: [
+      ...schemaLockdown(rowSecurity),
       ...extensionStatements(options.entities, current),
       ...viewed.before.up,
+      ...freed.up,
+      ...aroundRenames.up,
+      ...renames.up,
       ...preAlters.up,
       ...plan.up,
       ...viewed.after.up,
@@ -447,7 +462,15 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
     // Reverse order: the last thing created is the first thing dropped. `preAlters` goes in at the
     // FRONT here precisely so reversal puts it last — a key is added back only once both of its
     // ends have been retyped back, which is every other statement in the script.
-    down: [...viewed.before.down, ...preAlters.down, ...plan.down, ...viewed.after.down].reverse(),
+    down: [
+      ...viewed.before.down,
+      ...freed.down,
+      ...aroundRenames.down,
+      ...renames.down,
+      ...preAlters.down,
+      ...plan.down,
+      ...viewed.after.down,
+    ].reverse(),
     concurrent,
     snapshot: recordTriggers(
       recordRetired(

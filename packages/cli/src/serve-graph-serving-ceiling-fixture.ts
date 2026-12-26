@@ -454,5 +454,6 @@
  * raised 1722 → 1723, measured 1723 (2026-12-25, #1919): the one on `MIGRATE_CEILING`.
  * raised 1723 → 1725, measured 1725 (2026-12-25, #1938): the two on `MIGRATE_CEILING`.
  * raised 1725 → 1726, measured 1726 (2026-12-25, #1937): the one on `MIGRATE_CEILING`.
+ * raised 1726 → 1735, measured 1735 (2026-12-26, sweep round 4): the nine on `MIGRATE_CEILING`.
  */
-export const SERVING_ROLE_CEILING = 1726;
+export const SERVING_ROLE_CEILING = 1735;

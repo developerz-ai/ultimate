@@ -50,5 +50,6 @@ export function rowSecurityInput(
     tenantTables,
     recorded: new Set(guarded.map((table) => table.name)),
     written: current.tenantPolicies ?? new Map(),
+    locked: current.schemaLocked === true,
   };
 }

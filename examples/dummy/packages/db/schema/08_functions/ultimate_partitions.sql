@@ -3,4 +3,169 @@
 CREATE OR REPLACE FUNCTION public.ultimate_partitions(parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamp with time zone DEFAULT now(), since timestamp with time zone DEFAULT NULL::timestamp with time zone)
  RETURNS jsonb
  LANGUAGE plpgsql
-AS $function$ declare step interval := ('1 ' || unit)::interval; head timestamp := date_trunc(unit, instant at time zone 'UTC'); low timestamp; part text; child record; created text[] := '{}'; expired jsonb := '[]'; begin if (select c.relkind from pg_class c where c.oid = to_regclass(quote_ident(parent))) is distinct from 'p' then raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not partitioned, and its entity declares partitionBy', parent using errcode = '42809', hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, run partitions() with from: <its oldest row>, then backfill() it'; end if; low := least(head, coalesce(date_trunc(unit, since at time zone 'UTC'), head)); while low <= head + step * ahead loop part := parent || '_p' || to_char(low, 'YYYYMMDD'); if to_regclass(quote_ident(part)) is null then execute format('create table if not exists %I partition of %I for values from (%L) to (%L)', part, parent, case when kind = 'date' then to_char(low, 'YYYY-MM-DD') else to_char(low, 'YYYY-MM-DD HH24:MI:SS') || '+00' end, case when kind = 'date' then to_char(low + step, 'YYYY-MM-DD') else to_char(low + step, 'YYYY-MM-DD HH24:MI:SS') || '+00' end); created := created || part; end if; low := low + step; end loop; if keep_ms is not null then for child in select c.relname::text as name, case when h.inhrelid is null then 'detached' when h.inhdetachpending then 'pending' else 'attached' end as state from pg_class c left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = to_regclass(quote_ident(parent)) where c.relkind = 'r' and c.relnamespace = (select p.relnamespace from pg_class p where p.oid = to_regclass(quote_ident(parent))) and length(c.relname) = length(parent) + 10 and left(c.relname, length(parent) + 2) = parent || '_p' and right(c.relname, 8) ~ '^[0-9]{8}$' and (h.inhrelid is not null or (not c.relispartition and obj_description(c.oid, 'pg_class') = 'ultimate:partition-retiring')) order by c.relname loop if to_date(right(child.name, 8), 'YYYYMMDD')::timestamp + step <= (instant at time zone 'UTC') - make_interval(secs => keep_ms / 1000.0) then expired := expired || jsonb_build_object('name', child.name, 'state', child.state); end if; end loop; end if; return jsonb_build_object('created', to_jsonb(created), 'expired', expired); end; $function$;
+ SECURITY DEFINER
+ SET "DateStyle" TO 'ISO, YMD'
+ SET "TimeZone" TO 'UTC'
+ SET row_security TO 'off'
+ SET constraint_exclusion TO 'on'
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+declare
+  home text := (pg_catalog.current_schemas(false))[2];
+  pinned text := pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true);
+  registered jsonb := '{"quota_alerts":{"kind":"date","unit":"month","ahead":3,"keep_ms":34560000000}}'::jsonb -> parent;
+  caller text := coalesce(nullif(current_setting('role'), 'none'), session_user::text);
+  parent_oid oid; parent_owner oid; guarded boolean; owns boolean; pending boolean; past boolean;
+  step interval; head timestamp; low timestamp; high timestamp; cut timestamp; ends timestamp;
+  part text; part_oid oid; child record; held oid[]; starts timestamp[]; stops timestamp[];
+  created text[] := '{}'; dropped text[] := '{}'; expired jsonb := '[]'; opened jsonb := '[]';
+begin
+  select c.oid, c.relowner into parent_oid, parent_owner
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = home and left(home, 3) <> 'pg_' and c.relname = parent and c.relkind = 'p';
+  if not found then
+    raise exception 'X_MIGRATION_PARTITION_CHANGE: table % is not partitioned, and its entity declares partitionBy', parent
+      using errcode = '42809', hint = 'Postgres cannot partition a table in place: declare a new entity with partitionBy, run partitions() with from: <its oldest row>, then backfill() it';
+  end if;
+  owns := pg_has_role(caller, parent_owner, 'USAGE');
+  if not owns then
+    if registered is null then
+      raise exception 'X_MIGRATION_PARTITION_CHANGE: no migration registered table % as partitioned', parent
+        using errcode = '42809', hint = 'x db gen "partitions" registers every entity that declares partitionBy, then x db migrate';
+    end if;
+    if not has_any_column_privilege(caller, parent_oid, 'INSERT') then
+      raise exception 'ultimate_partitions: only for a role with insert on table %, which % is not', parent, caller
+        using errcode = '42501', hint = 'grant insert on the table to that role, as the migrator';
+    end if;
+    if since is not null then
+      raise exception 'ultimate_partitions: partitions before the current one are for the owner of table %', parent
+        using errcode = '42501', hint = 'make the same call as the migrator, which owns the table';
+    end if;
+    kind := registered ->> 'kind';
+    unit := registered ->> 'unit';
+    ahead := (registered ->> 'ahead')::integer;
+    if keep_ms is not null then keep_ms := (registered ->> 'keep_ms')::bigint; end if;
+  end if;
+  instant := coalesce(instant, now());
+  step := ('1 ' || unit)::interval;
+  head := date_trunc(unit, (case when owns then instant else now() end) at time zone 'UTC');
+  low := least(head, coalesce(date_trunc(unit, since at time zone 'UTC'), head));
+  high := head + step * ahead;
+  if not (low >= '0001-01-01' and high < '9999-01-01'
+    and extract(epoch from high - low) <= 10000 * extract(epoch from step)) then
+    raise exception 'ultimate_partitions: % to % is no range to make % partitions over', low, high, unit
+      using errcode = '22023', hint = 'one call makes at most 10000, between the years 1 and 9998: pass from as the oldest row''s instant';
+  end if;
+  while low <= high loop
+    part := parent || '_p' || to_char(low, 'YYYYMMDD');
+    part_oid := to_regclass(format('%I.%I', home, part));
+    if part_oid is null then
+      if held is null then
+        select coalesce(array_agg(c.oid), '{}'), array_agg(coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'FROM \(''([^'']+)''\)'))[1]::timestamp, '-infinity')), array_agg(coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp, 'infinity'))
+          into held, starts, stops from pg_inherits h join pg_class c on c.oid = h.inhrelid
+          where h.inhparent = parent_oid and pg_get_expr(c.relpartbound, c.oid) <> 'DEFAULT';
+      end if;
+      select p.id into part_oid from unnest(held, starts, stops) as p(id, start, stop) where p.start <= low and p.stop >= low + step limit 1;
+    end if;
+    if part_oid is null then
+      if current_setting('transaction_isolation') not like 'read %' then
+        raise exception 'ultimate_partitions: a partition is not made under %', current_setting('transaction_isolation')
+          using errcode = '25000', hint = 'begin isolation level read committed: the state of the table is read after its lock';
+      end if;
+      execute format('lock table only %I.%I in access exclusive mode', home, parent);
+      part_oid := to_regclass(format('%I.%I', home, part));
+    end if;
+    if part_oid is null then
+      execute format('create table %I.%I partition of %I.%I for values from (%L) to (%L)',
+        home, part, home, parent, case when kind = 'date' then to_char(low, 'YYYY-MM-DD') else to_char(low, 'YYYY-MM-DD HH24:MI:SS') || '+00' end, case when kind = 'date' then to_char(low + step, 'YYYY-MM-DD') else to_char(low + step, 'YYYY-MM-DD HH24:MI:SS') || '+00' end);
+      if pg_get_userbyid(parent_owner) <> current_user then
+        execute format('alter table %I.%I owner to %I', home, part, pg_get_userbyid(parent_owner));
+      end if;
+      created := created || part;
+    elsif exists (select from pg_inherits h where h.inhrelid = part_oid and h.inhparent = parent_oid and h.inhdetachpending) then
+      raise exception 'ultimate_partitions: the detach of % was interrupted, and no insert reaches it. As the owner, one after the other: %', part_oid::regclass,
+        (select format('alter table %I.%I detach partition %s finalize; alter table %I.%I attach partition %s %s',
+          home, parent, c.oid::regclass, home, parent, c.oid::regclass, pg_get_expr(c.relpartbound, c.oid)) from pg_class c where c.oid = part_oid)
+        using errcode = '55000', hint = 'the first ends the detach, the second hangs the same rows in again';
+    elsif not exists (select from pg_inherits h join pg_class c on c.oid = h.inhrelid
+      where c.oid = part_oid and h.inhparent = parent_oid
+      and coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'FROM \(''([^'']+)''\)'))[1]::timestamp, low) <= low and coalesce((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp, low + step) >= low + step) then
+      raise exception 'ultimate_partitions: % has the name of the partition of % from % and does not hold it', part, parent, low
+        using errcode = '42P07', hint = 'rename or drop it: a row of its period has no partition to go to';
+    end if;
+    low := low + step;
+  end loop;
+  select c.relrowsecurity into guarded from pg_class c
+    where c.oid = parent_oid and c.relowner = parent_owner and c.oid = to_regclass(format('%I.%I', home, parent));
+  if not found then
+    raise exception 'ultimate_partitions: table % was replaced while this call waited for it', parent
+      using errcode = '40001', hint = 'make the same call again';
+  end if;
+  if guarded then
+    for child in with recursive tree as (select h.inhrelid, h.inhparent from pg_inherits h where h.inhparent = parent_oid
+        union select h.inhrelid, h.inhparent from pg_inherits h join tree on h.inhparent = tree.inhrelid)
+      select c.oid::regclass as name, tree.inhparent as over, c.relkind in ('r', 'p') and pg_has_role(current_user, c.relowner, 'USAGE') as closes
+      from tree join pg_class c on c.oid = tree.inhrelid
+      where not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname loop
+      if child.closes then
+        execute format('lock table only %I.%I in access exclusive mode', home, parent);
+        continue when not exists (select from pg_inherits h where h.inhrelid = child.name and h.inhparent = child.over);
+        execute format('alter table %s enable row level security, force row level security', child.name);
+      else
+        opened := opened || jsonb_build_object('name', child.name::text, 'owner', pg_get_userbyid(parent_owner));
+      end if;
+    end loop;
+    if owns and opened <> '[]' then
+      raise exception 'ultimate_partitions: a partition of % may be read past the policy of its table, and % may not alter it', parent, current_user
+        using errcode = '42501', detail = opened::text, hint = 'give it to the owner of the table, as its own owner or a superuser';
+    end if;
+  end if;
+  if keep_ms is not null and opened = '[]' then
+    cut := (case when owns then instant else least(instant, now()) end at time zone 'UTC')
+      - make_interval(secs => keep_ms / 1000.0);
+    for child in select c.oid as id, c.relname::text as name, case when h.inhrelid is null then 'detached'
+      when h.inhdetachpending then 'pending' else 'attached' end as state,
+      case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)$')::timestamp end as until
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
+      where n.nspname = home and c.relkind = 'r' and c.relowner = parent_owner
+      and right(c.relname, 10) ~ '^_p[0-9]{8}$'
+      and (left(c.relname, -10) = parent or right(c.relname, 8) = to_char((regexp_match(pg_get_expr(c.relpartbound, c.oid), 'FROM \(''([^'']+)''\)'))[1]::timestamp, 'YYYYMMDD'))
+      and (h.inhrelid is not null or not c.relispartition) order by c.relname loop
+      continue when coalesce(child.until > cut, true);
+      if owns then
+        expired := expired || jsonb_build_object('name', child.name, 'state', child.state);
+        continue;
+      end if;
+      execute format('lock table only %I.%I in access exclusive mode', home, parent);
+      continue when to_regclass(format('%I.%I', home, child.name)) is distinct from child.id;
+      execute format('lock table only %I.%I in access exclusive mode', home, child.name);
+      select h.inhdetachpending, case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)$')::timestamp end into pending, ends from pg_class c
+        left join pg_inherits h on h.inhrelid = c.oid and h.inhparent = parent_oid
+        where c.oid = child.id and c.oid = to_regclass(format('%I.%I', home, child.name))
+        and c.relowner = parent_owner and (h.inhrelid is not null or not c.relispartition) and case when c.relispartition then (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)''\)'))[1]::timestamp
+        else substring(obj_description(c.oid, 'pg_class') from '^ultimate:partition-retiring until ([-0-9:. ]+)$')::timestamp end <= cut;
+      continue when not found;
+      if pending is not null then
+        execute format('alter table %I.%I detach partition %I.%I', home, parent, home, child.name)
+          || case when pending then ' finalize' else '' end;
+      else
+        execute format('select exists (select from %I.%I where %I >= %L)', home, child.name,
+          (select a.attname from pg_partitioned_table p join pg_attribute a on a.attrelid = p.partrelid and a.attnum = p.partattrs[0]
+            where p.partrelid = parent_oid), ends) into past;
+        if past then
+          raise exception 'ultimate_partitions: % was marked to be dropped with its range up to %, and holds rows from then on, so it is kept. As its owner: %',
+            child.name, ends, format('comment on table %I.%I is null', home, child.name)
+            using errcode = '55000', hint = 'it is then a table of its own, to attach again or to look at';
+        end if;
+      end if;
+      execute format('drop table %I.%I', home, child.name);
+      dropped := dropped || child.name;
+      exit;
+    end loop;
+  end if;
+  return jsonb_build_object('created', to_jsonb(created), 'expired', expired, 'dropped', to_jsonb(dropped))
+    || case when opened = '[]' then '{}' else jsonb_build_object('open', opened) end;
+end $function$;

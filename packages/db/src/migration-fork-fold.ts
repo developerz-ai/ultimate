@@ -2,6 +2,7 @@
 // a time: an `up`'s events take objects away, its sidecar adds what it records. `migration-fork.ts`
 // reads the result.
 
+import { namesColumn } from './column-names';
 import type {
   CheckDescription,
   ColumnDescription,
@@ -13,7 +14,7 @@ import type {
 } from './introspect';
 import type { ForkCollision, ForkObjectKind, ForkUnresolvedIndex } from './migration-fork';
 import type { ForkEvent } from './migration-fork-sql';
-import { nameOf, tokensOf } from './rolling';
+import { indexDependsOn } from './retype-dependents';
 
 export interface Fold {
   readonly tables: Map<string, TableDescription>;
@@ -255,18 +256,15 @@ function dropConstraint(table: TableDescription, name: string): TableDescription
 
 /** Postgres takes an index, key or check over a dropped column with it, and writes no statement. */
 function dropColumn(table: TableDescription, column: string): TableDescription {
+  const { checks = [], ...rest } = table;
+  const held = checks.filter((check) => !namesColumn(check.expression, column));
   return {
-    ...table,
+    ...rest,
     columns: withoutNamed(table.columns, column),
-    indexes: table.indexes.filter((index) => !index.columns.includes(column)),
+    indexes: table.indexes.filter((index) => !indexDependsOn(index, column)),
     foreignKeys: table.foreignKeys.filter((foreign) => !foreign.columns.includes(column)),
-    ...(table.checks === undefined
-      ? {}
-      : {
-          checks: table.checks.filter(
-            (check) => !tokensOf(check.expression).map(nameOf).includes(column),
-          ),
-        }),
+    // Absent, never `[]`: what `snapshotOf` writes for a table with none.
+    ...(held.length === 0 ? {} : { checks: held }),
   };
 }
 
@@ -411,21 +409,32 @@ const droppedBefore = (fold: Fold, schema: string, name: string, id: string): bo
 };
 
 function overlayTable(fold: Fold, next: TableDescription, id: string): TableDescription {
-  const kept = next.columns.filter(
-    (column) => !fold.gone.has(key('column', next.name, column.name)),
+  // With all that hung off it: the other branch's sidecar still records the CHECK, the index and the
+  // key of a column this chain dropped or renamed, and the next diff would drop each a second time.
+  const without = next.columns
+    .filter((column) => fold.gone.has(key('column', next.name, column.name)))
+    .reduce((table, column) => dropColumn(table, column.name), next);
+  const built = without.indexes.filter(
+    (index) => !droppedBefore(fold, next.schema, index.name, id),
   );
-  const built = next.indexes.filter((index) => !droppedBefore(fold, next.schema, index.name, id));
-  const stated =
-    kept.length === next.columns.length && built.length === next.indexes.length
-      ? next
-      : { ...next, columns: kept, indexes: built };
+  const stated = built.length === without.indexes.length ? without : { ...without, indexes: built };
   const held = fold.tables.get(next.name);
   if (held === undefined) return stated;
   const checks = mergedChecks(fold, next.name, held.checks ?? [], stated.checks ?? []);
   const indexes: readonly IndexDescription[] = union(held.indexes, stated.indexes);
-  const foreignKeys: readonly ForeignKeyDescription[] = union(held.foreignKeys, stated.foreignKeys);
+  // A key over a column this chain renamed or dropped, and one onto it, is the other branch's copy
+  // of what the chain has moved since: what became of it is in `held`, or it is gone.
+  const stale = (table: string, columns: readonly string[]): boolean =>
+    columns.some((column) => fold.gone.has(key('column', table, column)));
+  const foreignKeys: readonly ForeignKeyDescription[] = union(
+    held.foreignKeys,
+    stated.foreignKeys.filter(
+      (foreign) => !stale(foreign.referencedTable, foreign.referencedColumns),
+    ),
+  );
   return {
     ...stated,
+    primaryKey: stale(next.name, stated.primaryKey) ? held.primaryKey : stated.primaryKey,
     columns: mergedColumns(held.columns, stated.columns),
     indexes,
     foreignKeys,
