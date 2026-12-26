@@ -66,12 +66,60 @@ describe('unit · redactedText', () => {
     expect(redactedText('postgres is ready', env)).toBe('postgres is ready');
   });
 
-  test('a list or a map under a secret name alone on its line ends what is shown', () => {
-    for (const below of ['- alpha', '  alpha: beta', '\talpha'])
-      expect(redactedText(`ok\ncredentials:\n${below}`, {})).not.toContain('alpha');
-    // A name with nothing behind it and no list below it hides nothing.
-    for (const text of ['password:\nok 12', 'API_TOKEN=\n  at run', '--- token:\n-----'])
-      expect(redactedText(text, {})).toBe(text);
+  // All that is asked of the line below a credential, in one place: does it hold more of the value?
+  test.each([
+    // YAML, a bare name before a `:`: the first line below that says anything decides.
+    ['a list', 'credentials:\n- alpha', true],
+    ['a list, deeper in, a blank line above it', 'credentials:\n\n  - alpha', true],
+    ['a list below a comment', 'credentials:\n# two of them\n  - alpha', true],
+    ['a list whose items begin a line later', 'credentials:\n-\n  alpha', true],
+    ['a map', 'credentials: # both\n  user: alpha', true],
+    ['a map indented with a tab', 'credentials:\n\talpha', true],
+    ['a block', 'password: |\n  alpha', true],
+    ['a block with its indentation', 'password: |2\n    alpha', true],
+    ['a folded block with no last newline', 'password: >-\r\n\r\n  alpha', true],
+    ['a text that goes on', 'password: bravo\n  alpha', true],
+    ['a text that ends on a comma', 'password: bravo,\n  alpha', true],
+    ['a text under a tag', 'password: !!str\n  alpha', true],
+    ['a quote that is doubled', "password: 'it''s'\n  alpha", true],
+    ['a quoted name with a block', '"password": |2\n  alpha', true],
+    ['a quoted name with a list', '"credentials":\n  - bravo\n  - alpha', true],
+    ['a stack below a message', 'error: bad token: bravo\n    at alpha', true],
+    ['the next key', 'password: bravo\nalpha: 1', false],
+    ['the next key after a blank line', 'password: bravo\n\nalpha: 1', false],
+    ['a quoted text and the next key, deeper in', '  password: "bravo" # it\n  alpha: 1', false],
+    ['nothing behind the name, and prose', 'password:\nok alpha', false],
+    ['a line of dashes', '--- token:\n----- alpha', false],
+    // JSON and what prints like it: a quote or a bracket says so on the line itself.
+    ['the next member', '  "password": "bravo",\n  "alpha": 1', false],
+    ['the next member after a number', '  "password": 12,\n  "alpha": 1', false],
+    ['the next member after none', '  "password": null,\n  "alpha": 1', false],
+    ['the next member after a list', '  "cookies": ["bravo"],\n  "alpha": 1', false],
+    ['the end of the object', '  "password": "bravo"\n  }, alpha', false],
+    ['an object as bun prints it', "{\n  password: 'bravo',\n  alpha: 1", false],
+    ['a list, no deeper in', '"cookies": [\n"alpha"\n]', true],
+    ['an object on the line below', '"credentials":\n{\n"alpha": 1', true],
+    // .env, TOML and INI: `=`, and only a quote or a bracket goes on.
+    ['the next variable', 'API_KEY=bravo\nalpha=1', false],
+    ['nothing behind the name, and an indented line', 'API_TOKEN=\n  alpha', false],
+    ['a variable of two lines', 'API_KEY="bravo\nalpha"', true],
+    ['a text of several lines in TOML', 'password = """\nalpha\n"""', true],
+    ['the same with the other quote', "password = '''\nalpha\n'''", true],
+    ['a list in TOML', 'cookies = [\n"alpha"]', true],
+    ['the next key in TOML', 'password = "bravo"\nalpha = 1', false],
+    // A shell's trace.
+    ['the next command', '+ password=bravo\n+ alpha', false],
+    ['a flag and the next command', "+ tool --token 'bravo'\n+ alpha", false],
+    ['a value of two lines', "+ password='bravo\nalpha'", true],
+    ['a value as bash spells it', "+ password=$'bravo\\n'\nalpha", true],
+    ['a command that goes on', '+ tool --token \\\n alpha', true],
+  ])('below: %s', (_what, printed, more) => {
+    const [first = '', ...below] = redactedText(`ok\n${printed}\nlast`, {}).split('\n');
+    const text = below.join('\n');
+    expect([first, text.includes('bravo')]).toEqual(['ok', false]);
+    expect(text.includes('alpha')).toBe(!more);
+    expect(text.includes('last')).toBe(!more);
+    expect(text.includes('[the rest is not shown: ')).toBe(more);
   });
 
   // Where a value ends only its own language says, a shell's or JSON's or a printer's: none is read.
@@ -115,7 +163,7 @@ describe('unit · redactedText', () => {
     ['an object', '  "password": {\n    "a": "b"\n  }'],
     ['a bracket in a quote and one that is open', 'secret: ["a]",\n"b"]'],
     ['two kinds of brackets', 'secret: [f(a],\n"b")'],
-    ['a block in YAML', 'token: |\na\nb'],
+    ['a block in YAML', 'token: |\n a\n b'],
     ['one that never closes', 'token: "a\nb'],
     ['a quote that was open before', '{"log":"{\\"token\\":\\"a\\"}"}\nb'],
   ])('after %s nothing more of the output is shown, and one line says so', (_what, value) => {
@@ -202,6 +250,9 @@ describe('unit · redactedText', () => {
       'token:"a" ',
       'token:"a"\n',
       'token:>',
+      'token: a\n\n#\n',
+      'token:\n',
+      'token: "" ',
       '//',
     ];
     for (const piece of pieces) {
@@ -346,7 +397,7 @@ describe('unit · what a child was started with', () => {
     for (const shown of [
       execOutput(redactedRun(result)),
       redactedOutput(command, 'al pha\nalpha'),
-      execOutput(redactedRun({ ...result }, redactedPart)),
+      execOutput(redactedRun({ ...result }, true)),
     ]) {
       expect(shown).toStartWith('[not shown: ');
       expect(shown).toContain('in the environment');
@@ -354,6 +405,26 @@ describe('unit · what a child was started with', () => {
     }
     expect(execOutput(redactedRun({ ...result, stdout: '', stderr: ' ' }))).toBe('');
     expect(redactedOutput(command, '')).toBe('');
+  });
+
+  // Two pipes keep no order between them: what one leaves open may go on in the other.
+  test('what one stream leaves open withholds the other, whichever it was, and says so', () => {
+    const run = { command: ['tool'], code: 1, ok: false, durationMs: 1 };
+    const notice = expect.stringMatching(/^\[the rest is not shown: [^\n]*\]\n\n$/);
+    for (const open of ['ok\npassword="bravo', 'ok\npassword="bravo\n', 'ok\ncookies: [\n']) {
+      const other = 'alpha"\n\n(fail) two';
+      const first = redactedRun({ ...run, stdout: open, stderr: other });
+      expect(first).toMatchObject({
+        stdout: expect.stringMatching(/^ok\n.*\]\n?$/),
+        stderr: notice,
+      });
+      const second = redactedRun({ ...run, stdout: other, stderr: open }, true);
+      expect(second).toMatchObject({ stdout: notice, stderr: expect.stringMatching(/^ok\n/) });
+      expect(JSON.stringify([first, second])).not.toMatch(/alpha|bravo|two/);
+    }
+    // Nothing to withhold is not said to be; and a line that is closed withholds nothing.
+    expect(redactedRun({ ...run, stdout: 'password="a', stderr: '\n' }).stderr).toBe('\n');
+    expect(redactedRun({ ...run, stdout: 'password="a"', stderr: 'two' }).stderr).toBe('two');
   });
 
   test('a file or a variable by such a name is no text with a credential in it', () => {

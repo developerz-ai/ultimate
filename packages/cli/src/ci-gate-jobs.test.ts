@@ -61,6 +61,35 @@ describe('ci-gate-jobs · the scripts of an app', () => {
     expect(handed).toBeLessThan(line.length);
   });
 
+  // The same bytes and the same gates, on one line and on a line each. Read once, they cost the same;
+  // with what is behind each gate read again from there, the one line costs some fifty times more.
+  test('a long line costs what its text costs, not the rest of it for each gate', () => {
+    const quickest = (text: string): number =>
+      Math.min(
+        ...Array.from({ length: 3 }, () => {
+          const start = Bun.nanoseconds();
+          commandReader({}, () => false)(text);
+          return Bun.nanoseconds() - start;
+        }),
+      );
+    const [spread, joined] = ['\n', ' '].map((between) =>
+      quickest(`"x verify"${between}`.repeat(16_000)),
+    );
+    expect((joined ?? 0) / (spread ?? 1)).toBeLessThan(10);
+  });
+
+  test('a separator inside quotes, or behind a backslash, is none', () => {
+    for (const folder of ["'apps/a;b'", '"a|b"', "'a #b'", 'a\\;b', '"a\\"; b"', "'a\nb'"]) {
+      expect(named({}, `x verify --cwd ${folder} --only lint`)).toBe(false);
+      expect(named({}, `x verify --cwd ${folder}; x verify --only lint`)).toBe(true);
+    }
+    // A line that goes on is one line, with nothing between its halves.
+    expect(named({}, 'x \\\n  verify --only \\\r\n  contract-diff')).toBe(true);
+    // Commands in quotes are commands, and an apostrophe in a comment opens nothing.
+    expect(named({}, 'sh -c "x verify; x test --only lint"')).toBe(true);
+    expect(named({}, "# don't\nx verify --only lint; x test # isn't")).toBe(false);
+  });
+
   test('a script behind a script is judged by its own arguments, and a fetch may end its command', () => {
     const scripts = { queued: 'bun scripts/queue.ts', verify: 'x verify' };
     expect(named(scripts, 'bun run queued bun run verify --only lint')).toBe(false);
@@ -85,6 +114,8 @@ describe('ci-gate-jobs · what a script is handed', () => {
     ['nor one before a line that is printed', 'x verify && echo report', true],
     ['nor one above it', 'x verify\necho report', true],
     ['nor one before a comment, which swallows it', 'x verify # every step', true],
+    ['a separator in single quotes ends no command', "x verify --cwd 'a|b'", false],
+    ['nor does one in double quotes', 'x verify --cwd "a;b #c"', false],
   ])('%s, as bun runs it', async (_what, verify, compares) => {
     const scripts = { verify, report: 'echo report' };
     expect(named(scripts, 'bun run verify --only lint')).toBe(compares);
@@ -94,6 +125,7 @@ describe('ci-gate-jobs · what a script is handed', () => {
     const ran = await exec([process.execPath, 'run', '--silent', 'verify', '--only', 'lint'], {
       cwd: tree.path,
     });
-    expect(ran.stdout.split('\n')).toContain(compares ? 'gate' : 'gate --only lint');
+    const gate = ran.stdout.split('\n').find((line) => line.startsWith('gate'));
+    expect(gate?.endsWith(' --only lint')).toBe(!compares);
   });
 });

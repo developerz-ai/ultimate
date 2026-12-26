@@ -300,14 +300,15 @@ as `[redacted]`, and a cut name runs nothing.
 What the step printed is in the file the cause ends on, `meta.outputFile`:
 `.x/verify-stopped/<step>-<run>.log`. It is everything where the cause says `everything it printed`. A
 run that never ends after the kill is there as far as it could be read, and the cause then says `what
-could be read of what it printed`. It holds 4,000,000 characters, the first and the last of a longer
-output, and the newest ten such files stay. A CI job that wants it uploads that directory.
+could be read of what it printed`. It holds 4,000,000 characters of it, the first and the last of a
+longer output with a line between them that says how much is left out, and the newest ten such files
+stay. A CI job that wants it uploads that directory.
 
 Credentials are hidden in the file and in the output shown below the finding (`As of 2026-12-26`):
 
 | What | Hidden |
 |---|---|
-| behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line. Where it leaves a quote or a bracket open, or has a quote in it that is not plain, the value may go on below: nothing more of that output is shown, and one line says so and why |
+| behind a credential's name or flag: `API_KEY=`, `"password":`, `--token` | the rest of the line. Where it leaves a quote or a bracket open, has a quote in it that is not plain, or stands behind a `:` with a line deeper in or a list below it, the value may go on: nothing more of that output is shown, nor what the command printed on its other stream, and one line says so and why |
 | `Bearer`, `Basic`, in any case | the word behind it |
 | a private key, the password in a URL | all of it |
 | the value of a credential variable, or of a credential argument a child of the run was started with | wherever it stands |

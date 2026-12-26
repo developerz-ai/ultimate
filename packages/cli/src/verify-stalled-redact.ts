@@ -32,13 +32,11 @@ const named = (name: string): boolean =>
 
 /** A quoted text that every language ends at the same quote: no other one in it, and no backslash. */
 const PLAIN = /"[^"'`\\]*"|'[^"'`\\]*'|`[^"'`\\]*`/g;
-/** What may go on below the line: any quote but those, a backslash, and what a block in YAML opens with. */
-const IN_DOUBT = /["'`\\]|[|>][-+]?\s*$/;
 
-/** Whether a value may go on below `rest`, which is what stands behind its name on that line. */
+/** Whether `rest`, what stands behind a name on its line, leaves a quote or a bracket open, or may. */
 function staysOpen(rest: string): boolean {
   const left = rest.replace(PLAIN, '');
-  if (IN_DOUBT.test(left)) return true;
+  if (/["'`\\]/.test(left)) return true;
   return ['[]', '{}', '()'].some(([open, close]) => {
     let depth = 0;
     for (const char of left) {
@@ -49,18 +47,44 @@ function staysOpen(rest: string): boolean {
   });
 }
 
+/** Behind a `:`, a value that has its end on its line: a quoted text, */
+const ENDED = /^(?:"[^"]*"|'[^']*'|`[^`]*`)\s*(?:[,;)\]}#]|$)/;
+/** and, behind a quoted name, what else JSON has there. */
+const ENDED_JSON = /^(?:[[{]|(?:null|true|false|-?\d[\d.eE+-]*)\s*(?:[,\]}]|$))/;
+/** The first line that says anything is deeper in, or an item of a list. */
+const GOES_ON_BELOW = /^(?:[ \t\r]*(?:#[^\n]*)?\n)*(?:[ \t]+[^\s#]|-(?:\s|$))/;
+
+/**
+ * Whether the value in front of `below` goes on there, as one in YAML does with no word of it on its
+ * own line. A stack below `bad token: x` reads the same, and goes with it.
+ */
+const goesOn = (separator: string, value: string, below: string): boolean =>
+  separator.includes(':') &&
+  !ENDED.test(value) &&
+  !(/["'`]/.test(separator) && ENDED_JSON.test(value)) &&
+  GOES_ON_BELOW.test(below);
+
 const REST_NOT_SHOWN =
-  '[the rest is not shown: a credential above is not closed on its own line, and nothing here can tell where it ends]';
+  '[the rest is not shown: a credential in this output is not closed on its own line, and nothing here can tell where it ends]';
+/** `text` with nothing of it shown, and in as many lines. */
+const withheld = (text: string): string =>
+  text.trim() === '' ? text : REST_NOT_SHOWN + text.replace(/[^\n]+/g, '');
 /** For a reader: without the empty lines that keep the lines of a cut text beside the raw ones. */
 export const withoutGap = (text: string): string =>
   text.replace(/(\[the rest is not shown: [^\n]*\n)\n+/g, '$1');
+
+/** A text as it may be shown. `open`: a value in it had not ended where the text does. */
+interface Cut {
+  readonly shown: string;
+  readonly open: boolean;
+}
 
 /**
  * Whatever stands behind a secret name, hidden to the end of the line; where it may go on below that,
  * nothing more is shown. A name that is NOT secret is stepped past alone: in `log: API_KEY=sk-…` the
  * value of `log` holds the assignment to find.
  */
-function cutNamed(text: string): string {
+function cutNamed(text: string): Cut {
   let out = '';
   let from = 0;
   for (const match of text.matchAll(HEAD)) {
@@ -71,12 +95,11 @@ function cutNamed(text: string): string {
     out += text.slice(from, at) + hidden(value);
     from = at + value.length;
     const below = text.slice(from + 1);
-    // `credentials:` and nothing more on its line: a list or a map in YAML, whose items stand below.
-    const list = value.trim() === '' && /:[ \t]*$/.test(match[0]) && /^(?:[ \t]|- )/.test(below);
-    if ((!list && !staysOpen(value)) || below.trim() === '') continue;
-    return `${out}\n${REST_NOT_SHOWN}${below.replace(/[^\n]+/g, '')}`;
+    const separator = match[1] === undefined ? '' : match[0].slice(match[1].length);
+    if (staysOpen(value) || goesOn(separator, value, below))
+      return { shown: out + text.slice(from, from + 1) + withheld(below), open: true };
   }
-  return out + text.slice(from);
+  return { shown: out + text.slice(from), open: false };
 }
 
 /** A private key as it is printed bare, or as JSON writes it; one cut short takes all there is. */
@@ -140,7 +163,7 @@ export const credentialInText = (argv: readonly string[]): boolean =>
     if (from !== undefined && (from === 0 || !MAY_BE_LINE.test(arg))) return false;
     // A test file may have such a name, and that is all of it.
     if (!/\s/.test(arg) && testFileHeader(`${arg}:`) !== undefined) return false;
-    return cutNamed(arg) !== arg;
+    return cutNamed(arg).shown !== arg;
   });
 
 /** All that is shown of what such a command printed. */
@@ -183,15 +206,18 @@ export const holdsKnownSecret = (text: string): boolean =>
  * let through for what it looks like: who reads bun's report reads the raw text, and shows each line
  * by `lineAsShown`. As many lines as `text`, no colour.
  */
-export const redactedText = (text: string, env?: Env): string => cutText(text, knownSecrets(env));
+export const redactedText = (text: string, env?: Env): string =>
+  cutText(text, knownSecrets(env)).shown;
 
 /**
  * `redactedText` of output that ends where it was cut off, not where it was over: the word it ends in,
  * and what a known value may have begun with there, are part of something no rule can tell.
  */
-export function redactedPart(text: string, env?: Env): string {
+export const redactedPart = (text: string, env?: Env): string => cutPart(text, env).shown;
+
+function cutPart(text: string, env?: Env): Cut {
   const known = knownSecrets(env);
-  return cutText(text, known, (out) => {
+  const { shown } = cutText(text, known, (out) => {
     let from = out.length;
     while (from > 0 && !/\s/.test(out[from - 1] ?? '')) from -= 1;
     for (const secret of known) {
@@ -201,15 +227,15 @@ export function redactedPart(text: string, env?: Env): string {
     }
     return out.slice(0, from) + hidden(out.slice(from));
   });
+  // Asked of the text as it is: the word that is cut may be the one that opens the value.
+  return { shown, open: cutText(text, known).open };
 }
 
-function cutText(text: string, known: readonly string[], end = (out: string): string => out) {
+function cutText(text: string, known: readonly string[], end = (out: string): string => out): Cut {
   let out = plainBunOutput(text);
   for (const secret of known) out = out.replaceAll(secret, hidden);
-  return cutNamed(redactUrlPassword(end(out).replace(PRIVATE_KEY, hidden))).replace(
-    BEARER,
-    `$1$2${REDACTED}`,
-  );
+  const { shown, open } = cutNamed(redactUrlPassword(end(out).replace(PRIVATE_KEY, hidden)));
+  return { shown: shown.replace(BEARER, `$1$2${REDACTED}`), open };
 }
 
 /** What may be shown of a text that `command` printed. */
@@ -235,17 +261,24 @@ export function lineAsShown(raw: string, shown: string): (line: string) => strin
 
 const cuts = new WeakMap<ExecResult, ExecResult>();
 
-/** `result` with both its streams cut, each whole. Once per result, however many ask. */
-export function redactedRun(
-  result: ExecResult,
-  cut: (text: string) => string = redactedText,
-): ExecResult {
+/**
+ * `result` with both its streams cut, each whole, or as a `part` of what it was to be. Two pipes keep no
+ * order between them: what one leaves open may go on in the other, and then nothing of that is shown.
+ * Once per result, however many ask.
+ */
+export function redactedRun(result: ExecResult, part = false): ExecResult {
   const known = cuts.get(result);
   if (known !== undefined) return known;
   const { command, stdout, stderr } = result;
+  const cut = (text: string): Cut => (part ? cutPart(text) : cutText(text, knownSecrets()));
+  const [out, err] = [cut(stdout), cut(stderr)];
   const shown = credentialInText(command)
     ? { ...result, stdout: '', stderr: `${stdout}${stderr}`.trim() === '' ? '' : NOT_SHOWN }
-    : { ...result, stdout: cut(stdout), stderr: cut(stderr) };
+    : {
+        ...result,
+        stdout: err.open ? withheld(stdout) : out.shown,
+        stderr: out.open ? withheld(stderr) : err.shown,
+      };
   cuts.set(result, shown);
   return shown;
 }

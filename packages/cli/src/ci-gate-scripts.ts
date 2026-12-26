@@ -38,26 +38,38 @@ const both = (one: Ran, other: Ran): Ran => ({
   moves: one.moves || other.moves,
 });
 
+/** `x verify`, however the binary is reached, or a script by its name. */
+const CALL =
+  /(?:^|[\s("'/])(?:(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])|bun\s+(?:run\s+)?(?!x\s+(?:--\s+)?verify)([\w:.-]+))/g;
+
 /** What a line prints is no command, unless a command in it writes that. */
 const PRINTS =
   /(^|[\n;&|({]|\b(?:then|do|else)\s)[^\S\n]*(echo|printf)\s(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\n;&|'"])*/g;
 
+/** What a separator stands in without being one: a backslash, quotes, a comment. */
+const WORDS = /\\(?:\r?\n|[\s\S])|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<!\S)#[^\n]*/g;
 /**
- * Shell text, a command each. Continued lines are joined. A comment ends its command, and one that
- * prints stays without its words: either may be the last, which is what a script is handed goes to.
+ * Such a word, with a blank for each separator in it. Commands in quotes (`sh -c`) keep theirs, and
+ * a line that goes on is joined.
+ */
+const plain = (word: string): string => {
+  if (word.startsWith('#')) return '\n';
+  if (/^\\\r?\n/.test(word)) return ' ';
+  return word.search(CALL) === -1 ? word.replace(/[\r\n;&|]/g, ' ') : word;
+};
+
+/**
+ * Shell text, a command each. A comment ends its command, and one that prints stays without its
+ * words: either may be the last, which is what a script is handed goes to.
  */
 const commandsOf = (run: string): readonly string[] =>
   run
-    .replace(/\\\r?\n/g, ' ')
-    .replace(/(^|\s)#[^\n]*/g, '$1\n')
+    .replace(WORDS, plain)
     .replace(PRINTS, (all, head: string, word: string) =>
       /\$\(|`/.test(all) ? all : `${head}${word}`,
     )
     .split(/[\n;&|]/);
 
-/** `x verify`, however the binary is reached, or a script by its name. */
-const CALL =
-  /(?:^|[\s("'/])(?:(?:x|@ultimat3\/cli)\s+(?:--\s+)?verify(?![\w-])|bun\s+(?:run\s+)?(?!x\s+(?:--\s+)?verify)([\w:.-]+))/g;
 /** The gate itself, read as a script of one command. */
 const STARTS_GATE: ScriptRead = { all: NOTHING, last: { args: '', before: NOTHING } };
 

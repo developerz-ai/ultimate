@@ -46,6 +46,10 @@ const SHAPES = [
   // Lines bun could have printed itself, each with a credential in it.
   `\nsrc/${ENV.PROBE_API_TOKEN}.test.ts:`,
   `✗ ${ENV.PROBE_API_TOKEN}.test.ts (worker crashed: SIGKILL)`,
+].join('\n');
+
+/** One that is not closed on its line: nothing more of the run that printed it is shown. */
+const OPENED = [
   JSON.stringify({ log: JSON.stringify({ api_key: 'LEAK-"nested"-key', n: 1 }) }),
   // Longer than the shown tail, so a cut lands in it wherever the tail begins.
   `password="${many('quoted')}"`,
@@ -65,7 +69,14 @@ const CUT_SHORT = `-----BEGIN RSA PRIVATE KEY-----\n${many('open')}`;
 const RED = {
   command: ['bun', 'test', './a.test.ts', './b.test.ts'],
   stdout: `handed ${HANDED.PROBE_CHILD_TOKEN} aloud\n${SHAPES}`,
-  stderr: `\na.test.ts:\n(pass) one [1ms]\n\nb.test.ts:\n(fail) signs in with token=LEAK-name [1ms]\n${SHAPES}\n\n 1 pass\n 1 fail\nRan 2 tests across 2 files. [9.00ms]`,
+  stderr: `\na.test.ts:\n(pass) one [1ms]\n\nb.test.ts:\n(fail) signs in with token=LEAK-name [1ms]\n(fail) signs out [1ms]\n${SHAPES}\n\n 1 pass\n 2 fail\nRan 3 tests across 2 files. [9.00ms]`,
+};
+/** A value that begins on one stream and goes on on the other. */
+const SPLIT = {
+  command: ['bun', 'test', './d.test.ts'],
+  stdout: 'then password="LEAK-split',
+  stderr:
+    '\nd.test.ts:\nLEAK-below"\n(fail) LEAK-behind [1ms]\n\n 1 fail\nRan 1 test across 1 file. [9.00ms]',
 };
 const HUNG = {
   command: [
@@ -82,7 +93,7 @@ const HUNG = {
 const TOOL = {
   command: ['tool', '--token', 'LEAK-argv'],
   // What it was started with, and nothing around it that says so.
-  stdout: `LEAK-argv is not accepted\n${LAID_OUT}\n${SHAPES}`,
+  stdout: `LEAK-argv is not accepted\n${SHAPES}\n${LAID_OUT}\n${OPENED}`,
   stderr: CUT_SHORT,
 };
 /** Its value is spelled otherwise there than it is printed. */
@@ -104,24 +115,25 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
   'a step stopped by $by, its runs ending with it: $ends',
   async ({ by, ends, limits }) => {
     const root = trees.make('x-road-');
-    for (const file of ['a', 'b', 'c']) await Bun.write(join(root, `${file}.test.ts`), '');
+    for (const file of ['a', 'b', 'c', 'd']) await Bun.write(join(root, `${file}.test.ts`), '');
     await Bun.write(join(root, VERIFY_FLOOR_FILE), JSON.stringify({ steps: [], ...limits }));
     const unit: VerifyStep = {
       name: 'unit',
-      summary: 'a red run, then two that hang',
+      summary: 'two red runs, then three that hang',
       run: async (ctx) => {
         const given = { cwd: root, env: HANDED };
         await ctx.runner(RED.command, given);
+        await ctx.runner(SPLIT.command, given);
         await Promise.all([SHELL, TOOL, HUNG].map((one) => ctx.runner(one.command, given)));
         return { ok: true, findings: [] };
       },
     };
     const runner: Runner = async (command, options): Promise<ExecResult> => {
-      const one = [RED, HUNG, TOOL, SHELL].find((run) => run.command === command) ?? RED;
+      const one = [RED, SPLIT, HUNG, TOOL, SHELL].find((run) => run.command === command) ?? RED;
       const { stdout, stderr } = one;
       options.onOutput?.('stdout', stdout);
       options.onOutput?.('stderr', stderr);
-      if (one !== RED) {
+      if (one !== RED && one !== SPLIT) {
         // real-clock: outlasts the stop, and settles inside the kill's own wait or never
         await (ends ? Bun.sleep(1_200) : new Promise<never>(() => undefined));
       }
@@ -146,7 +158,11 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
       at: 'b.test.ts',
       meta: {
         failed: [
+          // Both of them, below a stdout with a key of 402 lines cut from it.
           '(fail) signs in with token=[redacted]',
+          '(fail) signs out [1ms]',
+          // Counted, and no word of it: it may be what the other stream had left open.
+          '[redacted]',
           // What a run that never ended had said is no less true.
           '(fail) opens with secret: [redacted]',
           '(fail) as [redacted] [1ms]',
@@ -159,8 +175,9 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
     // The hung ones, whether or not they ended.
     expect(kept).toContain('$ sh -c tool --password [redacted]   # stopped after ');
     expect(kept.match(/^\[not shown: .*$/gm)).toHaveLength(1);
-    // Both streams of the red run, and what two of the hung ones printed on stdout.
-    expect(kept.match(/^\[the rest is not shown: .*$/gm)).toHaveLength(4);
+    // Of `SPLIT` what is on stderr, of `TOOL` the rest of stdout and all of stderr.
+    expect(kept.match(/^\[the rest is not shown: .*$/gm)).toHaveLength(3);
+    expect(kept).toContain('\nthen password=[redacted]\n[the rest ');
     expect(kept).not.toMatch(/\n{4}/);
     expect(kept).toContain('\n[redacted] is not accepted\n');
     expect(kept).toContain('\nc.test.ts:\n(fail) opens with ');
@@ -174,7 +191,9 @@ test.skipIf(process.platform === 'win32').each(STOPS)(
 
 test('output handed in raw, as the coverage gate has it, is cut before it is kept', async () => {
   const root = trees.make('x-road-');
-  const runs = [{ command: TOOL.command, ended: 'stopped', text: `${SHAPES}\n${CUT_SHORT}` }];
+  const runs = [
+    { command: TOOL.command, ended: 'stopped', text: `${SHAPES}\n${CUT_SHORT}\n${OPENED}` },
+  ];
   const kept = await keepStoppedOutput({ root, step: 'coverage', runId: '0a1b2c3d', runs });
   if (kept === undefined || !('path' in kept)) return expect.unreachable('nothing was kept');
   const text = await Bun.file(join(root, kept.path)).text();

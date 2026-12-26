@@ -18,7 +18,7 @@ import type { PrintedRun } from './verify-stalled-output';
 import { writeStoppedOutput } from './verify-stalled-output';
 import type { LastLine, StoppedReport } from './verify-stalled-progress';
 import { shownPath } from './verify-stalled-progress';
-import { redactedOutput, redactedPart, redactedRun, redactedText } from './verify-stalled-redact';
+import { redactedOutput, redactedRun, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { FileSelecting } from './verify-tests';
 import { stepTestFiles } from './verify-tests';
@@ -117,7 +117,7 @@ export function recordRuns(runner: Runner): RunRecord {
       return () => {
         const { command, result, streamed } = run;
         const read = result ?? soFar(command, streamed);
-        const shown = redactedRun(read, result === undefined ? redactedPart : redactedText);
+        const shown = redactedRun(read, result === undefined);
         const line = lineUpTo(read[stream], shown[stream], end);
         return line === '' ? {} : { line: clipTail(line, LAST_LINE_CHARS) };
       };
@@ -156,7 +156,7 @@ const shownRun = (
   const read = result ?? soFar(run.command, streamed);
   const output = execOutput(read);
   if (output === '') return run;
-  const shown = execOutput(redactedRun(read, redactedPart));
+  const shown = execOutput(redactedRun(read, true));
   return { ...run, output, shown, reported: reportedBy(read), unended: true };
 };
 
