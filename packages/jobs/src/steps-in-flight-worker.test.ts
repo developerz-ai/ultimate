@@ -315,6 +315,7 @@ describe('a deploy on a run whose body does not stop by itself', () => {
 /** `turns` before the charge starts: beside the wait, or only once the body is already over. */
 const wokenLate = async (turns: number) => {
   const vendor = gate();
+  const charging = gate();
   const bus = memoryEventBus({ clock });
   // The Postgres bus's shape: a publish wakes the runs it finds parked, and this one is running.
   const waking: EventLookup = { now: bus.now, find: bus.find, wakes: true };
@@ -322,12 +323,19 @@ const wokenLate = async (turns: number) => {
   const at = await serving(async ({ step }) => {
     const [approval] = await Promise.all([
       step.waitForEvent('approval', 'approved', { schema: t.object({ by: t.string }) }),
-      time.flush(turns).then(() => step.run('charge', () => vendor.opened)),
+      time.flush(turns).then(() =>
+        step.run('charge', () => {
+          charging.open();
+          return vendor.opened;
+        }),
+      ),
     ]);
     approvals.push(approval);
   }, waking);
   await time.until(async () => (await at.step('approval')) === 'waiting');
+  await charging.opened;
   await time.advance(1_000, 100);
+  expect((await at.row()).state).toBe('running');
   await bus.publish('approved', { by: 'ann' });
   vendor.open();
   await time.until(async () => (await at.row()).state === 'done', 5_000, 100);

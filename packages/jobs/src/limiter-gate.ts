@@ -264,9 +264,15 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
     // Past its deadline the job has cancelled the body and stopped waiting for it. One that never
     // reads its signal may never settle, and a slot renewed under it would refuse every other run
     // on every worker until this process ends. Until a deadline, a cancelled call keeps its slot.
-    const unhear = onGivenUp(() => void release());
+    let unhear = (): void => undefined;
     try {
-      return await holdingForSteps(() => whileHolding(limiter, body), release);
+      return await holdingForSteps((close) => {
+        unhear = onGivenUp(() => {
+          close();
+          void release();
+        });
+        return whileHolding(limiter, body);
+      }, release);
     } finally {
       unhear();
     }

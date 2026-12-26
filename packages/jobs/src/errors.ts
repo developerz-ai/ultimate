@@ -147,7 +147,7 @@ export class JobAbortedError extends UltimateError {
               : `job "${input.job}" was cancelled before step "${input.step}" could be recorded`,
       fix:
         input.uncovered === true
-          ? 'await Promise.allSettled([branchA(), branchB()])   // inside the withLock or withLimiter call, in place of Promise.all or Promise.race: it ends once its last branch has'
+          ? 'const branches = [branchA(), branchB()]; await Promise.allSettled(branches); return await Promise.all(branches)   // inside the withLock or withLimiter call, in place of Promise.all or Promise.race: it ends once its last branch has, and a sleep or a failure of one still ends the body'
           : input.ended === true
             ? `await step.run('${input.step ?? '<name>'}', fn) inside run(); work meant to outlive the attempt (a flush, a deferred enqueue): runToCompletion(() => work) from @ultimat3/core`
             : 'throwIfAborted(ctx)   // before expensive work, or pass fetch(url, { signal: ctx.signal }) — the queue re-runs the job, so stop at the deadline instead of running past it; work meant to outlive the attempt: runToCompletion(() => work) from @ultimat3/core',

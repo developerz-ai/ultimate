@@ -1,7 +1,8 @@
 // What holds an answer back in `steps-order.ts`, and what lets it go again: the store, a refused write,
 // the end of the attempt. What a body sees of the order is `steps-order-fixture.ts`, on every store.
 
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import { useFakeTime } from './fake-time-fixture';
 import { stepOrder } from './steps-order';
 import { loopTurn } from './watched-wait';
 
@@ -48,6 +49,60 @@ test('a record that is refused holds nothing back', async () => {
   order.gone('first');
   await turns();
   expect(said).toEqual(['second']);
+});
+
+// It may be on the record, and is first there: whoever hears a later answer now could hear this one next time.
+test('one that may be stored or not ends what comes after it, and nothing that came before', async () => {
+  const { order, said, answered } = behind();
+  const why = new TypeError('connection reset');
+  const third = order.stamp('third', 100);
+  const refused: unknown[] = [];
+  const hears = (name: string): void => {
+    void order.answer(name, -1).catch((error: unknown) => refused.push(name, error));
+  };
+  order.landed('first');
+  order.landed('third');
+  hears('third');
+  await turns();
+  expect([third, said, refused]).toEqual([102, [], []]);
+  order.unsure('second', why);
+  await turns();
+  expect(refused).toEqual(['third', why]);
+  order.stamp('fourth', 100);
+  order.landed('fourth');
+  hears('fourth');
+  answered('first');
+  await turns();
+  expect([said, refused]).toEqual([['first'], ['third', why, 'fourth', why]]);
+});
+
+describe('a write that gets no answer', () => {
+  const time = useFakeTime();
+
+  for (const leaseMs of [0, 30_000]) {
+    test(`is asked after once it has held back another one for a while, lease ${leaseMs}`, async () => {
+      const order = stepOrder(new AbortController().signal, leaseMs);
+      for (const name of ['first', 'second']) order.stamp(name, 100);
+      const said: string[] = [];
+      const ask = (): void => {
+        void order
+          .inTime('first', new Promise<string>(() => undefined))
+          .then((answer) => said.push(`asked after: ${answer}`));
+      };
+      ask();
+      // Nobody waits for it: the store has as long as it takes.
+      await time.advance(60_000, 1_000);
+      expect(said).toEqual([]);
+      ask();
+      order.landed('second');
+      void order.answer('second', order.given()).then(() => said.push('second'));
+      await time.advance(leaseMs + 1_000, 250);
+      expect(said).toEqual(['asked after: undefined']);
+      order.landed('first');
+      await time.flush();
+      expect(said).toEqual(['asked after: undefined', 'second']);
+    });
+  }
 });
 
 test('nor does a store that never answers, once the attempt is over', async () => {

@@ -10,6 +10,7 @@ import { dbExecutor, postgresClient, raw } from '@ultimat3/db';
 import { postgresJobDriver } from './driver-pg';
 import { SQL_JOBS_TABLE } from './driver-pg-sql';
 import { catalogOf } from './embedded-pg-fixture';
+import { postgresEventBus } from './events-pg';
 import { useFakeTime } from './fake-time-fixture';
 import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsCutShort } from './steps-cut-short-fixture';
@@ -78,5 +79,7 @@ describe.skipIf(url === '')('live · postgres · a step still running when its b
   stepsHeldAround('real pg', harness);
   stepsInOrder('real pg', harness);
   stepsThatLose('real pg', harness);
-  stepsCutShort('real pg', harness);
+  stepsCutShort('real pg', harness, {
+    bus: async () => postgresEventBus({ executor, wakes: true }),
+  });
 });

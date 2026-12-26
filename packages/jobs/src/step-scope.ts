@@ -165,28 +165,38 @@ export async function askingAround<T>(ask: () => Promise<T>): Promise<T> {
  * let a second call out beside the first. A body that ANSWERED lets go at once, a race's loser still
  * running, and that branch starts nothing more. Not so for what is held around the body of the job
  * itself: what a completed one left behind still runs.
+ *
+ * `body` is given `close`, to be called before what it holds is anybody else's while it still runs: a
+ * step it came to after that began beside the next holder's.
  */
 export async function holdingForSteps<T>(
-  body: () => Promise<T>,
+  body: (close: () => void) => Promise<T>,
   letGo: () => Promise<void>,
 ): Promise<T> {
   const at = scope.get();
   const holder: Holder = { steps: new Set(), over: false };
   const { steps } = holder;
+  const close = (): void => {
+    holder.over = true;
+  };
   const inside = at?.ends[0] !== undefined && bodies.has(at.ends[0]);
   let kept = false;
   try {
     const answer = await (at === undefined
-      ? body()
-      : scope.run({ ...at, holders: [...at.holders, holder] }, body));
-    holder.over = inside;
+      ? body(close)
+      : scope.run({ ...at, holders: [...at.holders, holder] }, () => body(close)));
+    if (inside) close();
     return answer;
   } catch (error) {
     kept = steps.size > 0;
-    holder.over = !kept;
+    if (!kept) close();
     if (kept) {
+      // A step that never ends would keep it for the life of the process. `over` as well: nothing
+      // aborts the own end of an attempt that completed, its body having caught the failure.
+      const attempt = [at?.ends[0], at?.over];
       const release = (): void => {
-        holder.over = true;
+        for (const end of attempt) end?.removeEventListener('abort', release);
+        close();
         void letGo();
       };
       void (async () => {
@@ -194,9 +204,7 @@ export async function holdingForSteps<T>(
         for (; steps.size > 0; await loopTurn()) await Promise.all(steps);
         release();
       })();
-      // A step that never ends would keep it for the life of the process. `over` as well: nothing
-      // aborts the own end of an attempt that completed, its body having caught the failure.
-      for (const end of [at?.ends[0], at?.over]) {
+      for (const end of attempt) {
         end?.addEventListener('abort', release, { once: true });
         if (end?.aborted === true) release();
       }

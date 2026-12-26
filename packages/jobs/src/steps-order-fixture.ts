@@ -337,13 +337,21 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
   });
 
   // The place a step took goes with its record: kept, the step after it is not answered for a lease.
-  for (const { what, name, landsFirst, outcome } of [
-    { what: 'refuses to end a sleep', name: 'nap', landsFirst: false, outcome: 'retried' },
-    { what: 'refuses a record', name: 'page', landsFirst: false, outcome: 'retried' },
+  for (const { what, name, landsFirst, times, outcome } of [
+    {
+      what: 'refuses to end a sleep',
+      name: 'nap',
+      landsFirst: false,
+      times: 9,
+      outcome: 'retried',
+    },
+    { what: 'refuses that once', name: 'nap', landsFirst: false, times: 1, outcome: 'completed' },
+    { what: 'refuses a record', name: 'page', landsFirst: false, times: 9, outcome: 'retried' },
     {
       what: 'writes a record and loses the answer',
       name: 'page',
       landsFirst: true,
+      times: 9,
       outcome: 'completed',
     },
   ] as const) {
@@ -367,8 +375,11 @@ export function stepsInOrder(label: string, harness: EndingsHarness): void {
         } as const;
         await put.call(steps, { ...parked, runId: run.runId });
       }
+      let faults = 0;
       steps.put = async (record, fence) => {
-        const faulty = record.name === name && record.status === 'completed';
+        const ends = record.name === name && record.status === 'completed';
+        const faulty = ends && faults < times;
+        if (faulty) faults += 1;
         if (!faulty || landsFirst) await put.call(steps, record, fence);
         if (faulty) throw new CarrierDown();
       };

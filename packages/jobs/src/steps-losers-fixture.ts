@@ -24,19 +24,29 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
   const vendor = () => limiter('vendor', { concurrency: 1 });
   type Run = Awaited<ReturnType<typeof flow>>;
 
-  /** What the run has of the loser when the attempt begins, and who else is at work meanwhile. */
-  const unfinished = (status: 'failed' | 'started') => (run: Run, at: number) =>
-    run.driver.steps.put({ runId: run.runId, name: 'bad', status, startedAt: at, attempts: 1 });
+  /** What the run has of the loser when the attempt begins, and who else is at work until `release`. */
+  type Release = () => Promise<unknown>;
+  const nothing = async (): Promise<Release> => async () => undefined;
+  const unfinished =
+    (status: 'failed' | 'started') =>
+    async ({ driver, runId }: Run, at: number): Promise<Release> => {
+      await driver.steps.put({ runId, name: 'bad', status, startedAt: at, attempts: 1 });
+      return nothing;
+    };
   const busy =
-    (hold: (work: () => Promise<void>) => Promise<unknown>) => async (): Promise<void> => {
+    (hold: (work: () => Promise<void>) => Promise<unknown>) => async (): Promise<Release> => {
       const taken = gate();
-      void hold(async () => {
+      const over = gate();
+      const held = hold(async () => {
         taken.open();
-        await new Promise(() => undefined);
+        await over.opened;
       });
       await taken.opened;
+      return () => {
+        over.open();
+        return held;
+      };
     };
-  const nothing = async (): Promise<void> => undefined;
   const never = (): Promise<never> => new Promise(() => undefined);
 
   const LOSERS = [
@@ -99,10 +109,14 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
           ...names.map((name, row) => [name, at + row] as const),
           ['good', at + rows],
         ]);
-        await before(run, at);
-        const first = await run.attempt();
-        await until(() => first.watched.ended !== undefined);
-        expect([(await first.done).outcome, run.effects]).toEqual(['suspended', ['good']]);
+        const release = await before(run, at);
+        try {
+          const first = await run.attempt();
+          await until(() => first.watched.ended !== undefined);
+          expect([(await first.done).outcome, run.effects]).toEqual(['suspended', ['good']]);
+        } finally {
+          await release();
+        }
       });
     }
   }
@@ -159,7 +173,7 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
         await step.sleep('one', '1h');
       });
       const at = (await harness.now(run.driver)) - HOUR;
-      await before(run, at);
+      const release = await before(run, at);
       const slept = {
         status: 'sleeping',
         startedAt: at,
@@ -173,8 +187,12 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
         await time.flush(5);
         await put.call(steps, record, fence);
       };
-      const execution = await (await run.attempt()).done;
-      expect([execution.outcome, run.effects]).toEqual(['suspended', ['gave up']]);
+      try {
+        const execution = await (await run.attempt()).done;
+        expect([execution.outcome, run.effects]).toEqual(['suspended', ['gave up']]);
+      } finally {
+        await release();
+      }
     });
   }
 
@@ -290,34 +308,103 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
     });
   }
 
-  // On 33.3.0 the winner was heard at once: held back for good, the run kept its slot. Two such records
-  // are waited for together.
-  test(`${label}: an answer waits one lease for a record that never comes, and then wins its race`, async () => {
-    const landed = gate();
-    const run = await flow(async ({ step }, effects) => {
-      const lost = ['lost', 'lost too'].map((name) => step.run(name, () => name));
-      const good = step.run('good', () => time.flush(2).then(() => 'good'));
-      effects.push(await Promise.race([...lost, good]));
+  // A lease without an answer is a write to look after, never a turn to give away: it may land yet, and
+  // the next replay answers with it first.
+  for (const { what, first } of [
+    { what: 'that lands after more than a lease', first: 'late' },
+    { what: 'whose store never says that it has it', first: 'landed' },
+    { what: 'whose first write never arrives', first: 'lost' },
+  ] as const) {
+    test(`${label}: a race waits for a record ${what}, and answers the same on every replay`, async () => {
+      const landed = gate();
+      const late = gate();
+      const run = await flow(async ({ step }, effects) => {
+        const slow = step.run('slow', () => {
+          effects.push('charge');
+          return 'slow';
+        });
+        const good = step.run('good', () => time.flush(2).then(() => 'good'));
+        effects.push(await Promise.race([slow, good]));
+        await step.sleep('one', '1h');
+      });
+      const { steps } = run.driver;
+      const { put } = steps;
+      let writes = 0;
+      steps.put = async (record, fence) => {
+        if (record.name === 'slow') writes += 1;
+        const faulty = record.name === 'slow' && writes === 1;
+        if (faulty && first === 'lost') return never();
+        if (faulty && first === 'late') await late.opened;
+        await put.call(steps, record, fence);
+        if (faulty && first === 'landed') return never();
+        if (record.name === 'good') landed.open();
+      };
+      const attempt = await run.attempt();
+      await landed.opened;
+      await run.idle(attempt.watched);
+      await run.pass(LEASE_MS - 1_000, 1_000);
+      expect(run.effects).toEqual(['charge']);
+      await run.pass(1_050, 50);
+      late.open();
+      expect((await run.endsWithin(attempt, 5_000)).outcome).toBe('suspended');
+      await run.elapse(HOUR + MINUTE);
+      expect((await (await run.attempt()).done).outcome).toBe('completed');
+      expect(run.effects).toEqual(['charge', 'slow', 'slow']);
     });
-    const { steps } = run.driver;
-    const { put } = steps;
-    steps.put = async (record, fence) => {
-      if (record.name.startsWith('lost')) return never();
-      await put.call(steps, record, fence);
-      landed.open();
-    };
-    const first = await run.attempt();
-    await landed.opened;
-    await run.idle(first.watched);
-    await run.pass(LEASE_MS - 1_000, 1_000);
-    expect(run.effects).toEqual([]);
-    expect((await run.endsWithin(first, 5_000)).outcome).toBe('completed');
-    expect(run.effects).toEqual(['good']);
-  });
+  }
+
+  // Nobody can say then which of the two the next replay finds first, so the body hears neither. The
+  // attempt fails instead, and does not keep its slot: three leases for the first one, and the second gets
+  // the one that a failed attempt gives what it left running.
+  for (const { what, landsFirst, down, withinMs, answer } of [
+    {
+      what: 'that never comes',
+      landsFirst: false,
+      down: false,
+      withinMs: 4 * LEASE_MS + 5_000,
+      answer: 'good',
+    },
+    {
+      what: 'of a store that went down',
+      landsFirst: true,
+      down: true,
+      withinMs: 5_000,
+      answer: 'lost',
+    },
+  ] as const) {
+    test(`${label}: a race is not decided over a record ${what}, but on the next attempt`, async () => {
+      const landed = gate();
+      let broken = true;
+      const run = await flow(async ({ step }, effects) => {
+        const lost = ['lost', 'lost too'].map((name) => step.run(name, () => name));
+        const good = step.run('good', () => time.flush(2).then(() => 'good'));
+        effects.push(await Promise.race([...lost, good]));
+      });
+      const { steps } = run.driver;
+      const { get, put } = steps;
+      steps.put = async (record, fence) => {
+        const faulty = broken && record.name.startsWith('lost');
+        if (!faulty || landsFirst) await put.call(steps, record, fence);
+        if (faulty) return down ? Promise.reject(new CarrierDown()) : never();
+        if (record.name === 'good') landed.open();
+      };
+      steps.get = (runId, name) =>
+        broken && down ? Promise.reject(new CarrierDown()) : get.call(steps, runId, name);
+      const first = await run.attempt();
+      await landed.opened;
+      const { outcome, error } = await run.endsWithin(first, withinMs);
+      expect([outcome, run.effects]).toEqual(['retried', []]);
+      expect(error).toContain(down ? 'carrier down' : 'X_DRIVER_UNAVAILABLE');
+      broken = false;
+      await run.elapse(MINUTE);
+      expect((await (await run.attempt()).done).outcome).toBe('completed');
+      expect(run.effects).toEqual([answer]);
+    });
+  }
 
   // With no `timeout` on the job nothing else ended that wait: the run kept its slot for good.
-  // Two failures wait for it together, not one behind the other.
-  test(`${label}: failures wait one lease for a record that never comes, and are then what the body hears`, async () => {
+  // Two failures wait for it together, not one behind the other: as long as the store is asked for it.
+  test(`${label}: failures wait three leases for a record that never comes, and are then what the body hears`, async () => {
     const landed = gate();
     const fail = gate();
     const run = await flow(async ({ step }) => {
@@ -352,10 +439,10 @@ export function stepsThatLose(label: string, harness: EndingsHarness): void {
     for (const step of ['bad', 'worse'])
       await until(async () => (await run.step(step)) === 'failed:1');
     await run.idle(first.watched);
-    await run.pass(LEASE_MS - 1_000, 1_000);
+    await run.pass(3 * LEASE_MS - 1_000, 1_000);
     expect(over).toBe(false);
     await run.settlesWithin(ends, 5_000);
-    // That lease was the attempt's too: the step that is still running gets no second one.
+    // Those leases were the attempt's too: what is still running gets no further one.
     const execution = await run.endsWithin(first, 1_000);
     expect([execution.outcome, execution.error?.includes('carrier down')]).toEqual([
       'retried',

@@ -104,10 +104,11 @@ export function stepsInFlight(label: string, harness: EndingsHarness): void {
     const parked = await first.done;
     expect(parked.outcome).toBe('suspended');
     // The earliest of the two sleeps, so the shorter branch does not wait out the longer one.
-    expect((parked.resumeAt ?? 0) - (await harness.now(run.driver))).toBeLessThanOrEqual(
-      10 * MINUTE,
-    );
-    await run.elapse(10 * MINUTE);
+    const left = (parked.resumeAt ?? Number.NaN) - (await harness.now(run.driver));
+    expect(Math.abs(left - 10 * MINUTE)).toBeLessThan(5_000);
+    await run.elapse(9 * MINUTE);
+    expect(await run.claim()).toEqual([]);
+    await run.elapse(MINUTE);
     expect((await (await run.attempt()).done).outcome).toBe('suspended');
     await run.elapse(HOUR);
     expect((await (await run.attempt()).done).outcome).toBe('completed');

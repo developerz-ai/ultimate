@@ -73,6 +73,14 @@ export function stepsLeftBehind(
     await until(async () => (await run.step('login')) === 'failed:1');
     await run.over(first);
     expect(first.watched.ended).toBeUndefined();
+    const { nack } = run.driver;
+    const drainedAt = performance.now();
+    let sentAfterMs = Number.NaN;
+    run.driver.nack = (id, options) => {
+      sentAfterMs = performance.now() - drainedAt;
+      run.driver.nack = nack;
+      return nack.call(run.driver, id, options);
+    };
     run.drain();
     await run.pass(reportedMs ?? 0, 50);
     reported.open();
@@ -81,6 +89,8 @@ export function stepsLeftBehind(
     // the reads that time is paced by.
     await run.pass(HAND_BACK_MS / 2 + 100, 50);
     await until(() => first.watched.ended !== undefined);
+    // Sent before the hand-back is, which waits for nobody: after it the verdict would match no row.
+    expect(sentAfterMs).toBeLessThan(HAND_BACK_MS);
     await run.handBack();
     const { state, attempt, lastError } = await run.row();
     return { logins, settled, state, attempt, lastError, outcome: (await first.done).outcome };

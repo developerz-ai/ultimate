@@ -23,6 +23,8 @@ interface Entry {
   readonly replayed: boolean;
   /** On the ambient clock's monotonic time: when its record, or its verdict, went on its way. */
   since: number;
+  /** Tells the writer that its answer has held others back for a lease (`inTime`). A verdict has none. */
+  overdue?: (() => void) | undefined;
   state: 'writing' | 'recorded' | 'given' | 'gone';
 }
 
@@ -38,6 +40,16 @@ export interface StepOrder {
   /** That record is in the store, or never will be. */
   landed(name: string): void;
   gone(name: string): void;
+  /**
+   * Nobody can say which: the next replay may answer with it, before all that completed after it. The
+   * body hears none of those any more, but `why`, and the attempt that finds the record decides.
+   */
+  unsure(name: string, why: unknown): void;
+  /**
+   * What the store answers about the record of `name`, or `undefined` once it has kept a later answer
+   * waiting for a lease: the later one never goes first, so it is for the writer to ask again.
+   */
+  inTime<T>(name: string, asked: Promise<T>): Promise<T | undefined>;
   /**
    * The answer of `name` is on the record and `verdict` still has to pass it: its place is taken now, and
    * the later ones wait for it as for a record on its way.
@@ -59,8 +71,13 @@ export interface StepOrder {
   settled(end: 'failure' | 'park'): Promise<void>;
 }
 
-/** `leaseMs`: that of the claim. A record on its way for longer holds nothing back any more. */
+/**
+ * `leaseMs`: that of the claim. A record on its way for longer is asked after (`inTime`), and a verdict
+ * that takes longer holds nothing back any more.
+ */
 export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
+  /** Never none: asked after again and again with no time in between, no store would get to answer. */
+  const patienceMs = leaseMs === undefined ? undefined : Math.max(leaseMs, LANDS_WITHIN_MS);
   const entries: Entry[] = [];
   const byName = new Map<string, Entry>();
   const waiting = new Map<Entry, () => void>();
@@ -74,6 +91,8 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
   const passed = new Set<Entry>();
   let given = 0;
   let pumping = false;
+  /** The first record nobody can say is in the store. */
+  let doubt: { readonly index: number; readonly why: unknown } | undefined;
 
   const add = (name: string, at: number, replayed: boolean): Entry => {
     const state = replayed ? 'recorded' : 'writing';
@@ -122,17 +141,24 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
       await promisesRun();
       const entry = next();
       if (entry?.state === 'writing') {
-        // One lease, and the later ones go first: with no `timeout` on the job nothing else ends this.
+        // One lease, and the store is asked again: with no `timeout` on the job nothing else ends this. The
+        // later ones never go first, since the write may land yet and the next replay answers with it.
         // One before it that is asked for meanwhile is on the record, and does not wait for this write.
         const left =
-          leaseMs === undefined ? undefined : entry.since + leaseMs - ambientClock().monotonic();
+          patienceMs === undefined
+            ? undefined
+            : entry.since + patienceMs - ambientClock().monotonic();
         signal.addEventListener('abort', wait.changed);
         const inTime = await wait.until(
           () => entry.state !== 'writing' || next() !== entry || signal.aborted,
           left,
         );
         signal.removeEventListener('abort', wait.changed);
-        if ((signal.aborted || !inTime) && entry.state === 'writing') entry.state = 'recorded';
+        if (entry.state !== 'writing' || (inTime && !signal.aborted)) continue;
+        entry.since = ambientClock().monotonic();
+        // An attempt that is over starts nothing on what it hears now.
+        if (signal.aborted || entry.overdue === undefined) entry.state = 'recorded';
+        else entry.overdue();
         continue;
       }
       const answer = entry === undefined ? undefined : waiting.get(entry);
@@ -173,8 +199,25 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
     const entry = byName.get(name);
     if (entry?.state !== 'writing') return;
     entry.state = state;
+    entry.overdue = undefined;
     wait.changed();
     quiet.changed();
+  };
+
+  /** Until its turn has come. */
+  const turn = async (entry: Entry, askedAt: number): Promise<void> => {
+    if (entry.state === 'given' || entry.state === 'gone') return;
+    // Asked for after all: a body that does work of its own between two steps.
+    if (passed.delete(entry)) head = Math.min(head, entry.index);
+    // Nothing was given since the body asked for this one, and nothing before it is left to ask for.
+    else if (passed.size === 0 && given === askedAt && first() === entry) return give(entry);
+    await new Promise<void>((answered) => {
+      waiting.set(entry, answered);
+      wait.changed();
+      if (pumping) return;
+      pumping = true;
+      void pump();
+    });
   };
 
   return {
@@ -198,6 +241,26 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
     },
     landed: (name) => settle(name, 'recorded'),
     gone: (name) => settle(name, 'gone'),
+    unsure(name, why) {
+      const entry = byName.get(name);
+      if (entry?.state !== 'writing') return;
+      if (doubt === undefined || entry.index < doubt.index) doubt = { index: entry.index, why };
+      for (const [later, answered] of waiting) {
+        if (later.index < entry.index) continue;
+        waiting.delete(later);
+        answered();
+      }
+      settle(name, 'gone');
+    },
+    inTime(name, asked) {
+      const entry = byName.get(name);
+      if (entry?.state !== 'writing') return asked;
+      entry.since = ambientClock().monotonic();
+      const late = new Promise<undefined>((give) => {
+        entry.overdue = () => give(undefined);
+      });
+      return Promise.race([asked, late]);
+    },
     async judged(name, verdict) {
       const entry = byName.get(name);
       if (entry?.state === 'recorded') {
@@ -217,18 +280,10 @@ export function stepOrder(signal: AbortSignal, leaseMs?: number): StepOrder {
     given: () => given,
     async answer(name, askedAt) {
       const entry = byName.get(name);
-      if (entry === undefined || entry.state === 'given' || entry.state === 'gone') return;
-      // Asked for after all: a body that does work of its own between two steps.
-      if (passed.delete(entry)) head = Math.min(head, entry.index);
-      // Nothing was given since the body asked for this one, and nothing before it is left to ask for.
-      else if (passed.size === 0 && given === askedAt && first() === entry) return give(entry);
-      await new Promise<void>((answered) => {
-        waiting.set(entry, answered);
-        wait.changed();
-        if (pumping) return;
-        pumping = true;
-        void pump();
-      });
+      if (entry === undefined) return;
+      const doubted = (): boolean => doubt !== undefined && entry.index > doubt.index;
+      if (!doubted()) await turn(entry, askedAt);
+      if (doubted()) throw doubt?.why;
     },
     settled(end) {
       const endsAt = ambientClock().monotonic() + LANDS_WITHIN_MS;

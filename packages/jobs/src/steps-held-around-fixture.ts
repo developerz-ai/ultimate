@@ -4,6 +4,8 @@
 
 import { expect, spyOn, test } from 'bun:test';
 import { logger } from '@ultimat3/core';
+import { t } from '@ultimat3/schema';
+import { JobAbortedError } from './errors';
 import type { JobRunArgs } from './job';
 import { limiter } from './limiter';
 import { withLimiter } from './limiter-spend';
@@ -26,6 +28,7 @@ const codeOf = (call: Promise<unknown>): Promise<string> =>
   );
 
 export function stepsHeldAround(label: string, harness: EndingsHarness): void {
+  const { time } = harness;
   const { until, flow } = inFlightRig(harness);
 
   /**
@@ -185,7 +188,11 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
         const loser = async (): Promise<void> => {
           await step.run('reserve', () => wire.opened);
           await between.opened;
-          refused.push(await codeOf(step.run('charge', () => effects.push('charge'))));
+          refused.push(
+            await codeOf(step.run('charge', () => effects.push('charge'))),
+            await codeOf(step.sleep('nap', '1h')),
+            await codeOf(step.waitForEvent('answer', 'answered', { schema: t.object({}) })),
+          );
         };
         await around(args, () => Promise.race([step.run('quote', () => 0), loser()])).then(() =>
           step.run('after', () => effects.push('after')),
@@ -202,10 +209,88 @@ export function stepsHeldAround(label: string, harness: EndingsHarness): void {
       await until(() => refused.length > 0);
       last.open();
       expect((await first.done).outcome).toBe('completed');
-      expect([refused, run.effects]).toEqual([['X_ABORTED'], ['after', 'again']]);
-      expect(await run.step('charge')).toBeUndefined();
+      // Nor does it park the run: a sleep of a branch nobody waits for would wake it for nothing.
+      expect([refused, run.effects]).toEqual([Array(3).fill('X_ABORTED'), ['after', 'again']]);
+      for (const step of ['charge', 'nap', 'answer']) expect(await run.step(step)).toBeUndefined();
     });
   }
+
+  // The function still runs, and what it was called under went to somebody else: the slot of a call the
+  // job gave up on, a lock whose lease was not renewed.
+  for (const { name, around, stranger } of HOLDERS.slice(1)) {
+    const lock = name.startsWith('withLock');
+    const how = lock ? 'lost' : 'given up on with the step around it';
+    test(`${label}: ${name}, ${how}, covers no further step of the call still running`, async () => {
+      const inside = gate();
+      const between = gate();
+      const last = gate();
+      const refused: string[] = [];
+      const run = await flow(
+        async (args, effects) => {
+          const { step } = args;
+          const call = () =>
+            around(args, async () => {
+              inside.open();
+              await between.opened;
+              refused.push(await codeOf(step.run('charge', () => effects.push('charge'))));
+              await step.run('mail', () => effects.push('mail'));
+            });
+          // The caller hears what became of what it held, not of a step it knows nothing about.
+          refused.push(await codeOf(lock ? call() : step.run('outer', call)));
+          await last.opened;
+        },
+        { stepTimeout: '20s' },
+      );
+      const { leases } = run.driver;
+      if (leases === undefined) return expect.unreachable('the rig lends every driver some');
+      const first = await run.attempt();
+      await inside.opened;
+      const { renew } = leases;
+      if (lock)
+        leases.renew = async (lease) => {
+          await leases.release(lease);
+          return false;
+        };
+      await run.pass(20_100, 100);
+      leases.renew = renew;
+      await letIn(run, stranger);
+      between.open();
+      await until(() => refused.length > 1);
+      last.open();
+      expect((await first.done).outcome).toBe('completed');
+      expect(run.effects).toEqual([]);
+      expect(refused.sort()).toEqual(['X_ABORTED', lock ? 'X_LOCK_LOST' : 'X_JOB_TIMEOUT']);
+    });
+  }
+
+  // Copied as it is printed: with a bare `allSettled` the sleep was a result like any other, and the job
+  // was done without it.
+  test(`${label}: what a refused step says to write instead waits for each branch and keeps the sleep`, async () => {
+    const { fix } = new JobAbortedError({ job: 'flow', step: 'charge', uncovered: true });
+    const [advice] = fix.split('   //');
+    type Branch = () => Promise<unknown>;
+    const both: (branchA: Branch, branchB: Branch) => Promise<unknown> = new Function(
+      'branchA',
+      'branchB',
+      `return (async () => { ${advice} })()`,
+    ) as never;
+    const run = await flow(async ({ step }, effects) => {
+      const branch = async (): Promise<string> => {
+        await step.run('reserve', () => time.flush(5));
+        return step.run('charge', () => {
+          effects.push('charge');
+          return 'charged';
+        });
+      };
+      const nap = () => step.sleep('settle', '1h');
+      effects.push(String(await withLock('ledger', () => both(nap, branch), { ttl: '30s' })));
+    });
+    expect((await (await run.attempt()).done).outcome).toBe('suspended');
+    expect(run.effects).toEqual(['charge']);
+    await run.elapse(HOUR + MINUTE);
+    expect((await (await run.attempt()).done).outcome).toBe('completed');
+    expect(run.effects).toEqual(['charge', ',charged']);
+  });
 
   // Held around the body, not in it: the run is over, and what it did not await still runs, as without one.
   test(`${label}: a step the body of a job with a limiter left behind still begins`, async () => {

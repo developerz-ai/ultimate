@@ -125,7 +125,8 @@ External brokers are not exempted: the outbox table stays the transactional reco
 import { job, t } from '@ultimat3/jobs';
 
 type Order = { readonly orgId: string; readonly orderId: string };
-declare function charge(order: Order): Promise<{ id: string }>;
+/** Sends the key to the provider, so a charge whose record was lost is not made again. */
+declare function charge(order: Order, idempotencyKey: string): Promise<{ id: string }>;
 
 export const chargeAndCool = job({
   input: t.object({ orgId: t.uuid, orderId: t.uuid }),
@@ -133,9 +134,9 @@ export const chargeAndCool = job({
   idempotencyKey: ({ orderId }) => `charge-and-cool:${orderId}`,
   retry: { attempts: 3 },
   timeout: '15m',
-  run: async ({ input, step }) => {
+  run: async ({ input, step, jobId }) => {
     await Promise.all([
-      step.run('charge', () => charge(input)),
+      step.run('charge', () => charge(input, `${jobId}:charge`)),
       step.sleep('cooling-off', '1h'),
     ]);
   },
@@ -148,14 +149,14 @@ A sleep or a wait ends the run for now. The job goes back once the steps running
 |---|---|
 | How long the job waits for them, after a sleep or a wait | what is left of the job's `timeout`. With none declared, one lease: 30 s. The lease is renewed meanwhile, so no other worker takes the run |
 | How long, after a failure | one lease, or what is left of `timeout` if that is less. Its retry and its dead letter wait for this |
-| A step that takes longer | its signal aborts, the job goes back, and the step runs again at once, uncounted. Cut again beside the same sleep or wait, it waits until the run wakes: under `step.sleep('30d')` that is in 30 days. A `once` step does not run again: it stops there when the run wakes, with `X_STEP_OUTCOME_UNKNOWN`. `jobs.step.abandoned` (`warn`) names it: declare a `timeout` past the slowest **branch**, since steps one after another share it |
+| A step that takes longer | its signal aborts and the job goes back. Beside a sleep or a wait the step runs again at once, uncounted. Cut again beside the same one, it waits until the run wakes: under `step.sleep('30d')` that is in 30 days. After a failure the job goes back with that failure, counted, and the step runs again at the retry. A `once` step does not run again: it stops there when the run wakes, with `X_STEP_OUTCOME_UNKNOWN`. `jobs.step.abandoned` (`warn`) names it: declare a `timeout` past the slowest **branch**, since steps one after another share it |
 | A branch with more steps | goes on to its next one beside a sleep. Once the body has failed no step starts (`X_ABORTED`) |
-| A call of your own before a step, such as a `fetch` that is in no step | put that call in a `step.run` too. The job knows only of steps: beside a sleep or a wait it goes back at once, and the step behind the call is refused (`X_ABORTED`), on every attempt until the sleep or the wait is over. If that step asks the question a `step.waitForEvent` beside it waits for, the question is never sent and the wait times out. `jobs.step.not-started` (`warn`, once per job and step) names the step (`As of 2026-12-26`) |
+| A call of your own before a step, such as a `fetch` that is in no step | put that call in a `step.run` too. The job knows only of steps: beside a sleep or a wait it goes back at once, and the step behind the call is refused (`X_ABORTED`), on every attempt until the sleep or the wait is over. If that step asks the question a `step.waitForEvent` beside it waits for, the question is never sent and the wait times out. `jobs.step.not-started` (`warn`, once per job and step, for the first 100 names of a job in one process) names the step (`As of 2026-12-26`) |
 | Several sleeps or waits | the run wakes at the earliest |
-| A [`limiter`](#concurrency-rate-limits-queues-retry) or a [`withLock`](#a-lock--withlock) around them | when one of them fails or sleeps, held until the others have ended, or until the attempt has. A branch that goes on after that starts no further step under it (`X_ABORTED`): use `Promise.allSettled` inside the call, so that it ends with its last branch. Given back as soon as the function answers: a `Promise.race` gives it back with the step of its loser still running, and that branch starts no further one either. The steps after the call are not affected |
-| A `Promise.race` over them | answers on every replay what it answered first. Not against work that is no step (a timer, a `fetch`: put it in a step), nor where the body catches a step's failure, since that step runs again. A run that was started on 33.3.0 can still answer differently after the upgrade, as it could before |
-| `x jobs cancel` | ends the wait at the next heartbeat, 10 s at most, and aborts the step's signal |
-| A step whose record the store does not answer | the steps that complete after it are answered after it, so they wait for it, and so does a failure beside it: one lease at most, 30 s. A body that awaits that step itself waits on. Only the job's `timeout` or a lost lease ends that: declare a `timeout` |
+| A [`limiter`](#concurrency-rate-limits-queues-retry) or a [`withLock`](#a-lock--withlock) around them | when one of them fails or sleeps, held until the others have ended, or until the attempt has. A branch that goes on after that comes to no further step, sleep or wait under it (`X_ABORTED`): inside the call write `const branches = [a(), b()]; await Promise.allSettled(branches); return await Promise.all(branches)`, so that it ends with its last branch. A bare `allSettled` swallows a sleep, and the job completes without it. The same holds for a call still running when its slot went back with the `timeout` or `stepTimeout` around it, or when its lock's lease was lost. Given back as soon as the function answers: a `Promise.race` gives it back with the step of its loser still running, and that branch starts no further one either. The steps after the call are not affected |
+| A `Promise.race` over them | answers on every replay what it answered first, except: against work that is no step (a timer, a `fetch`: put it in a step); where the body catches a step's failure, since that step runs again; and for a stored event whose `schema` refuses it on the replay, or takes longer than one lease (30 s) to answer, since the next answer on the record wins then. Keep the `schema` of a wait that races free of calls that can stall or change their mind. A run that was started on 33.3.0 can still answer differently after the upgrade, as it could before |
+| `x jobs cancel` | ends the wait at the next heartbeat (every 10 s by default), or sooner if the store refuses a step's record, and aborts the step's signal |
+| A step whose record the store does not answer | the steps that complete after it are answered after it, so they wait for it, and so does a failure beside it. After one lease (30 s) it is read back and written again, three times at most. If nobody can say then whether it is stored, the attempt fails with `X_DRIVER_UNAVAILABLE` or the store's own error, and the next one goes by what is on the record. A body that awaits that step itself waits on. Only the job's `timeout` or a lost lease ends that: declare a `timeout` |
 | A deploy | the wait goes on inside the worker's [drain budget](Deployment#graceful-drain-on-sigterm). A step that ends in it is recorded; one still running at its end runs again on the next worker at once, whatever sleep it was beside. The attempt is not counted, unless the body had failed: that failure is what goes back |
 | A compensated run that failed for good | waits 5 s, then undoes what completed: see below |
 
@@ -224,7 +225,7 @@ run: async ({ input, ctx, step }) => {
 | Past the cancel | What happens |
 |---|---|
 | `step.run` / `step.sleep` / `step.waitForEvent` | refuse to write, raise `X_ABORTED`. A late `completed` would hand the next attempt a step it never ran; a late `failed` would erase one it did |
-| a step not started yet | does not start (`X_ABORTED`), `As of 2026-12-25`: nothing it did could be recorded, so the next attempt would do it again. After `x jobs cancel` that is from the next heartbeat on, 10 s at most, or from the first record the queue refuses. Past `X_DRAINING` a `step.sleep` or `step.waitForEvent` still parks the run |
+| a step not started yet | does not start (`X_ABORTED`), `As of 2026-12-25`: nothing it did could be recorded, so the next attempt would do it again. After `x jobs cancel` that is from the next heartbeat on (every 10 s by default), or from the first record the queue refuses. Past `X_DRAINING` a `step.sleep` or `step.waitForEvent` still parks the run |
 | a body that ignores the signal and finishes anyway | cannot be killed — nothing in JS can — so it is named: `jobs.timeout.abandoned` at `warn`, with the job and how it ended |
 | a body that stops because it was cancelled | the intended end. Nothing is logged |
 

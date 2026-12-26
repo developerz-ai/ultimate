@@ -8,6 +8,7 @@ import { ambientClock, assert, logger, renderThrowable, uuidV7 } from '@ultimat3
 import type { DurationInput } from './clock';
 import { finiteDurationMs, nowMs } from './clock';
 import { jobDriver } from './driver';
+import { JobAbortedError } from './errors';
 import type { HeldLease, LeaseStore } from './leases';
 import { LockLostError, LockNotAcquiredError, LockStoreMissingError } from './lock-errors';
 import type { IntervalScheduler, RenewalTimer } from './renewal-timer';
@@ -133,7 +134,7 @@ export async function withLock<T>(
   };
   // Everything after the acquire is inside: a throw anywhere still hands the lease back, once no
   // step `fn` started is running under it.
-  return holdingForSteps(async () => {
+  return holdingForSteps(async (close) => {
     const token = lease.fence;
     if (token === undefined)
       throw new LockStoreMissingError({ key, driver: undefined, fence: true });
@@ -143,6 +144,7 @@ export async function withLock<T>(
     const lapsed = (): boolean => nowMs(clock) - renewedAt >= ttlMs;
     const lose = (): void => {
       lost ??= new LockLostError({ key, token, ttlMs });
+      close();
       if (!controller.signal.aborted) controller.abort(lost);
     };
     let renewing = false;
@@ -168,8 +170,13 @@ export async function withLock<T>(
       }
     };
     timer = startRenewalTimer(Math.max(1, Math.floor(ttlMs / 3)), renew, options.schedule);
-    const result = await fn({ key, token, signal: controller.signal });
-    if (lost !== undefined) throw lost;
-    return result;
+    try {
+      const result = await fn({ key, token, signal: controller.signal });
+      if (lost !== undefined) throw lost;
+      return result;
+    } catch (error) {
+      // A step refused for want of the lock: that it was lost is what the caller has to hear.
+      throw lost !== undefined && error instanceof JobAbortedError ? lost : error;
+    }
   }, release);
 }

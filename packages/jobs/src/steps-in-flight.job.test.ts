@@ -4,6 +4,7 @@
 import { describe, setDefaultTimeout } from 'bun:test';
 import { postgresJobDriver } from './driver-pg';
 import { embeddedPg } from './embedded-pg-fixture';
+import { postgresEventBus } from './events-pg';
 import { useFakeTime } from './fake-time-fixture';
 import type { EndingsHarness } from './saga-endings-fixture';
 import { stepsCutShort } from './steps-cut-short-fixture';
@@ -40,5 +41,7 @@ describe('a step still running when its body is over, on the pg driver', () => {
   stepsHeldAround('pg', harness);
   stepsInOrder('pg', harness);
   stepsThatLose('pg', harness);
-  stepsCutShort('pg', harness);
+  stepsCutShort('pg', harness, {
+    bus: async () => postgresEventBus({ executor: (await embeddedPg()).executor, wakes: true }),
+  });
 });

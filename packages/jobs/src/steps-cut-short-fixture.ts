@@ -4,6 +4,7 @@
 
 import { expect, test } from 'bun:test';
 import { t } from '@ultimat3/schema';
+import type { EventBus } from './events';
 import type { EndingsHarness } from './saga-endings-fixture';
 import type { EventLookup } from './steps-api';
 import {
@@ -15,7 +16,14 @@ import {
   MINUTE,
 } from './steps-in-flight-rig-fixture';
 
-export function stepsCutShort(label: string, harness: EndingsHarness): void {
+const MONTH = 30 * 24 * HOUR;
+
+/** `bus`: one that wakes its waiters in the driver's own rows, where the store has such a bus. */
+export function stepsCutShort(
+  label: string,
+  harness: EndingsHarness,
+  { bus: waking }: { readonly bus?: () => Promise<EventBus> } = {},
+): void {
   const { time } = harness;
   const { until, flow } = inFlightRig(harness);
 
@@ -85,12 +93,47 @@ export function stepsCutShort(label: string, harness: EndingsHarness): void {
     expect(run.effects).toEqual(['charge']);
   });
 
+  // The store has it that the step began, and nobody called it: read back, or taken back, or the next
+  // attempt would ask a person about work that never ran.
+  for (const { what, down, outcomes } of [
+    { what: 'the answer to it is lost', down: false, outcomes: ['completed'] },
+    { what: 'the store is then down for a moment', down: true, outcomes: ['retried', 'completed'] },
+  ] as const) {
+    test(`${label}: a once step whose beginning is stored, though ${what}, is called once`, async () => {
+      const run = await flow(({ step }, effects) =>
+        step.run('charge', () => effects.push('charge'), { once: true }),
+      );
+      const { steps } = run.driver;
+      const { get, put } = steps;
+      let writes = 0;
+      const faulty = () => (down ? writes <= 3 : writes <= 1);
+      steps.put = async (record, fence) => {
+        if (record.status !== 'started') return put.call(steps, record, fence);
+        writes += 1;
+        if (writes === 1 || !faulty()) await put.call(steps, record, fence);
+        if (faulty()) throw new CarrierDown();
+      };
+      steps.get = (runId, name) =>
+        down && faulty() ? Promise.reject(new CarrierDown()) : get.call(steps, runId, name);
+      for (const outcome of outcomes) {
+        const execution = await run.endsWithin(await run.attempt(), 5_000);
+        expect([execution.outcome, run.effects.length]).toEqual([
+          outcome,
+          outcome === 'completed' ? 1 : 0,
+        ]);
+        await run.elapse(MINUTE);
+      }
+      expect(await run.step('charge')).toBe('completed:1');
+    });
+  }
+
   // The sleep is not what the step was waiting for. Once: a step that never ends in time would run again
   // at every bound for 30 days. A `once` step would not run at all, only fail before the sleep answers.
-  for (const { what, once, hours, park } of [
-    { what: 'a step cut at its bound', once: false, hours: [0, 720], park: 'sleep' },
-    { what: 'a step cut at its bound', once: false, hours: [0, 720], park: 'wait' },
-    { what: 'a once step cut there', once: true, hours: [720], park: 'sleep' },
+  // A sleep keeps the instant it was given, a minute nearer by the second attempt; a wait is asked anew.
+  for (const { what, once, wakes, park } of [
+    { what: 'a step cut at its bound', once: false, wakes: [0, MONTH - MINUTE], park: 'sleep' },
+    { what: 'a step cut at its bound', once: false, wakes: [0, MONTH], park: 'wait' },
+    { what: 'a once step cut there', once: true, wakes: [MONTH], park: 'sleep' },
   ] as const) {
     const how = once ? 'is left alone until' : 'runs again at once, and then after';
     test(`${label}: ${what} ${how} the ${park} of 30 days beside it`, async () => {
@@ -112,22 +155,65 @@ export function stepsCutShort(label: string, harness: EndingsHarness): void {
           ]),
         { eventPoll: '30d' },
       );
-      const due: number[] = [];
-      for (const _ of hours) {
+      for (const expected of wakes) {
         const now = await run.attempt();
         await until(async () => (await run.step('park')) !== undefined);
         await run.over(now);
         await run.pass(LEASE_MS, 1_000);
-        const { outcome, resumeAt = 0 } = await run.endsWithin(now, 5_000);
+        const { outcome, resumeAt } = await run.endsWithin(now, 5_000);
         expect(outcome).toBe('suspended');
-        due.push(Math.max(0, Math.round((resumeAt - (await harness.now(run.driver))) / HOUR)));
+        const left = (resumeAt ?? Number.NaN) - (await harness.now(run.driver));
+        expect(Math.abs(left - expected)).toBeLessThan(5_000);
         await run.elapse(MINUTE);
       }
-      expect(due).toEqual([...hours]);
-      expect(run.effects).toHaveLength(hours.length);
+      expect(run.effects).toHaveLength(wakes.length);
       expect((await run.row()).attempt).toBe(0);
     });
   }
+
+  // Past its bound the attempt starts nothing more, and waits only for the record that a `once` step
+  // began. The row is still its own: what ends in that moment is recorded, or it would run again.
+  test(`${label}: a step that ends between its bound and the hand-back is on the record, and runs once`, async () => {
+    const charge = gate();
+    const marking = gate();
+    const wire = gate();
+    const run = await flow(({ step }, effects) =>
+      Promise.all([
+        step.run('charge', async () => {
+          effects.push('charge');
+          await charge.opened;
+        }),
+        step.run('mail', () => effects.push('mail'), { once: true }),
+        step.sleep('pause', '30d'),
+      ]),
+    );
+    const { steps } = run.driver;
+    const { put } = steps;
+    steps.put = async (record, fence) => {
+      if (record.name === 'mail' && record.status === 'started') {
+        marking.open();
+        await wire.opened;
+      }
+      return put.call(steps, record, fence);
+    };
+    const first = await run.attempt();
+    await marking.opened;
+    await until(async () => (await run.step('pause')) !== undefined);
+    await run.over(first);
+    await run.pass(LEASE_MS + 1_000, 1_000);
+    charge.open();
+    await run.idle(first.watched);
+    expect([first.watched.ended, run.effects]).toEqual([undefined, ['charge']]);
+    wire.open();
+    expect((await first.done).outcome).toBe('suspended');
+    expect([await run.step('charge'), await run.step('mail')]).toEqual([
+      'completed:1',
+      'cleared:0',
+    ]);
+    await run.elapse(30 * 24 * HOUR + MINUTE);
+    expect((await (await run.attempt()).done).outcome).toBe('completed');
+    expect(run.effects).toEqual(['charge', 'mail']);
+  });
 
   // Two questions, not one behind the other: the event that is there wakes the run, whatever became of
   // the other lookup. With no time moved, or the bound of the first one would do it.
@@ -173,6 +259,33 @@ export function stepsCutShort(label: string, harness: EndingsHarness): void {
       // Before the row is parked it is parked as due at once, and after that the bus makes it so.
       const due = resumeAt <= (await harness.now(run.driver));
       expect([due, woken]).toEqual(before === 2 ? [true, []] : [false, ['paid']]);
+    });
+  }
+
+  if (waking !== undefined) {
+    test(`${label}: an event published while the row is being parked makes it due for any worker at once`, async () => {
+      const events = await waking();
+      const run = await flow(
+        async ({ step }, effects) => {
+          const wait = { schema: t.object({ by: t.string }), timeout: '1h' } as const;
+          effects.push((await step.waitForEvent('payment', 'paid', wait))?.by ?? 'timed out');
+        },
+        {},
+        events,
+      );
+      const { nack } = run.driver;
+      run.driver.nack = async (id, options) => {
+        run.driver.nack = nack;
+        // The row is running still: the publish itself wakes nobody.
+        await events.publish('paid', { by: 'ann' });
+        return nack.call(run.driver, id, options);
+      };
+      const { outcome, resumeAt = 0 } = await (await run.attempt()).done;
+      // Parked for the backstop poll, minutes away, and claimed with no time gone by.
+      expect(outcome).toBe('suspended');
+      expect(resumeAt - (await harness.now(run.driver))).toBeGreaterThan(10 * MINUTE);
+      expect((await (await run.attempt()).done).outcome).toBe('completed');
+      expect(run.effects).toEqual(['ann']);
     });
   }
 

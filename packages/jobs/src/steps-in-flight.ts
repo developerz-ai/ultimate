@@ -52,7 +52,9 @@ export interface InFlightOptions {
   readonly order: StepOrder;
   /** Whether a step that ended now could still be recorded: past it there is nothing to wait for. */
   readonly recordable: () => boolean;
-  /** Nothing of the body's starts or is recorded past this call. No turn of the loop before it. */
+  /** Nothing of the body's starts past this call. No turn of the loop before it. */
+  readonly stop: () => void;
+  /** Nor is anything recorded. */
   readonly close: () => void;
   readonly now: () => number;
 }
@@ -181,8 +183,10 @@ export function stepsInFlight(options: InFlightOptions): StepsInFlight {
       try {
         inTime = await quiet();
         if (inTime && !lost()) late = tell;
-        options.close();
+        options.stop();
+        // The row is this attempt's until it closes: a step that ends meanwhile is recorded still.
         await until(() => recordings.size === 0, clock.monotonic() + recordMs);
+        options.close();
       } finally {
         signal.removeEventListener('abort', wait.changed);
       }

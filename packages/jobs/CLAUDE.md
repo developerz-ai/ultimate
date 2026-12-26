@@ -198,7 +198,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `consumer-registry.ts` / `-guard.ts` / `-errors.ts` | the `origin` stamp + `registeredConsumers`; the self-enqueue refusal; `X_CONSUMER_*` |
 | `register.ts` | `registerJobs`/`registerTasks` over a module namespace + the registrar announcements; an `action-job` projection is `X_ACTION_JOB_UNBRIDGED` |
 | `describe.ts` | one handle's JSON projection; `describeJobs()` maps it |
-| `steps.ts` / `-core.ts` / `-wait.ts` / `-unwind.ts` / `step-scope.ts` | replay runner; core; `waitForEvent`; compensation; `currentStep()`, `onGivenUp` |
+| `steps.ts` / `-core.ts` / `-trace.ts` / `-wait.ts` / `-unwind.ts` / `step-scope.ts` | runner; core; names; waits; undo; `currentStep()`, `onGivenUp` |
 | `steps-in-flight.ts` / `steps-order.ts` / `watched-wait.ts` | steps in flight; replay order; bounded wait |
 | `steps-timeout.ts` / `-suspension.ts` | a step's ceiling; `StepSuspension`, `UnwindReached`, timeout marker |
 | `steps-owed.ts` / `-write.ts` | the steps still to undo; one body run and recorded |

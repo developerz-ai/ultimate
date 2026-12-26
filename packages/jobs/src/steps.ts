@@ -11,11 +11,9 @@ import type { Clock } from '@ultimat3/core';
 import { finiteOption } from '@ultimat3/core';
 import type { DurationInput } from './clock';
 import { finiteDurationMs, nowMs } from './clock';
-import { JobAbortedError, StepDuplicateError } from './errors';
+import { JobAbortedError } from './errors';
 import {
-  isReservedStepName,
   StepCompensateUndeclaredError,
-  StepNameReservedError,
   StepOutcomeUnknownError,
   UNWINDING_STEP,
 } from './errors-saga';
@@ -32,7 +30,7 @@ import { stepOutputCeiling } from './steps-output';
 import { OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
 import type { StepFence, StepRecord, StepStore } from './steps-store';
 import { StepSuspension, UnwindReached } from './steps-suspension';
-import { trace } from './steps-trace';
+import { stepNames, trace } from './steps-trace';
 import type { UnwindOptions } from './steps-unwind';
 import { compensationStack } from './steps-unwind';
 import { waitForEventStep } from './steps-wait';
@@ -155,9 +153,7 @@ const NEVER_ABORTED = new AbortController().signal;
 
 export function stepRunner(options: StepRunnerOptions): StepRunner {
   const { runId, jobName, store } = options;
-  /** Every name this attempt has claimed. Membership only — the trace is `used`. */
-  const claimed = new Set<string>();
-  const used: string[] = [];
+  const names = stepNames(jobName);
   const replayed: string[] = [];
   const clock = options.clock;
   const pollMs = finiteOption(
@@ -220,34 +216,6 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     hydrated?.set(record.name, record);
   };
 
-  const claimName = (name: string): void => {
-    // Refused for EVERY job, so one that gains `compensates` later cannot meet a step it wrote.
-    if (isReservedStepName(name)) throw new StepNameReservedError({ job: jobName, step: name });
-    // The Set decides, the array only reports. `Array.includes` made a long run quadratic —
-    // `backfill({ batch: 50 })` over a million rows is 20,000 steps and ~200M string compares.
-    if (claimed.has(name)) throw new StepDuplicateError({ job: jobName, step: name });
-    claimed.add(name);
-    trace(used, name);
-  };
-
-  /**
-   * The one-argument `sleep('1h')` derives its step name from the duration, so a poll loop —
-   * `for (…) { await step.sleep('1h') }`, the form the docs show — minted `sleep:1h` twice and
-   * died with `X_STEP_DUPLICATE` on iteration 2. The occurrence ORDINAL disambiguates them, the
-   * way `backfill()`'s `batch:<index>` does: the body re-runs from the top on every replay, so
-   * the same sequence of calls mints the same sequence of names.
-   *
-   * The FIRST occurrence keeps the bare `sleep:1h`, so a run already suspended on one resumes
-   * across this change instead of re-sleeping under a new key.
-   */
-  const sleepOrdinals = new Map<string, number>();
-  const derivedSleepName = (duration: string): string => {
-    const base = `sleep:${duration}`;
-    const occurrence = (sleepOrdinals.get(base) ?? 0) + 1;
-    sleepOrdinals.set(base, occurrence);
-    return occurrence === 1 ? base : `${base}#${occurrence}`;
-  };
-
   const now = (): number => nowMs(clock);
   const beganAt = now();
 
@@ -294,24 +262,27 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     return finished && options.compensates !== true ? undefined : writes.refusal(name);
   };
 
+  /** Nor under a lock or a limiter's place that has gone back: no step, and no park of its branch. */
+  const uncovered = (name: string): JobAbortedError | undefined =>
+    heldNoMore() ? new JobAbortedError({ job: jobName, step: name, uncovered: true }) : undefined;
+
   /**
-   * Why no EFFECT may begin: `halted`, or the worker's drain told the run to stop. What is on the
-   * wire then is recorded still, but the row goes back within a second whatever the body does, and
-   * the next worker ran the same step beside one begun here. A sleep or a wait has nothing to lose:
-   * it still parks, which spares that worker the work in between. Nor under a lock that has gone back.
+   * Why no EFFECT may begin: `halted`, `uncovered`, or the worker's drain told the run to stop. What is
+   * on the wire then is recorded still, but the row goes back within a second whatever the body does,
+   * and the next worker ran the same step beside one begun here. A sleep or a wait has nothing to lose:
+   * it still parks, which spares that worker the work in between.
    */
   const unstartable = (name: string): UnwindReached | JobAbortedError | undefined =>
     halted(name) ??
-    (drainedBy(runSignal) || heldNoMore()
-      ? new JobAbortedError({ job: jobName, step: name, uncovered: heldNoMore() })
-      : undefined);
+    uncovered(name) ??
+    (drainedBy(runSignal) ? new JobAbortedError({ job: jobName, step: name }) : undefined);
 
   const core: RunnerCore = {
     runId,
     jobName,
     events: options.events,
     pollMs,
-    claim: claimName,
+    claim: names.claim,
     load,
     put,
     now,
@@ -329,7 +300,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
         await loopTurn();
         if (!bodyReturned()) refused = true;
       }
-      const why = halted(name);
+      const why = halted(name) ?? uncovered(name);
       if (why !== undefined) throw why;
     },
   };
@@ -339,6 +310,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     signal: runSignal,
     order,
     recordable: writes.recordable,
+    stop: writes.stop,
     close: writes.seal,
     now,
   });
@@ -358,7 +330,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     if (compensate !== undefined && options.compensates !== true) {
       throw new StepCompensateUndeclaredError({ job: jobName, step: name });
     }
-    claimName(name);
+    names.claim(name);
     const undo =
       compensate === undefined
         ? undefined
@@ -396,8 +368,9 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
 
   /**
    * `started`, BEFORE a `once` step is called: from here on a replay cannot tell whether it ran, and
-   * so never runs it. Given up on while that was on the wire, the step is not called and the record is
-   * taken back, or a person is asked whether it ran. Best effort: refused, one is. `start` with no
+   * so never runs it. Given up on while that was on the wire, or with a store that does not say it has
+   * it, the step is not called and the record is taken back, or a person is asked whether it ran. Best
+   * effort: refused, one is. `start` with no
    * promise job after the question, or a stop in between began it all the same.
    */
   async function begin<T>(
@@ -414,15 +387,18 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       attempts: existing?.attempts ?? 0,
       ...(owes === undefined ? {} : { event: owes }),
     };
-    await put(started);
-    const why = unstartable(name);
-    if (why === undefined) return start(started);
+    const unsaid = await put(started).then(
+      () => undefined,
+      (error: unknown) => ({ error }),
+    );
+    const why = unsaid === undefined ? unstartable(name) : unsaid.error;
+    if (unsaid === undefined && why === undefined) return start(started);
     await writes.takeBack(started).catch(() => undefined);
     throw why;
   }
 
   async function sleep(name: string, duration: DurationInput): Promise<void> {
-    claimName(name);
+    names.claim(name);
 
     const existing = await load(name);
     if (existing?.status === 'completed') {
@@ -458,7 +434,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     run,
     sleep: (a: string | DurationInput, b?: DurationInput) => {
       // `sleep('3d')` — the duration doubles as the step name, which stays deterministic.
-      const name = b === undefined ? derivedSleepName(String(a)) : String(a);
+      const name = b === undefined ? names.derivedSleep(String(a)) : String(a);
       return inFlight.track(name, () => sleep(name, b ?? (a as DurationInput)));
     },
     waitForEvent: (name, event, waitOptions) =>
@@ -467,7 +443,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
 
   return {
     step,
-    usedNames: () => [...used],
+    usedNames: names.used,
     replayedNames: () => [...replayed],
     leave: inFlight.leave,
     heldMs: inFlight.heldMs,

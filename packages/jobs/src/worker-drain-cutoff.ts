@@ -50,6 +50,9 @@ export interface DrainCutoff {
  * Arm `cancel` and `handBack` on `budget`, re-armed each time it tightens (the earliest deadline
  * wins — `drain-wait.ts`). Each fires at most once. The timers are `unref`ed: a drained process is
  * never kept alive by its own cut-off.
+ *
+ * It tightens before `cancel` only, when a SIGTERM lands on a manual `stop()`: core drains a process
+ * once, under one deadline, so what `cancel` told the runs about `handBack` stays true.
  */
 export function armDrainCutoff(
   budget: DrainBudget,
