@@ -20,6 +20,7 @@ import {
   negotiateLocale,
   normalizeLocale,
   SUPPORTED_LOCALES,
+  tagLineage,
 } from './locales';
 import { catalogTranslator, type TranslateVars, type Translator } from './translator';
 
@@ -262,25 +263,31 @@ export function registerBaseCatalog(locale: Locale, catalog: Catalog): void {
   installBase();
 }
 
-/** `pt-latn` for `pt`, `pt-BR` and `pt-PT` alike; the language alone where no script is known. */
-const writtenForm = (key: string): string => impliedScriptTag(key) ?? key.split('-')[0] ?? key;
+/**
+ * `pt-latn` for `pt`, `pt-BR` and `pt-PT` alike; the language alone where no script is known. The
+ * tag's OWN language: the data reads `und-Latn-US` as English, and that is a guess.
+ */
+function writtenForm(key: string): string {
+  const [language = key] = key.split('-');
+  const script = impliedScriptTag(key)?.split('-')[1];
+  return script === undefined ? language : `${language}-${script}`;
+}
 
 /**
  * The base a registered locale stands on: every layer in its language AND script, the nearest tag
- * last so it wins — another region's (`pt` and `pt-PT` on the shipped `pt-BR`), the language's own
- * (`es-MX` on `es`), then the exact tag's, on the canonical key. Never another script: `zh-Hant` on
- * a `zh-Hans` layer is text its reader did not ask for, and a miss says so. `undefined` when the
- * framework ships nothing in that language.
+ * last so it wins — another region's (`pt` and `pt-PT` on the shipped `pt-BR`), then those of its
+ * own line (`tagLineage`): `es-MX` on `es`, `zh-Hans-SG` on `zh-Hans` before `zh`. Never another
+ * script: `zh-Hant` on a `zh-Hans` layer is text its reader did not ask for, and a miss says so.
+ * `undefined` when the framework ships nothing in that language.
  */
 function baseFor(locale: Locale): Catalog | undefined {
   const key = translatorKey(locale);
   const form = writtenForm(key);
-  const language = key.split('-')[0] ?? key;
-  const nearness = (tag: string): number => (tag === key ? 2 : tag === language ? 1 : 0);
+  const line = tagLineage(key);
   const layers = [...base]
     .map(([tag, catalog]) => ({ tag: translatorKey(tag), catalog }))
     .filter(({ tag }) => tag === key || writtenForm(tag) === form)
-    .sort((left, right) => nearness(left.tag) - nearness(right.tag));
+    .sort((left, right) => line.lastIndexOf(left.tag) - line.lastIndexOf(right.tag));
   return layers.length === 0 ? undefined : mergeCatalogs(...layers.map(({ catalog }) => catalog));
 }
 

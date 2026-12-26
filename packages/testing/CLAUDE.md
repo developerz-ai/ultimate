@@ -69,12 +69,12 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | A vendor's answers are a cassette | `cassette.ts`: replay = `mockFetch` routes, seal kept; record refused under `CI`, secrets scanned before disk; written by action's `stableStringify`, loaded dynamically (`serializeCassette`) † |
 | One seed writer | `entitySeedWriter({ entities, client \| driver })` (`seed-writer.ts`) writes through each entity's own repository; `snapshot` is required; `entity` loads on the first write, so the barrel stays entity-free |
 | Factory values are DECLARED | `seed-graph-values.ts` for `factoriesFor` and `seedGraph`: default, enum, kind, pattern, `$meta.schema` — never the name † |
-| e2e without a driver | `test.skip`: SKIPPED in the gate (`X_VERIFY_SUITE_VANISHED` where required), never passed; red when `bun test` NAMED the file (`e2e-named-file.ts`) |
+| e2e without a driver | `test.skip`: SKIPPED in the gate (`X_VERIFY_SUITE_VANISHED` where required), never passed; red when `bun test` NAMED the file and ran no test in it, but with `TEST_COUNTED_ENV` or an unreadable command line (`e2e-named-file.ts`) |
 | A server is DECLARED, never probed by hand | `{ needs: ['postgres' \| 'redis' \| 'nats' \| 'smtp'] }` on every typed registrar (`test-types-services.ts`): an unset `TEST_*_URL` skips, naming the variable and the start command, or (`smtp`: no `x new` server) the one to add; never a hand-rolled `describe.skipIf` |
-| The seam has an inverse | `resetE2eDriver()`: `useE2eDriver` writes MODULE scope, so a file that installs a browser undoes it |
-| Built vs declared | `clock` `mail` `network` `runJobs` `statements` `subscribe` are built in-process; `page` `budget` `signIn` `deploy` are declared and wait for a driver (`X_TEST_FIXTURE_UNAVAILABLE`). |
-| `page` HAS a driver; `budget`, `signIn`, `deploy` do not | `installE2eDriver({ page, baseUrl })` registers `page` only. Byte counts, a sign-in route and a new build id are facts no page port can answer; a no-op would read as proof |
-| `network` is THIS process's fetch, and an e2e page is not in this process | `network.offline()` beside `page` is a no-op on the browser. Full rule: `docs/history/testing.md` |
+| The seam has an inverse | `resetE2eDriver()`: `useE2eDriver` writes MODULE scope, so a file that installs one undoes it |
+| Built vs declared | `clock` `mail` `network` `runJobs` `statements` `subscribe` are built in-process; `page` `budget` `signIn` `deploy` wait for a driver (`X_TEST_FIXTURE_UNAVAILABLE`). |
+| `page` HAS a driver; `budget`, `signIn`, `deploy` do not | `installE2eDriver({ page, baseUrl })` registers `page` only. No page port answers byte counts, a sign-in route or a build id; a no-op would read as proof |
+| `network` is THIS process's fetch, never an e2e page's | `network.offline()` is a no-op on the browser: `docs/history/testing.md` |
 | `subscribe` is a whole `sync` node, minus the listener | `live-node.ts`; no client store, offline queue or rebase log † |
 | Strict is opt-in by destructuring | `statements` subscribes the N+1 detector for one test; its first verdict raised at disposal (a subscriber cannot throw into the statement). No `strict: true` or suite-wide switch |
 | One threshold, one error | `N_PLUS_ONE_THRESHOLD` and `nPlusOne()` are `@ultimat3/entity`'s, never a copy |

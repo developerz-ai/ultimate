@@ -64,6 +64,37 @@ describe('a record of an object that cannot be read', () => {
     expect(await disk.retentionOf?.(KEY)).toEqual({ legalHold: true });
   });
 
+  const SIDECAR = { contentType: 'text/plain', etag: 'e' };
+  test.each([
+    ['cut after its first byte', '{'],
+    ['emptied', ''],
+    ['another file', '[1]'],
+    ['a hold beside no object facts', JSON.stringify({ legalHold: true })],
+    ['a hold in other words', JSON.stringify({ ...SIDECAR, legalHold: 'on' })],
+    ['a retention with no end', JSON.stringify({ ...SIDECAR, retention: { mode: 'COMPLIANCE' } })],
+  ])('a sidecar that is %s may hold a lock, so nothing is changed over it', async (_what, text) => {
+    await disk.put(KEY, bytesOf('held'), { legalHold: true });
+    await disk.put('org/o1/other.txt', bytesOf('other'));
+    await Bun.write(`${root}/${sidecarPathOf(KEY)}`, text);
+    const body = () => new Blob(['new']).stream();
+    for (const call of [
+      () => disk.delete(KEY),
+      () => disk.put(KEY, bytesOf('new')),
+      () => disk.putStream(KEY, body(), { maxBytes: 10 }),
+      () => disk.copy('org/o1/other.txt', KEY),
+      async () => disk.retentionOf?.(KEY),
+    ]) {
+      const refused = await catchError(call);
+      expect(codeOf(refused)).toBe('X_STORAGE_READ_FAILED');
+      expect(isUltimateError(refused) ? refused.fix : '').toStartWith(
+        `cat ${root}/${sidecarPathOf(KEY)}   # `,
+      );
+    }
+    // A read changes nothing, and serves the bytes.
+    expect(new TextDecoder().decode((await disk.get(KEY)).bytes)).toBe('held');
+    expect(await Bun.file(`${root}/${sidecarPathOf(KEY)}`).text()).toBe(text);
+  });
+
   test.each([sidecarPathOf(KEY), pendingPathOf(KEY)])(
     'a type out of reach is a refusal, never another type (%s)',
     async (relative) => {

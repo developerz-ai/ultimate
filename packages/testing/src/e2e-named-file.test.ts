@@ -85,9 +85,28 @@ describe('whether the command line names a file', () => {
     }
   });
 
-  // macOS and the BSDs: `ps` prints the arguments with a space between them, quoted nowhere.
-  describe('a name with spaces, off a ps line', () => {
-    const spaced = '/app/e2e/sign in/my first page.e2e.test.ts';
+  test('a path that is a file names that one, not another whose path ends the same', () => {
+    const nested = '/app/apps/web/e2e/one.e2e.test.ts';
+    const names = (arg: string, wanted: string) =>
+      namesFile(['bun', 'test', arg], wanted, '/app', (path) => path === file);
+    expect(names('e2e/one.e2e.test.ts', file)).toBe(true);
+    expect(names('e2e/one.e2e.test.ts', nested)).toBe(false);
+    // From the root there is no such file, so it is a filter, and both are what it finds.
+    expect(names('one.e2e.test.ts', file)).toBe(true);
+    expect(names('one.e2e.test.ts', nested)).toBe(true);
+  });
+
+  test('a name with spaces is one argument, and never two that look like it', () => {
+    const spaced = '/app/e2e/sign in.e2e.test.ts';
+    const names = (...args: string[]) => namesFile(['bun', 'test', ...args], spaced, '/app');
+    expect(names('./e2e/sign in.e2e.test.ts')).toBe(true);
+    expect(names('./e2e/sign', 'in.e2e.test.ts')).toBe(false);
+    expect(names('./e2e/sign  in.e2e.test.ts')).toBe(false);
+  });
+
+  // macOS and the BSDs: `ps` prints the arguments with a space between them, quoted nowhere. What
+  // may be read two ways names nothing: a wrong "named" is a red run nobody can turn green.
+  describe('off a ps line', () => {
     const line = (text: string) =>
       runArguments({
         pid: 2,
@@ -96,19 +115,38 @@ describe('whether the command line names a file', () => {
       });
 
     test.each([
-      './e2e/sign in/my first page.e2e.test.ts',
-      '--parallel /app/e2e/sign in/my first page.e2e.test.ts ./unit.test.ts',
-      './unit.test.ts my first page.e2e.test.ts',
+      './e2e/one.e2e.test.ts',
+      '--timeout 900 ./unit.test.ts e2e/one.e2e.test.ts',
+      './e2e/one.e2e.test.ts -t paints the page',
     ])('%s names it', (text) => {
-      expect(namesFile(line(text), spaced, '/app')).toBe(true);
+      expect(namesFile(line(text), file, '/app')).toBe(true);
     });
 
-    test.each(['./e2e/sign in', 'page.e2e.test.ts', './e2e/sign up/my first page.e2e.test.ts'])(
-      '%s does not',
-      (text) => {
-        expect(namesFile(line(text), spaced, '/app')).toBe(false);
-      },
-    );
+    test.each([
+      '-t no match one.e2e.test.ts ./e2e',
+      '-tno match one.e2e.test.ts ./e2e',
+      '--test-name-pattern no match one.e2e.test.ts ./e2e',
+      '--test-name-pattern=paints| one.e2e.test.ts ./e2e',
+      '--path-ignore-patterns old pages/** one.e2e.test.ts',
+      '-t paints ./e2e/one.e2e.test.ts',
+    ])('%s may not', (text) => {
+      expect(namesFile(line(text), file, '/app')).toBe(false);
+    });
+
+    test('a name with spaces is never sure to be one', () => {
+      const text = './e2e/sign in.e2e.test.ts';
+      expect(namesFile(line(text), '/app/e2e/sign in.e2e.test.ts', '/app')).toBe(false);
+    });
+
+    test('a --parallel worker started with a pattern still asks its parent', () => {
+      const lines: Record<number, string> = {
+        1: 'bun test --parallel ./e2e/one.e2e.test.ts',
+        2: 'bun test -t paints the page --test-worker',
+      };
+      const read = (pid: number) =>
+        psCmdline(pid, () => ({ success: true, stdout: lines[pid] ?? '' }));
+      expect(runArguments({ pid: 2, ppid: 1, read })).toContain('./e2e/one.e2e.test.ts');
+    });
   });
 });
 
@@ -166,6 +204,8 @@ describe('a real bun test with no browser driver', () => {
     'unit.test.ts': `${TYPES}unitTest('adds', () => {});\n`,
   };
 
+  const SPACED = './e2e/sign in.e2e.test.ts';
+
   const run = async (args: readonly string[], env: Record<string, string | undefined> = {}) => {
     for (const [name, source] of Object.entries(FILES)) {
       await Bun.write(join(tree.path, name), source);
@@ -187,7 +227,10 @@ describe('a real bun test with no browser driver', () => {
 
   test.skipIf(WINDOWS).each([
     ['one file', ['./e2e/one.e2e.test.ts'], ['e2e/one.e2e.test.ts']],
-    ['a file with a space in its name', ['./e2e/sign in.e2e.test.ts'], ['e2e/sign in.e2e.test.ts']],
+    // Without `/proc` nobody can tell that this is one argument.
+    ...(process.platform === 'linux'
+      ? [['a file with a space in its name', [SPACED], [SPACED.slice(2)]] as const]
+      : []),
     [
       'a file whose tests stand in a describe',
       ['./e2e/nested.e2e.test.ts'],
@@ -225,6 +268,7 @@ describe('a real bun test with no browser driver', () => {
     ['a file in which another test ran', ['./e2e/mixed.e2e.test.ts']],
     ['a file whose author skipped its tests', ['./e2e/author.e2e.test.ts']],
     ['a run in which its name is only the value of a flag', ['-t', 'one.e2e.test.ts', 'e2e/one']],
+    ['a run in which it ends such a value', ['-t', 'paints| one.e2e.test.ts', './e2e/']],
   ])(
     '%s goes on saying skip',
     async (_what, args) => {

@@ -244,7 +244,7 @@ in a bucket unmeasured, so a later `get()` of it was heap growth the uploader pi
 its copy. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
 past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. `stream(key, { etag })` and
 `streamRange(key, range, { etag })` serve that revision only — another is `X_STORAGE_OBJECT_CHANGED`
-(409): s3 sends `If-Match`, local checks the etag at the call and again at the first read, memory compares. `/_storage`
+(409): s3 sends `If-Match`, local checks the file it opened against the etag at the call and again at the first read, memory compares. `/_storage`
 pins every read to the etag its headers came from. `putStream` takes `contentType`, `cacheControl`,
 `metadata`, `serverSideEncryption` (s3 sends it on the PUT or the multipart Create; local and memory
 refuse it, `X_INVARIANT`) and a REQUIRED `maxBytes` (`PutStreamOptions`). Past it the source is cancelled, nothing

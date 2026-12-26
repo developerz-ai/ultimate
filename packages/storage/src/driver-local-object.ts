@@ -2,7 +2,7 @@
 // tells a path that is not there from one the OS refused. Asked with `stat()` and never `exists()`,
 // which answers `false` for a refusal too: an object nobody may read was reported as never written.
 
-import { renderFixShellArg } from '@ultimat3/core';
+import { renderFixShellArg, stringField } from '@ultimat3/core';
 import { isNowhere } from './driver-local-remove';
 import { isStorageError, objectNotFound, readFailed } from './errors';
 
@@ -10,15 +10,15 @@ import { isStorageError, objectNotFound, readFailed } from './errors';
 type ObjectStats = Awaited<ReturnType<ReturnType<typeof Bun.file>['stat']>>;
 
 /**
- * A read the OS refused, coded: `EACCES`, `EIO`, a directory where the bytes should be. A file
- * that is simply gone — deleted between the look and the read — is "not found", as it would have
- * been one call earlier. `at` is the file the read was of, where that is not the object's own.
+ * A read the OS refused, coded: `EACCES`, `EIO`. A file that is simply gone — deleted between the
+ * look and the read, or a directory by now, for `a/b` where `a` was — is "not found", as it would
+ * have been one call earlier. `at` is the file the read was of, where that is not the object's own.
  */
 export const refusedRead =
   (root: string, key: string, disk: string, at = key) =>
   (error: unknown): never => {
     if (isStorageError(error)) throw error;
-    throw isNowhere(error)
+    throw isNowhere(error) || (at === key && stringField(error, 'code') === 'EISDIR')
       ? objectNotFound(disk, key)
       : readFailed(
           'local',

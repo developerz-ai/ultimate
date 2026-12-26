@@ -187,7 +187,7 @@ transport by itself above the ceiling and returns the assembled result — the l
 the transport, so it is not one the caller has to change API for.
 
 ```ts
-import { type Gateway, type ProjectableAction, runLlmToolCall } from '@ultimat3/ai';
+import { type Gateway, isTruncated, type ProjectableAction, runLlmToolCall } from '@ultimat3/ai';
 import { type Actor } from '@ultimat3/core';
 
 declare const ai: Gateway;
@@ -200,8 +200,10 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
   if (chunk.type === 'text') process.stdout.write(chunk.text);
   if (chunk.type !== 'done') continue;
   debit(chunk.result.cost);   // real usage, not the estimate
-  // Here and not at the `tool-call` chunk: a refusal may still follow that one.
-  if (chunk.result.stopReason === 'refusal') break;
+  // Here and not at the `tool-call` chunk: a refusal or a cut may still follow that one, and the
+  // calls that did arrive are then part of a turn the model never finished.
+  const { stopReason } = chunk.result;
+  if (stopReason === 'refusal' || isTruncated(stopReason)) break;
   for (const call of chunk.result.toolCalls) await runLlmToolCall(tools, call, actor);
 }
 ```
@@ -210,6 +212,7 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 |---|---|
 | A `tool-call` chunk arrives whole | `input_json_delta` fragments are not arguments until the block closes |
 | A refusal may follow a `tool-call` chunk | a classifier stops a stream wherever it stands, and `done` then says `stopReason: 'refusal'` with its `stopDetails`; a call cut in the middle is dropped. Hold a tool that changes anything until `done` |
+| A turn cut at a ceiling runs none of its calls | `isTruncated(stopReason)` is `max_tokens` and `model_context_window_exceeded`: a call before the cut arrives whole, and what the model meant to ask beside it does not. `agent()` refuses such a turn (`X_LLM_TRUNCATED`) before a tool runs |
 | `thinking` chunks never join `text` | concatenating every chunk must not ship the reasoning to the user |
 | An answer that came with thinking carries `GenerateResult.turn` | the assistant message to replay: its blocks as they were said, and the thinking (signatures included) on `AiMessage.thinking`. Put it in `messages` unedited, with everything before it unchanged, or leave `thinking` off all of them. Only `anthropicProvider()` makes it and sends it back, and only for the model, system prompt and tools it was written under; an `agent()` stores it in its transcript and drops it when it compacts |
 | A stream cut before `message_stop` **throws** | a truncated answer reporting `end_turn` is wrong with no signal |
@@ -1056,8 +1059,9 @@ X_EVAL_THRESHOLD: an eval scored below its tolerance
 Built-in scorers: `exact`, `contains`, `jsonValid`, `jsonSchemaValid(keys)`,
 `numericTolerance(t)`, `llmJudge({ judge })` — the judge prompt is itself versioned, so a
 judge that drifts is a measuring instrument that lies, and its hash is in the scorer name; its whole
-reply must be a decimal from 0 to 1, and any other (`8/10`, `90%`, `7`, a sentence) scores 0, a
-regression against the baseline rather than a guess —
+reply must be a decimal from 0 to 1, and any other (`8/10`, `90%`, `7`, a sentence, one cut off or
+refused) scores 0 rather than a guess. That 0 is judged as any score is: the eval fails where it falls
+past `tolerance` from the recorded baseline —
 and `calledTool(name)`, 1 when an agent run called that tool.
 
 ### The agent arm

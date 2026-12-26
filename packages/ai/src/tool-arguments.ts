@@ -16,7 +16,7 @@ import type { Money } from '@ultimat3/money';
 import { AiProviderUnexpectedError, LlmToolArgumentsError } from './answer-errors';
 import { billedCall } from './billed';
 import type { ModelId } from './models';
-import type { StopReason, TokenUsage } from './provider';
+import { isTruncated, type StopReason, type TokenUsage } from './provider';
 
 /** A tool call whose arguments could not be read. Never the text: it is the model's, unscreened. */
 export interface MalformedToolCall {
@@ -50,24 +50,11 @@ export function parseToolArguments(raw: string): Record<string, unknown> | undef
 }
 
 /**
- * Whether a turn that stopped for this reason ended before the call it was writing did. Every
- * reason is a case, so one added to `StopReason` is a type error here until it is decided.
+ * Whether a turn that stopped for this reason ended before the call it was writing did. Not one the
+ * caller's own string ended (`stop_sequence`): no reader refuses that reason, so passing it would
+ * drop the call without a word. The test holds every reason to its answer.
  */
-function cutsACall(reason: StopReason): boolean {
-  switch (reason) {
-    case 'max_tokens':
-    case 'model_context_window_exceeded':
-    case 'refusal':
-      return true;
-    case 'end_turn':
-    case 'tool_use':
-    case 'pause_turn':
-    // The caller's own string can end a call, and no reader refuses this reason: passing it would
-    // drop the call without a word.
-    case 'stop_sequence':
-      return false;
-  }
-}
+const cutsACall = (reason: StopReason): boolean => reason === 'refusal' || isTruncated(reason);
 
 /**
  * Refuse a FINISHED turn that carried unreadable arguments. Called by a provider once usage is

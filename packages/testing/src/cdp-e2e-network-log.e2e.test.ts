@@ -72,10 +72,13 @@ const tabGone = Promise.withResolvers<void>();
 /** What reached the server under `/count/`, in the order it came. */
 const arrived: string[] = [];
 
+/** The server gets a socket as one request more, and tells it by its path. */
+const isSocket = (path: string): boolean => path.startsWith('/count/socket-');
+
 const answer = async (request: Request, upgrade: () => boolean): Promise<Response | undefined> => {
   const { pathname } = new URL(request.url);
   if (pathname.startsWith('/count/')) arrived.push(pathname);
-  if (pathname.startsWith('/count/socket-')) {
+  if (isSocket(pathname)) {
     return upgrade() ? undefined : new Response('no upgrade', { status: 400 });
   }
   if (pathname === '/count/moved') return Response.redirect('/count/landed', 302);
@@ -153,22 +156,22 @@ describe.skipIf(noBrowser)('the network log in a real browser', () => {
 
   const opened = (): E2eBrowser => browser ?? expect.unreachable('no browser');
 
-  /** The log's own `/count/` paths: requests, and the sockets, which the server gets as requests. */
-  const logged = (): string[] => {
-    const { session } = opened();
-    const urls = [
-      ...session.requests().map((line) => line.split(' ')[1] ?? ''),
-      ...session.sockets(),
-    ];
-    return urls
+  /** The `/count/` paths of one of the two logs. */
+  const counted = (urls: readonly string[]): string[] =>
+    urls
       .filter((url) => url.includes(`localhost:${String(server?.port)}/count/`))
       .map((url) => new URL(url).pathname);
-  };
+  const requested = (): string[] =>
+    counted(
+      opened()
+        .session.requests()
+        .map((line) => line.split(' ')[1] ?? ''),
+    );
 
   /** Until the log names `path`: an event is on its own way, not the page's answer's. */
   const names = async (path: string): Promise<void> => {
     const deadline = performance.now() + 10_000;
-    while (!logged().includes(path)) {
+    while (!requested().includes(path)) {
       if (performance.now() > deadline) expect.unreachable(`${path} never reached the log`);
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -185,7 +188,8 @@ describe.skipIf(noBrowser)('the network log in a real browser', () => {
       await tab.evaluate(ASK.service(['/count/service-1', '/count/again', '/count/service-last']));
       await names('/count/service-last');
 
-      expect(tally(logged())).toEqual(tally(arrived));
+      expect(tally(requested())).toEqual(tally(arrived.filter((path) => !isSocket(path))));
+      expect(tally(counted(opened().session.sockets()))).toEqual(tally(arrived.filter(isSocket)));
       expect(tally(arrived)).toEqual({
         '/count/again': 3,
         '/count/dedicated-1': 1,
@@ -221,7 +225,7 @@ describe.skipIf(noBrowser)('the network log in a real browser', () => {
       const streamed = (paths: readonly string[]) => paths.filter((path) => stream.includes(path));
       expect(streamed(arrived)).toEqual(stream);
       // In order too: every session reports in order, and the first report of each is the line.
-      expect(streamed(logged())).toEqual(stream);
+      expect(streamed(requested())).toEqual(stream);
     },
     E2E_BROWSER_OPEN_MS,
   );

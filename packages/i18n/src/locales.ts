@@ -76,6 +76,23 @@ export function impliedScriptTag(lower: string): string | undefined {
 }
 
 /**
+ * The tags whose strings suit `lower`, the nearest last: `zh`, `zh-hans`, `zh-sg`, `zh-hans-sg` for
+ * `zh-hans-sg`. The script it implies stands beside the one it spells, and an extension
+ * (`-u-nu-latn`) says nothing of whose words they are. The tag alone where `Intl` cannot parse it.
+ */
+export function tagLineage(lower: string): readonly string[] {
+  try {
+    const { language, region, baseName } = new Intl.Locale(lower);
+    const script = impliedScriptTag(lower)?.split('-')[1];
+    const written = script === undefined ? [language] : [language, `${language}-${script}`];
+    const regional = region === undefined ? [] : written.map((tag) => `${tag}-${region}`);
+    return [...written, ...regional, baseName, lower].map((tag) => tag.toLowerCase());
+  } catch {
+    return [lower];
+  }
+}
+
+/**
  * Strip region, match case-insensitively, answer the REGISTERED spelling, fall back to the default.
  * `pt-BR` → `pt-BR` when that tag is registered, else `pt`; `ZH-Hant-TW` → `zh-hant` (or
  * `zh-Hant`, as registered) when that tag is supported, else `zh`. Last, the script the tag

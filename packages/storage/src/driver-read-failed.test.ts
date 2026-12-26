@@ -5,15 +5,17 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory API, no recursive remove, no `chmod` and no `mkdir` — none has a
 // `Bun.*` equivalent, and the local disk needs a real directory per run.
+import { mkdirSync, rmSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no `tmpdir()`; `node:os` is the only way to ask the platform where its
 // temporary directory is.
 import { tmpdir } from 'node:os';
-import { isUltimateError } from '@ultimat3/core';
+import { isUltimateError, systemClock } from '@ultimat3/core';
 import type { StorageBody, StorageDriver } from './driver';
 import { localDriver } from './driver-local';
 import { linkToItself, RUNS_AS_ROOT, withUnenterable } from './driver-local-fixture';
-import { etagOfFile, readObjectBytes } from './driver-local-read';
+import { assertOpens, streamCurrent } from './driver-local-open';
+import { etagOfFile, readObjectBytes, readObjectRange } from './driver-local-read';
 import { memoryStorageDriver } from './driver-memory';
 import { s3Driver } from './driver-s3';
 import { bytesOf, catchError, FAKE_ENV, FakeS3Client, s3Error } from './driver-s3-fixture';
@@ -184,20 +186,19 @@ describe('a refusal on a local read, as on s3', () => {
 });
 
 describe('an unreadable file on the local disk', () => {
-  // A directory where the bytes should be is the cheapest read the OS refuses with something
-  // other than ENOENT (EISDIR) — no root and no chmod, as the delete tests already do it.
   test('a read the OS refuses is X_STORAGE_READ_FAILED, carrying the runtime’s own reason', async () => {
-    await mkdir(`${root}/org/o1/dir`, { recursive: true });
+    await mkdir(`${root}/org/o1`, { recursive: true });
+    linkToItself(root, 'org/o1/loop');
     for (const read of [
-      () => readObjectBytes(root, 'org/o1/dir'),
-      () => etagOfFile(root, 'org/o1/dir'),
+      () => readObjectBytes(root, 'org/o1/loop'),
+      () => etagOfFile(root, 'org/o1/loop'),
     ]) {
       const refused = await catchError(read);
       expect(codeOf(refused)).toBe('X_STORAGE_READ_FAILED');
       expect(isUltimateError(refused) ? refused.cause : '').toMatch(
-        /^disk "local" refused to read "org\/o1\/dir": .+/,
+        /^disk "local" refused to read "org\/o1\/loop": .+/,
       );
-      expect(isUltimateError(refused) ? refused.fix : '').toBe(`ls -l ${root}/org/o1/dir`);
+      expect(isUltimateError(refused) ? refused.fix : '').toBe(`ls -l ${root}/org/o1/loop`);
     }
   });
 
@@ -219,6 +220,38 @@ describe('an unreadable file on the local disk', () => {
       const refused = await catchError(() => new Response(shut).text());
       expect([name, codeOf(refused)]).toEqual([name, 'X_STORAGE_READ_FAILED']);
     }
+  });
+
+  // `a/b` is a key where `a` was one a moment ago: `a` is a directory now, and no object.
+  test('a directory that took the object’s place before the read is X_STORAGE_NOT_FOUND', async () => {
+    await mkdir(`${root}/org/o1/dir`, { recursive: true });
+    for (const read of [
+      () => readObjectBytes(root, 'org/o1/dir'),
+      () => readObjectRange(root, 'org/o1/dir', 'local', [0, 0]),
+      () => etagOfFile(root, 'org/o1/dir'),
+      () => assertOpens({ root, key: 'org/o1/dir', disk: 'local' }),
+      () => streamCurrent({ root, key: 'org/o1/dir', disk: 'local' }),
+    ]) {
+      expect(codeOf(await catchError(read))).toBe('X_STORAGE_NOT_FOUND');
+    }
+  });
+
+  test('nor is there a source to copy, when one takes its place before the copy reads it', async () => {
+    await local.put(KEY, bytesOf('x'));
+    // Asked for the copy's instant, which is after the source was looked at and before it is read.
+    const now = (): Date => {
+      rmSync(`${root}/${KEY}`, { recursive: true });
+      mkdirSync(`${root}/${KEY}`);
+      return new Date();
+    };
+    const racing = localDriver({
+      root,
+      signingSecret: 'test-secret',
+      clock: { ...systemClock, now },
+    });
+    const refused = await catchError(() => racing.copy(KEY, 'org/o9/b.txt'));
+    expect(codeOf(refused)).toBe('X_STORAGE_NOT_FOUND');
+    expect(await local.exists('org/o9/b.txt')).toBe(false);
   });
 
   test('a file that vanished before the read is X_STORAGE_NOT_FOUND', async () => {

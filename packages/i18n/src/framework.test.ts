@@ -60,20 +60,22 @@ describe('the framework catalog is not an app responsibility', () => {
 
   test('a base layer installed AFTER an app catalog lands under it, never over it', () => {
     const restoreBase = holdBaseCatalogs();
-    registerCatalog('en', appOverride);
+    try {
+      registerCatalog('en', appOverride);
+      registerBaseCatalog(
+        'en',
+        flattenCatalog({
+          probe: { only: 'Probe' },
+          errors: { notFound: { title: 'Page not found' } },
+        }),
+      );
 
-    registerBaseCatalog(
-      'en',
-      flattenCatalog({
-        probe: { only: 'Probe' },
-        errors: { notFound: { title: 'Page not found' } },
-      }),
-    );
-
-    // The late arrival is readable, and the app still owns the key it overrode.
-    expect(translatorFor('en')('probe.only')).toBe('Probe');
-    expect(translatorFor('en')('errors.notFound.title')).toBe('Nothing here');
-    restoreBase();
+      // The late arrival is readable, and the app still owns the key it overrode.
+      expect(translatorFor('en')('probe.only')).toBe('Probe');
+      expect(translatorFor('en')('errors.notFound.title')).toBe('Nothing here');
+    } finally {
+      restoreBase();
+    }
     expect(isMiss(translatorFor('en')('probe.only'))).toBe(true);
   });
 });

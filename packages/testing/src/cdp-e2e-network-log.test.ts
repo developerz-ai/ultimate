@@ -4,6 +4,7 @@
 // count, against a server's, is `cdp-e2e-network-log.e2e.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
+import { OWED_MAX } from './cdp-e2e-network-log';
 import { cdpE2eSession } from './cdp-e2e-session';
 import { fake } from './cdp-e2e-session-fake-fixture';
 
@@ -210,6 +211,22 @@ describe('the session’s network log', () => {
     detach('by-page');
 
     expect(session.requests()).toEqual(lines('/login', '/login'));
+  });
+
+  test('a session is owed a copy for a while, not for good: the oldest is let go', async () => {
+    const { session, attach, sends } = await browser();
+    attach('by-browser', 'sw');
+    attach('by-page', 'sw');
+    // The page's session has its network domain off for all of these but the last.
+    for (let id = 0; id <= OWED_MAX; id += 1)
+      sends('by-browser', `7.${String(id)}`, `/${String(id)}`);
+    expect(session.requests()).toHaveLength(OWED_MAX + 1);
+
+    sends('by-page', `7.${String(OWED_MAX)}`, `/${String(OWED_MAX)}`);
+    expect(session.requests()).toHaveLength(OWED_MAX + 1);
+    sends('by-page', '7.0', '/0');
+    expect(session.requests().at(-1)).toBe('GET http://app.test/0');
+    expect(session.requests()).toHaveLength(OWED_MAX + 2);
   });
 
   test('a session attached to a worker already at work adds only what is new', async () => {

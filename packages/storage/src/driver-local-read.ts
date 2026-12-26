@@ -3,12 +3,14 @@
 // between its renames leaves a sidecar describing bytes that never landed; this is where that is
 // read as "type unknown" instead of served as the truth.
 
-import { stringField } from '@ultimat3/core';
+import { renderFixShellArg, stringField } from '@ultimat3/core';
 import type { StorageListEntry } from './driver';
 import { objectAt, refusedRead } from './driver-local-object';
 import { isNowhere } from './driver-local-remove';
-import { parseSidecar, type Sidecar } from './driver-local-sidecar';
+import { lockOfSidecar, parseSidecar, recordedLock, type Sidecar } from './driver-local-sidecar';
 import { pendingPathOf, sidecarPathOf } from './driver-local-write';
+import { readFailed } from './errors';
+import type { ObjectLock } from './object-lock';
 
 /**
  * A file the disk keeps ABOUT the object at `key`, or `undefined` where there is none. A refusal is
@@ -24,16 +26,36 @@ const recordAt = (root: string, key: string, relative: string): Promise<string |
         : refusedRead(root, key, 'local', relative)(error),
     );
 
-/** The sidecar as recorded — trusted or not. The lock check reads it whole: a doubt never unlocks. */
-export async function readSidecar(root: string, key: string): Promise<Sidecar | undefined> {
-  const text = await recordAt(root, key, sidecarPathOf(key));
-  if (text === undefined) return undefined;
+const jsonOf = (text: string): unknown => {
   try {
-    const raw: unknown = JSON.parse(text);
-    return parseSidecar(raw);
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
+};
+
+/** The sidecar as recorded, for a reader. One that does not parse describes nothing. */
+async function readSidecar(root: string, key: string): Promise<Sidecar | undefined> {
+  const text = await recordAt(root, key, sidecarPathOf(key));
+  return text === undefined ? undefined : parseSidecar(jsonOf(text));
+}
+
+/**
+ * The lock on record, whole even while the pair is in doubt: a torn write never unlocks an object.
+ * A sidecar nobody can parse may hold one, so it refuses as one nobody can read does.
+ */
+export async function readLock(root: string, key: string): Promise<ObjectLock> {
+  const text = await recordAt(root, key, sidecarPathOf(key));
+  if (text === undefined) return lockOfSidecar(undefined);
+  const lock = recordedLock(jsonOf(text));
+  if (lock !== undefined) return lock;
+  const at = renderFixShellArg(`${root}/${sidecarPathOf(key)}`, '<the sidecar>');
+  throw readFailed(
+    'local',
+    key,
+    'its sidecar does not parse, and may hold a lock',
+    `cat ${at}   # put the file back from a copy, or remove it where the object was never locked`,
+  );
 }
 
 /** The etag a write in flight — or one that died — announced before it moved anything. */

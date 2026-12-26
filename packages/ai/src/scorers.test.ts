@@ -4,7 +4,7 @@ import { echoProvider } from './echo-provider';
 import { providerGateway } from './gateway';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { definePrompt, resetPrompts } from './prompt';
-import type { GenerateRequest, Provider } from './provider';
+import type { GenerateRequest, Provider, StopReason } from './provider';
 import {
   clampScore,
   contains,
@@ -14,6 +14,7 @@ import {
   llmJudge,
   numericTolerance,
 } from './scorers';
+import { scriptedProvider } from './scripted-provider';
 
 // The framework registers no model: this suite registers the rows it names (`model-fixture.ts`).
 useFixtureModels();
@@ -163,6 +164,12 @@ describe('unit · llm judge', () => {
     ['0.2', 0.2],
     ['.75', 0.75],
     ['  0.8\n', 0.8],
+    ['+0.8', 0.8],
+    ['+1', 1],
+    ['+1.01', 0],
+    ['++1', 0],
+    ['+ 1', 0],
+    ['+', 0],
   ])('the reply %j scores %d', async (reply, score) => {
     const judge = judgePrompt();
     const gateway = providerGateway({
@@ -172,6 +179,22 @@ describe('unit · llm judge', () => {
       ],
     });
     expect(await llmJudge({ gateway, judge }).score({ output: 'a', expected: 'ref' })).toBe(score);
+  });
+
+  // The start of a reply that would have gone on: `1 of the 5 facts is right`, cut after the `1`.
+  test.each<[StopReason, number]>([
+    ['end_turn', 1],
+    ['stop_sequence', 1],
+    ['refusal', 0],
+    ['max_tokens', 0],
+    ['model_context_window_exceeded', 0],
+  ])('a "1" that ended with %s scores %d', async (stop, score) => {
+    const gateway = providerGateway({
+      defaultModel: FIXTURE_MODEL,
+      providers: [scriptedProvider({ turns: [{ text: '1', stop }] })],
+    });
+    const scorer = llmJudge({ gateway, judge: judgePrompt() });
+    expect(await scorer.score({ output: 'a', expected: 'ref' })).toBe(score);
   });
 
   test('the judge is called with the whole prompt configuration it was declared with', async () => {

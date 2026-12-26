@@ -4,6 +4,8 @@
 // says so (`TEST_COUNTED_ENV`), and one that only found the file goes on reporting a skip.
 
 import { afterAll, beforeEach } from 'bun:test';
+// why: the verdict is synchronous, and Bun ships no synchronous look at a path.
+import { existsSync } from 'node:fs';
 // why: Bun ships no path primitives.
 import { relative, resolve, sep } from 'node:path';
 import { renderCauseValue, singleLine, UltimateError } from '@ultimat3/core';
@@ -45,23 +47,26 @@ export const e2eFileCommand = (file: string, { cwd, env }: Place = here()): stri
 /** The flags whose value, in the argument after them, may well be a test file's name. */
 const NAME_VALUED: readonly string[] = ['-t', '--test-name-pattern', '--path-ignore-patterns'];
 
-/** One space for any run of them, as a name with spaces is found again from its pieces. */
-const oneSpaced = (path: string): string => path.replaceAll(/\s+/g, ' ');
+/** Such a flag, its value in it or not: `-t`, `-tpaints`, `--test-name-pattern=paints`. */
+const takesName = (arg: string): boolean =>
+  arg.startsWith('-t') || NAME_VALUED.some((flag) => arg.split('=')[0] === flag);
 
 /**
  * Whether one of `args` is `file` itself: not its directory, nor a part of its name, nor what a flag
- * was given. A `file` with spaces in its path is looked for in neighbours put together again as
- * well: off `ps` (macOS) its name arrives in pieces (`psCmdline`).
+ * was given. The end of its path is enough only where the argument is no file's path from `cwd`:
+ * `e2e/one.e2e.test.ts` is that one, and not `apps/web/e2e/one.e2e.test.ts` as well.
  */
-export function namesFile(args: readonly string[], file: string, cwd: string): boolean {
+export function namesFile(
+  args: readonly string[],
+  file: string,
+  cwd: string,
+  exists: (path: string) => boolean = existsSync,
+): boolean {
   const asked = args.filter((_, at) => !NAME_VALUED.includes(args[at - 1] ?? ''));
-  const wanted = oneSpaced(file);
-  const pieces = wanted.split(' ').length;
-  return asked.some((_, from) =>
-    Array.from({ length: pieces }, (_unused, more) =>
-      asked.slice(from, from + more + 1).join(' '),
-    ).some((name) => oneSpaced(resolve(cwd, name)) === wanted || wanted.endsWith(`/${name}`)),
-  );
+  return asked.some((name) => {
+    const path = resolve(cwd, name);
+    return path === file || (file.endsWith(`/${name}`) && !exists(path));
+  });
 }
 
 interface CommandLine {
@@ -73,7 +78,9 @@ interface CommandLine {
 
 /**
  * What the run was started with. A `--parallel` worker's own command line names no file, so its
- * parent's is read. Empty where neither can be: a run that cannot be judged stays a skip.
+ * parent's is read. Empty where neither can be: a run that cannot be judged stays a skip. Off `ps`,
+ * which prints an argument's spaces as it prints those between two (`psCmdline`), only what comes
+ * before a pattern: every word after `-t` may be one of the pattern's.
  */
 export function runArguments(
   { pid, ppid, read }: CommandLine = {
@@ -82,10 +89,12 @@ export function runArguments(
     read: readCmdline,
   },
 ): readonly string[] {
-  const of = (id: number): readonly string[] =>
-    (read(id) ?? '').split('\0').filter((arg) => arg !== '');
-  const own = of(pid);
-  return own.includes('--test-worker') ? of(ppid) : own;
+  const argsIn = (line: string): readonly string[] => line.split('\0').filter((arg) => arg !== '');
+  const own = read(pid) ?? '';
+  const line = argsIn(own).includes('--test-worker') ? (read(ppid) ?? '') : own;
+  const args = argsIn(line);
+  const pattern = line.endsWith('\0') ? -1 : args.findIndex(takesName);
+  return pattern === -1 ? args : args.slice(0, pattern);
 }
 
 export class E2eFileNotRunError extends UltimateError {

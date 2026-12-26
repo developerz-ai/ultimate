@@ -40,12 +40,12 @@ import { assertOpens, streamCurrent, streamPinned } from './driver-local-open';
 import {
   etagOfFile,
   headObject,
+  readLock,
   readObjectBytes,
   readObjectRange,
-  readSidecar,
 } from './driver-local-read';
 import { removeIfPresent } from './driver-local-remove';
-import { lockOfSidecar, type Sidecar, sidecarLock } from './driver-local-sidecar';
+import { type Sidecar, sidecarLock } from './driver-local-sidecar';
 import { putLocalStream } from './driver-local-stream';
 import {
   commitObject,
@@ -181,12 +181,9 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
   const measured = (key: string): Promise<StorageListEntry | undefined> =>
     oneAtATime(key, () => headObject(root, key, () => etagOfFile(root, key, registered)));
 
-  /**
-   * The lock the sidecar RECORDS, read whole even when the pair is in doubt: a torn write never
-   * unlocks an object. `undefined` when nothing on disk locks it now.
-   */
+  /** The lock the sidecar RECORDS (`readLock`), or `undefined` when nothing on disk locks it now. */
   const lockAt = async (key: string): Promise<ObjectLock | undefined> => {
-    const lock = lockOfSidecar(await readSidecar(root, key));
+    const lock = await readLock(root, key);
     return isLocked(lock, clock.now()) ? lock : undefined;
   };
   /** Called INSIDE the key's queue, so no writer of this process lands between check and commit. */
@@ -400,7 +397,7 @@ export function localDriver(options: LocalDriverOptions): StorageDriver {
         const safe = safeKey(key);
         return oneAtATime(safe, async () => {
           await requireObject(root, safe, registered);
-          return lockOfSidecar(await readSidecar(root, safe));
+          return readLock(root, safe);
         });
       },
 

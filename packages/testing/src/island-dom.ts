@@ -129,6 +129,9 @@ const XHTML = 'http://www.w3.org/1999/xhtml';
 const SVG = 'http://www.w3.org/2000/svg';
 const MATHML = 'http://www.w3.org/1998/Math/MathML';
 
+/** What `addEventListener` is handed. `undefined` and `null` are no listener, as in a browser. */
+type Listener = ((event: unknown) => void) | null | undefined;
+
 /** One `addEventListener` call, alive until its own `removeEventListener`. */
 interface Registration {
   readonly fn: (event: unknown) => void;
@@ -219,7 +222,8 @@ export class FakeElement extends FakeNode {
     else this.attributes.delete(attribute);
     formAttributeChanged(this, attribute, false);
   }
-  addEventListener(name: string, fn: (event: unknown) => void): void {
+  addEventListener(name: string, fn: Listener): void {
+    if (fn === undefined || fn === null) return;
     let held = this.#listeners.get(name);
     if (held === undefined) {
       held = new Map();
@@ -228,7 +232,8 @@ export class FakeElement extends FakeNode {
     if (!held.has(fn)) held.set(fn, { fn, removed: false });
   }
   /** By IDENTITY: a different function — even one that does the same thing — removes nothing. */
-  removeEventListener(name: string, fn: (event: unknown) => void): void {
+  removeEventListener(name: string, fn: Listener): void {
+    if (fn === undefined || fn === null) return;
     const held = this.#listeners.get(name);
     const registration = held?.get(fn);
     if (held === undefined || registration === undefined) return;
@@ -425,9 +430,9 @@ export function createIslandDocument(): IslandDocument {
     // and focus trap each close on an Escape registered on `document`, never on their own node, so
     // a test could mount one and never shut it. `fire(mounted.documentElement, 'keydown', …)`
     // reaches them through the surface `MountedIsland` already exposes.
-    addEventListener: (name: string, fn: (event: unknown) => void): void =>
+    addEventListener: (name: string, fn: Listener): void =>
       documentElement.addEventListener(name, fn),
-    removeEventListener: (name: string, fn: (event: unknown) => void): void =>
+    removeEventListener: (name: string, fn: Listener): void =>
       documentElement.removeEventListener(name, fn),
   };
   return {

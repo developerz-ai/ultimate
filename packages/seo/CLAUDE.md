@@ -101,8 +101,9 @@ Tier 1. May import `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/i18n`. Nothi
   digits), never `includes`: `Ultimately fast` still gets its brand.
 - **`ogLocaleTag` is `Intl.Locale` language + region** — `zh_TW`, never `zh_Hant_TW`.
 - **A feed document names ITS address** (`selfUrl(channel, format)`), never `channel.feedUrl` read
-  directly: one address in three documents sent an Atom reader to the RSS file. No route option
-  makes a feed; the app serves what `buildFeed()` answers.
+  directly: one address in three documents sent an Atom reader to the RSS file. A format with no
+  `feedUrls` entry names `feedUrl`, so each one published at another address needs its own. No route
+  option makes a feed; the app serves what `buildFeed()` answers.
 - **Feed authors**: Atom takes `<author>` (name, email, uri), `<rights>`, `<icon>`. An RSS item
   author is `<author>email (name)</author>` or, with no email, `<dc:creator>`. An item `image` is
   Atom `<link rel="enclosure">` and RSS `<media:content>` — never RSS `<enclosure>`, which

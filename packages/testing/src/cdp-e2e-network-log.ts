@@ -18,6 +18,12 @@ export interface NetworkLog {
   requests(): readonly string[];
 }
 
+/**
+ * How many reports a session may owe. A copy comes within moments of the first report, so a session
+ * this far behind had its network domain off and never makes the oldest: that one is let go.
+ */
+export const OWED_MAX = 10_000;
+
 interface Watcher {
   readonly targetId: string;
   /** Reports another session of the target made first, each → how many copies are still to come. */
@@ -54,7 +60,10 @@ export function networkLog(connection: CdpConnection): NetworkLog {
       return false;
     }
     for (const other of byTarget.get(own.targetId) ?? []) {
-      if (other !== own) other.owed.set(report, (other.owed.get(report) ?? 0) + 1);
+      if (other === own) continue;
+      other.owed.set(report, (other.owed.get(report) ?? 0) + 1);
+      const [oldest = report] = other.owed.keys();
+      if (other.owed.size > OWED_MAX) other.owed.delete(oldest);
     }
     return true;
   };

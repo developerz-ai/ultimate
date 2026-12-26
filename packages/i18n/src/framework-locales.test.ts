@@ -127,12 +127,54 @@ describe("an app's locale picks the shipped strings up", () => {
   });
 
   test('the nearest tag wins where the framework ships several of one language', () => {
-    registerBaseCatalog('sq-XK', flattenCatalog({ nearTest: { a: 'xk', b: 'xk', c: 'xk' } }));
+    // The other region comes last, so only its rank keeps it under the language's own.
+    registerBaseCatalog('sq', flattenCatalog({ nearTest: { a: 'sq', d: 'sq' } }));
     registerBaseCatalog('sq-AL', flattenCatalog({ nearTest: { a: 'al', b: 'al' } }));
-    registerBaseCatalog('sq', flattenCatalog({ nearTest: { a: 'sq' } }));
+    registerBaseCatalog(
+      'sq-XK',
+      flattenCatalog({ nearTest: { a: 'xk', b: 'xk', c: 'xk', d: 'xk' } }),
+    );
     registerCatalog('sq-AL', flattenCatalog({ app: { a: 'A' } }));
     const t = translatorFor('sq-AL');
-    expect([t('nearTest.a'), t('nearTest.b'), t('nearTest.c')]).toEqual(['al', 'al', 'xk']);
+    expect(['a', 'b', 'c', 'd'].map((key) => t(`nearTest.${key}`))).toEqual([
+      'al',
+      'al',
+      'xk',
+      'sq',
+    ]);
+  });
+
+  test.each([
+    // An extension says how a number is written, not whose words these are.
+    ['pt-PT-u-nu-latn', ['pt-PT', 'pt-AO'], 'pt-PT'],
+    ['pt-PT-u-nu-latn', ['pt-PT-u-nu-latn', 'pt-PT'], 'pt-PT-u-nu-latn'],
+    ['pt-Latn-PT', ['pt-PT', 'pt', 'pt-AO'], 'pt-PT'],
+    ['pt-PT', ['pt-Latn-PT', 'pt', 'pt-AO'], 'pt-Latn-PT'],
+    ['zh-Hans-SG', ['zh-Hans', 'zh'], 'zh-Hans'],
+    ['zh-Hans-SG', ['zh-Hans', 'zh-Hans-CN'], 'zh-Hans'],
+    ['zh-Hans-SG', ['zh-SG', 'zh-Hans'], 'zh-SG'],
+    ['zh-SG', ['zh-Hans', 'zh-CN'], 'zh-Hans'],
+    ['ca-ES', ['ca', 'ca-valencia'], 'ca'],
+  ])('%s takes the nearest of %j, whichever came last', (locale, layers, nearest) => {
+    for (const order of [layers, layers.toReversed()]) {
+      const restore = holdBaseCatalogs();
+      try {
+        for (const layer of order) {
+          registerBaseCatalog(layer, flattenCatalog({ rankTest: { a: layer } }));
+        }
+        registerCatalog(locale, flattenCatalog({ app: { a: 'A' } }));
+        expect(translatorFor(locale)('rankTest.a')).toBe(nearest);
+      } finally {
+        restore();
+      }
+    }
+  });
+
+  test('a tag that names no language stands on none: the English of a US one is a guess', () => {
+    for (const locale of ['und-Latn-US', 'und']) {
+      registerCatalog(locale, {});
+      expect(isMiss(translatorFor(locale)('ui.dismiss'))).toBe(true);
+    }
   });
 
   test('a base layer that arrives late is ranked as if it had come first', () => {
