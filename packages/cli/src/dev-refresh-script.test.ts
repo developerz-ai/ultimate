@@ -254,20 +254,20 @@ describe('typed text', () => {
   });
 
   test('an editable element is read by its markup: bold leaves the text as it was', async () => {
-    const element = (innerHTML: string) => ({
+    const element = (innerHTML: string, textContent = innerHTML) => ({
       isContentEditable: true,
       innerHTML,
-      textContent: innerHTML.replace(/<[^>]+>/g, ''),
+      textContent,
       isConnected: true,
     });
     for (const [inputType, before, after, reloads] of [
-      ['insertText', '', 'a draft', 0],
-      ['formatBold', 'a draft', '<b>a draft</b>', 0],
+      ['insertText', element(''), element('a draft'), 0],
+      ['formatBold', element('a draft'), element('<b>a draft</b>', 'a draft'), 0],
       // The line break a browser leaves where everything typed was taken out again.
-      ['deleteContentBackward', '', '<br>', 1],
+      ['deleteContentBackward', element(''), element('<br>', ''), 1],
     ] as const) {
       const at = tab();
-      at.type(element(before), { inputType }, element(after));
+      at.type(before, { inputType }, after);
       at.stream().page('boot.2');
       await settled();
       expect([inputType, at.reloads()]).toEqual([inputType, reloads]);
