@@ -9,19 +9,27 @@ import { asStored, hasNul } from './storable-text';
 /** `jsonb` keeps its strings as `text`: no NUL, no half of a surrogate pair. */
 const storable = (text: string): boolean => !hasNul(text) && asStored(text) === text;
 
-/** `new Number(5)` is written as 5, so it is judged as 5. */
-const unboxed = (part: unknown): unknown =>
-  part instanceof Number || part instanceof String || part instanceof Boolean
-    ? part.valueOf()
-    : part;
+/** `JSON.rawJSON('9007199254740993')`: ES2025, and in no declared `JSON` yet. */
+const isRawJson = (part: unknown): part is { readonly rawJSON: string } =>
+  (JSON as unknown as { readonly isRawJSON: (value: unknown) => boolean }).isRawJSON(part);
+
+/**
+ * `new Number(5)` as the value `JSON.stringify` writes of it, by its own steps: a number and a
+ * string are converted, so their overrides count, and a boolean is the one it holds.
+ */
+const unboxed = (part: unknown): unknown => {
+  if (part instanceof Number) return +part;
+  if (part instanceof String) return String(part);
+  return part instanceof Boolean ? Boolean.prototype.valueOf.call(part) : part;
+};
 
 /**
  * An object of some class that JSON writes as `{}`: a `RegExp`, a `Promise`. A `Map` and a `Set` are
- * two whatever properties they carry: `{ b: 2 }` is not what a `Map` with a `b` holds. One with a
- * `toJSON` of its own never gets here, its answer does.
+ * two whatever properties they carry: `{ b: 2 }` is not what a `Map` with a `b` holds. So is a boxed
+ * bigint, which JSON refuses. One with a `toJSON` of its own never gets here, its answer does.
  */
 const writesNothing = (part: object): boolean => {
-  if (part instanceof Map || part instanceof Set) return true;
+  if (part instanceof Map || part instanceof Set || part instanceof BigInt) return true;
   const kind: unknown = Object.getPrototypeOf(part);
   const plain = kind === Object.prototype || kind === null || Array.isArray(part);
   return !plain && Object.keys(part).length === 0;
@@ -40,11 +48,14 @@ const isLost = (part: unknown, listed: boolean): boolean =>
   (listed && part === undefined) ||
   (typeof part === 'object' && part !== null && writesNothing(part));
 
-/** A list or an object as its properties are NOW: a getter is asked here and nowhere else. */
+/**
+ * A list or an object as its properties are NOW, by the reads `JSON.stringify` makes: a list by its
+ * length and indexes, never by its iterator. A getter is asked here and nowhere else.
+ */
 const copyOf = (part: object): object => {
   const from = part as Readonly<Record<string, unknown>>;
   return Array.isArray(part)
-    ? Array.from(part as readonly unknown[])
+    ? Array.from({ length: part.length }, (_, at): unknown => part[at])
     : Object.fromEntries(Object.keys(from).map((key) => [key, from[key]]));
 };
 
@@ -78,6 +89,11 @@ const textOf = (value: unknown, whole = false): string | undefined => {
   let held = true;
   const read = readingOnce();
   const judge = function (this: unknown, key: string, given: unknown): unknown {
+    // Written as it stands, by `JSON.stringify` alone.
+    if (isRawJson(given)) {
+      if (spelledBy(given.rawJSON)?.held !== true) held = false;
+      return given;
+    }
     const part = unboxed(given);
     if (!storable(key) || (typeof part === 'string' && !storable(part))) held = false;
     if (whole && isLost(part, Array.isArray(this))) held = false;
@@ -220,12 +236,19 @@ export const sameJson = (held: unknown, asked: unknown): boolean => {
 
 const said = new Set<string>();
 
-/** `eq` with `null` itself is the NULL test: only JSON's `null` is contained by JSON's `null`. */
-const jsonNullCall = (entity: string, property: string): string =>
-  `db.${entity}.andWhere('${property}', 'contained-by', null)   // JSON's null; 'eq' with null itself is SQL NULL`;
+/**
+ * The value to pass for the text `null`, under each operator: `null` itself is the NULL test there.
+ * Only JSON's `null` is contained by JSON's `null`, and no operator excludes that, so `neq` keeps its
+ * own and is handed an object whose JSON is `null`.
+ */
+const jsonNullCall = (property: string, op: string): string => {
+  const none = '{ toJSON: () => null }';
+  if (op === 'eq') return `'${property}', 'contained-by', null`;
+  return `'${property}', '${op}', ${op === 'in' ? `[${none}]` : none}`;
+};
 
-/** Once per column, and only for a string that is JSON text. */
-export const sayJsonText = (entity: string, property: string, asked: unknown): void => {
+/** Once per column, and only for a string that is JSON text. The call it prints keeps the operator. */
+export const sayJsonText = (entity: string, property: string, op: string, asked: unknown): void => {
   const column = `${entity}.${property}`;
   const spelled = said.has(column) ? undefined : spelledBy(asked);
   if (spelled === undefined) return;
@@ -235,8 +258,8 @@ export const sayJsonText = (entity: string, property: string, asked: unknown): v
     cause: `a filter on ${column} compares it with a string that is JSON text, which finds the value the text spells and not that very string; 34.0.0 finds the string only`,
     fix:
       spelled.text.trim() === 'null'
-        ? jsonNullCall(entity, property)
-        : `db.${entity}.andWhere('${property}', 'eq', { a: 1 })   // the value itself, never JSON.stringify(value); a string the row holds, such as '5', is asked for as '"5"' until 34.0.0`,
+        ? `db.${entity}.andWhere(${jsonNullCall(property, op)})   // JSON's null; '${op}' with null itself is SQL NULL`
+        : `db.${entity}.andWhere('${property}', '${op}', ${op === 'in' ? '[{ a: 1 }]' : '{ a: 1 }'})   // the value itself, never JSON.stringify(value); a string the row holds, such as '5', is asked for as '"5"' until 34.0.0`,
   });
 };
 

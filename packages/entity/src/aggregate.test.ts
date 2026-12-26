@@ -279,12 +279,17 @@ describe('the minor unit an aggregate answers with', () => {
     ]);
     const refusal = (await db.books.sum('amount').catch((error: unknown) => error)) as EntityError;
     expect(refusal.fix).toBe(
-      'db.aggregate_test_ledger.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.amount.minor) from 0n',
+      'db.aggregate_test_ledger.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.amount?.minor ?? 0) from 0n',
     );
     let total = 0n;
     const batches = pasted(db.books, refusal.fix) as ReturnType<typeof db.books.inBatches>;
     for await (const rows of batches) for (const row of rows) total += BigInt(row.amount.minor);
     expect(total).toBe(18_014_398_509_481_982n);
+
+    // As printed, on a column that may be NULL: `sum` skips those rows, and so does the fold.
+    const added = /total \+= (.+) from 0n$/.exec(refusal.fix)?.[1] ?? '';
+    const term = new Function('row', `return ${added}`) as (row: object) => bigint;
+    expect([{ amount: half }, { amount: null }].map(term)).toEqual([9_007_199_254_740_991n, 0n]);
 
     // A row no write of ours stores: SQL put it there.
     const past = caught(() => aggregateMinor(ledger, 'max', 'amount', '9007199254740992'));

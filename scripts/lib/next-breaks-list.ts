@@ -50,7 +50,7 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ids: 'json() operand',
     title: 'a string on a `json()` column is only that string',
     change:
-      "`andWhere('settings', 'eq', JSON.stringify(value))` finds rows that hold that very string and no longer the value it spells; 33.x logs `entity.json.text_operand` once per column, so search for every such call; the fix is the value itself, and `andWhere('settings', 'contained-by', null)` for the text `'null'`",
+      "`andWhere('settings', 'eq', JSON.stringify(value))` finds rows that hold that very string and no longer the value it spells; 33.x logs `entity.json.text_operand` once per column, so search for every such call; the fix is the value itself, and for the text `'null'` it is `andWhere('settings', 'contained-by', null)`, or under `neq` `{ toJSON: () => null }`",
     sources: [
       {
         path: 'packages/entity/src/json-operand.ts',

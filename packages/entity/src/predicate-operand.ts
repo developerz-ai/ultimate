@@ -219,7 +219,7 @@ const noJson = <Row>(entity: EntityCore<Row>, predicate: Predicate): EntityError
 const equalJson = <Row>(entity: EntityCore<Row>, predicate: Predicate, value: unknown): unknown => {
   const text = jsonOperand(value);
   if (text === undefined) throw noJson(entity, predicate);
-  sayJsonText(entity.$name, predicate.column, value);
+  sayJsonText(entity.$name, predicate.column, predicate.op, value);
   return new JudgedJson(text);
 };
 

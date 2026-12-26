@@ -5,7 +5,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { EntityRowEvent } from '@ultimat3/core';
 import { resetInstrumentation, subscribe } from '@ultimat3/core';
 import { recordingClient, setDbClient } from '@ultimat3/db';
+import { t } from '@ultimat3/schema';
 import { text, uuid } from './columns';
+import { json } from './columns-data';
 import { entity } from './entity';
 import { invariant } from './invariants';
 import { memoryRepo } from './memory-repo';
@@ -69,6 +71,35 @@ describe('a composite conflict target reads its tuples, not their product', () =
     );
     expect(seen.map((change) => change.before?.['col'])).toEqual(diagonal.map((cell) => cell.col));
   });
+
+  test.each([[['tag']], [['row', 'tag']]] as const)(
+    'a json() part of the target %p is read as the value it is, a JSON null too',
+    async (onConflict) => {
+      const tagged = entity('observed_tagged', {
+        columns: { id: uuid().primaryKey(), row: text({ max: 8 }), tag: json(t.json()), v: text() },
+        indexes: [
+          { on: ['tag'], unique: true },
+          { on: ['row', 'tag'], unique: true },
+        ],
+      });
+      const held = [5, '5', null, 'null', { a: 1 }];
+      const rowOf = (v: string) => (tag: (typeof held)[number], index: number) => ({
+        id: idAt(index + 1),
+        row: 'r',
+        tag,
+        v,
+      });
+      const seen: EntityRowEvent[] = [];
+      subscribe('entity.row', (event) => void seen.push(event.payload));
+      await observedRepo(tagged, memoryRepo(tagged, held.map(rowOf('old')))).upsertAll(
+        held.map(rowOf('new')),
+        { onConflict: [...onConflict], onMatch: 'update' },
+      );
+      expect(
+        seen.map((change) => [change.op, change.before?.['tag'], change.before?.['v']]),
+      ).toEqual(held.map((tag) => ['update', tag, 'old']));
+    },
+  );
 
   test('postgres: one statement matching each pair as a pair', async () => {
     subscribe('entity.row', () => undefined);

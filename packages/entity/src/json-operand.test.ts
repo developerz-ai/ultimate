@@ -7,7 +7,7 @@ import { logger } from '@ultimat3/core';
 import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
 import { type Database, type Driver, database, memoryDriver } from './database';
 import type { EntityError } from './errors';
-import { resetJsonTextNotices } from './json-operand';
+import { jsonText, resetJsonTextNotices } from './json-operand';
 import {
   declareDocs,
   docs,
@@ -239,15 +239,40 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
     try {
       expect(await labels('data', 'contained-by', null)).toEqual(['null']);
       expect(warn.mock.calls).toEqual([]);
-      // The notice says so where the text is `null`: `eq` with `null` itself is the NULL test.
-      expect(await labels('data', 'eq', 'null')).toEqual(['null']);
-      expect(warn.mock.calls.map(([, said]) => said)).toMatchObject([
-        { fix: expect.stringContaining("andWhere('data', 'contained-by', null)") },
-      ]);
     } finally {
       warn.mockRestore();
     }
   });
+
+  test.each([
+    ['eq', 'null'],
+    ['neq', 'null'],
+    ['in', 'null'],
+    ['eq', '{"a":1}'],
+    ['neq', '{"a":1}'],
+    ['in', '{"a":1}'],
+  ] as const)(
+    'the call the notice prints for %s with the text %p finds the rows the text found',
+    async (op, text) => {
+      const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        const found = await labels('data', op, op === 'in' ? [text] : text);
+        const { fix } = (warn.mock.calls[0]?.[1] ?? { fix: '' }) as unknown as {
+          readonly fix: string;
+        };
+        const rows = (await (
+          new Function('db', `return ${fix.replace('json_operand_docs', 'docs')}`) as (
+            on: typeof db,
+          ) => typeof db.docs
+        )(db).all()) as readonly { readonly label: string }[];
+        expect(rows.map((row) => row.label).sort()).toEqual(found);
+        // The call itself needs no text, so it goes on meaning this once a string is only a string.
+        expect(warn.mock.calls).toHaveLength(1);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   const cycle: Record<string, unknown> = {};
   cycle['self'] = cycle;
@@ -294,5 +319,72 @@ describe.each(drivers)('a json() column compared as a value, on %s', (_name, ope
       expect(refusal.code).toBe('X_INVARIANT_VIOLATED');
       expect(refusal.fix).toContain(`.andWhere("data", '${op}'`);
     }
+  });
+});
+
+describe('an operand is the JSON that `JSON.stringify` writes', () => {
+  class Listed extends Array<number> {
+    override *[Symbol.iterator](): ArrayIterator<number> {
+      yield 9;
+    }
+  }
+  class Tag {
+    readonly name = 'n';
+    get upper(): string {
+      return this.name.toUpperCase();
+    }
+  }
+  /** `JSON.rawJSON`: how a number past 2^53 is written with all its digits. No type declares it yet. */
+  const { rawJSON } = JSON as unknown as { readonly rawJSON: (text: string) => object };
+
+  // Each is made anew for either side: one of them counts how often it is asked.
+  test.each<readonly [string, () => unknown]>([
+    [
+      'a boxed boolean whose valueOf lies',
+      () => Object.assign(new Boolean(false), { valueOf: () => true }),
+    ],
+    [
+      'a boxed number, by its valueOf',
+      () => ({ a: Object.assign(new Number(1), { valueOf: () => 2 }) }),
+    ],
+    [
+      'a boxed number, by its toPrimitive',
+      () => [Object.assign(new Number(1), { [Symbol.toPrimitive]: () => '3' })],
+    ],
+    [
+      'a boxed string, by its toString',
+      () => Object.assign(new String('a'), { toString: () => 'b' }),
+    ],
+    [
+      'a boxed string, never by its valueOf',
+      () => Object.assign(new String('a'), { valueOf: () => 'c' }),
+    ],
+    [
+      'a list with an iterator of its own',
+      () => Object.assign([1], { [Symbol.iterator]: () => [2][Symbol.iterator]() }),
+    ],
+    ['a class of lists', () => ({ a: Listed.from({ length: 2 }, (_, at) => at) })],
+    ['a list with a property', () => Object.assign([1], { b: 2 })],
+    ['a list with a toJSON', () => Object.assign([1], { toJSON: () => [3] })],
+    ['a toJSON that reads its key', () => ({ a: { toJSON: (key: string) => key } })],
+    ['a class, by its own properties', () => new Tag()],
+    ['a key named __proto__', () => JSON.parse('{"__proto__":{"a":1}}')],
+    [
+      'a hidden and a symbol key',
+      () => Object.defineProperty({ a: 1, [Symbol('s')]: 2 }, 'b', { value: 3 }),
+    ],
+    ['bytes', () => new Uint8Array([1, 2])],
+    ['a proxy', () => new Proxy([{ a: 1 }], {})],
+    ['raw JSON', () => ({ a: rawJSON('9007199254740993'), b: [rawJSON('"x"')] })],
+  ])('%s', (_case, made) => {
+    expect(jsonText(made())).toBe(JSON.stringify(made()));
+  });
+
+  test.each<readonly [string, unknown]>([
+    ['a boxed bigint with a property', Object.assign(Object(5n), { a: 1 })],
+    ['raw JSON of a NUL', { a: rawJSON(NUL_TEXT) }],
+    ['raw JSON of a number no numeric holds', [rawJSON('1e131072')]],
+  ])('%s is no operand', (_case, value) => {
+    expect(jsonText(value)).toBeUndefined();
   });
 });

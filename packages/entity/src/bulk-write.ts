@@ -10,9 +10,10 @@ import { columnFor } from './column';
 import { valueAt } from './cursor';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { crossTenantUpsert, EntityError, invariantViolated } from './errors';
-import { jsonKey } from './json-operand';
+import { isSqlNull } from './json-null';
+import { jsonKey, literalJson } from './json-operand';
 import { allColumns, columnsOf } from './pg-row';
-import type { RowPatch } from './types';
+import type { ColumnMeta, RowPatch } from './types';
 import { uniqueConstraints } from './unique-constraints';
 import { assertVersionedUpsert } from './version-lock';
 
@@ -247,12 +248,13 @@ export const upsertPlan = <Row>(
 /**
  * One cell of a conflict target. `keyOf` alone is `batch-read.ts`'s spelling of an *id*, and three
  * kinds need more than it: a `Date` stringifies without its milliseconds, an object (money is one)
- * stringifies to `[object Object]`, and — the one that changes an answer — a null is not a value
+ * stringifies to `[object Object]`, and — the one that changes an answer — a SQL NULL is not a value
  * Postgres compares. A default unique index is `NULLS DISTINCT`, so two rows with a null in the
  * target collide with nothing, not with each other.
  */
-const cellKey = (kind: string, value: unknown): string | undefined => {
-  if (value === null || value === undefined) return undefined;
+const cellKey = (meta: ColumnMeta | undefined, value: unknown): string | undefined => {
+  if (isSqlNull(meta, value)) return undefined;
+  const kind = meta?.kind ?? '';
   // `jsonb` keeps the string `'5'` beside the number 5, and `{ a, b }` is `{ b, a }`.
   if (kind === 'jsonb') return `json:${jsonKey(value) ?? String(value)}`;
   if (value instanceof Date) return `date:${value.getTime()}`;
@@ -274,9 +276,22 @@ export const conflictKeyOf = <Row>(
   row: RowPatch<Row>,
 ): string | undefined => {
   const cells = on.map((property) =>
-    cellKey(columnFor(entity.$columns, property)?.$meta.kind ?? '', valueAt(row, property)),
+    cellKey(columnFor(entity.$columns, property)?.$meta, valueAt(row, property)),
   );
   return cells.some((cell) => cell === undefined) ? undefined : JSON.stringify(cells);
+};
+
+/**
+ * The same cell as the predicate that finds the stored row compares it: a `json()` part is that very
+ * value, never the text a caller of a filter may have written, and its `null` the JSON one.
+ */
+export const conflictOperand = <Row>(
+  entity: EntityCore<Row>,
+  property: string,
+  value: unknown,
+): unknown => {
+  const meta = columnFor(entity.$columns, property)?.$meta;
+  return meta?.kind === 'jsonb' && !isSqlNull(meta, value) ? literalJson(value) : value;
 };
 
 /**

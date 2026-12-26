@@ -270,7 +270,7 @@ export const aggregateMinor = <Row>(
     // Rows that each fit add up to one that does not; a smallest or a largest IS one row, past it.
     fix:
       fn === 'sum'
-        ? `db.${entity.$name}.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.${property}.minor) from 0n`
+        ? `db.${entity.$name}.inBatches(1000)   // on your chain: for await (const rows of …), total += BigInt(row.${property}?.minor ?? 0) from 0n`
         : `db.${entity.$name}.andWhere('${property}.minor', ${bound}).${fn}('${property}')   // on your chain: the rows a MoneyValue can hold`,
   });
 };

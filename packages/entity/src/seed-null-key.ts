@@ -5,23 +5,22 @@
 
 import { currentTx, driverError, SQLSTATE } from '@ultimat3/db';
 import { upsertPlan } from './bulk-write';
-import { kindOf } from './cursor';
+import { columnFor } from './column';
 import type { EntityCore } from './entity';
-import { isNullish } from './is-null';
-import { literalJson } from './json-operand';
+import { isSqlNull } from './json-null';
 import { SEED_LOCK } from './lock-key';
 import type { Repo, RepoOptions, Tx } from './repo';
 import type { Predicate } from './tenancy';
 import { touch } from './touch';
 import type { RowPatch } from './types';
 
-/** One part of a row's own key, as the predicate that finds the row again compares it. */
-export const keyOperand = <Row>(entity: EntityCore<Row>, property: string, part: unknown) =>
-  kindOf(entity, property) === 'jsonb' && !isNullish(part) ? literalJson(part) : part;
-
-/** Whether the natural key holds a NULL, so that no `on conflict` can match it. */
-export const holdsNullKey = <Row>(row: Row, by: readonly (keyof Row & string)[]): boolean =>
-  by.some((property) => isNullish(row[property]));
+/** Whether the natural key holds a SQL NULL, so that no `on conflict` can match it. */
+export const holdsNullKey = <Row>(
+  entity: EntityCore<Row>,
+  row: Row,
+  by: readonly (keyof Row & string)[],
+): boolean =>
+  by.some((property) => isSqlNull(columnFor(entity.$columns, property)?.$meta, row[property]));
 
 /**
  * How often a seed reads the key again after its row went. Each time is another writer's progress;
@@ -69,22 +68,27 @@ export const nullKeyTurns = () => {
  * it and waited for a row another had written, and that one waited for the lock (`40P01`). What a
  * seed will still write is not known at its first write, so every seed in a transaction takes it.
  *
- * Answers whether this call took it: it may have waited, and what the caller has read is then old.
- * With no transaction open each write commits alone, and holds nothing another seed could wait for.
- * Made once for each run; a savepoint is a transaction of its own here, since its rollback releases
- * the lock.
+ * `isHeld` is asked before a row is read: one read without the lock is old once it is there, whoever
+ * asked for it first, so the caller reads again. With no transaction open each write commits alone,
+ * holds nothing another seed could wait for, and `take` takes nothing. Made once for each run; a
+ * savepoint is a transaction of its own here, since its rollback releases the lock.
  */
 export const seedLockHolder = () => {
-  const held = new WeakMap<object, Promise<void>>();
-  return async <Row>(repo: Repo<Row>): Promise<boolean> => {
+  const asked = new WeakMap<object, Promise<void>>();
+  const here = new WeakSet<object>();
+  const isHeld = (): boolean => {
     const open = currentTx();
-    if (open === undefined || repo.holdKey === undefined) return false;
-    const known = held.get(open);
-    const taken = known ?? repo.holdKey('seed', SEED_LOCK);
-    held.set(open, taken);
-    await taken;
-    return known === undefined;
+    return open !== undefined && here.has(open);
   };
+  const take = async <Row>(repo: Repo<Row>): Promise<void> => {
+    const open = currentTx();
+    if (open === undefined || repo.holdKey === undefined) return;
+    const taken = asked.get(open) ?? repo.holdKey('seed', SEED_LOCK);
+    asked.set(open, taken);
+    await taken;
+    here.add(open);
+  };
+  return { isHeld, take };
 };
 
 export interface NullKeyWrite<Row> {

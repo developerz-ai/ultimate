@@ -334,6 +334,19 @@ describe.skipIf(!hasPostgres)('live · postgres · a seed replays', () => {
       expect(first).toMatchObject({ value: { inserted: 2, updated: 0, skipped: 0 } });
       expect(second).toMatchObject({ value: { inserted: 0, updated: 0, skipped: 2 } });
     });
+
+    test('so does each of two it upserts at once: both waited, and both rows are there', async () => {
+      const solo: Write = ({ upsert }) =>
+        upsert(
+          plans,
+          { by: ['code', 'currency'] },
+          { code: 'solo', currency: 'EUR', monthly: { minor: 1, currency: 'EUR' } },
+        );
+      const both: Write = (context) => Promise.all([plan(2)(context), solo(context)]);
+      const [first, second] = await crossed([plan(2), solo], [both, async () => {}]);
+      expect(first).toMatchObject({ value: { inserted: 2, updated: 0, skipped: 0 } });
+      expect(second).toMatchObject({ value: { inserted: 0, updated: 0, skipped: 2 } });
+    });
   });
 
   test('a key another tenant holds is skipped by the dry run, as the real run skips it', async () => {

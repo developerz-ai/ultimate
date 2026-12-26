@@ -58,6 +58,9 @@ export const EQUAL: readonly (readonly [unknown, readonly string[]])[] = [
   [{ a: 1, gone: undefined }, ['object']],
   // What `JSON.stringify` writes as the value it wraps is that value.
   [{ a: Object(1) }, ['object']],
+  // Nothing an object overrides changes what `JSON.stringify` writes of it.
+  [Object.assign([1, 2], { [Symbol.iterator]: () => [9][Symbol.iterator]() }), ['array']],
+  [Object.assign(new Boolean(true), { valueOf: () => false }), ['true']],
   // One number, however it is written: `1e21` is stored as its digits, and there is one zero.
   [1_000_000_000_000_000_000_000, ['big']],
   [-0, ['zero']],

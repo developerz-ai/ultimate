@@ -4,7 +4,7 @@
 // every machine), `upsert` where the table owns it and a natural key is all there is.
 
 import { type Environment, resolveEnvironment } from '@ultimat3/core';
-import { overwrittenBy } from './bulk-write';
+import { conflictOperand, overwrittenBy } from './bulk-write';
 import { entityNow } from './clock';
 import type { Driver } from './database';
 import { memoryDriver } from './database';
@@ -14,7 +14,6 @@ import type { Tx } from './repo';
 import {
   holdsNullKey,
   keyNeverHeld,
-  keyOperand,
   MAX_KEY_READS,
   nullKeyTurns,
   seedLockHolder,
@@ -316,7 +315,7 @@ export const defineSeed = (
         const undoIn = (open: Tx | undefined) => (open === undefined ? {} : { tx: open });
         const undo = undoIn(tx);
         const inTurn = nullKeyTurns();
-        const holdLock = seedLockHolder();
+        const lock = seedLockHolder();
         /**
          * One read of the key and the write it asks for; `undefined` when the row went in between, or
          * may have changed while the seeds' lock was waited for: the caller reads again. `alone` is
@@ -335,10 +334,11 @@ export const defineSeed = (
             Object.fromEntries(
               key.by.map((property) => [
                 property,
-                keyOperand(entity, property, cellOf(row, property)),
+                conflictOperand(entity, property, cellOf(row, property)),
               ]),
             ),
           );
+          const underLock = lock.isHeld();
           // `includeDeleted`: a stamped row is still the row the key names. Read without it, it
           // was absent, the write landed on it with `deleted_at` spared, and every replay said
           // `'inserted'` for a row nobody can see. A soft delete is a decision a seed replayed on
@@ -366,8 +366,11 @@ export const defineSeed = (
           ) {
             return 'skipped';
           }
-          if (alone === undefined && (await holdLock(repo))) return undefined;
-          if (stored === undefined && alone === undefined && holdsNullKey(row, key.by)) {
+          if (alone === undefined) {
+            await lock.take(repo);
+            if (!underLock && lock.isHeld()) return undefined;
+          }
+          if (stored === undefined && alone === undefined && holdsNullKey(entity, row, key.by)) {
             const write = inTurn(repo, undo, (held) => upsertOnce(entity, key, values, held));
             if (write !== undefined) return write;
           }
@@ -386,7 +389,7 @@ export const defineSeed = (
           // What the caller named, as `db.*.upsertAll` does: `$parse` filled the rest, and a
           // re-run must not reset a column this seed never mentioned to its default.
           const overwrites = seedOverwrites(entity, values, preserve);
-          if (stored !== undefined && holdsNullKey(row, key.by)) {
+          if (stored !== undefined && holdsNullKey(entity, row, key.by)) {
             const write = { stored, row, by: key.by, where, overwrites, undo };
             return (await updateByNullKey(entity, repo, write)) ? 'updated' : undefined;
           }
@@ -409,7 +412,7 @@ export const defineSeed = (
             }
             const parsed = rows.map((row) => entity.$parse(row));
             const repo = driver.repo(entity);
-            await holdLock(repo);
+            await lock.take(repo);
             const written = await repo.upsertAll(parsed, {
               ...undo,
               onConflict: primaryKeyTarget(entity),
@@ -441,7 +444,7 @@ export const defineSeed = (
           deleteWhere: async (entity, where) => {
             if (entity.$softDelete) throw softDeleteWipe(entity);
             const repo = driver.repo(entity);
-            await holdLock(repo);
+            await lock.take(repo);
             return repo.deleteWhere(where, undo);
           },
 

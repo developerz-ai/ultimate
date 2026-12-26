@@ -16,7 +16,7 @@
 
 import { currentWriteOrigin, type EntityRowOp, instrument, subscribed } from '@ultimat3/core';
 import { expectedQueryLoop } from '@ultimat3/db';
-import { conflictKeyOf } from './bulk-write';
+import { conflictKeyOf, conflictOperand } from './bulk-write';
 import { copyColumns } from './copy-plan';
 import { counterEcho, type RepoOf } from './counter-observed';
 import { valueAt } from './cursor';
@@ -148,17 +148,25 @@ const TUPLES_PER_READ = 1_000;
  * per-tuple `and`s — never an `in` per column, whose product a diagonal batch of n pairs turns
  * into n² stored rows read and held before the write runs.
  */
-const conflictWhere = <Row>(on: readonly string[], chunk: readonly Row[]): Predicate[] => {
+const conflictWhere = <Row>(
+  entity: EntityCore<Row>,
+  on: readonly string[],
+  chunk: readonly Row[],
+): Predicate[] => {
+  const operand = (column: string, value: unknown) => conflictOperand(entity, column, value);
   const [only] = on;
   if (on.length === 1 && only !== undefined) {
-    return [
-      { column: only, op: 'in', value: [...new Set(chunk.map((row) => valueAt(row, only)))] },
-    ];
+    const values = [...new Set(chunk.map((row) => valueAt(row, only)))];
+    return [{ column: only, op: 'in', value: values.map((value) => operand(only, value)) }];
   }
   const tuple = (row: Row): Predicate => ({
     column: AND_PROPERTY,
     op: 'and',
-    value: on.map((column) => ({ column, op: 'eq', value: valueAt(row, column) })),
+    value: on.map((column) => ({
+      column,
+      op: 'eq',
+      value: operand(column, valueAt(row, column)),
+    })),
   });
   return [{ column: OR_PROPERTY, op: 'or', value: chunk.map(tuple) }];
 };
@@ -181,7 +189,7 @@ const beforeByConflictOf = async <Row>(
   const size = on.length === 1 ? MAX_PAGE_SIZE : TUPLES_PER_READ;
   try {
     for (let at = 0; at < keyed.length; at += size) {
-      const where = conflictWhere(on, keyed.slice(at, at + size));
+      const where = conflictWhere(entity, on, keyed.slice(at, at + size));
       let cursor: string | null = null;
       do {
         const page = await repo.findMany({ where, limit: MAX_PAGE_SIZE, cursor });

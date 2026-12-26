@@ -4,14 +4,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { generateMasterKey } from '@ultimat3/core';
-import {
-  generateMigration,
-  pgliteClient,
-  raw,
-  setDbClient,
-  statementsOf,
-  withTransaction,
-} from '@ultimat3/db';
+import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
 import { type JsonValue, t } from '@ultimat3/schema';
 import { integer, text, timestamp, uuid } from './columns';
 import { json } from './columns-data';
@@ -354,6 +347,36 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     },
   );
 
+  test.each([null, 'eu'])(
+    'a JSON null in the key is a value: one row, updated and then skipped: region %p',
+    async (region) => {
+      const run = async (data: JsonValue, price: number) => {
+        const seed = defineSeed('tagged', async ({ upsert }) => {
+          await upsert(tagged, { by: ['region', 'data'] }, { region, data, price });
+        });
+        return (await seed.run({ driver })).metrics;
+      };
+      expect(await run(null, 1)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+      expect(await run('null', 7)).toEqual({ inserted: 1, updated: 0, skipped: 0 });
+      expect(await run(null, 2)).toEqual({ inserted: 0, updated: 1, skipped: 0 });
+      expect(await run(null, 2)).toEqual({ inserted: 0, updated: 0, skipped: 1 });
+      const rows = (await driver.repo(tagged).findMany({})).rows;
+      expect(rows.map((row) => `${JSON.stringify(row.data)}=${row.price}`).sort()).toEqual([
+        '"null"=7',
+        'null=2',
+      ]);
+    },
+  );
+
+  test('two rows of one upsertAll that hold the JSON null in one place are refused alike', async () => {
+    const row = (price: number) => tagged.$parse({ region: 'eu', data: null, price });
+    const send = driver
+      .repo(tagged)
+      .upsertAll([row(1), row(2)], { onConflict: ['region', 'data'], overwrites: ['price'] });
+    await expect(send).rejects.toBeUltimateError('X_INVARIANT_VIOLATED');
+    expect((await driver.repo(tagged).findMany({})).rows).toEqual([]);
+  });
+
   test('a driver that has no locks writes as it did', async () => {
     const calm = driver;
     driver = {
@@ -413,49 +436,5 @@ describe.each(drivers)('a natural key that holds a NULL, on %s', (_name, open) =
     await driver.repo(locked).insert(locked.$parse({ region: null, price: 1 }));
     const update = (await run(2).catch((error: unknown) => error)) as EntityError;
     expect(update.code).toBe('X_ENTITY_VERSION_INVALID');
-  });
-});
-
-describe('the seeds` lock, in a transaction', () => {
-  /** What a seed of three writes did, and how often it took the lock. */
-  const run = async (open: () => Driver, options: { readonly dryRun?: boolean } = {}) => {
-    let held = 0;
-    const calm = open();
-    const driver: Driver = {
-      ...calm,
-      repo: (target) => {
-        const repo = calm.repo(target);
-        return {
-          ...repo,
-          holdKey: async (key, given) => {
-            held += 1;
-            return repo.holdKey?.(key, given);
-          },
-        };
-      },
-    };
-    const seed = defineSeed('three', async ({ upsert }) => {
-      await Promise.all(
-        ['a', null, 'b'].map((region) =>
-          upsert(plans, { by: ['region', 'code'] }, { region, code: 'pro', price: 1 }),
-        ),
-      );
-    });
-    return { ...(await seed.run({ driver, ...options })).metrics, held };
-  };
-
-  test('is taken once, before the first write; by no run that writes nothing or has none open', async () => {
-    const wrote = { inserted: 3, updated: 0, skipped: 0 };
-    expect(await run(postgresDriver, { dryRun: true })).toEqual({ ...wrote, held: 1 });
-    expect(await run(postgresDriver)).toEqual({ ...wrote, held: 0 });
-    const kept = await withTransaction(() => run(postgresDriver));
-    expect(kept).toEqual({ inserted: 0, updated: 0, skipped: 3, held: 0 });
-    await client.execute(raw('truncate seed_null_plans'));
-    expect(await withTransaction(() => run(postgresDriver))).toEqual({ ...wrote, held: 1 });
-  });
-
-  test('is none of the memory driver`s, whose seed runs inside a database transaction too', async () => {
-    const ran = await withTransaction(() => run(memoryDriver));
-    expect(ran).toMatchObject({ inserted: 3, updated: 0, skipped: 0 });
   });
 });
