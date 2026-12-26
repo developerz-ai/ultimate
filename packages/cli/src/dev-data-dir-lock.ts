@@ -9,10 +9,13 @@
 // why: flock needs a real descriptor, and Bun ships no descriptor-level file API and no mkdir.
 import {
   closeSync,
+  constants,
+  fstatSync,
   ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   statSync,
   writeSync,
 } from 'node:fs';
@@ -60,7 +63,7 @@ const holds = new Map<string, DataDirHold>();
 
 const controlFile = (dataDir: string): string => join(dataDir, 'global/pg_control');
 
-/** By `ctime`, which every write moves: `cp -a` puts the `mtime` back. */
+/** By `ctime`: `cp -a` puts the `mtime` back. */
 function fileStamp(path: string): string | undefined {
   try {
     const { ino, ctimeNs } = statSync(path, { bigint: true });
@@ -70,13 +73,31 @@ function fileStamp(path: string): string | undefined {
   }
 }
 
+/** Postgres pads pg_control to 8 KiB. Read one extra byte to refuse an oversized replacement. */
+const CONTROL_BYTES = 8192;
+
 /**
  * PGlite's control file as it stands. PGlite writes it when it opens a directory and when it closes
  * one, and between the two only for a statement that checkpoints. It has no checkpoints of its own
  * accord (0.6.3: none past `checkpoint_timeout`, and none past `max_wal_size`).
+ * Include the bytes: in-place writes within one filesystem clock tick can share a `ctime`.
  */
-export const controlStamp = (dataDir: string): string | undefined =>
-  fileStamp(controlFile(dataDir));
+export function controlStamp(dataDir: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(controlFile(dataDir), constants.O_RDONLY | constants.O_NONBLOCK);
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.size > BigInt(CONTROL_BYTES)) return undefined;
+    const bytes = Buffer.alloc(CONTROL_BYTES + 1);
+    const read = readSync(fd, bytes);
+    if (BigInt(read) !== stat.size) return undefined;
+    return `${String(stat.dev)}:${String(stat.ino)}:${String(stat.ctimeNs)}:${bytes.toString('base64', 0, read)}`;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /**
  * What no statement writes: Postgres makes the first anew at every open and removes it at a clean

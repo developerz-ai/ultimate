@@ -9,6 +9,18 @@
 import { renderFixShellArg } from '@ultimat3/core/page';
 import { RealtimeError } from './realtime-error';
 
+/** Subscribe (or an actor change) denied by the topic's policy. Never leaks the topic's data. */
+export class TopicForbiddenError extends RealtimeError {
+  constructor(args: { topic: string; actorId: string | null; reason: string }) {
+    super({
+      code: 'X_TOPIC_FORBIDDEN',
+      cause: `actor ${args.actorId ?? '<anonymous>'} may not subscribe to "${args.topic}": ${args.reason}`,
+      // The topic's first segment is its channel's name; the policy on that declaration decides.
+      fix: 'x policy list --json   # then widen the policy on the channel() declaration this topic belongs to, or subscribe as an actor it allows',
+    });
+  }
+}
+
 /**
  * Client and server disagree on the wire format — a version mismatch or a malformed frame.
  * Both are the same class of bug (a peer speaking a shape we do not have), so both get one code.
