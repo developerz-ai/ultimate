@@ -4,7 +4,7 @@
 
 import { errorDocsUrl } from '@ultimat3/core';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
-import { DEFAULT_REMOTE } from './affected-base';
+import { DEFAULT_REMOTE, fetchFixFor } from './affected-base';
 import type { Finding } from './output';
 import { inCi } from './verify-skip-ceiling';
 
@@ -43,6 +43,16 @@ export const lostTip = (commit: string): string =>
 export const selfCompared = (missing: string): Unread => ({
   why: `${missing}, so ${OWN}`,
   fix: asStep(BASE_FETCH),
+});
+
+/**
+ * A pull request whose base already holds the commit under test: the ref was set to HEAD, or the
+ * event is `pull_request_target`, which checks out the base. The fix never fetches the pull
+ * request into that event: its code would run beside the secrets of the base.
+ */
+export const baseIsHead = (ref: string): Unread => ({
+  why: `${ref} already holds the commit under test, so ${OWN}`,
+  fix: `${asStep(fetchFixFor(ref))}; under pull_request_target the checkout is the base itself: run the gate on: pull_request`,
 });
 
 /** In CI only: on a laptop the file on disk is what the edit is measured against. */

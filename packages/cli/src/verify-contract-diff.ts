@@ -18,7 +18,8 @@ import { findingFrom } from './output';
 import { exposureReport } from './route-exposure';
 import { gitOut, notManifest, publishedBaseline } from './verify-contract-base';
 import type { Unread } from './verify-contract-self';
-import { asStep, noCheckout, unreadFinding } from './verify-contract-self';
+import { asStep, baseIsHead, noCheckout, unreadFinding } from './verify-contract-self';
+import { inCi } from './verify-skip-ceiling';
 import type { StepOutcome, VerifyStep } from './verify-step';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -41,15 +42,24 @@ const NEITHER = `the base of this pull request is not fetched, and ${file} is no
  * branch. A shallow checkout (CI's: depth 1, the base fetched at depth 1) reaches no merge base, and
  * the fetched base ref itself is then the baseline — on a PR merge commit, its first parent. Only a
  * base that is not fetched at all falls back to HEAD, names the fetch, and is `unread`: that file is
- * the pull request's own, so the comparison finds nothing whatever was broken. Everywhere else, HEAD.
+ * the pull request's own, so the comparison finds nothing whatever was broken. So is, in CI, a base
+ * that holds HEAD already. Everywhere else, HEAD.
  */
-async function baselineRev(root: string, runner: Runner, env: Env) {
+async function baselineRev(
+  root: string,
+  runner: Runner,
+  env: Env,
+): Promise<{ readonly rev: string } & Pick<CommittedManifest, 'notice' | 'unread'>> {
   const base = env['GITHUB_BASE_REF'];
   if (base === undefined || base === '') return { rev: 'HEAD' };
   const ref = `${DEFAULT_REMOTE}/${base}`;
   const notice = msg('cli.verify.contract.mergeBase', { file, ref });
   const sha = (await gitOut(root, runner, ['merge-base', 'HEAD', ref]))?.trim();
-  if (sha !== undefined && sha !== '') return { rev: sha, notice };
+  if (sha !== undefined && sha !== '') {
+    const head = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+    const own = inCi(env) && sha === head?.trim();
+    return { rev: sha, notice, ...(own ? { unread: baseIsHead(ref) } : {}) };
+  }
   const tip = await gitOut(root, runner, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
   if (tip !== undefined)
     return { rev: ref, notice: msg('cli.verify.contract.baseTip', { file, ref }) };

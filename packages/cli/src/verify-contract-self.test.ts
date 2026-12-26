@@ -126,6 +126,33 @@ describe.skipIf(process.platform === 'win32')('contract-diff · one commit in CI
     expect(await afterFix(dir, (await told(dir)).fix)).toEqual(SEEN);
   });
 
+  test.each([
+    ['the ref set to HEAD', 1],
+    ['a base with a commit more', 2],
+  ])('a pull request whose base holds the commit under test, %s', async (_shape, commits) => {
+    const from = await origin('main', published);
+    await git(from, 'checkout', '-qb', 'feature');
+    await commit(from, broken, 'feature');
+    const dir = await checkout(from, 'feature', []);
+    if (commits === 2) await commit(dir, broken, 'base');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    if (commits === 2) await git(dir, 'reset', '-q', '--hard', 'HEAD^1');
+    const env = { ...CI, GITHUB_BASE_REF: 'main' };
+    const { cause, fix } = await told(dir, broken, env);
+    expect(cause).toContain('origin/main already holds the commit under test');
+    const [command = ''] = fix.split('   #');
+    await git(dir, ...command.split(' ').slice(1));
+    const after = await contractDiffOutcome(dir, exec, broken, env);
+    expect([after.ok, after.findings.map((one) => one.cause)]).toEqual([
+      false,
+      [expect.stringContaining('/about')],
+    ]);
+    // On a laptop nobody is told: the edit is what is measured.
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const laptop = await contractDiffOutcome(dir, exec, broken, { GITHUB_BASE_REF: 'main' });
+    expect(laptop.findings).toEqual([]);
+  });
+
   test('a pull request that commits no manifest, its base not fetched', async () => {
     const from = await origin('main', published);
     await git(from, 'checkout', '-qb', 'feature');
