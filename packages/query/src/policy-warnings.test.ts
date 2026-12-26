@@ -410,6 +410,29 @@ describe('a row on which the rule throws', () => {
     expect(reporter.events[0]?.error).toBe(error);
   });
 
+  test('an error that throws when it is asked for its name is reported as one with none', () => {
+    const throwing = Object.defineProperty(new TypeError('x'), 'name', {
+      get: () => Reflect.get(Object(undefined), 'of').name,
+    });
+    // Of one kind with an error whose name is no text, so it is one line.
+    for (const error of [throwing, Object.assign(new TypeError('x'), { name: {} })]) {
+      reportRowRuleThrew('posts', 'post:read', { row: { id: 'p2' }, error, surface: 'http' }, 0);
+    }
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatchObject({ message: ROW_RULE_THREW, row: 'p2' });
+  });
+
+  test('the report says where the rule was asked', () => {
+    for (const surface of ['http', 'mcp', 'server', 'live'] as const) {
+      const met = { row: {}, error: new TypeError(`no author on ${surface}`), surface };
+      reportRowRuleThrew(`on-${surface}`, 'post:read', met, 0);
+    }
+    expect(warned.map((line) => line['surface'])).toEqual(['http', 'mcp', 'server', 'live']);
+    const said = reporter.events.map(({ source, scope }) => [source, scope.extra?.['surface']]);
+    // A tool call is a request; a call on the server is none.
+    expect(said.map(String)).toEqual(['http,http', 'http,mcp', 'process,server', 'realtime,live']);
+  });
+
   test('more kinds than are told apart are said all the same, counted as one', () => {
     const minute = (at: number, kinds: readonly number[]): void => {
       for (const kind of kinds) {

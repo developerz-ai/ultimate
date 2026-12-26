@@ -257,7 +257,7 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
 - **`and()` keeps its clauses' scopes**, joined: every clause must hold, so every scope must
   (`As of 2026-12`). `or()` and `not()` hand none down, since a clause's scope is not the scope of the
   whole. A read under one logs `policy.scope_discarded` once per such clause, naming the read: scope the
-  outermost policy.
+  outermost policy, or, beside a scoped clause of an `and()`, that clause in its place, as the line says.
 - **Tenant scoping is not scope.** Tenancy stays the entity layer's (the tenant predicate every
   repository applies, [below](#tenancy)); a scope narrows what one actor sees inside a tenant and
   never replaces it.

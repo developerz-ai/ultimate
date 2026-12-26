@@ -30,7 +30,7 @@ import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { maskSensitive } from '@ultimat3/schema';
 import type { ReadAudit, ReadTrace } from './audit-gate';
 import { audited, auditedBuild, readAuditFor } from './audit-gate';
-import { cacheKeyFor, ownAuthority, readFresh, readOnce, sharedAuthority } from './cache';
+import { cacheKeyFor, readFresh, readHeld, readOnce, sharedAuthority } from './cache';
 import { readThroughLeased } from './cache-lease';
 import { judgedRead, judgedSql } from './declared-errors';
 import { QueryForeignError, QueryUnregisteredError } from './errors';
@@ -39,7 +39,7 @@ import { guardQueryBeforeInput, guardQueryReadsRow } from './policy-gate';
 import { warnRowRuleUnasked } from './policy-warnings';
 import type { AnyQuery, AnyQueryDef, Query, QueryOptions, SourceOptions } from './query';
 import { spendReadLimit } from './rate-limit-gate';
-import { keepable, readUnkept } from './row-tally';
+import { readUnkept } from './row-tally';
 import type { RowsOverride } from './rows-override';
 import { rowsOverrideOf, setRowsOverride } from './rows-override';
 import { composeScope, ruleCheckOf } from './scope-compose';
@@ -268,6 +268,16 @@ async function readRowsIn(
 ): Promise<readonly object[]> {
   const def = defOf(target);
   const name = queryName(target);
+  // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
+  // publishes into it): an entry filled from a stub would outlive its undo.
+  // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
+  // they are not taken from there, where the rule has left some out.
+  const stored = rowsOverrideOf(def) === undefined && options.unenforced === undefined;
+  const declared = def.cache?.scope ?? 'actor';
+  // Who this read is for, before its rule, its scope or its `sql` has seen them.
+  const mayAsk = target.isLive || def.policy.scope !== undefined;
+  const whose = (): string | undefined => sharedAuthority(ctx.actor, mayAsk ? 'actor' : declared);
+  const before = stored ? whose() : undefined;
   const { source, input } = await admitAndBuild(target, raw, ctx, options, trace);
   // Whether THIS call executed, for the audit record: a memo or tier hit never calls `read`, and
   // its record says so (`replayed: true`) rather than being skipped.
@@ -281,46 +291,44 @@ async function readRowsIn(
       : () => withStatementTimeout(bound, () => source.execute());
   const read = async (): Promise<readonly object[]> => {
     if (trace !== null) trace.replayed = false;
-    return keepable(await judgedRead(target, name, execute));
+    return await judgedRead(target, name, execute);
   };
-  // Canned rows are never stored — not in the tier, not in the request memo (a `fresh` read
-  // publishes into it): an entry filled from a stub would outlive its undo.
-  // Nor are rows no rule was asked about, which are nobody's under a key that names the actor; and
-  // they are not taken from there, where the rule has left some out.
-  if (rowsOverrideOf(def) !== undefined || options.unenforced !== undefined) return await read();
-  // The source came from this query's own `sql()`, so its rows are TRow throughout —
-  // which is what the typed overload above states, and this body never has to assert.
-  const tags = def.cache?.tags ?? [];
+  if (!stored) return await read();
   // The authority is part of the key on EVERY read, cached or not, because there is one key
   // function and a second one beside it is what this package's own rule forbids: keyed on the name,
   // the input and the tags alone, the process-wide tier handed one org's rows to the next org that
-  // asked for them. `actor` when the declaration named no scope, always. A memo is per-ctx already,
-  // so its key names the actor object and renders none of its facts.
+  // asked for them. `actor` when the declaration named no scope, always.
   // The PARSED input, never `raw`: a key the schema strips (`?junk=N`) would otherwise be a new
   // entry and a database read per value, each evicting a hot one (`read-cache-key.test.ts`).
   // Rows a rule was asked about — a scoped or a live read's — are the actor's, whatever
   // `cache.scope` says: keyed per actor, and apart from what a version before 33.4 filed there, where
-  // no rule was asked. No key at all (`undefined`) is no tier for this actor.
+  // no rule was asked.
   const asked = ruleCheckOf(source) !== null;
-  const sharing = asked ? 'actor' : (def.cache?.scope ?? 'actor');
-  const shared = def.cache === undefined ? undefined : sharedAuthority(ctx.actor, sharing);
-  const authority = shared ?? ownAuthority(ctx.actor);
-  // Nothing says whether this actor's facts are what they were a read ago: nor a memo, then.
+  const perActor = asked || declared === 'actor';
+  const authority = perActor || !mayAsk ? before : sharedAuthority(ctx.actor, declared);
+  // Nothing can name this actor's facts, nor say that they are what they were a read ago.
   if (authority === undefined) return await read();
+  const tags = def.cache?.tags ?? [];
   const key = cacheKeyFor(name, input, tags, asked ? `asked:${authority}` : authority);
-  // `fresh` is the caller saying no cache may answer this one — the memo included, a memo being
-  // a cache whose lifetime is the request. It still *publishes* into the memo: this read is the
-  // newest answer the request has, so the next plain read of the key joins it rather than the
-  // entry a write earlier in the request already moved past.
-  if (options.fresh === true) return await readFresh(ctx, key, read);
-  // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
-  // whether or not its author opted into caching.
-  // A declared `cache:` with no `ttlMs` gets one anyway. Tags are the primary eviction, but a
-  // read whose tags never fire would otherwise hold one entry per distinct input for the life of
-  // the process — a paginated feed over 10k tenants is 10k immortal entries.
-  return shared === undefined
-    ? await readOnce(ctx, key, read)
-    : await readThroughLeased(ctx, key, def, read, tags);
+  return await readHeld(
+    () => whose() === before,
+    read,
+    (run) => {
+      // `fresh` is the caller saying no cache may answer this one — the memo included, a memo being
+      // a cache whose lifetime is the request. It still *publishes* into the memo: this read is the
+      // newest answer the request has, so the next plain read of the key joins it rather than the
+      // entry a write earlier in the request already moved past.
+      if (options.fresh === true) return readFresh(ctx, key, run);
+      // `cache:` buys the tier, never the memo: a read asked twice in one request is one execution
+      // whether or not its author opted into caching.
+      // A declared `cache:` with no `ttlMs` gets one anyway. Tags are the primary eviction, but a
+      // read whose tags never fire would otherwise hold one entry per distinct input for the life of
+      // the process — a paginated feed over 10k tenants is 10k immortal entries.
+      return def.cache === undefined
+        ? readOnce(ctx, key, run)
+        : readThroughLeased(ctx, key, def, run, tags);
+    },
+  );
 }
 
 async function buildSource(

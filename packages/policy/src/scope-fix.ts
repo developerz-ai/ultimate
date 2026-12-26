@@ -57,11 +57,14 @@ const everyRow = (clause: Clause): string | undefined => {
 };
 
 /**
- * `policy: scoped(…)` for this rule, `[]` (every row) for whoever its clauses admit to every row. A
+ * `scoped(rule, …)` for this rule, `[]` (every row) for whoever its clauses admit to every row. A
  * clause that says so in a predicate, or in a scope, cannot be read here and is left to be named. A
  * rule that admits everybody to every row is given no condition at all: any would hide rows from them.
  */
-export const scopedFix = (rule: Clause): string =>
+export const scopedCall = (rule: Clause): string =>
   isOpen(rule)
-    ? 'policy: scoped(rule, () => [])'
-    : `policy: scoped(rule, (actor) => ${everyRow(rule) ?? "actorHas(actor, '<permission>')"} ? [] : [{ column: 'ownerId', op: 'eq', value: actor?.id }])`;
+    ? 'scoped(rule, () => [])'
+    : `scoped(rule, (actor) => ${everyRow(rule) ?? "actorHas(actor, '<permission>')"} ? [] : [{ column: 'ownerId', op: 'eq', value: actor?.id }])`;
+
+/** `scopedCall` as the `policy:` of a read: for a rule that hands down no scope of its own. */
+export const scopedFix = (rule: Clause): string => `policy: ${scopedCall(rule)}`;

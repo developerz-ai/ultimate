@@ -262,13 +262,16 @@ export class Builder<TRow extends object> implements SqlSource<TRow> {
       order: keys,
       filters: this.filters,
       // Having the list is not applying it: a copy of the window has it. Its length, an item or an
-      // iterator is asked for by a function that does something with it, and what, is not seen.
-      nodes: new Proxy(nodes, {
-        get(list, name) {
-          lookedInto = true;
-          return Reflect.get(list, name);
-        },
-      }),
+      // iterator is asked for by a function that does something with it, and what, is not seen. With
+      // no hop in it the builder applies it again, and it is plain data, which can be cloned.
+      nodes: !this.needsProvider
+        ? nodes
+        : new Proxy(nodes, {
+            get(list, name) {
+              lookedInto = true;
+              return Reflect.get(list, name);
+            },
+          }),
     };
     const source = typeof this.rows === 'function' ? await this.rows(window) : this.rows;
     // Only the provider's statement can answer a hop, and it never looked: rows nobody narrowed.

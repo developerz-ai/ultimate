@@ -3,6 +3,7 @@
 // answered until now waits for a major. `policy-gate.ts` and `source.ts` decide; this only tells.
 
 import {
+  type ErrorSource,
   failureFields,
   isUltimateError,
   logger,
@@ -43,9 +44,9 @@ const isNews = (line: string, query: string, detail = ''): boolean => {
 };
 
 /**
- * A rule read `row` on the admission of `target`, or has a scope, and this read never hands it a row. A live read and
- * a `scoped()` rule are asked per row; any other read is narrowed by its `sql` alone. A download has
- * no rows, so its `scoped()` rule is asked about none either.
+ * A rule read `row` on the admission of `target`, or has a scope, and this read never hands it a row. A
+ * live read and a `scoped()` rule are asked per row; any other read is narrowed by its `sql` alone. A
+ * download has no rows, so its `scoped()` rule is asked about none either.
  */
 export function warnRowRuleUnasked(target: AnyQuery, policy: QueryPolicy): void {
   const file = target.download === true;
@@ -91,11 +92,25 @@ export function warnColumnUnselected(query: string, rule: string, column: string
   });
 }
 
-/** The code of an error, or the class of one that has none. */
+/** The code of an error, or the class of one that has none. `Error`, where its name is none or throws. */
 const kindOf = (error: unknown): string => {
   if (isUltimateError(error)) return error.code;
-  return error instanceof Error ? error.name : typeof error;
+  if (!(error instanceof Error)) return typeof error;
+  try {
+    const { name }: { readonly name: unknown } = error;
+    return typeof name === 'string' ? name : 'Error';
+  } catch {
+    return 'Error';
+  }
 };
+
+/** Which of the monitor's sources each surface is: a tool call is a request, a call on the server none. */
+const REPORTED_AS = {
+  http: 'http',
+  mcp: 'http',
+  server: 'process',
+  live: 'realtime',
+} as const satisfies Record<QuerySurface, ErrorSource>;
 
 /** How long a rule that goes on throwing is counted before it is said again. */
 const SAY_AGAIN_MS = 10 * 60_000;
@@ -139,10 +154,12 @@ export function reportRowRuleThrew(
   logger.error(ROW_RULE_THREW, {
     query,
     rule,
+    surface: met.surface,
     rows,
     ...nameOf(met.row),
     ...failureFields(met.error),
   });
-  const source = met.surface === 'live' ? 'realtime' : 'http';
-  reportError(met.error, { source, scope: { operation: `query.${query}` } });
+  const { surface } = met;
+  const scope = { operation: `query.${query}`, extra: { surface } };
+  reportError(met.error, { source: REPORTED_AS[surface], scope });
 }

@@ -12,7 +12,7 @@ import {
   actorAuthority,
   assertNever,
   fingerprint,
-  grantAuthority,
+  InternalError,
   parentContext,
   tryUseContext,
 } from '@ultimat3/core';
@@ -27,6 +27,7 @@ import {
   memoryTxOpen,
 } from '@ultimat3/entity/internal/memory-tx';
 import { fill } from './cache-fill';
+import { keepable } from './row-tally';
 
 /**
  * A `cache:` block with no `ttlMs`. Tag invalidation is the primary eviction, so this is the
@@ -157,12 +158,12 @@ const orgless = (orgId: string | null | undefined): boolean =>
  * included: an entry under it is never found again.
  */
 export function readAuthority(actor: Actor, scope: QueryCacheScope): string {
-  return sharedAuthority(actor, scope) ?? ownAuthority(actor) ?? crypto.randomUUID();
+  return sharedAuthority(actor, scope) ?? crypto.randomUUID();
 }
 
 /**
- * `readAuthority` for a tier, or `undefined` when no key can say what this actor's rows depend on
- * (`actorAuthority`: a fact that cannot be rendered) and the tier is skipped.
+ * `readAuthority`, or `undefined` when no key can say what this actor's rows depend on
+ * (`actorAuthority`: a fact that cannot be rendered): no tier keeps such a read, nor does the request.
  *
  * `actor` is the actor AND its grant set AND its facts, because `sql(input, ctx)` may read all of
  * them: one id is not one grant set, nor one set of facts, for the length of a `ttlMs`.
@@ -185,77 +186,42 @@ export function sharedAuthority(actor: Actor, scope: QueryCacheScope): string | 
   }
 }
 
-/** An actor object's facts as they were last seen, one after the other, and their name since. */
-interface Seen {
-  readonly name: string;
-  readonly parts: readonly unknown[];
+/** Carries an answer past every store: whoever it was read for was another by the end of it. */
+class MovedAnswer extends InternalError {
+  constructor(
+    readonly rows: readonly object[],
+    readonly readBy: object,
+  ) {
+    super({
+      cause: 'the actor was another when this read ended, so its answer is served and not kept',
+      fix: 'readHeld(held, run, through)   // the stores are asked through it: it answers with the rows',
+    });
+  }
 }
-
-const seen = new WeakMap<Actor, Seen>();
 
 /**
- * What the request memo is keyed by: the authority of `actor` until one of its facts is another, as a
- * `Set` in a frozen actor can still lose a member. `undefined` when nothing can say whether one is: the
- * request keeps no answer for that actor.
+ * One read `through` the stores, kept only under an identity that `held` for the whole of it. Facts are
+ * the app's own objects: a `Set` that gained a friend while the rows were on their way let the friend's
+ * rows in, and the key it was filed under is of who the actor was before.
  *
- * Facts that are plain values, or a `Set`, `Map` or list of them, are compared with what they were, and
- * never written out: a request reads often, and a thousand friends take 1.5 ms to name. The others are
- * named as a tier names them (`actorAuthority`).
+ * The caller has its rows all the same. Whoever waited for them under that key is another, perhaps in
+ * another request, and reads again. A change taken back before the read ends is not seen.
  */
-export function ownAuthority(actor: Actor): string | undefined {
-  const facts = actor.facts ?? {};
-  if (Reflect.ownKeys(facts).length === 0) return grantAuthority(actor);
-  const parts = partsOf(facts);
-  if (parts === undefined) return actorAuthority(actor);
-  const last = seen.get(actor);
-  const name = last !== undefined && same(last.parts, parts) ? last.name : crypto.randomUUID();
-  if (name !== last?.name) seen.set(actor, { name, parts });
-  return JSON.stringify([grantAuthority(actor), name]);
-}
-
-const same = (left: readonly unknown[], right: readonly unknown[]): boolean =>
-  left.length === right.length && left.every((part, at) => Object.is(part, right[at]));
-
-/** Every fact's name and value in order, a collection followed by its size and what it holds. */
-function partsOf(facts: object): readonly unknown[] | undefined {
-  const parts: unknown[] = [];
-  for (const name of Reflect.ownKeys(facts)) {
-    const own = Object.getOwnPropertyDescriptor(facts, name);
-    // Read by nobody here: a getter may answer anything, and a withheld fact is refused.
-    if (own === undefined || !('value' in own)) return undefined;
-    const value: unknown = own.value;
-    parts.push(name, value);
-    if (isPlain(value)) continue;
-    const items = itemsOf(value);
-    if (items === undefined || !items.every(isPlain)) return undefined;
-    parts.push(items.length);
-    for (const item of items) parts.push(item);
-  }
-  return parts;
-}
-
-/** A value that is only ever itself. A function is none: what it answers may change. */
-const isPlain = (value: unknown): boolean =>
-  value === null || (typeof value !== 'object' && typeof value !== 'function');
-
-/** What a collection with nothing else on it holds, a `Map`'s keys each before its value. */
-function itemsOf(value: unknown): readonly unknown[] | undefined {
+export async function readHeld(
+  held: () => boolean,
+  run: () => Promise<readonly object[]>,
+  through: (run: () => Promise<readonly object[]>) => Promise<readonly object[]>,
+): Promise<readonly object[]> {
+  const call = {};
   try {
-    const kind: unknown = Object.getPrototypeOf(value);
-    const extra = Reflect.ownKeys(value as object).length;
-    if (kind === Array.prototype) {
-      const list = value as readonly unknown[];
-      // Its `length` is a key too; a hole is a key less, and is no `undefined`.
-      return extra === list.length + 1 ? list : undefined;
-    }
-    if (extra > 0) return undefined;
-    if (kind === Set.prototype) return [...(value as ReadonlySet<unknown>)];
-    return kind === Map.prototype
-      ? [...(value as ReadonlyMap<unknown, unknown>)].flat()
-      : undefined;
-  } catch {
-    // It throws when it is looked at, as a proxy may.
-    return undefined;
+    return await through(async () => {
+      const rows = await run();
+      if (!held()) throw new MovedAnswer(rows, call);
+      return keepable(rows);
+    });
+  } catch (error) {
+    if (!(error instanceof MovedAnswer)) throw error;
+    return error.readBy === call ? error.rows : await run();
   }
 }
 
