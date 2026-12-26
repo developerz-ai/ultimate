@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { resetRegistries } from './cmd-dev-fixture';
 import { writeNewApp } from './cmd-new';
 import { dispatch } from './dispatch';
-import { signInNext } from './generate-sign-in-next';
+import { runsSignInSeed, signInNext } from './generate-sign-in-next';
 import { linkOnce } from './link-fixture';
 import {
   SIGN_IN_EMAIL,
@@ -124,6 +124,18 @@ const x = async (env: Readonly<Record<string, string>>, ...argv: readonly string
 };
 
 describe('unit · the seed it hands over stays out of production', () => {
+  // By the environment and the tier a run asks for, never by the database: what wiki/Auth.md says.
+  test.each([
+    [{}, true],
+    [{ ULTIMATE_ENV: 'staging' }, true],
+    [{ ULTIMATE_ENV: 'production' }, false],
+    [{ NODE_ENV: 'production' }, false],
+    [{ ULTIMATE_ENV: 'production', ULTIMATE_SEED_TIER: 'dev' }, true],
+    [{ ULTIMATE_SEED_TIER: 'reference' }, false],
+  ])('under %j it runs: %p', (env, runs) => {
+    expect(runsSignInSeed(env)).toBe(runs);
+  });
+
   test('refused by its tier, before a database is opened, and no part of a whole pass', async () => {
     await writeNewApp(root, { name: 'probe', example: true });
     linkOnce(join(import.meta.dir, '../node_modules'), join(root, 'node_modules'));

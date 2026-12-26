@@ -120,7 +120,7 @@ export function typecheckFinding(
     (error) => !explained || error.code !== MISSING_DECLARATION,
   );
   const [first] = errors;
-  const key = first?.file === undefined ? undefined : missingKeyIn(first, sourceOf(first.file));
+  const key = first === undefined ? undefined : missingKeyIn(first, sourceOf);
   const count =
     errors.length === 1 ? '1 type error' : `${String(errors.length)} type errors, the first`;
   return {

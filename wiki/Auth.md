@@ -165,22 +165,29 @@ Neither shape writes a sign-up page, so somebody has to be there before anybody 
 the run ends by printing what is still missing, in order, with the address and the password to type:
 
 ```sh
-x db migrate        # nothing to do where every migration is applied
-x db seed sign-in   # member@example.com / for development only
-x dev               # http://localhost:3000/auth/sign-in
+bunx x db migrate        # nothing to do where every migration is applied
+bunx x db seed sign-in   # member@example.com / for development only
+bunx x dev               # http://localhost:3000/auth/sign-in
 ```
 
-An app with no migration file yet runs `x db gen initial` first, and the run says so. The seed skips an
+An app with no migration file yet runs `bunx x db gen initial` first, and the run says so. The seed skips an
 address that has an account, which then keeps the password it has: `1 inserted` in its answer means the
 one above is the one to type.
 
-**In production** that seed is refused: it is a `dev` seed, and its password is in your repository. The
-first person there is a `reference` seed of your own, which reads both from the environment. Declare the
-two keys in `envSchema` (`app.config.ts`) as `{ type: 'string', required: false, description: '…' }`, run
-`x env example`, set them for the one run, then take their values away:
+**In production** `x db seed` refuses that seed (`X_SEED_ENVIRONMENT`): its tier is `dev`, and its password
+is in your repository. The refusal goes by the environment, never by the database. It holds where
+`ULTIMATE_ENV`, or `NODE_ENV` where that is unset, says `production`, for a run that names no tier. It does
+not hold in `development`, `test` or `staging`, whatever database the run is pointed at, nor for a run that
+asks for the `dev` tier. So never run it on a database real people sign in to: whoever can read the
+repository knows that password.
+
+The first person in production is a `reference` seed of your own, which reads both from the environment.
+Declare the two keys in `envSchema` (`app.config.ts`) as
+`{ type: 'string', required: false, description: '…' }`, run `bunx x env example`, set them for the one
+run, then take their values away:
 
 ```ts
-// packages/db/seeds/first-user.ts — ULTIMATE_ENV=production x db seed first-user
+// packages/db/seeds/first-user.ts — ULTIMATE_ENV=production bunx x db seed first-user
 import { defineAuth, postgresAuthAdapter, register } from '@ultimat3/auth';
 import { defineSeed } from '@ultimat3/entity';
 

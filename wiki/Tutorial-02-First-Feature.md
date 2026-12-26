@@ -46,6 +46,7 @@ bunx x g resource todo --dry-run
   + apps/web/app/todos/page-db.test.ts
   + apps/web/shared/roles.ts
   + apps/web/api/index.ts
+  + apps/web/exercise.ts
   + packages/db/src/client.ts
 ✓ would write 35 file(s) for resource todo — nothing written
 ```
@@ -62,7 +63,7 @@ bunx x g resource todo
 ✓ wrote 37 file(s) for resource todo — next: …
 ```
 
-`x g` never clobbers — an existing file is `X_GENERATE_CONFLICT`; the i18n catalog is merged key-by-key rather than overwritten; and a **slice module** (`entity.ts`, `repo.ts`, `policy.ts`, `errors.ts`) the slice already has is skipped, `--force` included, because it belongs to the slice rather than to the generator that needed it. The last three lines are the wiring: the grants in `roles.ts`, the slice's actions, query and job in `api/index.ts`, and its entity in the db client (`packages/db/src/client.ts`). A file the run would leave unchanged — a catalog merge that gains no key, wiring a previous slice already wrote — is skipped rather than counted. Here `bun run setup` has written `x.manifest.json` and `openapi.json` ([tutorial 1](Tutorial-01-First-App)), so the run re-projects both and prints 37; in an app with neither it prints 35. In a `x new --no-example` app, whose two `package.json`s do not yet name the workspace packages, the same runs print 39 and 37 (42 and 40 with `--admin`).
+`x g` never clobbers — an existing file is `X_GENERATE_CONFLICT`; the i18n catalog is merged key-by-key rather than overwritten; and a **slice module** (`entity.ts`, `repo.ts`, `policy.ts`, `errors.ts`) the slice already has is skipped, `--force` included, because it belongs to the slice rather than to the generator that needed it. The last four lines are the wiring: the grants in `roles.ts`, the slice's actions, query and job in `api/index.ts`, who calls each action in `x exercise` and the contract tests (`exercise.ts`), and its entity in the db client (`packages/db/src/client.ts`). A file the run would leave unchanged — a catalog merge that gains no key, wiring a previous slice already wrote — is skipped rather than counted. Here `bun run setup` has written `x.manifest.json` and `openapi.json` ([tutorial 1](Tutorial-01-First-App)), so the run re-projects both and prints 37; in an app with neither it prints 35. In a `x new --no-example` app, whose two `package.json`s do not yet name the workspace packages, the same runs print 39 and 37 (42 and 40 with `--admin`).
 
 **No migration is in that list.** `x db gen` is the only writer of `packages/db/migrations`, so a new slice is `x g resource todo` and then the two steps below.
 

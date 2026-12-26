@@ -39,11 +39,12 @@ describe('unit · shipped guard · frozen-clock-limit', () => {
     expect(report.warnings.map((finding) => finding.at)).toEqual([`${FILE}:2`]);
   });
 
-  test('a file that calls realClock(), and one that is no test, are left alone', async () => {
+  test('a file that calls realClock() or advanceClock(), and one that is no test, are left alone', async () => {
     const body = 'const t = Date.now();\nexpect(Date.now() - t).toBeLessThan(5);\n';
     const report = await shippedGuardReport('frozen-clock-limit', {
       'apps/web/app/a.live.test.ts': `using _real = realClock();\n${body}`,
       'apps/web/app/b.live.test.ts': `restoreDeterminism();\n${body}`,
+      'apps/web/app/moved.test.ts': `advanceClock(10);\n${body}`,
       'apps/web/app/retry.ts': body,
       // Named in a comment, or imported and never called: the clock is still frozen.
       'packages/db/src/c.test.ts': `import { realClock } from '@ultimat3/testing'; // realClock()\n${body}`,
@@ -129,6 +130,30 @@ describe('unit · frozen-clock-limit · what is right', () => {
     expect(found('const at = new Date(Date.now() - DAY_MS);')).toEqual([]);
     expect(found('expect(Date.now() - DAY_MS).toBeLessThan(row.at);')).toEqual([]);
     expect(found('expect(Date.now() - started.at).toBeLessThan(5);')).toEqual([]);
+  });
+
+  // `if (Date.now() - started > 5)` after `advanceClock(10)` tests a timeout, and was refused.
+  test('a file that moves the clock itself is left alone, whichever way it does', () => {
+    const limit = 'if (Date.now() - started > 5) expired = true;';
+    expect(found(limit)).toEqual(LIMIT);
+    for (const move of [
+      'advanceClock(10);',
+      "setFrozenClock('2026-01-02T00:00:00Z');",
+      'await withFrozenClock(LATER, body);',
+      'beforeEach(() => installDeterminism({ now: LATER }));',
+      'step(advanceClock);',
+      "fixtureTest('a', ({ clock }) => { clock.advance('3d'); });",
+      "clock.set('2026-01-02T00:00:00Z');",
+      'jest.useFakeTimers();',
+      'setSystemTime(LATER);',
+      "spyOn(Date, 'now').mockReturnValue(5);",
+      'Date.now = () => 5;',
+    ]) {
+      expect(found(`${move}\n${limit}`), move).toEqual([]);
+      expect(found(`${limit}\n${move}`), move).toEqual([]);
+      // Named in a comment alone, it moves nothing.
+      expect(found(`${limit} // ${move}`), move).toEqual(LIMIT);
+    }
   });
 
   test('performance.now(), and a name bound again to something else', () => {
@@ -263,6 +288,9 @@ describe('unit · frozen-clock-limit · the scanner', () => {
     ]) {
       frozenElapsed(`const t = Date.now();${piece.repeat(40_000)}`);
     }
+    // A word, a long comment, and brackets after it: each one asked again what stood between.
+    const apart = `Date.now();return/*${'x'.repeat(400_000)}*/[${'[],'.repeat(40_000)}]`;
+    expect(frozenElapsed(apart)).toEqual([]);
     // One second as measured; with an unbounded pattern read, the `/[` line alone took over a minute.
     expect(performance.now() - from).toBeLessThan(15_000);
   }, 60_000);

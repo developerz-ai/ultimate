@@ -193,10 +193,31 @@ const recordOpen = (text: string, call: RegExpMatchArray): number | undefined =>
 const configFrom = (path: string): string =>
   \`\${'../'.repeat(path.split('/').length - 1) || './'}app.config\`;
 
+/**
+ * What a file calls \`exported\` of app.config.ts, and the import it still needs for it: none where
+ * it has one, and another name where that one is the file's own already.
+ */
+const bindingOf = (
+  path: string,
+  text: string,
+  code: string,
+  exported: 'env' | 'envSchema',
+): { readonly name: string; readonly take: string } => {
+  const held = new RegExp(
+    \`\\\\bimport\\\\s*\\\\{[^{}]{0,400}?\\\\b\${exported}\\\\b(?:\\\\s+as\\\\s+([\\\\w$]+))?[^{}]{0,400}\\\\}\\\\s*from\\\\s*['"][^'"\\\\n]{0,200}\\\\bapp\\\\.config(?:\\\\.ts)?['"]\`,
+  ).exec(text);
+  if (held !== null) return { name: held[1] ?? exported, take: '' };
+  const taken = new RegExp(\`(?<![\\\\w$.])\${exported}(?![\\\\w$])\`).test(code);
+  const name = taken ? \`app\${exported.charAt(0).toUpperCase()}\${exported.slice(1)}\` : exported;
+  const what = taken ? \`\${exported} as \${name}\` : exported;
+  return { name, take: \`import { \${what} } from '\${configFrom(path)}'\` };
+};
+
 /** A \`defineEnv(\` record in app source naming a key \`envSchema\` does not: invisible to \`x env\`. */
 const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readonly Finding[] => {
   const text = blank(file.source);
   const code = codeOnly(text);
+  const { name: schema, take } = bindingOf(file.path, text, code, 'envSchema');
   const findings: Finding[] = [];
   for (const call of text.matchAll(CALL)) {
     const open = code.charAt(call.index) === ' ' ? undefined : recordOpen(code, call);
@@ -206,7 +227,7 @@ const recordFindings = (file: SourceFile, declared: ReadonlySet<string>): readon
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, call.index)} hands defineEnv a record declaring \${name}, which envSchema in app.config.ts does not — x env check, x env example, x secrets and x deploy never ask for it\`,
-        fix: \`add \${name}: { type: 'string', description: '…' } to envSchema in app.config.ts, then in \${file.path} import { envSchema } from '\${configFrom(file.path)}' and write \${name}: envSchema.\${name} in the record, then: x env example\`,
+        fix: \`\${name}: \${schema}.\${name},   // in place of the \${name} of that record in \${file.path}\${take === '' ? '' : \`, with \${take}\`}; the entry there now moves as it is into envSchema in app.config.ts, then: x env example\`,
         at: file.path,
       });
     }
@@ -222,6 +243,7 @@ export function undeclaredEnv(files: readonly SourceFile[], config: string): rea
     findings.push(...recordFindings(file, declared));
     const text = blank(file.source);
     const code = codeOnly(text);
+    const { name: env, take } = bindingOf(file.path, text, code, 'env');
     for (const match of text.matchAll(READ)) {
       const name = match[1] ?? match[3] ?? '';
       if (code.charAt(match.index) === ' ') continue;
@@ -230,7 +252,7 @@ export function undeclaredEnv(files: readonly SourceFile[], config: string): rea
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, match.index)} reads \${match[0]}, which app.config.ts does not declare — x env check never asks for it, so a deploy without it boots and fails at the first read\`,
         // Second branch: a value \`bun build --define\` bakes in is no runtime env, and no deploy sets it.
-        fix: \`\${name}: { type: 'string', description: '…' },   // into envSchema in app.config.ts, then in \${file.path} import { env } from '\${configFrom(file.path)}' and read env.\${name}, then: x env example. A build-time constant, not runtime env: declare const \${name}: string in a .d.ts, read \${name} in place of \${match[0]}, and bun build --define \${name}='"…"'\`,
+        fix: \`\${name}: { type: 'string', description: '…' },   // into envSchema in app.config.ts, then in \${file.path} \${take === '' ? '' : \`\${take} and \`}read \${env}.\${name}, then: x env example. A build-time constant, not runtime env: declare const \${name}: string in a .d.ts, read \${name} in place of \${match[0]}, and bun build --define \${name}='"…"'\`,
         at: file.path,
       });
     }

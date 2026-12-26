@@ -16,6 +16,7 @@ import { probe } from './cmd-doctor-fixture';
 import { manifestCommand } from './cmd-manifest';
 import { routesCommand } from './cmd-routes';
 import type { CliCommand } from './command';
+import { exec } from './exec';
 import { linkOnce } from './link-fixture';
 import type { CommandResult, Finding, JsonValue } from './output';
 import { render } from './output';
@@ -86,7 +87,8 @@ describe('unit · a page outside site/ and app/ is named by every command that l
     const root = await appWith(MISPLACED);
     linkOnce(join(import.meta.dir, '../node_modules'), join(root, 'node_modules'));
     const { fix } = await only(root);
-    await Bun.$`sh -c ${fix.split('   #')[0] ?? ''}`.cwd(root).quiet();
+    const moved = await exec(['sh', '-c', fix.split('   #')[0] ?? ''], { cwd: root });
+    expect(moved).toMatchObject({ ok: true, stderr: '' });
     const result = await run(routesCommand, root);
     expect(result.findings).toEqual([]);
     expect(render(result, false)).toMatch(/\/settings\s+app\s+stream/);

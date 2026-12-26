@@ -74,7 +74,7 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Errors | never \`throw new Error\` — declare each code once, \`defineError({ code, title, status, cause, fix })\` from \`@ultimat3/core/page\`, and throw its class; never a handwritten \`UltimateError\` subclass | \`bare-error\`, \`error-declared\` |
 | Money | \`{ minor, currency }\`, never a float — \`money()\` on the column | the type: \`price: 19.99\` is TS2322, \`number\` is not \`MoneyInput\` |
 | Time | store UTC, format with an explicit IANA time zone | \`unzoned-date\` |
-| Test time | \`Date.now()\` is frozen in a test, so a limit on \`Date.now() - started\` never fails: read \`performance.now()\`, or \`advanceClock(ms)\` and expect the exact value | \`frozen-clock-limit\` |
+| Test time | \`Date.now()\` is frozen in a test, so \`Date.now() - started\` does not measure the work: read \`performance.now()\`, or \`advanceClock(ms)\` and expect the exact value | \`frozen-clock-limit\` |
 | Strings | every user-facing string goes through \`t()\` | \`untranslated-string\` |
 | Colour | semantic tokens only, never a raw hex | \`raw-colour\` |
 | Lengths | a length is a token or \`rem()\`, never a raw \`px\` | \`raw-length\` |

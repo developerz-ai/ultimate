@@ -20,8 +20,10 @@ export const SIGN_IN_PASSWORD = 'for development only';
 
 const seedSource =
   (): string => `// The first person who can sign in, in development: \`x g sign-in --password\` writes no sign-up
-// page. A \`dev\` seed, so \`x db seed\` never writes this password in production; the first person
-// there is yours to make: https://github.com/developerz-ai/ultimate/wiki/Auth#create-the-first-user
+// page. A \`dev\` seed: where the environment is production, \`x db seed\` leaves it out unless a run
+// asks for that tier. Never ask for it on a database people sign in to: this password is in the
+// repository. The first person there is yours to make:
+// https://github.com/developerz-ai/ultimate/wiki/Auth#create-the-first-user
 import { defineAuth, postgresAuthAdapter, register } from '@ultimat3/auth';
 import { defineSeed } from '@ultimat3/entity';
 
@@ -49,7 +51,7 @@ export const signInSeed = defineSeed('${SIGN_IN_SEED}', async ({ id, metrics }) 
 
 const seedTest =
   (): string => `// The seeded person signs in with the address and the password the seed names, as a member of the
-// demo org, a second run writes nobody, and production never runs it.
+// demo org, a second run writes nobody, and production leaves it out unless asked for its tier.
 import { defineAuth, login, postgresAuthAdapter } from '@ultimat3/auth';
 import { migratedDatabase } from '@ultimat3/cli';
 import { setDbClient } from '@ultimat3/db';
@@ -72,7 +74,7 @@ unitTest('the seeded person can sign in, and a second run writes nobody', async 
 });
 
 // The password is in the repository: what keeps it out of production is the seed's tier.
-unitTest('production does not run this seed', () => {
+unitTest('production does not run this seed by itself', () => {
   expect(seedTiersFor('production')).not.toContain(signInSeed.tier);
 });
 `;

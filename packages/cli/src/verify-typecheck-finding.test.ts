@@ -17,6 +17,12 @@ const NO_KEY = `apps/web/app/post/missing-key.ts(3,45): error TS2345: Argument o
 /** The file that error is in: the key opens at the third line's 45th column, as tsc counts it. */
 const KEY_FILE = `import { t } from './t';\n\n${'export const title = () => t('.padStart(44)}'app.post.nope');\n`;
 
+/** A call, and the line and column its argument opens at, as tsc counts them. */
+const placeOf = (call: string): readonly [string, number, number] => {
+  const before = call.slice(0, call.indexOf("'")).split('\n');
+  return [call, before.length, (before.at(-1)?.length ?? 0) + 1];
+};
+
 describe('unit · the finding of a red typecheck', () => {
   test('counts the errors and quotes the first, from its last line where the first says nothing', () => {
     const { cause, fix } = typecheckFinding(`${NO_POLICY}${NO_KEY}`);
@@ -56,14 +62,40 @@ describe('unit · the finding of a red typecheck', () => {
         false,
         () => source,
       ).fix;
-    for (const call of ["can('posts.raed')", "at('posts.raed')", "format('posts.raed')"])
-      expect(at(call, 1, call.indexOf("'") + 1), call).toStartWith('edit a.ts:1 — ');
-    for (const call of ["t('posts.raed')", "i18n.t('posts.raed')", "blocks.heading('posts.raed')"])
-      expect(at(call, 1, call.indexOf("'") + 1), call).toStartWith('x i18n check   # ');
+    for (const call of [
+      "can('posts.raed')",
+      "at('posts.raed')",
+      "format('posts.raed')",
+      // The last letter of a method that is no lookup.
+      "db.t('posts.raed')",
+      "this.t('posts.raed')",
+      "db\n  .t('posts.raed')",
+      "db?.t('posts.raed')",
+      "my.blocks.heading('posts.raed')",
+      // A lookup, and `x i18n check` reads no key off a member: its answer would be silence.
+      "i18n.t('posts.raed')",
+    ])
+      expect(at(...placeOf(call)), call).toStartWith('edit a.ts:');
+    for (const call of ["t('posts.raed')", "x = $t('posts.raed')", "blocks.heading('posts.raed')"])
+      expect(at(...placeOf(call)), call).toStartWith('x i18n check   # ');
     // As Biome breaks a long call.
     expect(at("const x = t(\r\n  'posts.raed',\r\n);", 2, 3)).toStartWith('x i18n check   # ');
     // A file that cannot be read says nothing about the call.
     expect(typecheckFinding(NO_KEY).fix).toStartWith('edit apps/web/app/post/missing-key.ts:3 — ');
+  });
+
+  // Read whole for every first error, a generated file of megabytes cost the red gate its time too.
+  test('the source is read only for an error that may be a missing key', () => {
+    let read = 0;
+    const sourceOf = (): string => {
+      read += 1;
+      return KEY_FILE;
+    };
+    typecheckFinding(NO_POLICY, false, sourceOf);
+    typecheckFinding("a.ts(4,3): error TS2322: Type 'A' is not assignable.", false, sourceOf);
+    expect(read).toBe(0);
+    typecheckFinding(NO_KEY, false, sourceOf);
+    expect(read).toBe(1);
   });
 
   test('a string that is no key of a catalog stays an edit', () => {

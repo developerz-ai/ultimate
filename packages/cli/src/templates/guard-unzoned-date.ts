@@ -59,17 +59,23 @@ const WITH_IMPORT =
 
 const THEN = 'Then: x verify --only boundaries';
 
-/** Whether a call passes a second argument: a comma of its own, and something after it. */
-const passesOptions = (args: string): boolean => {
+/** The options a call passes, on one line: what follows the first comma of its own, or \`''\`. */
+const optionsOf = (args: string): string => {
   let depth = 0;
-  let comma = false;
+  let at = 0;
   for (const char of args) {
-    if (comma && char.trim() !== '') return true;
+    at += char.length;
     if ('([{'.includes(char)) depth += 1;
     else if (')]}'.includes(char)) depth -= 1;
-    else if (char === ',' && depth === 0) comma = true;
+    else if (char === ',' && depth === 0) break;
   }
-  return false;
+  return args.slice(at).trim().replace(/,$/, '').replaceAll(/\\s+/g, ' ');
+};
+
+/** The options with a zone among them, for a call whose options are no literal to add one to. */
+const zonedOptions = (options: string): string => {
+  if (options === 'undefined') return "{ timeZone: 'UTC' }";
+  return \`{ ...\${/^[\\w$.]+$/.test(options) ? options : \`(\${options})\`}, timeZone: 'UTC' }\`;
 };
 
 /**
@@ -78,9 +84,14 @@ const passesOptions = (args: string): boolean => {
  */
 const zoneFor = (args: string, called: string, path: string): string | undefined => {
   if (args.trim() === '') return undefined;
-  const code = passesOptions(args)
-    ? \`timeZone: 'UTC',   // into the options \${called} is passed in \${path}\`
-    : \`{ timeZone: 'UTC' }   // after the locale \${called} is passed in \${path}\`;
+  const options = optionsOf(args);
+  const passed = \`\${called} is passed in \${path}\`;
+  const code =
+    options === ''
+      ? \`{ timeZone: 'UTC' }   // after the locale \${passed}\`
+      : options.startsWith('{')
+        ? \`timeZone: 'UTC',   // into the options \${passed}\`
+        : \`\${zonedOptions(options)}   // in place of the options \${passed}\`;
   const number =
     called === 'toLocaleString'
       ? '. A NUMBER has no zone: new Intl.NumberFormat(…).format(n), with the arguments it has'

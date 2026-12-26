@@ -21,9 +21,12 @@ function compoundMatches(element: FakeElement, compound: string): boolean {
   const tag = compound.split(/[[:]/, 1)[0] ?? '';
   if (tag !== '' && tag !== element.tagName.toLowerCase()) return false;
   for (const part of compound.slice(tag.length).match(PART) ?? []) {
-    const ok = part.startsWith(':not(')
-      ? !attrMatches(element, part.slice(5, -1))
-      : attrMatches(element, part);
+    const ok =
+      part === ':not(:disabled)'
+        ? !element.disabledNow()
+        : part.startsWith(':not(')
+          ? !attrMatches(element, part.slice(5, -1))
+          : attrMatches(element, part);
     if (!ok) return false;
   }
   return true;
@@ -125,13 +128,22 @@ export class FakeElement extends Listeners {
    * A tag that is not natively focusable and carries no `tabindex` refuses in exactly the same
    * silence — `<div>.focus()` is the no-op behind the focus trap's empty-panel fallback. */
   focus(): void {
-    if (this.getAttribute('disabled') !== null) return;
+    if (this.disabledNow()) return;
     // `tabindex="-1"` IS focusable programmatically; it is only out of the TAB order.
     const declared = this.getAttribute('tabindex') !== null;
     if (!declared && !this.nativelyFocusable()) return;
     this.focusCount += 1;
     const doc = this.document();
     if (doc !== null) doc.activeElement = this;
+  }
+
+  /** `:disabled`: by its own attribute, or by a fieldset around it. */
+  disabledNow(): boolean {
+    if (this.getAttribute('disabled') !== null) return true;
+    for (let at = this.parent; at !== null; at = at.parent) {
+      if (at.tagName === 'FIELDSET' && at.getAttribute('disabled') !== null) return true;
+    }
+    return false;
   }
 
   contains(node: unknown): boolean {

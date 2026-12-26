@@ -1,9 +1,47 @@
 import { describe, expect, test } from 'bun:test';
-import { FRAMEWORK_CATALOG, loadCatalog } from '@ultimat3/i18n';
+import {
+  auditCatalogs,
+  extractKeys,
+  FRAMEWORK_CATALOG,
+  loadCatalog,
+  mergeExtractions,
+} from '@ultimat3/i18n';
+import { APP_KEY_SHAPES } from '../i18n-app-key-shapes';
+import { runtimeKeyPatterns } from '../i18n-audit';
 import { scaffoldVariants } from '../scaffold-fixture';
+import type { GeneratedFile } from './naming';
 import { names } from './naming';
 import { dashboardFiles } from './scaffold-dashboard';
 import { i18nFiles, i18nIndex } from './scaffold-i18n';
+
+/**
+ * Each shipped locale's keys that no file of the app reads, by the extractor of `x i18n check`: a key
+ * in a comment is no call. Tests are left out: a generated one spells the keys of the page it
+ * renders, so the page could stop calling `t()` and the key still counted as used.
+ */
+const unread = (files: readonly GeneratedFile[]): Readonly<Record<string, readonly string[]>> => {
+  const extraction = mergeExtractions(
+    ...files
+      .filter(({ path }) => /(?<!\.test)\.tsx?$/.test(path) && !path.startsWith('guards/'))
+      .map(({ path, contents }) => extractKeys(String(contents), path, APP_KEY_SHAPES)),
+  );
+  const catalogs = Object.fromEntries(
+    files.flatMap(({ path, contents }) => {
+      const locale = /^packages\/i18n\/catalogs\/([\w-]+)\.json$/.exec(path)?.[1];
+      return locale === undefined ? [] : [[locale, loadCatalog(JSON.parse(String(contents)))]];
+    }),
+  );
+  // The framework's to read: the admin's screens, and its components' words in the app's own.
+  const framework = (key: string): boolean =>
+    key in FRAMEWORK_CATALOG || /^admin\.[a-z_]+\.(?:title$|field\.)/.test(key);
+  const ignoreUnused = runtimeKeyPatterns(extraction);
+  return Object.fromEntries(
+    auditCatalogs({ extraction, catalogs, ignoreUnused }).locales.map(({ locale, unused }) => [
+      locale,
+      unused.filter((key) => !framework(key)),
+    ]),
+  );
+};
 
 describe('unit · the generated app catalog index', () => {
   test('one locale renders the shape x new has always scaffolded', () => {
@@ -83,24 +121,27 @@ describe('unit · the generated app catalog index', () => {
 
   // `x i18n check` listed 13 keys of the other dashboard, and two of an admin home nothing draws, as
   // "never used" in every new app. What the framework reads itself, `cmd-i18n.ts` leaves out too.
-  // Read by the app, never by its tests: a generated test spells the keys of the page it renders, so
-  // the page could stop calling `t()` and the key still counted as used.
-  test('no scaffold writes a key none of its own files reads', () => {
-    for (const { name, files } of scaffoldVariants()) {
-      const catalog = files.find((file) => file.path === 'packages/i18n/catalogs/en.json');
-      const keys = Object.keys(loadCatalog(JSON.parse(String(catalog?.contents))));
-      const source = files
-        .filter((file) => typeof file.contents === 'string')
-        .filter((file) => /(?<!\.test)\.tsx?$/.test(file.path))
-        .map((file) => String(file.contents))
-        .join('\n');
-      // The framework's to read: the admin's screens, and its components' words in the app's own.
-      const framework = (key: string): boolean =>
-        key in FRAMEWORK_CATALOG || /^admin\.[a-z_]+\.(?:title$|field\.)/.test(key);
-      expect(keys.length, name).toBeGreaterThan(5);
-      const unread = keys.filter((key) => !framework(key) && !source.includes(`'${key}'`));
-      expect({ name, unread }).toEqual({ name, unread: [] });
+  test('no scaffold writes a key none of its own files reads, in any locale it ships', () => {
+    const variants = scaffoldVariants();
+    for (const { name, files } of variants) {
+      const { en = [], ...rest } = unread(files);
+      expect({ name, en, rest }).toEqual({ name, en: [], rest: 'es' in rest ? { es: [] } : {} });
     }
+    expect(variants.some(({ files }) => 'es' in unread(files))).toBe(true);
+  });
+
+  test('a key only a comment names, or only the second catalog has, is one nothing reads', () => {
+    const files = scaffoldVariants().find((variant) => 'es' in unread(variant.files))?.files ?? [];
+    const edited = files.map((file) => {
+      const text = String(file.contents);
+      if (file.path === 'apps/web/site/page.tsx') {
+        return { ...file, contents: `// t('left.over')\n${text}` };
+      }
+      if (!file.path.endsWith('catalogs/es.json')) return file;
+      const catalog = { ...(JSON.parse(text) as object), left: { over: 'Sobra' } };
+      return { ...file, contents: JSON.stringify(catalog) };
+    });
+    expect(unread(edited)).toEqual({ en: [], es: ['left.over'] });
   });
 
   test('i18nFiles still scaffolds the single-locale shape at x new time', () => {

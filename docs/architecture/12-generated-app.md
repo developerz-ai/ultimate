@@ -181,11 +181,11 @@ gate's `manifest` step. Each further locale in `--locales` adds its catalog to `
 merged file per locale.
 
 **`--locales` never starts a catalog** in an app that has any, `As of 2026-10-06`
-(`localiseCatalogs`, `packages/cli/src/generate-catalog-locales.ts`). `x new` ships `en` and `es`,
-so `--locales en,es` runs in a fresh app; a locale with no `packages/i18n/catalogs/<locale>.json`
+(`localiseCatalogs`, `packages/cli/src/generate-catalog-locales.ts`). `x new` ships `en`
+alone; `--shape content` ships `en` and `es`. A locale with no `packages/i18n/catalogs/<locale>.json`
 is refused with `X_CLI_BAD_FLAG`, `fix: x i18n add <locale>` — the one command that starts a
-catalog holding every existing key. Measured on a fresh `x new` app: `--locales en,fr` is refused
-naming `x i18n add fr`. A non-default locale's new keys land marked `⟦…⟧`, so `x i18n check`
+catalog holding every existing key: in any other fresh app `x i18n add es` comes before
+`--locales en,es`. A non-default locale's new keys land marked `⟦…⟧`, so `x i18n check`
 reports them until translated.
 
 The entity is the one declaration — `entity()` from `@ultimat3/entity` owns the table, the tenant

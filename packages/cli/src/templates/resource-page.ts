@@ -54,10 +54,11 @@ import { LINE_WIDTH, wrapImport } from './wrap';
  * `codemods/island-budgets.ts`, or the apps that hold it stay on it.
  *
  * Raised to 104kb (106,496) on 2026-12-25, measured the same way: 102,606 B — the island 101,111 +
- * inline 1,495, over 95kb by 5,326 B. why: every control sits in `@ultimat3/ui`'s `Field`, so a
- * label is its control's name, and a hint or an error added later is read out with it. `Field` is
- * 1.8 kB of that, and `{...control}` 6,032 B: Solid's `merge`, once per island. No codemod: an app
- * that holds 95kb keeps the form it has, which has no `Field` and weighs 94,686 B.
+ * inline 1,495, over 95kb by 5,326 B. why: every `Input` sits in `@ultimat3/ui`'s `Field`, so a
+ * label is its input's name, and a hint or an error added later is read out with it (a yes/no is a
+ * `Checkbox`, which carries its own label). `Field` is 1.8 kB of that, and `{...control}` 6,032 B:
+ * Solid's `merge`, once per island. No codemod: an app that holds 95kb keeps the form it has, which
+ * has no `Field` and weighs 94,686 B.
  */
 export const RESOURCE_PAGE_BUDGET = '104kb';
 export const RESOURCE_PAGE_MEASURED = '102,606 B';

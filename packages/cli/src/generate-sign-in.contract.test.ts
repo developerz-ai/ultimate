@@ -19,13 +19,21 @@ describe('contract · x g sign-in passes the app own first run', () => {
       const app = await generated(['sign-in', ...flags], 'x-sign-in-contract-');
       try {
         expect({ code: app.code, out: app.out }).toMatchObject({ code: 0 });
-        const run = await firstRun(app, ['apps/web/app/auth', 'apps/web/runtime']);
+        const run = await firstRun(app, [
+          'apps/web/app/auth',
+          'apps/web/runtime',
+          'packages/db/seeds',
+        ]);
         expect(run.diagnostics).toBe('');
         expect(run.lint).not.toContain('×');
         expect(run.tests.output).toMatch(/\b0 fail\b/);
         // Every generated test file ran: a filter that matched nothing would pass on zero.
         expect(run.tests.output).toMatch(/\b(1\d|[2-9]\d) pass\b/);
         expect(run.tests.code).toBe(0);
+        // The person the run writes, signed in: a seed of its own, outside the folders of the page.
+        expect(run.tests.passed).toContain(
+          'unit · the seeded person can sign in, and a second run writes nobody',
+        );
       } finally {
         await removeGenerated(app);
       }

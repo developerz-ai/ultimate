@@ -1,5 +1,5 @@
-// The test `x new` writes beside the `frozen-clock-limit` guard: the rule's own cases, run in the app.
-// Split from `guard-frozen-clock-limit.ts` at the file target; the code is handed in.
+// The `frozen-clock-limit` guard's own test, as text: what stands beside the rule where an app holds
+// it as a file. `x new` writes neither, the rule runs from the installed CLI. The code is handed in.
 
 export const frozenClockLimitTest = (
   code: string,
@@ -23,6 +23,12 @@ unitTest('an upper limit on a frozen difference is refused, at its line', () => 
 unitTest('so is the difference put into an error message', () => {
   const message = "throw new SlowError('took ' + (Date.now() - started) + ' ms');";
   expect(check(START + message)).toHaveLength(1);
+});
+
+unitTest('a test that moves the clock itself may limit what it moved', () => {
+  const expired = 'if (Date.now() - started > 5) expired = true;';
+  expect(check(START + expired)).toHaveLength(1);
+  expect(check(\`\${START}advanceClock(10);\\n\${expired}\`)).toEqual([]);
 });
 
 unitTest('an exact value, a date in the past and a test on the real clock are right', () => {

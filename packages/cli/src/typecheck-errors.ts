@@ -61,18 +61,26 @@ export function typeErrorsIn(output: string): readonly TypeError[] {
 const MISSING_KEY =
   /^Argument of type '"([\w-]+(?:\.[\w-]+)+)"' is not assignable to parameter of type '"[\w-]+\.[\w.-]+"/;
 
-/** The end of a text that opens a call which looks a key up: the callees `x i18n check` reads. */
+/**
+ * The end of a text that opens a call which looks a key up: the callees `x i18n check` reads, where
+ * it reads them. `db.t(` ends in one and is none, and of a `ctx.t(` that command says nothing.
+ */
 const LOOKUP = new RegExp(
-  `(?:^|[^\\w$])(?:${APP_KEY_SHAPES.callees.map((one) => RegExp.escape(one)).join('|')})\\(\\s*$`,
+  `(?<![\\w$.])(?:${APP_KEY_SHAPES.callees.map((one) => RegExp.escape(one)).join('|')})\\(\\s*$`,
 );
 
 /**
  * The key a `t()` call was given and no catalog has. `db.primary` for `db.replica` is refused in the
- * same words, so the call itself is read: `source` is the file the error is in, or none to be had.
+ * same words, so the call itself is read: `sourceOf` answers the file the error is in, or nothing
+ * where it cannot be had, and is asked for an error in those words alone.
  */
-export function missingKeyIn(error: TypeError, source: string | undefined): string | undefined {
+export function missingKeyIn(
+  error: TypeError,
+  sourceOf: (file: string) => string | undefined,
+): string | undefined {
   const key = error.code === '2345' ? MISSING_KEY.exec(error.text)?.[1] : undefined;
-  if (key === undefined || source === undefined) return undefined;
+  const source = key === undefined || error.file === undefined ? undefined : sourceOf(error.file);
+  if (source === undefined) return undefined;
   const at = Number(error.line) - 1;
   const lines = source.split('\n').slice(0, at + 1);
   const before = [...lines.slice(0, at), (lines[at] ?? '').slice(0, Number(error.column) - 1)];

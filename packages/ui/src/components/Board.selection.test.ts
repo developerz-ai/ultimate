@@ -67,7 +67,12 @@ describe('Board selection with scripting off', () => {
     expect(
       ['p1', 'p2', 'p3'].map((key) => {
         const box = boxFor(nodes, key);
-        return [box.props['name'], box.props['value'], box.props['form'], box.props['checked']];
+        return [
+          box.props['name'],
+          box.props['value'],
+          box.props['form'],
+          box.props['defaultChecked'],
+        ];
       }),
     ).toEqual([
       ['ids', 'p1', 'bulk', false],

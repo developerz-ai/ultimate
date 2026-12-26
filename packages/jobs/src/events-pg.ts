@@ -94,6 +94,13 @@ export function postgresEventBus(options: PostgresEventBusOptions): EventBus {
   return {
     stored: true,
     wakes,
+    ...(wakes
+      ? {
+          async wake(name: string, correlationKey: string | undefined) {
+            await exec.query(SQL_EVENT_COMMIT_WAKE, [name, correlationKey ?? null]);
+          },
+        }
+      : {}),
     async now() {
       const rows = await exec.query<{ now: number | string }>(SQL_EVENT_NOW, []);
       return Number(rows[0]?.now);

@@ -41,7 +41,7 @@ describe('unit · shipped guard · unzoned-date', () => {
       (await findingsFor(`export const t = (at: Date) => ${call};`))[0]?.fix ?? '';
     for (const call of [
       "at.toLocaleTimeString('en', { hour12: false })",
-      'at.toLocaleDateString(pick(a, b), options)',
+      'at.toLocaleDateString(pick(a, b), { dateStyle: pick(a, b) } as const)',
       "new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).format(at)",
     ]) {
       const fix = await fixOf(call);
@@ -52,6 +52,17 @@ describe('unit · shipped guard · unzoned-date', () => {
       const fix = await fixOf(call);
       expect(fix).toStartWith("{ timeZone: 'UTC' }   // after the locale ");
       expect(fix).not.toContain('currentLocale');
+    }
+    // Options that are no literal have no place for a key: pasted into `undefined`, it is no code.
+    for (const [passed, written] of [
+      ['undefined', "{ timeZone: 'UTC' }"],
+      ['options', "{ ...options, timeZone: 'UTC' }"],
+      ['row.options,', "{ ...row.options, timeZone: 'UTC' }"],
+      ['short\n ? a : b', "{ ...(short ? a : b), timeZone: 'UTC' }"],
+      ['pick(a, { b })', "{ ...(pick(a, { b })), timeZone: 'UTC' }"],
+    ] as const) {
+      const fix = await fixOf(`at.toLocaleDateString('en', ${passed})`);
+      expect(fix, passed).toStartWith(`${written}   // in place of `);
     }
     // A number formats with the arguments it has, and no zone among them.
     expect(await fixOf("count.toLocaleString('en', { style: 'percent' })")).toContain(

@@ -1,8 +1,10 @@
-// `page.e2e.test.ts`, what `x g route` writes to prove a page's offline promise in a real browser. In
-// its own file there because the gate types a test by its FILENAME: an `e2eTest` in `page.test.ts` is
-// a unit test. Two promises, by surface: a `site/` page is kept once opened, an `app/` page never is,
-// unless the app's `personalPages` keeps it for its last member.
+// `page.e2e.test.ts`, what `x g route` writes to prove a page's offline promise in a real browser, in
+// its own file because the gate types a test by its FILENAME. By surface: a `site/` page is kept once
+// opened, an `app/` page is not, unless `personalPages` keeps it for its last member. An app without
+// `pwa` promises neither, and its test ends on the page itself.
 
+import { sortedImports } from './imports';
+import { titleKey } from './naming';
 import { devRoleCookie } from './scaffold-auth';
 
 export interface RouteE2eOptions {
@@ -15,14 +17,53 @@ export interface RouteE2eOptions {
   readonly catalogModule: string | undefined;
 }
 
-const header = (path: string, promise: string, imports = ''): string =>
+/** From `apps/<app>/<surface>/<path>/`, where the test lands. */
+const appRoot = (path: string): string =>
+  '../'.repeat(3 + path.split('/').filter((part) => part !== '').length);
+
+/**
+ * A document is known by its canonical link: the framework writes a page's own address into each one
+ * it renders and into no error page, so a kept copy and the offline document both still say which
+ * they are. The heading beside it is the catalog's: an app with no such module is asked for none.
+ */
+const header = ({ path, catalogModule }: RouteE2eOptions, promise: string): string =>
   `// /${path} on a train: ${promise}, asserted in a browser against
 // the BUILT output. Its own file because the gate types a test by its FILENAME — an e2eTest in
 // page.test.ts is a unit test. Without a browser it reports itself skipped, naming what to run.
-import { e2eTest, expect } from '@ultimat3/testing';${imports}
+${sortedImports([
+  ...(catalogModule === undefined ? [] : [`import { useT } from '${catalogModule}';`]),
+  "import { defineConfig } from '@ultimat3/core';",
+  "import { e2eTest, expect } from '@ultimat3/testing';",
+])}
+import { config } from '${appRoot(path)}app.config';
 
-const heading = (): string => document.querySelector('h1')?.textContent ?? '';
+// As the framework reads it: what app.config.ts leaves out has its default here.
+const { pwa } = defineConfig(config);
+
+/** What the browser shows: a page's canonical link is its own address, and an error has none. */
+const shown = () => {
+  const link = document.querySelector<HTMLLinkElement>('link[rel=canonical]');
+  const heading = document.querySelector('h1')?.textContent;
+  return { route: link && new URL(link.href).pathname, heading };
+};
+
+/** Whether the service worker holds this page, five seconds at most: it answers first, then stores. */
+const kept = async (): Promise<boolean> => {
+  for (let turn = 0; turn < 50; turn += 1) {
+    if ((await caches.match(location.href)) !== undefined) return true;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  return false;
+};
 `;
+
+const own = ({ path, url, catalogModule }: RouteE2eOptions): string =>
+  catalogModule === undefined
+    ? `  const own = { route: '/${url}' };`
+    : `  const own = {
+    route: '/${url}',
+    heading: useT()('${titleKey(path)}'),
+  };`;
 
 /** The visit as nobody: a page \`x dev\`'s stand-in viewer asks for is private, and never kept. */
 const asNobody = (module: string | undefined, url: string): string => {
@@ -36,60 +77,47 @@ const asNobody = (module: string | undefined, url: string): string => {
   await page.goto('/${url}');`;
 };
 
-/** In the worker's own caches, waited for: it stores a page after it has answered it. */
-const KEPT = `
-/** Whether the service worker holds this page, five seconds at most: it answers first, then stores. */
-const kept = async (): Promise<boolean> => {
-  for (let turn = 0; turn < 50; turn += 1) {
-    if ((await caches.match(location.href)) !== undefined) return true;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  return false;
-};
-`;
+/** The first visit, and what has to stand before the network is cut. */
+const OPENED = `  // This page: a 404 and a sign-in page open as well.
+  expect(await page.evaluate(shown)).toMatchObject(own);
+  // No service worker without \`pwa.enabled\`: such an app promises nothing offline.
+  if (!pwa.enabled) return;
+  // \`offline()\` cuts the worker's network too: what it holds has to be there before the cut.
+  await page.waitForServiceWorker();`;
 
-const siteTest = ({ path, url, catalogModule }: RouteE2eOptions): string => `${header(
-  path,
+const siteTest = (options: RouteE2eOptions): string => `${header(
+  options,
   'once opened, it opens again with no network',
-)}${KEPT}
-e2eTest('/${path} opens offline', async ({ page, offline }) => {
-  await page.goto('/${url}');${asNobody(catalogModule, url)}
-  const opened = await page.evaluate(heading);
-  // \`offline()\` cuts the service worker's network too, so its copy has to be there before the cut.
-  // Asked for by name: the browser's own cache may answer a reload as well, and holds nothing for long.
-  await page.waitForServiceWorker();
+)}
+e2eTest('/${options.path} opens offline', async ({ page, offline }) => {
+${own(options)}
+  await page.goto('/${options.url}');${asNobody(options.catalogModule, options.url)}
+${OPENED}
+  // Asked for by name: the browser's own cache may answer a reload too, and keeps nothing for long.
   expect(await page.evaluate(kept)).toBe(true);
   await offline();
   await page.reload();
-  // The page itself: the offline document has a title too, so any title at all proved nothing.
-  expect(await page.evaluate(heading)).toBe(opened);
+  // Itself again, never the offline document.
+  expect(await page.evaluate(shown)).toMatchObject(own);
 });
 `;
 
-/** From `apps/<app>/app/<path>/`, where the test lands. */
-const appRoot = (path: string): string =>
-  '../'.repeat(3 + path.split('/').filter((part) => part !== '').length);
-
-const appTest = ({ path, url }: RouteE2eOptions): string => `${header(
-  path,
+const appTest = (options: RouteE2eOptions): string => `${header(
+  options,
   "the offline document, or its last member's own copy",
-  `\nimport { config } from '${appRoot(path)}app.config';`,
-)}${KEPT}
-e2eTest('/${path} stays personal', async ({ page, offline }) => {
-  await page.goto('/${url}');
-  const opened = await page.evaluate(heading);
-  // \`offline()\` cuts the service worker's network too, so the visit is answered from its cache
-  // or not at all — which needs the worker in control of this page before the cut.
-  await page.waitForServiceWorker();
+)}
+e2eTest('/${options.path} stays personal', async ({ page, offline }) => {
+${own(options)}
+  await page.goto('/${options.url}');
+${OPENED}
   // A page on app/ is made for whoever asked: kept, the next person on this device would read it.
   // An app that says 'last-member' keeps it all the same, for the one who opened it last.
-  const keeps = config.pwa.offline.personalPages === 'last-member';
+  const keeps = pwa.offline.personalPages === 'last-member';
   if (keeps) expect(await page.evaluate(kept)).toBe(true);
   await offline();
-  await page.goto('/${url}');
-  const shown = await page.evaluate(heading);
-  expect(shown).not.toBe('');
-  expect(shown === opened).toBe(keeps);
+  await page.goto('/${options.url}');
+  const answer = keeps ? own : { route: pwa.offline.fallback };
+  expect(await page.evaluate(shown)).toMatchObject(answer);
 });
 `;
 

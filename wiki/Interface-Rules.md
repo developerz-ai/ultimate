@@ -85,7 +85,7 @@ in a new app's `guards/shipped.json`.
 
 | Guard | What it refuses |
 |---|---|
-| `frozen-clock-limit` | in a `*.test.ts`, an upper limit on a difference of two `Date.now()` (`toBeLessThan`, `<`), or that difference in an error message: the test preload freezes `Date`, so the limit holds however long the work took. `performance.now()` keeps running; for time the test decides, `advanceClock(ms)` and an exact value. The block `using _ = realClock()` stands in is left alone; any other call of it exempts the whole file |
+| `frozen-clock-limit` | in a `*.test.ts`, an upper limit on a difference of two `Date.now()` (`toBeLessThan`, `<`), or that difference in an error message: the test preload freezes `Date`, so the limit holds however long the work took. `performance.now()` keeps running; for time the test decides, `advanceClock(ms)` and an exact value. The block `using _ = realClock()` stands in is left alone; any other call of it exempts the whole file, and so does a call that moves the clock (`advanceClock`, `setFrozenClock`, fake timers): the limit is on time the test decides there |
 
 `guards/shipped.json` present is the opt-in: absent, the app is legacy — a copy it holds runs in
 place of the shipped guard (`X_GUARD_VENDORED`, a warning, fix `x upgrade`), and a shipped guard it

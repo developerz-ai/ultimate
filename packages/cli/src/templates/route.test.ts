@@ -149,7 +149,7 @@ describe('unit · the offline assertion lands where the e2e step can find it', (
     expect(site).toContain('  await page.reload();\n');
     // By the worker: the browser's own cache answered the reload of a page declared network-only.
     expect(site).toContain('expect(await page.evaluate(kept)).toBe(true);\n  await offline();');
-    expect(site).toContain('expect(await page.evaluate(heading)).toBe(opened);');
+    expect(site).toContain('expect(await page.evaluate(shown)).toMatchObject(own);');
     // The cookie the scaffold's own dev viewer reads.
     const [, cookie] = /cookieStore\.set\('(\w+)', 'nobody'\)/.exec(site) ?? [];
     expect(cookie).toBe('notes_dev_role');
@@ -159,8 +159,8 @@ describe('unit · the offline assertion lands where the e2e step can find it', (
     const app = e2eOf('feed', 'app', '@notes/i18n');
     // By the app's own word: under 'last-member' the page itself is the right answer.
     expect(app).toContain("import { config } from '../../../../app.config';");
-    expect(app).toContain("config.pwa.offline.personalPages === 'last-member'");
-    expect(app).toContain('expect(shown === opened).toBe(keeps);');
+    expect(app).toContain("pwa.offline.personalPages === 'last-member'");
+    expect(app).toContain('const answer = keeps ? own : { route: pwa.offline.fallback };');
     expect(e2eOf('feed/[id]', 'app')).toContain(" from '../../../../../app.config';");
     expect(app).not.toContain('cookieStore');
     for (const source of [site, app]) expect(source).not.toContain('page.title()');

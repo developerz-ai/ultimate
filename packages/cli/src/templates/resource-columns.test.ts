@@ -121,7 +121,7 @@ describe('unit · the columns x g resource is given reach every file that spells
 
 describe('unit · the page budget of a resource with named columns', () => {
   // Bytes from `x build --target static` over one scaffolded app holding all six, 2026-12-25
-  // (`resource-page.ts`): every control in its `Field`.
+  // (`resource-page.ts`): every `Input` in its `Field`, a yes/no as a `Checkbox` with its own label.
   const SEVEN = 'title:text body:text more:text price:money done:boolean day:date count:integer';
   test.each([
     [['title:text'], 87_446],

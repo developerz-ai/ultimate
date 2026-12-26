@@ -335,8 +335,8 @@ defineAppMcp({
   Neither is `required` by the schema — the dispatcher is the one gate, so a call carrying both only
   inside `params` is read, not refused as `X_INPUT_INVALID` (#798).
 - Order: visibility (absent answer) → effect (`X_MCP_WRONG_TOOL`) → scope → arguments → the policy's
-  actor half → the `stricter` hook → preview / confirmation → `dispatch`, the flat path — same
-  audit line, same bucket.
+  actor half → the `stricter` hook → the `previewing` hook → preview / confirmation → `dispatch`, the
+  flat path — same audit line, same bucket.
 - **The stricter door** (`As of 2026-11`). `delete_resource` also runs a `write` action sent to it:
   the same preview, the same `confirmed_by_user`. `write_resource` and `read_resource` are never
   widened — a delete through `write_resource` stays `X_MCP_WRONG_TOOL`. A read through
@@ -345,21 +345,29 @@ defineAppMcp({
   dispatcher: the audit line carries `door: '<dispatcher>'`, `onAudit` reads `event.caller.door`,
   and a hand-written tool or a `runtimeTool` is handed `door` beside `input` and `ctx`.
 
-#### `split:` — envelope fields, the `stricter` hook and the `miss` hook
+#### `split:` — envelope fields and the `stricter`, `previewing` and `miss` hooks
 
-`As of 2026-12`. Three things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
-a surface that is never `'meta-split'`, a field name the envelope owns, a `stricter` or `miss` that
-is not a function):
+`As of 2026-12`. Four things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
+a surface that is never `'meta-split'`, a field name the envelope owns, a hook that is not a
+function):
 
 | `split.` | What it is | Refusal |
 |---|---|---|
 | `fields: { <name>: { description, tools?, required?, maxLength? } }` | a string field of the app's own on the envelope of the named dispatchers (default: all three): a `reason`, a change ticket. Published by `tools/list`, validated on the envelope, handed on as `door.fields`. **Never part of the action input** | undeclared, mistyped, too long, or a required one missing: invalid arguments, as for any other |
 | `stricter: (call) => boolean` | whether THIS call must come through `delete_resource`, decided from `{ caller, tool, resource, action, effect, params, fields }` — `params` already validated, the caller already in scope and admitted | demanded on `read_resource` / `write_resource`: `X_MCP_WRONG_TOOL` naming `delete_resource`, nothing ran. On `delete_resource` it is what lets a read run there, behind preview and `confirmed_by_user` |
+| `previewing: (call) => void` | asked before `delete_resource` answers in the tool's place — the framework's preview, or the confirmation prompt of a `live: true` call without `confirmed_by_user: true` — with what `stricter` gets, `params` a copy | returning (any value): that preview or prompt, byte for byte. A throw is the answer, rendered and audited once exactly as the same throw from the tool: nothing is previewed, nobody is asked to confirm |
 | `miss: (call) => void` | asked when `{ resource, action }` locates no tool this caller can see, on any of the three, with `McpSplitMiss` `{ caller, tool, resource, action, params }` — after the tenant step (`caller` is the tenant actor), `params` the envelope's object as sent, unvalidated (`{}` when absent) | returning (any value): the hidden not-found, byte for byte. A throw is the answer, rendered and audited once as a thrown refusal: a coded error's status, `meta` and docs, and its `callerFix` under `errorAudience: 'caller'` (`fix` under the default developer audience), as on any door that forwards the `tools/call` |
 
 `stricter` fails closed: anything but the literal `false` demands the stricter door, and a throw
 fails the call. It is not asked for a `delete` action, nor for a `write` already on
 `delete_resource`.
+
+`previewing` keeps a call that can never run from being rehearsed, and a user from approving it: a
+refusal that depends on `params` otherwise shows only on the commit. Throw what the tool throws,
+from one function both call. It guards no commit: a confirmed call is the tool's alone to decide, and
+the hook is not asked. Nor is it for a caller the policy's actor half refuses (that denial comes
+first), nor for an action whose input declares `live`: that one refuses in the preview it writes, so
+its unconfirmed `live: true` call gets the confirmation prompt first.
 
 `miss` turns "not found" into the app's own refusal — `X_..._NOT_CONNECTED` for a connector this
 project never added. **Decide only from what this caller may already see plus public data**: an
@@ -383,6 +391,8 @@ const ConnectorNotConnectedError = defineError({
   fix: 'connect it in the project settings',
   callerFix: 'Do not retry. Ask the user to connect it.',
 });
+/** Throws the app's coded refusal for a payment never refunded. `refundPayment` calls it too. */
+declare function assertRefundable(caller: McpCaller, paymentId: unknown): Promise<void>;
 
 defineAppMcp({
   include: 'exposed',
@@ -393,6 +403,10 @@ defineAppMcp({
     // A large refund is confirmed by the user, a small one is not.
     stricter: ({ action, params }) =>
       action === 'refundPayment' && Number(params['amountMinor']) > 10_000,
+    // Refused before the preview, so the user is never asked to approve what cannot run.
+    previewing: async ({ caller, action, params }) => {
+      if (action === 'refundPayment') await assertRefundable(caller, params['paymentId']);
+    },
     // A connector kind from the PUBLIC catalog this project never added: say so, coded. Anything
     // else — an unknown name, a typo'd action on a connected one — stays the hidden not-found.
     miss: async ({ caller, resource }) => {

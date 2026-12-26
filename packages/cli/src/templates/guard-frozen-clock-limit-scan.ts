@@ -1,5 +1,5 @@
 // Where a test puts an upper limit on, or into an error message, a difference of two `Date.now()`:
-// the test preload freezes that clock, so the difference is only what the test itself advanced. The
+// the test preload freezes that clock, so the difference is 0 where the file never moves it. The
 // `frozen-clock-limit` guard carries this file as its own text, so it imports nothing.
 //
 // Two passes, each forward only: the text with everything that is not code blanked, then its words
@@ -109,6 +109,12 @@ const MESSAGE = /(?:^|\.)(?:unreachable|fail)$|Error$/;
 const BROWSER = /\.evaluate\w*$/;
 /** Hands the wall clock back, for a scope or for good: a difference there is time that passed. */
 const REAL_CLOCK = /(?:^|\.)(?:realClock|restoreDeterminism)$/;
+/**
+ * Moves the test's clock, or puts another in its place, called or handed on: a limit in such a file
+ * may be on time the test itself let pass, and which one it is on is not in the text.
+ */
+const MOVES_CLOCK =
+  /(?<![\w$])(?:advanceClock|(?:set|with)FrozenClock|installDeterminism|setSystemTime|useFakeTimers)(?![\w$])|\.\s*advance\w*\s*\(|(?<![\w$])clock\s*\??\.\s*set\s*\(|(?<![\w$])spyOn\s*\(\s*Date\b|(?<![\w$])Date\s*\.\s*now\s*=(?!=)/;
 /** The callee alone, between `using _real =` and its `(`: the block it stands in ends it. */
 const CALLEE = /^[\w$.\s]*$/;
 /** What declares a name for its block alone; any other `=` writes the one that is there. */
@@ -133,6 +139,9 @@ interface Frame {
 /** What a name holds: a `Date.now()`, or a difference of two. */
 type Held = 'instant' | 'elapsed';
 
+/** What stands between a word and what is written after it, read once per word. */
+const SPACE = /\s*/y;
+
 const sticky = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
   pattern.lastIndex = at;
   return pattern.exec(text);
@@ -153,23 +162,29 @@ function framed(bracket: string, name: string, outer: Frame | undefined): Frame 
 
 /**
  * Every upper limit on a frozen difference, and every error message that states one, in file order.
- * None where the file, or a hook in it, takes the real clock: which tests it covers is not in the text.
+ * None where the file moves the clock, or takes the real one for more than a block.
  */
 export function frozenElapsed(source: string): readonly FrozenElapsed[] {
   if (!READS_CLOCK.test(source)) return [];
   const code = codeOf(source);
+  if (MOVES_CLOCK.test(code)) return [];
   const found: FrozenElapsed[] = [];
   const held = new Map<string, Held>();
   const frames: { readonly frame: Frame; readonly own: boolean; readonly block: boolean }[] = [];
   /** The open `{` alone, innermost last: where a declared name lives. */
   const blocks: Frame[] = [];
-  let word = { name: '', end: 0 };
+  /** The last word, and where the first thing after it stands. */
+  let word = { name: '', next: 0 };
+  const read = (name: string, end: number): void => {
+    sticky(SPACE, code, end);
+    word = { name, next: SPACE.lastIndex };
+  };
   let binding = { name: '', from: -1, using: false };
   for (const match of code.matchAll(EVENT)) {
     const at = match.index;
     const [text, dot, name] = match;
     let end = at + text.length;
-    const beside = code.slice(word.end, at).trim() === '';
+    const beside = word.next === at;
     if (text === ',') {
       const open = frames.at(-1);
       if (open?.own === true && open.frame.expects !== undefined) open.frame.expects.past = true;
@@ -202,11 +217,11 @@ export function frozenElapsed(source: string): readonly FrozenElapsed[] {
       continue;
     }
     if (dot !== undefined) {
-      word = { name: `${beside ? word.name : ''}.${name}`, end };
+      read(`${beside ? word.name : ''}.${name}`, end);
       continue;
     }
     const declared = beside && DECLARES.test(word.name) ? word.name : undefined;
-    word = { name: text, end };
+    read(text, end);
     if (name !== undefined && declared !== undefined) {
       const outside = blocks.at(-1)?.outside;
       if (outside?.has(name) === false) outside.set(name, held.get(name));

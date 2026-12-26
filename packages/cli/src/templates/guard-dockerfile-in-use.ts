@@ -42,34 +42,70 @@ const BUILDS = [
 
 /** The keys `file:`, `dockerfile:`, `dockerfilePath =` and `DOCKERFILE:`, whatever file they are in. */
 const KEY =
-  /(?<![\w-])\w*file(?:_?path)?["']?\s*[:=]\s*["'`]?((?:\$\{\{[^}\n]{0,200}\}\}|[^\s"'`,\\])+)/gi;
+  /(?<![\w-])(\w*file(?:_?path)?)["']?\s*[:=]\s*["'`]?((?:\$\{\{[^}\n]{0,200}\}\}|[^\s"'`,\\])+)/gi;
 /** `-f x` and `--file=x`, read inside an image build alone: `test -f docker/Dockerfile` is none. */
 const FILE_FLAG = /\s(?:-f|--file)[\s=]+\\?["'`]?((?:\$\{\{[^}\n]{0,200}\}\}|[^\s"'`,\\])+)/;
 /** What stands before a path from the app's root: `./`, `../`, `$PWD/`, `${{ github.workspace }}/`. */
-const ROOTED = /^(?:(?:\$\{\{[^}]{0,200}\}\}|\$\{\w+\}|\$\w+|\$\(pwd\)|\.{1,2})?\/)+/;
+const ROOTED = /^(?:(?:\$\{\{ ?github\.workspace ?\}\}|\$\{\w+\}|\$\w+|\$\(pwd\)|\.{1,2})?\/)+/;
+/** A path with nothing left to fill in: `$FILE`, the `-` of a stdin and a URL are none. */
+const PLAIN = /^[\w.][\w.@+-]*(?:\/[\w.@+-]+)*$/;
 /**
  * An image build and what it is handed, to the end of that one command: a `;`, a `&&`, a pipe, a
  * redirection, or the quote a `package.json` script closes with.
  */
 const IMAGE_BUILD =
   /\b(?:docker|podman|nerdctl|depot|buildah)\s+(?:(?:buildx|image)\s+)?(?:--?[\w-]+(?:[= ][^\s;&|-]\S*)?\s+){0,4}(?:build|bud)\b((?:\$\{\{[^}\n]{0,200}\}\}|(?!"\s*[,}\]])[^\n;&|<>])*)/g;
-/** A folder of the app, as a build is handed it for its context. */
-const FOLDER = /^(?:\.\/)?\w[\w.-]*(?:\/[\w.-]+)*\/?$/;
+/** The flags of a build that take no value, so the word after one may be the context. */
+const SWITCH =
+  /^(?:-q|-D|--(?:check|compress|debug|force-rm|load|no-cache|pull|push|quiet|rm|squash))$/;
 const X_BUILD = /\bx\s+build\b[^\n]*--target[ =]docker\b/;
 
-/** The folder a build takes for its context, when it says one that is not the app's root. */
-function otherContext(args: string): string | undefined {
+/** What a build says of a path, from the app's root: `''` is the root, `undefined` one it fills in. */
+function pathFrom(written: unknown): string | undefined {
+  if (typeof written !== 'string') return undefined;
+  const path = `${written}/`.replace(ROOTED, '').replace(/\/{1,2}$/, '');
+  return path === '' || PLAIN.test(path) ? path : undefined;
+}
+
+/** `path` as found from the app's folder `base`; `undefined` where it leaves the app. */
+function pathUnder(base: string | undefined, path: unknown): string | undefined {
+  if (base === undefined || typeof path !== 'string' || path.startsWith('/')) return undefined;
+  const parts: string[] = [];
+  for (const part of `${base}/${path}`.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..' ? parts.pop() === undefined : !PLAIN.test(part)) return undefined;
+    if (part !== '..') parts.push(part);
+  }
+  return parts.join('/');
+}
+
+/** The folder a command takes for its context; `''` for the app's root, and where it says none. */
+function contextOf(args: string): string {
   // The digit is what is left of a `2>&1`.
   const words = args
     .replace(/\s\d$/, '')
     .split(/\s+/)
     .map((word) => word.replaceAll(/^["'`\\]+|["'`\\)]+$/g, ''))
     .filter((word) => word !== '');
-  if (words.some((word) => `${word}/`.replace(ROOTED, '') === '')) return undefined;
-  const last = words.at(-1) ?? '';
+  if (words.some((word) => pathFrom(word) === '')) return '';
   // After a flag it may be that flag's value: `docker build "$DIR" -t app` says nothing here.
-  const value = /^--?[\w-]+$/.test(words.at(-2) ?? '');
-  return !value && FOLDER.test(last) ? last.replaceAll(/^\.\/|\/$/g, '') : undefined;
+  const before = words.at(-2) ?? '';
+  const value = /^--?[\w-]+$/.test(before) && !SWITCH.test(before);
+  return value ? '' : (pathFrom(words.at(-1)) ?? '');
+}
+
+const mapOf = (node: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof node === 'object' && node !== null && !Array.isArray(node)
+    ? (node as Readonly<Record<string, unknown>>)
+    : undefined;
+
+/** A file as YAML holds it; as its own text where it is another kind, or the parser refuses it. */
+function treeOf({ path, text }: TextFile): unknown {
+  try {
+    return /\.ya?ml$/.test(path) ? Bun.YAML.parse(text) : text;
+  } catch {
+    return text;
+  }
 }
 
 /** The Dockerfiles an app's files say an image is built from. */
@@ -84,23 +120,59 @@ export interface Built {
 export function builtDockerfiles(builds: readonly TextFile[]): Built {
   const named = new Set<string>();
   const elsewhere = new Set<string>();
-  for (const build of builds) {
-    // One command per line: a `\` joins the next, and so does a flag that opens it (folded YAML).
-    const text = build.text
-      .replaceAll(/(?:^|\s)#[^\n]*/g, '\n')
-      .replaceAll(/\\\r?\n|\r?\n[ \t]+(?=--?[a-z])/g, ' ');
-    for (const [, written = ''] of text.matchAll(KEY)) {
-      const path = written.replace(ROOTED, '');
-      if (DOCKERFILE.test(path)) named.add(path);
-    }
+  const add = (context: string | undefined, path: string | undefined): void => {
+    if (context !== undefined && path) (context === '' ? named : elsewhere).add(path);
+  };
+  /** A build that names no file takes the `Dockerfile` of its context. */
+  const built = (context: string | undefined, file: unknown): void =>
+    add(context, file === undefined ? pathUnder(context, 'Dockerfile') : pathFrom(file));
+  /** `file:` is a key of much else, so its value is judged by its name; `dockerfile:` says it all. */
+  const keyed = (key: string, written: unknown, context: string | undefined): void => {
+    const path = pathFrom(written) ?? '';
+    if (/^dockerfile/i.test(key) || DOCKERFILE.test(path)) add(context, path);
+  };
+  const readText = (written: string): void => {
+    // One command per line, which a `\` joins to the next.
+    const text = written.replaceAll(/(?:^|\s)#[^\n]*/g, '\n').replaceAll(/\\\r?\n/g, ' ');
+    for (const [, key = '', value] of text.matchAll(KEY)) keyed(key, value, '');
     for (const [, args = ''] of text.matchAll(IMAGE_BUILD)) {
-      const context = otherContext(args);
-      const path = FILE_FLAG.exec(args)?.[1]?.replace(ROOTED, '');
-      if (context !== undefined) elsewhere.add(path ?? `${context}/Dockerfile`);
-      else if (path === undefined) named.add('Dockerfile');
-      else if (DOCKERFILE.test(path)) named.add(path);
+      built(contextOf(args), FILE_FLAG.exec(args)?.[1]);
     }
     if (X_BUILD.test(text)) named.add(SCAFFOLDED);
+  };
+  /** A step of a workflow, or what it is handed: its paths are the app's, its context beside them. */
+  const readMap = (map: Readonly<Record<string, unknown>>): void => {
+    const context = pathFrom(map['context'] ?? '.');
+    for (const [key, value] of Object.entries(map)) {
+      if (/file(?:_?path)?$/i.test(key)) keyed(key, value, context);
+    }
+    const { uses, with: handed } = map;
+    if (typeof uses !== 'string' || !/\/build-push-action@/.test(uses)) return;
+    const { context: from = '.', file } = mapOf(handed) ?? {};
+    built(pathFrom(from), file);
+  };
+  for (const file of builds) {
+    const tree = treeOf(file);
+    const services = mapOf(mapOf(tree)?.['services']);
+    // Every map and text once: an alias may lead back to the map it stands in.
+    const nodes = new Set<unknown>(services === undefined ? [tree] : []);
+    for (const node of nodes) {
+      const map = mapOf(node);
+      if (typeof node === 'string') readText(node);
+      else if (map !== undefined) readMap(map);
+      if (typeof node === 'object' && node !== null) {
+        for (const child of Object.values(node)) nodes.add(child);
+      }
+    }
+    // A compose file: a context from the file's own folder, a Dockerfile from that context.
+    const folder = file.path.split('/').slice(0, -1).join('/');
+    for (const service of Object.values(services ?? {})) {
+      const build = mapOf(service)?.['build'];
+      if (build === undefined) continue;
+      const { context = '.', dockerfile = 'Dockerfile' } = mapOf(build) ?? { context: build };
+      const from = pathUnder(folder, context);
+      add(from, pathUnder(from, dockerfile));
+    }
   }
   return {
     named: [...named].sort(),
@@ -125,7 +197,8 @@ export async function ignoreFileInUse(walk: Walk): Promise<IgnoreFile | undefine
   const held = new Set<string>();
   for (const path of files.keys()) {
     const dockerfile = path.endsWith(IGNORE_SUFFIX) ? path.slice(0, -IGNORE_SUFFIX.length) : path;
-    if (DOCKERFILE.test(dockerfile) && !elsewhere.includes(dockerfile)) held.add(dockerfile);
+    const known = named.includes(dockerfile) || DOCKERFILE.test(dockerfile);
+    if (known && !elsewhere.includes(dockerfile)) held.add(dockerfile);
   }
   const built = named.filter((path) => held.has(path));
   const ignoreOf = (path: string): string | undefined =>
