@@ -42,7 +42,14 @@ import { postgresAggregates } from './pg-aggregates';
 import { postgresBulkWrites } from './pg-bulk-repo';
 import { postgresLatestBy } from './pg-latest-by';
 import { postgresLocks } from './pg-lock';
-import { bindValues, decodeRow, type PhysicalRow, physicalName, sortPrecision } from './pg-row';
+import {
+  bindValues,
+  decodeRow,
+  decodeRows,
+  type PhysicalRow,
+  physicalName,
+  sortPrecision,
+} from './pg-row';
 import { countStatement, type ReadShape, selectStatement } from './pg-sql';
 import { postgresTransactor } from './pg-transactor';
 import { deleteStatement, updateStatement } from './pg-write-sql';
@@ -189,7 +196,7 @@ export const postgresRepo = <Row>(
     return attributed(op, () =>
       writing(async () => {
         const rows = await client().query<PhysicalRow>(statement(true));
-        sink(rows.map((row) => decodeRow(entity, row)));
+        sink(decodeRows(entity, rows));
         return rows.length;
       }),
     );
@@ -241,7 +248,7 @@ export const postgresRepo = <Row>(
     return judged(async (send) => {
       const written = await attributed(op, () => writing(() => send.query<PhysicalRow>(statement)));
       if (bounded) returnedBound(entity.$name, written.length);
-      const decoded = written.map((row) => decodeRow(entity, row));
+      const decoded = decodeRows(entity, written);
       for (const row of decoded) assertInvariants(entity.$name, rules, row);
       writtenRowsSink()?.(decoded);
       return decoded;
@@ -313,7 +320,7 @@ export const postgresRepo = <Row>(
       // `limit(n)` the refusal names would itself be refused.
       const page = found.slice(0, plan.limit);
       assertPageBytes(entity, op, page);
-      const rows = page.map((row) => decodeRow(entity, row));
+      const rows = decodeRows(entity, page);
       // What the page leaves behind: its foreign key values, so the first `findById` for any one
       // of them resolves the key for the whole page. A `for … of` loop over these rows costs one
       // statement, not one per row — its `await` already ended the coalescing window.
@@ -442,7 +449,7 @@ export const postgresRepo = <Row>(
         const rows = await attributed(op, () =>
           writing(() => client().query<PhysicalRow>(statement)),
         );
-        return rows.map((row) => decodeRow(entity, row));
+        return decodeRows(entity, rows);
       }
       client();
       return withTransaction(
@@ -450,7 +457,7 @@ export const postgresRepo = <Row>(
           const bounded = sql`with updated as (${statement}) select * from updated limit ${MAX_ASSERTED_ROWS + 1}`;
           const rows = await attributed(op, () => writing(() => tx.query<PhysicalRow>(bounded)));
           returnedBound(entity.$name, rows.length);
-          return rows.map((row) => decodeRow(entity, row));
+          return decodeRows(entity, rows);
         },
         config.client === undefined ? {} : { client: config.client },
       );
