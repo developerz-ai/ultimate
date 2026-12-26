@@ -6,6 +6,7 @@ import { sortedImports } from './imports';
 import type { NameSet } from './naming';
 import type { RowShape } from './row-shape';
 import { draftOf, rowTypeImport } from './row-shape';
+import { QUEUE_HELPER, QUEUE_IMPORT, QUEUE_INSTALLED } from './test-queue';
 
 /** The code the slice's `errors.ts` declares for a missing row. */
 const notFoundCode = (feature: NameSet): string =>
@@ -57,7 +58,8 @@ const preamble = (
   /** A contract suite's import of `apps/web/exercise.ts`, the one home of its exercise. */
   exerciseImport?: string,
   label?: string,
-): string => `${importsActor ? "import { testActor } from '@ultimat3/policy';\n" : ''}import { ${wrappers} } from '@ultimat3/testing';
+): string => `${QUEUE_IMPORT}
+${importsActor ? "import { testActor } from '@ultimat3/policy';\n" : ''}import { ${wrappers} } from '@ultimat3/testing';
 ${exerciseImport === undefined ? '' : `${exerciseImport}\n`}import { ${name.camel} } from './${name.kebab}';
 ${
   outsider
@@ -72,7 +74,8 @@ const input = { id, orgId${isMutator ? titleOf(label) : ''} };
 // At boot \`defineApi\` stamps the same name onto the same object, so each projection of it
 // works there with nothing to remember.
 const target = ${name.camel}.named('${name.camel}');
-${
+
+${QUEUE_INSTALLED}${
   outsider
     ? `
 // Holds the grant, wrong org. That is the interesting actor: a denial here is the predicate
@@ -198,12 +201,14 @@ export const actionUnitTest = (name: NameSet, feature: NameSet, shape: HandlerSh
     ...(stores ? ['afterEach'] : []),
     'expect',
     ...(shape.isMutator ? ['memoryLocalTx'] : []),
+    QUEUE_HELPER,
     'unitTest',
   ].join(', ');
   return `// ${name.camel}: its declared shape, the input it refuses, and what its handler refuses — in
 // process, so all three belong to the \`unit\` step. The contract projections are next door.
 ${sortedImports([
   ...(stores ? ["import { ctxOf, runWithContext } from '@ultimat3/core';"] : []),
+  QUEUE_IMPORT,
   ...(known ? ["import { testActor } from '@ultimat3/policy';"] : []),
   `import { ${testing} } from '@ultimat3/testing';`,
   ...(stores ? [`import { driver } from '${shape.dbModule}';`] : []),
@@ -217,7 +222,8 @@ ${shape.isMutator ? `\n// The client store's table: the entity's own, so the twi
 // At boot \`defineApi\` stamps the same name onto the same object, so each projection of it
 // works there with nothing to remember.
 const target = ${name.camel}.named('${name.camel}');
-${
+
+${QUEUE_INSTALLED}${
   known
     ? `
 // Holds the grant${shape.org ? ' in the org the input names' : ''}: past the policy, so what answers is the handler.
@@ -258,7 +264,7 @@ export const actionContractTest = (
   label?: string,
 ): string => `// ${name.camel}: the contract every action owes, and the foreign-org actor it denies before the
 // handler runs. One declaration, every surface.
-${preamble(name, feature, isMutator, 'contractTest, expect', orgRule, orgRule, exerciseImport, label)}
+${preamble(name, feature, isMutator, `contractTest, expect, ${QUEUE_HELPER}`, orgRule, orgRule, exerciseImport, label)}
 contractTest('${name.camel} passes the action contract', async () => {
   // Four assertions the framework makes for any action, without knowing what this one does:
   // garbage input is rejected, an anonymous actor is denied, the operation reaches the OpenAPI

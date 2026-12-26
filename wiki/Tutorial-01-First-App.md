@@ -25,7 +25,7 @@ bunx create-ultimate myapp
 **Unpinned on purpose.** Pinning the tutorial to a version pins readers to a scaffold that stops matching this page on the next tag; `README.md` and `llms.txt` drop the pin for the same reason. To reproduce a specific release, add `@<version>` and read that release's tag of this page.
 
 ```text
-  197 files in /tmp/tmp.XXXXXXXX/myapp
+  194 files in /tmp/tmp.XXXXXXXX/myapp
 ✓ created myapp — next: cd myapp && bun run setup && bun run dev
 ```
 
@@ -267,7 +267,7 @@ screens. `As of 2026-12-24`, on a fresh scaffold:
 
 | path | surface | render | hydrate | offline | declared by |
 |---|---|---|---|---|---|
-| `/` | site | static | never | precache | `apps/web/site/page.tsx` |
+| `/` | site | static | never | runtime | `apps/web/site/page.tsx` |
 | `/offline` | site | static | never | precache | `apps/web/site/offline/page.tsx` |
 | `/dashboard` | app | stream | visible | runtime | `apps/web/app/dashboard/page.tsx` |
 | `/posts` | app | stream | visible | runtime | `apps/web/app/posts/page.tsx` |

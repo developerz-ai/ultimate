@@ -111,7 +111,8 @@ export const useT = (): Translator<AppCatalog> => useI18n<AppCatalog>();
 `;
 }
 
-// `app.post.*` is not listed here: under `--example`, `x g resource post` merges its own keys
+// `app.dashboard.*` is `scaffold-dashboard-catalog.ts`'s: each dashboard brings the words it reads.
+// `app.post.*` is not listed here either: under `--example`, `x g resource post` merges its own keys
 // into this same file (`merge: 'json'`, resolved by `dedupe()`); under `--no-example` that
 // generator never runs, so those keys are simply absent, never a dangling reference.
 const i18nCatalog = (app: NameSet): string =>
@@ -135,58 +136,9 @@ const i18nCatalog = (app: NameSet): string =>
       'This page ships zero JavaScript, and the gate refuses the first byte over it.',
     'shell.brand': app.pascal,
     'shell.nav.dashboard': 'Dashboard',
-    'shell.nav.posts': 'Posts',
     'shell.footer': 'Built with Ultimate',
-    'app.dashboard.title': 'Dashboard',
-    'app.dashboard.description': 'Your workspace.',
-    'app.dashboard.subtitle': 'What this app looks like from above.',
-    'app.dashboard.statTotal': 'Posts',
-    'app.dashboard.hintTotal': 'in the seeded org',
-    'app.dashboard.statWeek': 'Created this week',
-    'app.dashboard.hintVsPriorWeek': 'vs the week before',
-    'app.dashboard.statToday': 'Created today',
-    'app.dashboard.hintToday': 'so far, UTC',
-    'app.dashboard.chartTitle': 'Posts per day',
-    'app.dashboard.chartRange': 'Per UTC day, over the window you pick',
-    'app.dashboard.rangeLabel': 'Chart window',
-    'app.dashboard.rangeWeek': 'Last 7 days',
-    'app.dashboard.rangeFortnight': 'Last 14 days',
-    'app.dashboard.rangeMonth': 'Last 30 days',
-    'app.dashboard.chartLabel': 'Posts created per day over the chosen window',
-    'app.dashboard.tableTitle': 'Latest posts',
-    'app.dashboard.tableCaption': 'The ten newest posts',
-    'app.dashboard.columnTitle': 'Title',
-    'app.dashboard.columnCreated': 'Created',
-    'app.dashboard.emptyTitle': 'No posts yet',
-    'app.dashboard.statPaid': 'Paid posts',
-    'app.dashboard.hintPaid': 'priced above zero',
-    'app.dashboard.chartKey': 'Day',
-    'app.dashboard.chartSeries': 'Posts',
-    'app.dashboard.mixTitle': 'Free and paid',
-    'app.dashboard.mixLabel': 'Posts by price, free against paid',
-    'app.dashboard.mixFree': 'Free',
-    'app.dashboard.mixPaid': 'Paid',
-    'app.dashboard.mixTotal': 'posts',
-    'app.dashboard.mixKey': 'Price',
-    'app.dashboard.gaugeLabel': 'Created this week, of all posts',
-    'app.dashboard.columnPrice': 'Price',
-    'app.dashboard.statRoutes': 'Routes',
-    'app.dashboard.hintRoutes': 'registered at boot',
-    'app.dashboard.statLocales': 'Locales',
-    'app.dashboard.hintLocales': 'in the catalog',
-    'app.dashboard.statRoles': 'Roles',
-    'app.dashboard.hintRoles': 'declared in shared/roles.ts',
-    'app.dashboard.statVersion': 'Ultimate',
-    'app.dashboard.hintVersion': 'framework version',
-    'app.dashboard.routesTitle': 'Route table',
-    'app.dashboard.routesCaption': 'Every route this app registers',
-    'app.dashboard.columnPath': 'Path',
-    'app.dashboard.columnSurface': 'Surface',
-    'app.dashboard.columnRender': 'Render',
     'app.offline.title': 'You are offline',
     'app.offline.description': 'This page will refresh itself when the connection returns.',
-    'admin.home.title': 'Admin',
-    'admin.home.description': `Operations for ${app.pascal}.`,
   });
 
 const i18nTest =

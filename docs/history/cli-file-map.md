@@ -192,7 +192,19 @@ the production entry: roles from `ROLE`, bindings from env, `ROLE=migrate` = `x 
 
 ## `templates/scaffold-guards.ts`
 
-`SHIPPED`, the one list of the twenty-one shipped guards: `x new` writes all, `x g guard <name>` one, `doctor-guards.ts` lists the missing (never a finding). Full rule: `docs/history/cli.md`
+`SHIPPED`, the one list of the shipped guards. Each runs from the installed CLI (`guards-built-in.ts`), so none is ever missing; `doctor-guards.ts` lists the copies an app's `guards/` still holds, a warning beside the verdict. Full rule: `docs/history/cli.md`
+
+## `typecheck-errors.ts`
+
+what tsc printed, read into the errors it holds. `verify-typecheck.ts` counts them and quotes the first (`X_TYPECHECK_FAILED`)
+
+## `generate-sign-in-next.ts` / `templates/sign-in-seed.ts`
+
+the lines still to paste after `x g sign-in --password` (`data.next`), and the development seed of the first person they sign in as
+
+## `templates/test-queue.ts`
+
+the in-memory queue every generated action, mutator and service test installs, so the author's first `.enqueue()` keeps it green
 
 ## `cmd-db.ts` / `migrations.ts` / `db-generate.ts` / `db-branch.ts` / `db-seed.ts` / `db-seed-generate.ts` / `db-backfill.ts` / `db-subscribes.ts` / `db-accept-created.ts`
 

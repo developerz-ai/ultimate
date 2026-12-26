@@ -9,6 +9,7 @@ import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
 import type { RowShape } from './row-shape';
 import { draftProperties, labelOf, rowTypeImport } from './row-shape';
+import { QUEUE_HELPER, QUEUE_IMPORT, QUEUE_INSTALLED } from './test-queue';
 import { wrapImport, wrapList } from './wrap';
 
 /** What a caller sends, as a test spells it: the draft without the org the server writes. */
@@ -83,8 +84,9 @@ const createUnitTest = (
 ): string => `// create${feature.pascal}: its declared shape, the input it refuses, and the row its handler
 // writes — against the in-memory driver, so all three belong to the \`unit\` step.
 ${sortedImports([
+  QUEUE_IMPORT,
   "import { testActor } from '@ultimat3/policy';",
-  "import { afterEach, expect, unitTest } from '@ultimat3/testing';",
+  `import { afterEach, expect, ${QUEUE_HELPER}, unitTest } from '@ultimat3/testing';`,
   `import { driver } from '${dbModule}';`,
 ])}${rowTypeImport(shape, feature, '../entity')}
 import { create${feature.pascal}, orgOf } from './create-${feature.kebab}';
@@ -98,6 +100,7 @@ const grant = ['${feature.kebab}:write'];
 const writer = testActor('writer', { orgId, permissions: grant }).actor;
 const orgless = testActor('orgless', { permissions: grant }).actor;
 
+${QUEUE_INSTALLED}
 // One store per process: without this, one test's rows are the next test's fixtures.
 afterEach(() => {
   driver.reset?.();
@@ -139,8 +142,9 @@ const createContractTest = (
   exerciseImport: string,
 ): string => `// create${feature.pascal}: the contract every action owes, and the orgless actor it denies before
 // the handler runs — the org a row is written under is the actor's, so an actor with none is refused.
+${QUEUE_IMPORT}
 import { testActor } from '@ultimat3/policy';
-import { contractTest, expect } from '@ultimat3/testing';
+import { contractTest, expect, ${QUEUE_HELPER} } from '@ultimat3/testing';
 ${exerciseImport}${rowTypeImport(shape, feature, '../entity')}
 import { create${feature.pascal} } from './create-${feature.kebab}';
 
@@ -155,6 +159,7 @@ const writer = testActor('writer', {
   permissions: ['${feature.kebab}:write'],
 }).actor;
 
+${QUEUE_INSTALLED}
 contractTest('create${feature.pascal} passes the action contract', async () => {
   // The fourth assertion runs the handler on 16 generated legal inputs, each inside a transaction
   // that rolls back, as its entry in apps/web/exercise.ts declares — the one \`x exercise\` runs.

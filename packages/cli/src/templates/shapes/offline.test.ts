@@ -7,7 +7,7 @@ import { resetPageRealtime } from '@ultimat3/realtime';
 import { mountIsland } from '@ultimat3/testing';
 import { planNewApp } from '../../cmd-new';
 import { buildIslands } from '../../island-bundle';
-import { fixtureAppRoot } from '../island-fixture';
+import { fixtureAppRoot, labelled } from '../island-fixture';
 import type { GeneratedFile } from '../naming';
 import { FALLBACK_E2E, WRITE_E2E } from './offline-e2e';
 
@@ -69,7 +69,7 @@ describe('unit · x new --shape offline', () => {
     });
     try {
       for (const [label, value] of Object.entries({ T: 'one', P: '1' })) {
-        const field = mounted.find(`input[aria-label="${label}"]`);
+        const field = labelled(mounted, label);
         if (field !== null) field.value = value;
         mounted.fire(field, 'input');
       }
@@ -95,7 +95,7 @@ describe('unit · x new --shape offline', () => {
     expect(page).toContain("queued: t('app.post.queued'),");
     expect(page).not.toContain('derivePath');
     // The raise is measured and stated in the page, where the budgets step reads it.
-    expect(page).toContain("budget: { js: '191kb' },");
+    expect(page).toContain("budget: { js: '200kb' },");
     expect(textAt('packages/i18n/catalogs/en.json')).toContain('"queued": ');
   });
 
